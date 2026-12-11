@@ -80,6 +80,19 @@ export class FlavorService {
     this.emit();
   }
 
+  /** Atomically read, transform, and persist under the per-flavor queue so concurrent writes never clobber updates. */
+  async update(id: string, transform: (current: Flavor) => Flavor, reason?: string): Promise<Flavor | undefined> {
+    const updated = await serializeByKey(this, id, async () => {
+      const current = await this.storage.getFlavor(id);
+      if (!current) return undefined;
+      const next = transform(current);
+      await this.storage.putFlavor(next, reason);
+      return next;
+    });
+    if (updated) this.emit();
+    return updated;
+  }
+
   async delete(id: string): Promise<void> {
     await serializeByKey(this, id, () => this.storage.deleteFlavor(id));
     this.emit();

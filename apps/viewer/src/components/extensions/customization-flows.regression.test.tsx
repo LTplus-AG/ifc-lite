@@ -518,76 +518,80 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     assert.equal(getTa()?.value, 'Dirty B edit', 'late Profile A resolution cannot overwrite Profile B dirty draft');
     cleanup();
 
+    const defA = makeFlavor(DEFAULT_FLAVOR_ID, 'Default', { promptOverlay: { content: 'A text', updatedAt: '2026-01-01T00:00:00.000Z' } });
+    const store = new Map<string, Flavor>([[DEFAULT_FLAVOR_ID, defA], [profB.id, profB]]);
+    let activeId: string | undefined = DEFAULT_FLAVOR_ID;
+    const writeLog: string[] = [];
+    const pendingWrites: Array<{ flavor: Flavor; reason?: string; release: () => void }> = [];
     const saveHost = createTestHost();
-    let activeSaveFlavor = profA;
-    let onSaveChange: (() => void) | undefined;
-    const putOrder: string[] = [];
-    const pendingPuts: Array<{ draft: string; resolve: () => void }> = [];
-    saveHost.flavors.onChange = (cb) => { onSaveChange = cb; return () => { onSaveChange = undefined; }; };
-    saveHost.flavors.getActive = async () => activeSaveFlavor;
-    saveHost.flavors.put = (flv) => new Promise<void>((resolve) => {
-      const draft = flv.promptOverlay?.content ?? '';
-      putOrder.push(draft);
-      pendingPuts.push({ draft, resolve });
+    Object.assign(saveHost, {
+      flavors: new FlavorService({
+        storage: {
+          putFlavor: (flv, reason) => new Promise<void>((resolve) => {
+            pendingWrites.push({ flavor: flv, reason, release: () => { store.set(flv.id, flv); writeLog.push(`${reason}:${flv.promptOverlay?.content ?? ''}`); resolve(); } });
+          }),
+          getFlavor: async (id) => store.get(id), listFlavors: async () => [...store.values()],
+          deleteFlavor: async (id) => { store.delete(id); }, getActiveId: async () => activeId,
+          setActiveId: async (id) => { activeId = id; }, listSnapshots: async () => [], restoreSnapshot: async () => undefined, clear: async () => {},
+        } satisfies FlavorStorage,
+      }),
     });
     const saveUi = renderHost(saveHost, <PrivacyPanel />);
     const getSaveTa = () => saveUi.querySelector<HTMLTextAreaElement>('textarea');
     const getSaveBtn = () => [...saveUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save overlay'));
-    await waitFor(() => getSaveTa()?.value === 'A text', 'Profile A loads before in-flight save');
-    act(() => { setFieldValue(getSaveTa()!, 'Pending A isolate'); });
-    act(() => { click(getSaveBtn()!); });
-    await waitFor(() => pendingPuts.length === 1, 'Profile A save enters flight');
-    activeSaveFlavor = profB;
-    act(() => { onSaveChange?.(); });
+    await waitFor(() => getSaveTa()?.value === 'A text', 'Default loads before in-flight save');
+    act(() => { setFieldValue(getSaveTa()!, 'Pending A isolate'); }); act(() => { click(getSaveBtn()!); });
+    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].flavor.promptOverlay?.content === 'Pending A isolate', 'Save A enters flight');
+    await act(async () => { await saveHost.flavors.activate(profB.id); });
     await waitFor(() => getSaveTa()?.value === 'B text', 'switches to Profile B while Profile A save is pending');
     act(() => { setFieldValue(getSaveTa()!, 'Dirty B edit'); });
     assert.equal(getSaveBtn()?.disabled, false, 'Profile B save button stays enabled while dirty');
-    await act(async () => { pendingPuts.shift()!.resolve(); await Promise.resolve(); });
+    await act(async () => { pendingWrites.shift()!.release(); await Promise.resolve(); });
     await settle();
     assert.equal(getSaveTa()?.value, 'Dirty B edit', 'stale Profile A save cannot overwrite Profile B draft');
     assert.equal(getSaveBtn()?.disabled, false, 'stale Profile A save cannot clear Profile B dirty flag');
-    activeSaveFlavor = profA;
-    act(() => { onSaveChange?.(); });
-    await waitFor(() => getSaveTa()?.value === 'A text', 'returns to Profile A');
-    act(() => { setFieldValue(getSaveTa()!, 'Pending A v1'); });
-    act(() => { click(getSaveBtn()!); });
-    await waitFor(() => pendingPuts.length === 1 && pendingPuts[0].draft === 'Pending A v1', 'Save 1 enters flight');
-    activeSaveFlavor = profB; act(() => { onSaveChange?.(); });
-    await waitFor(() => getSaveTa()?.value === 'B text', 'brief switch to B');
-    activeSaveFlavor = profA; act(() => { onSaveChange?.(); });
-    await waitFor(() => getSaveTa()?.value === 'A text', 'switch back to A while Save 1 is still pending');
-    act(() => { setFieldValue(getSaveTa()!, 'Newer A v2'); });
-    act(() => { click(getSaveBtn()!); });
-    await settle();
-    assert.deepEqual(putOrder, ['Pending A isolate', 'Pending A v1'], 'Save 2 waits for pending Save 1 on the same flavor');
-    await act(async () => { pendingPuts.shift()!.resolve(); await Promise.resolve(); });
-    await waitFor(() => pendingPuts.length === 1 && pendingPuts[0].draft === 'Newer A v2', 'Save 2 starts only after Save 1 commits');
-    await act(async () => { pendingPuts.shift()!.resolve(); await Promise.resolve(); });
-    await waitFor(() => getSaveBtn()?.disabled === true, 'Save 2 finishes cleanly');
-    assert.equal(getSaveTa()?.value, 'Newer A v2');
-    assert.deepEqual(putOrder, ['Pending A isolate', 'Pending A v1', 'Newer A v2']);
-    cleanup();
 
-    const svcWrites: string[] = [];
-    let releasePut!: () => void;
-    const svc = new FlavorService({
-      storage: {
-        putFlavor: async (flv, reason) => {
-          svcWrites.push(`start:${reason}`);
-          if (reason === 'first') await new Promise<void>((r) => { releasePut = r; });
-          svcWrites.push(`end:${reason}:${flv.name}`);
-        },
-        getFlavor: async () => undefined, listFlavors: async () => [], deleteFlavor: async () => {},
-        getActiveId: async () => undefined, setActiveId: async () => {}, listSnapshots: async () => [], restoreSnapshot: async () => undefined, clear: async () => {},
-      } satisfies FlavorStorage,
-    });
-    const firstOp = svc.put(makeFlavor(DEFAULT_FLAVOR_ID, 'First'), 'first');
-    await waitFor(() => typeof releasePut === 'function', 'FlavorService first write starts');
-    const resetOp = svc.resetToDefaults();
+    // Shared queue preserves Save 1 -> Save 2 -> Reset order across profile switches without Save 2 overwriting Reset.
+    await act(async () => { await saveHost.flavors.activate(DEFAULT_FLAVOR_ID); });
+    await waitFor(() => getSaveTa()?.value === 'Pending A isolate', 'returns to Default after Save A committed');
+    act(() => { setFieldValue(getSaveTa()!, 'Pending A v1'); }); act(() => { click(getSaveBtn()!); });
+    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].flavor.promptOverlay?.content === 'Pending A v1', 'Save 1 enters flight');
+    await act(async () => { await saveHost.flavors.activate(profB.id); });
+    await waitFor(() => getSaveTa()?.value === 'B text', 'brief switch to B');
+    await act(async () => { await saveHost.flavors.activate(DEFAULT_FLAVOR_ID); });
+    await waitFor(() => getSaveTa()?.value === 'Pending A isolate', 'switch back while Save 1 is still pending');
+    act(() => { setFieldValue(getSaveTa()!, 'Newer A v2'); }); act(() => { click(getSaveBtn()!); });
+    const resetPromise = saveHost.flavors.resetToDefaults();
     await settle();
-    assert.deepEqual(svcWrites, ['start:first'], 'FlavorService resetToDefaults queues behind prior put on same flavor id');
-    releasePut();
-    await Promise.all([firstOp, resetOp]);
-    assert.deepEqual(svcWrites, ['start:first', 'end:first:First', 'start:reset to defaults', 'end:reset to defaults:Default']);
+    assert.equal(pendingWrites.length, 1, 'Save 2 and Reset queue behind Save 1');
+    await act(async () => { pendingWrites.shift()!.release(); });
+    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].flavor.promptOverlay?.content === 'Newer A v2', 'Save 2 starts before Reset');
+    await act(async () => { pendingWrites.shift()!.release(); });
+    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'reset to defaults', 'Reset starts after Save 2');
+    await act(async () => { pendingWrites.shift()!.release(); await resetPromise; });
+    await waitFor(() => getSaveTa()?.value === '' && getSaveBtn()?.disabled === true, 'Reset completes cleanly');
+    assert.equal(store.get(DEFAULT_FLAVOR_ID)?.promptOverlay, undefined, 'Save 2 cannot overwrite subsequent Reset');
+    assert.deepEqual(writeLog, ['overlay edit:Pending A isolate', 'overlay edit:Pending A v1', 'overlay edit:Newer A v2', 'reset to defaults:']);
+
+    // Queued overlay save reads latest captured lenses/extensions/layout inside the serialized operation.
+    const capPromise = saveHost.flavors.put({
+      ...store.get(DEFAULT_FLAVOR_ID)!,
+      lenses: [{ id: 'l-cap', name: 'Cap', definition: {} }],
+      extensions: [{ id: 'ext.cap', version: '1.0.0', source: 'local', bundleHash: 'h', grantedCapabilities: [], enabled: true }],
+      layout: { state: { sidebar: { widthPct: 33 } } },
+    }, 'capture current state');
+    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'capture current state', 'capture enters flight');
+    act(() => { setFieldValue(getSaveTa()!, 'Overlay after capture'); }); act(() => { click(getSaveBtn()!); });
+    await settle();
+    assert.equal(pendingWrites.length, 1, 'overlay save waits behind in-flight capture');
+    await act(async () => { pendingWrites.shift()!.release(); await capPromise; });
+    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'overlay edit', 'overlay save runs after capture');
+    await act(async () => { pendingWrites.shift()!.release(); });
+    await waitFor(() => getSaveBtn()?.disabled === true, 'overlay save commits');
+    const finalFlavor = store.get(DEFAULT_FLAVOR_ID)!;
+    assert.equal(finalFlavor.promptOverlay?.content, 'Overlay after capture');
+    assert.deepEqual(finalFlavor.lenses.map((l) => l.id), ['l-cap']);
+    assert.deepEqual(finalFlavor.extensions.map((e) => e.id), ['ext.cap']);
+    assert.deepEqual(finalFlavor.layout.state.sidebar, { widthPct: 33 });
   });
 });

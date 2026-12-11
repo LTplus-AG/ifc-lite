@@ -14,6 +14,19 @@ export function emptyAncestorFlavor(active: Flavor): Flavor {
   };
 }
 
+function upsertByKey<T>(
+  items: T[],
+  match: (item: T) => boolean,
+  src: T | undefined,
+  onExisting: (cur: T, next: T) => T = (_cur, next) => next,
+  onInsert: (next: T) => T = (next) => next,
+): T[] {
+  const idx = items.findIndex(match);
+  if (!src) return idx >= 0 ? items.filter((_, i) => i !== idx) : items;
+  if (idx >= 0) return items.map((cur, i) => (i === idx ? onExisting(cur, src) : cur));
+  return [...items, onInsert(src)];
+}
+
 /**
  * Apply the user's selected side ('theirs' | 'ours' | 'base') for a single
  * conflict onto `merged`. Handles `'ours'` explicitly too so default merge
@@ -30,82 +43,38 @@ export function applyMergeChoice(
 ): void {
   const source = choice === 'theirs' ? theirs : choice === 'ours' ? ours : base;
   switch (conflict.kind) {
-    case 'extension_version': {
-      const src = source.extensions.find((e) => e.id === conflict.key);
-      const idx = merged.extensions.findIndex((e) => e.id === conflict.key);
-      if (!src) {
-        if (idx >= 0) merged.extensions.splice(idx, 1);
-        return;
-      }
-      if (idx >= 0) {
-        merged.extensions[idx] = {
-          ...src,
-          grantedCapabilities: [...merged.extensions[idx].grantedCapabilities],
-        };
-      } else {
-        merged.extensions = [...merged.extensions, { ...src, grantedCapabilities: [...src.grantedCapabilities] }];
-      }
-      break;
-    }
-    case 'extension_capabilities': {
-      const src = source.extensions.find((e) => e.id === conflict.key);
-      const idx = merged.extensions.findIndex((e) => e.id === conflict.key);
-      if (!src) {
-        if (idx >= 0) merged.extensions.splice(idx, 1);
-        return;
-      }
-      if (idx >= 0) {
-        merged.extensions[idx] = {
-          ...merged.extensions[idx],
-          grantedCapabilities: [...src.grantedCapabilities],
-        };
-      } else {
-        merged.extensions = [...merged.extensions, { ...src }];
-      }
-      break;
-    }
+    case 'extension_version':
+      merged.extensions = upsertByKey(
+        merged.extensions,
+        (e) => e.id === conflict.key,
+        source.extensions.find((e) => e.id === conflict.key),
+        (cur, next) => ({ ...next, grantedCapabilities: [...cur.grantedCapabilities] }),
+        (next) => ({ ...next, grantedCapabilities: [...next.grantedCapabilities] }),
+      );
+      return;
+    case 'extension_capabilities':
+      merged.extensions = upsertByKey(
+        merged.extensions,
+        (e) => e.id === conflict.key,
+        source.extensions.find((e) => e.id === conflict.key),
+        (cur, next) => ({ ...cur, grantedCapabilities: [...next.grantedCapabilities] }),
+        (next) => ({ ...next }),
+      );
+      return;
     case 'setting': {
       const nextSettings = { ...merged.settings };
-      if (Object.hasOwn(source.settings, conflict.key)) {
-        nextSettings[conflict.key] = source.settings[conflict.key];
-      } else {
-        delete nextSettings[conflict.key];
-      }
+      if (Object.hasOwn(source.settings, conflict.key)) nextSettings[conflict.key] = source.settings[conflict.key];
+      else delete nextSettings[conflict.key];
       merged.settings = nextSettings;
-      break;
+      return;
     }
-    case 'lens': {
-      const src = source.lenses.find((l) => l.id === conflict.key);
-      const idx = merged.lenses.findIndex((l) => l.id === conflict.key);
-      if (!src) {
-        if (idx >= 0) merged.lenses.splice(idx, 1);
-        return;
-      }
-      if (idx >= 0) merged.lenses[idx] = src;
-      else merged.lenses = [...merged.lenses, src];
-      break;
-    }
-    case 'saved_query': {
-      const src = source.savedQueries.find((q) => q.id === conflict.key);
-      const idx = merged.savedQueries.findIndex((q) => q.id === conflict.key);
-      if (!src) {
-        if (idx >= 0) merged.savedQueries.splice(idx, 1);
-        return;
-      }
-      if (idx >= 0) merged.savedQueries[idx] = src;
-      else merged.savedQueries = [...merged.savedQueries, src];
-      break;
-    }
-    case 'keybinding': {
-      const src = source.keybindings.find((k) => `${k.command}@${k.key}` === conflict.key);
-      const idx = merged.keybindings.findIndex((k) => `${k.command}@${k.key}` === conflict.key);
-      if (!src) {
-        if (idx >= 0) merged.keybindings.splice(idx, 1);
-        return;
-      }
-      if (idx >= 0) merged.keybindings[idx] = src;
-      else merged.keybindings = [...merged.keybindings, src];
-      break;
-    }
+    case 'lens':
+      merged.lenses = upsertByKey(merged.lenses, (l) => l.id === conflict.key, source.lenses.find((l) => l.id === conflict.key));
+      return;
+    case 'saved_query':
+      merged.savedQueries = upsertByKey(merged.savedQueries, (q) => q.id === conflict.key, source.savedQueries.find((q) => q.id === conflict.key));
+      return;
+    case 'keybinding':
+      merged.keybindings = upsertByKey(merged.keybindings, (k) => `${k.command}@${k.key}` === conflict.key, source.keybindings.find((k) => `${k.command}@${k.key}` === conflict.key));
   }
 }

@@ -152,14 +152,13 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const handleCaptureInto = async (flavorId: string) => {
     setBusy(true);
     try {
-      const target = await host.flavors.list().then((list) => list.find((f) => f.id === flavorId));
-      if (!target) {
+      const extensions = await enabledExtensions();
+      const next = await host.flavors.update(flavorId, (latest) => captureNativeFlavor(latest, extensions), 'capture current state');
+      if (!next) {
         toast.error(t('extensionsFlavors.flavorDialog.toast.notFound', { id: flavorId }));
         return;
       }
-      const next = captureNativeFlavor(target, await enabledExtensions()); const lenses = next.lenses;
-      await host.flavors.put(next, 'capture current state');
-      toast.success(t('extensionsFlavors.flavorDialog.toast.captured', { count: lenses.length, countDisplay: formatLocaleNumber(locale, lenses.length), name: localizedFlavorName(target, t) }));
+      toast.success(t('extensionsFlavors.flavorDialog.toast.captured', { count: next.lenses.length, countDisplay: formatLocaleNumber(locale, next.lenses.length), name: localizedFlavorName(next, t) }));
     } catch (err) {
       toast.error(failure(t('extensionsFlavors.flavorDialog.operation.capture'), err));
     } finally {

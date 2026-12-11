@@ -22,6 +22,7 @@ import {
   verifyFramedBuffer,
   type OpfsManifestEntry,
 } from './opfs-format.js';
+import { readOpfsSnapshotFiles } from './opfs-store.js';
 import { decodeOpfsSource, encodeOpfsSource } from './opfs-source-codec.js';
 import { decodeOpfsGpuSnapshot, encodeOpfsGpuSnapshot } from './opfs-gpu-codec.js';
 
@@ -241,6 +242,7 @@ describe('OPFS worker manifest transactions', () => {
 
     const locks = new Map<string, Promise<unknown>>();
     const held = new Set<string>();
+    const readers = new Map<string, number>();
     const listeners: Array<(event: MessageEvent<OpfsWorkerRequest>) => void> = [];
     const pending = new Map<number, (reply: OpfsWorkerResponse) => void>();
     const globals = {
@@ -248,8 +250,18 @@ describe('OPFS worker manifest transactions', () => {
       postMessage: (reply: OpfsWorkerResponse) => { if ('id' in reply) pending.get(reply.id)?.(reply); },
       navigator: {
         locks: {
-          async query() { return { held: [...held].map(name => ({ name, mode: 'shared' })) }; },
-          request<T>(name: string, fn: () => Promise<T>): Promise<T> {
+          async query() { return { held: [...held, ...readers.keys()].map(name => ({ name, mode: 'shared' })) }; },
+          request<T>(name: string, fn: (() => Promise<T>) | { mode: string }, shared?: () => Promise<T>): Promise<T> {
+            if (typeof fn !== 'function') {
+              assert.equal(fn.mode, 'shared');
+              assert.ok(shared);
+              readers.set(name, (readers.get(name) ?? 0) + 1);
+              return Promise.resolve().then(shared).finally(() => {
+                const remaining = readers.get(name)! - 1;
+                if (remaining === 0) readers.delete(name);
+                else readers.set(name, remaining);
+              });
+            }
             const next = (locks.get(name) ?? Promise.resolve()).then(fn, fn);
             locks.set(name, next);
             return next;
@@ -410,6 +422,59 @@ describe('OPFS worker manifest transactions', () => {
         assert.ok(directories.has('e_new_a'));
         quota = Infinity;
         await send(0, { kind: 'clearAll' });
+      });
+
+      await t.test('#12980 releases a cleared OPFS generation after its last reader closes', { timeout: 5_000 }, async t => {
+        let resolveReclaim: ((reply: OpfsWorkerResponse) => void) | undefined;
+        const nextReclaim = () => new Promise<OpfsWorkerResponse>(resolve => { resolveReclaim = resolve; });
+        class ReaderWorker {
+          onmessage?: (event: { data: OpfsWorkerResponse }) => void;
+          postMessage(req: OpfsWorkerRequest): void {
+            const id = ++nextId;
+            pending.set(id, reply => {
+              if (!('id' in reply)) return;
+              this.onmessage?.({ data: { ...reply, id: req.id } });
+              if (reply.kind === 'fileReady') return;
+              pending.delete(id);
+              if (req.kind === 'reclaimGeneration') resolveReclaim?.(reply);
+            });
+            listeners[0]({ data: { ...req, id } } as MessageEvent<OpfsWorkerRequest>);
+          }
+        }
+        const workerBefore = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+        Object.defineProperty(globalThis, 'Worker', { configurable: true, value: ReaderWorker });
+        t.after(() => {
+          if (workerBefore) Object.defineProperty(globalThis, 'Worker', workerBefore);
+          else Reflect.deleteProperty(globalThis, 'Worker');
+        });
+
+        await write(0, 'retained');
+        const entry = (await read(0)).retained;
+        const cached = readOpfsSnapshotFiles(entry);
+        t.after(() => cached.release());
+        await cached.gpu;
+        const stillReferenced = nextReclaim();
+        cached.release();
+        assert.equal((await stillReferenced).kind, 'done');
+        assert.ok(directories.has(entry.dirName), 'the live manifest retains the generation');
+
+        const first = readOpfsSnapshotFiles(entry);
+        const second = readOpfsSnapshotFiles(entry);
+        t.after(() => { first.release(); second.release(); });
+        await Promise.all([first.gpu, second.gpu]);
+        await send(1, { kind: 'clearAll' });
+        assert.deepEqual(await read(1), {});
+        assert.ok(directories.has(entry.dirName), 'clearing the cache keeps the open model’s generation');
+
+        const shared = nextReclaim();
+        first.release();
+        assert.equal((await shared).kind, 'done');
+        assert.ok(directories.has(entry.dirName), 'another reader still owns the cleared generation');
+
+        const last = nextReclaim();
+        second.release();
+        assert.equal((await last).kind, 'done');
+        assert.equal(directories.has(entry.dirName), false);
       });
 
       await t.test('commits deletion to the manifest before removing its directory', async () => {

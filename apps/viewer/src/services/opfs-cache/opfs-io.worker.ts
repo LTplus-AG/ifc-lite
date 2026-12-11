@@ -29,7 +29,8 @@ export type OpfsWorkerRequest =
   | { id: number; kind: 'writeEntry'; entry: OpfsManifestEntry; files: EntryFile[] }
   | { id: number; kind: 'touchEntry'; key: string }
   | { id: number; kind: 'deleteEntry'; key: string; expectedDirName?: string }
-  | { id: number; kind: 'clearAll' };
+  | { id: number; kind: 'clearAll' }
+  | { id: number; kind: 'reclaimGeneration'; dirName: string };
 
 type WithoutId<Request> = Request extends OpfsWorkerRequest ? Omit<Request, 'id'> : never;
 export type OpfsWorkerCall = WithoutId<OpfsWorkerRequest>;
@@ -344,6 +345,14 @@ async function processRequest(req: OpfsWorkerRequest): Promise<void> {
   }
 
   const { root, manifest } = await loadOrResetManifest();
+  if (req.kind === 'reclaimGeneration') {
+    if (SNAPSHOT_DIR_NAME.test(req.dirName) && !Object.values(manifest.entries).some(entry => entry.dirName === req.dirName)
+        && !(await retainedGenerations()).has(req.dirName)) {
+      await removeDirQuiet(root, req.dirName);
+    }
+    postReply({ id: req.id, kind: 'done', ok: true });
+    return;
+  }
   let result: OpfsManifestReply = { manifest };
   if (req.kind === 'writeEntry') {
     result = await writeEntry(root, manifest, req.entry, req.files);

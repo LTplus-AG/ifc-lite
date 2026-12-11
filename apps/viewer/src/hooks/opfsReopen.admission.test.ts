@@ -62,6 +62,10 @@ it('#12980 a warm replacement preserves the open visibility index on refusal and
         send({ kind: 'done', id, ok: true });
         return;
       }
+      if (request.kind === 'reclaimGeneration') {
+        send({ kind: 'done', id, ok: true });
+        return;
+      }
       if (request.kind === 'deleteEntry') {
         purges.push({ key: request.key, expectedDirName: request.expectedDirName });
         const entry = entries[request.key];
@@ -154,10 +158,11 @@ END-ISO-10303-21;`;
     const refusal = new Error('primary replacement denied');
     const beginLoad = t.mock.fn(() => { throw refusal; });
     const unexpected = () => assert.fail('the warm snapshot must never publish');
-    const reopen = (source = file, start: OpfsFastReopenHookParams['beginLoad'] = beginLoad) => tryOpfsFastReopen({
+    const reopen = (source = file, start: OpfsFastReopenHookParams['beginLoad'] = beginLoad,
+      preflightReplacement: OpfsFastReopenHookParams['preflightReplacement'] = () => true) => tryOpfsFastReopen({
       file: source, fileSizeMB, target: { kind: 'primary' }, modelId: 'primary',
       totalStartTime: 0, wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false,
-      trace: NOOP_LOAD_TRACE, beginLoad: start, setProgress: unexpected, setGeometryResult: unexpected,
+      trace: NOOP_LOAD_TRACE, preflightReplacement, beginLoad: start, setProgress: unexpected, setGeometryResult: unexpected,
       updateModel: unexpected, finalizeModel: unexpected, settleLoadUi: unexpected,
       revalidateServedCacheHit: unexpected, watchLoadSupersession: unexpected,
     } satisfies OpfsFastReopenHookParams);
@@ -177,6 +182,22 @@ END-ISO-10303-21;`;
         } finally {
           useViewerStore.setState({ editEnabled: false });
         }
+      });
+
+      await t.test('#12980 a valid cached replacement waits for preflight before resetting the open model', async t => {
+        const { models, activeModelId } = useViewerStore.getState();
+        t.after(() => useViewerStore.setState({ models, activeModelId }));
+        const openModel = fixtureModel('existing-primary');
+        useViewerStore.setState(fixtureModels(openModel));
+
+        const reset = t.mock.fn(() => useViewerStore.setState(fixtureModels()));
+        const refuse = t.mock.fn(async () => false);
+        const purgeCount = purges.length;
+        assert.equal(await reopen(file, reset, refuse), 'miss');
+        assert.equal(refuse.mock.callCount(), 1);
+        assert.equal(reset.mock.callCount(), 0);
+        assert.equal(useViewerStore.getState().getActiveModel(), openModel);
+        assert.equal(purges.length, purgeCount, 'a valid cache entry survives a declined replacement');
       });
 
       await t.test('#12980 an mtime rejection preserves the generation written after lookup', async () => {
@@ -221,5 +242,5 @@ END-ISO-10303-21;`;
   }
   await Promise.resolve();
   assert.equal(held.size, 0, 'unadopted reads release their generation locks');
-  assert.equal(preparePicking.mock.callCount(), 1, 'World View compatibility is checked before the GPU-only path');
+  assert.equal(preparePicking.mock.callCount(), 2, 'World View compatibility is checked before the GPU-only path');
 });

@@ -34,6 +34,7 @@ export interface OpfsFastReopenHookParams {
   isResourceRetryLoad: boolean;
   isStale: () => boolean;
   trace: LoadTrace;
+  preflightReplacement: () => boolean | Promise<boolean>;
   beginLoad: (skipPickStart?: boolean) => void;
   setProgress: (p: { phase: string; percent: number } | null) => void;
   setGeometryResult: (g: GeometryResult | null) => void;

@@ -101,7 +101,7 @@ class OpfsWorkerClient {
     this.initPromise = null;
   }
 
-  private async requestManifest(req: Exclude<OpfsWorkerCall, { kind: 'readFiles' }>, transfer?: Transferable[]): Promise<OpfsManifestReply> {
+  private async requestManifest(req: Exclude<OpfsWorkerCall, { kind: 'readFiles' | 'reclaimGeneration' }>, transfer?: Transferable[]): Promise<OpfsManifestReply> {
     const revision = this.manifestRevision;
     try {
       const result = await this.call<OpfsManifestReply>(req, transfer);
@@ -218,6 +218,14 @@ class OpfsWorkerClient {
     });
   }
 
+  async reclaimGeneration(dirName: string): Promise<void> {
+    try {
+      await this.call<void>({ kind: 'reclaimGeneration', dirName });
+    } catch (error) {
+      console.warn('[OPFS Cache] released generation cleanup failed:', error);
+    }
+  }
+
   async clearAll(): Promise<void> {
     if (!isOpfsAvailable()) return;
     await this.requestManifest({ kind: 'clearAll' });
@@ -303,7 +311,7 @@ export function readOpfsSnapshotFiles(entry: OpfsManifestEntry): RetainedOpfsRea
           ready(release);
           acquired();
         }),
-      ).catch(reject);
+      ).then(() => client.reclaimGeneration(entry.dirName), reject);
     })).catch(error => {
       console.warn('[OPFS Cache] generation retention failed:', error);
       ready(null);

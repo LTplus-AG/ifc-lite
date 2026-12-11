@@ -3,16 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Pre-preflight OPFS instant re-open path for primary local IFC loads.
- *
- * Runs before `localAdmission.preflight()` and `acquireFileBuffer(file)`.
- * - Warm hit: starts pipelined OPFS worker `SyncAccessHandle` reads IMMEDIATELY
- *   in parallel with the header check, skipping the full-file read and WASM parse.
- * - Verifies `headHash` (or 160 KB spread sample if mtime changed), adopts the
- *   GPU snapshot (flat + compact pages + LOD1 + instanced shards) onto the
- *   pre-warmed WebGPU renderer, restores zero-copy metadata + cached georef
- *   facts + cached symbolic overlays (`IfcGrid`/`IfcAnnotation`), and schedules
- *   lazy full SHA-256 confirmation off the critical path.
+ * OPFS instant reopen for primary local IFC loads. A warm hit reads the snapshot
+ * in parallel with the header check and skips the full source read and WASM parse.
+ * It restores the GPU scene and cached metadata, with full SHA-256 confirmation
+ * deferred. Replacements share preflight with the normal load.
  */
 
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
@@ -94,14 +88,14 @@ function policyNeedsQuantized(storedPolicy: string): boolean {
 }
 
 /**
- * Fast pre-preflight OPFS re-open handler registered into `opfsReopenBridge`.
+ * Fast OPFS reopen handler registered into `opfsReopenBridge`.
  * Returns `'served'` on instant hit, `'stale'` if superseded, or `'miss'` to
  * fall back cleanly to normal preflight + cold load.
  */
 export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promise<'served' | 'stale' | 'miss'> {
   const {
     file, target, modelId, fileSizeMB, options, totalStartTime, wasHidden, isResourceRetryLoad,
-    isStale, trace, beginLoad, setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi,
+    isStale, trace, preflightReplacement, beginLoad, setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi,
     revalidateServedCacheHit, watchLoadSupersession,
   } = params;
 
@@ -180,8 +174,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return 'miss';
     }
 
-    // Read, decode, and policy-validate gpu.bin, meta.bin, and source.bin BEFORE calling
-    // beginLoad(true) so a miss or corrupt/incomplete snapshot never wipes the previously open primary model.
+    // Read and validate every snapshot section before admitting the replacement.
     const stream = retainedRead ??= readOpfsSnapshotFiles(entry);
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
@@ -250,10 +243,13 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
 
     const rendererChanged = () => getGlobalRenderer() !== renderer
       || renderer.getGPUDevice() !== device || renderer.getPipeline() !== pipeline;
+    const current = useViewerStore.getState();
+    if (rendererChanged() || current.editEnabled) return 'miss';
+    // A failed GPU commit can fall back only after the ordinary preflight has admitted the replacement.
+    if ((current.models.size || current.ifcDataStore || current.geometryResult) && !await preflightReplacement()) return 'miss';
+    if (isStale()) return 'stale';
     if (rendererChanged() || useViewerStore.getState().editEnabled) return 'miss';
 
-    // Admission may throw and leave the current model open. Only publish the validated replacement's
-    // visibility index after that guard has accepted it, and wait for the viewport before drawing.
     try { beginLoad(true); } catch (err) { beginLoadThrew = true; throw err; }
     if (isStale()) return 'stale';
     const supply = instancedShardSupplyToken(modelId);

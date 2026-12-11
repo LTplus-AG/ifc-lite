@@ -1,0 +1,8 @@
+diff --git a/apps/viewer/src/components/viewer/drawing/drawMarkupAnnotations2D.ts b/apps/viewer/src/components/viewer/drawing/drawMarkupAnnotations2D.ts
+--- a/apps/viewer/src/components/viewer/drawing/drawMarkupAnnotations2D.ts
++++ b/apps/viewer/src/components/viewer/drawing/drawMarkupAnnotations2D.ts
+@@ -41,3 +41,3 @@
+   return {
+-    drawingToScreenX: (x) => x,
++    drawingToScreenX: (x) => mapping.toScreen({ x, y: 0 }).x,
+     drawingToScreenY: (y) => mapping.toScreen({ x: 0, y }).y,

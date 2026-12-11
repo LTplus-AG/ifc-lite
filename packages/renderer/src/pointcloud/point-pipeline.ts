@@ -23,6 +23,7 @@
  */
 
 import { EXTRA_CLIP_BYTES } from '../extra-clip-planes.js';
+import { rasterSceneShader } from '../shaders/color-transfer.wgsl.js';
 import { pointShaderSource } from './point-shader.wgsl.js';
 
 /**
@@ -72,7 +73,7 @@ export class PointRenderPipeline {
       bindGroupLayouts: [this.bindGroupLayout],
     });
 
-    const shader = device.createShaderModule({ code: pointShaderSource });
+    const shader = device.createShaderModule({ code: rasterSceneShader(pointShaderSource, colorFormat) });
 
     this.pipeline = device.createRenderPipeline({
       layout,

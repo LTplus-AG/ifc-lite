@@ -1368,7 +1368,7 @@ export class Scene {
     if (device && !this.instanceSuppression.has(expressId)) {
       // Must set the flag while the occurrence locations are still in the map.
       this.instancedHidden.add(expressId);
-      this.writeInstanceFlags(device, expressId);
+      this.writeInstanceFlags(device, expressId, false, true);
     }
     // Also with no device, where no flag write ran: the CPU record must carry the tombstone (#10639).
     tombstoneInstanceRecords(this.instancedTemplateCpu, occurrences);
@@ -2865,7 +2865,7 @@ export class Scene {
    * occurrences (`scene-gpu-instancing.ts`). Call before geometry streams in; refused while templates exist.
    */
   setGpuInstancing(enabled: boolean, minOccurrences?: number): boolean { return this.instancePool.setEnabled(enabled, this.instancedEntityMap.size > 0 || this.liveInstancedTemplates.length > 0, minOccurrences); }
-  getInstancingStats(): GpuInstancingStats & { occurrences: number; templates: number } { return { ...this.instancePool.stats(), occurrences: this.liveInstancedTemplates.reduce((n, t) => n + t.instanceCount, 0), templates: this.liveInstancedTemplates.length }; }
+  getInstancingStats(): GpuInstancingStats & { occurrences: number; templates: number } { return { ...this.instancePool.stats(), occurrences: [...this.instancedEntityMap.values()].reduce((n, occurrences) => n + occurrences.length, 0), templates: this.liveInstancedTemplates.length }; }
   /** GPU pool: keep the hovered entity's occurrences past the contribution cull (hover outline). */
   setGpuPoolHover(id: number | null, model?: number): void { this.instancePool.setHover(id === null ? undefined : this.instancedEntityMap.get(id), (loc) => model === undefined || this.instancedTemplates[loc.templateIndex]?.modelIndex === model); }
 
@@ -2876,7 +2876,7 @@ export class Scene {
   gpuInstancePoolEnabled(): boolean { return this.instancePool.enabled && this.instancePool.pool !== null; }
 
   /** Device recovery: rebuild the pool on the replacement device (`SceneInstancePool.rebuild`). */
-  dropGpuInstancePool(): void { this.instancePool.disable(); } // the per-template path from here on
+  dropGpuInstancePool(): void { this.instancePool.disable(); this.instancedVisibilityDirty = true; this.instancedHidden.clear(); } // the per-template path from here on
   rebuildGpuInstancePool(device: GPUDevice, radiiBySlot: ReadonlyMap<number, Float32Array>): void {
     this.instancePool.rebuild(device, this.instancedTemplates, this.instancedTemplateCpu, this.instancedEntityMap, radiiBySlot);
     this.instancedVisibilityDirty = true;
@@ -3050,7 +3050,8 @@ export class Scene {
     }
     this.instancedDevice = device; this.bumpPickGeometryRevision(); // cached for per-instance selection/overlay writeBuffer
     const prepared = prepareInstancedRender(shard);
-    if (this.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) engageGpuInstancePool(this as unknown as PoolEngageHost, device); // a requested pool crossed its threshold
+    const host = this as unknown as PoolEngageHost;
+    if (this.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) engageGpuInstancePool(host, device); // a requested pool crossed its threshold
     // Selected ids whose occurrences arrived in THIS shard (selection recorded
     // before the shard streamed in) — their flags are written after upload.
     const lateSelectedEids = new Set<number>();
@@ -3059,13 +3060,14 @@ export class Scene {
     // catch-up cannot cover this — a shard-only streaming event never moves the
     // geometry counter it keys on.
     const lateOverriddenEids = new Set<number>();
-    const late = { selected: lateSelectedEids, overridden: lateOverriddenEids }, host = this as unknown as InstanceUploadHost;
+    const late = { selected: lateSelectedEids, overridden: lateOverriddenEids };
     // Keyed records (global instance plan) join one model-wide slot per key; the rest upload one template each.
     // Keyed slots and the GPU instance pool are separate opt-ins; with the pool on, records upload as before.
     const keyedEligible = !!shard.templateKeys && !this.instancePool.enabled && this.modelTranslations.get(modelIndex).every((v) => v === 0) && !this.modelTranslations.getYaw(modelIndex);
     const routed = this.keyedInstancing.route(shard, prepared, modelIndex, keyedEligible);
     const previousSize = this.instancedEntityMap.size;
     sceneCodecDevices.set(this, device); const batch = this.instancePool.enabled ? undefined : getGpuCodecFor(device)?.inst(device, createStaticGpuBuffer, createInstancedRteDeltaStream);
+    if (batch) this.instancePool.trackUpload(batch);
     try {
       for (const keyed of routed.keyed) this.keyedInstancing.append(host, device, keyed, modelIndex, late, batch);
       for (const t of routed.plain) uploadInstancedTemplate(host, device, t, modelIndex, late, batch);
@@ -3258,20 +3260,21 @@ export class Scene {
     ) {
       return;
     }
-    this.instancedVisibilityDirty = false;
+    const refresh = this.instancedVisibilityDirty; this.instancedVisibilityDirty = false;
     this.lastInstancedVisibilityVersion = visibilityVersion;
-    if (this.instancePool.pool) { this.instancePool.applyVisibility(this.instancedEntityMap, hiddenIds, isolatedIds, this.instancedTemplates, this.snapshots.directHiddenModelIndices()); return; }
+    const pooled = this.instancePool.pool !== null;
+    if (pooled) this.instancePool.applyVisibility(this.instancedEntityMap, hiddenIds, isolatedIds, this.instancedTemplates, this.snapshots.directHiddenModelIndices());
     const next = new Set<number>();
     for (const eid of this.instancedEntityMap.keys()) if (!isEntityVisible(eid, hiddenIds, isolatedIds)) next.add(eid);
     // Fast-path: unchanged hidden set → nothing to write.
-    if (entityIdSetsEqual(next, this.instancedHidden)) return;
+    if (!refresh && entityIdSetsEqual(next, this.instancedHidden)) return;
     const prev = this.instancedHidden;
     this.instancedHidden = next;
     for (const eid of prev) {
-      if (!next.has(eid)) this.writeInstanceFlags(device, eid);
+      if (!next.has(eid)) this.writeInstanceFlags(device, eid, pooled);
     }
     for (const eid of next) {
-      if (!prev.has(eid)) this.writeInstanceFlags(device, eid);
+      if (refresh || !prev.has(eid)) this.writeInstanceFlags(device, eid, pooled);
     }
   }
 
@@ -3383,13 +3386,15 @@ export class Scene {
    *  (shares one u32 lane at INSTANCE_FLAGS_OFFSET, so both bits are folded here).
    *  #4382: for the item-filtered eid, selected narrows per-occurrence to
    *  `loc.itemId === instancedSelectedItemId` instead of one shared word. */
-  private writeInstanceFlags(device: GPUDevice, eid: number): void {
+  private writeInstanceFlags(device: GPUDevice, eid: number, directOnly = false, tombstone = false): void {
     const locs = this.instancedEntityMap.get(eid);
     if (!locs) return;
-    const hiddenBit = this.instancedHidden.has(eid) || this.instanceSuppression.has(eid) ? INSTANCE_FLAG_HIDDEN : 0;
+    const suppressed = tombstone || this.instanceSuppression.has(eid);
     const eidSelected = this.instancedSelected.has(eid);
     const itemRestricted = eidSelected && eid === this.instancedSelectedItemExpressId;
     for (const loc of locs) {
+      const hiddenBit = suppressed || (!(this.instancePool.pool && (loc.poolIndex ?? -1) >= 0) && this.instancedHidden.has(eid)) ? INSTANCE_FLAG_HIDDEN : 0;
+      if (directOnly && (loc.poolIndex ?? -1) >= 0) continue;
       const selectedBit = itemRestricted
         ? (loc.itemId === this.instancedSelectedItemId ? INSTANCE_FLAG_SELECTED : 0)
         : (eidSelected ? INSTANCE_FLAG_SELECTED : 0);

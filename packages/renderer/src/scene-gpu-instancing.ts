@@ -61,6 +61,7 @@ export class SceneInstancePool {
   private hiddenModelPool = new Map<number, number>(); // poolIndex -> expressId hidden via direct snapshot model hide
   private isolated = new Set<number>();
   /** Pool occurrence count when the sets above were applied (late shards need re-application). */
+  private pendingUploads = 0;
   private appliedRegistrations = 0;
   /** Pool indices carrying the HOVER bit. */
   private hovered: number[] = [];
@@ -72,13 +73,14 @@ export class SceneInstancePool {
    * off would discard the records it owns, so changes are refused while templates exist.
    */
   setEnabled(enabled: boolean, hasTemplates: boolean, minOccurrences = GPU_INSTANCING_MIN_OCCURRENCES): boolean {
+    minOccurrences = Number.isFinite(minOccurrences) ? Math.max(0, minOccurrences) : GPU_INSTANCING_MIN_OCCURRENCES;
     if (enabled === this.requested && minOccurrences === this.minOccurrences) return true;
     if (hasTemplates) {
       console.warn('[Scene] GPU-driven instancing can only change before instanced geometry loads; ignoring setGpuInstancing(' + enabled + ')');
       return false;
     }
     this.requested = enabled;
-    this.minOccurrences = Math.max(0, minOccurrences);
+    this.minOccurrences = minOccurrences;
     this.reset(); // an emptied pool must not outlive the switch
     return true;
   }
@@ -90,7 +92,15 @@ export class SceneInstancePool {
    */
   wantsEngage(incoming: number): boolean {
     this.seen += incoming;
-    return this.requested && !this.on && !this.blocked && this.seen >= this.minOccurrences;
+    return this.requested && !this.on && !this.blocked && this.pendingUploads === 0 && this.seen >= this.minOccurrences;
+  }
+
+  /** GPU rejection recovery must finish before a template can share its buffers. */
+  trackUpload(batch: Pick<import('./gpu-codec-loader.js').InstancedUploadBatch, 'onGpuConfirmed' | 'onGpuRejected' | 'onSubmitFailed'>): void {
+    this.pendingUploads++;
+    const settle = () => { this.pendingUploads--; };
+    // Registered first, so reverse-order rejection and submit failure run recovery before settling.
+    batch.onGpuConfirmed.push(settle); batch.onGpuRejected.push(settle); batch.onSubmitFailed.push(settle);
   }
 
   /** The load would not fit the pool: stay on the per-template path, which draws every template, until a clear. */

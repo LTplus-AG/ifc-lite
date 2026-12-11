@@ -14,6 +14,7 @@ import { GpuInstancePool } from './gpu-instance-pool.js';
 import { DrawGroups } from './gpu-instance-groups.js';
 import { SceneInstancePool } from './scene-gpu-instancing.js';
 import { POOL_STATE_HIDDEN, POOL_STATE_SELECTED, POOL_STATE_USER_HIDDEN } from './gpu-instance-cull.js';
+import { INSTANCE_FLAGS_OFFSET, INSTANCE_FLAG_HIDDEN } from './instanced-render.js';
 import type { InstancedOccurrence } from './scene-instance-types.js';
 
 /** Pool capacity step (`POOL_CAPACITY_STEP` in gpu-instance-groups.ts); a literal so the test loads against main for the revert oracle; keep it equal to the source constant. */
@@ -180,6 +181,34 @@ describe('adaptive GPU instance pool', () => {
     assert.equal(overflow!.poolGroup, undefined);
     assert.notEqual(overflow!.instanceBuffer, pooled!.instanceBuffer);
     assert.ok(overflow!.rteDeltas.scratch.length > 0);
+    const cpu = (scene as unknown as { instancedTemplateCpu: { instanceData: ArrayBuffer }[] }).instancedTemplateCpu[1]!;
+    const directHidden = () => new DataView(cpu.instanceData).getUint32(INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FLAG_HIDDEN;
+    scene.setInstancedVisibility(new Set([200]), null);
+    assert.equal(directHidden(), INSTANCE_FLAG_HIDDEN);
+    scene.setInstancedVisibility(null, new Set([100]));
+    assert.equal(directHidden(), INSTANCE_FLAG_HIDDEN);
+    scene.setInstancedVisibility(null, null);
+    assert.equal(directHidden(), 0);
+    assert.equal(scene.getInstancingStats().occurrences, 8);
+    scene.removeMeshesForEntity(200);
+    assert.equal(scene.getInstancingStats().occurrences, 7);
+  });
+
+  it('uses the default threshold for a non-finite override (#13106)', () => {
+    const pool = new SceneInstancePool();
+    pool.setEnabled(true, false, NaN);
+    assert.equal(pool.wantsEngage(16_383), false);
+    assert.equal(pool.wantsEngage(1), true);
+  });
+
+  it('defers engagement until the pending upload recovery scope settles (#13106)', () => {
+    const pool = new SceneInstancePool();
+    pool.setEnabled(true, false, 2);
+    const batch: Record<"onGpuConfirmed" | "onGpuRejected" | "onSubmitFailed", Array<() => void>> = { onGpuConfirmed: [], onGpuRejected: [], onSubmitFailed: [] };
+    pool.trackUpload(batch);
+    assert.equal(pool.wantsEngage(2), false);
+    for (const recover of batch.onGpuRejected) recover();
+    assert.equal(pool.wantsEngage(0), true);
   });
 
   it('counts live occurrences: a removed model no longer counts toward the threshold', () => {

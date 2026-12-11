@@ -1,0 +1,116 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  decodeIfcgGeoidGrid,
+  encodeIfcgGeoidGrid,
+  resolveTransformOperation,
+} from './index.js';
+
+async function sampleSwissGeoidGrid() {
+  return encodeIfcgGeoidGrid(
+    {
+      grid_id: 'chgeo2004-zurich-sample',
+      source_vertical_crs: 'EPSG:3855',
+      target_vertical_crs: 'EPSG:5728',
+      bounds: [8.0, 47.0, 9.0, 48.0],
+      cols: 3,
+      rows: 3,
+      nodata: -9999,
+      accuracy_metres: 0.03,
+      attribution: 'Synthetic test shift grid',
+    },
+    // Row 0 (south, lat=47): 1.0, 2.0, 3.0
+    // Row 1 (mid,   lat=47.5): 2.0, 3.0, 4.0
+    // Row 2 (north, lat=48): 3.0, 4.0, -9999 (nodata in NE corner)
+    [1.0, 2.0, 3.0, 2.0, 3.0, 4.0, 3.0, 4.0, -9999.0],
+  );
+}
+
+describe('IFCG vertical datum shift grids', () => {
+  it('round-trips, bilinearly interpolates, and refuses nodata or tampered SHA-256', async () => {
+    const { bytes, sha256 } = await sampleSwissGeoidGrid();
+    const grid = await decodeIfcgGeoidGrid(bytes, sha256);
+    assert.equal(grid.sha256, sha256);
+    const mid = grid.evaluate(8.25, 47.25);
+    assert.ok(mid !== null && Math.abs(mid - 2.0) < 1e-6);
+    assert.equal(grid.evaluate(8.75, 47.75), null);
+    assert.equal(grid.evaluate(7.5, 47.5), null);
+    const tampered = new Uint8Array(bytes);
+    tampered[tampered.byteLength - 1] = (tampered[tampered.byteLength - 1] ?? 0) ^ 0xff;
+    await assert.rejects(decodeIfcgGeoidGrid(tampered, sha256), /SHA-256/);
+
+    // Subarray view (non-zero byteOffset / smaller byteLength) hashes only the slice.
+    const padded = new Uint8Array(bytes.byteLength + 16);
+    padded.set(bytes, 7);
+    const subView = padded.subarray(7, 7 + bytes.byteLength);
+    const decodedSlice = await decodeIfcgGeoidGrid(subView, sha256);
+    assert.equal(decodedSlice.sha256, sha256);
+  });
+
+  it('refuses verticalGrid with malformed non-hex or wrong-length sha256', async () => {
+    const { bytes, sha256 } = await sampleSwissGeoidGrid();
+    const grid = await decodeIfcgGeoidGrid(bytes, sha256);
+    for (const badSha of ['z'.repeat(64), `${sha256}0`, sha256.slice(0, 63)]) {
+      const refused = await resolveTransformOperation({
+        source: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:3855', unitToMetres: 1 } },
+        target: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:5728', unitToMetres: 1 } },
+        requestedToleranceMetres: 0.05,
+        verticalGrid: { ...grid, sha256: badSha },
+      });
+      assert.deepEqual(refused, { kind: 'refused', reason: 'vertical-mismatch' });
+    }
+  });
+
+  it('resolves strict vertical datum conversion forward and reverse with pinned grid digests', async () => {
+    const { bytes, sha256 } = await sampleSwissGeoidGrid();
+    const grid = await decodeIfcgGeoidGrid(bytes, sha256);
+
+    const refused = await resolveTransformOperation({
+      source: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:3855', unitToMetres: 1 } },
+      target: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:5728', unitToMetres: 1 } },
+      requestedToleranceMetres: 0.05,
+    });
+    assert.deepEqual(refused, { kind: 'refused', reason: 'vertical-mismatch' });
+
+    const forward = await resolveTransformOperation({
+      source: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:3855', unitToMetres: 1 } },
+      target: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:5728', unitToMetres: 1 } },
+      requestedToleranceMetres: 0.05,
+      verticalGrid: grid,
+    });
+    assert.equal(forward.kind, 'supported');
+    if (forward.kind !== 'supported') return;
+    assert.equal(forward.operation.verticalStatus, 'grid-converted');
+    assert.deepEqual(forward.operation.provenance.gridDigests, [sha256]);
+    assert.equal(forward.operation.outputHeightReference.datum, 'EPSG:5728');
+    assert.equal(forward.operation.trustedForAnalysis, true);
+
+    const fwdPt = forward.transform([2683000, 1247000, 410.0]);
+    assert.ok(fwdPt !== null && fwdPt[2] !== undefined);
+    assert.ok(fwdPt[2] > 412.0 && fwdPt[2] < 413.5);
+
+    const reverse = await resolveTransformOperation({
+      source: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:5728', unitToMetres: 1 } },
+      target: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:3855', unitToMetres: 1 } },
+      requestedToleranceMetres: 0.05,
+      verticalGrid: grid,
+    });
+    assert.equal(reverse.kind, 'supported');
+    if (reverse.kind !== 'supported') return;
+    const roundTrip = reverse.transform([fwdPt[0], fwdPt[1], fwdPt[2]]);
+    assert.ok(roundTrip !== null && roundTrip[2] !== undefined);
+    assert.ok(Math.abs(roundTrip[2] - 410.0) < 1e-5);
+
+    const tooTight = await resolveTransformOperation({
+      source: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:3855', unitToMetres: 1 } },
+      target: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:5728', unitToMetres: 1 } },
+      requestedToleranceMetres: 0.01,
+      verticalGrid: grid,
+    });
+    assert.deepEqual(tooTight, { kind: 'refused', reason: 'accuracy-unestablished' });
+  });
+});

@@ -347,13 +347,24 @@ const gate = aggregate.steps?.find((s) => s.name === 'Gate on dependencies')?.ru
 
 const allSuccess = Object.fromEntries(needs.map((id) => [id, 'success']));
 
+/**
+ * The gate uses `declare -A`, which bash 3.2 (macOS's /bin/bash) rejects. Under
+ * plain `bash -c` that error was swallowed, the map stayed empty and every probe
+ * passed, so the suite failed as if test.yml had drifted (#13318). Refuse up front.
+ */
+const BASH_MAJOR = Number(spawnSync('bash', ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout.trim());
+if (!(BASH_MAJOR >= 4)) {
+  throw new Error(`fail-fast-jobs.test.ts needs bash >= 4 on PATH (the gate uses declare -A); found bash ${BASH_MAJOR || 'unknown'}`);
+}
+
 /** Executes the aggregate's Gate step with supplied dependency outcomes (`true` = exit 0). */
 function runGate(results: Record<string, string>, outputs: Record<string, string> = {}): boolean {
   const rendered = gate
     .replace(/\$\{\{\s*needs\.([a-z0-9-]+)\.result\s*\}\}/g, (_, id: string) => results[id] ?? 'success')
     .replace(/\$\{\{\s*needs\.([a-z0-9-]+)\.outputs\.([a-z0-9_-]+)\s*\}\}/g, (_, id: string, key: string) => outputs[`${id}.${key}`] ?? 'false');
   if (/\$\{\{/.test(rendered)) throw new Error(`unrendered template in gate step:\n${rendered}`);
-  const res = spawnSync('bash', ['-c', rendered], {
+  // GitHub's `shell: bash` flags, so a failing command fails the step here too.
+  const res = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', rendered], {
     encoding: 'utf8',
     env: { ...process.env, GITHUB_STEP_SUMMARY: '/dev/null' },
   });

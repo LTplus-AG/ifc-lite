@@ -65,28 +65,15 @@ export async function catalogPairKeysUnique(catalog: ClashCatalog, signal?: Abor
  * order, yielding every <= 2 ms so viewport orbit and Cancel stay responsive.
  */
 export async function reducePageFindings(
-  catalog: ClashCatalog,
-  rule: ClashRule,
-  pageFindings: RawFinding[],
-  refCache: Array<ClashElementRef | undefined>,
-  seen: Map<string | number, number>,
-  useNumericKey: boolean,
-  ruleStride: number,
-  clashes: Clash[],
-  signal?: AbortSignal,
+  catalog: ClashCatalog, rule: ClashRule, pageFindings: RawFinding[],
+  refCache: Array<ClashElementRef | undefined>, seen: Map<string | number, number>,
+  useNumericKey: boolean, ruleStride: number, clashes: Clash[], signal?: AbortSignal,
 ): Promise<void> {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   pageFindings.sort((x, y) => x.origIdx - y.origIdx);
   let sliceStart = performance.now();
   const count = catalog.count;
-  const getRef = (idx: number): ClashElementRef => {
-    let r = refCache[idx];
-    if (!r) {
-      r = catalogElementRef(catalog, idx);
-      refCache[idx] = r;
-    }
-    return r;
-  };
+  const getRef = (idx: number): ClashElementRef => (refCache[idx] ??= catalogElementRef(catalog, idx));
 
   for (let i = 0; i < pageFindings.length; i += 1) {
     if ((i & 511) === 0 && performance.now() - sliceStart >= REDUCE_SLICE_MS) {
@@ -98,14 +85,12 @@ export async function reducePageFindings(
     const id = catalogClashPairId(rule.id, pairKeyForCatalog(catalog, f.a), pairKeyForCatalog(catalog, f.b));
     let dedupKey: string | number = id;
     if (useNumericKey) {
-      const lo = f.a < f.b ? f.a : f.b;
-      const hi = f.a < f.b ? f.b : f.a;
+      const lo = f.a < f.b ? f.a : f.b, hi = f.a < f.b ? f.b : f.a;
       dedupKey = ruleStride + lo * count + hi;
     }
     const existing = seen.get(dedupKey);
     if (existing !== undefined && !mostSevere(f.status, f.distance, clashes[existing])) continue;
-    const refA = getRef(f.a);
-    const refB = getRef(f.b);
+    const refA = getRef(f.a), refB = getRef(f.b);
     const record: Clash = {
       id, a: refA, b: refB, rule: rule.id, status: f.status, distance: f.distance,
       distanceKind: f.distanceKind,
@@ -118,12 +103,7 @@ export async function reducePageFindings(
   }
 }
 
-export interface ResolvedRuleGroup {
-  groupA: Uint32Array;
-  groupB: Uint32Array | null;
-  fromA: boolean;
-  fromB: boolean;
-}
+export interface ResolvedRuleGroup { groupA: Uint32Array; groupB: Uint32Array | null; fromA: boolean; fromB: boolean; }
 
 /** Resolve rules and per-rule index groups time-sliced (zero 130k stub allocation for static rules). */
 export async function resolveCatalogRuleGroups(
@@ -145,18 +125,13 @@ export async function resolveCatalogRuleGroups(
       stubs[i] = { model: catalog.modelIds[catalog.modelIdx[i]], key: catalog.keys[i], ref: catalog.refs[i], tag: catalog.tags[i] };
     }
     rules = rulesOrBuild(stubs);
-  } else {
-    rules = rulesOrBuild;
-  }
+  } else rules = rulesOrBuild;
 
   const ruleGroups: ResolvedRuleGroup[] = [];
   const cursor = { model: '', key: '', ref: 0, tag: '' };
   for (const rule of rules) {
-    const membersA = clashMemberSet(rule.membersA);
-    const membersB = clashMemberSet(rule.membersB);
-    const hasB = rule.b !== undefined || rule.membersB !== undefined;
-    const gA: number[] = [];
-    const gB: number[] | null = hasB ? [] : null;
+    const membersA = clashMemberSet(rule.membersA), membersB = clashMemberSet(rule.membersB);
+    const gA: number[] = [], gB: number[] | null = rule.b !== undefined || rule.membersB !== undefined ? [] : null;
     let sliceStart = performance.now();
     for (let i = 0; i < catalog.count; i += 1) {
       if ((i & 4095) === 0 && performance.now() - sliceStart >= REDUCE_SLICE_MS) {
@@ -164,19 +139,12 @@ export async function resolveCatalogRuleGroups(
         if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
         sliceStart = performance.now();
       }
-      cursor.model = catalog.modelIds[catalog.modelIdx[i]];
-      cursor.key = catalog.keys[i];
-      cursor.ref = catalog.refs[i];
-      cursor.tag = catalog.tags[i];
+      cursor.model = catalog.modelIds[catalog.modelIdx[i]]; cursor.key = catalog.keys[i];
+      cursor.ref = catalog.refs[i]; cursor.tag = catalog.tags[i];
       if (inClashSet(cursor, rule.a, membersA)) gA.push(i);
       if (gB && inClashSet(cursor, rule.b ?? '', membersB)) gB.push(i);
     }
-    ruleGroups.push({
-      groupA: Uint32Array.from(gA),
-      groupB: gB ? Uint32Array.from(gB) : null,
-      fromA: Boolean(membersA),
-      fromB: Boolean(membersB),
-    });
+    ruleGroups.push({ groupA: Uint32Array.from(gA), groupB: gB ? Uint32Array.from(gB) : null, fromA: Boolean(membersA), fromB: Boolean(membersB) });
   }
   return { rules, ruleGroups };
 }

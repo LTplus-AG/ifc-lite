@@ -8,12 +8,12 @@
  * (<= 2 ms/slice) chunk buffer packing for {@link runClashWithWorkers}.
  */
 
-import type { CompactDecodeArena } from '@ifc-lite/geometry/compact-shell';
+import { decodeCompactPositionsIndicesInto, type CompactDecodeArena } from '@ifc-lite/geometry/compact-shell';
 import { yieldSlice } from './clash-catalog';
 import {
   appendFlatElementToArena,
   computeExactElementAabb,
-  type ClashCatalog,
+  type ClashCatalog, type FlatPartRef,
 } from './clash-catalog-geom';
 import {
   MAX_SINGLE_PAIR_BYTES,
@@ -79,36 +79,19 @@ export class ChunkBufferPool {
   clear(): void { this.buffers.length = 0; }
 }
 
-export interface ChunkBufferPools {
-  readonly pos: ChunkBufferPool;
-  readonly idx: ChunkBufferPool;
-}
-
-export interface ChunkSpec {
-  readonly pairsA: number[];
-  readonly pairsB: number[];
-  readonly origIdxs: number[];
-  readonly estimatedBytes: number;
-  readonly oversized: boolean;
-}
-
-export interface PartitionedPage {
-  readonly chunks: ChunkSpec[];
-  readonly excludedExactExamined: number;
-}
+export interface ChunkBufferPools { readonly pos: ChunkBufferPool; readonly idx: ChunkBufferPool; }
+export interface ChunkSpec { readonly pairsA: number[]; readonly pairsB: number[]; readonly origIdxs: number[]; readonly estimatedBytes: number; readonly oversized: boolean; }
+export interface PartitionedPage { readonly chunks: ChunkSpec[]; readonly excludedExactExamined: number; }
+const LARGE_FLAT_TRIS = 65_536;
+const SLICE_COPY_STRIDE = 196_608;
 
 export function packPrototypes(catalog: ClashCatalog): PackedPrototypes | null {
   const n = catalog.prototypes.length;
   if (n === 0) return null;
   let totalPos = 0, totalIdx = 0;
-  for (let i = 0; i < n; i += 1) {
-    totalPos += catalog.prototypes[i].positions.length;
-    totalIdx += catalog.prototypes[i].indices.length;
-  }
-  const positions = new Float32Array(totalPos);
-  const posRanges = new Uint32Array(n * 2);
-  const indices = new Uint32Array(totalIdx);
-  const idxRanges = new Uint32Array(n * 2);
+  for (let i = 0; i < n; i += 1) { totalPos += catalog.prototypes[i].positions.length; totalIdx += catalog.prototypes[i].indices.length; }
+  const positions = new Float32Array(totalPos), posRanges = new Uint32Array(n * 2);
+  const indices = new Uint32Array(totalIdx), idxRanges = new Uint32Array(n * 2);
   let pCur = 0, iCur = 0;
   for (let i = 0; i < n; i += 1) {
     const p = catalog.prototypes[i];
@@ -259,38 +242,97 @@ export async function partitionPageIntoChunks(
   return { chunks, excludedExactExamined };
 }
 
-/** Time-sliced chunk geometry packer with optional ArrayBuffer ping-pong reuse. */
+async function appendFlatElementToArenaSliced(
+  parts: readonly FlatPartRef[], arena: CompactDecodeArena, signal?: AbortSignal,
+): Promise<{ posStart: number; posLen: number; idxStart: number; idxLen: number }> {
+  const posStart = arena.posLen, idxStart = arena.idxLen;
+  let vertBase = 0, sliceStart = performance.now();
+  const maybeYield = async () => {
+    if (performance.now() - sliceStart < PACK_SLICE_MS) return;
+    await yieldSlice();
+    if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+    sliceStart = performance.now();
+  };
+  for (let p = 0; p < parts.length; p += 1) {
+    await maybeYield();
+    const { mesh, placedOrigin } = parts[p];
+    if (mesh.compact) {
+      vertBase += decodeCompactPositionsIndicesInto(mesh.compact, mesh.compact.origin ?? ([0, 0, 0] as const), placedOrigin, arena, vertBase);
+      continue;
+    }
+    const srcPos = mesh.positions, srcIdx = mesh.indices;
+    const posCount = Math.floor(srcPos.length / 3) * 3, idxCount = Math.floor(srcIdx.length / 3) * 3;
+    if (posCount === 0 || idxCount === 0) continue;
+    if (arena.positions.length < arena.posLen + posCount) {
+      const next = new Float32Array(Math.max(arena.posLen + posCount, arena.positions.length * 2, 65536));
+      if (arena.posLen > 0) next.set(arena.positions.subarray(0, arena.posLen));
+      arena.positions = next;
+    }
+    if (arena.indices.length < arena.idxLen + idxCount) {
+      const next = new Uint32Array(Math.max(arena.idxLen + idxCount, arena.indices.length * 2, 65536));
+      if (arena.idxLen > 0) next.set(arena.indices.subarray(0, arena.idxLen));
+      arena.indices = next;
+    }
+    const pOff = arena.posLen, iOff = arena.idxLen;
+    const ox = placedOrigin[0], oy = placedOrigin[1], oz = placedOrigin[2];
+    const hasOrigin = ox !== 0 || oy !== 0 || oz !== 0;
+    for (let s = 0; s < posCount; s += SLICE_COPY_STRIDE) {
+      if (s > 0) await maybeYield();
+      const end = Math.min(posCount, s + SLICE_COPY_STRIDE);
+      if (!hasOrigin) arena.positions.set(srcPos.subarray(s, end), pOff + s);
+      else for (let i = s; i < end; i += 3) {
+        arena.positions[pOff + i] = srcPos[i] + ox; arena.positions[pOff + i + 1] = srcPos[i + 1] + oy; arena.positions[pOff + i + 2] = srcPos[i + 2] + oz;
+      }
+    }
+    for (let s = 0; s < idxCount; s += SLICE_COPY_STRIDE) {
+      if (s > 0) await maybeYield();
+      const end = Math.min(idxCount, s + SLICE_COPY_STRIDE);
+      if (vertBase === 0) arena.indices.set(srcIdx.subarray(s, end), iOff + s);
+      else for (let i = s; i < end; i += 1) arena.indices[iOff + i] = srcIdx[i] + vertBase;
+    }
+    arena.posLen += posCount; arena.idxLen += idxCount; vertBase += posCount / 3;
+  }
+  return { posStart, posLen: arena.posLen - posStart, idxStart, idxLen: arena.idxLen - idxStart };
+}
+
+async function copyTypedSliced<T extends Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>>(
+  dst: T, src: Float32Array | Uint32Array, len: number, signal?: AbortSignal,
+): Promise<void> {
+  if (len <= SLICE_COPY_STRIDE) { if (len > 0) dst.set(src.subarray(0, len)); return; }
+  let sliceStart = performance.now();
+  for (let s = 0; s < len; s += SLICE_COPY_STRIDE) {
+    if (s > 0 && performance.now() - sliceStart >= PACK_SLICE_MS) {
+      await yieldSlice();
+      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+      sliceStart = performance.now();
+    }
+    dst.set(src.subarray(s, Math.min(len, s + SLICE_COPY_STRIDE)), s);
+  }
+}
+
+/** Time-sliced chunk geometry packer with cooperative oversized decode/copy and ping-pong reuse. */
 export async function packChunkBuffers(
   catalog: ClashCatalog, chunk: ChunkSpec, arena: CompactDecodeArena,
   signal?: AbortSignal, bufferPools?: ChunkBufferPools,
 ) {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-  const localMap = new Map<number, number>();
-  const globalElems: number[] = [];
+  const localMap = new Map<number, number>(), globalElems: number[] = [];
   const pairCount = chunk.pairsA.length;
   const pairA = new Uint32Array(pairCount), pairB = new Uint32Array(pairCount), origPairIdx = new Uint32Array(pairCount);
-
   const intern = (g: number): number => {
     let idx = localMap.get(g);
     if (idx === undefined) { idx = globalElems.length; localMap.set(g, idx); globalElems.push(g); }
     return idx;
   };
-  for (let k = 0; k < pairCount; k += 1) {
-    pairA[k] = intern(chunk.pairsA[k]);
-    pairB[k] = intern(chunk.pairsB[k]);
-    origPairIdx[k] = chunk.origIdxs[k];
-  }
+  for (let k = 0; k < pairCount; k += 1) { pairA[k] = intern(chunk.pairsA[k]); pairB[k] = intern(chunk.pairsB[k]); origPairIdx[k] = chunk.origIdxs[k]; }
 
-  const m = globalElems.length;
-  const elemSlots = new Uint32Array(m);
+  const m = globalElems.length, elemSlots = new Uint32Array(m);
   let flatCount = 0;
   for (let i = 0; i < m; i += 1) if (catalog.kind[globalElems[i]] === 0) flatCount += 1;
-  const flatPosRanges = new Uint32Array(flatCount * 2);
-  const flatIdxRanges = new Uint32Array(flatCount * 2);
+  const flatPosRanges = new Uint32Array(flatCount * 2), flatIdxRanges = new Uint32Array(flatCount * 2);
   const instList: number[] = [];
   arena.posLen = 0; arena.idxLen = 0;
-  let flatSlot = 0;
-  let sliceStart = performance.now();
+  let flatSlot = 0, sliceStart = performance.now();
 
   for (let i = 0; i < m; i += 1) {
     if (performance.now() - sliceStart >= PACK_SLICE_MS) {
@@ -303,7 +345,9 @@ export async function packChunkBuffers(
       elemSlots[i] = flatSlot;
       const parts = catalog.flatParts[g];
       if (parts) {
-        const span = appendFlatElementToArena(parts, arena);
+        const span = chunk.oversized || catalog.approxTris[g] >= LARGE_FLAT_TRIS
+          ? await appendFlatElementToArenaSliced(parts, arena, signal)
+          : appendFlatElementToArena(parts, arena);
         flatPosRanges[flatSlot * 2] = span.posStart; flatPosRanges[flatSlot * 2 + 1] = span.posLen;
         flatIdxRanges[flatSlot * 2] = span.idxStart; flatIdxRanges[flatSlot * 2 + 1] = span.idxLen;
       } else {
@@ -317,38 +361,26 @@ export async function packChunkBuffers(
     }
   }
 
-  let flatPositions: Float32Array<ArrayBuffer>;
-  let flatIndices: Uint32Array<ArrayBuffer>;
-  if (bufferPools && arena.posLen > 0) {
-    flatPositions = new Float32Array(bufferPools.pos.acquire(arena.posLen * 4), 0, arena.posLen);
-    flatPositions.set(arena.positions.subarray(0, arena.posLen));
-  } else {
-    flatPositions = new Float32Array(arena.posLen);
-    if (arena.posLen > 0) flatPositions.set(arena.positions.subarray(0, arena.posLen));
-  }
-  if (bufferPools && arena.idxLen > 0) {
-    flatIndices = new Uint32Array(bufferPools.idx.acquire(arena.idxLen * 4), 0, arena.idxLen);
-    flatIndices.set(arena.indices.subarray(0, arena.idxLen));
-  } else {
-    flatIndices = new Uint32Array(arena.idxLen);
-    if (arena.idxLen > 0) flatIndices.set(arena.indices.subarray(0, arena.idxLen));
+  const flatPositions = bufferPools && arena.posLen > 0
+    ? new Float32Array(bufferPools.pos.acquire(arena.posLen * 4), 0, arena.posLen) : new Float32Array(arena.posLen);
+  const flatIndices = bufferPools && arena.idxLen > 0
+    ? new Uint32Array(bufferPools.idx.acquire(arena.idxLen * 4), 0, arena.idxLen) : new Uint32Array(arena.idxLen);
+  try {
+    await copyTypedSliced(flatPositions, arena.positions, arena.posLen, signal);
+    await copyTypedSliced(flatIndices, arena.indices, arena.idxLen, signal);
+  } catch (err) {
+    if (bufferPools) { bufferPools.pos.release(flatPositions.buffer); bufferPools.idx.release(flatIndices.buffer); }
+    throw err;
   }
 
   const instProtoIds = new Uint32Array(instList.length);
-  const instMat3 = new Float32Array(instList.length * 9);
-  const instOrigins = new Float64Array(instList.length * 3);
+  const instMat3 = new Float32Array(instList.length * 9), instOrigins = new Float64Array(instList.length * 3);
   for (let s = 0; s < instList.length; s += 1) {
     const slot = catalog.instSlotOfElem[instList[s]];
     instProtoIds[s] = catalog.instProtoIds[slot];
     const mSrc = slot * 9, mDst = s * 9, oSrc = slot * 3, oDst = s * 3;
     for (let k = 0; k < 9; k += 1) instMat3[mDst + k] = catalog.instMat3[mSrc + k];
-    instOrigins[oDst] = catalog.instOrigins[oSrc];
-    instOrigins[oDst + 1] = catalog.instOrigins[oSrc + 1];
-    instOrigins[oDst + 2] = catalog.instOrigins[oSrc + 2];
+    instOrigins[oDst] = catalog.instOrigins[oSrc]; instOrigins[oDst + 1] = catalog.instOrigins[oSrc + 1]; instOrigins[oDst + 2] = catalog.instOrigins[oSrc + 2];
   }
-
-  return {
-    flatPositions, flatPosRanges, flatIndices, flatIdxRanges,
-    instProtoIds, instMat3, instOrigins, elemSlots, pairA, pairB, origPairIdx,
-  };
+  return { flatPositions, flatPosRanges, flatIndices, flatIdxRanges, instProtoIds, instMat3, instOrigins, elemSlots, pairA, pairB, origPairIdx };
 }

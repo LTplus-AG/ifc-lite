@@ -3,15 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Multi-worker chunked WASM clash runner for 1 GB+ models.
- *
- * - Runs paged broad phase (`ClashChunkWorker.broadInit/broadNextPage`) off-thread.
- * - Partitions, packs, and reduces findings time-sliced (<= 2 ms/slice via
- *   zero-clamp MessageChannel yields) so the viewport stays locked at 60 FPS
- *   and mid-run Cancel settles in < 100 ms.
- * - Interns `ClashElementRef` per catalog index, uses direct O(1) page-pair
- *   lookups, numeric `seen` keys when pairKeys are unique, and lazy `elementTypes`
- *   to keep peak OS RAM delta strictly under 512 MiB on 1 GB+ models.
+ * Multi-worker chunked WASM clash runner: off-thread paged broad phase, <=2 ms
+ * time-sliced packing/reduction, interned ClashElementRef, numeric dedup, and
+ * prototype-budgeted worker pool keeping peak OS RAM delta under 512 MiB.
  */
 
 import type { CompactDecodeArena } from '@ifc-lite/geometry/compact-shell';
@@ -24,7 +18,7 @@ import { buildClashCatalog, yieldSlice } from './clash-catalog';
 import { createCompactRuleCoverage, type SharedCoverageTable } from './clash-catalog-geom';
 import { ChunkBufferPool, packChunkBuffers, packPrototypes, partitionPageIntoChunks, type ChunkBufferPools } from './clash-chunk-pack';
 import { catalogPairKeysUnique, createLazyElementTypesBuilder, reducePageFindings, resolveCatalogRuleGroups, withoutMembership, type RawFinding } from './clash-page-reduce';
-import { ClashWorkerPool, schedulePageChunks, WORKER_RECYCLE_BYTES, type ClashWorkerHandle } from './clash-worker-pool';
+import { ClashWorkerPool, pickClashWorkerCount, prototypeTableBytes, schedulePageChunks, WORKER_RECYCLE_BYTES, type ClashWorkerHandle } from './clash-worker-pool';
 import type { ClashFederationIdentity } from './federation-identity';
 import type { CompactStepExclusions } from './clash-compact-exclusions';
 
@@ -71,7 +65,9 @@ export async function runClashWithWorkers(opts: {
     && await catalogPairKeysUnique(catalog, signal);
   const rulesMs = +(performance.now() - tRulesStart).toFixed(1);
 
-  const pool = new ClashWorkerPool();
+  const packedProtos = packPrototypes(catalog);
+  const protoBytes = prototypeTableBytes(packedProtos);
+  const pool = new ClashWorkerPool(pickClashWorkerCount(protoBytes), protoBytes);
   const onAbort = () => pool.dispose();
   signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -91,7 +87,6 @@ export async function runClashWithWorkers(opts: {
   try {
     const tPool = performance.now();
     await pool.init(signal);
-    const packedProtos = packPrototypes(catalog);
     await Promise.all(Array.from({ length: pool.workerCount }, (_, i) => pool.getWorker(i).ensurePrototypes(packedProtos)));
     poolInitMs = +(performance.now() - tPool).toFixed(1);
 
@@ -105,6 +100,7 @@ export async function runClashWithWorkers(opts: {
       const coverageEntry = createCompactRuleCoverage(rule.id, sharedTable, groupA, groupB, fromA, fromB, 0);
       ruleCoverage.push(coverageEntry);
       onProgress?.({ phase: 'broad', rule: rule.id, done: 0, total: 0 });
+      if (signal?.aborted || pool.isDisposed()) throw new DOMException('Clash run aborted', 'AbortError');
       if (groupA.length === 0 || (groupB && groupB.length === 0)) continue;
 
       const isClearance = rule.mode === 'clearance';
@@ -159,9 +155,9 @@ export async function runClashWithWorkers(opts: {
         const pageFindings: RawFinding[] = [];
         await schedulePageChunks(
           chunks, pool, !cursorDone,
-          async (chunkIdx) => {
+          async (chunkIdx, pageSignal) => {
             const tPack = performance.now();
-            const packed = await packChunkBuffers(catalog, chunks[chunkIdx], chunkArena, signal, bufferPools);
+            const packed = await packChunkBuffers(catalog, chunks[chunkIdx], chunkArena, pageSignal, bufferPools);
             packMs += performance.now() - tPack;
             return packed;
           },
@@ -234,7 +230,7 @@ export async function runClashWithWorkers(opts: {
 
       if (broadWorkerDeferredRecycle) await pool.maybeRecycle(0, true);
       coverageEntry.candidatesExamined = ruleExamined;
-      remainingGlobal = Math.max(0, remainingGlobal - ruleExamined);
+      remainingGlobal = Math.max(0, remainingGlobal - totalSeenBroad);
       onProgress?.({ phase: 'narrow', rule: rule.id, done: totalSeenBroad, total: totalSeenBroad });
     }
   } finally {

@@ -3,16 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Generation-fenced multi-worker WASM clash pool with:
- * - Literal Vite module-worker constructor inside lazy chunk (+0 B eager JS).
- * - Shared WebAssembly.Module compilation via `compileSharedWasmModule` +
- *   synchronous `DataCloneError` catch + receiver init-error URL fallback +
- *   explicit `{ type: 'ready' }` ack before transferring any geometry.
- * - Unified pool-wide byte admission (`POOL_BUDGET_BYTES = 200 MiB`),
- *   serializing oversized pairs (> 64 MiB) at concurrency 1 and recycling after.
- * - Automatic worker recycling when `wasmMemoryBytes > 128 MiB`.
- * - Synchronous generation-fenced `dispose()` / `cancel()` (< 20 ms cancel latency,
- *   tracking live workers on `globalThis.__ifc_lite_clash_active_workers__`).
+ * Generation-fenced multi-worker WASM clash pool: lazy Vite module worker (+0 B eager JS),
+ * shared WebAssembly.Module with URL fallback, pool-wide byte admission (`POOL_BUDGET_BYTES`)
+ * accounting for prototype residency, >128 MiB worker recycling, and <20 ms cancel teardown.
  */
 
 import { compileSharedWasmModule } from '@ifc-lite/geometry';
@@ -132,19 +125,24 @@ export class ClashWorkerHandle {
   dispose(): void { if (this.disposed) return; this.disposed = true; this.terminateOnly(); }
 }
 
-export function pickClashWorkerCount(): number {
-  const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
-  const isFirefox = typeof navigator !== 'undefined' && /Firefox/i.test(navigator.userAgent ?? '');
-  return Math.max(2, Math.min(isFirefox ? 3 : 4, cores - 1));
+export function prototypeTableBytes(protos: PackedPrototypes | null): number {
+  return protos ? protos.positions.byteLength + protos.posRanges.byteLength + protos.indices.byteLength + protos.idxRanges.byteLength : 0;
 }
 
-/**
- * Pool-wide worker manager with generation fencing, byte admission control,
- * automatic `> 128 MiB` recycling, and synchronous cancel teardown.
- */
+export function pickClashWorkerCount(protoBytes = 0): number {
+  const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
+  const isFirefox = typeof navigator !== 'undefined' && /Firefox/i.test(navigator.userAgent ?? '');
+  const hwMax = Math.max(2, Math.min(isFirefox ? 3 : 4, cores - 1));
+  if (protoBytes <= 0) return hwMax;
+  const available = Math.max(0, POOL_BUDGET_BYTES - protoBytes);
+  return Math.max(1, Math.min(hwMax, Math.floor(available / (WORKER_BASE_OVERHEAD_BYTES + protoBytes))));
+}
+
+/** Pool-wide worker manager with byte admission, prototype residency accounting, and recycling. */
 export class ClashWorkerPool {
   readonly workerCount: number;
   readonly perWorkerBvhCapBytes: number;
+  readonly admissionBudgetBytes: number;
   recycleCount = 0;
   maxWasmMemoryBytes = 0;
   private wasmModule: WebAssembly.Module | null = null;
@@ -152,9 +150,11 @@ export class ClashWorkerPool {
   private disposed = false;
   private reservedBytes = 0;
 
-  constructor(workerCount = pickClashWorkerCount()) {
-    this.workerCount = workerCount;
-    const perWorkerShare = Math.floor((POOL_BUDGET_BYTES - workerCount * WORKER_BASE_OVERHEAD_BYTES) / workerCount);
+  constructor(workerCount = pickClashWorkerCount(), protoBytes = 0) {
+    this.workerCount = Math.max(1, workerCount);
+    const protoFootprint = (this.workerCount + 1) * Math.max(0, protoBytes);
+    this.admissionBudgetBytes = Math.max(0, POOL_BUDGET_BYTES - protoFootprint);
+    const perWorkerShare = Math.floor((this.admissionBudgetBytes - this.workerCount * WORKER_BASE_OVERHEAD_BYTES) / this.workerCount);
     this.perWorkerBvhCapBytes = Math.max(8 * MiB, Math.min(20 * MiB, perWorkerShare));
   }
 
@@ -202,7 +202,7 @@ export class ClashWorkerPool {
     await fresh.init(this.wasmModule, this.perWorkerBvhCapBytes);
   }
 
-  canAdmit(bytes: number): boolean { return this.reservedBytes === 0 || this.reservedBytes + bytes <= POOL_BUDGET_BYTES; }
+  canAdmit(bytes: number): boolean { return this.reservedBytes === 0 || this.reservedBytes + bytes <= this.admissionBudgetBytes; }
   reserve(bytes: number): void { this.reservedBytes += bytes; }
   release(bytes: number): void { this.reservedBytes = Math.max(0, this.reservedBytes - bytes); }
   isDisposed(): boolean { return this.disposed; }
@@ -228,12 +228,12 @@ export interface ChunkPoolBudget {
   isDisposed(): boolean;
 }
 
-/** Schedule chunks across workers with oversized serialization and byte admission. */
+/** Schedule chunks across workers with oversized serialization, byte admission, and fail-fast pack abort. */
 export function schedulePageChunks<T>(
   chunks: readonly { readonly estimatedBytes: number; readonly oversized: boolean }[],
   budget: ChunkPoolBudget,
   preferNonZeroForOversized: boolean,
-  pack: (chunkIdx: number) => Promise<T>,
+  pack: (chunkIdx: number, pageSignal: AbortSignal) => Promise<T>,
   releasePacked: (packed: T) => void,
   run: (chunkIdx: number, workerIdx: number, packed: T) => Promise<void>,
   signal?: AbortSignal,
@@ -241,13 +241,23 @@ export function schedulePageChunks<T>(
   if (chunks.length === 0) return Promise.resolve();
   let nextChunkIdx = 0, inFlight = 0, oversizedInFlight = false, packBusy = false, repumpRequested = false;
   const idleWorkers = Array.from({ length: budget.workerCount }, (_, i) => i);
+  const pageAbort = new AbortController();
+  const forwardAbort = () => pageAbort.abort();
+  if (signal?.aborted) pageAbort.abort();
+  else signal?.addEventListener('abort', forwardAbort, { once: true });
 
   return new Promise<void>((resolvePage, rejectPage) => {
     let settled = false;
-    const fail = (err: unknown) => {
+    const finish = (err?: unknown) => {
       if (settled) return;
       settled = true;
-      rejectPage(err instanceof Error ? err : new Error(String(err)));
+      signal?.removeEventListener('abort', forwardAbort);
+      if (err !== undefined) {
+        pageAbort.abort();
+        rejectPage(err instanceof Error ? err : new Error(String(err)));
+      } else {
+        resolvePage();
+      }
     };
 
     const pump = async () => {
@@ -256,7 +266,9 @@ export function schedulePageChunks<T>(
       repumpRequested = false;
       try {
         while (!settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) {
-          if (signal?.aborted || budget.isDisposed()) { fail(new DOMException('Clash run aborted', 'AbortError')); return; }
+          if (signal?.aborted || pageAbort.signal.aborted || budget.isDisposed()) {
+            finish(new DOMException('Clash run aborted', 'AbortError')); return;
+          }
           const chunkIdx = nextChunkIdx;
           const spec = chunks[chunkIdx];
           if (oversizedInFlight || (spec.oversized && inFlight > 0) || !budget.canAdmit(spec.estimatedBytes)) break;
@@ -277,23 +289,23 @@ export function schedulePageChunks<T>(
           };
 
           let packed: T;
-          try { packed = await pack(chunkIdx); } catch (err) { releaseSlot(); fail(err); return; }
-          if (signal?.aborted || budget.isDisposed() || settled) {
+          try { packed = await pack(chunkIdx, pageAbort.signal); } catch (err) { releaseSlot(); finish(err); return; }
+          if (signal?.aborted || pageAbort.signal.aborted || budget.isDisposed() || settled) {
             releasePacked(packed); releaseSlot();
-            fail(new DOMException('Clash run aborted', 'AbortError')); return;
+            finish(new DOMException('Clash run aborted', 'AbortError')); return;
           }
 
           (async () => {
             try { await run(chunkIdx, wIdx, packed); }
-            catch (err) { releasePacked(packed); fail(err); return; }
+            catch (err) { releasePacked(packed); finish(err); return; }
             finally { releaseSlot(); }
             if (!settled) {
-              if (nextChunkIdx >= chunks.length && inFlight === 0) { settled = true; resolvePage(); }
+              if (nextChunkIdx >= chunks.length && inFlight === 0) finish();
               else void pump();
             }
           })();
         }
-      } catch (err) { fail(err); } finally {
+      } catch (err) { finish(err); } finally {
         packBusy = false;
         if (repumpRequested && !settled && nextChunkIdx < chunks.length && idleWorkers.length > 0) void pump();
       }

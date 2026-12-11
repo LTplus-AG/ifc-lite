@@ -3,14 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Dedicated Web Worker for 1 GB+ clash detection.
- *
- * Uses pure Transferable ArrayBuffers (zero SharedArrayBuffer requirement so
- * Chromium & Firefox work identically whether crossOriginIsolated is true or
- * false), supports compiled WebAssembly.Module sharing via `initSync` with
- * automatic async `init()` fallback, reports exact WASM linear memory bytes
- * after every chunk, and returns chunk geometry ArrayBuffers for main-thread
- * ping-pong reuse.
+ * Dedicated Web Worker driving `ClashChunkWorker` over Transferable ArrayBuffers
+ * (`!crossOriginIsolated`-safe), sharing compiled `WebAssembly.Module` via `initSync`
+ * with async `init()` fallback and returning chunk buffers for main-thread ping-pong reuse.
  */
 
 import init, * as IfcWasm from '@ifc-lite/wasm';
@@ -127,10 +122,8 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
       if (req.type === 'broadInit') {
         const aabbs = req.aabbsF64 ?? cachedBroadAabbs;
         if (!aabbs) throw new Error('Broad-phase catalog bounds not loaded');
-        const objIds = req.objectIds ?? cachedBroadObjectIds;
-        const objLen = objIds ? objIds.length : 0;
-        const aLen = req.groupA.length;
-        const bLen = req.groupB ? req.groupB.length : 0;
+        const objIds = req.aabbsF64 ? req.objectIds : (req.objectIds ?? cachedBroadObjectIds);
+        const objLen = objIds ? objIds.length : 0, aLen = req.groupA.length, bLen = req.groupB ? req.groupB.length : 0;
         const packed = new Uint32Array(5 + objLen + aLen + bLen);
         packed[0] = objLen; packed[1] = aLen; packed[2] = bLen;
         packed[3] = req.groupB ? 1 : 0; packed[4] = req.maxPairs >>> 0;
@@ -162,12 +155,8 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
         const packed = new Uint32Array(
           6 + req.flatPosRanges.length + req.flatIdxRanges.length + req.instProtoIds.length + req.elemSlots.length + pairN * 3,
         );
-        packed[0] = req.flatPosRanges.length;
-        packed[1] = req.flatIdxRanges.length;
-        packed[2] = req.instProtoIds.length;
-        packed[3] = req.elemSlots.length;
-        packed[4] = pairN;
-        packed[5] = flags;
+        packed[0] = req.flatPosRanges.length; packed[1] = req.flatIdxRanges.length; packed[2] = req.instProtoIds.length;
+        packed[3] = req.elemSlots.length; packed[4] = pairN; packed[5] = flags;
         let off = 6;
         packed.set(req.flatPosRanges, off); off += req.flatPosRanges.length;
         packed.set(req.flatIdxRanges, off); off += req.flatIdxRanges.length;
@@ -176,10 +165,8 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
         packed.set(req.pairA, off); off += pairN;
         packed.set(req.pairB, off); off += pairN;
         packed.set(req.origPairIdx, off);
-
         const meta = chunkWorker.runChunk(
-          req.flatPositions, req.flatIndices, packed,
-          req.instMat3, req.instOrigins, req.tolerance, req.clearance,
+          req.flatPositions, req.flatIndices, packed, req.instMat3, req.instOrigins, req.tolerance, req.clearance,
         );
         const floats = chunkWorker.takeChunkFloats();
         const transfer: Transferable[] = [meta.buffer];
@@ -188,17 +175,10 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
         const recycledIdx = req.flatIndices.buffer.byteLength > 0 ? req.flatIndices.buffer : undefined;
         if (recycledPos) transfer.push(recycledPos);
         if (recycledIdx && recycledIdx !== recycledPos) transfer.push(recycledIdx);
-        send(
-          { type: 'chunkResult', id: req.id, meta, floats, recycledPos, recycledIdx, wasmMemoryBytes: currentWasmBytes() },
-          transfer,
-        );
+        send({ type: 'chunkResult', id: req.id, meta, floats, recycledPos, recycledIdx, wasmMemoryBytes: currentWasmBytes() }, transfer);
       }
     } catch (err) {
-      send({
-        type: 'error', id: req.id,
-        message: err instanceof Error ? err.message : String(err),
-        initFailed: req.type === 'init',
-      });
+      send({ type: 'error', id: req.id, message: err instanceof Error ? err.message : String(err), initFailed: req.type === 'init' });
     }
   };
 }

@@ -112,7 +112,7 @@ function parseChangelogs(): PackageChangelog[] {
         fs.readFileSync(path.join(packagesDir, dir, 'package.json'), 'utf-8')
       );
       pkgName = pkgJson.name || dir;
-    } catch { /* use dir name as fallback */ }
+    } catch { /* swallow-ok: missing package.json falls back to directory name */ }
 
     const seenVersions = new Set<string>();
     const releases: PackageRelease[] = [];

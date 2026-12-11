@@ -12,6 +12,8 @@
  * instead of appended, giving a natural MRU without bookkeeping.
  */
 
+import { safeStorageSet } from '@/utils/safeStorage';
+
 const STORAGE_KEY = 'ifc-lite:search:recents';
 const MAX_ENTRIES = 8;
 const MAX_QUERY_LEN = 200;
@@ -70,15 +72,7 @@ export function pushRecentSearch(query: string): string[] {
   const deduped = existing.filter((q) => q !== trimmed);
   const next = [trimmed, ...deduped].slice(0, MAX_ENTRIES);
 
-  const ls = safeStorage();
-  if (ls) {
-    try {
-      ls.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Quota exceeded or unexpected write failure — swallow; the next
-      // pushRecentSearch call may succeed once other storage is freed.
-    }
-  }
+  safeStorageSet(STORAGE_KEY, JSON.stringify(next));
   return next;
 }
 

@@ -3,12 +3,13 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Chunked narrow-phase worker engine with shared instanced prototypes,
-//! exact asymmetric AABB re-validation, Belady eviction, and LRU byte cap.
+//! exact asymmetric AABB re-validation, Belady eviction, and soft per-worker
+//! LRU byte budget (keeps the active pair pinned while evicting non-active meshes).
 
 use std::rc::Rc;
 
 use crate::aabb::Aabb;
-use crate::broad_cursor::take_u32_slice;
+use crate::broad_cursor::{check_packed_len, take_u32_slice};
 use crate::bvh_cache::BvhLruCache;
 use crate::narrow::test_pair;
 use crate::tri_mesh::{instanced_world_vertex_f32, TriMesh, TriMeshScratch};
@@ -56,12 +57,31 @@ impl ChunkWorker {
         }
     }
 
-    pub fn register_prototypes_packed(&mut self, positions: Vec<f32>, indices: Vec<u32>, ranges: &[u32]) {
-        let count = ranges.first().copied().unwrap_or(0) as usize;
+    pub fn register_prototypes_packed(
+        &mut self, positions: Vec<f32>, indices: Vec<u32>, ranges: &[u32],
+    ) -> Result<(), &'static str> {
+        let Some(&count_u) = ranges.first() else {
+            if positions.is_empty() && indices.is_empty() {
+                self.register_prototypes(positions, &[], indices, &[]);
+                return Ok(());
+            }
+            return Err("truncated packed header");
+        };
+        let count = count_u as usize;
+        let span = count.checked_mul(2).ok_or("packed header overflow")?;
+        check_packed_len(ranges, 1, &[span, span])?;
         let mut off = 1;
-        let pos_r = take_u32_slice(ranges, &mut off, count.saturating_mul(2));
-        let idx_r = take_u32_slice(ranges, &mut off, count.saturating_mul(2));
+        let pos_r = take_u32_slice(ranges, &mut off, span);
+        let idx_r = take_u32_slice(ranges, &mut off, span);
+        for pid in 0..count {
+            if read_range(pos_r, pid, positions.len()).is_none()
+                || read_range(idx_r, pid, indices.len()).is_none()
+            {
+                return Err("prototype range out of bounds");
+            }
+        }
         self.register_prototypes(positions, pos_r, indices, idx_r);
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -69,34 +89,47 @@ impl ChunkWorker {
         &mut self,
         flat_positions: Vec<f32>, flat_indices: Vec<u32>, packed: &[u32],
         inst_mat3: &[f32], inst_origins: &[f64], tolerance: f64, clearance: f64,
-    ) -> ChunkResult {
+    ) -> Result<ChunkResult, &'static str> {
         let &[pos_r_len, idx_r_len, inst_len, elem_len, pair_len, flags, ..] = packed else {
-            return ChunkResult { meta: vec![0, 0, 0], floats: Vec::new() };
+            return Err("truncated packed header");
         };
+        let pair_n = pair_len as usize;
+        let inst_n = inst_len as usize;
+        check_packed_len(packed, 6, &[pos_r_len as usize, idx_r_len as usize, inst_n, elem_len as usize, pair_n, pair_n, pair_n])?;
+        if inst_n.checked_mul(9).is_none_or(|need| inst_mat3.len() < need)
+            || inst_n.checked_mul(3).is_none_or(|need| inst_origins.len() < need)
+        {
+            return Err("truncated packed body");
+        }
         let mut off = 6;
         let pos_r = take_u32_slice(packed, &mut off, pos_r_len as usize);
         let idx_r = take_u32_slice(packed, &mut off, idx_r_len as usize);
         let inst_proto_ids = take_u32_slice(packed, &mut off, inst_len as usize);
         let elem_slots = take_u32_slice(packed, &mut off, elem_len as usize);
-        let pair_n = pair_len as usize;
         let pair_a = take_u32_slice(packed, &mut off, pair_n);
         let pair_b = take_u32_slice(packed, &mut off, pair_n);
         let orig_pair_idx = take_u32_slice(packed, &mut off, pair_n);
-        self.run_chunk(
+        Ok(self.run_chunk(
             flat_positions, pos_r, flat_indices, idx_r,
             inst_proto_ids, inst_mat3, inst_origins, elem_slots,
             pair_a, pair_b, orig_pair_idx,
             (flags & 1) != 0, ((flags >> 1) & 1) as u8, tolerance, clearance, (flags & 4) != 0,
-        )
+        ))
     }
 
     pub fn register_prototypes(
         &mut self, positions: Vec<f32>, pos_ranges: &[u32], indices: Vec<u32>, idx_ranges: &[u32],
     ) {
+        self.scratch = TriMeshScratch::default();
         self.proto_pos = positions;
         self.proto_pos_ranges = pos_ranges.to_vec();
         self.proto_idx = Rc::new(indices);
         self.proto_idx_ranges = idx_ranges.to_vec();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scratch_capacities(&self) -> (usize, usize) {
+        (self.scratch.tri_boxes.capacity(), self.scratch.bvh_indices.capacity())
     }
 
     /// Run narrow-phase clash detection over one bounded chunk of elements & pairs.
@@ -142,12 +175,11 @@ impl ChunkWorker {
                     r.bounds.max[0], r.bounds.max[1], r.bounds.max[2],
                 ]);
             }
-            for id in [a, b] {
-                if let Some(u) = remaining_uses.get_mut(id as usize) {
-                    *u -= 1;
-                    if *u == 0 { cache.remove(id); }
-                }
-                if a == b { break; }
+            remaining_uses[a as usize] -= 1;
+            if remaining_uses[a as usize] == 0 { cache.remove(a); }
+            if a != b {
+                remaining_uses[b as usize] -= 1;
+                if remaining_uses[b as usize] == 0 { cache.remove(b); }
             }
         }
         if let Some(m) = meta.get_mut(2) { *m = hit_count; }
@@ -165,12 +197,20 @@ impl ChunkWorker {
         let mut invalid_elements: u32 = 0;
         for &desc in elem_slots {
             let aabb = if (desc & INST_BIT) == 0 {
-                let (po, pl) = read_range(data.flat_pos_r, desc as usize, data.flat_pos.len());
-                let mut acc = Aabb::finite_acc();
-                for c in data.flat_pos[po..po + pl].chunks_exact(3) {
-                    acc.push([c[0] as f64, c[1] as f64, c[2] as f64]);
+                let s = desc as usize;
+                match (
+                    read_range(data.flat_pos_r, s, data.flat_pos.len()),
+                    read_range(data.flat_idx_r, s, data.flat_idx.len()),
+                ) {
+                    (Some((po, pl)), Some(_)) => {
+                        let mut acc = Aabb::finite_acc();
+                        for c in data.flat_pos[po..po + pl].chunks_exact(3) {
+                            acc.push([c[0] as f64, c[1] as f64, c[2] as f64]);
+                        }
+                        acc.finish()
+                    }
+                    _ => None,
                 }
-                acc.finish()
             } else {
                 self.exact_instanced_aabb(data, (desc & SLOT_MASK) as usize)
             };
@@ -186,10 +226,15 @@ impl ChunkWorker {
         (aabbs, valid, invalid_elements)
     }
 
+    fn proto_ranges(&self, pid: usize) -> Option<(usize, usize, usize, usize)> {
+        let (po, pl) = read_range(&self.proto_pos_ranges, pid, self.proto_pos.len())?;
+        let (io, il) = read_range(&self.proto_idx_ranges, pid, self.proto_idx.len())?;
+        Some((po, pl, io, il))
+    }
+
     fn exact_instanced_aabb(&self, data: &ChunkData<'_>, slot: usize) -> Option<Aabb> {
         let (pid, mat3, origin) = read_inst_params(data, slot)?;
-        if pid * 2 + 1 >= self.proto_pos_ranges.len() { return None; }
-        let (po, pl) = read_range(&self.proto_pos_ranges, pid, self.proto_pos.len());
+        let (po, pl, _, _) = self.proto_ranges(pid)?;
         let origin_is_zero = origin[0] == 0.0 && origin[1] == 0.0 && origin[2] == 0.0;
         let mut acc = Aabb::finite_acc();
         for c in self.proto_pos[po..po + pl].chunks_exact(3) {
@@ -203,18 +248,25 @@ impl ChunkWorker {
         if cache.touch(id) { return; }
         let mesh = if (desc & INST_BIT) == 0 {
             let s = desc as usize;
-            let (po, pl) = read_range(data.flat_pos_r, s, data.flat_pos.len());
-            let (io, il) = read_range(data.flat_idx_r, s, data.flat_idx.len());
-            TriMesh::from_flat_f32(Rc::clone(&data.flat_pos), po, pl, Rc::clone(&data.flat_idx), io, il, &mut self.scratch)
+            match (
+                read_range(data.flat_pos_r, s, data.flat_pos.len()),
+                read_range(data.flat_idx_r, s, data.flat_idx.len()),
+            ) {
+                (Some((po, pl)), Some((io, il))) => TriMesh::from_flat_f32(
+                    Rc::clone(&data.flat_pos), po, pl, Rc::clone(&data.flat_idx), io, il, &mut self.scratch,
+                ),
+                _ => TriMesh::empty(),
+            }
         } else {
             let s = (desc & SLOT_MASK) as usize;
-            match read_inst_params(data, s) {
-                Some((pid, mat3, origin)) if pid * 2 + 1 < self.proto_pos_ranges.len() && pid * 2 + 1 < self.proto_idx_ranges.len() => {
-                    let (po, pl) = read_range(&self.proto_pos_ranges, pid, self.proto_pos.len());
-                    let (io, il) = read_range(&self.proto_idx_ranges, pid, self.proto_idx.len());
-                    TriMesh::from_instanced_f32(&self.proto_pos[po..po + pl], Rc::clone(&self.proto_idx), io, il, mat3, origin, &mut self.scratch)
-                }
-                _ => TriMesh::empty(),
+            match read_inst_params(data, s).and_then(|(pid, mat3, origin)| {
+                let (po, pl, io, il) = self.proto_ranges(pid)?;
+                Some((po, pl, io, il, mat3, origin))
+            }) {
+                Some((po, pl, io, il, mat3, origin)) => TriMesh::from_instanced_f32(
+                    &self.proto_pos[po..po + pl], Rc::clone(&self.proto_idx), io, il, mat3, origin, &mut self.scratch,
+                ),
+                None => TriMesh::empty(),
             }
         };
         cache.insert(id, mesh, pin);
@@ -228,31 +280,40 @@ fn filter_active_pairs(
     let pair_count = pair_a.len().min(pair_b.len()).min(orig_pair_idx.len());
     let mut active_pairs: Vec<u32> = Vec::with_capacity(pair_count * 3);
     let mut remaining_uses = vec![0u32; aabbs.len()];
-    for ((&a_u, &b_u), &ord) in pair_a.iter().zip(pair_b).zip(orig_pair_idx) {
+    for p in 0..pair_count {
+        let (a_u, b_u, ord) = (pair_a[p], pair_b[p], orig_pair_idx[p]);
         let (a, b) = (a_u as usize, b_u as usize);
-        if valid.get(a).copied().unwrap_or(0) == 0 || valid.get(b).copied().unwrap_or(0) == 0 {
+        if a >= valid.len() || b >= valid.len() || valid[a] == 0 || valid[b] == 0 {
             continue;
         }
         let (ab_a, ab_b) = (aabbs[a], aabbs[b]);
         let passes = if is_self_rule { ab_a.inflate(margin).intersects(&ab_b) } else { ab_b.inflate(margin).intersects(&ab_a) };
         if !passes { continue; }
         remaining_uses[a] += 1;
-        remaining_uses[b] += 1;
+        if a != b {
+            remaining_uses[b] += 1;
+        }
         active_pairs.extend_from_slice(&[a_u, b_u, ord]);
     }
     (active_pairs, remaining_uses)
 }
 
-fn read_range(ranges: &[u32], slot: usize, max_len: usize) -> (usize, usize) {
-    let Some(&[off_u, len_u]) = ranges.get(slot * 2..slot * 2 + 2) else { return (0, 0); };
+fn read_range(ranges: &[u32], slot: usize, max_len: usize) -> Option<(usize, usize)> {
+    let start = slot.checked_mul(2)?;
+    let end = start.checked_add(2)?;
+    let &[off_u, len_u] = ranges.get(start..end)? else { return None; };
     let (off, len) = (off_u as usize, len_u as usize);
-    if off.checked_add(len).is_some_and(|end| end <= max_len) { (off, len) } else { (0, 0) }
+    off.checked_add(len).filter(|&e| e <= max_len).map(|_| (off, len))
 }
 
 fn read_inst_params(data: &ChunkData<'_>, slot: usize) -> Option<(usize, [f32; 9], [f64; 3])> {
     let pid = *data.inst_proto_ids.get(slot)? as usize;
-    let m: [f32; 9] = data.inst_mat3.get(slot * 9..slot * 9 + 9)?.try_into().ok()?;
-    let o: [f64; 3] = data.inst_origins.get(slot * 3..slot * 3 + 3)?.try_into().ok()?;
+    let m0 = slot.checked_mul(9)?;
+    let m1 = m0.checked_add(9)?;
+    let o0 = slot.checked_mul(3)?;
+    let o1 = o0.checked_add(3)?;
+    let m: [f32; 9] = data.inst_mat3.get(m0..m1)?.try_into().ok()?;
+    let o: [f64; 3] = data.inst_origins.get(o0..o1)?.try_into().ok()?;
     Some((pid, m, o))
 }
 

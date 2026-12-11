@@ -94,8 +94,9 @@ export async function runDuplicatesWithWorkers(opts: {
 }): Promise<WorkerClashRunOutput | null> {
   const { positionTolerance, signal, onProgress } = opts;
   const exactTolerance = opts.exactTolerance ?? 0.001;
-
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   onProgress?.({ phase: 'broad', rule: DUPLICATES_RULE.id, done: 0, total: 0 });
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const catalog = await buildClashCatalog(signal);
   if (catalog.count === 0) return null;
 
@@ -121,13 +122,10 @@ export async function runDuplicatesWithWorkers(opts: {
   let packed: Uint32Array;
   try {
     await pool.init(signal, { skipWasm: true });
-    const aabbsCopy = new Float64Array(exactAabbs);
-    const objCopy = new Uint32Array(catalog.objectIds);
+    if (signal?.aborted || pool.isDisposed()) throw new DOMException('Clash run aborted', 'AbortError');
+    const aabbsCopy = new Float64Array(exactAabbs), objCopy = new Uint32Array(catalog.objectIds);
     const res = await pool.getWorker(0).send(
-      {
-        type: 'dupSweep', id: 0, aabbsF64: aabbsCopy, objectIds: objCopy,
-        positionTolerance, exactTolerance, legacyIou: false, iouThreshold: 0.9, exactThreshold: 0.99,
-      },
+      { type: 'dupSweep', id: 0, aabbsF64: aabbsCopy, objectIds: objCopy, positionTolerance, exactTolerance, legacyIou: false, iouThreshold: 0.9, exactThreshold: 0.99 },
       [aabbsCopy.buffer, objCopy.buffer],
     );
     if (res.type !== 'dupResult') throw new Error('Unexpected duplicate sweep response');
@@ -136,26 +134,29 @@ export async function runDuplicatesWithWorkers(opts: {
     signal?.removeEventListener('abort', onAbort);
     pool.dispose();
   }
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
 
   // Group multi-part occurrences sharing `(model, ref)` only for objectIds in coincident pairs.
   const pairTotal = Math.floor(packed.length / 3);
-  const partsByObjId = new Map<number, number[]>();
-  const sigCache = new Map<number, ShapeSig>();
+  const partsByObjId = new Map<number, number[]>(), sigCache = new Map<number, ShapeSig>();
   if (pairTotal > 0) {
     const neededObjIds = new Set<number>();
     for (let k = 0; k < pairTotal; k += 1) {
       if (packed[k * 3 + 2] === 1) {
-        neededObjIds.add(catalog.objectIds[packed[k * 3]]);
-        neededObjIds.add(catalog.objectIds[packed[k * 3 + 1]]);
+        const a = packed[k * 3], b = packed[k * 3 + 1];
+        if (a < catalog.count && b < catalog.count) { neededObjIds.add(catalog.objectIds[a]); neededObjIds.add(catalog.objectIds[b]); }
       }
     }
     if (neededObjIds.size > 0) {
+      sliceStart = performance.now();
       for (let i = 0; i < catalog.count; i += 1) {
+        if ((i & 4095) === 0 && performance.now() - sliceStart >= SLICE_MS) {
+          await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
+        }
         const oid = catalog.objectIds[i];
         if (!neededObjIds.has(oid)) continue;
         const list = partsByObjId.get(oid);
-        if (list) list.push(i);
-        else partsByObjId.set(oid, [i]);
+        if (list) list.push(i); else partsByObjId.set(oid, [i]);
       }
     }
   }
@@ -180,12 +181,11 @@ export async function runDuplicatesWithWorkers(opts: {
   sliceStart = performance.now();
 
   for (let k = 0; k < pairTotal; k += 1) {
-    if ((k & 127) === 0 && performance.now() - sliceStart >= SLICE_MS) {
-      await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-      sliceStart = performance.now();
+    if ((k & 15) === 0 && performance.now() - sliceStart >= SLICE_MS) {
+      await yieldSlice(); if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError'); sliceStart = performance.now();
     }
     const i = packed[k * 3], j = packed[k * 3 + 1];
+    if (i >= catalog.count || j >= catalog.count) continue;
     let exact = packed[k * 3 + 2] === 1;
     if (catalog.exclusions.isExcluded(
       catalog.modelIds[catalog.modelIdx[i]], catalog.keys[i], catalog.localRefs[i],

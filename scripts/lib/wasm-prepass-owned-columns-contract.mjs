@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 const METHODS = ['buildPrePassStreamingSharded', 'buildPrePassStreamingShardedWithSourceFingerprint'];
 const FIELDS = ['ids', 'starts', 'lengths', 'classes'];
 
-function fixture({ rebaseIds = false, typeGeometry = false, lowercase = false, duplicate = false } = {}) {
+export function prepassFixture({ rebaseIds = false, typeGeometry = false, lowercase = false, duplicate = false } = {}) {
   let text = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('Owned sharded prepass contract'),'2;1');
@@ -124,7 +124,7 @@ function shared(columns) {
 
 /** Registered in the existing real-WASM suite; no source-text assertions. */
 export function runOwnedShardedPrepassContracts(IfcAPI, test, memory, BaselineIfcAPI) {
-  const bytes = fixture();
+  const bytes = prepassFixture();
   const columns = scan(IfcAPI, bytes);
   // The existing optional historical pair may predate fingerprint wrappers.
   // Compare its advertised original method; the candidate must expose BOTH.
@@ -142,22 +142,25 @@ export function runOwnedShardedPrepassContracts(IfcAPI, test, memory, BaselineIf
         assert.ok(!events.some(event => event.type === 'entity-index' || event.type === 'styles'));
         if (BaselineIfcAPI) assert.deepEqual(events, capture(BaselineIfcAPI, referenceMethods[method], bytes, input));
       }
-      const lower = fixture({ lowercase: true });
+      const lower = prepassFixture({ lowercase: true });
       const filtered = capture(IfcAPI, method, lower, scan(IfcAPI, lower), ['ifcwall']);
       assert.equal(filtered.at(-1).totalJobs, 0, 'disabled-name normalization and keyword folding must both work');
-      const duplicate = fixture({ duplicate: true });
+      const duplicate = prepassFixture({ duplicate: true });
       const duplicateColumns = scan(IfcAPI, duplicate);
       const occurrences = capture(IfcAPI, method, duplicate, duplicateColumns);
       assert.deepEqual(jobs(occurrences).filter((_, index) => index % 3 === 0), [200, 100, 200],
         'index deduplication must not drop discovery occurrences with distinct classes');
       if (BaselineIfcAPI) assert.deepEqual(occurrences, capture(BaselineIfcAPI, referenceMethods[method], duplicate, duplicateColumns));
-      const typed = fixture({ typeGeometry: true });
+      const typed = prepassFixture({ typeGeometry: true });
       const typedColumns = scan(IfcAPI, typed);
       for (const skipTypes of [false, true]) {
         const events = capture(IfcAPI, method, typed, typedColumns, undefined, skipTypes);
         assert.deepEqual(jobs(events).filter((_, index) => index % 3 === 0), skipTypes ? [200, 100] : [200, 100, 300]);
         if (BaselineIfcAPI) assert.deepEqual(events, capture(BaselineIfcAPI, referenceMethods[method], typed, typedColumns, undefined, skipTypes));
       }
+      const disabledType = capture(IfcAPI, method, typed, typedColumns, ['IFCWALLTYPE'], false);
+      assert.deepEqual(jobs(disabledType).filter((_, index) => index % 3 === 0), [200, 100],
+        '#13010: disabling orphan type geometry keeps both wall occurrences');
       const tail = new Uint8Array(bytes.length + 3);
       tail.set(bytes); tail.set([0, 255, 10], bytes.length);
       for (const input of [tail, new Uint8Array()]) {
@@ -180,7 +183,7 @@ export function runOwnedShardedPrepassContracts(IfcAPI, test, memory, BaselineIf
     });
 
     test(`${method} refuses lengths before callbacks, diagnostic reset or cache replacement (#6537)`, () => {
-      const other = fixture({ rebaseIds: true });
+      const other = prepassFixture({ rebaseIds: true });
       const otherColumns = scan(IfcAPI, other);
       const preOther = withApi(IfcAPI, api => api.buildPrePassOnce(other));
       // Positive cache discriminator: old ids cannot resolve the new source's references.
@@ -216,7 +219,7 @@ export function runOwnedShardedPrepassContracts(IfcAPI, test, memory, BaselineIf
     });
 
     test(`${method} propagates callbacks at the original cache-install boundaries (#6537)`, () => {
-      const other = fixture({ rebaseIds: true });
+      const other = prepassFixture({ rebaseIds: true });
       const otherColumns = scan(IfcAPI, other);
       const expected = withApi(IfcAPI, api => seed(api, other));
       for (const phase of ['meta', 'jobs', 'complete']) {

@@ -102,13 +102,25 @@ export function SidebarDock() {
     <div ref={rootRef} className="flex h-full shrink-0">
       {sidebarPaneDrawn(mode, foldedForStart) && (
         <>
-          {/* Resize handle */}
+          {/* Resize handle — focusable WAI-ARIA window splitter supporting keyboard & mouse resize */}
           <div
             onMouseDown={onResizeStart}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') { e.preventDefault(); setSidebarWidthPct(effectivePct + 2); }
+              else if (e.key === 'ArrowRight') { e.preventDefault(); setSidebarWidthPct(effectivePct - 2); }
+              else if (e.key === 'Home') { e.preventDefault(); setSidebarWidthPct(MIN_WIDTH_PCT); }
+              else if (e.key === 'End') { e.preventDefault(); setSidebarWidthPct(MAX_WIDTH_PCT); }
+            }}
+            tabIndex={0}
             className="shell-splitter-v"
             data-dragging={dragPct !== null}
+            // Focusable window splitter uses WAI-ARIA separator role with keyboard/mouse resize.
+            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
             role="separator"
             aria-orientation="vertical"
+            aria-valuemin={MIN_WIDTH_PCT}
+            aria-valuemax={MAX_WIDTH_PCT}
+            aria-valuenow={Math.round(effectivePct)}
             aria-label={t('shellChrome.sidebarDock.resizeAriaLabel')}
           />
           <div

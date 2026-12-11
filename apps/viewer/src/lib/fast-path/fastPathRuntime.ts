@@ -252,7 +252,7 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
       file, settings, events,
       cancel: () => {
         if (ended) return;
-        try { worker.postMessage({ type: 'cancel' }); } catch { /* terminated below anyway */ }
+        try { worker.postMessage({ type: 'cancel' }); } catch { /* swallow-ok: worker is terminated immediately below */ }
         finish(new Error('fast-path run cancelled'));
       },
     };

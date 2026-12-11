@@ -16,6 +16,7 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 export function gateCommands(base) {
   return [
     { name: 'source-text-assertions', args: ['scripts/check-source-text-assertions.mjs', '--base', base], deps: ['typescript'] },
+    { name: 'icon-standard', args: ['scripts/check-icon-standard.mjs'] },
     { name: 'test-wiring', args: ['scripts/check-test-wiring.mjs'] },
     { name: 'test-teardown-order', args: ['scripts/check-test-teardown-order.mjs'], deps: ['typescript'] },
     { name: 'module-size', args: ['scripts/check-module-size.mjs', '--base', base] },

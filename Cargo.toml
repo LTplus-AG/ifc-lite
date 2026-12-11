@@ -139,11 +139,11 @@ opt-level = "z"
 [profile.wasm-core.package.ifc-lite-clash]
 opt-level = "z"
 [profile.wasm-core.package.quick-xml]
-opt-level = "s"
+opt-level = "z"
 [profile.wasm-core.package.serde_json]
 opt-level = "s"
 [profile.wasm-core.package.serde-wasm-bindgen]
-opt-level = "s"
+opt-level = "z"
 
 [profile.wasm-core.package.png]
 opt-level = "s"

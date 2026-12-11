@@ -11,7 +11,7 @@
  * exclusion indexing so viewport orbit and Cancel stay responsive.
  */
 
-import { compactBounds, compactRow, compactStep, meshTriangleCount, type CompactRef } from '@ifc-lite/geometry/compact';
+import { compactBounds, compactRow, compactStep, meshTriangleCount } from '@ifc-lite/geometry/compact';
 import { absorbCompactExactBounds } from '@ifc-lite/geometry/compact-shell';
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
@@ -19,6 +19,7 @@ import { localIdInParseRange } from '@/store/globalId';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { displayedTranslation } from '@/lib/model-placement/state';
+import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
@@ -106,6 +107,8 @@ async function buildClashCatalogInner(
   releasedContext: ReleasedExportContext | undefined,
 ): Promise<ClashCatalog> {
   const state = useViewerStore.getState();
+  const startPlacementRev = state.modelPlacement.revision;
+  const startModels = state.models;
   const scene = getGlobalRenderer()?.getScene();
   const snap = !releasedContext && scene && typeof scene.getInstancedClashSnapshot === 'function'
     ? scene.getInstancedClashSnapshot()
@@ -136,17 +139,22 @@ async function buildClashCatalogInner(
   const modelNameList: string[] = [];
   const exclusions = new CompactStepExclusions();
   const federationIdentity = new Map<string, unknown>();
-  const tmpBox = new Float64Array(6);
-  const accBox = new Float64Array(6);
-  const mat3Scratch = new Float32Array(9);
+  const tmpBox = new Float64Array(6), accBox = new Float64Array(6), mat3Scratch = new Float32Array(9);
   const dvByTpl = new Map<TemplateLike, DataView>();
   let sliceStart = performance.now();
 
-  const maybeYield = async () => {
+  const checkFrameCurrent = () => {
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+    const cur = useViewerStore.getState();
+    if (cur.modelPlacement.revision !== startPlacementRev || cur.models !== startModels) {
+      throw new DOMException('Clash catalog invalidated by concurrent placement or model change', 'AbortError');
+    }
+  };
+  const maybeYield = async () => {
+    checkFrameCurrent();
     if (performance.now() - sliceStart >= SLICE_BUDGET_MS) {
       await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+      checkFrameCurrent();
       sliceStart = performance.now();
     }
   };
@@ -162,10 +170,16 @@ async function buildClashCatalogInner(
     modelNameList.push(model.name);
     const idOffset = model.idOffset ?? 0;
     const maxExpressId = model.maxExpressId ?? 0;
+    const range = { idOffset, maxExpressId };
     const ownerIdx = ownerIndexMap.get(modelId);
-    const dispTrans = hasPlacement ? displayedTranslation(state.modelPlacement, modelId) : null;
+    const useFallback = !snap || Boolean(releasedContext);
+    // `withInstancedMeshes` already calls `placedViewGeometry` on fallback flat meshes;
+    // raw resident flat meshes need the render-frame (Y-up) displayed translation once.
+    const dispTrans = !useFallback && hasPlacement
+      ? toRenderTranslation(displayedTranslation(state.modelPlacement, modelId))
+      : null;
 
-    const sourceMeshes = (!snap || releasedContext)
+    const sourceMeshes = useFallback
       ? withInstancedMeshes(geometryResult, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
       : geometryResult.meshes;
 
@@ -180,21 +194,20 @@ async function buildClashCatalogInner(
     for (let i = 0; i < sourceMeshes.length; i += 1) {
       if ((i & 255) === 0) await maybeYield();
       const mesh = sourceMeshes[i];
-      const tris = meshTriangleCount(mesh);
-      if (tris === 0 && !mesh.compact && (!mesh.positions || mesh.positions.length === 0)) continue;
-      if (mesh.compact && tris === 0) continue;
+      const tris = Math.floor(meshTriangleCount(mesh));
+      if (tris === 0 || (mesh.compact ? compactRow(mesh.compact).vertexCount === 0 : (!mesh.positions || mesh.positions.length < 3))) continue;
 
-      const localRef = mesh.expressId - idOffset;
+      const localRef = localIdInParseRange(range, mesh.expressId)
+        ?? state.resolveGlobalIdInModel(modelId, mesh.expressId)?.expressId
+        ?? (idOffset === 0 ? mesh.expressId : null);
+      if (localRef === null) continue;
       const tag = store.entities.getTypeName(localRef) || mesh.ifcType || 'IfcProduct';
       if (isNonClashableTag(tag)) continue;
 
       const placedOrigin = addOrigins(mesh.origin, dispTrans);
-      const occId = mesh.occurrenceKey ?? String(localRef);
+      const occId = mesh.occurrenceKey ? `${localRef}\0${mesh.occurrenceKey}` : String(localRef);
       let g = flatGroups.get(occId);
-      if (!g) {
-        g = { localRef, tag, occKey: mesh.occurrenceKey, parts: [] };
-        flatGroups.set(occId, g);
-      }
+      if (!g) { g = { localRef, tag, occKey: mesh.occurrenceKey || undefined, parts: [] }; flatGroups.set(occId, g); }
       g.parts.push({ mesh, placedOrigin });
     }
 
@@ -204,14 +217,13 @@ async function buildClashCatalogInner(
       if ((groupStep++ & 127) === 0) await maybeYield();
       accBox[0] = Infinity; accBox[1] = Infinity; accBox[2] = Infinity;
       accBox[3] = -Infinity; accBox[4] = -Infinity; accBox[5] = -Infinity;
-      let allExact = true;
-      let totalTris = 0;
+      let allExact = true, totalTris = 0;
 
       for (const part of g.parts) {
-        totalTris += meshTriangleCount(part.mesh);
-        if (part.mesh.compact) {
+        totalTris += Math.floor(meshTriangleCount(part.mesh));
+        const cRef = part.mesh.compact;
+        if (cRef) {
           allExact = false;
-          const cRef = part.mesh.compact as CompactRef;
           const cBox = compactBounds(cRef);
           const latticePad = compactStep(compactRow(cRef).level);
           const decodeOrigin = cRef.origin ?? ([0, 0, 0] as const);
@@ -243,12 +255,13 @@ async function buildClashCatalogInner(
     flatGroups.clear();
 
     if (snap) {
-      const range = { idOffset, maxExpressId };
       let instStep = 0;
       for (const [globalExpressId, occurrences] of snap.entityMap) {
         if ((instStep++ & 255) === 0) await maybeYield();
         if (snap.isSuppressed(globalExpressId)) continue;
-        const local = localIdInParseRange(range, globalExpressId);
+        const local = localIdInParseRange(range, globalExpressId)
+          ?? state.resolveGlobalIdInModel(modelId, globalExpressId)?.expressId
+          ?? null;
         if (local === null || local <= 0) continue;
 
         const tag = store.entities.getTypeName(local) || 'IfcProduct';
@@ -262,32 +275,30 @@ async function buildClashCatalogInner(
         for (let oi = 0; oi < occurrences.length; oi += 1) {
           const occ = occurrences[oi];
           const tpl = snap.templates[occ.templateIndex];
-          if (!tpl || tpl.positions.length === 0) continue;
+          if (!tpl || tpl.positions.length < 3 || tpl.indices.length < 3) continue;
           const tplOwner = tpl.modelIndex ?? (singleModel ? 0 : undefined);
           if (ownerIdx !== undefined && tplOwner !== ownerIdx) continue;
+          const b = occ.byteOffset;
+          if (b < 0 || b + 60 > tpl.instanceData.byteLength) continue;
 
           const protoId = registerProto(tpl);
           const proto = prototypes[protoId];
           let dv = dvByTpl.get(tpl);
-          if (!dv) { dv = new DataView(tpl.instanceData); dvByTpl.set(tpl, dv); }
-          const b = occ.byteOffset;
+          if (!dv || dv.buffer !== tpl.instanceData) { dv = new DataView(tpl.instanceData); dvByTpl.set(tpl, dv); }
           mat3Scratch[0] = dv.getFloat32(b + 0, true); mat3Scratch[1] = dv.getFloat32(b + 4, true); mat3Scratch[2] = dv.getFloat32(b + 8, true);
           mat3Scratch[3] = dv.getFloat32(b + 16, true); mat3Scratch[4] = dv.getFloat32(b + 20, true); mat3Scratch[5] = dv.getFloat32(b + 24, true);
           mat3Scratch[6] = dv.getFloat32(b + 32, true); mat3Scratch[7] = dv.getFloat32(b + 36, true); mat3Scratch[8] = dv.getFloat32(b + 40, true);
+          // Live scene instance buffers & canonical anchors are already maintained in the placed render frame
+          // by `useModelPlacementSync` -> `Scene.translateSceneModel`/`placeSceneInstances` (matching `withInstancedMeshes`).
           const origin = readOccurrenceOrigin(tpl, b, dv);
 
-          let ok = false;
-          let isExact = false;
+          let ok = false, isExact = false;
           if (tryExactIdentityInstancedBounds(proto.localMin, proto.localMax, proto.allFinite, mat3Scratch, origin, tmpBox, 0)) {
-            ok = true;
-            isExact = true;
+            ok = true; isExact = true;
           } else if (proto.allFinite) {
             ok = writeInstancedOutwardBounds(proto.localMin, proto.localMax, mat3Scratch, origin, tmpBox, 0);
           }
-          if (!ok) {
-            ok = exactInstancedBoundsScan(proto.positions, mat3Scratch, origin, tmpBox, 0);
-            isExact = ok;
-          }
+          if (!ok) { ok = exactInstancedBoundsScan(proto.positions, mat3Scratch, origin, tmpBox, 0); isExact = ok; }
           if (!ok) continue;
 
           const key = `${baseKey}:${globalExpressId}:inst:${occ.templateIndex}:${occ.byteOffset}`;
@@ -308,26 +319,21 @@ async function buildClashCatalogInner(
     survivingKeysByLocalRef.clear();
   }
   rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
-  return finalizeCatalog(cols, modelIdList, modelNameList, prototypes, exclusions, federationIdentity, signal);
+  const catalog = await finalizeCatalog(cols, modelIdList, modelNameList, prototypes, exclusions, federationIdentity, signal);
+  checkFrameCurrent();
+  return catalog;
 }
 
 async function finalizeCatalog(
-  cols: CatalogColumnBuilder,
-  modelIds: string[],
-  modelNames: string[],
-  prototypes: PrototypeEntry[],
-  exclusions: CompactStepExclusions,
-  federationIdentity: ClashFederationIdentity,
-  signal?: AbortSignal,
+  cols: CatalogColumnBuilder, modelIds: string[], modelNames: string[], prototypes: PrototypeEntry[],
+  exclusions: CompactStepExclusions, federationIdentity: ClashFederationIdentity, signal?: AbortSignal,
 ): Promise<ClashCatalog> {
-  const count = cols.count;
-  const ic = cols.instCount;
+  if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+  const count = cols.count, ic = cols.instCount;
   const objectIds = new Uint32Array(count);
-  const objectIdMap = new Map<string, number>();
-  const keyFirstRef = new Map<string, number>();
+  const objectIdMap = new Map<string, number>(), keyFirstRef = new Map<string, number>();
   const ambiguousModelKeys = new Set<string>();
-  let nextObjId = 0;
-  let sliceStart = performance.now();
+  let nextObjId = 0, sliceStart = performance.now();
 
   for (let i = 0; i < count; i += 1) {
     if ((i & 2047) === 0 && performance.now() - sliceStart >= SLICE_BUDGET_MS) {
@@ -335,8 +341,7 @@ async function finalizeCatalog(
       if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
       sliceStart = performance.now();
     }
-    const m = cols.modelIdx[i];
-    const r = cols.refs[i];
+    const m = cols.modelIdx[i], r = cols.refs[i];
     const objKey = `${m}\0${r}`;
     let oid = objectIdMap.get(objKey);
     if (oid === undefined) { oid = nextObjId++; objectIdMap.set(objKey, oid); }
@@ -348,21 +353,13 @@ async function finalizeCatalog(
   }
   return {
     count, modelIds, modelNames,
-    modelIdx: cols.modelIdx.subarray(0, count),
-    keys: cols.keys,
-    refs: cols.refs.subarray(0, count),
-    localRefs: cols.localRefs.subarray(0, count),
-    tags: cols.tags,
-    names: cols.names,
-    objectIds,
-    aabbs: cols.aabbs.subarray(0, count * 6),
-    aabbIsExact: cols.aabbIsExact.subarray(0, count),
-    approxTris: cols.approxTris.subarray(0, count),
-    kind: cols.kind.subarray(0, count),
-    flatParts: cols.flatParts,
-    instSlotOfElem: cols.instSlotOfElem.subarray(0, count),
-    instProtoIds: cols.instProtoIds.subarray(0, ic),
-    instMat3: cols.instMat3.subarray(0, ic * 9),
+    modelIdx: cols.modelIdx.subarray(0, count), keys: cols.keys,
+    refs: cols.refs.subarray(0, count), localRefs: cols.localRefs.subarray(0, count),
+    tags: cols.tags, names: cols.names, objectIds,
+    aabbs: cols.aabbs.subarray(0, count * 6), aabbIsExact: cols.aabbIsExact.subarray(0, count),
+    approxTris: cols.approxTris.subarray(0, count), kind: cols.kind.subarray(0, count),
+    flatParts: cols.flatParts, instSlotOfElem: cols.instSlotOfElem.subarray(0, count),
+    instProtoIds: cols.instProtoIds.subarray(0, ic), instMat3: cols.instMat3.subarray(0, ic * 9),
     instOrigins: cols.instOrigins.subarray(0, ic * 3),
     prototypes, exclusions, federationIdentity, ambiguousModelKeys,
   };

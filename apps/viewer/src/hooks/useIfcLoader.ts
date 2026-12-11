@@ -123,7 +123,7 @@ import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../lib
 import { formatLoadError } from '../lib/load-error-message.js';
 import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { captureReplacedScene, planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { surfaceStaleDeployment } from '../lib/stale-deployment.js';
-import { whenSceneSettled } from '@/lib/scene-settled';
+import { whenSceneSettled } from '@/lib/scene-settled'; import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '../store/unboundedStreaming.js';
 
 function hydrateMutations(): void {
   void ensureMutationAuthoringRuntime().catch((error: unknown) => console.warn('[useIfcLoader] mutation runtime:', error));
@@ -312,7 +312,7 @@ export function useIfcLoader() {
         settleLoadUi();
       },
       finish: () => { primarySession?.settle(false); metadataAbort.abort(); releaseCanceller(); } });
-
+    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); return; }
     setLoading(true);
     useViewerStore.getState().setLoadingFileName(fileName);
     setError(null);
@@ -322,6 +322,7 @@ export function useIfcLoader() {
     const federatedHead = target.kind === 'federated' ? await localAdmission?.preflight() : undefined;
     if (federatedHead === null || isStale()) return;
     if (joiningPrimary && (!await waitForPrimaryInitialization(joiningPrimary.ready, metadataAbort.signal) || isStale())) { activity.cancelled = true; settleLoadUi(); return; }
+    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); return; }
 
     {
       const scene = target.kind === 'federated' ? getGlobalRenderer()?.getScene() : undefined;
@@ -1005,8 +1006,8 @@ export function useIfcLoader() {
         const overlays = target.kind === 'primary' ? options?.ifcxOverlays : undefined; // a composed stack whose base is this file; it replaces the scene, so primary only (#12217)
         try {
           const source = sourceArrayBuffer(buffer, 'source.arrayBuffer');
-          const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], (progress) => { if (isCurrent()) setProgress(progress); }) : null;
-          const result = composed ?? await parseIfcxViewerModel(source, setProgress);
+          const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], (progress) => { if (isCurrent()) setProgress(progress); }, isCurrent) : null;
+          const result = composed ?? await parseIfcxViewerModel(source, setProgress, { isCurrent });
           // Stale-guard-after-await sweep: a newer load (or model removal) may
           // have superseded this one during the parse. IFCX acquires no
           // renderer/registry resource before this point: write nothing.

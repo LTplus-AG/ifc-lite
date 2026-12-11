@@ -58,6 +58,7 @@ export function readOccurrenceOrigin(
   const baseline = tpl.canonicalMatrixTranslations;
   const canonical =
     anchors !== undefined && baseline !== undefined &&
+    anchorOffset >= 0 && anchorOffset + 2 < anchors.length && anchorOffset + 2 < baseline.length &&
     raw12 === baseline[anchorOffset] && raw13 === baseline[anchorOffset + 1] && raw14 === baseline[anchorOffset + 2];
   return [
     canonical ? anchors[anchorOffset] : raw12,

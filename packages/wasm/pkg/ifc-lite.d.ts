@@ -2880,10 +2880,10 @@ export interface InitOutput {
     readonly alignmentaxisjs_geometricHorizontalLengthMeters: (a: number) => number;
     readonly alignmentaxisjs_new: (a: number, b: number, c: number, d: number) => void;
     readonly clashIntersectionSolid: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
-    readonly clashchunkworker_broadInit: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly clashchunkworker_broadInit: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly clashchunkworker_broadNextPage: (a: number, b: number, c: number) => void;
     readonly clashchunkworker_new: (a: number) => number;
-    readonly clashchunkworker_registerPrototypes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly clashchunkworker_registerPrototypes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly clashchunkworker_runChunk: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => void;
     readonly clashchunkworker_takeChunkFloats: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_degenerateReason: (a: number, b: number) => void;

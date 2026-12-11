@@ -27,6 +27,7 @@ import { allElementsRule, rememberRunRequest, type ClashRunRequest } from '@/lib
 import { HostClashRuleRefusal, hostClashRulesToEngine, hostRuleMemberships } from '@/lib/clash/host-rules';
 import { posthog } from '@/lib/analytics';
 import { hasRetainedShapeOnlyModel } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_CLASH_REFUSAL_MESSAGE } from '@/store/unboundedStreaming';
 import { notifyClashRunComplete, type ClashRunHostContext } from '@/lib/clash/host-run-publish';
 import { errorCaptureProps } from '@/lib/load-errors';
 import { nextFrameOrTimeout } from '@/utils/frameWait';
@@ -88,6 +89,10 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
    */
   const refusedShapeOnly = (): boolean => {
     const state = useViewerStore.getState();
+    if (hasUnboundedStreamingModel(state.models)) {
+      state.setClashError(UNBOUNDED_CLASH_REFUSAL_MESSAGE, 'unavailable');
+      return true;
+    }
     if (!hasRetainedShapeOnlyModel(state.models)) return false;
     state.setClashError(CLASH_SHAPE_ONLY, 'unavailable');
     return true;
@@ -182,7 +187,6 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           return;
         }
         guard.track(workerOut.federationIdentity);
-        elementsByIdentity.current = new Map();
         const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
         const cur = useViewerStore.getState();
         const precomputed = await prepareClashPublishAsync(
@@ -192,6 +196,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         if (!owns()) return;
         const hostInputs = buildWorkerHostInputs(workerOut, tagInputs, presets);
         if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, request, hostInputs, precomputed)) return;
+        elementsByIdentity.current = new Map();
         rememberModelTagInputs(workerOut.result, tagInputs);
         state.setClashSelectedId(null);
         posthog.capture('clash_detection_run', {
@@ -339,7 +344,6 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           return;
         }
         guard.track(workerOut.federationIdentity);
-        elementsByIdentity.current = new Map();
         const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
         const cur = useViewerStore.getState();
         const precomputed = await prepareClashPublishAsync(
@@ -349,6 +353,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         if (!owns()) return;
         const hostInputs = buildWorkerHostInputs(workerOut, null, []);
         if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, { kind: 'duplicates' }, hostInputs, precomputed)) return;
+        elementsByIdentity.current = new Map();
         const sets = groupDuplicateSets(workerOut.result);
         state.setClashGroups(sets);
         state.setClashSelectedId(null);

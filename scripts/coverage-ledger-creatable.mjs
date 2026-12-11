@@ -15,12 +15,26 @@ function exportedStringSet(src, name) {
   return new Set([...src.slice(open, close).matchAll(/'(Ifc[A-Za-z0-9]+)'/g)].map((m) => m[1].toUpperCase()));
 }
 
+const CREATOR_MODULES = [
+  'packages/create/src/ifc-creator.ts',
+  'packages/create/src/ifc-creator-preamble.ts',
+  'packages/create/src/ifc-creator-geometry.ts',
+  'packages/create/src/ifc-creator-profiles.ts',
+  'packages/create/src/ifc-creator-structural.ts',
+  'packages/create/src/ifc-creator-openings.ts',
+  'packages/create/src/ifc-creator-elements.ts',
+  'packages/create/src/ifc-creator-scheduling.ts',
+];
+
 /** Derive static and schema-selected entity creation paths from their implementation sources. */
 export function deriveCreatableTypes(root, read, assertNonEmpty) {
-  const creatorTypes = new Set([
-    ...read('packages/create/src/ifc-creator.ts')
-      .matchAll(/this\.line\([^,]+,\s*'([A-Z0-9]+)'/g),
-  ].map((match) => match[1].toUpperCase()));
+  const creatorTypes = new Set();
+  for (const relPath of CREATOR_MODULES) {
+    const src = read(relPath);
+    for (const match of src.matchAll(/\b(?:(?:this|ctx)\.(?:line|emit)|emit|stepLine)\(\s*(?:[^,'"]+,\s*)?'(IFC[A-Z0-9]+)'/g)) {
+      creatorTypes.add(match[1].toUpperCase());
+    }
+  }
   assertNonEmpty('creatable(IfcCreator.this.line)', creatorTypes);
   const writableTypes = new Set(creatorTypes);
 

@@ -34,7 +34,7 @@ export function resolveClashSelectionForFrame(
   sceneColors: ReadonlyMap<number, readonly number[]> | null,
   pendingColors: ReadonlyMap<number, readonly number[]> | null | undefined,
 ): { selectedId: number | null; selectedIds: Set<number> } {
-  const applied = pendingColors?.size ? pendingColors : sceneColors;
+  const applied = pendingColors != null ? pendingColors : sceneColors;
   if (!clash?.size || !applied?.size) {
     cachedClashSel = null;
     return base;

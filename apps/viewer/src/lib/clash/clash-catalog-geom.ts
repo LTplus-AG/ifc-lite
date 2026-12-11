@@ -13,7 +13,6 @@ import {
   decodeCompactPositionsIndicesInto,
   type CompactDecodeArena,
 } from '@ifc-lite/geometry/compact-shell';
-import type { CompactRef } from '@ifc-lite/geometry/compact';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ClashElementRef, ClashRuleCoverage } from '@ifc-lite/clash';
 import type { ClashFederationIdentity } from './federation-identity';
@@ -77,7 +76,7 @@ export function decodeFlatElementGeometry(
   if (parts.length === 1) {
     const { mesh, placedOrigin } = parts[0];
     if (mesh.compact) {
-      return decodeCompactPositionsIndices(mesh.compact as CompactRef, mesh.compact.origin ?? ([0, 0, 0] as const), placedOrigin);
+      return decodeCompactPositionsIndices(mesh.compact, mesh.compact.origin ?? ([0, 0, 0] as const), placedOrigin);
     }
     const apply = placedOrigin[0] !== 0 || placedOrigin[1] !== 0 || placedOrigin[2] !== 0;
     if (!apply) return { positions: mesh.positions, indices: mesh.indices };
@@ -101,36 +100,39 @@ export function appendFlatElementToArena(
   for (let p = 0; p < parts.length; p += 1) {
     const { mesh, placedOrigin } = parts[p];
     if (mesh.compact) {
-      vertBase += decodeCompactPositionsIndicesInto(mesh.compact as CompactRef, mesh.compact.origin ?? ([0, 0, 0] as const), placedOrigin, arena, vertBase);
+      vertBase += decodeCompactPositionsIndicesInto(mesh.compact, mesh.compact.origin ?? ([0, 0, 0] as const), placedOrigin, arena, vertBase);
       continue;
     }
     const srcPos = mesh.positions, srcIdx = mesh.indices;
-    if (arena.positions.length < arena.posLen + srcPos.length) {
-      const next = new Float32Array(Math.max(arena.posLen + srcPos.length, arena.positions.length * 2, 65536));
+    const posCount = Math.floor(srcPos.length / 3) * 3;
+    const idxCount = Math.floor(srcIdx.length / 3) * 3;
+    if (posCount === 0 || idxCount === 0) continue;
+    if (arena.positions.length < arena.posLen + posCount) {
+      const next = new Float32Array(Math.max(arena.posLen + posCount, arena.positions.length * 2, 65536));
       if (arena.posLen > 0) next.set(arena.positions.subarray(0, arena.posLen));
       arena.positions = next;
     }
-    if (arena.indices.length < arena.idxLen + srcIdx.length) {
-      const next = new Uint32Array(Math.max(arena.idxLen + srcIdx.length, arena.indices.length * 2, 65536));
+    if (arena.indices.length < arena.idxLen + idxCount) {
+      const next = new Uint32Array(Math.max(arena.idxLen + idxCount, arena.indices.length * 2, 65536));
       if (arena.idxLen > 0) next.set(arena.indices.subarray(0, arena.idxLen));
       arena.indices = next;
     }
     const pOff = arena.posLen, iOff = arena.idxLen;
     if (placedOrigin[0] === 0 && placedOrigin[1] === 0 && placedOrigin[2] === 0) {
-      arena.positions.set(srcPos, pOff);
+      arena.positions.set(srcPos.subarray(0, posCount), pOff);
     } else {
       const ox = placedOrigin[0], oy = placedOrigin[1], oz = placedOrigin[2];
-      for (let i = 0; i + 2 < srcPos.length; i += 3) {
+      for (let i = 0; i < posCount; i += 3) {
         arena.positions[pOff + i] = srcPos[i] + ox;
         arena.positions[pOff + i + 1] = srcPos[i + 1] + oy;
         arena.positions[pOff + i + 2] = srcPos[i + 2] + oz;
       }
     }
-    if (vertBase === 0) arena.indices.set(srcIdx, iOff);
-    else for (let i = 0; i < srcIdx.length; i += 1) arena.indices[iOff + i] = srcIdx[i] + vertBase;
-    arena.posLen += srcPos.length;
-    arena.idxLen += srcIdx.length;
-    vertBase += Math.floor(srcPos.length / 3);
+    if (vertBase === 0) arena.indices.set(srcIdx.subarray(0, idxCount), iOff);
+    else for (let i = 0; i < idxCount; i += 1) arena.indices[iOff + i] = srcIdx[i] + vertBase;
+    arena.posLen += posCount;
+    arena.idxLen += idxCount;
+    vertBase += posCount / 3;
   }
   return { posStart, posLen: arena.posLen - posStart, idxStart, idxLen: arena.idxLen - idxStart };
 }
@@ -147,29 +149,22 @@ export function decodeCatalogElementGeometry(
   const slot = catalog.instSlotOfElem[idx];
   if (slot < 0) return { positions: new Float32Array(0), indices: new Uint32Array(0) };
   const proto = catalog.prototypes[catalog.instProtoIds[slot]];
-  const src = proto.positions;
-  const out = new Float32Array(src.length);
-  const mOff = slot * 9;
-  const oOff = slot * 3;
+  if (!proto) return { positions: new Float32Array(0), indices: new Uint32Array(0) };
+  const src = proto.positions, posCount = Math.floor(src.length / 3) * 3;
+  const out = new Float32Array(posCount);
+  const mOff = slot * 9, oOff = slot * 3;
   const m0 = catalog.instMat3[mOff], m1 = catalog.instMat3[mOff + 1], m2 = catalog.instMat3[mOff + 2];
   const m4 = catalog.instMat3[mOff + 3], m5 = catalog.instMat3[mOff + 4], m6 = catalog.instMat3[mOff + 5];
   const m8 = catalog.instMat3[mOff + 6], m9 = catalog.instMat3[mOff + 7], m10 = catalog.instMat3[mOff + 8];
   const ox = catalog.instOrigins[oOff], oy = catalog.instOrigins[oOff + 1], oz = catalog.instOrigins[oOff + 2];
   const applyOrigin = ox !== 0 || oy !== 0 || oz !== 0;
-  for (let i = 0; i + 2 < src.length; i += 3) {
+  for (let i = 0; i < posCount; i += 3) {
     const x = src[i], y = src[i + 1], z = src[i + 2];
     const lx = Math.fround(m0 * x + m4 * y + m8 * z);
     const ly = Math.fround(m1 * x + m5 * y + m9 * z);
     const lz = Math.fround(m2 * x + m6 * y + m10 * z);
-    if (applyOrigin) {
-      out[i] = lx + ox;
-      out[i + 1] = ly + oy;
-      out[i + 2] = lz + oz;
-    } else {
-      out[i] = lx;
-      out[i + 1] = ly;
-      out[i + 2] = lz;
-    }
+    if (applyOrigin) { out[i] = lx + ox; out[i + 1] = ly + oy; out[i + 2] = lz + oz; }
+    else { out[i] = lx; out[i + 1] = ly; out[i + 2] = lz; }
   }
   return { positions: out, indices: proto.indices };
 }
@@ -192,14 +187,13 @@ export function computeExactElementAabb(
     const slot = catalog.instSlotOfElem[idx];
     if (slot < 0) return false;
     const proto = catalog.prototypes[catalog.instProtoIds[slot]];
+    if (!proto) return false;
     const mat3 = catalog.instMat3.subarray(slot * 9, slot * 9 + 9);
     const oOff = slot * 3;
     const origin: [number, number, number] = [
       catalog.instOrigins[oOff], catalog.instOrigins[oOff + 1], catalog.instOrigins[oOff + 2],
     ];
-    if (tryExactIdentityInstancedBounds(proto.localMin, proto.localMax, proto.allFinite, mat3, origin, out, outOff)) {
-      return true;
-    }
+    if (tryExactIdentityInstancedBounds(proto.localMin, proto.localMax, proto.allFinite, mat3, origin, out, outOff)) return true;
     return exactInstancedBoundsScan(proto.positions, mat3, origin, out, outOff);
   }
   const parts = catalog.flatParts[idx];
@@ -208,12 +202,8 @@ export function computeExactElementAabb(
   EXACT_AABB_SCRATCH[3] = -Infinity; EXACT_AABB_SCRATCH[4] = -Infinity; EXACT_AABB_SCRATCH[5] = -Infinity;
   for (let p = 0; p < parts.length; p += 1) {
     const { mesh, placedOrigin } = parts[p];
-    if (mesh.compact) {
-      const cRef = mesh.compact as CompactRef;
-      absorbCompactExactBounds(cRef, cRef.origin ?? ([0, 0, 0] as const), placedOrigin, EXACT_AABB_SCRATCH);
-    } else {
-      absorbF32WorldBounds(mesh.positions, placedOrigin, EXACT_AABB_SCRATCH);
-    }
+    if (mesh.compact) absorbCompactExactBounds(mesh.compact, mesh.compact.origin ?? ([0, 0, 0] as const), placedOrigin, EXACT_AABB_SCRATCH);
+    else absorbF32WorldBounds(mesh.positions, placedOrigin, EXACT_AABB_SCRATCH);
   }
   if (EXACT_AABB_SCRATCH[0] === Infinity || EXACT_AABB_SCRATCH[1] === Infinity || EXACT_AABB_SCRATCH[2] === Infinity) {
     return false;
@@ -284,20 +274,19 @@ export function createCompactRuleCoverage(
     enumerable: true, configurable: true,
     get() {
       if (!cachedElements) {
-        const seen = new Set<string>();
-        const list: Array<{ model: string; key: string; ref: number }> = [];
+        // Mirrors `matchedClashObjects` (`packages/clash/src/object-identity.ts`):
+        // one entry per distinct `(model, ref)` IFC object (last occurrence wins),
+        // while `matchedA`/`matchedB` count all matched catalog occurrences.
+        const objects = new Map<string, { model: string; key: string; ref: number }>();
         const add = (idxArr: Uint32Array) => {
           for (let i = 0; i < idxArr.length; i += 1) {
             const idx = idxArr[i], m = table.modelIdx[idx], r = table.refs[idx];
-            const dedup = `${m}\0${r}`;
-            if (seen.has(dedup)) continue;
-            seen.add(dedup);
-            list.push({ model: table.modelIds[m], key: table.keys[idx], ref: r });
+            objects.set(`${m}\0${r}`, { model: table.modelIds[m], key: table.keys[idx], ref: r });
           }
         };
         add(groupA);
         if (groupB) add(groupB);
-        cachedElements = list;
+        cachedElements = [...objects.values()];
       }
       return cachedElements;
     },
@@ -325,26 +314,5 @@ export function catalogClashPairId(rule: string, a: string, b: string): string {
     : `${rule} ${lo} ${hi}`;
 }
 
-let yieldChannel: MessageChannel | null = null;
-const yieldQueue: Array<() => void> = [];
-
-/**
- * Yield to the browser event loop (paint, rAF, Cancel click) without hitting
- * Chromium/Firefox's 4 ms nested `setTimeout(0)` timer clamp.
- */
-export function yieldSlice(): Promise<void> {
-  if (typeof window !== 'undefined' && typeof MessageChannel !== 'undefined') {
-    if (!yieldChannel) {
-      yieldChannel = new MessageChannel();
-      yieldChannel.port1.onmessage = () => {
-        const next = yieldQueue.shift();
-        next?.();
-      };
-    }
-    return new Promise((resolve) => {
-      yieldQueue.push(resolve);
-      yieldChannel!.port2.postMessage(0);
-    });
-  }
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
+/** Canonical MessageChannel event-loop yield (`@ifc-lite/data/yield`). */
+export { yieldToTask as yieldSlice } from '@ifc-lite/data/yield';

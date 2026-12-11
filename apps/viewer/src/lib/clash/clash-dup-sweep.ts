@@ -67,14 +67,13 @@ export function findDuplicateCandidatesF64(
   const n = Math.floor(aabbsF64.length / 6);
   if (n < 2) return new Uint32Array(0);
 
-  let axis = 0;
-  let bestSpread = -Infinity;
+  let axis = 0, bestSpread = -Infinity;
   for (let a = 0; a < 3; a += 1) {
     let lo = Infinity, hi = -Infinity;
     for (let e = 0; e < n; e += 1) {
       const v = aabbsF64[e * 6 + a];
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
+      if (!Number.isFinite(v)) continue;
+      if (v < lo) lo = v; if (v > hi) hi = v;
     }
     const spread = hi - lo;
     if (spread > bestSpread) { bestSpread = spread; axis = a; }
@@ -106,12 +105,12 @@ export function findDuplicateCandidatesF64(
   let outLen = 0;
 
   for (let s = 0; s < n; s += 1) {
-    const idx = order[s];
-    const minA = aabbsF64[idx * 6 + axis];
+    const idx = order[s], minA = aabbsF64[idx * 6 + axis];
+    if (!Number.isFinite(minA)) break;
+    if (!Number.isFinite(aabbsF64[idx * 6 + 3 + axis])) continue;
     for (let k = active.length - 1; k >= 0; k -= 1) {
-      if (aabbsF64[active[k] * 6 + 3 + axis] < minA) {
-        active[k] = active[active.length - 1];
-        active.pop();
+      if (!(aabbsF64[active[k] * 6 + 3 + axis] >= minA)) {
+        active[k] = active[active.length - 1]; active.pop();
       }
     }
     for (let k = 0; k < active.length; k += 1) {

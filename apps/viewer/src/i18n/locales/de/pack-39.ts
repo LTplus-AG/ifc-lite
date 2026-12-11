@@ -251,10 +251,10 @@ export const pack39De = {
   'stairRailing.inspector.WaistThickness': 'Laufplattendicke',
   'stairRailing.inspector.effect': 'Der Antritt und die Anzahl der Steigungen bleiben fest. Die Steigungshöhe ändert die Gesamthöhe; die Auftrittslänge ändert die Gesamtlauflänge.',
   'stairRailing.field.postSpacing': 'Pfosten',
-  'stairRailing.stair.hintStart': 'Klicken Sie auf den Fuß der ersten Steigung · geben Sie eine Länge ein, um den Lauf festzulegen',
+  'stairRailing.stair.hintStart': 'Auf den Fuß der ersten Steigung klicken · Länge eingeben, um den Lauf festzulegen',
   'stairRailing.stair.hintEnd': 'Klicken oder Enter, um die Treppe zu platzieren · Länge eingeben, Tab für Winkel, Steigung, Auftritt · Rücktaste beginnt neu · Esc beendet',
-  'stairRailing.stair.tooShort': 'Der Lauf ist zu kurz: Auftritte unter 0,1 m ergeben keine Treppe. Zeichnen Sie ihn länger oder wählen Sie eine höhere Steigung für weniger Stufen',
-  'stairRailing.stair.waistTooThick': 'Die Laufplatte ist für einen Lauf dieser Höhe zu dick: Geben Sie eine dünnere ein',
+  'stairRailing.stair.tooShort': 'Der Lauf ist zu kurz: Auftritte unter 0,1 m ergeben keine Treppe. Länger zeichnen oder eine höhere Steigung für weniger Stufen wählen',
+  'stairRailing.stair.waistTooThick': 'Die Laufplatte ist für einen Lauf dieser Höhe zu dick: Eine dünnere eingeben',
   'stairRailing.stair.risers': {
     one: '{countDisplay} Steigung · bis {storey}',
     other: '{countDisplay} Steigungen · bis {storey}',
@@ -263,7 +263,7 @@ export const pack39De = {
     one: '{countDisplay} Steigung · kein Geschoss darüber',
     other: '{countDisplay} Steigungen · kein Geschoss darüber',
   },
-  'stairRailing.railing.hintStart': 'Klicken Sie, um das Geländer zu beginnen · fängt an Deckenkanten und Treppenseiten · geben Sie eine Länge ein, um sie festzulegen',
+  'stairRailing.railing.hintStart': 'Klicken, um das Geländer zu beginnen · fängt an Deckenkanten und Treppenseiten · Länge eingeben, um sie festzulegen',
   'stairRailing.railing.hintNext': 'Klicken fügt einen Punkt hinzu · Doppelklick oder Enter beendet · Rücktaste entfernt einen Punkt · Esc beginnt neu',
   'stairRailing.railing.needTwo': 'Ein Geländer benötigt mindestens zwei Punkte',
   'stairRailing.railing.summary': {

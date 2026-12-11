@@ -9,6 +9,7 @@
  * no dependency on the desktop side-by-side layout preset that grew it.
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { X } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { capturePointer } from '@/lib/pointer-capture';
 import { useViewerStore } from '@/store';
@@ -81,6 +82,7 @@ export function MobileBottomSheet({
   // form-factor change) re-applies THIS snap at the new size rather than
   // resetting to the default, so an expanded sheet stays expanded while typing.
   const snapRef = useRef<'default' | 'expanded'>('default');
+  const didDragRef = useRef(false);
 
   // Snap heights are shares of the area the sheet lives in (the mobile
   // viewport, which already stops above the command bar and the iOS URL bar
@@ -100,25 +102,27 @@ export function MobileBottomSheet({
     };
   }, [defaultFraction]);
 
-  const onPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerDown = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const sheet = sheetRef.current;
     if (!sheet) return;
+    didDragRef.current = false;
     dragRef.current = { startY: e.clientY, startT: performance.now(), startHeight: sheet.getBoundingClientRect().height, active: true };
     sheet.style.transition = 'none';
     capturePointer(e.currentTarget, e.pointerId);
   }, []);
 
-  const onPointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerMove = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     const sheet = sheetRef.current;
     if (!dragRef.current.active || !sheet) return;
     const dy = e.clientY - dragRef.current.startY;
+    if (Math.abs(dy) > 4) didDragRef.current = true;
     const { expanded } = getSnapPoints();
     const newHeight = Math.max(0, Math.min(expanded, dragRef.current.startHeight - dy));
     sheet.style.height = `${newHeight}px`;
   }, [getSnapPoints]);
 
-  const onPointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerUp = useCallback((e: ReactPointerEvent<HTMLButtonElement>) => {
     const sheet = sheetRef.current;
     if (!dragRef.current.active || !sheet) return;
     dragRef.current.active = false;
@@ -168,6 +172,20 @@ export function MobileBottomSheet({
     else snapRef.current = closest.state;
   }, [getSnapPoints, onClose]);
 
+  const onHandleClick = useCallback(() => {
+    if (didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const { defaultH, expanded } = getSnapPoints();
+    const nextSnap = snapRef.current === 'expanded' ? 'default' : 'expanded';
+    snapRef.current = nextSnap;
+    sheet.style.transition = SPRING;
+    sheet.style.height = `${nextSnap === 'expanded' ? expanded : defaultH}px`;
+  }, [getSnapPoints]);
+
   // Opens at the default snap; afterwards every resize of the area re-applies
   // the snap it rests at, at the area's new size, so it never outgrows it.
   useEffect(() => {
@@ -206,17 +224,18 @@ export function MobileBottomSheet({
       }}
     >
       {/* Drag affordance — generously sized for touch */}
-      <div
-        className={pane ? 'hidden' : 'grid place-items-center pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none'}
+      <button
+        type="button"
+        className={pane ? 'hidden' : 'grid w-full place-items-center pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none bg-transparent border-0'}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        role="button"
+        onClick={onHandleClick}
         aria-label={t('shellChrome.layout.dragToResizeAriaLabel')}
       >
-        <div className="w-10 h-1.5 rounded-full bg-muted-foreground/40" />
-      </div>
+        <span className="w-10 h-1.5 rounded-full bg-muted-foreground/40" aria-hidden="true" />
+      </button>
       <MobilePanelHeader title={title} onClose={onClose} className={pane ? 'pt-2 border-b' : undefined} />
       <div data-mobile-panel-scroll className="flex-1 min-h-0 overflow-auto overscroll-contain border-t">
         {children}
@@ -242,9 +261,7 @@ export function MobilePanelHeader({ title, onClose, className }: { title: ReactN
           aria-label={t('common.close')}
           data-panel-close=""
         >
-          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-          </svg>
+          <X className="h-5 w-5" aria-hidden="true" />
         </button>
       )}
     </div>

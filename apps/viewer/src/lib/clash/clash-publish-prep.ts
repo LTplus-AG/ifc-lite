@@ -18,8 +18,7 @@ import { exclusionMatches, type ClashExclusionRule } from '@/lib/clash/exclusion
 import { cachePresortedClashes, type PrecomputedClashProjection } from '@/store/slices/clash-result-projection';
 import { yieldSlice } from './clash-catalog';
 
-const SLICE_MS = 2;
-const DEFAULT_EPSILON = 1.5;
+const SLICE_MS = 2, DEFAULT_EPSILON = 1.5, MIN_NORMAL_F64 = 2.2250738585072014e-308;
 
 const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const typePairKey = (c: Clash): string => (c.a.tag <= c.b.tag ? `${c.a.tag}|${c.b.tag}` : `${c.b.tag}|${c.a.tag}`);
@@ -135,8 +134,7 @@ async function applyExclusionsAsync(
   }
   if (suppressed === 0) return { result: raw, counts, suppressed: 0 };
 
-  const byRule = new Map<string, number>();
-  const byTypePair: Record<string, number> = {};
+  const byRule = new Map<string, number>(), byTypePair = new Map<string, number>();
   const bySeverity: Record<ClashSeverity, number> = { critical: 0, major: 0, minor: 0, info: 0 };
   sliceStart = performance.now();
   for (let i = 0; i < kept.length; i += 1) {
@@ -144,10 +142,12 @@ async function applyExclusionsAsync(
     const c = kept[i];
     byRule.set(c.rule, (byRule.get(c.rule) ?? 0) + 1);
     const pair = c.a.tag <= c.b.tag ? `${c.a.tag} vs ${c.b.tag}` : `${c.b.tag} vs ${c.a.tag}`;
-    byTypePair[pair] = (byTypePair[pair] ?? 0) + 1;
+    byTypePair.set(pair, (byTypePair.get(pair) ?? 0) + 1);
     bySeverity[c.severity] += 1;
   }
-  const summary: ClashSummary = { total: kept.length, byRule: Object.fromEntries(byRule), byTypePair, bySeverity };
+  const summary: ClashSummary = {
+    total: kept.length, byRule: Object.fromEntries(byRule), byTypePair: Object.fromEntries(byTypePair), bySeverity,
+  };
   return { result: { ...raw, clashes: kept, summary }, counts, suppressed };
 }
 
@@ -156,7 +156,7 @@ async function clusterInt32GridAsync(
   find: (x: number) => number, union: (a: number, b: number) => void, signal?: AbortSignal,
 ): Promise<boolean> {
   const n = bucket.length;
-  if (!(n > 64 && epsilon > 0 && Number.isFinite(epsilon) && Number.isFinite(epsilonSq) && epsilonSq > 0)) return false;
+  if (!(n > 64 && n < 16_000_000 && epsilon > 0 && Number.isFinite(epsilon) && Number.isFinite(epsilonSq) && epsilonSq >= MIN_NORMAL_F64)) return false;
   const int32Max = 2_000_000_000 * epsilon;
   for (let i = 0; i < n; i += 1) {
     const p = bucket[i].point;

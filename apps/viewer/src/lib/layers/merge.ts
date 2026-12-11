@@ -211,7 +211,7 @@ export function candidateLabel(store: BrowserLayerStore, layerId: string): strin
     const manifest = readProvenance(store.loadLayer(layerId));
     if (manifest?.intent) return manifest.intent;
   } catch {
-    // fall through to the id prefix
+    // swallow-ok: unreadable layer provenance falls back to id prefix
   }
   return layerId.slice(0, 15);
 }

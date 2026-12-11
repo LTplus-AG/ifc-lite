@@ -3,14 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Dedicated Web Worker for 1 GB+ clash detection.
- *
- * Uses pure Transferable ArrayBuffers (zero SharedArrayBuffer requirement so
- * Chromium & Firefox work identically whether crossOriginIsolated is true or
- * false), supports compiled WebAssembly.Module sharing via `initSync` with
- * automatic async `init()` fallback, reports exact WASM linear memory bytes
- * after every chunk, and returns chunk geometry ArrayBuffers for main-thread
- * ping-pong reuse.
+ * Dedicated Web Worker driving `ClashChunkWorker` over Transferable ArrayBuffers
+ * (`!crossOriginIsolated`-safe), sharing compiled `WebAssembly.Module` via `initSync`
+ * with async `init()` fallback and returning chunk buffers for main-thread ping-pong reuse.
  */
 
 import init, * as IfcWasm from '@ifc-lite/wasm';
@@ -40,7 +35,6 @@ export type ClashWorkerRequest =
   | { type: 'broadClearCatalog'; id: number }
   | { type: 'broadInit'; id: number; aabbsF64?: Float64Array; objectIds?: Uint32Array; groupA: Uint32Array; groupB?: Uint32Array; margin: number; maxPairs: number }
   | { type: 'broadNextPage'; id: number; pageLimit: number }
-  | { type: 'broadDispose'; id: number }
   | {
       type: 'dupSweep'; id: number;
       aabbsF64: Float64Array; objectIds?: Uint32Array;
@@ -48,7 +42,7 @@ export type ClashWorkerRequest =
       legacyIou: boolean; iouThreshold: number; exactThreshold: number;
     }
   | {
-      type: 'runChunk'; id: number; maxBvhBytes: number;
+      type: 'runChunk'; id: number;
       flatPositions: Float32Array<ArrayBuffer>; flatPosRanges: Uint32Array<ArrayBuffer>;
       flatIndices: Uint32Array<ArrayBuffer>; flatIdxRanges: Uint32Array<ArrayBuffer>;
       instProtoIds: Uint32Array<ArrayBuffer>; instMat3: Float32Array<ArrayBuffer>; instOrigins: Float64Array<ArrayBuffer>;
@@ -70,8 +64,6 @@ export type ClashWorkerResponse =
   | { type: 'error'; id: number; message: string; initFailed?: boolean };
 
 const wasmExports = IfcWasm as ClashWasmExports;
-const EMPTY_F64 = new Float64Array(0);
-const EMPTY_BROAD_PACKED = new Uint32Array(5);
 let wasmMemory: WebAssembly.Memory | null = null;
 let chunkWorker: ClashChunkWorkerLike | null = null;
 let cachedBroadAabbs: Float64Array | null = null;
@@ -152,10 +144,8 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
       if (req.type === 'broadInit') {
         const aabbs = req.aabbsF64 ?? cachedBroadAabbs;
         if (!aabbs) throw new Error('Broad-phase catalog bounds not loaded');
-        const objIds = req.objectIds ?? cachedBroadObjectIds;
-        const objLen = objIds ? objIds.length : 0;
-        const aLen = req.groupA.length;
-        const bLen = req.groupB ? req.groupB.length : 0;
+        const objIds = req.aabbsF64 ? req.objectIds : (req.objectIds ?? cachedBroadObjectIds);
+        const objLen = objIds ? objIds.length : 0, aLen = req.groupA.length, bLen = req.groupB ? req.groupB.length : 0;
         const packed = new Uint32Array(5 + objLen + aLen + bLen);
         packed[0] = objLen; packed[1] = aLen; packed[2] = bLen;
         packed[3] = req.groupB ? 1 : 0; packed[4] = req.maxPairs >>> 0;
@@ -170,21 +160,14 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
 
       if (req.type === 'broadNextPage') {
         const packed = chunkWorker.broadNextPage(req.pageLimit);
-        const startOrdinal = packed[0] ?? 0;
-        const accepted = packed[1] ?? 0;
-        const dropped = packed[2] ?? 0;
-        const done = (packed[3] ?? 1) !== 0;
+        if (packed.length < 4) throw new Error('Truncated broad-phase page header');
+        const [startOrdinal, accepted, dropped, doneU32] = packed;
         const pairs = packed.slice(4);
+        if (pairs.length !== accepted * 2) throw new Error('Broad-phase page length mismatch');
         send(
-          { type: 'broadPage', id: req.id, pairs, startOrdinal, accepted, dropped, done, wasmMemoryBytes: currentWasmBytes() },
+          { type: 'broadPage', id: req.id, pairs, startOrdinal, accepted, dropped, done: doneU32 !== 0, wasmMemoryBytes: currentWasmBytes() },
           [pairs.buffer],
         );
-        return;
-      }
-
-      if (req.type === 'broadDispose') {
-        chunkWorker.broadInit(EMPTY_F64, EMPTY_BROAD_PACKED, 0);
-        send({ type: 'ack', id: req.id, wasmMemoryBytes: currentWasmBytes() });
         return;
       }
 
@@ -194,12 +177,8 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
         const packed = new Uint32Array(
           6 + req.flatPosRanges.length + req.flatIdxRanges.length + req.instProtoIds.length + req.elemSlots.length + pairN * 3,
         );
-        packed[0] = req.flatPosRanges.length;
-        packed[1] = req.flatIdxRanges.length;
-        packed[2] = req.instProtoIds.length;
-        packed[3] = req.elemSlots.length;
-        packed[4] = pairN;
-        packed[5] = flags;
+        packed[0] = req.flatPosRanges.length; packed[1] = req.flatIdxRanges.length; packed[2] = req.instProtoIds.length;
+        packed[3] = req.elemSlots.length; packed[4] = pairN; packed[5] = flags;
         let off = 6;
         packed.set(req.flatPosRanges, off); off += req.flatPosRanges.length;
         packed.set(req.flatIdxRanges, off); off += req.flatIdxRanges.length;
@@ -208,28 +187,20 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
         packed.set(req.pairA, off); off += pairN;
         packed.set(req.pairB, off); off += pairN;
         packed.set(req.origPairIdx, off);
-
         const meta = chunkWorker.runChunk(
-          req.flatPositions, req.flatIndices, packed,
-          req.instMat3, req.instOrigins, req.tolerance, req.clearance,
+          req.flatPositions, req.flatIndices, packed, req.instMat3, req.instOrigins, req.tolerance, req.clearance,
         );
         const floats = chunkWorker.takeChunkFloats();
-        const transfer: Transferable[] = [meta.buffer, floats.buffer];
+        const transfer: Transferable[] = [meta.buffer];
+        if (floats.buffer !== meta.buffer) transfer.push(floats.buffer);
         const recycledPos = req.flatPositions.buffer.byteLength > 0 ? req.flatPositions.buffer : undefined;
         const recycledIdx = req.flatIndices.buffer.byteLength > 0 ? req.flatIndices.buffer : undefined;
         if (recycledPos) transfer.push(recycledPos);
         if (recycledIdx && recycledIdx !== recycledPos) transfer.push(recycledIdx);
-        send(
-          { type: 'chunkResult', id: req.id, meta, floats, recycledPos, recycledIdx, wasmMemoryBytes: currentWasmBytes() },
-          transfer,
-        );
+        send({ type: 'chunkResult', id: req.id, meta, floats, recycledPos, recycledIdx, wasmMemoryBytes: currentWasmBytes() }, transfer);
       }
     } catch (err) {
-      send({
-        type: 'error', id: req.id,
-        message: err instanceof Error ? err.message : String(err),
-        initFailed: req.type === 'init',
-      });
+      send({ type: 'error', id: req.id, message: err instanceof Error ? err.message : String(err), initFailed: req.type === 'init' });
     }
   };
 }

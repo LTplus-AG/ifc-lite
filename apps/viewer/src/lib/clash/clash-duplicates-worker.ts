@@ -11,7 +11,7 @@ import { maybeYield, mergeSortAsync, summarizeAsync } from './clash-publish-prep
 import { buildClashCatalog } from './clash-catalog';
 import {
   catalogClashPairId, catalogElementRef, computeExactElementAabb, createCompactRuleCoverage,
-  decodeCatalogElementGeometry, pairKeyForCatalog, type SharedCoverageTable,
+  decodeCatalogElementGeometry, pairKeyForCatalog, type ClashCatalog, type SharedCoverageTable,
 } from './clash-catalog-geom';
 import { createLazyElementTypesBuilder } from './clash-page-reduce';
 import { ClashWorkerPool } from './clash-worker-pool';
@@ -63,18 +63,6 @@ function overlapAabb(aabbs: Float64Array, i: number, j: number): AABB {
 const minExtent = (b: AABB): number => Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
 const centerOf = (b: AABB): Vec3 => [(b.min[0] + b.max[0]) * 0.5, (b.min[1] + b.max[1]) * 0.5, (b.min[2] + b.max[2]) * 0.5];
 
-export async function coincidentObjects(packed: Uint32Array, objectIds: Uint32Array, signal?: AbortSignal) {
-  const needed = new Set<number>();
-  let sliceStart = performance.now();
-  for (let k = 0; k + 2 < packed.length; k += 3) {
-    if ((k & 4095) === 0) sliceStart = await maybeYield(sliceStart, signal);
-    if (packed[k + 2] !== 1) continue;
-    const a = packed[k], b = packed[k + 1];
-    if (a < objectIds.length && b < objectIds.length) { needed.add(objectIds[a]); needed.add(objectIds[b]); }
-  }
-  return needed;
-}
-
 export async function runDuplicatesWithWorkers(opts: {
   positionTolerance: number; exactTolerance?: number; signal?: AbortSignal; onProgress?: (p: ClashProgress) => void;
 }): Promise<WorkerClashRunOutput | null> {
@@ -86,15 +74,12 @@ export async function runDuplicatesWithWorkers(opts: {
   const catalog = await buildClashCatalog(signal);
   if (catalog.count === 0) return null;
 
-  // Compute exact f64 world AABBs time-sliced (<= 3 ms/slice) so widest-axis
-  // selection, sweep order, and eviction match `duplicates.ts` bit-for-bit.
+  // The sweep needs exact world AABBs, not conservative catalog bounds.
   const exactAabbs = new Float64Array(catalog.count * 6);
   let sliceStart = performance.now();
   for (let i = 0; i < catalog.count; i += 1) {
     if ((i & 255) === 0) sliceStart = await maybeYield(sliceStart, signal);
-    if (!computeExactElementAabb(catalog, i, exactAabbs, i * 6)) {
-      exactAabbs.fill(NaN, i * 6, i * 6 + 6);
-    }
+    if (!computeExactElementAabb(catalog, i, exactAabbs, i * 6)) exactAabbs.fill(NaN, i * 6, i * 6 + 6);
   }
 
   const pool = new ClashWorkerPool(1);
@@ -114,32 +99,40 @@ export async function runDuplicatesWithWorkers(opts: {
   } finally { signal?.removeEventListener('abort', onAbort); pool.dispose(); }
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
 
-  // Group multi-part occurrences sharing `(model, ref)` only for objectIds in coincident pairs.
-  const pairTotal = Math.floor(packed.length / 3);
-  const partsByObjId = new Map<number, number[]>(), sigCache = new Map<number, ShapeSig>();
-  const neededObjIds = await coincidentObjects(packed, catalog.objectIds, signal);
-  for (let i = 0; neededObjIds.size && i < catalog.count; i++) {
+  const clashes = await refineDuplicateCandidates(catalog, exactAabbs, packed, signal);
+  const sharedTable: SharedCoverageTable = {
+    modelIds: catalog.modelIds, modelIdx: catalog.modelIdx, keys: catalog.keys, refs: catalog.refs,
+  };
+  const allIndices = new Uint32Array(catalog.count);
+  for (let i = 0; i < catalog.count; i++) {
     if ((i & 4095) === 0) sliceStart = await maybeYield(sliceStart, signal);
-    const oid = catalog.objectIds[i];
-    if (!neededObjIds.has(oid)) continue;
-    const list = partsByObjId.get(oid);
-    if (list) list.push(i); else partsByObjId.set(oid, [i]);
+    allIndices[i] = i;
   }
+
+  const result: ClashResult = {
+    clashes, summary: await summarizeAsync(clashes, signal), rulesRun: [DUPLICATES_RULE],
+    ruleCoverage: [createCompactRuleCoverage(DUPLICATES_RULE.id, sharedTable, allIndices, null, false, false)],
+    settings: { tolerance: positionTolerance, excludeVoidsAndHosts: true },
+  };
+  const buildElementTypes = createLazyElementTypesBuilder(sharedTable, catalog.tags, catalog.count);
+  return { result, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules: [], buildElementTypes };
+}
+
+export async function refineDuplicateCandidates(
+  catalog: ClashCatalog, exactAabbs: Float64Array, packed: Uint32Array, signal?: AbortSignal,
+): Promise<Clash[]> {
+  // Each row merges one occurrence in world space. Only the sweep excludes by object ID.
+  const sigCache = new Map<number, ShapeSig>();
   const signatureOf = async (idx: number): Promise<ShapeSig> => {
-    const oid = catalog.objectIds[idx];
-    let area = 0, volume = 0;
-    for (const partIdx of partsByObjId.get(oid) ?? [idx]) {
-      sliceStart = await maybeYield(sliceStart, signal);
-      const geom = decodeCatalogElementGeometry(catalog, partIdx);
-      const s = await computeMeshSignature(geom.positions, geom.indices, signal);
-      area += s.area; volume += s.volume;
-    }
-    const sig = { area, volume }; sigCache.set(oid, sig); return sig;
+    const { positions, indices } = decodeCatalogElementGeometry(catalog, idx);
+    const sig = await computeMeshSignature(positions, indices, signal);
+    sigCache.set(idx, sig);
+    return sig;
   };
   const findings: Clash[] = [], seen = new Map<string, number>();
-  sliceStart = performance.now();
+  let sliceStart = performance.now();
 
-  for (let k = 0; k < pairTotal; k += 1) {
+  for (let k = 0; k < Math.floor(packed.length / 3); k += 1) {
     if ((k & 15) === 0) sliceStart = await maybeYield(sliceStart, signal);
     const i = packed[k * 3], j = packed[k * 3 + 1];
     if (i >= catalog.count || j >= catalog.count) continue;
@@ -149,10 +142,7 @@ export async function runDuplicatesWithWorkers(opts: {
       catalog.modelIds[catalog.modelIdx[j]], catalog.keys[j], catalog.localRefs[j],
     )) continue;
 
-    if (exact) exact = sameShape(
-      sigCache.get(catalog.objectIds[i]) ?? await signatureOf(i),
-      sigCache.get(catalog.objectIds[j]) ?? await signatureOf(j),
-    );
+    if (exact) exact = sameShape(sigCache.get(i) ?? await signatureOf(i), sigCache.get(j) ?? await signatureOf(j));
     const severity: ClashSeverity = exact ? 'major' : 'minor';
     const id = catalogClashPairId(DUPLICATES_RULE.id, pairKeyForCatalog(catalog, i), pairKeyForCatalog(catalog, j));
 
@@ -174,22 +164,5 @@ export async function runDuplicatesWithWorkers(opts: {
     });
   }
 
-  const clashes = await mergeSortAsync(findings, (x, y) => x.id < y.id ? -1 : x.id > y.id ? 1 : 0, signal);
-
-  const sharedTable: SharedCoverageTable = {
-    modelIds: catalog.modelIds, modelIdx: catalog.modelIdx, keys: catalog.keys, refs: catalog.refs,
-  };
-  const allIndices = new Uint32Array(catalog.count);
-  for (let i = 0; i < catalog.count; i++) {
-    if ((i & 4095) === 0) sliceStart = await maybeYield(sliceStart, signal);
-    allIndices[i] = i;
-  }
-
-  const result: ClashResult = {
-    clashes, summary: await summarizeAsync(clashes, signal), rulesRun: [DUPLICATES_RULE],
-    ruleCoverage: [createCompactRuleCoverage(DUPLICATES_RULE.id, sharedTable, allIndices, null, false, false)],
-    settings: { tolerance: positionTolerance, excludeVoidsAndHosts: true },
-  };
-  const buildElementTypes = createLazyElementTypesBuilder(sharedTable, catalog.tags, catalog.count);
-  return { result, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules: [], buildElementTypes };
+  return mergeSortAsync(findings, (x, y) => x.id < y.id ? -1 : x.id > y.id ? 1 : 0, signal);
 }

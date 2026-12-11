@@ -9,6 +9,8 @@ import {
   type Clash, type ClashElement, type ClashResult, type ClashSortBy,
 } from '@ifc-lite/clash';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
+import { modelIndices } from '@/lib/model-placement/model-indices';
+import { seedCoincidentWalls } from '@/test/clash-run-fixture';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer, setGlobalRendererRef } from '@/hooks/useBCF';
 import { deriveGroups, getPresortedClashes } from '@/store/slices/clash-result-projection';
@@ -17,7 +19,9 @@ import { CLASH_COLOR_A } from './clash-colors';
 import { createClashDetection } from './clash-native-detection';
 import { createClashFocus } from './clash-native-focus';
 import { findDuplicateCandidatesF64 } from './clash-dup-sweep';
-import { coincidentObjects, computeMeshSignature, sameShape } from './clash-duplicates-worker';
+import { buildClashCatalog } from './clash-catalog';
+import { decodeCatalogElementGeometry } from './clash-catalog-geom';
+import { refineDuplicateCandidates, computeMeshSignature, sameShape } from './clash-duplicates-worker';
 import { clashElementCache } from './element-cache';
 import { resolveClashElementOnDemand } from './clash-focus-resolve';
 import { mergeSortAsync, prepareClashPublishAsync } from './clash-publish-prep';
@@ -77,7 +81,6 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     assert.deepEqual(gotRefs, expRefs);
     assert.equal(flags.get('0:1'), 1);
     assert.equal(flags.get('0:2'), 0);
-    assert.deepEqual(await coincidentObjects(packed, objIds), new Set([10, 11]));
 
     // Shape-signature parity with `shape-signature.ts`: NaN/Infinity fail closed, small areas/volumes
     // aren't gated by 1e-6 cutoffs, and an unreferenced NaN vertex 0 never poisons valid triangles.
@@ -126,7 +129,7 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     assert.notStrictEqual(useViewerStore.getState().clashGroups, stalePrep.clashGroups);
   });
 
-  it('preserves large connected group metadata and cancels candidate scans and late merges (#13286)', async () => {
+  it('preserves large connected group metadata and cancels late merges (#13286)', async () => {
     const clashes = Array.from({ length: 10001 }, (_, i): Clash => ({
       ...makeClash(i, 3), id: `墙-🚧-${10001 - i}`, point: [i, 0, 0],
     }));
@@ -136,12 +139,7 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     assert.deepEqual(prep.clashGroups, deriveGroups({ clashGroups: null, clashGroupsKind: null }, raw, [], 1.5, true).clashGroups);
     const tied = clashes.slice(0, 4097);
     assert.deepEqual(await mergeSortAsync(tied, () => 0), tied);
-    const scan = new AbortController(), merge = new AbortController();
-    const triples = new Uint32Array(300_000 * 3);
-    for (let i = 0; i < triples.length; i += 3) triples.set([0, 1, 1], i);
-    const pending = coincidentObjects(triples, new Uint32Array([10, 11]), scan.signal);
-    scan.abort();
-    await assert.rejects(pending, { name: 'AbortError' });
+    const merge = new AbortController();
     await assert.rejects(mergeSortAsync(Array.from({ length: 8192 }, (_, i) => i), (a, b) => {
       if (a === 0 && b === 4096) merge.abort(); // first comparison of the final merge
       return a - b;
@@ -235,22 +233,50 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     }
   });
 
+  it('refines each instance against one world-frame multipart signature (#13286)', async t => {
+    await seedCoincidentWalls(1);
+    const previous = getGlobalRenderer(), model = useViewerStore.getState().models.get('A')!;
+    const cube = model.geometryResult!.meshes[0];
+    t.after(() => { setGlobalRendererRef({ current: previous }); useViewerStore.setState({ models: new Map() }); });
+    // Opposing sets of three faces, stored relative to different origins.
+    const meshes = [10, 11].map((x, side) => ({
+      ...cube, origin: [x, 0, 0] as [number, number, number], positions: cube.positions.map((v, i) => i % 3 ? v : v - side),
+      indices: cube.indices.filter((_, i) => [0, 2, 3].includes(Math.floor(i / 6)) === (side === 0)),
+    }));
+    const modelIndex = modelIndices(useViewerStore.getState().models).get('A');
+    const templates = [10, 30, 10].map((x, i) => {
+      const matrix = new Float32Array(22);
+      matrix[0] = matrix[5] = matrix[10] = matrix[15] = 1;
+      matrix[12] = x;
+      return { ...cube, modelIndex, indices: i === 2 ? meshes[0].indices : cube.indices, instanceData: matrix.buffer };
+    });
+    const entityMap = new Map([[2, templates.map((_, templateIndex) => ({ templateIndex, byteOffset: 0 }))]]);
+    const scene = { getInstancedClashSnapshot: () => ({ templates, entityMap, isSuppressed: () => false }) };
+    setGlobalRendererRef({ current: { getScene: () => scene } as never });
+    useViewerStore.getState().updateModel('A', { geometryResult: { ...model.geometryResult!, meshes } });
+    const catalog = await buildClashCatalog(), { aabbs, objectIds } = catalog;
+    const { positions, indices } = decodeCatalogElementGeometry(catalog, 0);
+    assert.equal(positions[0], 10);
+    const sig = await computeMeshSignature(positions, indices);
+    assert.ok(Math.abs(sig.volume - 1) < 1e-12 && sig.area === 6);
+    assert.deepEqual(Array.from(objectIds), [0, 1, 1, 1]);
+    const packed = findDuplicateCandidatesF64(aabbs, objectIds, 0.01, 0.001, false, 0.9, 0.99);
+    const hits = await refineDuplicateCandidates(catalog, aabbs, packed);
+    assert.deepEqual(hits.map(c => [c.b.key.split(':inst:')[1], c.severity]), [['0:0', 'major'], ['2:0', 'minor']]);
+    const scan = new AbortController(), triples = new Uint32Array(300_000 * 3);
+    for (let i = 0; i < triples.length; i += 3) triples.set([0, 1, 1], i);
+    const pending = refineDuplicateCandidates(catalog, aabbs, triples, scan.signal);
+    scan.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+  });
+
   it('falls back to main-thread detection when Worker creation is CSP-blocked and clearClash empties clashElementCache', async () => {
     const prevWorker = globalThis.Worker, prevRenderer = getGlobalRenderer();
-    const box = (expressId: number) => ({
-      expressId, ifcType: 'IfcWall', color: [1, 1, 1, 1], normals: new Float32Array(24),
-      positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]),
-      indices: new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7]),
-    });
-    const ifcDataStore = {
-      entities: { count: 2, expressId: new Uint32Array([1, 2]), getTypeName: () => 'IfcWall', getGlobalId: (id: number) => `G-${id}`, getName: (id: number) => `W${id}` },
-      relationships: { getRelated: () => [] }, spatialHierarchy: null,
-    };
     const mockScene = { getInstancedClashSnapshot: () => ({ templates: [], entityMap: new Map(), isSuppressed: () => false }), getAllInstancedMeshData: () => [] };
     (globalThis as { Worker: unknown }).Worker = class BlockedWorker { constructor() { throw new DOMException('CSP blocked worker', 'SecurityError'); } };
     setGlobalRendererRef({ current: { getScene: () => mockScene } as never });
-    useViewerStore.setState({ models: new Map([['m-csp', { id: 'm-csp', name: 'csp.ifc', idOffset: 0, maxExpressId: 2, ifcDataStore, geometryResult: { meshes: [box(1), box(2)] } } as never]]) });
     try {
+      await seedCoincidentWalls(1);
       const det = createClashDetection({ runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation: () => {} });
       await det.runDuplicates();
       assert.equal(useViewerStore.getState().clashError, null); assert.equal(useViewerStore.getState().clashResult?.clashes.length, 1);

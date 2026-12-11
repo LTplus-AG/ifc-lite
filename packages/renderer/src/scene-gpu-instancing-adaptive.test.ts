@@ -167,6 +167,21 @@ describe('adaptive GPU instance pool', () => {
     assert.ok(scene.getGpuInstancePool() === null, 'every template keeps drawing on the per-template path');
   });
 
+  it('keeps later shards drawable when an engaged pool reaches its device limit (#13106)', () => {
+    const scene = new Scene();
+    const { device: d } = device();
+    (d as unknown as { limits: Record<string, number> }).limits = { maxBufferSize: 6 * 88, maxStorageBufferBindingSize: 6 * 88 };
+    scene.setGpuInstancing(true, 4);
+    scene.addInstancedShard(d, shard(4, 100), 0);
+    scene.addInstancedShard(d, shard(4, 200), 1);
+    const [pooled, overflow] = scene.getInstancedTemplates();
+    assert.equal(scene.getGpuInstancePool()?.occurrenceCount, 4);
+    assert.notEqual(pooled!.poolGroup, undefined);
+    assert.equal(overflow!.poolGroup, undefined);
+    assert.notEqual(overflow!.instanceBuffer, pooled!.instanceBuffer);
+    assert.ok(overflow!.rteDeltas.scratch.length > 0);
+  });
+
   it('counts live occurrences: a removed model no longer counts toward the threshold', () => {
     const scene = new Scene();
     const { device: d } = device();

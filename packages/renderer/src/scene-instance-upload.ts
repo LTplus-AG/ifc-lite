@@ -100,11 +100,16 @@ export function uploadInstancedTemplate(
   host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
   // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
   const pooled = host.instancePool.enabled;
+  const uploadRecords = () => createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
   const commit = (vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, instanceBuffer: GPUBuffer, rteDeltas: InstancedRteDeltaStream): { templateIndex: number; template: InstancedTemplateGPU } => {
     let pool: ReturnType<typeof host.instancePool.ensure>, poolBase = -1, poolRadii: Float32Array | null = null;
     try {
       pool = host.instancePool.ensure(device);
       if (pool && (poolBase = pool.allocate(t.instanceCount)) >= 0) poolRadii = new Float32Array(t.instanceCount).fill(Infinity);
+      if (pooled && poolBase < 0) {
+        instanceBuffer = uploadRecords();
+        rteDeltas = createInstancedRteDeltaStream(device, t.instanceCount);
+      }
     } catch (err) {
       vertexBuffer.destroy(); indexBuffer.destroy(); destroyTemplateBuffer(instanceBuffer);
       invalidateInstancedRteDeltas(rteDeltas); destroyTemplateBuffer(rteDeltas.buffer);
@@ -138,7 +143,7 @@ export function uploadInstancedTemplate(
   let indexBuffer: GPUBuffer | undefined, instanceBuffer: GPUBuffer | undefined, rteDeltas: InstancedRteDeltaStream;
   try {
     indexBuffer = createStaticGpuBuffer(device, t.indices, GPUBufferUsage.INDEX);
-    instanceBuffer = pooled ? poolStandInBuffer(device) : createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
+    instanceBuffer = pooled ? poolStandInBuffer(device) : uploadRecords();
     rteDeltas = pooled ? poolStandInDeltas(device) : createInstancedRteDeltaStream(device, t.instanceCount);
   } catch (error) { vertexBuffer.destroy(); indexBuffer?.destroy(); if (instanceBuffer) destroyTemplateBuffer(instanceBuffer); throw error; }
   commit(vertexBuffer, indexBuffer, instanceBuffer, rteDeltas);

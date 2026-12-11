@@ -297,7 +297,12 @@ function restoreFlatBuckets(
 function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): void {
   host.instancedDevice = device;
   host.instancedTemplates = new Array(host.instancedTemplateCpu.length);
-  const pooled = host.gpuInstancePoolEnabled?.() === true, radiiBySlot = new Map<number, Float32Array>();
+  const requestedPool = host.gpuInstancePoolEnabled?.() === true;
+  const limits = device.limits;
+  const bytes = requestedPool ? host.instancedTemplateCpu.reduce((total, template) => total + (template?.instanceData.byteLength ?? 0), 0) : 0;
+  const pooled = requestedPool && (!limits || bytes <= Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize));
+  if (requestedPool && !pooled) host.dropGpuInstancePool?.();
+  const radiiBySlot = new Map<number, Float32Array>();
   for (let slot = 0; slot < host.instancedTemplateCpu.length; slot++) {
     const cpu = host.instancedTemplateCpu[slot];
     if (!cpu) continue;
@@ -355,7 +360,7 @@ function hasRenderableTexture(mesh: MeshData): boolean {
   return Boolean(mesh.uvs) && Boolean(mesh.texture || (mesh.textureRef && mesh.textureBitmap));
 }
 
-export function /* every instanced id's flags and colour, re-written through the lane writes (a rebuilt or newly engaged pool starts blank) */ restoreInstancedAppearance(host: Pick<SceneRecoveryHost, 'instancedEntityMap' | 'writeInstanceFlags' | 'instancedOverrideColors' | 'writeInstanceColor' | 'instancedGhosted' | 'lastGhostAlpha' | 'writeOriginalInstanceColors'>, device: GPUDevice): void {
+export function /* every instanced id's flags and colour, re-written through the lane writes (a rebuilt or newly engaged pool starts blank) */ restoreInstancedAppearance(host: Pick<SceneRecoveryHost, 'instancedEntityMap' | 'writeInstanceFlags' | 'instancedOverrideColors' | 'writeInstanceColor' | 'instancedGhosted' | 'writeOriginalInstanceColors'>, device: GPUDevice): void {
   for (const eid of host.instancedEntityMap.keys()) {
     host.writeInstanceFlags(device, eid);
     writeOccurrenceColor(host, device, eid, host.instancedOverrideColors?.get(eid), host.instancedGhosted.get(eid));

@@ -68,9 +68,8 @@ export class SceneInstancePool {
   get enabled(): boolean { return this.on; }
 
   /**
-   * Request the pool (it engages at `minOccurrences`), or switch it off. Every pass draws either the pool or the
-   * per-template buffers, never both, so the switch is refused while instanced templates
-   * exist (set it before geometry streams in, or after the scene is cleared).
+   * Request the pool (it engages at `minOccurrences`), or switch it off. Turning the pool
+   * off would discard the records it owns, so changes are refused while templates exist.
    */
   setEnabled(enabled: boolean, hasTemplates: boolean, minOccurrences = GPU_INSTANCING_MIN_OCCURRENCES): boolean {
     if (enabled === this.requested && minOccurrences === this.minOccurrences) return true;
@@ -80,7 +79,7 @@ export class SceneInstancePool {
     }
     this.requested = enabled;
     this.minOccurrences = Math.max(0, minOccurrences);
-    this.reset(); // an emptied pool must not outlive the switch (passes take the pool path while one exists)
+    this.reset(); // an emptied pool must not outlive the switch
     return true;
   }
 
@@ -314,7 +313,7 @@ export class SceneInstancePool {
 
 /** The Scene state engaging the pool mid-load touches. */
 export type PoolEngageHost = InstanceUploadHost & Pick<SceneRecoveryHost, 'instanceSuppression' | 'unionInstancedWorldAabb' | 'writeInstanceFlags'
-  | 'writeInstanceColor' | 'writeOriginalInstanceColors' | 'instancedGhosted' | 'lastGhostAlpha' | 'refreshLiveInstancedTemplates'> & {
+  | 'writeInstanceColor' | 'writeOriginalInstanceColors' | 'instancedGhosted' | 'refreshLiveInstancedTemplates'> & {
   keyedInstancing: { seal(host: InstanceUploadHost): void };
   instancedHidden: Set<number>;
   instancedVisibilityDirty: boolean;

@@ -108,15 +108,12 @@ export class GpuInstancePool {
   /**
    * Reserve `count` contiguous occurrence ids; returns the first, reusing a
    * removed template's range when one fits, or -1 past the device's buffer
-   * limits (those occurrences are not drawn; the error says so).
+   * limits (the caller uses its per-template path).
    */
   allocate(count: number): number {
     const reused = this.freeRanges.take(count);
     if (reused >= 0) { for (let i = reused; i < reused + count; i++) this.setState(i, 0); return reused; }
-    if (this.count + count > this.maxOccurrences) {
-      console.error(`[GpuInstancePool] ${this.count + count} occurrences exceed this device's buffer limits (${this.maxOccurrences}); the rest are not drawn`);
-      return -1;
-    }
+    if (this.count + count > this.maxOccurrences) return -1;
     const base = this.count;
     this.ensureCapacity(base + count);
     this.count += count;

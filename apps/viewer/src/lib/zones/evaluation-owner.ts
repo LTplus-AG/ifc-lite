@@ -2,13 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { ViewerState } from '@/store';
+import { shallow } from 'zustand/shallow';
+import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import type { ElementAABB } from './types';
 /** #7322: ownership of the actual native Scene evaluation, never inferred from a timestamp. */
 const owners = new WeakMap<ViewerState['zoneAssignments'], { id: string; signature: string; scene: unknown; bounds: string }>();
 function signature(state: ViewerState) {
   return { sets: JSON.stringify(state.zoneSets), tick: state.geometryUpdateTick, geometry: state.geometryContentVersion,
-    models: [...state.models].map(([id, model]) => ({ id, model, store: model.ifcDataStore, source: model.ifcDataStore?.source,
+    modelInputs: selectModelEvidenceInputs(state),
+    models: [...state.models].map(([id, model]) => ({ id, store: model.ifcDataStore, source: model.ifcDataStore?.source,
       geometry: model.geometryResult, hash: model.sourceContentHash, fingerprint: model.sourceFingerprint,
       coordinates: JSON.stringify(model.geometryResult?.coordinateInfo), alignment: model.federationAlignmentStatus,
       view: state.mutationViews.get(id), revision: state.mutationViews.get(id)?.getMutationRevision() })) };
@@ -25,7 +28,8 @@ export function zoneEvaluationIsCurrent(state: ViewerState, initializingModel?: 
   const scene = getGlobalRenderer()?.getScene();
   if (!owner || !saved || !scene || owner.scene !== scene || owner.signature !== JSON.stringify([...state.zoneAssignments])) return false;
   const next = signature(state);
-  if (saved.sets !== next.sets || saved.tick !== next.tick || saved.geometry !== next.geometry || saved.models.length !== next.models.length
+  if (saved.sets !== next.sets || saved.tick !== next.tick || saved.geometry !== next.geometry
+    || saved.models.length !== next.models.length || !shallow(saved.modelInputs, next.modelInputs)
     || saved.models.some((row, index) => Object.keys(row).some(key => {
       if ((key === 'view' || key === 'revision') && row.id === initializingModel && !row.view && !state.mutationViews.get(row.id)?.getEffectiveChanges().length) return false;
       return row[key as keyof typeof row] !== next.models[index][key as keyof typeof row];

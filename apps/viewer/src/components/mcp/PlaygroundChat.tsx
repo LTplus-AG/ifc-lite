@@ -366,7 +366,7 @@ export function PlaygroundChat({
             className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-[#d6ff3f] text-[#0a0a0c] transition-opacity disabled:opacity-30"
             aria-label={t(canStop ? 'chat.panel.stopGeneratingTooltip' : 'mcp.playgroundChat.send')}
           >
-            {canStop ? <Square size={14} fill="currentColor" /> : <ArrowUp size={14} strokeWidth={2.5} />}
+            {canStop ? <Square size={14} fill="currentColor" /> : <ArrowUp size={14} />}
           </button>
         </div>
         <p className="mt-1.5 text-2xs text-white/40">

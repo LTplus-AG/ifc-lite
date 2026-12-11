@@ -1,0 +1,12 @@
+--- a/apps/viewer/src/hooks/opfsReopenBridge.ts
++++ b/apps/viewer/src/hooks/opfsReopenBridge.ts
+@@ -73,7 +73,8 @@
+   const raw = readPerfFlag('opfsCache');
+   if (raw === undefined || raw === null) return true;
+   if (typeof raw === 'string') {
+-    return true;
++    const norm = raw.trim().toLowerCase();
++    return norm !== '0' && norm !== 'false' && norm !== 'off';
+   }
+   return raw !== 0 && raw !== false;
+ }

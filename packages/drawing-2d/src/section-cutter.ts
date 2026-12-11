@@ -11,15 +11,11 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type {
   Vec3,
-  Point2D,
   SectionPlaneConfig,
   CutSegment,
   MeshCutResult,
   SectionCutResult,
-  DrawingPolygon,
-  EntityKey,
 } from './types.js';
-import { makeEntityKey } from './types.js';
 import {
   vec3,
   EPSILON,

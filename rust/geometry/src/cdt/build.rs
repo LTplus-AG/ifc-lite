@@ -150,7 +150,7 @@ impl Cdt {
         self.tris[t].alive = false;
         let mut owner: [(usize, usize, usize); 3] = [(NONE, 0, 0); 3];
         let mut owner_len = 0usize;
-        let mut children: Vec<usize> = Vec::new();
+        let first_child = self.tris.len();
         for e in 0..3 {
             progress()?;
             let a = v[e];
@@ -161,12 +161,10 @@ impl Cdt {
             let ti = self.tris.len();
             self.tris.push(Tri {
                 v: [a, b, vi],
-                n: [NONE; 3],
+                n: [n[e], NONE, NONE],
                 alive: true,
             });
             self.inside.push(region);
-            children.push(ti);
-            self.tris[ti].n[0] = n[e];
             if n[e] != NONE {
                 if let Some(oe) = self.tris[n[e]].edge_of(a, b) {
                     self.tris[n[e]].n[oe] = ti;
@@ -183,7 +181,9 @@ impl Cdt {
                 }
             }
         }
-        let mut stack: Vec<(usize, usize)> = children.iter().map(|&c| (c, 0usize)).collect();
+        // Children are appended consecutively. Freeze the range before legalization.
+        let children = first_child..self.tris.len();
+        let mut stack: Vec<_> = children.clone().map(|c| (c, 0)).collect();
         self.legalize_with_progress(&mut stack, progress)?;
         for c in children {
             progress()?;

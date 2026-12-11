@@ -8,6 +8,7 @@ import { chartElementFields } from '@/lib/charts/chart-fields';
 import { chartDatasetFromState } from '@/lib/charts/datasets/from-state';
 import { chartSourceContext, isRecordedChart, resolveChartSource } from '@/lib/charts/chart-source';
 import { chartCardAggregation, chartCardDataset, chartCardSlice, chartClashRule, chartFilterSelector } from '@/lib/charts/card-aggregation';
+import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { evidenceRow, unavailableCapture, type EvidenceAdapter } from './types';
 
 /** The dashboard the Charts panel shows: the active one, else the first (`ensureActiveDashboard`). */
@@ -18,12 +19,12 @@ function dashboardOf(s: ViewerState): DashboardSpec | null {
 /** Store fields each chart source's dataset is built from (`useChartDatasets`). */
 function sourceInputs(s: ViewerState, source: ChartSource, scope: DashboardSpec['scope']): unknown[] {
   switch (source) {
-    case 'elements': return [s.models, s.activeModelId, s.pinboardEntities, s.mutationViews, s.unitDisplayOverrides,
+    case 'elements': return [s.activeModelId, s.pinboardEntities, s.mutationViews, s.unitDisplayOverrides,
       ...(scope.kind === 'visible' ? [s.hiddenEntities, s.isolatedEntities, s.classFilter, s.lensHiddenIds, s.selectedStoreys, s.typeVisibility, s.structuralViewMode, s.chartVisibilityOwned] : [])];
-    case 'clash': return [s.clashResult, s.clashReviews, s.clashGroups, s.clashRunSeq, s.models, s.savedClashReports, s.mutationVersion];
-    case 'bcf': return [s.bcfProject, s.models];
-    case 'schedule': return [s.scheduleData, s.scheduleSourceModelId, s.playbackTime, s.animationEnabled, s.models];
-    case 'ids': return [s.idsValidationReport, s.models, s.activeModelId];
+    case 'clash': return [s.clashResult, s.clashReviews, s.clashGroups, s.clashRunSeq, s.savedClashReports, s.mutationVersion];
+    case 'bcf': return [s.bcfProject];
+    case 'schedule': return [s.scheduleData, s.scheduleSourceModelId, s.playbackTime, s.animationEnabled];
+    case 'ids': return [s.idsValidationReport, s.activeModelId];
     case 'compare': return [s.compareResult, s.compareRunSeq, s.savedComparisons];
   }
 }
@@ -49,8 +50,9 @@ export const chartsAdapter: EvidenceAdapter = {
   identity: s => {
     const dashboard = dashboardOf(s);
     if (!dashboard) return null;
-    const sources = new Set(dashboard.charts.map(chart => chart.source));
-    return [dashboard, s.chartSlice, s.chartSliceSource, ...[...sources].sort().flatMap(source => sourceInputs(s, source, dashboard.scope))];
+    const sources = [...new Set(dashboard.charts.map(chart => chart.source))].sort();
+    const modelInputs = sources.some(source => source !== 'compare') ? selectModelEvidenceInputs(s) : [];
+    return [dashboard, s.chartSlice, s.chartSliceSource, ...modelInputs, ...sources.flatMap(source => sourceInputs(s, source, dashboard.scope))];
   },
   capture: (s, limit) => {
     const dashboard = dashboardOf(s);

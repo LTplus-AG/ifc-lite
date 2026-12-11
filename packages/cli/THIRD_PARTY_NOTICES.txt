@@ -10553,11 +10553,11 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397) ---
 Full text reproduced above under this SHA-256.
 
-=== ifcx-param 0.2.1 ===
+=== ifcx-param 0.3.0 ===
 Licence declaration: MPL-2.0 AND MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)
-Source code: https://crates.io/api/v1/crates/ifcx-param/0.2.1/download
+Source code: https://crates.io/api/v1/crates/ifcx-param/0.3.0/download
 
 --- LICENSE (sha256 3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04) ---
 Mozilla Public License Version 2.0

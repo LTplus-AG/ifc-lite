@@ -80,9 +80,8 @@ export const PANEL_GROUPS = [
   { id: 'automate', labelKey: 'shellChrome.panelGroups.automate', descriptionKey: 'shellChrome.panelGroups.automateDescription' },
 ] as const satisfies readonly { id: PanelGroup; labelKey: TranslationKey; descriptionKey: TranslationKey }[];
 
-/** Everyday panels pinned by default on the desktop activity rail.
- *  Chosen to have zero simultaneous overlap with any ribbon tab while keeping
- *  core inspection, triage, issues, lists, and measurement one click away. */
+/** Everyday panels pinned by default on the desktop activity rail, keeping core
+ *  inspection, triage, issues, lists, and measurement one click away. */
 export const CURATED_RAIL_IDS: readonly WorkspacePanelId[] = [
   'hierarchy',
   'properties',

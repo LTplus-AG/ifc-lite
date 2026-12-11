@@ -126,13 +126,13 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
   const unitScale = extractLengthUnitScale(source, entityIndex);
   const extractor = new EntityExtractor(source);
 
-  const entityCache = new Map<number, any | null>();
+  const entityCache = new Map<number, ReturnType<EntityExtractor['extractEntity']>>();
   const placementCache = new Map<number, Float64Array>();
   const axisCache = new Map<number, Float64Array>();
   const pointCache = new Map<number, Vec3 | null>();
   const dirCache = new Map<number, Vec3>();
 
-  const getEntity = (id: number): any | null => {
+  const getEntity = (id: number): ReturnType<EntityExtractor['extractEntity']> => {
     if (entityCache.has(id)) return entityCache.get(id) ?? null;
     // @raw-entity-enumeration-ok LOD0 receives only input bytes and scans its own immutable source index
     const ref = entityIndex.byId.get(id);

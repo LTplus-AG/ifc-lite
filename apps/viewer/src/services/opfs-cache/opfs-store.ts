@@ -23,6 +23,8 @@ import { PER_ENTRY_MAX_BYTES } from '../ifc-cache.js';
 import {
   computeHeadHash,
   entryDirName,
+  OPFS_CACHE_ROOT_DIR,
+  OPFS_GENERATION_LOCK_PREFIX,
   type OpfsManifest,
   type OpfsManifestEntry,
 } from './opfs-format.js';
@@ -37,6 +39,10 @@ export interface OpfsStreamingRead {
   gpu: Promise<ArrayBuffer | null>;
   meta: Promise<ArrayBuffer | null>;
   source: Promise<ArrayBuffer | null>;
+}
+
+export interface RetainedOpfsRead extends OpfsStreamingRead {
+  release(): void;
 }
 
 export function isOpfsAvailable(): boolean {
@@ -95,7 +101,7 @@ class OpfsWorkerClient {
     this.initPromise = null;
   }
 
-  private async requestManifest(req: Exclude<OpfsWorkerCall, { kind: 'readFiles' }>, transfer?: Transferable[]): Promise<OpfsManifestReply> {
+  private async requestManifest(req: Exclude<OpfsWorkerCall, { kind: 'readFiles' | 'reclaimGeneration' }>, transfer?: Transferable[]): Promise<OpfsManifestReply> {
     const revision = this.manifestRevision;
     try {
       const result = await this.call<OpfsManifestReply>(req, transfer);
@@ -177,6 +183,12 @@ class OpfsWorkerClient {
     return { gpu, meta, source };
   }
 
+  async readCpuFile(dirName: string): Promise<ArrayBuffer | null> {
+    let buffer: ArrayBuffer | null = null;
+    await this.call<void>({ kind: 'readFiles', dirName, files: ['cpu.bin'] }, undefined, (_name, read) => { buffer = read; });
+    return buffer;
+  }
+
   async writeEntryFiles(
     entry: OpfsManifestEntry,
     files: Array<{ name: string; buffer: ArrayBuffer }>,
@@ -190,10 +202,10 @@ class OpfsWorkerClient {
     }
   }
 
-  async deleteEntry(key: string): Promise<void> {
+  async deleteEntry(key: string, expectedDirName: string): Promise<void> {
     if (!isOpfsAvailable()) return;
     try {
-      await this.requestManifest({ kind: 'deleteEntry', key });
+      await this.requestManifest({ kind: 'deleteEntry', key, expectedDirName });
     } catch (err) {
       console.warn('[OPFS Cache] deleteEntry failed:', err);
     }
@@ -204,6 +216,14 @@ class OpfsWorkerClient {
     void this.requestManifest({ kind: 'touchEntry', key }).catch((err: unknown) => {
       console.warn('[OPFS Cache] manifest LRU update failed:', err);
     });
+  }
+
+  async reclaimGeneration(dirName: string): Promise<void> {
+    try {
+      await this.call<void>({ kind: 'reclaimGeneration', dirName });
+    } catch (error) {
+      console.warn('[OPFS Cache] released generation cleanup failed:', error);
+    }
   }
 
   async clearAll(): Promise<void> {
@@ -280,12 +300,40 @@ export async function lookupOpfsSnapshot(opts: {
   return { entry, matchTier: entry.lastModified > 0 && entry.lastModified === file.lastModified ? 'mtime-head' : 'sampled' };
 }
 
-/** Open a pipelined zero-copy OPFS read for a matched entry. */
-export function readOpfsSnapshotFiles(entry: OpfsManifestEntry): OpfsStreamingRead {
-  return client.readSnapshotFiles(entry.dirName);
+/** Retain the generation before starting the pipelined zero-copy read. */
+export function readOpfsSnapshotFiles(entry: OpfsManifestEntry): RetainedOpfsRead {
+  const lease = new Promise<(() => void) | null>((ready) => {
+    // Acquisitions take the same origin lock as eviction. Once the shared
+    // generation lock is held, release the origin lock so reads can proceed.
+    void navigator.locks.request(OPFS_CACHE_ROOT_DIR, () => new Promise<void>((acquired, reject) => {
+      void navigator.locks.request(OPFS_GENERATION_LOCK_PREFIX + entry.dirName, { mode: 'shared' }, () =>
+        new Promise<void>(release => {
+          ready(release);
+          acquired();
+        }),
+      ).then(() => client.reclaimGeneration(entry.dirName), reject);
+    })).catch(error => {
+      console.warn('[OPFS Cache] generation retention failed:', error);
+      ready(null);
+    });
+  });
+  const stream = lease.then(release => release ? client.readSnapshotFiles(entry.dirName) : null).catch(error => {
+    console.warn('[OPFS Cache] retained snapshot read failed:', error);
+    return null;
+  });
+  return {
+    gpu: stream.then(read => read?.gpu ?? null),
+    meta: stream.then(read => read?.meta ?? null),
+    source: stream.then(read => read?.source ?? null),
+    release: () => { void lease.then(release => release?.()); },
+  };
 }
 
-/** Write `gpu.bin`, `meta.bin`, and `source.bin` atomically into OPFS with quota + LRU enforcement. */
+export function readOpfsCpuFile(entry: OpfsManifestEntry): Promise<ArrayBuffer | null> {
+  return client.readCpuFile(entry.dirName);
+}
+
+/** Write all snapshot files atomically into OPFS with quota and LRU enforcement. */
 export async function writeOpfsSnapshotEntry(opts: {
   key: string;
   optionsKey: string;
@@ -300,9 +348,10 @@ export async function writeOpfsSnapshotEntry(opts: {
   gpuBuffer: ArrayBuffer;
   metaBuffer: ArrayBuffer;
   sourceBuffer: ArrayBuffer;
+  cpuBuffer: ArrayBuffer;
 }): Promise<boolean> {
   if (!isOpfsAvailable()) return false;
-  const totalBytes = opts.gpuBuffer.byteLength + opts.metaBuffer.byteLength + opts.sourceBuffer.byteLength;
+  const totalBytes = opts.gpuBuffer.byteLength + opts.metaBuffer.byteLength + opts.sourceBuffer.byteLength + opts.cpuBuffer.byteLength;
   if (totalBytes > PER_ENTRY_MAX_BYTES) return false;
   const now = Date.now();
   const dirName = `${entryDirName(opts.key)}_${crypto.randomUUID()}`;
@@ -326,11 +375,13 @@ export async function writeOpfsSnapshotEntry(opts: {
     { name: 'gpu.bin', buffer: opts.gpuBuffer },
     { name: 'meta.bin', buffer: opts.metaBuffer },
     { name: 'source.bin', buffer: opts.sourceBuffer },
+    { name: 'cpu.bin', buffer: opts.cpuBuffer },
   ]);
 }
 
-export function deleteOpfsSnapshotEntry(key: string): Promise<void> {
-  return client.deleteEntry(key);
+/** Discard only the generation that was read, even if another tab has replaced it. */
+export function deleteOpfsSnapshotEntry(key: string, expectedDirName: string): Promise<void> {
+  return client.deleteEntry(key, expectedDirName);
 }
 
 export function clearOpfsSnapshotCache(): Promise<void> {

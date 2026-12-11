@@ -10,13 +10,12 @@
 import type {
   CutSegment,
   OpeningRelationships,
-  OpeningInfo,
   Point2D,
   Vec3,
   SectionPlaneConfig,
   Bounds2D,
 } from '../types.js';
-import { projectTo2D, getProjectionAxes } from '../math.js';
+import { projectTo2D } from '../math.js';
 
 /**
  * Filter options for opening handling

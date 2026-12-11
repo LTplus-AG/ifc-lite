@@ -72,6 +72,9 @@ function ignoreReaches(glob, rel) {
   return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
 }
 
+/** Globs match FILE paths: `packages/*` names the directory but no file in it, so probe a manifest and a source file. */
+const reachesFiles = (rel, globs) => matchesAny(`${rel}/package.json`, globs) && matchesAny(`${rel}/src/index.ts`, globs);
+
 class CheckFailure extends Error {}
 function fail(message) {
   throw new CheckFailure(message);
@@ -133,7 +136,7 @@ function main() {
   }
   if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
   const blocked = members.filter(
-    ({ rel }) => (trigger.paths && !matchesAny(rel, trigger.paths)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
+    ({ rel }) => (trigger.paths && !reachesFiles(rel, trigger.paths)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
   );
   if (blocked.length > 0) {
     fail(
@@ -148,25 +151,30 @@ function main() {
   //    uncovered -- the same convention check-ci-path-coverage uses.
   const job = splitJobs(text).find((j) => j.id === JOB);
   if (!job) fail(`${WORKFLOW} has no \`${JOB}\` job. This gate reads that job by name; if it moved, move it here too.`);
-  const gating = gatingFilters(job.text, JOB);
-  if (gating === null) {
-    console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
-    return;
-  }
-  // gatingFilters drops the operators: ANDed filters gate on their intersection,
-  // which a union of globs would overstate. One filter is all this gate proves.
-  if (gating.length > 1) fail(`${WORKFLOW}:${JOB} is gated on more than one filter (${gating.join(', ')}); this gate checks a single filter.`);
   let filters;
   try {
     filters = parseFilterBlock(text);
   } catch (err) {
     fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
+  const gating = gatingFilters(job.text, JOB);
+  // gatingFilters reads only `== 'true'` / `!= 'true'`. Any other form that
+  // names a filter output (`== 'false'`, a bare truthy test, fromJSON(...))
+  // comes back null, which must not read as "every path".
+  const named = [...job.text.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)/g)].map((m) => m[1]).filter((n) => filters.has(n));
+  if (gating === null && named.length > 0) fail(`${WORKFLOW}:${JOB}'s if: names filter(s) ${[...new Set(named)].join(', ')} in a form this gate does not read; write it as \`needs.changes.outputs.<filter> == 'true'\`.`);
+  if (gating === null) {
+    console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
+    return;
+  }
+  if (gating.length === 0) fail(`${WORKFLOW}:${JOB} is gated only on negated filter(s) (\`!= 'true'\`); this gate proves coverage for one positive filter.`);
+  // gatingFilters drops the operators: ANDed filters gate on their intersection,
+  // which a union of globs would overstate. One filter is all this gate proves.
+  if (gating.length > 1) fail(`${WORKFLOW}:${JOB} is gated on more than one filter (${gating.join(', ')}); this gate checks a single filter.`);
   const paths = gating.flatMap((name) => filters.get(name) ?? fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`));
 
-  // The mechanical diff: every closure package's directory must be
-  //    covered by some glob in `paths`.
-  const violations = members.filter(({ rel }) => !matchesAny(rel, paths));
+  // The mechanical diff: the filter must match files in every closure package.
+  const violations = members.filter(({ rel }) => !reachesFiles(rel, paths));
 
   if (violations.length > 0) {
     console.error(

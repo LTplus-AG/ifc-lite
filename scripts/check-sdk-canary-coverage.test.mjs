@@ -290,3 +290,44 @@ test('a negated pull_request paths entry fails closed instead of reading as cove
     assert.match(out, /negated entry \(!packages\/mid\/\*\*\)/);
   });
 });
+
+test('a filter that matches the package directory but no file in it fails (packages/*)', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/*']));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /@t\/cli \(packages\/cli\/\*\*\) can break the canary/);
+  });
+});
+
+test('a lane gated only on a negated filter fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary != 'true'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /gated only on negated filter/);
+  });
+});
+
+test('a filter named in a form the gate does not read fails closed, not "every path"', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /names filter\(s\) sdk_canary in a form this gate does not read/);
+    assert.doesNotMatch(out, /not path-filtered/);
+  });
+});
+
+test('a pull_request paths trigger that names package directories but no files fails', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'packages/*'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /keep Test from starting for @t\/cli/);
+  });
+});

@@ -1,0 +1,11 @@
+diff --git a/rust/wasm-bindings/src/api/unbounded_mesh.rs b/rust/wasm-bindings/src/api/unbounded_mesh.rs
+--- a/rust/wasm-bindings/src/api/unbounded_mesh.rs
++++ b/rust/wasm-bindings/src/api/unbounded_mesh.rs
+@@ -232,6 +232,7 @@ impl IfcAPI {
+         );
+         // Disable batch-local first-occurrence flattening so every occurrence
+         // (even count == 1 in a leaf tile) instances against `mapped_cache`.
++        router.set_instancing_batch_local(false);
+         (router, mapped_cache)
+     }
+ 

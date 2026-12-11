@@ -12,12 +12,17 @@
 import { useCallback, useContext } from 'react';
 import {
   ClassVisibility,
+  CollectionVisibility,
   CopyGuid,
   EntityActions,
   FocusSelected,
   HideSelected,
   IsolateSelected,
+  Opacity,
+  ResetColors,
+  ResetTransparency,
   Search,
+  Transparent,
   DisplayAll,
   Spatial,
   Class,
@@ -126,13 +131,14 @@ export function ElementsTab() {
         />
         <RibbonCommandLargeButton
           commandId="vis:transparent"
+          icon={Transparent}
           disabled={!hasSelection}
         />
         <RibbonSmallStack>
           {visibleOpacityCommands.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <RibbonCommandSmallButton commandId="vis:opacity-menu" triggerOnly hasMenu disabled={!hasSelection} />
+                <RibbonCommandSmallButton commandId="vis:opacity-menu" icon={Opacity} triggerOnly hasMenu disabled={!hasSelection} />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {visibleOpacityCommands.map(({ percent, command }) => (
@@ -147,7 +153,7 @@ export function ElementsTab() {
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          <RibbonCommandSmallButton commandId="vis:reset-transparency" disabled={!hasTransparency} />
+          <RibbonCommandSmallButton commandId="vis:reset-transparency" icon={ResetTransparency} disabled={!hasTransparency} />
         </RibbonSmallStack>
         <RibbonSmallStack>
           <RibbonCommandSmallButton
@@ -232,6 +238,7 @@ export function ElementsTab() {
             <RibbonCommandSmallButton
               key={command.id}
               commandId={command.id}
+              icon={command.id === toggleCollection.id ? CollectionVisibility : ResetColors}
               tooltip={t(command.labelKey)}
               disabled={!command.enabled({ canEditInSession })}
               commandContext={{

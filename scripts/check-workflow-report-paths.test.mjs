@@ -153,7 +153,15 @@ test('comments cannot satisfy active evidence steps or reporters', (context) => 
 });
 
 test('a named fail-closed step cannot be disabled or allowed to fail', (context) => {
+  // test.yml also requires the census assertion; it stays valid throughout so
+  // only the canary step decides each case.
   const workflow = (guard) => `jobs:
+  census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Assert the census target contains runnable tests
+        run: node scripts/ci-assert-runnable-cargo-tests.mjs --package ifc-lite-geometry --features triangulation-alt --test triangulation_invariance
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 1
@@ -162,27 +170,27 @@ test('a named fail-closed step cannot be disabled or allowed to fail', (context)
         ${guard}
         run: node scripts/ci-run-sdk-canaries.mjs
 `;
-  const root = fixture({ 'sdk-canary.yml': workflow('if: false') });
+  const root = fixture({ 'test.yml': workflow('if: false') });
   context.after(() => rmSync(root, { recursive: true, force: true }));
   assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step')));
-  writeFileSync(join(root, '.github', 'workflows', 'sdk-canary.yml'), workflow('continue-on-error: true'));
+  writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow('continue-on-error: true'));
   assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step')));
-  writeFileSync(join(root, '.github', 'workflows', 'sdk-canary.yml'), workflow(`continue-on-error: \${{ true }}`));
+  writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow(`continue-on-error: \${{ true }}`));
   assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step')));
-  writeFileSync(join(root, '.github', 'workflows', 'sdk-canary.yml'), workflow('shell: bash -n {0}'));
+  writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow('shell: bash -n {0}'));
   assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step')));
-  writeFileSync(join(root, '.github', 'workflows', 'sdk-canary.yml'), workflow(''));
+  writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow(''));
   assert.deepEqual(auditRoot(root), []);
-  writeFileSync(join(root, '.github', 'workflows', 'sdk-canary.yml'), workflow('').replace(
+  writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow('').replace(
     'run: node scripts/ci-run-sdk-canaries.mjs',
     "run: |\n          : <<'GUARD_DOC'\n          node scripts/ci-run-sdk-canaries.mjs\n          GUARD_DOC"
   ));
   assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step')));
-  writeFileSync(join(root, '.github', 'workflows', 'sdk-canary.yml'), workflow('').replace('runs-on: ubuntu-latest', 'runs-on: ubuntu-latest\n    continue-on-error: true'));
+  writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow('').replace('runs-on: ubuntu-latest', 'runs-on: ubuntu-latest\n    continue-on-error: true'));
   assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step')));
-  writeFileSync(join(root, '.github', 'workflows', 'sdk-canary.yml'), workflow('').replace('runs-on: ubuntu-latest', 'runs-on: ubuntu-latest\n    defaults:\n      run:\n        shell: bash -n {0}'));
+  writeFileSync(join(root, '.github', 'workflows', 'test.yml'), workflow('').replace('runs-on: ubuntu-latest', 'runs-on: ubuntu-latest\n    defaults:\n      run:\n        shell: bash -n {0}'));
   assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step')));
-  writeFileSync(join(root, '.github', 'workflows', 'sdk-canary.yml'), `defaults:\n  run:\n    shell: bash -n {0}\n${workflow('')}`);
+  writeFileSync(join(root, '.github', 'workflows', 'test.yml'), `defaults:\n  run:\n    shell: bash -n {0}\n${workflow('')}`);
   assert.ok(auditRoot(root).some((failure) => failure.includes('missing active fail-closed step')));
 });
 

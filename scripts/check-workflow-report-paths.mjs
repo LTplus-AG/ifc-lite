@@ -129,8 +129,7 @@ const permitsFailure = (value) => value !== undefined && value !== false;
 const configuredShell = (owner) => isRecord(owner?.defaults) && isRecord(owner.defaults.run) ? owner.defaults.run.shell : undefined;
 
 const REQUIRED_STEPS = new Map([
-  ['sdk-canary.yml', ['Run canary bundles']],
-  ['test.yml', ['Assert the census target contains runnable tests']],
+  ['test.yml', ['Assert the census target contains runnable tests', 'Run canary bundles']],
   ['determinism.yml', ['Assert native determinism targets contain runnable tests']],
   ['python-wheels.yml', ['Assert the complete wheel matrix arrived']],
 ]);

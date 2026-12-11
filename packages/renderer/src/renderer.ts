@@ -147,6 +147,7 @@ import { reportableItemId } from './pick-resolve.js';
 import { viewBasis } from './math.js';
 import type { Vec3 as Vec3Type } from './types.js';
 import { isRteAabbVisible, rteFrustum, sourceFrustumFromRte } from './rte-frustum.js';
+import { addClipJitter } from './relative-to-eye.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type {
     RenderOptions,
@@ -1628,10 +1629,9 @@ export class Renderer {
         }
 
         const device = this.device.getDevice();
-        const [jx, jy] = this.rasterResolve?.jitter() ?? [0, 0];
-        const cameraViewProj = this.camera.getViewProjMatrix().m, viewProj = jx || jy ? new Float32Array(cameraViewProj) : cameraViewProj;
-        const cameraFrame = this.camera.getRelativeToEyeFrame(), relativeToEyeFrame = jx || jy ? cameraFrame.withRasterJitter(2 * jx / width, 2 * jy / height) : cameraFrame;
-        if (jx || jy) for (let i = 0; i < 16; i += 4) { viewProj[i] += 2 * jx / width * viewProj[i + 3]; viewProj[i + 1] += 2 * jy / height * viewProj[i + 3]; }
+        const [jx, jy] = this.rasterResolve?.jitter() ?? [0, 0], clipX = 2 * jx / width, clipY = 2 * jy / height; // TAA jitter: pixels → clip
+        const cameraViewProj = this.camera.getViewProjMatrix().m, viewProj = jx || jy ? addClipJitter(new Float32Array(cameraViewProj), clipX, clipY) : cameraViewProj;
+        const cameraFrame = this.camera.getRelativeToEyeFrame(), relativeToEyeFrame = jx || jy ? cameraFrame.withRasterJitter(clipX, clipY) : cameraFrame;
         const depthSnapshot = this.depthProbe ? relativeToEyeFrame.snapshot() : null; // #8769: this frame's camera, for probeSurface
         // Culling must share the translation-free RTE frame used by every GPU
         // pass. `sourceFrustum` is the f64 plane equivalent for the immutable

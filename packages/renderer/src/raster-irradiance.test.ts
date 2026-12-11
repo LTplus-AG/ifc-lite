@@ -5,9 +5,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { packEnvironmentUniforms, resolveEnvironment, type ResolvedEnvironment } from './environment.js';
-import * as renderer from './index.js';
+import { projectRasterDiffuseIrradiance } from './index.js';
 import { MathUtils } from './math.js';
-import * as rasterResolve from './raster-resolve.js';
+import { rasterTemporalAppearanceKey as key } from './raster-resolve.js';
+import { RasterTemporalHistory } from './raster-temporal-history.js';
 
 const width = 64;
 const height = 32;
@@ -16,8 +17,7 @@ function image(texel: (row: number) => readonly number[]) {
 }
 
 test('preserves constant HDR radiance across probe orientations (#13207)', () => {
-  assert.equal(typeof renderer.projectRasterDiffuseIrradiance, 'function');
-  const probe = renderer.projectRasterDiffuseIrradiance(4, 3, Float32Array.from(
+  const probe = projectRasterDiffuseIrradiance(4, 3, Float32Array.from(
     { length: 36 }, (_, i) => [4, 1, 0.25][i % 3],
   ));
   const uniform = packEnvironmentUniforms(resolveEnvironment({ diffuseIrradiance: probe }));
@@ -33,7 +33,7 @@ test('preserves constant HDR radiance across probe orientations (#13207)', () =>
 });
 
 test('lights a surface facing the bright half of the image (#13207)', () => {
-  const probe = renderer.projectRasterDiffuseIrradiance(width, height, image((row) => row < height / 2 ? [1, 0, 0] : [0, 0, 0]));
+  const probe = projectRasterDiffuseIrradiance(width, height, image((row) => row < height / 2 ? [1, 0, 0] : [0, 0, 0]));
   const uniform = packEnvironmentUniforms(resolveEnvironment({ diffuseIrradiance: probe }));
   const up = uniform[20] + uniform[28] + 2 * uniform[44];
   const down = uniform[20] - uniform[28] + 2 * uniform[44];
@@ -45,7 +45,7 @@ test('lights a surface facing the bright half of the image (#13207)', () => {
 });
 
 test('distinguishes +X and +Z longitude patches in every non-zonal term (#13207)', () => {
-  const patch = (column: number) => renderer.projectRasterDiffuseIrradiance(12, 6, Float32Array.from(
+  const patch = (column: number) => projectRasterDiffuseIrradiance(12, 6, Float32Array.from(
     { length: 216 }, (_, i) => i === (12 + column) * 3 ? 1 : 0,
   ));
   const x = patch(6), z = patch(8);
@@ -59,7 +59,7 @@ test('distinguishes +X and +Z longitude patches in every non-zonal term (#13207)
 
 test('preserves the second-order Lambertian weight for a red polar cap (#13207)', () => {
   const image = Float32Array.from({ length: 36 }, (_, i) => i < 12 && i % 3 === 0 ? 1 : 0);
-  const probe = renderer.projectRasterDiffuseIrradiance(4, 3, image);
+  const probe = projectRasterDiffuseIrradiance(4, 3, image);
   // A north polar cap to cos(theta) = 1/2 integrates (3y² - 1) to 3pi/4.
   // Multiplying by the squared SH normalization and Lambertian weight gives 15/256.
   assert.ok(Math.abs(probe[18] - 15 / 256) < 1e-9);
@@ -85,23 +85,21 @@ test('rejects malformed probes and clears reused uniform slots (#13207)', () => 
 });
 
 test('a probe change invalidates HDR history at a fixed camera (#13207)', () => {
-  const key = rasterResolve.rasterTemporalAppearanceKey;
-  assert.equal(typeof key, 'function');
-  const probe = renderer.projectRasterDiffuseIrradiance(width, height, image(() => [1, 0, 0]));
+  const probe = projectRasterDiffuseIrradiance(width, height, image(() => [1, 0, 0]));
   const frame = {
     width, height, geometryVersion: 1, visibilityVersion: 1,
     viewProjection: MathUtils.identity(), eye: [0, 0, 0] as const,
     appearanceKey: key(0, {}, resolveEnvironment({ diffuseIrradiance: probe })),
   };
-  const history = new rasterResolve.RasterTemporalHistory();
+  const history = new RasterTemporalHistory();
   history.submitted(frame);
   assert.ok(history.reproject({ ...frame, appearanceKey: key(0, {}, resolveEnvironment({ diffuseIrradiance: [...probe] })) }));
-  const replacement = renderer.projectRasterDiffuseIrradiance(width, height, image(() => [0, 1, 0]));
+  const replacement = projectRasterDiffuseIrradiance(width, height, image(() => [0, 1, 0]));
   assert.equal(history.reproject({ ...frame, appearanceKey: key(0, {}, resolveEnvironment({ diffuseIrradiance: replacement })) }), null);
   assert.equal(history.reproject({ ...frame, appearanceKey: key(0, {}, resolveEnvironment()) }), null);
 });
 
-test('accepts a resolved environment written before diffuse probes were introduced (#13207)', () => {
+test('accepts a ResolvedEnvironment without diffuseIrradiance (#13207)', () => {
   const { diffuseIrradiance, ...previousEnvironment } = resolveEnvironment();
   assert.equal(diffuseIrradiance, null);
   const legacy: ResolvedEnvironment = previousEnvironment;

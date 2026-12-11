@@ -4,13 +4,13 @@
 
 import { expect, test } from '@playwright/test';
 import { MathUtils } from '../../packages/renderer/src/math.js';
-import * as rasterResolve from '../../packages/renderer/src/raster-resolve.js';
+import { RasterTemporalHistory } from '../../packages/renderer/src/raster-temporal-history.js';
+import { temporalRasterShader } from '../../packages/renderer/src/raster-temporal-shader.js';
 import { VisibilityEpochTracker } from '../../packages/renderer/src/visibility-epoch.js';
 
 test('stationary hide rejects every stale temporal pixel (#13207)', async ({ page }) => {
   const visibility = new VisibilityEpochTracker();
-  expect(typeof rasterResolve.RasterTemporalHistory).toBe('function');
-  const history = new rasterResolve.RasterTemporalHistory();
+  const history = new RasterTemporalHistory();
   const hidden = new Set<number>();
   const frame = () => ({
     width: 3, height: 1, geometryVersion: 1,
@@ -101,7 +101,7 @@ test('stationary hide rejects every stale temporal pixel (#13207)', async ({ pag
     } finally {
       device.destroy();
     }
-  }, { code: rasterResolve.temporalRasterShader(1), transforms: [before, after].map((m) => m && Array.from(m)) });
+  }, { code: temporalRasterShader(1), transforms: [before, after].map((m) => m && Array.from(m)) });
   expect(frames[0][4]).toBeGreaterThan(0);
   expect(frames[1]).toEqual([255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
 });

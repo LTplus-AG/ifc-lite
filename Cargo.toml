@@ -171,3 +171,14 @@ opt-level = "z"
 opt-level = "z"
 [profile.wasm-core.package.web-sys]
 opt-level = "z"
+
+# Lazy secondary WASM extras profile (`packages/wasm/pkg-extras`): exporters,
+# LandXML, clash, scan, appearance, and 2D/zone tools. Size-optimized (`-Oz`)
+# since it loads on demand off the cold-start IFC load path; inherits `lto = true`,
+# `strip = true`, and `panic = "abort"` (`#1196/#2527` telemetry intact) from `release`.
+[profile.wasm-extras]
+inherits = "release"
+opt-level = "z"
+
+[profile.wasm-extras.package."*"]
+opt-level = "z"

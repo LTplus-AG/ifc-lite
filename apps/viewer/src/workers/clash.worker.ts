@@ -8,24 +8,7 @@
  * with async `init()` fallback and returning chunk buffers for main-thread ping-pong reuse.
  */
 
-import init, * as IfcWasm from '@ifc-lite/wasm';
-
-interface ClashChunkWorkerLike {
-  registerPrototypes(positions: Float32Array, indices: Uint32Array, ranges: Uint32Array): void;
-  broadInit(aabbsF64: Float64Array, packed: Uint32Array, margin: number): void;
-  broadNextPage(pageLimit: number): Uint32Array;
-  runChunk(
-    flatPositions: Float32Array, flatIndices: Uint32Array, packed: Uint32Array,
-    instMat3: Float32Array, instOrigins: Float64Array, tolerance: number, clearance: number,
-  ): Uint32Array;
-  takeChunkFloats(): Float64Array;
-  free(): void;
-}
-
-interface ClashWasmExports {
-  initSync: (opts: { module: WebAssembly.Module }) => { memory: WebAssembly.Memory };
-  ClashChunkWorker?: new (maxBvhBytes: number) => ClashChunkWorkerLike;
-}
+import init, { ClashChunkWorker, initSync } from '@ifc-lite/wasm/extras';
 
 export type ClashWorkerRequest =
   | { type: 'init'; id: number; wasmModule?: WebAssembly.Module; maxBvhBytes: number }
@@ -55,9 +38,8 @@ export type ClashWorkerResponse =
     }
   | { type: 'error'; id: number; message: string; initFailed?: boolean };
 
-const wasmExports = IfcWasm as ClashWasmExports;
 let wasmMemory: WebAssembly.Memory | null = null;
-let chunkWorker: ClashChunkWorkerLike | null = null;
+let chunkWorker: ClashChunkWorker | null = null;
 let cachedBroadAabbs: Float64Array | null = null;
 let cachedBroadObjectIds: Uint32Array | undefined;
 
@@ -82,12 +64,10 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
     if (!req) return;
     try {
       if (req.type === 'init') {
-        const out = req.wasmModule ? wasmExports.initSync({ module: req.wasmModule }) : await init();
+        const out = req.wasmModule ? initSync({ module: req.wasmModule }) : await init();
         wasmMemory = out.memory;
-        const WorkerCtor = wasmExports.ClashChunkWorker;
-        if (!WorkerCtor) throw new Error('WASM build does not export ClashChunkWorker');
         chunkWorker?.free();
-        chunkWorker = new WorkerCtor(req.maxBvhBytes);
+        chunkWorker = new ClashChunkWorker(req.maxBvhBytes);
         send({ type: 'ready', id: req.id, wasmMemoryBytes: currentWasmBytes() });
         return;
       }

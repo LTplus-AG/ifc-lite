@@ -532,6 +532,58 @@ it('#12435 allocates and resolves floating-point scene colour only when enabled'
     }
 });
 
+it('#13207 temporal AA jitters, accumulates eight samples, then stops and releases its history when disabled', async () => {
+    const h = makeHarness(true, 1);
+    h.renderer['pipeline'] = null;
+    h.renderer['device'].init = async () => { /* stub is already initialized */ };
+    h.renderer['overlays'].init = () => { /* skip the browser-only text atlas */ };
+    try {
+        await h.renderer.init();
+        assert.equal(h.renderer.loadGeometry([triangle(1, GREY)]).ok, true);
+        h.renderer.setRasterResolveOptions({ temporalAA: true });
+        const resolve = h.renderer['rasterResolve']!;
+        const camera = h.renderer['camera'];
+        const { width, height } = h.renderer['canvas'];
+        // Offset a column-major matrix by (x, y) pixels, as a clip-space shift of every vertex.
+        const jittered = (m: ArrayLike<number>, [x, y]: readonly number[]) => Array.from(m, (v, i) =>
+            i % 4 === 0 ? v + 2 * x / width * m[i + 3] : i % 4 === 1 ? v + 2 * y / height * m[i + 2] : v);
+        const near = (a: ArrayLike<number>, b: ArrayLike<number>) => b.length === a.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= 1e-5 * Math.max(1, Math.abs(v)));
+        const jitters = new Set<string>();
+        const rerequested: boolean[] = [];
+        for (let frame = 0; frame < 10; frame++) {
+            const offset = resolve.jitter();
+            jitters.add(offset.join());
+            assert.ok(offset[0] !== 0 || offset[1] !== 0, 'every TAA frame is jittered');
+            const viewProj = jittered(camera.getViewProjMatrix().m, offset);
+            const rteViewProj = jittered(camera.getRelativeToEyeFrame().getViewProjection().m, offset);
+            const firstPass = h.stats.renderPasses.length, firstWrite = h.stats.writes.length;
+            h.renderer['_renderRequested'] = false;
+            h.render();
+            rerequested.push(h.renderer['_renderRequested']);
+            const meshUniforms = h.stats.writes.slice(firstWrite).filter(({ floats }) => near(viewProj, floats.subarray(0, 16)));
+            assert.ok(meshUniforms.length > 0, `frame ${frame} draws with the jittered view-projection`);
+            const rte = MESH_UNIFORM_OFFSET.rteViewProj;
+            assert.ok(meshUniforms.some(({ floats }) => near(rteViewProj, floats.subarray(rte, rte + 16))), `frame ${frame} jitters the relative-to-eye view-projection too`);
+            const passes = h.stats.renderPasses.slice(firstPass);
+            const temporal = passes.find(record => record.descriptor.label === 'Raster temporal AA');
+            assert.ok(temporal, `frame ${frame} encodes the temporal pass`);
+            const [output] = temporal.descriptor.colorAttachments;
+            const present = passes.find(record => record.descriptor.label === 'Raster resolve');
+            const source = Array.from(present?.groups.get(0)?.entries ?? []).find(entry => entry.binding === 0)?.resource;
+            assert.equal(source, output?.view, 'resolve presents the accumulated history, not the raw scene');
+        }
+        assert.equal(jitters.size, 8, 'eight distinct jitter offsets');
+        assert.deepEqual(rerequested, [true, true, true, true, true, true, true, false, false, false], 'a still camera re-renders until eight samples, then idles');
+        const history = h.stats.textures.filter(t => t.label === 'Raster temporal color').length;
+        assert.ok(history > 0, 'temporal history targets are allocated');
+        h.renderer.setRasterResolveOptions({ temporalAA: false });
+        assert.equal(h.stats.destroyedTextures.filter(label => label === 'Raster temporal color').length, history, 'disabling TAA destroys the history');
+        assert.deepEqual(resolve.jitter(), [0, 0], 'disabled TAA does not jitter');
+    } finally {
+        h.renderer.destroy();
+    }
+});
+
 // #8564 round 5: section resolution used to persist the visible Gaussian union
 // into fit bounds. Exercise the real render/submit path, not just layer callbacks.
 for (const action of ['hide', 'remove'] as const) {

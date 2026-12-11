@@ -30,7 +30,7 @@ export interface SkyGradient {
   ground: Vec3Color;
 }
 
-import type { RasterDiffuseIrradiance } from './raster-irradiance.js';
+import { RASTER_DIFFUSE_IRRADIANCE_FLOATS, type RasterDiffuseIrradiance } from './raster-irradiance.js';
 
 export interface LightingEnvironment {
   /** Optional image-derived diffuse lighting for the HDR raster target. */
@@ -234,6 +234,16 @@ export function resolveEnvironment(env?: LightingEnvironment): ResolvedEnvironme
 /** Byte size of the packed environment UBO (must match the WGSL struct). */
 export const ENVIRONMENT_UNIFORM_SIZE = 224;
 
+/** `probe` if it holds exactly the expected count of float32-representable numbers, else null. */
+function validDiffuseIrradiance(probe: RasterDiffuseIrradiance | null | undefined): RasterDiffuseIrradiance | null {
+  if (probe?.length !== RASTER_DIFFUSE_IRRADIANCE_FLOATS) return null;
+  for (let i = 0; i < RASTER_DIFFUSE_IRRADIANCE_FLOATS; i++) {
+    const value = probe[i];
+    if (typeof value !== 'number' || !Number.isFinite(Math.fround(value))) return null;
+  }
+  return probe;
+}
+
 /**
  * Pack the resolved environment into the `Environment` WGSL struct layout:
  *
@@ -267,24 +277,14 @@ export function packEnvironmentUniforms(
   buf[15] = env.fillIntensity;
   buf[16] = env.rimIntensity;
   buf[17] = env.sunSoftness;
-  const probe = env.diffuseIrradiance;
-  let validProbe = probe != null && probe.length === 27;
-  if (probe && validProbe) {
-    for (let i = 0; i < 27; i++) {
-      const value = probe[i];
-      if (typeof value !== 'number' || !Number.isFinite(Math.fround(value))) {
-        validProbe = false;
-        break;
-      }
-    }
-  }
-  buf[18] = validProbe ? 1 : 0;
+  const probe = validDiffuseIrradiance(env.diffuseIrradiance);
+  buf[18] = probe ? 1 : 0;
   buf[19] = 0;
   for (let i = 0; i < 9; i++) {
     const offset = 20 + i * 4;
-    buf[offset] = validProbe && probe ? probe[i * 3] : 0;
-    buf[offset + 1] = validProbe && probe ? probe[i * 3 + 1] : 0;
-    buf[offset + 2] = validProbe && probe ? probe[i * 3 + 2] : 0;
+    buf[offset] = probe ? probe[i * 3] : 0;
+    buf[offset + 1] = probe ? probe[i * 3 + 1] : 0;
+    buf[offset + 2] = probe ? probe[i * 3 + 2] : 0;
     buf[offset + 3] = 0;
   }
   return buf;

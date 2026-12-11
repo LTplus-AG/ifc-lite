@@ -110,7 +110,8 @@ export function resolveTerrainSelection(input: TerrainSelectionInput): TerrainSe
 }
 
 /** The slice of `GeometryProcessor` the preflight drives — a test seam. */
-export type LandXmlTerrainProcessor = Pick<GeometryProcessor, 'init' | 'exportLandXmlTerrain' | 'dispose'>;
+export type LandXmlTerrainProcessor = Pick<GeometryProcessor, 'init' | 'exportLandXmlTerrain' | 'dispose'>
+  & Partial<Pick<GeometryProcessor, 'ensureExtras'>>;
 
 /** The preflight outcome the dialog renders. */
 export type TerrainPreflight =
@@ -135,6 +136,7 @@ export async function runLandXmlTerrainExport(
   const processor = createProcessor();
   try {
     await processor.init();
+    await processor.ensureExtras?.();
     const result = processor.exportLandXmlTerrain(bytes, Uint32Array.from(productIds), options);
     return result ? { status: 'ready', result } : { status: 'unavailable' };
   } catch (error) {

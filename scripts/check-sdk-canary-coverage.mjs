@@ -24,6 +24,9 @@
  * workspace graph (both -- turbo's package graph does not distinguish them) to
  * the full transitive closure, and checks every package's directory against the
  * filters the lane's `if:` names. Anything uncovered is a NAMED violation.
+ * The workflow's own `on.pull_request` trigger is checked first: a `paths:`
+ * that misses a closure package, or a `paths-ignore:` that matches one, means
+ * Test never starts for that PR, whatever the job filter says.
  * While the lane is gated on `frontend` (which carries `packages/**`) this
  * always passes; it fires again if the lane gets a narrower filter.
  *
@@ -43,7 +46,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, matchesAny, parseFilterBlock, parseWorkflowPrPaths, splitJobs } from './lib/ci-path-coverage.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
@@ -105,7 +108,27 @@ function main() {
     for (const dep of info.workspaceDeps) queue.push(dep);
   }
 
-  // The trigger: the union of the `changes` filters the lane's `if:` names.
+  // The workflow trigger: a PR Test never starts for runs no lane at all.
+  let trigger;
+  try {
+    trigger = parseWorkflowPrPaths(text);
+  } catch (err) {
+    fail(`cannot read the pull_request trigger of ${WORKFLOW}: ${err.message}`);
+  }
+  if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
+  const blocked = [...closure].sort().filter((name) => {
+    const { rel } = byName.get(name);
+    return (trigger.paths && !matchesAny(rel, trigger.paths)) || (trigger.pathsIgnore && matchesAny(rel, trigger.pathsIgnore));
+  });
+  if (blocked.length > 0) {
+    fail(
+      `${WORKFLOW}'s on.pull_request paths/paths-ignore keep Test from starting for ` +
+        `${blocked.map((name) => `${name} (${byName.get(name).rel}/**)`).join(', ')}, ` +
+        `which the \`${JOB}\` lane runs. Widen the trigger or drop the ignore.`,
+    );
+  }
+
+  // The lane: the union of the `changes` filters the lane's `if:` names.
   //    A lane with no filter in its `if:` runs on every path, so nothing can be
   //    uncovered -- the same convention check-ci-path-coverage uses.
   const job = splitJobs(text).find((j) => j.id === JOB);

@@ -510,11 +510,12 @@ test('an unreadable job `if:` is a NAMED failure of the check (#10628)', () => {
 test('parseWorkflowPrPaths distinguishes no-paths from a paths list', () => {
   assert.deepEqual(
     parseWorkflowPrPaths("on:\n  pull_request:\n    branches: [main]\n    paths:\n      - 'a/**'\n"),
-    { triggersOnPr: true, paths: ['a/**'] },
+    { triggersOnPr: true, paths: ['a/**'], pathsIgnore: null },
   );
   assert.deepEqual(parseWorkflowPrPaths('on:\n  pull_request:\n    branches: [main]\n'), {
     triggersOnPr: true,
     paths: null,
+    pathsIgnore: null,
   });
   assert.equal(parseWorkflowPrPaths('on:\n  schedule:\n    - cron: "0 0 * * *"\n').triggersOnPr, false);
 });
@@ -795,15 +796,17 @@ const PR_BLOCK = "on:\n  pull_request:\n    paths:\n      - 'rust/**'\n";
 
 test('parseWorkflowPrPaths still reads the block form it was written for', () => {
   // The refusals below must not have been bought by refusing everything.
-  assert.deepEqual(parseWorkflowPrPaths(PR_BLOCK), { triggersOnPr: true, paths: ['rust/**'] });
+  assert.deepEqual(parseWorkflowPrPaths(PR_BLOCK), { triggersOnPr: true, paths: ['rust/**'], pathsIgnore: null });
   assert.deepEqual(parseWorkflowPrPaths("on:\n  pull_request:\n    paths-ignore:\n      - 'docs/**'\n"), {
     triggersOnPr: true,
     paths: null,
+    pathsIgnore: ['docs/**'],
   });
   // No `paths:` at all is genuinely "every path", and must stay null.
   assert.deepEqual(parseWorkflowPrPaths('on:\n  pull_request:\n'), {
     triggersOnPr: true,
     paths: null,
+    pathsIgnore: null,
   });
 });
 

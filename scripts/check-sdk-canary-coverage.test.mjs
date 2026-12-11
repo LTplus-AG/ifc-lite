@@ -56,11 +56,12 @@ function writePkg(root, name, deps = {}, devDeps = {}) {
 }
 
 /** A test.yml with a `changes` filter block and the `sdk-canary` lane; `paths: null` leaves the lane unfiltered. */
-const WORKFLOW = (paths, filter = 'sdk_canary') => `name: Test
+const WORKFLOW = (paths, filter = 'sdk_canary', trigger = '') => `name: Test
 
 on:
   pull_request:
     branches: [main]
+${trigger}
 
 jobs:
   changes:
@@ -214,4 +215,48 @@ test('a flag with no value fails instead of falling back', () => {
     }
   })();
   assert.match(out ?? '', /--targets <value>' argument missing/);
+});
+
+test('a pull_request paths trigger that misses a closure package fails closed (Test never starts)', () => {
+  withTree((root) => {
+    writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
+    writePkg(root, 'mid');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'packages/cli/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /keep Test from starting for @t\/mid \(packages\/mid\/\*\*\)/);
+  });
+});
+
+test('a pull_request paths-ignore that matches a closure package fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
+    writePkg(root, 'mid');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths-ignore:\n      - 'packages/mid/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /@t\/mid/);
+    assert.doesNotMatch(out, /@t\/cli/);
+  });
+});
+
+test('a pull_request trigger that covers the closure, or ignores only elsewhere, passes', () => {
+  withTree((root) => {
+    writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
+    writePkg(root, 'mid');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'packages/**'"));
+    assert.equal(run(root).status, 0);
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths-ignore:\n      - 'docs/**'"));
+    assert.equal(run(root).status, 0);
+  });
+});
+
+test('a workflow with no pull_request trigger fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace('  pull_request:\n    branches: [main]', '  push:\n    branches: [main]'));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /no pull_request trigger/);
+  });
 });

@@ -178,7 +178,8 @@ export function gatingFilters(jobText, jobId) {
 
 /**
  * `on.pull_request.paths` for a workflow, or `null` when it has none (= all
- * paths).
+ * paths). `pathsIgnore` is `on.pull_request.paths-ignore` the same way. It
+ * excludes, so `paths: null` beside it still means "everything else".
  *
  * FAILS CLOSED ON SHAPES IT DOES NOT PARSE. `null` here means "this workflow
  * triggers on everything", which is the widest possible coverage claim -- so a
@@ -197,10 +198,11 @@ export function gatingFilters(jobText, jobId) {
 export function parseWorkflowPrPaths(text) {
   const lines = text.split('\n');
   const onAt = lines.findIndex((l) => /^on:\s*$/.test(l));
-  if (onAt === -1) return { triggersOnPr: false, paths: null };
+  if (onAt === -1) return { triggersOnPr: false, paths: null, pathsIgnore: null };
   let inPr = false;
-  let inPaths = false;
+  let list = null;
   let paths = null;
+  let pathsIgnore = null;
   for (let i = onAt + 1; i < lines.length; i += 1) {
     const raw = lines[i];
     if (/^\S/.test(raw)) break;
@@ -211,7 +213,7 @@ export function parseWorkflowPrPaths(text) {
     }
     if (/^ {2}\S/.test(raw)) {
       inPr = false;
-      inPaths = false;
+      list = null;
       continue;
     }
     if (!inPr) continue;
@@ -226,18 +228,16 @@ export function parseWorkflowPrPaths(text) {
             'Rewrite it as a block list, or teach this parser the inline form.',
         );
       }
-      // `paths-ignore` is an exclusion list, not an inclusion list; a workflow
-      // using it triggers on everything else, which is full coverage.
-      if (pathsKey[1] === 'paths-ignore') return { triggersOnPr: true, paths: null };
-      inPaths = true;
-      paths = [];
+      list = [];
+      if (pathsKey[1] === 'paths-ignore') pathsIgnore = list;
+      else paths = list;
       continue;
     }
     if (/^ {4}\S/.test(raw)) {
-      inPaths = false;
+      list = null;
       continue;
     }
-    if (inPaths) {
+    if (list) {
       const trimmed = raw.trim();
       if (trimmed === '') continue;
       const entry = trimmed.match(/^-\s*'([^']+)'$/) || trimmed.match(/^-\s*"([^"]+)"$/);
@@ -248,10 +248,10 @@ export function parseWorkflowPrPaths(text) {
             'and turn a covered gate input into a reported violation.',
         );
       }
-      paths.push(entry[1]);
+      list.push(entry[1]);
     }
   }
-  return { triggersOnPr: inPrSeen(lines, onAt), paths };
+  return { triggersOnPr: inPrSeen(lines, onAt), paths, pathsIgnore };
 }
 
 function inPrSeen(lines, onAt) {

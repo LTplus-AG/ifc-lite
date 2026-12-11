@@ -145,10 +145,9 @@ fn prepass_keys(content: &[u8]) -> PrepassKeys<'_> {
 
 /// The decoded key of product `id`, as the pre-pass computed it before it
 /// read raw records (`GeometryRouter::geometry_item_key`).
-fn decoded_key(content: &[u8], id: u32) -> Option<u128> {
-    let mut decoder = EntityDecoder::new(content);
+fn decoded_key(router: &GeometryRouter, decoder: &mut EntityDecoder, id: u32) -> Option<u128> {
     let entity = decoder.decode_by_id(id).ok()?;
-    GeometryRouter::new().geometry_item_key(&entity, &mut decoder)
+    router.geometry_item_key(&entity, decoder)
 }
 
 /// Every pre-pass job of every geometry fixture keys as decoded, and the
@@ -169,6 +168,7 @@ fn prepass_keys_equal_the_decoded_keys_without_decoding_on_every_fixture() {
         let content = std::fs::read(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
         let pre = crate::api::IfcAPI::new().build_prepass_once_data(&content);
         let mut keys = prepass_keys(&content);
+        let (reference, mut reference_decoder) = (GeometryRouter::new(), EntityDecoder::new(&content));
         for job in pre.simple_jobs.iter().chain(&pre.complex_jobs) {
             if super::super::batch_partition::is_class_toggled(job.3.name()) {
                 continue;
@@ -176,7 +176,7 @@ fn prepass_keys_equal_the_decoded_keys_without_decoding_on_every_fixture() {
             let key = keys.item_key(job);
             undecoded += usize::from(keys.decoder.get_cached(job.0).is_none());
             jobs_seen += 1;
-            assert_eq!(key, decoded_key(&content, job.0), "{}: #{}", file.display(), job.0);
+            assert_eq!(key, decoded_key(&reference, &mut reference_decoder, job.0), "{}: #{}", file.display(), job.0);
         }
     }
     assert!(files.len() > 30 && jobs_seen > 100, "{} files, {jobs_seen} jobs", files.len());
@@ -196,7 +196,7 @@ fn key_one(records: &str) -> (Option<u128>, Option<u128>, bool) {
     let end = start + content[start..].find(";\n").expect("record end") + 1;
     let mut keys = prepass_keys(bytes);
     let key = keys.item_key(&(12, start, end, IfcType::IfcProxy));
-    (key, decoded_key(bytes, 12), keys.decoder.get_cached(12).is_none())
+    (key, decoded_key(&GeometryRouter::new(), &mut EntityDecoder::new(bytes), 12), keys.decoder.get_cached(12).is_none())
 }
 
 /// Records the strict raw readers settle key without decoding the product;

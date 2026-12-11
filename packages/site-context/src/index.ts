@@ -52,7 +52,14 @@ export type { ContextPlan, ContextPlanRequest } from './planning/plan.js';
 export { contextSnapshotFromCityModel, type CityModelData, type CityModelSource } from './city-model.js';
 export { planSwissContextAtSite } from './providers/swiss-plan.js';
 
+export { ELEVATION_CATALOG, readElevationWindow } from './providers/elevation.js';
+export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
 
+export { readElevationMosaic, splitDatelineBounds } from './providers/elevation-mosaic.js';
+export type { ElevationMosaicGap, ElevationMosaicResult } from './providers/elevation-mosaic.js';
+export type { ElevationCogSource, ElevationWindowGrid, ElevationWindowOptions, ElevationGapCode } from './providers/elevation-types.js';
+
+export { prepareElevationSnapshot, type ElevationSnapshotOptions } from './elevation-snapshot.js';
 export type { FrozenContextManifest } from './frozen-types.js';
 

@@ -1,0 +1,13 @@
+diff --git a/apps/viewer/src/store/slices/schedule-task-actions.ts b/apps/viewer/src/store/slices/schedule-task-actions.ts
+--- a/apps/viewer/src/store/slices/schedule-task-actions.ts
++++ b/apps/viewer/src/store/slices/schedule-task-actions.ts
+@@ -201,6 +201,9 @@ export function createScheduleTaskActions(set: ScheduleSet, get: ScheduleGet): S
+       }
+ 
+       next.tasks = next.tasks.filter(t => !doomedIds.has(t.globalId));
++      next.sequences = next.sequences.filter(s =>
++        !doomedIds.has(s.relatingTaskGlobalId) && !doomedIds.has(s.relatedTaskGlobalId),
++      );
+       for (const ws of next.workSchedules) {
+         if (ws.taskGlobalIds.some(g => doomedIds.has(g))) {
+           ws.taskGlobalIds = ws.taskGlobalIds.filter(g => !doomedIds.has(g));

@@ -57,17 +57,17 @@ const KIND_LABEL_KEYS: Record<AuditEventKind, TranslationKey> = {
 } as const;
 
 const KIND_TONES: Record<AuditEventKind, string> = {
-  install: 'text-emerald-600 dark:text-emerald-400',
-  uninstall: 'text-rose-600 dark:text-rose-400',
-  update: 'text-sky-600 dark:text-sky-400',
-  enable: 'text-emerald-600 dark:text-emerald-400',
+  install: 'text-ok',
+  uninstall: 'text-danger',
+  update: 'text-info',
+  enable: 'text-ok',
   disable: 'text-muted-foreground',
-  capability_grant: 'text-amber-600 dark:text-amber-400',
-  capability_revoke: 'text-amber-600 dark:text-amber-400',
+  capability_grant: 'text-warn',
+  capability_revoke: 'text-warn',
   activate: 'text-muted-foreground',
   deactivate: 'text-muted-foreground',
-  mutation_summary: 'text-sky-600 dark:text-sky-400',
-  network_fetch: 'text-cyan-600 dark:text-cyan-400',
+  mutation_summary: 'text-info',
+  network_fetch: 'text-info',
   unhealthy: 'text-warn',
   killed: 'text-danger',
 };

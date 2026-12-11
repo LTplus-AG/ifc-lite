@@ -52,6 +52,9 @@ export class SceneInstancePool {
   private minOccurrences = GPU_INSTANCING_MIN_OCCURRENCES;
   /** Live instanced occurrences: uploads since the scene was last cleared, less removed templates'. */
   private seen = 0;
+  private allocated = 0;
+  get allocatedOccurrences(): number { return this.allocated; }
+  removeOccurrences(count: number): void { this.seen = Math.max(0, this.seen - count); }
   /** The scene released its CPU geometry (templates can no longer be grouped), or the load would not fit the
    *  pool's device limits (`decline`): the pool does not engage until the scene is cleared. */
   private blocked = false;
@@ -92,13 +95,14 @@ export class SceneInstancePool {
    */
   wantsEngage(incoming: number): boolean {
     this.seen += incoming;
+    this.allocated += incoming;
     return this.requested && !this.on && !this.blocked && this.pendingUploads === 0 && this.seen >= this.minOccurrences;
   }
 
   /** GPU rejection recovery must finish before a template can share its buffers. */
-  trackUpload(batch: Pick<import('./gpu-codec-loader.js').InstancedUploadBatch, 'onGpuConfirmed' | 'onGpuRejected' | 'onSubmitFailed'>): void {
+  trackUpload(batch: Pick<import('./gpu-codec-loader.js').InstancedUploadBatch, 'onGpuConfirmed' | 'onGpuRejected' | 'onSubmitFailed'>, onSettled: () => void): void {
     this.pendingUploads++;
-    const settle = () => { this.pendingUploads--; };
+    const settle = () => { if (--this.pendingUploads === 0) queueMicrotask(onSettled); };
     // Registered first, so reverse-order rejection and submit failure run recovery before settling.
     batch.onGpuConfirmed.push(settle); batch.onGpuRejected.push(settle); batch.onSubmitFailed.push(settle);
   }
@@ -108,7 +112,7 @@ export class SceneInstancePool {
 
   /** A template's removal (model removal): its occurrences stop counting; true when its base mesh is free to destroy. */
   removeTemplate(slot: number, instanceCount: number): boolean {
-    this.seen = Math.max(0, this.seen - instanceCount);
+    this.allocated = Math.max(0, this.allocated - instanceCount);
     return this.current?.removeTemplate(slot) ?? true;
   }
 
@@ -310,7 +314,7 @@ export class SceneInstancePool {
   /** Scene clear: drop the pool; a requested pool waits for the next load's threshold again. */
   reset(): void {
     this.clear();
-    this.seen = 0; this.blocked = false;
+    this.seen = this.allocated = 0; this.blocked = false;
     this.on = this.requested && this.minOccurrences === 0;
   }
 
@@ -342,7 +346,7 @@ export type PoolEngageHost = InstanceUploadHost & Pick<SceneRecoveryHost, 'insta
 export function engageGpuInstancePool(host: PoolEngageHost, device: GPUDevice): void {
   // Every live occurrence must fit the pool's tables: one left out would stop drawing once passes take the pool path.
   const limits = device.limits, fits = limits ? Math.floor(Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize) / INSTANCE_STRIDE_BYTES) : Infinity;
-  if (host.instancePool.stats().seen > fits) { host.instancePool.decline(); return; }
+  if (host.instancePool.allocatedOccurrences > fits) { host.instancePool.decline(); return; }
   host.keyedInstancing.seal(host);
   const views = new Map<number, DataView>();
   host.instancePool.migrate(device, host.instancedTemplates, host.instancedTemplateCpu, host.instancedEntityMap, (eid, loc) => {

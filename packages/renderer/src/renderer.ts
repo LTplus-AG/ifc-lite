@@ -3206,13 +3206,12 @@ export class Renderer {
     /**
      * GPU-driven instancing (`gpu-instance-pool.ts`): occurrence tables, a
      * compute cull and indirect draws instead of per-template CPU culls and
-     * repacks. Off by default. Set before instanced shards stream in. On
-     * only requests the pool: it engages once a load holds enough instanced
-     * occurrences to pay for its tables (`scene-gpu-instancing.ts`).
+     * repacks. Off by default. Set before instanced shards stream in. An optional
+     * minimum occurrence count delays engagement until the load reaches it.
      */
-    setGpuInstancing(enabled: boolean): boolean {
+    setGpuInstancing(enabled: boolean, minOccurrences = 0): boolean {
         this.requestRender();
-        return this.scene.setGpuInstancing(enabled); // false: refused while instanced geometry exists
+        return this.scene.setGpuInstancing(enabled, minOccurrences); // false: refused while instanced geometry exists
     }
 
     /** MEASURED external surface, not the 4400-line `Scene`: widening `SceneContents` is a published-API decision, not a detail — see `scene-contents.ts`. */

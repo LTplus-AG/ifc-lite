@@ -153,7 +153,16 @@ describe('adaptive GPU instance pool', () => {
     const colour = new Float32Array(cpu.instanceData, 88 + 68, 4); // occurrence 1's colour lane
     assert.deepEqual([...colour].map((c) => Math.round(c * 10) / 10), [0.4, 0.5, 0.6, 1], 'the pool\'s source record is the original colour');
     const state = (pool as unknown as { state: Uint32Array }).state;
-    assert.notEqual(state[1]! >>> 16, 0, 'the override lives in the palette');
+    const paletteIndex = state[1]! >>> 16;
+    assert.notEqual(paletteIndex, 0, 'the override lives in the palette');
+    let paletteWrite: number[] | undefined;
+    d.queue.writeBuffer = (buffer, _offset, data) => {
+      if (buffer.label !== 'gpu-instance-pool-meta' || !(data instanceof Uint32Array)) return;
+      // This fixture has fewer than four groups, so the palette starts after four layout words.
+      paletteWrite = [...new Float32Array(data.buffer, data.byteOffset + (4 + 4 * paletteIndex) * 4, 4)];
+    };
+    pool.flush();
+    assert.deepEqual(paletteWrite, [1, 0, 0, 1]);
     scene.setInstancedColorOverrides(null);
     assert.equal(state[1]! >>> 16, 0, 'cleared: back to the record\'s own colour');
   });
@@ -185,10 +194,12 @@ describe('adaptive GPU instance pool', () => {
     const directHidden = () => new DataView(cpu.instanceData).getUint32(INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FLAG_HIDDEN;
     scene.setInstancedVisibility(new Set([200]), null);
     assert.equal(directHidden(), INSTANCE_FLAG_HIDDEN);
+    assert.equal(scene.instancedMayDiscard(), true);
     scene.setInstancedVisibility(null, new Set([100]));
     assert.equal(directHidden(), INSTANCE_FLAG_HIDDEN);
     scene.setInstancedVisibility(null, null);
     assert.equal(directHidden(), 0);
+    assert.equal(scene.instancedMayDiscard(), false);
     assert.equal(scene.getInstancingStats().occurrences, 8);
     scene.removeMeshesForEntity(200);
     assert.equal(scene.getInstancingStats().occurrences, 7);
@@ -201,14 +212,31 @@ describe('adaptive GPU instance pool', () => {
     assert.equal(pool.wantsEngage(1), true);
   });
 
-  it('defers engagement until the pending upload recovery scope settles (#13106)', () => {
+  it('retries engagement after the pending upload scope settles without another shard (#13106)', async () => {
     const pool = new SceneInstancePool();
     pool.setEnabled(true, false, 2);
     const batch: Record<"onGpuConfirmed" | "onGpuRejected" | "onSubmitFailed", Array<() => void>> = { onGpuConfirmed: [], onGpuRejected: [], onSubmitFailed: [] };
-    pool.trackUpload(batch);
+    let shouldEngage = false;
+    pool.trackUpload(batch, () => { shouldEngage = pool.wantsEngage(0); });
     assert.equal(pool.wantsEngage(2), false);
     for (const recover of batch.onGpuRejected) recover();
-    assert.equal(pool.wantsEngage(0), true);
+    await Promise.resolve();
+    assert.equal(shouldEngage, true);
+    assert.equal(pool.stats().seen, 2);
+  });
+
+  it('excludes tombstones from engagement but keeps their slots in the fit check (#13106)', () => {
+    const scene = new Scene();
+    const { device: d } = device();
+    scene.setGpuInstancing(true, 5);
+    scene.addInstancedShard(d, shard(4, 100), 0);
+    scene.removeMeshesForEntity(100);
+    scene.addInstancedShard(d, shard(1, 200), 0);
+    assert.ok(scene.getGpuInstancePool() === null);
+    assert.equal(scene.getInstancingStats().seen, 4);
+    (d as unknown as { limits: Record<string, number> }).limits = { maxBufferSize: 5 * 88, maxStorageBufferBindingSize: 5 * 88 };
+    scene.addInstancedShard(d, shard(1, 201), 0);
+    assert.ok(scene.getGpuInstancePool() === null, 'all six slots must fit even with one tombstone');
   });
 
   it('counts live occurrences: a removed model no longer counts toward the threshold', () => {

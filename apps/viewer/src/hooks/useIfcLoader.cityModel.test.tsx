@@ -1,0 +1,128 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { afterEach, mock, test } from 'node:test';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { decodeContextSnapshotGlb, type ContextSnapshot } from '@ifc-lite/site-context';
+import { computeSourceFingerprint } from '@ifc-lite/cache';
+import type { MeshData } from '@ifc-lite/geometry';
+import { useViewerStore } from '@/store';
+import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
+import { hashSource, blobChunks } from '@/lib/model-placement/source-identity-hash';
+import { appearanceInstanceScene } from '@/test/appearance-instance-scene';
+import { markContextGpuOwnership } from '@/lib/site-context/context-budget-session';
+import { clearSceneSupersedingReplays } from '@/components/viewer/geometry-rebuild';
+import { useIfcLoader } from './useIfcLoader';
+
+const previousWorker=globalThis.Worker;
+let workerCount=0;
+let sceneUnderTest: ReturnType<typeof appearanceInstanceScene> | undefined;
+function snapshot():ContextSnapshot {
+  return {frame:{crs:null,verticalCrs:null,origin:[0,0,0],axes:'east-north-up',unit:'metre'},requiredCapabilities:[],
+    sources:[{id:'source',providerId:'local',datasetId:'source',release:null,
+      frame:{crs:null,verticalCrs:null,horizontalUnitToMetres:1,verticalUnitToMetres:1,axes:['east','north','up']},
+      operation:{kind:'identity',description:'Local source coordinates',accuracyMetres:null},
+      rights:{display:'unknown',analysis:'unknown',export:'unknown',offline:'unknown',cache:'unknown'},provenance:{}}],
+    layers:[{kind:'buildings',features:[{id:'source:b',sourceId:'source',sourceObjectId:'b',ifcType:'IfcBuilding',name:'Source building',origin:[0,0,0],
+      mesh:{positions:Float32Array.of(0,0,0,2,0,0,0,2,0),normals:Float32Array.of(0,0,1,0,0,1,0,0,1),indices:Uint32Array.of(0,1,2)},attributes:{Name:'Source building'},provenance:{}}],attribution:[],issues:[],complete:true,
+      coverage:{status:'unknown',requestedExtent:null,receivedExtent:null,reasons:['Local source does not certify geographic coverage']}}]};
+}
+class DecoderWorker {
+  onmessage:((event:MessageEvent<unknown>)=>void)|null=null;
+  onerror:((event:ErrorEvent)=>void)|null=null;
+  onmessageerror:((event:MessageEvent)=>void)|null=null;
+  constructor(private readonly url: string | URL){if(String(url).includes('cityModel.worker'))workerCount++;}
+  postMessage({file}:{file?:File}):void {
+    if(!file)return;
+    if(String(this.url).includes('source-identity.worker')) {
+      void hashSource(file.size,blobChunks(file)).then(hash=>this.onmessage?.(new MessageEvent('message',{data:hash})));
+    } else if(String(this.url).includes('cityModel.worker')) {
+      void file.arrayBuffer().then(source=>this.onmessage?.(new MessageEvent('message',{data:{ok:true,snapshot:snapshot(),source}})));
+    }
+  }
+  terminate():void {}
+}
+function cityFile(name='source.json'):File {
+  return new File([JSON.stringify({type:'CityJSON',version:'2.0',CityObjects:{b:{type:'Building'}},vertices:[[0,0,0],[2,0,0],[0,2,0]]})],name);
+}
+afterEach(()=>{
+  mock.restoreAll();
+  const native=sceneUnderTest ?? appearanceInstanceScene([]);
+  for(const model of useViewerStore.getState().models.values()) {
+    const meshes=model.geometryResult?.meshes??[];
+    markContextGpuOwnership(native.scene,meshes);
+    if(meshes.length)native.scene.appendToBatches(meshes,native.device,native.pipeline,false);
+  }
+  useViewerStore.getState().resetViewerState();useViewerStore.getState().clearAllModels();
+  clearSceneSupersedingReplays(native.scene); sceneUnderTest=undefined;
+  Object.defineProperty(globalThis,'Worker',{value:previousWorker,configurable:true,writable:true});
+});
+async function mounted(run:(api:ReturnType<typeof useIfcLoader>)=>Promise<void>):Promise<void> {
+  useViewerStore.getState().resetViewerState();useViewerStore.getState().clearAllModels();workerCount=0;
+  Object.defineProperty(globalThis,'Worker',{value:DecoderWorker,configurable:true,writable:true});
+  sceneUnderTest=appearanceInstanceScene([]);
+  const native=sceneUnderTest, uploaded=new WeakSet<MeshData>();
+  const stop=useViewerStore.subscribe(state=>{
+    for(const model of state.models.values()) {
+      const meshes=(model.geometryResult?.meshes??[]).filter(mesh=>!uploaded.has(mesh));
+      if(!meshes.length)continue;
+      markContextGpuOwnership(native.scene,meshes);
+      native.scene.appendToBatches(meshes,native.device,native.pipeline,false);
+      for(const mesh of meshes)uploaded.add(mesh);
+    }
+  });
+  let api:ReturnType<typeof useIfcLoader>|undefined;
+  function Probe(){api=useIfcLoader();return null;}
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  try {await act(async()=>root.render(<Probe/>));assert.ok(api);await run(api);}
+  finally {stop();await act(async()=>root.unmount());host.remove();}
+}
+
+test('#13091 ordinary IFCX .json stays on IFCX parsing and never constructs the City worker',async()=>{
+  await mounted(async api=>{
+    const source=new File([JSON.stringify({header:{ifcxVersion:'ifcx_alpha'},imports:[],schemas:{},data:[{path:'wall',attributes:{'bsi::ifc::class':{code:'IfcWall'},'bsi::ifc::prop::Name':'Actual IFCX wall','usd::usdgeom::mesh':{points:[[0,0,0],[1,0,0],[0,1,0]],faceVertexIndices:[0,1,2]}}}]})],'model.json');
+    await act(async()=>api.loadFile(source));
+    assert.equal(workerCount,0);
+    const model=[...useViewerStore.getState().models.values()][0];
+    assert.ok(model?.ifcDataStore);assert.notEqual(model.loadState,'error');
+    assert.equal(model.sourceFile,source);assert.ok(model.sourceContentHash);
+  });
+});
+
+test('#13091 City primary and federated models retain category GLB sources with matching filename and identities',async()=>{
+  await mounted(async api=>{
+    await act(async()=>api.loadFile(cityFile()));
+    const primary=[...useViewerStore.getState().models.values()][0];
+    assert.equal(primary.sourceFile?.name,'site-context-buildings.glb');
+    assert.ok(primary.sourceFingerprint);assert.ok(primary.sourceContentHash);
+    assert.equal(primary.sourceContentHash,await placementSourceIdentity(primary.sourceFile!,()=>false));
+    await act(async()=>api.loadFile(cityFile('second.json'),{kind:'federated',modelId:'second-city'}));
+    assert.equal(workerCount,2);
+    const models=[...useViewerStore.getState().models.values()];assert.equal(models.length,1,'the current category replaces its previous context');
+    const model=models[0];assert.notEqual(model.loadState,'error');assert.ok(model.sourceFile);
+    assert.equal(model.sourceFile.name,'site-context-buildings.glb');
+    const bytes=new Uint8Array(await model.sourceFile.arrayBuffer());
+    assert.equal(new DataView(bytes.buffer).getUint32(0,true),0x46546c67);
+    const stored=model.ifcDataStore?.source;assert.ok(stored);
+    assert.deepEqual(stored.slice(0,stored.byteLength),bytes);
+    assert.equal((await decodeContextSnapshotGlb(bytes)).layers[0].features[0].name,'Source building');
+    assert.equal(model.sourceFingerprint,`${model.sourceFile.name}:${computeSourceFingerprint(bytes).hex}`);
+    assert.equal(model.sourceContentHash,await placementSourceIdentity(model.sourceFile,()=>false));
+  });
+});
+
+test('#13091 shared local admission refuses City decoding before worker construction',async()=>{
+  await mounted(async api=>{
+    await act(async()=>api.loadFile(cityFile('already-open.json')));
+    const open=[...useViewerStore.getState().models.values()][0];assert.ok(open);
+    assert.equal(workerCount,1);
+    mock.method(WebAssembly,'validate',()=>false);
+    await act(async()=>api.loadFile(cityFile('refused.json')));
+    assert.equal(workerCount,1,'no second decoder starts after admission refuses');
+    assert.equal(useViewerStore.getState().models.get(open.id),open,'refusal occurs before primary reset');
+    assert.match(useViewerStore.getState().error??'',/SIMD/);
+  });
+});

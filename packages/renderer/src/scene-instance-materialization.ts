@@ -23,7 +23,12 @@ export interface InstancedClashTemplate {
   readonly canonicalMatrixTranslations?: Float32Array;
 }
 
-/** Read-only snapshot of live GPU-instanced CPU templates & entity occurrences (zero allocation). */
+/**
+ * Read-only live view of GPU-instanced CPU templates & entity occurrences (zero
+ * allocation). `clear()` resets both backing containers in place so a retained
+ * view never mixes geometry across loads; re-acquire after `releaseGeometryData()`
+ * if CPU geometry is later rebuilt.
+ */
 export interface InstancedClashSnapshot {
   readonly templates: readonly (InstancedClashTemplate | undefined)[];
   readonly entityMap: ReadonlyMap<number, readonly InstancedClashOccurrence[]>;

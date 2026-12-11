@@ -3582,7 +3582,7 @@ export class Scene {
     }
     this.instancedTemplates = [];
     this.liveInstancedTemplates = [];
-    this.instancedTemplateCpu = []; this.keyedInstancing.clear();
+    this.instancedTemplateCpu.length = 0; this.keyedInstancing.clear();
     this.instancePool.clear();
     this.instanceSuppression.forget();
     if (this.instancedEntityMap.size) this.instancedEntityRevision++;

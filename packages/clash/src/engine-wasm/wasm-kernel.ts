@@ -115,8 +115,8 @@ function packElements(elements: ClashElement[]): PackedElements {
  * WASM geometry kernel: packs element geometry directly into pre-sized typed
  * arrays (zero `number[]` boxing). Drives `ClashChunkWorker` (paged `f64` broad
  * phase, `sameClashObject` filtering, `maxCandidatePairs` accounting, Belady +
- * LRU BVH eviction) when supplied, and stays compatible with legacy
- * `ClashSession` handles.
+ * LRU BVH eviction) when supplied, and supports uncapped runs on legacy
+ * `ClashSession` handles (finite `maxCandidatePairs` throws `RangeError`).
  */
 export class WasmKernel implements ClashKernel {
   private packed: PackedElements | null = null;
@@ -225,13 +225,13 @@ export class WasmKernel implements ClashKernel {
         if (accepted > 0) {
           this.runPageChunk(worker, data, page, accepted, flags, tolerance, clearance, emptyF32, emptyF64, records);
           candidatesProcessed += accepted;
-          onProgress?.(candidatesProcessed, candidatesProcessed);
         }
         if (done) break;
       }
     } finally {
       worker.broadInit(emptyF64, new Uint32Array(5), 0);
     }
+    onProgress?.(candidatesProcessed, candidatesProcessed);
     return { records, candidatesProcessed, candidatesDropped };
   }
 
@@ -322,7 +322,7 @@ export class WasmKernel implements ClashKernel {
         b: page[4 + k * 2 + 1],
         status: STATUS[packedKind & 0xff] ?? 'hard',
         distance: floats[fBase],
-        distanceKind: DISTANCE_KIND[(packedKind >> 8) & 0xff] ?? 'mesh',
+        distanceKind: DISTANCE_KIND[(packedKind >> 8) & 0xff] ?? 'estimate',
         point: [floats[fBase + 2], floats[fBase + 3], floats[fBase + 4]],
         bounds,
       };
@@ -336,6 +336,9 @@ export class WasmKernel implements ClashKernel {
     rule: ClashRule, tolerance: number, maxPairs: number,
     onProgress?: (done: number, total: number) => void,
   ): RuleDetection {
+    if (Number.isFinite(maxPairs) || maxPairs === -Infinity) {
+      throw new RangeError('Legacy ClashSession does not support maxCandidatePairs; construct WasmKernel with ClashChunkWorker');
+    }
     const mode = rule.mode === 'clearance' ? 1 : 0;
     const clearance = rule.clearance ?? 0;
     const res = session.runRule(
@@ -351,9 +354,8 @@ export class WasmKernel implements ClashKernel {
     }
 
     const total = a.length;
-    const keep = Math.min(total, normalizeMaxPairs(maxPairs));
-    const records: NarrowRecord[] = new Array(keep);
-    for (let i = 0; i < keep; i += 1) {
+    const records: NarrowRecord[] = new Array(total);
+    for (let i = 0; i < total; i += 1) {
       const p = i * 3;
       const bo = i * 6;
       const box: AABB = {
@@ -365,7 +367,7 @@ export class WasmKernel implements ClashKernel {
         b: b[i],
         status: STATUS[status[i]] ?? 'hard',
         distance: distance[i],
-        distanceKind: DISTANCE_KIND[distanceKind[i]] ?? 'mesh',
+        distanceKind: DISTANCE_KIND[distanceKind[i]] ?? 'estimate',
         point: [points[p], points[p + 1], points[p + 2]],
         bounds: box,
       };
@@ -374,8 +376,8 @@ export class WasmKernel implements ClashKernel {
       records[i] = rec;
     }
 
-    onProgress?.(keep, total);
-    return { records, candidatesProcessed: keep, candidatesDropped: Math.max(0, total - keep) };
+    onProgress?.(total, total);
+    return { records, candidatesProcessed: 0, candidatesDropped: 0 };
   }
 
   dispose(): void {

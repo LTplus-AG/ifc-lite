@@ -143,7 +143,7 @@ export interface SceneContents {
   getGpuTessellatedEntityBounds?(expressId: number, modelIndex?: number): BoundingBox | null;
   translateGpuTessellatedBatchEntity?(batch: BatchedMesh, expressId: number, delta: readonly [number, number, number]): boolean;
   removeGpuTessellatedModel?(modelIndex: number): boolean;
-  /** Zero-materialization snapshot of live GPU-instanced CPU templates & occurrences for clash detection. */
+  /** Zero-materialization live view of GPU-instanced CPU templates & occurrences; re-acquire after `releaseGeometryData()`. */
   getInstancedClashSnapshot?(): InstancedClashSnapshot;
   getMeshDataPieces(expressId: number, modelIndex?: number): MeshData[] | undefined;
   /**

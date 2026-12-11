@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createClashEngine } from './engine.js';
 import { disciplineMatrixRules } from './disciplines.js';
-import { ClashChunkWorker } from '@ifc-lite/wasm';
+import { ClashChunkWorker, ClashSession } from '@ifc-lite/wasm';
 import { WasmClashEngine, WasmKernel, initClashWasm } from './engine-wasm/index.js';
 import type { ClashElement, ClashResult, ClashRule, Mat4, Vec3 } from './types.js';
 
@@ -709,5 +709,50 @@ describe('differential: WASM kernel === TS kernel', () => {
     kernel.dispose();
     expect(() => kernel.prepare(els)).toThrow(/disposed/i);
     await expect(kernel.detectRule(els, [0], [1], rules[0], 0.002, Infinity)).rejects.toThrow(/disposed/i);
+  });
+
+  it('rejects finite maxCandidatePairs on legacy ClashSession while supporting uncapped runs, and defers multi-page onProgress completion', async () => {
+    const els = [box('A', 'IfcWall', [0, 0, 0]), box('B', 'IfcDuctSegment', [0.5, 0, 0])];
+    const rule: ClashRule = { id: 'r', name: 'r', a: 'IfcWall', b: 'IfcDuct*', mode: 'hard' };
+
+    const legacy = new WasmKernel(new ClashSession());
+    try {
+      legacy.prepare(els);
+      const uncapped = await legacy.detectRule(els, [0], [1], rule, 0.002, Infinity);
+      expect(uncapped.records).toHaveLength(1);
+      expect(uncapped.candidatesDropped).toBe(0);
+      for (const cap of [0, -1, 1]) {
+        await expect(legacy.detectRule(els, [0], [1], rule, 0.002, cap)).rejects.toThrow(RangeError);
+      }
+    } finally {
+      legacy.dispose();
+    }
+
+    // Real multi-page worker (257 mutually overlapping elements = 32,896 pairs > 32,768 page limit):
+    // onProgress must not report completion (done === total) while pages remain.
+    const multiEls: ClashElement[] = Array.from({ length: 257 }, (_, i) => ({
+      key: `MP_${i}`,
+      ref: refCounter++,
+      model: 'm',
+      tag: 'IfcWall',
+      positions: new Float32Array(0),
+      indices: new Uint32Array(0),
+      bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    }));
+    const selfRule: ClashRule = { id: 'mp', name: 'mp', a: 'IfcWall', mode: 'hard' };
+    const progressEvents: Array<[number, number]> = [];
+    const multiPageKernel = new WasmKernel(new ClashChunkWorker(4 * 1024 * 1024));
+    try {
+      multiPageKernel.prepare(multiEls);
+      const allIdx = multiEls.map((_, i) => i);
+      const res = await multiPageKernel.detectRule(
+        multiEls, allIdx, null, selfRule, 0.002, Infinity, undefined,
+        (done, total) => progressEvents.push([done, total]),
+      );
+      expect(res.candidatesProcessed).toBe(32_896);
+      expect(progressEvents).toEqual([[32_896, 32_896]]);
+    } finally {
+      multiPageKernel.dispose();
+    }
   });
 });

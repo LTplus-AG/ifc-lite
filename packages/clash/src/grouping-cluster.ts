@@ -5,6 +5,9 @@
 import { distSq } from './math/vec3.js';
 import type { Clash } from './types.js';
 
+/** Smallest normal IEEE-754 f64 (2^-1022); subnormal `epsilonSq` uses exact direct scan. */
+const MIN_NORMAL_F64 = 2.2250738585072014e-308;
+
 /**
  * Exact connected-components clustering under `distSq(p, q) <= epsilonSq`.
  *
@@ -29,7 +32,7 @@ export function clusterBucketPoints(
     epsilon > 0 &&
     Number.isFinite(epsilon) &&
     Number.isFinite(epsilonSq) &&
-    epsilonSq > 0;
+    epsilonSq >= MIN_NORMAL_F64;
 
   if (canGrid) {
     const maxCoord = Math.min(1e12 * epsilon, (Number.MAX_SAFE_INTEGER / 8) * epsilon);

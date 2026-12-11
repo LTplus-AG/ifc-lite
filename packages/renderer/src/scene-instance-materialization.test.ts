@@ -129,6 +129,18 @@ describe('materializeShardOccurrences', () => {
     // Repeated reads share the exact template buffer references (zero copies).
     assert.equal(scene.getInstancedClashSnapshot().templates[occ11[0].templateIndex]?.positions, tpl.positions);
 
+    // Clearing and loading a fresh shard resets both containers in place so a
+    // retained snapshot never mixes old-model templates with new occurrences.
+    scene.clear();
+    assert.equal(snap.templates.length, 0);
+    assert.equal(snap.entityMap.size, 0);
+    const secondShard = shard();
+    secondShard.instances[0].entityId = 99;
+    scene.addInstancedShard(device(), secondShard, 7);
+    const occ99 = snap.entityMap.get(99);
+    assert.ok(occ99 && occ99.length === 1);
+    assert.equal(snap.templates[occ99[0].templateIndex]?.modelIndex, 7);
+
     scene.releaseGeometryData();
     const afterRelease = scene.getInstancedClashSnapshot();
     assert.equal(afterRelease.templates.length, 0);

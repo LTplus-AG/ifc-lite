@@ -424,6 +424,11 @@ describe('the eager part before the decoder is loaded', () => {
     expect(arena.idxLen).toBe(72);
     expect(compactHydrationStats().meshes).toBe(before);
 
+    // Second mesh's appended indices must match its local indices shifted by vertBase (v1).
+    const m2Single = decodeCompactPositionsIndices(m2.compact!, m2.compact!.origin ?? [0, 0, 0], placed);
+    expect(Array.from(arena.indices.subarray(36, 72))).toEqual(Array.from(m2Single.indices, (idx) => idx + v1));
+    expect(compactHydrationStats().meshes).toBe(before);
+
     let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (let i = 0; i < arena.posLen; i += 3) {
       const x = arena.positions[i], y = arena.positions[i + 1], z = arena.positions[i + 2];

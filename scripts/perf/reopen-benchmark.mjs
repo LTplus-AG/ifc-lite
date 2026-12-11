@@ -20,14 +20,15 @@ import {
   INIT_FRAME_HOOK,
   armObserver,
   captureCanvasPng,
-  collectCorrectnessDigest,
   comparePngsInPage,
   performPick,
   prepareOfflineReload,
   readTimingsAndTrace,
+  measureWithColdPickCoordinate,
   waitForPickReady,
   waitShell,
 } from './reopen-benchmark-probes.mjs';
+import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass } from './reopen-benchmark-correctness.mjs';
 
 const require = createRequire(import.meta.url);
 const loadChromium = () => require('@playwright/test').chromium;
@@ -191,7 +192,7 @@ async function probeWebGpuAdapter(page) {
   });
 }
 
-async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, timeoutMs }) {
+async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, timeoutMs }, fraction) {
   const cdpUrl = process.env.IFC_GPU_CDP_URL ?? null;
   const profileDir = cdpUrl ? null : mkdtempSync('/tmp/ifc-reopen-bench-');
   const url = `${baseUrl}/?perfTrace=1${query ? `&${query}` : ''}`;
@@ -228,7 +229,8 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
     await armObserver(page);
     await setFixtureFile(page, cdp, fixturePath, Boolean(cdpUrl));
     await waitForPickReady(page, timeoutMs);
-    const coldPick = await performPick(page, null, timeoutMs);
+    const coldPick = await performPick(page, fraction, timeoutMs);
+    if (coldPick === null) return null;
     const cold = await readTimingsAndTrace(page);
     const coldDigest = await collectCorrectnessDigest(page);
     const coldProjection = await page.evaluate(() => globalThis.__ifc_lite_view_projection__());
@@ -261,23 +263,17 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
     await armObserver(page, { sampleEntityId: cold.propertySampleId });
     await setFixtureFile(page, cdp, fixturePath, Boolean(cdpUrl));
     await waitForPickReady(page, timeoutMs);
-    const reopenPick = await performPick(page, coldPick.fraction, timeoutMs);
+    const reopenPick = await performPick(page, fraction, timeoutMs);
+    if (reopenPick === null) throw new Error(`Reopen pick missed at ${fraction.join(', ')}`);
     const reopen = await readTimingsAndTrace(page);
     const reopenDigest = await collectCorrectnessDigest(page, coldDigest.sampledGuids);
     const reopenProjection = await page.evaluate(() => globalThis.__ifc_lite_view_projection__());
     const reopenPng = await captureCanvasPng(page);
     const pixelCompare = await comparePngsInPage(page, coldPng, reopenPng);
 
-    const propMismatches = coldDigest.sampledGuids.filter((g) => coldDigest.propHashes[g] !== reopenDigest.propHashes[g]);
-    const projValid = Array.isArray(coldProjection) && Array.isArray(reopenProjection) && coldProjection.length === 16 && reopenProjection.length === 16 && coldProjection.every(Number.isFinite) && reopenProjection.every(Number.isFinite);
-    const projectionMaxAbsDiff = projValid ? Math.max(...coldProjection.map((v, i) => Math.abs(v - reopenProjection[i]))) : Infinity;
-    const correctness = {
-      entityCountMatch: coldDigest.entityCount > 0 && coldDigest.entityCount === reopenDigest.entityCount, spatialNodeCountMatch: coldDigest.spatialNodeCount === reopenDigest.spatialNodeCount,
-      storeysMatch: JSON.stringify(coldDigest.storeys) === JSON.stringify(reopenDigest.storeys), sampledGuidsChecked: coldDigest.sampledGuids.length,
-      propMismatches: propMismatches.length, pickMatch: coldPick.expressId === reopenPick.expressId,
-      coldPickExpressId: coldPick.expressId, reopenPickExpressId: reopenPick.expressId, projectionMaxAbsDiff,
-      pixelDiffCount: pixelCompare.diffPixels, pixelDiffPct: pixelCompare.diffPct, pixelMeanAbsDiff: pixelCompare.meanAbsDiff, reopenCrossOriginIsolated,
-    };
+    const correctness = compareCorrectness({
+      coldDigest, reopenDigest, coldProjection, reopenProjection, coldPick, reopenPick, pixelCompare, reopenCrossOriginIsolated,
+    });
     return { ok: true, adapter, cold, cacheTail, reloadMs, reopen, correctness };
   } finally {
     setOnline(true);
@@ -314,20 +310,6 @@ function summarizeSpans(runs) {
   return [...byName.entries()].map(([name, arr]) => ({ name, medianMs: median(arr) })).filter((x) => x.medianMs !== null && x.medianMs >= 1).sort((a, b) => b.medianMs - a.medianMs);
 }
 
-export function evaluateSamplePass(sample, opts) {
-  const c = sample.cold, w = sample.reopen, eq = sample.correctness;
-  const expectOpfsReopen = !opts.query.includes('opfsCache=0') && !opts.query.includes('perf.sceneSnapshot=0');
-  const pixelOk = opts.maxPixelDiffPct === 0
-    ? (eq.pixelDiffCount === 0 && eq.pixelDiffPct === 0)
-    : (eq.pixelDiffPct <= opts.maxPixelDiffPct && eq.pixelMeanAbsDiff <= 0.05);
-  return Boolean(eq.entityCountMatch && eq.spatialNodeCountMatch && eq.storeysMatch && eq.pickMatch
-    && eq.sampledGuidsChecked > 0 && eq.propMismatches === 0 && pixelOk
-    && Number.isFinite(eq.projectionMaxAbsDiff) && eq.projectionMaxAbsDiff <= 1e-6
-    && (!expectOpfsReopen || (w.loadPath === 'cache' && w.cacheTier === 'opfs' && w.snapshotAdopted))
-    && (!opts.offline || eq.reopenCrossOriginIsolated)
-    && c.interactiveMs !== null && w.interactiveMs !== null);
-}
-
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const sides = opts.distA && opts.distB
@@ -357,7 +339,9 @@ async function main() {
           process.stdout.write(`[iter ${iter + 1}/${opts.iters}] ${side.id} ${label} ... `);
           let sample;
           try {
-            sample = await runSinglePair({ baseUrl, fixturePath: absPath, query: opts.query, offline: opts.offline, setOnline, timeoutMs: opts.timeoutMs });
+            sample = await measureWithColdPickCoordinate(fraction => runSinglePair({
+              baseUrl, fixturePath: absPath, query: opts.query, offline: opts.offline, setOnline, timeoutMs: opts.timeoutMs,
+            }, fraction));
           } catch (error) {
             failed = true;
             report.results[side.id][fix].push({ ok: false, error: String(error) });

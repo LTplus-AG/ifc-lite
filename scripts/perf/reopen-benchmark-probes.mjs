@@ -165,7 +165,17 @@ export async function waitForPickReady(page, timeoutMs) {
   }, null, { timeout: timeoutMs, polling: 'raf' });
 }
 
-export async function performPick(page, probeFraction, timeoutMs) {
+// A coordinate miss discards the whole cold attempt. The next attempt opens a
+// fresh browser session, so probe discovery never contributes to measured time.
+export async function measureWithColdPickCoordinate(measure) {
+  for (const fraction of PROBE_FRACTIONS) {
+    const sample = await measure(fraction);
+    if (sample !== null) return sample;
+  }
+  throw new Error('No cold pick coordinate selected an entity');
+}
+
+export async function performPick(page, [fx, fy], timeoutMs) {
   const box = await page.evaluate(() => {
     const canvases = [...document.querySelectorAll('canvas')];
     let best = null;
@@ -178,44 +188,30 @@ export async function performPick(page, probeFraction, timeoutMs) {
     return best;
   });
   if (!box) throw new Error('Render canvas not found');
-  const fractions = probeFraction ? [probeFraction] : PROBE_FRACTIONS;
-  for (const [fx, fy] of fractions) {
-    await page.evaluate(() => {
-      globalThis.__reopenObs.selectedAt = null;
-      globalThis.__reopenObs.selectedGlobalId = null;
-      globalThis.__ifc_lite_viewer_store__.getState().setSelectedEntityId(null);
-    });
-    await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
-    const hit = await page.waitForFunction(() => {
-      const obs = globalThis.__reopenObs;
-      const s = globalThis.__ifc_lite_viewer_store__.getState();
-      if (s.selectedEntityId !== null) {
-        obs.selectedAt ??= performance.now();
-        obs.selectedGlobalId = s.selectedEntityId;
-        return s.selectedEntityId;
-      }
-      return null;
-    }, null, { timeout: probeFraction ? Math.min(timeoutMs, 30_000) : 25_000, polling: 'raf' }).then((h) => h.jsonValue(), () => null);
-    if (hit !== null) {
-      const expressId = await page.evaluate((gid) => {
-        const s = globalThis.__ifc_lite_viewer_store__.getState();
-        const resolved = s.resolveGlobalIdFromModels?.(gid);
-        return resolved ? resolved.expressId : gid;
-      }, hit);
-      return { fraction: [fx, fy], expressId };
+  await page.evaluate(() => {
+    globalThis.__reopenObs.selectedAt = null;
+    globalThis.__reopenObs.selectedGlobalId = null;
+    globalThis.__ifc_lite_viewer_store__.getState().setSelectedEntityId(null);
+  });
+  await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+  const hit = await page.waitForFunction(() => {
+    const obs = globalThis.__reopenObs;
+    const s = globalThis.__ifc_lite_viewer_store__.getState();
+    if (s.selectedEntityId !== null) {
+      obs.selectedAt ??= performance.now();
+      obs.selectedGlobalId = s.selectedEntityId;
+      return s.selectedEntityId;
     }
-  }
-  const diag = await page.evaluate((b) => {
-    const s = globalThis.__ifc_lite_viewer_store__?.getState();
-    const el = document.elementFromPoint(b.x + b.width * 0.5, b.y + b.height * 0.5);
-    return {
-      loading: s?.loading, streaming: s?.geometryStreamingActive, meshes: s?.geometryResult?.meshes?.length,
-      box: b, hitEl: el ? `${el.tagName}#${el.id}.${String(el.className).slice(0, 60)}` : null,
-      frame: globalThis.__ifc_lite_render_frame__?.(),
-      renderStats: globalThis.__ifc_lite_render_stats__?.()?.frame,
-    };
-  }, box);
-  throw new Error(`Pick probe did not select any entity on canvas (diag=${JSON.stringify(diag)})`);
+    return null;
+  }, null, { timeout: Math.min(timeoutMs, 25_000), polling: 'raf' }).then(h => h.jsonValue(), error => {
+    if (error.name !== 'TimeoutError') throw error;
+    return null;
+  });
+  if (hit === null) return null;
+  return page.evaluate(gid => {
+    const s = globalThis.__ifc_lite_viewer_store__.getState();
+    return s.resolveGlobalIdFromModels?.(gid)?.expressId ?? gid;
+  }, hit);
 }
 
 export async function readTimingsAndTrace(page) {
@@ -261,56 +257,6 @@ export async function readTimingsAndTrace(page) {
       spans,
     };
   });
-}
-
-export async function collectCorrectnessDigest(page, sampleGlobalIds = null) {
-  return page.evaluate((targetGuids) => {
-    const s = globalThis.__ifc_lite_viewer_store__.getState();
-    const ds = s.ifcDataStore;
-    if (!ds) throw new Error('Missing ifcDataStore for correctness check');
-    const fnv = (str) => {
-      let h = 0x811c9dc5;
-      for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-      return (h >>> 0).toString(16).padStart(8, '0');
-    };
-    const count = ds.entities.count;
-    const guidToId = new Map();
-    for (let i = 0; i < count; i++) {
-      const g = ds.strings.get(ds.entities.globalId[i]);
-      if (g) guidToId.set(g, ds.entities.expressId[i]);
-    }
-    let guids = targetGuids;
-    if (!guids) {
-      guids = [];
-      for (const [guid, eid] of guidToId) {
-        const psets = ds.getProperties?.(eid) ?? [];
-        if (psets.length > 0) guids.push(guid);
-        if (guids.length === 20) break;
-      }
-      if (guids.length === 0) guids = [...guidToId.keys()].slice(0, 20);
-    }
-    const propHashes = {};
-    for (const g of guids) {
-      const eid = guidToId.get(g);
-      if (eid === undefined) { propHashes[g] = 'MISSING_ENTITY'; continue; }
-      const psets = (ds.getProperties?.(eid) ?? [])
-        .map((ps) => `${ps.name}:${(ps.properties ?? []).map((p) => `${p.name}=${String(p.value)}`).sort().join(',')}`)
-        .sort()
-        .join('|');
-      propHashes[g] = fnv(psets);
-    }
-    const sh = ds.spatialHierarchy;
-    const storeys = sh ? [...sh.storeyElevations.entries()].sort((a, b) => a[0] - b[0]).map(([id, z]) => [id, Math.round(z * 1000) / 1000]) : [];
-    const countNodes = (node) => (!node ? 0 : 1 + (node.children ?? []).reduce((acc, c) => acc + countNodes(c), 0));
-    return {
-      entityCount: count,
-      meshCount: s.geometryResult?.meshes?.length ?? 0,
-      spatialNodeCount: countNodes(sh?.project),
-      storeys,
-      sampledGuids: guids,
-      propHashes,
-    };
-  }, sampleGlobalIds);
 }
 
 export async function captureCanvasPng(page) {

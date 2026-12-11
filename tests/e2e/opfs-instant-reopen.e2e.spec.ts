@@ -27,10 +27,12 @@ interface E2EStoreState {
   loading: boolean;
   geometryStreamingActive: boolean;
   selectedEntityId: number | null;
+  typeVisibility: { ifcAnnotations: boolean; ifcGrid: boolean };
+  toggleTypeVisibility(type: 'ifcAnnotations' | 'ifcGrid'): void;
   activeModelId: string | null;
   ifcDataStore: {
     entityCount: number;
-    entities: { count: number; getGlobalId(id: number): string; getName(id: number): string };
+    entities: { count: number; getGlobalId(id: number): string; getName(id: number): string; getTypeName(id: number): string };
     spatialHierarchy?: { storeyElevations: Map<number, number>; byStorey: Map<number, number[]> };
     getProperties(id: number): unknown[];
   } | null;
@@ -56,8 +58,14 @@ interface E2EWindow {
   __ifc_lite_compact_stats__?: () => { pages: number; decoded: { meshes: number } } | null;
 }
 
-async function openAndWaitComplete(page: Page, filePath: string): Promise<void> {
+async function openAndWaitComplete(page: Page, filePath: string, { hideSymbolic = false } = {}): Promise<void> {
   await page.waitForFunction(() => Boolean((globalThis as unknown as E2EWindow).__ifc_lite_viewer_store__), null, { timeout: LOAD_TIMEOUT_MS });
+  if (hideSymbolic) await page.evaluate(() => {
+    const state = (globalThis as unknown as E2EWindow).__ifc_lite_viewer_store__!.getState();
+    for (const type of ['ifcAnnotations', 'ifcGrid'] as const) {
+      if (state.typeVisibility[type]) state.toggleTypeVisibility(type);
+    }
+  });
   const prev = await page.evaluate(() => (globalThis as unknown as E2EWindow).__IFC_LITE_LOAD_TRACE__?.latest()?.loadId ?? null);
   await page.locator('#file-input-open').setInputFiles(filePath);
   await page.waitForFunction((previous) => {
@@ -121,6 +129,7 @@ async function readDigest(page: Page, sampleExpressId?: number) {
       entityCount: ds.entityCount,
       storeys,
       props,
+      pickedType: eid === undefined ? null : ds.entities.getTypeName(eid),
       compact: g.__ifc_lite_compact_stats__?.() ?? null,
     };
   }, sampleExpressId);
@@ -192,6 +201,8 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       const offlineDigest = await readDigest(warmPage, coldPick.expressId);
       expect(offlineDigest.loadPath).toBe('cache');
       expect(offlineDigest.cacheTier).toBe('opfs');
+      expect(offlineDigest.spans, '#12981 offline reopen adopts the GPU snapshot').toContain('scene.snapshotAdopted');
+      expect(offlineDigest.spans).not.toContain('scene.finalize');
       expect(offlineDigest.entityCount).toBe(coldDigest.entityCount);
       expect(offlineDigest.props).toEqual(coldDigest.props);
       expect(offlinePick.expressId).toBe(coldPick.expressId);
@@ -225,17 +236,19 @@ test.describe('OPFS instant reopen and offline app shell', () => {
 
     const coldPage = await context.newPage();
     await coldPage.goto('/?perfTrace=1');
-    await openAndWaitComplete(coldPage, fixturePath);
+    // IFC annotations overlay the centre of this fixture. Pick the compact roof mesh.
+    await openAndWaitComplete(coldPage, fixturePath, { hideSymbolic: true });
     const coldPick = await pickOnCanvas(coldPage);
     const writeAttrs = await waitForOpfsWrite(coldPage);
     expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
-    const coldDigest = await readDigest(coldPage);
+    const coldDigest = await readDigest(coldPage, coldPick.expressId);
+    expect(coldDigest.pickedType).toBe('IfcSlab');
     expect(coldDigest.compact?.pages ?? 0).toBeGreaterThan(0);
     await coldPage.close();
 
     const warmPage = await context.newPage();
     await warmPage.goto('/?perfTrace=1');
-    await openAndWaitComplete(warmPage, fixturePath);
+    await openAndWaitComplete(warmPage, fixturePath, { hideSymbolic: true });
     const warmPick = await pickOnCanvas(warmPage, coldPick.fraction);
     const warmDigest = await readDigest(warmPage);
     expect(warmDigest.loadPath).toBe('cache');

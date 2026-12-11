@@ -5,8 +5,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
-import { collectCorrectnessDigest, comparePngsInPage } from './reopen-benchmark-probes.mjs';
-import { evaluateSamplePass, parseArgs } from './reopen-benchmark.mjs';
+import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass } from './reopen-benchmark-correctness.mjs';
+import { comparePngsInPage, measureWithColdPickCoordinate, performPick, readTimingsAndTrace } from './reopen-benchmark-probes.mjs';
+import { parseArgs } from './reopen-benchmark.mjs';
 
 describe('reopen-benchmark CLI argument parser', () => {
   it('parses dist, fixture list, runs, offline mode, and query flags', () => {
@@ -62,7 +63,7 @@ function passingSample() {
     cold: { interactiveMs: 500 },
     reopen: { interactiveMs: 120, loadPath: 'cache', cacheTier: 'opfs', snapshotAdopted: true },
     correctness: {
-      entityCountMatch: true, spatialNodeCountMatch: true, storeysMatch: true, pickMatch: true,
+      entityCountMatch: true, spatialNodeCountMatch: true, spatialHierarchyMatch: true, storeysMatch: true, pickMatch: true,
       sampledGuidsChecked: 20, propMismatches: 0, pixelDiffCount: 0, pixelDiffPct: 0,
       pixelMeanAbsDiff: 0, projectionMaxAbsDiff: 0, reopenCrossOriginIsolated: true,
     },
@@ -71,7 +72,7 @@ function passingSample() {
 
 function evaluateInPage(globals) {
   return {
-    evaluate: (fn, arg) => runInNewContext(`(${fn})`, globals)(arg),
+    evaluate: (fn, arg) => runInNewContext(`(${fn})`, { crypto, TextEncoder, ...globals })(arg),
   };
 }
 
@@ -132,4 +133,90 @@ describe('reopen-benchmark correctness parity', () => {
     assert.equal(evaluateSamplePass(sample, { ...opts, maxPixelDiffPct: 0.001 }), false);
     assert.equal(evaluateSamplePass(sample, { ...opts, maxPixelDiffPct: 0.005 }), true);
   });
+});
+
+it('#12981 retries a missed cold coordinate from a fresh start and measures both opens at the next coordinate', async () => {
+  let clock = 0;
+  const clicks = [];
+  function startOpen(hit) {
+    const state = { selectedEntityId: null, setSelectedEntityId(id) { this.selectedEntityId = id; } };
+    const origin = clock;
+    const page = evaluateInPage({
+      __ifc_lite_viewer_store__: { getState: () => state },
+      __reopenObs: { originAt: origin, storeReadyAt: origin + 20, propertyQueryAt: origin + 25 },
+      __reopenFrameTimes: [origin + 15],
+      document: { querySelectorAll: () => [{ getBoundingClientRect: () => ({ x: 0, y: 0, width: 200, height: 200 }) }] },
+      performance: { now: () => clock },
+    });
+    return {
+      ...page,
+      mouse: { click: (x, y) => { clicks.push([x, y]); state.selectedEntityId = hit; clock += 100; } },
+      async waitForFunction(fn, arg, options) {
+        const result = page.evaluate(fn, arg);
+        if (result !== null) return { jsonValue: () => result };
+        clock += options.timeout;
+        throw Object.assign(new Error('No hit'), { name: 'TimeoutError' });
+      },
+    };
+  }
+
+  let coldOpens = 0;
+  const sample = await measureWithColdPickCoordinate(async fraction => {
+    const cold = startOpen(++coldOpens === 1 ? null : 42);
+    if (await performPick(cold, fraction, 30_000) === null) return null;
+    const reopen = startOpen(42);
+    assert.equal(await performPick(reopen, fraction, 30_000), 42);
+    return { cold: await readTimingsAndTrace(cold), reopen: await readTimingsAndTrace(reopen) };
+  });
+  assert.equal(coldOpens, 2);
+  assert.notDeepEqual(clicks[0], clicks[1]);
+  assert.deepEqual(clicks[1], clicks[2]);
+  assert.deepEqual([sample.cold.interactiveMs, sample.reopen.interactiveMs], [100, 100]);
+});
+
+it('#12981 rejects typed property changes and moved containment with equal counts and elevations', async () => {
+  let value = 1;
+  const low = { expressId: 2, children: [], elements: [20] };
+  const high = { expressId: 3, children: [], elements: [] };
+  const project = { expressId: 1, children: [low, high], elements: [] };
+  const spatialHierarchy = {
+    project, storeyElevations: new Map([[2, 0], [3, 3]]),
+    byStorey: new Map([[2, [20]], [3, []]]), elementToStorey: new Map([[20, 2]]),
+  };
+  const page = evaluateInPage({
+    __ifc_lite_viewer_store__: { getState: () => ({ ifcDataStore: {
+      entities: { count: 1, expressId: [20], globalId: [1] },
+      strings: new Map([[1, 'wall']]),
+      getProperties: () => [{ name: 'Pset', properties: [{ name: 'Status', value }] }],
+      spatialHierarchy,
+    } }) },
+  });
+  const coldDigest = await collectCorrectnessDigest(page);
+  const projection = Array(16).fill(0);
+  const compare = async () => compareCorrectness({
+    coldDigest, reopenDigest: await collectCorrectnessDigest(page, coldDigest.sampledGuids),
+    coldProjection: projection, reopenProjection: projection, coldPick: 20, reopenPick: 20,
+    pixelCompare: { diffPixels: 0, diffPct: 0, meanAbsDiff: 0 },
+  });
+  const passes = correctness => evaluateSamplePass({ ...passingSample(), correctness },
+    { query: '', maxPixelDiffPct: 0, offline: false });
+
+  project.children.reverse();
+  assert.equal(passes(await compare()), true);
+  value = '1';
+  const wrongType = await compare();
+  assert.equal(wrongType.propMismatches, 1);
+  assert.equal(passes(wrongType), false);
+
+  value = 1;
+  low.elements = [];
+  high.elements = [20];
+  spatialHierarchy.byStorey.set(2, []);
+  spatialHierarchy.byStorey.set(3, [20]);
+  spatialHierarchy.elementToStorey.set(20, 3);
+  const wrongStorey = await compare();
+  assert.equal(wrongStorey.spatialNodeCountMatch, true);
+  assert.equal(wrongStorey.storeysMatch, true);
+  assert.equal(wrongStorey.spatialHierarchyMatch, false);
+  assert.equal(passes(wrongStorey), false);
 });

@@ -26,7 +26,7 @@ import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index
 import { HAS_PROPERTY_SETS_SLOT } from './type-owned-psets.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { firstWrittenOwnerHistoryRef } from './schema-converter-owner-history.js';
-import { nativeSetLine, decodeNativeSetLine, currentSetLine } from './step-native-set-record.js';
+import { nativeSetLine, decodeNativeSetLine, currentSetLine, currentSetLineOrFallbackName } from './step-native-set-record.js';
 import { frameArgs, stepRecordFrame, stepRecordHead } from './step-record-frame.js';
 import type { SourceLineMutations } from './step-exporter.js';
 
@@ -159,11 +159,9 @@ export function entityLineText(ctx: PropertySetContext, entityId: number): strin
  * escape, a quote or a backslash).
  */
 export function getPropertySetName(ctx: PropertySetContext, psetId: number): string | null {
-  const entityText = currentSetLine(ctx, psetId);
-  if (entityText === null) return null;
-
-  // Parse: IFCPROPERTYSET('guid',$,'Name',$,...) - Name is 3rd argument
-  return decodedThirdLiteral(entityText, /IFCPROPERTYSET\s*\([^,]*,[^,]*,'/gi);
+  const { line, name } = currentSetLineOrFallbackName(ctx, psetId);
+  if (name !== undefined) return name;
+  return line === null ? null : decodedThirdLiteral(line, /IFCPROPERTYSET\s*\([^,]*,[^,]*,'/gi);
 }
 
 /**
@@ -190,11 +188,7 @@ export function getElementQuantityName(ctx: PropertySetContext, entityId: number
   return decodedThirdLiteral(entityText, /IFCELEMENTQUANTITY\s*\([^,]*,[^,]*,'/gi);
 }
 
-/**
- * Get IDs of properties in a property set
- */
-export function getPropertyIdsInSet(ctx: PropertySetContext, psetId: number): number[] {
-  const entityText = currentSetLine(ctx, psetId);
+function propertyIdsFromLine(entityText: string | null): number[] {
   if (entityText === null) return [];
 
   // Parse: IFCPROPERTYSET(...,(#prop1,#prop2,...)); - Last argument is properties
@@ -211,6 +205,14 @@ export function getPropertyIdsInSet(ctx: PropertySetContext, psetId: number): nu
   }
   return ids;
 }
+
+/** Get IDs of properties in a property set */
+export const getPropertyIdsInSet = (ctx: PropertySetContext, psetId: number): number[] =>
+  propertyIdsFromLine(currentSetLine(ctx, psetId));
+
+/** Source-line member IDs of a property set, used when withholding a set whose edited HasProperties cannot be serialized (#12585). */
+export const getSourcePropertyIdsInSet = (ctx: PropertySetContext, psetId: number): number[] =>
+  propertyIdsFromLine(entityLineText(ctx, psetId));
 
 /**
  * The full HasPropertySets id list of a type object, from whichever authority

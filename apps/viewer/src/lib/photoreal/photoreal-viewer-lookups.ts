@@ -147,7 +147,7 @@ function cacheFor({ dataStore, view }: ViewerEntityStore): PresetCache {
 }
 
 /** The layer material a slice still names: none once an edit may have reassigned layers. */
-const sliceMaterial = (md: MeshData, edits: MaterialEdits) => (edits === 'links' ? undefined : md.materialId);
+const sliceMaterial = (md: Pick<MeshData, 'expressId' | 'materialId'>, edits: MaterialEdits) => (edits === 'links' ? undefined : md.materialId);
 
 /**
  * Leaves of one material definition, through the view only while its model
@@ -199,7 +199,7 @@ function membersFor(layerId: number | undefined, element: ViewerEntityStore, sta
  */
 export function createPhotorealPresetLookup(
   entityStore: PhotorealEntityStore = viewerEntityStore,
-): (md: MeshData) => PhotorealPresetId | undefined {
+): (md: Pick<MeshData, 'expressId' | 'materialId'>) => PhotorealPresetId | undefined {
   return (md) => {
     const element = entityStore(md.expressId);
     if (!element) return undefined;

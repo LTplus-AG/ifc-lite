@@ -82,6 +82,7 @@ async function chooseReferenceModel(page: Page, panel: Locator, reference: Model
 async function openRepositionPanelForModel(
   page: Page, moving: ModelSnapshot, models: readonly ModelSnapshot[],
 ): Promise<Locator> {
+  await page.getByRole('tab', { name: 'File', exact: true }).click();
   const reposition = page.locator('button[data-command-id="model:reposition"]');
   await expect(reposition).toHaveAccessibleName('Reposition');
   await expect(reposition).toHaveAccessibleDescription('Reposition models and pointclouds');

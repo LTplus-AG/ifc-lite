@@ -10,7 +10,7 @@
 //! naming its first point or its coordinates again, is collapsed; any other repeat, or fewer than
 //! three distinct points, leaves the loop out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::slot_unset;
@@ -93,6 +93,67 @@ pub(crate) fn loop_area(indices: &[usize], points: &[Point]) -> [f64; 3] {
         }
     }
     area
+}
+
+/// Whether `hole` winds with `outer_area` (the signed area vector of its outer loop): its bound is then written `.F.`, since a hole's effective winding opposes its outer loop.
+pub(crate) fn same_winding(outer_area: [f64; 3], hole: &[usize], points: &[Point]) -> bool {
+    let area = loop_area(hole, points);
+    outer_area[0] * area[0] + outer_area[1] * area[1] + outer_area[2] * area[2] > 0.0
+}
+
+/// How the faces of a closed set close; see [`shell`].
+#[derive(PartialEq, Eq)]
+pub(crate) enum Shell {
+    Sealed,
+    Open,
+    Touching,
+}
+
+/// How the faces of a closed set close, each loop in the direction it is written (a hole winding with its outer loop is
+/// reversed): `Open` unless every edge is met once each way, as the faces of an `IfcClosedShell` meet; `Touching` when a
+/// point is reached by fans of faces that share no edge there, as closed parts touching at a point are, which no
+/// 2-manifold `IfcClosedShell` allows.
+pub(crate) fn shell(faces: &[Face], points: &[Point]) -> Shell {
+    // Each directed edge, and the corner it ends at; each corner's point and the point its edge runs to.
+    let mut ends: HashMap<(usize, usize), u32> = HashMap::new();
+    let (mut at, mut to) = (Vec::new(), Vec::new());
+    for (outer, voids) in faces {
+        let outer_area = if voids.is_empty() { [0.0; 3] } else { loop_area(outer, points) };
+        let loops = std::iter::once((outer, false))
+            .chain(voids.iter().map(|hole| (hole, same_winding(outer_area, hole, points))));
+        for (lp, reversed) in loops {
+            let (first, len) = (at.len(), lp.len());
+            for i in 0..len {
+                let (p, q) = if reversed {
+                    (lp[len - 1 - i], lp[(2 * len - 2 - i) % len])
+                } else {
+                    (lp[i], lp[(i + 1) % len])
+                };
+                if ends.insert((p, q), (first + (i + 1) % len) as u32).is_some() {
+                    return Shell::Open;
+                }
+                at.push(p);
+                to.push(q);
+            }
+        }
+    }
+    // A corner and the corner across its edge, at the same point, are one fan.
+    let mut fans = ifc_lite_geometry::UnionFind::new(at.len());
+    for corner in 0..at.len() {
+        let Some(&twin) = ends.get(&(to[corner], at[corner])) else {
+            return Shell::Open;
+        };
+        fans.union(corner as u32, twin);
+    }
+    // Keyed by the points the set uses: many small sets may share one large point list.
+    let mut fan: HashMap<usize, u32> = HashMap::new();
+    for (corner, &p) in at.iter().enumerate() {
+        let root = fans.find(corner as u32);
+        if *fan.entry(p).or_insert(root) != root {
+            return Shell::Touching;
+        }
+    }
+    Shell::Sealed
 }
 
 /// `at` without a point repeated back to back (the ring's end meeting its start included), or `None` when fewer than three distinct points, or any repeat, remain.

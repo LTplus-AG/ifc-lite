@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { extractFirstArgGuid, parseEntityHeader } from './tile-real-ifc-step.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('./tile-real-ifc.mjs', import.meta.url));
 const IFC_GUID_RE = /^[0-3][0-9A-Za-z_$]{21}$/;
@@ -423,6 +424,169 @@ describe('tile-real-ifc CLI', () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('bijective 128-bit GlobalIds round-trip losslessly, avoid collisions, and manifest sample offsets match exact file bytes', async () => {
+    // Manifest sample offsets must point directly to `#<expressId>=` in the emitted file.
+    const dir = mkdtempSync(join(tmpdir(), 'tile-real-ifc-manifest-'));
+    try {
+      const input = join(dir, 'mini.ifc');
+      const output = join(dir, 'mini-4x.ifc');
+      const manifest = join(dir, 'mini-4x.manifest.json');
+      writeFileSync(input, SHARED_ORIGIN_IFC, 'latin1');
+      const run = spawnSync(process.execPath, [
+        CLI_PATH, '--input', input, '--output', output, '--tiles', '4', '--tight-stride', '--manifest', manifest,
+      ], { encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+      const m = JSON.parse(readFileSync(manifest, 'utf8'));
+      const raw = readFileSync(output);
+      assert.equal(m.bytes, raw.length);
+      assert.equal(m.stride, 6000);
+      assert.ok(m.samples.length >= 2);
+      for (const s of m.samples) {
+        const line = raw.toString('latin1', s.byteOffset, Math.min(raw.length, s.byteOffset + 512)).split('\n')[0];
+        const hdr = parseEntityHeader(line);
+        assert.equal(hdr?.id, s.expressId, `offset ${s.byteOffset} expected #${s.expressId}=, got ${line}`);
+        if (s.guid) assert.equal(extractFirstArgGuid(line, hdr.openIdx), s.guid);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    const { BijectiveGuidAllocator, bijectiveGuidWords, encodeGuidWords } = await import('./tile-real-ifc-bijective.mjs');
+    const { GuidTable, parseGuidWords } = await import('./tile-real-ifc-schema.mjs');
+    const w = new Uint32Array(4);
+    const back = new Uint32Array(4);
+    const seen = new Set();
+    for (let tile = 1; tile <= 5; tile++) {
+      for (let seq = 0; seq < 1000; seq++) {
+        bijectiveGuidWords(tile, seq, 0, w);
+        const s = encodeGuidWords(w[0], w[1], w[2], w[3]);
+        assert.match(s, IFC_GUID_RE);
+        assert.equal(parseGuidWords(s, back), true);
+        assert.deepEqual([...back], [...w]);
+        assert.equal(seen.has(s), false);
+        seen.add(s);
+      }
+    }
+    // Source-GUID collision advances attempt cleanly.
+    bijectiveGuidWords(1, 0, 0, w);
+    const reserved = new GuidTable(16, 16);
+    reserved.add(encodeGuidWords(w[0], w[1], w[2], w[3]));
+    const alloc = new BijectiveGuidAllocator(reserved);
+    const g0 = alloc.allocate(1, 0);
+    assert.notEqual(g0, encodeGuidWords(w[0], w[1], w[2], w[3]));
+
+    // Streaming fallback (>512 MiB input path) must also use BijectiveGuidAllocator without growing guidTable.
+    const { emitTiledStreamingFallback } = await import('./tile-real-ifc-emit.mjs');
+    const { getIfcRootTypes } = await import('./tile-real-ifc-schema.mjs');
+    const { readHeaderSection } = await import('./tile-real-ifc-step.mjs');
+    const fbDir = mkdtempSync(join(tmpdir(), 'tile-real-ifc-fallback-'));
+    try {
+      const fbIn = join(fbDir, 'mini.ifc');
+      const fbOut = join(fbDir, 'mini-fb-3x.ifc');
+      writeFileSync(fbIn, SCIENTIFIC_UNIT_IFC, 'latin1');
+      const headerText = await readHeaderSection(fbIn);
+      const rootTypes = getIfcRootTypes(['IFC4']);
+      const guidTable = new GuidTable(16, 64);
+      guidTable.add('033Ij_6zrF1A$9VrCZJBVg');
+      guidTable.add('1agYHi$sn9YRZHYv5blz1H');
+      guidTable.add('2QuYkH5Hn1oOlgk0OYiOp8');
+      const sourceGuidCount = guidTable.count;
+      const probeMetaById = new Map([[14, { type: 'IFCSITE', propSetCount: 0 }]]);
+      const progressCalls = [];
+      const fbEmitted = await emitTiledStreamingFallback({
+        input: fbIn, tmpOutput: fbOut, headerText, tiles: 3, gridCols: 2, tileSpacing: 200,
+        info: { maxId: 15, stride: 1000, projectId: 1, projectAggIds: new Set([15]), guidTable, rootPlacementCount: 1, probeMetaById },
+        rootEntityTypes: rootTypes, useBijectiveGuids: true, formatStepReal: (v) => `${v}.0`,
+        onProgress: (p) => progressCalls.push(p),
+      });
+      assert.equal(guidTable.count, sourceGuidCount, 'streaming fallback must not mutate source guidTable when useBijectiveGuids is enabled');
+      assert.ok(progressCalls.length > 0 && progressCalls.at(-1).tile === 3, 'streaming fallback must report progress');
+      const fbRaw = readFileSync(fbOut);
+      const fbGraph = parseAndValidateStepGraph(fbRaw.toString('latin1'));
+      const fbSiteGuids = [14, 1014, 2014].map((id) => extractRequiredGuid(fbGraph.byId, id));
+      assert.equal(new Set(fbSiteGuids).size, 3, 'streaming fallback bijective GUIDs must be unique across tiles');
+      assert.ok(fbEmitted.samples.length >= 2, 'streaming fallback must capture tile 0 and last-tile manifest samples');
+      for (const s of fbEmitted.samples) {
+        const line = fbRaw.toString('latin1', s.byteOffset, Math.min(fbRaw.length, s.byteOffset + 256)).split('\n')[0];
+        const hdr = parseEntityHeader(line);
+        assert.equal(hdr?.id, s.expressId, `fallback sample offset ${s.byteOffset} must point to #${s.expressId}=`);
+        const parsedGuid = extractFirstArgGuid(line, hdr.openIdx);
+        assert.ok(parsedGuid && parsedGuid.length === 22, 'every fallback site sample must have a non-null 22-char GlobalId');
+        assert.equal(s.guid, parsedGuid, 'manifest sample guid must equal the emitted site GlobalId');
+      }
+
+      // Reject conflicting --tiles + --target-gb, reject manifest aliasing input/output, and enforce --target-gb floor even with large comments/headers.
+      const { tileRealIfc } = await import('./tile-real-ifc.mjs');
+      await assert.rejects(() => tileRealIfc({ input: fbIn, output: join(fbDir, 'both.ifc'), tiles: 1, targetGb: 0.001 }), /either tiles or targetGb/);
+      await assert.rejects(() => tileRealIfc({ input: fbIn, output: join(fbDir, 'alias.ifc'), tiles: 1, manifestPath: join(fbDir, 'alias.ifc') }), /manifest/);
+      await assert.rejects(() => tileRealIfc({ input: fbIn, output: join(fbDir, 'alias2.ifc'), tiles: 1, manifestPath: fbIn }), /manifest/);
+      const paddedIn = join(fbDir, 'padded.ifc');
+      const paddedOut = join(fbDir, 'padded-out.ifc');
+      const bigHeaderAndComment = SCIENTIFIC_UNIT_IFC
+        .replace('HEADER;\n', `HEADER;\n/* ${'H'.repeat(8192)} */\n`)
+        .replace('DATA;\n', `DATA;\n/* ${'C'.repeat(32_768)} */\n`);
+      writeFileSync(paddedIn, bigHeaderAndComment, 'latin1');
+      const targetBytes = 32_768;
+      const paddedRes = await tileRealIfc({ input: paddedIn, output: paddedOut, targetGb: targetBytes / 1024 ** 3 });
+      assert.ok(paddedRes.bytes >= targetBytes, `targetGb output (${paddedRes.bytes} B) must meet requested floor (${targetBytes} B) even with comment/header stripping`);
+      assert.ok(paddedRes.tiles > 1, 'comment/header-padded input must expand to multiple tiles to hit target floor');
+
+      // selectProbeMetaById must retain a >4.5 GiB sample even when 3+ early walls precede it.
+      const { selectProbeMetaById } = await import('./tile-real-ifc-emit.mjs');
+      const selected = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 2, type: 'IFCWALL', approxOffset: 200 },
+        { id: 3, type: 'IFCWALL', approxOffset: 300 },
+        { id: 4, type: 'IFCWALL', approxOffset: 5 * 1024 ** 3 },
+      ], new Map([[1, 1], [2, 1], [3, 1], [4, 1]]));
+      assert.ok(selected.has(1) && selected.has(4), 'must keep both early and >4.5 GiB late hydrated samples');
+      // An early hydrated product must never drop unhydrated >4.5 GiB candidates, while a hydrated >4.5 GiB sibling is preferred.
+      const mixedSelected = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 4, type: 'IFCWALL', approxOffset: 5 * 1024 ** 3 },
+      ], new Map([[1, 2]]));
+      assert.ok(mixedSelected.has(1) && mixedSelected.has(4), 'early hydrated product must not drop unhydrated >4.5 GiB candidate');
+      const preferLate = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 4, type: 'IFCWALL', approxOffset: 5 * 1024 ** 3 },
+        { id: 5, type: 'IFCWALL', approxOffset: 5.5 * 1024 ** 3 },
+      ], new Map([[1, 2], [5, 1]]));
+      assert.ok(preferLate.has(1) && preferLate.has(5) && !preferLate.has(4), 'within >4.5 GiB milestone, hydrated product is preferred');
+      const keepEof = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 55, type: 'IFCWALL', approxOffset: 55 * 1024 ** 3 },
+        { id: 105, type: 'IFCWALL', approxOffset: 105 * 1024 ** 3 },
+      ], new Map([[1, 2], [55, 2]]));
+      assert.ok(keepEof.has(1) && keepEof.has(55) && keepEof.has(105), 'unhydrated EOF tail must stay alongside earlier hydrated >50 GiB sample');
+      const unhydratedTile0 = selectProbeMetaById([
+        { id: 1, type: 'IFCWALL', approxOffset: 100 },
+        { id: 2, type: 'IFCWALL', approxOffset: 2 * 1024 ** 3 },
+      ], new Map([[2, 2]]));
+      assert.ok(unhydratedTile0.has(1) && unhydratedTile0.has(2), 'unhydrated tile-0 product must stay alongside hydrated >1 GiB product');
+
+      // Retry under explicit maxGuidSlots must restore source-only GUID reservations so discarded attempt GUIDs do not inflate slot demand.
+      const retryIn = join(fbDir, 'retry-guid-cap.ifc');
+      const retryOut = join(fbDir, 'retry-guid-cap-out.ifc');
+      const extraWalls = Array.from({ length: 90 }, (_, i) => {
+        const id = 100 + i;
+        const suffix = String(i).padStart(4, '0');
+        return `#${id}=IFCWALL('100000000000000000${suffix}',$,'W${i}',$,$,#13,$,$,$);`;
+      }).join('\n');
+      const retrySrc = SCIENTIFIC_UNIT_IFC
+        .replace('#15=IFCRELAGGREGATES(', `${extraWalls}\n#15=IFCRELAGGREGATES(${' '.repeat(26_000)}`)
+        .replace('ENDSEC;\nEND-ISO-10303-21;', 'ENDSEC;\nEND-ISO-10303-21;');
+      writeFileSync(retryIn, retrySrc, 'latin1');
+      const retryTargetBytes = 42_000;
+      const retryRes = await tileRealIfc({
+        input: retryIn, output: retryOut, targetGb: retryTargetBytes / 1024 ** 3, maxGuidSlots: 1024,
+      });
+      assert.ok(retryRes.bytes >= retryTargetBytes, 'retry under maxGuidSlots=1024 must succeed after restoring source-only reservations');
+      assert.ok(retryRes.tiles >= 6, `retry must expand past initial 2-tile estimate (got ${retryRes.tiles})`);
+    } finally {
+      rmSync(fbDir, { recursive: true, force: true });
     }
   });
 });

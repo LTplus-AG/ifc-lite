@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Worker-side file-backed shard scanner for 200 MiB+ IFC files.
+ * Worker-side file-backed shard scanner for IFC files.
  *
  * Reads a worker's aligned `[rangeStart, rangeEnd)` slice directly from a
  * `File` in 16 MiB sub-windows via `FileReaderSync` (no contiguous 1 GB

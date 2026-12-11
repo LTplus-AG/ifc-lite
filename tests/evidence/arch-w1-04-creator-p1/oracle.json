@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop Axis completion in emitLocalPlacement in ifc-creator-geometry.ts so placement-axes.test.ts catches the missing Axis/RefDirection pair.",
+  "key": "packages/create/src/ifc-creator-geometry.ts",
+  "mutation": "tests/evidence/arch-w1-04-creator-p1/mutation.oracle.patch",
+  "test": "packages/create/src/placement-axes.test.ts"
+}

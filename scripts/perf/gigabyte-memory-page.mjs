@@ -101,21 +101,199 @@ export const VERIFY_PROPERTIES = ({ requestedGuids, selectedId }) => {
   };
 };
 
-export async function runInteractivityChecks(page, { orbitFrames = 12, guids = [] } = {}) {
+/**
+ * Async external-index-safe property & entity-count verifier.
+ * Uses O(1) `findByGlobalIdAsync` / `findByGlobalId` / `getEntityAsync`
+ * accessors when available, and restricts unindexed linear table fallbacks to
+ * small in-memory stores (`<= 2M` rows) so huge stores never stall the page thread.
+ */
+export const VERIFY_PROPERTIES_ASYNC = async ({
+  requestedGuids = [], requestedIds = [], propExpectedIds = null, selectedId = null,
+  expectedEntities = null, allowNoPsets = false,
+}) => {
+  const st = globalThis.__ifc_lite_viewer_store__?.getState();
+  const models = [...(st?.models?.values?.() ?? [])];
+  const m = models[0];
+  const ds = m?.ifcDataStore ?? st?.ifcDataStore;
+  if (!ds) return { ok: false, reason: 'no ifcDataStore' };
+
+  const t0 = performance.now();
+  const entities = ds.entities;
+  const count = ds.entityCount ?? entities?.count ?? 0;
+  const limit = entities?.count ?? 0;
+  const readOne = async (id) => {
+    const ent = typeof ds.getEntityAsync === 'function' ? await ds.getEntityAsync(id) : ds.getEntity?.(id);
+    const props = typeof ds.getPropertiesAsync === 'function'
+      ? await ds.getPropertiesAsync(id)
+      : (ds.getProperties?.(id) ?? []);
+    const qtys = typeof ds.getQuantitiesAsync === 'function'
+      ? await ds.getQuantitiesAsync(id)
+      : (ds.getQuantities?.(id) ?? []);
+    const rawType = ent?.type ?? entities?.getTypeName?.(id) ?? '';
+    return {
+      id,
+      guid: ent?.globalId ?? ent?.guid ?? entities?.getGlobalId?.(id) ?? '',
+      type: rawType && rawType !== 'Unknown' ? rawType : '',
+      name: ent?.name ?? entities?.getName?.(id) ?? '',
+      byteOffset: ent?.byteOffset ?? null,
+      propertySets: props ?? [],
+      quantitySets: qtys ?? [],
+    };
+  };
+
+  const samples = [];
+  const missingGuids = [];
+  const missingIds = [];
+  const seenById = new Map();
+
+  for (const id of requestedIds) {
+    if (seenById.has(id)) continue;
+    const rec = await readOne(id);
+    if (!rec.type && !rec.guid && rec.propertySets.length === 0) missingIds.push(id);
+    else { samples.push(rec); seenById.set(id, rec); }
+  }
+
+  const uniqueGuids = [...new Set(requestedGuids)];
+  const resolvedGuidIds = new Map();
+  const needScan = [];
+  for (const guid of uniqueGuids) {
+    if (typeof ds.findByGlobalIdAsync === 'function') {
+      const id = await ds.findByGlobalIdAsync(guid);
+      if (id != null) resolvedGuidIds.set(guid, id);
+    } else if (typeof ds.findByGlobalId === 'function') {
+      const id = ds.findByGlobalId(guid);
+      if (id != null) resolvedGuidIds.set(guid, id);
+    } else {
+      needScan.push(guid);
+    }
+  }
+  if (needScan.length > 0 && limit > 0 && limit <= 2_000_000) {
+    const wanted = new Set(needScan);
+    for (let i = 0; i < limit && wanted.size > 0; i++) {
+      const cand = entities.expressId[i];
+      const g = entities.getGlobalId(cand);
+      if (g && wanted.has(g)) { resolvedGuidIds.set(g, cand); wanted.delete(g); }
+    }
+  }
+  for (const guid of uniqueGuids) {
+    const id = resolvedGuidIds.get(guid) ?? null;
+    if (id == null) {
+      missingGuids.push(guid);
+      continue;
+    }
+    let rec = seenById.get(id);
+    if (!rec) {
+      rec = await readOne(id);
+      samples.push(rec);
+      seenById.set(id, rec);
+    }
+    if (rec.guid !== guid) {
+      missingGuids.push(guid);
+    }
+  }
+
+  if (requestedGuids.length === 0 && requestedIds.length === 0 && limit > 0 && limit <= 2_000_000) {
+    const ownPropMap = Object.getOwnPropertyDescriptor(ds, 'onDemandPropertyMap')?.value;
+    for (let i = 0; i < limit && samples.length < 10; i++) {
+      const id = entities.expressId[i];
+      if (seenById.has(id)) continue;
+      const guid = entities.getGlobalId(id);
+      if (!guid) continue;
+      const type = entities.getTypeName(id);
+      if (!type || type.startsWith('IfcRel') || type.startsWith('IfcProperty')) continue;
+      const hasProps = ownPropMap ? ownPropMap.has(id) : (ds.getProperties?.(id)?.length ?? 0) > 0;
+      if (hasProps) {
+        const rec = await readOne(id);
+        samples.push(rec);
+        seenById.set(id, rec);
+      }
+    }
+  }
+
+  const selected = selectedId != null ? await readOne(selectedId) : null;
+  const selectedValid = selected !== null && Boolean(selected.type || selected.guid || selected.name);
+  const hasPropsOrQty = (entry) => (entry?.propertySets?.length ?? 0) > 0 || (entry?.quantitySets?.length ?? 0) > 0;
+  const propExpectedSet = Array.isArray(propExpectedIds) && propExpectedIds.length > 0 ? new Set(propExpectedIds) : null;
+  const propTargets = propExpectedSet ? samples.filter((s) => propExpectedSet.has(s.id)) : samples;
+  const propOk = allowNoPsets
+    ? (samples.every((s) => Boolean(s.type)) && (selectedValid || samples.length > 0))
+    : ((requestedGuids.length > 0 || requestedIds.length > 0)
+      ? (samples.length > 0 && samples.every((s) => Boolean(s.type))
+        && (propExpectedSet ? (propTargets.length === propExpectedSet.size && propTargets.every(hasPropsOrQty)) : samples.every(hasPropsOrQty)))
+      : (samples.some(hasPropsOrQty) || hasPropsOrQty(selected)));
+  const entityCountMatch = expectedEntities === null ? true : count === expectedEntities;
+
+  return {
+    ok: count > 0 && entityCountMatch && missingGuids.length === 0 && missingIds.length === 0 && selectedValid && propOk,
+    entityCount: count,
+    expectedEntities,
+    entityCountMatch,
+    entityTableRows: limit,
+    sourceBytes: ds.source?.byteLength ?? ds.sourceByteLength ?? 0,
+    lookupMs: +(performance.now() - t0).toFixed(2),
+    missingGuids,
+    missingIds,
+    samples,
+    selected,
+  };
+};
+
+export function summarizeFramePacing(frames, minFrames = 2) {
+  if (!Array.isArray(frames) || frames.length === 0) return { ok: false, reason: 'no frames returned' };
+  if (frames.some((f) => typeof f?.ts !== 'number' || !Number.isFinite(f.ts))) {
+    return { ok: false, reason: 'non-finite frame timestamp observed', frames: frames.length, fps: null };
+  }
+  const cbTimes = frames.map((f) => f.cbMs).filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+  if (cbTimes.length !== frames.length) {
+    return { ok: false, reason: 'non-finite or negative frame callback duration', frames: frames.length, fps: null };
+  }
+  const intervals = [];
+  for (let i = 1; i < frames.length; i++) {
+    const dt = frames[i].ts - frames[i - 1].ts;
+    if (!Number.isFinite(dt) || dt <= 0) {
+      return { ok: false, reason: 'non-positive frame interval observed', frames: frames.length, fps: null };
+    }
+    intervals.push(dt);
+  }
+  intervals.sort((a, b) => a - b);
+  const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : 0;
+  const medCb = pct(cbTimes, 0.5);
+  const p95Cb = pct(cbTimes, 0.95);
+  const p99Cb = pct(cbTimes, 0.99);
+  const maxCb = cbTimes[cbTimes.length - 1];
+  const medInterval = pct(intervals, 0.5);
+  const fps = medInterval > 0 ? +(1000 / medInterval).toFixed(1) : null;
+  const needsInterval = minFrames >= 2;
+  const ok = frames.length >= minFrames && (!needsInterval || (intervals.length > 0 && fps !== null));
+  const reason = !ok
+    ? (frames.length < minFrames ? `only ${frames.length}/${minFrames} frames observed` : 'no positive frame interval observed')
+    : undefined;
+  return {
+    ok, ...(reason ? { reason } : {}), frames: frames.length, medianCbMs: +medCb.toFixed(1), p95CbMs: +p95Cb.toFixed(1),
+    p99CbMs: +p99Cb.toFixed(1), maxCbMs: +maxCb.toFixed(1),
+    medianFrameMs: medInterval > 0 ? +medInterval.toFixed(1) : null, fps,
+  };
+}
+
+export async function runInteractivityChecks(page, {
+  orbitFrames = 12, zoomFrames = 0, guids = [], sampleIds = [], propExpectedIds = null,
+  expectedEntities = null, allowNoPsets = false,
+} = {}) {
   const checks = { orbit: null, pick: null, properties: null };
   // 1. Orbit check
   try {
     const frames = await withTimeout(page.evaluate(CAMERA_PATH, { kind: 'orbit', frames: orbitFrames }), 30_000, () => null);
-    if (Array.isArray(frames) && frames.length > 0) {
-      const cbTimes = frames.map((f) => f.cbMs).sort((a, b) => a - b);
-      const med = cbTimes[Math.floor(cbTimes.length / 2)];
-      const max = cbTimes[cbTimes.length - 1];
-      checks.orbit = { ok: true, frames: frames.length, medianCbMs: +med.toFixed(1), maxCbMs: +max.toFixed(1) };
-    } else {
-      checks.orbit = { ok: false, reason: 'no frames returned' };
-    }
+    checks.orbit = summarizeFramePacing(frames, Math.min(2, orbitFrames));
   } catch (err) {
     checks.orbit = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
+  }
+  if (zoomFrames > 0) {
+    try {
+      const frames = await withTimeout(page.evaluate(CAMERA_PATH, { kind: 'zoom', frames: zoomFrames }), 30_000, () => null);
+      checks.zoom = summarizeFramePacing(frames, Math.min(2, zoomFrames));
+    } catch (err) {
+      checks.zoom = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
+    }
   }
   // 2. Pick check (center + wider cross grid to hit multi-tile layouts)
   try {
@@ -139,9 +317,28 @@ export async function runInteractivityChecks(page, { orbitFrames = 12, guids = [
   } catch (err) {
     checks.pick = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
   }
-  // 3. Properties check
+  // 3. Properties check (choose sync vs async verifier on the Node side; page.evaluate callbacks must stay self-contained)
   try {
-    checks.properties = await withTimeout(page.evaluate(VERIFY_PROPERTIES, { requestedGuids: guids, selectedId: checks.pick?.id ?? null }), 20_000, () => ({ ok: false, reason: 'timeout' }));
+    const useAsyncVerifier = sampleIds.length > 0 || expectedEntities !== null || allowNoPsets
+      || await page.evaluate(() => {
+        const st = globalThis.__ifc_lite_viewer_store__?.getState();
+        const ds = [...(st?.models?.values?.() ?? [])][0]?.ifcDataStore ?? st?.ifcDataStore;
+        return Boolean(ds && (
+          typeof ds.getEntityAsync === 'function'
+          || typeof ds.getPropertiesAsync === 'function'
+          || typeof ds.findByGlobalIdAsync === 'function'
+          || typeof ds.findByGlobalId === 'function'
+        ));
+      }).catch(() => false);
+    const evalPromise = useAsyncVerifier
+      ? page.evaluate(VERIFY_PROPERTIES_ASYNC, {
+        requestedGuids: guids, requestedIds: sampleIds, propExpectedIds,
+        selectedId: checks.pick?.id ?? null, expectedEntities, allowNoPsets,
+      })
+      : page.evaluate(VERIFY_PROPERTIES, {
+        requestedGuids: guids, selectedId: checks.pick?.id ?? null,
+      });
+    checks.properties = await withTimeout(evalPromise, 30_000, () => ({ ok: false, reason: 'timeout' }));
   } catch (err) {
     checks.properties = { ok: false, reason: String(err?.message ?? err).slice(0, 200) };
   }

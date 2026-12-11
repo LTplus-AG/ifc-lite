@@ -13,6 +13,7 @@ import { getMessagesStorageKey, loadStoredMessages, persistMessages, trimChatMes
 export { __resetChatPersistWarningForTests } from './chatPersistence.js';
 import { coerceModelForEntitlement, DEFAULT_FREE_MODEL } from '../../lib/llm/models.js';
 import { extractCodeBlocks } from '../../lib/llm/code-extractor.js';
+import { safeStorageRemove, safeStorageSet } from '../../utils/safeStorage.js';
 import type { ScriptDiagnostic } from '../../lib/llm/script-diagnostics.js';
 import { formatDiagnosticsForPrompt, getPrimaryRootCause, groupDiagnosticsByRootCause } from '../../lib/llm/script-diagnostics.js';
 import { hasAnyApiKey as hasAnyApiKeyAtInit } from '../../services/api-keys.js';
@@ -206,13 +207,13 @@ export const createChatSlice: StateCreator<ChatSlice, [], [], ChatSlice> = (set,
 
   // Actions
   setChatPanelVisible: (chatPanelVisible) => {
-    try { localStorage.setItem(PANEL_VISIBLE_STORAGE_KEY, String(chatPanelVisible)); } catch { /* ignore */ }
+    safeStorageSet(PANEL_VISIBLE_STORAGE_KEY, String(chatPanelVisible));
     set({ chatPanelVisible });
   },
 
   toggleChatPanel: () => {
     const next = !get().chatPanelVisible;
-    try { localStorage.setItem(PANEL_VISIBLE_STORAGE_KEY, String(next)); } catch { /* ignore */ }
+    safeStorageSet(PANEL_VISIBLE_STORAGE_KEY, String(next));
     set({ chatPanelVisible: next });
   },
 
@@ -256,15 +257,12 @@ export const createChatSlice: StateCreator<ChatSlice, [], [], ChatSlice> = (set,
     // prompt if the selected BYOK model doesn't have a key yet, and guards
     // the send path. Coercion only happens on init and when keys are removed
     // (via setChatHasByokKey).
-    try {
-      const key = getModelStorageKey(get().chatStorageUserId);
-      localStorage.setItem(key, chatActiveModel);
-    } catch { /* ignore */ }
+    safeStorageSet(getModelStorageKey(get().chatStorageUserId), chatActiveModel);
     set({ chatActiveModel });
   },
 
   setChatAutoExecute: (chatAutoExecute) => {
-    try { localStorage.setItem(AUTO_EXEC_STORAGE_KEY, String(chatAutoExecute)); } catch { /* ignore */ }
+    safeStorageSet(AUTO_EXEC_STORAGE_KEY, String(chatAutoExecute));
     set({ chatAutoExecute });
   },
 
@@ -312,7 +310,7 @@ export const createChatSlice: StateCreator<ChatSlice, [], [], ChatSlice> = (set,
       chatPendingRepairRequest: null,
       chatViewportScreenshot: null,
     });
-    try { localStorage.removeItem(getMessagesStorageKey(get().chatStorageUserId)); } catch { /* ignore */ }
+    safeStorageRemove(getMessagesStorageKey(get().chatStorageUserId));
   },
 
   queueChatPrompt: (chatPendingPrompt) => set({ chatPendingPrompt }),
@@ -327,10 +325,7 @@ export const createChatSlice: StateCreator<ChatSlice, [], [], ChatSlice> = (set,
 
   setChatHasByokKey: (chatHasByokKey) => {
     const nextModel = coerceModelForEntitlement(get().chatActiveModel, chatHasByokKey);
-    try {
-      const key = getModelStorageKey(get().chatStorageUserId);
-      localStorage.setItem(key, nextModel);
-    } catch { /* ignore */ }
+    safeStorageSet(getModelStorageKey(get().chatStorageUserId), nextModel);
     set({ chatHasByokKey, chatActiveModel: nextModel });
   },
 

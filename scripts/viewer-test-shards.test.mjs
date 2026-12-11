@@ -9,7 +9,6 @@ import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
 import {
   EMPTY_MANIFEST,
   MANIFEST_PATH,
@@ -46,9 +45,11 @@ const manifest = parseManifest(readFileSync(MANIFEST_PATH, 'utf8'));
 const files = realTestFiles();
 
 test('live CI has concurrency-2 timings for at least 95% of viewer test files (#10279)', () => {
-  const measured = files.filter((file) => Object.hasOwn(manifest.concurrentSeconds ?? {}, file));
-  assert.ok(measured.length >= Math.ceil(files.length * 0.95),
-    `${measured.length}/${files.length} current files have concurrency-2 timings; refresh with ` +
+  const measured = files.filter((file) => Object.hasOwn(manifest.concurrentSeconds ?? {}, file)).length;
+  const required = Math.ceil(files.length * 0.95);
+  assert.ok(files.length >= MIN_VIEWER_FILES, `expected the real viewer suite, got ${files.length} files`);
+  assert.ok(measured >= required,
+    `${measured}/${files.length} current files have concurrency-2 timings; need ${required}. Refresh with ` +
     'node scripts/refresh-viewer-test-durations.mjs --concurrent-run <id> from a green full run with all timing artifacts');
 });
 
@@ -275,7 +276,8 @@ test("apps/viewer's test script bounds VIEWER_TEST_CONCURRENCY: only 2 changes a
   }
 });
 
-test('the viewer gate uses the concurrency variable and the same duration-packed shards for tests and retries', () => {
+test('the viewer gate uses the concurrency variable and the same duration-packed shards for tests and retries', async () => {
+  const { parse } = await import('yaml');
   const viewerJob = parse(readFileSync(join(ROOT, '.github/workflows/test.yml'), 'utf8')).jobs['viewer-tests'];
   const env = viewerJob.steps.find((s) => s.id === 'viewer_tests').env;
   // GitHub Actions expressions, compared as written.

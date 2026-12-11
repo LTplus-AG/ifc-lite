@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
-import { axisFlipForSection } from '@/hooks/pdfSectionLayout';
+import type { DrawingViewMapping } from '@/lib/drawing2d-markup/drawing-view-mapping';
 import { KEYBOARD_PRIORITY, registerKeyboardCommand, registerKeyboardKeyUp } from '@/lib/commands/dispatcher';
 import { useViewerStore } from '@/store';
 
@@ -18,9 +18,9 @@ import { useViewerStore } from '@/store';
 
 export interface UseMeasure2DParams {
   drawing: Drawing2D | null;
-  viewTransform: { x: number; y: number; scale: number };
+  /** Drawing metres to screen, sheet placement included: measurements are stored in drawing metres either way (#13212). */
+  mapping: DrawingViewMapping;
   setViewTransform: React.Dispatch<React.SetStateAction<{ x: number; y: number; scale: number }>>;
-  sectionAxis: 'down' | 'front' | 'side';
   containerRef: React.RefObject<HTMLDivElement | null>;
   // Store state
   measure2DMode: boolean;
@@ -48,9 +48,8 @@ export interface UseMeasure2DResult {
 
 export function useMeasure2D({
   drawing,
-  viewTransform,
+  mapping,
   setViewTransform,
-  sectionAxis,
   containerRef,
   measure2DMode,
   measure2DStart,
@@ -74,21 +73,8 @@ export function useMeasure2D({
   // 2D MEASURE TOOL HELPER FUNCTIONS
   // ═══════════════════════════════════════════════════════════════════════
 
-  // Convert screen coordinates to drawing coordinates
-  const screenToDrawing = useCallback((screenX: number, screenY: number): { x: number; y: number } => {
-    // Screen coord → drawing coord
-    // Apply axis-specific inverse transforms (matching canvas rendering)
-    const { flipX, flipY } = axisFlipForSection(sectionAxis);
-
-    // Inverse of: screenX = drawingX * scaleX + transform.x
-    // where scaleX = flipX ? -scale : scale
-    const scaleX = flipX ? -viewTransform.scale : viewTransform.scale;
-    const scaleY = flipY ? -viewTransform.scale : viewTransform.scale;
-
-    const x = (screenX - viewTransform.x) / scaleX;
-    const y = (screenY - viewTransform.y) / scaleY;
-    return { x, y };
-  }, [viewTransform, sectionAxis]);
+  // Screen to drawing coordinates, through the same mapping the canvas paints markup with
+  const screenToDrawing = useCallback((x: number, y: number) => mapping.toDrawing({ x, y }), [mapping]);
 
   // Find nearest point on a line segment
   const nearestPointOnSegment = useCallback((
@@ -120,7 +106,7 @@ export function useMeasure2D({
   const findSnapPoint = useCallback((drawingCoord: { x: number; y: number }): { x: number; y: number } | null => {
     if (!drawing) return null;
 
-    const snapThreshold = 10 / viewTransform.scale; // 10 screen pixels
+    const snapThreshold = 10 / mapping.pxPerMetre; // 10 screen pixels
     let bestSnap: { x: number; y: number } | null = null;
     let bestDist = snapThreshold;
 
@@ -189,7 +175,7 @@ export function useMeasure2D({
     }
 
     return bestSnap;
-  }, [drawing, viewTransform.scale, nearestPointOnSegment]);
+  }, [drawing, mapping, nearestPointOnSegment]);
 
   // Apply orthogonal constraint if shift is held
   const applyOrthogonalConstraint = useCallback((start: { x: number; y: number }, current: { x: number; y: number }, lockedAxis: 'x' | 'y' | null): { x: number; y: number } => {
@@ -357,5 +343,3 @@ export function useMeasure2D({
     handleMouseEnter,
   };
 }
-
-export default useMeasure2D;

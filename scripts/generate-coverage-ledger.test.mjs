@@ -19,7 +19,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -32,6 +32,11 @@ const HELPER = join(SCRIPTS, 'lib/entity-table.mjs');
 const SCHEMA_NAMES_HELPER = join(SCRIPTS, 'lib/rust-schema-names.mjs');
 const CREATABLE_HELPER = join(SCRIPTS, 'coverage-ledger-creatable.mjs');
 
+const CREATOR_SOURCE_RELS = readdirSync(join(ROOT, 'packages/create/src'))
+  .filter((file) => /^ifc-creator(?:-[a-z0-9-]+)?\.ts$/.test(file) && !file.endsWith('.test.ts') && !file.endsWith('.d.ts'))
+  .sort()
+  .map((file) => `packages/create/src/${file}`);
+
 const SOURCE_RELS = [
   'packages/data/src/ifc-schema/generated/entities-ifc2x3.ts',
   'packages/data/src/ifc-schema/generated/entities-ifc4.ts',
@@ -39,7 +44,7 @@ const SOURCE_RELS = [
   'rust/core/src/generated/schema.rs',
   'packages/data/src/relationship-type.ts',
   'rust/geometry/src/router/processor_registry.rs',
-  'packages/create/src/ifc-creator.ts',
+  ...CREATOR_SOURCE_RELS,
   'packages/create/src/cost-authoring-rules.ts',
   'packages/export/src/schema-converter.ts',
   'packages/export/src/schema-converter-mep.json',
@@ -245,14 +250,15 @@ test('vacuity guard: no committed fixture in any scanned directory fails loudly'
   assert.equal(ledger, null, 'a vacuity failure must not leave a written ledger behind');
 });
 
-test('mutation sensitivity: dropping the IFCWALL this.line() writer flips writable, not creatable (#4207)', () => {
-  const src = real.get('packages/create/src/ifc-creator.ts');
-  assert.ok(src.includes("this.line(wallId, 'IFCWALL',"), 'test anchor drifted — IFCWALL writer line not found verbatim'); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
-  const mutated = src.replace("this.line(wallId, 'IFCWALL',", "this.line(wallId, 'IFCWALLMUTATEDPROBE',");
+test('mutation sensitivity: dropping the IFCWALL writer flips writable, not creatable (#4207)', () => {
+  const rel = 'packages/create/src/ifc-creator-structural.ts';
+  const src = real.get(rel);
+  assert.ok(src && src.includes("ctx.emit(\n    'IFCWALL',"), 'test anchor drifted — IFCWALL writer line not found verbatim'); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
+  const mutated = src.replace("ctx.emit(\n    'IFCWALL',", "ctx.emit(\n    'IFCWALLMUTATEDPROBE',");
   assert.notEqual(mutated, src);
 
   const before = runOn();
-  const after = runOn({ 'packages/create/src/ifc-creator.ts': mutated });
+  const after = runOn({ [rel]: mutated });
   assert.equal(before.status, 0);
   assert.equal(after.status, 0);
 
@@ -351,13 +357,21 @@ test('vacuity guard: emptied schema.rs from_str arms fails loudly', () => {
 });
 
 
-test('vacuity guard: emptied ifc-creator.ts this.line calls fails loudly', () => {
-  const rel = 'packages/create/src/ifc-creator.ts';
-  const src = real.get(rel);
-  assert.ok(/this\.line\(/.test(src), 'test anchor drifted — no this.line( calls found'); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
-  const { status, log } = runOn({ [rel]: '// no this.line() calls here' });
+test('vacuity guard: emptied ifc-creator*.ts emit calls fails loudly', () => {
+  const hasLineCall = CREATOR_SOURCE_RELS.some((rel) => /\b(?:(?:this|ctx)\.(?:line|emit)|emit|stepLine)\(/.test(real.get(rel)));
+  assert.ok(hasLineCall, 'test anchor drifted — no creator emit calls found');
+  const overrides = Object.fromEntries(CREATOR_SOURCE_RELS.map((rel) => [rel, '// no creator emit calls here']));
+  const { status, log } = runOn(overrides);
   assert.equal(status, 1);
   assert.match(log, /creatable\(IfcCreator\.this\.line\)/); // @source-text-assertion-ok asserts on the real generator's spawned output/emitted ledger, not on unexecuted source text
+});
+
+test('split creator helper modules contribute creatable types even when ifc-creator.ts has no inline emits', () => {
+  const { status, log, ledger } = runOn({ 'packages/create/src/ifc-creator.ts': '// delegated to split helper modules' });
+  assert.equal(status, 0, log);
+  const ifc4 = sectionOf(ledger, 'IFC4');
+  assert.match(ifc4, /\| IfcLocalPlacement \| ✅ \| ✅ \| — \| ❌ \| ✅ \| ✅ \|/); // @source-text-assertion-ok asserts on the real generator's spawned output/emitted ledger, not on unexecuted source text
+  assert.match(ifc4, /\| IfcCircleProfileDef \| ✅ \| ✅ \| — \| ❌ \| ✅ \| ✅ \|/); // @source-text-assertion-ok asserts on the real generator's spawned output/emitted ledger, not on unexecuted source text
 });
 
 test('vacuity guard: emptied in-store editor.addEntity calls fails loudly', () => {

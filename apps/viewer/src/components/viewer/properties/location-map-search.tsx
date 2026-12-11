@@ -22,6 +22,7 @@
  */
 
 import { useRef } from 'react';
+import { useMountFocus } from '@/hooks/useMountFocus';
 import { MapPin, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { Popover, PopoverAnchor, PopoverContent, PopoverPortal } from '@/components/ui/popover';
@@ -54,6 +55,7 @@ export function LocationMapSearchBar({
   const { t } = useTranslation();
   const portalContainer = usePortalContainer();
   const anchorRef = useRef<HTMLDivElement>(null);
+  const focusInputRef = useMountFocus<HTMLInputElement>();
   return (
     <div className="px-3 pb-1.5 relative">
       <div className="flex items-center gap-1">
@@ -69,7 +71,7 @@ export function LocationMapSearchBar({
                 aria-label={placeholder}
                 placeholder={placeholder}
                 className="w-full text-2xs px-2 py-1 border border-input bg-card text-foreground outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/60"
-                autoFocus
+                ref={focusInputRef}
                 onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
               />
               {loading && (

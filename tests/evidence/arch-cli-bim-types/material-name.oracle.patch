@@ -1,0 +1,12 @@
+--- a/packages/cli/src/commands/cli-bim-types.ts
++++ b/packages/cli/src/commands/cli-bim-types.ts
+@@ -116,5 +116,9 @@
+ export function extractFirstMaterialName(mat: CliMaterialLike | null | undefined): string | undefined {
+   const first = mat?.materials?.[0];
+   if (typeof first === 'string') return first;
++  if (typeof first === 'object' && first !== null && 'name' in first) {
++    const { name } = first;
++    return typeof name === 'string' ? name : undefined;
++  }
+   return undefined;
+ }

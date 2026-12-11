@@ -8,6 +8,55 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Startup JS in one boot chunk (#13220)
+
+Non-recursive `codeSplitting` groups left Rolldown to give each module shared
+between startup and a lazy chunk its own chunk, so index.html preloaded
+hundreds of sub-2 KB files. A top-priority group on Rolldown's `$initial` tag
+gathers them into one chunk. Startup loads them all anyway, and a lazy chunk
+that needs one imports an already-loaded file. Eager bytes fell too: fewer
+chunk boundaries meant less import/export glue.
+
+- `$initial` counts the unused re-exports of side-effect-free barrels, so a
+  barrel import pulls a whole lazy package in (drawing-2d, ids). The group
+  therefore leaves modules to the groups that keep code lazy and skips
+  barrel-only modules. `audit-viewer-eager.mjs --expect-lazy` catches the next one.
+- A static `importedIds` closure is far worse than `$initial`: barrels pulled
+  echarts, acorn and the structural writes onto startup.
+- `entriesAware` on the group does not replace the hosted-entry exclusion: it
+  counts dynamic entries, so it splits startup back into hundreds of chunks,
+  and merging them reintroduces startup cycles.
+- The group must outrank the groups that gather only startup code, or their
+  chunks import the boot chunk back and form startup cycles. React and its DOM
+  runtime stay in their own vendor chunk, which imports nothing from boot.
+- Entry modules and Vite's modulepreload polyfill stay out of the group: taking
+  them turned index.html into a dozen module scripts, and made the hosted entry
+  import the whole viewer statically. Vite's preload helper keeps its own leaf
+  chunk too: in boot, every page that uses `import()` (the E2E laz probe) imported
+  all startup code for it.
+- The hosted error screen's translator gets its own chunk (`hosted-translator`),
+  and the build fails if the hosted entry reaches boot other than through the viewer.
+
+## IFCX parameter slice WASM payload (#13035)
+
+Linking the slice evaluator into the default engine exceeded the raw WASM size
+ceiling. Twiggy attributed part of the increase to static data. Building the
+evaluator and adapter as an independent package entry point kept the default
+engine byte-identical. Load the evaluator payload when a worker needs to bake a
+definition. The native FZK-Haus probe retained its ordered mesh fingerprint.
+
+## Authored optics in Render (#12436)
+
+The native FZK-Haus A/B retained the same mesh count, triangle count and ordered
+mesh fingerprint (`062a63cfc3cabb10`) in all interleaved runs. Build activity
+on the host varied during the samples, so the run establishes output identity
+without a throughput verdict.
+
+Carrying only the winning style ID in the geometry bundle keeps the lookup
+off the model-load path. The first implementation included the IFC optics
+reader in that bundle and exceeded the byte cap. Loading that reader when
+Render starts kept the default bundle within the cap.
+
 ## Click-to-first-visible-geometry on cold, warm, and large IFC loads (#12962)
 
 **Shipped win, exact output identity.** Interleaved base-vs-branch browser runs on
@@ -8512,6 +8561,13 @@ in #11604 to fit the existing size allowance. Both engines passed the public
 WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
+
+## Authored IFC finish in glTF (#12436)
+
+The exporters opt into the native finish join when they read IFC bytes.
+Paired worker-pool probes of AC20-FZK-Haus preserved the ordered mesh payload
+fingerprint and showed no measurable change in default-load time. Resolving
+finish data at export keeps that work out of the ordinary native load.
 
 ## One boolean cut per group of identical voided hosts (#11865)
 

@@ -2,9 +2,32 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Ribbon Analyze tab. Panel shortcuts and the browser share registry groups (#5873). */
+/**
+ * Ribbon Analyze tab. Panel groups match `PANEL_GROUPS` 1:1. `BCF Topics`
+ * (Check) and `Lists` (Quantify) stay featured alongside their right-rail
+ * pins, while the remaining curated right-rail pins (`hierarchy`, `properties`,
+ * `review`, `measurements`) stay on the rail and in Browse panels.
+ */
 import type { ElementType } from 'react';
-import { Issue, List, Compare, Layer, Clash, Check, Script, Schedule, Coloring, Zones, LoadReport, Chart, Document, Cost, Flow, Drawing } from '@/icons';
+import {
+  Compare,
+  Layer,
+  Clash,
+  Check,
+  IdsStudio,
+  Issue,
+  Script,
+  Schedule,
+  Coloring,
+  Zones,
+  LoadReport,
+  Chart,
+  Document,
+  Cost,
+  Flow,
+  Drawing,
+  List,
+} from '@/icons';
 import { useViewerStore } from '@/store';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useWorkspacePanelControls } from '../../toolbar/useWorkspacePanelControls';
@@ -18,13 +41,14 @@ import {
   RibbonContentSmallButton,
   RibbonSmallStack,
 } from '../primitives';
-import { RibbonCommandLargeButton } from '../command-button';
+import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-button';
 
 interface FeaturedPanel {
   id: WorkspacePanelId;
   commandId: SurfaceCommandId;
   icon: ElementType;
   tooltipKey?: TranslationKey;
+  emphasis?: 'large' | 'small';
 }
 
 /** Chunk dynamic extension entries into ribbon-height stacks of three. */
@@ -45,27 +69,33 @@ export function AnalyzeTab() {
     bottomAnalysisExtensions,
   } = useWorkspacePanelControls('ribbon');
 
-  // Existing quick actions keep their behavior and icons. Their visible
-  // sections come from the registry, so they cannot introduce another panel
-  // taxonomy beside the rail and Browse menu.
+  // Groups come directly from `PANEL_GROUPS`. `BCF Topics` (Check) and `Lists`
+  // (Quantify) stay featured alongside their right-rail pins; the remaining
+  // curated right-rail pins stay on the rail and in Browse panels.
   const featuredPanels: FeaturedPanel[] = [
-    { id: 'bcf', commandId: 'panel:bcf', icon: Issue },
-    { id: 'semantic', commandId: 'panel:semantic', icon: Flow },
-    { id: 'validation', commandId: 'panel:ids', icon: Check, tooltipKey: 'ribbon.analyze.idsTooltip' },
-    { id: 'clash', commandId: 'panel:clash', icon: Clash, tooltipKey: 'ribbon.analyze.clashTooltip' },
-    { id: 'compare', commandId: 'panel:compare', icon: Compare, tooltipKey: 'ribbon.analyze.compareTooltip' },
-    { id: 'layers', commandId: 'panel:layers', icon: Layer, tooltipKey: 'ribbon.analyze.layersTooltip' },
-    { id: 'zones', commandId: 'panel:zones', icon: Zones, tooltipKey: 'ribbon.analyze.zonesTooltip' },
-    { id: 'loadReport', commandId: 'panel:loadReport', icon: LoadReport, tooltipKey: 'ribbon.analyze.loadReportTooltip' },
-    { id: 'cost', commandId: 'panel:cost', icon: Cost, tooltipKey: 'ribbon.analyze.costTooltip' },
-    { id: 'lists', commandId: 'panel:lists', icon: List },
-    { id: 'gantt', commandId: 'panel:gantt', icon: Schedule, tooltipKey: 'ribbon.analyze.scheduleTooltip' },
-    { id: 'charts', commandId: 'panel:charts', icon: Chart, tooltipKey: 'ribbon.analyze.chartsTooltip' },
-    { id: 'document', commandId: 'panel:document', icon: Document, tooltipKey: 'ribbon.analyze.documentTooltip' },
-    { id: 'drawing', commandId: 'panel:drawing', icon: Drawing, tooltipKey: 'ribbon.analyze.drawingTooltip' },
-    { id: 'script', commandId: 'panel:script', icon: Script, tooltipKey: 'ribbon.analyze.scriptTooltip' },
-    { id: 'flow', commandId: 'panel:flow', icon: Flow, tooltipKey: 'ribbon.analyze.flowTooltip' },
-    { id: 'lens', commandId: 'panel:lens', icon: Coloring, tooltipKey: 'ribbon.analyze.lensTooltip' },
+    // Coordinate
+    { id: 'semantic', commandId: 'panel:semantic', icon: Flow, emphasis: 'small' },
+    { id: 'layers', commandId: 'panel:layers', icon: Layer, tooltipKey: 'ribbon.analyze.layersTooltip', emphasis: 'small' },
+    // Check
+    { id: 'validation', commandId: 'panel:ids', icon: Check, tooltipKey: 'ribbon.analyze.idsTooltip', emphasis: 'large' },
+    { id: 'clash', commandId: 'panel:clash', icon: Clash, tooltipKey: 'ribbon.analyze.clashTooltip', emphasis: 'large' },
+    { id: 'compare', commandId: 'panel:compare', icon: Compare, tooltipKey: 'ribbon.analyze.compareTooltip', emphasis: 'large' },
+    { id: 'lens', commandId: 'panel:lens', icon: Coloring, tooltipKey: 'ribbon.analyze.lensTooltip', emphasis: 'small' },
+    { id: 'idsStudio', commandId: 'panel:idsStudio', icon: IdsStudio, tooltipKey: 'ribbon.analyze.idsStudioTooltip', emphasis: 'small' },
+    { id: 'loadReport', commandId: 'panel:loadReport', icon: LoadReport, tooltipKey: 'ribbon.analyze.loadReportTooltip', emphasis: 'small' },
+    { id: 'bcf', commandId: 'panel:bcf', icon: Issue, emphasis: 'small' },
+    // Quantify
+    { id: 'lists', commandId: 'panel:lists', icon: List, tooltipKey: 'ribbon.analyze.listsTooltip', emphasis: 'large' },
+    { id: 'cost', commandId: 'panel:cost', icon: Cost, tooltipKey: 'ribbon.analyze.costTooltip', emphasis: 'large' },
+    { id: 'gantt', commandId: 'panel:gantt', icon: Schedule, tooltipKey: 'ribbon.analyze.scheduleTooltip', emphasis: 'small' },
+    { id: 'charts', commandId: 'panel:charts', icon: Chart, tooltipKey: 'ribbon.analyze.chartsTooltip', emphasis: 'small' },
+    { id: 'zones', commandId: 'panel:zones', icon: Zones, tooltipKey: 'ribbon.analyze.zonesTooltip', emphasis: 'small' },
+    // Publish
+    { id: 'drawing', commandId: 'panel:drawing', icon: Drawing, tooltipKey: 'ribbon.analyze.drawingTooltip', emphasis: 'small' },
+    { id: 'document', commandId: 'panel:document', icon: Document, tooltipKey: 'ribbon.analyze.documentTooltip', emphasis: 'small' },
+    // Automate
+    { id: 'script', commandId: 'panel:script', icon: Script, tooltipKey: 'ribbon.analyze.scriptTooltip', emphasis: 'small' },
+    { id: 'flow', commandId: 'panel:flow', icon: Flow, tooltipKey: 'ribbon.analyze.flowTooltip', emphasis: 'small' },
   ];
   const analysisExtensions = [...rightAnalysisExtensions, ...bottomAnalysisExtensions];
   const commandContext: Omit<SurfaceCommandContext, 'surface'> = {
@@ -83,14 +113,15 @@ export function AnalyzeTab() {
     <>
       <PanelGroupBrowser />
       {PANEL_GROUPS.map((group) => {
-        // A group whose panels the host switched off renders nothing, divider included.
         const panels = featuredPanels.filter((panel) => panelGroupFor(panel.id) === group.id && isPanelAvailable(panel.id));
         if (panels.length === 0) return null;
+        const largePanels = panels.filter((panel) => panel.emphasis === 'large');
+        const smallPanels = panels.filter((panel) => panel.emphasis !== 'large');
         return (
           <div key={group.id} className="contents">
             <RibbonGroupDivider />
             <RibbonGroup label={t(group.labelKey)}>
-              {panels.map((panel) => (
+              {largePanels.map((panel) => (
                 <RibbonCommandLargeButton
                   key={panel.id}
                   commandId={panel.commandId}
@@ -100,6 +131,20 @@ export function AnalyzeTab() {
                   commandContext={commandContext}
                 />
               ))}
+              {smallPanels.length > 0 && (
+                <RibbonSmallStack>
+                  {smallPanels.map((panel) => (
+                    <RibbonCommandSmallButton
+                      key={panel.id}
+                      commandId={panel.commandId}
+                      icon={panel.icon}
+                      tooltip={panel.tooltipKey ? t(panel.tooltipKey) : undefined}
+                      active={activeWorkspacePanels.has(panel.id)}
+                      commandContext={commandContext}
+                    />
+                  ))}
+                </RibbonSmallStack>
+              )}
             </RibbonGroup>
           </div>
         );

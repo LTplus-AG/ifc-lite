@@ -11,7 +11,7 @@
 //! A set or relation that wholly replaces one from the file keeps that
 //! record's GlobalId in both writers instead (#12616).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::deterministic_global_id;
@@ -19,10 +19,11 @@ use crate::step_text::quoted;
 
 use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
-use super::cow::{ReuseByName, SourceSets};
+use super::cow::{next_occurrence, ReuseByName, SourceSets};
+use super::enumerated::enumerated_tokens;
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
-use super::nominal::serialize_nominal_value;
+use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
 use super::readers;
 use super::units::{find_length_unit_reference, normalize_map_unit_name};
@@ -166,22 +167,35 @@ fn pset_lines(
         }
         let mut refs = String::new();
         let source = reuse.get(&pset.name);
+        let mut occurrences = HashMap::new();
         for prop in &pset.properties {
             // An unedited property keeps its source atom, and with it its IFC
             // class, when that atom is written (#5794).
-            let reused = source.and_then(|entry| entry.members.atoms.get(&prop.name)).copied();
+            let reused = next_occurrence(source.map(|entry| &entry.members.atoms), &mut occurrences, &prop.name);
             if let Some(atom) = reused.filter(|&a| pass.will_be_emitted(a) && !pass.skip.contains(&a)) {
                 append_reference(&mut refs, atom);
                 continue;
             }
+            // An edited enumerated value stays one when the new value is one of its enumeration's; else single.
+            let enum_source = source.and_then(|entry| entry.members.enums.get(&prop.name));
+            if let Some((reference, tokens)) = enumerated_tokens(pass, enum_source, prop) {
+                let id = pass.allocate()?;
+                lines.push((
+                    id,
+                    format!("#{id}=IFCPROPERTYENUMERATEDVALUE({},$,({}),#{reference});", quoted(&prop.name), tokens.join(",")),
+                ));
+                append_reference(&mut refs, id);
+                continue;
+            }
             let id = pass.allocate()?;
-            let value = serialize_nominal_value(&prop.value, prop.ty, prop.data_type.as_deref());
+            let explicit_dt = enum_source.and_then(|s| s.declared_data_type.as_ref()).map_or_else(|| pass.overlay.prop_data_type(host, &pset.name, &prop.name), Option::as_deref);
+            let value = serialize_nominal_value_with_override(&prop.value, prop.ty, prop.data_type.as_deref(), explicit_dt);
             // A unit the edit did not name stays the source member's own
             // `Unit` reference; `unit_token` resolves length units only. The
             // collector only records such members, whatever symbol the overlay carries.
-            let source_unit = source
-                .and_then(|entry| entry.members.units.get(&prop.name))
-                .copied()
+            // An edited name has no reusable members, so it shares `occurrences` with them.
+            let source_unit = next_occurrence(source.map(|entry| &entry.members.units), &mut occurrences, &prop.name)
+                .flatten()
                 .filter(|&u| pass.will_be_emitted(u) && !pass.skip.contains(&u));
             let unit = match source_unit {
                 Some(u) => format!("#{u}"),
@@ -365,3 +379,7 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "generate_tests.rs"]
+mod tests;

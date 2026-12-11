@@ -10,8 +10,8 @@
  * lens active, that non-empty map reaches `scene.setColorOverrides`, and the
  * renderer promotes every overridden entity — including the two clash
  * parents — to the opaque, depth-writing pipeline
- * (`packages/renderer/src/overlay-routing.ts`,
- * `OVERRIDE_PROMOTION_MIN_ALPHA`). `ghostExceptIds` only supplies alpha
+ * (`packages/renderer/src/overlay-routing.ts`; the threshold is
+ * `OVERRIDE_PROMOTION_MIN_ALPHA` in `entity-color-table.ts`). `ghostExceptIds` only supplies alpha
  * through the transparent-pipeline path and does not survive that
  * promotion, so the ghosting is silently defeated and the solid renders
  * behind opaque geometry — invisible, while the panel reports a volume.

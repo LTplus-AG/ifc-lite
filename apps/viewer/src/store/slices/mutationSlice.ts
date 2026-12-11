@@ -6,6 +6,7 @@
  * Mutation slice - manages property/quantity mutations for IFC export
  */
 
+import '@/lib/placement-edit.boot';
 import { registerOverlayView } from './register-overlay-view.js';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { createRoofIn } from './mutation-roof-create.js';
@@ -49,6 +50,7 @@ import { unionEntityBounds } from '@/utils/viewportUtils';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { geometryForOwningModel } from '../owningModelMeshes.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
+import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission';
 import type { AuthoredElement } from './authoredElement.js';
 import { completeAuthoredGeometry, revealAddedGeometryInModelView } from './authoredGeometryCompletion.js';
 import { authoredDataStore } from './authoredTreeEntry.js';
@@ -1078,6 +1080,8 @@ export const createMutationSlice: StateCreator<
     set((initial) => {
       const mutationViews = new Map(initial.mutationViews), storeEditors = new Map(initial.storeEditors);
       const dirtyModels = new Set(initial.dirtyModels);
+      const retainGeoref = options?.keepGeoref === true;
+      const georefMutations = retainGeoref ? initial.georefMutations : new Map(initial.georefMutations);
       let removedNewEntities = initial.removedNewEntities, removedMeshes = initial.removedMeshes;
       let history = { undoStacks: initial.undoStacks, redoStacks: initial.redoStacks,
         mutationBatchTags: initial.mutationBatchTags, mutationMeshTranslations: initial.mutationMeshTranslations };
@@ -1088,12 +1092,13 @@ export const createMutationSlice: StateCreator<
           ? LEGACY_MUTATION_MODEL_IDS.filter(id => isLegacySourceRef(initial, id)) : [modelId]));
       for (const modelId of clearedIds) {
         const undo = history.undoStacks.get(modelId) ?? [], redo = history.redoStacks.get(modelId) ?? [];
-        const keepGeoref = options?.keepGeoref === true && [...undo, ...redo].some(isGeorefMutation);
+        const keepGeoref = retainGeoref && [...undo, ...redo].some(isGeorefMutation);
         // What still makes the model unsaved without its view: a pending georeference
         // value, or the schedule it owns (generated tasks or edits).
         const stillUnsaved = hasPendingScheduleEdits(initial, modelId)
-          || (options?.keepGeoref === true && initial.georefMutations.has(modelId));
+          || (retainGeoref && initial.georefMutations.has(modelId));
         mutationViews.delete(modelId);
+        if (!retainGeoref) georefMutations.delete(modelId);
         storeEditors.delete(modelId);
         if (!stillUnsaved) dirtyModels.delete(modelId);
         removedNewEntities = pruneStashByModel(removedNewEntities, modelId);
@@ -1109,7 +1114,7 @@ export const createMutationSlice: StateCreator<
             history.mutationBatchTags, history.mutationMeshTranslations);
         }
       }
-      return { mutationViews, storeEditors, dirtyModels, removedNewEntities, removedMeshes, ...history,
+      return { mutationViews, storeEditors, dirtyModels, georefMutations, removedNewEntities, removedMeshes, ...history,
         ...dropFromChangeSets(initial, discarded) };
     });
   },
@@ -1330,7 +1335,7 @@ export const createMutationSlice: StateCreator<
 
   translateEntity: (modelId, expressId, delta, batchId) => {
     // Shared mutation gate also protects geometry writes.
-    const denial = mutationDenial(get(), modelId);
+    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
     if (denial) return { ok: false, reason: denial };
     // Read the existing placement chain WITHOUT committing the edit
     // yet — we'll route the actual write through `setPositionalAttribute`
@@ -1411,7 +1416,7 @@ export const createMutationSlice: StateCreator<
   },
 
   setEntityPosition: (modelId, expressId, position) => {
-    const denial = mutationDenial(get(), modelId);
+    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
     if (denial) return { ok: false, reason: denial };
     const view = writeView(get, modelId);
     if (!view) return { ok: false, reason: 'Model has no editable mutation view yet' };
@@ -1477,7 +1482,7 @@ export const createMutationSlice: StateCreator<
   },
 
   rotateEntity: (modelId, expressId, deltaYaw) => {
-    const denial = mutationDenial(get(), modelId);
+    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
     if (denial) return { ok: false, reason: denial };
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {

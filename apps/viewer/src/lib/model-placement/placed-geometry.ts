@@ -6,7 +6,11 @@ import { toRenderTranslation, type Translation } from './translation.js';
 import { carryReleasedMesh } from '../released-mesh-provenance.js';
 
 export function placedMesh(mesh: MeshData, translation: Translation): MeshData {
-  const delta = toRenderTranslation(translation);
+  return translatedMesh(mesh, toRenderTranslation(translation));
+}
+
+/** Apply a Y-up render-frame delta, sharing the source vertex buffers. */
+export function translatedMesh(mesh: MeshData, delta: Translation): MeshData {
   if (delta.every((value) => value === 0)) return mesh;
   const origin = mesh.origin ?? [0, 0, 0];
   const placed: MeshData = { ...mesh, origin: [origin[0] + delta[0], origin[1] + delta[1], origin[2] + delta[2]] };

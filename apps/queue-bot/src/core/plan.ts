@@ -175,7 +175,8 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
   // an already-admitted non-ejected PR stays queued (buildBatch rejects genuine conflicts via 409).
   const transientMergeable = !r.ready && r.pending && r.rule === 'mergeable';
   if (!r.ready && !(transientMergeable && e.admitted && e.ejectedHead !== pr.headSha)) {
-    if (!transientMergeable) {
+    // A queue label whose provenance the GitHub layer could not verify this tick keeps its place but is not batched.
+    if (!transientMergeable && r.rule !== 'label-provenance') {
       e.readySince = null;
       e.admitted = false;
       e.admitDecisionId = null;

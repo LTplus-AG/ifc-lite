@@ -45,12 +45,8 @@ export interface SectionPlaneFrameInput {
      */
     batchedMeshes: ReadonlyArray<BatchedMesh>;
     /**
-     * The frame's individual-mesh list, used only as the streaming/degenerate
-     * bounds fallback. NOT raw `Scene.getMeshes()`: the call site passes the
-     * list *after* frustum culling and the hidden/isolated filters, which is
-     * what the pre-extraction code aggregated. Passing an unfiltered list would
-     * silently widen the fallback bounds, and with them the section slider's
-     * range, whenever the batched path has no bounds yet.
+     * Individual meshes after hide/isolate, used for the streaming bounds
+     * fallback. The section range stays stable as the camera frustum moves.
      */
     meshes: ReadonlyArray<Mesh>;
     /** `PointCloudRenderer.getBounds()`, or null when no points are loaded. */

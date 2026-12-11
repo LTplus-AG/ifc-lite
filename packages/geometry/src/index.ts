@@ -101,13 +101,14 @@ import { notifyIfWasmAssetUnavailable } from './wasm-asset-error.js';
 import { exportMerged, planMapConversionNormalization, planSectionExport } from './map-normalization-capability.js';
 import { BufferBuilder } from './buffer-builder.js';
 import { CoordinateHandler } from './coordinate-handler.js';
-import { GEOM_CLASS_OCCURRENCE, geometryClassOf } from './geometry-class.js';
 import { createLifetime } from '@ifc-lite/wasm-lifecycle';
 import { createPlatformBridge, isTauri, type GeometryStats as PlatformGeometryStats, type IPlatformBridge } from './platform-bridge.js';
 import type { GeometryMeshingSettings } from './meshing-settings.js';
 import type { GeometryResult, MeshData, CoordinateInfo, GridAxis, TessellationQuality, KmzAltitudeMode, SimplifyMeshesResult } from './types.js';
 import type { HbjsonStats } from './hbjson-stats.js';
 import type { LandXmlTerrainExport, LandXmlTerrainExportOptions } from './landxml-terrain-export.js';
+import { packGlbMeshBuffers } from './glb-mesh-buffers.js';
+import { exportKmzFromMeshesViaBridge, simplifyMeshesViaBridge } from './mesh-simplify-kmz.js';
 
 // Extracted sub-modules
 import { getStreamingBatchSize, convertMeshCollectionToBatch, withBuildingRotation } from './geometry-coordinate.js';
@@ -120,6 +121,7 @@ import type { StallPhaseHandle } from './stall-phase.js';
 import type { ByteStreamingPrePassResult, UnitRefusedEvent } from './byte-streaming-prepass-result.js';
 import { buildPrePassWithFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
+import { extractCollectionGpuParametric } from './worker-gpu-parametric.js';
 
 /**
  * Default quantization grid (metres) for per-entity geometry hashing,
@@ -157,6 +159,9 @@ export type StreamingGeometryEvent =
        *  consumer decodes + uploads them as instanced overlays; present only
        *  once the wasm exposes processGeometryBatchInstanced. */
       instancedShards?: ArrayBuffer[];
+      /** Opt-in compact `IFGP` binary GPU parametric descriptor blobs (transferable). */
+      gpuParametricBlobs?: ArrayBuffer[];
+      gpuParametricItems?: number;
       /** Geometry-diff hashes (#924) for instanced-ONLY entities — those whose
        *  whole geometry went to the shard, so no flat MeshData carries the hash.
        *  Parallel arrays (express id → hash) so compare still detects changes on
@@ -217,8 +222,6 @@ export type StreamingGeometryEvent =
 // have been extracted to ./geometry-native.ts
 
 export class GeometryProcessor {
-  private static largeFileByteStreamingThreshold = 256 * 1024 * 1024;
-
   private bridge: IfcLiteBridge | null = null;
   private platformBridge: IPlatformBridge | null = null;
   /** Native path: one platform bridge per processor, single-flight, released by `dispose()` (F5). */
@@ -246,7 +249,7 @@ export class GeometryProcessor {
   private skipSmallCuts: boolean;
   private skipVoids: boolean; private deferMainThreadInit: boolean; outOfCore?: boolean; onOutOfCoreDecision?: (ran: boolean) => void; // out-of-core ingest as the host decided it (unset = explicit global/URL) and whether each pool load ran it (`ProcessParallelOptions`)
   compactCellSize?: number; // worker-pool compact GPU records at this cell size, after `loadCompactGeometry()` (`ProcessParallelOptions.compactCellSize`); unset = off
-  globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void; // the plan's flag as the host decided it (unset = explicit global/URL) and whether it ran per pool load (`ProcessParallelOptions`)
+  globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void; gpuParametric?: boolean;
 
   constructor(options: GeometryProcessorOptions = {}) {
     this.bufferBuilder = new BufferBuilder();
@@ -257,6 +260,7 @@ export class GeometryProcessor {
     this.tessellationQuality = options.tessellationQuality ?? null;
     this.skipSmallCuts = options.skipSmallCuts === true;
     this.skipVoids = options.skipVoids === true;
+    this.gpuParametric = options.gpuParametric === true;
     this.deferMainThreadInit = options.deferMainThreadInit === true;
     if (this.isNative && this.skipVoids) {
       throw new Error("skipVoids requires preferNative: false; the third-party native bridge has no gross-geometry contract.");
@@ -306,7 +310,7 @@ export class GeometryProcessor {
    * @param buffer IFC file buffer
    * @param entityIndex Optional entity index for priority-based loading
    */
-  async process(buffer: Uint8Array, entityIndex?: Map<number, any>): Promise<GeometryResult> {
+  async process(buffer: Uint8Array, entityIndex?: ReadonlyMap<number, unknown>): Promise<GeometryResult> {
     void entityIndex;
 
     let meshes: MeshData[];
@@ -475,7 +479,7 @@ export class GeometryProcessor {
   /**
    * Collect meshes on main thread using IFC-Lite WASM.
    */
-  private async collectMeshesMainThread(buffer: Uint8Array, _entityIndex?: Map<number, any>): Promise<{ meshes: MeshData[]; buildingRotation?: number }> {
+  private async collectMeshesMainThread(buffer: Uint8Array, _entityIndex?: ReadonlyMap<number, unknown>): Promise<{ meshes: MeshData[]; buildingRotation?: number }> {
     return this.collectMeshesViaPrePass(buffer);
   }
 
@@ -524,48 +528,31 @@ export class GeometryProcessor {
       const effectiveBatchSize = Math.max(batchSize, Math.ceil(prePass.totalJobs / maxBatches));
       let totalMeshes = 0;
 
+      const gpApi = api as { setGpuParametricEnabled?: (enabled: boolean) => void };
       for (let startJob = 0; startJob < prePass.totalJobs; startJob += effectiveBatchSize) {
         const endJob = Math.min(startJob + effectiveBatchSize, prePass.totalJobs);
         const jobSlice = prePass.jobs.slice(startJob * 3, endJob * 3);
-        const collection = api.processGeometryBatch(
-          buffer,
-          jobSlice,
-          prePass.unitScale,
-          rtc.x,
-          rtc.y,
-          rtc.z,
-          rtc.needsShift,
-          prePass.voidKeys,
-          prePass.voidCounts,
-          prePass.voidValues,
-          prePass.styleIds,
-          prePass.styleColors,
-          prePass.planeAngleToRadians,
-          prePass.materialElementIds,
-          prePass.materialColorCounts,
-          prePass.materialColors,
-        );
-
-        const batch = convertMeshCollectionToBatch(collection);
-        if (batch.length === 0) {
-          await yieldForPaint();
-          continue;
+        let collection: ReturnType<typeof api.processGeometryBatch>;
+        // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
+        // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
+        if (this.gpuParametric === true) gpApi.setGpuParametricEnabled?.(true);
+        try {
+          collection = api.processGeometryBatch(
+            buffer, jobSlice, prePass.unitScale, rtc.x, rtc.y, rtc.z, rtc.needsShift,
+            prePass.voidKeys, prePass.voidCounts, prePass.voidValues, prePass.styleIds, prePass.styleColors,
+            prePass.planeAngleToRadians, prePass.materialElementIds, prePass.materialColorCounts, prePass.materialColors,
+          );
+        } finally {
+          if (this.gpuParametric === true) gpApi.setGpuParametricEnabled?.(false);
         }
-
+        const gp = extractCollectionGpuParametric(collection);
+        const batch = convertMeshCollectionToBatch(collection);
+        if (batch.length === 0 && !gp.gpuParametricBlobs) { await yieldForPaint(); continue; }
         this.coordinateHandler.processMeshesIncremental(batch);
-        totalMeshes += batch.length;
+        totalMeshes += batch.length + (gp.gpuParametricItems ?? 0);
         const currentCoordinateInfo = this.coordinateHandler.getCurrentCoordinateInfo();
-        const coordinateInfo = currentCoordinateInfo
-          ? withBuildingRotation(currentCoordinateInfo, buildingRotation)
-          : null;
-
-        yield {
-          type: 'batch',
-          meshes: batch,
-          totalSoFar: totalMeshes,
-          coordinateInfo: coordinateInfo || undefined,
-        };
-
+        const coordinateInfo = currentCoordinateInfo ? withBuildingRotation(currentCoordinateInfo, buildingRotation) : null;
+        yield { type: 'batch', meshes: batch, totalSoFar: totalMeshes, coordinateInfo: coordinateInfo || undefined, ...gp };
         await yieldForPaint();
       }
 
@@ -588,7 +575,7 @@ export class GeometryProcessor {
    */
   async *processStreaming(
     buffer: Uint8Array,
-    _entityIndex?: Map<number, any>,
+    _entityIndex?: ReadonlyMap<number, unknown>,
     batchConfig: number | DynamicBatchConfig = 25,
     sharedRtcOffset?: { x: number; y: number; z: number },
   ): AsyncGenerator<StreamingGeometryEvent> {
@@ -605,7 +592,7 @@ export class GeometryProcessor {
 
   private async *processStreamingUnlocked(
     buffer: Uint8Array,
-    _entityIndex?: Map<number, any>,
+    _entityIndex?: ReadonlyMap<number, unknown>,
     batchConfig: number | DynamicBatchConfig = 25,
     sharedRtcOffset?: { x: number; y: number; z: number },
   ): AsyncGenerator<StreamingGeometryEvent> {
@@ -768,7 +755,7 @@ export class GeometryProcessor {
     options: {
       sizeThreshold?: number;
       batchSize?: number | DynamicBatchConfig;
-      entityIndex?: Map<number, any>;
+      entityIndex?: ReadonlyMap<number, unknown>;
       /** Shared RTC offset from first federated model (IFC Z-up coords).
        *  Overrides per-model RTC detection for federation alignment. */
       sharedRtcOffset?: { x: number; y: number; z: number };
@@ -896,6 +883,7 @@ export class GeometryProcessor {
       skipSmallCuts: this.skipSmallCuts,
       skipVoids: this.skipVoids,
       geometryHashTolerance: this.bridge?.getComputeGeometryHashes() ?? null,
+      gpuParametric: this.gpuParametric === true,
     };
   }
 
@@ -1197,39 +1185,9 @@ export class GeometryProcessor {
    * `renderFrameWorldMatrix(coordinateInfo)`: restored on the GLB root (#7734). */
   exportGlbFromMeshes(meshes: MeshData[], includeMetadata = false, lit = true, emissive = false, worldMatrix?: ArrayLike<number>): Uint8Array | null {
     if (!this.bridge?.isInitialized()) return null;
-    let totalV = 0;
-    let totalI = 0;
-    for (const m of meshes) {
-      totalV += m.positions.length;
-      totalI += m.indices.length;
-    }
-    const positions = new Float32Array(totalV);
-    const normals = new Float32Array(totalV);
-    const indices = new Uint32Array(totalI);
-    const vertexCounts = new Uint32Array(meshes.length);
-    const indexCounts = new Uint32Array(meshes.length);
-    const colors = new Float32Array(meshes.length * 4);
-    const origins = new Float64Array(meshes.length * 3);
-    const expressIds = new Uint32Array(meshes.length);
-    let vo = 0;
-    let io = 0;
-    for (let i = 0; i < meshes.length; i++) {
-      const m = meshes[i];
-      positions.set(m.positions, vo);
-      if (m.normals && m.normals.length === m.positions.length) normals.set(m.normals, vo);
-      indices.set(m.indices, io);
-      vertexCounts[i] = m.positions.length / 3;
-      indexCounts[i] = m.indices.length;
-      const c = m.color ?? [0.8, 0.8, 0.8, 1];
-      colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2]; colors[i * 4 + 3] = c[3];
-      const o = m.origin ?? [0, 0, 0];
-      origins[i * 3] = o[0]; origins[i * 3 + 1] = o[1]; origins[i * 3 + 2] = o[2];
-      expressIds[i] = m.expressId ?? 0;
-      vo += m.positions.length;
-      io += m.indices.length;
-    }
+    const { positions, normals, indices, vertexCounts, indexCounts, colors, origins, expressIds, finishes } = packGlbMeshBuffers(meshes);
     return this.bridge.exportGlbFromMeshes(
-      positions, normals, indices, vertexCounts, indexCounts, colors, origins, expressIds, includeMetadata, lit, emissive, worldMatrix,
+      positions, normals, indices, vertexCounts, indexCounts, colors, origins, expressIds, includeMetadata, lit, emissive, worldMatrix, finishes,
     );
   }
 
@@ -1252,145 +1210,9 @@ export class GeometryProcessor {
     options: { originShift?: { x: number; y: number; z: number }; unitScale?: number } = {},
   ): SimplifyMeshesResult | null {
     if (!this.bridge?.isInitialized()) return null;
-    const records = meshes.filter(
-      (m) => geometryClassOf(m) === GEOM_CLASS_OCCURRENCE && levels.has(m.expressId) && m.indices.length >= 3,
-    );
-    const requested = new Set(levels.keys());
-    const covered = new Set(records.map((m) => m.expressId));
-    const result: SimplifyMeshesResult = { elements: [], skipped: [] };
-    for (const id of requested) {
-      if (!covered.has(id)) result.skipped.push({ expressId: id, reason: 'no-records' });
-    }
-    if (records.length === 0) return result;
-
-    let totalV = 0;
-    let totalI = 0;
-    for (const m of records) {
-      totalV += m.positions.length;
-      totalI += m.indices.length;
-    }
-    const positions = new Float32Array(totalV);
-    const normals = new Float32Array(totalV);
-    const indices = new Uint32Array(totalI);
-    const vertexCounts = new Uint32Array(records.length);
-    const indexCounts = new Uint32Array(records.length);
-    const origins = new Float64Array(records.length * 3);
-    const l2w = new Float64Array(records.length * 16);
-    const l2wPresent = new Uint8Array(records.length);
-    const expressIds = new Uint32Array(records.length);
-    const recordLevels = new Uint8Array(records.length);
-    let vo = 0;
-    let io = 0;
-    for (let i = 0; i < records.length; i++) {
-      const m = records[i];
-      positions.set(m.positions, vo);
-      if (m.normals && m.normals.length === m.positions.length) normals.set(m.normals, vo);
-      indices.set(m.indices, io);
-      vertexCounts[i] = m.positions.length / 3;
-      indexCounts[i] = m.indices.length;
-      const o = m.origin ?? [0, 0, 0];
-      origins[i * 3] = o[0]; origins[i * 3 + 1] = o[1]; origins[i * 3 + 2] = o[2];
-      if (m.localToWorld && m.localToWorld.length === 16) {
-        l2w.set(m.localToWorld, i * 16);
-        l2wPresent[i] = 1;
-      }
-      expressIds[i] = m.expressId;
-      const level = levels.get(m.expressId) ?? 1;
-      // Non-finite levels clamp to 1 (NaN would silently become 0 in the
-      // Uint8Array and select an undefined wasm-side level).
-      recordLevels[i] = Number.isFinite(level) ? Math.min(5, Math.max(1, Math.round(level))) : 1;
-      vo += m.positions.length;
-      io += m.indices.length;
-    }
-
-    const shift = options.originShift ?? { x: 0, y: 0, z: 0 };
-    const out = this.bridge.simplifyMeshes(
-      expressIds, recordLevels, positions, normals, indices, vertexCounts, indexCounts,
-      origins, l2w, l2wPresent, shift.x, shift.y, shift.z, options.unitScale ?? 1, true,
-    );
-
-    // EVERYTHING after the wasm call runs inside the try so `out.free()` in
-    // the finally covers every exception path (WASM handles must be freed
-    // deterministically). Getters copy into fresh JS-owned arrays.
-    try {
-      // Element metadata (type/color) carried from the element's DOMINANT
-      // source record — the per-material submesh with the most triangles
-      // (deterministic: ties keep the first-seen record). The first record
-      // is arbitrary submesh order; a small trim strip must not color the
-      // whole simplified element.
-      const metaRecord = new Map<number, MeshData>();
-      for (const m of records) {
-        const cur = metaRecord.get(m.expressId);
-        if (!cur || m.indices.length > cur.indices.length) metaRecord.set(m.expressId, m);
-      }
-      const outIds: Uint32Array = out.elementIds;
-      const outLevels: Uint8Array = out.levels;
-      const outVertexCounts: Uint32Array = out.vertexCounts;
-      const outIndexCounts: Uint32Array = out.indexCounts;
-      const renderPositions: Float32Array = out.renderPositions;
-      const renderNormals: Float32Array = out.renderNormals;
-      const renderIndices: Uint32Array = out.renderIndices;
-      const renderOrigins: Float64Array = out.renderOrigins;
-      const localPositions: Float64Array = out.localPositions;
-      const localIndices: Uint32Array = out.localIndices;
-      const trisBefore: Uint32Array = out.trisBefore;
-      const trisAfter: Uint32Array = out.trisAfter;
-      const cavitiesDropped: Uint32Array = out.cavitiesDropped;
-
-      let rvo = 0, rio = 0;
-      for (let i = 0; i < outIds.length; i++) {
-        const vCount = outVertexCounts[i] * 3;
-        const iCount = outIndexCounts[i];
-        const src = metaRecord.get(outIds[i]);
-        const render: MeshData = {
-          expressId: outIds[i],
-          ifcType: src?.ifcType ?? 'IfcBuildingElementProxy',
-          positions: renderPositions.slice(rvo, rvo + vCount),
-          normals: renderNormals.slice(rvo, rvo + vCount),
-          indices: renderIndices.slice(rio, rio + iCount),
-          color: src?.color ?? [0.8, 0.8, 0.8, 1],
-          origin: [renderOrigins[i * 3], renderOrigins[i * 3 + 1], renderOrigins[i * 3 + 2]],
-          geometryClass: 0,
-          ...(src?.localToWorld ? { localToWorld: src.localToWorld } : {}),
-          ...(src?.material ? { material: src.material } : {}), // #5582
-        };
-        result.elements.push({
-          expressId: outIds[i],
-          level: outLevels[i],
-          render,
-          localPositions: localPositions.slice(rvo, rvo + vCount),
-          localIndices: localIndices.slice(rio, rio + iCount),
-          trisBefore: trisBefore[i],
-          trisAfter: trisAfter[i],
-          cavitiesDropped: cavitiesDropped[i],
-        });
-        rvo += vCount;
-        rio += iCount;
-      }
-
-      const skippedIds: Uint32Array = out.skippedIds;
-      const skippedReasons: string[] = out.skippedReasons;
-      for (let i = 0; i < skippedIds.length; i++) {
-        result.skipped.push({ expressId: skippedIds[i], reason: String(skippedReasons[i] ?? 'unknown') });
-      }
-      return result;
-    } finally {
-      out.free();
-    }
+    return simplifyMeshesViaBridge(this.bridge, meshes, levels, options);
   }
 
-  /**
-   * Build a Google-Earth-ready KMZ from already-produced meshes (no re-meshing) —
-   * the working KMZ path (#1427). The model is embedded as COLLADA (`model.dae`),
-   * the only `<Model>` format Google Earth loads (a GLB raises "Unsupported element:
-   * Model"), with emission-lit double-sided materials.
-   * Flattens `MeshData[]` into the wasm binding's parallel arrays.
-   * `xAxisAbscissa`/`xAxisOrdinate` are the `IfcMapConversion` grid-north components
-   * (pass `undefined` for heading 0). `altitudeMode` selects the KML vertical
-   * placement (`'clampToGround'` default rests on the terrain and ignores `altitude`;
-   * `'absolute'` places the origin at `altitude` metres MSL). Returns null if not
-   * initialized.
-   */
   exportKmzFromMeshes(
     meshes: MeshData[],
     latitude: number,
@@ -1402,38 +1224,8 @@ export class GeometryProcessor {
     altitudeMode?: KmzAltitudeMode,
   ): Uint8Array | null {
     if (!this.bridge?.isInitialized()) return null;
-    let totalV = 0;
-    let totalI = 0;
-    for (const m of meshes) {
-      totalV += m.positions.length;
-      totalI += m.indices.length;
-    }
-    const positions = new Float32Array(totalV);
-    const normals = new Float32Array(totalV);
-    const indices = new Uint32Array(totalI);
-    const vertexCounts = new Uint32Array(meshes.length);
-    const indexCounts = new Uint32Array(meshes.length);
-    const colors = new Float32Array(meshes.length * 4);
-    const origins = new Float64Array(meshes.length * 3);
-    let vo = 0;
-    let io = 0;
-    for (let i = 0; i < meshes.length; i++) {
-      const m = meshes[i];
-      positions.set(m.positions, vo);
-      if (m.normals && m.normals.length === m.positions.length) normals.set(m.normals, vo);
-      indices.set(m.indices, io);
-      vertexCounts[i] = m.positions.length / 3;
-      indexCounts[i] = m.indices.length;
-      const c = m.color ?? [0.8, 0.8, 0.8, 1];
-      colors[i * 4] = c[0]; colors[i * 4 + 1] = c[1]; colors[i * 4 + 2] = c[2]; colors[i * 4 + 3] = c[3];
-      const o = m.origin ?? [0, 0, 0];
-      origins[i * 3] = o[0]; origins[i * 3 + 1] = o[1]; origins[i * 3 + 2] = o[2];
-      vo += m.positions.length;
-      io += m.indices.length;
-    }
-    return this.bridge.exportKmzFromMeshes(
-      positions, normals, indices, vertexCounts, indexCounts, colors, origins,
-      latitude, longitude, altitude, xAxisAbscissa, xAxisOrdinate, name, altitudeMode,
+    return exportKmzFromMeshesViaBridge(
+      this.bridge, meshes, latitude, longitude, altitude, xAxisAbscissa, xAxisOrdinate, name, altitudeMode,
     );
   }
 

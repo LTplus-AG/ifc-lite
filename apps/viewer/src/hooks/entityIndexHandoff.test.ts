@@ -182,6 +182,21 @@ describe('deferred entity-index handoff for cold-load memory', () => {
     assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, undefined, undefined, undefined, undefined]]);
   });
 
+  it('#13015: a File index waits for the shared source even after the contiguous-path deadline', (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    let parser: EntityIndexSink | null = null;
+    const handoff = forwardEntityIndexTo(() => parser, true, null);
+    const typeIndices = Uint16Array.of(0);
+    const typeStrings = ['IFCWALL'];
+    handoff(IDS, STARTS, LENGTHS, 3, 1, typeIndices, typeStrings);
+    context.mock.timers.tick(10_001);
+
+    const { sink, calls } = recordingSink();
+    parser = sink;
+    handoff.release();
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 3, 1, typeIndices, typeStrings]]);
+  });
+
   it('does not retain an obsolete handoff after the parser falls back', () => {
     let parser: EntityIndexSink | null = null;
     const handoff = forwardEntityIndexTo(() => parser, true);

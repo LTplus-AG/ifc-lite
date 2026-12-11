@@ -1,0 +1,12 @@
+diff --git a/packages/viewer/src/viewer-html-commands.ts b/packages/viewer/src/viewer-html-commands.ts
+--- a/packages/viewer/src/viewer-html-commands.ts
++++ b/packages/viewer/src/viewer-html-commands.ts
+@@ -234,7 +234,7 @@ function handleCommand(cmd) {
+       break;
+     }
+     case 'clearSection':
+-      sectionEnabled = true;
++      sectionEnabled = false;
+       break;
+ 
+     // ── Color by storey (Y-based binning, adaptive to model scale) ──

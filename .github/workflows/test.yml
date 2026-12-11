@@ -233,6 +233,11 @@ jobs:
           # push fetch their own base. The push path's paths-filter needed
           # depth 2 already; PRs filter via the API.
           fetch-depth: 2
+      # The same test runs in scripts-tests. Check the combined queue tree
+      # here as well, before the jobs that depend on changes start.
+      - name: Check viewer timing coverage before queue builds
+        if: github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'queue/') || startsWith(github.head_ref, 'mergify/merge-queue/')))
+        run: node --test --test-name-pattern="^live CI has concurrency-2 timings" scripts/viewer-test-shards.test.mjs
       # A RELEASE COMMIT THAT STILL CARRIES A CHANGESET PUBLISHES NOTHING
       # (#5647). changesets/action publishes only a tree with no pending
       # changesets, and Release runs once per push, on its tip. So a push that
@@ -1073,7 +1078,7 @@ jobs:
       - name: Verify committed wasm types are in sync
         if: needs.changes.outputs.wasm_prebuilt != 'true'
         run: |
-          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts"
+          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts packages/wasm/pkg-render-optics/ifc-lite-render-optics.d.ts"
           if ! git diff --quiet -- $dts; then
             echo "::error::Committed wasm types are out of sync with the Rust source. Run 'bash scripts/build-wasm.sh' and commit the regenerated declarations shown below ($dts)."
             git diff -- $dts
@@ -1125,7 +1130,9 @@ jobs:
             packages/*/pkg-diff
             packages/*/pkg-rhino
             packages/*/pkg-geoparquet
+            packages/*/pkg-ifcx-param
             packages/*/pkg-semantic
+            packages/*/pkg-render-optics
           retention-days: 1
           if-no-files-found: error
 
@@ -1551,7 +1558,9 @@ jobs:
     name: Typecheck
     needs: [changes, build]
     if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true'
-    # tsc is not CPU-bound; the free 2-core runner is fine and costs nothing.
+    # TypeScript 7 (scripts/tsc7.mjs) on every program. A TS7 shadow of the
+    # apps, package test programs and typecheck:tail matched TS6's diagnostics
+    # in 166 runs (2026-11-30 to 2026-12-06). Builds and emit stay on TS6.
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 12
     steps:
@@ -1580,48 +1589,9 @@ jobs:
       # commit. `--only` typechecks against the artifact instead, the same move
       # node-tests made for `test`. A dist missing from the artifact fails tsc
       # loudly; it cannot pass vacuously.
-      # The viewer program alone reaches ~4.8 GB heap (11.3k files, 1.15M types,
-      # measured 2026-11-03), past Node's ~4.2 GB default, so tsc ran out of memory
-      # on hosted runners. Hosted runners have 16 GB.
+      # Memory: tsc7.mjs caps each program (the viewer peaks at ~6.3 GB RSS), as
+      # turbo runs the viewer and viewer-embed programs side by side on 16 GB.
       - run: pnpm typecheck:ci
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
-
-  # SHADOW: the native TypeScript 7 compiler on the Typecheck lane's programs
-  # (apps, package test programs, typecheck:tail), diffed against TS6 by error
-  # location (scripts/typecheck-native-shadow.mjs).
-  # Report only: continue-on-error, absent from the aggregate's `needs:`, and
-  # not a ruleset or Mergify context. The required Typecheck stays on TS6.
-  # Skipped in the merge queue (and on `queue/**` pushes), which gets no signal
-  # from it, and on routine PR pushes unless `CI_TS7_SHADOW == 'on'` or `ci:full`
-  # is set (keeps PR runner usage lean while preserving main-branch telemetry).
-  typecheck-native:
-    name: Typecheck (TS7 shadow)
-    needs: [changes, build]
-    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true' && github.event_name != 'merge_group' && needs.changes.outputs.queue_push != 'true' && (github.event_name != 'pull_request' || vars.CI_TS7_SHADOW == 'on' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
-    continue-on-error: true
-    runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          lfs: false
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
-      - name: Restore pnpm store
-        if: github.ref != 'refs/heads/main'
-        uses: ./.github/actions/restore-pnpm-store
-      - run: pnpm install --frozen-lockfile
-      - name: Download build artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: build-output
-          path: packages
-      - run: pnpm typecheck:native
 
   lint:
     name: Lint
@@ -2745,6 +2715,7 @@ jobs:
             scripts/ids-conformance/lib/*.test.mjs \
             scripts/ids-conformance/lib/adapters/*.test.mjs \
             scripts/grok-bot/*.test.mjs \
+            scripts/wasm-contract/*.test.mjs \
             | sort -u)
       - name: Mergify CI Upload
         if: (success() || failure()) && env.HAS_MERGIFY_TOKEN == 'true' && hashFiles('mergify-junit.xml') != ''

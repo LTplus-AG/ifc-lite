@@ -13,6 +13,7 @@ import type { StateCreator } from 'zustand';
 import type { ViewerState } from '../index.js';
 import { resetVisibilityReasons } from '../../lib/visibility/visibility-reasons.js';
 import type { TypeVisibility, StructuralViewMode } from '../types.js';
+import { safeStorageSet } from '../../utils/safeStorage.js';
 import {
   getPersistedTypeVisibility,
   TYPE_VISIBILITY_STORAGE_KEYS,
@@ -53,6 +54,9 @@ export interface VisibilitySlice {
    *  rest stays visible for context. `null` = no ghosting. Drives the renderer's
    *  `ghostExceptIds`. */
   ghostExceptEntities: Set<number> | null;
+  /** Viewer-only per-element opacity (#13179): global id -> alpha in (0, 1).
+   *  Drives the renderer's `transparencyOverrides`; never written to IFC. */
+  elementOpacity: Map<number, number>;
   visibilityRevision: number;
   /** Class-level filter (from Class tab type-group clicks) — independent of isolatedEntities */
   classFilter: { ids: Set<number>; label: string } | null;
@@ -105,6 +109,9 @@ export interface VisibilitySlice {
   setIsolatedEntities: (ids: Set<number> | null) => void;
   /** Ghost everything except these entities (X-Ray context). `null` clears it. */
   setGhostExceptEntities: (ids: Set<number> | null) => void;
+  /** Set these entities' opacity; `null` clears theirs. `clearElementOpacity` clears all. */
+  setElementOpacity: (ids: readonly number[], opacity: number | null) => void;
+  clearElementOpacity: () => void;
   /**
    * Put a previously CAPTURED view back, all three fields at once.
    *
@@ -160,6 +167,7 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
   hiddenEntities: new Set(),
   isolatedEntities: null,
   ghostExceptEntities: null, visibilityRevision: 0,
+  elementOpacity: new Map(),
   classFilter: null,
   // Read persisted toggles fresh so the user's choices survive reloads.
   typeVisibility: getPersistedTypeVisibility(),
@@ -309,6 +317,18 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
     hiddenEntities: new Set(hidden),
   }),
 
+  setElementOpacity: (ids, opacity) => set((state) => {
+    const elementOpacity = new Map(state.elementOpacity);
+    // At or above the renderer's opaque cutoff an entry is a no-op that still keeps X-Ray machinery on.
+    // NaN is never stored: it means solid (#13179).
+    const alpha = opacity === null || Number.isNaN(opacity) || opacity >= 0.99 ? null : Math.max(0.05, opacity);
+    for (const id of ids) {
+      if (alpha === null) elementOpacity.delete(id);
+      else elementOpacity.set(id, alpha);
+    }
+    return { elementOpacity };
+  }),
+  clearElementOpacity: () => set((state) => (state.elementOpacity.size === 0 ? {} : { elementOpacity: new Map() })),
   clearGhost: () => set((state) => ({
     ghostExceptEntities: null,
     isolatedEntities: state.isolatedEntities,
@@ -328,9 +348,7 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
     // reloads. Keyed by type so clearing one preference (e.g. for
     // testing or to reset to defaults) doesn't nuke the others.
     if (typeof window !== 'undefined') {
-      const storageKey = TYPE_VISIBILITY_STORAGE_KEYS[type];
-      try { localStorage.setItem(storageKey, String(next)); }
-      catch { /* private-mode storage rejection — non-fatal */ }
+      safeStorageSet(TYPE_VISIBILITY_STORAGE_KEYS[type], String(next));
     }
     return {
       typeVisibility: { ...state.typeVisibility, [type]: next },
@@ -343,8 +361,7 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
     if (typeof window !== 'undefined') {
       (Object.keys(TYPE_VISIBILITY_STORAGE_KEYS) as (keyof typeof TYPE_VISIBILITY_STORAGE_KEYS)[])
         .forEach((key) => {
-          try { localStorage.setItem(TYPE_VISIBILITY_STORAGE_KEYS[key], String(TYPE_VISIBILITY_SEMANTIC_DEFAULTS[key])); }
-          catch { /* private-mode storage rejection — non-fatal */ }
+          safeStorageSet(TYPE_VISIBILITY_STORAGE_KEYS[key], String(TYPE_VISIBILITY_SEMANTIC_DEFAULTS[key]));
         });
     }
     return { typeVisibility: { ...TYPE_VISIBILITY_SEMANTIC_DEFAULTS } };
@@ -354,8 +371,7 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
 
   setTypeViewMode: (mode) => set(() => {
     if (typeof window !== 'undefined') {
-      try { localStorage.setItem(TYPE_VIEW_MODE_STORAGE_KEY, mode); }
-      catch { /* private-mode storage rejection — non-fatal */ }
+      safeStorageSet(TYPE_VIEW_MODE_STORAGE_KEY, mode);
     }
     return { typeViewMode: mode };
   }),

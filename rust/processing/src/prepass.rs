@@ -137,7 +137,9 @@ pub struct ResolvedPrepass {
     pub deferred_attached_styled_spans: Vec<(usize, usize)>,
 }
 
-pub use crate::prepass_styled::{resolve_geometry_finishes, resolve_styled_items_into, StyleSeeds};
+pub use crate::prepass_styled::{
+    resolve_geometry_finishes, resolve_geometry_optics, resolve_styled_items_into, StyleSeeds,
+};
 
 /// THE canonical post-scan resolution (file-order, first-wins precedence).
 pub fn resolve_prepass(

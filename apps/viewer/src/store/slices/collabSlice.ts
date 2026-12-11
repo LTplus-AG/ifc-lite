@@ -34,6 +34,7 @@ import type {
 } from '@ifc-lite/collab';
 import type { PropertyValueType } from '@ifc-lite/data';
 import type { ViewerState } from '../index.js';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { collabServerUrl } from '@/lib/collab/config';
 import {
   applyIdentityPatch,
@@ -551,6 +552,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       const [rawCollab, loadedRuntime] = await Promise.all([
         import('@ifc-lite/collab'),
         import('@/lib/collab/collab-session-runtime'),
+        ensureMutationAuthoringRuntime(),
       ]);
       collabSessionRuntime = loadedRuntime;
       rt = loadedRuntime;
@@ -607,7 +609,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     try {
       session.presence.patch({ role });
     } catch {
-      /* cleanup — safe to ignore: presence may not accept the patch in older runtimes */
+      /* swallow-ok: presence may not accept the patch in older runtimes */
     }
 
     const geomApi = apis.geom;
@@ -644,7 +646,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           roomId,
           token,
           roomModels,
-          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true }),
+          // Rooms carry the file's stored bakes, like reconstruct below (parametric collab is M1c).
+          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
           isCurrent: current,
           onPhase: (phase) => {
             if (current()) set({ collabSeedPhase: phase });
@@ -675,7 +678,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
           geomApi,
           sweepApi,
           blobStore,
-          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true }),
+          parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
           get,
           setRoomModels: (models) => {
             // The room's models are named here, from the doc, once the slots

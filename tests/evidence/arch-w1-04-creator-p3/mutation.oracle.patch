@@ -5,8 +5,8 @@ diff --git a/packages/create/src/ifc-creator-elements.ts b/packages/create/src/i
  /** Create any IFC product a storey can hold with an extruded profile at a placement. */
  export function emitGenericElement(ctx: ElementEmitterContext, storeyId: number, params: GenericElementParams): number {
    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
--  const ifcType = params.IfcType.toUpperCase();
-+  const ifcType = params.IfcType;
+-  const ifcType = params.IfcType;
++  const ifcType = params.IfcType.toUpperCase();
    const tail = genericProductTail(ctx.schema, ifcType, 'addElement', tag, params.PredefinedType, params.ObjectType);
    const placementId = emitLocalPlacement(ctx.emit, ctx.getStoreyPlacement(storeyId), params.Placement);
    const profileId = emitProfileDef(ctx, params.Profile);

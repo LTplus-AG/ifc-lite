@@ -60,6 +60,7 @@ export function PrivacyPanel() {
     setActiveFlavor(undefined);
     setOverlayDraft('');
     setDirty(false);
+    setBusy(false);
     setProposals([]);
   }
   const chatMessages = useViewerStore((s) => s.chatMessages);
@@ -70,13 +71,19 @@ export function PrivacyPanel() {
   const extensionsEnabled = isFeatureEnabled('automate.extensions');
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const draftRef = useRef(overlayDraft);
+  draftRef.current = overlayDraft;
   const editingTargetRef = useRef<{ host: typeof host; flavorId: string | undefined } | null>(null);
+  const targetEpochRef = useRef(0);
+  const activeSaveRef = useRef(0);
 
   useEffect(() => {
     let live = true;
     let refreshSeq = 0;
     editingTargetRef.current = null;
     dirtyRef.current = false;
+    targetEpochRef.current += 1;
+    activeSaveRef.current += 1;
     const refresh = () => {
       const seq = ++refreshSeq;
       return host.flavors.getActive().then(flavor => {
@@ -86,8 +93,10 @@ export function PrivacyPanel() {
         const sameTarget = editingTargetRef.current?.host === host && editingTargetRef.current.flavorId === nextId;
         if (!sameTarget) {
           editingTargetRef.current = { host, flavorId: nextId };
+          targetEpochRef.current += 1;
           setOverlayDraft(flavor?.promptOverlay?.content ?? '');
           setDirty(false);
+          setBusy(false);
           setProposals([]);
         } else if (flavor && !dirtyRef.current) {
           setOverlayDraft(flavor.promptOverlay?.content ?? '');
@@ -109,6 +118,8 @@ export function PrivacyPanel() {
     });
     return () => {
       live = false;
+      targetEpochRef.current += 1;
+      activeSaveRef.current += 1;
       offHost();
       offFlavor();
       offLog();
@@ -168,15 +179,27 @@ export function PrivacyPanel() {
       toast.error(t('extensionsPanels.privacyPanel.noActiveFlavorError'));
       return;
     }
+    const saveHost = host;
+    const saveFlavorId = activeFlavor.id;
+    const saveEpoch = targetEpochRef.current;
+    const saveId = ++activeSaveRef.current;
+    const submittedDraft = overlayDraft;
     setBusy(true);
     try {
-      const clamped = clampOverlay(overlayDraft, { maxTokens: 4000 });
-      await host.flavors.put(
+      const clamped = clampOverlay(submittedDraft, { maxTokens: 4000 });
+      await saveHost.flavors.put(
         { ...activeFlavor, promptOverlay: clamped.overlay, updatedAt: new Date().toISOString() },
         'overlay edit',
       );
-      setOverlayDraft(clamped.overlay.content);
-      setDirty(false);
+      if (
+        targetEpochRef.current !== saveEpoch
+        || editingTargetRef.current?.host !== saveHost
+        || editingTargetRef.current.flavorId !== saveFlavorId
+      ) return;
+      if (draftRef.current === submittedDraft) {
+        setOverlayDraft(clamped.overlay.content);
+        setDirty(false);
+      }
       if (clamped.truncated) {
         toast.info(t('extensionsPanels.privacyPanel.overlayClampedToast', {
           tokens: formatLocaleNumber(locale, clamped.estimatedTokens),
@@ -191,7 +214,7 @@ export function PrivacyPanel() {
         error: err instanceof Error ? err.message : String(err),
       }));
     } finally {
-      setBusy(false);
+      if (activeSaveRef.current === saveId) setBusy(false);
     }
   };
 

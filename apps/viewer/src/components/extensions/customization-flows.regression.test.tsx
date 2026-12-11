@@ -62,6 +62,11 @@ function makeFlavor(id: string, name: string, overrides: Partial<Flavor> = {}): 
   };
 }
 
+function setTaValue(ta: HTMLTextAreaElement, value: string): void {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, value);
+  ta.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
 async function clearExtensionsDb(): Promise<void> {
   const logs = new IdbLogStorage();
   await Promise.all([new IdbExtensionStorage().clear(), new IdbFlavorStorage().clear(), logs.clearActions(), logs.clearAudit()]);
@@ -475,26 +480,12 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
 
     resetFeaturesForTest({ default: 'all', disable: ['check.bcf'] });
     const hostSnap: HostSnapshot = {
-      modelCount: 1,
-      readySources: new Set(),
-      clashResult: false,
-      validationReport: false,
-      compareResult: false,
-      flowGraph: false,
-      assistantModel: true,
-      bcfServer: true,
-      savedFlowIds: new Set(),
-      flowClean: true,
+      modelCount: 1, readySources: new Set(), clashResult: false, validationReport: false,
+      compareResult: false, flowGraph: false, assistantModel: true, bcfServer: true, savedFlowIds: new Set(), flowClean: true,
     };
     const recipe: AssistantRecipe = {
-      version: 1,
-      id: 'bcf-rec',
-      origin: 'conversation',
-      revision: 1,
-      title: 'Publish',
-      description: '',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      steps: [{ kind: 'publish', target: 'bcf' }],
+      version: 1, id: 'bcf-rec', origin: 'conversation', revision: 1, title: 'Publish',
+      description: '', createdAt: '2026-01-01T00:00:00.000Z', steps: [{ kind: 'publish', target: 'bcf' }],
     };
     assert.equal(stepAvailability(recipe.steps[0], hostSnap).available, false);
     assert.equal(recipeRefusals(recipe, hostSnap).length > 0, true);
@@ -513,30 +504,17 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     hostB.flavors.getActive = async () => flvHostB;
 
     const privacy = renderCommits(
-      <ExtensionHostContext.Provider value={hostA}>
-        <PrivacyPanel />
-      </ExtensionHostContext.Provider>,
+      <ExtensionHostContext.Provider value={hostA}><PrivacyPanel /></ExtensionHostContext.Provider>,
       (el) => el.querySelector<HTMLTextAreaElement>('textarea')?.value ?? '',
     );
     const getTextarea = () => privacy.container.querySelector<HTMLTextAreaElement>('textarea');
     await waitFor(() => getTextarea()?.value === 'hostA persisted', 'loads hostA default flavor overlay');
 
-    const ta = getTextarea()!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, 'hostA dirty draft');
-      ta.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    act(() => { setTaValue(getTextarea()!, 'hostA dirty draft'); });
     assert.equal(getTextarea()?.value, 'hostA dirty draft');
 
-    privacy.rerender(
-      <ExtensionHostContext.Provider value={hostB}>
-        <PrivacyPanel />
-      </ExtensionHostContext.Provider>,
-    );
-    await waitFor(
-      () => getTextarea()?.value === 'hostB persisted',
-      'switching host resets dirty draft even when active flavor id matches',
-    );
+    privacy.rerender(<ExtensionHostContext.Provider value={hostB}><PrivacyPanel /></ExtensionHostContext.Provider>);
+    await waitFor(() => getTextarea()?.value === 'hostB persisted', 'switching host resets dirty draft even when active flavor id matches');
     cleanup();
 
     const indHostA = createTestHost();
@@ -545,25 +523,12 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     indHostB.flavors.getActive = () => new Promise<Flavor | undefined>(() => {});
 
     const indicator = renderCommits(
-      <ExtensionHostContext.Provider value={indHostA}>
-        <FlavorIndicator />
-      </ExtensionHostContext.Provider>,
+      <ExtensionHostContext.Provider value={indHostA}><FlavorIndicator /></ExtensionHostContext.Provider>,
       (el) => el.querySelector('button') !== null,
     );
-    await waitFor(
-      () => indicator.container.querySelector('button') !== null,
-      'FlavorIndicator renders custom flavor chip for first host',
-    );
-    const commitsOnSwap = indicator.rerender(
-      <ExtensionHostContext.Provider value={indHostB}>
-        <FlavorIndicator />
-      </ExtensionHostContext.Provider>,
-    );
-    assert.equal(
-      commitsOnSwap.every((shown) => !shown),
-      true,
-      'switching hosts clears prior host flavor chip immediately while new host resolves',
-    );
+    await waitFor(() => indicator.container.querySelector('button') !== null, 'FlavorIndicator renders custom flavor chip for first host');
+    const commitsOnSwap = indicator.rerender(<ExtensionHostContext.Provider value={indHostB}><FlavorIndicator /></ExtensionHostContext.Provider>);
+    assert.equal(commitsOnSwap.every((shown) => !shown), true, 'switching hosts clears prior host flavor chip immediately while new host resolves');
     assert.equal(indicator.container.querySelector('button'), null);
 
     // Detaching hostA then reattaching hostA while getActive is pending or fails must not show stale chip.
@@ -617,23 +582,15 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     assert.equal(netCheckbox.checked, true);
     click(netCheckbox);
     await settle();
-    assert.equal(
-      card.className.includes('border-destructive/50'),
-      false,
-      'unchecking red capability clears high-risk card border',
-    );
-    assert.ok(
-      planUi.querySelector('input[type="checkbox"][aria-label*="network.fetch:*"]'),
-      'unchecked red capability stays visible for re-enabling',
-    );
+    assert.equal(card.className.includes('border-destructive/50'), false, 'unchecking red capability clears high-risk card border');
+    assert.ok(planUi.querySelector('input[type="checkbox"][aria-label*="network.fetch:*"]'), 'unchecked red capability stays visible for re-enabling');
     const authorBtn = [...planUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Author it'));
     assert.ok(authorBtn);
     click(authorBtn);
     assert.deepEqual(approvals[0]?.capabilities, ['model.read']);
   });
 
-  it('detects uncaptured lenses by id and drops stale overlapping PrivacyPanel refreshes', async () => {
-    // 1. Uncaptured lens badge compares IDs rather than raw counts.
+  it('detects symmetric lens drift and isolates stale PrivacyPanel refreshes/saves', async () => {
     const host = createTestHost();
     await host.init();
     const flvBuiltIn = makeFlavor('flv.with-builtin', 'Built-in Lens Profile', {
@@ -646,17 +603,22 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     useViewerStore.setState({ savedLenses: [customLens] });
     try {
       render(<ExtensionHostContext.Provider value={host}><FlavorDialog open onClose={() => {}} /></ExtensionHostContext.Provider>);
-      await waitFor(() => document.body.textContent?.includes('1 uncaptured') ?? false, 'shows uncaptured badge when saved lens id differs from live custom lens id despite equal counts');
+      await waitFor(() => document.body.textContent?.includes('2 uncaptured') ?? false, 'counts added custom lens and missing captured lens symmetrically');
       await act(async () => { await host.flavors.put(JSON.parse(JSON.stringify(captureNativeFlavor(flvBuiltIn))) as Flavor, 'capture'); });
       await waitFor(() => !(document.body.textContent?.includes('uncaptured') ?? false), 'clears uncaptured badge once live custom lens is captured');
       act(() => { useViewerStore.setState({ savedLenses: [{ ...customLens, name: 'Custom Edited' }] }); });
       await waitFor(() => document.body.textContent?.includes('1 uncaptured') ?? false, 'restores uncaptured badge when captured lens is edited while keeping its id');
+      const modBuiltin = { ...BUILTIN_LENSES[0], name: 'Modified Built-in' };
+      act(() => { useViewerStore.setState({ savedLenses: [modBuiltin] }); });
+      await act(async () => { await host.flavors.put(JSON.parse(JSON.stringify(captureNativeFlavor(flvBuiltIn))) as Flavor, 'capture-mod'); });
+      await waitFor(() => !(document.body.textContent?.includes('uncaptured') ?? false), 'clears uncaptured badge once modified built-in lens is captured');
+      act(() => { useViewerStore.setState({ savedLenses: [BUILTIN_LENSES[0]] }); });
+      await waitFor(() => document.body.textContent?.includes('1 uncaptured') ?? false, 'shows uncaptured badge when captured modified built-in lens is reverted');
     } finally {
       useViewerStore.setState({ savedLenses: prevLenses });
       cleanup();
     }
 
-    // 2. Out-of-order overlapping getActive() refreshes must not clobber newer profile edits.
     const raceHost = createTestHost();
     let resolveFirst!: (flavor: Flavor | undefined) => void;
     let callCount = 0;
@@ -664,27 +626,40 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     const profB = makeFlavor('flv.race-b', 'Profile B', { promptOverlay: { content: 'B text', updatedAt: '2026-01-02T00:00:00.000Z' } });
     let onFlavorListener: (() => void) | undefined;
     raceHost.flavors.onChange = (cb) => { onFlavorListener = cb; return () => { onFlavorListener = undefined; }; };
-    raceHost.flavors.getActive = () => {
-      callCount += 1;
-      if (callCount === 1) return new Promise<Flavor | undefined>((r) => { resolveFirst = r; });
-      return Promise.resolve(profB);
-    };
-    const panelUi = render(
-      <ExtensionHostContext.Provider value={raceHost}>
-        <PrivacyPanel />
-      </ExtensionHostContext.Provider>,
-    );
+    raceHost.flavors.getActive = () => (++callCount === 1 ? new Promise<Flavor | undefined>((r) => { resolveFirst = r; }) : Promise.resolve(profB));
+    const panelUi = render(<ExtensionHostContext.Provider value={raceHost}><PrivacyPanel /></ExtensionHostContext.Provider>);
     act(() => { onFlavorListener?.(); });
     const getTa = () => panelUi.querySelector<HTMLTextAreaElement>('textarea');
     await waitFor(() => getTa()?.value === 'B text', 'Profile B refresh loads');
-    act(() => {
-      const ta = getTa()!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, 'Dirty B edit');
-      ta.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    act(() => { setTaValue(getTa()!, 'Dirty B edit'); });
     await act(async () => { resolveFirst(profA); await Promise.resolve(); });
     await settle();
     assert.equal(getTa()?.value, 'Dirty B edit', 'late Profile A resolution cannot overwrite Profile B dirty draft');
+    cleanup();
+
+    const saveHost = createTestHost();
+    let activeSaveFlavor = profA;
+    let onSaveChange: (() => void) | undefined;
+    let resolvePut: (() => void) | undefined;
+    saveHost.flavors.onChange = (cb) => { onSaveChange = cb; return () => { onSaveChange = undefined; }; };
+    saveHost.flavors.getActive = async () => activeSaveFlavor;
+    saveHost.flavors.put = () => new Promise<void>((r) => { resolvePut = r; });
+    const saveUi = render(<ExtensionHostContext.Provider value={saveHost}><PrivacyPanel /></ExtensionHostContext.Provider>);
+    const getSaveTa = () => saveUi.querySelector<HTMLTextAreaElement>('textarea');
+    const getSaveBtn = () => [...saveUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save overlay'));
+    await waitFor(() => getSaveTa()?.value === 'A text', 'Profile A loads before in-flight save');
+    act(() => { setTaValue(getSaveTa()!, 'Pending A save'); });
+    act(() => { click(getSaveBtn()!); });
+    await waitFor(() => resolvePut !== undefined, 'Profile A save enters flight');
+    activeSaveFlavor = profB;
+    act(() => { onSaveChange?.(); });
+    await waitFor(() => getSaveTa()?.value === 'B text', 'switches to Profile B while Profile A save is pending');
+    act(() => { setTaValue(getSaveTa()!, 'Dirty B edit'); });
+    assert.equal(getSaveBtn()?.disabled, false, 'Profile B save button stays enabled while dirty');
+    await act(async () => { resolvePut?.(); await Promise.resolve(); });
+    await settle();
+    assert.equal(getSaveTa()?.value, 'Dirty B edit', 'stale Profile A save cannot overwrite Profile B draft');
+    assert.equal(getSaveBtn()?.disabled, false, 'stale Profile A save cannot clear Profile B dirty flag');
     cleanup();
   });
 });

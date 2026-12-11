@@ -233,11 +233,12 @@ export function FlavorListView({
             const isActive = flavor.id === activeId;
             const isRenaming = renamingId === flavor.id;
             const capturedById = new Map(flavor.lenses.map((lens) => [lens.id, lens]));
+            const liveIds = new Set(liveLenses.map((lens) => lens.id));
             const uncapturedCount = isActive
               ? liveLenses.filter((lens) => {
                 const saved = capturedById.get(lens.id);
                 return !saved || !sameCapturedLens(saved, lens);
-              }).length
+              }).length + flavor.lenses.filter((lens) => !liveIds.has(lens.id)).length
               : 0;
             const hasUncaptured = uncapturedCount > 0;
             const displayName = localizedFlavorName(flavor, t);

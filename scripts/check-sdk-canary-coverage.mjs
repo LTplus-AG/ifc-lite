@@ -59,6 +59,18 @@ const WORKFLOW = '.github/workflows/test.yml';
 const JOB = 'sdk-canary';
 const abs = (p) => join(ROOT, p);
 
+/**
+ * Can an ignore glob match any file under `<rel>/`? Compared on the glob's
+ * literal prefix (up to the first wildcard), so `packages/cli/src/**` counts
+ * for `packages/cli`, and so does a wildcard that starts above it (a bare `*.md`
+ * reaches every directory).
+ * Over-reporting is the safe side: a src-only PR that never starts Test is a hole.
+ */
+function ignoreReaches(glob, rel) {
+  const literal = glob.split(/[*?[{]/)[0];
+  return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
+}
+
 class CheckFailure extends Error {}
 function fail(message) {
   throw new CheckFailure(message);
@@ -118,9 +130,13 @@ function main() {
   } catch (err) {
     fail(`cannot read the pull_request trigger of ${WORKFLOW}: ${err.message}`);
   }
+  // GitHub applies `paths:` in order and a `!` entry re-excludes; matchesAny
+  // takes any match, so a negation would read as coverage. Refuse instead.
+  const negated = trigger.paths?.filter((glob) => glob.startsWith('!')) ?? [];
+  if (negated.length > 0) fail(`${WORKFLOW}'s on.pull_request.paths has negated entries (${negated.join(', ')}); this gate does not evaluate them.`);
   if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
   const blocked = members.filter(
-    ({ rel }) => (trigger.paths && !matchesAny(rel, trigger.paths)) || (trigger.pathsIgnore && matchesAny(rel, trigger.pathsIgnore)),
+    ({ rel }) => (trigger.paths && !matchesAny(rel, trigger.paths)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
   );
   if (blocked.length > 0) {
     fail(

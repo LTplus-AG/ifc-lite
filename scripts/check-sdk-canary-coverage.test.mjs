@@ -260,3 +260,33 @@ test('a workflow with no pull_request trigger fails closed', () => {
     assert.match(out, /no pull_request trigger/);
   });
 });
+
+test('a paths-ignore inside a closure package (src only) fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths-ignore:\n      - 'packages/cli/src/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /keep Test from starting for @t\/cli/);
+  });
+});
+
+test('a paths-ignore on a sibling directory with a shared name prefix passes', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths-ignore:\n      - 'packages/client/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 0, out);
+  });
+});
+
+test('a negated pull_request paths entry fails closed instead of reading as coverage', () => {
+  withTree((root) => {
+    writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
+    writePkg(root, 'mid');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'packages/**'\n      - '!packages/mid/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /negated entries \(!packages\/mid\/\*\*\)/);
+  });
+});

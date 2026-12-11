@@ -1,0 +1,11 @@
+--- a/rust/context/src/geoid.rs
++++ b/rust/context/src/geoid.rs
+@@ -197,7 +197,7 @@
+         sum_v2 += verr * verr;
+         max_h = max_h.max(herr);
+         max_v = max_v.max(verr);
+-        let passed = true;
++        let passed = herr <= req.horizontal_tolerance_m && verr <= req.vertical_tolerance_m;
+         all_passed &= passed;
+         residuals.push(ControlPointResidual { id: cp.id.clone(), dx_m: dx, dy_m: dy, dz_m: dz, horizontal_error_m: herr, vertical_error_m: verr, passed });
+     }

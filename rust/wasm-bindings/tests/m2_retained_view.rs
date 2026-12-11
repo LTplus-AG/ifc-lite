@@ -5,6 +5,10 @@
 #[path = "../src/retained_view.rs"]
 mod retained_view;
 
+#[allow(dead_code)]
+#[path = "../src/js_serialize.rs"]
+mod js_serialize;
+
 // Include the real JS mesh constructor with native access to its backing data.
 // Its JS typed-array getters require wasm; no geometry implementation is mocked.
 #[allow(dead_code)]

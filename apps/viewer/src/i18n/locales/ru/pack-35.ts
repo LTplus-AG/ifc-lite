@@ -183,6 +183,8 @@ export const pack35Ru = {
   "ribbon.author.importData": "Импортировать данные (CSV)",
   "ribbon.author.customizeGroup": "Настроить",
   "ribbon.author.extensionsTooltip": "Расширения и профили",
+  "ribbon.author.profiles": "Профили",
+  "ribbon.author.profilesTooltip": "Профили и настройка рабочего пространства",
   "roomLayout.tool.label": "Что делает щелчок по планировке",
   "roomLayout.tool.shape": "Переместить · Вырезать",
   "roomLayout.tool.remove": "Объединить · Удалить",

@@ -63,23 +63,31 @@ export class IdbLogStorage {
 
   /** Wipe the action store (called when the user clears the log). */
   async clearActions(): Promise<void> {
+    if (this.actionTimer) {
+      clearTimeout(this.actionTimer);
+      this.actionTimer = null;
+    }
+    this.actionPending = [];
     const db = await openDatabase();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_ACTION, 'readwrite');
       tx.objectStore(STORE_ACTION).clear();
       bindTx(tx, resolve, reject);
     });
-    this.actionPending = [];
   }
 
   async clearAudit(): Promise<void> {
+    if (this.auditTimer) {
+      clearTimeout(this.auditTimer);
+      this.auditTimer = null;
+    }
+    this.auditPending = [];
     const db = await openDatabase();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_AUDIT, 'readwrite');
       tx.objectStore(STORE_AUDIT).clear();
       bindTx(tx, resolve, reject);
     });
-    this.auditPending = [];
   }
 
   /**

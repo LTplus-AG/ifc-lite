@@ -175,7 +175,8 @@ export class ClashWorkerPool {
     if (signal?.aborted || this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
     if (!this.skipWasm) {
       try {
-        const compileP = compileSharedWasmModule();
+        const extrasUrl = new URL('../../../../../packages/wasm/pkg-extras/ifc-lite-extras_bg.wasm', import.meta.url);
+        const compileP = compileSharedWasmModule(extrasUrl.href);
         this.wasmModule = signal
           ? await new Promise<WebAssembly.Module | null>((resolve, reject) => {
             if (signal.aborted) { reject(new DOMException('Clash run aborted', 'AbortError')); return; }

@@ -12,7 +12,7 @@ import { hasWorkspaceHistory } from '@/lib/model-placement/history';
  * toolbar (viewer/commenter roles cannot unlock authoring).
  */
 
-import { Extension, EditProperty, ImportData, Undo, Redo, Appearance, Layer, Changes } from '@/icons';
+import { Extension, Profiles, EditProperty, ImportData, Undo, Redo, Appearance, Layer, Changes } from '@/icons';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
@@ -159,6 +159,11 @@ export function AuthorTab() {
               tooltip={t('ribbon.author.extensionsTooltip')}
               active={activeWorkspacePanels.has('extensions')}
               commandContext={{ activateRightPanel: () => handleToggleRightPanel('extensions') }}
+            />
+            <RibbonCommandLargeButton
+              commandId="extensions:flavors"
+              icon={Profiles}
+              tooltip={t('ribbon.author.profilesTooltip')}
             />
           </RibbonGroup>
         </>

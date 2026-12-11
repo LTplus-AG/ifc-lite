@@ -4,6 +4,8 @@
 
 /** Nine RGB coefficients of cosine-convolved radiance, divided by pi for Lambertian shading. */
 export type RasterDiffuseIrradiance = readonly number[];
+/** Floats in a probe: nine RGB coefficients. */
+export const RASTER_DIFFUSE_IRRADIANCE_FLOATS = 27;
 
 const BASIS_NORMALIZATION = [0.2820947918, 0.4886025119, 0.4886025119, 0.4886025119,
   1.0925484306, 1.0925484306, 0.3153915653, 1.0925484306, 0.5462742153];
@@ -22,7 +24,7 @@ export function projectRasterDiffuseIrradiance(
     || width < 4 || height < 3 || rgb.length !== width * height * 3) {
     throw new RangeError('Diffuse irradiance requires an equirectangular RGB image of at least 4 × 3 pixels.');
   }
-  const coefficients = Array<number>(27).fill(0);
+  const coefficients = Array<number>(RASTER_DIFFUSE_IRRADIANCE_FLOATS).fill(0);
   const step = 2 * Math.PI / width;
   const longitudes = Array.from({ length: width }, (_, x) => {
     const a = x * step - Math.PI;

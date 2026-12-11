@@ -5,6 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as rasterResolve from './raster-resolve.js';
+import { RESOLVE_SWATCH_LINEAR, RESOLVE_SWATCH_REFERENCE } from './__fixtures__/raster-resolve-swatches.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
 (globalThis as Record<string, unknown>).GPUTextureUsage = { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4 };
@@ -37,14 +38,9 @@ function mockDevice() {
 
 describe('RasterResolve tone mapping and exposure (#12435)', () => {
   it('matches display-encoded swatches for all curves and exposures (#13207)', () => {
-    const references = {
-      none: [[49, 137, 251, 254], [71, 188, 253, 255]],
-      aces: [[40, 165, 245, 255], [71, 206, 252, 255]],
-      agx: [[52, 143, 224, 248], [79, 174, 239, 254]],
-    };
     for (const mode of ['none', 'aces', 'agx'] as const) {
-      for (const [ev, expected] of references[mode].entries()) {
-        for (const [index, linear] of [0.03125, 0.25, 2, 8].entries()) {
+      for (const [ev, expected] of RESOLVE_SWATCH_REFERENCE[mode].entries()) {
+        for (const [index, linear] of RESOLVE_SWATCH_LINEAR.entries()) {
           const rgb = rasterResolve.resolveToneMapRgb(linear, linear, linear, mode, ev);
           assert.ok(rgb.every((v) => Math.abs(v * 255 - expected[index]) <= 2), `${mode} at ${ev} EV, linear ${linear}: ${rgb}`);
         }

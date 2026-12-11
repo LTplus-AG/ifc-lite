@@ -83,6 +83,7 @@ export function SettingsDialog({ open, section, onSectionChange, onOpenChange }:
   const { t } = useTranslation();
   const wide = useSyncExternalStore(subscribeSm, isSmViewport, () => true);
   const sections = SETTINGS_SECTIONS.filter((id) => {
+    if (id === 'privacy') return isFeatureEnabled('privacy.analytics') || isFeatureEnabled('automate.extensions');
     if (id === 'collaboration') return isFeatureEnabled('collab.sessions');
     if (id === 'feature-flags') return isRegistryAvailable();
     return true;

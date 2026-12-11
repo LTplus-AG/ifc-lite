@@ -4,11 +4,9 @@
 
 import { RasterTemporalPass } from './raster-temporal-pass.js';
 import type { ResolvedEnvironment } from './environment.js';
-import type { TemporalRasterFrame } from './raster-temporal-history.js';
+import { TEMPORAL_JITTER_SEQUENCE, type TemporalRasterFrame } from './raster-temporal-history.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
 import type { RenderOptions } from './types.js';
-export { RasterTemporalHistory } from './raster-temporal-history.js';
-export { temporalRasterShader } from './raster-temporal-shader.js';
 import { colorTransferWgsl } from './shaders/color-transfer.wgsl.js';
 
 /**
@@ -210,13 +208,12 @@ export class RasterResolve {
   private temporal: RasterTemporalPass | null = null;
   private temporalIndex = 0;
   private pendingTemporal: TemporalRasterFrame | null = null;
+  /** Resolve bind groups for temporal output views; the views are long-lived ping-pong targets. */
+  private sourceBindings = new WeakMap<GPUTextureView, GPUBindGroup>();
 
-  /** Advance jitter only after GPU submission, so abandoned frames never become history. */
   jitter(): readonly [number, number] {
     if (!this.options.temporalAA) return [0, 0];
-    const sequence = [[-0.25, -0.125], [0.25, 0.125], [-0.375, 0.375], [0.375, -0.375],
-      [-0.125, -0.25], [0.125, 0.25], [-0.375, -0.375], [0.375, 0.375]] as const;
-    return sequence[this.temporalIndex % sequence.length];
+    return TEMPORAL_JITTER_SEQUENCE[this.temporalIndex % TEMPORAL_JITTER_SEQUENCE.length];
   }
 
   encodeTemporal(encoder: GPUCommandEncoder, frame: RelativeToEyeFrame, depth: GPUTextureView, samples: number,
@@ -233,6 +230,7 @@ export class RasterResolve {
     return view;
   }
 
+  /** Advance jitter only after GPU submission, so abandoned frames never become history. */
   submitted(): boolean {
     if (!this.temporal || !this.pendingTemporal) return false;
     const continueAccumulating = this.temporal.submitted(this.pendingTemporal);
@@ -314,12 +312,21 @@ export class RasterResolve {
       colorAttachments: [{ view: canvas, loadOp: 'clear', storeOp: 'store' }],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, source ? this.device.createBindGroup({
-      layout: this.pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: source }, { binding: 1, resource: { buffer: this.uniformBuffer } }],
-    }) : this.target.binding);
+    pass.setBindGroup(0, source ? this.sourceBinding(source) : this.target.binding);
     pass.draw(3);
     pass.end();
+  }
+
+  private sourceBinding(source: GPUTextureView): GPUBindGroup {
+    let binding = this.sourceBindings.get(source);
+    if (!binding) {
+      binding = this.device.createBindGroup({
+        layout: this.pipeline.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: source }, { binding: 1, resource: { buffer: this.uniformBuffer } }],
+      });
+      this.sourceBindings.set(source, binding);
+    }
+    return binding;
   }
 
   private destroyTarget(): void {

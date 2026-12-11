@@ -77,6 +77,8 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
   if (useChanged([open]) && !open) {
     if (pending !== null) setPending(null);
     if (editedName !== null) setEditedName(null);
+    if (hotkey !== '') setHotkey('');
+    if (icon !== 'wrench') setIcon('wrench');
   }
 
   const handlePromote = () => start(async ({ isCurrent }) => {
@@ -276,6 +278,7 @@ async function synthesiseBundle(
     typeof __APP_VERSION__ === 'string' && __APP_VERSION__.length > 0
       ? __APP_VERSION__
       : '1.0.0';
+  const trimmedHotkey = args.hotkey.trim();
   const manifest: ExtensionManifest = {
     manifestVersion: 1,
     id,
@@ -288,8 +291,8 @@ async function synthesiseBundle(
     contributes: {
       commands: [{ id: commandId, title: args.name, icon: args.icon }],
       toolbar: [{ command: commandId, slot: 'toolbar.right' }],
-      ...(args.hotkey
-        ? { keybindings: [{ command: commandId, key: args.hotkey.trim() }] }
+      ...(trimmedHotkey
+        ? { keybindings: [{ command: commandId, key: trimmedHotkey }] }
         : {}),
     },
     entry: { commands: { [commandId]: 'src/commands/run.js' } },

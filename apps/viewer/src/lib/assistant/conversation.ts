@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import type { EvidenceSnapshot } from './evidence';
 import type { RootBudget } from '@ifc-lite/ai';
 import { createRootBudget } from '../llm/root-budget';
-import { currentConversationLanguage, isLanguageTag, setGenerationLanguagePreference, type ConversationLanguage } from './language';
+import { currentConversationLanguage, isLanguageTag, setGenerationLanguagePreference, useGenerationLanguagePreference, type ConversationLanguage } from './language';
 
 interface ConversationState {
   snapshot: EvidenceSnapshot | null;
@@ -22,23 +22,26 @@ interface ConversationState {
   budget: RootBudget;
   /** UI locale at start and the language answers are written in; saved with the conversation. */
   language: ConversationLanguage;
+  /** True once the user explicitly picked a language in GenerationLanguagePicker. */
+  languageExplicit: boolean;
 }
+const hasExplicitLanguagePreference = () => useGenerationLanguagePreference.getState().language !== null;
 export const useAssistant = create<ConversationState>(() => ({
   snapshot: null, archived: null, messages: [], pendingPrompt: null, output: '', status: 'idle', error: null, controller: null,
-  budget: createRootBudget(), language: currentConversationLanguage(),
+  budget: createRootBudget(), language: currentConversationLanguage(), languageExplicit: hasExplicitLanguagePreference(),
 }));
 
 export function replaceEvidence(snapshot: EvidenceSnapshot) {
   useAssistant.getState().controller?.abort();
   useAssistant.setState({ snapshot, archived: null, messages: [], pendingPrompt: null, output: '', status: 'idle', error: null, controller: null,
-    budget: createRootBudget(), language: currentConversationLanguage() });
+    budget: createRootBudget(), language: currentConversationLanguage(), languageExplicit: hasExplicitLanguagePreference() });
 }
 
 /** Change the language later answers in this conversation are written in; also the default for new ones. */
 export function setConversationGenerationLanguage(generation: string) {
   if (!isLanguageTag(generation)) return;
   setGenerationLanguagePreference(generation);
-  useAssistant.setState(s => ({ language: { ...s.language, generation } }));
+  useAssistant.setState(s => ({ language: { ...s.language, generation }, languageExplicit: true }));
 }
 
 export function cancelAssistant() {

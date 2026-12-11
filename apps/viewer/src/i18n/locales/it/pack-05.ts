@@ -207,6 +207,7 @@ export const pack05It = {
   "assistantRecipes.need.assistantModel": "Scegli un modello di IA per l'assistente.",
   "assistantRecipes.need.bcfServer": "Nessun server BCF è connesso. Connettine uno nel pannello BCF prima di pubblicare.",
   "assistantRecipes.need.savedFlow": "Il grafo del workflow usato da questa ricetta non è nella tua libreria Flusso.",
+  "assistantRecipes.need.panelAvailable": "Un pannello richiesto da questo passaggio è disattivato in questa area di lavoro.",
   "assistantRecipes.curated.delivery.title": "Controllo della consegna",
   "assistantRecipes.curated.delivery.description": "Esegui il controllo IDS, fatti spiegare gli errori, prepara le correzioni da controllare e redigi una bozza di rapporto.",
   "assistantRecipes.curated.clash.title": "Coordinamento delle interferenze",

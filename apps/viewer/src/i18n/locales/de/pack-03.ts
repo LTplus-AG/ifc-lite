@@ -319,6 +319,7 @@ export const pack03De = {
   "assistantRecipes.need.assistantModel": "Ein KI-Modell für den Assistenten wählen.",
   "assistantRecipes.need.bcfServer": "Es ist kein BCF-Server verbunden. Vor der Veröffentlichung einen im BCF-Bereich verbinden.",
   "assistantRecipes.need.savedFlow": "Der von diesem Rezept verwendete Arbeitsablaufgraph befindet sich nicht in der Flow-Bibliothek.",
+  "assistantRecipes.need.panelAvailable": "Ein für diesen Schritt benötigter Bereich ist in diesem Arbeitsbereich deaktiviert.",
   "assistantRecipes.curated.delivery.title": "Lieferprüfung",
   "assistantRecipes.curated.delivery.description": "IDS-Prüfung durchführen, Fehler erklären lassen, Korrekturen zur Überprüfung vorbereiten und einen Bericht erstellen.",
   "assistantRecipes.curated.clash.title": "Kollisionskoordination",

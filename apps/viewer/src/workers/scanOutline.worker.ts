@@ -15,7 +15,7 @@
  * from the cache.
  */
 
-import { ensureWasm } from '@/lib/wasm/ensure-wasm';
+import { ensureViewerWasmExtras } from '@/lib/wasm/ensure-wasm';
 import { runScanOutlineJob, type ScanOutlineJob, type ScanOutlineSource } from '@/lib/scan-outline/scan-outline-job';
 import type { ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
 import { isDedicatedWorkerScope, postWorkerMessage } from './workerScope';
@@ -66,7 +66,7 @@ if (isDedicatedWorkerScope()) {
     const request = event.data;
     if (!request || request.type !== 'trace') return;
     try {
-      await ensureWasm();
+      await ensureViewerWasmExtras();
       const sources = resolveSources(request.sources, cache);
       const layer = runScanOutlineJob({ ...request.job, sources });
       postWorkerMessage({ type: 'complete', id: request.id, layer } satisfies ScanOutlineWorkerResponse);

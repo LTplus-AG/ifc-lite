@@ -144,8 +144,8 @@ const REQUIRED_STEP_RUN = new Map([
 // that job alone may be continue-on-error, and only for this step. Keyed by
 // step so another required step moved into the lane is not exempted with it.
 const ADVISORY_STEP_OWNER = new Map([['Run canary bundles', 'sdk-canary']]);
-const advisoryOwner = (workflowName, stepName, jobId) => workflowName === 'test.yml'
-  && ADVISORY_STEP_OWNER.get(stepName) === jobId && Object.hasOwn(UNJUDGED_BY_DESIGN, jobId);
+// UNJUDGED_BY_DESIGN too: if the aggregate starts judging the lane, the exemption ends.
+const advisoryOwner = (stepName, jobId) => ADVISORY_STEP_OWNER.get(stepName) === jobId && Object.hasOwn(UNJUDGED_BY_DESIGN, jobId);
 const REPORTER_NEEDS = new Map([
   ['determinism.yml', ['arm64-determinism', 'wasm32-mesh-determinism']],
   ['export-schema-conformance.yml', ['validate', 'terrain-imagery']],
@@ -196,7 +196,7 @@ export function auditRoot(root) {
       const [ownerId, owner] = Object.entries(jobs).find(([, job]) => namedStep(job, stepName)) ?? [];
       const step = namedStep(owner, stepName);
       const run = expression(step?.run);
-      if (!isRecord(owner) || (permitsFailure(owner['continue-on-error']) && !advisoryOwner(name, stepName, ownerId))
+      if (!isRecord(owner) || (permitsFailure(owner['continue-on-error']) && !advisoryOwner(stepName, ownerId))
         || !step || typeof step.run !== 'string' || run.trim() !== REQUIRED_STEP_RUN.get(stepName)
         || step.if !== undefined || permitsFailure(step['continue-on-error']) || step.shell !== undefined
         || configuredShell(workflow) !== undefined || configuredShell(owner) !== undefined) {

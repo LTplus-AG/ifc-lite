@@ -262,10 +262,14 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
         const flavor = await host.flavors.importFlavor(preview.unpacked, { strategy });
         if (!isCurrent()) return;
         let switchedCleanly = true;
-        if (strategy === 'replace' && flavor.id === activeId) {
-          const outcome = await host.switchFlavor(flavor.id);
+        if (strategy === 'replace') {
+          const currentActiveId = await host.flavors.activeId();
           if (!isCurrent()) return;
-          switchedCleanly = reportSwitchOutcome(flavor.id, outcome);
+          if (flavor.id === currentActiveId) {
+            const outcome = await host.switchFlavor(flavor.id);
+            if (!isCurrent()) return;
+            switchedCleanly = reportSwitchOutcome(flavor.id, outcome);
+          }
         }
         if (switchedCleanly) toast.success(t('extensionsFlavors.flavorDialog.toast.imported', { name: localizedFlavorName(flavor, t) }));
         clearPreview();

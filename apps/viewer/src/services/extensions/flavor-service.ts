@@ -75,8 +75,8 @@ export class FlavorService {
     return this.storage.getActiveId();
   }
 
-  async put(flavor: Flavor, reason?: string): Promise<void> {
-    await serializeByKey(this, flavor.id, () => this.storage.putFlavor(flavor, reason));
+  async put(flavor: Flavor, reason?: string, guard?: (current: Flavor | undefined) => void): Promise<void> {
+    await serializeByKey(this, flavor.id, async () => { if (guard) guard(await this.storage.getFlavor(flavor.id)); await this.storage.putFlavor(flavor, reason); });
     this.emit();
   }
 
@@ -96,8 +96,8 @@ export class FlavorService {
     return result;
   }
 
-  async delete(id: string): Promise<void> {
-    await serializeByKey(this, id, () => this.storage.deleteFlavor(id));
+  async delete(id: string, guard?: (current: Flavor | undefined) => void): Promise<void> {
+    await serializeByKey(this, id, async () => { if (guard) guard(await this.storage.getFlavor(id)); await this.storage.deleteFlavor(id); });
     this.emit();
   }
 
@@ -155,7 +155,7 @@ export class FlavorService {
   /** Save a previewed flavor, optionally as a new id. */
   async importFlavor(
     unpacked: UnpackedFlavor,
-    opts: { strategy?: 'replace' | 'save-as-new'; newId?: string } = {},
+    opts: { strategy?: 'replace' | 'save-as-new'; newId?: string; guard?: (current: Flavor | undefined) => void } = {},
   ): Promise<Flavor> {
     let candidate: unknown = unpacked.flavor;
     if (opts.strategy === 'save-as-new') {
@@ -174,7 +174,7 @@ export class FlavorService {
       );
     }
     const flavor = validated.value;
-    await serializeByKey(this, flavor.id, () => this.storage.putFlavor(flavor, 'imported'));
+    await serializeByKey(this, flavor.id, async () => { if (opts.guard) opts.guard(await this.storage.getFlavor(flavor.id)); await this.storage.putFlavor(flavor, 'imported'); });
     this.onLifecycle?.('import', flavor.id);
     this.emit();
     return flavor;

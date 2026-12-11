@@ -330,12 +330,10 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     const privacy = renderCommits(<ExtensionHostContext.Provider value={hostA}><PrivacyPanel /></ExtensionHostContext.Provider>, (el) => el.querySelector<HTMLTextAreaElement>('textarea')?.value ?? '');
     const getTextarea = () => privacy.container.querySelector<HTMLTextAreaElement>('textarea');
     await waitFor(() => getTextarea()?.value === 'hostA persisted', 'loads hostA default flavor overlay');
-    act(() => { setFieldValue(getTextarea()!, 'hostA dirty draft'); });
-    assert.equal(getTextarea()?.value, 'hostA dirty draft');
+    act(() => { setFieldValue(getTextarea()!, 'hostA dirty draft'); }); assert.equal(getTextarea()?.value, 'hostA dirty draft');
     privacy.rerender(<ExtensionHostContext.Provider value={hostB}><PrivacyPanel /></ExtensionHostContext.Provider>);
     await waitFor(() => getTextarea()?.value === 'hostB persisted', 'switching host resets dirty draft even when active flavor id matches');
     cleanup();
-
     const indHostA = createTestHost(), indHostB = createTestHost();
     indHostA.flavors.getActive = async () => makeFlavor('flv.custom', 'Custom Host A');
     indHostB.flavors.getActive = () => new Promise<Flavor | undefined>(() => {});
@@ -344,8 +342,6 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     const commitsOnSwap = indicator.rerender(<ExtensionHostContext.Provider value={indHostB}><FlavorIndicator /></ExtensionHostContext.Provider>);
     assert.equal(commitsOnSwap.every((shown) => !shown), true, 'switching hosts clears prior host flavor chip immediately while new host resolves');
     assert.equal(indicator.container.querySelector('button'), null);
-
-    // Detaching hostA then reattaching hostA while getActive is pending or fails must not show stale chip.
     indHostA.flavors.getActive = () => new Promise<Flavor | undefined>(() => {});
     indicator.rerender(<ExtensionHostContext.Provider value={null}><FlavorIndicator /></ExtensionHostContext.Provider>);
     indicator.rerender(<ExtensionHostContext.Provider value={indHostA}><FlavorIndicator /></ExtensionHostContext.Provider>);
@@ -353,43 +349,31 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
   });
 
   it('disables extensions:flavors across ribbon, command availability, and run handler when automate.extensions is off', () => {
-    const cmd = surfaceCommand('extensions:flavors', 'ribbon');
-    assert.equal(isSurfaceCommandAvailable(cmd), true);
+    const cmd = surfaceCommand('extensions:flavors', 'ribbon'); assert.equal(isSurfaceCommandAvailable(cmd), true);
     const enabledBtn = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={BrowsePanels} />);
     assert.ok(enabledBtn.querySelector('[data-command-id="extensions:flavors"]'));
-    useViewerStore.setState({ flavorDialogRequested: false });
-    cmd.run({ surface: 'ribbon' });
+    useViewerStore.setState({ flavorDialogRequested: false }); cmd.run({ surface: 'ribbon' });
     assert.equal(useViewerStore.getState().flavorDialogRequested, true, 'positive control: enabled run sets flavorDialogRequested');
     cleanup();
-
     resetFeaturesForTest({ default: 'all', disable: ['automate.extensions'] });
-    assert.equal(isSurfaceCommandAvailable(cmd), false);
-    assert.equal(anyRibbonCommandAvailable(AUTHOR_GROUPS.customize), false);
+    assert.equal(isSurfaceCommandAvailable(cmd), false); assert.equal(anyRibbonCommandAvailable(AUTHOR_GROUPS.customize), false);
     const btnUi = render(<RibbonCommandLargeButton commandId="extensions:flavors" icon={BrowsePanels} />);
     assert.equal(btnUi.querySelector('[data-command-id="extensions:flavors"]'), null);
-    useViewerStore.setState({ flavorDialogRequested: false });
-    cmd.run({ surface: 'ribbon' });
+    useViewerStore.setState({ flavorDialogRequested: false }); cmd.run({ surface: 'ribbon' });
     assert.equal(useViewerStore.getState().flavorDialogRequested, false, 'run refuses to request FlavorDialog when automate.extensions is disabled');
   });
 
   it('recomputes PlanCard overall risk tier from checked draft capabilities', async () => {
     const plan: AuthoringPlan = { summary: 'Network check', rationale: 'Verify risk computation on unchecked capabilities', contributions: [], capabilities: ['model.read', 'network.fetch:*'], triggers: [], widgets: [], tests: [] };
-    const approvals: AuthoringPlan[] = [];
-    const planUi = render(<PlanCard plan={plan} onApprove={(next) => approvals.push(next)} onCancel={() => {}} />);
-    const card = planUi.firstElementChild as HTMLElement | null;
-    assert.ok(card);
+    const approvals: AuthoringPlan[] = [], planUi = render(<PlanCard plan={plan} onApprove={(next) => approvals.push(next)} onCancel={() => {}} />);
+    const card = planUi.firstElementChild as HTMLElement | null; assert.ok(card);
     assert.equal(card.className.includes('border-destructive/50'), true, 'red capability sets high-risk border initially');
     const netCheckbox = planUi.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label*="network.fetch:*"]');
-    assert.ok(netCheckbox);
-    assert.equal(netCheckbox.checked, true);
-    click(netCheckbox);
-    await settle();
+    assert.ok(netCheckbox); assert.equal(netCheckbox.checked, true); click(netCheckbox); await settle();
     assert.equal(card.className.includes('border-destructive/50'), false, 'unchecking red capability clears high-risk card border');
     assert.ok(planUi.querySelector('input[type="checkbox"][aria-label*="network.fetch:*"]'), 'unchecked red capability stays visible for re-enabling');
     const authorBtn = [...planUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Author it'));
-    assert.ok(authorBtn);
-    click(authorBtn);
-    assert.deepEqual(approvals[0]?.capabilities, ['model.read']);
+    assert.ok(authorBtn); click(authorBtn); assert.deepEqual(approvals[0]?.capabilities, ['model.read']);
   });
 
   it('detects lens drift symmetrically without legacy built-in false positives, gates partial switch toasts, and serializes saves', async () => {
@@ -421,60 +405,45 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
       const findBtn = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes(label));
       const clearToasts = () => getToasts().forEach((item) => dismiss(item.id));
       host.switchFlavor = async () => ({ unapplied: [{ part: 'layout', reason: 'unavailable', message: 'storage blocked' }] });
-      const iflvBytes = await host.flavors.exportFlavor(legacyUntouched.id);
-      clearToasts();
+      const iflvBytes = await host.flavors.exportFlavor(legacyUntouched.id); clearToasts();
       const fileInput = document.querySelector<HTMLInputElement>('input[type="file"][accept=".iflv"]')!;
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File([new Uint8Array(iflvBytes)], 'legacy.iflv')] });
       act(() => { fileInput.dispatchEvent(new Event('change', { bubbles: true })); });
       await waitFor(() => Boolean(findBtn('Replace existing') && !findBtn('Replace existing')!.disabled), 'import preview renders');
       click(findBtn('Replace existing')!);
       await waitFor(() => !(document.body.textContent?.includes('Import preview') ?? false) && getToasts().some((t) => t.type === 'error'), 'active replace partial switch emits error toast and closes preview');
-      assert.equal(getToasts().some((t) => t.type === 'success'), false, 'partial active replace suppresses success toast');
-      clearToasts();
-      await waitFor(() => Boolean(findBtn('New profile') && !findBtn('New profile')!.disabled), 'New profile button ready');
-      click(findBtn('New profile')!);
+      assert.equal(getToasts().some((t) => t.type === 'success'), false, 'partial active replace suppresses success toast'); clearToasts();
+      await waitFor(() => Boolean(findBtn('New profile') && !findBtn('New profile')!.disabled), 'New profile button ready'); click(findBtn('New profile')!);
       await waitFor(() => document.querySelector<HTMLInputElement>('input[placeholder="Empty workspace"]') !== null, 'empty profile input renders');
       act(() => { setFieldValue(document.querySelector<HTMLInputElement>('input[placeholder="Empty workspace"]')!, 'Partial Empty'); });
       click([...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Create')!);
       await waitFor(() => getToasts().some((t) => t.type === 'error'), 'empty create partial switch emits error toast');
-      assert.equal(getToasts().some((t) => t.type === 'success'), false, 'partial empty create suppresses success toast');
-      clearToasts();
-    } finally {
-      useViewerStore.setState({ savedLenses: prevLenses });
-      cleanup();
-    }
+      assert.equal(getToasts().some((t) => t.type === 'success'), false, 'partial empty create suppresses success toast'); clearToasts();
+    } finally { useViewerStore.setState({ savedLenses: prevLenses }); cleanup(); }
 
-    const raceHost = createTestHost();
-    let resolveFirst!: (flavor: Flavor | undefined) => void;
-    let callCount = 0;
+    const raceHost = createTestHost(); let resolveFirst!: (flavor: Flavor | undefined) => void; let callCount = 0;
     const profA = makeFlavor('flv.race-a', 'Profile A', { promptOverlay: { content: 'A text', updatedAt: '2026-01-01T00:00:00.000Z' } });
     const profB = makeFlavor('flv.race-b', 'Profile B', { promptOverlay: { content: 'B text', updatedAt: '2026-01-02T00:00:00.000Z' } });
-    let onFlavorListener: (() => void) | undefined;
-    raceHost.flavors.onChange = (cb) => { onFlavorListener = cb; return () => { onFlavorListener = undefined; }; };
+    let onFlavorListener: (() => void) | undefined; raceHost.flavors.onChange = (cb) => { onFlavorListener = cb; return () => { onFlavorListener = undefined; }; };
     raceHost.flavors.getActive = () => (++callCount === 1 ? new Promise<Flavor | undefined>((r) => { resolveFirst = r; }) : Promise.resolve(profB));
-    const panelUi = renderHost(raceHost, <PrivacyPanel />);
-    act(() => { onFlavorListener?.(); });
+    const panelUi = renderHost(raceHost, <PrivacyPanel />); act(() => { onFlavorListener?.(); });
     const getTa = () => panelUi.querySelector<HTMLTextAreaElement>('textarea');
-    await waitFor(() => getTa()?.value === 'B text', 'Profile B refresh loads');
-    act(() => { setFieldValue(getTa()!, 'Dirty B edit'); });
-    await act(async () => { resolveFirst(profA); await Promise.resolve(); });
-    await settle();
-    assert.equal(getTa()?.value, 'Dirty B edit', 'late Profile A resolution cannot overwrite Profile B dirty draft');
-    cleanup();
+    await waitFor(() => getTa()?.value === 'B text', 'Profile B refresh loads'); act(() => { setFieldValue(getTa()!, 'Dirty B edit'); });
+    await act(async () => { resolveFirst(profA); await Promise.resolve(); }); await settle();
+    assert.equal(getTa()?.value, 'Dirty B edit', 'late Profile A resolution cannot overwrite Profile B dirty draft'); cleanup();
 
     const defA = makeFlavor(DEFAULT_FLAVOR_ID, 'Default', { promptOverlay: { content: 'A text', updatedAt: '2026-01-01T00:00:00.000Z' } });
     const store = new Map<string, Flavor>([[DEFAULT_FLAVOR_ID, defA], [profB.id, profB]]);
-    let activeId: string | undefined = DEFAULT_FLAVOR_ID;
-    const writeLog: string[] = [];
+    let activeId: string | undefined = DEFAULT_FLAVOR_ID; const writeLog: string[] = [];
     const pendingWrites: Array<{ flavor: Flavor; reason?: string; release: () => void }> = [];
+    const releaseNext = async () => { await act(async () => { pendingWrites.shift()!.release(); }); };
     const saveHost = createTestHost();
     Object.assign(saveHost, { flavors: new FlavorService({ storage: {
       putFlavor: (flv, reason) => new Promise<void>((resolve) => { pendingWrites.push({ flavor: flv, reason, release: () => { store.set(flv.id, flv); writeLog.push(`${reason}:${flv.promptOverlay?.content ?? ''}`); resolve(); } }); }),
       getFlavor: async (id) => store.get(id), listFlavors: async () => [...store.values()], deleteFlavor: async (id) => { store.delete(id); },
       getActiveId: async () => activeId, setActiveId: async (id) => { activeId = id; }, listSnapshots: async () => [], restoreSnapshot: async () => undefined, clear: async () => {},
     } satisfies FlavorStorage }) });
-    const saveUi = renderHost(saveHost, <PrivacyPanel />);
-    const getSaveTa = () => saveUi.querySelector<HTMLTextAreaElement>('textarea');
+    const saveUi = renderHost(saveHost, <PrivacyPanel />), getSaveTa = () => saveUi.querySelector<HTMLTextAreaElement>('textarea');
     const getSaveBtn = () => [...saveUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save overlay'));
     await waitFor(() => getSaveTa()?.value === 'A text', 'Default loads before in-flight save');
     act(() => { setFieldValue(getSaveTa()!, 'Pending A isolate'); }); act(() => { click(getSaveBtn()!); });
@@ -483,8 +452,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await waitFor(() => getSaveTa()?.value === 'B text', 'switches to Profile B while Profile A save is pending');
     act(() => { setFieldValue(getSaveTa()!, 'Dirty B edit'); });
     assert.equal(getSaveBtn()?.disabled, false, 'Profile B save button stays enabled while dirty');
-    await act(async () => { pendingWrites.shift()!.release(); await Promise.resolve(); });
-    await settle();
+    await releaseNext(); await settle();
     assert.equal(getSaveTa()?.value, 'Dirty B edit', 'stale Profile A save cannot overwrite Profile B draft');
     assert.equal(getSaveBtn()?.disabled, false, 'stale Profile A save cannot clear Profile B dirty flag');
 
@@ -493,18 +461,13 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await waitFor(() => getSaveTa()?.value === 'Pending A isolate', 'returns to Default after Save A committed');
     act(() => { setFieldValue(getSaveTa()!, 'Pending A v1'); }); act(() => { click(getSaveBtn()!); });
     await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].flavor.promptOverlay?.content === 'Pending A v1', 'Save 1 enters flight');
-    await act(async () => { await saveHost.flavors.activate(profB.id); });
-    await waitFor(() => getSaveTa()?.value === 'B text', 'brief switch to B');
-    await act(async () => { await saveHost.flavors.activate(DEFAULT_FLAVOR_ID); });
-    await waitFor(() => getSaveTa()?.value === 'Pending A isolate', 'switch back while Save 1 is still pending');
+    await act(async () => { await saveHost.flavors.activate(profB.id); }); await waitFor(() => getSaveTa()?.value === 'B text', 'brief switch to B');
+    await act(async () => { await saveHost.flavors.activate(DEFAULT_FLAVOR_ID); }); await waitFor(() => getSaveTa()?.value === 'Pending A isolate', 'switch back while Save 1 is still pending');
     act(() => { setFieldValue(getSaveTa()!, 'Newer A v2'); }); act(() => { click(getSaveBtn()!); });
-    const resetPromise = saveHost.flavors.resetToDefaults();
-    await settle();
+    const resetPromise = saveHost.flavors.resetToDefaults(); await settle();
     assert.equal(pendingWrites.length, 1, 'Save 2 and Reset queue behind Save 1');
-    await act(async () => { pendingWrites.shift()!.release(); });
-    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].flavor.promptOverlay?.content === 'Newer A v2', 'Save 2 starts before Reset');
-    await act(async () => { pendingWrites.shift()!.release(); });
-    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'reset to defaults', 'Reset starts after Save 2');
+    await releaseNext(); await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].flavor.promptOverlay?.content === 'Newer A v2', 'Save 2 starts before Reset');
+    await releaseNext(); await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'reset to defaults', 'Reset starts after Save 2');
     await act(async () => { pendingWrites.shift()!.release(); await resetPromise; });
     await waitFor(() => getSaveTa()?.value === '' && getSaveBtn()?.disabled === true, 'Reset completes cleanly');
     assert.equal(store.get(DEFAULT_FLAVOR_ID)?.promptOverlay, undefined, 'Save 2 cannot overwrite subsequent Reset');
@@ -513,16 +476,14 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     // Queued overlay save reads latest captured lenses/extensions/layout inside the serialized operation.
     const capPromise = saveHost.flavors.put({
       ...store.get(DEFAULT_FLAVOR_ID)!, lenses: [{ id: 'l-cap', name: 'Cap', definition: {} }],
-      extensions: [{ id: 'ext.cap', version: '1.0.0', source: 'local', bundleHash: 'h', grantedCapabilities: [], enabled: true }], layout: { state: { sidebar: { widthPct: 33 } } },
+      extensions: [{ id: 'ext.cap', version: '1.0.0', source: 'local', bundleHash: '0'.repeat(64), grantedCapabilities: [], enabled: true }], layout: { state: { sidebar: { widthPct: 33 } } },
     }, 'capture current state');
     await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'capture current state', 'capture enters flight');
     act(() => { setFieldValue(getSaveTa()!, 'Overlay after capture'); }); act(() => { click(getSaveBtn()!); });
-    await settle();
-    assert.equal(pendingWrites.length, 1, 'overlay save waits behind in-flight capture');
+    await settle(); assert.equal(pendingWrites.length, 1, 'overlay save waits behind in-flight capture');
     await act(async () => { pendingWrites.shift()!.release(); await capPromise; });
     await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'overlay edit', 'overlay save runs after capture');
-    await act(async () => { pendingWrites.shift()!.release(); });
-    await waitFor(() => getSaveBtn()?.disabled === true, 'overlay save commits');
+    await releaseNext(); await waitFor(() => getSaveBtn()?.disabled === true, 'overlay save commits');
     const finalFlavor = store.get(DEFAULT_FLAVOR_ID)!;
     assert.equal(finalFlavor.promptOverlay?.content, 'Overlay after capture');
     assert.deepEqual([finalFlavor.lenses.map((l) => l.id), finalFlavor.extensions.map((e) => e.id), finalFlavor.layout.state.sidebar], [['l-cap'], ['ext.cap'], { widthPct: 33 }]);
@@ -535,34 +496,53 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'overlay edit', 'overlay save enters flight before rename');
     click(document.querySelector<HTMLButtonElement>('button[aria-label="Rename Default"]')!);
     act(() => { setFieldValue(document.querySelector<HTMLInputElement>('input[aria-label="Rename Default"]')!, 'Renamed Default'); });
-    click(document.querySelector<HTMLButtonElement>('button[aria-label="Save name"]')!);
-    await settle();
+    click(document.querySelector<HTMLButtonElement>('button[aria-label="Save name"]')!); await settle();
     assert.equal(pendingWrites.length, 1, 'rename queues behind in-flight overlay save');
-    await act(async () => { pendingWrites.shift()!.release(); });
-    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'renamed to "Renamed Default"', 'rename writes after overlay save');
-    await act(async () => { pendingWrites.shift()!.release(); });
-    await waitFor(() => store.get(DEFAULT_FLAVOR_ID)?.name === 'Renamed Default', 'rename commits');
+    await releaseNext(); await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'renamed to "Renamed Default"', 'rename writes after overlay save');
+    await releaseNext(); await waitFor(() => store.get(DEFAULT_FLAVOR_ID)?.name === 'Renamed Default', 'rename commits');
     assert.equal(store.get(DEFAULT_FLAVOR_ID)?.promptOverlay?.content, 'Overlay before rename', 'rename preserves concurrent overlay edit');
     await waitFor(() => Boolean(document.querySelector('button[aria-label="Rename Renamed Default"]')), 'renamed label updates');
     click(document.querySelector<HTMLButtonElement>('button[aria-label="Rename Renamed Default"]')!);
-    click(document.querySelector<HTMLButtonElement>('button[aria-label="Save name"]')!);
-    await settle();
+    click(document.querySelector<HTMLButtonElement>('button[aria-label="Save name"]')!); await settle();
     assert.equal(pendingWrites.length, 0, 'no-op rename skips persistence write');
     store.set(DEFAULT_FLAVOR_ID, { ...store.get(DEFAULT_FLAVOR_ID)!, updatedAt: '2026-01-01T00:00:00.000Z' });
     const detachCoord = attachCoordinationExtensions(saveHost);
     try {
-      const editOp = coordinationFlavorOperations.find((op) => op.id === 'extensions.editFlavor')!, toolHost = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) })), commit = <T,>(w: () => T) => w();
+      const editOp = coordinationFlavorOperations.find((op) => op.id === 'extensions.editFlavor')!, saveDefOp = coordinationFlavorOperations.find((op) => op.id === 'extensions.saveFlavorDefinition')!;
+      const toolHost = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) })), commit = <T,>(w: () => T) => w();
       const ctx: ViewerOperationContext = { host: toolHost, commit, commitAsync: async (w) => w(), ownGeometry: async (w) => w(), retain: () => {}, artifacts: operationArtifacts(toolHost, commit) };
       act(() => { setFieldValue(getComboTa()!, 'Overlay before coord'); }); act(() => { click(getComboSave()!); });
       await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'overlay edit', 'overlay enters flight before coordination rename');
-      const coordRejected = assert.rejects(
-        editOp.execute({ id: DEFAULT_FLAVOR_ID, expected_updated_at: '2026-01-01T00:00:00.000Z', action: 'rename', name: 'Stale Coord' }, ctx),
-        /changed|absent/i, 'coordination editFlavor re-checks updatedAt inside update queue',
-      );
-      await act(async () => { pendingWrites.shift()!.release(); }); await settle();
-      while (pendingWrites.length > 0) await act(async () => { pendingWrites.shift()!.release(); });
-      await coordRejected;
+      const coordRejected = assert.rejects(editOp.execute({ id: DEFAULT_FLAVOR_ID, expected_updated_at: '2026-01-01T00:00:00.000Z', action: 'rename', name: 'Stale Coord' }, ctx), /changed|absent/i, 'coordination editFlavor re-checks updatedAt inside update queue');
+      await releaseNext(); await settle(); while (pendingWrites.length > 0) await releaseNext(); await coordRejected;
       assert.equal(store.get(DEFAULT_FLAVOR_ID)?.promptOverlay?.content, 'Overlay before coord');
+      store.set(DEFAULT_FLAVOR_ID, { ...store.get(DEFAULT_FLAVOR_ID)!, updatedAt: '2026-01-01T00:00:00.000Z' });
+      act(() => { setFieldValue(getComboTa()!, 'Overlay before delete'); }); act(() => { click(getComboSave()!); });
+      await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'overlay edit', 'overlay enters flight before delete');
+      const delRejected = assert.rejects(editOp.execute({ id: DEFAULT_FLAVOR_ID, expected_updated_at: '2026-01-01T00:00:00.000Z', action: 'delete', name: '' }, ctx), /changed|absent/i, 'queued editFlavor delete rejects stale revision');
+      await releaseNext(); await settle(); await delRejected;
+      assert.equal(store.has(DEFAULT_FLAVOR_ID), true); assert.equal(store.get(DEFAULT_FLAVOR_ID)?.promptOverlay?.content, 'Overlay before delete');
+      const def1 = saveDefOp.execute({ definition_json: JSON.stringify(makeFlavor('flv.race-create', 'First')), expected_updated_at: '' }, ctx);
+      await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].flavor.id === 'flv.race-create', 'first create enters queue');
+      const def2Rejected = assert.rejects(saveDefOp.execute({ definition_json: JSON.stringify(makeFlavor('flv.race-create', 'Second')), expected_updated_at: '' }, ctx), /changed/i, 'concurrent saveFlavorDefinition create rejects inside queue');
+      await releaseNext(); await def1; await settle(); while (pendingWrites.length > 0) await releaseNext(); await def2Rejected;
+      assert.equal(store.get('flv.race-create')?.name, 'First');
     } finally { detachCoord(); }
+    const switchCalls: string[] = []; saveHost.switchFlavor = async (id) => { switchCalls.push(id); return { unapplied: [] }; };
+    const bytesA = await saveHost.flavors.exportFlavor(DEFAULT_FLAVOR_ID), findDialogBtn = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes(label));
+    const startReplace = async (bytes: Uint8Array, tag: string) => {
+      const inp = document.querySelector<HTMLInputElement>('input[type="file"][accept=".iflv"]')!;
+      Object.defineProperty(inp, 'files', { configurable: true, value: [new File([new Uint8Array(bytes)], `${tag}.iflv`)] });
+      act(() => { inp.dispatchEvent(new Event('change', { bubbles: true })); });
+      await waitFor(() => Boolean(findDialogBtn('Replace existing') && !findDialogBtn('Replace existing')!.disabled), `preview ${tag}`);
+      click(findDialogBtn('Replace existing')!); await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'imported', `import ${tag}`);
+    };
+    await startReplace(bytesA, 'a-to-b'); await act(async () => { await saveHost.flavors.activate(profB.id); });
+    await releaseNext(); await waitFor(() => !(document.body.textContent?.includes('Import preview') ?? false), 'a-to-b closes preview');
+    assert.deepEqual(switchCalls, [], 'replace import skips switchFlavor when active flavor switched away during import');
+    await waitFor(() => getComboTa()?.value === 'B text', 'dialog refreshes to profB before B->A import'); await settle();
+    await startReplace(bytesA, 'b-to-a'); await act(async () => { await saveHost.flavors.activate(DEFAULT_FLAVOR_ID); });
+    await releaseNext(); await waitFor(() => !(document.body.textContent?.includes('Import preview') ?? false), 'b-to-a closes preview');
+    assert.deepEqual(switchCalls, [DEFAULT_FLAVOR_ID], 'replace import runs switchFlavor when active flavor switched to target during import');
   });
 });

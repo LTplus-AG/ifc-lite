@@ -190,7 +190,9 @@ describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
       assert.deepEqual(useViewerStore.getState().sidebarPinnedIds, [...CURATED_RAIL_IDS]);
     });
     act(() => { useViewerStore.getState().setSidebarSecondaryPanel('clash'); useViewerStore.getState().setSidebarSplitRatio(0.35); applyLayoutPreset('idsStudio'); });
+    act(() => { useViewerStore.getState().setSidebarSplitRatio(0.6); });
     const [appliedPins, appliedSec, appliedSplit] = [useViewerStore.getState().sidebarPinnedIds, useViewerStore.getState().sidebarSecondaryPanel, useViewerStore.getState().sidebarSplitRatio];
+    assert.ok(appliedSec !== 'clash' && appliedSplit === 0.6, 'post-apply state differs from pre-preset values before failing restore');
     withRejectedWrites(() => {
       assert.throws(() => restoreLayoutBeforePreset(), /Cannot persist/);
       assert.deepEqual(useViewerStore.getState().sidebarPinnedIds, appliedPins);

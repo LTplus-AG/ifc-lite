@@ -126,7 +126,7 @@
    793 apps/viewer/src/store/slices/measurementSlice.ts
    630 apps/viewer/src/store/slices/modelSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
-  1317 apps/viewer/src/store/slices/scheduleSlice.ts
+   599 apps/viewer/src/store/slices/scheduleSlice.ts
    531 apps/viewer/src/store/slices/scriptSlice.ts
    498 apps/viewer/src/store/slices/sectionSlice.ts
    571 apps/viewer/src/store/slices/sheetSlice.ts

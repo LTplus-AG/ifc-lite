@@ -217,12 +217,11 @@ export class IfcLiteBridge {
     this.ifcApi = null;
   }
 
-  /** Lazily load `@ifc-lite/wasm/extras`; replays on `init()` if called before init, no-ops after `dispose()`. */
+  /** Lazily load `@ifc-lite/wasm/extras`, even before `init()`. No-op after `dispose()`. */
   ensureExtras(): Promise<void> {
     if (this.explicitlyDisposed) return Promise.resolve();
     this.extrasRequested = true;
-    if (this.ifcApi || this.lifetime.state.kind === 'initializing') return ensureWasmExtras();
-    return Promise.resolve();
+    return ensureWasmExtras();
   }
 
   /**

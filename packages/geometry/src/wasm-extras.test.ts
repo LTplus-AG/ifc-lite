@@ -56,26 +56,18 @@ describe('IfcLiteBridge / GeometryProcessor ensureExtras lifecycle', () => {
     expect(initExtrasMock).toHaveBeenCalledTimes(1);
   });
 
-  it('caches pre-init ensureExtras() and replays it when init() runs', async () => {
-    const bridge = new IfcLiteBridge();
-    expect(typeof bridge.ensureExtras).toBe('function');
-
-    await bridge.ensureExtras();
-    expect(initExtrasMock).toHaveBeenCalledTimes(0);
-
-    await bridge.init();
-    expect(initMock).toHaveBeenCalledTimes(1);
+  it('loads extras before GeometryProcessor.init() is called (#12992)', async () => {
+    using processor = new GeometryProcessor({ preferNative: false });
+    await processor.ensureExtras();
     expect(initExtrasMock).toHaveBeenCalledTimes(1);
-
-    bridge.dispose();
+    expect(initMock).not.toHaveBeenCalled();
   });
 
-  it('retries a pre-init extras request after initialization fails (#12992)', async () => {
+  it('reports a pre-init extras failure and retries it during init() (#12992)', async () => {
     const bridge = new IfcLiteBridge();
     initExtrasMock.mockRejectedValueOnce(new Error('extras unavailable'));
     try {
-      await bridge.ensureExtras();
-      await expect(bridge.init()).rejects.toThrow('extras unavailable');
+      await expect(bridge.ensureExtras()).rejects.toThrow('extras unavailable');
       await bridge.init();
       expect(initExtrasMock).toHaveBeenCalledTimes(2);
     } finally {
@@ -89,9 +81,9 @@ describe('IfcLiteBridge / GeometryProcessor ensureExtras lifecycle', () => {
     try {
       await expect(bridge.init()).rejects.toThrow('core unavailable');
       await bridge.ensureExtras();
-      expect(initExtrasMock).not.toHaveBeenCalled();
-      await bridge.init();
       expect(initExtrasMock).toHaveBeenCalledTimes(1);
+      await bridge.init();
+      expect(initExtrasMock).toHaveBeenCalledTimes(2);
     } finally {
       bridge.dispose();
     }
@@ -113,19 +105,5 @@ describe('IfcLiteBridge / GeometryProcessor ensureExtras lifecycle', () => {
     releaseInit();
     await pendingInit;
     bridge.dispose();
-  });
-
-  it('skips loading extras when GeometryProcessor.init() is stubbed without initializing the bridge', async () => {
-    const processor = new GeometryProcessor({ preferNative: false });
-    expect(typeof processor.ensureExtras).toBe('function');
-    const initSpy = vi.spyOn(processor, 'init').mockResolvedValue(undefined);
-    try {
-      await processor.init();
-      await processor.ensureExtras();
-      expect(initExtrasMock).toHaveBeenCalledTimes(0);
-    } finally {
-      initSpy.mockRestore();
-      processor.dispose();
-    }
   });
 });

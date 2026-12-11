@@ -17,7 +17,7 @@
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './is-main-entry.mjs';
 import { parseClassMembers, parseTopLevelDecls } from './wasm-dts-scanner.mjs';
@@ -215,6 +215,10 @@ ${clsDecls}
 }
 
 export function stitchWasmExtras({ pkgDir, extrasDir }) {
+  const core = resolve(pkgDir);
+  if (basename(core) !== 'pkg' || resolve(extrasDir) !== resolve(core, '../pkg-extras')) {
+    throw new Error('Expected sibling pkg and pkg-extras directories for WASM stitching');
+  }
   const coreDtsPath = join(pkgDir, 'ifc-lite.d.ts');
   const coreJsPath = join(pkgDir, 'ifc-lite.js');
   const extrasDtsPath = join(extrasDir, 'ifc-lite-extras.d.ts');

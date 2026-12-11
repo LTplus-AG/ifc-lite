@@ -59,7 +59,7 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
   write('package/' + extras + '_bg.wasm', wasm);
   write('package/' + snippet, snippetJs);
   execFileSync('tar', ['-czf', 'fixture.tgz', 'package'], { cwd: root });
-  const archive = readFileSync(join(root, 'fixture.tgz'));
+  let archive = readFileSync(join(root, 'fixture.tgz'));
 
   mkdirSync(join(root, 'scripts/lib'), { recursive: true });
   cpSync(join(scripts, 'fetch-prebuilt-wasm.mjs'), join(root, 'scripts/fetch-prebuilt-wasm.mjs'));
@@ -93,6 +93,7 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
       npm_config_registry: 'http://127.0.0.1:' + registry.address().port,
       npm_config_cache: join(root, 'npm-cache'),
       npm_config_fetch_retries: '0',
+      npm_config_offline: 'false',
     },
     timeout: 20_000,
   };
@@ -115,4 +116,21 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
     env: { ...options.env, npm_config_offline: 'true', npm_config_cache: join(root, 'empty-npm-cache') },
   });
   assert.equal(downloads, previousDownloads, 'complete runtime must avoid downloading again');
+
+  // A forced refresh must validate the tarball before replacing a working pair.
+  for (const binary of [extras + '_bg.wasm', 'pkg-core/ifc-lite_bg.wasm']) {
+    write('package/' + extras + '_bg.wasm', wasm);
+    write('package/pkg-core/ifc-lite.js', coreJs);
+    write('package/pkg-core/ifc-lite_bg.wasm', wasm);
+    write('package/' + core + '.js', coreJs + 'export const replacement = true;\n');
+    write('package/' + binary, '');
+    execFileSync('tar', ['-czf', 'fixture.tgz', 'package'], { cwd: root });
+    archive = readFileSync(join(root, 'fixture.tgz'));
+    await assert.rejects(run(process.execPath, [...args, '--force'], {
+      ...options,
+      env: { ...options.env, npm_config_cache: join(root, binary.split('/')[0] + '-npm-cache') },
+    }), { stderr: /empty runtime asset: \S+_bg\.wasm/ });
+    assert.equal(readFileSync(join(root, 'packages/wasm', core + '.js'), 'utf8'), coreJs);
+    assert.deepEqual(readFileSync(join(root, 'packages/wasm', extras + '_bg.wasm')), wasm);
+  }
 });

@@ -81,6 +81,7 @@
       ],
       "env": [
         "BUILD_CORE",
+        "IFC_LITE_REQUIRE_FRESH_WASM",
         "VITE_RETAINED_GEOMETRY",
         "IFCLITE_RETAINED_ENGINE",
         "VERCEL",

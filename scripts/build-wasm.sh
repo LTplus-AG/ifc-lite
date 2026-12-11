@@ -70,7 +70,14 @@ has_stitched_runtime() {
     grep -q '^export function initExtras(' "$EXPECTED_JS" &&
     grep -q '^export const ENGINE_BINARY_URL = null;' "$EXPECTED_JS" &&
     node --input-type=module - <<'JS'
-import { wasmRuntimeAssets } from './scripts/lib/wasm-runtime-assets.mjs';
+let wasmRuntimeAssets;
+try {
+  ({ wasmRuntimeAssets } = await import('./scripts/lib/wasm-runtime-assets.mjs'));
+} catch (error) {
+  if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+  console.error('Cannot validate the on-disk WASM runtime. Run pnpm install to install the runtime validator dependencies.');
+  process.exit(2);
+}
 try {
   wasmRuntimeAssets('packages/wasm/pkg');
   wasmRuntimeAssets('packages/wasm/pkg-extras', { stem: 'ifc-lite-extras' });
@@ -81,10 +88,14 @@ try {
 JS
 }
 
+requires_fresh_build() {
+  [ "${IFC_LITE_REQUIRE_FRESH_WASM:-}" = "1" ] || [ "${BUILD_CORE:-}" = "1" ]
+}
+
 # Local builds can reuse a complete pair through toolchain or build failures.
 # CI and release builds must produce fresh outputs.
 build_failed() {
-  if [ -z "${CI:-}" ] && has_stitched_runtime; then
+  if [ -z "${CI:-}" ] && ! requires_fresh_build && has_stitched_runtime; then
     echo "⚠️  $1 failed — using the previous WASM runtime at $EXPECTED_WASM."
     echo "   Re-run the build or fetch compatible prebuilt artifacts with: pnpm build:wasm:fetch --force"
     exit 0
@@ -106,6 +117,10 @@ if ! command -v wasm-pack &> /dev/null; then
     WASM_PACK="$CARGO_BIN"
     echo "   Using wasm-pack from cargo bin: $WASM_PACK"
   else
+    if requires_fresh_build; then
+      echo "❌ wasm-pack not found. This build requires fresh WASM output."
+      exit 1
+    fi
     # No wasm-pack. Don't hard-fail the turbo `^build` graph that `typecheck`
     # depends on: succeed when a previously built runtime OR the committed type
     # surface is already on disk. Type-checking works either way; running or
@@ -116,6 +131,8 @@ if ! command -v wasm-pack &> /dev/null; then
       echo "   (To rebuild from Rust sources, install Rust + wasm-pack:"
       echo "    https://rustwasm.github.io/wasm-pack/installer/)"
       exit 0
+    elif [ "$?" -eq 2 ]; then
+      exit 1
     fi
     if [ -e "$EXPECTED_JS" ] || [ -e "$EXPECTED_WASM" ] || [ -e "$EXPECTED_EXTRAS_JS" ] || [ -e "$EXPECTED_EXTRAS_WASM" ]; then
       echo "❌ wasm-pack not found and the on-disk WASM runtime is incomplete."

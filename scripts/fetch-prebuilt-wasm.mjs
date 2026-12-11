@@ -177,10 +177,16 @@ for (const payload of unpublished) {
   console.warn(`Warning: ${tarball} does not publish ${payload.exportKey} yet; ${payload.dir} is not installed. ` +
     'Using it, or bundling a package that imports it (@ifc-lite/geometry, the viewer), needs a source build: pnpm build:wasm.');
 }
-let fetchedParity, runtimeFiles;
+// The optional geometry-core engine ships in tarballs built with BUILD_CORE=1.
+const fetchedCore = join(extractDir, 'package/pkg-core');
+const geometryCoreOutput = 'packages/wasm/pkg-core';
+let fetchedParity, runtimeFiles, geometryCoreAssets;
 const fetchedPayloads = [];
 try {
   runtimeFiles = wasmRuntimeAssets(pkgDir);
+  if (existsSync(join(fetchedCore, 'ifc-lite_bg.wasm'))) {
+    geometryCoreAssets = wasmRuntimeAssets(fetchedCore);
+  }
   fetchedParity = parityAgainstCommittedDts(readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8'));
   for (const payload of fetchable) {
     const source = join(extractDir, 'package', payload.dir);
@@ -207,6 +213,9 @@ if (fetchedParity.missing.length > 0) {
 
 try {
   assertWasmRuntimeDestinations(rootDir, runtimeFiles);
+  if (geometryCoreAssets) {
+    assertWasmRuntimeDestinations(rootDir, geometryCoreAssets, { output: geometryCoreOutput });
+  }
   for (const fetched of fetchedPayloads) {
     assertWasmRuntimeDestinations(rootDir, fetched.assets, fetched.payload.destination);
   }
@@ -224,15 +233,9 @@ for (const name of runtimeFiles) {
   copyFileSync(join(pkgDir, name), join(wasmOut, name));
 }
 
-// The geometry-core engine (`@ifc-lite/wasm/core`) ships only in released
-// tarballs that were built with BUILD_CORE=1. Install it when present so an
-// alias to the core entry works without a Rust toolchain too.
-const fetchedCore = join(extractDir, 'package/pkg-core');
-if (existsSync(join(fetchedCore, 'ifc-lite_bg.wasm'))) {
-  const coreOut = join(rootDir, 'packages/wasm/pkg-core');
-  const coreAssets = wasmRuntimeAssets(fetchedCore);
-  assertWasmRuntimeDestinations(rootDir, coreAssets, { output: 'packages/wasm/pkg-core' });
-  for (const name of coreAssets) {
+if (geometryCoreAssets) {
+  const coreOut = join(rootDir, geometryCoreOutput);
+  for (const name of geometryCoreAssets) {
     mkdirSync(dirname(join(coreOut, name)), { recursive: true });
     copyFileSync(join(fetchedCore, name), join(coreOut, name));
   }

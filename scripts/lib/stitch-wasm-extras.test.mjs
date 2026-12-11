@@ -11,7 +11,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -76,6 +76,20 @@ test('CLI stitches core + extras with full export parity and rejects double-stit
       'stitched pkg/ifc-lite.js must not embed the forbidden startup signature ifc-lite-extras_bg',
     );
     assert.throws(() => runStitchCli(pkgDir, extrasDir), /already stitched/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('#12992 the CLI rejects an extras directory its generated bridge could not load', () => {
+  const { root, pkgDir, extrasDir } = createFixture();
+  try {
+    const misplaced = join(root, 'extras');
+    renameSync(extrasDir, misplaced);
+    assert.throws(() => runStitchCli(pkgDir, misplaced), /Expected sibling pkg and pkg-extras directories/);
+    renameSync(misplaced, extrasDir);
+    // The rejected attempt left the core files available for a valid stitch.
+    runStitchCli(pkgDir, extrasDir);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

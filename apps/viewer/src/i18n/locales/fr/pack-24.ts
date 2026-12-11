@@ -75,7 +75,7 @@ export const pack24Fr = {
   "mcp.playgroundChat.failedToReadFile": "Échec de la lecture de {name} : {error}",
   "mcp.playgroundChat.requestFailed": "— échec de la requête —",
   "mcp.mcpLanding.documentTitle": "@ifc-lite/mcp — pilotez un IFC depuis n'importe quel LLM",
-  "mcp.mcpLanding.brand": "ifc-lite",
+  "mcp.mcpLanding.brand": "IFClite",
   "mcp.mcpLanding.navBadge": "/ mcp · {version}",
   "mcp.mcpLanding.navViewer": "Visionneuse",
   "mcp.mcpLanding.navInstall": "Installer",

@@ -361,7 +361,7 @@ describe('product links and outside services off have no other door', () => {
     it(`the info-dialog MCP action follows product links (#10176): ${productLinks}`, () => {
       resetFeaturesForTest({ default: 'all', disable: productLinks ? [] : ['help.product-links'] });
       render(<KeyboardShortcutsDialog open onClose={() => {}} />);
-      assert.equal(document.querySelectorAll('button[aria-label^="Open ifc-lite MCP"]').length, productLinks ? 1 : 0);
+      assert.equal(document.querySelectorAll('button[aria-label^="Open IFClite MCP"]').length, productLinks ? 1 : 0);
     });
   }
 

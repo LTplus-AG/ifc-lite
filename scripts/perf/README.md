@@ -202,9 +202,12 @@ at `-Oz`) while keeping cold-load parsing/meshing/overlays in `pkg/ifc-lite_bg.w
 the core diagnostics path with exhaustive direct `js_sys::Object` serializers
 (`js_serialize.rs`), and stitching a transparent lazy bridge into
 `pkg/ifc-lite.{js,d.ts}` (`scripts/lib/stitch-wasm-extras.mjs`) cuts the cold-load
-WASM binary by more than half while keeping the same exported symbols, `#1196/#2527`
-panic-location telemetry, default std sort algorithms (no `optimize_for_size`),
-and byte-identical mesh output.
+WASM binary by more than half while preserving high-level JavaScript entry
+points, `#1196/#2527` panic-location telemetry, default std sort algorithms
+(no `optimize_for_size`), and byte-identical mesh output. Browser callers must
+await `initExtras()` before calling extras-backed entry points. The default
+initializer returns core WASM exports. Raw extras exports come from the
+secondary module.
 
 ## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
 

@@ -4,14 +4,15 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { initMock, initExtrasMock, freeMock } = vi.hoisted(() => ({
+const { initMock, initExtrasMock, freeMock, readNodeWasmBytesMock } = vi.hoisted(() => ({
   initMock: vi.fn<() => Promise<void>>(async () => undefined),
-  initExtrasMock: vi.fn<() => Promise<void>>(async () => undefined),
+  initExtrasMock: vi.fn<(input?: unknown) => Promise<void>>(async () => undefined),
   freeMock: vi.fn<() => void>(),
+  readNodeWasmBytesMock: vi.fn(async () => new Uint8Array([0, 0x61, 0x73, 0x6d])),
 }));
 
 vi.mock('./node-wasm-bytes.js', () => ({
-  readNodeWasmBytes: async () => new Uint8Array([0, 0x61, 0x73, 0x6d]),
+  readNodeWasmBytes: readNodeWasmBytesMock,
 }));
 
 vi.mock('@ifc-lite/wasm', () => {
@@ -33,12 +34,27 @@ vi.mock('@ifc-lite/wasm', () => {
 });
 
 import { GeometryProcessor, IfcLiteBridge } from './index.js';
+import { ensureWasmExtras } from './wasm-extras.js';
 
 describe('IfcLiteBridge / GeometryProcessor ensureExtras lifecycle', () => {
   beforeEach(() => {
     initMock.mockReset().mockResolvedValue(undefined);
     initExtrasMock.mockReset().mockResolvedValue(undefined);
     freeMock.mockReset();
+    readNodeWasmBytesMock.mockClear();
+  });
+
+  it('delegates default extras loading and forwards explicit inputs (#12992)', async () => {
+    const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d]);
+    const explicit = { module_or_path: bytes };
+    await ensureWasmExtras();
+    await ensureWasmExtras();
+    await ensureWasmExtras(bytes);
+    await ensureWasmExtras(explicit);
+
+    expect(readNodeWasmBytesMock).not.toHaveBeenCalled();
+    expect(initExtrasMock.mock.calls).toEqual([[undefined], [undefined], [explicit], [explicit]]);
+    expect(initExtrasMock.mock.calls[3]?.[0]).toBe(explicit);
   });
 
   it('loads extras after init() and no-ops after dispose()', async () => {

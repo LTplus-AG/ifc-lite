@@ -131,6 +131,7 @@ test('browser-mode proxies survive JS introspection without loading extras, enfo
       assert.throws(() => mod.ClashSession(), TypeError);
       assert.throws(() => mod.ClashSession.call(null, 'cold'), TypeError);
       const BoundSession = mod.ClashSession.bind(null, 'bound');
+      Object.freeze(mod.ClashSession);
 
       // Real call before initExtras gives actionable error.
       assert.throws(() => mod.union2d(1, 2), /await initExtras\(\)/);
@@ -142,11 +143,13 @@ test('browser-mode proxies survive JS introspection without loading extras, enfo
 
       // Concurrent initExtras(urlA) failing chains cleanly into urlB without racing.
       const extrasMod = await import(pathToFileURL(join(extrasDir, 'ifc-lite-extras.js')).href);
+      Object.freeze(extrasMod.ClashSession);
       const pFail = mod.initExtras({ module_or_path: 'http://example.invalid/a.wasm' });
       const pFallback = mod.initExtras({ module_or_path: 'http://example.invalid/b.wasm' });
       await assert.rejects(() => pFail, /transient-fetch/);
       await pFallback;
       assert.equal(extrasMod.lastInitArg?.module_or_path, 'http://example.invalid/b.wasm');
+      assert.equal(mod.ClashSession.prototype, extrasMod.ClashSession.prototype);
 
       const api = new mod.IfcAPI();
       assert.equal(mod.union2d(4, 5), 9);
@@ -229,13 +232,16 @@ test('delegates sync + custom-thenable async methods and frees temporary extras 
   }
 });
 
-test('observes rejected promise inputs without unhandledRejection, blocks sync fallback during pending initExtras, and prevents initSync overwrite', async () => {
+test('concurrent initSync success wins over a pending load', () => checkInitRace(false));
+test('concurrent initSync startup failure leaves pending async init usable', () => checkInitRace(true));
+
+async function checkInitRace(syncStartupFails) {
   const { root, pkgDir, extrasDir } = createFixture();
   try {
     // Realistic wasm-bindgen extras glue with __wbg_load / __wbg_finalize_init and initSync.
     writeFileSync(
       join(extrasDir, 'ifc-lite-extras.js'),
-      `let wasm;
+      `let wasmModule, wasmInstance, wasm;
 export let initOnceEntered = 0;
 export let loadCalls = 0;
 export let finalizeCalls = 0;
@@ -249,28 +255,33 @@ async function __wbg_load(input) {
   loadCalls++;
   notifyLoadEntered();
   await loadGate;
-  return { instance: { id: ++lastInstanceId }, module: {} };
+  return { instance: { exports: { id: ++lastInstanceId, __wbindgen_start() {} } }, module: {} };
 }
-function __wbg_finalize_init(instance) {
-  finalizeCalls++;
-  wasm = instance;
-  return wasm;
+function __wbg_finalize_init(instance, module) {
+    wasmInstance = instance;
+    wasm = instance.exports;
+    wasmModule = module;
+    finalizeCalls++;
+    wasm.__wbindgen_start();
+    return wasm;
 }
 export class IfcAPI { free() {} }
 export class ClashSession {
   constructor(tag) { this.tag = tag; this.instance = wasm; }
 }
 export function union2d(a, b) { return a + b; }
-export function initSync() {
-  if (wasm !== undefined) return wasm;
-  return __wbg_finalize_init({ id: ++lastInstanceId }, {});
+export function initSync(fail = false) {
+    if (wasm !== undefined) return wasm;
+    return __wbg_finalize_init({ exports: {
+      id: ++lastInstanceId,
+      __wbindgen_start() { if (fail) throw new Error('startup trap'); },
+    } }, {});
 }
 async function __wbg_init_once(module_or_path) {
-  initOnceEntered++;
-  const imports = {};
-  const { instance, module } = await __wbg_load(await module_or_path, imports);
-
-    return __wbg_finalize_init(instance, module);
+    initOnceEntered++;
+    const imports = {};
+    const { instance, module } = await __wbg_load(await module_or_path, imports);
+${syncStartupFails ? '' : '\n'}    return __wbg_finalize_init(instance, module);
 }
 export default async function __wbg_init(arg) {
   if (wasm !== undefined) return wasm;
@@ -307,14 +318,17 @@ export default async function __wbg_init(arg) {
       });
 
       // 4) Simulate a direct @ifc-lite/wasm/extras caller running initSync() while __wbg_init_once awaits __wbg_load.
-      const syncInstance = extrasMod.initSync();
-      const directSession = new extrasMod.ClashSession('direct');
+      if (syncStartupFails) {
+        assert.throws(() => extrasMod.initSync(true), /startup trap/);
+        assert.equal(new extrasMod.ClashSession('after trap').instance, undefined);
+      }
+      const syncInstance = syncStartupFails ? null : extrasMod.initSync();
       extrasMod.releaseLoad();
       await Promise.all([pending, dedupWhilePending]);
-      assert.equal(extrasMod.finalizeCalls, 1, '__wbg_init_once must not overwrite the wasm instance published by direct initSync()');
-      assert.equal(directSession.instance, syncInstance);
       const afterSession = new mod.ClashSession('after');
-      assert.equal(afterSession.instance, syncInstance);
+      assert.equal(extrasMod.finalizeCalls, syncStartupFails ? 2 : 1);
+      assert.equal(afterSession.instance.id, syncStartupFails ? 2 : 1);
+      assert.equal(afterSession.instance, syncInstance ?? extrasMod.initSync());
 
       // 5) Once initialized (__extrasMod !== null), a rejected promise input takes the early return path
       //    and must also be observed synchronously without triggering unhandledRejection.
@@ -327,4 +341,4 @@ export default async function __wbg_init(arg) {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}

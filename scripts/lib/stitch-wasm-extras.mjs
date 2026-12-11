@@ -139,7 +139,11 @@ function __requireExtras(name) {
   throw new Error(\`@ifc-lite/wasm extras module not initialized; await initExtras() before using \${name}.\`);
 }
 function __wrapExtrasClass(name) {
-  const target = function() {};
+  const earlyPrototype = {};
+  // A bound function is constructable without an own prototype slot.
+  const target = (function() {}).bind(null);
+  delete target.name;
+  delete target.length;
   const wrapper = new Proxy(target, {
     apply() { throw new TypeError(\`Class constructor \${name} cannot be invoked without 'new'\`); },
     construct(t, args, newTarget) {
@@ -148,7 +152,7 @@ function __wrapExtrasClass(name) {
       const instance = new cls(...args);
       if (prototype && (typeof prototype === 'object' || typeof prototype === 'function')) {
         // A subclass declared before init extends the placeholder prototype.
-        Object.setPrototypeOf(t.prototype, cls.prototype);
+        Object.setPrototypeOf(earlyPrototype, cls.prototype);
         Object.setPrototypeOf(instance, prototype);
       }
       return instance;
@@ -160,7 +164,7 @@ function __wrapExtrasClass(name) {
           return Function.prototype[Symbol.hasInstance].call(this, inst);
         };
       }
-      if (prop === 'prototype') return __extrasMod ? __extrasMod[name].prototype : t.prototype;
+      if (prop === 'prototype') return __extrasMod ? __extrasMod[name].prototype : earlyPrototype;
       if (prop === 'name') return name;
       if (__extrasMod === null) {
         if (prop === 'then' || prop === '$$typeof' || prop === '__esModule' || typeof prop === 'symbol') {
@@ -175,7 +179,6 @@ function __wrapExtrasClass(name) {
       const cls = __requireExtras(name)[name];
       return Reflect.get(cls, prop, cls);
     },
-    getPrototypeOf() { return __extrasMod ? Object.getPrototypeOf(__extrasMod[name]) : Function.prototype; },
   });
   return wrapper;
 }
@@ -214,6 +217,37 @@ ${clsDecls}
 `;
 }
 
+function guardExtrasInitialization(js) {
+  if (!js.includes('__wbg_finalize_init(')) return js;
+  const finalize = /^function __wbg_finalize_init\(instance, module\) \{\n((?:[ \t].*\n)*)    wasm\.__wbindgen_start\(\);\n    return wasm;\n\}/gm;
+  const resume = /(^[ \t]*const \{ instance, module \} = await __wbg_load\(await module_or_path, imports\);)(?:[ \t]*\r?\n)+([ \t]*)(return __wbg_finalize_init\(instance, module\);)/gm;
+  const fastPath = /^([ \t]*)if \(wasm !== undefined\) return wasm;$/gm;
+  if ([...js.matchAll(finalize)].length !== 1 || [...js.matchAll(resume)].length !== 1 ||
+      [...js.matchAll(fastPath)].length !== 2) {
+    throw new Error(
+      'Unexpected wasm-bindgen __wbg_init_once finalize shape in pkg-extras/ifc-lite-extras.js; update stitch-wasm-extras.mjs guard.',
+    );
+  }
+  // The generated startup needs the exports during __wbindgen_start, but only
+  // a successfully started instance should win over a pending async load.
+  return js.replace(finalize, (_, setup) => {
+    const resets = (setup.match(/^    cached\w+ = null;$/gm) ?? []).map((line) => `    ${line}\n`).join('');
+    return `let __ifcLiteExtrasInitialized = false;
+function __wbg_finalize_init(instance, module) {
+    if (wasm !== undefined) throw new Error('WASM extras startup is in progress');
+${setup}    try {
+        wasm.__wbindgen_start();
+    } catch (error) {
+        wasmInstance = wasm = wasmModule = undefined;
+${resets}        throw error;
+    }
+    __ifcLiteExtrasInitialized = true;
+    return wasm;
+}`;
+  }).replace(fastPath, '$1if (__ifcLiteExtrasInitialized) return wasm;')
+    .replace(resume, '$1\n$2if (__ifcLiteExtrasInitialized) return wasm;\n$2$3');
+}
+
 export function stitchWasmExtras({ pkgDir, extrasDir }) {
   const core = resolve(pkgDir);
   if (basename(core) !== 'pkg' || resolve(extrasDir) !== resolve(core, '../pkg-extras')) {
@@ -233,18 +267,7 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
     throw new Error('pkg/ifc-lite.{js,d.ts} already stitched; rebuild pkg before stitching again.');
   }
 
-  // Prevent an async __wbg_init_once from overwriting a wasm instance published by a concurrent direct initSync().
-  const finalizeAnchor =
-    'const { instance, module } = await __wbg_load(await module_or_path, imports);\n\n    return __wbg_finalize_init(instance, module);';
-  const finalizeGuarded =
-    'const { instance, module } = await __wbg_load(await module_or_path, imports);\n\n    if (wasm !== undefined) return wasm;\n    return __wbg_finalize_init(instance, module);';
-  if (extrasJs.includes(finalizeAnchor)) {
-    writeFileSync(extrasJsPath, extrasJs.replace(finalizeAnchor, finalizeGuarded));
-  } else if (extrasJs.includes('__wbg_finalize_init(') && !extrasJs.includes(finalizeGuarded)) {
-    throw new Error(
-      'Unexpected wasm-bindgen __wbg_init_once finalize shape in pkg-extras/ifc-lite-extras.js; update stitch-wasm-extras.mjs guard.',
-    );
-  }
+  const guardedExtrasJs = guardExtrasInitialization(extrasJs);
 
   const coreInfo = parseTopLevelDecls(coreDts);
   const extrasInfo = parseTopLevelDecls(extrasDts);
@@ -317,6 +340,7 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
     );
   }
 
+  if (guardedExtrasJs !== extrasJs) writeFileSync(extrasJsPath, guardedExtrasJs);
   writeFileSync(coreDtsPath, mergedDts);
   writeFileSync(coreJsPath, mergedJs);
 

@@ -84,8 +84,7 @@ export interface DemeshExportResult {
 export class DemeshSession {
   private readonly source: Uint8Array;
   private readonly options: DemeshSessionOptions;
-  private gp: GeometryProcessor | null = null;
-  private ownsGp = false;
+  private ownedProcessor: GeometryProcessor | null = null;
   private generation = 0;
   private meshes: MeshData[] | null = null;
   private originShift: { x: number; y: number; z: number };
@@ -274,10 +273,9 @@ export class DemeshSession {
 
   /** Release the session's own GeometryProcessor (a shared one is untouched). */
   destroy(): void {
-    const owned = this.ownsGp ? this.gp : null;
+    const owned = this.ownedProcessor;
     this.generation++;
-    this.gp = null;
-    this.ownsGp = false;
+    this.ownedProcessor = null;
     this.gpPromise = null;
     this.meshes = null;
     this.meshesPromise = null;
@@ -296,10 +294,13 @@ export class DemeshSession {
     if (!this.gpPromise) {
       const generation = this.generation;
       const shared = this.options.geometryProcessor;
-      const gp = shared ?? new GeometryProcessor();
-      // Track before either await so destroy() can release an owned processor.
-      this.gp = gp;
-      this.ownsGp = !shared;
+      let gp = shared;
+      if (!gp) {
+        const owned = new GeometryProcessor();
+        // Hand ownership to destroy() before initialization can suspend.
+        this.ownedProcessor = owned;
+        gp = owned;
+      }
       const pending = (async () => {
         try {
           if (!shared) {
@@ -310,10 +311,9 @@ export class DemeshSession {
           this.checkGeneration(generation);
           return gp;
         } catch (err) {
-          if (this.generation === generation) {
-            this.gp = null;
-            this.ownsGp = false;
-            if (!shared) gp.dispose();
+          if (!shared && this.generation === generation) {
+            this.ownedProcessor = null;
+            gp.dispose();
           }
           throw err;
         }

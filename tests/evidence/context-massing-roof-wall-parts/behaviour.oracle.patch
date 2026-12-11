@@ -1,0 +1,11 @@
+--- a/rust/context/src/massing.rs
++++ b/rust/context/src/massing.rs
+@@ -281,7 +281,7 @@
+     for [a, b, c] in &cap_tris {
+         indices.extend_from_slice(&[roof_base + *a as u32, roof_base + *b as u32, roof_base + *c as u32]);
+     }
+-    let roof_count = 0;
++    let roof_count = indices.len() as u32 - roof_first;
+ 
+     // Outward walls for exterior (CCW) and interior holes (CW), plus floor cap (-Z).
+     let wall_first = indices.len() as u32;

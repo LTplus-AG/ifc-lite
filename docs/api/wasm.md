@@ -264,7 +264,7 @@ instance for another model. JavaScript input arrays remain usable after
 
 #### Export
 
-Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`.
+Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`. Exporters live in the lazy `@ifc-lite/wasm/extras` bundle. Call `await initExtras()` once before invoking them. On Node.js 20.19+/22.12+ synchronous initialization on first use also works when `require(esm)` is enabled and the package files are installed on disk.
 
 ```typescript
 exportGlb(content, includeMetadata, hidden, isolated, hiddenTypesCsv, lit?, emissive?): Uint8Array;
@@ -288,6 +288,10 @@ exportDfjson(content, name): string;  // Dragonfly DFJSON text, not bytes
 
 **Example:**
 ```typescript
+import { initExtras } from '@ifc-lite/wasm';
+
+await initExtras();
+
 // isolated = undefined: no isolation filter. An empty Uint32Array exports nothing.
 const obj = api.exportObj(ifcContent, true, new Uint32Array(), undefined);
 const hbjson = api.exportHbjson(ifcContent, 'my_model');
@@ -501,9 +505,10 @@ Free functions beside the 2D operations below: `clashIntersectionSolid(positions
 - `takeChunkFloats(): Float64Array`: consumes and clears the companion float payload staged by the preceding `runChunk` call (**single-consumption**: each hit occupies 11 doubles `[distance, depthFloorOrNaN, px, py, pz, minX, minY, minZ, maxX, maxY, maxZ]`; calling a second time before the next `runChunk` returns an empty `Float64Array`).
 
 ```typescript
-import init, { ClashChunkWorker } from '@ifc-lite/wasm';
+import init, { ClashChunkWorker, initExtras } from '@ifc-lite/wasm';
 
 await init();
+await initExtras();
 const worker = new ClashChunkWorker(24 * 1024 * 1024);
 try {
   const pos = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]);
@@ -793,7 +798,10 @@ The auxiliary events (`entity-index`, `styles`, `prepass-columns`, `global-key-p
 WASM functions surface failures as standard JavaScript `Error` objects (a Rust `Result::Err` is mapped across the boundary). Wrap calls that can fail:
 
 ```typescript
+import { initExtras } from '@ifc-lite/wasm';
+
 try {
+  await initExtras();
   const glb = api.exportGlb(content, true, new Uint32Array(), undefined, '');
 } catch (error) {
   if (error instanceof Error) {

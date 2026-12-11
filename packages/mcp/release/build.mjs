@@ -67,7 +67,12 @@ function pruneStage(dir) {
  * The wasm runtimes, gitignored and built by scripts/build-wasm.sh: the core
  * one, plus those @ifc-lite/wasm/diff and /rhino load. Without them no model loads.
  */
-const WASM = [join('pkg', 'ifc-lite_bg.wasm'), join('pkg-diff', 'ifc-lite-diff_bg.wasm'), join('pkg-rhino', 'ifc-lite-rhino_bg.wasm')];
+const WASM = [
+  join('pkg', 'ifc-lite_bg.wasm'),
+  join('pkg-extras', 'ifc-lite-extras_bg.wasm'),
+  join('pkg-diff', 'ifc-lite-diff_bg.wasm'),
+  join('pkg-rhino', 'ifc-lite-rhino_bg.wasm'),
+];
 
 /**
  * Every package in a hoisted node_modules: name@version mapped to the folder
@@ -137,8 +142,8 @@ function missingWasm(root) {
 const win = process.platform === 'win32';
 
 /** On Windows pnpm and npx are .cmd shims, which need the shell; quote for it. */
-function run(command, args, cwd) {
-  const r = spawnSync(command, win ? args.map((a) => `"${a}"`) : args, { cwd, stdio: 'inherit', shell: win });
+function run(command, args, cwd, env = process.env) {
+  const r = spawnSync(command, win ? args.map((a) => `"${a}"`) : args, { cwd, env, stdio: 'inherit', shell: win });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`${command} ${args.join(' ')} exited with ${r.status ?? r.signal}`);
 }
@@ -160,7 +165,8 @@ if (!flags['no-bundle']) {
   }
 }
 if (packageEntry) {
-  run('pnpm', ['exec', 'turbo', 'run', 'build', '--force', `--filter=${pkg.name}...`], root);
+  const env = flags['no-bundle'] ? process.env : { ...process.env, IFC_LITE_REQUIRE_FRESH_WASM: '1' };
+  run('pnpm', ['exec', 'turbo', 'run', 'build', '--force', `--filter=${pkg.name}...`], root, env);
 }
 // Direct execution uses the existing dist; the package entry builds it above.
 const { BUNDLE_SERVER_DIR, mcpbManifest, serverJson } = await import('../dist/release/manifests.js');

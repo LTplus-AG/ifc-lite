@@ -16,6 +16,7 @@ export async function exportEnergyArtifact(
   const processor = new GeometryProcessor();
   try {
     await processor.init();
+    await processor.ensureExtras();
     if (format === 'DFJSON') {
       const text = processor.exportDfjson(bytes, name);
       if (text === null) throw new Error('Geometry engine unavailable for DFJSON export.');

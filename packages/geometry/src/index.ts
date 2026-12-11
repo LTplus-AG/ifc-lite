@@ -9,6 +9,7 @@
 
 // IFC-Lite components (recommended - faster)
 export { IfcLiteBridge, type SymbolicRepresentationCollection, type SymbolicPolyline, type SymbolicCircle, type ProfileCollection, type ProfileEntryJs } from './ifc-lite-bridge.js';
+export { ensureWasmExtras } from './wasm-extras.js';
 export type { ExtrusionDefinitions, SweptDiskDescriptions } from './analytic-descriptions.js';
 export { exportRhinoScene, RHINO_SCENE_DEFAULTS, RHINO_UNITS, RHINO_COORDINATES, RHINO_LAYER_SCHEMES, RHINO_PROPERTIES, type RhinoSceneBuffers, type RhinoSceneExportOptions } from './rhino-export.js';
 import { safeUtf8Decode, yieldForPaint } from '@ifc-lite/data';
@@ -289,20 +290,22 @@ export class GeometryProcessor {
     if (this.isNative) {
       // Concurrent and repeated calls share one platform bridge.
       this.platformBridge = await this.nativeLifetime.init();
-    } else {
-      // WASM path
-      if (this.bridge) {
-        try {
-          await this.bridge.init();
-        } catch (err) {
-          // A rotated/missing engine binary after a redeploy (#1363) can't be
-          // recovered by retrying the same hashed URL — signal the host to
-          // reload onto the current deployment. No-op for any other failure.
-          notifyIfWasmAssetUnavailable(err);
-          throw err;
-        }
+    } else if (this.bridge) {
+      try {
+        await this.bridge.init();
+      } catch (err) {
+        // A rotated/missing engine binary after a redeploy (#1363) can't be
+        // recovered by retrying the same hashed URL — signal the host to
+        // reload onto the current deployment. No-op for any other failure.
+        notifyIfWasmAssetUnavailable(err);
+        throw err;
       }
     }
+  }
+
+  /** Load `@ifc-lite/wasm/extras` before calling exporter/analysis methods. */
+  ensureExtras(): Promise<void> {
+    return this.bridge ? this.bridge.ensureExtras() : Promise.resolve();
   }
 
   /**
@@ -1263,10 +1266,7 @@ export class GeometryProcessor {
    * @param name Model identifier / display name
    */
   exportDfjson(buffer: Uint8Array, name: string): string | null {
-    if (!this.bridge || !this.bridge.isInitialized()) {
-      return null;
-    }
-    return this.bridge.exportDfjson(buffer, name);
+    return this.bridge?.isInitialized() ? this.bridge.exportDfjson(buffer, name) : null;
   }
 
   /**

@@ -25,6 +25,9 @@ on:
       - 'scripts/*worker-urls.*'
       - 'scripts/run-build-wasm.mjs'
       - 'scripts/build-wasm.sh'
+      - 'scripts/lib/stitch-wasm-extras.mjs'
+      - 'scripts/lib/wasm-dts-scanner.mjs'
+      - 'scripts/lib/wasm-export-parity.mjs'
       - '.github/actions/setup-docs-api/**'
   workflow_dispatch:
 

@@ -27,8 +27,9 @@ import {
 import { annotationSlab, symbolicAxisRange } from './annotationSlab.js';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { useDrawingRequests } from './useDrawingRequests.js';
+import { waitForDrawingDependency } from './drawingRequestQueue.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
-import { type GeometryResult } from '@ifc-lite/geometry';
+import { ensureWasmExtras, type GeometryResult } from '@ifc-lite/geometry';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
 import { captureDrawingTrueNorth } from '@/lib/drawing/sheet-north-arrow';
 import { placedConstructionProfiles } from '@/lib/model-placement/construction-profiles';
@@ -191,7 +192,7 @@ export function useDrawingGeneration({
   // meshless model still clears the drawing.
   const symbolicPlanPossible = displayOptions.useSymbolicRepresentations && !!ifcDataStore?.source && models.size === 0;
 
-  const computeDrawing = useCallback(async (isRegenerate = false, isCurrent: () => boolean = () => true) => { if (isGeometryHeld(useViewerStore.getState())) return;
+  const computeDrawing = useCallback(async (isRegenerate: boolean, isCurrent: () => boolean, signal: AbortSignal) => { if (isGeometryHeld(useViewerStore.getState())) return;
     // An instanced-only model has no flat meshes but still draws (#10264). A single model whose
     // symbolic representations are on may still draw curve-only IfcAnnotation linework, which
     // needs no mesh (#12725): the annotation check below decides once the symbols are parsed.
@@ -557,8 +558,15 @@ export function useDrawingGeneration({
       // copies the contour data off the WASM heap and frees the handle inline.
       // Undefined when projection is off or the binding isn't in this wasm
       // build → the generator falls back to the TS mesh silhouette.
-      const outlineProvider = projectionOn && typeof meshOutline2dFn === 'function'
-        ? createMeshOutlineProvider(meshOutline2dFn) : undefined;
+      let outlineProvider: ReturnType<typeof createMeshOutlineProvider> | undefined;
+      if (projectionOn && typeof meshOutline2dFn === 'function') {
+        const extrasOk = await waitForDrawingDependency(ensureWasmExtras().then(() => true), signal).catch((error: unknown) => {
+          console.warn('[useDrawingGeneration] WASM extras unavailable; using TS silhouette fallback:', error);
+          return false;
+        });
+        if (!isCurrent()) return;
+        if (extrasOk) outlineProvider = createMeshOutlineProvider(meshOutline2dFn);
+      }
 
       // GPU-instanced occurrences are cut like flat geometry, one entity (or
       // one bounded read-back group) at a time; they were missing before.
@@ -590,15 +598,11 @@ export function useDrawingGeneration({
         // Get entity IDs that actually appear in the section cut (these are being cut by the plane)
         const cutEntityIds = new Set<number>();
         for (const line of result.lines) {
-          if (line.entityId !== undefined) {
-            cutEntityIds.add(line.entityId);
-          }
+          if (line.entityId !== undefined) cutEntityIds.add(line.entityId);
         }
         // Also check cut polygons for entity IDs
         for (const poly of result.cutPolygons ?? []) {
-          if ((poly as { entityId?: number }).entityId !== undefined) {
-            cutEntityIds.add((poly as { entityId?: number }).entityId!);
-          }
+          if ((poly as { entityId?: number }).entityId !== undefined) cutEntityIds.add((poly as { entityId?: number }).entityId!);
         }
 
         const orientedSymbolicLines = orientSymbolicDrawingLines(

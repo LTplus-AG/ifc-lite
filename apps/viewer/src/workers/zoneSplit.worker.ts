@@ -30,6 +30,7 @@
 
 import { isDedicatedWorkerScope, postWorkerMessage } from './workerScope.js';
 import init, * as IfcWasm from '@ifc-lite/wasm';
+import { ensureWasmExtras } from '@ifc-lite/geometry';
 import {
   splitElementByZones,
   SPLIT_SUM_TOLERANCE_REL,
@@ -131,7 +132,7 @@ if (isDedicatedWorkerScope()) {
     try {
       // The wasm module has to be compiled in THIS realm: a worker shares no
       // instance with the main thread's.
-      await init();
+      await Promise.all([init(), ensureWasmExtras()]);
       const rawSplit: unknown = Reflect.get(IfcWasm, 'splitMeshByZones');
       if (typeof rawSplit !== 'function') throw new Error('this wasm build has no splitMeshByZones');
       const split = rawSplit as SplitMeshByZonesFn;

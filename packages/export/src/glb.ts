@@ -52,12 +52,20 @@ interface GlbJson {
   [key: string]: unknown;
 }
 
+// Public return type keeps `json: any` to preserve v7.x backward compatibility
+// for callers reading arbitrary glTF 2.0 fields (e.g. `json.scenes[0]`).
+// Internal callers in this module use `parseGlbTyped` for structured access.
 type ParsedGlb = {
+  json: any;
+  bin: Uint8Array;
+};
+
+type TypedParsedGlb = {
   json: GlbJson;
   bin: Uint8Array;
 };
 
-export function parseGLB(glb: Uint8Array): ParsedGlb {
+function parseGlbTyped(glb: Uint8Array): TypedParsedGlb {
   if (glb.byteLength < 12) throw new Error('GLB file too small for header');
   const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
   const magic = dv.getUint32(0, true);
@@ -105,6 +113,10 @@ export function parseGLB(glb: Uint8Array): ParsedGlb {
   return { json, bin };
 }
 
+export function parseGLB(glb: Uint8Array): ParsedGlb {
+  return parseGlbTyped(glb);
+}
+
 /**
  * Count the meshes declared in an IFC-Lite-generated GLB. Zero means the export
  * carries no render geometry — a structurally valid but empty GLB. The
@@ -115,9 +127,9 @@ export function parseGLB(glb: Uint8Array): ParsedGlb {
  * the cost is bounded by the metadata size and dwarfed by the meshing it follows.
  */
 export function countGlbMeshes(glb: Uint8Array): number {
-  let json: ParsedGlb['json'];
+  let json: GlbJson;
   try {
-    ({ json } = parseGLB(glb));
+    ({ json } = parseGlbTyped(glb));
   } catch {
     // A malformed / truncated / non-GLB buffer has no countable meshes. Return 0
     // so callers treat it as an empty export (and fail loud) rather than crashing
@@ -143,7 +155,7 @@ function typeComponents(type: string): number {
 }
 
 export function extractGlbMapping(glb: Uint8Array): Record<string, { node: number; mesh: number }> {
-  const { json } = parseGLB(glb);
+  const { json } = parseGlbTyped(glb);
   const out: Record<string, { node: number; mesh: number }> = {};
   const nodes: GlbNode[] = Array.isArray(json?.nodes) ? json.nodes : [];
   for (let i = 0; i < nodes.length; i++) {
@@ -158,7 +170,7 @@ export function extractGlbMapping(glb: Uint8Array): Record<string, { node: numbe
 }
 
 export function parseGLBToMeshData(glb: Uint8Array): MeshData[] {
-  const { json, bin } = parseGLB(glb);
+  const { json, bin } = parseGlbTyped(glb);
   const nodes: GlbNode[] = Array.isArray(json?.nodes) ? json.nodes : [];
   const meshes: GlbMesh[] = Array.isArray(json?.meshes) ? json.meshes : [];
   const accessors: GlbAccessor[] = Array.isArray(json?.accessors) ? json.accessors : [];

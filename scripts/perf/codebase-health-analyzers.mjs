@@ -145,25 +145,28 @@ export function stripRustCfgTest(rawCode) {
         }
       } else break;
     }
-    const isItem = RUST_ITEM_START_RE.test(strippedCode.slice(i));
+    const tail = strippedCode.slice(i);
+    const isItem = RUST_ITEM_START_RE.test(tail);
+    // Semicolon-terminated items (`const` value, `static`, `type`, `use`) may hold `{ ... }` blocks before `;`.
+    const isSemiItem = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|async)\s+)?(?:static|const(?!\s+(?:unsafe\s+)?(?:extern\b|fn\b))|type|use)\b/.test(tail);
     let brace = 0, paren = 0, bracket = 0, angle = 0, sawBrace = false;
     while (i < chars.length) {
       const ch = chars[i];
       if (ch === '{') {
         brace += 1;
-        if (paren === 0 && bracket === 0) sawBrace = true;
+        if (!isSemiItem && paren === 0 && bracket === 0) sawBrace = true;
       } else if (ch === '}') {
         if (brace === 0) break;
-        if (--brace === 0 && sawBrace && paren === 0 && bracket === 0) { chars[i++] = ' '; break; }
+        if (--brace === 0 && !isSemiItem && sawBrace && paren === 0 && bracket === 0) { chars[i++] = ' '; break; }
       } else if (ch === '(') paren += 1;
       else if (ch === ')') paren = Math.max(0, paren - 1);
       else if (ch === '[') bracket += 1;
       else if (ch === ']') bracket = Math.max(0, bracket - 1);
       else if (!isItem && ch === '<' && strippedCode[i + 1] !== '<' && strippedCode[i - 1] !== '<') angle += 1;
       else if (!isItem && ch === '>' && strippedCode[i - 1] !== '-' && strippedCode[i - 1] !== '=') angle = Math.max(0, angle - 1);
-      else if (ch === ';' && !sawBrace && paren === 0 && bracket === 0) {
+      else if (ch === ';' && brace === 0 && !sawBrace && paren === 0 && bracket === 0) {
         chars[i++] = ' '; break;
-      } else if (!isItem && ch === ',' && !sawBrace && paren === 0 && bracket === 0 && angle === 0) {
+      } else if (!isItem && ch === ',' && brace === 0 && !sawBrace && paren === 0 && bracket === 0 && angle === 0) {
         chars[i++] = ' '; break;
       }
       if (ch !== '\n') chars[i] = ' ';

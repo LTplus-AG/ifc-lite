@@ -8,6 +8,7 @@ import {
   findDuplicates, sortClashes, summarizeClashes,
   type Clash, type ClashElement, type ClashResult, type ClashSortBy,
 } from '@ifc-lite/clash';
+import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer, setGlobalRendererRef } from '@/hooks/useBCF';
 import { deriveGroups, getPresortedClashes } from '@/store/slices/clash-result-projection';
@@ -161,25 +162,34 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     }
 
     // On-demand focus: engineering Z-up -> render Y-up placement, instanced miss stays null (no flat fallback),
-    // and federated flat meshes resolve for both shifted global and unshifted local expressIds.
+    // and overlapping local/global ranges resolve by published mesh ID (#13286).
     const prevPlacement = useViewerStore.getState().modelPlacement;
-    const tri = (expressId: number, x0: number) => ({
+    const tri = (expressId: number, x0: number): import('@ifc-lite/geometry').MeshData => ({
       expressId, positions: new Float32Array([x0, 2, 3, x0 + 1, 2, 3, x0, 3, 3]),
       normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1],
     });
+    const meshes = [tri(150, 5), tri(250, 9)];
+    for (const mesh of meshes) applyFederationOffsetToMesh(mesh, 100);
     useViewerStore.setState({
       models: new Map([
-        ['m-placed', { id: 'm-placed', idOffset: 0, maxExpressId: 100, geometryResult: { meshes: [tri(42, 1)] } } as never],
-        ['m-fed-shifted', { id: 'm-fed-shifted', idOffset: 1000, maxExpressId: 500, geometryResult: { meshes: [tri(1042, 5)] } } as never],
-        ['m-fed-local', { id: 'm-fed-local', idOffset: 2000, maxExpressId: 500, geometryResult: { meshes: [tri(42, 9)] } } as never],
+        ['m-placed', { id: 'm-placed', idOffset: 0, maxExpressId: 99, geometryResult: { meshes: [tri(42, 1)] } } as never],
+        ['m-fed', { id: 'm-fed', idOffset: 100, maxExpressId: 500, geometryResult: { meshes } } as never],
       ]),
       modelPlacement: { ...prevPlacement, placements: new Map([['m-placed', { translation: [0, 10, 5], rotation: { angle: 0, pivot: [0, 0, 0] }, locked: false }]]) },
     });
     try {
       assert.deepEqual(Array.from(resolveClashElementOnDemand({ model: 'm-placed', key: 'G42', ref: 42, tag: 'IfcWall' })!.positions.slice(0, 3)), [1, 7, -7]);
       assert.equal(resolveClashElementOnDemand({ model: 'm-placed', key: 'G42:42:inst:0:0', ref: 42, tag: 'IfcWall' }), null);
-      assert.equal(resolveClashElementOnDemand({ model: 'm-fed-shifted', key: 'G1042', ref: 1042, tag: 'IfcWall' })!.positions[0], 5);
-      assert.equal(resolveClashElementOnDemand({ model: 'm-fed-local', key: 'G2042', ref: 2042, tag: 'IfcWall' })!.positions[0], 9);
+      const focus = (ref: number) => resolveClashElementOnDemand({ model: 'm-fed', key: `G${ref}`, ref, tag: 'IfcWall' });
+      assert.equal(focus(250)?.positions[0], 5);
+      assert.equal(focus(350)?.positions[0], 9);
+      assert.equal(focus(150), null);
+      // An unrelated mesh beyond the published range must never reinterpret the whole model.
+      meshes.push(tri(601, 12));
+      assert.equal(focus(250)?.positions[0], 5);
+      // Removing the primary does not renumber the remaining model.
+      useViewerStore.setState({ models: new Map([['m-fed', useViewerStore.getState().models.get('m-fed')!]]) });
+      assert.equal(focus(250)?.positions[0], 5);
     } finally {
       useViewerStore.setState({ models: new Map(), modelPlacement: prevPlacement });
     }

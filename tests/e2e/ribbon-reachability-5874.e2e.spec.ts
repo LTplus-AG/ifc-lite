@@ -13,7 +13,7 @@ const TAB_BUTTON_COUNTS = [
   ['View', 17], // Camera (Orthographic, Views menu, 2x2 zoom/rotate), Display, Site, Structural menu, Interface
   ['Elements', 14], // Selection-first (Isolate/Hide/Frame/Show all + Transparent/Opacity/Reset transparency #13179 + Copy/Actions), Visibility + Tree view menu
   ['Analyze', 19], // Browse panels + 1:1 PANEL_GROUPS shortcuts (incl. BCF Topics in Check, Lists in Quantify, and IDS Studio)
-  ['Author', 8], // Edit (Undo/Redo/Change sets/Changes), Surface, Properties, Customize; Model stays in tab row (#9296)
+  ['Author', 9], // Edit (Undo/Redo/Change sets/Changes), Surface, Properties, Customize (Extensions + Profiles); Model stays in tab row (#9296)
 ] as const;
 
 // A ribbon change edits only its tab's count above; the total follows.

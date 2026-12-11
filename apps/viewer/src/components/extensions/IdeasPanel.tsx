@@ -50,7 +50,7 @@ export function IdeasPanel({ onApprovePlan }: IdeasPanelProps) {
   const host = useExtensionHost();
   const queueChatPrompt = useViewerStore((s) => s.queueChatPrompt);
   const setChatPanelVisible = useViewerStore((s) => s.setChatPanelVisible);
-  const setScriptPanelVisible = useViewerStore((s) => s.setScriptPanelVisible);
+  const openPanelInHome = useViewerStore((s) => s.openPanelInHome);
   const setScriptEditorContent = useViewerStore((s) => s.setScriptEditorContent);
   /** Deep-link from Command Palette → "Author from scratch". */
   const ideasOpenEmptyPlan = useViewerStore((s) => s.ideasOpenEmptyPlan);
@@ -89,7 +89,7 @@ export function IdeasPanel({ onApprovePlan }: IdeasPanelProps) {
     const prompt = buildAuthoringPrompt(idea.plan);
     queueChatPrompt(prompt);
     setChatPanelVisible(true);
-    setScriptPanelVisible(true);
+    openPanelInHome('script', 'programmatic');
     const current = useViewerStore.getState().scriptEditorContent ?? '';
     const isPristine = current.trim().length === 0 || /Write your BIM script here/.test(current);
     if (isPristine) {
@@ -143,7 +143,7 @@ export function IdeasPanel({ onApprovePlan }: IdeasPanelProps) {
     // this consistent with the "Try it" flow.
     queueChatPrompt(buildAuthoringPrompt(plan));
     setChatPanelVisible(true);
-    setScriptPanelVisible(true);
+    openPanelInHome('script', 'programmatic');
     toast.success(t('extensionsPanels.ideasPanel.routingToChatToast', { summary: plan.summary }));
   };
 

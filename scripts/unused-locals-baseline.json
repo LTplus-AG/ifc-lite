@@ -54,6 +54,7 @@
   "packages/oauth-pkce": 0,
   "packages/oci": 0,
   "packages/opencde-foundation": 0,
+  "packages/param-runtime": 0,
   "packages/parser": 111,
   "packages/plugin-api": 0,
   "packages/pointcloud": 1,

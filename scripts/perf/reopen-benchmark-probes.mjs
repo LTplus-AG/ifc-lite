@@ -125,10 +125,10 @@ export async function waitForPickReady(page, timeoutMs) {
     const firstVis = adoptedAt != null || trace.spans.some(sp => sp.name === 'geometry.firstVisible' && sp.end !== null);
     const settledHook = globalThis.__ifc_lite_scene_settled__;
     const frame = globalThis.__ifc_lite_render_frame__?.();
-    const origin = obs.originAt ?? obs.armAt;
-    const drew = frame && frame.timestamp >= Math.max(origin, adoptedAt ?? origin)
-      && (frame.batchesDrawn > 0 || frame.instancedDrawn > 0);
-    if (firstVis && drew) obs.firstDrawnAt ??= frame.timestamp;
+    const drawFloor = Math.max(obs.originAt ?? obs.armAt, adoptedAt ?? -Infinity);
+    const drew = frame && frame.timestamp >= drawFloor
+      && (frame.drawCalls > 0 || frame.batchesDrawn > 0 || frame.instancedDrawn > 0);
+    if (firstVis && drew && (obs.firstDrawnAt == null || obs.firstDrawnAt < drawFloor)) obs.firstDrawnAt = frame.timestamp;
     const sceneOk = typeof settledHook === 'function' && settledHook() && drew;
     if (obs.propertyQueryAt !== null && firstVis && !streaming && sceneOk) {
       obs.pickUnblockedAt ??= performance.now();
@@ -194,7 +194,9 @@ export async function readTimingsAndTrace(page) {
     const trace = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
     const origin = obs.originAt ?? obs.armAt;
     const spanEnd = (name) => trace?.spans?.find((s) => s.name === name && s.end !== null)?.end ?? null;
-    const firstFrameAt = spanEnd('geometry.firstVisible') ?? obs.firstDrawnAt;
+    const adoptedAt = spanEnd('scene.snapshotAdopted');
+    let firstFrameAt = spanEnd('geometry.firstVisible') ?? obs.firstDrawnAt;
+    if (adoptedAt !== null) firstFrameAt = obs.firstDrawnAt >= adoptedAt ? obs.firstDrawnAt : null;
     const ms = (at) => (at !== null && at !== undefined ? Math.round((at - origin) * 10) / 10 : null);
     const firstFrameMs = ms(firstFrameAt);
     const storeReadyMs = ms(obs.storeReadyAt);

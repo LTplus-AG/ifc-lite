@@ -111,26 +111,29 @@ it('#12981 rejects an unsettled cache before reload on either benchmark side', a
   await assert.rejects(wait(), /background cache writes before reload/);
 });
 
-it('#12981 snapshot timing waits for evidence of a model draw', async () => {
-  const adoption = { name: 'scene.snapshotAdopted', start: 9, end: 10 }, spans = [];
-  let frame = { timestamp: 9, batchesDrawn: 1 };
+it('#12981 snapshot timing prefers the post-adoption model draw over the visibility span', async () => {
+  const adoption = { name: 'scene.snapshotAdopted', start: 11, end: 12 }, spans = [];
+  let frame = { timestamp: 11, batchesDrawn: 1 };
   const page = evaluateInPage({
     __ifc_lite_viewer_store__: { getState: () => ({}) },
-    __ifc_lite_scene_settled__: () => true, __ifc_lite_render_frame__: () => frame,
+    __ifc_lite_scene_settled__: () => spans.includes(adoption), __ifc_lite_render_frame__: () => frame,
     performance: { now: () => frame.timestamp }, __reopenObs: { originAt: 0, propertyQueryAt: 5 },
     __reopenFrameTimes: [15], // A texture timestamp alone cannot establish a draw.
     __IFC_LITE_LOAD_TRACE__: { latest: () => ({ loadId: 'reopen', spans }) },
   });
   assert.equal((await readTimingsAndTrace(page)).firstFrameMs, null);
   page.waitForFunction = async fn => {
+    spans.push({ name: 'geometry.firstVisible', start: 10, end: 10 });
     assert.equal(page.evaluate(fn), false);
     spans.push(adoption);
     assert.equal(page.evaluate(fn), false); // Geometry drawn before adoption.
-    frame = { timestamp: 15, drawCalls: 1 };
+    frame = { timestamp: 15, drawCalls: 0 };
     assert.equal(page.evaluate(fn), false); // Post-adoption frame without model geometry.
     frame = { timestamp: 22, instancedDrawn: 1 };
     assert.equal(page.evaluate(fn), true);
-    frame = { timestamp: 30, batchesDrawn: 1 };
+    assert.equal((await readTimingsAndTrace(page)).firstFrameMs, 22);
+    frame = { timestamp: 30, drawCalls: 1 };
+    assert.equal(page.evaluate(fn), true);
   };
   await waitForPickReady(page, 100);
   assert.equal((await readTimingsAndTrace(page)).firstFrameMs, 22);

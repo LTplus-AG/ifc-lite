@@ -12,4 +12,4 @@
 "@ifc-lite/solar": patch
 ---
 
-Replace untyped `any` annotations with structural and ambient types across `server-client`, `export`, and `parser`, document intentional catch swallows in `ids` and `sdk`, and remove unused imports/locals across the touched packages.
+Replace untyped `any` annotations with structural and ambient types across `server-client`, `export`, and `parser`, document an intentional catch swallow in `sdk`, and remove unused imports/locals across the touched packages.

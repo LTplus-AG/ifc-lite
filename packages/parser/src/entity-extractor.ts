@@ -139,7 +139,7 @@ export class EntityExtractor {
   /** Read one positional attribute without decoding the other values (#9928).
    * Uses the full reader's lexical and value rules, including STEP comments,
    * escaped strings, typed values and nested aggregates. */
-  extractAttribute(ref: EntityRef, index: number): IfcAttributeValue | undefined {
+  extractAttribute(ref: EntityRef, index: number): unknown {
     if (!Number.isInteger(index) || index < 0) return undefined;
     const text = this.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
     const match = text.match(ENTITY_RECORD_RE);

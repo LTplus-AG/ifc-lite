@@ -3,7 +3,7 @@
   "totals": {
     "any-type": 136,
     "as-unknown-as": 417,
-    "catch-swallow": 82,
+    "catch-swallow": 83,
     "promise-swallow": 37
   }
 }

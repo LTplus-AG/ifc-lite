@@ -382,3 +382,6 @@ export type {
 // above with the same name would shadow one of these without a compile error;
 // index-sheet-style.test.ts pins them, so add new ones there too.
 export * from './sheet-style-exports.js';
+
+export { generateSiteContextSection, siteSectionToSvgGroup } from './site-section.js';
+export type { SiteSectionBuildingInput, SiteSectionInput, SiteSectionLayer, SiteSectionMeshInput, SiteSectionParcelInput, SiteSectionParcelMarker, SiteSectionPlane, SiteSectionResult, SiteSectionSegment } from './site-section.js';

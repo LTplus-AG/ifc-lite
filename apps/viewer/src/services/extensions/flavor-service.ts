@@ -80,17 +80,20 @@ export class FlavorService {
     this.emit();
   }
 
-  /** Atomically read, transform, and persist under the per-flavor queue so concurrent writes never clobber updates. */
-  async update(id: string, transform: (current: Flavor) => Flavor, reason?: string): Promise<Flavor | undefined> {
-    const updated = await serializeByKey(this, id, async () => {
+  /** Atomically read, transform, and persist under the per-flavor queue so concurrent writes never clobber updates; return `null` from `transform` for no-op updates. */
+  async update(id: string, transform: (current: Flavor) => Flavor | null, reason?: string): Promise<Flavor | undefined> {
+    let changed = false;
+    const result = await serializeByKey(this, id, async () => {
       const current = await this.storage.getFlavor(id);
       if (!current) return undefined;
       const next = transform(current);
+      if (!next) return current;
       await this.storage.putFlavor(next, reason);
+      changed = true;
       return next;
     });
-    if (updated) this.emit();
-    return updated;
+    if (changed) this.emit();
+    return result;
   }
 
   async delete(id: string): Promise<void> {

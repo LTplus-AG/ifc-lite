@@ -197,14 +197,13 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const handleRename = async (id: string, name: string) => {
     setBusy(true);
     try {
-      const target = await host.flavors.list().then((list) => list.find((f) => f.id === id));
-      if (!target) {
-        toast.error(t('extensionsFlavors.flavorDialog.toast.notFound', { id }));
-        return;
-      }
-      if (target.name === name) return;
-      await host.flavors.put({ ...target, name, updatedAt: new Date().toISOString() }, `renamed to "${name}"`);
-      toast.success(t('extensionsFlavors.flavorDialog.toast.renamed', { name }));
+      let unchanged = false;
+      const updated = await host.flavors.update(id, (latest) => {
+        unchanged = latest.name === name;
+        return unchanged ? null : { ...latest, name, updatedAt: new Date().toISOString() };
+      }, `renamed to "${name}"`);
+      if (!updated) { toast.error(t('extensionsFlavors.flavorDialog.toast.notFound', { id })); return; }
+      if (!unchanged) toast.success(t('extensionsFlavors.flavorDialog.toast.renamed', { name }));
     } catch (err) {
       toast.error(failure(t('extensionsFlavors.flavorDialog.operation.rename'), err));
     } finally {

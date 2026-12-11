@@ -8,7 +8,7 @@ Object.assign(globalThis, { __APP_VERSION__: '0.0.0-test' });
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, type ReactNode } from 'react';
-import type { BimContext } from '@ifc-lite/sdk';
+import { createBimContext, type BimContext } from '@ifc-lite/sdk';
 import { DEFAULT_FLAVOR_ID, packBundle, type AuthoringPlan, type Bundle, type DockContribution, type ExtensionManifest, type Flavor, type FlavorStorage, type SlotContribution } from '@ifc-lite/extensions';
 import { BUILTIN_LENSES } from '@ifc-lite/lens';
 import { useViewerStore } from '@/store';
@@ -17,6 +17,12 @@ import { setLocale } from '@/i18n';
 import { cleanup, click, render, renderCommits, settle, waitFor } from '@/test/render.js';
 import { dismiss, getToasts } from '@/components/ui/toast-store.js';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog.js';
+import { LocalBackend } from '@/sdk/local-backend';
+import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
+import { operationArtifacts } from '@/lib/agent-tools/operations/artifacts';
+import type { ViewerOperationContext } from '@/lib/agent-tools/operations/contract';
+import { coordinationFlavorOperations } from '@/lib/agent-tools/operations/coordination-flavors';
+import { attachCoordinationExtensions } from '@/services/coordination-hosts';
 import { ExtensionHostContext } from '@/sdk/ExtensionHostProvider.js';
 import { ExtensionHostService } from '@/services/extensions/host.js';
 import { captureNativeFlavor } from '@/services/extensions/flavor-capture.js';
@@ -110,14 +116,9 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await host.init();
 
     // Install one dummy extension bundle and capture into a new flavor.
-    const manifest: ExtensionManifest = {
-      manifestVersion: 1, id: 'com.example.capture-test', name: 'Capture Test', description: 'test',
-      version: '1.0.0', engines: { ifcLiteSdk: '>=0.0.0' }, capabilities: ['model.read'],
-      activation: ['onStartup'], contributes: {}, entry: {},
-    };
+    const manifest: ExtensionManifest = { manifestVersion: 1, id: 'com.example.capture-test', name: 'Capture Test', description: 'test', version: '1.0.0', engines: { ifcLiteSdk: '>=0.0.0' }, capabilities: ['model.read'], activation: ['onStartup'], contributes: {}, entry: {} };
     const files = new Map<string, { path: string; bytes: Uint8Array; text?: string }>();
-    const mText = JSON.stringify(manifest);
-    files.set('manifest.json', { path: 'manifest.json', bytes: new TextEncoder().encode(mText), text: mText });
+    const mText = JSON.stringify(manifest); files.set('manifest.json', { path: 'manifest.json', bytes: new TextEncoder().encode(mText), text: mText });
     const installed = await host.installFromBytes(packBundle({ manifest, files, source: { kind: 'memory' } } satisfies Bundle), ['model.read']);
     assert.equal(installed.ok, true);
 
@@ -153,19 +154,12 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     const host = createTestHost();
     await host.init();
     const oursFlavor = makeFlavor('flv.ours', 'Ours', {
-      layout: { state: { sidebar: { widthPct: 30 } } }, settings: { clash: { rules: ['r1'] } },
-      keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'a' }],
-      extensions: [
-        { id: 'com.example.ext', version: '1.0.0', source: 'local', bundleHash: 'h1', grantedCapabilities: ['model.read'], enabled: true },
-        { id: 'com.example.caps', version: '1.0.0', source: 'local', bundleHash: 'c1', grantedCapabilities: ['model.read', 'network.fetch:*'], enabled: true },
-      ],
+      layout: { state: { sidebar: { widthPct: 30 } } }, settings: { clash: { rules: ['r1'] } }, keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'a' }],
+      extensions: [{ id: 'com.example.ext', version: '1.0.0', source: 'local', bundleHash: 'h1', grantedCapabilities: ['model.read'], enabled: true }, { id: 'com.example.caps', version: '1.0.0', source: 'local', bundleHash: 'c1', grantedCapabilities: ['model.read', 'network.fetch:*'], enabled: true }],
     });
     const theirsFlavor = makeFlavor('flv.theirs', 'Theirs', {
       settings: { otherSetting: 42 }, keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'b' }],
-      extensions: [
-        { id: 'com.example.ext', version: '2.0.0', source: 'registry', bundleHash: 'h2', grantedCapabilities: ['model.read'], enabled: true },
-        { id: 'com.example.caps', version: '1.0.0', source: 'local', bundleHash: 'c1', grantedCapabilities: ['model.read'], enabled: true },
-      ],
+      extensions: [{ id: 'com.example.ext', version: '2.0.0', source: 'registry', bundleHash: 'h2', grantedCapabilities: ['model.read'], enabled: true }, { id: 'com.example.caps', version: '1.0.0', source: 'local', bundleHash: 'c1', grantedCapabilities: ['model.read'], enabled: true }],
     });
     await host.flavors.put(oursFlavor, 'seed');
     await host.flavors.activate(oursFlavor.id);
@@ -179,22 +173,12 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     // Pick explicit "Ours" (1.0.0) on com.example.ext and "Theirs" on keybinding dock.run@Ctrl+@, leaving com.example.caps untouched.
     const oursRadio = [...(findGroup('com.example.ext')?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find((b) => b.getAttribute('aria-label')?.includes('Ours'));
     const theirsKbRadio = [...(findGroup('dock.run@Ctrl+@')?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find((b) => b.getAttribute('aria-label')?.includes('Theirs'));
-    assert.ok(oursRadio && theirsKbRadio);
-    click(oursRadio);
-    click(theirsKbRadio);
-    await settle();
-
+    assert.ok(oursRadio && theirsKbRadio); click(oursRadio); click(theirsKbRadio); await settle();
     const saveBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save merged profile'));
-    assert.ok(saveBtn);
-    click(saveBtn);
-    await waitFor(() => !!mergedResult, 'merged flavor saved');
-    assert.deepEqual(mergedResult!.layout, oursFlavor.layout, 'ours layout survives when neither base nor theirs defines layout state');
-    assert.deepEqual(mergedResult!.settings.clash, { rules: ['r1'] }, 'ours settings survive when no stored ancestor exists');
-    assert.equal(mergedResult!.settings.otherSetting, 42);
+    assert.ok(saveBtn); click(saveBtn); await waitFor(() => !!mergedResult, 'merged flavor saved');
+    assert.deepEqual([mergedResult!.layout, mergedResult!.settings.clash, mergedResult!.settings.otherSetting], [oursFlavor.layout, { rules: ['r1'] }, 42]);
     const ext = mergedResult!.extensions.find((e) => e.id === 'com.example.ext');
-    assert.equal(ext?.version, '1.0.0', 'explicit ours choice overrides semver max');
-    assert.equal(ext?.bundleHash, 'h1');
-    assert.equal(ext?.source, 'local');
+    assert.deepEqual([ext?.version, ext?.bundleHash, ext?.source], ['1.0.0', 'h1', 'local']);
     assert.deepEqual(mergedResult!.extensions.find((e) => e.id === 'com.example.caps')?.grantedCapabilities, ['model.read'], 'untouched capability conflict preserves restrictive intersection');
     assert.equal(mergedResult!.keybindings.find((k) => k.command === 'dock.run' && k.key === 'Ctrl+@')?.when, 'b', 'keybinding choice matches composite command@key literally when key contains @');
   });
@@ -263,16 +247,9 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     assert.equal(authorBtn.disabled, true, 'blank summary disables PlanCard submit');
     cleanup();
 
-    const widgetJson = JSON.stringify({
-      type: 'Stack', direction: 'vertical',
-      children: [{ type: 'Field', variant: 'text', label: 'Status', binding: 'status' }, { type: 'Button', label: 'Run dock cmd', command: 'dock.run' }],
-    });
-    const dockManifest: ExtensionManifest = {
-      manifestVersion: 1, id: 'com.example.dock', name: 'Dock', description: 'dock', version: '1.0.0',
-      engines: { ifcLiteSdk: '>=0.0.0' }, capabilities: ['model.read'], activation: ['onStartup'], contributes: {}, entry: {},
-    };
-    const dockFiles = new Map<string, { path: string; bytes: Uint8Array; text?: string }>();
-    dockFiles.set('widget.json', { path: 'widget.json', bytes: new TextEncoder().encode(widgetJson), text: widgetJson });
+    const widgetJson = JSON.stringify({ type: 'Stack', direction: 'vertical', children: [{ type: 'Field', variant: 'text', label: 'Status', binding: 'status' }, { type: 'Button', label: 'Run dock cmd', command: 'dock.run' }] });
+    const dockManifest: ExtensionManifest = { manifestVersion: 1, id: 'com.example.dock', name: 'Dock', description: 'dock', version: '1.0.0', engines: { ifcLiteSdk: '>=0.0.0' }, capabilities: ['model.read'], activation: ['onStartup'], contributes: {}, entry: {} };
+    const dockFiles = new Map<string, { path: string; bytes: Uint8Array; text?: string }>([['widget.json', { path: 'widget.json', bytes: new TextEncoder().encode(widgetJson), text: widgetJson }]]);
     host.loader.getBundle = () => ({ manifest: dockManifest, files: dockFiles, source: { kind: 'memory' } });
     host.runCommand = async () => ({ value: { status: 'StateUpdated!' }, logs: [], durationMs: 1 });
     const contribution: SlotContribution<DockContribution> = { extensionId: 'com.example.dock', slot: 'dock.bottom', payload: { id: 'main', title: 'Main', widget: 'widget.json', slot: 'dock.bottom' } };
@@ -283,16 +260,11 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await waitFor(() => dockUi.querySelector<HTMLInputElement>('input[aria-label="Status"]')?.value === 'StateUpdated!', 'runCommand return object updates ExtensionDockBody widget state');
     cleanup();
 
-    const promo = renderCommits(
-      <ExtensionHostContext.Provider value={host}><PromoteToolDialog open source="console.log(1)" onClose={() => {}} /></ExtensionHostContext.Provider>,
-      () => document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]')?.value ?? '',
-    );
+    const renderPromo = (open: boolean) => <ExtensionHostContext.Provider value={host}><PromoteToolDialog open={open} source="console.log(1)" onClose={() => {}} /></ExtensionHostContext.Provider>;
+    const promo = renderCommits(renderPromo(true), () => document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]')?.value ?? '');
     const hotkeyInput = document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]');
-    assert.ok(hotkeyInput, 'PromoteToolDialog hotkey input renders');
-    act(() => { setFieldValue(hotkeyInput, 'Alt+K'); });
-    assert.equal(hotkeyInput.value, 'Alt+K');
-    promo.rerender(<ExtensionHostContext.Provider value={host}><PromoteToolDialog open={false} source="console.log(1)" onClose={() => {}} /></ExtensionHostContext.Provider>);
-    promo.rerender(<ExtensionHostContext.Provider value={host}><PromoteToolDialog open source="console.log(1)" onClose={() => {}} /></ExtensionHostContext.Provider>);
+    assert.ok(hotkeyInput, 'PromoteToolDialog hotkey input renders'); act(() => { setFieldValue(hotkeyInput, 'Alt+K'); }); assert.equal(hotkeyInput.value, 'Alt+K');
+    promo.rerender(renderPromo(false)); promo.rerender(renderPromo(true));
     assert.equal(document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]')?.value, '', 'closing and reopening PromoteToolDialog clears prior hotkey');
     void flavor;
     cleanup();
@@ -302,11 +274,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     useViewerStore.setState({ chatActiveModel: 'openai/gpt-test' });
     await assistantLibrary.initialize();
     const capturedAt = '2026-01-01T00:00:00.000Z';
-    const makeEv = (id: string) => ({
-      id, source: 'clash' as const, capturedAt, models: [], contextStamp: { mutationVersion: 0, geometryContentVersion: 0 },
-      reportStamp: null, sourceIdentity: null, payload: JSON.stringify({ source: 'clash', capturedAt, totalRows: 0, includedRows: 0, projectionTruncated: false }),
-      totalRows: 0, includedRows: 0, projectionTruncated: false,
-    });
+    const makeEv = (id: string) => ({ id, source: 'clash' as const, capturedAt, models: [], contextStamp: { mutationVersion: 0, geometryContentVersion: 0 }, reportStamp: null, sourceIdentity: null, payload: JSON.stringify({ source: 'clash', capturedAt, totalRows: 0, includedRows: 0, projectionTruncated: false }), totalRows: 0, includedRows: 0, projectionTruncated: false });
     try {
       act(() => { setGenerationLanguagePreference(null); replaceEvidence(makeEv('conv-default')); });
       assert.equal(useAssistant.getState().languageExplicit, false);
@@ -342,22 +310,12 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
       assert.equal(decodeConversation({ ...savedExplicit, language: undefined, languageExplicit: true }), null);
       assert.equal(useAssistant.getState().messages.length, 0);
     } finally {
-      await assistantLibrary.put('conv-default', null);
-      await assistantLibrary.put('conv-explicit', null);
-      setGenerationLanguagePreference(null);
-      useViewerStore.setState({ chatActiveModel: prevChatModel });
-      cleanup();
+      await Promise.all([assistantLibrary.put('conv-default', null), assistantLibrary.put('conv-explicit', null)]);
+      setGenerationLanguagePreference(null); useViewerStore.setState({ chatActiveModel: prevChatModel }); cleanup();
     }
-
     resetFeaturesForTest({ default: 'all', disable: ['check.bcf'] });
-    const hostSnap: HostSnapshot = {
-      modelCount: 1, readySources: new Set(), clashResult: false, validationReport: false,
-      compareResult: false, flowGraph: false, assistantModel: true, bcfServer: true, savedFlowIds: new Set(), flowClean: true,
-    };
-    const recipe: AssistantRecipe = {
-      version: 1, id: 'bcf-rec', origin: 'conversation', revision: 1, title: 'Publish',
-      description: '', createdAt: '2026-01-01T00:00:00.000Z', steps: [{ kind: 'publish', target: 'bcf' }],
-    };
+    const hostSnap: HostSnapshot = { modelCount: 1, readySources: new Set(), clashResult: false, validationReport: false, compareResult: false, flowGraph: false, assistantModel: true, bcfServer: true, savedFlowIds: new Set(), flowClean: true };
+    const recipe: AssistantRecipe = { version: 1, id: 'bcf-rec', origin: 'conversation', revision: 1, title: 'Publish', description: '', createdAt: '2026-01-01T00:00:00.000Z', steps: [{ kind: 'publish', target: 'bcf' }] };
     assert.equal(stepAvailability(recipe.steps[0], hostSnap).available, false);
     assert.equal(recipeRefusals(recipe, hostSnap).length > 0, true);
   });
@@ -411,23 +369,11 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     assert.equal(btnUi.querySelector('[data-command-id="extensions:flavors"]'), null);
     useViewerStore.setState({ flavorDialogRequested: false });
     cmd.run({ surface: 'ribbon' });
-    assert.equal(
-      useViewerStore.getState().flavorDialogRequested,
-      false,
-      'run refuses to request FlavorDialog when automate.extensions is disabled',
-    );
+    assert.equal(useViewerStore.getState().flavorDialogRequested, false, 'run refuses to request FlavorDialog when automate.extensions is disabled');
   });
 
   it('recomputes PlanCard overall risk tier from checked draft capabilities', async () => {
-    const plan: AuthoringPlan = {
-      summary: 'Network check',
-      rationale: 'Verify risk computation on unchecked capabilities',
-      contributions: [],
-      capabilities: ['model.read', 'network.fetch:*'],
-      triggers: [],
-      widgets: [],
-      tests: [],
-    };
+    const plan: AuthoringPlan = { summary: 'Network check', rationale: 'Verify risk computation on unchecked capabilities', contributions: [], capabilities: ['model.read', 'network.fetch:*'], triggers: [], widgets: [], tests: [] };
     const approvals: AuthoringPlan[] = [];
     const planUi = render(<PlanCard plan={plan} onApprove={(next) => approvals.push(next)} onCancel={() => {}} />);
     const card = planUi.firstElementChild as HTMLElement | null;
@@ -468,9 +414,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
       await waitFor(() => !(document.body.textContent?.includes('uncaptured') ?? false), 'clears uncaptured badge once modified built-in lens is captured');
       act(() => { useViewerStore.setState({ savedLenses: [BUILTIN_LENSES[0]] }); });
       await waitFor(() => document.body.textContent?.includes('1 uncaptured') ?? false, 'shows uncaptured badge when captured modified built-in lens is reverted');
-      const legacyUntouched = makeFlavor('flv.legacy-builtin', 'Legacy Untouched', {
-        lenses: [{ id: BUILTIN_LENSES[0].id, name: BUILTIN_LENSES[0].name, definition: JSON.parse(JSON.stringify(BUILTIN_LENSES[0])) }],
-      });
+      const legacyUntouched = makeFlavor('flv.legacy-builtin', 'Legacy Untouched', { lenses: [{ id: BUILTIN_LENSES[0].id, name: BUILTIN_LENSES[0].name, definition: JSON.parse(JSON.stringify(BUILTIN_LENSES[0])) }] });
       await act(async () => { await host.flavors.put(legacyUntouched, 'seed-legacy'); await host.flavors.activate(legacyUntouched.id); });
       await waitFor(() => (document.body.textContent?.includes('Legacy Untouched') ?? false) && !(document.body.textContent?.includes('uncaptured') ?? false), 'legacy untouched built-in lens produces zero false drift');
 
@@ -524,18 +468,11 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     const writeLog: string[] = [];
     const pendingWrites: Array<{ flavor: Flavor; reason?: string; release: () => void }> = [];
     const saveHost = createTestHost();
-    Object.assign(saveHost, {
-      flavors: new FlavorService({
-        storage: {
-          putFlavor: (flv, reason) => new Promise<void>((resolve) => {
-            pendingWrites.push({ flavor: flv, reason, release: () => { store.set(flv.id, flv); writeLog.push(`${reason}:${flv.promptOverlay?.content ?? ''}`); resolve(); } });
-          }),
-          getFlavor: async (id) => store.get(id), listFlavors: async () => [...store.values()],
-          deleteFlavor: async (id) => { store.delete(id); }, getActiveId: async () => activeId,
-          setActiveId: async (id) => { activeId = id; }, listSnapshots: async () => [], restoreSnapshot: async () => undefined, clear: async () => {},
-        } satisfies FlavorStorage,
-      }),
-    });
+    Object.assign(saveHost, { flavors: new FlavorService({ storage: {
+      putFlavor: (flv, reason) => new Promise<void>((resolve) => { pendingWrites.push({ flavor: flv, reason, release: () => { store.set(flv.id, flv); writeLog.push(`${reason}:${flv.promptOverlay?.content ?? ''}`); resolve(); } }); }),
+      getFlavor: async (id) => store.get(id), listFlavors: async () => [...store.values()], deleteFlavor: async (id) => { store.delete(id); },
+      getActiveId: async () => activeId, setActiveId: async (id) => { activeId = id; }, listSnapshots: async () => [], restoreSnapshot: async () => undefined, clear: async () => {},
+    } satisfies FlavorStorage }) });
     const saveUi = renderHost(saveHost, <PrivacyPanel />);
     const getSaveTa = () => saveUi.querySelector<HTMLTextAreaElement>('textarea');
     const getSaveBtn = () => [...saveUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save overlay'));
@@ -575,10 +512,8 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
 
     // Queued overlay save reads latest captured lenses/extensions/layout inside the serialized operation.
     const capPromise = saveHost.flavors.put({
-      ...store.get(DEFAULT_FLAVOR_ID)!,
-      lenses: [{ id: 'l-cap', name: 'Cap', definition: {} }],
-      extensions: [{ id: 'ext.cap', version: '1.0.0', source: 'local', bundleHash: 'h', grantedCapabilities: [], enabled: true }],
-      layout: { state: { sidebar: { widthPct: 33 } } },
+      ...store.get(DEFAULT_FLAVOR_ID)!, lenses: [{ id: 'l-cap', name: 'Cap', definition: {} }],
+      extensions: [{ id: 'ext.cap', version: '1.0.0', source: 'local', bundleHash: 'h', grantedCapabilities: [], enabled: true }], layout: { state: { sidebar: { widthPct: 33 } } },
     }, 'capture current state');
     await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'capture current state', 'capture enters flight');
     act(() => { setFieldValue(getSaveTa()!, 'Overlay after capture'); }); act(() => { click(getSaveBtn()!); });
@@ -590,8 +525,44 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await waitFor(() => getSaveBtn()?.disabled === true, 'overlay save commits');
     const finalFlavor = store.get(DEFAULT_FLAVOR_ID)!;
     assert.equal(finalFlavor.promptOverlay?.content, 'Overlay after capture');
-    assert.deepEqual(finalFlavor.lenses.map((l) => l.id), ['l-cap']);
-    assert.deepEqual(finalFlavor.extensions.map((e) => e.id), ['ext.cap']);
-    assert.deepEqual(finalFlavor.layout.state.sidebar, { widthPct: 33 });
+    assert.deepEqual([finalFlavor.lenses.map((l) => l.id), finalFlavor.extensions.map((e) => e.id), finalFlavor.layout.state.sidebar], [['l-cap'], ['ext.cap'], { widthPct: 33 }]);
+    cleanup();
+    const comboUi = renderHost(saveHost, <><PrivacyPanel /><FlavorDialog open onClose={() => {}} /></>);
+    const getComboTa = () => comboUi.querySelector<HTMLTextAreaElement>('textarea');
+    const getComboSave = () => [...comboUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save overlay'));
+    await waitFor(() => getComboTa()?.value === 'Overlay after capture' && Boolean(document.querySelector('button[aria-label="Rename Default"]')), 'PrivacyPanel and FlavorDialog load');
+    act(() => { setFieldValue(getComboTa()!, 'Overlay before rename'); }); act(() => { click(getComboSave()!); });
+    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'overlay edit', 'overlay save enters flight before rename');
+    click(document.querySelector<HTMLButtonElement>('button[aria-label="Rename Default"]')!);
+    act(() => { setFieldValue(document.querySelector<HTMLInputElement>('input[aria-label="Rename Default"]')!, 'Renamed Default'); });
+    click(document.querySelector<HTMLButtonElement>('button[aria-label="Save name"]')!);
+    await settle();
+    assert.equal(pendingWrites.length, 1, 'rename queues behind in-flight overlay save');
+    await act(async () => { pendingWrites.shift()!.release(); });
+    await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'renamed to "Renamed Default"', 'rename writes after overlay save');
+    await act(async () => { pendingWrites.shift()!.release(); });
+    await waitFor(() => store.get(DEFAULT_FLAVOR_ID)?.name === 'Renamed Default', 'rename commits');
+    assert.equal(store.get(DEFAULT_FLAVOR_ID)?.promptOverlay?.content, 'Overlay before rename', 'rename preserves concurrent overlay edit');
+    await waitFor(() => Boolean(document.querySelector('button[aria-label="Rename Renamed Default"]')), 'renamed label updates');
+    click(document.querySelector<HTMLButtonElement>('button[aria-label="Rename Renamed Default"]')!);
+    click(document.querySelector<HTMLButtonElement>('button[aria-label="Save name"]')!);
+    await settle();
+    assert.equal(pendingWrites.length, 0, 'no-op rename skips persistence write');
+    store.set(DEFAULT_FLAVOR_ID, { ...store.get(DEFAULT_FLAVOR_ID)!, updatedAt: '2026-01-01T00:00:00.000Z' });
+    const detachCoord = attachCoordinationExtensions(saveHost);
+    try {
+      const editOp = coordinationFlavorOperations.find((op) => op.id === 'extensions.editFlavor')!, toolHost = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) })), commit = <T,>(w: () => T) => w();
+      const ctx: ViewerOperationContext = { host: toolHost, commit, commitAsync: async (w) => w(), ownGeometry: async (w) => w(), retain: () => {}, artifacts: operationArtifacts(toolHost, commit) };
+      act(() => { setFieldValue(getComboTa()!, 'Overlay before coord'); }); act(() => { click(getComboSave()!); });
+      await waitFor(() => pendingWrites.length === 1 && pendingWrites[0].reason === 'overlay edit', 'overlay enters flight before coordination rename');
+      const coordRejected = assert.rejects(
+        editOp.execute({ id: DEFAULT_FLAVOR_ID, expected_updated_at: '2026-01-01T00:00:00.000Z', action: 'rename', name: 'Stale Coord' }, ctx),
+        /changed|absent/i, 'coordination editFlavor re-checks updatedAt inside update queue',
+      );
+      await act(async () => { pendingWrites.shift()!.release(); }); await settle();
+      while (pendingWrites.length > 0) await act(async () => { pendingWrites.shift()!.release(); });
+      await coordRejected;
+      assert.equal(store.get(DEFAULT_FLAVOR_ID)?.promptOverlay?.content, 'Overlay before coord');
+    } finally { detachCoord(); }
   });
 });

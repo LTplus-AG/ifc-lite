@@ -515,7 +515,7 @@ try {
     const packed = new Uint32Array([2, 2, 1, 2, 1, 1, 0, pos.length, 0, idx.length, 0, 0, 0x80000000, 0, 1, 0]);
     const meta = worker.runChunk(pos, idx, packed, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), new Float64Array([0.5, 0, 0]), 0.002, 0);
     const floats = worker.takeChunkFloats(); // 11 doubles per hit (meta[2]); second call returns []
-    console.log({ hits: meta[2], depth: floats[0] });
+    console.log({ hits: meta[2], distance: floats[0], depthFloor: floats[1] });
   }
 } finally {
   worker.free();

@@ -40,7 +40,22 @@ fn chunk_worker_instanced_matches_materialized_session_bit_exact() {
         let mut out = Vec::with_capacity(proto_pos.len());
         let mut acc = Aabb::finite_acc();
         for p in proto_pos.chunks_exact(3) {
-            let v = instanced_world_vertex_f32(p[0], p[1], p[2], mat, orig, oz);
+            // Independent two-step f32 materialization reference (do not share the worker helper).
+            let (xd, yd, zd) = (p[0] as f64, p[1] as f64, p[2] as f64);
+            let s1 = [
+                (mat[0] as f64 * xd + mat[3] as f64 * yd + mat[6] as f64 * zd) as f32,
+                (mat[1] as f64 * xd + mat[4] as f64 * yd + mat[7] as f64 * zd) as f32,
+                (mat[2] as f64 * xd + mat[5] as f64 * yd + mat[8] as f64 * zd) as f32,
+            ];
+            let v = if oz {
+                s1
+            } else {
+                [
+                    ((s1[0] as f64) + orig[0]) as f32,
+                    ((s1[1] as f64) + orig[1]) as f32,
+                    ((s1[2] as f64) + orig[2]) as f32,
+                ]
+            };
             out.extend_from_slice(&v);
             acc.push([v[0] as f64, v[1] as f64, v[2] as f64]);
         }
@@ -325,4 +340,40 @@ fn overflow_slot_indices_and_self_pair_belady_counts_13222() {
         &[], &[], &[], &[0], &[0], &[0], &[9], true, 0, 0.002, 0.0, false,
     );
     assert_eq!((self_res.meta[0], self_res.meta[1]), (1, 0));
+}
+
+#[test]
+fn instanced_two_step_rounding_differs_from_single_step_f64_sum_13222() {
+    // Half-ULP at 1.0 is 2^-24: two-step round-to-nearest-even keeps 1.0f32,
+    // whereas rounding only after adding the origin yields 1.0 + 2^-23.
+    let half_ulp_f32 = 2.0f32.powi(-24);
+    let half_ulp_f64 = 2.0f64.powi(-24);
+    let mat = [1.0f32, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]; // x' = x + y
+    let orig = [half_ulp_f64, 0.0, 0.0];
+    let v = instanced_world_vertex_f32(1.0, half_ulp_f32, 0.0, &mat, &orig, false);
+    let single_step_x = (1.0f64 + half_ulp_f64 + half_ulp_f64) as f32;
+    assert_eq!(v[0].to_bits(), 1.0f32.to_bits());
+    assert_ne!(v[0].to_bits(), single_step_x.to_bits());
+
+    // End-to-end through ChunkWorker: instanced triangle at x = 1.0 (two-step) stays separated
+    // from a flat triangle at x = 1.0 + 2^-23 (where single-step rounding would falsely touch).
+    let proto_pos = vec![
+        1.0f32, half_ulp_f32, 0.0,
+        1.0, half_ulp_f32, 1.0,
+        0.5, half_ulp_f32, 0.5,
+    ];
+    let proto_idx = vec![0u32, 1, 2];
+    let flat_pos = vec![
+        single_step_x, 0.0, 0.0,
+        single_step_x, 0.0, 1.0,
+        single_step_x, 1.0, 0.5,
+    ];
+    let mut worker = ChunkWorker::new(4 * 1024 * 1024);
+    worker.register_prototypes(proto_pos, &[0, 9], proto_idx.clone(), &[0, 3]);
+    let res = worker.run_chunk(
+        flat_pos, &[0, 9], proto_idx, &[0, 3],
+        &[0], &mat, &orig, &[INST_BIT, 0],
+        &[0], &[1], &[0], true, 0, 0.0, 0.0, true,
+    );
+    assert_eq!((res.meta[0], res.meta[2]), (0, 0));
 }

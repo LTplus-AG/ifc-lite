@@ -298,7 +298,7 @@ function DropZone({
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <section
       aria-label={t('mcp.mcpPlayground.dropHint')}
-      onDragOver={(e) => { if (disabled) return; e.preventDefault(); setHover(true); }}
+      onDragOver={(e) => { e.preventDefault(); if (disabled) { if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'; return; } setHover(true); }}
       onDragLeave={() => setHover(false)}
       onDrop={(e) => {
         e.preventDefault();

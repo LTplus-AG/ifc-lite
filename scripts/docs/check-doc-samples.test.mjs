@@ -244,23 +244,53 @@ test('a real snippet error is reported against the DOC line, not the temp file',
   }
 });
 
-test('the listed-snippet regex still matches once the index reaches 4 digits', () => {
+test('listed-snippet confirmation accepts 4-digit indices (snippet-1000.ts) and rejects 2-digit names', () => {
   // Snippet files are named with `String(idx).padStart(3, '0')`, so index
-  // 1000 (261 snippets today, but the count only grows) is named
-  // `snippet-1000.ts`. A regex anchored on exactly 3 digits does not match
-  // that name, so every snippet from 1000 on would fail to confirm and the
-  // gate would fail a healthy tree - the exact "clean report over untested
-  // code" shape #3200 exists to close, just triggered by count rather than
-  // by a dead compiler. Extracted straight from the source rather than
-  // duplicated here, so this fails if the regex regresses even if nobody
-  // remembers this test exists.
-  const src = readFileSync(join(HERE, 'check-doc-samples.mjs'), 'utf8');
-  const m = src.match(/return (\/\^snippet-[^)]+?\$\/)\.test\(rest\)/);
-  assert.ok(m, 'could not locate the listedSnippet regex in check-doc-samples.mjs');
-  const re = new RegExp(m[1].slice(1, -1));
-  assert.ok(re.test('snippet-1000.ts'), 'index 1000 must still match (padStart(3, "0") never truncates)');
-  assert.ok(re.test('snippet-000.ts'), 'the common 3-digit case must keep matching');
-  assert.ok(!re.test('snippet-00.ts'), 'fewer than 3 digits must still be rejected');
+  // 1000 is named `snippet-1000.ts`. A regex anchored on exactly 3 digits
+  // fails to confirm snippet-1000.ts on a healthy tree, while a too-loose
+  // pattern would accept malformed 2-digit names (`snippet-00.ts`).
+  const lines = ['# Sample', ''];
+  for (let i = 0; i <= 1000; i++) lines.push('```ts', 'const n: number = 1;', '```', '');
+  const root = makeTree(workingTsc({ status: 0 }), { readme: lines.join('\n') });
+  try {
+    const { status, out } = run(root);
+    assert.equal(status, 0, `expected exit 0 for 1001 snippets, got ${status}: ${out}`);
+    assert.match(out, /1001 snippets compiled/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  // Fewer than 3 digits (`snippet-00.ts`) must never be counted into `confirmed`.
+  // Both cases below fail if `listedSnippet` is loosened to `\d{2,}`:
+  //  1) listing only `snippet-00.ts` would report `confirmed only 1 of 1 snippets` (confirmed.size=1);
+  //  2) listing both `snippet-000.ts` and `snippet-00.ts` would report `2 snippets compiled`.
+  const badRoot = makeTree(`#!/usr/bin/env node
+const path = require('node:path');
+const i = process.argv.indexOf('-p');
+const dir = path.dirname(process.argv[i + 1]);
+process.stdout.write(path.join(dir, 'snippet-00.ts') + '\\n');
+`);
+  try {
+    const { status, out } = run(badRoot);
+    assert.equal(status, 1, `expected exit 1 when only 2-digit snippet-00.ts is listed, got ${status}: ${out}`);
+    assert.match(out, /confirmed only 0 of 1 snippets/);
+  } finally {
+    rmSync(badRoot, { recursive: true, force: true });
+  }
+
+  const extraRoot = makeTree(`#!/usr/bin/env node
+const path = require('node:path');
+const i = process.argv.indexOf('-p');
+const dir = path.dirname(process.argv[i + 1]);
+process.stdout.write(path.join(dir, 'snippet-000.ts') + '\\n' + path.join(dir, 'snippet-00.ts') + '\\n');
+`);
+  try {
+    const { status, out } = run(extraRoot);
+    assert.equal(status, 0, `expected exit 0 when snippet-000.ts is listed alongside snippet-00.ts, got ${status}: ${out}`);
+    assert.match(out, /1 snippet compiled/);
+  } finally {
+    rmSync(extraRoot, { recursive: true, force: true });
+  }
 });
 
 test('a snippet error at a 4-digit index is REPORTED, not silently dropped', () => {

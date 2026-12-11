@@ -8,6 +8,7 @@
 
 import { Fragment, useCallback, useLayoutEffect, useRef, useMemo, useState } from 'react';
 import { useViewerStore, resolveEntityRef, toGlobalIdFromModels } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import type { DuplicateDirection } from '@/store/slices/mutationSlice';
 import { useContextMutationAccess } from './useContextMutationAccess';
 import { effectiveTreeEntityName } from './hierarchy/effectiveTypeEntities';
@@ -63,6 +64,7 @@ export function EntityContextMenu() {
       : view;
   }, [getMutationView]);
   const { ifcDataStore, models } = useIfc();
+  const unboundedStreaming = hasUnboundedStreamingModel(models);
 
   // Resolve contextMenu.entityId (globalId) to original expressId/model (IfcDataStore uses original expressIds, not globalIds).
   const { resolvedExpressId, activeDataStore, contextEntityRef } = useMemo(() => {
@@ -203,6 +205,10 @@ export function EntityContextMenu() {
   // multi-selection keeps it as the seed set (like `handleSetBasket`);
   // outside it, replace the selection with just this entity, as a left-click would.
   const handleExportAnonymized = useCallback(() => {
+    if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+      closeContextMenu();
+      return;
+    }
     const id = contextMenu.entityId;
     if (id !== null && !useViewerStore.getState().selectedEntityIds.has(id)) {
       setSelectedEntityIds([id]);
@@ -273,13 +279,13 @@ export function EntityContextMenu() {
   }, [contextEntityRef, canEdit, entityType, contextMenu.entityId, removeEntity, hideEntity, setSelectedEntityId, closeContextMenu]);
 
   const contextItem = (id: SurfaceCommandId, action: () => void, options: {
-    title?: string; tone?: 'default' | 'destructive';
+    disabled?: boolean; title?: string; tone?: 'default' | 'destructive';
   } = {}) => {
     const command = surfaceCommand(id, 'context');
     const state = { canEditInSession: canEdit, contextEntityType: entityType };
     return <CommandMenuItem commandId={id} commandState={state}
       onClick={() => runSurfaceCommand(command, { surface: 'context', contextAction: action })}
-      {...options} disabled={!command.enabled(state)} />;
+      {...options} disabled={Boolean(options.disabled) || !command.enabled(state)} />;
   };
 
   return (
@@ -349,7 +355,10 @@ export function EntityContextMenu() {
           <ContextMenuSeparator />
 
           {contextItem('context:copy-global-id', handleCopyId)}
-          {contextItem('context:export-anonymized', handleExportAnonymized)}
+          {contextItem('context:export-anonymized', handleExportAnonymized, {
+            disabled: unboundedStreaming,
+            title: unboundedStreaming ? t(UNBOUNDED_READ_ONLY_REASON) : undefined,
+          })}
 
           {/* Keep denied actions visible with their reason; an editable view
               is created on demand when the menu opens in Edit mode. */}

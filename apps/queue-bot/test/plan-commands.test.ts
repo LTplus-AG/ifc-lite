@@ -48,6 +48,9 @@ describe('hold / release', () => {
     const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [cmd('/queue release')] }));
     expect(of(actions, 'label')).toEqual([{ kind: 'label', pr: 1, add: [], remove: ['queue:hold'] }]);
     expect(of(actions, 'buildBatch').map((a) => a.prs)).toEqual([[1]]);
+    // The reply confirms the label action, so a failed removal is reported instead (#13224).
+    const label = actions.findIndex((a) => a.kind === 'label');
+    expect(of(actions, 'comment')[0].confirms).toEqual({ from: label, to: label + 1, command: '/queue release' });
   });
 
   it('hold on a PR outside the queue only replies', () => {

@@ -48,12 +48,11 @@ export function applyMergeChoice(
       }
       if (idx >= 0) {
         merged.extensions[idx] = {
-          ...merged.extensions[idx],
-          version: src.version,
-          bundleHash: src.bundleHash,
+          ...src,
+          grantedCapabilities: [...merged.extensions[idx].grantedCapabilities],
         };
       } else {
-        merged.extensions = [...merged.extensions, { ...src }];
+        merged.extensions = [...merged.extensions, { ...src, grantedCapabilities: [...src.grantedCapabilities] }];
       }
       break;
     }

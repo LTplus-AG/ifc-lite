@@ -74,28 +74,33 @@ export function PrivacyPanel() {
 
   useEffect(() => {
     let live = true;
+    let refreshSeq = 0;
     editingTargetRef.current = null;
     dirtyRef.current = false;
-    const refresh = () => host.flavors.getActive().then(flavor => {
-      if (!live) return;
-      setActiveFlavor(flavor);
-      const nextId = flavor?.id;
-      const sameTarget = editingTargetRef.current?.host === host && editingTargetRef.current.flavorId === nextId;
-      if (!sameTarget) {
-        editingTargetRef.current = { host, flavorId: nextId };
-        setOverlayDraft(flavor?.promptOverlay?.content ?? '');
-        setDirty(false);
-        setProposals([]);
-      } else if (flavor && !dirtyRef.current) {
-        setOverlayDraft(flavor.promptOverlay?.content ?? '');
-      }
-    }, err => {
-      console.warn('[PrivacyPanel] refresh failed:', err);
-    }).finally(() => {
-      // Hydration loads persisted events without notifying subscribers. Re-read after it can
-      // have finished, even if loading the active flavor rejected.
-      if (live) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
-    });
+    const refresh = () => {
+      const seq = ++refreshSeq;
+      return host.flavors.getActive().then(flavor => {
+        if (!live || seq !== refreshSeq) return;
+        setActiveFlavor(flavor);
+        const nextId = flavor?.id;
+        const sameTarget = editingTargetRef.current?.host === host && editingTargetRef.current.flavorId === nextId;
+        if (!sameTarget) {
+          editingTargetRef.current = { host, flavorId: nextId };
+          setOverlayDraft(flavor?.promptOverlay?.content ?? '');
+          setDirty(false);
+          setProposals([]);
+        } else if (flavor && !dirtyRef.current) {
+          setOverlayDraft(flavor.promptOverlay?.content ?? '');
+        }
+      }, err => {
+        if (!live || seq !== refreshSeq) return;
+        console.warn('[PrivacyPanel] refresh failed:', err);
+      }).finally(() => {
+        // Hydration loads persisted events without notifying subscribers. Re-read after it can
+        // have finished, even if loading the active flavor rejected.
+        if (live && seq === refreshSeq) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
+      });
+    };
     void refresh();
     const offHost = host.onChange(() => void refresh());
     const offFlavor = host.flavors.onChange(() => void refresh());

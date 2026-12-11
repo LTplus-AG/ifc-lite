@@ -48,8 +48,8 @@ interface FlavorListViewProps {
   activeId: string | undefined;
   busy: boolean;
   readPhase?: 'loading' | 'ready' | 'unavailable';
-  /** Count of lenses currently in viewer state — surfaces "you have N lenses uncaptured" hint. */
-  liveLensCount: number;
+  /** Capturable lens IDs currently in viewer state — surfaces uncaptured-lens hint by ID. */
+  liveLensIds: readonly string[];
   onActivate(id: string): void;
   onExport(id: string): void;
   onDelete(id: string): void;
@@ -72,7 +72,7 @@ export function FlavorListView({
   activeId,
   busy,
   readPhase = 'ready',
-  liveLensCount,
+  liveLensIds,
   onActivate,
   onExport,
   onDelete,
@@ -84,6 +84,7 @@ export function FlavorListView({
   onCreate,
 }: FlavorListViewProps) {
   const { t, locale } = useTranslation();
+  const liveLensCount = liveLensIds.length;
   const target = useLibraryFocus(state => state.target);
   const requested = target?.kind === 'profile' ? target : null;
   const newFlavorNameId = useId();
@@ -230,8 +231,9 @@ export function FlavorListView({
           {flavors.map((flavor) => {
             const isActive = flavor.id === activeId;
             const isRenaming = renamingId === flavor.id;
-            const hasUncaptured = isActive && liveLensCount > flavor.lenses.length;
-            const uncapturedCount = liveLensCount - flavor.lenses.length;
+            const capturedIds = new Set(flavor.lenses.map((lens) => lens.id));
+            const uncapturedCount = isActive ? liveLensIds.filter((id) => !capturedIds.has(id)).length : 0;
+            const hasUncaptured = uncapturedCount > 0;
             const displayName = localizedFlavorName(flavor, t);
             const displayDescription = localizedFlavorDescription(flavor, t);
             return (

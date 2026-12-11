@@ -18,7 +18,7 @@
 
 import { captureNativeFlavor, createNativeFlavor, selectCapturableLenses } from '@/services/extensions/flavor-capture';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Palette } from 'lucide-react';
 import { DEFAULT_FLAVOR_ID, type Flavor } from '@ifc-lite/extensions';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -52,7 +52,11 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const { preview, clearPreview, handleFiles, busy: previewBusy, startImport } = useFlavorImportReview(host, open);
   const busy = actionBusy || previewBusy;
   const [mergeTarget, setMergeTarget] = useState<Flavor | null>(null);
-  const liveLensCount = useViewerStore((s) => selectCapturableLenses(s.savedLenses).length);
+  const savedLenses = useViewerStore((s) => s.savedLenses);
+  const liveLensIds = useMemo(
+    () => selectCapturableLenses(savedLenses).map((lens) => lens.id),
+    [savedLenses],
+  );
 
   const enabledExtensions = async (): Promise<Flavor['extensions']> => {
     const installed = await host.listInstalled();
@@ -310,7 +314,7 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
               readPhase={phase}
               activeId={activeId}
               busy={busy}
-              liveLensCount={liveLensCount}
+              liveLensIds={liveLensIds}
               onActivate={(id) => void handleActivate(id)}
               onExport={(id) => void handleExport(id)}
               onDelete={(id) => void handleDelete(id)}

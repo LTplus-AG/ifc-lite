@@ -11,6 +11,7 @@ import { act } from 'react';
 import type { BimContext } from '@ifc-lite/sdk';
 import {
   DEFAULT_FLAVOR_ID,
+  mergeFlavors,
   packBundle,
   type AuthoringPlan,
   type Bundle,
@@ -19,6 +20,8 @@ import {
   type Flavor,
   type SlotContribution,
 } from '@ifc-lite/extensions';
+import { BUILTIN_LENSES } from '@ifc-lite/lens';
+import { applyMergeChoice, emptyAncestorFlavor } from './flavor-merge-choice.js';
 import { useViewerStore } from '@/store';
 import { resetFeaturesForTest } from '@/lib/features';
 import { setLocale } from '@/i18n';
@@ -567,5 +570,79 @@ describe('Flavors & Extensions customization regressions', () => {
     assert.ok(authorBtn);
     click(authorBtn);
     assert.deepEqual(approvals[0]?.capabilities, ['model.read']);
+  });
+
+  it('detects uncaptured lenses by id, drops stale overlapping PrivacyPanel refreshes, and copies source on extension merge choice', async () => {
+    // 1. Uncaptured lens badge compares IDs rather than raw counts.
+    const host = createTestHost();
+    await host.init();
+    const flvBuiltIn = makeFlavor('flv.with-builtin', 'Built-in Lens Profile', {
+      lenses: [{ id: 'builtin-fire', name: 'Fire', definition: {} }],
+    });
+    await host.flavors.put(flvBuiltIn, 'seed');
+    await host.flavors.activate(flvBuiltIn.id);
+    const prevLenses = useViewerStore.getState().savedLenses;
+    const customLens = { ...BUILTIN_LENSES[0], id: 'custom-new', name: 'Custom New', builtin: false };
+    useViewerStore.setState({ savedLenses: [customLens] });
+    try {
+      render(
+        <ExtensionHostContext.Provider value={host}>
+          <FlavorDialog open onClose={() => {}} />
+        </ExtensionHostContext.Provider>,
+      );
+      await waitFor(
+        () => document.body.textContent?.includes('1 uncaptured') ?? false,
+        'shows uncaptured badge when saved lens id differs from live custom lens id despite equal counts',
+      );
+    } finally {
+      useViewerStore.setState({ savedLenses: prevLenses });
+      cleanup();
+    }
+
+    // 2. Out-of-order overlapping getActive() refreshes must not clobber newer profile edits.
+    const raceHost = createTestHost();
+    let resolveFirst!: (flavor: Flavor | undefined) => void;
+    let callCount = 0;
+    const profA = makeFlavor('flv.race-a', 'Profile A', { promptOverlay: { content: 'A text', updatedAt: '2026-01-01T00:00:00.000Z' } });
+    const profB = makeFlavor('flv.race-b', 'Profile B', { promptOverlay: { content: 'B text', updatedAt: '2026-01-02T00:00:00.000Z' } });
+    let onFlavorListener: (() => void) | undefined;
+    raceHost.flavors.onChange = (cb) => { onFlavorListener = cb; return () => { onFlavorListener = undefined; }; };
+    raceHost.flavors.getActive = () => {
+      callCount += 1;
+      if (callCount === 1) return new Promise<Flavor | undefined>((r) => { resolveFirst = r; });
+      return Promise.resolve(profB);
+    };
+    const panelUi = render(
+      <ExtensionHostContext.Provider value={raceHost}>
+        <PrivacyPanel />
+      </ExtensionHostContext.Provider>,
+    );
+    act(() => { onFlavorListener?.(); });
+    const getTa = () => panelUi.querySelector<HTMLTextAreaElement>('textarea');
+    await waitFor(() => getTa()?.value === 'B text', 'Profile B refresh loads');
+    act(() => {
+      const ta = getTa()!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, 'Dirty B edit');
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => { resolveFirst(profA); await Promise.resolve(); });
+    await settle();
+    assert.equal(getTa()?.value, 'Dirty B edit', 'late Profile A resolution cannot overwrite Profile B dirty draft');
+    cleanup();
+
+    // 3. Choosing ours/theirs on an extension_version conflict copies provenance source alongside version and hash.
+    const base = makeFlavor('flv.m', 'Merged');
+    const theirs = makeFlavor('flv.m', 'Merged', {
+      extensions: [{ id: 'com.ext', version: '2.0.0', source: 'registry', bundleHash: 'h2', grantedCapabilities: ['model.read'], enabled: true }],
+    });
+    const ours = makeFlavor('flv.m', 'Merged', {
+      extensions: [{ id: 'com.ext', version: '1.0.0', source: 'local', bundleHash: 'h1', grantedCapabilities: ['model.read'], enabled: true }],
+    });
+    const merged = mergeFlavors(emptyAncestorFlavor(base), theirs, ours).merged;
+    assert.equal(merged.extensions[0].source, 'registry', 'initial merge defaults to higher semver side (theirs)');
+    applyMergeChoice(merged, { kind: 'extension_version', key: 'com.ext', ours: {}, theirs: {} }, 'ours', theirs, ours, emptyAncestorFlavor(base));
+    assert.equal(merged.extensions[0].version, '1.0.0');
+    assert.equal(merged.extensions[0].bundleHash, 'h1');
+    assert.equal(merged.extensions[0].source, 'local');
   });
 });

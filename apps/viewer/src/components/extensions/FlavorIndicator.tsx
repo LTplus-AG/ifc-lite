@@ -34,12 +34,14 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
   useEffect(() => {
     if (!host) return;
     let cancelled = false;
+    let refreshSeq = 0;
     const refresh = async () => {
+      const seq = ++refreshSeq;
       try {
         const next = await host.flavors.getActive();
-        if (!cancelled) setLoaded({ host, flavor: next });
+        if (!cancelled && seq === refreshSeq) setLoaded({ host, flavor: next });
       } catch (err) {
-        console.warn('[FlavorIndicator] getActive failed:', err);
+        if (!cancelled && seq === refreshSeq) console.warn('[FlavorIndicator] getActive failed:', err);
       }
     };
     void refresh();

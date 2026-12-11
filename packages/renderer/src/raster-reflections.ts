@@ -65,19 +65,29 @@ fn tangent(p: vec2i, axis: vec2i, ndc: vec3f, origin: vec3f, scale: vec2f) -> ve
   let delta = ray.xyz - ndc * ray.w;
   let speed = length(delta.xy / scale);
   if (speed < 1e-7) { return base; }
-  let stride = max(1.0, f32(min(dims.x, dims.y)) / 192.0);
-  let step = vec3f(delta.xy / scale, delta.z) * (stride / speed);
+  // Walk the pixel grid in boundary order. A resolution-scaled stride
+  // skips thin foreground surfaces, even on the very first step.
+  let direction = vec3f(delta.xy / scale, delta.z) / speed;
+  let advance = vec2i(sign(direction.xy));
+  let interval = 1.0 / max(abs(direction.xy), vec2f(1e-8));
+  var next = 0.5 * interval;
+  var q = p;
   var inFront = false;
   for (var i = 1; i <= 48; i++) {
-    let samplePos = vec3f(pos.xy, depth) + f32(i) * step;
-    if (any(samplePos.xy < vec2f(0.0)) || any(samplePos.xy >= vec2f(dims)) ||
-        samplePos.z <= 0.0 || samplePos.z > 1.0) { break; }
-    let q = vec2i(samplePos.xy);
+    // At an exact corner only the diagonal cell has a nonzero ray span.
+    let crossed = next <= next.yx;
+    let enter = min(next.x, next.y);
+    q += select(vec2i(0), advance, crossed);
+    if (any(q < vec2i(0)) || any(q >= dims)) { break; }
+    next += select(vec2f(0.0), interval, crossed);
+    let midpoint = 0.5 * (enter + min(next.x, next.y));
+    let samplePos = vec3f(pos.xy, depth) + midpoint * direction;
+    if (samplePos.z <= 0.0 || samplePos.z > 1.0) { break; }
     let d = depthAt(q);
     if (d == 0.0 || samplePos.z > d) { inFront = true; continue; }
     // A foreground discontinuity blocks even the first step. Only a
     // thickness-sized self-hit may be skipped before the ray clears its origin.
-    if (d - samplePos.z > abs(step.z) * 1.5 + 0.002 * d) { break; }
+    if (d - samplePos.z > abs(direction.z) * 1.5 + 0.002 * d) { break; }
     if (!inFront) { continue; }
     let uv = samplePos.xy / vec2f(dims);
     let border = min(uv, 1.0 - uv);

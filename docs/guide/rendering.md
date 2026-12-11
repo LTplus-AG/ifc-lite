@@ -115,6 +115,12 @@ depth buffer. A transparent pane can tint the linear colour while the wall
 behind it supplies depth. In that case the wall’s reflection blends into the
 tinted image. The pass cannot separate glass from the wall, reflect off-screen
 objects or recover occluded surfaces. Misses keep the original lighting.
+Each ray visits up to 48 consecutive pixel cells, testing depth at the midpoint
+of each crossing. A horizontal ray starts fading after 36 pixels and reaches
+zero weight at 48 pixels. At 1920×1080 that is 2.5% of the image width.
+Oblique rays can cover less distance because they cross both rows and columns.
+This fixed budget favours nearby reflections over distant ones. Subpixel
+details without a depth sample can still be missed.
 The pass is off by default and adds one 8-byte-per-pixel HDR target while enabled.
 
 The floating-point target adds approximately 24 bytes per drawing-buffer pixel

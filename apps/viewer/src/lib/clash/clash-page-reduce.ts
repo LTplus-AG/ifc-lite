@@ -95,7 +95,9 @@ export async function reducePageFindings(
     const f = pageFindings[i];
     const id = catalogClashPairId(rule.id, pairKeyForCatalog(catalog, f.a), pairKeyForCatalog(catalog, f.b));
     const lo = f.a < f.b ? f.a : f.b, hi = f.a < f.b ? f.b : f.a;
-    const dedupKey: string | number = useNumericKey ? ruleStride + lo * count + hi : `${id}\0${lo}\0${hi}`;
+    // Matches orchestrator.ts:193-209: every emitted clash has a unique `id`; distinct refs with a
+    // repeated GlobalId get distinct `id`s via `ambiguousModelKeys`, while same-`id` parts keep mostSevere.
+    const dedupKey: string | number = useNumericKey ? ruleStride + lo * count + hi : id;
     const existing = seen.get(dedupKey);
     if (existing !== undefined && !mostSevere(f.status, f.distance, clashes[existing])) continue;
     const refA = getRef(f.a), refB = getRef(f.b);

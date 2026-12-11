@@ -14,39 +14,23 @@ import { ClashWorkerPool, pickClashWorkerCount, POOL_BUDGET_BYTES, schedulePageC
 
 describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
   it('reuses the smallest fitting pooled ArrayBuffer and caps pool entries', () => {
-    const pool = new ChunkBufferPool(2);
-    const zeroPool = new ChunkBufferPool(0);
+    const pool = new ChunkBufferPool(2), zeroPool = new ChunkBufferPool(0);
     zeroPool.release(new ArrayBuffer(1024));
     assert.equal(zeroPool.size, 0);
-    const small = pool.acquire(1024);
-    const large = pool.acquire(512 * 1024);
-    pool.release(large);
-    pool.release(large); // duplicate release must not alias two slots
-    pool.release(small);
+    const small = pool.acquire(1024), large = pool.acquire(512 * 1024);
+    pool.release(large); pool.release(large); pool.release(small);
     assert.equal(pool.size, 2);
-
-    // Best-fit must hand back `small` for <= 1024 B and `large` for 300 KiB.
-    const gotSmall = pool.acquire(512);
-    assert.equal(gotSmall, small);
-    const gotLarge = pool.acquire(300 * 1024);
-    assert.equal(gotLarge, large);
+    assert.equal(pool.acquire(512), small);
+    assert.equal(pool.acquire(300 * 1024), large);
     assert.equal(pool.size, 0);
-
-    // Pool cap drops oversized (> 32 MiB) and keeps largest up to maxEntries.
     pool.release(new ArrayBuffer(MAX_POOLED_BUFFER_BYTES + 4));
     assert.equal(pool.size, 0);
-    const a = new ArrayBuffer(1024);
-    const b = new ArrayBuffer(4096);
-    const c = new ArrayBuffer(8192);
-    pool.release(a);
-    pool.release(b);
-    pool.release(c);
+    const a = new ArrayBuffer(1024), b = new ArrayBuffer(4096), c = new ArrayBuffer(8192);
+    pool.release(a); pool.release(b); pool.release(c);
     assert.equal(pool.size, 2);
     assert.equal(pool.acquire(4096), b);
     assert.equal(pool.acquire(4096), c);
-
-    pool.release(b);
-    pool.clear();
+    pool.release(b); pool.clear();
     assert.equal(pool.size, 0);
   });
 
@@ -147,29 +131,47 @@ describe('ChunkBufferPool — worker-to-main ArrayBuffer ping-pong', () => {
     );
     assert.equal(packAborted, true);
 
-    // Non-finite clearance rejects even when no elements match, and non-unique pair keys preserve distinct catalog elements.
+    // Non-finite clearance rejects even on an empty catalog; ambiguous GlobalIds get distinct clash IDs; same-id hits collapse to mostSevere.
+    const emptyCat: ClashCatalog = {
+      count: 0, modelIds: [], modelNames: [], modelIdx: new Uint16Array(0), keys: [], refs: new Int32Array(0),
+      localRefs: new Int32Array(0), tags: [], names: [], objectIds: new Uint32Array(0), aabbs: new Float64Array(0),
+      aabbIsExact: new Uint8Array(0), approxTris: new Uint32Array(0), kind: new Uint8Array(0), flatParts: [],
+      instSlotOfElem: new Int32Array(0), instProtoIds: new Uint32Array(0), instMat3: new Float32Array(0),
+      instOrigins: new Float64Array(0), prototypes: [], exclusions: new CompactStepExclusions(),
+      federationIdentity: new Map(), ambiguousModelKeys: new Set(),
+    };
+    await assert.rejects(
+      () => resolveCatalogRuleGroups(emptyCat, [{ id: 'r-clr', name: 'clr', a: 'IfcPipe', mode: 'clearance', clearance: Number.NaN }], undefined, 0.01),
+      NonFiniteToleranceError,
+    );
     const dupCat: ClashCatalog = {
-      count: 3, modelIds: ['m0'], modelNames: ['m0'], modelIdx: new Uint16Array([0, 0, 0]),
+      ...emptyCat, count: 3, modelIds: ['m0'], modelNames: ['m0'], modelIdx: new Uint16Array([0, 0, 0]),
       keys: ['DUP', 'DUP', 'C'], refs: new Int32Array([1, 2, 3]), localRefs: new Int32Array([1, 2, 3]),
       tags: ['IfcWall', 'IfcWall', 'IfcBeam'], names: [undefined, undefined, undefined], objectIds: new Uint32Array([0, 1, 2]),
       aabbs: new Float64Array(18), aabbIsExact: new Uint8Array([1, 1, 1]), approxTris: new Uint32Array([1, 1, 1]),
       kind: new Uint8Array([0, 0, 0]), flatParts: [undefined, undefined, undefined], instSlotOfElem: new Int32Array([-1, -1, -1]),
-      instProtoIds: new Uint32Array(0), instMat3: new Float32Array(0), instOrigins: new Float64Array(0),
-      prototypes: [], exclusions: new CompactStepExclusions(), federationIdentity: new Map(), ambiguousModelKeys: new Set(),
+      ambiguousModelKeys: new Set(['0\0DUP']),
     };
-    await assert.rejects(
-      () => resolveCatalogRuleGroups(dupCat, [{ id: 'r-clr', name: 'clr', a: 'IfcPipe', mode: 'clearance', clearance: Number.NaN }], undefined, 0.01),
-      NonFiniteToleranceError,
-    );
-    assert.equal(await catalogPairKeysUnique(dupCat), false);
+    const pt: [number, number, number] = [0, 0, 0], bounds = { min: pt, max: pt }, rule = { id: 'r1', name: 'r1', mode: 'hard' as const, a: 'IfcWall', b: 'IfcBeam' };
+    assert.equal(await catalogPairKeysUnique(dupCat), true);
     const clashes: Clash[] = [], seen = new Map<string | number, number>();
-    const pt: [number, number, number] = [0, 0, 0], bounds = { min: pt, max: pt };
-    await reducePageFindings(dupCat, { id: 'r1', name: 'r1', mode: 'hard', a: 'IfcWall', b: 'IfcBeam' }, [
+    await reducePageFindings(dupCat, rule, [
       { origIdx: 0, a: 0, b: 2, status: 'touch', distance: 0, distanceKind: 'mesh', depthFloor: undefined, point: pt, bounds },
       { origIdx: 1, a: 1, b: 2, status: 'hard', distance: -0.2, distanceKind: 'mesh', depthFloor: 0.2, point: pt, bounds },
       { origIdx: 2, a: 0, b: 2, status: 'hard', distance: -0.5, distanceKind: 'mesh', depthFloor: 0.5, point: pt, bounds },
     ], [], seen, false, 0, clashes);
     assert.equal(clashes.length, 2);
-    assert.deepEqual(clashes.map((c) => [c.a.ref, c.b.ref, c.status]), [[1, 3, 'hard'], [2, 3, 'hard']]);
+    assert.notEqual(clashes[0].id, clashes[1].id);
+    assert.deepEqual(clashes.map((c) => [c.a.ref, c.b.ref, c.status, c.distance]), [[1, 3, 'hard', -0.5], [2, 3, 'hard', -0.2]]);
+    // Same-id sub-parts collapse to 1 most-severe clash (unique clash.id parity with orchestrator.ts).
+    const sameCat: ClashCatalog = { ...dupCat, refs: new Int32Array([1, 1, 3]), ambiguousModelKeys: new Set() };
+    assert.equal(await catalogPairKeysUnique(sameCat), false);
+    const sameClashes: Clash[] = [];
+    await reducePageFindings(sameCat, rule, [
+      { origIdx: 0, a: 0, b: 2, status: 'touch', distance: 0, distanceKind: 'mesh', depthFloor: undefined, point: pt, bounds },
+      { origIdx: 1, a: 1, b: 2, status: 'hard', distance: -0.4, distanceKind: 'mesh', depthFloor: 0.4, point: pt, bounds },
+    ], [], new Map(), false, 0, sameClashes);
+    assert.equal(sameClashes.length, 1);
+    assert.equal(sameClashes[0].distance, -0.4);
   });
 });

@@ -287,7 +287,7 @@ async function copyTypedSliced<T extends Float32Array<ArrayBuffer> | Uint32Array
   }
 }
 
-/** Time-sliced chunk geometry packer with cooperative oversized decode/copy and ping-pong reuse. */
+/** Time-sliced chunk packer: per-part yield for Uint16-bounded compact rows, strided <=2 ms copy for large uncompressed flat meshes, and ping-pong reuse. */
 export async function packChunkBuffers(
   catalog: ClashCatalog, chunk: ChunkSpec, arena: CompactDecodeArena,
   signal?: AbortSignal, bufferPools?: ChunkBufferPools,

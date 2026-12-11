@@ -56,10 +56,9 @@ export async function runClashWithWorkers(opts: {
   const tRunStart = performance.now();
   const catalog = await buildClashCatalog(signal);
   const catalogMs = +(performance.now() - tRunStart).toFixed(1);
-  if (catalog.count === 0) return null;
-
   const tRulesStart = performance.now();
   const { rules, ruleGroups } = await resolveCatalogRuleGroups(catalog, rulesOrBuild, signal, tolerance);
+  if (catalog.count === 0) return null;
   const useNumericDedup = rules.length <= 64
     && new Set(rules.map((r) => r.id)).size === rules.length
     && await catalogPairKeysUnique(catalog, signal);
@@ -171,41 +170,30 @@ export async function runClashWithWorkers(opts: {
               ],
             );
             if (reply.type !== 'chunkResult') throw new Error('Unexpected chunk result');
-            bufferPools.pos.release(reply.recycledPos);
-            bufferPools.idx.release(reply.recycledIdx);
+            bufferPools.pos.release(reply.recycledPos); bufferPools.idx.release(reply.recycledIdx);
             const { meta, floats } = reply;
             if (meta.length < 3) throw new Error('Truncated clash chunk metadata');
             if (meta[1] > 0) throw new Error(`Clash chunk rejected ${meta[1]} invalid element(s)`);
             const count = meta[2];
-            if (meta.length < 3 + count * 2 || floats.length < count * 11) {
-              throw new Error('Truncated clash chunk result payload');
-            }
-            ruleExamined += meta[0];
-            totalDoneNarrow += spec.pairsA.length;
+            if (meta.length < 3 + count * 2 || floats.length < count * 11) throw new Error('Truncated clash chunk result payload');
+            ruleExamined += meta[0]; totalDoneNarrow += spec.pairsA.length;
 
             for (let r = 0; r < count; r += 1) {
               const localPair = meta[3 + r * 2];
               if (localPair * 2 + 1 >= pagePairs.length) continue;
-              const fl = meta[3 + r * 2 + 1];
-              const fb = r * 11;
-              const df = floats[fb + 1];
+              const fl = meta[3 + r * 2 + 1], fb = r * 11, df = floats[fb + 1];
               pageFindings.push({
                 origIdx: localPair, a: pagePairs[localPair * 2], b: pagePairs[localPair * 2 + 1],
-                status: STATUS_MAP[fl & 0xff] ?? 'hard',
-                distance: floats[fb],
+                status: STATUS_MAP[fl & 0xff] ?? 'hard', distance: floats[fb],
                 distanceKind: DIST_KIND_MAP[(fl >> 8) & 0xff] ?? 'estimate',
                 depthFloor: Number.isNaN(df) ? undefined : df,
                 point: [floats[fb + 2], floats[fb + 3], floats[fb + 4]],
                 bounds: { min: [floats[fb + 5], floats[fb + 6], floats[fb + 7]], max: [floats[fb + 8], floats[fb + 9], floats[fb + 10]] },
               });
             }
-
             if (wIdx === 0 && !cursorDone) {
               if (spec.oversized || w.wasmMemoryBytes > WORKER_RECYCLE_BYTES) broadWorkerDeferredRecycle = true;
-            } else {
-              await pool.maybeRecycle(wIdx, spec.oversized);
-            }
-
+            } else await pool.maybeRecycle(wIdx, spec.oversized);
             const now = performance.now();
             if (now - lastProgressAt >= PROGRESS_MIN_INTERVAL_MS) {
               lastProgressAt = now;

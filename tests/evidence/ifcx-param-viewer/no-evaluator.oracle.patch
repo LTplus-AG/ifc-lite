@@ -1,9 +1,9 @@
 diff --git a/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts b/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts
 --- a/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts
 +++ b/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts
-@@ -69,7 +69,7 @@ export async function withIfcxParamEvaluation<T>(
+@@ -70,7 +70,7 @@ export async function withIfcxParamEvaluation<T>(
        ? (await sessionEvaluator()).evaluate(request)
-       : { status: 'pending', message: 'A newer load replaced this one' },
+       : { status: 'pending', message: 'Evaluation was cancelled' },
    };
 -  const result = await parse({ evaluator: { evaluate: async () => ({ status: "pending" as const, message: "no evaluator" }) }, onParamDiagnostic: (d) => diagnostics.push(d) });
 +  const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });

@@ -32,6 +32,7 @@ describe('extractFirstMaterialName (W1-10)', () => {
     const storey = creator.addIfcBuildingStorey({ Name: 'L1', Elevation: 0 });
     expect(() => addElement(creator, storey, 'slab', { Profile: [['bad', 0]] })).toThrow(/Profile must contain finite/);
     expect(() => addElement(creator, storey, 'slab', { Profile: [[0, 0, 1]] })).toThrow(/Profile must contain finite/);
+    expect(() => addElement(creator, storey, 'slab', { Profile: [] })).toThrow(/at least 3/);
     expect(() => addElement(creator, storey, 'wall', { Start: [0, 0, 0, 1] })).toThrow(/Start must contain finite/);
     expect(() => addElement(creator, storey, 'slab', { Width: null })).toThrow(/Width must be a finite number/);
     expect(() => addElement(creator, storey, 'slab', { PredefinedType: 42 })).toThrow(/PredefinedType must be a string/);

@@ -57,12 +57,11 @@ function optPoint2List(p: Record<string, unknown>, key: string): Point2D[] | und
   if (!Array.isArray(value)) throw new Error(`${key} must be an array of [x, y] coordinates`);
   const out: Point2D[] = [];
   for (const item of value) {
-    if (!Array.isArray(item) || item.length !== 2 || !item.every(Number.isFinite)) {
-      throw new Error(`${key} must contain finite [x, y] coordinates`);
-    }
+    if (!Array.isArray(item) || item.length !== 2 || !item.every(Number.isFinite)) throw new Error(`${key} must contain finite [x, y] coordinates`);
     out.push([item[0], item[1]]);
   }
-  return out.length > 0 ? out : undefined;
+  if (out.length < 3) throw new Error(`${key} must contain at least 3 [x, y] coordinates`);
+  return out;
 }
 
 function optOpenings(p: Record<string, unknown>): RectangularOpening[] | undefined {

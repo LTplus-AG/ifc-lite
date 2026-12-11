@@ -61,114 +61,114 @@ import {
 import { IfcCreatorState } from './ifc-creator-state.js';
 
 export class IfcCreator {
-  private readonly state: IfcCreatorState;
+  readonly #state: IfcCreatorState;
 
   constructor(params: ProjectParams = {}) {
-    this.state = new IfcCreatorState(params);
+    this.#state = new IfcCreatorState(params);
   }
 
   // --- Spatial Structure ---
   addIfcBuildingStorey(params: StoreyParams): number {
-    return this.state.addStorey(params, (relTo, loc) => this.addLocalPlacement(relTo, { Location: loc }));
+    return this.#state.addStorey(params, (relTo, loc) => this.addLocalPlacement(relTo, { Location: loc }));
   }
 
   // --- Building Elements ---
-  addIfcWall(storeyId: number, params: WallParams): number { return emitWall(this.state.elementContext(), storeyId, params); }
-  addIfcSlab(storeyId: number, params: SlabParams): number { return emitSlab(this.state.elementContext(), storeyId, params); }
+  addIfcWall(storeyId: number, params: WallParams): number { return emitWall(this.#state.elementContext(), storeyId, params); }
+  addIfcSlab(storeyId: number, params: SlabParams): number { return emitSlab(this.#state.elementContext(), storeyId, params); }
   addIfcColumn(storeyId: number, params: ColumnParams): number {
     assertPositiveFinite({ Width: params.Width, Depth: params.Depth, Height: params.Height }, 'addIfcColumn');
-    return emitColumn(this.state.elementContext(), storeyId, params);
+    return emitColumn(this.#state.elementContext(), storeyId, params);
   }
   /** Adversarial-fixture seam: build a column without dimension validation (see world-gym `degenerate-geometry`). */
-  addIfcColumnUnvalidated(storeyId: number, params: ColumnParams): number { return emitColumn(this.state.elementContext(), storeyId, params); }
-  addIfcBeam(storeyId: number, params: BeamParams): number { return emitBeam(this.state.elementContext(), storeyId, params); }
-  addIfcStair(storeyId: number, params: StairParams): number { return emitStair(this.state.elementContext(), storeyId, params); }
-  addIfcRoof(storeyId: number, params: RoofParams): number { return emitRoof(this.state.elementContext(), storeyId, params); }
-  addIfcGableRoof(storeyId: number, params: GableRoofParams): number { return emitGableRoof(this.state.elementContext(), storeyId, params); }
-  addIfcWallDoor(wallId: number, params: WallDoorParams): number { return emitWallDoor(this.state.elementContext(), wallId, params); }
-  addIfcWallWindow(wallId: number, params: WallWindowParams): number { return emitWallWindow(this.state.elementContext(), wallId, params); }
-  addIfcDoor(storeyId: number, params: DoorParams): number { return emitDoor(this.state.elementContext(), storeyId, params); }
-  addIfcWindow(storeyId: number, params: WindowParams): number { return emitWindow(this.state.elementContext(), storeyId, params); }
-  addIfcRamp(storeyId: number, params: RampParams): number { return emitRamp(this.state.elementContext(), storeyId, params); }
-  addIfcRailing(storeyId: number, params: RailingParams): number { return emitRailing(this.state.elementContext(), storeyId, params); }
-  addIfcPlate(storeyId: number, params: PlateParams): number { return emitPlate(this.state.elementContext(), storeyId, params); }
-  addIfcMember(storeyId: number, params: MemberParams): number { return emitMember(this.state.elementContext(), storeyId, params); }
-  addIfcFooting(storeyId: number, params: FootingParams): number { return emitFooting(this.state.elementContext(), storeyId, params); }
-  addIfcPile(storeyId: number, params: PileParams): number { return emitPile(this.state.elementContext(), storeyId, params); }
-  addIfcSpace(storeyId: number, params: SpaceParams): number { return emitSpace(this.state.elementContext(), storeyId, params); }
-  addIfcCurtainWall(storeyId: number, params: CurtainWallParams): number { return emitCurtainWall(this.state.elementContext(), storeyId, params); }
-  addIfcFurnishingElement(storeyId: number, params: FurnishingParams): number { return emitFurnishingElement(this.state.elementContext(), storeyId, params); }
-  addIfcBuildingElementProxy(storeyId: number, params: ProxyParams): number { return emitBuildingElementProxy(this.state.elementContext(), storeyId, params); }
+  addIfcColumnUnvalidated(storeyId: number, params: ColumnParams): number { return emitColumn(this.#state.elementContext(), storeyId, params); }
+  addIfcBeam(storeyId: number, params: BeamParams): number { return emitBeam(this.#state.elementContext(), storeyId, params); }
+  addIfcStair(storeyId: number, params: StairParams): number { return emitStair(this.#state.elementContext(), storeyId, params); }
+  addIfcRoof(storeyId: number, params: RoofParams): number { return emitRoof(this.#state.elementContext(), storeyId, params); }
+  addIfcGableRoof(storeyId: number, params: GableRoofParams): number { return emitGableRoof(this.#state.elementContext(), storeyId, params); }
+  addIfcWallDoor(wallId: number, params: WallDoorParams): number { return emitWallDoor(this.#state.elementContext(), wallId, params); }
+  addIfcWallWindow(wallId: number, params: WallWindowParams): number { return emitWallWindow(this.#state.elementContext(), wallId, params); }
+  addIfcDoor(storeyId: number, params: DoorParams): number { return emitDoor(this.#state.elementContext(), storeyId, params); }
+  addIfcWindow(storeyId: number, params: WindowParams): number { return emitWindow(this.#state.elementContext(), storeyId, params); }
+  addIfcRamp(storeyId: number, params: RampParams): number { return emitRamp(this.#state.elementContext(), storeyId, params); }
+  addIfcRailing(storeyId: number, params: RailingParams): number { return emitRailing(this.#state.elementContext(), storeyId, params); }
+  addIfcPlate(storeyId: number, params: PlateParams): number { return emitPlate(this.#state.elementContext(), storeyId, params); }
+  addIfcMember(storeyId: number, params: MemberParams): number { return emitMember(this.#state.elementContext(), storeyId, params); }
+  addIfcFooting(storeyId: number, params: FootingParams): number { return emitFooting(this.#state.elementContext(), storeyId, params); }
+  addIfcPile(storeyId: number, params: PileParams): number { return emitPile(this.#state.elementContext(), storeyId, params); }
+  addIfcSpace(storeyId: number, params: SpaceParams): number { return emitSpace(this.#state.elementContext(), storeyId, params); }
+  addIfcCurtainWall(storeyId: number, params: CurtainWallParams): number { return emitCurtainWall(this.#state.elementContext(), storeyId, params); }
+  addIfcFurnishingElement(storeyId: number, params: FurnishingParams): number { return emitFurnishingElement(this.#state.elementContext(), storeyId, params); }
+  addIfcBuildingElementProxy(storeyId: number, params: ProxyParams): number { return emitBuildingElementProxy(this.#state.elementContext(), storeyId, params); }
 
   // --- Profiled Structural Elements ---
-  addIfcCircularColumn(storeyId: number, params: CircularColumnParams): number { return emitCircularColumn(this.state.elementContext(), storeyId, params); }
-  addIfcIShapeBeam(storeyId: number, params: IShapeBeamParams): number { return emitIShapeBeam(this.state.elementContext(), storeyId, params); }
-  addIfcLShapeMember(storeyId: number, params: LShapeMemberParams): number { return emitLShapeMember(this.state.elementContext(), storeyId, params); }
-  addIfcTShapeMember(storeyId: number, params: TShapeMemberParams): number { return emitTShapeMember(this.state.elementContext(), storeyId, params); }
-  addIfcUShapeMember(storeyId: number, params: UShapeMemberParams): number { return emitUShapeMember(this.state.elementContext(), storeyId, params); }
-  addIfcHollowCircularColumn(storeyId: number, params: HollowCircularColumnParams): number { return emitHollowCircularColumn(this.state.elementContext(), storeyId, params); }
-  addIfcRectangleHollowBeam(storeyId: number, params: RectangleHollowBeamParams): number { return emitRectangleHollowBeam(this.state.elementContext(), storeyId, params); }
+  addIfcCircularColumn(storeyId: number, params: CircularColumnParams): number { return emitCircularColumn(this.#state.elementContext(), storeyId, params); }
+  addIfcIShapeBeam(storeyId: number, params: IShapeBeamParams): number { return emitIShapeBeam(this.#state.elementContext(), storeyId, params); }
+  addIfcLShapeMember(storeyId: number, params: LShapeMemberParams): number { return emitLShapeMember(this.#state.elementContext(), storeyId, params); }
+  addIfcTShapeMember(storeyId: number, params: TShapeMemberParams): number { return emitTShapeMember(this.#state.elementContext(), storeyId, params); }
+  addIfcUShapeMember(storeyId: number, params: UShapeMemberParams): number { return emitUShapeMember(this.#state.elementContext(), storeyId, params); }
+  addIfcHollowCircularColumn(storeyId: number, params: HollowCircularColumnParams): number { return emitHollowCircularColumn(this.#state.elementContext(), storeyId, params); }
+  addIfcRectangleHollowBeam(storeyId: number, params: RectangleHollowBeamParams): number { return emitRectangleHollowBeam(this.#state.elementContext(), storeyId, params); }
 
   // --- Terrain & Survey (IFC4X3) ---
-  terrain(): TerrainWriter { return this.state.terrainWriter(); }
+  terrain(): TerrainWriter { return this.#state.terrainWriter(); }
 
   // --- Properties, Styling & Materials ---
-  addIfcPropertySet(elementId: number, pset: PropertySetDef): number { return emitPropertySet(elementId, pset, this.state.definitionContext()); }
-  addIfcElementQuantity(elementId: number, qset: QuantitySetDef): number { return emitElementQuantity(elementId, qset, this.state.definitionContext()); }
-  setColor(elementId: number, name: string, rgb: [number, number, number]): void { this.state.elementColors.set(elementId, { name, rgb }); }
-  addIfcMaterial(elementId: number, def: MaterialDef): void { assignElementMaterial(elementId, def, this.state.materialContext()); }
+  addIfcPropertySet(elementId: number, pset: PropertySetDef): number { return emitPropertySet(elementId, pset, this.#state.definitionContext()); }
+  addIfcElementQuantity(elementId: number, qset: QuantitySetDef): number { return emitElementQuantity(elementId, qset, this.#state.definitionContext()); }
+  setColor(elementId: number, name: string, rgb: [number, number, number]): void { this.#state.elementColors.set(elementId, { name, rgb }); }
+  addIfcMaterial(elementId: number, def: MaterialDef): void { assignElementMaterial(elementId, def, this.#state.materialContext()); }
 
   // --- Scheduling / 4D ---
-  addIfcWorkSchedule(params: WorkScheduleParams): number { return this.state.buildWorkControl('IFCWORKSCHEDULE', params); }
-  addIfcWorkPlan(params: WorkPlanParams): number { return this.state.buildWorkControl('IFCWORKPLAN', params); }
+  addIfcWorkSchedule(params: WorkScheduleParams): number { return this.#state.buildWorkControl('IFCWORKSCHEDULE', params); }
+  addIfcWorkPlan(params: WorkPlanParams): number { return this.#state.buildWorkControl('IFCWORKPLAN', params); }
   addIfcWorkCalendar(params: WorkCalendarParams): number {
-    if (this.state.schema === 'IFC2X3') throw new Error('addIfcWorkCalendar is not supported for IFC2X3');
-    const id = emitWorkCalendar(params, this.state.newGlobalId(), this.state.ownerRef, this.state.emitEntity);
-    this.state.entities.push({ expressId: id, type: 'IfcWorkCalendar', Name: params.Name });
+    if (this.#state.schema === 'IFC2X3') throw new Error('addIfcWorkCalendar is not supported for IFC2X3');
+    const id = emitWorkCalendar(params, this.#state.newGlobalId(), this.#state.ownerRef, this.#state.emitEntity);
+    this.#state.entities.push({ expressId: id, type: 'IfcWorkCalendar', Name: params.Name });
     return id;
   }
   addIfcTask(params: TaskParams): number {
-    const id = emitTask(params, this.state.schedulingContext());
-    this.state.entities.push({ expressId: id, type: 'IfcTask', Name: params.Name });
+    const id = emitTask(params, this.#state.schedulingContext());
+    this.#state.entities.push({ expressId: id, type: 'IfcTask', Name: params.Name });
     return id;
   }
   addIfcRelSequence(predecessorTaskId: number, successorTaskId: number, params: SequenceParams = {}): number {
-    return emitRelSequence(predecessorTaskId, successorTaskId, params, this.state.schedulingContext());
+    return emitRelSequence(predecessorTaskId, successorTaskId, params, this.#state.schedulingContext());
   }
-  addIfcRelAssignsToControl(relatingControlId: number, relatedObjectIds: number[]): number { return emitRelAssignsToControl(relatingControlId, relatedObjectIds, this.state.schedulingContext()); }
+  addIfcRelAssignsToControl(relatingControlId: number, relatedObjectIds: number[]): number { return emitRelAssignsToControl(relatingControlId, relatedObjectIds, this.#state.schedulingContext()); }
   assignTasksToWorkSchedule(scheduleId: number, taskIds: number[]): number { return this.addIfcRelAssignsToControl(scheduleId, taskIds); }
   assignSchedulesToWorkPlan(planId: number, scheduleIds: number[]): number { return this.addIfcRelAssignsToControl(planId, scheduleIds); }
   assignCalendarToTasks(calendarId: number, taskIds: number[]): number { return this.addIfcRelAssignsToControl(calendarId, taskIds); }
-  addIfcRelAssignsToProcess(relatingProcessId: number, relatedObjectIds: number[]): number { return emitRelAssignsToProcess(relatingProcessId, relatedObjectIds, this.state.schedulingContext()); }
+  addIfcRelAssignsToProcess(relatingProcessId: number, relatedObjectIds: number[]): number { return emitRelAssignsToProcess(relatingProcessId, relatedObjectIds, this.#state.schedulingContext()); }
   assignProductsToTask(taskId: number, productIds: number[]): number { return this.addIfcRelAssignsToProcess(taskId, productIds); }
-  addIfcRelNests(relatingObjectId: number, relatedObjectIds: number[]): number { return emitRelNests(relatingObjectId, relatedObjectIds, this.state.schedulingContext()); }
+  addIfcRelNests(relatingObjectId: number, relatedObjectIds: number[]): number { return emitRelNests(relatingObjectId, relatedObjectIds, this.#state.schedulingContext()); }
   nestTasks(parentTaskId: number, childTaskIds: number[]): number { return this.addIfcRelNests(parentTaskId, childTaskIds); }
 
   // --- Cost / 5D ---
   addIfcCostSchedule(params: CostScheduleParams): number {
-    assertCostSchema(this.state.schema, 'addIfcCostSchedule');
-    const id = emitCostSchedule(params, this.state.newGlobalId(), this.state.ownerRef, this.state.emitEntity);
-    this.state.entities.push({ expressId: id, type: 'IfcCostSchedule', Name: params.Name });
+    assertCostSchema(this.#state.schema, 'addIfcCostSchedule');
+    const id = emitCostSchedule(params, this.#state.newGlobalId(), this.#state.ownerRef, this.#state.emitEntity);
+    this.#state.entities.push({ expressId: id, type: 'IfcCostSchedule', Name: params.Name });
     return id;
   }
   addIfcCostItem(params: CostItemParams): number {
-    assertCostSchema(this.state.schema, 'addIfcCostItem');
-    const id = emitCostItem(params, this.state.newGlobalId(), this.state.ownerRef, this.state.emitEntity);
-    this.state.entities.push({ expressId: id, type: 'IfcCostItem', Name: params.Name });
+    assertCostSchema(this.#state.schema, 'addIfcCostItem');
+    const id = emitCostItem(params, this.#state.newGlobalId(), this.#state.ownerRef, this.#state.emitEntity);
+    this.#state.entities.push({ expressId: id, type: 'IfcCostItem', Name: params.Name });
     return id;
   }
   addIfcCostValue(params: CostValueParams): number {
-    assertCostSchema(this.state.schema, 'addIfcCostValue');
-    const id = emitCostValue(params, this.state.schema, this.state.emitEntity);
-    this.state.entities.push({ expressId: id, type: 'IfcCostValue', Name: params.Name });
+    assertCostSchema(this.#state.schema, 'addIfcCostValue');
+    const id = emitCostValue(params, this.#state.schema, this.#state.emitEntity);
+    this.#state.entities.push({ expressId: id, type: 'IfcCostValue', Name: params.Name });
     return id;
   }
-  addIfcMonetaryUnit(currency: string): number { assertCostSchema(this.state.schema, 'addIfcMonetaryUnit'); return emitMonetaryUnit(currency, this.state.emitEntity); }
-  addIfcSIUnit(params: SIUnitParams): number { assertCostSchema(this.state.schema, 'addIfcSIUnit'); return emitSIUnit(params, this.state.emitEntity); }
-  addIfcMeasureWithUnit(value: CostTypedValue, unitId: number): number { assertCostSchema(this.state.schema, 'addIfcMeasureWithUnit'); return emitMeasureWithUnit(value, unitId, this.state.schema, this.state.emitEntity); }
-  addIfcPhysicalQuantity(params: CostQuantityParams): number { assertCostSchema(this.state.schema, 'addIfcPhysicalQuantity'); return emitPhysicalQuantity(params, this.state.schema, this.state.emitEntity); }
+  addIfcMonetaryUnit(currency: string): number { assertCostSchema(this.#state.schema, 'addIfcMonetaryUnit'); return emitMonetaryUnit(currency, this.#state.emitEntity); }
+  addIfcSIUnit(params: SIUnitParams): number { assertCostSchema(this.#state.schema, 'addIfcSIUnit'); return emitSIUnit(params, this.#state.emitEntity); }
+  addIfcMeasureWithUnit(value: CostTypedValue, unitId: number): number { assertCostSchema(this.#state.schema, 'addIfcMeasureWithUnit'); return emitMeasureWithUnit(value, unitId, this.#state.schema, this.#state.emitEntity); }
+  addIfcPhysicalQuantity(params: CostQuantityParams): number { assertCostSchema(this.#state.schema, 'addIfcPhysicalQuantity'); return emitPhysicalQuantity(params, this.#state.schema, this.#state.emitEntity); }
   addIfcRelAssignsToProduct(relatingProductId: number, relatedObjectIds: number[]): number {
-    return emitRelAssignsToProduct(relatingProductId, relatedObjectIds, () => this.state.newGlobalId(), this.state.ownerRef, this.state.emitEntity);
+    return emitRelAssignsToProduct(relatingProductId, relatedObjectIds, () => this.#state.newGlobalId(), this.#state.ownerRef, this.#state.emitEntity);
   }
   assignCostItemsToSchedule(scheduleId: number, costItemIds: number[]): number { return this.addIfcRelAssignsToControl(scheduleId, costItemIds); }
   assignCostItemsToProduct(productId: number, costItemIds: number[]): number { return this.addIfcRelAssignsToProduct(productId, costItemIds); }
@@ -176,40 +176,40 @@ export class IfcCreator {
   nestCostItems(parentCostItemId: number, childCostItemIds: number[]): number { return this.addIfcRelNests(parentCostItemId, childCostItemIds); }
 
   // --- Low-Level Geometry & Generic Elements ---
-  addLocalPlacement(relativeTo: number, placement: Placement3D): number { return emitLocalPlacement(this.state.emitEntity, relativeTo, placement); }
-  addRectangleProfile(xDim: number, yDim: number, center?: Point2D): number { return emitRectangleProfile(this.state.emitEntity, xDim, yDim, center); }
-  addCircleProfile(radius: number): number { return emitCircleProfile(this.state.emitEntity, radius); }
-  addCircleHollowProfile(radius: number, wallThickness: number): number { return emitCircleHollowProfile(this.state.emitEntity, radius, wallThickness); }
+  addLocalPlacement(relativeTo: number, placement: Placement3D): number { return emitLocalPlacement(this.#state.emitEntity, relativeTo, placement); }
+  addRectangleProfile(xDim: number, yDim: number, center?: Point2D): number { return emitRectangleProfile(this.#state.emitEntity, xDim, yDim, center); }
+  addCircleProfile(radius: number): number { return emitCircleProfile(this.#state.emitEntity, radius); }
+  addCircleHollowProfile(radius: number, wallThickness: number): number { return emitCircleHollowProfile(this.#state.emitEntity, radius, wallThickness); }
   addIShapeProfile(overallWidth: number, overallDepth: number, webThickness: number, flangeThickness: number, filletRadius?: number): number {
-    return emitIShapeProfile(this.state.geometryContext(), overallWidth, overallDepth, webThickness, flangeThickness, filletRadius);
+    return emitIShapeProfile(this.#state.geometryContext(), overallWidth, overallDepth, webThickness, flangeThickness, filletRadius);
   }
   addLShapeProfile(depth: number, width: number, thickness: number, filletRadius?: number): number {
-    return emitLShapeProfile(this.state.geometryContext(), depth, width, thickness, filletRadius);
+    return emitLShapeProfile(this.#state.geometryContext(), depth, width, thickness, filletRadius);
   }
   addTShapeProfile(flangeWidth: number, depth: number, webThickness: number, flangeThickness: number, filletRadius?: number): number {
-    return emitTShapeProfile(this.state.geometryContext(), flangeWidth, depth, webThickness, flangeThickness, filletRadius);
+    return emitTShapeProfile(this.#state.geometryContext(), flangeWidth, depth, webThickness, flangeThickness, filletRadius);
   }
   addUShapeProfile(depth: number, flangeWidth: number, webThickness: number, flangeThickness: number, filletRadius?: number): number {
-    return emitUShapeProfile(this.state.geometryContext(), depth, flangeWidth, webThickness, flangeThickness, filletRadius);
+    return emitUShapeProfile(this.#state.geometryContext(), depth, flangeWidth, webThickness, flangeThickness, filletRadius);
   }
   addCShapeProfile(depth: number, width: number, wallThickness: number, girth: number): number {
-    return emitCShapeProfile(this.state.geometryContext(), depth, width, wallThickness, girth);
+    return emitCShapeProfile(this.#state.geometryContext(), depth, width, wallThickness, girth);
   }
   addRectangleHollowProfile(xDim: number, yDim: number, wallThickness: number, innerFilletRadius?: number, outerFilletRadius?: number): number {
-    return emitRectangleHollowProfile(this.state.emitEntity, xDim, yDim, wallThickness, innerFilletRadius, outerFilletRadius);
+    return emitRectangleHollowProfile(this.#state.emitEntity, xDim, yDim, wallThickness, innerFilletRadius, outerFilletRadius);
   }
-  addArbitraryProfile(points: Point2D[]): number { return emitArbitraryProfile(this.state.emitEntity, points); }
+  addArbitraryProfile(points: Point2D[]): number { return emitArbitraryProfile(this.#state.emitEntity, points); }
   addExtrudedAreaSolid(profileId: number, depth: number, extrusionDir?: number, positionId?: number): number {
-    return emitExtrudedAreaSolid(this.state.geometryContext(), profileId, depth, extrusionDir, positionId);
+    return emitExtrudedAreaSolid(this.#state.geometryContext(), profileId, depth, extrusionDir, positionId);
   }
-  addShapeRepresentation(repType: string, itemIds: number[]): number { return emitShapeRepresentation(this.state.geometryContext(), repType, itemIds); }
-  addProductDefinitionShape(repIds: number[]): number { return emitProductDefinitionShape(this.state.emitEntity, repIds); }
-  getWorldPlacementId(): number { return this.state.worldPlacementId; }
-  addDirection3D(d: Point3D): number { return emitDirection(this.state.emitEntity, d); }
-  createProfile(profile: ProfileDef): number { return emitProfileDef(this.state.geometryContext(), profile); }
-  addElement(storeyId: number, params: GenericElementParams): number { return emitGenericElement(this.state.elementContext(), storeyId, params); }
-  addAxisElement(storeyId: number, params: AxisElementParams): number { return emitAxisElement(this.state.elementContext(), storeyId, params); }
+  addShapeRepresentation(repType: string, itemIds: number[]): number { return emitShapeRepresentation(this.#state.geometryContext(), repType, itemIds); }
+  addProductDefinitionShape(repIds: number[]): number { return emitProductDefinitionShape(this.#state.emitEntity, repIds); }
+  getWorldPlacementId(): number { return this.#state.worldPlacementId; }
+  addDirection3D(d: Point3D): number { return emitDirection(this.#state.emitEntity, d); }
+  createProfile(profile: ProfileDef): number { return emitProfileDef(this.#state.geometryContext(), profile); }
+  addElement(storeyId: number, params: GenericElementParams): number { return emitGenericElement(this.#state.elementContext(), storeyId, params); }
+  addAxisElement(storeyId: number, params: AxisElementParams): number { return emitAxisElement(this.#state.elementContext(), storeyId, params); }
 
   // --- Export ---
-  toIfc(): CreateResult { return this.state.finalizeToIfc(); }
+  toIfc(): CreateResult { return this.#state.finalizeToIfc(); }
 }

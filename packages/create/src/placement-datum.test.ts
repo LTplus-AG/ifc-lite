@@ -308,4 +308,17 @@ describe('IfcCreator placement datum', () => {
     expect(() => c.addIfcSpace(9999, { Position: [0, 0, 0], Width: 1, Depth: 1, Height: 1 }))
       .toThrow(/Unknown storeyId/);
   });
+
+  it('allows subclasses defining their own state field to call toIfc()', () => {
+    class ChildCreator extends IfcCreator {
+      state = { tag: 'custom' };
+    }
+    const child = new ChildCreator({ Name: 'subclass state fixture' });
+    const storey = child.addIfcBuildingStorey({ Name: 'S1', Elevation: 1.5 });
+    child.addIfcWall(storey, { Start: [0, 0, 0], End: [2, 0, 0], Thickness: 0.2, Height: 2.5, Name: 'subWall' });
+    const result = child.toIfc();
+    expect(child.state).toEqual({ tag: 'custom' });
+    expect(result.content).toContain('IFCWALL');
+    expect(productsByName(result.content).get('subWall')!.worldZ).toBeCloseTo(1.5, 9);
+  });
 });

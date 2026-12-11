@@ -24,6 +24,8 @@
  * workspace graph (both -- turbo's package graph does not distinguish them) to
  * the full transitive closure, and checks every package's directory against the
  * filters the lane's `if:` names. Anything uncovered is a NAMED violation.
+ * While the lane is gated on `frontend` (which carries `packages/**`) this
+ * always passes; it fires again if the lane gets a narrower filter.
  *
  * FAILS CLOSED. A missing workflow or lane, an unparseable filter block, a
  * filter the lane names that does not exist, a closure package with no
@@ -48,7 +50,7 @@ const flag = (name) => {
   const at = process.argv.indexOf(name);
   return at !== -1 ? process.argv[at + 1] : undefined;
 };
-const ROOT = flag('--root') ?? join(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = flag('--root') || join(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGETS = flag('--targets')?.split(',').filter(Boolean) ?? SDK_CANARY_PACKAGES;
 
 const WORKFLOW = '.github/workflows/test.yml';

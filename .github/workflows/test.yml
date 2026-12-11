@@ -623,7 +623,8 @@ jobs:
               # tests/structural-coverage/** and tests/models/manifest.json here.
               - 'docs/guide/*structural*.md'
               - 'tests/e2e/**'
-              # The SDK canary bundles, read by the `sdk-canary` lane.
+              # The SDK canary bundles, read by the `sdk-canary` lane. A PR that
+              # edits only these runs the frontend lanes too; rare enough to accept.
               - 'tests/extensions/canaries/**'
               # Perf tools consume benchmark helpers; the CI path-coverage mirror
               # reads every tracked benchmark input, so all must trigger Node tests.
@@ -1562,11 +1563,13 @@ jobs:
   # `frontend` covers the CLI's whole package closure, which
   # scripts/check-sdk-canary-coverage.mjs checks. PR-only and optional: not
   # judged by the aggregate (UNJUDGED_BY_DESIGN in
-  # scripts/check-ci-aggregate-coverage.mjs). The release PR skips it.
+  # scripts/check-ci-aggregate-coverage.mjs). Drafts, Mergify queue drafts and
+  # the release PR skip it; a PR leaving draft runs it on its next push. Like
+  # the advisory lanes, a no-op `edited` run republishes it as skipped.
   sdk-canary:
     name: SDK canary bundles
     needs: [changes, build]
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref != 'changeset-release/main' && needs.changes.outputs.frontend == 'true' && needs.changes.outputs.replay != 'true'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && github.event.pull_request.head.ref != 'changeset-release/main' && needs.changes.outputs.frontend == 'true' && needs.changes.outputs.replay != 'true'
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:

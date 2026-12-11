@@ -1425,6 +1425,7 @@ export function useIfcLoader() {
         if (!geometryProcessor.getApi()) await geometryProcessor.init();
         const parserWasmApi = geometryProcessor.getApi();
         const source = streamingFileOoc ? await oocSession.resolveMainThreadSource(file) : buffer;
+        if (metadataAbort.signal.aborted || isStale()) throw new DOMException('Metadata load cancelled', 'AbortError');
         return trace.span('parser.mainThread', () => new IfcParser().parseColumnar(source, {
           wasmApi: parserWasmApi ?? undefined,
           onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,

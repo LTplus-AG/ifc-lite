@@ -8,11 +8,12 @@ import { it } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { act } from 'react';
 import { IfcCreator } from '@ifc-lite/create';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { GeometryProcessor, type StreamingGeometryEvent } from '@ifc-lite/geometry';
+import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { selectLoadCanceller } from '@/store/slices/loadingSlice';
-import { hook, secondHook, skip } from '@/test/blank-ifc-loader-harness.js';
-import { deferred } from '@/test/race.js';
+import { blankFile, hook, secondHook, skip } from '@/test/blank-ifc-loader-harness.js';
+import { deferred, installFakeWorker } from '@/test/race.js';
 
 function wallFile(id: string): File {
   const creator = new IfcCreator({ Name: id });
@@ -21,6 +22,72 @@ function wallFile(id: string): File {
   // Real STEP bytes over the adaptive fallback cutoff, below the cache tier.
   return new File([creator.toIfc().content, '\n'.repeat(2 * 1024 * 1024)], `${id}.ifc`);
 }
+
+it('#13015: cancelling a streamed IFC read skips the main-thread fallback parser', { skip, timeout: 10_000 }, async (t) => {
+  assert.ok(hook);
+  const loader = hook;
+  t.mock.getter(window.location, 'search', () => '?perf.ooc=1&perf.globalInstancing=0&meshCache=0');
+  t.mock.getter(navigator, 'hardwareConcurrency', () => 8);
+  const worker = installFakeWorker();
+  t.after(() => worker.restore());
+
+  const file = blankFile('METRE');
+  const bytes = await file.arrayBuffer();
+  Object.defineProperty(file, 'size', { value: 200 * 1024 * 1024 });
+  const readStarted = deferred();
+  const read = deferred<ArrayBuffer>();
+  t.mock.method(file, 'arrayBuffer', () => {
+    readStarted.resolve();
+    return read.promise;
+  });
+
+  const parser = t.mock.method(IfcParser.prototype, 'parseColumnar', async () => {
+    throw new Error('cancelled source reached the parser');
+  });
+  const disposed = deferred();
+  const dispose = GeometryProcessor.prototype.dispose;
+  let processor: GeometryProcessor | undefined;
+  t.mock.method(GeometryProcessor.prototype, 'dispose', function (this: GeometryProcessor) {
+    dispose.call(this);
+    if (this === processor) disposed.resolve();
+  });
+  t.mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (
+    this: GeometryProcessor, ...[source, options]: Parameters<GeometryProcessor['processAdaptive']>
+  ): AsyncGenerator<StreamingGeometryEvent> {
+    assert.equal(options?.file, file, 'geometry must receive the File directly');
+    assert.equal(source.byteLength, 0);
+    processor = this;
+    const origin = { x: 0, y: 0, z: 0 };
+    const bounds = { min: origin, max: origin };
+    yield { type: 'complete', totalMeshes: 0, coordinateInfo: {
+      originalBounds: bounds, shiftedBounds: bounds, originShift: origin, hasLargeCoordinates: false,
+    } };
+  });
+
+  let pending: Promise<void> | undefined;
+  try {
+    await act(async () => {
+      pending = loader.loadFile(file, { kind: 'primary' });
+      await Promise.race([readStarted.promise, pending.then(() => assert.fail('fallback never started reading'))]);
+      assert.ok(processor, 'the read must start after File-backed geometry');
+    });
+    await act(async () => {
+      const cancel = selectLoadCanceller(useViewerStore.getState());
+      assert.ok(cancel);
+      cancel();
+      await pending;
+      read.resolve(bytes);
+      await disposed.promise;
+    });
+    assert.equal(parser.mock.callCount(), 0);
+  } finally {
+    await act(async () => {
+      selectLoadCanceller(useViewerStore.getState())?.();
+      read.resolve(bytes);
+      await pending;
+    });
+  }
+});
 
 for (const scenario of ['concurrent federation', 'cancel and replace', 'cancel while waiting'] as const) {
   it(`#12502: ${scenario} with the worker pool unavailable`, { skip, timeout: 10_000 }, async (t) => {

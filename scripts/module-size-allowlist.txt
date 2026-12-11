@@ -57,15 +57,15 @@
    664 apps/viewer/src/components/mcp/data.ts
   1317 apps/viewer/src/components/mcp/McpLanding.tsx
    525 apps/viewer/src/components/mcp/McpPlayground.tsx
-  1543 apps/viewer/src/components/mcp/playground-dispatcher.ts
+   894 apps/viewer/src/components/mcp/playground-dispatcher.ts
    715 apps/viewer/src/components/mcp/PlaygroundChat.tsx
    453 apps/viewer/src/components/viewer/BCFPanel.tsx
    604 apps/viewer/src/components/viewer/BulkPropertyEditor.tsx
    485 apps/viewer/src/components/viewer/CesiumOverlay.tsx
-  1428 apps/viewer/src/components/viewer/ChatPanel.tsx
+  1048 apps/viewer/src/components/viewer/ChatPanel.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
-  1070 apps/viewer/src/components/viewer/Drawing2DCanvas.tsx
+   627 apps/viewer/src/components/viewer/Drawing2DCanvas.tsx
    535 apps/viewer/src/components/viewer/DrawingSettingsPanel.tsx
    618 apps/viewer/src/components/viewer/ExportDialog.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
@@ -126,7 +126,7 @@
    793 apps/viewer/src/store/slices/measurementSlice.ts
    630 apps/viewer/src/store/slices/modelSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
-  1317 apps/viewer/src/store/slices/scheduleSlice.ts
+   599 apps/viewer/src/store/slices/scheduleSlice.ts
    531 apps/viewer/src/store/slices/scriptSlice.ts
    498 apps/viewer/src/store/slices/sectionSlice.ts
    571 apps/viewer/src/store/slices/sheetSlice.ts
@@ -248,7 +248,7 @@
    595 packages/server-client/src/types.ts
    406 packages/source-dalux/src/provider.ts
    405 packages/viewer/src/server.ts
-  1485 packages/viewer/src/viewer-html.ts
+   952 packages/viewer/src/viewer-html.ts
    500 scripts/check-agents-md-size.mjs
    680 scripts/check-changeset-bump.mjs
    526 scripts/check-ci-path-coverage.mjs

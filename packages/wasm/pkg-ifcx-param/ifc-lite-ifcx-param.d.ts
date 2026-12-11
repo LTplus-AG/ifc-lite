@@ -10,6 +10,8 @@ export interface IfcxParamBakedChild {
     name: string;
     path: string;
     outputDigest: string;
+    /** An envelope: the bake marks it invisible. */
+    invisible: boolean;
     mesh: { positions: Float64Array; indices: Uint32Array };
 }
 

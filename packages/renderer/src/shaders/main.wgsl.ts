@@ -535,9 +535,7 @@ export const mainShaderSource = `
           // contrast curve and no saturation boost: an authored colour lit at
           // unit irradiance leaves here unchanged unless it is brighter than
           // the roll-off threshold.
-          color = neutralCompress(color);
-
-          color = linearToSrgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+          color = rasterSceneColor(color);
 
           var out: FragmentOutput;
           out.color = vec4<f32>(color, finalAlpha);

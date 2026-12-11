@@ -399,6 +399,9 @@ importers:
       '@ifc-lite/oci':
         specifier: workspace:^
         version: link:../../packages/oci
+      '@ifc-lite/param-runtime':
+        specifier: workspace:^
+        version: link:../../packages/param-runtime
       '@ifc-lite/parser':
         specifier: workspace:^
         version: link:../../packages/parser

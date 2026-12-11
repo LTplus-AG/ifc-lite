@@ -38,7 +38,7 @@ async function fetchWarmSamples(): Promise<Uint8Array[]> {
     try {
       const response = await fetch(`${base}${path}`);
       if (response.ok) out.push(new Uint8Array(await response.arrayBuffer()));
-    } catch { /* a missing sample only means a colder first parse */ }
+    } catch { /* swallow-ok: missing warmup sample only means a colder first parse */ }
   }
   return out;
 }

@@ -136,7 +136,7 @@ export class IfcLiteBridge {
           operation: 'disposeBestEffort',
         });
       } catch {
-        // A logger that throws must not escape this best-effort path either.
+        // swallow-ok: throwing logger must not escape best-effort dispose
       }
       this.reset();
     }

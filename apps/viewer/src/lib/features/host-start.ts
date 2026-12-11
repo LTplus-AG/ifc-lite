@@ -153,8 +153,8 @@ export async function startHostedViewer(container: HTMLElement, url: string, dep
     ready = await Promise.all([config, viewer]);
   } catch (error) {
     // Both settle either way; the one not reported here must not surface as unhandled.
-    void config.catch(() => undefined);
-    void viewer.catch(() => undefined);
+    void config.catch(() => { /* swallow-ok: Promise.all already reported the winning failure */ });
+    void viewer.catch(() => { /* swallow-ok: Promise.all already reported the winning failure */ });
     if (error instanceof ViewerLoadFailure) {
       // The watchdog's case (see the module comment): leave the root empty. If
       // it is still empty after the watchdog's backstop, the watchdog gave up.

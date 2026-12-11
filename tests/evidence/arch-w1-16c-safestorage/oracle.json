@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The helper is new on this branch. Reverse the surgical patch to verify that a write that reports success without persisting must fail the local and session round-trip.",
+  "key": "apps/viewer/src/utils/safeStorage.ts",
+  "mutation": "tests/evidence/arch-w1-16c-safestorage/behaviour.oracle.patch",
+  "test": "apps/viewer/src/utils/safeStorage.test.ts"
+}

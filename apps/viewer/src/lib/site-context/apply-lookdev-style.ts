@@ -235,6 +235,10 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
       void import('./site-context-imagery')
         .then(({ drapeSiteContextTerrain }) => drapeSiteContextTerrain(target.modelId, { imagery: true }))
         .catch((err: unknown) => console.warn('[site-context] auto aerial drape skipped:', err));
+    } else {
+      void import('@/hooks/ingest/terrainImageryTiles')
+        .then(({ drapeWorldwideSatelliteImagery }) => drapeWorldwideSatelliteImagery(target.modelId))
+        .catch((err: unknown) => console.warn('[site-context] auto satellite drape skipped:', err));
     }
   }
 }

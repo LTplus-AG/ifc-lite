@@ -1834,5 +1834,17 @@
   "lcaPanel.indicator.ubp21": {
     "value": "UBP",
     "reason": "UBP (Umweltbelastungspunkte) is the method name KBOB publishes in every language."
+  },
+  "siteContext.style.topo": {
+    "value": "Topo",
+    "reason": "Short cartography label shared with the English interface."
+  },
+  "siteContext.trust.rmse": {
+    "value": "RMSE {xy} m XY / {z} m Z",
+    "reason": "International error acronym, SI units and axis notation."
+  },
+  "siteContext.world3d.osm": {
+    "value": "OSM 3D",
+    "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
   }
 }

@@ -291,7 +291,7 @@ async function drapeLayers(modelId: string, layers: TerrainDrapeLayers, signal?:
   const state = useViewerStore.getState();
   const info = state.siteContextModels.get(modelId);
   const model = state.models.get(modelId);
-  if (!info || info.kind !== 'terrain' || !info.planBox || !model?.geometryResult) {
+  if (!info || info.snapshot || info.kind !== 'terrain' || !info.planBox || !model?.geometryResult) {
     throw new Error('Map layers drape on a loaded site-context terrain only.');
   }
   signal?.throwIfAborted();

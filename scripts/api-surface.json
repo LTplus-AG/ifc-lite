@@ -12192,6 +12192,11 @@
     "buildSpatialIndexAsync: function"
   ],
   "@ifc-lite/tiles3d": [
+    "BudgetedFetcher: class",
+    "CameraSessionFeature: interface",
+    "CameraSessionOptions: interface",
+    "CameraSessionSink: interface",
+    "CameraSessionUpdate: interface",
     "ContentKind: type",
     "DEFAULT_DECODE_LIMITS: const",
     "DecodeLimits: interface",
@@ -12218,6 +12223,7 @@
     "TileContentInfo: interface",
     "TileProvenance: interface",
     "TilesCache: interface",
+    "TilesetCameraSession: class",
     "TraversalOptions: interface",
     "Truncation: interface",
     "UrlPolicyOptions: interface",

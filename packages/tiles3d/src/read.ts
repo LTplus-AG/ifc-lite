@@ -6,6 +6,7 @@
 
 import { type ContentKind, decodeTileContent, detectContentKind } from './content/decode.js';
 import { type DracoLoader, defaultDracoLoader } from './content/draco.js';
+import type { MetadataOptions } from './content/structural-metadata.js';
 import type { FeatureMesh } from './content/features.js';
 import { BudgetExhaustedError, BudgetedFetcher, type FetcherOptions, type FetchStats } from './fetcher.js';
 import { ecefToGeodetic } from './geodesy.js';
@@ -14,7 +15,7 @@ import { type ReaderIssue, type SelectedContent, type TileProvenance, type Trave
 import { UrlPolicy, UrlPolicyError, type UrlPolicyOptions } from './url-policy.js';
 import { expandRegion, type GeoRegion, prepareRegion } from './volume.js';
 
-export interface ReadTilesetRegionOptions extends FetcherOptions, TraversalOptions, DecodeLimits, UrlPolicyOptions {
+export interface ReadTilesetRegionOptions extends FetcherOptions, TraversalOptions, DecodeLimits, UrlPolicyOptions, MetadataOptions {
   /** Root tileset JSON URL. */
   url: string;
   /** Query region, WGS84 degrees. */
@@ -121,12 +122,16 @@ async function pool<T>(items: T[], n: number, fn: (item: T) => Promise<void>): P
  * region is invalid, or the caller's `signal` aborts.
  */
 export async function readTilesetRegion(options: ReadTilesetRegionOptions): Promise<RegionReadResult> {
+  return readTilesetRegionUsing(options, new BudgetedFetcher(options));
+}
+
+/** Internal query boundary used by camera sessions to share a finite network ledger. */
+export async function readTilesetRegionUsing(options: ReadTilesetRegionOptions, fetcher: BudgetedFetcher): Promise<RegionReadResult> {
   // Every numeric option is validated before any request; invalid values throw a RangeError, never clamp.
   prepareRegion(options.region);
   const margin = finiteNumber(options.tileCullMarginMetres, 0, 'tileCullMarginMetres', 0);
   const concurrency = positiveInteger(options.concurrency, 4, 'concurrency');
   const query = prepareRegion(expandRegion(options.region, margin));
-  const fetcher = new BudgetedFetcher(options);
   fetcher.policy = new UrlPolicy(options.url, options);
   const budget = new DecodeBudget(options);
   const loadDraco = options.loadDraco ?? defaultDracoLoader(options.dracoModuleOptions);
@@ -174,7 +179,7 @@ export async function readTilesetRegion(options: ReadTilesetRegionOptions): Prom
     };
     const share = budget.forContent();
     try {
-      const content = await decodeTileContent(bytes, tile, sel.transform, loadDraco, share);
+      const content = await decodeTileContent(bytes, tile, sel.transform, loadDraco, share, options);
       for (const w of content.warnings) issues.push({ url: sel.url, severity: 'warning', message: w });
       if (content.unsupported) issues.push({ url: sel.url, severity: 'unsupported', message: content.unsupported });
       decoded[index] = content.features;

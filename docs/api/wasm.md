@@ -432,6 +432,7 @@ setMappedInstancePlan(sourceIds: Uint32Array): void;
 setGlobalInstancePlan(sourceIds: Uint32Array, counts: Uint32Array): void;
 addGlobalKeyPlan(jobIds: Uint32Array, planIndex: Uint32Array): void;
 setGlobalKeyPlanning(on: boolean): void;
+setGpuParametricEnabled(enabled: boolean): void;
 setInstantiatedTypeIds(ids: Uint32Array): void;
 setMaterialLayerIndex(/* per-element layer buildup columns, see the .d.ts */): void;
 clearPrePassCache(): void;
@@ -444,6 +445,7 @@ The global instance plan is opt-in; nothing changes until it is installed.
 - To install the plan, a worker passes both columns to `setGlobalInstancePlan`, then calls `addGlobalKeyPlan` with each chunk's planned job ids and indices.
 - With the plan installed, `processGeometryBatchPartitioned*` meshes exactly as without it, so flat meshes and geometry fingerprints are unchanged. It instances the planned geometry whatever the batch holds.
 - The shard appends an `IFNL` key trailer after the data pools: the magic, a u32 template count, then one u64 key per template record as (hi, lo) u32 words. Records sharing a key across shards of one model are one template, and every keyed record carries its geometry. Readers that predate the trailer ignore it.
+- `setGpuParametricEnabled(true)` enables opt-in `IFGP` v1 binary parametric descriptor emission for standalone `IfcExtrudedAreaSolid`, `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid`, and `IfcSurfaceCurveSweptAreaSolid` elements on `processGeometryBatch` (`MeshCollection.takeGpuParametric()`) and `processGeometryBatchPartitioned` (`PartitionedBatch.takeGpuParametric()`). Default is `false` (CPU meshing byte-identical). `processGeometryBatchInstanced` has no `IFGP` carrier and stays on CPU even when enabled.
 
 `getPipelineDiagnostics()` returns a plain object with `schemaVersion: 2`.
 In version 2, `silentNoOps` counts clean rectangular cuts whose area and

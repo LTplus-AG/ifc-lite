@@ -318,6 +318,10 @@ pub use void_index::{
 };
 pub use void_rels::{compute_parts_to_skip_with_index, fold_aggregate_rels, resolve_void_index, void_index_from_content};
 
+mod gpu_parametric;
+mod gpu_parametric_wire;
+pub use gpu_parametric_wire::GpuParametricWriter;
+
 mod exact_topology;
 
 /// Explicit resource admission for audited canonical execution sites.

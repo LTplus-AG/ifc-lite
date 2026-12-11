@@ -9,6 +9,16 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 impl IfcAPI {
+    /// Enable or disable opt-in `IFGP` binary GPU parametric descriptor emission
+    /// for standalone extrusions and sweeps (`IfcExtrudedAreaSolid`,
+    /// `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid`, `IfcSurfaceCurveSweptAreaSolid`).
+    /// Default is `false` (CPU meshing byte-identical to prior releases).
+    #[wasm_bindgen(js_name = setGpuParametricEnabled)]
+    pub fn set_gpu_parametric_enabled(&self, enabled: bool) {
+        self.gpu_parametric
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Process geometry for a subset of pre-scanned entities → flat
     /// MeshCollection. Takes raw bytes + pre-pass data from buildPrePassOnce.
     /// Thin wrapper over [`IfcAPI::produce_batch`]; converts each produced mesh

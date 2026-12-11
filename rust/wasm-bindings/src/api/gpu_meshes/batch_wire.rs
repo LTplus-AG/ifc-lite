@@ -39,10 +39,12 @@ impl crate::api::IfcAPI {
         source: BatchSource<'_>,
         wire: BatchWire<'_>,
     ) -> crate::zero_copy::MeshCollection {
-        super::batch_output::flat(self.produce_batch(source.as_ref(), &wire, false), &wire)
+        let plan = self.governing_global_plan(false, wire.needs_shift);
+        let output = self.produce_batch_planned(source.as_ref(), &wire, false, plan.as_ref(), true);
+        super::batch_output::flat(output, &wire)
     }
     pub(super) fn batch_instanced(&self, source: BatchSource<'_>, wire: BatchWire<'_>) -> Vec<u8> {
-        // No flat carrier for sub-threshold recovery: keep materializing here.
+        // No flat or IFGP carrier: never divert elements to GPU parametric descriptors here.
         super::batch_output::instanced(self.produce_batch(source.as_ref(), &wire, false), &wire)
     }
     pub(super) fn batch_partitioned(
@@ -52,7 +54,7 @@ impl crate::api::IfcAPI {
     ) -> super::partitioned_batch::PartitionedBatch {
         // One read of the plan: the batch setup arms with it and the partition keys with it.
         let plan = self.governing_global_plan(true, wire.needs_shift);
-        let output = self.produce_batch_planned(source.as_ref(), &wire, true, plan.as_ref());
+        let output = self.produce_batch_planned(source.as_ref(), &wire, true, plan.as_ref(), true);
         super::batch_output::partitioned(output, &wire, plan)
     }
 }

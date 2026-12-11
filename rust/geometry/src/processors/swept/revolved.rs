@@ -29,6 +29,7 @@ impl RevolvedAreaSolidProcessor {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn lower(
         &self,
         entity: &DecodedEntity,
@@ -68,12 +69,12 @@ impl GeometryProcessor for RevolvedAreaSolidProcessor {
 /// `axis_location` along unit `axis_direction`.
 #[derive(Debug, Clone)]
 pub(crate) struct Revolution {
-    axis_location: Point3<f64>,
-    axis_direction: Vector3<f64>,
+    pub(super) axis_location: Point3<f64>,
+    pub(super) axis_direction: Vector3<f64>,
     /// Radians; the sign is the sense of rotation about `axis_direction`.
-    angle: f64,
-    full_circle: bool,
-    segments: usize,
+    pub(super) angle: f64,
+    pub(super) full_circle: bool,
+    pub(super) segments: usize,
 }
 
 impl Revolution {

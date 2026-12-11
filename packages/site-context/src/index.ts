@@ -43,3 +43,15 @@ export type {
   SiteContextOriginHeight,
   SiteContextProgress,
 } from './types.js';
+
+export { planContext } from './planning/plan.js';
+export { SWISS_CONTEXT_CATALOG } from './providers/swiss-catalog.js';
+export { buildSwissContextFromPlan } from './providers/swiss.js';
+export type { ContextPlan, ContextPlanRequest } from './planning/plan.js';
+
+export { contextSnapshotFromCityModel, type CityModelData, type CityModelSource } from './city-model.js';
+export { planSwissContextAtSite } from './providers/swiss-plan.js';
+
+export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
+
+export type { FrozenContextManifest } from './frozen-types.js';

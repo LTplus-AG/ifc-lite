@@ -901,3 +901,66 @@ describe('scheduleSlice editing — moveTask', () => {
     );
   });
 });
+
+describe('scheduleSlice undo — dirtyModels preservation across sibling edits', () => {
+  type DirtyTestStore = ScheduleSlice & {
+    activeModelId: string | null;
+    dirtyModels: Set<string>;
+    mutationViews: Map<string, unknown>;
+    georefMutations: Map<string, unknown>;
+    mutationVersion: number;
+  };
+
+  function bootDirtyStore(opts: { hasPropertyEdit?: boolean; hasGeorefEdit?: boolean } = {}) {
+    return create<DirtyTestStore>()((set, get, api) => ({
+      ...createScheduleSlice(
+        set as Parameters<typeof createScheduleSlice>[0],
+        get as Parameters<typeof createScheduleSlice>[1],
+        api as Parameters<typeof createScheduleSlice>[2],
+      ),
+      activeModelId: 'model-1',
+      dirtyModels: new Set<string>(
+        opts.hasPropertyEdit || opts.hasGeorefEdit ? ['model-1'] : [],
+      ),
+      mutationViews: new Map<string, unknown>(opts.hasPropertyEdit ? [['model-1', {}]] : []),
+      georefMutations: new Map<string, unknown>(opts.hasGeorefEdit ? [['model-1', {}]] : []),
+      mutationVersion: 0,
+    }));
+  }
+
+  it('preserves dirtyModels on full-snapshot undo when property mutations remain', () => {
+    const store = bootDirtyStore({ hasPropertyEdit: true });
+    store.getState().setScheduleData(mkExtraction([mkTask({ globalId: 'a' })]));
+    assert.strictEqual(store.getState().scheduleSourceModelId, 'model-1');
+    store.getState().deleteTask('a');
+    assert.strictEqual(store.getState().dirtyModels.has('model-1'), true);
+
+    store.getState().undoScheduleEdit();
+    assert.strictEqual(store.getState().scheduleIsEdited, false);
+    assert.strictEqual(store.getState().dirtyModels.has('model-1'), true);
+  });
+
+  it('preserves dirtyModels on field-patch undo when georef mutations remain', () => {
+    const store = bootDirtyStore({ hasGeorefEdit: true });
+    store.getState().setScheduleData(mkExtraction([mkTask({ globalId: 'a' })]));
+    assert.strictEqual(store.getState().scheduleSourceModelId, 'model-1');
+    store.getState().updateTask('a', { name: 'Renamed' });
+    assert.strictEqual(store.getState().dirtyModels.has('model-1'), true);
+
+    store.getState().undoScheduleEdit();
+    assert.strictEqual(store.getState().scheduleIsEdited, false);
+    assert.strictEqual(store.getState().dirtyModels.has('model-1'), true);
+  });
+
+  it('clears dirtyModels on undo when no sibling property or georef mutations exist', () => {
+    const store = bootDirtyStore();
+    store.getState().setScheduleData(mkExtraction([mkTask({ globalId: 'a' })]));
+    assert.strictEqual(store.getState().scheduleSourceModelId, 'model-1');
+    store.getState().updateTask('a', { name: 'Renamed' });
+    assert.strictEqual(store.getState().dirtyModels.has('model-1'), true);
+
+    store.getState().undoScheduleEdit();
+    assert.strictEqual(store.getState().scheduleIsEdited, false);
+    assert.strictEqual(store.getState().dirtyModels.has('model-1'), false);
+  });
+});

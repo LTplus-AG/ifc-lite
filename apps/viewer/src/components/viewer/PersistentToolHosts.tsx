@@ -7,6 +7,7 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { ClassVisibilityControls } from './toolbar/ClassVisibilityMenu';
@@ -55,7 +56,7 @@ export function PersistentToolHosts({ children }: { children: ReactNode }) {
   const context = useMemo<ToolContext>(() => {
     const canOpenAuthor = () => {
       const s = useViewerStore.getState();
-      return alive.current && !s.loading && (s.collabRole === null || s.collabRole === 'editor' || s.collabRole === 'admin')
+      return alive.current && !s.loading && !hasUnboundedStreamingModel(s.models) && (s.collabRole === null || s.collabRole === 'editor' || s.collabRole === 'admin')
         && (s.ifcDataStore !== null || [...s.models.values()].some(m => m.ifcDataStore != null));
     };
     return {

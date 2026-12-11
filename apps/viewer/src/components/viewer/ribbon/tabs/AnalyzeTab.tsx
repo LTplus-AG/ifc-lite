@@ -9,12 +9,12 @@
  * simultaneous duplicate primary buttons across the ribbon and rail.
  */
 import type { ElementType } from 'react';
-import { ClipboardPen } from 'lucide-react';
 import {
   Compare,
   Layer,
   Clash,
   Check,
+  IdsStudio,
   Script,
   Schedule,
   Coloring,
@@ -79,7 +79,7 @@ export function AnalyzeTab() {
     { id: 'clash', commandId: 'panel:clash', icon: Clash, tooltipKey: 'ribbon.analyze.clashTooltip', emphasis: 'large' },
     { id: 'compare', commandId: 'panel:compare', icon: Compare, tooltipKey: 'ribbon.analyze.compareTooltip', emphasis: 'large' },
     { id: 'lens', commandId: 'panel:lens', icon: Coloring, tooltipKey: 'ribbon.analyze.lensTooltip', emphasis: 'small' },
-    { id: 'idsStudio', commandId: 'panel:idsStudio', icon: ClipboardPen, tooltipKey: 'ribbon.analyze.idsStudioTooltip', emphasis: 'small' },
+    { id: 'idsStudio', commandId: 'panel:idsStudio', icon: IdsStudio, tooltipKey: 'ribbon.analyze.idsStudioTooltip', emphasis: 'small' },
     { id: 'loadReport', commandId: 'panel:loadReport', icon: LoadReport, tooltipKey: 'ribbon.analyze.loadReportTooltip', emphasis: 'small' },
     // Quantify
     { id: 'cost', commandId: 'panel:cost', icon: Cost, tooltipKey: 'ribbon.analyze.costTooltip', emphasis: 'large' },

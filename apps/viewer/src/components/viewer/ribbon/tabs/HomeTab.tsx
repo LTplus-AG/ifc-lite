@@ -8,7 +8,7 @@
  * Annotate, and everyday Scene framing (Home, Fit all, Show all).
  */
 
-import { Select, Walk, Annotate, Measure, Section, Home } from '@/icons';
+import { Select, Walk, Annotate, Measure, Section, Home, FitAll, DisplayAll } from '@/icons';
 import { ChevronDown } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
@@ -149,8 +149,8 @@ export function HomeTab() {
 
       <RibbonGroup label={t('ribbon.home.sceneGroup')}>
         <RibbonCommandLargeButton commandId="view:home" icon={Home} />
-        <RibbonCommandLargeButton commandId="view:fit" />
-        <RibbonCommandLargeButton commandId="vis:show" />
+        <RibbonCommandLargeButton commandId="view:fit" icon={FitAll} />
+        <RibbonCommandLargeButton commandId="vis:show" icon={DisplayAll} />
       </RibbonGroup>
     </>
   );

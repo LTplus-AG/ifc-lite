@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Ribbon Analyze tab. Panel groups match `PANEL_GROUPS` 1:1 and intentionally
- * exclude the 6 everyday panels pinned on the right rail (`hierarchy`,
- * `properties`, `review`, `bcf`, `lists`, `measurements`) so there are zero
- * simultaneous duplicate primary buttons across the ribbon and rail.
+ * Ribbon Analyze tab. Panel groups match `PANEL_GROUPS` 1:1. `Lists` stays
+ * featured in Quantify alongside its right-rail pin, while the remaining
+ * curated right-rail pins (`hierarchy`, `properties`, `review`, `bcf`,
+ * `measurements`) stay on the rail and in Browse panels.
  */
 import type { ElementType } from 'react';
 import {
@@ -25,6 +25,7 @@ import {
   Cost,
   Flow,
   Drawing,
+  List,
 } from '@/icons';
 import { useViewerStore } from '@/store';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -67,9 +68,9 @@ export function AnalyzeTab() {
     bottomAnalysisExtensions,
   } = useWorkspacePanelControls('ribbon');
 
-  // Groups come directly from `PANEL_GROUPS`, and none of the 6 curated right-rail
-  // pins appear here — eliminating rail/ribbon duplication and keeping the band
-  // comfortably inside 1280px with zero horizontal overflow.
+  // Groups come directly from `PANEL_GROUPS`. `Lists` stays featured in
+  // Quantify; the remaining curated right-rail pins stay on the rail and in
+  // Browse panels.
   const featuredPanels: FeaturedPanel[] = [
     // Coordinate
     { id: 'semantic', commandId: 'panel:semantic', icon: Flow, emphasis: 'small' },
@@ -82,6 +83,7 @@ export function AnalyzeTab() {
     { id: 'idsStudio', commandId: 'panel:idsStudio', icon: IdsStudio, tooltipKey: 'ribbon.analyze.idsStudioTooltip', emphasis: 'small' },
     { id: 'loadReport', commandId: 'panel:loadReport', icon: LoadReport, tooltipKey: 'ribbon.analyze.loadReportTooltip', emphasis: 'small' },
     // Quantify
+    { id: 'lists', commandId: 'panel:lists', icon: List, tooltipKey: 'ribbon.analyze.listsTooltip', emphasis: 'large' },
     { id: 'cost', commandId: 'panel:cost', icon: Cost, tooltipKey: 'ribbon.analyze.costTooltip', emphasis: 'large' },
     { id: 'gantt', commandId: 'panel:gantt', icon: Schedule, tooltipKey: 'ribbon.analyze.scheduleTooltip', emphasis: 'small' },
     { id: 'charts', commandId: 'panel:charts', icon: Chart, tooltipKey: 'ribbon.analyze.chartsTooltip', emphasis: 'small' },

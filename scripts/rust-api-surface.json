@@ -121,6 +121,9 @@
   },
   "ifc-lite-clash": {
     "Aabb": "struct { max: [f64; 3]; min: [f64; 3] }",
+    "BroadPhaseCursor": "struct {  }",
+    "ChunkResult": "struct { floats: Vec<f64>; meta: Vec<u32> }",
+    "ChunkWorker": "struct {  }",
     "ClashRecord": "struct { a: u32; b: u32; bounds: [f64; 6]; distance: f64; distance_kind: DistanceKind; point: [f64; 3]; status: ClashStatus }",
     "ClashSession": "struct {  }",
     "ClashStatus": "enum (variants: unparsed)",
@@ -289,6 +292,7 @@
     "encode_instanced": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "encode_refs": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "encode_refs_with_finishes": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "encode_refs_with_styles": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "ensure_ccw": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "ensure_cw": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "extract_analytic_extrusion": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
@@ -796,6 +800,9 @@
     "ifc_lite_parse": "fn",
     "ifc_lite_parse_ex": "fn",
     "ifc_lite_parse_with_flags": "fn"
+  },
+  "ifc-lite-ifcx-kernel": {
+    "IfcLiteKernel": "struct (unit)"
   },
   "ifc-lite-wasm": {
     "AlignmentAxisJs": "struct {  }",

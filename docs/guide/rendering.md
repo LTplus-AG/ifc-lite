@@ -91,9 +91,13 @@ animate();
 
 Renderer integrations can opt into the experimental floating-point scene target
 with `new Renderer(canvas, { rasterHdr: true })`. It resolves scene colour to
-the SDR canvas before screen-space effects. The scene retains its current
-display-encoded shading, and the built-in viewer uses the direct canvas path
-unless it is opened with `?perf.rasterHdr=1`, a qualification flag.
+the SDR canvas before screen-space effects. With HDR enabled, shading writes
+scene-linear colour and the resolve applies exposure, tone mapping, and sRGB
+encoding. Call `renderer.setRasterResolveOptions({ toneMapping: 'agx', exposureEv: 1 })`
+to choose AgX at one stop above neutral exposure. The available modes are
+`none` (the default highlight roll-off), `aces`, and `agx`. The built-in viewer
+uses the direct SDR canvas path. Gaussian splats require SDR raster rendering because the
+current splat backend composites display-referred colour.
 The floating-point target adds approximately 24 bytes per drawing-buffer pixel
 with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
 `renderer.getRenderTargetBytes()` for the allocation estimate.
@@ -1475,7 +1479,7 @@ the rest of a host's lifecycle:
 | `onPersistentRenderDegradation(listener)` | Observe rendering that stays degraded |
 | `captureScreenshot()`, `captureColorFrame()` | Capture the canvas as a data URL, or the rendered colour frame |
 | `probeSurface(x, y)` | The world point of the surface under a canvas pixel, or `null` |
-| `setOverlayTheme(theme)` | Overlay colours, including the section-plane accent |
+| `setOverlayTheme(theme)` | Overlay colours: the selection fill, the section-plane accent, overlay lines and the clash tints. The optional `selectionOutline` and `hoverOutline` (sRGB RGBA; the alpha is ignored) colour the selection and hover outlines; leave them out to keep the default selection blue |
 | `setPointCloudOptions(options)`, `setEdlOptions(options)` | Point-cloud display and Eye-Dome Lighting |
 | `getFrameStats()`, `getDiagnostics()` | Statistics of the last frame and renderer diagnostics |
 | `setGpuInstancing(enabled)` | Turn GPU instancing on or off; returns `false` when refused because instanced geometry is already loaded |
@@ -1724,6 +1728,8 @@ Render is a live path-traced view. One press of the View ribbon's Render button 
 The viewer streams every camera change to the worker without pausing it. While the camera moves, MuTracer's RenderLoop presents its preview render: an adaptive, reduced resolution with few bounces, denoised every sample, with camera edits coalesced so each preview completes. When the camera stops, the full-resolution final render takes over with batched sampling and progressive denoising. The overlay stays up through navigation and through light, sun, HDRI, and quality edits, which keep the previous image until the new one arrives. A geometry or viewport-size change hides it until an image of the new scene is ready. The shadow-catching ground is composed outside the denoiser, so the moving preview can show sparse specks on it; the final image is clean.
 
 Visibility filters apply to triangle ownership inside merged batches. Sections, terrain clipping, and World context suspend Render because the worker cannot reproduce those views. The traced scene covers IFC mesh geometry and its basic material inputs. Raster inspection overlays, selection paint, and non-mesh content are outside that scene.
+
+Render uses authored IFC `TransmissionColour` to tint glazing and `ReflectionColour` to set the specular response. Materials with the same visible colour can reflect or transmit light differently when their IFC styles differ.
 
 Exposure and grading can update the completed frame without retracing. Lens, lighting, and quality changes restart accumulation and reuse the geometry. Settings persist per set of identified model sources or processed model hashes. Render uses transient settings for unidentified sources and clears them when the model set changes. HDRI files stay in browser storage.
 

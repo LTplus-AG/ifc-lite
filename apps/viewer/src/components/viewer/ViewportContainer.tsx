@@ -23,6 +23,7 @@ import { ViewportLoadErrorCard } from './ViewportLoadErrorCard';
 import { useTranslation } from '@/i18n';
 import { MergeLayersBanner } from './MergeLayersBanner';
 import { GeometryModeBanner } from './GeometryModeBanner';
+import { UnboundedStreamingBanner } from './UnboundedStreamingBanner';
 import { retainedKernel } from '@ifc-lite/viewer-retained';
 import { LandXmlAssumptionRefusalPromptSlot } from './LandXmlGeorefAssumptionsLazy';
 import { HudChip } from '@/components/viewport-ui/hud/HudChip';
@@ -66,7 +67,7 @@ import {
   type SourceDownloadEvent,
   type SourceDownloadItem,
 } from '@/services/sources/source-host';
-import { useOptionalSourceHost } from '@/services/sources/SourceHostProvider';
+import { ensureBuiltInSourceProviders, useOptionalSourceHost } from '@/services/sources/source-host-context';
 import { recordDownloadedSourceFile } from '@/lib/sources/persistence';
 import { sanitizeModelFilename } from '@/lib/export/download';
 import { enqueueSourceLoad } from '@/lib/sources/loadQueue';
@@ -399,6 +400,11 @@ function ViewportContainerLive() {
             clearAllModels();
           }
 
+          if (sourceHost) {
+            await ensureBuiltInSourceProviders(sourceHost).catch((error: unknown) => {
+              console.warn('[sources] Failed to load built-in cloud providers for download batch:', error);
+            });
+          }
           for (let i = 0; i < batch.length; i++) {
             const item = batch[i];
             if (!item) continue;
@@ -811,6 +817,7 @@ function ViewportContainerLive() {
           model in place (full page reload would drop it — no boot auto-restore). */}
       <MergeLayersBanner onReload={handleGeometrySettingsReload} />
       <GeometryModeBanner onReload={handleGeometrySettingsReload} />
+      <UnboundedStreamingBanner />
       {/* #7955 M2: the retained chip + panel; `null` (nothing) in a default build. */}
       {retainedKernel && <retainedKernel.Chip reload={loadFile} />}
       {/* #5175: offers a retry with a user-chosen linear unit when a LandXML

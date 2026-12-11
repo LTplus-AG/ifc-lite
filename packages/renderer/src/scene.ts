@@ -13,7 +13,7 @@ import { SceneTriangleCounts } from './triangle-counts.js';
 import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedOccurrence, type InstancedTemplateCpu } from './scene-instance-types.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { createInstancedRteDeltaStream, invalidateInstancedRteDeltas } from './instanced-rte.js';
-import { iterateInstancedPieces, materializeInstances } from './scene-instance-materialization.js';
+import { EMPTY_INSTANCED_CLASH_SNAPSHOT, iterateInstancedPieces, materializeInstances, type InstancedClashSnapshot } from './scene-instance-materialization.js';
 import type { SceneInstancedPiece } from './scene-contents.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
 import { createSceneBatch } from './scene-batch-upload.js'; import { getGpuCodecFor, gpuCodec } from './gpu-codec-loader.js';
@@ -2774,7 +2774,8 @@ export class Scene {
     this.entityColorTable.write(device, this.colorOverrides);
 
     // Instanced occurrences carry the override colour in their records; no-op without instanced data.
-    this.setInstancedColorOverrides(overrides);
+    // The copy too: X-Ray reads it every frame and must reach the flat verdict (#13209).
+    this.setInstancedColorOverrides(this.colorOverrides);
   }
 
   /** Clear all color overrides — instant, no batch rebuild needed. */
@@ -2821,17 +2822,10 @@ export class Scene {
   }
 
   /** Drop the colour table's GPU buffer (device-loss recovery host); `setColorOverrides` re-uploads it. */
-  releaseColorOverrideGpu(): void {
-    this.entityColorTable.releaseGpu();
-  }
+  releaseColorOverrideGpu(): void { this.entityColorTable.releaseGpu(); }
 
-  /**
-   * Clear scene
-   */
   /** Textured meshes (#961) for the renderer's dedicated textured sub-pass. */
-  getTexturedMeshes(): readonly TexturedMesh[] {
-    return this.texturedMeshes;
-  }
+  getTexturedMeshes(): readonly TexturedMesh[] { return this.texturedMeshes; }
 
   /**
    * GPU bytes currently held by the scene's mesh collections (issue #1682
@@ -2843,9 +2837,11 @@ export class Scene {
    * view: hiding does not free their buffers. O(collections) walk with no GPU
    * calls, intended for on-demand telemetry, not per-frame use.
    */
+  private externalGpuBytesProvider: (() => number) | null = null;
+  setExternalGpuBytesProvider(fn: (() => number) | null): void { this.externalGpuBytesProvider = fn; }
   getResidentGpuBytes(): ResidentGpuBytes {
     // GPU-driven instancing: the pool's source, state and compacted tables are instanced bytes too.
-    const pool = this.instancePool.gpuBytes();
+    const pool = this.instancePool.gpuBytes(); const ext = this.externalGpuBytesProvider?.() ?? 0;
     const live = this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes;
     const batches = this.gpuBatches.appendTo(this.snapshots.withAllSnapshotBatches(live));
     const sum = sumResidentGpuBytes({
@@ -2858,7 +2854,7 @@ export class Scene {
       // Live templates only — freed slots are holes with destroyed buffers.
       instanced: this.liveInstancedTemplates,
     });
-    return pool > 0 ? { ...sum, instanced: sum.instanced + pool, total: sum.total + pool } : sum;
+    return (pool > 0 || ext > 0) ? { ...sum, instanced: sum.instanced + pool, batches: sum.batches + ext, total: sum.total + pool + ext } : sum;
   }
 
   /**
@@ -3164,16 +3160,14 @@ export class Scene {
     }
   }
 
-  /** Lazily materialize per-occurrence world-space MeshData for an instanced entity
-   *  (template geometry × each occurrence's matrix). NOT retained — built on demand
-   *  for CPU consumers that need triangles (exact raycast / measure / section-face /
-   *  export). Returns undefined if the id is not instanced. */
+  /** Lazily materialize per-occurrence world-space MeshData for an instanced entity (not retained). */
   getInstancedMeshDataPieces(expressId: number, excludeModels?: ReadonlySet<number> | null): MeshData[] | undefined {
     const occ = this.instancedEntityMap.get(expressId);
     if (!occ || occ.length === 0 || this.instanceSuppression.has(expressId)) return undefined;
     const kept = excludeModels ? occ.filter((o) => !excludeModels.has(this.instancedTemplates[o.templateIndex]?.modelIndex ?? -1)) : occ;
     return kept.length > 0 ? materializeInstances(expressId, kept, this.instancedTemplateCpu) : undefined;
   }
+  getInstancedClashSnapshot(): InstancedClashSnapshot { return this.geometryReleased ? EMPTY_INSTANCED_CLASH_SNAPSHOT : { templates: this.instancedTemplateCpu, entityMap: this.instancedEntityMap, isSuppressed: (id: number) => this.instanceSuppression.has(id) }; }
   getVisibleInstancedMeshDataPieces(expressId: number): MeshData[] | undefined { return this.getInstancedMeshDataPieces(expressId, this.snapshots.directHiddenModelIndices()); }
 
   /**
@@ -3286,20 +3280,20 @@ export class Scene {
   setInstancedColorOverrides(
     overrides: ReadonlyMap<number, readonly [number, number, number, number]> | null,
   ): void {
-    const device = this.instancedDevice;
-    if (!device || this.instancedTemplates.length === 0) return;
     const next = overrides ?? new Map<number, readonly [number, number, number, number]>();
-    for (const eid of this.instancedOverridden) {
-      if (!next.has(eid)) this.restoreInstanceColor(device, eid);
+    // Before the first shard there is nothing to paint, but the map is still recorded:
+    // the first shard paints from it and the X-Ray plan reads it (#3890, #13209).
+    const device = this.instancedTemplates.length > 0 ? this.instancedDevice : null;
+    if (device) {
+      for (const eid of this.instancedOverridden) {
+        if (!next.has(eid)) this.restoreInstanceColor(device, eid);
+      }
+      for (const [eid, rgba] of next) writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
     }
-    let hasTransparent = false;
-    for (const [eid, rgba] of next) {
-      writeOccurrenceColor(this.occurrenceWriter, device, eid, rgba, this.instancedGhosted.get(eid));
-      // Instanced occurrences are opaque by partition; only an override can drop alpha
-      // below the cutoff (lens-ghost / x-ray / compare). Track it so the renderer runs
-      // the transparent instanced sub-pass only when something is actually translucent.
-      if (rgba[3] < OPAQUE_ALPHA_CUTOFF) hasTransparent = true;
-    }
+    // Instanced occurrences are opaque by partition; only an override can drop alpha
+    // below the cutoff (lens-ghost / x-ray / compare). Track it so the renderer runs
+    // the transparent instanced sub-pass only when something is actually translucent.
+    const hasTransparent = [...next.values()].some((rgba) => rgba[3] < OPAQUE_ALPHA_CUTOFF);
     this.instancedOverridden = new Set(next.keys());
     this.instancedOverrideColors = next.size > 0 ? next : null;
     this.instancedHasTransparent = hasTransparent;
@@ -3341,11 +3335,10 @@ export class Scene {
    * (#2606). The Cesium world view had already started doing this correctly
    * (#2591), which is what surfaced the gap.
    *
-   * Composes with colour overrides instead of clobbering them: a ghosted
-   * occurrence keeps its override's RGB and takes the ghost alpha, and
-   * restoring re-applies the override rather than the original colour. The two
-   * channels share the instance colour bytes, so whichever wrote last would
-   * otherwise win.
+   * Composes with colour overrides instead of clobbering them: a deliberate
+   * one stays solid (`isDeliberateOverride`, #13209), and restoring re-applies
+   * the override rather than the original colour. The two channels share the
+   * instance colour bytes, so whichever wrote last would otherwise win.
    *
    * `ghostExceptIds == null` means no X-Ray: everything ghosted is restored.
    */
@@ -3359,7 +3352,7 @@ export class Scene {
     if (!device || this.instancedTemplates.length === 0) return;
 
     const { next, toFade, toRestore, changed } = planInstancedGhosting({
-      ghostExceptIds, overrides, selectedIds,
+      ghostExceptIds, overrides, selectedIds, colorOverrides: this.instancedOverrideColors,
       instancedIds: this.instancedEntityMap,
       current: this.instancedGhosted,
       ghostAlpha,
@@ -3589,7 +3582,7 @@ export class Scene {
     }
     this.instancedTemplates = [];
     this.liveInstancedTemplates = [];
-    this.instancedTemplateCpu = []; this.keyedInstancing.clear();
+    this.instancedTemplateCpu.length = 0; this.keyedInstancing.clear();
     this.instancePool.clear();
     this.instanceSuppression.forget();
     if (this.instancedEntityMap.size) this.instancedEntityRevision++;

@@ -27,14 +27,16 @@ export interface UnboundedPrototypePayload {
 export interface UnboundedInstancedGroupPayload {
   repMapId: number;
   protoKey: number;
+  hashLo?: number;
+  hashHi?: number;
   instances: Uint8Array;
 }
 
 export interface UnboundedTilePayload {
   tileId: number;
-  originYup: [number, number, number];
-  boundsMin: [number, number, number];
-  boundsMax: [number, number, number];
+  originYup: readonly [number, number, number];
+  boundsMin: readonly [number, number, number];
+  boundsMax: readonly [number, number, number];
   opaquePages: UnboundedTilePagePayload[];
   transparentPages: UnboundedTilePagePayload[];
   productIds: Uint32Array;
@@ -53,11 +55,17 @@ export interface UnboundedTileMeta {
   rgba8: number;
   /** First sampled product expressId in this tile (for deterministic focus/pick tests). */
   sampleProductId: number;
+  /** When true (overflow sibling tile in an already-boxed voxel), skip coarse HLOD proxy emission while keeping true spatial bounds for SSE demand scoring. */
+  suppressHlod?: boolean;
 }
 
-const TILE_META_STRIDE = 40; // 10 * 4 bytes
-const TILE_META_MAGIC = 0x544D5431; // 'TMT1'
-const TILE_BLOB_MAGIC = 0x55544C31; // 'UTL1'
+const TILE_META_STRIDE_V1 = 40; // 10 * 4 bytes
+const TILE_META_STRIDE = 44; // 11 * 4 bytes (adds u32 flags)
+const TILE_META_MAGIC_V1 = 0x544D5431; // 'TMT1'
+const TILE_META_MAGIC = 0x544D5432; // 'TMT2'
+const TILE_META_FLAG_SUPPRESS_HLOD = 1;
+const TILE_BLOB_MAGIC_V1 = 0x55544C31; // 'UTL1'
+const TILE_BLOB_MAGIC = 0x55544C32; // 'UTL2' (carries optional 64-bit prototype hash per instance group)
 
 export function serializeTilesMeta(tiles: readonly UnboundedTileMeta[]): ArrayBuffer {
   const buf = new ArrayBuffer(8 + tiles.length * TILE_META_STRIDE);
@@ -67,13 +75,14 @@ export function serializeTilesMeta(tiles: readonly UnboundedTileMeta[]): ArrayBu
   u32[1] = tiles.length;
   for (let i = 0; i < tiles.length; i++) {
     const t = tiles[i]!;
-    const base = 2 + i * 10;
+    const base = 2 + i * 11;
     u32[base] = t.tileId >>> 0;
     f32[base + 1] = t.min[0]; f32[base + 2] = t.min[1]; f32[base + 3] = t.min[2];
     f32[base + 4] = t.max[0]; f32[base + 5] = t.max[1]; f32[base + 6] = t.max[2];
     u32[base + 7] = t.productCount >>> 0;
     u32[base + 8] = t.rgba8 >>> 0;
     u32[base + 9] = t.sampleProductId >>> 0;
+    u32[base + 10] = t.suppressHlod ? TILE_META_FLAG_SUPPRESS_HLOD : 0;
   }
   return buf;
 }
@@ -81,15 +90,25 @@ export function serializeTilesMeta(tiles: readonly UnboundedTileMeta[]): ArrayBu
 export function deserializeTilesMeta(buf: ArrayBuffer): UnboundedTileMeta[] | null {
   if (buf.byteLength < 8) return null;
   const u32 = new Uint32Array(buf, 0, 2);
-  if (u32[0] !== TILE_META_MAGIC) return null;
+  const magic = u32[0];
+  if (magic !== TILE_META_MAGIC && magic !== TILE_META_MAGIC_V1) return null;
+  const hasFlags = magic === TILE_META_MAGIC;
+  const stride = hasFlags ? TILE_META_STRIDE : TILE_META_STRIDE_V1;
+  const words = hasFlags ? 11 : 10;
   const n = u32[1]!;
-  if (8 + n * TILE_META_STRIDE > buf.byteLength) return null;
-  const bodyU32 = new Uint32Array(buf, 0, 2 + n * 10);
-  const bodyF32 = new Float32Array(buf, 0, 2 + n * 10);
+  if (8 + n * stride > buf.byteLength) return null;
+  const bodyU32 = new Uint32Array(buf, 0, 2 + n * words);
+  const bodyF32 = new Float32Array(buf, 0, 2 + n * words);
   const out: UnboundedTileMeta[] = new Array(n);
   for (let i = 0; i < n; i++) {
-    const base = 2 + i * 10;
-    out[i] = {
+    const base = 2 + i * words;
+    let suppressHlod = false;
+    if (hasFlags) {
+      const flags = bodyU32[base + 10]! >>> 0;
+      if ((flags & ~TILE_META_FLAG_SUPPRESS_HLOD) !== 0) return null;
+      suppressHlod = (flags & TILE_META_FLAG_SUPPRESS_HLOD) !== 0;
+    }
+    const meta: UnboundedTileMeta = {
       tileId: bodyU32[base]! >>> 0,
       min: [bodyF32[base + 1]!, bodyF32[base + 2]!, bodyF32[base + 3]!],
       max: [bodyF32[base + 4]!, bodyF32[base + 5]!, bodyF32[base + 6]!],
@@ -97,6 +116,8 @@ export function deserializeTilesMeta(buf: ArrayBuffer): UnboundedTileMeta[] | nu
       rgba8: bodyU32[base + 8]! >>> 0,
       sampleProductId: bodyU32[base + 9]! >>> 0,
     };
+    if (suppressHlod) meta.suppressHlod = true;
+    out[i] = meta;
   }
   return out;
 }
@@ -118,7 +139,7 @@ export function encodeTilePayload(p: UnboundedTilePayload): ArrayBuffer {
   countPages(p.opaquePages);
   countPages(p.transparentPages);
   for (const pr of p.prototypes) bytes += 44 + align4(pr.vertices.byteLength) + pr.indices.byteLength;
-  for (const ig of p.instancedGroups) bytes += 12 + align4(ig.instances.byteLength);
+  for (const ig of p.instancedGroups) bytes += 24 + align4(ig.instances.byteLength);
 
   const buf = new ArrayBuffer(bytes);
   const dv = new DataView(buf);
@@ -157,7 +178,13 @@ export function encodeTilePayload(p: UnboundedTilePayload): ArrayBuffer {
     wBytes(new Uint8Array(pr.indices.buffer, pr.indices.byteOffset, pr.indices.byteLength));
   }
   for (const ig of p.instancedGroups) {
-    wU32(ig.repMapId); wU32(ig.protoKey); wU32(ig.instances.byteLength);
+    if ((ig.hashLo === undefined) !== (ig.hashHi === undefined)) {
+      throw new RangeError('encodeTilePayload: instancedGroup must provide both hashLo and hashHi, or neither');
+    }
+    const hasHash = ig.hashLo !== undefined && ig.hashHi !== undefined;
+    wU32(ig.repMapId); wU32(ig.protoKey); wU32(hasHash ? 1 : 0);
+    wU32(hasHash ? ig.hashLo! : 0); wU32(hasHash ? ig.hashHi! : 0);
+    wU32(ig.instances.byteLength);
     wBytes(ig.instances);
   }
   return buf;
@@ -179,7 +206,9 @@ export function decodeTilePayload(buf: ArrayBuffer): UnboundedTilePayload | null
     return s;
   };
 
-  if (rU32() !== TILE_BLOB_MAGIC) return null;
+  const magic = rU32();
+  if (magic !== TILE_BLOB_MAGIC && magic !== TILE_BLOB_MAGIC_V1) return null;
+  const hasGroupHashes = magic === TILE_BLOB_MAGIC;
   const tileId = rU32();
   if (tileId === null) return null;
   const originYup: [number, number, number] = [rF64(), rF64(), rF64()];
@@ -226,14 +255,27 @@ export function decodeTilePayload(buf: ArrayBuffer): UnboundedTilePayload | null
     if (!vertices || !idxBytes) return null;
     prototypes.push({ repMapId, hashLo, hashHi, vertices, indices: new Uint32Array(idxBytes.buffer), localBounds });
   }
-  if (instN * 12 > total - off) return null;
+  const instHeaderBytes = hasGroupHashes ? 24 : 12;
+  if (instN * instHeaderBytes > total - off) return null;
   const instancedGroups: UnboundedInstancedGroupPayload[] = [];
   for (let i = 0; i < instN; i++) {
-    const repMapId = rU32(), protoKey = rU32(), iBytes = rU32();
+    const repMapId = rU32(), protoKey = rU32();
+    let hashLo: number | undefined, hashHi: number | undefined;
+    if (hasGroupHashes) {
+      const hasHash = rU32(), lo = rU32(), hi = rU32();
+      if (hasHash === null || lo === null || hi === null) return null;
+      if (hasHash !== 0 && hasHash !== 1) return null;
+      if (hasHash === 1) { hashLo = lo; hashHi = hi; }
+    }
+    const iBytes = rU32();
     if (repMapId === null || protoKey === null || iBytes === null) return null;
     const instances = rBytes(iBytes);
     if (!instances) return null;
-    instancedGroups.push({ repMapId, protoKey, instances });
+    instancedGroups.push(
+      hashLo !== undefined && hashHi !== undefined
+        ? { repMapId, protoKey, hashLo, hashHi, instances }
+        : { repMapId, protoKey, instances },
+    );
   }
   return {
     tileId, originYup, boundsMin, boundsMax, opaquePages, transparentPages,

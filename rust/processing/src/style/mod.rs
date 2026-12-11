@@ -58,6 +58,7 @@ pub use surface::{
     extract_surface_style_colors, extract_surface_style_specular,
     ColourOrFactor, SpecularMaterial,
 };
+pub(crate) use surface_optics::read_surface_style_optics;
 pub use surface_optics::{extract_surface_style_optics, SurfaceOptics};
 // #5984: the finish of an already produced mesh, from the style its colour came from.
 pub use finish_join::{MeshFinishJoin, ModelFinishes};

@@ -21,7 +21,7 @@ const PER_MODEL = new Set<MutationDenialReason>(['model-unavailable', 'id-space-
  *   INVALID_INPUT unknown-target when the named model is gone, and wrong-target when it has no editable IFC data or
  *   no model was named at all.
  * - properties-failed: INTERNAL_ERROR (the viewer could not load what an edit needs).
- * - switched-off, edit-mode, collab-role: PERMISSION_DENIED.
+ * - switched-off, edit-mode, collab-role, unbounded-read-only: PERMISSION_DENIED (session-wide).
  */
 export function mutationRefusal(denial: MutationDenialReason, modelId: string | undefined, prefix = '') {
   // model_id names the model only for denials about one model; gate-wide denials (edit mode, a workflow) name none.

@@ -29,6 +29,7 @@ import { flatPickShaderWgsl, instancedPickShaderWgsl } from './picker-shaders.js
 import { FrustumUtils } from '@ifc-lite/spatial';
 import { POOL_VIEW_PICK, type GpuInstancePool } from './gpu-instance-pool.js';
 import { LanePickPass, type LanePickInput } from './lane-pick-pass.js';
+import { mergePickRectSamples, type ExternalPickRectPrePass, type ExternalPickRectReadback } from './external-tile-layer.js';
 
 /** Point-pick sizing parameters forwarded to the GPU pipeline. */
 export interface PointPickSizing {
@@ -363,6 +364,7 @@ export class Picker {
     clip?: PickClipState | null,
     pointRteSnapshot?: RelativeToEyeSnapshot,
     lanes?: LanePickInput,
+    externalPrePass?: ExternalPickRectPrePass,
   ): Promise<Set<number>> {
     if (!(await this.settleLaneVisibility(lanes)) || this.destroyed || this.readbacks.deviceLost) return new Set();
     // Normalise + clip rect to texture bounds.
@@ -374,15 +376,13 @@ export class Picker {
     const rectH = hy - ly + 1;
     if (rectW <= 0 || rectH <= 0) return new Set();
 
-    const { encoder, targets } = this.renderPickPass(
+    const { encoder, targets, extReadback } = this.renderPickPass(
       width, height, meshes, viewProj, pointNodes, pointSizing, instancedTemplates, clip, pointRteSnapshot,
-      lanes, { x: lx, y: ly, width: rectW, height: rectH },
+      lanes, { x: lx, y: ly, width: rectW, height: rectH }, externalPrePass,
     );
 
-    // copyTextureToBuffer requires bytesPerRow to be a multiple of 256.
-    // r32uint = 4 bytes per texel. Round up to nearest 256.
-    const rawRowBytes = rectW * 4;
-    const rowStride = Math.ceil(rawRowBytes / 256) * 256;
+    // copyTextureToBuffer requires bytesPerRow to be a multiple of 256 (r32uint = 4 B/texel).
+    const rowStride = Math.ceil((rectW * 4) / 256) * 256;
     const readBuffer = this.device.createBuffer({
       size: rowStride * rectH,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
@@ -390,47 +390,27 @@ export class Picker {
     this.readbacks.track(readBuffer);
     try {
       encoder.copyTextureToBuffer(
-        {
-          texture: targets.color,
-          origin: { x: lx, y: ly, z: 0 },
-        },
+        { texture: targets.color, origin: { x: lx, y: ly, z: 0 } },
         { buffer: readBuffer, bytesPerRow: rowStride, rowsPerImage: rectH },
         { width: rectW, height: rectH },
       );
       this.device.queue.submit([encoder.finish()]);
-      await readBuffer.mapAsync(1);
-      if (this.destroyed || this.readbacks.deviceLost) return new Set();
+      const [, extView] = await Promise.all([
+        readBuffer.mapAsync(1),
+        extReadback ? extReadback.mapIds() : Promise.resolve(null),
+      ]);
+      if (this.destroyed || this.readbacks.deviceLost || (extReadback && !extView)) return new Set();
       const view = new Uint32Array(readBuffer.getMappedRange());
-      const ids = new Set<number>();
-      const stridePx = rowStride / 4;
-      for (let y = 0; y < rectH; y++) {
-        const row = y * stridePx;
-        for (let x = 0; x < rectW; x++) {
-          const sample = view[row + x];
-          if (sample === 0) continue;
-          // Same three-way decode single-click uses — including the instanced
-          // case (the shader writes the express id straight into the sample) and
-          // the mesh case's (index + 1) offset. Both live in pick-resolve.ts and
-          // must not be re-implemented here.
-          //
-          // The bare id, not a PickResult: this returns a Set<expressId>, which
-          // has no room for a per-item result — a marquee that hits three panes
-          // of one curtain wall is one entry — and allocating a result per
-          // non-zero texel just to read `.expressId` off it dominated the rect.
-          // Single-click pick is the per-item surface.
-          //
-          // modelIndex is dropped for the same reason, which is why a point
-          // sample's owning asset (a linear scan, once per texel) is not resolved.
-          const expressId = resolvePickedExpressId(decodePickSample(sample), meshes);
-          if (expressId !== null) ids.add(expressId);
-        }
-      }
-      return ids;
+      return mergePickRectSamples(
+        view, rowStride / 4, extView, extReadback ? extReadback.rowStride / 4 : 0, rectW, rectH,
+        (sample) => resolvePickedExpressId(decodePickSample(sample), meshes),
+      );
     } catch (err) {
       if (!this.readbacks.deviceLost && !isReadbackAbort(err)) throw err;
       return new Set();
     } finally {
       this.readbacks.release(readBuffer);
+      extReadback?.cleanup();
     }
   }
 
@@ -452,7 +432,8 @@ export class Picker {
     pointRteSnapshot?: RelativeToEyeSnapshot,
     lanes?: LanePickInput,
     readRegion?: { x: number; y: number; width: number; height: number },
-  ): { encoder: GPUCommandEncoder; targets: { color: GPUTexture; depth: GPUTexture } } {
+    externalPrePass?: ExternalPickRectPrePass,
+  ): { encoder: GPUCommandEncoder; targets: { color: GPUTexture; depth: GPUTexture }; extReadback: ExternalPickRectReadback | null } {
     // Batches are drawn whole, so they need the pass and the RTE frame they project in.
     if (lanes && lanes.draws.length > 0 && (!this.lanePass || !pointRteSnapshot)) {
       throw new Error('Batch pick requested without its pipelines or an RTE snapshot; check canPickLanes first.');
@@ -464,6 +445,7 @@ export class Picker {
     const depthView = targets.depth.createView();
 
     const encoder = this.device.createCommandEncoder();
+    const extReadback = externalPrePass?.encode(encoder, depthView, width, height, readRegion ?? { x: 0, y: 0, width, height }) ?? null;
     // Pool path: compact against the PICK camera (frustum only, no contribution
     // cull, so a tiny occurrence stays pickable) in this encoder, before the pass.
     const instancePool = instancedTemplates && instancedTemplates.length > 0 && pointRteSnapshot ? this.instancePoolProvider?.() ?? null : null;
@@ -483,8 +465,7 @@ export class Picker {
       }],
       depthStencilAttachment: {
         view: depthView,
-        depthClearValue: 0.0,  // Reverse-Z: clear to 0.0 (far plane)
-        depthLoadOp: 'clear',
+        ...(extReadback ? { depthLoadOp: 'load' as const } : { depthClearValue: 0.0, depthLoadOp: 'clear' as const }),
         depthStoreOp: 'store',
       },
     });
@@ -580,7 +561,7 @@ export class Picker {
       }, clip?.sectionPlane ?? null, pointRteSnapshot, clip?.clipBox ?? null, clip?.extraPlanes ?? null);
     }
     pass.end();
-    return { encoder, targets };
+    return { encoder, targets, extReadback };
   }
 
   /** The id/depth pair at the pick's size, (re)allocated on first use or resize. */

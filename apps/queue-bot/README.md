@@ -246,9 +246,42 @@ Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
 A queue label counts only if the latest GitHub label event for it was applied
 by a login in the policy's `maintainers` list. Agents operating through that
 account can label PRs on its behalf. A label applied by another writer, or one
-whose history cannot be verified in the latest 100 label events, does not
-admit the PR. A maintainer can remove and reapply the queue label to authorize
-it. Holds and the normal readiness gates still apply.
+whose history cannot be verified, does not admit the PR. A maintainer can
+remove and reapply the queue label to authorize it. Holds and the normal
+readiness gates still apply.
+
+The world query reads the label events with `timelineItems(last: 100)`, but
+GitHub can return fewer nodes than the connection's `filteredCount` (label
+events only; `totalCount` counts every timeline item) with both page flags
+false: on #12042 it returned the 47 oldest of 56 label events and dropped the
+newest `queue`. `src/github/label-provenance.ts` trusts that slice only when
+`nodes.length === filteredCount`, every node is a readable label event (a
+null node may be the newest event), neither page flag is set, and every
+applied queue label has an event in it. Otherwise the verdict comes from:
+
+1. the verdict cached for that PR in the command cursor (`heads[pr].labelEvents`),
+   while `filteredCount` is unchanged, so no label event happened since; or
+2. `GET /issues/{pr}/events`: page one, then from the `last` page backwards
+   along `prev`, at most 10 pages, until each applied queue label's newest
+   `labeled`/`unlabeled` event is found. These reads are never conditional: page
+   one's ETag can outlive a new event on a later page, and a 304 can omit `Link`.
+   A "last" page that itself links `next` means events landed mid-walk, so the
+   PR stays unresolved this tick. A label not found within 10 pages is denied
+   (and that denial is cached).
+
+The REST reads run after the tick's essential reads (commands, queue refs,
+runs, switches), only for readiness-eligible PRs (not drafts, held or other-base
+PRs outside a batch), active batch members first, at most 24 requests per tick,
+and never below the 10-request queue-action reserve. A PR left unresolved
+(deferred, REST error) is never admitted: if it was already queued (batch member
+or queue entry) it keeps its label and place but readiness holds it as pending
+(`label-provenance`), so a batch holds its merge instead of ejecting it. That
+hold never masks a real block (changes requested still ejects), and a
+speculative conflict with the queue prefix still defers. Any other unresolved
+queue label is dropped. Rate limits still fail the tick.
+Separately, the client's ETag store keeps each page's `Link` header and
+restores it on a 304 that omits it (a 304 that carries one replaces the stored
+link), so `paginate()` keeps its current next links.
 
 ### `/queue` commands (`src/core/commands.ts`, `src/core/plan-commands.ts`)
 

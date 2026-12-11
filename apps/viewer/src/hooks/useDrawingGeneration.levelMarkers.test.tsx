@@ -329,6 +329,45 @@ describe('useDrawingGeneration level markers on cache-reopened stores (#12707)',
     assert.ok(drawingFitBounds(marked).min.x > -10, 'Fit stays on the building and its nearby grid');
   });
 
+  it('anchors markers outside a nearby axis whose bubble sits far above the cut, at a taller scene\'s top (#13210)', () => {
+    const rect = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 8 }, { x: 0, y: 8 }];
+    const drawing = {
+      config: { plane: { axis: 'z', position: 0, flipped: false }, projectionDepth: 10, includeHiddenLines: false, creaseAngle: 30, scale: 100 },
+      cutPolygons: [{ polygon: { outer: rect, holes: [] }, entityId: 1, ifcType: 'IfcWall', modelIndex: 0, isCut: true }],
+      lines: [],
+      projectionPolygons: [],
+      // A section's grid line spans the scene's elevation; a 60 m tower elsewhere puts the bubble at 60.4.
+      gridSymbols: [{ entityId: 10, tag: 'A', tagHeight: 0.3, line: { start: { x: -1, y: 0 }, end: { x: -1, y: 60 } }, bubbles: [{ center: { x: -1, y: 60.4 }, radius: 0.4 }] }],
+      bounds: { min: { x: -1.4, y: 0 }, max: { x: 10, y: 60.8 } },
+    } as unknown as Drawing2D;
+    const marked = drawingWithLevelMarkers(drawing, buildStore({ withHierarchy: 'full' }), geometry(100));
+    assert.equal(marked.levelMarkers?.length, 3);
+    for (const marker of marked.levelMarkers ?? []) {
+      assert.ok(marker.line.start.x <= -1.4, `datum starts left of the west axis, got ${marker.line.start.x}`);
+    }
+    assert.ok(drawingFitBounds(marked).max.y < 20, 'Fit does not climb to the bubble at the scene top');
+  });
+
+  it('measures the grid reach from the building, so one axis does not chain in the next (#13210)', () => {
+    const rect = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 8 }, { x: 0, y: 8 }];
+    const axis = (entityId: number, x: number) => ({
+      entityId, tag: String(entityId), tagHeight: 0.3,
+      line: { start: { x, y: 0 }, end: { x, y: 8 } }, bubbles: [{ center: { x, y: 8.4 }, radius: 0.4 }],
+    });
+    const drawing = {
+      config: { plane: { axis: 'z', position: 0, flipped: false }, projectionDepth: 10, includeHiddenLines: false, creaseAngle: 30, scale: 100 },
+      cutPolygons: [{ polygon: { outer: rect, holes: [] }, entityId: 1, ifcType: 'IfcWall', modelIndex: 0, isCut: true }],
+      lines: [],
+      projectionPolygons: [],
+      // x = 12 is within a quarter of the 10 m building; x = 14.5 only within a quarter of the frame grown by it.
+      gridSymbols: [axis(10, 12), axis(11, 14.5)],
+      bounds: { min: { x: 0, y: 0 }, max: { x: 14.9, y: 8.8 } },
+    } as unknown as Drawing2D;
+    const marked = drawingWithLevelMarkers(drawing, buildStore({ withHierarchy: 'full' }), geometry(100));
+    assert.equal(marked.levelMarkers?.length, 3);
+    for (const marker of marked.levelMarkers ?? []) assert.equal(marker.line.end.x, 12.4, 'datum reaches the near axis only');
+  });
+
   it('resolves overlay-created storeys and their placement references on cache-reopened models', async () => {
     const view = new MutablePropertyView(null, 'legacy');
     view.createEntity('IfcBuildingStorey', ['g9', null, 'Mezzanine', null, null, '#32', null, null, null, 4.5]);

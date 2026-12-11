@@ -14,7 +14,7 @@
  * call rather than by another stateful subsystem.
  */
 
-import { OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
+import { OPAQUE_ALPHA_CUTOFF, isDeliberateOverride, type RGBAOverrideMap } from './overlay-routing.js';
 
 export interface InstancedGhostInputs {
   /** Everything NOT in this set fades. `null`/`undefined` means no X-Ray. */
@@ -25,6 +25,8 @@ export interface InstancedGhostInputs {
    * one at or above `OPAQUE_ALPHA_CUTOFF` keeps the occurrence solid.
    */
   overrides?: ReadonlyMap<number, number> | null;
+  /** Active colour overrides; a deliberate one is not ghosted (`isDeliberateOverride`). */
+  colorOverrides?: RGBAOverrideMap | null;
   /** Exempt from fading, matching the flat path. */
   selectedIds: ReadonlySet<number> | null | undefined;
   /** Every instanced express id currently in the scene (the scene's entity map). */
@@ -58,7 +60,7 @@ export interface InstancedGhostPlan {
  * underneath may have been overwritten since they were last set.
  */
 export function planInstancedGhosting(input: InstancedGhostInputs): InstancedGhostPlan {
-  const { ghostExceptIds, overrides, selectedIds, instancedIds, current, ghostAlpha, dirty } = input;
+  const { ghostExceptIds, overrides, colorOverrides, selectedIds, instancedIds, current, ghostAlpha, dirty } = input;
 
   const next = new Map<number, number>();
   const fade = (eid: number, alpha: number | undefined) => {
@@ -67,7 +69,8 @@ export function planInstancedGhosting(input: InstancedGhostInputs): InstancedGho
   if (ghostExceptIds != null) {
     // X-Ray names what stays solid, so every instanced id has to be visited.
     for (const eid of instancedIds.keys()) {
-      fade(eid, overrides?.get(eid) ?? (ghostExceptIds.has(eid) ? undefined : ghostAlpha));
+      const ghosted = !ghostExceptIds.has(eid) && !isDeliberateOverride(colorOverrides?.get(eid));
+      fade(eid, overrides?.get(eid) ?? (ghosted ? ghostAlpha : undefined));
     }
   } else if (overrides != null) {
     // Overrides alone: visit only the overridden ids, not the whole scene, every frame.

@@ -90,7 +90,6 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
     sectionPlane,
     sectionRange,
     coordinateInfo,
-    sectionPlaneRef,
     sectionRangeRef,
     sectionBoundsRef,
     drawing2D,
@@ -197,5 +196,3 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
     }
   }, [hiddenEntities, isolatedEntities, ghostExceptEntities, elementOpacity, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld, loading, geometryStreamingActive]);
 }
-
-export default useRenderUpdates;

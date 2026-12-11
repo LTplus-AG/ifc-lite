@@ -291,15 +291,6 @@ export const PERF_FLAGS = [
     bindings: { global: '__IFC_LITE_GPU_ONLY', urlParam: 'perf.gpuOnly' },
   },
   {
-    id: 'rasterHdr',
-    kind: 'ramp',
-    owner: '@louistrue',
-    removalCondition: 'Raster HDR scene target (#12435): delete the flag once the viewer constructs its renderer with the HDR target by default, or delete it with the target if qualification drops it.',
-    introducedAt: '2026-12-08',
-    default: false,
-    bindings: { urlParam: 'perf.rasterHdr' },
-  },
-  {
     id: 'gpuTessellation',
     kind: 'ramp',
     owner: '@louistrue',

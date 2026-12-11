@@ -253,6 +253,50 @@ describe('unbounded external storage primitives', () => {
     assert.equal(restored.has(998), false);
     assert.equal(restored.has(997), false);
     assert.equal(restored.has(5), true);
+
+    // Regression (#13194): stale manifest pointing into a segment whose bytes were later
+    // overwritten by a wrap-around rotation must be rejected via segment generation mismatch.
+    const staleSegs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
+    const liveRing = new SegmentedTileCacheRing(staleSegs, 64);
+    assert.equal(liveRing.write(10, Uint8Array.from({ length: 40 }, () => 0xaa).buffer), true);
+    const staleSnapshot = liveRing.serialize();
+    // Wrap around all 3 segments so seg 0 is truncated and reused for a different tile (gen 1 -> gen 2).
+    for (let t = 11; t <= 13; t++) {
+      assert.equal(liveRing.write(t, Uint8Array.from({ length: 40 }, () => t).buffer), true);
+    }
+    const reopened = new SegmentedTileCacheRing(staleSegs, 64);
+    reopened.restore(staleSnapshot);
+    assert.equal(reopened.has(10), false, 'stale manifest entry in rotated segment must not survive restore');
+    assert.equal(reopened.read(10), null, 'must never return another tile payload for a stale manifest entry');
+
+    // Regression (#13194): short header write during rotation after truncate(0) must still evict
+    // the truncated victim's index entries, and reopening a corrupt header must preserve savedGen
+    // as a generation lower bound so a subsequent rotation never collides with the stale manifest.
+    const shortSegs = [new MemSyncHandle(), new MemSyncHandle(), new MemSyncHandle()];
+    const shortRing = new SegmentedTileCacheRing(shortSegs, 64);
+    assert.equal(shortRing.write(10, Uint8Array.from({ length: 40 }, () => 0x10).buffer), true);
+    assert.equal(shortRing.write(11, Uint8Array.from({ length: 40 }, () => 0x11).buffer), true);
+    assert.equal(shortRing.write(12, Uint8Array.from({ length: 40 }, () => 0x12).buffer), true);
+    const committedSnap = shortRing.serialize();
+    const realWrite0 = shortSegs[0]!.write.bind(shortSegs[0]!);
+    shortSegs[0]!.write = () => 4; // short header write after truncate(0)
+    assert.equal(shortRing.write(13, Uint8Array.from({ length: 40 }, () => 0x13).buffer), false);
+    assert.equal(shortRing.has(10), false, 'truncated victim entry must be evicted even when header write is short');
+    assert.equal(shortRing.tileCount, 2);
+    assert.equal(shortRing.serialize().entries.some(([id]) => id === 10), false);
+    shortSegs[0]!.write = realWrite0;
+
+    // Reopen with the old committedSnap while seg 0 has no valid header on disk -> savedGen=1 preserved as floor.
+    const recovered = new SegmentedTileCacheRing(shortSegs, 64);
+    recovered.restore(committedSnap);
+    assert.equal(recovered.has(10), false, 'corrupt segment entries must be rejected on restore');
+    assert.equal(recovered.write(13, Uint8Array.from({ length: 40 }, () => 0x13).buffer), true);
+    const nextSnap = recovered.serialize();
+    assert.ok((nextSnap.segGens?.[0] ?? 0) > (committedSnap.segGens?.[0] ?? 0), 'next generation must advance past savedGen floor');
+    // Even if manifest.json still holds committedSnap, diskGen(2) != savedGen(1) must reject tile 10.
+    const staleReopen = new SegmentedTileCacheRing(shortSegs, 64);
+    staleReopen.restore(committedSnap);
+    assert.equal(staleReopen.has(10), false, 'stale manifest must never accept new tile 13 bytes as tile 10');
   });
 
   it('tile-codec roundtrips metadata/payloads and safely returns null on truncated blobs', () => {
@@ -268,6 +312,25 @@ describe('unbounded external storage primitives', () => {
     assert.equal(deserializeTilesMeta(new ArrayBuffer(4)), null);
     const badMagicMeta = new Uint32Array([0xdeadbeef, 0]).buffer;
     assert.equal(deserializeTilesMeta(badMagicMeta), null);
+
+    // TMT2 preserves suppressHlod flag, rejects unknown flag bits, and remains compatible with legacy TMT1.
+    const metasWithFlag = [
+      metas[0]!,
+      { ...metas[0]!, tileId: 8, suppressHlod: true },
+    ];
+    const tmt2Buf = serializeTilesMeta(metasWithFlag);
+    assert.equal(new Uint32Array(tmt2Buf, 0, 1)[0], 0x544d5432, 'serializeTilesMeta emits TMT2');
+    assert.deepEqual(deserializeTilesMeta(tmt2Buf), metasWithFlag);
+    const badFlagTmt2 = tmt2Buf.slice(0);
+    new Uint32Array(badFlagTmt2)[2 + 10] = 0x2; // unknown bit
+    assert.equal(deserializeTilesMeta(badFlagTmt2), null, 'unknown TMT2 flag bits must be rejected');
+    const legacyTmt1 = new ArrayBuffer(8 + 40);
+    const t1u = new Uint32Array(legacyTmt1);
+    const t1f = new Float32Array(legacyTmt1);
+    t1u[0] = 0x544d5431; t1u[1] = 1;
+    t1u[2] = 7; t1f[3] = -10; t1f[4] = 0; t1f[5] = -5; t1f[6] = 20; t1f[7] = 30; t1f[8] = 15;
+    t1u[9] = 42; t1u[10] = 0xff112233; t1u[11] = 999999;
+    assert.deepEqual(deserializeTilesMeta(legacyTmt1), metas);
 
     const opaqueVerts = Uint8Array.from({ length: 40 }, (_, i) => (i * 7 + 3) & 0xff);
     const protoVerts = Uint8Array.from({ length: 32 }, (_, i) => (i * 11 + 5) & 0xff);
@@ -306,6 +369,81 @@ describe('unbounded external storage primitives', () => {
     for (const cut of [0, 16, 108, encoded.byteLength - 12, encoded.byteLength - 1]) {
       assert.equal(decodeTilePayload(encoded.slice(0, cut)), null, `cut at ${cut} bytes must return null`);
     }
+
+    // UTL2 roundtrips optional 64-bit prototype hashes on instanced groups and rejects malformed flags/partial hashes.
+    const hashedPayload = {
+      ...payload,
+      instancedGroups: [
+        { repMapId: 77, protoKey: 77, hashLo: 0xdeadbeef, hashHi: 0x01020304, instances: instBytes },
+        { repMapId: 78, protoKey: 78, instances: instBytes },
+      ],
+    };
+    const hashedBuf = encodeTilePayload(hashedPayload);
+    assert.equal(new DataView(hashedBuf).getUint32(0, true), 0x55544c32, 'encodeTilePayload must emit UTL2 magic');
+    const hashedDec = decodeTilePayload(hashedBuf);
+    assert.ok(hashedDec);
+    assert.equal(hashedDec.instancedGroups[0]?.hashLo, 0xdeadbeef);
+    assert.equal(hashedDec.instancedGroups[0]?.hashHi, 0x01020304);
+    assert.equal(hashedDec.instancedGroups[1]?.hashLo, undefined);
+    assert.equal(hashedDec.instancedGroups[1]?.hashHi, undefined);
+    assert.throws(
+      () => encodeTilePayload({
+        ...payload,
+        instancedGroups: [{ repMapId: 77, protoKey: 77, hashLo: 1, instances: instBytes }],
+      }),
+      RangeError,
+      'partial hashLo without hashHi must be rejected',
+    );
+    // Corrupt UTL2 hasHash flag (value 2) must return null.
+    const corruptFlag = hashedBuf.slice(0);
+    const dvCorrupt = new DataView(corruptFlag);
+    const firstGroupStart = hashedBuf.byteLength - (24 + instBytes.byteLength) * 2;
+    dvCorrupt.setUint32(firstGroupStart + 8, 2, true);
+    assert.equal(decodeTilePayload(corruptFlag), null, 'invalid UTL2 hasHash flag must be rejected');
+
+    // Backward compatibility: legacy UTL1 blob (12-byte instanced group header, no hash fields) still decodes.
+    const v1Buf = new ArrayBuffer(108 + 12 + instBytes.byteLength);
+    const v1Dv = new DataView(v1Buf);
+    v1Dv.setUint32(0, 0x55544c31, true); // 'UTL1'
+    v1Dv.setUint32(4, 9, true);
+    v1Dv.setUint32(96, 1, true); // instN = 1
+    v1Dv.setUint32(108, 77, true);
+    v1Dv.setUint32(112, 77, true);
+    v1Dv.setUint32(116, instBytes.byteLength, true);
+    new Uint8Array(v1Buf, 120).set(instBytes);
+    const v1Dec = decodeTilePayload(v1Buf);
+    assert.ok(v1Dec);
+    assert.equal(v1Dec.tileId, 9);
+    assert.equal(v1Dec.instancedGroups.length, 1);
+    assert.equal(v1Dec.instancedGroups[0]?.hashLo, undefined);
+    assert.deepEqual(Array.from(v1Dec.instancedGroups[0]!.instances), Array.from(instBytes));
+  });
+
+  it('SortedU32PairTable.findFirstKeyForValue scans multi-page SSTs in O(1) RAM and guards uint32 bounds', () => {
+    const run = new MemSyncHandle();
+    const sst = new MemSyncHandle();
+    const tbl = new SortedU32PairTable(run, sst, 4096);
+    const count = 10_000; // spans >1 64 KiB SST page (8,192 pairs/page)
+    const keys = new Uint32Array(count);
+    const vals = new Uint32Array(count);
+    for (let i = 0; i < count; i++) {
+      keys[i] = 1 + (i % 50);
+      vals[i] = 1_000_000 + i;
+    }
+    // Place a high uint32 (> 2^31) value in a late key on page 2.
+    keys[count - 1] = 49;
+    vals[count - 1] = 3_299_800_755;
+    tbl.appendBatch(keys, vals);
+    const res = tbl.finalize();
+    assert.ok(res.fences.length >= 2, 'fixture must span at least 2 SST pages');
+
+    assert.equal(tbl.findFirstKeyForValue(1_000_000), 1);
+    assert.equal(tbl.findFirstKeyForValue(3_299_800_755), 49, 'must resolve >2^31 uint32 product IDs across page boundaries');
+    assert.equal(tbl.findFirstKeyForValue(999_999), null);
+    assert.equal(tbl.findFirstKeyForValue(-1), null);
+    assert.equal(tbl.findFirstKeyForValue(Number.NaN), null);
+    assert.equal(tbl.findFirstKeyForValue(1.5), null);
+    assert.equal(tbl.findFirstKeyForValue(0x1_0000_0000), null);
   });
 
   it('opfs-quota-guard refuses missing OPFS, Incognito RAM quotas, and insufficient disk space', async () => {

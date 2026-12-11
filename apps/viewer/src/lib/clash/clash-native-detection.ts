@@ -26,6 +26,7 @@ import { allElementsRule, rememberRunRequest, type ClashRunRequest } from '@/lib
 import { HostClashRuleRefusal, hostClashRulesToEngine, hostRuleMemberships } from '@/lib/clash/host-rules';
 import { posthog } from '@/lib/analytics';
 import { hasRetainedShapeOnlyModel } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_CLASH_REFUSAL_MESSAGE } from '@/store/unboundedStreaming';
 import { notifyClashRunComplete, type ClashRunHostContext } from '@/lib/clash/host-run-publish';
 import { errorCaptureProps } from '@/lib/load-errors';
 import { nextFrameOrTimeout } from '@/utils/frameWait';
@@ -55,6 +56,10 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
    */
   const refusedShapeOnly = (): boolean => {
     const state = useViewerStore.getState();
+    if (hasUnboundedStreamingModel(state.models)) {
+      state.setClashError(UNBOUNDED_CLASH_REFUSAL_MESSAGE, 'unavailable');
+      return true;
+    }
     if (!hasRetainedShapeOnlyModel(state.models)) return false;
     state.setClashError(CLASH_SHAPE_ONLY, 'unavailable');
     return true;

@@ -110,6 +110,13 @@ export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, num
   return { positions, normals, indices };
 }
 
+export {
+  absorbCompactExactBounds,
+  decodeCompactPositionsIndices,
+  decodeCompactPositionsIndicesInto,
+  type CompactDecodeArena,
+} from './compact-shell-decode.js';
+
 /** Unit corner normals from orientation-mode records: the leading corner's for all three under the flat bit. */
 function cornerNormals(n: Float64Array, flat: boolean): void {
   for (let k = 0; k < 3; k++) {

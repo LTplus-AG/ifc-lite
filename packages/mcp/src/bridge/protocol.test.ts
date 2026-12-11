@@ -7,7 +7,7 @@
  * built against, so its validators and the pairing-link format are pinned here.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BRIDGE_LIMITS,
   BRIDGE_PROTOCOL_VERSION,
@@ -117,6 +117,45 @@ describe('welcome features (tab side)', () => {
     expect(parseServerMessage(JSON.stringify({ ...welcome, features: ['image-content', 7] }))).toMatchObject({ ok: true, value: { features: ['image-content'] } });
     expect(parseServerMessage(JSON.stringify(welcome))).toMatchObject({ ok: true, value: { features: [] } });
     expect(parseServerMessage(JSON.stringify({ ...welcome, features: 'image-content' }))).toMatchObject({ ok: true, value: { features: [] } });
+  });
+
+  it.each([
+    { protocol: undefined },
+    { readOnlyCeiling: 'false' },
+    { bridge: { name: 'b' } },
+  ])('rejects an incomplete or malformed welcome (#13260): %j', (fields) => {
+    expect(parseServerMessage(JSON.stringify({ ...welcome, ...fields }))).toEqual({
+      ok: false, error: 'malformed welcome',
+    });
+  });
+
+  it('retains the bridge proof, ceiling and acknowledgement opt-in (#13260)', () => {
+    const authenticated = { ...welcome, proof: 'proof', readOnlyCeiling: true, resultAck: true };
+    expect(parseServerMessage(JSON.stringify({ ...authenticated, extra: 'ignored' }))).toEqual({
+      ok: true, value: { ...authenticated, features: [] },
+    });
+    expect(parseServerMessage(JSON.stringify({
+      type: 'welcome', proof: 'p', protocol: 1, sessionId: 'resumed', permission: 'read-only', readOnlyCeiling: false,
+    }))).toMatchObject({ ok: true, value: { sessionId: 'resumed', permission: 'read-only' } });
+  });
+});
+
+describe('invalid server frames (#13260)', () => {
+  it('returns parse errors without writing to stdout', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    try {
+      expect(parseServerMessage('{"type":')).toMatchObject({ ok: false, error: expect.stringMatching(/^not JSON:/) });
+      const cancel = { type: 'cancel', sessionId: 's', id: 'c', reason: 'unknown' };
+      expect(parseServerMessage(JSON.stringify(cancel))).toEqual({ ok: false, error: 'malformed cancel' });
+      const timedOut = { ...cancel, reason: 'timeout' };
+      expect(parseServerMessage(JSON.stringify(timedOut))).toEqual({ ok: true, value: timedOut });
+      expect(log).not.toHaveBeenCalled();
+      expect(debug).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      debug.mockRestore();
+    }
   });
 });
 

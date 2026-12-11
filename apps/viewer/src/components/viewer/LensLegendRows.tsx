@@ -40,8 +40,8 @@ export const RuleRow = memo(function RuleRow({
         'border-l-2 transition-[border-color,background-color] duration-100',
         !rule.enabled && 'opacity-40',
         !isIsolated && !isEmpty && 'border-l-transparent',
-        isClickable && 'cursor-pointer hover:border-l-primary/70 hover:bg-zinc-100/80 dark:hover:bg-zinc-700/40',
-        isIsolated && 'border-l-primary bg-primary/8 dark:bg-primary/15',
+        isClickable && 'cursor-pointer hover:border-l-primary/70 hover:bg-muted/80',
+        isIsolated && 'border-l-primary bg-active-surface',
         isEmpty && 'border-l-transparent opacity-50 cursor-default',
       )}
       onClick={(e) => { if (isClickable) { e.stopPropagation(); onClick(); } }}
@@ -49,18 +49,14 @@ export const RuleRow = memo(function RuleRow({
     >
       <span
         className={cn(
-          'w-3 h-3 rounded-sm flex-shrink-0 ring-1 ring-black/10 dark:ring-white/20',
+          'w-3 h-3 rounded-sm flex-shrink-0 ring-1 ring-foreground/15',
           isEmpty && 'grayscale',
         )}
         style={{ backgroundColor: rule.color }}
       />
       <span className={cn(
         'flex-1 truncate font-medium',
-        isIsolated
-          ? 'text-zinc-900 dark:text-zinc-50'
-          : isEmpty
-            ? 'text-zinc-400 dark:text-zinc-600'
-            : 'text-zinc-900 dark:text-zinc-50',
+        isEmpty ? 'text-muted-foreground/70' : 'text-foreground',
       )}>
         {rule.name}
       </span>
@@ -70,10 +66,8 @@ export const RuleRow = memo(function RuleRow({
         </span>
       )}
       <span className={cn(
-        'text-2xs tabular-nums font-mono min-w-[2ch] text-right',
-        isEmpty
-          ? 'text-zinc-300 dark:text-zinc-700'
-          : 'text-zinc-400 dark:text-zinc-500',
+        'text-2xs tabular-nums font-mono min-w-5 text-right',
+        isEmpty ? 'text-muted-foreground/50' : 'text-muted-foreground',
       )}>
         {isEmpty ? '—' : formatCount(count)}
       </span>
@@ -105,26 +99,26 @@ export const AutoColorRow = memo(function AutoColorRow({
         'group/row relative flex w-full items-center gap-2 pl-3 pr-3 py-1.5 text-left text-xs',
         'border-l-2 transition-[border-color,background-color] duration-100',
         !isIsolated && !isEmpty && 'border-l-transparent',
-        isClickable && 'cursor-pointer hover:border-l-primary/70 hover:bg-zinc-100/80 dark:hover:bg-zinc-700/40',
-        isIsolated && 'border-l-primary bg-primary/8 dark:bg-primary/15',
+        isClickable && 'cursor-pointer hover:border-l-primary/70 hover:bg-muted/80',
+        isIsolated && 'border-l-primary bg-active-surface',
         isEmpty && 'border-l-transparent opacity-50 cursor-default',
       )}
       onClick={(e) => { if (isClickable) { e.stopPropagation(); onClick(); } }}
       title={isClickable ? t('lensPanel.autoColorRow.isolateTooltip') : undefined}
     >
       <span
-        className="w-3 h-3 rounded-sm flex-shrink-0 ring-1 ring-black/10 dark:ring-white/20"
+        className="w-3 h-3 rounded-sm flex-shrink-0 ring-1 ring-foreground/15"
         style={{ backgroundColor: entry.color }}
       />
       <span
         className={cn(
-          'flex-1 truncate font-medium text-zinc-900 dark:text-zinc-50',
+          'flex-1 truncate font-medium text-foreground',
           // Absence buckets ("No classification", "Not in this system") are
           // synthetic - not a value read off the model - so they're set in
           // italics to read as a category rather than a classification code,
           // while staying otherwise identical (same swatch shape, same
           // clickable/isolate behavior) so they don't look broken or special.
-          entry.isAbsent && 'italic text-zinc-600 dark:text-zinc-300',
+          entry.isAbsent && 'italic text-muted-foreground',
         )}
       >
         {entry.name}
@@ -134,7 +128,7 @@ export const AutoColorRow = memo(function AutoColorRow({
           {t('lensPanel.isolatedBadge')}
         </span>
       )}
-      <span className="text-2xs tabular-nums font-mono min-w-[2ch] text-right text-zinc-400 dark:text-zinc-500">
+      <span className="text-2xs tabular-nums font-mono min-w-5 text-right text-muted-foreground">
         {formatCount(entry.count)}
       </span>
     </button>

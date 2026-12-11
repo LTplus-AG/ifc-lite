@@ -7,6 +7,7 @@ import { selectHasModel } from '@/hooks/model-presence';
 import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes';
 import { hasRetainedGeometryModel, hasRetainedShapeOnlyModel,
   RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { listIonExportModels } from './export-model-selection';
 import type { RegisteredExportCommand } from './toolbar/export-commands';
 import type { PaletteAvailability } from './palette-availability';
@@ -35,6 +36,9 @@ export function paletteExportAvailability(command: RegisteredExportCommand,
     || (activationContext.models !== s.models
       && (command.kind !== 'dialog' || !sameModelSources(activationContext.models, s.models))))) {
     return disabled('commandPalette.export.unavailable');
+  }
+  if (hasUnboundedStreamingModel(s.models) && command.id !== 'screenshot') {
+    return disabled(UNBOUNDED_READ_ONLY_REASON);
   }
   if (hasRetainedShapeOnlyModel(s.models) && ['glb', 'kmz', 'ion', 'usd', '3dm'].includes(command.id)) {
     return disabled(RETAINED_SHAPE_ONLY_REASON);

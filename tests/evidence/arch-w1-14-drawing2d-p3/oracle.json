@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Bypassing the drawing-to-screen mapping for markup X must fail the sheet-space polygon assertion while the cut and measurement still land correctly.",
+  "key": "apps/viewer/src/components/viewer/drawing/drawMarkupAnnotations2D.ts",
+  "mutation": "tests/evidence/arch-w1-14-drawing2d-p3/markup-sheet-placement.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/Drawing2DCanvas.markupSheetSpace.test.tsx"
+}

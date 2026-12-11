@@ -28,6 +28,7 @@ import type { EdlPass, EdlPassOptions } from './edl-pass.js';
 import { pointCloudSupport } from './point-cloud-support.js';
 import { SelectionMaskPass, type HoveredMesh, type SelectableMesh } from './selection-mask-pass.js';
 import type { InstancedMaskFrame } from './selection-mask-pipelines.js';
+import type { OverlayTheme } from './overlay-theme.js';
 import type { Mat4 } from './types.js';
 import { livePostEffects, type ResolvedVisualEnhancement } from './visual-enhancement.js';
 
@@ -62,6 +63,8 @@ export interface PostPassFrame {
   edl: Required<EdlPassOptions> | null;
   /** Selection/hover outline (#5390), or null while nothing is selected or hovered. */
   selectionOutline: SelectionOutlineFrame | null;
+  /** The outline colours of the current overlay theme; omitted fields keep the defaults. */
+  outlineTheme?: Pick<OverlayTheme, 'selectionOutline' | 'hoverOutline'>;
   geometricVisibility?: GPUBindGroup;
   /** The scene's entity colour table, for the masks' painted depth nudge. */
   entityColorTable?: GPUBuffer | null;
@@ -160,7 +163,10 @@ export class PostPassChain {
           encoder: frame.encoder,
           targetView: frame.targetView,
           mask,
-          params: { width: frame.width, height: frame.height },
+          params: {
+            width: frame.width, height: frame.height,
+            selectionColor: frame.outlineTheme?.selectionOutline, hoverColor: frame.outlineTheme?.hoverOutline,
+          },
         });
       }
     }

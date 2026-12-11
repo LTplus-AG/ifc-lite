@@ -5,7 +5,7 @@
 import { chmod, unlink, mkdir, mkdtemp, link, readFile, realpath, symlink, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveSafePath } from './safe-path.js';
 import { ToolExecutionError } from './errors.js';
 
@@ -313,5 +313,34 @@ describe('resolveSafePath', () => {
         resolveSafePath(requested, makeCtx([scratch]), 'write'),
       ).rejects.toThrow(/this-segment-must-stay-intact/);
     });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'warns and ignores an inaccessible allowed root without denying another readable root',
+      async () => {
+        const readable = join(scratch, 'readable');
+        const deniedParent = join(scratch, 'denied');
+        const deniedRoot = join(deniedParent, 'private');
+        await mkdir(readable);
+        await mkdir(deniedRoot, { recursive: true });
+        const file = join(readable, 'model.ifc');
+        await writeFile(file, 'ISO-10303-21;');
+        await chmod(deniedParent, 0o000);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+          const out = await resolveSafePath(file, makeCtx([readable, deniedRoot]), 'read');
+          expect(out).toBe(resolve(file));
+          expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining(deniedRoot),
+            expect.objectContaining({ code: 'EACCES' }),
+          );
+          await expect(
+            resolveSafePath(join(deniedRoot, 'secret.ifc'), makeCtx([readable, deniedRoot]), 'read'),
+          ).rejects.toBeInstanceOf(ToolExecutionError);
+        } finally {
+          warn.mockRestore();
+          await chmod(deniedParent, 0o700);
+        }
+      },
+    );
   });
 });

@@ -2,24 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * End-to-end verification of the OPFS zero-copy instant reopen cache and
- * offline app-shell Service Worker:
- * 1. Cold open writes an OPFS snapshot (`storage: 'opfs'`, `outcome: 'written'`).
- * 2. Fresh-page reopen adopts GPU buffers straight from OPFS without WASM parse
- *    or `scene.finalize`, preserving entity count, spatial hierarchy, properties,
- *    and canvas picking.
- * 3. Reloading under `context.setOffline(true)` boots the cached app shell with
- *    `crossOriginIsolated === true` and reopens the model interactively.
- * 4. Modifying file bytes invalidates the cached snapshot and reparses cleanly.
- */
-
+// OPFS snapshot parity, offline reload, and invalidation when the IFC bytes change.
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 const FZK_FIXTURE = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
+const FZK_PROPERTY_ENTITY = 14502; // IfcStair Wendeltreppe with Pset_StairCommon.
 const COMPACT_FIXTURE = 'tests/models/ara3d/C20-Institute-Var-2.ifc';
 const LOAD_TIMEOUT_MS = 180_000;
 
@@ -31,8 +21,7 @@ interface E2EStoreState {
   toggleTypeVisibility(type: 'ifcAnnotations' | 'ifcGrid'): void;
   activeModelId: string | null;
   ifcDataStore: {
-    entityCount: number;
-    entities: { count: number; getGlobalId(id: number): string; getName(id: number): string; getTypeName(id: number): string };
+    entities: { count: number; getTypeName(id: number): string };
     spatialHierarchy?: { storeyElevations: Map<number, number>; byStorey: Map<number, number[]> };
     getProperties(id: number): unknown[];
   } | null;
@@ -129,7 +118,7 @@ async function pickOnCanvas(page: Page, preferred?: [number, number]): Promise<{
       }),
       () => null,
     );
-    if (hit !== null) return { fraction: [fx, fy], expressId: hit };
+    if (typeof hit === 'number' && Number.isInteger(hit) && hit > 0) return { fraction: [fx, fy], expressId: hit };
   }
   throw new Error('Pick probe did not select any entity on canvas');
 }
@@ -145,10 +134,10 @@ async function readDigest(page: Page, sampleExpressId?: number) {
       loadPath: load?.attrs?.loadPath ?? null,
       cacheTier: load?.attrs?.cacheTier ?? null,
       spans: [...new Set(load?.spans.map((s) => s.name) ?? [])],
-      entityCount: ds.entityCount,
+      entityCount: ds.entities?.count,
       storeys,
       props,
-      pickedType: eid === undefined ? null : ds.entities.getTypeName(eid),
+      sampleType: eid === undefined ? null : ds.entities.getTypeName(eid),
       compact: g.__ifc_lite_compact_stats__?.() ?? null,
     };
   }, sampleExpressId);
@@ -176,7 +165,10 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       const coldPick = await pickOnCanvas(coldPage);
       const writeAttrs = await waitForOpfsWrite(coldPage);
       expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
-      const coldDigest = await readDigest(coldPage, coldPick.expressId);
+      const coldDigest = await readDigest(coldPage, FZK_PROPERTY_ENTITY);
+      expect(coldDigest.entityCount, '#12981 cold entity index is populated').toBeGreaterThan(0);
+      expect(coldDigest.storeys.length).toBeGreaterThan(0);
+      expect(coldDigest.props).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Pset_StairCommon' })]));
       expect(coldDigest.loadPath).toBe('wasm');
 
       // The online warm page lets the controlling worker cache optional diagnostics.
@@ -188,7 +180,7 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       await warmPage.goto('/?perfTrace=1');
       await openAndWaitComplete(warmPage, tempIfc);
       const warmPick = await pickOnCanvas(warmPage, coldPick.fraction);
-      const warmDigest = await readDigest(warmPage, coldPick.expressId);
+      const warmDigest = await readDigest(warmPage, FZK_PROPERTY_ENTITY);
       expect(warmDigest.loadPath).toBe('cache');
       expect(warmDigest.cacheTier).toBe('opfs');
       expect(warmDigest.spans).toContain('scene.snapshotAdopted');
@@ -217,12 +209,13 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       expect(await warmPage.evaluate(() => window.crossOriginIsolated)).toBe(true);
       await openAndWaitComplete(warmPage, tempIfc);
       const offlinePick = await pickOnCanvas(warmPage, coldPick.fraction);
-      const offlineDigest = await readDigest(warmPage, coldPick.expressId);
+      const offlineDigest = await readDigest(warmPage, FZK_PROPERTY_ENTITY);
       expect(offlineDigest.loadPath).toBe('cache');
       expect(offlineDigest.cacheTier).toBe('opfs');
       expect(offlineDigest.spans, '#12981 offline reopen adopts the GPU snapshot').toContain('scene.snapshotAdopted');
       expect(offlineDigest.spans).not.toContain('scene.finalize');
       expect(offlineDigest.entityCount).toBe(coldDigest.entityCount);
+      expect(offlineDigest.storeys).toEqual(coldDigest.storeys);
       expect(offlineDigest.props).toEqual(coldDigest.props);
       expect(offlinePick.expressId).toBe(coldPick.expressId);
       await warmPage.evaluate(() => (globalThis as unknown as E2EWindow).__ifc_lite_viewer_store__!.getState().clearAllModels());
@@ -266,8 +259,9 @@ test.describe('OPFS instant reopen and offline app shell', () => {
     const writeAttrs = await waitForOpfsWrite(coldPage);
     expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
     const coldDigest = await readDigest(coldPage, coldPick.expressId);
-    expect(coldDigest.pickedType).toBe('IfcSlab');
-    expect(coldDigest.compact?.pages ?? 0).toBeGreaterThan(0);
+    expect(coldDigest.entityCount, '#12981 cold entity index is populated').toBeGreaterThan(0);
+    expect(coldDigest.sampleType).toBe('IfcSlab');
+    expect(coldDigest.compact?.pages).toBeGreaterThan(0);
     await coldPage.close();
 
     const warmPage = await context.newPage();
@@ -279,8 +273,8 @@ test.describe('OPFS instant reopen and offline app shell', () => {
     expect(warmDigest.cacheTier).toBe('opfs');
     expect(warmDigest.spans).toContain('scene.snapshotAdopted');
     expect(warmDigest.spans).not.toContain('scene.finalize');
-    expect(warmDigest.compact?.pages ?? 0).toBeGreaterThan(0);
-    expect(warmDigest.compact?.decoded.meshes ?? 0).toBe(0);
+    expect(warmDigest.compact?.pages).toBeGreaterThan(0);
+    expect(warmDigest.compact?.decoded?.meshes).toBe(0);
     expect(warmDigest.entityCount).toBe(coldDigest.entityCount);
     expect(warmPick.expressId).toBe(coldPick.expressId);
     await warmPage.close();

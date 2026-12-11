@@ -22,7 +22,7 @@
  * - an untouched pre-#5873 default order is regrouped; a custom order is kept.
  */
 
-import { WORKSPACE_PANELS, PANEL_GROUPS, SIDEBAR_DEFAULT_WIDTH_PCT, getPanelDef, isWorkspacePanelId, migratePanelId, type WorkspacePanelId } from './registry';
+import { WORKSPACE_PANELS, PANEL_GROUPS, CURATED_RAIL_IDS, SIDEBAR_DEFAULT_WIDTH_PCT, getPanelDef, isWorkspacePanelId, migratePanelId, type WorkspacePanelId } from './registry';
 
 export type SidebarMode = 'expanded' | 'collapsed';
 
@@ -32,6 +32,8 @@ export interface SidebarLayoutSnapshot {
   widthPct: number;
   order: WorkspacePanelId[];
   hiddenIds: WorkspacePanelId[];
+  /** Pinned rail icons in display order; `null` keeps the full uncurated rail. */
+  pinnedIds?: WorkspacePanelId[] | null;
 }
 
 /** A rail placement this build cannot show, kept so it is not lost. */
@@ -40,6 +42,10 @@ export interface PreservedPlacement {
   /** The id it followed in the saved order; null for the top. */
   after: string | null;
   hidden: boolean;
+  /** True when the unknown panel was also pinned on the curated rail. */
+  pinned?: boolean;
+  /** The pin id it followed in `pinnedIds`; null for the top of the pinned rail. */
+  pinnedAfter?: string | null;
 }
 
 export const SIDEBAR_LAYOUT_VERSION = 2;
@@ -115,7 +121,7 @@ export function isDefaultSidebarOrder(order: readonly WorkspacePanelId[]): boole
 
 export function defaultSidebarLayout(): StoredSidebarLayout {
   return { version: SIDEBAR_LAYOUT_VERSION, mode: 'expanded', widthPct: SIDEBAR_DEFAULT_WIDTH_PCT,
-    order: [...DEFAULT_SIDEBAR_ORDER], hiddenIds: [], preserved: [] };
+    order: [...DEFAULT_SIDEBAR_ORDER], hiddenIds: [], pinnedIds: [...CURATED_RAIL_IDS], preserved: [] };
 }
 
 export function clampSidebarWidth(pct: number): number {
@@ -131,7 +137,14 @@ function readPreserved(value: unknown): PreservedPlacement[] {
     const item = raw as Record<string, unknown>;
     if (typeof item.id !== 'string' || item.id.length === 0 || item.id.length > 200) continue;
     const after = typeof item.after === 'string' ? item.after : null;
-    out.push({ id: item.id, after, hidden: item.hidden === true });
+    const pinned = item.pinned === true;
+    const pinnedAfter = typeof item.pinnedAfter === 'string' ? item.pinnedAfter : null;
+    out.push({
+      id: item.id,
+      after,
+      hidden: item.hidden === true,
+      ...(pinned ? { pinned: true, pinnedAfter } : {}),
+    });
   }
   return out;
 }
@@ -142,6 +155,21 @@ function insertAfter(order: WorkspacePanelId[], id: WorkspacePanelId, after: str
   if (index === -1) { order.push(id); return order[order.length - 2] ?? null; }
   order.splice(index + 1, 0, id);
   return order[index];
+}
+
+function insertRestoredByAnchor(
+  target: WorkspacePanelId[],
+  items: ReadonlyArray<{ id: WorkspacePanelId; after: string | null }>,
+): void {
+  const remaining = [...items];
+  while (remaining.length > 0) {
+    const pendingIds = new Set<string>(remaining.map((item) => item.id));
+    let idx = remaining.findIndex((item) => item.after === null || target.some((id) => id === item.after));
+    if (idx === -1) idx = remaining.findIndex((item) => item.after === null || !pendingIds.has(item.after));
+    if (idx === -1) idx = 0;
+    const [next] = remaining.splice(idx, 1);
+    if (!target.includes(next.id)) insertAfter(target, next.id, next.after);
+  }
 }
 
 /** Where a newly shipped panel lands: after the last panel of its group. */
@@ -193,6 +221,7 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
       changes.push({ kind: 'preserved', id });
     }
   }
+  let regroupedFromPriorDefault = false;
   if (order.length >= 10) {
     const matchesPriorDefault = PRIOR_DEFAULT_ORDERS.some((prior) => {
       const subset = prior.filter((id) => order.includes(id));
@@ -201,20 +230,33 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     if (matchesPriorDefault) {
       order.splice(0, order.length, ...DEFAULT_SIDEBAR_ORDER.filter((id) => order.includes(id)));
       changes.push({ kind: 'regrouped' });
+      regroupedFromPriorDefault = true;
     }
   }
   const restoredHidden: WorkspacePanelId[] = [];
-  const restoredPlacements: Array<{ id: WorkspacePanelId; after: string | null }> = [];
+  const restoredPlacements: Array<{
+    id: WorkspacePanelId;
+    after: string | null;
+    restoreOrder: boolean;
+    pinned: boolean;
+    pinnedAfter: string | null;
+  }> = [];
   for (const placement of readPreserved(value.preserved)) {
     const live = migratePanelId(placement.id);
     if (live === undefined) {
       if (!preserved.some((p) => p.id === placement.id)) preserved.push(placement);
       continue;
     }
-    if (order.includes(live)) continue;
+    const pinnedAfter = placement.pinnedAfter === undefined || placement.pinnedAfter === null
+      ? null
+      : migratePanelId(placement.pinnedAfter) ?? placement.pinnedAfter;
+    if (order.includes(live)) {
+      if (placement.pinned) restoredPlacements.push({ id: live, after: null, restoreOrder: false, pinned: true, pinnedAfter });
+      continue;
+    }
     const anchor = placement.after === null ? null : migratePanelId(placement.after) ?? placement.after;
     insertAfter(order, live, anchor);
-    restoredPlacements.push({ id: live, after: anchor });
+    restoredPlacements.push({ id: live, after: anchor, restoreOrder: true, pinned: placement.pinned === true, pinnedAfter });
     if (placement.hidden) restoredHidden.push(live);
     changes.push({ kind: 'restored', id: live });
   }
@@ -223,22 +265,78 @@ export function migrateSidebarLayout(raw: unknown, fallbackMode: SidebarMode = '
     const after = insertAfter(order, id, anchorForNewPanel(order, id));
     changes.push({ kind: 'added', id, after: after as WorkspacePanelId | null });
   }
-  // Explicit saved anchors take precedence over newly inserted task-group neighbours.
-  for (const placement of restoredPlacements) {
-    order.splice(order.indexOf(placement.id), 1);
-    insertAfter(order, placement.id, placement.after);
+  // Pre-Author/Publish defaults had `automate` before newly shipped groups were
+  // present; regrouping again once all panels are populated keeps the 7-group
+  // order exact so untouched users keep the curated rail.
+  if (regroupedFromPriorDefault) {
+    order.splice(0, order.length, ...DEFAULT_SIDEBAR_ORDER);
   }
+  // Explicit saved anchors take precedence over newly inserted task-group neighbours.
+  const orderToRestore = restoredPlacements.filter((placement) => placement.restoreOrder);
+  for (const placement of orderToRestore) {
+    const currentIndex = order.indexOf(placement.id);
+    if (currentIndex !== -1) order.splice(currentIndex, 1);
+  }
+  insertRestoredByAnchor(order, orderToRestore);
   const hiddenIds = new Set<WorkspacePanelId>(restoredHidden);
   for (const id of hiddenRaw) {
     const live = migratePanelId(id);
     if (live !== undefined && live !== 'properties') hiddenIds.add(live);
+  }
+  let pinnedIds: WorkspacePanelId[] | null;
+  if (Array.isArray(value.pinnedIds)) {
+    const seenPins = new Set<WorkspacePanelId>();
+    const pins: WorkspacePanelId[] = [];
+    let previousPin: string | null = null;
+    for (const rawPin of value.pinnedIds) {
+      if (typeof rawPin !== 'string') continue;
+      const live = migratePanelId(rawPin);
+      if (live === undefined) {
+        const existing = preserved.find((p) => p.id === rawPin);
+        if (existing) {
+          existing.pinned = true;
+          existing.pinnedAfter = previousPin;
+        } else {
+          preserved.push({
+            id: rawPin,
+            after: null,
+            hidden: hiddenSet.has(rawPin),
+            pinned: true,
+            pinnedAfter: previousPin,
+          });
+          changes.push({ kind: 'preserved', id: rawPin });
+        }
+        previousPin = rawPin;
+        continue;
+      }
+      if (!hiddenIds.has(live) && !seenPins.has(live)) {
+        seenPins.add(live);
+        pins.push(live);
+        previousPin = live;
+      }
+    }
+    if (!seenPins.has('properties')) pins.push('properties');
+    pinnedIds = pins;
+  } else if (value.pinnedIds === null) {
+    pinnedIds = null;
+  } else {
+    const hasPreservedPins = restoredPlacements.some((p) => p.pinned) || preserved.some((p) => p.pinned);
+    pinnedIds = (hiddenIds.size === 0 && isDefaultSidebarOrder(order)) || hasPreservedPins
+      ? CURATED_RAIL_IDS.filter((id) => !hiddenIds.has(id) || id === 'properties')
+      : null;
+  }
+  if (pinnedIds !== null) {
+    const pinsToRestore = restoredPlacements
+      .filter((placement) => placement.pinned && !hiddenIds.has(placement.id) && !pinnedIds.includes(placement.id))
+      .map((placement) => ({ id: placement.id, after: placement.pinnedAfter }));
+    insertRestoredByAnchor(pinnedIds, pinsToRestore);
   }
   let mode: SidebarMode = fallbackMode;
   if (value.mode === 'expanded' || value.mode === 'collapsed') mode = value.mode;
   else if (value.mode === 'hidden') { mode = 'collapsed'; changes.push({ kind: 'mode', from: 'hidden', to: 'collapsed' }); }
   const widthPct = clampSidebarWidth(typeof value.widthPct === 'number' ? value.widthPct : SIDEBAR_DEFAULT_WIDTH_PCT);
   return {
-    layout: { version: SIDEBAR_LAYOUT_VERSION, mode, widthPct, order, hiddenIds: [...hiddenIds], preserved },
+    layout: { version: SIDEBAR_LAYOUT_VERSION, mode, widthPct, order, hiddenIds: [...hiddenIds], pinnedIds, preserved },
     fromVersion,
     changes,
   };

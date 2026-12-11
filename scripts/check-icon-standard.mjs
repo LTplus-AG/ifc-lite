@@ -80,21 +80,47 @@ function readJsxOpeningTag(source, startIndex) {
   return source.slice(startIndex);
 }
 
+function parseSvgStrokeWidth(raw) {
+  const match = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*(?:px)?\s*(?:!important\s*)?$/i.exec(raw);
+  return match ? Number(match[1]) : Number.NaN;
+}
+
 /** Rule 1: every custom icon SVG in `apps/viewer/src/icons/` must use 24x24 viewBox and 1px strokes. */
 export function checkIconSvgs(root = REPO_ROOT) {
   const iconsDir = join(root, 'apps/viewer/src/icons');
   const violations = [];
   for (const file of walkFiles(iconsDir, (p) => p.endsWith('.svg'))) {
     const rel = toPosix(relative(root, file));
-    const svg = readFileSync(file, 'utf8');
+    const svg = readFileSync(file, 'utf8')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
     if (!/\bviewBox\s*=\s*(?:"0 0 24 24"|'0 0 24 24')/.test(svg)) {
       violations.push(`${rel}: expected viewBox="0 0 24 24"`);
     }
-    for (const m of svg.matchAll(/\bstroke-width\s*=\s*(?:"([^"]+)"|'([^']+)')/g)) {
+    for (const m of svg.matchAll(/\bstroke-width\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)) {
       const raw = m[1] ?? m[2];
-      const width = Number(raw);
+      const width = parseSvgStrokeWidth(raw);
       if (!Number.isFinite(width) || width !== 1) {
         violations.push(`${rel}: stroke-width="${raw}" violates 1px house icon standard`);
+      }
+    }
+    for (const styleAttr of svg.matchAll(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+      const decls = styleAttr[1] ?? styleAttr[2] ?? '';
+      for (const m of decls.matchAll(/(?:^|;)\s*stroke-width\s*:\s*([^;]+)/gi)) {
+        const raw = m[1].trim();
+        const width = parseSvgStrokeWidth(raw);
+        if (!Number.isFinite(width) || width !== 1) {
+          violations.push(`${rel}: style stroke-width: ${raw} violates 1px house icon standard`);
+        }
+      }
+    }
+    for (const styleTag of svg.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+      for (const m of styleTag[1].matchAll(/(?:^|[{;])\s*stroke-width\s*:\s*([^;{}]+)/gi)) {
+        const raw = m[1].trim();
+        const width = parseSvgStrokeWidth(raw);
+        if (!Number.isFinite(width) || width !== 1) {
+          violations.push(`${rel}: <style> stroke-width: ${raw} violates 1px house icon standard`);
+        }
       }
     }
   }

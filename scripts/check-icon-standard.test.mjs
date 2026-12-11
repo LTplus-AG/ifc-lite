@@ -76,6 +76,50 @@ describe('check-icon-standard guard', () => {
     assert.equal(violations.some((v) => v.includes('good-single-quote.svg')), false);
   });
 
+  it('rejects non-1px CSS stroke-width in inline style attributes and <style> blocks', async () => {
+    const { checkIconSvgs } = await loadChecker();
+    const root = makeTempRoot();
+    writeFixture(
+      root,
+      'apps/viewer/src/icons/bad-inline-style.svg',
+      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path style="stroke:black;stroke-width:3px" d="M0 0h24"/></svg>',
+    );
+    writeFixture(
+      root,
+      'apps/viewer/src/icons/bad-inline-comment.svg',
+      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path style="stroke-width: /*x*/ 2.5px !important" d="M0 0h24"/></svg>',
+    );
+    writeFixture(
+      root,
+      'apps/viewer/src/icons/bad-style-tag.svg',
+      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><style>.thick { stroke-width: 2px; }</style><path class="thick" d="M0 0h24"/></svg>',
+    );
+    writeFixture(
+      root,
+      'apps/viewer/src/icons/bad-unit.svg',
+      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path stroke-width="1pt" d="M0 0h24"/></svg>',
+    );
+    writeFixture(
+      root,
+      'apps/viewer/src/icons/good-inline-style.svg',
+      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path style="stroke:black;stroke-width: 1px" d="M0 0h24"/></svg>',
+    );
+    writeFixture(
+      root,
+      'apps/viewer/src/icons/good-attr-px.svg',
+      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path stroke="#000" stroke-width="1px" d="M0 0h24"/></svg>',
+    );
+
+    const violations = checkIconSvgs(root);
+    assert.equal(violations.length, 4);
+    assert.ok(violations.some((v) => v.includes('bad-inline-style.svg')));
+    assert.ok(violations.some((v) => v.includes('bad-inline-comment.svg')));
+    assert.ok(violations.some((v) => v.includes('bad-style-tag.svg')));
+    assert.ok(violations.some((v) => v.includes('bad-unit.svg')));
+    assert.equal(violations.some((v) => v.includes('good-inline-style.svg')), false);
+    assert.equal(violations.some((v) => v.includes('good-attr-px.svg')), false);
+  });
+
   it('rejects non-chevron lucide imports and optional icon regression in ribbon', async () => {
     const { checkRibbonIconImports } = await loadChecker();
     const root = makeTempRoot();

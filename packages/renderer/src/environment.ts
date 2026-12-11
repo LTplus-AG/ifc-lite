@@ -80,9 +80,10 @@ export interface LightingEnvironment {
   sky?: Partial<SkyGradient>;
 }
 
-/** `LightingEnvironment` with every field populated. */
-export type ResolvedEnvironment = Required<Omit<LightingEnvironment, 'sky'>> & {
+/** Resolved lighting defaults, with an optional diffuse irradiance probe. */
+export type ResolvedEnvironment = Required<Omit<LightingEnvironment, 'sky' | 'diffuseIrradiance'>> & {
   sky: SkyGradient;
+  diffuseIrradiance?: RasterDiffuseIrradiance | null;
 };
 
 /**

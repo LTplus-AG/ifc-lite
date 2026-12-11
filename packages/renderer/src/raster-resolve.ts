@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RasterReflections } from './raster-reflections.js';
 import { RasterTemporalPass } from './raster-temporal-pass.js';
 import type { ResolvedEnvironment } from './environment.js';
 import type { TemporalRasterFrame } from './raster-temporal-history.js';
@@ -26,6 +27,8 @@ export interface RasterResolveOptions {
   toneMapping?: RasterToneMapping;
   /** Accumulate subpixel samples in the opt-in HDR target. */
   temporalAA?: boolean;
+  /** Approximate dielectric reflections from visible HDR colour and depth, before temporal accumulation. */
+  reflections?: boolean;
   /** Exposure adjustment in photographic stops (`2^exposureEv`), clamped to [-8, 8]. */
   exposureEv?: number;
 }
@@ -206,7 +209,8 @@ export class RasterResolve {
   private readonly pipeline: GPURenderPipeline;
   private readonly uniformBuffer: GPUBuffer;
   private target: { texture: GPUTexture; view: GPUTextureView; binding: GPUBindGroup } | null = null;
-  private options: Required<RasterResolveOptions> = { toneMapping: 'none', exposureEv: 0, temporalAA: false };
+  private options: Required<RasterResolveOptions> = { toneMapping: 'none', exposureEv: 0, temporalAA: false, reflections: false };
+  private reflections: RasterReflections | null = null;
   private temporal: RasterTemporalPass | null = null;
   private temporalIndex = 0;
   private pendingTemporal: TemporalRasterFrame | null = null;
@@ -221,14 +225,23 @@ export class RasterResolve {
 
   encodeTemporal(encoder: GPUCommandEncoder, frame: RelativeToEyeFrame, depth: GPUTextureView, samples: number,
     visibilityVersion: number, geometryVersion: number, appearanceVersion: number, options: RenderOptions, environment: ResolvedEnvironment): GPUTextureView | undefined {
-    if (!this.options.temporalAA || !this.target) return undefined;
-    this.temporal ??= new RasterTemporalPass(this.device, samples);
+    if (!this.target || (!this.options.temporalAA && !this.options.reflections)) return undefined;
     const { width, height } = this.target.texture;
+    let source = this.target.view;
+    if (this.options.reflections) {
+      if (this.reflections?.samples !== samples) {
+        this.reflections?.destroy();
+        this.reflections = new RasterReflections(this.device, samples);
+      }
+      source = this.reflections.encode(encoder, frame.getViewProjection(), source, depth, width, height);
+    }
+    if (!this.options.temporalAA) return source;
+    this.temporal ??= new RasterTemporalPass(this.device, samples);
     const input: TemporalRasterFrame = { width, height, visibilityVersion, geometryVersion,
       viewProjection: frame.getViewProjection(), eye: frame.getCameraWorld(),
       appearanceKey: rasterTemporalAppearanceKey(appearanceVersion, options, environment),
     };
-    const view = this.temporal.encode(encoder, input, this.target.view, depth);
+    const view = this.temporal.encode(encoder, input, source, depth);
     this.pendingTemporal = input;
     return view;
   }
@@ -242,7 +255,7 @@ export class RasterResolve {
   }
 
   renderTargets(): GPUTexture[] {
-    return [...(this.target ? [this.target.texture] : []), ...(this.temporal?.renderTargets() ?? [])];
+    return [...(this.target ? [this.target.texture] : []), ...(this.reflections?.renderTargets() ?? []), ...(this.temporal?.renderTargets() ?? [])];
   }
 
   constructor(private readonly device: GPUDevice, canvasFormat: GPUTextureFormat, initialOptions?: RasterResolveOptions) {
@@ -268,13 +281,18 @@ export class RasterResolve {
     const toneMapping = next.toneMapping ?? this.options.toneMapping;
     const exposureEv = next.exposureEv !== undefined ? clampExposureEv(next.exposureEv) : this.options.exposureEv;
     const temporalAA = next.temporalAA ?? this.options.temporalAA;
-    if (!temporalAA && this.temporal) {
+    const reflections = next.reflections ?? this.options.reflections;
+    if (!reflections && this.reflections) {
+      this.reflections.destroy();
+      this.reflections = null;
+    }
+    if ((!temporalAA || reflections !== this.options.reflections) && this.temporal) {
       this.temporal.destroy();
       this.temporal = null;
       this.pendingTemporal = null;
       this.temporalIndex = 0;
     }
-    this.options = { toneMapping, exposureEv, temporalAA };
+    this.options = { toneMapping, exposureEv, temporalAA, reflections };
     const packed = packRasterResolveUniforms(this.options);
     this.device.queue.writeBuffer(this.uniformBuffer, 0, packed.buffer, packed.byteOffset, packed.byteLength);
   }
@@ -329,6 +347,7 @@ export class RasterResolve {
 
   destroy(): void {
     this.destroyTarget();
+    this.reflections?.destroy();
     this.temporal?.destroy();
     this.uniformBuffer.destroy();
   }

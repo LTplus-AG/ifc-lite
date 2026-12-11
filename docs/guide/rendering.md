@@ -107,6 +107,14 @@ scene-linear equirectangular RGB image and pass its result as
 `environment.diffuseIrradiance` to `renderer.render()`. The probe replaces
 the diffuse hemisphere term and keeps its `ambientIntensity` control.
 The direct sun, specular lighting, and visible sky keep their existing controls.
+To enable screen-space reflections, call
+`renderer.setRasterResolveOptions({ reflections: true, temporalAA: true })`.
+Reflections use the visible scene’s linear colour and depth before temporal
+accumulation. They approximate a glossy dielectric on opaque surfaces using
+geometric normals reconstructed from depth. They cannot reflect off-screen
+objects or recover occluded surfaces. Misses keep the original lighting.
+The pass is off by default and adds one 8-byte-per-pixel HDR target while enabled.
+
 The floating-point target adds approximately 24 bytes per drawing-buffer pixel
 with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
 `renderer.getRenderTargetBytes()` for the allocation estimate.

@@ -1,0 +1,93 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { expect, test } from '@playwright/test';
+import { reflectionShader } from '../../packages/renderer/src/raster-reflections.js';
+
+test('a visible reflection disappears on the first frame after hiding its source (#13207)', async ({ page }) => {
+  await page.goto('/');
+  const frames = await page.evaluate(async (shaders) => {
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (!adapter) throw new Error('Reflection reference requires WebGPU');
+    const device = await adapter.requestDevice();
+    try {
+      const size = { width: 65, height: 17 };
+      const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+      const scene = device.createTexture({ size, format: 'rgba16float', usage: usage | GPUTextureUsage.COPY_DST });
+      // A bright red wall starts twelve pixels to the right of the centre.
+      const colors = new Uint16Array(size.width * size.height * 4);
+      for (let i = 0; i < colors.length; i += 4) {
+        if ((i / 4) % size.width >= 44) colors[i] = 0x4400; // 4.0 linear HDR
+        colors[i + 3] = 0x3c00;
+      }
+      device.queue.writeTexture({ texture: scene }, colors, { bytesPerRow: size.width * 8 }, size);
+      const camera = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(camera, 0, Float32Array.from({ length: 32 }, (_, i) => Number(i % 16 % 5 === 0)));
+      const result = [];
+      for (const { samples, code } of shaders) {
+        const module = device.createShaderModule({ code });
+        const pipe = await device.createRenderPipelineAsync({
+          layout: 'auto', vertex: { module, entryPoint: 'vertex' },
+          fragment: { module, entryPoint: 'fragment', targets: [{ format: 'rgba8unorm' }] },
+        });
+        const depth = device.createTexture({ size, format: 'depth32float', sampleCount: samples, usage });
+        const bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: scene.createView() }, { binding: 1, resource: depth.createView() },
+          { binding: 2, resource: { buffer: camera } },
+        ] });
+        for (const wall of [true, false]) {
+          // Orthographic reverse Z. The mirror at centre has dz/dx = -sqrt(3),
+          // so its reflected ray drops 1/sqrt(3) per horizontal unit.
+          const fixture = device.createShaderModule({ code: `
+            @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+              return vec4f(vec2f(f32(i & 1u), f32(i >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
+            }
+            @fragment fn fs(@builtin(position) p: vec4f) -> @builtin(frag_depth) f32 {
+              if (abs(p.x - 32.5) <= 3.0) { return 0.7 - (p.x - 32.5) * 1.7320508 / 32.5; }
+              if (p.x >= 44.0) { return ${wall ? '0.48' : '0.0'}; }
+              return 0.0;
+            }` });
+          const setup = await device.createRenderPipelineAsync({
+            layout: 'auto', vertex: { module: fixture, entryPoint: 'vs' },
+            fragment: { module: fixture, entryPoint: 'fs', targets: [] },
+            depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' },
+            multisample: { count: samples },
+          });
+          const out = device.createTexture({ size, format: 'rgba8unorm', usage: usage | GPUTextureUsage.COPY_SRC });
+          const encoder = device.createCommandEncoder();
+          const fill = encoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment: {
+            view: depth.createView(), depthLoadOp: 'clear', depthClearValue: 0, depthStoreOp: 'store',
+          } });
+          fill.setPipeline(setup);
+          fill.draw(3);
+          fill.end();
+          const pass = encoder.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store' }] });
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, bind);
+          pass.draw(3);
+          pass.end();
+          const read = device.createBuffer({ size: 512, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+          encoder.copyTextureToBuffer({ texture: out, origin: [0, 8] }, { buffer: read, bytesPerRow: 512 }, [65, 1]);
+          device.queue.submit([encoder.finish()]);
+          await read.mapAsync(GPUMapMode.READ);
+          const bytes = new Uint8Array(read.getMappedRange());
+          result.push({ centre: [...bytes.slice(128, 132)], sky: [...bytes.slice(0, 4)] });
+          read.unmap();
+          read.destroy();
+          out.destroy();
+        }
+      }
+      return result;
+    } finally {
+      device.destroy();
+    }
+  }, [1, 4].map(samples => ({ samples, code: reflectionShader(samples) })));
+  expect(frames).toHaveLength(4);
+  for (const [index, frame] of frames.entries()) {
+    // Schlick at cos(theta)=0.5 gives 7% of 4.0, or 71/255.
+    expect(Math.abs(frame.centre[0] - (index % 2 ? 0 : 71))).toBeLessThanOrEqual(1);
+    expect(frame.centre.slice(1)).toEqual([0, 0, 255]);
+    expect(frame.sky).toEqual([0, 0, 0, 255]);
+  }
+});

@@ -4,7 +4,10 @@
 
 //! Shared bounded EXT_structural_metadata decoding. No provider or IFC runtime dependency.
 pub mod coverage;
+pub mod corridor;
+pub mod terrain_clip;
 mod footprint;
+pub(crate) mod geom2d;
 pub use footprint::{decode_wkb_footprint, Footprint};
 mod property;
 mod scalar;
@@ -126,6 +129,13 @@ pub fn decode_context_metadata(extension_json: &str, bytes: &[u8], spans_json: &
     run(extension_json, bytes, spans_json).map_err(|e| wasm_bindgen::JsValue::from_str(&e))
 }
 
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn plan_context_corridor(input_json: &str) -> Result<String, wasm_bindgen::JsValue> {
+    corridor::plan_polyline_corridor_json(input_json)
+        .and_then(|plan| serde_json::to_string(&plan).map_err(|e| e.to_string()))
+        .map_err(|e| wasm_bindgen::JsValue::from_str(&e))
+}
 
 
 

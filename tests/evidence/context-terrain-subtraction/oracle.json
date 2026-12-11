@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Received triangular coverage subtracts its footprint while retaining uncovered baseline.",
+  "key": "rust/context/src/terrain_clip.rs",
+  "mutation": "tests/evidence/context-terrain-subtraction/behaviour.oracle.patch",
+  "test": "rust/context/src/terrain_clip_tests.rs"
+}

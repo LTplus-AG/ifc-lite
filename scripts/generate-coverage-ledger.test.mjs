@@ -358,7 +358,7 @@ test('vacuity guard: emptied schema.rs from_str arms fails loudly', () => {
 
 test('vacuity guard: emptied ifc-creator*.ts emit calls fails loudly', () => {
   const hasLineCall = CREATOR_SOURCE_RELS.some((rel) => /\b(?:(?:this|ctx)\.(?:line|emit)|emit|stepLine)\(/.test(real.get(rel)));
-  assert.ok(hasLineCall, 'test anchor drifted — no creator emit calls found'); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
+  assert.ok(hasLineCall, 'test anchor drifted — no creator emit calls found');
   const overrides = Object.fromEntries(CREATOR_SOURCE_RELS.map((rel) => [rel, '// no creator emit calls here']));
   const { status, log } = runOn(overrides);
   assert.equal(status, 1);

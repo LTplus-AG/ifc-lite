@@ -200,10 +200,13 @@ export function createClashFocus(options: {
     releaseOwnedClashVisibility(state);
     const colors = new Map<number, [number, number, number, number]>();
     for (const id of globalIds) colors.set(id, CLASH_COLOR_A);
+    const pending = state.lensAppliedColors?.size
+      ? new Map<number, [number, number, number, number]>([...state.lensAppliedColors, ...colors])
+      : colors;
     state.setSelectedEntityIds([...globalIds]);
     state.addEntitiesToSelection(refs);
     state.setClashHighlightColors(colors);
-    state.setPendingColorUpdates(colors);
+    state.setPendingColorUpdates(pending);
     state.setClashOverlapBox(null);
     state.setClashContactLines(null);
     state.clearClashSolid();

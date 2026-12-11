@@ -9,11 +9,9 @@
  */
 
 function boxesTouch(aabbs: Float64Array, oa: number, ob: number): boolean {
-  return (
-    Math.min(aabbs[oa + 3], aabbs[ob + 3]) >= Math.max(aabbs[oa], aabbs[ob])
+  return Math.min(aabbs[oa + 3], aabbs[ob + 3]) >= Math.max(aabbs[oa], aabbs[ob])
     && Math.min(aabbs[oa + 4], aabbs[ob + 4]) >= Math.max(aabbs[oa + 1], aabbs[ob + 1])
-    && Math.min(aabbs[oa + 5], aabbs[ob + 5]) >= Math.max(aabbs[oa + 2], aabbs[ob + 2])
-  );
+    && Math.min(aabbs[oa + 5], aabbs[ob + 5]) >= Math.max(aabbs[oa + 2], aabbs[ob + 2]);
 }
 
 function boxDistance(aabbs: Float64Array, oa: number, ob: number): number {
@@ -24,11 +22,8 @@ function boxDistance(aabbs: Float64Array, oa: number, ob: number): number {
 }
 
 function aabbVolume(aabbs: Float64Array, o: number): number {
-  return (
-    Math.max(0, aabbs[o + 3] - aabbs[o])
-    * Math.max(0, aabbs[o + 4] - aabbs[o + 1])
-    * Math.max(0, aabbs[o + 5] - aabbs[o + 2])
-  );
+  return Math.max(0, aabbs[o + 3] - aabbs[o])
+    * Math.max(0, aabbs[o + 4] - aabbs[o + 1]) * Math.max(0, aabbs[o + 5] - aabbs[o + 2]);
 }
 
 function legacySimilarity(aabbs: Float64Array, oa: number, ob: number, tol: number): number {
@@ -56,13 +51,9 @@ function legacySimilarity(aabbs: Float64Array, oa: number, ob: number, tol: numb
  * box gate qualifies for the `major` shape-signature check and `0` for `minor`.
  */
 export function findDuplicateCandidatesF64(
-  aabbsF64: Float64Array,
-  objectIds: Uint32Array | undefined,
-  positionTolerance: number,
-  exactTolerance: number,
-  legacyIou: boolean,
-  iouThreshold: number,
-  exactThreshold: number,
+  aabbsF64: Float64Array, objectIds: Uint32Array | undefined,
+  positionTolerance: number, exactTolerance: number,
+  legacyIou: boolean, iouThreshold: number, exactThreshold: number,
 ): Uint32Array<ArrayBuffer> {
   const n = Math.floor(aabbsF64.length / 6);
   if (n < 2) return new Uint32Array(0);
@@ -109,9 +100,7 @@ export function findDuplicateCandidatesF64(
     if (!Number.isFinite(minA)) break;
     if (!Number.isFinite(aabbsF64[idx * 6 + 3 + axis])) continue;
     for (let k = active.length - 1; k >= 0; k -= 1) {
-      if (!(aabbsF64[active[k] * 6 + 3 + axis] >= minA)) {
-        active[k] = active[active.length - 1]; active.pop();
-      }
+      if (!(aabbsF64[active[k] * 6 + 3 + axis] >= minA)) { active[k] = active[active.length - 1]; active.pop(); }
     }
     for (let k = 0; k < active.length; k += 1) {
       const other = active[k];
@@ -132,13 +121,9 @@ export function findDuplicateCandidatesF64(
         boxExact = dist <= exactTolerance;
       }
       if (outLen + 3 > out.length) {
-        const grown = new Uint32Array(out.length * 2);
-        grown.set(out);
-        out = grown;
+        const grown = new Uint32Array(out.length * 2); grown.set(out); out = grown;
       }
-      out[outLen++] = i;
-      out[outLen++] = j;
-      out[outLen++] = boxExact ? 1 : 0;
+      out[outLen++] = i; out[outLen++] = j; out[outLen++] = boxExact ? 1 : 0;
     }
     active.push(idx);
   }

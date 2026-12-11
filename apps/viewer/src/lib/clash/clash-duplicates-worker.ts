@@ -15,62 +15,49 @@
  */
 
 import {
-  DUPLICATES_RULE,
-  summarizeClashes,
-  type AABB,
-  type Clash,
-  type ClashProgress,
-  type ClashResult,
-  type ClashSeverity,
-  type Vec3,
+  DUPLICATES_RULE, summarizeClashes,
+  type AABB, type Clash, type ClashProgress, type ClashResult, type ClashSeverity, type Vec3,
 } from '@ifc-lite/clash';
 import { buildClashCatalog, yieldSlice } from './clash-catalog';
 import {
-  catalogClashPairId,
-  catalogElementRef,
-  computeExactElementAabb,
-  createCompactRuleCoverage,
-  decodeCatalogElementGeometry,
-  pairKeyForCatalog,
-  type SharedCoverageTable,
+  catalogClashPairId, catalogElementRef, computeExactElementAabb, createCompactRuleCoverage,
+  decodeCatalogElementGeometry, pairKeyForCatalog, type SharedCoverageTable,
 } from './clash-catalog-geom';
 import { createLazyElementTypesBuilder } from './clash-page-reduce';
 import { ClashWorkerPool } from './clash-worker-pool';
 import type { WorkerClashRunOutput } from './clash-worker-runner';
 
 const SLICE_MS = 3;
-const SHAPE_TOL = 0.05;
-const MIN_AREA = 1e-6;
-const MIN_VOLUME = 1e-6;
+const SHAPE_REL_TOL = 0.05;
 
-interface ShapeSig { area: number; volume: number; }
+export interface ShapeSig { area: number; volume: number; }
 
 /** Exact port of `packages/clash/src/shape-signature.ts` over transient buffers. */
-function computeMeshSignature(positions: Float32Array, indices: Uint32Array): ShapeSig {
+export function computeMeshSignature(positions: Float32Array, indices: Uint32Array): ShapeSig {
   const nVerts = Math.floor(positions.length / 3);
-  if (nVerts === 0 || indices.length < 3) return { area: 0, volume: 0 };
-  const rx = positions[0], ry = positions[1], rz = positions[2];
-  let area2 = 0, vol6 = 0;
+  let area = 0, volume = 0;
   for (let t = 0; t + 2 < indices.length; t += 3) {
     const i0 = indices[t], i1 = indices[t + 1], i2 = indices[t + 2];
     if (i0 >= nVerts || i1 >= nVerts || i2 >= nVerts) continue;
-    const ax = positions[i0 * 3] - rx, ay = positions[i0 * 3 + 1] - ry, az = positions[i0 * 3 + 2] - rz;
-    const bx = positions[i1 * 3] - rx, by = positions[i1 * 3 + 1] - ry, bz = positions[i1 * 3 + 2] - rz;
-    const cx = positions[i2 * 3] - rx, cy = positions[i2 * 3 + 1] - ry, cz = positions[i2 * 3 + 2] - rz;
-    const ux = bx - ax, uy = by - ay, uz = bz - az;
-    const vx = cx - ax, vy = cy - ay, vz = cz - az;
-    area2 += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
-    vol6 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    const ax = positions[i0 * 3], ay = positions[i0 * 3 + 1], az = positions[i0 * 3 + 2];
+    const bx = positions[i1 * 3], by = positions[i1 * 3 + 1], bz = positions[i1 * 3 + 2];
+    const cx = positions[i2 * 3], cy = positions[i2 * 3 + 1], cz = positions[i2 * 3 + 2];
+    const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+    area += Math.sqrt(nx * nx + ny * ny + nz * nz) / 2;
+    volume += (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
   }
-  return { area: area2 * 0.5, volume: Math.abs(vol6) / 6 };
+  return { area, volume: Math.abs(volume) };
 }
 
-function sameShape(a: ShapeSig, b: ShapeSig): boolean {
-  if (!(a.area > MIN_AREA && b.area > MIN_AREA)) return false;
-  if (Math.abs(a.area - b.area) > SHAPE_TOL * Math.max(a.area, b.area)) return false;
-  if ((a.volume > MIN_VOLUME || b.volume > MIN_VOLUME)
-    && Math.abs(a.volume - b.volume) > SHAPE_TOL * Math.max(a.volume, b.volume)) return false;
-  return true;
+function relClose(x: number, y: number): boolean {
+  return Math.abs(x - y) <= SHAPE_REL_TOL * Math.max(Math.abs(x), Math.abs(y));
+}
+
+export function sameShape(a: ShapeSig, b: ShapeSig): boolean {
+  return a.area > 0 && b.area > 0 && Number.isFinite(a.area) && Number.isFinite(b.area)
+    && relClose(a.area, b.area) && relClose(a.volume, b.volume);
 }
 
 function overlapAabb(aabbs: Float64Array, i: number, j: number): AABB {

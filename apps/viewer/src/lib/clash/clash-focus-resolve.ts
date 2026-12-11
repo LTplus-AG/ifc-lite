@@ -16,6 +16,7 @@
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import type { ClashElementRef } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';
+import { localIdInParseRange, toGlobalIdFromModels } from '@/store/globalId';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
@@ -41,16 +42,14 @@ export function resolveClashElementOnDemand(ref: ClashElementRef): ResolvedFocus
 
   // 1. Check if this ref names a specific GPU-instanced occurrence (`<base>:<gid>:inst:<tpl>:<offset>`)
   const instMatch = INST_SUFFIX_RE.exec(ref.key);
+  const requiredOccKey = instMatch?.[1];
   if (instMatch) {
     const scene = getGlobalRenderer()?.getScene();
-    const snap = scene && typeof scene.getInstancedClashSnapshot === 'function'
-      ? scene.getInstancedClashSnapshot()
-      : null;
-    if (snap && !snap.isSuppressed(ref.ref)) {
-      const targetTpl = Number(instMatch[2]);
-      const targetOff = Number(instMatch[3]);
-      const occs = snap.entityMap.get(ref.ref);
-      const hit = occs?.find((o) => o.templateIndex === targetTpl && o.byteOffset === targetOff);
+    const snap = scene && typeof scene.getInstancedClashSnapshot === 'function' ? scene.getInstancedClashSnapshot() : null;
+    if (snap?.isSuppressed(ref.ref)) return null;
+    if (snap) {
+      const targetTpl = Number(instMatch[2]), targetOff = Number(instMatch[3]);
+      const hit = snap.entityMap.get(ref.ref)?.find((o) => o.templateIndex === targetTpl && o.byteOffset === targetOff);
       const tpl = hit ? snap.templates[hit.templateIndex] : undefined;
       if (hit && tpl && tpl.positions.length > 0 && hit.byteOffset >= 0 && hit.byteOffset + 88 <= tpl.instanceData.byteLength) {
         const dv = new DataView(tpl.instanceData), b = hit.byteOffset;
@@ -70,19 +69,31 @@ export function resolveClashElementOnDemand(ref: ClashElementRef): ResolvedFocus
     }
   }
 
-  // 2. Flat mesh lookup in model.geometryResult (non-hydrating for compact shells)
+  // 2. Flat mesh lookup in model.geometryResult (non-hydrating for compact shells).
+  // `useIfcLoader` shifts `mesh.expressId` to global IDs when `idOffset > 0`, while unshifted
+  // models keep local IDs; match global first unless any mesh carries an unshifted local ID.
   const meshes = model.geometryResult?.meshes;
   if (!meshes || meshes.length === 0) return null;
   const hasPlacement = state.modelPlacement.placements.size > 0 || state.modelPlacement.preview !== null;
   const dt = hasPlacement ? toRenderTranslation(displayedTranslation(state.modelPlacement, ref.model)) : null;
-  const parts: FlatPartRef[] = [];
-  for (let i = 0; i < meshes.length; i += 1) {
-    const m = meshes[i];
-    if (m.expressId !== ref.ref || (m.occurrenceKey && !ref.key.endsWith(`:${m.occurrenceKey}`))) continue;
-    const bx = m.origin ? m.origin[0] : 0, by = m.origin ? m.origin[1] : 0, bz = m.origin ? m.origin[2] : 0;
-    const placedOrigin: [number, number, number] = dt ? [bx + dt[0], by + dt[1], bz + dt[2]] : [bx, by, bz];
-    parts.push({ mesh: m, placedOrigin });
-  }
+  const hasOffset = (model.idOffset ?? 0) > 0;
+  const range = { idOffset: model.idOffset ?? 0, maxExpressId: model.maxExpressId ?? 0 };
+  const isUnshifted = hasOffset && range.maxExpressId > 0 && meshes.some((m) =>
+    localIdInParseRange(range, m.expressId) === null && !state.resolveGlobalIdInModel(ref.model, m.expressId),
+  );
+  const collect = (matchGlobal: boolean): FlatPartRef[] => {
+    const out: FlatPartRef[] = [];
+    for (let i = 0; i < meshes.length; i += 1) {
+      const m = meshes[i];
+      if (matchGlobal ? m.expressId !== ref.ref : toGlobalIdFromModels(state.models, ref.model, m.expressId) !== ref.ref) continue;
+      if (requiredOccKey ? m.occurrenceKey !== requiredOccKey : (m.occurrenceKey && !ref.key.endsWith(`:${m.occurrenceKey}`))) continue;
+      const bx = m.origin ? m.origin[0] : 0, by = m.origin ? m.origin[1] : 0, bz = m.origin ? m.origin[2] : 0;
+      out.push({ mesh: m, placedOrigin: dt ? [bx + dt[0], by + dt[1], bz + dt[2]] : [bx, by, bz] });
+    }
+    return out;
+  };
+  let parts = collect(!isUnshifted);
+  if (parts.length === 0 && hasOffset && range.maxExpressId === 0) parts = collect(false);
   if (parts.length === 0) return null;
   if (parts.length === 1 && parts[0].mesh.compact) {
     const cRef = parts[0].mesh.compact;

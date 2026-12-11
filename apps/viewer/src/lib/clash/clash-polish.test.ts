@@ -5,13 +5,8 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  findDuplicates,
-  sortClashes,
-  summarizeClashes,
-  type Clash,
-  type ClashElement,
-  type ClashResult,
-  type ClashSortBy,
+  findDuplicates, sortClashes, summarizeClashes,
+  type Clash, type ClashElement, type ClashResult, type ClashSortBy,
 } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';
 import { deriveGroups, getPresortedClashes } from '@/store/slices/clash-result-projection';
@@ -19,6 +14,7 @@ import { resolveClashSelectionForFrame } from '@/components/viewer/viewport-rend
 import { CLASH_COLOR_A } from './clash-colors';
 import { createClashFocus } from './clash-native-focus';
 import { findDuplicateCandidatesF64 } from './clash-dup-sweep';
+import { computeMeshSignature, sameShape } from './clash-duplicates-worker';
 import { resolveClashElementOnDemand } from './clash-focus-resolve';
 import { prepareClashPublishAsync } from './clash-publish-prep';
 import { typePairExclusion } from './exclusions';
@@ -76,6 +72,16 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     }
     const expRefs = new Set(expected.clashes.map((c) => `${Math.min(c.a.ref, c.b.ref)}:${Math.max(c.a.ref, c.b.ref)}`));
     assert.deepEqual(gotRefs, expRefs);
+
+    // Shape-signature parity with `shape-signature.ts`: NaN/Infinity fail closed, small areas/volumes
+    // aren't gated by 1e-6 cutoffs, and an unreferenced NaN vertex 0 never poisons valid triangles.
+    assert.equal(sameShape({ area: 1, volume: NaN }, { area: 1, volume: 1 }), false);
+    assert.equal(sameShape({ area: Infinity, volume: 1 }, { area: Infinity, volume: 1 }), false);
+    assert.equal(sameShape({ area: 1e-8, volume: 0 }, { area: 1e-8, volume: 0 }), true);
+    assert.equal(sameShape({ area: 1e-3, volume: 5e-7 }, { area: 1e-3, volume: 0 }), false);
+    const sig = computeMeshSignature(new Float32Array([NaN, NaN, NaN, 0, 0, 0, 2, 0, 0, 0, 2, 0]), new Uint32Array([1, 2, 3]));
+    assert.equal(sig.area, 2);
+    assert.equal(sig.volume, 0);
   });
 
   it('prepareClashPublishAsync matches deriveGroups & sortClashes bit-for-bit and honors stale-rule guards', async () => {
@@ -114,73 +120,66 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     assert.notStrictEqual(useViewerStore.getState().clashGroups, stalePrep.clashGroups);
   });
 
-  it('highlightAll GPU-tints clashing IDs and viewport selection strips them before & after color flush (0 hydration)', () => {
-    const c0 = makeClash(0);
-    const c1 = makeClash(1);
-    const raw: ClashResult = {
-      clashes: [c0, c1],
-      summary: summarizeClashes([c0, c1]),
-      rulesRun: [],
-      settings: { tolerance: 0.002, excludeVoidsAndHosts: true },
-    };
+  it('highlightAll GPU-tints clashing IDs, layers over lensAppliedColors, and strips selection (0 hydration)', () => {
+    const c0 = makeClash(0), c1 = makeClash(1);
+    const raw: ClashResult = { clashes: [c0, c1], summary: summarizeClashes([c0, c1]), rulesRun: [], settings: { tolerance: 0.002, excludeVoidsAndHosts: true } };
+    const { fromGlobalId: prevFrom, resolveGlobalIdInModel: prevResolve, lensAppliedColors: prevLens } = useViewerStore.getState();
+    const lensColor: [number, number, number, number] = [0.1, 0.8, 0.2, 1];
     useViewerStore.setState({
       models: new Map(),
+      lensAppliedColors: new Map([[99, lensColor], [c0.a.ref, [0, 0, 1, 1]]]),
       fromGlobalId: (gid) => ({ modelId: 'm1', expressId: gid }),
       resolveGlobalIdInModel: (modelId, gid) => ({ modelId, expressId: gid }),
     });
-    useViewerStore.getState().setClashResult(raw);
+    try {
+      useViewerStore.getState().setClashResult(raw);
+      createClashFocus({ installClashIsolation: () => {}, installClashGhost: () => {} }).highlightAll();
 
-    const focus = createClashFocus({ installClashIsolation: () => {}, installClashGhost: () => {} });
-    focus.highlightAll();
-
-    const s = useViewerStore.getState();
-    const expectedIds = [c0.a.ref, c0.b.ref, c1.a.ref, c1.b.ref];
-    assert.equal(s.clashHighlightColors?.size, expectedIds.length);
-    for (const id of expectedIds) {
-      assert.deepEqual(s.clashHighlightColors?.get(id), CLASH_COLOR_A);
-      assert.deepEqual(s.pendingColorUpdates?.get(id), CLASH_COLOR_A);
+      const s = useViewerStore.getState();
+      const expectedIds = [c0.a.ref, c0.b.ref, c1.a.ref, c1.b.ref];
+      assert.equal(s.clashHighlightColors?.size, expectedIds.length);
+      assert.deepEqual(s.pendingColorUpdates?.get(99), lensColor);
+      for (const id of expectedIds) {
+        assert.deepEqual(s.clashHighlightColors?.get(id), CLASH_COLOR_A);
+        assert.deepEqual(s.pendingColorUpdates?.get(id), CLASH_COLOR_A);
+      }
+      // Pre-flush, post-flush, and explicit empty-map clear signal handling.
+      const preFlush = resolveClashSelectionForFrame({ selectedId: expectedIds[0], selectedIds: new Set(expectedIds) }, s.clashHighlightColors, null, s.pendingColorUpdates);
+      assert.equal(preFlush.selectedId, null);
+      assert.equal(preFlush.selectedIds.size, 0);
+      const applied = new Map(s.pendingColorUpdates!);
+      const postFlush = resolveClashSelectionForFrame({ selectedId: expectedIds[0], selectedIds: new Set(expectedIds) }, s.clashHighlightColors, applied, null);
+      assert.equal(postFlush.selectedId, null);
+      assert.equal(postFlush.selectedIds.size, 0);
+      const cleared = resolveClashSelectionForFrame({ selectedId: expectedIds[0], selectedIds: new Set(expectedIds) }, s.clashHighlightColors, applied, new Map());
+      assert.equal(cleared.selectedId, expectedIds[0]);
+      assert.equal(cleared.selectedIds.size, expectedIds.length);
+    } finally {
+      useViewerStore.setState({ fromGlobalId: prevFrom, resolveGlobalIdInModel: prevResolve, lensAppliedColors: prevLens });
     }
 
-    // Frame 1 (before useColorOverlaySync flushes): sceneColors is null, pendingColorUpdates holds the tint.
-    const preFlush = resolveClashSelectionForFrame(
-      { selectedId: expectedIds[0], selectedIds: new Set(expectedIds) },
-      s.clashHighlightColors,
-      null,
-      s.pendingColorUpdates,
-    );
-    assert.equal(preFlush.selectedId, null);
-    assert.equal(preFlush.selectedIds.size, 0);
-
-    // Frame 2 (after flush): pendingColorUpdates is null, sceneColors holds the applied tint (memoized O(1)).
-    const applied = new Map(s.clashHighlightColors!);
-    const postFlush1 = resolveClashSelectionForFrame(
-      { selectedId: expectedIds[0], selectedIds: new Set(expectedIds) },
-      s.clashHighlightColors,
-      applied,
-      null,
-    );
-    assert.equal(postFlush1.selectedId, null);
-    assert.equal(postFlush1.selectedIds.size, 0);
-
-    // Explicit empty pendingColorUpdates clear signal must NOT fall back to stale sceneColors.
-    const cleared = resolveClashSelectionForFrame(
-      { selectedId: expectedIds[0], selectedIds: new Set(expectedIds) },
-      s.clashHighlightColors, applied, new Map(),
-    );
-    assert.equal(cleared.selectedId, expectedIds[0]);
-    assert.equal(cleared.selectedIds.size, expectedIds.length);
-
-    // On-demand focus converts engineering Z-up placement [0, 10, 5] into render Y-up [0, 5, -10].
+    // On-demand focus: engineering Z-up -> render Y-up placement, instanced miss stays null (no flat fallback),
+    // and federated flat meshes resolve for both shifted global and unshifted local expressIds.
     const prevPlacement = useViewerStore.getState().modelPlacement;
+    const tri = (expressId: number, x0: number) => ({
+      expressId, positions: new Float32Array([x0, 2, 3, x0 + 1, 2, 3, x0, 3, 3]),
+      normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1],
+    });
     useViewerStore.setState({
-      models: new Map([['m-placed', {
-        id: 'm-placed',
-        geometryResult: { meshes: [{ expressId: 42, positions: new Float32Array([1, 2, 3, 2, 2, 3, 1, 3, 3]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] }] },
-      } as never]]),
+      models: new Map([
+        ['m-placed', { id: 'm-placed', idOffset: 0, maxExpressId: 100, geometryResult: { meshes: [tri(42, 1)] } } as never],
+        ['m-fed-shifted', { id: 'm-fed-shifted', idOffset: 1000, maxExpressId: 500, geometryResult: { meshes: [tri(1042, 5)] } } as never],
+        ['m-fed-local', { id: 'm-fed-local', idOffset: 2000, maxExpressId: 500, geometryResult: { meshes: [tri(42, 9)] } } as never],
+      ]),
       modelPlacement: { ...prevPlacement, placements: new Map([['m-placed', { translation: [0, 10, 5], rotation: { angle: 0, pivot: [0, 0, 0] }, locked: false }]]) },
     });
-    const focused = resolveClashElementOnDemand({ model: 'm-placed', key: 'G42', ref: 42, tag: 'IfcWall' });
-    assert.deepEqual(Array.from(focused!.positions.slice(0, 3)), [1, 7, -7]);
-    useViewerStore.setState({ models: new Map(), modelPlacement: prevPlacement });
+    try {
+      assert.deepEqual(Array.from(resolveClashElementOnDemand({ model: 'm-placed', key: 'G42', ref: 42, tag: 'IfcWall' })!.positions.slice(0, 3)), [1, 7, -7]);
+      assert.equal(resolveClashElementOnDemand({ model: 'm-placed', key: 'G42:42:inst:0:0', ref: 42, tag: 'IfcWall' }), null);
+      assert.equal(resolveClashElementOnDemand({ model: 'm-fed-shifted', key: 'G1042', ref: 1042, tag: 'IfcWall' })!.positions[0], 5);
+      assert.equal(resolveClashElementOnDemand({ model: 'm-fed-local', key: 'G2042', ref: 2042, tag: 'IfcWall' })!.positions[0], 9);
+    } finally {
+      useViewerStore.setState({ models: new Map(), modelPlacement: prevPlacement });
+    }
   });
 });

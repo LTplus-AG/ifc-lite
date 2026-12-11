@@ -12,8 +12,9 @@ import { hasWorkspaceHistory } from '@/lib/model-placement/history';
  * toolbar (viewer/commenter roles cannot unlock authoring).
  */
 
-import { Extension, EditProperty, ImportData, Undo, Redo, Appearance, Layer } from '@/icons';
+import { Extension, EditProperty, ImportData, Undo, Redo, Appearance, Layer, Changes } from '@/icons';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
 import { usePersistentToolHosts } from '../../PersistentToolHosts';
 import { useWorkspacePanelControls } from '../../toolbar/useWorkspacePanelControls';
@@ -37,6 +38,8 @@ export function AuthorTab() {
   // changes. null role = single-user, always editable.
   const collabEditRole = useViewerStore((state) => state.collabRole);
   const loading = useViewerStore(state => state.loading);
+  const unboundedStreaming = useViewerStore((state) => hasUnboundedStreamingModel(state.models));
+  const unboundedTooltip = unboundedStreaming ? t(mutationDenialKey('unbounded-read-only')) : undefined;
   const canEditInSession =
     collabEditRole === null || collabEditRole === 'editor' || collabEditRole === 'admin';
 
@@ -92,6 +95,7 @@ export function AuthorTab() {
             />
             <RibbonCommandSmallButton
               commandId="panel:changes"
+              icon={Changes}
               active={activeWorkspacePanels.has('changes')}
               commandContext={{ activateRightPanel: () => useViewerStore.getState().toggleWorkspacePanel('changes', 'ribbon') }}
             />
@@ -122,12 +126,18 @@ export function AuthorTab() {
           <RibbonGroup label={t('common.properties')}>
             <RibbonSmallStack>
               <RibbonCommandSmallButton commandId="author:bulk-properties" icon={EditProperty}
-                disabled={loading || !hasData || !canEditInSession || !toolHosts.openBulkProperties} commandContext={event => {
+                disabled={loading || !hasData || !canEditInSession || !toolHosts.openBulkProperties}
+                aria-disabled={unboundedStreaming || undefined}
+                tooltip={unboundedTooltip}
+                commandContext={event => {
                   const launcher = event.currentTarget;
                   return { ...toolHosts, openBulkProperties: () => toolHosts.openBulkProperties?.(launcher) };
                 }} />
               <RibbonCommandSmallButton commandId="author:import-data" icon={ImportData}
-                disabled={loading || !hasData || !canEditInSession || !toolHosts.openImportData} commandContext={event => {
+                disabled={loading || !hasData || !canEditInSession || !toolHosts.openImportData}
+                aria-disabled={unboundedStreaming || undefined}
+                tooltip={unboundedTooltip}
+                commandContext={event => {
                   const launcher = event.currentTarget;
                   return { ...toolHosts, openImportData: () => toolHosts.openImportData?.(launcher) };
                 }} />

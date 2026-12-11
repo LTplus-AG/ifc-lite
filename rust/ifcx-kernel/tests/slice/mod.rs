@@ -27,7 +27,7 @@ pub const EVALUATOR: &str = "ifcx-param@0.2.1";
 /// The digest of [`write_slice`]'s bytes. A change to the bake, the writer or [`EVALUATOR`]
 /// moves it.
 pub const PARAM_SLICE_DIGEST: &str =
-    "sha256-95980235846f1f9aee81b9bd8cd918d34f209fd730bce247483564eafb829391";
+    "sha256-445401727e39f68ea850e3a19085eda829020229f32880080497d7d842352200";
 
 /// One example instance: its definition, stored values and bake profile.
 pub struct Instance {
@@ -37,7 +37,6 @@ pub struct Instance {
     pub class: &'static str,
     pub values: &'static [(&'static str, Stored)],
     pub material: (&'static str, &'static str),
-    pub profile: &'static [&'static str],
     pub origin: [f64; 3],
     /// Child name, outputDigest, baked node path (None where the example carries none).
     pub pins: &'static [(&'static str, &'static str, Option<&'static str>)],
@@ -64,7 +63,6 @@ pub const HANDLE: Instance = Instance {
         ("roseDiameter", Stored::Si(0.052)),
     ],
     material: ("0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25", "STEEL"),
-    profile: &["Body"],
     origin: [0.0, 0.0, 0.0],
     pins: &[(
         "Body",
@@ -89,7 +87,6 @@ pub const BASIN: Instance = Instance {
         ("width", Stored::Si(0.6)),
     ],
     material: ("a243b7a1-718b-572d-82be-88907b548174", "CERAMIC"),
-    profile: &["Body", "Clearance"],
     origin: [0.5, 0.0, 0.0],
     pins: &[
         (
@@ -111,6 +108,10 @@ pub const BASIN: Instance = Instance {
 };
 
 pub const INSTANCES: [&Instance; 2] = [&HANDLE, &BASIN];
+
+/// The project's `ifcxparam::bakeProfile`. A reader re-evaluates under the profile of the
+/// project an occurrence sits in, so both instances are baked under the one the file states.
+pub const PROFILE: [&str; 2] = ["Body", "Clearance"];
 
 impl Instance {
     pub fn document(&self) -> Value {
@@ -134,7 +135,7 @@ impl Instance {
     }
 
     pub fn evaluate(&self) -> Evaluation {
-        let profile: Vec<String> = self.profile.iter().map(|p| (*p).to_string()).collect();
+        let profile: Vec<String> = PROFILE.iter().map(|p| (*p).to_string()).collect();
         Definition::load(self.definition)
             .expect("the fixture loads")
             .evaluate(&self.stored(), &profile)
@@ -203,11 +204,26 @@ pub fn assert_slice_pinned() {
     assert_eq!(digest(write_slice().as_bytes()), PARAM_SLICE_DIGEST);
 }
 
-/// `param-slice.ifcx`: each instance as an occurrence carrying its values, `ifcxparam::ref`
-/// and derived record, its baked children, and its material node. Canonical JSON, so the same
-/// bake gives the same bytes.
+/// `param-slice.ifcx`: an `IfcProject` stating the bake profile and embedding each definition
+/// as a `definition:<hex>` child, where a reader resolves an occurrence's pin; then each
+/// instance as an occurrence under it carrying its values, `ifcxparam::ref` and derived record,
+/// its baked children, and its material node. Canonical JSON, so the same bake gives the same
+/// bytes.
 pub fn write_slice() -> String {
-    let mut data = Vec::new();
+    let mut data = vec![project()];
+    for instance in INSTANCES {
+        let definition = digest(instance.definition.as_bytes());
+        data.push(node(
+            definition_path(&definition),
+            vec![(
+                "attributes",
+                Value::Object(BTreeMap::from([(
+                    "ifcxparam::definition".to_string(),
+                    Value::String(instance.definition.into()),
+                )])),
+            )],
+        ));
+    }
     for instance in INSTANCES {
         let (eval, bake) = instance.bake();
         let composed = instance.composed();
@@ -226,7 +242,7 @@ pub fn write_slice() -> String {
             .map(|(k, c)| (k.clone(), Value::String(c.path.clone())))
             .collect();
         data.push(node(
-            identity_uuid(&format!("param-slice/{}", instance.name)),
+            occurrence_path(instance),
             vec![
                 ("children", Value::Object(children)),
                 ("attributes", Value::Object(attributes)),
@@ -283,6 +299,46 @@ pub fn write_slice() -> String {
         ("data".into(), Value::Array(data)),
     ]));
     canonical_string(&file).expect("every baked value is finite")
+}
+
+fn occurrence_path(instance: &Instance) -> String {
+    identity_uuid(&format!("param-slice/{}", instance.name))
+}
+
+fn definition_path(definition: &str) -> String {
+    identity_uuid(&format!("param-slice/{definition}"))
+}
+
+/// The project: its class, the bake profile, and children for the definitions and occurrences.
+fn project() -> Value {
+    let mut children = BTreeMap::new();
+    for instance in INSTANCES {
+        let definition = digest(instance.definition.as_bytes());
+        let hex = definition.trim_start_matches("sha256-");
+        children.insert(
+            format!("definition:{hex}"),
+            Value::String(definition_path(&definition)),
+        );
+        children.insert(
+            instance.name.to_string(),
+            Value::String(occurrence_path(instance)),
+        );
+    }
+    let profile = Value::Array(PROFILE.iter().map(|p| Value::String((*p).into())).collect());
+    let attributes = BTreeMap::from([
+        ("bsi::ifc::class".to_string(), class("IfcProject")),
+        (
+            "ifcxparam::bakeProfile".to_string(),
+            Value::Object(BTreeMap::from([("representations".to_string(), profile)])),
+        ),
+    ]);
+    node(
+        identity_uuid("param-slice/project"),
+        vec![
+            ("children", Value::Object(children)),
+            ("attributes", Value::Object(attributes)),
+        ],
+    )
 }
 
 fn node(path: String, members: Vec<(&str, Value)>) -> Value {

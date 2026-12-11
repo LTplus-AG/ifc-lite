@@ -10,9 +10,9 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import React from 'react';
-import { HelpCircle } from 'lucide-react';
-import { AddFile, CloudSources, Loading, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom, Reposition } from '@/icons';
+import { AddFile, CloudSources, Help, Learn, Loading, ModelTags, OpenFederationSetup, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom, Reposition } from '@/icons';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
 import { isCollabEnabled } from '@/lib/collab/config';
 import { useTranslation } from '@/i18n';
@@ -40,6 +40,7 @@ export function FileTab({
   const { t } = useTranslation();
   const { handleOpenClick, handleAddModelClick, handleRefresh, canRefresh, hasModelsLoaded, openShareDialog } = fileCommands;
   const { loading, models } = useIfc();
+  const unboundedStreaming = hasUnboundedStreamingModel(models);
   const saveSetup = surfaceCommand('file:save-federation-setup', 'ribbon');
   const shareCommand = surfaceCommand('file:share', 'ribbon');
   const openSetup = surfaceCommand('file:open-federation-setup', 'ribbon');
@@ -76,6 +77,8 @@ export function FileTab({
             commandId="file:add-model"
             icon={AddFile}
             disabled={loading || !hasModelsLoaded}
+            aria-disabled={unboundedStreaming || undefined}
+            tooltip={unboundedStreaming ? t(UNBOUNDED_FEDERATION_REASON) : undefined}
             commandContext={{ addModel: () => { void handleAddModelClick(); } }}
           />
           <RibbonCommandSmallButton
@@ -95,6 +98,7 @@ export function FileTab({
           <RibbonCommandSmallButton commandId="model:reposition" icon={Reposition} />
           <RibbonCommandSmallButton
             commandId={modelTags.id}
+            icon={ModelTags}
             tooltip={t(modelTags.labelKey)}
             disabled={!modelTags.enabled({ canEditInSession })}
           />
@@ -104,7 +108,7 @@ export function FileTab({
             <RibbonCommandSmallButton
               key={command.id}
               commandId={command.id}
-              icon={command.id === saveSetup.id ? SaveFederationSetup : undefined}
+              icon={command.id === saveSetup.id ? SaveFederationSetup : OpenFederationSetup}
               tooltip={t(command.labelKey)}
               disabled={!command.enabled({ canEditInSession })}
             />
@@ -156,7 +160,7 @@ export function FileTab({
       <RibbonGroup label={t('ribbon.file.helpGroup')}>
         <RibbonSmallStack>
           <RibbonContentSmallButton
-            icon={HelpCircle}
+            icon={Help}
             contentLabel={t('ribbon.file.shortcutsAbout')}
             contentSource="registered"
             contentId="help:shortcuts"
@@ -164,7 +168,7 @@ export function FileTab({
             tooltip={t('ribbon.infoTooltip')}
             onClick={() => onShowShortcuts?.()}
           />
-          <RibbonCommandSmallButton commandId="learn:hub" />
+          <RibbonCommandSmallButton commandId="learn:hub" icon={Learn} />
         </RibbonSmallStack>
       </RibbonGroup>
     </>

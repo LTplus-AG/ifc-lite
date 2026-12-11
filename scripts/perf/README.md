@@ -8,6 +8,35 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Startup JS in one boot chunk (#13220)
+
+Non-recursive `codeSplitting` groups left Rolldown to give each module shared
+between startup and a lazy chunk its own chunk, so index.html preloaded
+hundreds of sub-2 KB files. A top-priority group on Rolldown's `$initial` tag
+gathers them into one chunk. Startup loads them all anyway, and a lazy chunk
+that needs one imports an already-loaded file. Eager bytes fell too: fewer
+chunk boundaries meant less import/export glue.
+
+- `$initial` counts the unused re-exports of side-effect-free barrels, so a
+  barrel import pulls a whole lazy package in (drawing-2d, ids). The group
+  therefore leaves modules to the groups that keep code lazy and skips
+  barrel-only modules. `audit-viewer-eager.mjs --expect-lazy` catches the next one.
+- A static `importedIds` closure is far worse than `$initial`: barrels pulled
+  echarts, acorn and the structural writes onto startup.
+- `entriesAware` on the group does not replace the hosted-entry exclusion: it
+  counts dynamic entries, so it splits startup back into hundreds of chunks,
+  and merging them reintroduces startup cycles.
+- The group must outrank the groups that gather only startup code, or their
+  chunks import the boot chunk back and form startup cycles. React and its DOM
+  runtime stay in their own vendor chunk, which imports nothing from boot.
+- Entry modules and Vite's modulepreload polyfill stay out of the group: taking
+  them turned index.html into a dozen module scripts, and made the hosted entry
+  import the whole viewer statically. Vite's preload helper keeps its own leaf
+  chunk too: in boot, every page that uses `import()` (the E2E laz probe) imported
+  all startup code for it.
+- The hosted error screen's translator gets its own chunk (`hosted-translator`),
+  and the build fails if the hosted entry reaches boot other than through the viewer.
+
 ## IFCX parameter slice WASM payload (#13035)
 
 Linking the slice evaluator into the default engine exceeded the raw WASM size
@@ -68,6 +97,33 @@ Dead ends and lessons:
   `@/*` store-transitive modules duplicates a multi-kilobyte dependency array in eager
   chunks; centralizing lazy imports and keeping the eager scout slot free of dynamic
   imports kept `viewer-eager-js-bytes` below the bundle ceiling.
+
+## Out-of-core streaming for 1 GB+ browser loads
+
+Streaming large uncached STEP files straight from `File` slices across the
+parallel shard workers into one shared LZ4 block-compressed `SharedArrayBuffer`
+eliminates the main-thread contiguous file allocation while keeping every
+worker inside a budget-managed sparse arena (reset once it crosses its budget, so
+one batch's closure can overshoot it; not a hard cap). Real-WASM contract checks and live RTX
+GPU probes confirmed identical entity, row, product, and streamed mesh counts
+against the contiguous whole-file baseline on `O-S1-BWK.ifc`,
+`O-S1-BWK-3x-synthetic.ifc`, and `AC20-FZK-Haus.ifc`.
+
+Lessons from profiling the 1 GB+ geometry pool end-to-end:
+
+- **Static modulo-N worker chunking causes multi-second straggler skew** when
+  tiled or clustered B-rep/CSG jobs align with the chunk stride. A demand-driven
+  contiguous-slice locality queue (small interleaved first wave/tail, contiguous
+  512-job slices with at most two in flight per worker) preserves 64 KiB block
+  locality and shortens straggler tails (the small first wave is still assigned
+  modulo-N, so a straggler there can remain).
+- **Releasing per-shard scan arrays and compressed block pieces right after
+  stitching/assembly** avoids holding a duplicate copy of the compressed source
+  and shard columns across the entire meshing phase.
+- **Companion parser/viewer wins in the same stack** keep `byType`/CSR maps lazy
+  (avoiding `.entries()` / `for..of` materialization), preserve raw-byte
+  pre-filtering on compressed reads, and defer whole-model georef diagnostics
+  until `afterSceneSettled()`.
 
 ## Global instance plan: staged key plan and a job cap (#13121, #13138)
 

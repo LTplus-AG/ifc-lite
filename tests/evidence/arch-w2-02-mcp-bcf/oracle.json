@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Restore the original casing that caused the BCF writer to omit the originating system on selected components.",
+  "key": "apps/viewer/src/components/mcp/playground-dispatch-bcf.ts",
+  "mutation": "tests/evidence/arch-w2-02-mcp-bcf/mutation.oracle.patch",
+  "test": "apps/viewer/src/components/mcp/playground-dispatch-bcf.test.ts"
+}

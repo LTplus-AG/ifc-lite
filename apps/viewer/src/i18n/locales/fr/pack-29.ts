@@ -68,7 +68,7 @@ export const pack29Fr = {
   "retainedGeometry.panel.manifestDigest": "SHA-256 du manifeste {digest}",
   "retainedGeometry.panel.licence.smlib": "Licence SMLib",
   "retainedGeometry.panel.licence.smlibNotices": "Mentions des tiers de SMLib",
-  "retainedGeometry.panel.licence.ifcLite": "Licence ifc-lite",
+  "retainedGeometry.panel.licence.ifcLite": "Licence IFClite",
   "retainedGeometry.panel.close": "Fermer",
   "retainedGeometry.code.opening_strategy": "Les ouvertures ne sont pas encore prises en charge par le noyau de conservation.",
   "retainedGeometry.code.material_layer_strategy": "Utilise une famille de couches de matériaux que le noyau de conservation ne prend pas encore en charge.",

@@ -16,8 +16,8 @@ import { cn } from '@/lib/utils';
  */
 export function HudHint({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn('pointer-events-none text-xs text-overlay-ink-muted', className)} role="status">
+    <output className={cn('block pointer-events-none text-xs text-overlay-ink-muted', className)}>
       {children}
-    </div>
+    </output>
   );
 }

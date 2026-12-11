@@ -16,6 +16,7 @@ import {
   type FilterComparisonOp,
 } from '@ifc-lite/query';
 import { fatal } from '../output.js';
+import type { CliEntityLike, CliPropertyItem, CliPropertyQuantityBim, CliQuantityItem } from './cli-bim-types.js';
 
 /**
  * Parse a --where filter string into psetName, propName, operator, value.
@@ -71,11 +72,15 @@ export function parseWhereFilter(filter: string): { psetName: string; propName: 
  * same any-match shape `EntityQuery.whereProperty` already uses via
  * `matchesPsetFilter`/`matchesQsetFilter`.
  */
-export function applyWhereFilter(entities: any[], parsed: ReturnType<typeof parseWhereFilter>, bim: any): any[] {
+export function applyWhereFilter<T extends CliEntityLike>(
+  entities: readonly T[],
+  parsed: ReturnType<typeof parseWhereFilter>,
+  bim: CliPropertyQuantityBim,
+): T[] {
   return entities.filter(e => {
     // First try property sets
     const props = bim.properties(e.ref);
-    const matchingProps = findAllPropertiesInSets<any>(props, parsed.psetName, parsed.propName);
+    const matchingProps = findAllPropertiesInSets<CliPropertyItem>(props, parsed.psetName, parsed.propName);
     if (matchingProps.length > 0) {
       if (parsed.operator === 'exists') return true;
       return matchingProps.some(prop => compareValues(prop.value, parsed.operator, parsed.value));
@@ -83,7 +88,7 @@ export function applyWhereFilter(entities: any[], parsed: ReturnType<typeof pars
 
     // B3: Also search quantity sets
     const qsets = bim.quantities(e.ref);
-    const matchingQtys = findAllQuantitiesInSets<any>(qsets, parsed.psetName, parsed.propName);
+    const matchingQtys = findAllQuantitiesInSets<CliQuantityItem>(qsets, parsed.psetName, parsed.propName);
     if (matchingQtys.length > 0) {
       if (parsed.operator === 'exists') return true;
       return matchingQtys.some(qty => compareValues(qty.value, parsed.operator, parsed.value));
@@ -97,7 +102,7 @@ export function applyWhereFilter(entities: any[], parsed: ReturnType<typeof pars
 // (the same comparison the viewer SDK adapter, CLI HeadlessBackend, and MCP
 // backend use for their QueryBackendMethods `where`), so `--where` can't drift
 // from `bim.query().where(...)` semantics again.
-export function compareValues(actual: any, operator: string, expected: string | undefined): boolean {
+export function compareValues(actual: unknown, operator: string, expected: string | undefined): boolean {
   if (expected === undefined) return actual != null;
   return compareFilterValue(actual, operator as FilterComparisonOp, expected);
 }

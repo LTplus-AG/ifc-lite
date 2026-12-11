@@ -28,7 +28,7 @@ import { applyWhereFilter, parseWhereFilter } from './query.js';
 import { sortEntities } from './query-aggregation.js';
 
 /** Wall A carries Pset_WallCommon twice; only the SECOND has FireRating. */
-const PROPS: Record<string, unknown[]> = {
+const PROPS: Record<string, Array<{ name: string; properties: Array<{ name: string; value: unknown }> }>> = {
   wallA: [
     { name: 'Pset_WallCommon', properties: [{ name: 'IsExternal', value: true }] },
     { name: 'Pset_WallCommon', properties: [{ name: 'FireRating', value: 'REI60' }] },
@@ -39,7 +39,7 @@ const PROPS: Record<string, unknown[]> = {
 };
 
 /** Wall A carries Qto_WallBaseQuantities twice; only the SECOND has Width. */
-const QUANTITIES: Record<string, unknown[]> = {
+const QUANTITIES: Record<string, Array<{ name: string; quantities: Array<{ name: string; value: unknown }> }>> = {
   wallA: [
     { name: 'Qto_WallBaseQuantities', quantities: [{ name: 'Length', value: 4 }] },
     { name: 'Qto_WallBaseQuantities', quantities: [{ name: 'Width', value: 9 }] },

@@ -23,15 +23,15 @@ export const pack09De = {
   'clashTools.host.submitButton': 'An Host übergeben',
   'clashTools.host.submitTooltip': 'Diesen Kollisionslauf an die Anwendung übergeben, in die dieser Viewer eingebettet ist',
   'clashTools.host.submitted': 'Kollisionslauf übergeben',
-  'clashTools.host.noRun': 'Führen Sie zuerst eine Kollisionsprüfung aus: Es gibt keinen aktuellen Lauf',
+  'clashTools.host.noRun': 'Zuerst eine Kollisionsprüfung ausführen: Es gibt keinen aktuellen Lauf',
   'clashTools.host.failed': 'Der Kollisionslauf konnte nicht übergeben werden',
   'clashTools.export.csvTooltip':
     'Jede Kollision dieses Laufs als CSV-Tabelle herunterladen – eine Zeile pro Kollision mit beiden GlobalIds, Prüfstatus und Geschoss – für Excel / Power BI',
   'clashTools.modelTagNotice.message':
-    'Die Modell-Tags haben sich seit diesem Lauf geändert. Seine Sätze wurden aus den damaligen Tags aufgelöst; führen Sie ihn erneut aus, um die aktuellen zu verwenden.',
+    'Die Modell-Tags haben sich seit diesem Lauf geändert. Seine Sätze wurden aus den damaligen Tags aufgelöst; für die aktuellen den Lauf erneut ausführen.',
   'clashTools.bcfExport.dialogTitle': 'Nach BCF exportieren',
   'clashTools.bcfExport.dialogDescription':
-    'Machen Sie aus Kollisionen eine überschaubare Menge an BCF-Themen. Legen Sie fest, wie sie gruppiert werden, welche einbezogen werden und ob Schnappschüsse eingebettet werden.',
+    'Kollisionen in eine überschaubare Menge an BCF-Themen überführen. Festlegen, wie sie gruppiert werden, welche einbezogen werden und ob Schnappschüsse eingebettet werden.',
   'clashTools.bcfExport.groupByLabel': 'In Themen gruppieren nach',
   'clashTools.bcfExport.groupCluster': 'Räumliche Gruppe',
   'clashTools.bcfExport.groupClusterHint':
@@ -57,7 +57,7 @@ export const pack09De = {
   'clashTools.bcfExport.exportFailedToast': 'BCF-Export fehlgeschlagen: {reason}',
   'clashTools.savedReports.triggerTooltip': 'Gespeicherte Kollisionsberichte',
   'clashTools.savedReports.dialogDescription':
-    'Speichern Sie das aktuelle Ergebnis unter einem Namen. Ein Diagramm kann es dann weiter anzeigen, egal was als Nächstes geprüft wird.',
+    'Das aktuelle Ergebnis unter einem Namen speichern. Ein Diagramm kann es dann weiter anzeigen, egal was als Nächstes geprüft wird.',
   'clashTools.savedReports.nameLabel': 'Name des Berichts',
   'clashTools.savedReports.saveButton': 'Aktuelles Ergebnis speichern',
   'clashTools.savedReports.currentSummary': 'Aktuelles Ergebnis: {clashes}.',
@@ -74,7 +74,7 @@ export const pack09De = {
   'clashTools.revisionCompare.originalFinding': 'Ursprünglicher Befund der gespeicherten Referenz',
   'clashTools.revisionCompare.dialogTitle': 'Kollisionsläufe vergleichen',
   'clashTools.revisionCompare.dialogDescription':
-    'Speichern Sie das aktuelle Ergebnis als Referenz und vergleichen Sie es dann mit einem späteren Lauf – neue, fortbestehende und nicht mehr erkannte Kollisionen.',
+    'Das aktuelle Ergebnis als Referenz speichern und dann mit einem späteren Lauf vergleichen – neue, fortbestehende und nicht mehr erkannte Kollisionen.',
   'clashTools.revisionCompare.baselineSavedAt': 'Referenz gespeichert {when}',
   'clashTools.revisionCompare.clashCount': { one: '{count} Kollision', other: '{count} Kollisionen' },
   'clashTools.revisionCompare.baselineSavedToast': {
@@ -83,9 +83,9 @@ export const pack09De = {
   },
   'clashTools.revisionCompare.noBaseline': 'Noch keine Referenz gespeichert.',
   'clashTools.revisionCompare.saveBaselineTooltip': 'Aktuelles Ergebnis als Referenz speichern',
-  'clashTools.revisionCompare.runDetectionFirstTooltip': 'Führen Sie zuerst die Kollisionsprüfung aus',
+  'clashTools.revisionCompare.runDetectionFirstTooltip': 'Zuerst die Kollisionsprüfung ausführen',
   'clashTools.revisionCompare.saveBaselineButton': 'Aktuelles als Referenz speichern',
-  'clashTools.revisionCompare.saveBaselineFirstTooltip': 'Speichern Sie zuerst eine Referenz',
+  'clashTools.revisionCompare.saveBaselineFirstTooltip': 'Zuerst eine Referenz speichern',
   'clashTools.revisionCompare.compareButton': 'Aktuelles Ergebnis mit Referenz vergleichen',
   'clashTools.revisionCompare.unretestedCount': {
     one: '{count} Kollision konnte nicht als behoben bestätigt werden:',
@@ -114,7 +114,7 @@ export const pack09De = {
   'clashTools.ruleEditor.selectorExampleWallSlab': 'IfcWall|IfcSlab',
   'clashTools.ruleEditor.selectorExampleNotSpace': '!IfcSpace',
   'clashTools.ruleEditor.selectorsHelp':
-    'Lassen Sie B gleich A, um Kollisionen innerhalb einer Gruppe zu finden. Geben Sie einer Seite stattdessen Filterregeln, um sie nach Eigenschaft, Attribut, Geschoss oder Menge auszuwählen – ihr Selektor ist dann unnötig und kann leer bleiben.',
+    'B gleich A lassen, um Kollisionen innerhalb einer Gruppe zu finden. Stattdessen einer Seite Filterregeln geben, um sie nach Eigenschaft, Attribut, Geschoss oder Menge auszuwählen – ihr Selektor ist dann unnötig und kann leer bleiben.',
   'clashTools.ruleEditor.loadModelHint': 'Modell für Vorschau laden',
   'clashTools.ruleEditor.matchCount': { one: '✓ passt auf {count} Klasse', other: '✓ passt auf {count} Klassen' },
   'clashTools.ruleEditor.noMatches': 'passt auf keine Klassen',

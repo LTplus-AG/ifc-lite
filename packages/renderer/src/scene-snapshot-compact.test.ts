@@ -533,7 +533,7 @@ describe('direct scene snapshot lifecycle, compact pages, and federated ownershi
   });
 
   it('hides only the direct-snapshot model in GpuInstancePool, raycast, snapOccurrences, and refineLaneHit when two models share an expressId', async () => {
-    const gpu = fakeGpu(), target = await newScene(); assert.equal(target.setGpuInstancing(true), true);
+    const gpu = fakeGpu(), target = await newScene(); assert.equal(target.setGpuInstancing(true, 0), true);
     const adoption = target.adoptSceneSnapshot(await roundTrip((await coldLoad(pair(), gpu)).captured!.snapshot), gpu.device, gpu.pipeline);
     assert.ok(adoption && target.commitDirectSnapshot(adoption, 0));
     target.addInstancedShard(gpu.device, instShard(10, 500), 0); target.addInstancedShard(gpu.device, instShard(100, 500), 1);

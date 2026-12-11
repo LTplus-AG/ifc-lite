@@ -1,0 +1,11 @@
+--- a/rust/geometry/src/space_dcel/build.rs
++++ b/rust/geometry/src/space_dcel/build.rs
+@@ -31,7 +31,7 @@ impl SpacePlate {
+         // no room — dangling spur walls and the redundant collinear nodes they
+         // leave behind. Clean them so a derived plate starts as just its rooms
+         // (a no-op on already-clean inputs; never changes a room's area).
+-        let _ = &mut plate;
++        plate.prune_orphans();
+         plate
+     }
+ 

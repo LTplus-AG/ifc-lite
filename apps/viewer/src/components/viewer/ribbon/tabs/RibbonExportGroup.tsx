@@ -15,7 +15,7 @@
  */
 
 import React, { useRef } from 'react';
-import { ChevronDown, MoreHorizontal } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -71,16 +71,23 @@ function RibbonExportButton({
 }: RibbonExportButtonProps) {
   const { t } = useTranslation();
   const ButtonComponent = command.emphasis === 'large' ? RibbonContentLargeButton : RibbonContentSmallButton;
+  const reasonDisabled = Boolean(disabled && disabledReasonKey);
   const shared = {
     icon: icons[command.id],
     contentLabel: t(command.labelKey),
     contentSource: 'export' as const,
     contentId: command.id,
+    ...(reasonDisabled ? { 'aria-label': t(command.tooltipKey) } : {}),
     tooltip: t(disabledReasonKey ?? command.tooltipKey),
-    disabled,
+    disabled: disabled && !reasonDisabled,
+    'aria-disabled': reasonDisabled || undefined,
     className,
     'data-export-command': command.id,
   };
+
+  if (reasonDisabled) {
+    return <ButtonComponent {...shared} hasMenu={command.kind === 'table-menu'} />;
+  }
 
   if (command.kind === 'dialog') {
     const { Dialog } = command;
@@ -241,7 +248,7 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
               <DropdownMenuTrigger asChild>
                 <RibbonContentLargeButton
                   ref={moreFormatsTriggerRef}
-                  icon={MoreHorizontal}
+                  icon={icons.more}
                   contentLabel={t('ribbon.file.moreFormats')}
                   contentSource="export"
                   contentId="more-formats"
@@ -267,8 +274,10 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
               contentSource="extension"
               contentId={exporter.key}
               contentLabel={exporter.name}
-              tooltip={exporter.extension}
+              aria-label={exporter.name}
+              tooltip={exporter.disabledReasonKey ? t(exporter.disabledReasonKey) : exporter.extension}
               disabled={extensionExportRunning}
+              aria-disabled={Boolean(exporter.disabledReasonKey) || undefined}
               data-export-extension={exporter.key}
               onClick={() => void runExtensionExporter(exporter.key)}
             />

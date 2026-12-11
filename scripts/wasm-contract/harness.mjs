@@ -77,7 +77,7 @@ export function createContractRunner({ log = console.log, errorLog = console.err
 
   async function drainAndFinish({ api, minExecuted = 0, finish } = {}) {
     let floorViolated = false;
-    let finished = false;
+    let freed = false;
     let executed = 0;
     try {
       while (pendingAsyncTests.length > 0) {
@@ -90,11 +90,23 @@ export function createContractRunner({ log = console.log, errorLog = console.err
         floorViolated = true;
       }
       if (typeof finish === 'function') {
-        finish(api, passed, failed, skipped);
-        finished = true;
+        const freeOnce = () => { if (!freed) { freed = true; api.free(); } };
+        const trackedApi = api && typeof api.free === 'function'
+          ? new Proxy(api, {
+              get: (t, p) => {
+                if (p === 'free') return freeOnce;
+                const val = Reflect.get(t, p, t);
+                return typeof val === 'function' ? val.bind(t) : val;
+              },
+            })
+          : api;
+        finish(trackedApi, passed, failed, skipped);
       }
     } finally {
-      if (!finished && api && typeof api.free === 'function') api.free();
+      if (!freed && api && typeof api.free === 'function') {
+        freed = true;
+        api.free();
+      }
     }
     return { passed, failed, skipped, executed, floorViolated, exitCode: failed > 0 ? 1 : 0 };
   }

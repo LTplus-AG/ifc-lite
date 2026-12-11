@@ -8,7 +8,6 @@
  * making raw HTTP calls.
  */
 
-import { EntityNode } from '@ifc-lite/query';
 import type { Tool } from './types.js';
 import { findByGlobalId, okResult, resolveModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';

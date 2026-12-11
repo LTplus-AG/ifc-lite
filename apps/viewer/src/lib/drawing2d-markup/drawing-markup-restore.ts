@@ -156,7 +156,7 @@ function lengthUnitScaleFor(dataStore: IfcDataStore): number {
       if (Number.isFinite(scale) && scale > 0) return scale;
     }
   } catch {
-    // Keep the metre fallback below — see the doc comment above.
+    // swallow-ok: unreadable project unit falls back to 1.0 metre scale below
   }
   return 1;
 }

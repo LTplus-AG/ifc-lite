@@ -43,6 +43,8 @@ export function ToolSegment({ icon: Icon, label, tip, active, showLabel, onSelec
       <Button
         type="button"
         variant="toggle"
+        // Markup tool radio group uses ARIA radio semantics on Tooltip-wrapped Button primitives.
+        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
         role="radio"
         aria-checked={active}
         aria-label={label}

@@ -427,6 +427,32 @@ console.log(`Schema: ${result.schemaVersion}`);  // 'IFC5'
 console.log(`Parse time: ${result.parseTime}ms`);
 ```
 
+To refresh stale parametric bodies in a browser, pass an evaluator to
+`parseIfcx`, `parseFederatedIfcx`, or `addIfcxOverlay`:
+
+```typescript
+import { parseIfcx } from '@ifc-lite/ifcx';
+import { createIfcxEvaluator } from '@ifc-lite/param-runtime';
+
+const evaluator = createIfcxEvaluator();
+try {
+  const result = await parseIfcx(buffer, {
+    evaluator,
+    onParamDiagnostic: diagnostic => console.warn(diagnostic),
+  });
+  console.log(result.meshes.length);
+} finally {
+  evaluator.dispose();
+}
+```
+
+The worker starts on the first stale body it can evaluate. If the definition
+is unavailable or evaluation fails, the parser reports a diagnostic and
+keeps the stored geometry. Reuse the evaluator across parses to reuse its
+worker. A worker that times out or crashes is replaced on the next request. A
+failed worker start, or a definition whose evaluation killed the worker, fails
+at once for `retryAfterMs` (default 30 seconds) and is retried after that.
+
 ### IFC5 Features
 
 | Feature | Description |

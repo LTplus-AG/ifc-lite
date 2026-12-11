@@ -1,0 +1,15 @@
+diff --git a/packages/create/src/ifc-creator-geometry.ts b/packages/create/src/ifc-creator-geometry.ts
+--- a/packages/create/src/ifc-creator-geometry.ts
++++ b/packages/create/src/ifc-creator-geometry.ts
+@@ -98,10 +98,10 @@ export function emitLocalPlacement(emit: EmitEntity, relativeTo: number, placeme
+   const originId = emitCartesianPoint(emit, placement.Location);
+   const axes = completePlacementAxes(placement.Axis, placement.RefDirection); // both or neither (#5469)
+   const axis2Id = emitAxis2Placement3D(
+     emit,
+     originId,
+-    placement.Axis && emitDirection(emit, placement.Axis),
++    axes && emitDirection(emit, axes.Axis),
+     axes && emitDirection(emit, axes.RefDirection),
+   );
+   return emit('IFCLOCALPLACEMENT', `#${relativeTo},#${axis2Id}`);
+ }

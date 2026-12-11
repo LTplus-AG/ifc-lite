@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip remapEntityText in renderMergedEntity in merged-entity-render.ts so merged-remap.test.ts must go red on offset reference resolution.",
+  "key": "packages/export/src/merged-entity-render.ts",
+  "mutation": "tests/evidence/arch-w1-05-merged-entity-render/render.oracle.patch",
+  "test": "packages/export/src/merged-remap.test.ts"
+}

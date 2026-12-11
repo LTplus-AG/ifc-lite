@@ -170,7 +170,7 @@ export interface AttributeMutationResult {
  */
 export function applyAttributeMutations(
   content: string,
-  mutations: { entity: any; propName: string; value: string }[],
+  mutations: { entity: { ref: { expressId: number } }; propName: string; value: string }[],
   objectTypeEntities: ReadonlySet<string>,
 ): AttributeMutationResult {
   const mutationsByEntity = new Map<number, { propName: string; value: string }[]>();

@@ -253,10 +253,7 @@ export class RelativeToEyeFrame {
     frame.viewProj = this.getViewProjection();
     frame.renderEpoch = this.renderEpoch;
     frame.invalidationEpoch = this.invalidationEpoch;
-    for (let column = 0; column < 16; column += 4) {
-      frame.viewProj.m[column] += x * frame.viewProj.m[column + 3];
-      frame.viewProj.m[column + 1] += y * frame.viewProj.m[column + 3];
-    }
+    addClipJitter(frame.viewProj.m, x, y);
     return frame;
   }
 
@@ -368,4 +365,13 @@ export function rteRelativePositionF32(
     result[axis] = Math.fround(Math.fround(Math.fround(local[axis]) + highDelta) + lowDelta);
   }
   return result;
+}
+
+/** Offset a column-major view-projection by (`x`, `y`) in clip space, in place; returns `m`. */
+export function addClipJitter(m: Float32Array, x: number, y: number): Float32Array {
+  for (let column = 0; column < 16; column += 4) {
+    m[column] += x * m[column + 3];
+    m[column + 1] += y * m[column + 3];
+  }
+  return m;
 }

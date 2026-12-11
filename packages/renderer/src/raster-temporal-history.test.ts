@@ -5,8 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MathUtils } from './math.js';
-import * as rasterResolve from './raster-resolve.js';
-import type { TemporalRasterFrame } from './raster-temporal-history.js';
+import { RasterTemporalHistory, type TemporalRasterFrame } from './raster-temporal-history.js';
 import { VisibilityEpochTracker } from './visibility-epoch.js';
 
 const frame: TemporalRasterFrame = {
@@ -15,8 +14,7 @@ const frame: TemporalRasterFrame = {
 };
 
 test('maps a moving eye into the previous frame before rounding the eye delta (#13207)', () => {
-  assert.equal(typeof rasterResolve.RasterTemporalHistory, 'function');
-  const history = new rasterResolve.RasterTemporalHistory();
+  const history = new RasterTemporalHistory();
   history.submitted(frame);
   const matrix = history.reproject({ ...frame, eye: [1_000_000.03125, 0, 0] });
   assert.ok(matrix);
@@ -27,8 +25,7 @@ test('rejects the previous frame after a stationary visibility edit (#13207)', (
   const visibility = new VisibilityEpochTracker();
   const hidden = new Set<number>();
   const current = () => ({ ...frame, visibilityVersion: visibility.update(hidden, undefined) });
-  assert.equal(typeof rasterResolve.RasterTemporalHistory, 'function');
-  const history = new rasterResolve.RasterTemporalHistory();
+  const history = new RasterTemporalHistory();
   history.submitted(current());
   assert.ok(history.reproject(current()));
   hidden.add(42);
@@ -40,7 +37,7 @@ test('rejects the previous frame after a stationary visibility edit (#13207)', (
 });
 
 test('restarts the full convergence window after lighting or target changes (#13207)', () => {
-  const history = new rasterResolve.RasterTemporalHistory();
+  const history = new RasterTemporalHistory();
   const submit = (input: TemporalRasterFrame) => history.submitted(input, history.reproject(input) !== null);
   const dim = { ...frame, appearanceKey: 'dim' };
   for (let i = 0; i < 7; i++) assert.equal(submit(dim), true);

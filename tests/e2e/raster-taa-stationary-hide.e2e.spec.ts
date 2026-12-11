@@ -4,13 +4,13 @@
 
 import { expect, test } from '@playwright/test';
 import { MathUtils } from '../../packages/renderer/src/math.js';
-import * as rasterResolve from '../../packages/renderer/src/raster-resolve.js';
+import { RasterTemporalHistory } from '../../packages/renderer/src/raster-temporal-history.js';
+import { packTemporalParams, TEMPORAL_PARAMS_BYTES, temporalRasterShader } from '../../packages/renderer/src/raster-temporal-shader.js';
 import { VisibilityEpochTracker } from '../../packages/renderer/src/visibility-epoch.js';
 
 test('stationary hide rejects every stale temporal pixel (#13207)', async ({ page }) => {
   const visibility = new VisibilityEpochTracker();
-  expect(typeof rasterResolve.RasterTemporalHistory).toBe('function');
-  const history = new rasterResolve.RasterTemporalHistory();
+  const history = new RasterTemporalHistory();
   const hidden = new Set<number>();
   const frame = () => ({
     width: 3, height: 1, geometryVersion: 1,
@@ -23,7 +23,7 @@ test('stationary hide rejects every stale temporal pixel (#13207)', async ({ pag
   const after = history.reproject(frame());
   expect(before).not.toBeNull();
   await page.goto('/');
-  const frames = await page.evaluate(async ({ code, transforms }) => {
+  const frames = await page.evaluate(async ({ code, paramsBytes, packedParams }) => {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) throw new Error('The temporal raster reference requires WebGPU');
     const device = await adapter.requestDevice();
@@ -66,7 +66,7 @@ test('stationary hide rejects every stale temporal pixel (#13207)', async ({ pag
       } }).end();
       device.queue.submit([prepare.finish()]);
 
-      const params = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const params = device.createBuffer({ size: paramsBytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const readback = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       const bind = device.createBindGroup({
         layout, entries: [
@@ -76,13 +76,8 @@ test('stationary hide rejects every stale temporal pixel (#13207)', async ({ pag
         ],
       });
       const output: number[][] = [];
-      for (const transform of transforms) {
-        const data = new ArrayBuffer(80);
-        if (transform) {
-          new Float32Array(data, 0, 16).set(transform);
-          new Uint32Array(data, 64, 4)[0] = 1;
-        }
-        device.queue.writeBuffer(params, 0, data);
+      for (const packed of packedParams) {
+        device.queue.writeBuffer(params, 0, new Uint8Array(packed));
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginRenderPass({
           colorAttachments: [target, targetDepth].map((item) => ({ view: item.createView(), loadOp: 'clear', storeOp: 'store' })),
@@ -101,7 +96,11 @@ test('stationary hide rejects every stale temporal pixel (#13207)', async ({ pag
     } finally {
       device.destroy();
     }
-  }, { code: rasterResolve.temporalRasterShader(1), transforms: [before, after].map((m) => m && Array.from(m)) });
+  }, {
+    code: temporalRasterShader(1), paramsBytes: TEMPORAL_PARAMS_BYTES,
+    // The production packing, so the shader reads exactly what the renderer writes.
+    packedParams: [before, after].map((m) => Array.from(new Uint8Array(packTemporalParams(m)))),
+  });
   expect(frames[0][4]).toBeGreaterThan(0);
   expect(frames[1]).toEqual([255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
 });

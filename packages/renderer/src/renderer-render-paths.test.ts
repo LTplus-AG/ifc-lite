@@ -20,6 +20,7 @@ import type { MeshUniformSlot } from './mesh-uniform-arena.js';
 import { sectionExclusions } from './section-exclusions.js';
 import { MESH_FLAG_ENTITY_VISIBILITY } from './entity-visibility-table.js';
 import type { GaussianBackend } from './gaussian/gaussian-backend.js';
+import { TEMPORAL_SAMPLE_COUNT } from './raster-temporal-history.js';
 
 async function requireColorTable() {
     const module = await import('./entity-color-table.js').catch(() => null);
@@ -495,6 +496,45 @@ it('#12435 allocates and resolves floating-point scene colour only when enabled'
             h.renderer.destroy();
         }
         assert.equal(h.stats.destroyedTextures.filter(label => label === 'Raster HDR scene').length, Number(rasterHdr));
+    }
+});
+
+it('#13207 temporal AA jitters, accumulates eight samples, then stops and releases its history when disabled', async () => {
+    const h = makeHarness(true, 1);
+    h.renderer['pipeline'] = null;
+    h.renderer['device'].init = async () => { /* stub is already initialized */ };
+    h.renderer['overlays'].init = () => { /* skip the browser-only text atlas */ };
+    try {
+        await h.renderer.init();
+        assert.equal(h.renderer.loadGeometry([triangle(1, GREY)]).ok, true);
+        h.renderer.setRasterResolveOptions({ temporalAA: true });
+        const resolve = h.renderer['rasterResolve']!;
+        const jitters = new Set<string>();
+        const rerequested: boolean[] = [];
+        for (let frame = 0; frame < TEMPORAL_SAMPLE_COUNT + 2; frame++) {
+            jitters.add(resolve.jitter().join());
+            const firstPass = h.stats.renderPasses.length;
+            h.renderer['_renderRequested'] = false;
+            h.render();
+            rerequested.push(h.renderer['_renderRequested']);
+            const passes = h.stats.renderPasses.slice(firstPass);
+            const temporal = passes.find(record => record.descriptor.label === 'Raster temporal AA');
+            assert.ok(temporal, `frame ${frame} encodes the temporal pass`);
+            const [output] = temporal.descriptor.colorAttachments;
+            const present = passes.find(record => record.descriptor.label === 'Raster resolve');
+            const source = Array.from(present?.groups.get(0)?.entries ?? []).find(entry => entry.binding === 0)?.resource;
+            assert.equal(source, output?.view, 'resolve presents the accumulated history, not the raw scene');
+        }
+        assert.equal(jitters.size, TEMPORAL_SAMPLE_COUNT, 'every jitter offset is used');
+        const accumulating = Array.from({ length: TEMPORAL_SAMPLE_COUNT - 1 }, () => true);
+        assert.deepEqual(rerequested, [...accumulating, false, false, false], 'a still camera re-renders until eight samples, then idles');
+        const history = h.stats.textures.filter(t => t.label === 'Raster temporal color').length;
+        assert.ok(history > 0, 'temporal history targets are allocated');
+        h.renderer.setRasterResolveOptions({ temporalAA: false });
+        assert.equal(h.stats.destroyedTextures.filter(label => label === 'Raster temporal color').length, history, 'disabling TAA destroys the history');
+        assert.deepEqual(resolve.jitter(), [0, 0], 'disabled TAA does not jitter');
+    } finally {
+        h.renderer.destroy();
     }
 });
 

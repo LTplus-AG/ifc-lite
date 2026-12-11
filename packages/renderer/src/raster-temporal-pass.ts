@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RasterTemporalHistory, type TemporalRasterFrame } from './raster-temporal-history.js';
-import { temporalRasterShader } from './raster-temporal-shader.js';
+import { packTemporalParams, TEMPORAL_PARAMS_BYTES, temporalRasterShader } from './raster-temporal-shader.js';
 
 interface TemporalTarget {
   color: GPUTexture;
@@ -38,7 +38,7 @@ export class RasterTemporalPass {
       vertex: { module, entryPoint: 'vertex' },
       fragment: { module, entryPoint: 'fragment', targets: [{ format: 'rgba16float' }, { format: 'r32float' }] },
     });
-    this.params = device.createBuffer({ label: 'Raster temporal reprojection', size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.params = device.createBuffer({ label: 'Raster temporal reprojection', size: TEMPORAL_PARAMS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   }
 
   encode(encoder: GPUCommandEncoder, frame: TemporalRasterFrame, color: GPUTextureView, depth: GPUTextureView): GPUTextureView {
@@ -57,12 +57,7 @@ export class RasterTemporalPass {
     const current = this.targets[this.writeIndex];
     const reprojection = this.history.reproject(frame);
     this.reusedHistory = reprojection !== null;
-    const data = new ArrayBuffer(80);
-    if (reprojection) {
-      new Float32Array(data, 0, 16).set(reprojection);
-      new Uint32Array(data, 64, 4)[0] = 1;
-    }
-    this.device.queue.writeBuffer(this.params, 0, data);
+    this.device.queue.writeBuffer(this.params, 0, packTemporalParams(reprojection));
 
     const bind = this.device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),

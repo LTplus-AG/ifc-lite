@@ -1490,15 +1490,15 @@ export class Renderer {
      * load-complete telemetry snapshot (issue #1682 observability).
      */
     getFrameStats(): FrameStats | null { return this._lastFrameStats; }
-    /** Set exposure and tone mapping for the opt-in HDR raster target. */
     setRasterResolveOptions(options: RasterResolveOptions): void {
         if (options.toneMapping !== undefined) this.rasterResolveOptions.toneMapping = options.toneMapping;
         if (options.exposureEv !== undefined) this.rasterResolveOptions.exposureEv = options.exposureEv;
+        if (options.temporalAA !== undefined) this.rasterResolveOptions.temporalAA = options.temporalAA;
         this.rasterResolve?.setOptions(options);
         if (this.rasterResolve) this.requestRender();
     }
     /** Screen-sized render targets currently allocated, by owner (render-target-bytes.ts). */
-    getRenderTargetBytes(): RenderTargetBytes { return renderTargetBytes({ main: [...(this.pipeline?.renderTargets() ?? []), this.rasterResolve?.texture ?? null], picker: this.picker?.renderTargets(),
+    getRenderTargetBytes(): RenderTargetBytes { return renderTargetBytes({ main: [...(this.pipeline?.renderTargets() ?? []), ...(this.rasterResolve?.renderTargets() ?? [])], picker: this.picker?.renderTargets(),
         post: this.postPasses?.renderTargets(), shadowResolution: this.shadowPass?.getResolution() ?? null }); }
 
     /**
@@ -1628,8 +1628,10 @@ export class Renderer {
         }
 
         const device = this.device.getDevice();
-        const viewProj = this.camera.getViewProjMatrix().m;
-        const relativeToEyeFrame = this.camera.getRelativeToEyeFrame();
+        const [jx, jy] = this.rasterResolve?.jitter() ?? [0, 0];
+        const cameraViewProj = this.camera.getViewProjMatrix().m, viewProj = jx || jy ? new Float32Array(cameraViewProj) : cameraViewProj;
+        const cameraFrame = this.camera.getRelativeToEyeFrame(), relativeToEyeFrame = jx || jy ? cameraFrame.withRasterJitter(2 * jx / width, 2 * jy / height) : cameraFrame;
+        if (jx || jy) for (let i = 0; i < 16; i += 4) { viewProj[i] += 2 * jx / width * viewProj[i + 3]; viewProj[i + 1] += 2 * jy / height * viewProj[i + 3]; }
         const depthSnapshot = this.depthProbe ? relativeToEyeFrame.snapshot() : null; // #8769: this frame's camera, for probeSurface
         // Culling must share the translation-free RTE frame used by every GPU
         // pass. `sourceFrustum` is the f64 plane equivalent for the immutable
@@ -2883,7 +2885,7 @@ export class Renderer {
             // Created lazily on the first non-empty frame (empty frames skip compiling AO/edge/outline pipelines).
             const postEdl = this.edlOptions.enabled && drewPoints ? this.edlOptions : null;
             const hasSelectionOutline = selectionOutline !== null && (selectionOutline.selected.length > 0 || selectionOutline.hovered.length > 0 || selectionOutline.instanced !== null);
-            this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'));
+            this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'), this.rasterResolve.encodeTemporal(encoder, relativeToEyeFrame, this.pipeline.getDepthOnlyTextureView(), this.pipeline.getSampleCount(), newVisibilityVersion, this.scene.getPickGeometryRevision(), colorOverrideGen, options));
             if (this.postPasses || frameDrawCalls > 0 || drewPoints || hasSelectionOutline) {
                 this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
                 this.postPasses.encode({
@@ -2907,7 +2909,7 @@ export class Renderer {
             };
             colorReadback = colorCapture && encodeRendererColorFrameCapture(device, encoder, colorCapture);
             flushMeshUniforms(device); // every batch uniform staged this frame, one write per arena page
-            submitRendererGpuTiming(this, device, encoder);
+            submitRendererGpuTiming(this, device, encoder); if (this.rasterResolve?.submitted()) this.requestRender();
             if (depthSnapshot) this.depthProbe?.frameSubmitted(depthSnapshot, this.canvasCssSize.read());
             if (glass) this.gaussianLayer.submitted();
             if (colorReadback && colorCapture) {

@@ -98,6 +98,9 @@ to choose AgX at one stop above neutral exposure. The available modes are
 `none` (the default highlight roll-off), `aces`, and `agx`. The built-in viewer
 uses the direct SDR canvas path. Gaussian splats require SDR raster rendering because the
 current splat backend composites display-referred colour.
+HDR integrations can also call `renderer.setRasterResolveOptions({ temporalAA: true })`
+to accumulate jittered samples. Temporal AA reprojects the previous HDR frame
+and discards history on hide, isolate, and incompatible scene changes.
 The floating-point target adds approximately 24 bytes per drawing-buffer pixel
 with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
 `renderer.getRenderTargetBytes()` for the allocation estimate.

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import * as stitch from './shard-stitch.js';
+import * as stitch from './lz4-block.js';
 
 describe('lz4-block', () => {
   it('round-trips empty, tiny, repetitive STEP, and incompressible blocks identically', () => {

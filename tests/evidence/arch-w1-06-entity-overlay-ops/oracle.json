@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip tombstoning a deleted source entity in entity-overlay-ops.ts so the effective entity enumeration test must go red.",
+  "key": "packages/mutations/src/entity-overlay-ops.ts",
+  "mutation": "tests/evidence/arch-w1-06-entity-overlay-ops/mutation.oracle.patch",
+  "test": "packages/mutations/src/effective-entity-enumeration.test.ts"
+}

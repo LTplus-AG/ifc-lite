@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip the controlling-schedule filter in schedule-selectors.ts so computeHiddenProductIds hides out-of-scope schedule products and scheduleSlice.test.ts must go red.",
+  "key": "apps/viewer/src/store/slices/schedule-selectors.ts",
+  "mutation": "tests/evidence/arch-w1-13-schedule-selectors/selectors.oracle.patch",
+  "test": "apps/viewer/src/store/slices/scheduleSlice.test.ts"
+}

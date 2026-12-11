@@ -30,7 +30,8 @@ function refusalKey(reason: RevertRefusal): TranslationKey {
     case 'switched-off':
     case 'properties-loading':
     case 'properties-failed':
-    case 'id-space-exhausted': return mutationDenialKey(reason);
+    case 'id-space-exhausted':
+    case 'unbounded-read-only': return mutationDenialKey(reason);
     case 'stale': return 'changesPanel.revertStale';
     case 'edit-mode':
     case 'collab-role':

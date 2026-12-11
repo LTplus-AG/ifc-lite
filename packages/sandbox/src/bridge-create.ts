@@ -89,7 +89,7 @@ const ZERO_ARG_METHODS = new Set([
   'getWorldPlacementId',
 ]);
 
-function classifyMethod(name: string, _fn: Function): MethodPattern {
+function classifyMethod(name: string): MethodPattern {
   if (SPECIAL_METHODS.has(name)) return 'special';
   if (ZERO_ARG_METHODS.has(name)) return 'no-args';
   if (SINGLE_DUMP_METHODS.has(name)) return 'single-dump';
@@ -483,18 +483,17 @@ export function buildCreateMethods(): MethodSchema[] {
   methods.push(...buildScheduleMethods(), ...buildCostMethods());
 
   // ── Auto-discover all other public methods from IfcCreator.prototype ──
-  // Type-safe dynamic dispatch: methods are validated against ALLOWED_METHODS
-  // so we use an indexed type rather than `as any`.
-  type CreatorMethod = (...args: unknown[]) => unknown;
-  type IndexedCreator = Record<string, CreatorMethod>;
-
-  const proto = IfcCreator.prototype as unknown as Record<string, unknown>;
-  const methodNames = Object.getOwnPropertyNames(proto)
-    .filter(name => typeof proto[name] === 'function' && ALLOWED_METHODS.has(name))
-    .sort();
+  // Type-safe dynamic dispatch: methods are validated against ALLOWED_METHODS.
+  const invokeCreator = (creator: IfcCreator, methodName: string, callArgs: unknown[]): unknown => {
+    const fn: unknown = Reflect.get(creator, methodName);
+    if (typeof fn !== 'function') throw new Error(`IfcCreator.${methodName} is not a function`);
+    return Reflect.apply(fn, creator, callArgs);
+  };
+  const methodNames = Object.getOwnPropertyNames(IfcCreator.prototype)
+    .filter(name => typeof Reflect.get(IfcCreator.prototype, name) === 'function' && ALLOWED_METHODS.has(name)).sort();
 
   for (const name of methodNames) {
-    const pattern = classifyMethod(name, proto[name] as Function);
+    const pattern = classifyMethod(name);
     if (pattern === 'special') continue; // already handled above
 
     switch (pattern) {
@@ -509,7 +508,7 @@ export function buildCreateMethods(): MethodSchema[] {
             tsReturn: 'number',
             call: (_sdk, args, context) => {
               const creator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number);
-              return (creator as unknown as IndexedCreator)[name](args[1]);
+              return invokeCreator(creator, name, [args[1]]);
             },
             returns: 'value',
             llmSemantics: CREATE_METHOD_SEMANTICS[name],
@@ -524,7 +523,7 @@ export function buildCreateMethods(): MethodSchema[] {
             tsReturn: 'number',
             call: (_sdk, args, context) => {
               const creator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number);
-              return (creator as unknown as IndexedCreator)[name](args[1], args[2]);
+              return invokeCreator(creator, name, [args[1], args[2]]);
             },
             returns: 'value',
             llmSemantics: CREATE_METHOD_SEMANTICS[name],
@@ -542,7 +541,7 @@ export function buildCreateMethods(): MethodSchema[] {
           tsReturn: name === 'addIfcMaterial' ? 'void' : 'number',
           call: (_sdk, args, context) => {
             const creator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number);
-            return (creator as unknown as IndexedCreator)[name](args[1], args[2]);
+            return invokeCreator(creator, name, [args[1], args[2]]);
           },
           returns: name === 'addIfcMaterial' ? 'void' : 'value',
           llmSemantics: CREATE_METHOD_SEMANTICS[name],
@@ -558,7 +557,7 @@ export function buildCreateMethods(): MethodSchema[] {
           tsReturn: 'number',
           call: (_sdk, args, context) => {
             const creator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number);
-            return (creator as unknown as IndexedCreator)[name](args[1]);
+            return invokeCreator(creator, name, [args[1]]);
           },
           returns: 'value',
           llmSemantics: CREATE_METHOD_SEMANTICS[name],
@@ -574,7 +573,7 @@ export function buildCreateMethods(): MethodSchema[] {
           tsReturn: 'number',
           call: (_sdk, args, context) => {
             const creator = creatorRegistry.getForSession(context.sandboxSessionId, args[0] as number);
-            return (creator as unknown as IndexedCreator)[name]();
+            return invokeCreator(creator, name, []);
           },
           returns: 'value',
           llmSemantics: CREATE_METHOD_SEMANTICS[name],

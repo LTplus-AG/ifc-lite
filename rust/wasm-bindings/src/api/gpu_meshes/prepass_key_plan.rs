@@ -169,14 +169,10 @@ impl JobKeys for PrepassKeys<'_> {
             return None;
         }
         // Read from the raw records, not decoded: the decode was most of the
-        // serial hashing cost that gates each stage's dispatch.
-        match self.content.get(start..end) {
-            Some(raw) => self.router.geometry_item_key_from_bytes(id, raw, &mut self.decoder),
-            None => {
-                let entity = self.decoder.decode_by_id(id).ok()?;
-                self.router.geometry_item_key(&entity, &mut self.decoder)
-            }
-        }
+        // serial hashing cost that gates each stage's dispatch. A span outside
+        // the content reads as empty, which takes the decoded path.
+        let raw = self.content.get(start..end).unwrap_or_default();
+        self.router.geometry_item_key_from_bytes(id, raw, &mut self.decoder)
     }
 
     fn routing_key(&mut self, &(id, start, end, _): &Job) -> u32 {

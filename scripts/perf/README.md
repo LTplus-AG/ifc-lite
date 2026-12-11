@@ -140,10 +140,10 @@ The hashing was mostly decoding, not hashing: each key decoded the product,
 its shape and its representations (`decode_by_id`, allocating every
 attribute) before hashing the items. Reading those references from the raw
 records instead (`geometry_item_key_from_bytes`, falling back to the decoded
-path for any record the strict readers refuse) gives the same keys at about
-a tenth of the cost: native, small-repeated 1M 4.7–5.0 µs to 0.5–0.7 µs per
-job, mixed-campus 1M 3.4–5.0 µs to about 1.0 µs, below the routing key that
-off computes per job anyway. The cap therefore rises from 200k to 2M jobs.
+path for any record the strict readers refuse) gives the same keys for a
+fraction of the cost, below the routing key that off computes per job
+anyway, so the job cap rose to 2M. Lesson: profile what a "hash" spends
+before parallelising it; the decode around it can dominate.
 Hashing on the geometry workers stays a lever if a larger model needs it.
 
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)

@@ -255,7 +255,7 @@ fn the_full_hash_still_matches_for_identical_meshes() {
 }
 
 /// `geometry_item_key_from_bytes` against `geometry_item_key` for every
-/// product in `content`; returns how many products took the raw path.
+/// product in `content`; returns the products and how many took the raw path.
 fn raw_item_keys_match_decoded(name: &str, content: &[u8]) -> (usize, usize) {
     use ifc_lite_core::{EntityDecoder, EntityScanner, IfcType};
     let (decoded_router, raw_router) = (GeometryRouter::new(), GeometryRouter::new());
@@ -327,4 +327,31 @@ fn raw_item_keys_fall_back_to_the_decoded_key() {
         assert_eq!(router.geometry_item_key_raw(raw, &mut decoder).is_some(), raw_settles, "{name}: raw path");
         assert_eq!(router.geometry_item_key_from_bytes(12, raw, &mut decoder), decoded, "{name}: key");
     }
+}
+
+/// A slot the key does not read is not the decoder's to refuse here: a
+/// representation whose ContextOfItems is above `u32::MAX` (the decoder
+/// refuses the record, so the decoded key skips it) keys on its items, as
+/// the same representation with a readable context does.
+#[test]
+fn raw_item_keys_ignore_slots_the_key_does_not_read() {
+    let content = |context: &str| format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCPOLYLINE((#1,#2));\n#4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,$,$);\n\
+         #10=IFCSHAPEREPRESENTATION({context},'Body','Curve',(#3));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\nENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let key = |context: &str| {
+        let text = content(context);
+        let bytes = text.as_bytes();
+        let mut decoder = ifc_lite_core::EntityDecoder::new(bytes);
+        let start = text.find("#12=").expect("product record");
+        let raw = &bytes[start..start + text[start..].find(";\n").expect("record end") + 1];
+        let decoded = decoder.decode_by_id(12).ok().and_then(|e| GeometryRouter::new().geometry_item_key(&e, &mut decoder));
+        (GeometryRouter::new().geometry_item_key_from_bytes(12, raw, &mut decoder), decoded)
+    };
+    let (readable, readable_decoded) = key("#4");
+    let (oversized, oversized_decoded) = key("#4294967296");
+    assert!(readable.is_some() && readable == readable_decoded, "a readable context keys as decoded");
+    assert_eq!(oversized_decoded, None, "the decoder refuses the representation");
+    assert_eq!(oversized, readable, "the raw key reads only the items");
 }

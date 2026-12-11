@@ -352,7 +352,7 @@ const allSuccess = Object.fromEntries(needs.map((id) => [id, 'success']));
  * plain `bash -c` that error was swallowed, the map stayed empty and every probe
  * passed, so the suite failed as if test.yml had drifted (#13318). Refuse up front.
  */
-const BASH_MAJOR = Number(spawnSync('bash', ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout.trim());
+const BASH_MAJOR = Number(spawnSync('bash', ['-c', 'echo "$BASH_VERSINFO"'], { encoding: 'utf8' }).stdout.trim());
 if (!(BASH_MAJOR >= 4)) {
   throw new Error(`fail-fast-jobs.test.ts needs bash >= 4 on PATH (the gate uses declare -A); found bash ${BASH_MAJOR || 'unknown'}`);
 }

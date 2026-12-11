@@ -160,12 +160,16 @@ test('Rust analyzers handle nested all(test), generic commas, cfg(any(..., test)
   assert.equal((strippedFn.match(/\.unwrap\(/g) ?? []).length, 1);
   assert.doesNotMatch(strippedFn, /fn helper/);
 
-  const genericField = 'struct S { #[cfg(test)] pub f: Result<u32, u32>, pub real: u32 }\nfn p() { Some(1).unwrap(); }\n';
+  const genericField = 'struct S { #[cfg(test)] pub f: HashMap<fn() -> u32, String>, pub real: u32 }\n#[cfg(test)] const X: HashMap<fn() -> u32, u32> = foo(Some(1).unwrap());\nfn p() { Some(2).unwrap(); }\n';
   const strippedField = stripRustCfgTest(genericField);
-  assert.doesNotMatch(strippedField, /pub f:/);
+  assert.doesNotMatch(strippedField, /pub f:|const X/);
   assert.match(strippedField, /pub real: u32/);
+  assert.equal((strippedField.match(/\.unwrap\(/g) ?? []).length, 1);
 
   assert.equal(countAmbiguousCfgAnyTest('#[cfg(any(not(target_arch = "wasm32"), test))]\nfn f() {}\n'), 1);
+  assert.equal(countAmbiguousCfgAnyTest('#[cfg(any(all(test, unix), feature = "x"))]\nfn f() {}\n'), 1);
+  assert.equal(countAmbiguousCfgAnyTest('#[cfg(not(any(test, feature = "x")))]\nfn f() {}\n'), 0);
+  assert.equal(countAmbiguousCfgAnyTest('#[cfg(all(test, any(test, feature = "x")))]\nfn f() {}\n'), 0);
 
   const tmp = mkdtempSync(join(tmpdir(), 'ifc-health-'));
   try {

@@ -25,7 +25,7 @@ export {
 /** Mirrors `rust/processing/tests/common/source_walk.rs` skip directories. */
 const RUST_SKIP_DIRS = new Set(['target', 'node_modules', '.git', 'dist', 'build']);
 const RUST_ITEM_START_RE =
-  /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|async|const)\s+)*(?:extern(?:\s+"[^"]*")?\s+)?(?:fn|mod|impl|trait|struct|enum|union|type|static|use|macro_rules!)\b/;
+  /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|async|const)\s+)*(?:extern(?:\s+"[^"]*")?\s+)?(?:fn|mod|impl|trait|struct|enum|union|type|static|const|use|macro_rules!)\b/;
 
 /** Mirrors `rust/processing/tests/common/source_walk.rs::is_exempt`. */
 export function isRustExempt(rel) {
@@ -81,10 +81,10 @@ function hasAmbiguousAnyTest(expr) {
   const anyM = /^any\s*\(([\s\S]*)\)$/.exec(s);
   if (anyM) {
     const parts = splitTopLevelCommas(anyM[1]);
-    return parts.some((p) => p === 'test' || hasAmbiguousAnyTest(p));
+    return parts.some((p) => isTestCfgPredicate(p) || hasAmbiguousAnyTest(p));
   }
-  const wrapM = /^(?:all|not)\s*\(([\s\S]*)\)$/.exec(s);
-  return wrapM ? splitTopLevelCommas(wrapM[1]).some(hasAmbiguousAnyTest) : false;
+  const allM = /^all\s*\(([\s\S]*)\)$/.exec(s);
+  return allM ? splitTopLevelCommas(allM[1]).some(hasAmbiguousAnyTest) : false;
 }
 
 /** Count `#[cfg(...)]` attributes containing `any(..., test, ...)` with balanced predicate parsing. */
@@ -100,7 +100,7 @@ export function countAmbiguousCfgAnyTest(rawCode) {
     }
     if (close >= stripped.length) break;
     const cfgM = /^cfg\s*\(([\s\S]*)\)$/.exec(stripped.slice(m.index + m[0].length, close).trim());
-    if (cfgM && hasAmbiguousAnyTest(cfgM[1])) count += 1;
+    if (cfgM && !isTestCfgPredicate(cfgM[1]) && hasAmbiguousAnyTest(cfgM[1])) count += 1;
   }
   return count;
 }
@@ -154,7 +154,7 @@ export function stripRustCfgTest(rawCode) {
       else if (ch === '[') bracket += 1;
       else if (ch === ']') bracket = Math.max(0, bracket - 1);
       else if (!isItem && ch === '<') angle += 1;
-      else if (!isItem && ch === '>' && chars[i - 1] !== '-' && chars[i - 1] !== '=') angle = Math.max(0, angle - 1);
+      else if (!isItem && ch === '>' && strippedCode[i - 1] !== '-' && strippedCode[i - 1] !== '=') angle = Math.max(0, angle - 1);
       else if (ch === ';' && !sawBrace && paren === 0 && bracket === 0) {
         chars[i++] = ' '; break;
       } else if (!isItem && ch === ',' && !sawBrace && paren === 0 && bracket === 0 && angle === 0) {

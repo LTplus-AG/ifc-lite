@@ -312,4 +312,69 @@ describe('extension exporters are export-registry entries (#1907, #5838)', () =>
     assert.equal(anchorClicks.length, 1);
     assert.equal(anchorClicks[0].download, 'Haus.csv');
   });
+
+  it('#13218 disables extension exporters across ribbon, palette, and direct invocation during unbounded streaming', async () => {
+    const streamed = { ...fixtureModel('streamed-1'), name: 'Tower.ifc', isUnboundedStreaming: true };
+    useViewerStore.setState({
+      ...fixtureModels(streamed),
+      activeModelId: streamed.id,
+    });
+    const host = new StubExtensionHost();
+    const payload = exporterContribution({ name: 'Custom CSV' });
+    registerExporter(host, 'ext.alpha', payload);
+
+    renderRibbon(host);
+    const buttons = extensionControls() as HTMLButtonElement[];
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0].disabled, false, 'keeps ribbon button focusable/hoverable so its disabled reason tooltip stays reachable');
+    assert.equal(buttons[0].getAttribute('aria-disabled'), 'true', 'ribbon extension export button is aria-disabled for unbounded streaming');
+    assert.equal(buttons[0].getAttribute('aria-label'), 'Custom CSV', 'keeps the exporter name as accessible name for screen readers');
+    await act(async () => {
+      buttons[0].click();
+    });
+    assert.equal(host.exporterRuns.length, 0);
+
+    mount(host, <PaletteRunnerHarness />);
+    assert.ok(paletteRunner);
+    const [row] = buildExportCommands(paletteRunner.runExport, paletteRunner.extensionExporters).filter((c) => c.id.startsWith('export:ext:'));
+    assert.ok(row);
+    assert.deepEqual(row.availability, { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' });
+    assert.deepEqual(row.checkAvailability?.(), { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' });
+    await act(async () => {
+      row.action();
+    });
+    assert.equal(host.exporterRuns.length, 0, 'direct palette invocation refuses without running exporter');
+    assert.equal(anchorClicks.length, 0, 'no file download starts for unbounded streaming');
+  });
+
+  it('#13218 aborts download when an unbounded streaming model loads while an extension export is in flight', async () => {
+    const host = new StubExtensionHost();
+    const payload = exporterContribution({ name: 'In-Flight CSV' });
+    registerExporter(host, 'ext.alpha', payload);
+    renderRibbon(host);
+    const [button] = extensionControls() as HTMLButtonElement[];
+    assert.ok(button);
+
+    await act(async () => {
+      button.click();
+    });
+    assert.deepEqual(host.exporterRuns, [{ exporterId: EXPORTER_ID, extensionId: 'ext.alpha' }]);
+
+    const streamed = { ...fixtureModel('streamed-late'), name: 'Huge.ifc', isUnboundedStreaming: true };
+    act(() => {
+      useViewerStore.setState({
+        ...fixtureModels(streamed),
+        activeModelId: streamed.id,
+      });
+    });
+
+    await act(async () => {
+      host.resolvePendingRun(payload, 'Name\nWall\n');
+    });
+
+    assert.equal(anchorClicks.length, 0, 'must not trigger downloadFile after an unbounded model loads mid-export');
+    assert.equal(createdBlobs.length, 0, 'must not allocate a download blob after an unbounded model loads mid-export');
+    assert.equal(downloadedKinds.length, 0, 'must not emit download event after an unbounded model loads mid-export');
+    assert.equal(button.disabled, false, 'clears busy state after refusing in-flight download');
+  });
 });

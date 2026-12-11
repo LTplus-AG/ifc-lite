@@ -1,0 +1,8 @@
+diff --git a/rust/geometry/src/alignment/segments.rs b/rust/geometry/src/alignment/segments.rs
+--- a/rust/geometry/src/alignment/segments.rs
++++ b/rust/geometry/src/alignment/segments.rs
+@@ -157,3 +157,3 @@
+             let sign = if *ccw { 1.0 } else { -1.0 };
+-            let theta = -s / radius;
++            let theta = s / radius;
+             let new_heading = heading + sign * theta;

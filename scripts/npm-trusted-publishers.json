@@ -50,6 +50,7 @@
     "@ifc-lite/oauth-pkce",
     "@ifc-lite/oci",
     "@ifc-lite/opencde-foundation",
+    "@ifc-lite/param-runtime",
     "@ifc-lite/parser",
     "@ifc-lite/plugin-api",
     "@ifc-lite/pointcloud",

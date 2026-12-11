@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-export async function collectCorrectnessDigest(page, sampleGlobalIds = null) {
-  return page.evaluate(async (targetGuids) => {
+export async function collectCorrectnessDigest(page, sampleEntities = null) {
+  return page.evaluate(async (targetEntities) => {
     const s = globalThis.__ifc_lite_viewer_store__.getState();
     const ds = s.ifcDataStore;
     if (!ds) throw new Error('Missing ifcDataStore for correctness check');
@@ -14,25 +14,23 @@ export async function collectCorrectnessDigest(page, sampleGlobalIds = null) {
       return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
     };
     const count = ds.entities.count;
-    const guidToId = new Map();
+    const guidById = new Map();
     for (let i = 0; i < count; i++) {
-      const g = ds.strings.get(ds.entities.globalId[i]);
-      if (g) guidToId.set(g, ds.entities.expressId[i]);
+      const guid = ds.strings.get(ds.entities.globalId[i]);
+      if (guid) guidById.set(ds.entities.expressId[i], guid);
     }
-    let guids = targetGuids;
-    if (!guids) {
-      guids = [];
-      for (const [guid, eid] of guidToId) {
-        const psets = ds.getProperties(eid);
-        if (psets.length > 0) guids.push(guid);
-        if (guids.length === 20) break;
+    let entities = targetEntities;
+    if (!entities) {
+      entities = [];
+      for (const [id, guid] of guidById) {
+        if (ds.getProperties(id).length > 0) entities.push([id, guid]);
+        if (entities.length === 20) break;
       }
-      if (guids.length === 0) guids = [...guidToId.keys()].slice(0, 20);
+      if (entities.length === 0) entities = [...guidById].slice(0, 20);
     }
     let queried = false;
-    const propHashes = Object.fromEntries(await Promise.all(guids.map(async guid => {
-      const id = guidToId.get(guid);
-      if (id === undefined) return [guid, 'MISSING_ENTITY'];
+    const propHashes = await Promise.all(entities.map(async ([id, guid]) => {
+      if (guidById.get(id) !== guid) return 'MISSING_ENTITY';
       const sets = ds.getProperties(id);
       queried = true;
       const psets = sets.map(ps => JSON.stringify([
@@ -40,9 +38,9 @@ export async function collectCorrectnessDigest(page, sampleGlobalIds = null) {
           p.name, p.type, p.dataType, p.dataTypeMixed, p.structure, p.value, p.values, p.unit, p.unitSiScale, p.unitSiOffset,
         ])).sort(),
       ])).sort();
-      return [guid, await hash(psets)];
-    })));
-    if (!queried) throw new Error('No property query ran for the sampled GUIDs');
+      return hash(psets);
+    }));
+    if (!queried) throw new Error('No property query ran for the sampled entities');
     const sh = ds.spatialHierarchy;
     const mapEntries = map => [...(map ?? [])].sort(([a], [b]) => a - b);
     const ids = values => [...values].sort((a, b) => a - b);
@@ -66,22 +64,22 @@ export async function collectCorrectnessDigest(page, sampleGlobalIds = null) {
       spatialNodeCount: nodes.length,
       spatialHash,
       storeys,
-      sampledGuids: guids,
+      sampledEntities: entities,
       propHashes,
     };
-  }, sampleGlobalIds);
+  }, sampleEntities);
 }
 
 export function compareCorrectness({
   coldDigest, reopenDigest, coldProjection, reopenProjection, coldPick, reopenPick, pixelCompare, reopenCrossOriginIsolated,
 }) {
-  const propMismatches = coldDigest.sampledGuids.filter((g) => coldDigest.propHashes[g] !== reopenDigest.propHashes[g]);
+  const propMismatches = coldDigest.propHashes.filter((hash, i) => hash !== reopenDigest.propHashes[i]);
   const projValid = Array.isArray(coldProjection) && Array.isArray(reopenProjection) && coldProjection.length === 16 && reopenProjection.length === 16 && coldProjection.every(Number.isFinite) && reopenProjection.every(Number.isFinite);
   const projectionMaxAbsDiff = projValid ? Math.max(...coldProjection.map((v, i) => Math.abs(v - reopenProjection[i]))) : Infinity;
   return {
     entityCountMatch: coldDigest.entityCount > 0 && coldDigest.entityCount === reopenDigest.entityCount, spatialNodeCountMatch: coldDigest.spatialNodeCount === reopenDigest.spatialNodeCount,
     spatialHierarchyMatch: Boolean(coldDigest.spatialHash && coldDigest.spatialHash === reopenDigest.spatialHash),
-    storeysMatch: JSON.stringify(coldDigest.storeys) === JSON.stringify(reopenDigest.storeys), sampledGuidsChecked: coldDigest.sampledGuids.length,
+    storeysMatch: JSON.stringify(coldDigest.storeys) === JSON.stringify(reopenDigest.storeys), sampledEntitiesChecked: coldDigest.sampledEntities.length,
     propMismatches: propMismatches.length, pickMatch: coldPick === reopenPick,
     coldPickExpressId: coldPick, reopenPickExpressId: reopenPick, projectionMaxAbsDiff,
     pixelDiffCount: pixelCompare.diffPixels, pixelDiffPct: pixelCompare.diffPct, pixelMeanAbsDiff: pixelCompare.meanAbsDiff, reopenCrossOriginIsolated,
@@ -101,16 +99,17 @@ export function sceneSnapshotsExpected(params) {
   }
 }
 
-export function evaluateSamplePass(sample, opts) {
+export function evaluateSamplePass(sample, opts, side = 'single') {
   const c = sample.cold, w = sample.reopen, eq = sample.correctness;
   const params = new URLSearchParams(opts.query);
   const opfs = params.get('perf.opfsCache')?.trim().toLowerCase();
-  const expectOpfsReopen = !['0', 'false', 'off'].includes(opfs) && sceneSnapshotsExpected(params);
+  // A can predate OPFS. Keep the same timing and output checks for both sides.
+  const expectOpfsReopen = side !== 'A' && !['0', 'false', 'off'].includes(opfs) && sceneSnapshotsExpected(params);
   const pixelOk = opts.maxPixelDiffPct === 0
     ? (eq.pixelDiffCount === 0 && eq.pixelDiffPct === 0)
     : (eq.pixelDiffPct <= opts.maxPixelDiffPct && eq.pixelMeanAbsDiff <= 0.05);
   return Boolean(eq.entityCountMatch && eq.spatialNodeCountMatch && eq.spatialHierarchyMatch && eq.storeysMatch && eq.pickMatch
-    && eq.sampledGuidsChecked > 0 && eq.propMismatches === 0 && pixelOk
+    && eq.sampledEntitiesChecked > 0 && eq.propMismatches === 0 && pixelOk
     && Number.isFinite(eq.projectionMaxAbsDiff) && eq.projectionMaxAbsDiff <= 1e-6
     && (!expectOpfsReopen || (w.loadPath === 'cache' && w.cacheTier === 'opfs' && w.snapshotAdopted))
     && (!opts.offline || eq.reopenCrossOriginIsolated)

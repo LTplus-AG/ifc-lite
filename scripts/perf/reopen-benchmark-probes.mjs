@@ -80,18 +80,9 @@ export async function armObserver(page, { sampleEntityId = null } = {}) {
     obs.tryPropQuery = (ds) => {
       try {
         if (typeof ds.getProperties !== 'function') throw new Error('Missing getProperties for the timed property query');
-        let id = obs.propertySampleId;
-        if (id === null) {
-          const count = ds.entities.count;
-          const step = Math.max(1, Math.floor(count / 200));
-          for (let i = 0; i < count; i += step) {
-            const eid = ds.entities.expressId[i];
-            if (ds.getProperties(eid).length > 0) { id = eid; break; }
-          }
-          id ??= ds.entities.expressId[0];
-          obs.propertySampleId = id;
-        }
+        const id = obs.propertySampleId ?? ds.entities.expressId[0];
         if (!Number.isInteger(id)) throw new Error('No entity ID for the timed property query');
+        obs.propertySampleId = id;
         const sets = ds.getProperties(id);
         if (!Array.isArray(sets)) throw new Error('The timed property query did not return a property-set array');
         obs.propertyQueryCount = sets.length;
@@ -302,12 +293,12 @@ export async function comparePngsInPage(page, pngA, pngB) {
     if (a.width !== b.width || a.height !== b.height) return { sizeMismatch: true, diffPixels: Infinity, diffPct: 100, meanAbsDiff: 255 };
     const pixels = a.width * a.height;
     let diffPixels = 0;
-    let sumAbs = 0, sumAlpha = 0;
+    let sumRgb = 0, sumAlpha = 0;
     for (let i = 0; i < a.data.length; i += 4) {
       const d = Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]);
       const alpha = Math.abs(a.data[i + 3] - b.data[i + 3]);
       if (d > 0 || alpha > 0) diffPixels++;
-      sumAbs += d / 3;
+      sumRgb += d;
       sumAlpha += alpha;
     }
     return {
@@ -315,7 +306,7 @@ export async function comparePngsInPage(page, pngA, pngB) {
       diffPixels,
       diffPct: (diffPixels * 100) / pixels,
       // Keep the RGB error budget and apply it independently to alpha.
-      meanAbsDiff: Math.round((Math.max(sumAbs, sumAlpha) / pixels) * 100) / 100,
+      meanAbsDiff: Math.max(sumRgb / 3, sumAlpha) / pixels,
     };
   }, [pngA.toString('base64'), pngB.toString('base64')]);
 }

@@ -80,6 +80,7 @@ export function parseArgs(argv) {
     else if (a === '--max-pixel-diff-pct') opts.maxPixelDiffPct = Number(argv[++i]);
     else if (a === '--help' || a === '-h') {
       console.log('Usage: node scripts/perf/reopen-benchmark.mjs [--fixtures a,b] [--iters 3] [--dist apps/viewer/dist] [--dist-a dir --dist-b dir] [--port 5410] [--offline] [--out report.json]');
+      console.log('--dist-a is the baseline and can predate OPFS. --dist-b is the candidate.');
       process.exit(0);
     } else throw new Error(`Unknown argument: ${a}`);
   }
@@ -265,7 +266,7 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
     const reopenPick = await performPick(page, fraction, timeoutMs);
     if (reopenPick === null) throw new Error(`Reopen pick missed at ${fraction.join(', ')}`);
     const reopen = await readTimingsAndTrace(page);
-    const reopenDigest = await collectCorrectnessDigest(page, coldDigest.sampledGuids);
+    const reopenDigest = await collectCorrectnessDigest(page, coldDigest.sampledEntities);
     const reopenProjection = await page.evaluate(() => globalThis.__ifc_lite_view_projection__());
     const reopenPng = await captureCanvasPng(page);
     const pixelCompare = await comparePngsInPage(page, coldPng, reopenPng);
@@ -349,7 +350,7 @@ async function main() {
             continue;
           }
           const c = sample.cold, w = sample.reopen, eq = sample.correctness;
-          const passed = evaluateSamplePass(sample, opts);
+          const passed = evaluateSamplePass(sample, opts, side.id);
           sample.ok = passed;
           failed ||= !passed;
           report.results[side.id][fix].push(sample);

@@ -64,7 +64,7 @@ function passingSample() {
     reopen: { interactiveMs: 120, loadPath: 'cache', cacheTier: 'opfs', snapshotAdopted: true },
     correctness: {
       entityCountMatch: true, spatialNodeCountMatch: true, spatialHierarchyMatch: true, storeysMatch: true, pickMatch: true,
-      sampledGuidsChecked: 20, propMismatches: 0, pixelDiffCount: 0, pixelDiffPct: 0,
+      sampledEntitiesChecked: 20, propMismatches: 0, pixelDiffCount: 0, pixelDiffPct: 0,
       pixelMeanAbsDiff: 0, projectionMaxAbsDiff: 0, reopenCrossOriginIsolated: true,
     },
   };
@@ -93,11 +93,11 @@ function compareDecodedFrames(width, height, cold, reopen) {
 }
 
 describe('reopen-benchmark correctness parity', () => {
-  it('requires at least one sampled property GUID to be checked before passing parity', () => {
+  it('requires at least one sampled property entity to be checked before passing parity', () => {
     const opts = { query: '', maxPixelDiffPct: 0, offline: false };
     const sample = passingSample();
     assert.equal(evaluateSamplePass(sample, opts), true);
-    sample.correctness.sampledGuidsChecked = 0;
+    sample.correctness.sampledEntitiesChecked = 0;
     assert.equal(evaluateSamplePass(sample, opts), false);
   });
 
@@ -111,13 +111,24 @@ describe('reopen-benchmark correctness parity', () => {
       'perf.sceneSnapshot=true', 'perf.sceneSnapshot=1.0', 'perf.sceneSnapshot=%5B']) assert.equal(passes(query), false, query);
   });
 
+  it('#12981 lets the A/B baseline omit OPFS while still checking parity', () => {
+    const sample = passingSample();
+    Object.assign(sample.reopen, { loadPath: 'cache', cacheTier: 'source', snapshotAdopted: false });
+    const opts = { query: '', maxPixelDiffPct: 0, offline: false };
+    assert.equal(evaluateSamplePass(sample, opts, 'A'), true);
+    assert.equal(evaluateSamplePass(sample, opts, 'B'), false);
+    assert.equal(evaluateSamplePass(sample, opts), false);
+    sample.correctness.propMismatches = 1;
+    assert.equal(evaluateSamplePass(sample, opts, 'A'), false);
+  });
+
   it('#12981 rejects missing property queries and accepts a real empty property-set result', async () => {
     const ds = { entities: { count: 1, expressId: [20], globalId: [1] }, strings: new Map([[1, 'wall']]) };
     const page = evaluateInPage({ __ifc_lite_viewer_store__: { getState: () => ({ ifcDataStore: ds }) } });
     await assert.rejects(collectCorrectnessDigest(page), /getProperties/);
     ds.getProperties = () => [];
-    assert.equal((await collectCorrectnessDigest(page)).sampledGuids.length, 1);
-    await assert.rejects(collectCorrectnessDigest(page, ['missing']), /No property query ran/);
+    assert.equal((await collectCorrectnessDigest(page)).sampledEntities.length, 1);
+    await assert.rejects(collectCorrectnessDigest(page, [[20, 'missing']]), /No property query ran/);
     await assert.rejects(collectCorrectnessDigest(page, []), /No property query ran/);
   });
 
@@ -146,11 +157,21 @@ describe('reopen-benchmark correctness parity', () => {
       }) },
     });
     const cold = await collectCorrectnessDigest(page);
-    assert.deepEqual(Array.from(cold.sampledGuids), ['guid-120']);
+    assert.deepEqual(Array.from(cold.sampledEntities, pair => Array.from(pair)), [[120, 'guid-120']]);
 
     status = 'Changed';
-    const reopen = await collectCorrectnessDigest(page, cold.sampledGuids);
-    assert.notEqual(reopen.propHashes['guid-120'], cold.propHashes['guid-120']);
+    const reopen = await collectCorrectnessDigest(page, cold.sampledEntities);
+    assert.notEqual(reopen.propHashes[0], cold.propHashes[0]);
+  });
+
+  it('#12981 rejects raw mean pixel error above the budget', async () => {
+    const cold = new Uint8ClampedArray(400).fill(255), reopen = cold.slice();
+    for (let i = 0; i < 16; i++) reopen[i * 4]--;
+    const diff = await compareDecodedFrames(10, 10, cold, reopen);
+    const sample = passingSample();
+    Object.assign(sample.correctness, { pixelDiffPct: diff.diffPct, pixelMeanAbsDiff: diff.meanAbsDiff });
+    assert.equal(diff.diffPct, 16);
+    assert.equal(evaluateSamplePass(sample, { query: '', maxPixelDiffPct: 16, offline: false }), false);
   });
 
   it('#12981 gates on the unrounded percentage of changed pixels', async () => {
@@ -170,7 +191,7 @@ describe('reopen-benchmark correctness parity', () => {
   });
 });
 
-it('#12981 the timed property probe reports a missing API without throwing into the viewer store', async () => {
+it('#12981 the timed property probe runs one query and reports a missing API safely', async () => {
   for (const subscribeFirst of [true, false]) {
     const state = { ifcDataStore: null };
     let listener, trace;
@@ -186,6 +207,17 @@ it('#12981 the timed property probe reports a missing API without throwing into 
     state.ifcDataStore = { entities: { count: 1, expressId: [20] }, spatialHierarchy: { project: {} } };
     if (subscribeFirst) assert.doesNotThrow(() => listener(state));
     await assert.rejects(waitForPickReady(page, 100), /Missing getProperties for the timed property query/);
+
+    const queried = [];
+    await armObserver(page, { sampleEntityId: subscribeFirst ? null : 20 });
+    trace = { loadId: 'next', spans: [] };
+    state.ifcDataStore = {
+      entities: { count: 2, expressId: [20, 21] }, spatialHierarchy: { project: {} },
+      getProperties: id => { queried.push(id); return []; },
+    };
+    if (subscribeFirst) listener(state);
+    await waitForPickReady(page, 100);
+    assert.deepEqual(queried, [20]);
   }
 });
 
@@ -228,7 +260,7 @@ it('#12981 retries a missed cold coordinate from a fresh start and measures both
   assert.deepEqual([sample.cold.interactiveMs, sample.reopen.interactiveMs], [100, 100]);
 });
 
-it('#12981 rejects typed property changes and moved containment with equal counts and elevations', async () => {
+it('#12981 rejects typed property changes with duplicate GUIDs and moved containment', async () => {
   let value = 1;
   const low = { expressId: 2, children: [], elements: [20] };
   const high = { expressId: 3, children: [], elements: [] };
@@ -239,16 +271,17 @@ it('#12981 rejects typed property changes and moved containment with equal count
   };
   const page = evaluateInPage({
     __ifc_lite_viewer_store__: { getState: () => ({ ifcDataStore: {
-      entities: { count: 1, expressId: [20], globalId: [1] },
+      entities: { count: 2, expressId: [20, 21], globalId: [1, 1] },
       strings: new Map([[1, 'wall']]),
-      getProperties: () => [{ name: 'Pset', properties: [{ name: 'Status', value }] }],
+      getProperties: id => [{ name: 'Pset', properties: [{ name: 'Status', value: id === 20 ? value : 1 }] }],
       spatialHierarchy,
     } }) },
   });
   const coldDigest = await collectCorrectnessDigest(page);
+  assert.equal(coldDigest.sampledEntities.length, 2);
   const projection = Array(16).fill(0);
   const compare = async () => compareCorrectness({
-    coldDigest, reopenDigest: await collectCorrectnessDigest(page, coldDigest.sampledGuids),
+    coldDigest, reopenDigest: await collectCorrectnessDigest(page, coldDigest.sampledEntities),
     coldProjection: projection, reopenProjection: projection, coldPick: 20, reopenPick: 20,
     pixelCompare: { diffPixels: 0, diffPct: 0, meanAbsDiff: 0 },
   });

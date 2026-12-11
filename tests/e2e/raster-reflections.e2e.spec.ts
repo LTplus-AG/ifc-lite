@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { reflectionShader } from '../../packages/renderer/src/raster-reflections.js';
 
-test('a visible reflection disappears on the first frame after hiding its source (#13207)', async ({ page }) => {
+test('reflections reject first-step occluders and disappear on hide (#13207)', async ({ page }) => {
   await page.goto('/');
   const frames = await page.evaluate(async (shaders) => {
     const adapter = await navigator.gpu?.requestAdapter();
@@ -23,7 +23,6 @@ test('a visible reflection disappears on the first frame after hiding its source
       }
       device.queue.writeTexture({ texture: scene }, colors, { bytesPerRow: size.width * 8 }, size);
       const camera = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      device.queue.writeBuffer(camera, 0, Float32Array.from({ length: 32 }, (_, i) => Number(i % 16 % 5 === 0)));
       const result = [];
       for (const { samples, code } of shaders) {
         const module = device.createShaderModule({ code });
@@ -36,7 +35,16 @@ test('a visible reflection disappears on the first frame after hiding its source
           { binding: 0, resource: scene.createView() }, { binding: 1, resource: depth.createView() },
           { binding: 2, resource: { buffer: camera } },
         ] });
-        for (const wall of [true, false]) {
+        for (const scenario of ['visible', 'hidden', 'occluded', 'self'] as const) {
+          // Compress depth for the self-hit control. The first sample is just
+          // behind a surface within the thickness tolerance. The opposite
+          // neighbour still supplies the original mirror tangent in both cases.
+          const scale = scenario === 'self' ? 0.01 : 1;
+          const matrices = Float32Array.from({ length: 32 }, (_, i) => Number(i % 16 % 5 === 0));
+          matrices[10] = scale;
+          matrices[26] = 1 / scale;
+          device.queue.writeBuffer(camera, 0, matrices);
+          const first = scenario === 'occluded' ? 0.9 : scenario === 'self' ? 0.7006 : null;
           // Orthographic reverse Z. The mirror at centre has dz/dx = -sqrt(3),
           // so its reflected ray drops 1/sqrt(3) per horizontal unit.
           const fixture = device.createShaderModule({ code: `
@@ -44,8 +52,9 @@ test('a visible reflection disappears on the first frame after hiding its source
               return vec4f(vec2f(f32(i & 1u), f32(i >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
             }
             @fragment fn fs(@builtin(position) p: vec4f) -> @builtin(frag_depth) f32 {
-              if (abs(p.x - 32.5) <= 3.0) { return 0.7 - (p.x - 32.5) * 1.7320508 / 32.5; }
-              if (p.x >= 44.0) { return ${wall ? '0.48' : '0.0'}; }
+              ${first === null ? '' : `if (floor(p.x) == 33.0) { return ${first}; }`}
+              if (p.x >= 29.0 && p.x < 33.0) { return 0.7 - (p.x - 32.5) * 1.7320508 / 32.5 * ${scale}; }
+              if (p.x >= 44.0) { return ${scenario === 'hidden' ? '0.0' : 0.7 - 0.22 * scale}; }
               return 0.0;
             }` });
           const setup = await device.createRenderPipelineAsync({
@@ -72,7 +81,7 @@ test('a visible reflection disappears on the first frame after hiding its source
           device.queue.submit([encoder.finish()]);
           await read.mapAsync(GPUMapMode.READ);
           const bytes = new Uint8Array(read.getMappedRange());
-          result.push({ centre: [...bytes.slice(128, 132)], sky: [...bytes.slice(0, 4)] });
+          result.push({ samples, scenario, centre: [...bytes.slice(128, 132)], sky: [...bytes.slice(0, 4)] });
           read.unmap();
           read.destroy();
           out.destroy();
@@ -83,10 +92,11 @@ test('a visible reflection disappears on the first frame after hiding its source
       device.destroy();
     }
   }, [1, 4].map(samples => ({ samples, code: reflectionShader(samples) })));
-  expect(frames).toHaveLength(4);
-  for (const [index, frame] of frames.entries()) {
+  expect(frames).toHaveLength(8);
+  for (const frame of frames) {
     // Schlick at cos(theta)=0.5 gives 7% of 4.0, or 71/255.
-    expect(Math.abs(frame.centre[0] - (index % 2 ? 0 : 71))).toBeLessThanOrEqual(1);
+    const expected = frame.scenario === 'visible' || frame.scenario === 'self' ? 71 : 0;
+    expect.soft(frame.centre[0], `${frame.samples}× ${frame.scenario}`).toBe(expected);
     expect(frame.centre.slice(1)).toEqual([0, 0, 255]);
     expect(frame.sky).toEqual([0, 0, 0, 255]);
   }

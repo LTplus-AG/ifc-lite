@@ -74,9 +74,10 @@ fn tangent(p: vec2i, axis: vec2i, ndc: vec3f, origin: vec3f, scale: vec2f) -> ve
     let q = vec2i(samplePos.xy);
     let d = depthAt(q);
     if (d == 0.0 || samplePos.z > d) { inFront = true; continue; }
-    if (!inFront) { continue; }
-    // Do not trace through foreground occluders or across depth discontinuities.
+    // A foreground discontinuity blocks even the first step. Only a
+    // thickness-sized self-hit may be skipped before the ray clears its origin.
     if (d - samplePos.z > abs(step.z) * 1.5 + 0.002 * d) { break; }
+    if (!inFront) { continue; }
     let uv = samplePos.xy / vec2f(dims);
     let border = min(uv, 1.0 - uv);
     let fade = smoothstep(0.0, 0.08, min(border.x, border.y)) *

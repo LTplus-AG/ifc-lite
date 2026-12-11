@@ -2,17 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * On-demand single-element geometry resolver for clash focus (`clash-native-focus.ts`).
- *
- * Avoids retaining a whole-model `clashElementCache` across 130k+ elements:
- * - For a GPU-instanced occurrence (`key` ending in `:inst:<tpl>:<offset>`),
- *   resolves ONLY that single occurrence directly via `Scene.getInstancedClashSnapshot()`
- *   (zero sibling expansion!).
- * - For a flat compact mesh (`mesh.compact`), decodes transiently via
- *   `decodeCompactPositionsIndices` (zero `cells` WeakMap hydration!).
- */
-
+/** Resolve one occurrence or compact mesh without caching the entire model. */
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import type { ClashElementRef } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';

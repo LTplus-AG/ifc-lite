@@ -80,10 +80,8 @@ export function createClashFocus(options: {
     state.setClashHighlightColors(colors);
     state.setPendingColorUpdates(colors);
     let contactDrawn = false;
-    const cachedA = elementsByIdentity.current.get(elementIdentity(clash.a));
-    const cachedB = elementsByIdentity.current.get(elementIdentity(clash.b));
-    const elA = cachedA ?? resolveClashElementOnDemand(clash.a);
-    const elB = cachedB ?? resolveClashElementOnDemand(clash.b);
+    const elA = a && (elementsByIdentity.current.get(elementIdentity(clash.a)) ?? resolveClashElementOnDemand(clash.a));
+    const elB = b && (elementsByIdentity.current.get(elementIdentity(clash.b)) ?? resolveClashElementOnDemand(clash.b));
     if (elA && elB) {
       try {
         const clusters = contactClusters(

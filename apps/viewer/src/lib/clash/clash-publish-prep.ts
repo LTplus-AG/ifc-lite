@@ -2,14 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Off-tick time-sliced post-detection preparation (`applyClashExclusions`,
- * spatial-cluster `groupClashes`, and `sortClashes` pre-sorting) run before
- * atomic Zustand store commit so publishing 10k–50k clashes stays under the
- * 60 FPS frame budget while orbiting. Output is bit-exact with `deriveGroups`
- * and `sortClashes`.
- */
-
+/** Time-slice filtering, clustering and sorting before the atomic store commit. */
 import {
   CLASH_RULE_PRESETS, DISCIPLINES, SEVERITY_RANK, groupClashes, penetrationDepth,
   type AABB, type Clash, type ClashGroup, type ClashResult, type ClashSeverity, type ClashSortBy, type ClashSummary, type Vec3,
@@ -169,7 +162,7 @@ async function clusterInt32GridAsync(
   const mask = cap - 1;
   const slotX = new Int32Array(cap), slotY = new Int32Array(cap), slotZ = new Int32Array(cap);
   const head = new Int32Array(cap).fill(-1), next = new Int32Array(n).fill(-1);
-  let sliceStart = performance.now();
+  let sliceStart = performance.now(), visits = 0;
 
   for (let i = 0; i < n; i += 1) {
     if ((i & 255) === 0) sliceStart = await maybeYield(sliceStart, signal);
@@ -193,6 +186,7 @@ async function clusterInt32GridAsync(
             if (h === -1) break;
             if (slotX[s] === cx && slotY[s] === cy && slotZ[s] === cz) {
               for (let j = h; j !== -1; j = next[j]) {
+                if ((++visits & 4095) === 0) sliceStart = await maybeYield(sliceStart, signal);
                 if (find(i) !== find(j) && distSq3(p, bucket[j].point) <= epsilonSq) union(i, j);
               }
               break;

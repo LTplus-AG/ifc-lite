@@ -23,15 +23,15 @@ import { resolveClashElementOnDemand } from './clash-focus-resolve';
 import { prepareClashPublishAsync } from './clash-publish-prep';
 import { typePairExclusion } from './exclusions';
 
-function makeClash(i: number): Clash {
+function makeClash(i: number, kind = i): Clash {
   const severities = ['critical', 'major', 'minor', 'info'] as const;
   const tags = ['IfcPipeSegment', 'IfcBeam', 'IfcDuctSegment', 'IfcWall'] as const;
   const x = (i % 15) * 0.4, y = Math.floor(i / 15) * 2.5;
   return {
     id: `clash-${String(i).padStart(4, '0')}`,
-    a: { model: 'm1', key: `G-A-${i}`, ref: 100 + i * 2, tag: tags[i % tags.length] },
-    b: { model: 'm1', key: `G-B-${i}`, ref: 101 + i * 2, tag: tags[(i + 1) % tags.length] },
-    rule: i % 3 === 0 ? 'mep-struct' : 'all-clashes', status: 'hard',
+    a: { model: 'm1', key: `G-A-${i}`, ref: 100 + i * 2, tag: tags[kind % tags.length] },
+    b: { model: 'm1', key: `G-B-${i}`, ref: 101 + i * 2, tag: tags[(kind + 1) % tags.length] },
+    rule: kind % 3 === 0 ? 'mep-struct' : 'all-clashes', status: 'hard',
     distance: -((i % 17) * 0.01 + 0.005), distanceKind: 'mesh',
     point: [x, y, (i % 5) * 0.2], bounds: { min: [x - 0.1, y - 0.1, 0], max: [x + 0.1, y + 0.1, 0.2] },
     severity: severities[i % severities.length],
@@ -88,10 +88,11 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
   });
 
   it('prepareClashPublishAsync matches deriveGroups & sortClashes bit-for-bit and honors stale-rule guards', async () => {
-    const clashes = Array.from({ length: 160 }, (_, i) => makeClash(i));
+    // #13286: one 90-member grid bucket, six disconnected rows of 15 connected points.
+    const clashes = Array.from({ length: 90 }, (_, i) => makeClash(i, 3));
+    clashes.push(makeClash(92)); // excluded pipe/beam pair
     const raw: ClashResult = {
-      clashes,
-      summary: summarizeClashes(clashes),
+      clashes, summary: summarizeClashes(clashes),
       rulesRun: [{ id: 'mep-struct', name: 'MEP vs Struct', a: 'IfcPipeSegment', b: 'IfcBeam', mode: 'hard' }],
       settings: { tolerance: 0.002, excludeVoidsAndHosts: true },
     };
@@ -101,26 +102,39 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
       const sync = deriveGroups({ clashGroups: null, clashGroupsKind: null }, raw, rules, 1.5, true);
       assert.deepEqual(prep.clashResult, sync.clashResult);
       assert.deepEqual(prep.clashGroups, sync.clashGroups);
+      assert.deepEqual(prep.clashGroups?.map(g => g.members.length), [15, 15, 15, 15, 15, 15]);
       assert.deepEqual(prep.clashExclusionCounts, sync.clashExclusionCounts);
       assert.equal(prep.clashSuppressedCount, sync.clashSuppressedCount);
       assert.deepEqual(getPresortedClashes(prep.clashResult!.clashes, sortBy), sortClashes(sync.clashResult!.clashes, sortBy));
     }
-
     // Subnormal epsilonSq falls back cleanly to exact clustering matching deriveGroups.
     const subPrep = await prepareClashPublishAsync(raw, rules, 1e-160, 'severity');
     const subSync = deriveGroups({ clashGroups: null, clashGroupsKind: null }, raw, rules, 1e-160, true);
     assert.deepEqual(subPrep.clashGroups, subSync.clashGroups);
-
     // Store commits precomputed projection atomically when inputs match, and recomputes on stale rules/epsilon.
     const store = useViewerStore.getState();
     const prepMatch = await prepareClashPublishAsync(raw, store.clashExclusions, store.clashClusterEpsilon, 'severity');
     store.setClashResult(raw, prepMatch);
     assert.strictEqual(useViewerStore.getState().clashGroups, prepMatch.clashGroups);
-
     store.setClashClusterEpsilon(3.0);
     const stalePrep = await prepareClashPublishAsync(raw, useViewerStore.getState().clashExclusions, 1.5, 'severity');
     useViewerStore.getState().setClashResult(raw, stalePrep);
     assert.notStrictEqual(useViewerStore.getState().clashGroups, stalePrep.clashGroups);
+  });
+
+  it('cancels a dense grid before the next outer slice (#13286)', async t => {
+    const controller = new AbortController();
+    let reads = 0, now = 0;
+    t.mock.method(performance, 'now', () => now);
+    const clashes = Array.from({ length: 200 }, (_, i) => ({
+      ...makeClash(i, 3), get point(): Clash['point'] {
+        if (++reads === 202) { now = 3; controller.abort(); } // after range validation, inside the dense slice
+        return [0, 0, 0];
+      },
+    }));
+    const raw = { clashes, summary: summarizeClashes(clashes), rulesRun: [], settings: { tolerance: 0.002, excludeVoidsAndHosts: true } };
+    await assert.rejects(prepareClashPublishAsync(raw, [], 1.5, 'severity', { signal: controller.signal }), { name: 'AbortError' });
+    assert.ok(reads < 400, 'cancel before visiting every point a second time');
   });
 
   it('highlightAll GPU-tints clashing IDs, layers over lensAppliedColors, and strips selection (0 hydration)', () => {

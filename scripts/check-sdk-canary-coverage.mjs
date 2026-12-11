@@ -79,7 +79,7 @@ function ignoreReaches(glob, rel) {
  * subtree (`packages/**`, `packages/<pkg>/**`) matches it. `packages/*`, or a
  * list of named files, does not.
  */
-const reachesFiles = (rel, globs) => matchesAny(`${rel}/__coverage_probe__/a/b/probe.__any__`, globs);
+const coversSubtree = (rel, globs) => matchesAny(`${rel}/__coverage_probe__/a/b/probe.__any__`, globs);
 
 class CheckFailure extends Error {}
 function fail(message) {
@@ -142,7 +142,7 @@ function main() {
   }
   if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
   const blocked = members.filter(
-    ({ rel }) => (trigger.paths && !reachesFiles(rel, trigger.paths)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
+    ({ rel }) => (trigger.paths && !coversSubtree(rel, trigger.paths)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
   );
   if (blocked.length > 0) {
     fail(
@@ -179,7 +179,7 @@ function main() {
   const paths = gating.flatMap((name) => filters.get(name) ?? fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`));
 
   // The mechanical diff: the filter must match files in every closure package.
-  const violations = members.filter(({ rel }) => !reachesFiles(rel, paths));
+  const violations = members.filter(({ rel }) => !coversSubtree(rel, paths));
 
   if (violations.length > 0) {
     console.error(

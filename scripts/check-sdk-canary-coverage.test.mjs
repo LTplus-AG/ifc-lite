@@ -201,7 +201,7 @@ test('a lane gated on more than one filter fails closed', () => {
     writeWorkflow(root, WORKFLOW(['packages/cli/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary == 'true' && needs.changes.outputs.other == 'true'"));
     const { status, out } = run(root);
     assert.equal(status, 1);
-    assert.match(out, /more than one filter \(sdk_canary, other\)/);
+    assert.match(out, /must test exactly one filter.*it tests sdk_canary == 'true', other == 'true'/);
   });
 });
 
@@ -307,7 +307,7 @@ test('a lane gated only on a negated filter fails closed', () => {
     writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary != 'true'"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
-    assert.match(out, /gated only on negated filter/);
+    assert.match(out, /must test exactly one filter.*it tests sdk_canary \(other form\)/);
   });
 });
 
@@ -317,7 +317,7 @@ test('a filter named in a form the gate does not read fails closed, not "every p
     writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
-    assert.match(out, /names filter\(s\) sdk_canary in a form this gate does not read/);
+    assert.match(out, /must test exactly one filter.*it tests sdk_canary \(other form\)/);
     assert.doesNotMatch(out, /not path-filtered/);
   });
 });
@@ -358,6 +358,6 @@ test('a positive filter ANDed with a negated filter term fails closed', () => {
     writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary == 'true' && needs.changes.outputs.other != 'true'"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
-    assert.match(out, /also tests filter\(s\) other beyond `sdk_canary == 'true'`/);
+    assert.match(out, /must test exactly one filter.*it tests sdk_canary == 'true', other \(other form\)/);
   });
 });

@@ -164,24 +164,27 @@ function main() {
   } catch (err) {
     fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
-  const gating = gatingFilters(job.text, JOB);
-  // Every filter reference in the job's if:, with its comparison. gatingFilters
-  // reads only `== 'true'` and drops negated terms, so anything else naming a
-  // filter (bare truthy, == 'false', != 'true', fromJSON) must not pass silently.
+  // A positive term on a filter the changes job does not define: name it.
+  for (const name of gatingFilters(job.text, JOB) ?? []) {
+    if (!filters.has(name)) fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`);
+  }
+  // Every filter reference in the job's if:, with its comparison. This gate
+  // proves exactly one shape, `needs.changes.outputs.<filter> == 'true'` and no
+  // other filter term: a second filter, a negation (`!= 'true'`, `== 'false'`),
+  // a bare truthy test or fromJSON(...) can each exclude canary changes.
   const refs = [...(jobCondition(job.text, JOB) ?? '').matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)(\s*==\s*'true')?/g)]
     .filter((m) => filters.has(m[1])).map((m) => ({ name: m[1], positive: m[2] !== undefined }));
-  if (gating === null) {
-    if (refs.length > 0) fail(`${WORKFLOW}:${JOB}'s if: names filter(s) ${[...new Set(refs.map((r) => r.name))].join(', ')} in a form this gate does not read; write it as \`needs.changes.outputs.<filter> == 'true'\`.`);
+  if (refs.length === 0) {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;
   }
-  if (gating.length === 0) fail(`${WORKFLOW}:${JOB} is gated only on negated filter(s) (\`!= 'true'\`); this gate proves coverage for one positive filter.`);
-  // gatingFilters drops the operators: ANDed filters gate on their intersection,
-  // which a union of globs would overstate. One filter is all this gate proves.
-  if (gating.length > 1) fail(`${WORKFLOW}:${JOB} is gated on more than one filter (${gating.join(', ')}); this gate checks a single filter.`);
-  const extra = refs.filter((r) => !(r.positive && r.name === gating[0]));
-  if (extra.length > 0) fail(`${WORKFLOW}:${JOB}'s if: also tests filter(s) ${[...new Set(extra.map((r) => r.name))].join(', ')} beyond \`${gating[0]} == 'true'\`; a negated or other term can exclude canary changes, and this gate proves one positive filter only.`);
-  const paths = gating.flatMap((name) => filters.get(name) ?? fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`));
+  const names = [...new Set(refs.map((r) => r.name))];
+  if (names.length > 1 || refs.some((r) => !r.positive)) {
+    const terms = refs.map((r) => (r.positive ? `${r.name} == 'true'` : `${r.name} (other form)`)).join(', ');
+    fail(`${WORKFLOW}:${JOB}'s if: must test exactly one filter, as \`needs.changes.outputs.<filter> == 'true'\`; it tests ${terms}.`);
+  }
+  const gating = names;
+  const paths = filters.get(gating[0]);
 
   // The mechanical diff: the filter must match files in every closure package.
   const violations = members.filter(({ rel }) => !coversSubtree(rel, paths));

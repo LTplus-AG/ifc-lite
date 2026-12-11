@@ -16,7 +16,7 @@
  * Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §6.
  */
 
-import { captureFlavorLenses, captureNativeFlavor, createNativeFlavor } from '@/services/extensions/flavor-capture';
+import { captureFlavorLenses, captureNativeFlavor, countUncapturedLensDrift, createNativeFlavor } from '@/services/extensions/flavor-capture';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useMemo, useRef, useState } from 'react';
 import { Palette } from 'lucide-react';
@@ -54,6 +54,11 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const [mergeTarget, setMergeTarget] = useState<Flavor | null>(null);
   const savedLenses = useViewerStore((s) => s.savedLenses);
   const liveLenses = useMemo(() => captureFlavorLenses(savedLenses), [savedLenses]);
+  const activeFlavor = useMemo(() => flavors.find((f) => f.id === activeId), [flavors, activeId]);
+  const uncapturedLensCount = useMemo(
+    () => (activeFlavor ? countUncapturedLensDrift(savedLenses, activeFlavor.lenses) : 0),
+    [activeFlavor, savedLenses],
+  );
 
   const enabledExtensions = async (): Promise<Flavor['extensions']> => {
     const installed = await host.listInstalled();
@@ -173,13 +178,13 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
       const extensions = opts.snapshot ? await enabledExtensions() : [];
       const flavor = createNativeFlavor(opts.name, t(opts.snapshot ? 'extensionsFlavors.flavorDialog.snapshotDescription' : 'extensionsFlavors.flavorDialog.emptyDescription'), opts.snapshot, extensions); const id = flavor.id, lenses = flavor.lenses;
       await host.flavors.put(flavor, opts.snapshot ? 'created from current state' : 'created empty');
+      let switchedCleanly = true;
       if (opts.snapshot) {
         await host.flavors.activate(id);
       } else {
-        const outcome = await host.switchFlavor(id);
-        reportSwitchOutcome(id, outcome);
+        switchedCleanly = reportSwitchOutcome(id, await host.switchFlavor(id));
       }
-      toast.success(opts.snapshot
+      if (switchedCleanly) toast.success(opts.snapshot
         ? t('extensionsFlavors.flavorDialog.toast.createdSnapshot', { name: opts.name, count: lenses.length, countDisplay: formatLocaleNumber(locale, lenses.length) })
         : t('extensionsFlavors.flavorDialog.toast.createdEmpty', { name: opts.name }));
     } catch (err) {
@@ -258,12 +263,13 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
       try {
         const flavor = await host.flavors.importFlavor(preview.unpacked, { strategy });
         if (!isCurrent()) return;
+        let switchedCleanly = true;
         if (strategy === 'replace' && flavor.id === activeId) {
           const outcome = await host.switchFlavor(flavor.id);
           if (!isCurrent()) return;
-          reportSwitchOutcome(flavor.id, outcome);
+          switchedCleanly = reportSwitchOutcome(flavor.id, outcome);
         }
-        toast.success(t('extensionsFlavors.flavorDialog.toast.imported', { name: localizedFlavorName(flavor, t) }));
+        if (switchedCleanly) toast.success(t('extensionsFlavors.flavorDialog.toast.imported', { name: localizedFlavorName(flavor, t) }));
         clearPreview();
       } catch (err) {
         if (!isCurrent()) return;
@@ -312,6 +318,7 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
               activeId={activeId}
               busy={busy}
               liveLenses={liveLenses}
+              uncapturedLensCount={uncapturedLensCount}
               onActivate={(id) => void handleActivate(id)}
               onExport={(id) => void handleExport(id)}
               onDelete={(id) => void handleDelete(id)}

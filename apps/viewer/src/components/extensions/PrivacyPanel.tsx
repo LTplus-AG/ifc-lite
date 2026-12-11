@@ -37,6 +37,7 @@ import { downloadFile } from '@/lib/export/download';
 import { Button } from '@/components/ui/button';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
 import { toast } from '@/components/ui/toast';
+import { serializeByKey } from '@/services/extensions/idb-flavor-storage';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useTranslation } from '@/i18n';
 import { HelpHint } from './HelpHint';
@@ -179,20 +180,22 @@ export function PrivacyPanel() {
       toast.error(t('extensionsPanels.privacyPanel.noActiveFlavorError'));
       return;
     }
+    const targetFlavor = activeFlavor;
     const saveHost = host;
-    const saveFlavorId = activeFlavor.id;
+    const saveFlavorId = targetFlavor.id;
     const saveEpoch = targetEpochRef.current;
     const saveId = ++activeSaveRef.current;
     const submittedDraft = overlayDraft;
     setBusy(true);
     try {
       const clamped = clampOverlay(submittedDraft, { maxTokens: 4000 });
-      await saveHost.flavors.put(
-        { ...activeFlavor, promptOverlay: clamped.overlay, updatedAt: new Date().toISOString() },
+      await serializeByKey(saveHost, saveFlavorId, () => saveHost.flavors.put(
+        { ...targetFlavor, promptOverlay: clamped.overlay, updatedAt: new Date().toISOString() },
         'overlay edit',
-      );
+      ));
       if (
-        targetEpochRef.current !== saveEpoch
+        activeSaveRef.current !== saveId
+        || targetEpochRef.current !== saveEpoch
         || editingTargetRef.current?.host !== saveHost
         || editingTargetRef.current.flavorId !== saveFlavorId
       ) return;

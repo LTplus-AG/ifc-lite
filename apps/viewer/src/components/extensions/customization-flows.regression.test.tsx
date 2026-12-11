@@ -7,18 +7,20 @@ import 'fake-indexeddb/auto';
 Object.assign(globalThis, { __APP_VERSION__: '0.0.0-test' });
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import type { BimContext } from '@ifc-lite/sdk';
-import { DEFAULT_FLAVOR_ID, packBundle, type AuthoringPlan, type Bundle, type DockContribution, type ExtensionManifest, type Flavor, type SlotContribution } from '@ifc-lite/extensions';
+import { DEFAULT_FLAVOR_ID, packBundle, type AuthoringPlan, type Bundle, type DockContribution, type ExtensionManifest, type Flavor, type FlavorStorage, type SlotContribution } from '@ifc-lite/extensions';
 import { BUILTIN_LENSES } from '@ifc-lite/lens';
 import { useViewerStore } from '@/store';
 import { resetFeaturesForTest } from '@/lib/features';
 import { setLocale } from '@/i18n';
 import { cleanup, click, render, renderCommits, settle, waitFor } from '@/test/render.js';
+import { dismiss, getToasts } from '@/components/ui/toast-store.js';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog.js';
 import { ExtensionHostContext } from '@/sdk/ExtensionHostProvider.js';
 import { ExtensionHostService } from '@/services/extensions/host.js';
 import { captureNativeFlavor } from '@/services/extensions/flavor-capture.js';
+import { FlavorService } from '@/services/extensions/flavor-service.js';
 import { IdbFlavorStorage } from '@/services/extensions/idb-flavor-storage.js';
 import { IdbLogStorage } from '@/services/extensions/idb-log-storage.js';
 import { IdbExtensionStorage } from '@/services/extensions/idb-storage.js';
@@ -62,9 +64,14 @@ function makeFlavor(id: string, name: string, overrides: Partial<Flavor> = {}): 
   };
 }
 
-function setTaValue(ta: HTMLTextAreaElement, value: string): void {
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, value);
-  ta.dispatchEvent(new Event('change', { bubbles: true }));
+function renderHost(host: ExtensionHostService, ui: ReactNode): HTMLElement {
+  return render(<ExtensionHostContext.Provider value={host}>{ui}</ExtensionHostContext.Provider>);
+}
+
+function setFieldValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+  el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 async function clearExtensionsDb(): Promise<void> {
@@ -87,16 +94,10 @@ afterEach(async () => {
 describe('Flavors & Extensions customization regressions (#13302)', () => {
   it('exposes extensions:flavors on ribbon+palette and shows profile pill in ExtensionsPanel', async () => {
     const cmd = SURFACE_COMMANDS.find((c) => c.id === 'extensions:flavors');
-    assert.ok(cmd);
-    assert.equal(cmd.surfaces.includes('ribbon'), true);
-    assert.equal(cmd.surfaces.includes('palette'), true);
+    assert.ok(cmd && cmd.surfaces.includes('ribbon') && cmd.surfaces.includes('palette'));
 
     const host = createTestHost();
-    const ui = render(
-      <ExtensionHostContext.Provider value={host}>
-        <ExtensionsPanel />
-      </ExtensionHostContext.Provider>,
-    );
+    const ui = renderHost(host, <ExtensionsPanel />);
     await settle();
     const profileButton = ui.querySelector<HTMLButtonElement>('button[aria-label*="open the profile dialog"]');
     assert.ok(profileButton, 'ExtensionsPanel renders visible Profiles pill even before a custom flavor is active');
@@ -110,62 +111,38 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
 
     // Install one dummy extension bundle and capture into a new flavor.
     const manifest: ExtensionManifest = {
-      manifestVersion: 1,
-      id: 'com.example.capture-test',
-      name: 'Capture Test',
-      description: 'test',
-      version: '1.0.0',
-      engines: { ifcLiteSdk: '>=0.0.0' },
-      capabilities: ['model.read'],
-      activation: ['onStartup'],
-      contributes: {},
-      entry: {},
+      manifestVersion: 1, id: 'com.example.capture-test', name: 'Capture Test', description: 'test',
+      version: '1.0.0', engines: { ifcLiteSdk: '>=0.0.0' }, capabilities: ['model.read'],
+      activation: ['onStartup'], contributes: {}, entry: {},
     };
     const files = new Map<string, { path: string; bytes: Uint8Array; text?: string }>();
     const mText = JSON.stringify(manifest);
     files.set('manifest.json', { path: 'manifest.json', bytes: new TextEncoder().encode(mText), text: mText });
-    const bundle: Bundle = { manifest, files, source: { kind: 'memory' } };
-    const installed = await host.installFromBytes(packBundle(bundle), ['model.read']);
+    const installed = await host.installFromBytes(packBundle({ manifest, files, source: { kind: 'memory' } } satisfies Bundle), ['model.read']);
     assert.equal(installed.ok, true);
 
     const captured = captureNativeFlavor(makeFlavor('flv.empty', 'Empty'), [
       { id: manifest.id, version: manifest.version, source: 'local', bundleHash: installed.record.bundleHash, grantedCapabilities: ['model.read'], enabled: true },
     ]);
-    // Untouched built-in lenses must NOT be captured into custom flavors.
     assert.equal(captured.lenses.length, 0);
     assert.equal(captured.extensions.length, 1);
 
-    // Customizing sidebar and resetting back to Default via FlavorDialog switches and resets layout.
     useViewerStore.getState().setSidebarWidthPct(38);
-    render(
-      <ExtensionHostContext.Provider value={host}>
-        <ConfirmDialogHost />
-        <FlavorDialog open onClose={() => {}} />
-      </ExtensionHostContext.Provider>,
-    );
+    renderHost(host, <><ConfirmDialogHost /><FlavorDialog open onClose={() => {}} /></>);
     await settle();
 
-    // "New profile" mode toggle should NOT be disabled just because 0 custom lenses exist.
-    await waitFor(
-      () => [...document.querySelectorAll('button')].some((b) => b.textContent?.includes('New profile')),
-      'FlavorDialog New profile button renders in dialog portal',
-    );
+    await waitFor(() => [...document.querySelectorAll('button')].some((b) => b.textContent?.includes('New profile')), 'FlavorDialog New profile button renders in dialog portal');
     const newProfileBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('New profile'));
     assert.ok(newProfileBtn);
-    click(newProfileBtn);
-    await settle();
+    click(newProfileBtn); await settle();
     const toggleModeBtn = document.querySelector<HTMLButtonElement>('button[title*="snapshot"], button[title*="empty"]');
     assert.ok(toggleModeBtn);
     assert.equal(toggleModeBtn.disabled, false, 'snapshot toggle works even when live custom lens count is 0');
 
-    // Trigger reset via Default baseline -> confirms and resets sidebar width.
     const resetBtn = document.querySelector<HTMLButtonElement>('button[title*="Recreate the Default baseline"]');
     assert.ok(resetBtn);
     click(resetBtn);
-    await waitFor(
-      () => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].some((b) => b.textContent?.trim() === 'Confirm'),
-      'Confirm dialog opens on Reset',
-    );
+    await waitFor(() => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].some((b) => b.textContent?.trim() === 'Confirm'), 'Confirm dialog opens on Reset');
     const confirmBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((b) => b.textContent?.trim() === 'Confirm');
     assert.ok(confirmBtn);
     click(confirmBtn);
@@ -176,8 +153,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     const host = createTestHost();
     await host.init();
     const oursFlavor = makeFlavor('flv.ours', 'Ours', {
-      layout: { state: { sidebar: { widthPct: 30 } } },
-      settings: { clash: { rules: ['r1'] } },
+      layout: { state: { sidebar: { widthPct: 30 } } }, settings: { clash: { rules: ['r1'] } },
       keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'a' }],
       extensions: [
         { id: 'com.example.ext', version: '1.0.0', source: 'local', bundleHash: 'h1', grantedCapabilities: ['model.read'], enabled: true },
@@ -185,8 +161,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
       ],
     });
     const theirsFlavor = makeFlavor('flv.theirs', 'Theirs', {
-      settings: { otherSetting: 42 },
-      keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'b' }],
+      settings: { otherSetting: 42 }, keybindings: [{ command: 'dock.run', key: 'Ctrl+@', when: 'b' }],
       extensions: [
         { id: 'com.example.ext', version: '2.0.0', source: 'registry', bundleHash: 'h2', grantedCapabilities: ['model.read'], enabled: true },
         { id: 'com.example.caps', version: '1.0.0', source: 'local', bundleHash: 'c1', grantedCapabilities: ['model.read'], enabled: true },
@@ -196,16 +171,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await host.flavors.activate(oursFlavor.id);
 
     let mergedResult: Flavor | undefined;
-    render(
-      <ExtensionHostContext.Provider value={host}>
-        <FlavorMergeDialog
-          open
-          theirs={theirsFlavor}
-          onClose={() => {}}
-          onMerged={(m) => { mergedResult = m; }}
-        />
-      </ExtensionHostContext.Provider>,
-    );
+    renderHost(host, <FlavorMergeDialog open theirs={theirsFlavor} onClose={() => {}} onMerged={(m) => { mergedResult = m; }} />);
     await waitFor(() => document.querySelectorAll('[role="radiogroup"]').length === 3, 'all three conflict radio groups mount');
     const findGroup = (needle: string) => [...document.querySelectorAll('[role="radiogroup"]')].find((el) => el.getAttribute('aria-label')?.includes(needle));
     const capsGroup = findGroup('com.example.caps');
@@ -247,47 +213,26 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await host.init();
     const flvA = makeFlavor('flv.a', 'Alpha', { promptOverlay: { content: 'Alpha overlay', updatedAt: '2026-01-01T00:00:00.000Z' } });
     const flvB = makeFlavor('flv.b', 'Beta', { promptOverlay: { content: 'Beta overlay', updatedAt: '2026-01-01T00:00:00.000Z' } });
-    await host.flavors.put(flvA, 'a');
-    await host.flavors.put(flvB, 'b');
-    await host.flavors.activate('flv.a');
+    await host.flavors.put(flvA, 'a'); await host.flavors.put(flvB, 'b'); await host.flavors.activate('flv.a');
 
-    const privacyUi = render(
-      <ExtensionHostContext.Provider value={host}>
-        <PrivacyPanel />
-      </ExtensionHostContext.Provider>,
-    );
+    const privacyUi = renderHost(host, <PrivacyPanel />);
     const getTextarea = () => privacyUi.querySelector<HTMLTextAreaElement>('textarea');
     await waitFor(() => getTextarea()?.value === 'Alpha overlay', 'loads Alpha overlay');
-
-    const ta = getTextarea()!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, 'Unsaved Alpha edit');
-      ta.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    act(() => { setFieldValue(getTextarea()!, 'Unsaved Alpha edit'); });
     await act(async () => { await host.flavors.activate('flv.b'); });
     await waitFor(() => getTextarea()?.value === 'Beta overlay', 'switching active flavor resets dirty draft instead of leaking Alpha draft into Beta');
 
     cleanup();
-    // Positive control: Privacy tab renders before both features are switched off.
-    const defaultSettingsUi = render(
-      <ExtensionHostContext.Provider value={host}>
-        <SettingsDialog open section="general" onSectionChange={() => {}} onOpenChange={() => {}} />
-      </ExtensionHostContext.Provider>,
-    );
+    const defaultSettingsUi = renderHost(host, <SettingsDialog open section="general" onSectionChange={() => {}} onOpenChange={() => {}} />);
     await settle();
     assert.equal([...document.querySelectorAll('[role="tab"]')].some((el) => el.textContent?.toLowerCase().includes('privacy')), true, 'Privacy tab renders under default features');
     void defaultSettingsUi;
     cleanup();
 
     resetFeaturesForTest({ default: 'all', disable: ['privacy.analytics', 'automate.extensions'] });
-    const settingsUi = render(
-      <ExtensionHostContext.Provider value={host}>
-        <SettingsDialog open section="general" onSectionChange={() => {}} onOpenChange={() => {}} />
-      </ExtensionHostContext.Provider>,
-    );
+    const settingsUi = renderHost(host, <SettingsDialog open section="general" onSectionChange={() => {}} onOpenChange={() => {}} />);
     await settle();
-    const tabLabels = [...document.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
-    assert.equal(tabLabels.some((lbl) => lbl?.toLowerCase().includes('privacy')), false, 'Privacy tab hides when both privacy.analytics and automate.extensions are disabled');
+    assert.equal([...document.querySelectorAll('[role="tab"]')].some((el) => el.textContent?.toLowerCase().includes('privacy')), false, 'Privacy tab hides when both privacy.analytics and automate.extensions are disabled');
     void settingsUi;
   });
 
@@ -300,107 +245,55 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     assert.equal(emptyIndicator.textContent, '');
     cleanup();
 
-    const plan: AuthoringPlan = {
-      summary: 'My plan',
-      rationale: 'Why',
-      contributions: [],
-      capabilities: ['model.read'],
-      triggers: [],
-      widgets: [],
-      tests: [],
-    };
+    const plan: AuthoringPlan = { summary: 'My plan', rationale: 'Why', contributions: [], capabilities: ['model.read'], triggers: [], widgets: [], tests: [] };
     const planUi = render(<PlanCard plan={plan} onApprove={() => {}} onCancel={() => {}} />);
     const checkbox = planUi.querySelector<HTMLInputElement>('input[type="checkbox"]');
     assert.ok(checkbox);
     assert.equal(checkbox.checked, true);
-    click(checkbox);
-    await settle();
-    // Row stays mounted when unchecked so user can re-check it!
+    click(checkbox); await settle();
     const stillThere = planUi.querySelector<HTMLInputElement>('input[type="checkbox"]');
     assert.ok(stillThere, 'unchecking capability leaves checkbox mounted');
     assert.equal(stillThere.checked, false);
 
     const summaryInput = planUi.querySelector<HTMLInputElement>('input[aria-label="Plan summary"]');
     assert.ok(summaryInput);
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(summaryInput, '   ');
-      summaryInput.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    act(() => { setFieldValue(summaryInput, '   '); });
     const authorBtn = [...planUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Author it'));
     assert.ok(authorBtn);
     assert.equal(authorBtn.disabled, true, 'blank summary disables PlanCard submit');
     cleanup();
 
-    // ExtensionDockBody merges runCommand returned plain-object value into widget state.
     const widgetJson = JSON.stringify({
-      type: 'Stack',
-      direction: 'vertical',
-      children: [
-        { type: 'Field', variant: 'text', label: 'Status', binding: 'status' },
-        { type: 'Button', label: 'Run dock cmd', command: 'dock.run' },
-      ],
+      type: 'Stack', direction: 'vertical',
+      children: [{ type: 'Field', variant: 'text', label: 'Status', binding: 'status' }, { type: 'Button', label: 'Run dock cmd', command: 'dock.run' }],
     });
     const dockManifest: ExtensionManifest = {
-      manifestVersion: 1,
-      id: 'com.example.dock',
-      name: 'Dock',
-      description: 'dock',
-      version: '1.0.0',
-      engines: { ifcLiteSdk: '>=0.0.0' },
-      capabilities: ['model.read'],
-      activation: ['onStartup'],
-      contributes: {},
-      entry: {},
+      manifestVersion: 1, id: 'com.example.dock', name: 'Dock', description: 'dock', version: '1.0.0',
+      engines: { ifcLiteSdk: '>=0.0.0' }, capabilities: ['model.read'], activation: ['onStartup'], contributes: {}, entry: {},
     };
     const dockFiles = new Map<string, { path: string; bytes: Uint8Array; text?: string }>();
     dockFiles.set('widget.json', { path: 'widget.json', bytes: new TextEncoder().encode(widgetJson), text: widgetJson });
     host.loader.getBundle = () => ({ manifest: dockManifest, files: dockFiles, source: { kind: 'memory' } });
     host.runCommand = async () => ({ value: { status: 'StateUpdated!' }, logs: [], durationMs: 1 });
-    const contribution: SlotContribution<DockContribution> = {
-      extensionId: 'com.example.dock',
-      slot: 'dock.bottom',
-      payload: { id: 'main', title: 'Main', widget: 'widget.json', slot: 'dock.bottom' },
-    };
+    const contribution: SlotContribution<DockContribution> = { extensionId: 'com.example.dock', slot: 'dock.bottom', payload: { id: 'main', title: 'Main', widget: 'widget.json', slot: 'dock.bottom' } };
     host.slotRegistry.register('com.example.dock', [contribution]);
-    const dockUi = render(
-      <ExtensionHostContext.Provider value={host}>
-        <ExtensionDockBody contribution={contribution} />
-      </ExtensionHostContext.Provider>,
-    );
+    const dockUi = renderHost(host, <ExtensionDockBody contribution={contribution} />);
     await waitFor(() => !!dockUi.querySelector('button'), 'widget button renders');
     click(dockUi.querySelector('button')!);
-    await waitFor(
-      () => dockUi.querySelector<HTMLInputElement>('input[aria-label="Status"]')?.value === 'StateUpdated!',
-      'runCommand return object updates ExtensionDockBody widget state',
-    );
+    await waitFor(() => dockUi.querySelector<HTMLInputElement>('input[aria-label="Status"]')?.value === 'StateUpdated!', 'runCommand return object updates ExtensionDockBody widget state');
     cleanup();
 
-    // PromoteToolDialog resets hotkey and icon when closed and reopened.
     const promo = renderCommits(
-      <ExtensionHostContext.Provider value={host}>
-        <PromoteToolDialog open source="console.log(1)" onClose={() => {}} />
-      </ExtensionHostContext.Provider>,
+      <ExtensionHostContext.Provider value={host}><PromoteToolDialog open source="console.log(1)" onClose={() => {}} /></ExtensionHostContext.Provider>,
       () => document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]')?.value ?? '',
     );
     const hotkeyInput = document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]');
     assert.ok(hotkeyInput, 'PromoteToolDialog hotkey input renders');
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(hotkeyInput, 'Alt+K');
-      hotkeyInput.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    act(() => { setFieldValue(hotkeyInput, 'Alt+K'); });
     assert.equal(hotkeyInput.value, 'Alt+K');
-    promo.rerender(
-      <ExtensionHostContext.Provider value={host}>
-        <PromoteToolDialog open={false} source="console.log(1)" onClose={() => {}} />
-      </ExtensionHostContext.Provider>,
-    );
-    promo.rerender(
-      <ExtensionHostContext.Provider value={host}>
-        <PromoteToolDialog open source="console.log(1)" onClose={() => {}} />
-      </ExtensionHostContext.Provider>,
-    );
-    const reopenedHotkey = document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]');
-    assert.equal(reopenedHotkey?.value, '', 'closing and reopening PromoteToolDialog clears prior hotkey');
+    promo.rerender(<ExtensionHostContext.Provider value={host}><PromoteToolDialog open={false} source="console.log(1)" onClose={() => {}} /></ExtensionHostContext.Provider>);
+    promo.rerender(<ExtensionHostContext.Provider value={host}><PromoteToolDialog open source="console.log(1)" onClose={() => {}} /></ExtensionHostContext.Provider>);
+    assert.equal(document.querySelector<HTMLInputElement>('input[placeholder*="Ctrl"], input[placeholder*="e.g."]')?.value, '', 'closing and reopening PromoteToolDialog clears prior hotkey');
     void flavor;
     cleanup();
 
@@ -410,51 +303,29 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await assistantLibrary.initialize();
     const capturedAt = '2026-01-01T00:00:00.000Z';
     const makeEv = (id: string) => ({
-      id,
-      source: 'clash' as const,
-      capturedAt,
-      models: [],
-      contextStamp: { mutationVersion: 0, geometryContentVersion: 0 },
-      reportStamp: null,
-      sourceIdentity: null,
-      payload: JSON.stringify({ source: 'clash', capturedAt, totalRows: 0, includedRows: 0, projectionTruncated: false }),
-      totalRows: 0,
-      includedRows: 0,
-      projectionTruncated: false,
+      id, source: 'clash' as const, capturedAt, models: [], contextStamp: { mutationVersion: 0, geometryContentVersion: 0 },
+      reportStamp: null, sourceIdentity: null, payload: JSON.stringify({ source: 'clash', capturedAt, totalRows: 0, includedRows: 0, projectionTruncated: false }),
+      totalRows: 0, includedRows: 0, projectionTruncated: false,
     });
     try {
-      act(() => {
-        setGenerationLanguagePreference(null);
-        replaceEvidence(makeEv('conv-default'));
-      });
+      act(() => { setGenerationLanguagePreference(null); replaceEvidence(makeEv('conv-default')); });
       assert.equal(useAssistant.getState().languageExplicit, false);
       const libUi = render(<ConversationLibrary />);
       const saveBtn = () => [...libUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Save conversation')!;
       click(saveBtn());
-      await waitFor(
-        () => useAssistantLibrary.getState().status.items['conv-default'] === 'saved' && !saveBtn().disabled,
-        'default conversation saved',
-      );
+      await waitFor(() => useAssistantLibrary.getState().status.items['conv-default'] === 'saved' && !saveBtn().disabled, 'default conversation saved');
       const savedDefault = useAssistantLibrary.getState().entries.find((e) => e.id === 'conv-default')!;
-      assert.ok(savedDefault.language);
-      assert.equal(savedDefault.languageExplicit, false);
+      assert.ok(savedDefault.language); assert.equal(savedDefault.languageExplicit, false);
       act(() => { setConversationGenerationLanguage('fr'); });
       assert.equal(useAssistant.getState().languageExplicit, true);
       act(() => { openConversation(savedDefault); });
       assert.equal(useAssistant.getState().languageExplicit, false, 'reopening default-language conversation keeps languageExplicit false');
 
-      act(() => {
-        replaceEvidence(makeEv('conv-explicit'));
-        setConversationGenerationLanguage('de');
-      });
+      act(() => { replaceEvidence(makeEv('conv-explicit')); setConversationGenerationLanguage('de'); });
       await settle();
-      assert.equal(useAssistant.getState().language.generation, 'de');
-      assert.equal(useAssistant.getState().languageExplicit, true);
+      assert.equal(useAssistant.getState().language.generation, 'de'); assert.equal(useAssistant.getState().languageExplicit, true);
       click(saveBtn());
-      await waitFor(
-        () => useAssistantLibrary.getState().status.items['conv-explicit'] === 'saved' && !saveBtn().disabled,
-        'explicit conversation saved',
-      );
+      await waitFor(() => useAssistantLibrary.getState().status.items['conv-explicit'] === 'saved' && !saveBtn().disabled, 'explicit conversation saved');
       const savedExplicit = useAssistantLibrary.getState().entries.find((e) => e.id === 'conv-explicit')!;
       assert.equal(savedExplicit.languageExplicit, true);
       assert.equal(savedExplicit.language?.generation, 'de');
@@ -492,40 +363,25 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
   });
 
   it('clears PrivacyPanel dirty draft and FlavorIndicator chip across host switches even when flavor id matches', async () => {
-    const hostA = createTestHost();
-    const hostB = createTestHost();
-    const flvHostA = makeFlavor(DEFAULT_FLAVOR_ID, 'Default', {
-      promptOverlay: { content: 'hostA persisted', updatedAt: '2026-01-01T00:00:00.000Z' },
-    });
-    const flvHostB = makeFlavor(DEFAULT_FLAVOR_ID, 'Default', {
-      promptOverlay: { content: 'hostB persisted', updatedAt: '2026-01-02T00:00:00.000Z' },
-    });
+    const hostA = createTestHost(), hostB = createTestHost();
+    const flvHostA = makeFlavor(DEFAULT_FLAVOR_ID, 'Default', { promptOverlay: { content: 'hostA persisted', updatedAt: '2026-01-01T00:00:00.000Z' } });
+    const flvHostB = makeFlavor(DEFAULT_FLAVOR_ID, 'Default', { promptOverlay: { content: 'hostB persisted', updatedAt: '2026-01-02T00:00:00.000Z' } });
     hostA.flavors.getActive = async () => flvHostA;
     hostB.flavors.getActive = async () => flvHostB;
 
-    const privacy = renderCommits(
-      <ExtensionHostContext.Provider value={hostA}><PrivacyPanel /></ExtensionHostContext.Provider>,
-      (el) => el.querySelector<HTMLTextAreaElement>('textarea')?.value ?? '',
-    );
+    const privacy = renderCommits(<ExtensionHostContext.Provider value={hostA}><PrivacyPanel /></ExtensionHostContext.Provider>, (el) => el.querySelector<HTMLTextAreaElement>('textarea')?.value ?? '');
     const getTextarea = () => privacy.container.querySelector<HTMLTextAreaElement>('textarea');
     await waitFor(() => getTextarea()?.value === 'hostA persisted', 'loads hostA default flavor overlay');
-
-    act(() => { setTaValue(getTextarea()!, 'hostA dirty draft'); });
+    act(() => { setFieldValue(getTextarea()!, 'hostA dirty draft'); });
     assert.equal(getTextarea()?.value, 'hostA dirty draft');
-
     privacy.rerender(<ExtensionHostContext.Provider value={hostB}><PrivacyPanel /></ExtensionHostContext.Provider>);
     await waitFor(() => getTextarea()?.value === 'hostB persisted', 'switching host resets dirty draft even when active flavor id matches');
     cleanup();
 
-    const indHostA = createTestHost();
-    const indHostB = createTestHost();
+    const indHostA = createTestHost(), indHostB = createTestHost();
     indHostA.flavors.getActive = async () => makeFlavor('flv.custom', 'Custom Host A');
     indHostB.flavors.getActive = () => new Promise<Flavor | undefined>(() => {});
-
-    const indicator = renderCommits(
-      <ExtensionHostContext.Provider value={indHostA}><FlavorIndicator /></ExtensionHostContext.Provider>,
-      (el) => el.querySelector('button') !== null,
-    );
+    const indicator = renderCommits(<ExtensionHostContext.Provider value={indHostA}><FlavorIndicator /></ExtensionHostContext.Provider>, (el) => el.querySelector('button') !== null);
     await waitFor(() => indicator.container.querySelector('button') !== null, 'FlavorIndicator renders custom flavor chip for first host');
     const commitsOnSwap = indicator.rerender(<ExtensionHostContext.Provider value={indHostB}><FlavorIndicator /></ExtensionHostContext.Provider>);
     assert.equal(commitsOnSwap.every((shown) => !shown), true, 'switching hosts clears prior host flavor chip immediately while new host resolves');
@@ -590,19 +446,17 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     assert.deepEqual(approvals[0]?.capabilities, ['model.read']);
   });
 
-  it('detects symmetric lens drift and isolates stale PrivacyPanel refreshes/saves', async () => {
+  it('detects lens drift symmetrically without legacy built-in false positives, gates partial switch toasts, and serializes saves', async () => {
     const host = createTestHost();
     await host.init();
-    const flvBuiltIn = makeFlavor('flv.with-builtin', 'Built-in Lens Profile', {
-      lenses: [{ id: 'builtin-fire', name: 'Fire', definition: {} }],
-    });
+    const flvBuiltIn = makeFlavor('flv.with-builtin', 'Built-in Lens Profile', { lenses: [{ id: 'builtin-fire', name: 'Fire', definition: {} }] });
     await host.flavors.put(flvBuiltIn, 'seed');
     await host.flavors.activate(flvBuiltIn.id);
     const prevLenses = useViewerStore.getState().savedLenses;
     const customLens = { ...BUILTIN_LENSES[0], id: 'custom-new', name: 'Custom New', builtin: false };
     useViewerStore.setState({ savedLenses: [customLens] });
     try {
-      render(<ExtensionHostContext.Provider value={host}><FlavorDialog open onClose={() => {}} /></ExtensionHostContext.Provider>);
+      renderHost(host, <FlavorDialog open onClose={() => {}} />);
       await waitFor(() => document.body.textContent?.includes('2 uncaptured') ?? false, 'counts added custom lens and missing captured lens symmetrically');
       await act(async () => { await host.flavors.put(JSON.parse(JSON.stringify(captureNativeFlavor(flvBuiltIn))) as Flavor, 'capture'); });
       await waitFor(() => !(document.body.textContent?.includes('uncaptured') ?? false), 'clears uncaptured badge once live custom lens is captured');
@@ -614,6 +468,33 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
       await waitFor(() => !(document.body.textContent?.includes('uncaptured') ?? false), 'clears uncaptured badge once modified built-in lens is captured');
       act(() => { useViewerStore.setState({ savedLenses: [BUILTIN_LENSES[0]] }); });
       await waitFor(() => document.body.textContent?.includes('1 uncaptured') ?? false, 'shows uncaptured badge when captured modified built-in lens is reverted');
+      const legacyUntouched = makeFlavor('flv.legacy-builtin', 'Legacy Untouched', {
+        lenses: [{ id: BUILTIN_LENSES[0].id, name: BUILTIN_LENSES[0].name, definition: JSON.parse(JSON.stringify(BUILTIN_LENSES[0])) }],
+      });
+      await act(async () => { await host.flavors.put(legacyUntouched, 'seed-legacy'); await host.flavors.activate(legacyUntouched.id); });
+      await waitFor(() => (document.body.textContent?.includes('Legacy Untouched') ?? false) && !(document.body.textContent?.includes('uncaptured') ?? false), 'legacy untouched built-in lens produces zero false drift');
+
+      const findBtn = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes(label));
+      const clearToasts = () => getToasts().forEach((item) => dismiss(item.id));
+      host.switchFlavor = async () => ({ unapplied: [{ part: 'layout', reason: 'unavailable', message: 'storage blocked' }] });
+      const iflvBytes = await host.flavors.exportFlavor(legacyUntouched.id);
+      clearToasts();
+      const fileInput = document.querySelector<HTMLInputElement>('input[type="file"][accept=".iflv"]')!;
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File([new Uint8Array(iflvBytes)], 'legacy.iflv')] });
+      act(() => { fileInput.dispatchEvent(new Event('change', { bubbles: true })); });
+      await waitFor(() => Boolean(findBtn('Replace existing') && !findBtn('Replace existing')!.disabled), 'import preview renders');
+      click(findBtn('Replace existing')!);
+      await waitFor(() => !(document.body.textContent?.includes('Import preview') ?? false) && getToasts().some((t) => t.type === 'error'), 'active replace partial switch emits error toast and closes preview');
+      assert.equal(getToasts().some((t) => t.type === 'success'), false, 'partial active replace suppresses success toast');
+      clearToasts();
+      await waitFor(() => Boolean(findBtn('New profile') && !findBtn('New profile')!.disabled), 'New profile button ready');
+      click(findBtn('New profile')!);
+      await waitFor(() => document.querySelector<HTMLInputElement>('input[placeholder="Empty workspace"]') !== null, 'empty profile input renders');
+      act(() => { setFieldValue(document.querySelector<HTMLInputElement>('input[placeholder="Empty workspace"]')!, 'Partial Empty'); });
+      click([...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Create')!);
+      await waitFor(() => getToasts().some((t) => t.type === 'error'), 'empty create partial switch emits error toast');
+      assert.equal(getToasts().some((t) => t.type === 'success'), false, 'partial empty create suppresses success toast');
+      clearToasts();
     } finally {
       useViewerStore.setState({ savedLenses: prevLenses });
       cleanup();
@@ -627,11 +508,11 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     let onFlavorListener: (() => void) | undefined;
     raceHost.flavors.onChange = (cb) => { onFlavorListener = cb; return () => { onFlavorListener = undefined; }; };
     raceHost.flavors.getActive = () => (++callCount === 1 ? new Promise<Flavor | undefined>((r) => { resolveFirst = r; }) : Promise.resolve(profB));
-    const panelUi = render(<ExtensionHostContext.Provider value={raceHost}><PrivacyPanel /></ExtensionHostContext.Provider>);
+    const panelUi = renderHost(raceHost, <PrivacyPanel />);
     act(() => { onFlavorListener?.(); });
     const getTa = () => panelUi.querySelector<HTMLTextAreaElement>('textarea');
     await waitFor(() => getTa()?.value === 'B text', 'Profile B refresh loads');
-    act(() => { setTaValue(getTa()!, 'Dirty B edit'); });
+    act(() => { setFieldValue(getTa()!, 'Dirty B edit'); });
     await act(async () => { resolveFirst(profA); await Promise.resolve(); });
     await settle();
     assert.equal(getTa()?.value, 'Dirty B edit', 'late Profile A resolution cannot overwrite Profile B dirty draft');
@@ -640,26 +521,73 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     const saveHost = createTestHost();
     let activeSaveFlavor = profA;
     let onSaveChange: (() => void) | undefined;
-    let resolvePut: (() => void) | undefined;
+    const putOrder: string[] = [];
+    const pendingPuts: Array<{ draft: string; resolve: () => void }> = [];
     saveHost.flavors.onChange = (cb) => { onSaveChange = cb; return () => { onSaveChange = undefined; }; };
     saveHost.flavors.getActive = async () => activeSaveFlavor;
-    saveHost.flavors.put = () => new Promise<void>((r) => { resolvePut = r; });
-    const saveUi = render(<ExtensionHostContext.Provider value={saveHost}><PrivacyPanel /></ExtensionHostContext.Provider>);
+    saveHost.flavors.put = (flv) => new Promise<void>((resolve) => {
+      const draft = flv.promptOverlay?.content ?? '';
+      putOrder.push(draft);
+      pendingPuts.push({ draft, resolve });
+    });
+    const saveUi = renderHost(saveHost, <PrivacyPanel />);
     const getSaveTa = () => saveUi.querySelector<HTMLTextAreaElement>('textarea');
     const getSaveBtn = () => [...saveUi.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save overlay'));
     await waitFor(() => getSaveTa()?.value === 'A text', 'Profile A loads before in-flight save');
-    act(() => { setTaValue(getSaveTa()!, 'Pending A save'); });
+    act(() => { setFieldValue(getSaveTa()!, 'Pending A isolate'); });
     act(() => { click(getSaveBtn()!); });
-    await waitFor(() => resolvePut !== undefined, 'Profile A save enters flight');
+    await waitFor(() => pendingPuts.length === 1, 'Profile A save enters flight');
     activeSaveFlavor = profB;
     act(() => { onSaveChange?.(); });
     await waitFor(() => getSaveTa()?.value === 'B text', 'switches to Profile B while Profile A save is pending');
-    act(() => { setTaValue(getSaveTa()!, 'Dirty B edit'); });
+    act(() => { setFieldValue(getSaveTa()!, 'Dirty B edit'); });
     assert.equal(getSaveBtn()?.disabled, false, 'Profile B save button stays enabled while dirty');
-    await act(async () => { resolvePut?.(); await Promise.resolve(); });
+    await act(async () => { pendingPuts.shift()!.resolve(); await Promise.resolve(); });
     await settle();
     assert.equal(getSaveTa()?.value, 'Dirty B edit', 'stale Profile A save cannot overwrite Profile B draft');
     assert.equal(getSaveBtn()?.disabled, false, 'stale Profile A save cannot clear Profile B dirty flag');
+    activeSaveFlavor = profA;
+    act(() => { onSaveChange?.(); });
+    await waitFor(() => getSaveTa()?.value === 'A text', 'returns to Profile A');
+    act(() => { setFieldValue(getSaveTa()!, 'Pending A v1'); });
+    act(() => { click(getSaveBtn()!); });
+    await waitFor(() => pendingPuts.length === 1 && pendingPuts[0].draft === 'Pending A v1', 'Save 1 enters flight');
+    activeSaveFlavor = profB; act(() => { onSaveChange?.(); });
+    await waitFor(() => getSaveTa()?.value === 'B text', 'brief switch to B');
+    activeSaveFlavor = profA; act(() => { onSaveChange?.(); });
+    await waitFor(() => getSaveTa()?.value === 'A text', 'switch back to A while Save 1 is still pending');
+    act(() => { setFieldValue(getSaveTa()!, 'Newer A v2'); });
+    act(() => { click(getSaveBtn()!); });
+    await settle();
+    assert.deepEqual(putOrder, ['Pending A isolate', 'Pending A v1'], 'Save 2 waits for pending Save 1 on the same flavor');
+    await act(async () => { pendingPuts.shift()!.resolve(); await Promise.resolve(); });
+    await waitFor(() => pendingPuts.length === 1 && pendingPuts[0].draft === 'Newer A v2', 'Save 2 starts only after Save 1 commits');
+    await act(async () => { pendingPuts.shift()!.resolve(); await Promise.resolve(); });
+    await waitFor(() => getSaveBtn()?.disabled === true, 'Save 2 finishes cleanly');
+    assert.equal(getSaveTa()?.value, 'Newer A v2');
+    assert.deepEqual(putOrder, ['Pending A isolate', 'Pending A v1', 'Newer A v2']);
     cleanup();
+
+    const svcWrites: string[] = [];
+    let releasePut!: () => void;
+    const svc = new FlavorService({
+      storage: {
+        putFlavor: async (flv, reason) => {
+          svcWrites.push(`start:${reason}`);
+          if (reason === 'first') await new Promise<void>((r) => { releasePut = r; });
+          svcWrites.push(`end:${reason}:${flv.name}`);
+        },
+        getFlavor: async () => undefined, listFlavors: async () => [], deleteFlavor: async () => {},
+        getActiveId: async () => undefined, setActiveId: async () => {}, listSnapshots: async () => [], restoreSnapshot: async () => undefined, clear: async () => {},
+      } satisfies FlavorStorage,
+    });
+    const firstOp = svc.put(makeFlavor(DEFAULT_FLAVOR_ID, 'First'), 'first');
+    await waitFor(() => typeof releasePut === 'function', 'FlavorService first write starts');
+    const resetOp = svc.resetToDefaults();
+    await settle();
+    assert.deepEqual(svcWrites, ['start:first'], 'FlavorService resetToDefaults queues behind prior put on same flavor id');
+    releasePut();
+    await Promise.all([firstOp, resetOp]);
+    assert.deepEqual(svcWrites, ['start:first', 'end:first:First', 'start:reset to defaults', 'end:reset to defaults:Default']);
   });
 });

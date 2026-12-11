@@ -68,8 +68,23 @@ async function withQuotaGuard<T>(operation: string, fn: () => Promise<T>): Promi
   }
 }
 
+const keyedQueues = new WeakMap<object, Map<string, Promise<void>>>();
+
+export function serializeByKey<T>(scope: object, key: string, op: () => Promise<T>): Promise<T> {
+  const queues = keyedQueues.get(scope) ?? new Map<string, Promise<void>>();
+  if (!keyedQueues.has(scope)) keyedQueues.set(scope, queues);
+  const prev = queues.get(key) ?? Promise.resolve();
+  const next = prev.then(op, op);
+  const tail = next.then(() => {}, () => {});
+  queues.set(key, tail);
+  void tail.finally(() => { if (queues.get(key) === tail) queues.delete(key); });
+  return next;
+}
+
 export class IdbFlavorStorage implements FlavorStorage {
-  async putFlavor(flavor: Flavor, reason?: string): Promise<void> {
+  putFlavor(flavor: Flavor, reason?: string): Promise<void> { return serializeByKey(this, flavor.id, () => this.writeFlavor(flavor, reason)); }
+
+  private async writeFlavor(flavor: Flavor, reason?: string): Promise<void> {
     const previous = await this.getFlavor(flavor.id);
     if (previous) {
       await withQuotaGuard(`snapshotting flavor "${flavor.id}"`, () => this.recordSnapshot(previous, reason));
@@ -99,7 +114,9 @@ export class IdbFlavorStorage implements FlavorStorage {
     });
   }
 
-  async deleteFlavor(id: string): Promise<void> {
+  deleteFlavor(id: string): Promise<void> { return serializeByKey(this, id, () => this.removeFlavor(id)); }
+
+  private async removeFlavor(id: string): Promise<void> {
     // Drop the flavor itself + cascade its snapshots.
     const tx = await beginTransaction([STORE_FLAVORS, STORE_SNAPS], 'readwrite');
     tx.objectStore(STORE_FLAVORS).delete(id);

@@ -29,7 +29,7 @@ import {
   type FlavorSwitchResult,
   type UnpackedFlavor,
 } from '@ifc-lite/extensions';
-import { IdbFlavorStorage } from './idb-flavor-storage.js';
+import { IdbFlavorStorage, serializeByKey } from './idb-flavor-storage.js';
 import {
   DEFAULT_FLAVOR_DESCRIPTION,
   DEFAULT_FLAVOR_NAME,
@@ -76,12 +76,12 @@ export class FlavorService {
   }
 
   async put(flavor: Flavor, reason?: string): Promise<void> {
-    await this.storage.putFlavor(flavor, reason);
+    await serializeByKey(this, flavor.id, () => this.storage.putFlavor(flavor, reason));
     this.emit();
   }
 
   async delete(id: string): Promise<void> {
-    await this.storage.deleteFlavor(id);
+    await serializeByKey(this, id, () => this.storage.deleteFlavor(id));
     this.emit();
   }
 
@@ -158,7 +158,7 @@ export class FlavorService {
       );
     }
     const flavor = validated.value;
-    await this.storage.putFlavor(flavor, 'imported');
+    await serializeByKey(this, flavor.id, () => this.storage.putFlavor(flavor, 'imported'));
     this.onLifecycle?.('import', flavor.id);
     this.emit();
     return flavor;
@@ -182,7 +182,7 @@ export class FlavorService {
       layout: { state: {} },
       settings: {},
     };
-    await this.storage.putFlavor(flavor, 'reset to defaults');
+    await serializeByKey(this, id, () => this.storage.putFlavor(flavor, 'reset to defaults'));
     // A refused pointer write that would have stored exactly what is stored
     // already changed nothing, so it must not fail the reset. Resetting when
     // the default flavor is already active — the common case, since the reset

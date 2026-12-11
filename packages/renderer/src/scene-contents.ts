@@ -85,6 +85,10 @@ export interface SceneInstancedPiece {
 }
 
 export interface SceneContents {
+  /** Current user placement, needed to compare received terrain in one render frame. */
+  getModelTranslation?(modelIndex: number): readonly [number, number, number];
+  /** Absolute user yaw; terrain clipping conservatively retains rotated alternatives. */
+  getModelRotation?(modelIndex: number): { angle: number; px: number; pz: number } | null;
   // ─── Streaming queue and GPU upload ──────────────────────────────────
   queueMeshes(meshes: MeshData[]): void;
   hasQueuedMeshes(): boolean;

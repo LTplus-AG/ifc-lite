@@ -4,9 +4,9 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext } from 'node:vm';
 import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass } from './reopen-benchmark-correctness.mjs';
-import { comparePngsInPage, measureWithColdPickCoordinate, performPick, readTimingsAndTrace } from './reopen-benchmark-probes.mjs';
+import { armObserver, comparePngsInPage, measureWithColdPickCoordinate, performPick, readTimingsAndTrace, waitForPickReady } from './reopen-benchmark-probes.mjs';
 import { parseArgs } from './reopen-benchmark.mjs';
 
 describe('reopen-benchmark CLI argument parser', () => {
@@ -71,9 +71,25 @@ function passingSample() {
 }
 
 function evaluateInPage(globals) {
-  return {
-    evaluate: (fn, arg) => runInNewContext(`(${fn})`, { crypto, TextEncoder, ...globals })(arg),
-  };
+  const context = createContext({ crypto, TextEncoder, ...globals });
+  return { evaluate: (fn, arg) => runInContext(`(${fn})`, context)(arg) };
+}
+
+function compareDecodedFrames(width, height, cold, reopen) {
+  const page = evaluateInPage({
+    atob, Blob,
+    createImageBitmap: async blob => ({
+      width, height, data: new Uint8Array(await blob.arrayBuffer())[0] === 0 ? cold : reopen,
+      close() {},
+    }),
+    OffscreenCanvas: class {
+      getContext() {
+        let data;
+        return { drawImage: image => { data = image.data; }, getImageData: () => ({ data }) };
+      }
+    },
+  });
+  return comparePngsInPage(page, Buffer.of(0), Buffer.of(1));
 }
 
 describe('reopen-benchmark correctness parity', () => {
@@ -83,6 +99,38 @@ describe('reopen-benchmark correctness parity', () => {
     assert.equal(evaluateSamplePass(sample, opts), true);
     sample.correctness.sampledGuidsChecked = 0;
     assert.equal(evaluateSamplePass(sample, opts), false);
+  });
+
+  it('#12981 requires OPFS only when the parsed viewer flags enable it', () => {
+    const sample = passingSample();
+    Object.assign(sample.reopen, { loadPath: 'wasm', cacheTier: 'none', snapshotAdopted: false });
+    const passes = query => evaluateSamplePass(sample, { query, maxPixelDiffPct: 0, offline: false });
+    for (const query of ['perf.opfsCache=0', 'perf.opfsCache=%30', '?perf.opfsCache=%20FALSE%20', 'perf.opfsCache=off',
+      'perf.sceneSnapshot=false', 'perf.sceneSnapshot=0.0', 'perf.sceneSnapshot=off']) assert.equal(passes(query), true, query);
+    for (const query of ['', 'note=perf.opfsCache=0', 'opfsCache=0', 'perf.opfsCache=0.0', 'perf.opfsCache=1&perf.opfsCache=0',
+      'perf.sceneSnapshot=true', 'perf.sceneSnapshot=1.0', 'perf.sceneSnapshot=%5B']) assert.equal(passes(query), false, query);
+  });
+
+  it('#12981 rejects missing property queries and accepts a real empty property-set result', async () => {
+    const ds = { entities: { count: 1, expressId: [20], globalId: [1] }, strings: new Map([[1, 'wall']]) };
+    const page = evaluateInPage({ __ifc_lite_viewer_store__: { getState: () => ({ ifcDataStore: ds }) } });
+    await assert.rejects(collectCorrectnessDigest(page), /getProperties/);
+    ds.getProperties = () => [];
+    assert.equal((await collectCorrectnessDigest(page)).sampledGuids.length, 1);
+    await assert.rejects(collectCorrectnessDigest(page, ['missing']), /No property query ran/);
+    await assert.rejects(collectCorrectnessDigest(page, []), /No property query ran/);
+  });
+
+  it('#12981 rejects alpha-only changes under exact pixel identity', async () => {
+    const diff = await compareDecodedFrames(2, 1,
+      new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255]),
+      new Uint8ClampedArray([0, 0, 0, 254, 0, 0, 0, 255]));
+    const sample = passingSample();
+    sample.correctness.pixelDiffCount = diff.diffPixels;
+    sample.correctness.pixelDiffPct = diff.diffPct;
+    assert.equal(diff.diffPixels, 1);
+    assert.equal(diff.diffPct, 50);
+    assert.equal(evaluateSamplePass(sample, { query: '', maxPixelDiffPct: 0, offline: false }), false);
   });
 
   it('#12981 samples a populated property set even on the last of 120 GUIDs', async () => {
@@ -110,20 +158,7 @@ describe('reopen-benchmark correctness parity', () => {
     const cold = new Uint8ClampedArray(width * height * 4);
     const reopen = cold.slice();
     for (let i = 0; i < 40; i++) reopen[i * 4] = 1;
-    const page = evaluateInPage({
-      atob, Blob,
-      createImageBitmap: async blob => ({
-        width, height, data: new Uint8Array(await blob.arrayBuffer())[0] === 0 ? cold : reopen,
-        close() {},
-      }),
-      OffscreenCanvas: class {
-        getContext() {
-          let data;
-          return { drawImage: image => { data = image.data; }, getImageData: () => ({ data }) };
-        }
-      },
-    });
-    const diff = await comparePngsInPage(page, Buffer.of(0), Buffer.of(1));
+    const diff = await compareDecodedFrames(width, height, cold, reopen);
     const sample = passingSample();
     sample.correctness.pixelDiffCount = diff.diffPixels;
     sample.correctness.pixelDiffPct = diff.diffPct;
@@ -133,6 +168,25 @@ describe('reopen-benchmark correctness parity', () => {
     assert.equal(evaluateSamplePass(sample, { ...opts, maxPixelDiffPct: 0.001 }), false);
     assert.equal(evaluateSamplePass(sample, { ...opts, maxPixelDiffPct: 0.005 }), true);
   });
+});
+
+it('#12981 the timed property probe reports a missing API without throwing into the viewer store', async () => {
+  for (const subscribeFirst of [true, false]) {
+    const state = { ifcDataStore: null };
+    let listener, trace;
+    const page = evaluateInPage({
+      __ifc_lite_viewer_store__: { getState: () => state, subscribe: callback => { listener = callback; } },
+      __IFC_LITE_LOAD_TRACE__: { latest: () => trace },
+      document: { getElementById: () => null },
+      performance: { now: () => 100 },
+    });
+    page.waitForFunction = async fn => page.evaluate(fn);
+    await armObserver(page);
+    trace = { loadId: 'model', spans: [] };
+    state.ifcDataStore = { entities: { count: 1, expressId: [20] }, spatialHierarchy: { project: {} } };
+    if (subscribeFirst) assert.doesNotThrow(() => listener(state));
+    await assert.rejects(waitForPickReady(page, 100), /Missing getProperties for the timed property query/);
+  }
 });
 
 it('#12981 retries a missed cold coordinate from a fresh start and measures both opens at the next coordinate', async () => {

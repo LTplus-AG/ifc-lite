@@ -14,7 +14,7 @@
  * 4. Modifying file bytes invalidates the cached snapshot and reparses cleanly.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -77,6 +77,18 @@ async function openAndWaitComplete(page: Page, filePath: string, { hideSymbolic 
     return Boolean(load && load.loadId !== previous && load.end !== null && s && !s.loading && !s.geometryStreamingActive && !pending && s.ifcDataStore && frame && frame.timestamp >= load.start
       && ((frame.drawCalls ?? 0) > 0 || (frame.batchesDrawn ?? 0) > 0));
   }, prev, { timeout: LOAD_TIMEOUT_MS, polling: 100 });
+}
+
+async function observeFileIdentity(page: Page) {
+  const input = page.locator('#file-input-open');
+  await input.evaluate(element => {
+    if (!(element instanceof HTMLInputElement)) throw new Error('Missing IFC file input');
+    element.addEventListener('change', () => {
+      const file = element.files?.[0];
+      if (file) element.dataset.fixtureIdentity = JSON.stringify([file.name, file.size, file.lastModified]);
+    }, { capture: true, once: true });
+  });
+  return () => input.getAttribute('data-fixture-identity');
 }
 
 async function waitForOpfsWrite(page: Page): Promise<Record<string, unknown> | undefined> {
@@ -143,11 +155,17 @@ test.describe('OPFS instant reopen and offline app shell', () => {
     try {
       const originalBytes = readFileSync(join(process.cwd(), FZK_FIXTURE));
       writeFileSync(tempIfc, originalBytes);
+      // Use a whole-second stamp so restoring it is exact on disk and in File.
+      const stamp = new Date('2025-01-01T00:00:00Z');
+      utimesSync(tempIfc, stamp, stamp);
 
       // 1. Cold open + OPFS write
       const coldPage = await context.newPage();
       await coldPage.goto('/?perfTrace=1');
+      const readColdIdentity = await observeFileIdentity(coldPage);
       await openAndWaitComplete(coldPage, tempIfc);
+      const coldIdentity = await readColdIdentity();
+      expect(coldIdentity).toBe(JSON.stringify(['AC20-FZK-Haus-e2e.ifc', originalBytes.length, stamp.getTime()]));
       const coldPick = await pickOnCanvas(coldPage);
       const writeAttrs = await waitForOpfsWrite(coldPage);
       expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
@@ -214,13 +232,21 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       await context.setOffline(false);
       await warmPage.close();
 
-      // 4. Modify file header bytes -> invalidates OPFS cache and reparses cleanly
-      const modified = originalBytes.toString('utf8').replace('FZK-Haus', 'FZK-Edit');
-      expect(modified).not.toBe(originalBytes.toString('utf8'));
-      writeFileSync(tempIfc, modified, 'utf8');
+      // 4. Change only header bytes and verify a fresh parse with the same file identity.
+      const headerOffset = originalBytes.indexOf('FZK-Haus');
+      expect(headerOffset).toBeGreaterThanOrEqual(0);
+      expect(headerOffset + 'FZK-Haus'.length).toBeLessThanOrEqual(4096);
+      const modified = Buffer.from(originalBytes);
+      modified.write('FZK-Edit', headerOffset, 'ascii');
+      expect(modified.equals(originalBytes)).toBe(false);
+      writeFileSync(tempIfc, modified);
+      utimesSync(tempIfc, stamp, stamp);
+      expect(statSync(tempIfc)).toMatchObject({ atime: stamp, mtime: stamp, size: originalBytes.length });
       const editedPage = await context.newPage();
       await editedPage.goto('/?perfTrace=1');
+      const readEditedIdentity = await observeFileIdentity(editedPage);
       await openAndWaitComplete(editedPage, tempIfc);
+      expect(await readEditedIdentity()).toBe(coldIdentity);
       const editedDigest = await readDigest(editedPage);
       expect(editedDigest.loadPath).toBe('wasm');
       await editedPage.close();

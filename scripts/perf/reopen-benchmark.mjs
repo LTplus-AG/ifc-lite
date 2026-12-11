@@ -28,7 +28,7 @@ import {
   waitForPickReady,
   waitShell,
 } from './reopen-benchmark-probes.mjs';
-import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass } from './reopen-benchmark-correctness.mjs';
+import { collectCorrectnessDigest, compareCorrectness, evaluateSamplePass, sceneSnapshotsExpected } from './reopen-benchmark-correctness.mjs';
 
 const require = createRequire(import.meta.url);
 const loadChromium = () => require('@playwright/test').chromium;
@@ -124,7 +124,7 @@ async function startServer(getRoot, port) {
 
 async function waitForBackgroundCacheWrites(page, timeoutMs) {
   const start = Date.now();
-  const info = await page.waitForFunction(() => {
+  const info = await page.waitForFunction((expectSnap) => {
     const load = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
     if (!load || load.end === null) return null;
     const cw = load.spans.find((s) => s.name === 'cache.write');
@@ -138,7 +138,6 @@ async function waitForBackgroundCacheWrites(page, timeoutMs) {
     }
     if (!cw && !sw) return null;
     const cwDone = !cw || cw.end !== null;
-    const expectSnap = !window.location.search.includes('perf.sceneSnapshot=0');
     const swDone = sw ? sw.end !== null : (!expectSnap || sinceEnd >= 10_000);
     if (cwDone && swDone) {
       return {
@@ -151,7 +150,7 @@ async function waitForBackgroundCacheWrites(page, timeoutMs) {
       };
     }
     return null;
-  }, null, { timeout: Math.min(timeoutMs, 120_000), polling: 200 }).then((h) => h.jsonValue(), () => ({ settled: false, timedOut: true }));
+  }, sceneSnapshotsExpected(new URL(page.url()).searchParams), { timeout: Math.min(timeoutMs, 120_000), polling: 200 }).then((h) => h.jsonValue(), () => ({ settled: false, timedOut: true }));
   if (info.settled && info.tier !== 'none' && info.writeMs === null) {
     await page.waitForTimeout(1500);
     return page.evaluate(() => {
@@ -195,7 +194,7 @@ async function probeWebGpuAdapter(page) {
 async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, timeoutMs }, fraction) {
   const cdpUrl = process.env.IFC_GPU_CDP_URL ?? null;
   const profileDir = cdpUrl ? null : mkdtempSync('/tmp/ifc-reopen-bench-');
-  const url = `${baseUrl}/?perfTrace=1${query ? `&${query}` : ''}`;
+  const url = `${baseUrl}/?perfTrace=1&${new URLSearchParams(query)}`;
   let browser = null;
   let context = null;
   let page = null;

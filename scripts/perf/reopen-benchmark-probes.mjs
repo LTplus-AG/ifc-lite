@@ -77,22 +77,29 @@ export async function armObserver(page, { sampleEntityId = null } = {}) {
         && trace.spans.some((sp) => (sp.name === 'geometry.firstAppend' || sp.name === 'scene.snapshotAdopted') && sp.end !== null);
       return Boolean(hasFirstAppend || (s.geometryResult?.meshes?.length ?? 0) > 0);
     };
-    const tryPropQuery = (ds) => {
-      let id = obs.propertySampleId;
-      if (id === null) {
-        const count = ds.entities.count;
-        const step = Math.max(1, Math.floor(count / 200));
-        for (let i = 0; i < count; i += step) {
-          const eid = ds.entities.expressId[i];
-          const psets = ds.getProperties?.(eid);
-          if (psets && psets.length > 0) { id = eid; break; }
+    obs.tryPropQuery = (ds) => {
+      try {
+        if (typeof ds.getProperties !== 'function') throw new Error('Missing getProperties for the timed property query');
+        let id = obs.propertySampleId;
+        if (id === null) {
+          const count = ds.entities.count;
+          const step = Math.max(1, Math.floor(count / 200));
+          for (let i = 0; i < count; i += step) {
+            const eid = ds.entities.expressId[i];
+            if (ds.getProperties(eid).length > 0) { id = eid; break; }
+          }
+          id ??= ds.entities.expressId[0];
+          obs.propertySampleId = id;
         }
-        if (id === null && count > 0) id = ds.entities.expressId[0];
-        obs.propertySampleId = id;
+        if (!Number.isInteger(id)) throw new Error('No entity ID for the timed property query');
+        const sets = ds.getProperties(id);
+        if (!Array.isArray(sets)) throw new Error('The timed property query did not return a property-set array');
+        obs.propertyQueryCount = sets.length;
+        obs.propertyQueryAt = performance.now();
+      } catch (error) {
+        // The store subscription must not throw back into the model loader.
+        obs.propertyQueryError = error instanceof Error ? error.message : String(error);
       }
-      const psets = id !== null ? (ds.getProperties?.(id) ?? []) : [];
-      obs.propertyQueryCount = psets.length;
-      obs.propertyQueryAt = performance.now();
     };
     const inspect = (s) => {
       const trace = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
@@ -100,7 +107,7 @@ export async function armObserver(page, { sampleEntityId = null } = {}) {
       const ds = s.ifcDataStore;
       if (obs.storeReadyAt === null && loadStarted && ds && ds !== prevStoreRef && ds.entities?.count > 0 && ds.spatialHierarchy?.project) {
         obs.storeReadyAt = performance.now();
-        tryPropQuery(ds);
+        obs.tryPropQuery(ds);
       }
       if (obs.pickUnblockedAt === null && loadStarted && obs.storeReadyAt !== null && hasModelGeometry(s) && isPickUnblocked(s)) {
         const settledHook = globalThis.__ifc_lite_scene_settled__;
@@ -134,21 +141,9 @@ export async function waitForPickReady(page, timeoutMs) {
     const ds = s.ifcDataStore;
     if (obs.storeReadyAt === null && ds && ds.entities?.count > 0 && ds.spatialHierarchy?.project) {
       obs.storeReadyAt = performance.now();
-      let id = obs.propertySampleId;
-      if (id === null) {
-        const count = ds.entities.count;
-        const step = Math.max(1, Math.floor(count / 200));
-        for (let i = 0; i < count; i += step) {
-          const eid = ds.entities.expressId[i];
-          const psets = ds.getProperties?.(eid);
-          if (psets && psets.length > 0) { id = eid; break; }
-        }
-        if (id === null && count > 0) id = ds.entities.expressId[0];
-        obs.propertySampleId = id;
-      }
-      obs.propertyQueryCount = id !== null ? (ds.getProperties?.(id) ?? []).length : 0;
-      obs.propertyQueryAt = performance.now();
+      obs.tryPropQuery(ds);
     }
+    if (obs.propertyQueryError) throw new Error(obs.propertyQueryError);
     const streaming = s.geometryStreamingActive || [...(s.models?.values?.() ?? [])].some((m) => m.geometryRestorePending)
       || (s.loading && ([...(s.models?.values?.() ?? [])].some((m) => m.loadState === 'streaming-geometry') || (s.progress !== null && s.progress.percent < 100)));
     const firstVis = trace.spans.some((sp) => (sp.name === 'geometry.firstVisible' || sp.name === 'scene.snapshotAdopted') && sp.end !== null);
@@ -157,7 +152,7 @@ export async function waitForPickReady(page, timeoutMs) {
     const origin = obs.originAt ?? obs.armAt;
     const drew = Boolean(frame && frame.timestamp >= origin && ((frame.drawCalls ?? 0) > 0 || (frame.batchesDrawn ?? 0) > 0 || (frame.instancedDrawn ?? 0) > 0));
     const sceneOk = typeof settledHook === 'function' && settledHook() && drew;
-    if (obs.storeReadyAt !== null && firstVis && !streaming && sceneOk) {
+    if (obs.propertyQueryAt !== null && firstVis && !streaming && sceneOk) {
       obs.pickUnblockedAt ??= performance.now();
       return true;
     }
@@ -307,17 +302,20 @@ export async function comparePngsInPage(page, pngA, pngB) {
     if (a.width !== b.width || a.height !== b.height) return { sizeMismatch: true, diffPixels: Infinity, diffPct: 100, meanAbsDiff: 255 };
     const pixels = a.width * a.height;
     let diffPixels = 0;
-    let sumAbs = 0;
+    let sumAbs = 0, sumAlpha = 0;
     for (let i = 0; i < a.data.length; i += 4) {
       const d = Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]);
-      if (d > 0) diffPixels++;
+      const alpha = Math.abs(a.data[i + 3] - b.data[i + 3]);
+      if (d > 0 || alpha > 0) diffPixels++;
       sumAbs += d / 3;
+      sumAlpha += alpha;
     }
     return {
       sizeMismatch: false,
       diffPixels,
       diffPct: (diffPixels * 100) / pixels,
-      meanAbsDiff: Math.round((sumAbs / pixels) * 100) / 100,
+      // Keep the RGB error budget and apply it independently to alpha.
+      meanAbsDiff: Math.round((Math.max(sumAbs, sumAlpha) / pixels) * 100) / 100,
     };
   }, [pngA.toString('base64'), pngB.toString('base64')]);
 }

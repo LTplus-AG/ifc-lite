@@ -7,6 +7,7 @@ export async function collectCorrectnessDigest(page, sampleGlobalIds = null) {
     const s = globalThis.__ifc_lite_viewer_store__.getState();
     const ds = s.ifcDataStore;
     if (!ds) throw new Error('Missing ifcDataStore for correctness check');
+    if (typeof ds.getProperties !== 'function') throw new Error('Missing getProperties for correctness check');
     const hash = async value => {
       const bytes = new TextEncoder().encode(JSON.stringify(value));
       const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -22,22 +23,26 @@ export async function collectCorrectnessDigest(page, sampleGlobalIds = null) {
     if (!guids) {
       guids = [];
       for (const [guid, eid] of guidToId) {
-        const psets = ds.getProperties?.(eid) ?? [];
+        const psets = ds.getProperties(eid);
         if (psets.length > 0) guids.push(guid);
         if (guids.length === 20) break;
       }
       if (guids.length === 0) guids = [...guidToId.keys()].slice(0, 20);
     }
+    let queried = false;
     const propHashes = Object.fromEntries(await Promise.all(guids.map(async guid => {
       const id = guidToId.get(guid);
       if (id === undefined) return [guid, 'MISSING_ENTITY'];
-      const psets = (ds.getProperties?.(id) ?? []).map(ps => JSON.stringify([
+      const sets = ds.getProperties(id);
+      queried = true;
+      const psets = sets.map(ps => JSON.stringify([
         ps.name, ps.globalId, ps.predefined, (ps.properties ?? []).map(p => JSON.stringify([
           p.name, p.type, p.dataType, p.dataTypeMixed, p.structure, p.value, p.values, p.unit, p.unitSiScale, p.unitSiOffset,
         ])).sort(),
       ])).sort();
       return [guid, await hash(psets)];
     })));
+    if (!queried) throw new Error('No property query ran for the sampled GUIDs');
     const sh = ds.spatialHierarchy;
     const mapEntries = map => [...(map ?? [])].sort(([a], [b]) => a - b);
     const ids = values => [...values].sort((a, b) => a - b);
@@ -83,9 +88,24 @@ export function compareCorrectness({
   };
 }
 
+export function sceneSnapshotsExpected(params) {
+  const value = params.get('perf.sceneSnapshot')?.trim();
+  // Match the viewer's global-backed flag reader and snapshotsEnabled.
+  if (value === undefined || value === 'true' || Number(value) === 1) return true;
+  if (!value.startsWith('{') && !value.startsWith('[')) return false;
+  try {
+    JSON.parse(value);
+    return false;
+  } catch {
+    return true; // The viewer ignores malformed JSON overrides.
+  }
+}
+
 export function evaluateSamplePass(sample, opts) {
   const c = sample.cold, w = sample.reopen, eq = sample.correctness;
-  const expectOpfsReopen = !opts.query.includes('opfsCache=0') && !opts.query.includes('perf.sceneSnapshot=0');
+  const params = new URLSearchParams(opts.query);
+  const opfs = params.get('perf.opfsCache')?.trim().toLowerCase();
+  const expectOpfsReopen = !['0', 'false', 'off'].includes(opfs) && sceneSnapshotsExpected(params);
   const pixelOk = opts.maxPixelDiffPct === 0
     ? (eq.pixelDiffCount === 0 && eq.pixelDiffPct === 0)
     : (eq.pixelDiffPct <= opts.maxPixelDiffPct && eq.pixelMeanAbsDiff <= 0.05);

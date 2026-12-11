@@ -25,7 +25,6 @@
    373 rust/export/src/gltf.rs build_gltf
    190 rust/export/src/gltf.rs export_gltf_streaming_impl
    619 rust/export/src/gltf.rs plan_bounded_glb
-   159 rust/export/src/gltf.rs push_mesh_quantized
    158 rust/export/src/gltf.rs write_bounded_glb
    260 rust/export/src/merged/mod.rs export_merged_models
    259 rust/processing/src/data_model/rows/mod.rs stream_rows

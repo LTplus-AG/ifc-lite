@@ -10,7 +10,7 @@
  * identical to the TS engine's (the differential test pins this).
  */
 
-import initWasm, { ClashSession, type InitInput } from '@ifc-lite/wasm';
+import initWasm, { ClashChunkWorker, type InitInput } from '@ifc-lite/wasm';
 import { createLifetime } from '@ifc-lite/wasm-lifecycle';
 import { runClash } from '../engine-ts/orchestrator.js';
 import type { ClashEngine } from '../engine-ts/index.js';
@@ -44,8 +44,13 @@ export class WasmClashEngine implements ClashEngine {
     settings: ClashSettings = {},
   ): Promise<ClashResult> {
     await initClashWasm();
-    const session = new ClashSession();
-    return runClash(elements, rules, settings, new WasmKernel(session));
+    const worker = new ClashChunkWorker(48 * 1024 * 1024);
+    const kernel = new WasmKernel(worker);
+    try {
+      return await runClash(elements, rules, settings, kernel);
+    } finally {
+      kernel.dispose();
+    }
   }
 }
 

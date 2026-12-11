@@ -15,7 +15,10 @@
  * returns the id — so nothing here needs the creator's private state.
  */
 
-import type { WorkCalendarParams, WorkTimeParams, RecurrencePatternParams, TaskParams, WorkScheduleParams } from './types.js';
+import type {
+  WorkCalendarParams, WorkTimeParams, RecurrencePatternParams, TaskParams,
+  WorkScheduleParams, SequenceParams,
+} from './types.js';
 import { esc, optStr, optEnum, optBool, optReal, optInt, refList, intList } from './ifc-creator-math.js';
 
 /** Allocate an express id, emit `#id=TYPE(attrs);`, and return the id. */
@@ -177,4 +180,136 @@ export function workControlAttrs(params: WorkScheduleParams, globalId: string, o
 /** The error for scheduling data IFC2X3 cannot represent with these writers. */
 export function ifc2x3Unsupported(op: string, what: string): Error {
   return new Error(`${op}: ${what} are not supported for IFC2X3. Create the model as IFC4 or IFC4X3.`);
+}
+
+export interface SchedulingContext {
+  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3';
+  ownerRef: string;
+  allocId: () => number;
+  line: (id: number, type: string, attrs: string) => void;
+  emit: EmitEntity;
+  newGlobalId: () => string;
+  ifc4Only: (value: string) => string;
+}
+
+/** Emit an IfcTask (plus optional IfcTaskTime when scheduling fields are supplied). */
+export function emitTask(params: TaskParams, ctx: SchedulingContext): number {
+  const hasTaskTime =
+    params.ScheduleStart !== undefined ||
+    params.ScheduleFinish !== undefined ||
+    params.ScheduleDuration !== undefined ||
+    params.ActualStart !== undefined ||
+    params.ActualFinish !== undefined ||
+    params.ActualDuration !== undefined ||
+    params.EarlyStart !== undefined ||
+    params.EarlyFinish !== undefined ||
+    params.LateStart !== undefined ||
+    params.LateFinish !== undefined ||
+    params.FreeFloat !== undefined ||
+    params.TotalFloat !== undefined ||
+    params.RemainingTime !== undefined ||
+    params.StatusTime !== undefined ||
+    params.IsCritical !== undefined ||
+    params.DurationType !== undefined ||
+    params.Completion !== undefined;
+
+  if (ctx.schema === 'IFC2X3' && (hasTaskTime || params.LongDescription !== undefined || params.PredefinedType !== undefined)) {
+    throw ifc2x3Unsupported('addIfcTask', 'task times, LongDescription and PredefinedType');
+  }
+  const taskTimeId = hasTaskTime ? emitTaskTime(params, ctx.emit) : 0;
+  const globalId = ctx.newGlobalId();
+  const name = params.Name;
+  const desc = optStr(params.Description);
+  const objType = optStr(params.ObjectType);
+  const ident = optStr(params.Identification);
+  const longDesc = optStr(params.LongDescription);
+  const status = optStr(params.Status);
+  const workMethod = optStr(params.WorkMethod);
+  const isMile = params.IsMilestone === true ? '.T.' : '.F.';
+  const priority = params.Priority !== undefined ? String(params.Priority | 0) : '$';
+  const taskTimeRef = taskTimeId > 0 ? `#${taskTimeId}` : '$';
+  const predef = optEnum(params.PredefinedType);
+
+  return ctx.emit(
+    'IFCTASK',
+    ctx.schema === 'IFC2X3'
+      ? `'${globalId}',${ctx.ownerRef},'${esc(name)}',${desc},${objType},'${esc(params.Identification ?? name)}',${status},${workMethod},${isMile},${priority}`
+      : `'${globalId}',${ctx.ownerRef},'${esc(name)}',${desc},${objType},${ident},${longDesc},${status},${workMethod},${isMile},${priority},${taskTimeRef},${predef}`,
+  );
+}
+
+/** Emit an IfcRelSequence (and optional IfcLagTime) between two tasks. */
+export function emitRelSequence(
+  predecessorTaskId: number,
+  successorTaskId: number,
+  params: SequenceParams,
+  ctx: SchedulingContext,
+): number {
+  const relId = ctx.allocId();
+  const globalId = ctx.newGlobalId();
+  const seqType = optEnum(params.SequenceType ?? 'FINISH_START');
+  const userDef = optStr(params.UserDefinedSequenceType);
+
+  if (params.TimeLag !== undefined && ctx.schema === 'IFC2X3') {
+    throw ifc2x3Unsupported('addIfcRelSequence', 'TimeLag durations (IfcLagTime)');
+  }
+  let lagRef = ctx.schema === 'IFC2X3' ? '0.' : '$';
+  if (params.TimeLag !== undefined) {
+    const lagValue = `IFCDURATION('${esc(params.TimeLag)}')`;
+    const durType = optEnum(params.LagDurationType ?? 'WORKTIME');
+    const lagId = ctx.emit('IFCLAGTIME', `$,$,$,${lagValue},${durType}`);
+    lagRef = `#${lagId}`;
+  }
+
+  ctx.line(
+    relId,
+    'IFCRELSEQUENCE',
+    `'${globalId}',${ctx.ownerRef},$,$,#${predecessorTaskId},#${successorTaskId},${lagRef},${seqType}${ctx.ifc4Only(userDef)}`,
+  );
+  return relId;
+}
+
+/** Emit an IfcRelAssignsToControl. */
+export function emitRelAssignsToControl(
+  relatingControlId: number,
+  relatedObjectIds: number[],
+  ctx: Pick<SchedulingContext, 'emit' | 'newGlobalId' | 'ownerRef'>,
+): number {
+  if (relatedObjectIds.length === 0) throw new Error('addIfcRelAssignsToControl: relatedObjectIds is empty');
+  const globalId = ctx.newGlobalId();
+  const refs = relatedObjectIds.map(id => `#${id}`).join(',');
+  return ctx.emit(
+    'IFCRELASSIGNSTOCONTROL',
+    `'${globalId}',${ctx.ownerRef},$,$,(${refs}),$,#${relatingControlId}`,
+  );
+}
+
+/** Emit an IfcRelAssignsToProcess. */
+export function emitRelAssignsToProcess(
+  relatingProcessId: number,
+  relatedObjectIds: number[],
+  ctx: Pick<SchedulingContext, 'emit' | 'newGlobalId' | 'ownerRef'>,
+): number {
+  if (relatedObjectIds.length === 0) throw new Error('addIfcRelAssignsToProcess: relatedObjectIds is empty');
+  const globalId = ctx.newGlobalId();
+  const refs = relatedObjectIds.map(id => `#${id}`).join(',');
+  return ctx.emit(
+    'IFCRELASSIGNSTOPROCESS',
+    `'${globalId}',${ctx.ownerRef},$,$,(${refs}),$,#${relatingProcessId},$`,
+  );
+}
+
+/** Emit an IfcRelNests. */
+export function emitRelNests(
+  relatingObjectId: number,
+  relatedObjectIds: number[],
+  ctx: Pick<SchedulingContext, 'emit' | 'newGlobalId' | 'ownerRef'>,
+): number {
+  if (relatedObjectIds.length === 0) throw new Error('addIfcRelNests: relatedObjectIds is empty');
+  const globalId = ctx.newGlobalId();
+  const refs = relatedObjectIds.map(id => `#${id}`).join(',');
+  return ctx.emit(
+    'IFCRELNESTS',
+    `'${globalId}',${ctx.ownerRef},$,$,#${relatingObjectId},(${refs})`,
+  );
 }

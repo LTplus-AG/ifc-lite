@@ -130,13 +130,13 @@ describe('unsupported and malformed input is reported, not dropped', () => {
     expect(res.tiles.map((t) => t.kind).sort()).toEqual(['cmpt', 'i3dm', 'pnts']);
   });
 
-  it('flags implicit tiling, required glTF extensions and external tileset cycles', async () => {
+  it('flags malformed implicit tiling, required glTF extensions and external tileset cycles', async () => {
     const meshopt = buildGlb({ asset: { version: '2.0' }, extensionsRequired: ['EXT_meshopt_compression'] });
     const fetch = mapFetch({
       [`${BASE}tileset.json`]: tileset({
         boundingVolume: { region: TILE_REGION }, geometricError: 1, refine: 'ADD',
         children: [
-          { ...leaf('{level}/{x}/{y}.glb'), implicitTiling: { subdivisionScheme: 'QUADTREE' } },
+          { ...leaf('{level}/{x}/{y}.glb'), implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 0, availableLevels: 1, subtrees: { uri: 's/{level}/{x}/{y}.subtree' } } },
           leaf('m.glb'),
           leaf('loop.json'),
         ],
@@ -147,7 +147,7 @@ describe('unsupported and malformed input is reported, not dropped', () => {
     const res = await readTilesetRegion({ url: `${BASE}tileset.json`, region: REGION, fetch });
     const messages = res.issues.map((i) => `${i.severity}: ${i.message}`);
     expect(messages).toEqual(expect.arrayContaining([
-      expect.stringMatching(/^unsupported: implicit tiling/),
+      expect.stringMatching(/^error: implicitTiling:/),
       'error: decode: glTF requires unsupported extension EXT_meshopt_compression',
       expect.stringMatching(/^error: external tileset cycle/),
     ]));

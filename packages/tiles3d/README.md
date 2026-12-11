@@ -137,3 +137,92 @@ pnpm --filter @ifc-lite/tiles3d smoke:live
 ## License
 
 MPL-2.0
+
+## Explicit-tree structural metadata
+
+The reader supports embedded-schema `EXT_structural_metadata` property tables
+joined by the first attribute-based `EXT_mesh_features` ID set on each primitive.
+Table IDs namespace feature rows; rows from different tables never collide.
+Numeric scalar/vector/matrix values, fixed/variable arrays, UTF-8 strings,
+boolean bits, unsigned 8/16/32/64-bit offsets, noData/default values and numeric
+normalization/scale/offset are decoded once in `ifc-lite-context` Rust. Integers
+outside JavaScript's exact range are reported as unsupported, never rounded.
+External schemas, ENUM, property textures/attributes, texture/implicit feature IDs
+and additional feature ID sets are explicitly unsupported. Such metadata reduces
+`complete` to false while preserving decoded geometry.
+
+Set `metadataIdentityProperty: 'gml_id'` for a source whose schema declares that
+building identifier. Surfaces with that same ID are grouped within a content;
+`sourceObjectId` retains the ID and `surfaces` retains every property-table row,
+its attributes and its triangle ranges. Differing surface properties do not
+become fabricated building properties. This does not deduplicate across tiles or
+resolve overlapping datasets.
+
+The default decoder is a separate lazy context WASM module, without the IFC
+runtime. The package build generates it when `wasm-pack` is available and copies
+it to `dist/metadata-wasm`. The invoked `prepublishOnly` lifecycle refuses publication unless the generated
+WASM, JS bindings and type declaration are present and the real decoder passes a
+small property-table smoke check. Wasm-free builds therefore remain possible
+without allowing a missing exported binary onto npm.
+WASM-free hosts can still typecheck/build the JS; if the binary is absent at
+runtime, metadata is explicitly unsupported and geometry remains usable. The
+options of the first metadata runtime initialization apply for that module's
+lifetime, including a cached initialization failure. A browser bundler can provide
+an explicit asset URL or bytes:
+
+```js
+import metadataWasmUrl from '@ifc-lite/tiles3d/context_metadata.wasm?url';
+const result = await readTilesetRegion({
+  url, region,
+  metadataIdentityProperty: 'gml_id',
+  metadataWasm: { url: metadataWasmUrl },
+});
+```
+
+A reviewed native/worker bridge can supply `decodeMetadata` using the same packed
+views/JSON contract. TypeScript transports bytes and joins rows; it does not
+implement a second property-table decoder. Bounds are aggregate: 64 tables,
+100,000 rows, 64 properties/class, 1,000,000 decoded values/cells, 32 MiB packed
+metadata buffers and 4 MiB metadata JSON. Source counts and offsets are checked
+before allocation. This slice adds no implicit quadtree/octree expansion;
+implicit-tiling sources still require a later bounded traversal implementation.
+
+`resolveContextCoverage(requestJson, wasmOptions?)` transports a bounded received-terrain
+coverage request to the shared Rust context WASM. It accepts WGS84 AOI bounds,
+an admitted surface/frame compatibility key, and ordered source certificates
+(`sourceId`, `compatibilityKey`, `state`, `regions`). Only complete compatible
+received regions produce replacement patches; null source IDs retain baseline.
+Catalogue extents and geometry bounding boxes are not coverage certificates.
+The planner refuses crossing-antimeridian bounds and exceeded work/region caps.
+The first metadata or coverage call initializes the shared runtime; use
+`wasmOptions.url` or `wasmOptions.bytes` when the default artifact URL is unsuitable.
+Missing runtime rejects, so callers retain baseline and report unavailable coverage.
+
+## Finite camera-window sessions
+
+`TilesetCameraSession` reuses traversal, ADD/REPLACE selection and the existing
+codecs across explicitly supplied camera regions. It shares cumulative request
+and byte limits, a bounded encoded LRU and persistent source IDs. A complete next
+query replaces atomically; incomplete queries retain the previous displayed set.
+A source-declared identity column is mandatory; duplicate or missing keys refuse
+adoption. IDs are never recycled during a session, including after eviction.
+
+```ts
+import { TilesetCameraSession } from '@ifc-lite/tiles3d';
+const session = new TilesetCameraSession({
+  url: 'https://example.org/tileset.json', identityProperty: 'gml_id',
+}, { replace(features) { console.log('adopted objects', features.length); } });
+try {
+  await session.update({ west: 7.4, south: 46.9, east: 7.41, north: 46.91 }, 10);
+} finally { session.dispose(); }
+```
+
+The sink must reserve its renderer/metadata allocations and adopt the whole set
+atomically or throw with the old set intact. Host GPU/codec heaps are not measured
+by this headless controller. Defaults cap encoded cache, resident binary geometry,
+identity count/bytes and updates; replacement staging has its own conservative
+vertex/index allowance. Superseded views abort and serialize before the next
+query, and disposal prevents stale adoption. `stats` reports network, cache,
+resident geometry and identity accounting. See the CLI `site-context --camera-trace`
+for a finite replay consumer. This API does not imply progressive per-child viewer
+streaming or globally stable IDs across source releases.

@@ -10,17 +10,15 @@
  * structure unification, and infrastructure deduplication.
  */
 
-import type { IfcDataStore, IfcSourceBytes, ProjectUnits } from '@ifc-lite/parser';
+import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import { asSourceBytes } from '@ifc-lite/parser';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { buildMergedHeader, finishMergedConversion, mergedEnums } from './merged-header.js';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { collectReferencedEntityIds, getVisibleEntityIds, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { collectStyleEntities, STYLE_RESCUE_TYPES } from './style-closure.js';
 import { collectGeoreferencingEntities } from './georef-closure.js';
 import { MergedUpgradePruning } from './schema-converter-unrooted-upgrade.js';
 import { convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
-import { classifyEntityTypeConversion } from './schema-conversion-loss-report.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { firstWrittenOwnerHistoryRef, Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
 import { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
@@ -28,36 +26,33 @@ import type { EnumReconciliation } from './schema-converter-enums.js';
 import { assembleStepBytes, assembleStepBlob } from './step-file-assembly.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import { placeObjectsForSchema } from './schema-ifc2x3-placements.js';
-import { getCompleteEntityIndex, getMaxExpressId, inSourceOrder, type CompleteEntityIndex, type ExportEntityRef } from './entity-iteration.js';
+import { getCompleteEntityIndex, type CompleteEntityIndex, type ExportEntityRef } from './entity-iteration.js';
 import { bakeMutatedModels, mergeWarningLabel, needsBake } from './merged-bake.js';
-import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import { rescaleEntityLengths, toStepRealScaled } from './unit-normalize.js';
-import { inheritedUnitLookup, type InheritedUnits } from './merged-inherited-units.js';
-import { readProfileProjectUnits } from './merged-profile-units.js';
-import { planInfrastructureUnify, resolvePrimaryContextState, unitScalesEqual, type PrimaryContextState } from './merged-context.js';
-import { MintedRecords, georefNormalizeCaveat, normalizeGeorefRecord, planGeorefNormalize, type GeorefNormalizePlan } from './merged-georef-normalize.js';
+import { georefNormalizeCaveat, normalizeGeorefRecord, type GeorefNormalizePlan } from './merged-georef-normalize.js';
 import { listKeptContexts } from './merged-project-contexts.js';
 import { remapEntityText } from './merged-remap.js';
-import { planApplicationUnify, type WrittenApplications } from './merged-application.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
-import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
-import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
-import { contentUnitFactors, usableContentUnitFactors } from './merged-content-normalize.js';
-import { adoptRecordShape, buildModelOrigins, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
+import { MergedGuids } from './merged-content-guids.js';
 import {
-  canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType, isSharedContainerType,
-  mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids, reservedGuids,
+  canUnifyEmittedRecord, isRootedType, isRelationshipType,
+  mintUniqueGuid, readLeadingGuid, replaceGlobalId, reservedGuids,
 } from './merged-guid.js';
-import {
-  planEmptyContainerDrops,
-  EMPTY_MODEL_VIEW,
-  isSpatialContainerType,
-  isStructureRelation,
-  type EmptyContainerModelView,
-} from './merged-empty-containers.js';
-import { InverseClaims, claimInverses, applyRelMemberStrip, applyRetypes, type InverseClaimInput } from './merged-inverse-claims.js';
+import { applyRelMemberStrip, applyRetypes } from './merged-inverse-claims.js';
 import { yieldForPaint } from '@ifc-lite/data';
+import {
+  applyContainerDrops, buildMergeSetup, claimModelParents, planMergedContainerDrops,
+  planMergedModel, resolveModelMode, withUsableSource, type MergeSpatialHooks,
+} from './merged-model-plan.js';
+import type {
+  MergeBlobExportResult, MergeExportOptions, MergeExportResult, MergeModelInput,
+  MergeSetup, MergeStoreAccess, ModelMergePlan, ModelMode, ModelVisibility, SpatialLookup,
+} from './merged-exporter-types.js';
+
+export type {
+  ExportProgress, MergeBlobExportResult, MergeExportOptions, MergeExportResult, MergeModelInput,
+} from './merged-exporter-types.js';
 
 /**
  * UTF-8 decode of `[start, end)` of a model's source, accepting either the raw
@@ -77,354 +72,8 @@ const SHARED_INFRASTRUCTURE_TYPES = new Set([
   'IFCGEOMETRICREPRESENTATIONSUBCONTEXT',
 ]);
 
-function canUnifyConvertedType(type: string, from: IfcSchemaVersion, to: IfcSchemaVersion): boolean {
-  const { targetType, kind } = classifyEntityTypeConversion(type, from, to);
-  return kind !== 'blocked' && kind !== 'proxied' && canUnifyByGlobalId(type, targetType);
-}
-
 /** Source schemas the IFC4 length registry does not fully cover (see #1475 review). */
 const NORMALIZE_UNCOVERED_SCHEMAS = new Set(['IFC4X3', 'IFC5']);
-
-/** Lookup tables for matching spatial entities from the first model. */
-interface SpatialLookup {
-  sitesByName: Map<string, number>;
-  buildingsByName: Map<string, number>;
-  storeysByName: Map<string, number>;
-  storeysByElevation: Array<{ expressId: number; elevation: number }>;
-  siteIds: number[];
-  buildingIds: number[];
-}
-
-/** Shared, model-independent state computed once per merge. */
-interface MergeSetup {
-  /** ID offset applied to each model's express ids, keyed by model id. */
-  nextAvailableId: number;
-  modelOffsets: Map<string, number>;
-  /** Offset of the first (primary) model — always 0, but kept explicit. */
-  firstModelOffset: number;
-  /** Infrastructure entities (units, contexts) of the primary model. */
-  firstModelInfraMap: Map<string, number[]>;
-  /** Primary model's subcontexts-by-key and context WCS frame — see `merged-context.ts`. */
-  firstModelContext: PrimaryContextState;
-  /** Output ids of the IfcApplications written so far, so a repeat of one is written once (UR1/UR2). */
-  applications: WrittenApplications;
-  /** Kept top-level contexts that a folded model's own IfcProject listed, as output ids (#10798). */
-  keptContexts: number[];
-  /** Records a normalized model's georeference names, written once past every model's ids (#10886, #10915). */
-  minted: MintedRecords;
-  /** IfcProject express ids of the primary model. */
-  firstProjectIds: number[];
-  /** Spatial lookup built from the primary model. */
-  spatialLookup: SpatialLookup;
-  /** Each model's source as the GlobalId content check reads it (#12648), by model id. */
-  origins: Map<string, ModelOrigin>;
-  /** Final ids that already fill a single-valued inverse of the output schema: primary's, grown per later model (#5471, #5726, #5774). */
-  parentClaims: InverseClaims;
-  /** Length unit scale of the primary model — the unit other models merge into. */
-  primaryScale: number;
-  primaryUnits?: ProjectUnits;
-  /** When true, every model is treated as sharing the primary unit. */
-  assumeShared: boolean;
-  /**
-   * When true, a differing-unit model is rescaled into the primary unit and then
-   * unified into the primary project (rather than federated).
-   */
-  normalize: boolean;
-  /** Spatial matching strategy for IfcSite — see {@link MergeExportOptions.mergeSites}. */
-  mergeSites?: 'single' | 'by-name';
-  /** Spatial matching strategy for IfcBuilding — see {@link MergeExportOptions.mergeBuildings}. */
-  mergeBuildings?: 'single' | 'by-name';
-  /** Spatial matching strategy for IfcBuildingStorey — see {@link MergeExportOptions.mergeStoreys}. */
-  mergeStoreys?: 'by-name' | 'by-elevation' | 'by-name-then-elevation';
-}
-
-/**
- * How one model folds into the merge, decided from its units and the
- * reconciliation mode. See {@link MergedExporter.resolveModelMode}.
- *
- * Length, area and volume carry *independent* factors: IFC declares
- * `AREAUNIT`/`VOLUMEUNIT` separately from `LENGTHUNIT` (e.g. millimetre lengths
- * with square-/cubic-metre areas), so an area is not simply the length factor
- * squared.
- */
-type ModelMode = {
-  /** True when the project and shared infrastructure are unified with the primary model. */
-  compatible: boolean;
-  /** Multipliers for project-unit values before emission. */
-  lengthFactor: number;
-  areaFactor: number;
-  volumeFactor: number;
-  /**
-   * Unit space the model's emitted entities end up in — the primary scale when
-   * normalized/compatible, else the model's own scale. Recorded with each emitted
-   * GlobalId so later models reconcile against the right unit space.
-   */
-  effectiveScale: number;
-} & (
-  | {
-      /** This non-primary model is rescaled into the primary unit. */
-      normalized: true;
-      inheritedUnits: InheritedUnits;
-      profileFactors?: ReadonlyMap<string, number>;
-      /** How a normalized model's georeference keeps its meaning (#10886). */
-      georef?: GeorefNormalizePlan;
-    }
-  | { normalized: false; georef?: never }
-);
-
-/** Per-model plan: how this model's entities are remapped, skipped, or restamped. */
-interface ModelMergePlan {
-  /** Local express id → final express id, for references that must be rewritten. */
-  sharedRemap: Map<number, number>;
-  /** Local express ids omitted from the output (unified or deduplicated). */
-  skipEntityIds: Set<number>;
-  modelId: string;
-  /** Local express id → original GlobalId (rooted entities only). */
-  localGuids: Map<number, string>;
-  /** Empty spatial containers this model must not write (#3643); every line
-   *  naming one is narrowed, or withheld with it. */
-  droppedContainerIds?: ReadonlySet<number>;
-  /**
-   * Local express id of a kept (not fully redundant) rel → the local ids of its
-   * claimed members to drop from the written list because they already fill
-   * that single-valued inverse in the output (#5471, #5726, see `claimInverses`).
-   */
-  relMemberStrip: Map<number, Set<number>>;
-  /** The model's source, recorded with each GlobalId it emits; its records kept apart from an earlier one by content (#12648); `reservedGuids`, read at its first re-stamp as Rust reads `reserved_guids`; its entities in source order, as emitted (#12719). */
-  origin: ModelOrigin; keptApart: Set<number>; reserved?: Set<string>; order: Iterable<[number, ExportEntityRef]>;
-}
-
-/**
- * A model to be included in the merge, with its data store and metadata.
- */
-export interface MergeModelInput {
-  /** Unique model identifier */
-  id: string;
-  /** Display name */
-  name: string;
-  /** Parsed IFC data store (must have source buffer) */
-  dataStore: IfcDataStore;
-  /**
-   * Length unit scale of this model — the factor that converts the model's raw
-   * IFC length values into base SI metres (`1.0` metres, `0.001` millimetres,
-   * `0.3048` feet, …). Optional: when omitted the exporter reads
-   * `dataStore.lengthUnitScale`, falling back to `1.0`.
-   *
-   * The merge compares each model's scale to the first model's to decide
-   * whether it can be folded into the unified project (same unit) or must be
-   * federated as its own project (different unit). See {@link MergedExporter}.
-   */
-  lengthUnitScale?: number;
-
-  /**
-   * Pending edits for this model — property / attribute / quantity / retype /
-   * positional mutations and overlay-created entities. When present and
-   * non-empty, {@link MergedExporter.exportAsync} bakes them into the model
-   * (via {@link StepExporter}) before merging, so federated export round-trips
-   * edits exactly like single-model export. Empty or absent views cost nothing.
-   *
-   * Only honoured by the async `exportAsync` path: baking re-parses the edited
-   * bytes, which needs the async parser. The synchronous {@link MergedExporter.export}
-   * throws if any model carries pending edits.
-   */
-  mutationView?: MutablePropertyView;
-
-  /**
-   * Pending georeference edits for this model, as {@link StepExporter} takes them.
-   * Baked like {@link mutationView}, so the same async-only rule applies.
-   */
-  georefMutations?: StepGeoreferencingOptions['georefMutations'];
-}
-
-/**
- * Drop models with no usable source (nothing to emit): a cache-restored or
- * metadata-only store can reach the merge with an empty `.source`. The emit loop
- * already skips them, but the primary model (`models[0]`) and the unit/offset
- * setup must be computed over the SAME set — otherwise an empty model at index 0
- * would poison the primary unit/scale that later models normalize against. When
- * every model is empty the original list is kept so a valid (empty) file is still
- * produced rather than throwing.
- */
-function withUsableSource(models: MergeModelInput[]): MergeModelInput[] {
-  const usable = models.filter(m => m.dataStore.source && m.dataStore.source.length > 0);
-  return usable.length > 0 ? usable : models;
-}
-
-/**
- * Options for merged STEP export
- */
-export interface MergeExportOptions {
-  /** IFC schema version for the output file (any version, will convert if needed) */
-  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
-  /** File description */
-  description?: string;
-  /** Author name */
-  author?: string;
-  /** Organization name */
-  organization?: string;
-  /** Application name (defaults to 'ifc-lite') */
-  application?: string;
-  /** Output filename */
-  filename?: string;
-
-  /**
-   * Strategy for merging the project hierarchy.
-   * - 'keep-first': Keep the first model's IfcProject as the root
-   */
-  projectStrategy?: 'keep-first';
-
-  /**
-   * How to reconcile models whose length unit differs from the first model's.
-   *
-   * - `'auto'` (default): unit-aware merge. Models that share the first
-   *   model's length unit are unified into a single `IfcProject` (spatial
-   *   structure and infrastructure deduplicated). A model with a *different*
-   *   length unit is federated — it keeps its own `IfcProject`,
-   *   `IfcUnitAssignment` and representation contexts so its coordinates stay
-   *   correctly scaled, instead of being silently reinterpreted under the
-   *   first model's unit. The output then contains more than one `IfcProject`
-   *   (a deliberate relaxation of the IfcSingleProjectInstance rule, flagged in
-   *   `stats.warnings`) — the only way to preserve mixed units in one file
-   *   without rewriting every length-valued attribute.
-   * - `'normalize'`: single-unit merge. A model with a *different* length unit
-   *   is *rescaled* — every length-valued datum (all `IfcCartesianPoint`
-   *   coordinates, extrusion depths, profile dimensions, radii, thicknesses,
-   *   storey elevations, placement offsets, `IfcLengthMeasure` property values,
-   *   `IfcQuantityLength`/`Area`/`Volume`, …) is converted from its own unit
-   *   into the first model's unit — and then unified into the single first
-   *   `IfcProject` (its `IfcUnitAssignment` and contexts deduplicated). The
-   *   output is one ordinary single-unit IFC that opens correctly everywhere
-   *   (BIM Vision included). Angles, ratios, counts and georeferencing offsets
-   *   are left as-is. Area/volume values assume the SI-derived unit
-   *   (square/cube of the length unit). See {@link ./unit-normalize.ts} for the
-   *   exact set of rescaled attributes.
-   * - `'assume-shared'`: treat every model as sharing the first model's unit
-   *   (the pre-1332 behaviour). Use only when the caller has already
-   *   normalised units; mixing real units under this mode mis-scales geometry.
-   */
-  unitReconciliation?: 'auto' | 'normalize' | 'assume-shared';
-
-  /**
-   * How IfcSite instances are matched across models for spatial unification
-   * (mirrors IfcOpenShell/BlenderBIM's "Merge Projects" recipe). Omitted
-   * (default) keeps today's combined heuristic: match by Name
-   * (case-insensitive), else unify when both models contribute exactly one
-   * site.
-   *
-   * - `'single'`: unify only when each model contributes exactly one
-   *   IfcSite — Name is ignored entirely.
-   * - `'by-name'`: unify only sites with a matching Name; a lone,
-   *   differently-named site in each model is kept as two separate roots.
-   */
-  mergeSites?: 'single' | 'by-name';
-
-  /** Same matching strategy as {@link mergeSites}, applied to IfcBuilding. */
-  mergeBuildings?: 'single' | 'by-name';
-
-  /**
-   * How IfcBuildingStorey instances are matched across models. Omitted
-   * (default) is `'by-name-then-elevation'` — today's behavior.
-   *
-   * - `'by-name'`: match only by Name (case-insensitive); no elevation
-   *   fallback.
-   * - `'by-elevation'`: match only by Elevation (±0.5 model-unit tolerance,
-   *   same as today), ignoring Name entirely.
-   * - `'by-name-then-elevation'`: try Name first, fall back to Elevation.
-   */
-  mergeStoreys?: 'by-name' | 'by-elevation' | 'by-name-then-elevation';
-
-  /**
-   * Drop spatial containers (`IfcSite` / `IfcBuilding` / `IfcBuildingStorey` /
-   * `IfcSpace`) the merge leaves holding nothing — the "Merge Projects" recipe
-   * step the matching options above do not cover (#3643). Emptiness is judged on
-   * the MERGED model, after visibility filtering and spatial unification, so a
-   * container only a later model fills is kept; see
-   * `merged-empty-containers.ts` for the exact rule. Off by default: output is
-   * byte-identical to a merge that never asked for it.
-   */
-  dropEmptyContainers?: boolean;
-
-  /** Apply visibility filtering to each model before merging */
-  visibleOnly?: boolean;
-  /** Hidden entity IDs per model (local expressIds) */
-  hiddenEntityIdsByModel?: Map<string, Set<number>>;
-  /** Isolated entity IDs per model (null = no isolation) */
-  isolatedEntityIdsByModel?: Map<string, Set<number> | null>;
-
-  /** Progress callback for async export */
-  onProgress?: (progress: ExportProgress) => void;
-}
-
-/**
- * Progress information during export
- */
-export interface ExportProgress {
-  /** Current phase of export */
-  phase: 'preparing' | 'entities' | 'assembling';
-  /** Progress 0-1 */
-  percent: number;
-  /** Number of entities processed so far */
-  entitiesProcessed: number;
-  /** Total entities to process */
-  entitiesTotal: number;
-  /** Current model being processed (for merged export) */
-  currentModel?: string;
-}
-
-/**
- * Result of merged STEP export
- */
-export interface MergeExportResult {
-  /** STEP file content as bytes (avoids V8 string length limit for large files) */
-  content: Uint8Array;
-  /** Statistics */
-  stats: {
-    /** Number of models merged */
-    modelCount: number;
-    /** Total entities in the output */
-    totalEntityCount: number;
-    /** File size in bytes */
-    fileSize: number;
-    /**
-     * Number of models federated as their own IfcProject because their length
-     * unit differed from the first model's. 0 means a single unified project.
-     */
-    federatedModelCount: number;
-    /**
-     * Number of models whose length-valued data was rescaled into the first
-     * model's unit under `unitReconciliation: 'normalize'`. 0 for the other
-     * modes (or when every model already shared the first model's unit).
-     */
-    normalizedModelCount: number;
-    /**
-     * Spatial containers dropped for holding nothing, counted in the merged
-     * model (a container unified across three inputs counts once). Always 0
-     * unless {@link MergeExportOptions.dropEmptyContainers} is set.
-     */
-    droppedContainerCount: number;
-    /**
-     * Human-readable advisories about the merge (empty on a clean single-unit
-     * merge). Notably flags when federation produced more than one IfcProject,
-     * which intentionally relaxes the IfcSingleProjectInstance schema rule.
-     */
-    warnings: string[];
-  };
-}
-
-/**
- * Result of a merged STEP export assembled as an off-heap {@link Blob}
- * ({@link MergedExporter.exportBlobAsync}) instead of one contiguous
- * `Uint8Array`. Same stats as {@link MergeExportResult}; only the content
- * container differs. Suited for the browser download path, where the merged
- * file (the largest STEP output — every federated model concatenated) is
- * handed straight to `downloadBlob` with no contiguous buffer materialised.
- */
-export interface MergeBlobExportResult {
-  /** STEP file content as a multi-part Blob (never assembled into one buffer). */
-  content: Blob;
-  /** Statistics about the export (identical shape to {@link MergeExportResult}). */
-  stats: MergeExportResult['stats'];
-}
 
 /**
  * Merges multiple IFC models into a single STEP file.
@@ -487,8 +136,10 @@ export class MergedExporter {
       );
     }
     const models = withUsableSource(this.models);
-    const setup = this.buildMergeSetup(options, models);
-    const containerDrops = this.planContainerDrops(options, models, setup);
+    const access = this.storeAccess();
+    const spatial = this.spatialHooks();
+    const setup = buildMergeSetup(options, models, access, spatial);
+    const containerDrops = planMergedContainerDrops(options, models, setup, access, spatial);
 
     const allEntityLines: string[] = [], upgradePruning = new MergedUpgradePruning(schema);
     // Tracks every GlobalId already emitted → its final express id + unit scale,
@@ -510,12 +161,12 @@ export class MergedExporter {
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
 
-      const mode = this.resolveModelMode(model, isFirstModel, setup, visibility?.included);
+      const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel && !mode.compatible) federatedModelCount++;
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
-      const plan = this.planModel(model, completeIndex, isFirstModel, mode, setup, guidToFinalId, sharedShapes, schema, visibility, modelIndex);
-      this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
-      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
+      const plan = planMergedModel(model, completeIndex, isFirstModel, mode, setup, guidToFinalId, sharedShapes, schema, access, spatial, visibility, modelIndex);
+      applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
+      claimModelParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup, access);
       sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
       const written = armMergedModel(enums.materials, model.dataStore, (id) => (visibility === null || visibility.included.has(id)) && !plan.skipEntityIds.has(id), offset, plan.sharedRemap);
       enums.forms.durations.beginModel(model.dataStore, this.findEntitiesByType(model.dataStore, 'IFCPROJECT'), plan.sharedRemap, offset, written);
@@ -621,8 +272,10 @@ export class MergedExporter {
     // without edits pass through unchanged (no export/parse cost).
     const baked = await bakeMutatedModels(this.models, schema);
     const models = withUsableSource(baked.models);
-    const setup = this.buildMergeSetup(options, models);
-    const containerDrops = this.planContainerDrops(options, models, setup);
+    const access = this.storeAccess();
+    const spatial = this.spatialHooks();
+    const setup = buildMergeSetup(options, models, access, spatial);
+    const containerDrops = planMergedContainerDrops(options, models, setup, access, spatial);
 
     const allEntityLines: string[] = [], upgradePruning = new MergedUpgradePruning(schema);
     const guidToFinalId = new MergedGuids(), sharedShapes = new SharedProductShapes(models);
@@ -661,12 +314,12 @@ export class MergedExporter {
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
 
-      const mode = this.resolveModelMode(model, isFirstModel, setup, visibility?.included);
+      const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel && !mode.compatible) federatedModelCount++;
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
-      const plan = this.planModel(model, completeIndex, isFirstModel, mode, setup, guidToFinalId, sharedShapes, schema, visibility, modelIndex);
-      this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
-      this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
+      const plan = planMergedModel(model, completeIndex, isFirstModel, mode, setup, guidToFinalId, sharedShapes, schema, access, spatial, visibility, modelIndex);
+      applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
+      claimModelParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup, access);
       sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
       const written = armMergedModel(enums.materials, model.dataStore, (id) => (visibility === null || visibility.included.has(id)) && !plan.skipEntityIds.has(id), offset, plan.sharedRemap);
       enums.forms.durations.beginModel(model.dataStore, this.findEntitiesByType(model.dataStore, 'IFCPROJECT'), plan.sharedRemap, offset, written);
@@ -748,73 +401,21 @@ export class MergedExporter {
     return { modelCount: this.models.length, totalEntityCount, fileSize, federatedModelCount, normalizedModelCount, droppedContainerCount, warnings };
   }
 
-  /**
-   * Plan the empty spatial containers of the whole merge (#3643), or `null` when
-   * the caller did not ask for the drop. Reproduces the same spatial unification
-   * {@link planModel} will, so emptiness is judged on the containers the merge
-   * actually keeps rather than on each file in isolation. It runs its own
-   * {@link claimParents} pass first (#5725, see `EmptyContainerModelView.claimParents`).
-   */
-  private planContainerDrops(
-    options: MergeExportOptions,
-    models: MergeModelInput[],
-    setup: MergeSetup,
-  ): { byModel: Map<string, Set<number>>; count: number } | null {
-    if (!options.dropEmptyContainers) return null;
-    const claims = new InverseClaims(options.schema || 'IFC4', isStructureRelation);
-    const guids = new PlannerGuids(scale => unitScalesEqual(scale, setup.primaryScale), isSpatialContainerType);
-    const sharedShapes = new SharedProductShapes(models);
-    const primaryContext = { ...setup.firstModelContext };
-    const views: EmptyContainerModelView[] = models.map((model, index) => {
-      const source = model.dataStore.source;
-      if (!source || source.length === 0) return EMPTY_MODEL_VIEW;
-      const entities = getCompleteEntityIndex(model.dataStore);
-      const mode = this.resolveModelMode(model, index === 0, setup);
-      const sharedRemap = new Map<number, number>();
-      const infraRemap = new Map<number, number>();
-      if (index > 0 && mode.compatible) {
-        const offset = setup.modelOffsets.get(model.id)!;
-        planInfrastructureUnify(model.dataStore, this.findInfrastructureEntities(model.dataStore), setup.firstModelInfraMap, primaryContext, setup.firstModelOffset, setup.assumeShared ? setup.primaryScale : this.resolveUnitScale(model), infraRemap, new Set(), offset);
-        this.unifySpatialEntities(model.dataStore, setup.spatialLookup, setup.firstModelOffset, mode.lengthFactor, sharedRemap, new Set(), setup);
-      }
-      const visibility = this.computeIncludedEntityIds(model, options, entities, source);
-      const metres = mode.lengthFactor * mode.effectiveScale;
-      const claimParents = () => {
-        const typeOf = (id: number) => entities.get(id)!.type.toUpperCase(); // GlobalId unification the emit pass is sure to repeat (#5937)
-        const from = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4', to = options.schema || 'IFC4';
-        const unified = guids.plan({ guids: readLocalGuids(inSourceOrder(entities), source), typeOf, origin: setup.origins.get(model.id)!, modelId: model.id, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
-          effectiveScale: mode.effectiveScale, metres, isIncluded: id => visibility === null || visibility.included.has(id), keepsGuids: !needsConversion(from, to), canUnify: type => canUnifyConvertedType(type, from, to),
-          unifiedEarlier: id => sharedRemap.has(id) || (index > 0 && mode.compatible && setup.firstProjectIds.length > 0 && typeOf(id) === 'IFCPROJECT'),
-          adopt: (localId, prior) => sharedShapes.noteAdoption(model, localId, infraRemap, metres, prior) });
-        const withheld = { sharedRemap: new Map([...sharedRemap, ...unified]), skipEntityIds: new Set<number>(), relMemberStrip: new Map<number, Set<number>>() };
-        this.claimParents(model, withheld, visibility, entities, index > 0 && mode.compatible, setup, claims);
-        return withheld;
-      };
-      return { entities, source: asSourceBytes(source), included: visibility?.included ?? null, sharedRemap, offset: setup.modelOffsets.get(model.id)!, compatible: mode.compatible, claimParents };
-    });
-    const plan = planEmptyContainerDrops(views);
+  private storeAccess(): MergeStoreAccess {
     return {
-      byModel: new Map(models.map((model, index) => [model.id, plan.droppedByModel[index]])),
-      count: plan.droppedCount,
+      findEntitiesByType: (ds, t) => this.findEntitiesByType(ds, t),
+      findInfrastructureEntities: ds => this.findInfrastructureEntities(ds),
+      extractStepAttribute: (id, ds, idx) => this.extractStepAttribute(id, ds, idx),
+      computeIncludedEntityIds: (m, o, ci, s) => this.computeIncludedEntityIds(m, o, ci, s),
     };
   }
 
-  /** One written rel per single-valued inverse (#5471, #5726, #5774): record this model's claims, stripping or folding ones already made. */
-  private claimParents(model: MergeModelInput, plan: Pick<InverseClaimInput, 'sharedRemap' | 'skipEntityIds' | 'relMemberStrip'> & Pick<ModelMergePlan, 'droppedContainerIds'>, visibility: { included: ReadonlySet<number>; hiddenProductIds: ReadonlySet<number> } | null, completeIndex: CompleteEntityIndex, dedupe: boolean, setup: MergeSetup, claims = setup.parentClaims): void {
-    const hidden = visibility?.hiddenProductIds;
-    claimInverses({
-      ...plan, dataStore: model.dataStore, idOffset: setup.modelOffsets.get(model.id)!, dedupe,
-      isIncluded: id => visibility === null || visibility.included.has(id),
-      isEmitted: id => !plan.droppedContainerIds?.has(id) && (hidden === undefined || (!hidden.has(id) && completeIndex.has(id))),
-    }, claims, this.findEntitiesByType.bind(this), this.extractStepAttribute.bind(this));
-  }
-
-  /** Fold a model's dropped containers into its plan: the container lines are
-   *  skipped outright, and {@link renderEntity} narrows every line naming one. */
-  private applyContainerDrops(plan: ModelMergePlan, dropped: ReadonlySet<number> | undefined): void {
-    if (dropped === undefined || dropped.size === 0) return;
-    plan.droppedContainerIds = dropped;
-    for (const id of dropped) plan.skipEntityIds.add(id);
+  private spatialHooks(): MergeSpatialHooks {
+    return {
+      buildSpatialLookup: ds => this.buildSpatialLookup(ds),
+      unifySpatialEntities: (ds, lookup, firstOffset, factor, remap, skip, modes) =>
+        this.unifySpatialEntities(ds, lookup, firstOffset, factor, remap, skip, modes),
+    };
   }
 
   /**
@@ -837,100 +438,6 @@ export class MergedExporter {
   }
 
   /**
-   * Compute the model-independent state shared by export()/exportAsync():
-   * per-model id offsets and the primary model's project/infra/spatial/unit info.
-   */
-  private buildMergeSetup(options: MergeExportOptions, models: MergeModelInput[]): MergeSetup {
-    // Determine ID offsets. Span the COMPLETE entity set (incl. deferred
-    // property atoms) so the next model's offset clears every id this model
-    // will emit — otherwise a deferred atom at a high id collides. Computed over
-    // the (possibly baked) model list so mutation-created entities are covered.
-    let nextAvailableId = 1;
-    const modelOffsets = new Map<string, number>();
-    for (const model of models) {
-      modelOffsets.set(model.id, nextAvailableId - 1); // start at nextAvailableId
-      nextAvailableId += getMaxExpressId(getCompleteEntityIndex(model.dataStore));
-    }
-
-    const firstModel = models[0];
-    const primaryScale = this.resolveUnitScale(firstModel);
-    const firstModelOffset = modelOffsets.get(firstModel.id)!;
-    const firstModelInfraMap = this.findInfrastructureEntities(firstModel.dataStore);
-    const primaryUnits = options.unitReconciliation === 'normalize' ? readProfileProjectUnits(firstModel.dataStore) : undefined;
-    return {
-      modelOffsets, nextAvailableId,
-      firstModelOffset,
-      firstModelInfraMap,
-      firstModelContext: resolvePrimaryContextState(firstModel.dataStore, firstModelInfraMap.get('IFCGEOMETRICREPRESENTATIONSUBCONTEXT') ?? [], primaryScale, firstModelOffset),
-      keptContexts: [],
-      applications: new Map(),
-      minted: new MintedRecords(nextAvailableId),
-      firstProjectIds: this.findEntitiesByType(firstModel.dataStore, 'IFCPROJECT'),
-      spatialLookup: this.buildSpatialLookup(firstModel.dataStore),
-      parentClaims: new InverseClaims(options.schema || 'IFC4'),
-      primaryScale,
-      primaryUnits,
-      assumeShared: options.unitReconciliation === 'assume-shared',
-      normalize: options.unitReconciliation === 'normalize',
-      mergeSites: options.mergeSites,
-      mergeBuildings: options.mergeBuildings,
-      mergeStoreys: options.mergeStoreys,
-      origins: buildModelOrigins(models, options.schema || 'IFC4', m => this.resolveUnitScale(m), primaryScale, primaryUnits, options.unitReconciliation === 'normalize'),
-    };
-  }
-
-  /**
-   * Decide how one model folds into the merge from its length unit and the
-   * reconciliation mode.
-   *
-   * - The primary model, `assume-shared`, and any model that already shares the
-   *   primary unit are unified with no rescale.
-   * - Under `normalize`, a differing-unit model is unified *and* rescaled: every
-   *   length-valued datum is multiplied by `primaryScale`-relative factor so its
-   *   geometry stays correct under the single shared unit.
-   * - Otherwise (`auto`) a differing-unit model is federated (kept as its own
-   *   project + units), leaving its raw coordinates untouched.
-   *
-   * Dimensional rescaling runs when the project length units differ.
-   */
-  private resolveModelMode(model: MergeModelInput, isFirstModel: boolean, setup: MergeSetup, included?: ReadonlySet<number>): ModelMode {
-    const modelScale = this.resolveUnitScale(model);
-    if (isFirstModel || setup.assumeShared || unitScalesEqual(modelScale, setup.primaryScale)) {
-      return { compatible: true, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: setup.assumeShared ? setup.primaryScale : modelScale, normalized: false };
-    }
-    if (setup.normalize) {
-      const factors = contentUnitFactors(readProfileProjectUnits(model.dataStore), setup.primaryUnits, modelScale, setup.primaryScale);
-      // A zero or unresolved dimensional ratio cannot be rescaled safely.
-      if (usableContentUnitFactors(factors)) return {
-        compatible: true,
-        lengthFactor: factors.length,
-        areaFactor: factors.area,
-        volumeFactor: factors.volume,
-        inheritedUnits: inheritedUnitLookup(model.dataStore, included),
-        profileFactors: factors.profileFactors,
-        effectiveScale: setup.primaryScale,
-        normalized: true,
-        georef: planGeorefNormalize(model.dataStore, setup.minted, modelScale, setup.primaryScale),
-      };
-    }
-    // Retain the model's original project units when no safe rescaling is available.
-    return { compatible: false, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: modelScale, normalized: false };
-  }
-
-  /**
-   * Resolve a model's length unit scale (raw IFC length → metres). Prefers an
-   * explicit `lengthUnitScale` on the input, else the value the parser stamped
-   * on the data store, else metres.
-   */
-  private resolveUnitScale(model: MergeModelInput): number {
-    const explicit = model.lengthUnitScale;
-    if (typeof explicit === 'number' && explicit > 0) return explicit;
-    const fromStore = model.dataStore.lengthUnitScale;
-    if (typeof fromStore === 'number' && fromStore > 0) return fromStore;
-    return 1.0;
-  }
-
-  /**
    * Resolve the set of express ids to include for a model under visibility
    * filtering, or `null` when no filtering is requested (include everything).
    *
@@ -949,7 +456,7 @@ export class MergedExporter {
     options: MergeExportOptions,
     completeIndex: CompleteEntityIndex,
     source: IfcSourceBytes,
-  ): { included: Set<number>; hiddenProductIds: ReadonlySet<number>; selectedIds: ReadonlySet<number> | null } | null {
+  ): ModelVisibility | null {
     if (!options.visibleOnly) return null;
     const hiddenIds = options.hiddenEntityIdsByModel?.get(model.id) ?? new Set<number>();
     const isolatedIds = options.isolatedEntityIdsByModel?.get(model.id) ?? null;
@@ -967,91 +474,6 @@ export class MergedExporter {
       hiddenProductIds,
     );
     return { included, hiddenProductIds, selectedIds: isolatedIds };
-  }
-
-  /**
-   * Plan how a model's entities are remapped, skipped, or re-stamped, given
-   * whether it shares the primary model's length unit (`compatible`).
-   *
-   * Compatible models (same unit, `assume-shared`, or `normalize`d into the
-   * primary unit) are unified into the primary project: their IfcProject, shared
-   * infrastructure, and matching spatial structure are deduplicated, and a rooted
-   * entity repeating an already-emitted GlobalId is unified to that one instance.
-   *
-   * Incompatible (federated) models keep their own project, units, contexts and
-   * spatial structure so their coordinates stay correctly scaled; a rooted
-   * entity whose GlobalId collides with one already emitted is given a fresh
-   * deterministic GlobalId, since the two cannot be the same instance across
-   * different unit spaces.
-   */
-  private planModel(
-    model: MergeModelInput,
-    completeIndex: CompleteEntityIndex,
-    isFirstModel: boolean,
-    mode: ModelMode,
-    setup: MergeSetup,
-    guidToFinalId: MergedGuids, sharedShapes: SharedProductShapes, targetSchema: IfcSchemaVersion, visibility?: TypeSetVisibility | null, modelIndex = 0,
-  ): ModelMergePlan {
-    const { compatible, lengthFactor } = mode;
-    const source = model.dataStore.source!;
-    const sharedRemap = new Map<number, number>();
-    const skipEntityIds = new Set<number>();
-    const sourceSchema = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
-    const relMemberStrip = new Map<number, Set<number>>(), keptApart = new Set<number>(), verifiedTypes = new Set<number>();
-    const origin = setup.origins.get(model.id)!;
-
-    // One cheap pass to read each rooted entity's GlobalId (first attribute).
-    const order = inSourceOrder(completeIndex), localGuids = readLocalGuids(order, source);
-
-    if (!isFirstModel && compatible) {
-      // Remap this model's IfcProject references → first model's IfcProject.
-      const projectIds = this.findEntitiesByType(model.dataStore, 'IFCPROJECT');
-      const folded = setup.firstProjectIds.length > 0; // a federated (incompatible) model never gets here and keeps its project
-      if (folded) {
-        for (const pid of projectIds) {
-          sharedRemap.set(pid, setup.firstProjectIds[0] + setup.firstModelOffset);
-          skipEntityIds.add(pid);
-        }
-      }
-
-      // Remap and skip duplicate infrastructure (units, contexts) — WCS-gated; scale choice documented on planInfrastructureUnify (merged-context.ts).
-      const offset = setup.modelOffsets.get(model.id)!;
-      const kept = planInfrastructureUnify(model.dataStore, this.findInfrastructureEntities(model.dataStore), setup.firstModelInfraMap, setup.firstModelContext, setup.firstModelOffset, setup.assumeShared ? setup.primaryScale : this.resolveUnitScale(model), sharedRemap, skipEntityIds, offset);
-      if (folded) setup.keptContexts.push(...kept.map(id => id + offset)); // its project folded above
-
-      // Unify spatial hierarchy (Site, Building, Storey); under normalize, elevations scale into the primary unit.
-      this.unifySpatialEntities(model.dataStore, setup.spatialLookup, setup.firstModelOffset, lengthFactor, sharedRemap, skipEntityIds, setup);
-    }
-
-    if (!isFirstModel) {
-      // GlobalId reconciliation against earlier models; only the first local copy of a GlobalId unifies (matches Rust).
-      const seenLocal = new Set<string>();
-      const metres = mode.lengthFactor * mode.effectiveScale;
-      for (const [id, guid] of localGuids) {
-        if (skipEntityIds.has(id) || (visibility && !visibility.included.has(id))) continue; // already unified/deduped or hidden
-        const firstLocal = !seenLocal.has(guid);
-        seenLocal.add(guid);
-        if (!guidToFinalId.has(guid)) continue; // first occurrence — kept as-is
-        const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
-        if (!compatible || !canUnifyConvertedType(type, sourceSchema, targetSchema)) continue;
-        // Onto the first matching copy; non-matching or later local duplicates are re-stamped by renderEntity (#12648).
-        const later = recordOrigin(origin, id);
-        const prior = guidToFinalId.match(guid, type, later, copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
-        if (prior === 'apart') keptApart.add(id);
-        if (prior === undefined || prior === 'apart' || !firstLocal) continue;
-        if (!isSharedContainerType(type)) {
-          const adoption = sharedShapes.wouldAdopt(model, id, sharedRemap, metres, prior);
-          if (adoption !== null) adoptRecordShape(prior, later, adoption.placement);
-        }
-        sharedRemap.set(id, prior.finalId); skipEntityIds.add(id); verifiedTypes.add(id);
-      }
-      for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids, visibility, verifiedTypes)) skipEntityIds.add(id); // sets only a content-verified unified type named (#12648)
-      if (compatible) guidToFinalId.noteUnifiedContainerDiffs(localGuids, completeIndex, sharedRemap, origin, model.id || String(modelIndex), visibility?.included); // #12661
-    }
-
-    // Last: an application a GUID or infrastructure rule already withheld is not written, so it is no first occurrence.
-    planApplicationUnify(model.dataStore, setup.applications, setup.modelOffsets.get(model.id)!, sharedRemap, skipEntityIds);
-    return { sharedRemap, skipEntityIds, modelId: model.id, localGuids, relMemberStrip, origin, keptApart, order };
   }
 
   /**

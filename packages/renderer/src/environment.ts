@@ -30,7 +30,11 @@ export interface SkyGradient {
   ground: Vec3Color;
 }
 
+import type { RasterDiffuseIrradiance } from './raster-irradiance.js';
+
 export interface LightingEnvironment {
+  /** Optional image-derived diffuse lighting for the HDR raster target. */
+  diffuseIrradiance?: RasterDiffuseIrradiance | null;
   /** Unit vector toward the sun (Y-up viewer space). Normalized defensively. */
   sunDirection?: [number, number, number];
   sunColor?: Vec3Color;
@@ -76,9 +80,10 @@ export interface LightingEnvironment {
   sky?: Partial<SkyGradient>;
 }
 
-/** `LightingEnvironment` with every field populated. */
-export type ResolvedEnvironment = Required<Omit<LightingEnvironment, 'sky'>> & {
+/** Resolved lighting defaults, with an optional diffuse irradiance probe. */
+export type ResolvedEnvironment = Required<Omit<LightingEnvironment, 'sky' | 'diffuseIrradiance'>> & {
   sky: SkyGradient;
+  diffuseIrradiance?: RasterDiffuseIrradiance | null;
 };
 
 /**
@@ -207,6 +212,7 @@ export function resolveEnvironment(env?: LightingEnvironment): ResolvedEnvironme
   const derived = deriveSkyGradient(sunDirection[1]);
   return {
     sunDirection,
+    diffuseIrradiance: env?.diffuseIrradiance ?? null,
     sunColor: env?.sunColor ?? [1, 1, 1],
     sunIntensity: env?.sunIntensity ?? 0.4,
     skyColor: env?.skyColor ?? [0.34, 0.35, 0.36],
@@ -226,7 +232,7 @@ export function resolveEnvironment(env?: LightingEnvironment): ResolvedEnvironme
 }
 
 /** Byte size of the packed environment UBO (must match the WGSL struct). */
-export const ENVIRONMENT_UNIFORM_SIZE = 80;
+export const ENVIRONMENT_UNIFORM_SIZE = 224;
 
 /**
  * Pack the resolved environment into the `Environment` WGSL struct layout:
@@ -235,7 +241,8 @@ export const ENVIRONMENT_UNIFORM_SIZE = 80;
  *   sunColor: vec3     + ambientIntensity: f32  → floats 4..7
  *   skyColor: vec3     + exposure: f32          → floats 8..11
  *   groundColor: vec3  + fillIntensity: f32     → floats 12..15
- *   rimIntensity: f32  + sunSoftness: f32 + 2 pad → floats 16..19
+ *   rimIntensity: f32  + sunSoftness: f32 + probe enable + pad → floats 16..19
+ *   diffuse probe: 9 padded RGB coefficients    → floats 20..55
  */
 export function packEnvironmentUniforms(
   env: ResolvedEnvironment,
@@ -260,7 +267,25 @@ export function packEnvironmentUniforms(
   buf[15] = env.fillIntensity;
   buf[16] = env.rimIntensity;
   buf[17] = env.sunSoftness;
-  buf[18] = 0;
+  const probe = env.diffuseIrradiance;
+  let validProbe = probe != null && probe.length === 27;
+  if (probe && validProbe) {
+    for (let i = 0; i < 27; i++) {
+      const value = probe[i];
+      if (typeof value !== 'number' || !Number.isFinite(Math.fround(value))) {
+        validProbe = false;
+        break;
+      }
+    }
+  }
+  buf[18] = validProbe ? 1 : 0;
   buf[19] = 0;
+  for (let i = 0; i < 9; i++) {
+    const offset = 20 + i * 4;
+    buf[offset] = validProbe && probe ? probe[i * 3] : 0;
+    buf[offset + 1] = validProbe && probe ? probe[i * 3 + 1] : 0;
+    buf[offset + 2] = validProbe && probe ? probe[i * 3 + 2] : 0;
+    buf[offset + 3] = 0;
+  }
   return buf;
 }

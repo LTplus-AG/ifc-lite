@@ -82,7 +82,7 @@ export function getPropertyValue<R>(bim: PropertyBim<R>, ref: R, psetName: strin
     const prop = findPropertyInSets(psets, psetName, propName);
     if (prop) return prop.value;
   } catch {
-    // Property not available
+    // swallow-ok: property set unavailable for this entity; treat as undefined
   }
   return undefined;
 }

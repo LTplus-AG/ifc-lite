@@ -159,26 +159,35 @@ export function layoutRail<Id extends string>(
     anchors?: readonly (Id | null | undefined)[];
     rendered?: ReadonlySet<Id>;
     waits?: ((id: Id) => boolean) | null;
-    curated?: ReadonlySet<Id> | null;
+    curated?: ReadonlySet<Id> | readonly Id[] | null;
   } = {},
 ): RailLayout<Id> {
   const pinned = [...new Set([...anchors.filter((id): id is Id => !!id), ...entries.map((e) => e.id).filter((id) => rendered.has(id))])];
   const { rail, waiting } = waits ? foldModelPanels(entries, waits, pinned) : { rail: [...entries], waiting: [] as Id[] };
 
   if (curated && availablePx > 0) {
+    const isOrderedList = (value: ReadonlySet<Id> | readonly Id[]): value is readonly Id[] => Array.isArray(value);
+    const curatedList = isOrderedList(curated) ? curated : null;
+    const curatedSet: ReadonlySet<Id> = curatedList ? new Set(curatedList) : curated as ReadonlySet<Id>;
     const tourAnchor = anchors[0] ?? null;
-    const staticEntries = rail.filter((entry) => curated.has(entry.id));
+    const railById = new Map(rail.map((entry) => [entry.id, entry]));
+    const staticEntries = curatedList
+      ? curatedList.flatMap((id) => {
+        const entry = railById.get(id);
+        return entry ? [entry] : [];
+      })
+      : rail.filter((entry) => curatedSet.has(entry.id));
     // Tour anchor takes priority even when outside the curated set so guided
     // tours always keep a live DOM anchor; ordinary open/rendered panels
     // outside `curated` mount in `activeSlot` only when remaining height
     // permits, so they never displace curated icons or shift them vertically.
-    const tourEntry = tourAnchor && !curated.has(tourAnchor)
+    const tourEntry = tourAnchor && !curatedSet.has(tourAnchor)
       ? rail.find((entry) => entry.id === tourAnchor) ?? null
       : null;
     const baseEntries = tourEntry
       ? [...staticEntries, { ...tourEntry, group: '__active_slot__' }]
       : staticEntries;
-    const basePinned = pinned.filter((id) => curated.has(id) || id === tourEntry?.id);
+    const basePinned = pinned.filter((id) => curatedSet.has(id) || id === tourEntry?.id);
     const hasDirectory = rail.length > staticEntries.length || waiting.length > 0;
     const fit = fitRail(baseEntries, availablePx, basePinned, { moreRequired: hasDirectory });
     const visibleSet = new Set(fit.visible);
@@ -190,9 +199,8 @@ export function layoutRail<Id extends string>(
 
     if (visibleEntries.length === staticEntries.length) {
       const budget = hasDirectory ? availablePx - RAIL_ITEM_PX : availablePx;
-      const railById = new Map(rail.map((entry) => [entry.id, entry]));
       for (const id of pinned) {
-        if (curated.has(id) || id === tourEntry?.id) continue;
+        if (curatedSet.has(id) || id === tourEntry?.id) continue;
         const entry = railById.get(id);
         if (!entry) continue;
         const candidate: RailEntry<Id> = { ...entry, group: '__active_slot__' };

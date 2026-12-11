@@ -85,7 +85,8 @@ export const WORKSPACE_SURFACE_COMMANDS = [
   {
     id: 'sidebar:customize', labelKey: 'commandPalette.sidebar.customize.label',
     keywords: 'sidebar customize reorder hide show panels edit arrange',
-    category: 'Panels', icon: SlidersHorizontal, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Panels', icon: SlidersHorizontal, surfaces: paletteOnly,
+    enabled: () => !useViewerStore.getState().isMobile,
     run: () => {
       const state = useViewerStore.getState();
       state.setSidebarMode('expanded');
@@ -102,7 +103,8 @@ export const WORKSPACE_SURFACE_COMMANDS = [
     // Presets are previewed and applied in the Customize popover, never applied from the palette directly (#6926).
     id: 'sidebar:layout-presets', labelKey: 'layoutPresets.paletteLabel',
     keywords: 'layout preset coordinator review workspace arrange clash bcf assistant restore',
-    category: 'Panels', icon: LayoutTemplate, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Panels', icon: LayoutTemplate, surfaces: paletteOnly,
+    enabled: () => !useViewerStore.getState().isMobile,
     run: () => {
       const state = useViewerStore.getState();
       state.setSidebarMode('expanded');

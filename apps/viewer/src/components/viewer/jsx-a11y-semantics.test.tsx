@@ -141,32 +141,47 @@ it('FloatingPanel renders a named <section> landmark and AlertTitle renders head
   assert.ok(section, 'FloatingPanel renders as a named <section> landmark');
 });
 
-it('useBottomStripHeight computes finite maxHeight >= height for BottomStrip aria-valuemax', () => {
+it('useBottomStripHeight computes consistent [minHeight, maxHeight] bounds for BottomStrip splitter', () => {
   const host = document.createElement('div');
   Object.defineProperty(host, 'clientHeight', { value: 800, configurable: true });
-  const captured: Array<{ height: number; maxHeight: number }> = [];
-  function Probe({ containerRef }: { containerRef: { current: HTMLDivElement | null } }) {
-    const { height, maxHeight } = useBottomStripHeight('gantt', containerRef);
-    captured.push({ height, maxHeight });
-    return <div data-height={height} data-max={maxHeight} />;
+  const captured: Array<{ height: number; minHeight: number; maxHeight: number }> = [];
+  function Probe({ panel, containerRef }: { panel: 'gantt' | 'drawing'; containerRef: { current: HTMLDivElement | null } }) {
+    const { height, minHeight, maxHeight } = useBottomStripHeight(panel, containerRef);
+    captured.push({ height, minHeight, maxHeight });
+    return <div data-height={height} data-min={minHeight} data-max={maxHeight} />;
   }
-  render(<Probe containerRef={{ current: host }} />);
+  render(<Probe panel="gantt" containerRef={{ current: host }} />);
   const measured = captured[captured.length - 1];
   assert.ok(measured, 'hook rendered');
+  assert.equal(measured.minHeight, 120);
   assert.equal(measured.maxHeight, 560, 'maxHeight reflects 70% of 800px container clientHeight');
-  assert.ok(measured.height <= measured.maxHeight, `expected ${measured.height} <= ${measured.maxHeight}`);
+  assert.ok(measured.minHeight <= measured.height && measured.height <= measured.maxHeight);
+
+  // Drawing strip in a short 150px host caps to 105px; minHeight/maxHeight track that cap so valuemin <= valuenow <= valuemax.
+  cleanup();
+  captured.length = 0;
+  const shortHost = document.createElement('div');
+  Object.defineProperty(shortHost, 'clientHeight', { value: 150, configurable: true });
+  render(<Probe panel="drawing" containerRef={{ current: shortHost }} />);
+  const shortDrawing = captured[captured.length - 1];
+  assert.ok(shortDrawing, 'short drawing hook rendered');
+  assert.equal(shortDrawing.height, 105);
+  assert.equal(shortDrawing.minHeight, 105);
+  assert.equal(shortDrawing.maxHeight, 105);
+  assert.equal(clampBottomStripKeyHeight(shortDrawing.height, shortDrawing.minHeight, shortDrawing.maxHeight, 24), 105);
+  assert.equal(clampBottomStripKeyHeight(shortDrawing.height, shortDrawing.minHeight, shortDrawing.maxHeight, -24), 105);
 
   cleanup();
   captured.length = 0;
-  render(<Probe containerRef={{ current: null }} />);
+  render(<Probe panel="gantt" containerRef={{ current: null }} />);
   const fallback = captured[captured.length - 1];
   assert.ok(fallback, 'hook rendered without container');
   assert.ok(fallback.maxHeight >= fallback.height && fallback.maxHeight >= 140, 'fallback maxHeight bounds current height');
 
-  // Keyboard resize stays within the advertised [BOTTOM_STRIP_MIN_HEIGHT, maxHeight] range:
+  // Keyboard resize stays within the advertised [minHeight, maxHeight] range:
   // a persisted 600px strip in a 500px host does not shrink on ArrowUp, and a 150px host never drops below 120px.
-  assert.equal(clampBottomStripKeyHeight(600, 600, 24), 600);
-  assert.equal(clampBottomStripKeyHeight(600, 600, -24), 576);
-  assert.equal(clampBottomStripKeyHeight(140, 140, -24), 120);
-  assert.equal(clampBottomStripKeyHeight(120, 105, -24), 120);
+  assert.equal(clampBottomStripKeyHeight(600, 120, 600, 24), 600);
+  assert.equal(clampBottomStripKeyHeight(600, 120, 600, -24), 576);
+  assert.equal(clampBottomStripKeyHeight(140, 120, 140, -24), 120);
+  assert.equal(clampBottomStripKeyHeight(120, 120, 105, -24), 120);
 });

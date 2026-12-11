@@ -43,6 +43,15 @@ for (const [id, mobile] of [['gantt', false], ['lists', true]] as const) {
       assert.equal(Number(splitter.getAttribute('aria-valuenow')), now + 24, 'ArrowUp grows within advertised range');
       press(splitter, 'ArrowDown');
       assert.equal(Number(splitter.getAttribute('aria-valuenow')), now, 'ArrowDown shrinks back within advertised range');
+    } else {
+      const sheet = document.querySelector<HTMLElement>('[data-mobile-sheet]');
+      const handle = sheet?.querySelector<HTMLButtonElement>('button[aria-label]');
+      assert.ok(sheet && handle, 'mobile sheet renders a focusable resize handle button');
+      const initialHeight = sheet.style.height;
+      click(handle);
+      assert.notEqual(sheet.style.height, initialHeight, 'activating mobile resize handle toggles expanded height');
+      click(handle);
+      assert.equal(sheet.style.height, initialHeight, 'activating mobile resize handle again restores default height');
     }
     const close = [...document.querySelectorAll('button')].filter(button => button.getAttribute('aria-label') === 'Close');
     assert.equal(close.length, 1, 'host header remains the only title/close row from its initial mount');

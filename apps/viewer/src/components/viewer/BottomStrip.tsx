@@ -53,7 +53,7 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
   // writing to localStorage on every pointer move (#1208's rect debounce
   // does the same for floating panels, but a resize-end write is simpler here).
   // The Drawing keeps its own height, half the layout by default (#8802 R3b).
-  const { height: bottomHeight, maxHeight: bottomMaxHeight, setHeight: setBottomHeight, commitHeight, resetHeights } = useBottomStripHeight(dockedPanel, containerRef);
+  const { height: bottomHeight, minHeight: bottomMinHeight, maxHeight: bottomMaxHeight, setHeight: setBottomHeight, commitHeight, resetHeights } = useBottomStripHeight(dockedPanel, containerRef);
   // The tab-row slot a docked panel may portal its header into (#8802 R3b).
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<BottomPanelId[]>(() => loadBottomStripTabs());
@@ -133,10 +133,10 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
     e.preventDefault();
     const step = e.shiftKey ? 48 : 24;
     const delta = e.key === 'ArrowUp' ? step : -step;
-    const next = clampBottomStripKeyHeight(bottomHeight, bottomMaxHeight, delta);
+    const next = clampBottomStripKeyHeight(bottomHeight, bottomMinHeight, bottomMaxHeight, delta);
     setBottomHeight(next);
     commitHeight(next);
-  }, [bottomHeight, bottomMaxHeight, setBottomHeight, commitHeight]);
+  }, [bottomHeight, bottomMinHeight, bottomMaxHeight, setBottomHeight, commitHeight]);
 
   // Switching tabs re-docks (undoing a float / pop-out) and flips the
   // exclusive flag — the same `openInHome` the sidebar rail / Alt+N use.
@@ -186,7 +186,7 @@ export function BottomStrip({ dockedPanel, analysisExtension, containerRef, clos
           role="separator"
           aria-orientation="horizontal"
           aria-label={t('shellChrome.sidebarPanelHost.resizeSplitAriaLabel')}
-          aria-valuemin={BOTTOM_STRIP_MIN_HEIGHT}
+          aria-valuemin={bottomMinHeight}
           aria-valuemax={bottomMaxHeight}
           aria-valuenow={Math.round(bottomHeight)}
           tabIndex={0}

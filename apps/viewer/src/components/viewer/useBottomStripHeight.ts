@@ -45,7 +45,9 @@ function useContainerHeight(containerRef: RefObject<HTMLDivElement | null>, enab
 export interface BottomStripHeight {
   /** The height the strip shows at now, for the docked panel. */
   height: number;
-  /** Upper bound for the splitter range (`aria-valuemax`), always `>= height` and `>= BOTTOM_STRIP_MIN_HEIGHT`. */
+  /** Lower bound for the splitter range (`aria-valuemin`), always `<= height`. */
+  minHeight: number;
+  /** Upper bound for the splitter range (`aria-valuemax`), always `>= height` and `>= minHeight`. */
   maxHeight: number;
   /** Live height while dragging (not persisted). */
   setHeight: (height: number) => void;
@@ -55,9 +57,14 @@ export interface BottomStripHeight {
   resetHeights: () => void;
 }
 
-export function clampBottomStripKeyHeight(currentHeight: number, maxHeight: number, delta: number): number {
-  const upper = Math.max(BOTTOM_STRIP_MIN_HEIGHT, maxHeight);
-  return Math.min(upper, Math.max(BOTTOM_STRIP_MIN_HEIGHT, currentHeight + delta));
+export function clampBottomStripKeyHeight(
+  currentHeight: number,
+  minHeight: number,
+  maxHeight: number,
+  delta: number,
+): number {
+  const upper = Math.max(minHeight, maxHeight);
+  return Math.min(upper, Math.max(minHeight, currentHeight + delta));
 }
 
 export function useBottomStripHeight(
@@ -72,9 +79,14 @@ export function useBottomStripHeight(
   const height = !isDrawing ? sharedHeight
     : drawingHeight !== null ? capDrawingStripHeight(drawingHeight, containerHeight)
       : containerHeight > 0 ? drawingDefaultStripHeight(containerHeight) : sharedHeight;
+  const roundedHeight = Math.round(height);
+  const minHeight = Math.min(BOTTOM_STRIP_MIN_HEIGHT, roundedHeight);
+  const containerCap = isDrawing
+    ? Math.floor(containerHeight * BOTTOM_STRIP_MAX_RATIO)
+    : Math.round(containerHeight * BOTTOM_STRIP_MAX_RATIO);
   const maxHeight = containerHeight > 0
-    ? Math.max(BOTTOM_STRIP_MIN_HEIGHT, Math.round(containerHeight * BOTTOM_STRIP_MAX_RATIO), Math.round(height))
-    : Math.max(BOTTOM_STRIP_MIN_HEIGHT, Math.round(height));
+    ? Math.max(minHeight, containerCap, roundedHeight)
+    : Math.max(minHeight, roundedHeight);
 
   const setHeight = useCallback((next: number) => {
     if (isDrawing) setDrawingHeight(next);
@@ -93,5 +105,5 @@ export function useBottomStripHeight(
     persistBottomStripDrawingHeight(null);
   }, []);
 
-  return { height, maxHeight, setHeight, commitHeight, resetHeights };
+  return { height, minHeight, maxHeight, setHeight, commitHeight, resetHeights };
 }

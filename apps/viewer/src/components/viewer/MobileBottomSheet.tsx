@@ -81,6 +81,7 @@ export function MobileBottomSheet({
   // form-factor change) re-applies THIS snap at the new size rather than
   // resetting to the default, so an expanded sheet stays expanded while typing.
   const snapRef = useRef<'default' | 'expanded'>('default');
+  const didDragRef = useRef(false);
 
   // Snap heights are shares of the area the sheet lives in (the mobile
   // viewport, which already stops above the command bar and the iOS URL bar
@@ -104,6 +105,7 @@ export function MobileBottomSheet({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const sheet = sheetRef.current;
     if (!sheet) return;
+    didDragRef.current = false;
     dragRef.current = { startY: e.clientY, startT: performance.now(), startHeight: sheet.getBoundingClientRect().height, active: true };
     sheet.style.transition = 'none';
     capturePointer(e.currentTarget, e.pointerId);
@@ -113,6 +115,7 @@ export function MobileBottomSheet({
     const sheet = sheetRef.current;
     if (!dragRef.current.active || !sheet) return;
     const dy = e.clientY - dragRef.current.startY;
+    if (Math.abs(dy) > 4) didDragRef.current = true;
     const { expanded } = getSnapPoints();
     const newHeight = Math.max(0, Math.min(expanded, dragRef.current.startHeight - dy));
     sheet.style.height = `${newHeight}px`;
@@ -168,6 +171,20 @@ export function MobileBottomSheet({
     else snapRef.current = closest.state;
   }, [getSnapPoints, onClose]);
 
+  const onHandleClick = useCallback(() => {
+    if (didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const { defaultH, expanded } = getSnapPoints();
+    const nextSnap = snapRef.current === 'expanded' ? 'default' : 'expanded';
+    snapRef.current = nextSnap;
+    sheet.style.transition = SPRING;
+    sheet.style.height = `${nextSnap === 'expanded' ? expanded : defaultH}px`;
+  }, [getSnapPoints]);
+
   // Opens at the default snap; afterwards every resize of the area re-applies
   // the snap it rests at, at the area's new size, so it never outgrows it.
   useEffect(() => {
@@ -213,6 +230,7 @@ export function MobileBottomSheet({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onClick={onHandleClick}
         aria-label={t('shellChrome.layout.dragToResizeAriaLabel')}
       >
         <span className="w-10 h-1.5 rounded-full bg-muted-foreground/40" aria-hidden="true" />

@@ -210,8 +210,11 @@ export function parseKnipReport(rawStdout) {
     if (item.files !== undefined && !Array.isArray(item.files)) throw new Error('knip JSON report schema mismatch: expected array for `issues[].files`');
     if (item.files) {
       for (const f of item.files) {
-        const key = typeof f === 'string' ? f : (f?.file ?? f?.path ?? f?.name ?? item.file);
-        if (key) unusedFiles.add(key);
+        const key = typeof f === 'string' ? f : (f && typeof f === 'object' ? (f.file ?? f.path ?? f.name) : null);
+        if (typeof key !== 'string' || key.length === 0) {
+          throw new Error('knip JSON report schema mismatch: invalid entry in `issues[].files`');
+        }
+        unusedFiles.add(key);
       }
     }
     let itemCount = item.files ? item.files.length : 0;

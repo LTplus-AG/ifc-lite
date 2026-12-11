@@ -4,11 +4,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanTree as scanUiDrift } from '../lib/ui-drift.mjs';
 import {
   analyzeWorkspaceGraph,
   assertOxlintTargets,
@@ -22,6 +20,7 @@ import {
 } from './codebase-health-analyzers.mjs';
 import {
   allowlistSourceLabel,
+  collectScorecard,
   formatDirtyFlag,
   parseFunctionLengthAllowlist,
   parsePositionalAllowlist,
@@ -74,17 +73,19 @@ test('parseFunctionLengthAllowlist preserves #2 duplicate keys and rejects malfo
   const rows = parseFunctionLengthAllowlist('# comment\n  200 rust/a/x.rs Foo::bar#2\n');
   assert.deepEqual(rows, [{ lines: 200, path: 'rust/a/x.rs', fn: 'Foo::bar#2' }]);
   assert.throws(() => parseFunctionLengthAllowlist('200 rust/a/x.rs\n'), /malformed/);
+  assert.throws(() => parseFunctionLengthAllowlist('1e2 rust/a/x.rs f\n'), /bad budget/);
   assert.throws(
     () => parseFunctionLengthAllowlist('200 rust/a/x.rs f\n210 rust/a/x.rs f\n'),
     /duplicate/,
   );
 });
 
-test('parsePositionalAllowlist rejects zero and duplicate rows', () => {
+test('parsePositionalAllowlist rejects zero, non-decimal, and duplicate rows', () => {
   assert.deepEqual(parsePositionalAllowlist('3 rust/core/src/a.rs\n'), [
     { reads: 3, path: 'rust/core/src/a.rs' },
   ]);
   assert.throws(() => parsePositionalAllowlist('0 rust/core/src/a.rs\n'), /bad count/);
+  assert.throws(() => parsePositionalAllowlist('1e0 rust/core/src/a.rs\n'), /bad count/);
   assert.throws(
     () => parsePositionalAllowlist('1 rust/core/src/a.rs\n2 rust/core/src/a.rs\n'),
     /duplicate/,
@@ -133,6 +134,10 @@ test('parseKnipReport validates schema and counts issues[].files plus nsExports/
     () => parseKnipReport('{"issues":[{"file":"a.ts","exportz":["x"]}]}'),
     /schema mismatch/,
   );
+  assert.throws(
+    () => parseKnipReport('{"issues":[{"file":"a.ts","files":[null]}]}'),
+    /schema mismatch/,
+  );
 });
 
 test('formatDirtyFlag distinguishes clean, dirty, and unknown git status', () => {
@@ -151,23 +156,24 @@ test('parseOxlintReport fails closed on missing or incomplete JSON output', () =
   });
 });
 
-test('Rust analyzers handle nested all(test), generic commas, cfg(any(..., test)), and dot-dirs', () => {
-  const nestedAll = '#[cfg(all(unix, all(test)))]\nfn t() { Some(1).unwrap(); }\n#[cfg(all(unix, any(test, feature = "x")))]\nfn p() { Some(2).unwrap(); }\n';
+test('Rust analyzers handle nested all(test), any(test), return braces, shifts, and dot-dirs', () => {
+  const nestedAll = '#[cfg(all(unix, all(test)))]\nfn t() { Some(1).unwrap(); }\n#[cfg(any(test))]\nfn t2() { Some(1).unwrap(); }\n#[cfg(all(unix, any(test, feature = "x")))]\nfn p() { Some(2).unwrap(); }\n';
   assert.equal((stripRustCfgTest(nestedAll).match(/\.unwrap\(/g) ?? []).length, 1);
 
-  const genericFn = '#[cfg(test)]\nfn helper<A, B>() -> Result<A, B> { Some(1).unwrap(); unreachable!() }\nfn prod() { Some(2).unwrap(); }\n';
+  const genericFn = '#[cfg(test)]\nfn helper<A, B>() -> [u8; {1}] { Some([0; 1]).unwrap() }\nfn prod() { Some(2).unwrap(); }\n';
   const strippedFn = stripRustCfgTest(genericFn);
   assert.equal((strippedFn.match(/\.unwrap\(/g) ?? []).length, 1);
   assert.doesNotMatch(strippedFn, /fn helper/);
 
-  const genericField = 'struct S { #[cfg(test)] pub f: HashMap<fn() -> u32, String>, pub real: u32 }\n#[cfg(test)] const X: HashMap<fn() -> u32, u32> = foo(Some(1).unwrap());\nfn p() { Some(2).unwrap(); }\n';
+  const genericField = 'struct S { #[cfg(test)] pub f: HashMap<fn() -> u32, String>, pub real: u32 }\nenum Mode { #[cfg(test)] Test = 1 << 0, Prod = Some(2isize).unwrap() }\n#[cfg(test)] const X: HashMap<fn() -> u32, u32> = foo(Some(1).unwrap());\nfn p() { Some(2).unwrap(); }\n';
   const strippedField = stripRustCfgTest(genericField);
-  assert.doesNotMatch(strippedField, /pub f:|const X/);
+  assert.doesNotMatch(strippedField, /pub f:|const X|Test =/);
   assert.match(strippedField, /pub real: u32/);
-  assert.equal((strippedField.match(/\.unwrap\(/g) ?? []).length, 1);
+  assert.equal((strippedField.match(/\.unwrap\(/g) ?? []).length, 2);
 
   assert.equal(countAmbiguousCfgAnyTest('#[cfg(any(not(target_arch = "wasm32"), test))]\nfn f() {}\n'), 1);
   assert.equal(countAmbiguousCfgAnyTest('#[cfg(any(all(test, unix), feature = "x"))]\nfn f() {}\n'), 1);
+  assert.equal(countAmbiguousCfgAnyTest('#[cfg(any(test))]\nfn f() {}\n'), 0);
   assert.equal(countAmbiguousCfgAnyTest('#[cfg(not(any(test, feature = "x")))]\nfn f() {}\n'), 0);
   assert.equal(countAmbiguousCfgAnyTest('#[cfg(all(test, any(test, feature = "x")))]\nfn f() {}\n'), 0);
 
@@ -183,15 +189,16 @@ test('Rust analyzers handle nested all(test), generic commas, cfg(any(..., test)
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test('workspace graph scope, oxlint target check, knip exit status, allowlist labels, and ui-drift ENOENT', () => {
+test('workspace graph scope, oxlint target check, knip exit status, allowlist provenance, and Git prerequisite', () => {
   assert.throws(() => parseKnipRun({ status: 2, stdout: '{"issues":[]}', stderr: 'plugin error' }), /fatal status 2.*plugin error/);
   assert.equal(parseKnipRun({ status: 1, stdout: '{"issues":[]}', stderr: '' }).totalIssues, 0);
-  assert.equal(allowlistSourceLabel('a.txt', new Set(['a.txt']), 'allowlist-budget'), 'worktree-allowlist-budget');
-  assert.equal(allowlistSourceLabel('a.txt', new Set(['other.txt']), 'allowlist-budget'), 'committed-allowlist-budget');
-  assert.equal(allowlistSourceLabel('a.txt', null, 'allowlist-budget'), 'worktree-allowlist-budget');
+  assert.equal(allowlistSourceLabel('200 a\n', '250 a\n', 'allowlist-budget'), 'worktree-allowlist-budget');
+  assert.equal(allowlistSourceLabel('200 a\n', '200 a\n', 'allowlist-budget'), 'committed-allowlist-budget');
+  assert.equal(allowlistSourceLabel('200 a\n', null, 'allowlist-budget'), 'worktree-allowlist-budget');
 
   const tmp = mkdtempSync(join(tmpdir(), 'ifc-health-ts-'));
   try {
+    assert.throws(() => collectScorecard(tmp, { skipKnip: true }), /requires a Git checkout/);
     writeFileSync(join(tmp, '.oxlintrc.json'), '{}');
     assert.throws(() => assertOxlintTargets(tmp), /oxlint target\(s\) missing/);
     mkdirSync(join(tmp, 'packages/a'), { recursive: true });
@@ -199,12 +206,5 @@ test('workspace graph scope, oxlint target check, knip exit status, allowlist la
     const g = analyzeWorkspaceGraph(tmp);
     assert.deepEqual(g.includedRoots, ['packages', 'apps']);
     assert.deepEqual(g.excludedRoots, ['examples']);
-
-    execFileSync('git', ['init', '-q'], { cwd: tmp });
-    mkdirSync(join(tmp, 'apps/viewer/src'), { recursive: true });
-    writeFileSync(join(tmp, 'apps/viewer/src/a.tsx'), 'export const A = () => <div />;\n');
-    execFileSync('git', ['add', 'apps/viewer/src/a.tsx'], { cwd: tmp });
-    unlinkSync(join(tmp, 'apps/viewer/src/a.tsx'));
-    assert.deepEqual(scanUiDrift(tmp).files, {});
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

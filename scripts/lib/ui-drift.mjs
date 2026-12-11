@@ -86,14 +86,7 @@ export function scanTree(repoRoot) {
   for (const path of paths) {
     if (!/\.tsx?$/.test(path) || /\.(?:test|spec)\.tsx?$|\.d\.ts$/.test(path)
       || /^apps\/viewer\/src\/(?:test|components\/ui)\//.test(path)) continue;
-    let source;
-    try {
-      source = readFileSync(join(repoRoot, path), 'utf8');
-    } catch (err) {
-      if (err && typeof err === 'object' && err.code === 'ENOENT') continue; // Deleted in worktree before staging.
-      throw err;
-    }
-    const counts = scanSource(source, { path });
+    const counts = scanSource(readFileSync(join(repoRoot, path), 'utf8'), { path });
     files[path] = counts;
     for (const category of Object.keys(totals)) totals[category] += counts[category];
   }

@@ -32,33 +32,27 @@ const TS_SEARCH_DIRS = ['packages', 'apps', 'scripts'];
 const TS_SKIP_DIRS = new Set(['node_modules', 'dist', 'pkg', 'build', 'coverage', '.turbo', '.next', 'target', '.git']);
 const TS_SOURCE_RE = /\.(ts|tsx|mts|cts|mjs|cjs)$/;
 
-function parsePorcelainZPaths(output) {
-  const dirtyPaths = new Set();
-  const entries = output.split('\0');
-  for (let i = 0; i < entries.length; i += 1) {
-    const rec = entries[i];
-    if (rec.length < 4) continue;
-    const path = rec.slice(3).replace(/\\/g, '/');
-    if (path) dirtyPaths.add(path);
-    if (rec[0] === 'R' || rec[0] === 'C' || rec[1] === 'R' || rec[1] === 'C') i += 1;
-  }
-  return dirtyPaths;
+/** Label an allowlist/baseline source as `committed-*` only when its exact bytes match the captured git commit. */
+export function allowlistSourceLabel(worktreeText, commitText, suffix) {
+  return commitText !== null && commitText === worktreeText ? `committed-${suffix}` : `worktree-${suffix}`;
 }
 
-/** Label an allowlist/baseline source as `committed-*` only when verified clean against git HEAD. */
-export function allowlistSourceLabel(relPath, dirtyPaths, suffix) {
-  return dirtyPaths === null || dirtyPaths === undefined || dirtyPaths.has(relPath) ? `worktree-${suffix}` : `committed-${suffix}`;
+function readCommitFile(root, fullCommit, relPath) {
+  try {
+    return execFileSync('git', ['show', `${fullCommit}:${relPath}`], { cwd: root, encoding: 'utf8' });
+  } catch {
+    // swallow-ok: untracked or newly added allowlist has no blob at HEAD
+    return null;
+  }
 }
 
 function gitMeta(root) {
   try {
-    const commit = execFileSync('git', ['rev-parse', '--short=10', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const fullCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
     const status = execFileSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], { cwd: root, encoding: 'utf8' });
-    const dirtyPaths = parsePorcelainZPaths(status);
-    return { commit, dirty: dirtyPaths.size > 0, dirtyPaths };
-  } catch {
-    // swallow-ok: scorecard works outside a git checkout too
-    return { commit: 'unknown', dirty: null, dirtyPaths: null };
+    return { commit: fullCommit.slice(0, 10), fullCommit, dirty: status.length > 0 };
+  } catch (err) {
+    throw new Error(`codebase-health-scorecard requires a Git checkout (${root}): ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -73,8 +67,9 @@ export function parseFunctionLengthAllowlist(text, label = 'function_length_allo
     if (!line || line.startsWith('#')) continue;
     const parts = line.split(/\s+/);
     if (parts.length !== 3) throw new Error(`${label}: malformed row: ${JSON.stringify(line)}`);
+    if (!/^\d+$/.test(parts[0])) throw new Error(`${label}: bad budget in: ${JSON.stringify(line)}`);
     const budget = Number(parts[0]);
-    if (!Number.isInteger(budget) || budget <= 0) {
+    if (!Number.isSafeInteger(budget) || budget <= 0) {
       throw new Error(`${label}: bad budget in: ${JSON.stringify(line)}`);
     }
     const id = `${parts[1]}\0${parts[2]}`;
@@ -94,8 +89,9 @@ export function parsePositionalAllowlist(text, label = 'positional_read_allowlis
     if (!line || line.startsWith('#')) continue;
     const parts = line.split(/\s+/);
     if (parts.length !== 2) throw new Error(`${label}: malformed row: ${JSON.stringify(line)}`);
+    if (!/^\d+$/.test(parts[0])) throw new Error(`${label}: bad count in: ${JSON.stringify(line)}`);
     const count = Number(parts[0]);
-    if (!Number.isInteger(count) || count <= 0) {
+    if (!Number.isSafeInteger(count) || count <= 0) {
       throw new Error(`${label}: bad count in: ${JSON.stringify(line)}`);
     }
     if (seen.has(parts[1])) throw new Error(`${label}: duplicate row for ${parts[1]}`);
@@ -162,13 +158,15 @@ function measureTsModuleSize(root) {
   };
 }
 
-function measureRustAllowlists(root, dirtyPaths) {
+function measureRustAllowlists(root, fullCommit) {
   const modPath = join(root, 'rust/processing/tests/module_size_allowlist.txt');
   const modMap = parseAllowlist(readFileSync(modPath, 'utf8'), modPath);
   const fnRel = 'rust/processing/tests/function_length_allowlist.txt';
   const posRel = 'rust/processing/tests/positional_read_allowlist.txt';
-  const fnRows = parseFunctionLengthAllowlist(readFileSync(join(root, fnRel), 'utf8'));
-  const posRows = parsePositionalAllowlist(readFileSync(join(root, posRel), 'utf8'));
+  const fnText = readFileSync(join(root, fnRel), 'utf8');
+  const posText = readFileSync(join(root, posRel), 'utf8');
+  const fnRows = parseFunctionLengthAllowlist(fnText);
+  const posRows = parsePositionalAllowlist(posText);
   fnRows.sort((a, b) => b.lines - a.lines || cmpAscii(a.path, b.path) || cmpAscii(a.fn, b.fn));
   posRows.sort((a, b) => b.reads - a.reads || cmpAscii(a.path, b.path));
   return {
@@ -177,13 +175,13 @@ function measureRustAllowlists(root, dirtyPaths) {
       lines: [...modMap.values()].reduce((a, b) => a + b, 0),
     },
     functionLengthBudget: {
-      source: allowlistSourceLabel(fnRel, dirtyPaths, 'allowlist-budget'),
+      source: allowlistSourceLabel(fnText, readCommitFile(root, fullCommit, fnRel), 'allowlist-budget'),
       functions: fnRows.length,
       lines: fnRows.reduce((s, r) => s + r.lines, 0),
       topBudgetRows: fnRows.slice(0, 15),
     },
     positionalReadBudget: {
-      source: allowlistSourceLabel(posRel, dirtyPaths, 'allowlist-exact-gate'),
+      source: allowlistSourceLabel(posText, readCommitFile(root, fullCommit, posRel), 'allowlist-exact-gate'),
       files: posRows.length,
       reads: posRows.reduce((s, r) => s + r.reads, 0),
       topFiles: posRows.slice(0, 15),
@@ -197,12 +195,12 @@ function sumCountedAllowlist(path) {
 }
 
 export function collectScorecard(root, { skipKnip = false } = {}) {
-  const { commit, dirty, dirtyPaths } = gitMeta(root);
+  const { commit, fullCommit, dirty } = gitMeta(root);
   const skipped = ['unusedLocals.live (run `node scripts/check-unused-locals.mjs` for live tsc count)', 'rustFunctionLength.live (run cargo function_length_ratchet print_current_offenders)'];
   if (skipKnip) skipped.push('knip (--skip-knip)');
 
   const tsMod = measureTsModuleSize(root);
-  const rustAllow = measureRustAllowlists(root, dirtyPaths);
+  const rustAllow = measureRustAllowlists(root, fullCommit);
   const rustProd = scanRustProduction(root);
 
   const escapeLive = scanEscapeHatches(root);
@@ -226,7 +224,10 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
     .slice(0, 15);
 
   const lintAndEffects = runOxlintAndEffects(root);
-  const unusedLocalsBaseline = readJson(join(root, 'scripts/unused-locals-baseline.json')) ?? {};
+  const unusedRel = 'scripts/unused-locals-baseline.json';
+  const unusedPath = join(root, unusedRel);
+  const unusedRaw = existsSync(unusedPath) ? readFileSync(unusedPath, 'utf8') : null;
+  const unusedLocalsBaseline = unusedRaw ? JSON.parse(unusedRaw) : {};
   const unusedEntries = Object.entries(unusedLocalsBaseline).sort((a, b) => b[1] - a[1] || cmpAscii(a[0], b[0]));
 
   const floatSortAllow = parseFloatSortAllowlist(
@@ -272,7 +273,7 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
     uiDrift: { live: uiDriftLive.totals, grandTotal: uiDriftGrand, baseline: uiDriftBaseline, topFiles: uiDriftTopFiles },
     unusedLocals: {
       budget: {
-        source: allowlistSourceLabel('scripts/unused-locals-baseline.json', dirtyPaths, 'baseline-json'),
+        source: allowlistSourceLabel(unusedRaw, readCommitFile(root, fullCommit, unusedRel), 'baseline-json'),
         packagesMeasured: unusedEntries.length,
         packagesNonZero: unusedEntries.filter(([, n]) => n > 0).length,
         total: unusedEntries.reduce((s, [, n]) => s + n, 0),

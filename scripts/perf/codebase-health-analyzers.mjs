@@ -66,7 +66,11 @@ function isTestCfgPredicate(expr) {
   const s = expr.trim();
   if (s === 'test') return true;
   const allM = /^all\s*\(([\s\S]*)\)$/.exec(s);
-  return allM ? splitTopLevelCommas(allM[1]).some(isTestCfgPredicate) : false;
+  if (allM) return splitTopLevelCommas(allM[1]).some(isTestCfgPredicate);
+  const anyM = /^any\s*\(([\s\S]*)\)$/.exec(s);
+  if (!anyM) return false;
+  const parts = splitTopLevelCommas(anyM[1]).filter(Boolean);
+  return parts.length > 0 && parts.every(isTestCfgPredicate);
 }
 
 function isTestCfgAttr(body) {
@@ -145,16 +149,18 @@ export function stripRustCfgTest(rawCode) {
     let brace = 0, paren = 0, bracket = 0, angle = 0, sawBrace = false;
     while (i < chars.length) {
       const ch = chars[i];
-      if (ch === '{') { brace += 1; sawBrace = true; }
-      else if (ch === '}') {
+      if (ch === '{') {
+        brace += 1;
+        if (paren === 0 && bracket === 0) sawBrace = true;
+      } else if (ch === '}') {
         if (brace === 0) break;
-        if (--brace === 0 && sawBrace) { chars[i++] = ' '; break; }
+        if (--brace === 0 && sawBrace && paren === 0 && bracket === 0) { chars[i++] = ' '; break; }
       } else if (ch === '(') paren += 1;
       else if (ch === ')') paren = Math.max(0, paren - 1);
       else if (ch === '[') bracket += 1;
       else if (ch === ']') bracket = Math.max(0, bracket - 1);
-      else if (!isItem && ch === '<') angle += 1;
-      else if (!isItem && ch === '>' && strippedCode[i - 1] !== '-' && strippedCode[i - 1] !== '=') angle = Math.max(0, angle - 1);
+      else if (!isItem && ch === '<' && strippedCode[i + 1] !== '<' && strippedCode[i - 1] !== '<') angle += 1;
+      else if (!isItem && ch === '>' && strippedCode[i - 1] !== '-' && strippedCode[i - 1] !== '=' && strippedCode[i + 1] !== '>' && strippedCode[i - 1] !== '>') angle = Math.max(0, angle - 1);
       else if (ch === ';' && !sawBrace && paren === 0 && bracket === 0) {
         chars[i++] = ' '; break;
       } else if (!isItem && ch === ',' && !sawBrace && paren === 0 && bracket === 0 && angle === 0) {

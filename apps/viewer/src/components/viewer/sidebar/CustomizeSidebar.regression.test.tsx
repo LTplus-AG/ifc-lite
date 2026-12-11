@@ -13,7 +13,7 @@ import { DEFAULT_SIDEBAR_ORDER } from '@/lib/panels/layout-migration';
 import { LAYOUT_BACKUP_KEY, readLayoutBackup, SIDEBAR_LAYOUT_KEY } from '@/lib/panels/layout-persistence';
 import { resetFeaturesForTest } from '@/lib/features';
 import { useViewerStore } from '@/store';
-import { applyLayoutPreset, restoreLayoutBeforePreset, useLayoutPreset } from '@/store/layoutPreset';
+import { applyLayoutPreset, previewLayoutPreset, restoreLayoutBeforePreset, useLayoutPreset } from '@/store/layoutPreset';
 import { resetLayout } from '@/store/layoutReset';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { getTour } from '@/lib/tours/registry';
@@ -32,21 +32,15 @@ const iconsOf = (el: HTMLElement) => [...readRailSurface(el).where.entries()].fi
 function createDragEvent(type: 'dragstart' | 'drop'): { event: Event; setDataCalls: Array<[string, string]> } {
   const setDataCalls: Array<[string, string]> = [];
   const event = new window.Event(type, { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'dataTransfer', {
-    value: { effectAllowed: 'none', setData: (k: string, v: string) => { setDataCalls.push([k, v]); } },
-  });
+  Object.defineProperty(event, 'dataTransfer', { value: { effectAllowed: 'none', setData: (k: string, v: string) => { setDataCalls.push([k, v]); } } });
   return { event, setDataCalls };
 }
 
 beforeEach(() => {
-  restoreLayout = installLayout();
-  localStorage.clear();
-  resetFeaturesForTest();
-  resetLayout();
+  restoreLayout = installLayout(); localStorage.clear(); resetFeaturesForTest(); resetLayout();
   useViewerStore.setState({
-    ...fixtureModels(fixtureModel('m')),
-    sidebarMode: 'expanded', sidebarCustomizing: false, sidebarOrder: [...DEFAULT_SIDEBAR_ORDER],
-    sidebarHiddenIds: [], floatingPanels: [], poppedOutIds: [],
+    ...fixtureModels(fixtureModel('m')), sidebarMode: 'expanded', sidebarCustomizing: false,
+    sidebarOrder: [...DEFAULT_SIDEBAR_ORDER], sidebarHiddenIds: [], floatingPanels: [], poppedOutIds: [],
   });
 });
 
@@ -143,6 +137,9 @@ describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
     act(() => { restoreLayoutBeforePreset(); });
     await settle();
     assert.deepEqual(iconsOf(bar), [...CURATED_RAIL_IDS]);
+    act(() => { useViewerStore.getState().setPanelShownInSidebar('hierarchy', false); applyLayoutPreset('idsStudio'); });
+    assert.deepEqual(useViewerStore.getState().sidebarPinnedIds, ['properties', 'idsStudio', 'validation', 'assistant']);
+    assert.deepEqual(previewLayoutPreset('idsStudio').changes, [], 're-previewing applied preset with hidden Hierarchy reports no pending rail change');
 
     // When preset features are disabled, CustomizeSidebar hides unavailable presets.
     cleanup();

@@ -124,10 +124,13 @@ export function planLayoutPreset(current: WorkspaceLayoutState, preset: LayoutPr
   // In pinned mode keep `sidebarOrder` in its 7-group order so the `Panels`
   // directory stays cleanly grouped instead of splintering into 9+ headings.
   const order = pinnedMode ? [...current.order] : [...leaders, ...registered, ...rest];
-  const pinnedOrder = [...new Set<WorkspacePanelId>([...leaders.filter(isPanelOffered), ...registered])];
-  const pinnedIds = pinnedMode ? pinnedOrder : null;
   const shown = registered.filter((id) => current.hiddenIds.includes(id));
   const hiddenIds = current.hiddenIds.filter((id) => !chosen.has(id));
+  const pinnedOrder = [...new Set<WorkspacePanelId>([
+    ...leaders.filter((id) => isPanelOffered(id) && (!hiddenIds.includes(id) || id === 'properties')),
+    ...registered,
+  ])];
+  const pinnedIds = pinnedMode ? pinnedOrder : null;
 
   const wantPrimary = isOfferedPanel(preset.primary) ? preset.primary : null;
   const wantSecondary = preset.secondary !== null && isOfferedPanel(preset.secondary) ? preset.secondary : null;

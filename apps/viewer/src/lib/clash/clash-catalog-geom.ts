@@ -274,20 +274,19 @@ export function createCompactRuleCoverage(
     enumerable: true, configurable: true,
     get() {
       if (!cachedElements) {
-        const seen = new Set<string>();
-        const list: Array<{ model: string; key: string; ref: number }> = [];
+        // Mirrors `matchedClashObjects` (`packages/clash/src/object-identity.ts`):
+        // one entry per distinct `(model, ref)` IFC object (last occurrence wins),
+        // while `matchedA`/`matchedB` count all matched catalog occurrences.
+        const objects = new Map<string, { model: string; key: string; ref: number }>();
         const add = (idxArr: Uint32Array) => {
           for (let i = 0; i < idxArr.length; i += 1) {
             const idx = idxArr[i], m = table.modelIdx[idx], r = table.refs[idx];
-            const dedup = `${m}\0${r}`;
-            if (seen.has(dedup)) continue;
-            seen.add(dedup);
-            list.push({ model: table.modelIds[m], key: table.keys[idx], ref: r });
+            objects.set(`${m}\0${r}`, { model: table.modelIds[m], key: table.keys[idx], ref: r });
           }
         };
         add(groupA);
         if (groupB) add(groupB);
-        cachedElements = list;
+        cachedElements = [...objects.values()];
       }
       return cachedElements;
     },
@@ -315,24 +314,5 @@ export function catalogClashPairId(rule: string, a: string, b: string): string {
     : `${rule} ${lo} ${hi}`;
 }
 
-let yieldChannel: MessageChannel | null = null;
-const yieldQueue: Array<() => void> = [];
-
-/**
- * Yield to the browser event loop (paint, rAF, Cancel click) without hitting
- * Chromium/Firefox's 4 ms nested `setTimeout(0)` timer clamp.
- */
-export function yieldSlice(): Promise<void> {
-  if (typeof window !== 'undefined' && typeof MessageChannel !== 'undefined') {
-    if (!yieldChannel) {
-      yieldChannel = new MessageChannel();
-      yieldChannel.port1.onmessage = () => { yieldQueue.shift()?.(); };
-    }
-    const channel = yieldChannel;
-    return new Promise((resolve) => {
-      yieldQueue.push(resolve);
-      channel.port2.postMessage(0);
-    });
-  }
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
+/** Canonical MessageChannel event-loop yield (`@ifc-lite/data/yield`). */
+export { yieldToTask as yieldSlice } from '@ifc-lite/data/yield';

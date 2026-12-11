@@ -5,8 +5,9 @@
 /**
  * Compact O(1) IFC relationship exclusion index matching `buildStepExclusions`
  * (`packages/clash/src/adapters/step-exclusions.ts`): avoids O(K^2) sibling pair
- * expansion, follows host -> opening -> filler even for empty openings, handles
- * repeated GlobalId aliasing, and yields <= 2 ms/slice via `addModelSliced`.
+ * expansion and O(A^2) alias scans, follows host -> opening -> filler even for
+ * unmeshed openings, mirrors `EntityNode.decomposedBy()` first-parent aggregate
+ * symmetry, preserves repeated-GlobalId aliasing, and yields <= 2 ms/slice.
  */
 
 import { RelationshipType } from '@ifc-lite/data';
@@ -15,14 +16,18 @@ import { makeExclusionSet, qualifiedKey, type ExclusionSet } from '@ifc-lite/cla
 import { yieldSlice } from './clash-catalog-geom';
 
 const EXCL_SLICE_MS = 2;
+const MULTI_REF = -Infinity;
 
 interface ModelExclusionIndex {
   readonly modelId: string;
   readonly keysByRef: Map<number, string[]>;
   readonly voidFillEdges: Set<bigint>;
+  readonly voidFillKeyEdges: Set<string>;
   readonly firstAggParent: Map<number, number>;
   readonly aggChildren: Map<number, Set<number>>;
-  readonly aliasedRefsByKey: Map<string, number[]>;
+  /** Key -> (parentId -> sole local ref or MULTI_REF if >= 2 distinct refs carry that key). */
+  readonly aggFirstByKey: Map<string, Map<number, number>>;
+  readonly aggMemberByKey: Map<string, Map<number, number>>;
 }
 
 function packEdge(a: number, b: number): bigint {
@@ -31,67 +36,64 @@ function packEdge(a: number, b: number): bigint {
   return (BigInt(lo >>> 0) << 32n) | BigInt(hi >>> 0);
 }
 
+function packKeyEdge(a: string, b: string): string {
+  return a <= b ? `${a.length}:${a}:${b}` : `${b.length}:${b}:${a}`;
+}
+
+function recordParentKey(map: Map<string, Map<number, number>>, key: string, parentId: number, ref: number): void {
+  let byParent = map.get(key);
+  if (!byParent) { byParent = new Map(); map.set(key, byParent); }
+  const prev = byParent.get(parentId);
+  if (prev === undefined) byParent.set(parentId, ref);
+  else if (prev !== ref) byParent.set(parentId, MULTI_REF);
+}
+
+function parentsHaveDistinctPair(
+  firstMap: Map<number, number> | undefined, memberMap: Map<number, number> | undefined,
+): boolean {
+  if (!firstMap || !memberMap) return false;
+  const iterFirst = firstMap.size <= memberMap.size;
+  for (const [parentId, val] of iterFirst ? firstMap : memberMap) {
+    const other = (iterFirst ? memberMap : firstMap).get(parentId);
+    if (other !== undefined && (val === MULTI_REF || other === MULTI_REF || val !== other)) return true;
+  }
+  return false;
+}
+
 interface BuildState {
   readonly voidFillEdges: Set<bigint>;
   readonly firstAggParent: Map<number, number>;
   readonly aggChildren: Map<number, Set<number>>;
-  readonly firstRefByKey: Map<string, number>;
-  readonly aliasedRefsByKey: Map<string, number[]>;
   readonly referencedRefs: Set<number>;
 }
 
-function createBuildState(): BuildState {
-  return {
-    voidFillEdges: new Set<bigint>(),
-    firstAggParent: new Map<number, number>(),
-    aggChildren: new Map<number, Set<number>>(),
-    firstRefByKey: new Map<string, number>(),
-    aliasedRefsByKey: new Map<string, number[]>(),
-    referencedRefs: new Set<number>(),
-  };
-}
+const createBuildState = (): BuildState => ({
+  voidFillEdges: new Set(), firstAggParent: new Map(), aggChildren: new Map(), referencedRefs: new Set(),
+});
 
 function processSurvivingRef(
-  st: BuildState, expressId: number, keys: string[],
+  st: BuildState, expressId: number,
   rels: IfcDataStore['relationships'] | undefined,
   survivingKeysByLocalRef: Map<number, string[]>,
 ): void {
-  for (let ki = 0; ki < keys.length; ki += 1) {
-    const k = keys[ki];
-    const first = st.firstRefByKey.get(k);
-    if (first === undefined) {
-      st.firstRefByKey.set(k, expressId);
-    } else if (first !== expressId) {
-      let list = st.aliasedRefsByKey.get(k);
-      if (!list) {
-        list = [first, expressId];
-        st.aliasedRefsByKey.set(k, list);
-      } else if (!list.includes(expressId)) {
-        list.push(expressId);
-      }
-    }
-  }
   if (!rels) return;
-
   const openings = rels.getRelated(expressId, RelationshipType.VoidsElement, 'forward');
   for (let oi = 0; oi < openings.length; oi += 1) {
     const openingId = openings[oi];
     if (survivingKeysByLocalRef.has(openingId)) {
       st.voidFillEdges.add(packEdge(expressId, openingId));
-      st.referencedRefs.add(expressId);
-      st.referencedRefs.add(openingId);
+      st.referencedRefs.add(expressId); st.referencedRefs.add(openingId);
     }
     const fillers = rels.getRelated(openingId, RelationshipType.FillsElement, 'forward');
     for (let fi = 0; fi < fillers.length; fi += 1) {
       const fillerId = fillers[fi];
       if (survivingKeysByLocalRef.has(fillerId)) {
         st.voidFillEdges.add(packEdge(expressId, fillerId));
-        st.referencedRefs.add(expressId);
-        st.referencedRefs.add(fillerId);
+        st.referencedRefs.add(expressId); st.referencedRefs.add(fillerId);
       }
     }
   }
-
+  // Matches `buildStepExclusions` (`EntityNode.decomposedBy()` reads the first inverse Aggregates parent).
   const parents = rels.getRelated(expressId, RelationshipType.Aggregates, 'inverse');
   if (parents.length > 0) {
     const parentId = parents[0];
@@ -100,14 +102,8 @@ function processSurvivingRef(
     if (!surviving) {
       const children = rels.getRelated(parentId, RelationshipType.Aggregates, 'forward');
       const set = new Set<number>();
-      for (let ci = 0; ci < children.length; ci += 1) {
-        if (survivingKeysByLocalRef.has(children[ci])) set.add(children[ci]);
-      }
-      if (set.size > 1) {
-        st.aggChildren.set(parentId, set);
-        surviving = set;
-        for (const r of set) st.referencedRefs.add(r);
-      }
+      for (let ci = 0; ci < children.length; ci += 1) if (survivingKeysByLocalRef.has(children[ci])) set.add(children[ci]);
+      if (set.size > 1) { st.aggChildren.set(parentId, set); surviving = set; for (const r of set) st.referencedRefs.add(r); }
     }
     if (surviving) st.referencedRefs.add(expressId);
   }
@@ -121,12 +117,36 @@ function finalizeModelIndex(
     const ks = survivingKeysByLocalRef.get(r);
     if (ks) keysByRef.set(r, ks);
   }
+
+  const voidFillKeyEdges = new Set<string>();
+  for (const edge of st.voidFillEdges) {
+    const rA = Number(BigInt.asIntN(32, edge >> 32n));
+    const rB = Number(BigInt.asIntN(32, edge & 0xffff_ffffn));
+    const ksA = keysByRef.get(rA), ksB = keysByRef.get(rB);
+    if (!ksA || !ksB) continue;
+    for (let i = 0; i < ksA.length; i += 1) {
+      for (let j = 0; j < ksB.length; j += 1) voidFillKeyEdges.add(packKeyEdge(ksA[i], ksB[j]));
+    }
+  }
+
+  const aggFirstByKey = new Map<string, Map<number, number>>();
+  const aggMemberByKey = new Map<string, Map<number, number>>();
+  for (const [parentId, children] of st.aggChildren) {
+    for (const r of children) {
+      const ks = keysByRef.get(r);
+      if (!ks) continue;
+      const isFirst = st.firstAggParent.get(r) === parentId;
+      for (let i = 0; i < ks.length; i += 1) {
+        recordParentKey(aggMemberByKey, ks[i], parentId, r);
+        if (isFirst) recordParentKey(aggFirstByKey, ks[i], parentId, r);
+      }
+    }
+  }
+
   return {
-    modelId, keysByRef,
-    voidFillEdges: st.voidFillEdges,
-    firstAggParent: st.firstAggParent,
-    aggChildren: st.aggChildren,
-    aliasedRefsByKey: st.aliasedRefsByKey,
+    modelId, keysByRef, voidFillEdges: st.voidFillEdges, voidFillKeyEdges,
+    firstAggParent: st.firstAggParent, aggChildren: st.aggChildren,
+    aggFirstByKey, aggMemberByKey,
   };
 }
 
@@ -136,8 +156,8 @@ export class CompactStepExclusions {
 
   addModel(modelId: string, store: IfcDataStore, survivingKeysByLocalRef: Map<number, string[]>): void {
     const st = createBuildState();
-    for (const [expressId, keys] of survivingKeysByLocalRef) {
-      processSurvivingRef(st, expressId, keys, store.relationships, survivingKeysByLocalRef);
+    for (const expressId of survivingKeysByLocalRef.keys()) {
+      processSurvivingRef(st, expressId, store.relationships, survivingKeysByLocalRef);
     }
     this.byModel.set(modelId, finalizeModelIndex(modelId, st, survivingKeysByLocalRef));
     this.legacyCache = null;
@@ -150,45 +170,28 @@ export class CompactStepExclusions {
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
     const st = createBuildState();
     let step = 0, sliceStart = performance.now();
-    for (const [expressId, keys] of survivingKeysByLocalRef) {
+    for (const expressId of survivingKeysByLocalRef.keys()) {
       if ((step++ & 511) === 0 && performance.now() - sliceStart >= EXCL_SLICE_MS) {
         await yieldSlice();
         if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
         sliceStart = performance.now();
       }
-      processSurvivingRef(st, expressId, keys, store.relationships, survivingKeysByLocalRef);
+      processSurvivingRef(st, expressId, store.relationships, survivingKeysByLocalRef);
     }
     this.byModel.set(modelId, finalizeModelIndex(modelId, st, survivingKeysByLocalRef));
     this.legacyCache = null;
   }
 
-  private refsExcludedInModel(idx: ModelExclusionIndex, refA: number, refB: number): boolean {
-    if (refA === refB) return false;
-    if (idx.voidFillEdges.has(packEdge(refA, refB))) return true;
-    const parentA = idx.firstAggParent.get(refA);
-    if (parentA !== undefined && idx.aggChildren.get(parentA)?.has(refB)) return true;
-    const parentB = idx.firstAggParent.get(refB);
-    return parentB !== undefined && Boolean(idx.aggChildren.get(parentB)?.has(refA));
-  }
-
   isExcluded(
-    modelA: string, keyA: string, localRefA: number,
-    modelB: string, keyB: string, localRefB: number,
+    modelA: string, keyA: string, _localRefA: number,
+    modelB: string, keyB: string, _localRefB: number,
   ): boolean {
     if (modelA !== modelB) return false;
     const idx = this.byModel.get(modelA);
     if (!idx) return false;
-    const aliasA = idx.aliasedRefsByKey.get(keyA);
-    const aliasB = idx.aliasedRefsByKey.get(keyB);
-    if (!aliasA && !aliasB) return this.refsExcludedInModel(idx, localRefA, localRefB);
-    const refsA = aliasA ?? [localRefA];
-    const refsB = aliasB ?? [localRefB];
-    for (let i = 0; i < refsA.length; i += 1) {
-      for (let j = 0; j < refsB.length; j += 1) {
-        if (this.refsExcludedInModel(idx, refsA[i], refsB[j])) return true;
-      }
-    }
-    return false;
+    if (idx.voidFillKeyEdges.size > 0 && idx.voidFillKeyEdges.has(packKeyEdge(keyA, keyB))) return true;
+    if (parentsHaveDistinctPair(idx.aggFirstByKey.get(keyA), idx.aggMemberByKey.get(keyB))) return true;
+    return keyA !== keyB && parentsHaveDistinctPair(idx.aggFirstByKey.get(keyB), idx.aggMemberByKey.get(keyA));
   }
 
   /** Lazily expand to legacy `ExclusionSet` only when requested by host run-document listeners. */
@@ -197,8 +200,7 @@ export class CompactStepExclusions {
     const pairs: Array<[string, string]> = [];
     for (const idx of this.byModel.values()) {
       const addPair = (refA: number, refB: number): void => {
-        const keysA = idx.keysByRef.get(refA);
-        const keysB = idx.keysByRef.get(refB);
+        const keysA = idx.keysByRef.get(refA), keysB = idx.keysByRef.get(refB);
         if (!keysA || !keysB) return;
         for (const ka of keysA) {
           const qa = qualifiedKey(idx.modelId, ka);

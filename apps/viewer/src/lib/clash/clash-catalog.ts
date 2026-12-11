@@ -19,6 +19,7 @@ import { localIdInParseRange } from '@/store/globalId';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { displayedTranslation } from '@/lib/model-placement/state';
+import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
@@ -106,6 +107,8 @@ async function buildClashCatalogInner(
   releasedContext: ReleasedExportContext | undefined,
 ): Promise<ClashCatalog> {
   const state = useViewerStore.getState();
+  const startPlacementRev = state.modelPlacement.revision;
+  const startModels = state.models;
   const scene = getGlobalRenderer()?.getScene();
   const snap = !releasedContext && scene && typeof scene.getInstancedClashSnapshot === 'function'
     ? scene.getInstancedClashSnapshot()
@@ -140,11 +143,18 @@ async function buildClashCatalogInner(
   const dvByTpl = new Map<TemplateLike, DataView>();
   let sliceStart = performance.now();
 
-  const maybeYield = async () => {
+  const checkFrameCurrent = () => {
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+    const cur = useViewerStore.getState();
+    if (cur.modelPlacement.revision !== startPlacementRev || cur.models !== startModels) {
+      throw new DOMException('Clash catalog invalidated by concurrent placement or model change', 'AbortError');
+    }
+  };
+  const maybeYield = async () => {
+    checkFrameCurrent();
     if (performance.now() - sliceStart >= SLICE_BUDGET_MS) {
       await yieldSlice();
-      if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+      checkFrameCurrent();
       sliceStart = performance.now();
     }
   };
@@ -162,9 +172,14 @@ async function buildClashCatalogInner(
     const maxExpressId = model.maxExpressId ?? 0;
     const range = { idOffset, maxExpressId };
     const ownerIdx = ownerIndexMap.get(modelId);
-    const dispTrans = hasPlacement ? displayedTranslation(state.modelPlacement, modelId) : null;
+    const useFallback = !snap || Boolean(releasedContext);
+    // `withInstancedMeshes` already calls `placedViewGeometry` on fallback flat meshes;
+    // raw resident flat meshes need the render-frame (Y-up) displayed translation once.
+    const dispTrans = !useFallback && hasPlacement
+      ? toRenderTranslation(displayedTranslation(state.modelPlacement, modelId))
+      : null;
 
-    const sourceMeshes = (!snap || releasedContext)
+    const sourceMeshes = useFallback
       ? withInstancedMeshes(geometryResult, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
       : geometryResult.meshes;
 
@@ -274,6 +289,8 @@ async function buildClashCatalogInner(
           mat3Scratch[0] = dv.getFloat32(b + 0, true); mat3Scratch[1] = dv.getFloat32(b + 4, true); mat3Scratch[2] = dv.getFloat32(b + 8, true);
           mat3Scratch[3] = dv.getFloat32(b + 16, true); mat3Scratch[4] = dv.getFloat32(b + 20, true); mat3Scratch[5] = dv.getFloat32(b + 24, true);
           mat3Scratch[6] = dv.getFloat32(b + 32, true); mat3Scratch[7] = dv.getFloat32(b + 36, true); mat3Scratch[8] = dv.getFloat32(b + 40, true);
+          // Live scene instance buffers & canonical anchors are already maintained in the placed render frame
+          // by `useModelPlacementSync` -> `Scene.translateSceneModel`/`placeSceneInstances` (matching `withInstancedMeshes`).
           const origin = readOccurrenceOrigin(tpl, b, dv);
 
           let ok = false, isExact = false;
@@ -303,7 +320,9 @@ async function buildClashCatalogInner(
     survivingKeysByLocalRef.clear();
   }
   rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
-  return finalizeCatalog(cols, modelIdList, modelNameList, prototypes, exclusions, federationIdentity, signal);
+  const catalog = await finalizeCatalog(cols, modelIdList, modelNameList, prototypes, exclusions, federationIdentity, signal);
+  checkFrameCurrent();
+  return catalog;
 }
 
 async function finalizeCatalog(

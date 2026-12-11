@@ -62,7 +62,6 @@
   1048 apps/viewer/src/components/viewer/ChatPanel.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
-   627 apps/viewer/src/components/viewer/Drawing2DCanvas.tsx
    535 apps/viewer/src/components/viewer/DrawingSettingsPanel.tsx
    618 apps/viewer/src/components/viewer/ExportDialog.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts

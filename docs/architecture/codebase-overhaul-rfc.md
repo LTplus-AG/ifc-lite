@@ -38,7 +38,7 @@ Therefore Phase 2 follows a two-step **Witness-First Refactor Protocol**:
 
 ## 2. M0 Baseline Scorecard (`origin/main @ 8ebc98755b`)
 
-Measured via `node scripts/perf/codebase-health-scorecard.mjs --json` (hardened to separate `live` measurements from committed `budget` rows, mirror `rust/processing/tests/common/source_walk.rs`, preserve `#2` function keys, validate Knip JSON schema, handle `#![cfg(test)]`/`cfg(all(test, ...))`/test-gated struct fields, and stamp `dirty` worktree status).
+Measured via `node scripts/perf/codebase-health-scorecard.mjs --json` (hardened to separate `live` measurements from ratchet `budget` rows — tagging each budget's `source` as `committed-*` vs `worktree-*` against `meta.commit` — mirror `rust/processing/tests/common/source_walk.rs`, preserve `#2` function keys, validate Knip JSON schema, handle `#![cfg(test)]`/`cfg(all(test, ...))`/test-gated struct fields, and stamp `dirty` worktree status).
 
 | Metric | M0 Live Measured | M0 Committed Budget / Allowlist | Measurement Source & Notes |
 |---|---:|---:|---|

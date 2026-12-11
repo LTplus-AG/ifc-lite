@@ -6,9 +6,10 @@
 /**
  * Read-only full-codebase health & maintainability scorecard.
  *
- * Separates live measurements from committed ratchet budgets/allowlists explicitly so
- * uncollected slack is never misreported as live debt, and records revision cleanliness
- * plus skipped measurements.
+ * Separates live measurements from worktree ratchet budgets/allowlists explicitly
+ * (tagging each `.budget.source` as `committed-*` only when its exact bytes match
+ * `meta.commit`, else `worktree-*`) so uncollected slack is never misreported as
+ * live debt, and records revision cleanliness plus skipped measurements.
  *
  * Usage:
  *   node scripts/perf/codebase-health-scorecard.mjs
@@ -135,9 +136,11 @@ function walkTs(dir, out) {
   }
 }
 
-function measureTsModuleSize(root) {
-  const allowPath = join(root, 'scripts/module-size-allowlist.txt');
-  const allowlist = parseAllowlist(readFileSync(allowPath, 'utf8'), allowPath);
+function measureTsModuleSize(root, fullCommit) {
+  const allowRel = 'scripts/module-size-allowlist.txt';
+  const allowPath = join(root, allowRel);
+  const allowText = readFileSync(allowPath, 'utf8');
+  const allowlist = parseAllowlist(allowText, allowPath);
   const paths = [];
   for (const dir of TS_SEARCH_DIRS) walkTs(join(root, dir), paths);
   const liveOver = [];
@@ -153,14 +156,20 @@ function measureTsModuleSize(root) {
   const allowRows = [...allowlist.entries()].map(([path, budget]) => ({ path, budget }));
   return {
     measuredFiles,
-    budget: { files: allowRows.length, lines: allowRows.reduce((s, r) => s + r.budget, 0) },
+    budget: {
+      source: allowlistSourceLabel(allowText, readCommitFile(root, fullCommit, allowRel), 'allowlist-budget'),
+      files: allowRows.length,
+      lines: allowRows.reduce((s, r) => s + r.budget, 0),
+    },
     live: { files: liveOver.length, lines: liveOver.reduce((s, r) => s + r.lines, 0), topOffenders: liveOver.slice(0, 20) },
   };
 }
 
 function measureRustAllowlists(root, fullCommit) {
-  const modPath = join(root, 'rust/processing/tests/module_size_allowlist.txt');
-  const modMap = parseAllowlist(readFileSync(modPath, 'utf8'), modPath);
+  const modRel = 'rust/processing/tests/module_size_allowlist.txt';
+  const modPath = join(root, modRel);
+  const modText = readFileSync(modPath, 'utf8');
+  const modMap = parseAllowlist(modText, modPath);
   const fnRel = 'rust/processing/tests/function_length_allowlist.txt';
   const posRel = 'rust/processing/tests/positional_read_allowlist.txt';
   const fnText = readFileSync(join(root, fnRel), 'utf8');
@@ -171,6 +180,7 @@ function measureRustAllowlists(root, fullCommit) {
   posRows.sort((a, b) => b.reads - a.reads || cmpAscii(a.path, b.path));
   return {
     moduleSizeBudget: {
+      source: allowlistSourceLabel(modText, readCommitFile(root, fullCommit, modRel), 'allowlist-budget'),
       files: modMap.size,
       lines: [...modMap.values()].reduce((a, b) => a + b, 0),
     },
@@ -199,7 +209,7 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   const skipped = ['unusedLocals.live (run `node scripts/check-unused-locals.mjs` for live tsc count)', 'rustFunctionLength.live (run cargo function_length_ratchet print_current_offenders)'];
   if (skipKnip) skipped.push('knip (--skip-knip)');
 
-  const tsMod = measureTsModuleSize(root);
+  const tsMod = measureTsModuleSize(root, fullCommit);
   const rustAllow = measureRustAllowlists(root, fullCommit);
   const rustProd = scanRustProduction(root);
 

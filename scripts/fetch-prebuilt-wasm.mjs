@@ -155,40 +155,36 @@ const pkgDir = join(extractDir, 'package/pkg');
 // "already present" early exit to accept, and under --force the previously
 // installed runtime survives a failed fetch.
 
-// A payload this checkout declares but the published package does not (one
-// added since the last publish) cannot come from npm: skip it, say so, and
-// install the rest rather than nothing. A tarball without a manifest or an
-// `exports` map counts as publishing everything, so the checks below still
-// name what is missing.
-const publishedManifest = join(extractDir, 'package/package.json');
-const publishedExports = existsSync(publishedManifest)
-  ? JSON.parse(readFileSync(publishedManifest, 'utf8')).exports ?? null
-  : null;
-const fetchedCoreJsPath = join(pkgDir, 'ifc-lite.js');
-const fetchedCoreStitched = existsSync(fetchedCoreJsPath)
-  && isStitchedCoreJs(readFileSync(fetchedCoreJsPath, 'utf8'));
-const isPublished = (p) =>
-  (p.requiredWhenStitched && fetchedCoreStitched)
-  || !publishedExports
-  || Boolean(publishedExports[p.exportKey]);
-const fetchable = payloads.filter(isPublished);
-const unpublished = payloads.filter((p) => !isPublished(p));
-for (const payload of unpublished) {
-  console.warn(`Warning: ${tarball} does not publish ${payload.exportKey} yet; ${payload.dir} is not installed. ` +
-    'Using it, or bundling a package that imports it (@ifc-lite/geometry, the viewer), needs a source build: pnpm build:wasm.');
-}
 // The optional geometry-core engine ships in tarballs built with BUILD_CORE=1.
 const fetchedCore = join(extractDir, 'package/pkg-core');
 const geometryCoreOutput = 'packages/wasm/pkg-core';
 let fetchedParity, runtimeFiles, geometryCoreAssets;
 const fetchedPayloads = [];
+const unpublished = [];
 try {
   runtimeFiles = wasmRuntimeAssets(pkgDir);
   if (existsSync(join(fetchedCore, 'ifc-lite_bg.wasm'))) {
     geometryCoreAssets = wasmRuntimeAssets(fetchedCore);
   }
-  fetchedParity = parityAgainstCommittedDts(readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8'));
-  for (const payload of fetchable) {
+  const coreJs = readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8');
+  fetchedParity = parityAgainstCommittedDts(coreJs);
+  const stitched = isStitchedCoreJs(coreJs);
+  // A payload this checkout declares but the published package does not (one
+  // added since the last publish) cannot come from npm: skip it, say so, and
+  // install the rest rather than nothing. A tarball without a manifest or an
+  // `exports` map counts as publishing everything, so the checks below still
+  // name what is missing.
+  const publishedManifest = join(extractDir, 'package/package.json');
+  const publishedExports = existsSync(publishedManifest)
+    ? JSON.parse(readFileSync(publishedManifest, 'utf8')).exports ?? null
+    : null;
+  for (const payload of payloads) {
+    if (publishedExports && !publishedExports[payload.exportKey] && !(payload.requiredWhenStitched && stitched)) {
+      unpublished.push(payload);
+      console.warn(`Warning: ${tarball} does not publish ${payload.exportKey} yet; ${payload.dir} is not installed. ` +
+        'Using it, or bundling a package that imports it (@ifc-lite/geometry, the viewer), needs a source build: pnpm build:wasm.');
+      continue;
+    }
     const source = join(extractDir, 'package', payload.dir);
     fetchedPayloads.push({ payload, source, ...checkedPayloadRuntime(payload, source) });
   }

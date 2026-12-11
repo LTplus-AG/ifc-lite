@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -133,4 +133,18 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
     assert.equal(readFileSync(join(root, 'packages/wasm', core + '.js'), 'utf8'), coreJs);
     assert.deepEqual(readFileSync(join(root, 'packages/wasm', extras + '_bg.wasm')), wasm);
   }
+
+  // A nonempty directory survives packing even when empty directories are omitted.
+  write('package/pkg-core/ifc-lite_bg.wasm', wasm);
+  rmSync(join(root, 'package', core + '.js'));
+  write('package/' + core + '.js/invalid', 'not glue');
+  execFileSync('tar', ['-czf', 'fixture.tgz', 'package'], { cwd: root });
+  archive = readFileSync(join(root, 'fixture.tgz'));
+  await assert.rejects(run(process.execPath, [...args, '--force'], {
+    ...options,
+    env: { ...options.env, npm_config_cache: join(root, 'directory-npm-cache') },
+  }), { stderr: /incomplete runtime: foreign runtime asset: ifc-lite\.js/ });
+  assert.equal(existsSync(join(root, '.wasm-fetch-tmp')), false);
+  assert.equal(existsSync(join(root, 'ifc-lite-wasm-' + version + '.tgz')), false);
+  assert.equal(readFileSync(join(root, 'packages/wasm', core + '.js'), 'utf8'), coreJs);
 });

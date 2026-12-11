@@ -3,9 +3,9 @@
 "@ifc-lite/geometry": major
 "@ifc-lite/export": major
 "@ifc-lite/clash": major
-"@ifc-lite/sdk": patch
-"@ifc-lite/cli": patch
-"@ifc-lite/mcp": patch
+"@ifc-lite/sdk": major
+"@ifc-lite/cli": minor
+"@ifc-lite/mcp": minor
 ---
 
 Split non-cold-load WASM subsystems (exporters, LandXML, clash, scan, PDF vector, appearance, and on-demand 2D/topology/room tools) into a lazy secondary bundle (`@ifc-lite/wasm/extras` / `pkg-extras/ifc-lite-extras_bg.wasm`), remove `serde`/`serde-wasm-bindgen` from the core WASM bundle via exhaustive direct `js_sys::Object` diagnostics serializers, and stitch a transparent lazy bridge into `pkg/ifc-lite.{js,d.ts}` so cold IFC loads never fetch or compile `pkg-extras`.
@@ -17,3 +17,7 @@ The default initializer's `InitOutput` now contains only the core WASM exports. 
 **Breaking change for `@ifc-lite/clash`**
 
 In browsers, `initClashWasm(coreBytes)` now loads the extras WASM from its default asset URL. If your app does not serve the extras asset there, call `await initClashWasm(coreBytes, extrasBytes)` to supply both binaries directly.
+
+**Breaking changes for SDK, CLI, and MCP**
+
+Keep the matching `pkg-extras` files alongside the core runtime when packaging or deploying these tools. The SDK's `analyzeDoorTopology`, `findDoorTopologyRoute`, `analyzeSpatialTopology`, and `findSpatialTopologyRoute` now reject if extras cannot load. CLI exports backed by Rust and MCP export and native room tools also require extras and report a failure if the runtime is unavailable.

@@ -25,6 +25,7 @@ import { walkStartStore } from '../../walk/walkStart';
 import { tourAnchor, toolAnchor } from '@/lib/tours/anchors';
 import { useTranslation } from '@/i18n';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { surfaceCommand } from '../../surface-command-registry';
 import { runSurfaceCommand } from '../../surface-command-run';
 import { anyRibbonCommandAvailable, isSurfaceCommandAvailable } from '../../surface-command-features';
@@ -42,6 +43,13 @@ export function HomeTab() {
   const { t } = useTranslation();
   const activeTool = useViewerStore((state) => state.activeTool);
   const shapeOnly = useViewerStore((state) => hasRetainedShapeOnlyModel(state.models));
+  const unboundedStreaming = useViewerStore((state) => hasUnboundedStreamingModel(state.models));
+  const measureDisabled = shapeOnly || unboundedStreaming;
+  const measureDisabledTooltip = unboundedStreaming
+    ? t(UNBOUNDED_READ_ONLY_REASON)
+    : shapeOnly
+      ? t(RETAINED_SHAPE_ONLY_REASON)
+      : undefined;
   const pickingWalkStart = useSyncExternalStore(walkStartStore.subscribe, walkStartStore.isArmed);
   const walkAvailable = isSurfaceCommandAvailable(surfaceCommand('tool:walk', 'ribbon'));
   const walkFromPointCommand = surfaceCommand('tool:walkFromPoint', 'ribbon');
@@ -117,8 +125,8 @@ export function HomeTab() {
               commandId="tool:measure"
               icon={Measure}
               active={activeTool === 'measure'}
-              disabled={shapeOnly}
-              tooltip={shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : undefined}
+              aria-disabled={measureDisabled || undefined}
+              tooltip={measureDisabledTooltip}
               {...tourAnchor(toolAnchor('measure'))}
             />
             <RibbonCommandLargeButton

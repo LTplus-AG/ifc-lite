@@ -21,6 +21,7 @@ import { useState, useCallback, useMemo, useRef } from 'react';
 import { Download } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { toast } from '@/components/ui/toast';
 import { isNoRenderGeometryError } from '@ifc-lite/geometry';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';
@@ -79,6 +80,9 @@ export function RhinoExportDialog({ surface, trigger }: RhinoExportDialogProps) 
     setProgress({ phase: 'scene' });
     try {
       const result = await produceNativeRhino(selectedModel, settings, getMutationView, setProgress, controller.signal);
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
 
       downloadFile(result.bytes, modelExportFilename(selectedModel.name, '3dm'));
       const sizeKb = Math.round(result.bytes.byteLength / 1024);

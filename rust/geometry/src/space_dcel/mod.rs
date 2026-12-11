@@ -4,64 +4,32 @@
 
 //! # Persistent, editable space topology (DCEL)
 //!
-//! This is the Rust core of the Room tool's interactive room layout. It does
-//! what the one-shot TS `auto-space-detect` pipeline does — turn a set of
-//! 2D wall-axis segments into the enclosed room faces of a floor plate —
-//! but instead of building a half-edge graph, walking it once, and
-//! **throwing it away** (returning bare `Vec<[f64;2]>` outlines), it keeps
-//! the [`SpacePlate`] alive as the authoritative topology and exposes
-//! local, O(degree) edit operations on it:
-//!
-//! - [`SpacePlate::drag_vertex`] — move a vertex; every incident face
-//!   follows in the same call because a shared wall is **one** edge whose
-//!   endpoints are shared vertices. This is the whole "pull one room, the
-//!   neighbour follows" trick, and it falls out of the structure for free.
-//! - [`SpacePlate::split_face`] — insert a partition between two vertices
-//!   of a face (subdivide a room). O(1) surgery; both children valid
-//!   immediately.
-//! - [`SpacePlate::merge_faces`] — remove a shared edge, unioning the two
-//!   rooms it separated. O(1) surgery.
-//!
-//! Every edit returns the [`FaceId`]s it touched (with recomputed outline
-//! + area) so the TS mirror can re-render only what changed.
-//!
-//! ## What this adds over the TS detector
-//!
-//! 1. **Persistence.** The DCEL survives across edits; ids are stable
-//!    (tombstoned, never reused) so a TS-side hit-test mirror can reference
-//!    a face/edge across frames.
-//! 2. **Source-element provenance.** Each input segment carries the IFC
-//!    element id it came from; that id is propagated through snapping,
-//!    T-junction resolution and intersection-splitting onto every bounding
-//!    half-edge. This is what makes `IfcRelSpaceBoundary` emission and the
-//!    leak-repair affordance possible at bake — the TS detector drops it.
-//! 3. **`prev` pointers + the outer face as a real face**, so split/merge
-//!    are pure pointer surgery with no re-walk of the whole plate.
+//! Cohesive submodules:
+//! - `arrangement` — 2D segment snapping, T-junctions, and intersection splitting
+//! - `build` — plate construction (`build`, `build_from_wall_rects`) and `add_face`
+//! - `remove` — spur/edge deletion and orphan pruning
+//! - `walk` / `geom2d` — half-edge iterators and 2D polygon predicates
 //!
 //! ## Conventions
 //!
 //! - Interior (room) faces wind **CCW** (signed area > 0). The unbounded
-//!   exterior winds **CW** and is flagged [`Face::is_outer`]. A plate with
-//!   several disconnected wall clusters has one outer face per component.
+//!   exterior winds **CW** and is flagged [`Face::is_outer`].
 //! - A half-edge's [`HalfEdge::face`] is the face on its **left**.
-//! - Holes / nested faces (a room enclosing a courtyard) are out of scope
-//!   for this prototype: every CW cycle is treated as exterior, matching
-//!   the TS detector. See the module TODO at the bottom.
+//! - Every id is stable (tombstoned, never reused) across edits.
 
 mod arrangement;
+mod build;
 mod geom2d;
 mod remove;
 mod walk;
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod non_finite_tests;
+#[cfg(test)]
+mod tests;
 
-use arrangement::Arrangement;
-use walk::{FaceWalk, VertexFan};
-use geom2d::{is_simple_polygon, line_intersection, polygon_area, representative_point};
-use geom2d::point_in_polygon;
 use crate::math::v2::shoelace2_edges;
+use geom2d::{is_simple_polygon, line_intersection, point_in_polygon, polygon_area, representative_point};
+use walk::{FaceWalk, VertexFan};
 
 /// Stable handle to a vertex. Survives edits; never reused after tombstoning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -76,20 +44,12 @@ pub struct HalfEdgeId(pub u32);
 pub struct FaceId(pub u32);
 
 /// An input wall-axis segment tagged with the IFC element it came from.
-///
-/// `source_element` is the express id of the originating wall / divider.
-/// `None` marks a synthetic segment with no single source (rare; e.g. a
-/// user-drawn guide). It is propagated to every half-edge derived from this
-/// segment so the bake step can recover `IfcRelSpaceBoundary` links.
 #[derive(Debug, Clone, Copy)]
 pub struct InputSegment {
     pub a: [f64; 2],
     pub b: [f64; 2],
     pub source_element: Option<u32>,
-    /// Half the source wall's thickness (metres). Carried onto every half-edge
-    /// derived from this segment so `net_outline` can inset each room edge by
-    /// its own wall's half-thickness — no fuzzy edge↔wall matching, unlike the
-    /// TS `offsetRoomFootprint`. `0.0` = unknown/no thickness (centreline only).
+    /// Half the source wall's thickness (metres). `0.0` = centreline only.
     pub half_thickness: f64,
 }
 
@@ -105,13 +65,10 @@ impl InputSegment {
     }
 }
 
-/// Tuning for the arrangement pass. Distances are in the same units as the
-/// input segments (the caller is expected to pre-scale to metres, exactly
-/// as `extract-walls` does on the TS side).
+/// Tuning for the arrangement pass (distances in caller's length units, metres).
 #[derive(Debug, Clone, Copy)]
 pub struct BuildOptions {
-    /// Endpoints closer than this merge to one vertex. Also the radius for
-    /// snapping a dangling wall-end onto a neighbour's interior (T-junction).
+    /// Endpoints closer than this merge to one vertex; T-junction snap radius.
     pub snap_tolerance: f64,
     /// Faces below this absolute area are discarded as slivers.
     pub min_area: f64,
@@ -119,7 +76,6 @@ pub struct BuildOptions {
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        // Mirrors the TS `generate-spaces` defaults.
         Self { snap_tolerance: 0.1, min_area: 0.5 }
     }
 }
@@ -140,10 +96,8 @@ struct HalfEdge {
     prev: HalfEdgeId,
     face: FaceId,
     /// The IFC element this edge bounds, propagated from the input segment.
-    /// `None` for the exterior side of a boundary-less cut or a user split.
     source_element: Option<u32>,
-    /// Half the source wall's thickness (metres); `0.0` for a user-drawn edge.
-    /// Both twins carry the same value (it's the wall, not a side).
+    /// Half the source wall's thickness (metres); both twins carry the same value.
     half_thickness: f64,
     alive: bool,
 }
@@ -153,17 +107,10 @@ struct Face {
     /// One boundary half-edge, or `None` once tombstoned.
     half_edge: Option<HalfEdgeId>,
     is_outer: bool,
-    /// Whether this bounded face is surfaced as a ROOM. Classified ONCE at build
-    /// (every bounded face for a centreline plate; only the gaps between wall
-    /// rectangles for a face-based plate) and then carried THROUGH edits — a
-    /// split inherits it, a merge ORs it. Never re-derived from geometry, so
-    /// dragging a vertex or cutting a room can't silently re-classify faces into
-    /// phantom rooms (the wall-rect centroid test was the culprit).
+    /// Classified ONCE at build and carried through edits (never re-derived).
     is_room: bool,
     floor_z: f64,
     ceiling_z: f64,
-    /// Set when the ceiling plane is inferred (e.g. pitched roof underside);
-    /// carried through edits so the sketch UI can telegraph "approximate".
     non_planar_ceiling: bool,
     alive: bool,
 }
@@ -177,42 +124,31 @@ pub struct FacePatch {
     pub outline: Vec<[f64; 2]>,
     pub area: f64,
     /// `false` when the edit left the face self-intersecting or degenerate.
-    /// The op still applies (fluid dragging shouldn't fight the user); the
-    /// caller decides whether to telegraph the invalid state.
     pub simple: bool,
 }
 
-/// Errors an edit op can reject with. Build never fails — a malformed input
-/// just yields fewer (or zero) interior faces, matching the TS detector; a
-/// segment with a NaN or infinite endpoint is dropped (#7674).
+/// Errors an edit op can reject with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditError {
     /// A referenced id is tombstoned or out of range.
     StaleHandle,
     /// `split_face`: the two vertices aren't both on the target face.
     VerticesNotOnFace,
-    /// `split_face`: the two endpoints are the same, or already adjacent on
-    /// the face (the cut would have zero area on one side).
+    /// `split_face`: the two endpoints are the same or already adjacent.
     DegenerateCut,
-    /// `merge_faces`: the edge borders the exterior, so there's no second
-    /// room to merge with (that's a delete, not a merge).
+    /// `merge_faces`: the edge borders the exterior.
     BordersExterior,
-    /// `merge_faces`: both sides are the same face — the edge is a bridge,
-    /// and removing it would change connectivity rather than union two rooms.
+    /// `merge_faces`: both sides are the same face (bridge edge).
     BridgeEdge,
-    /// `dissolve_vertex`: the vertex isn't a simple degree-2 node (a junction
-    /// where 3+ walls meet, or a dangling tip), so there's no unambiguous pair
-    /// of edges to weld into one.
+    /// `dissolve_vertex`: the vertex isn't a simple degree-2 node.
     VertexNotDissolvable,
-    /// `add_face`: the ring has fewer than 3 points, self-intersects, or
-    /// encloses near-zero area.
+    /// `add_face`: fewer than 3 points, self-intersecting, or near-zero area.
     InvalidPolygon,
-    /// `drag_vertex` / `split_edge` / `add_face`: a coordinate is NaN or
-    /// infinite. Rejected before anything is written (#7674).
+    /// `drag_vertex` / `split_edge` / `add_face`: NaN or infinite coordinate (#7674).
     NonFiniteCoordinate,
 }
 
-/// Admission check for the edit ops' coordinates (#7674).
+/// Admission check for edit ops' coordinates (#7674).
 fn check_finite(coords: &[f64]) -> Result<(), EditError> {
     if coords.iter().all(|c| c.is_finite()) {
         Ok(())
@@ -227,233 +163,104 @@ pub struct SpacePlate {
     vertices: Vec<Vertex>,
     half_edges: Vec<HalfEdge>,
     faces: Vec<Face>,
-    /// Wall footprint rectangles (4 corners each), set only by the FACE-BASED
-    /// build (`build_from_wall_rects`). When non-empty, a bounded face is a ROOM
-    /// only if its centroid lies OUTSIDE every wall rectangle (it's a gap between
-    /// walls, not a wall interior). Empty for the centreline build, where every
-    /// non-outer bounded face is a room.
+    /// Wall footprint rectangles (set only by `build_from_wall_rects`).
     wall_rects: Vec<[[f64; 2]; 4]>,
 }
 
 const EPS: f64 = 1e-9;
-/// Perpendicular-distance threshold (metres) for "this degree-2 node is a
-/// redundant collinear point on a straight run" — used by `prune_orphans` to
-/// dissolve derivation cruft. Far below the wall snap tolerance (default 0.1 m)
-/// so genuine corners are never mistaken for collinear and dissolved away.
+/// Perpendicular-distance threshold (metres) for redundant collinear degree-2 nodes.
 const EPS_COLL: f64 = 1e-6;
 
 impl SpacePlate {
-    // ───────────────────────── construction ─────────────────────────
-
-    /// Build the plate from tagged wall-axis segments.
-    ///
-    /// Pipeline (ported from `auto-space-detect.ts`, provenance added):
-    /// 1. snap endpoints onto a spatial-hash grid,
-    /// 2. snap dangling endpoints onto nearby edge interiors (T-junctions),
-    /// 3. resolve interior crossings, splitting both hosts,
-    /// 4. dedupe undirected edges,
-    /// 5. build the half-edge graph with angle-sorted vertex fans,
-    /// 6. assign `next`/`prev` by the leftmost-turn rule and walk faces,
-    /// 7. flag CW cycles as exterior and drop sub-`min_area` rooms.
-    pub fn build(segments: &[InputSegment], options: BuildOptions) -> Self {
-        let arr = Arrangement::resolve(segments, options.snap_tolerance);
-        let mut plate = Self::from_arrangement(arr, options.min_area);
-        // The arrangement is non-destructive, so it can carry cruft that bounds
-        // no room — dangling spur walls and the redundant collinear nodes they
-        // leave behind. Clean them so a derived plate starts as just its rooms
-        // (a no-op on already-clean inputs; never changes a room's area).
-        plate.prune_orphans();
-        plate
+    fn dest(&self, h: HalfEdgeId) -> VertexId {
+        self.half_edges[self.half_edges[h.0 as usize].twin.0 as usize].origin
     }
 
-    /// FACE-BASED build → an editable CENTRELINE plate sitting on the wall axes.
-    ///
-    /// Two stages. (1) DETECT: arrange the wall footprint rectangle edges and keep
-    /// each bounded face whose centroid lies OUTSIDE every rectangle — i.e. a GAP
-    /// between walls (not a wall interior or a junction overlap). This locates the
-    /// rooms accurately, with the room boundary literally on the rendered wall
-    /// faces (no centroid-derived-centreline drift). (2) LIFT: take each gap room's
-    /// wall-AXIS outline (the net gap offset out by ½ thickness, corners
-    /// re-intersected) and arrange THOSE edges into the returned plate.
-    ///
-    /// The returned plate is therefore a normal centreline plate whose room
-    /// outlines ARE the wall axes and whose vertices ARE the displayed nodes — so
-    /// every editing op (drag / split / merge / dissolve) acts directly on what the
-    /// user sees, with no axis-vs-face offset. Each axis edge carries its wall's
-    /// half-thickness, so `net_outline` recovers the inner (net) and outer (gross)
-    /// faces. Adjacent rooms' shared wall maps to one shared centreline edge.
-    pub fn build_from_wall_rects(rects: &[[[f64; 2]; 4]], options: BuildOptions) -> Self {
-        // --- Stage 1: detect rooms as the gaps between wall rectangles. ---
-        let mut rect_edges: Vec<InputSegment> = Vec::with_capacity(rects.len() * 4);
-        // A wall rectangle with a NaN or infinite corner is dropped whole
-        // (#7674): its finite edges alone would split rooms, and the
-        // gap-face test against it is meaningless. Kept walls keep their
-        // input index as the source element.
-        let finite = |r: &[[f64; 2]; 4]| r.iter().flatten().all(|c| c.is_finite());
-        for (wi, r) in rects.iter().enumerate() {
-            if !finite(r) {
-                continue;
-            }
-            // Wall thickness = the rectangle's shorter side (faces are the long pair).
-            let side = |a: [f64; 2], b: [f64; 2]| ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-            let half = side(r[0], r[1]).min(side(r[1], r[2])) / 2.0;
-            let src = Some(wi as u32);
-            for i in 0..4 {
-                rect_edges.push(InputSegment::new(r[i], r[(i + 1) % 4], src).with_half_thickness(half));
-            }
-        }
-        let mut gap = Self::from_arrangement(Arrangement::resolve(&rect_edges, options.snap_tolerance), options.min_area);
-        gap.wall_rects = rects.iter().filter(|r| finite(r)).copied().collect();
-
-        // --- Stage 2: lift each gap room to its wall-axis outline and re-arrange. ---
-        let mut axis_edges: Vec<InputSegment> = Vec::new();
-        for i in 0..gap.faces.len() {
-            let f = FaceId(i as u32);
-            if gap.faces[i].is_outer || !gap.is_gap_face(f) {
-                continue;
-            }
-            // net gap → wall axis (½ thickness out); a gap whose offset failed
-            // is skipped, not lifted as its un-offset net ring.
-            let Some(axis) = gap.try_gap_boundary(f, 1.0) else { continue };
-            let cycle: Vec<HalfEdgeId> = gap.face_half_edges(f).collect();
-            for k in 0..axis.len() {
-                let he = &gap.half_edges[cycle[k].0 as usize];
-                axis_edges.push(
-                    InputSegment::new(axis[k], axis[(k + 1) % axis.len()], he.source_element)
-                        .with_half_thickness(he.half_thickness),
-                );
-            }
-        }
-        // Fallback: if the lift produced nothing usable (degenerate input), return
-        // the gap plate as-is so the caller still gets rooms.
-        if axis_edges.is_empty() {
-            for i in 0..gap.faces.len() {
-                let f = FaceId(i as u32);
-                gap.faces[i].is_room = !gap.faces[i].is_outer && gap.is_gap_face(f);
-            }
-            return gap;
-        }
-        // The returned plate has no `wall_rects`, so `is_room` defaults to every
-        // bounded face — exactly the lifted axis rooms.
-        Self::from_arrangement(Arrangement::resolve(&axis_edges, options.snap_tolerance), options.min_area)
+    /// Walk the face cycle starting at its anchor half-edge.
+    fn face_half_edges(&self, face: FaceId) -> FaceWalk<'_> {
+        let start = self
+            .faces
+            .get(face.0 as usize)
+            .filter(|f| f.alive)
+            .and_then(|f| f.half_edge);
+        FaceWalk { plate: self, start, cur: None }
     }
 
-    fn from_arrangement(arr: Arrangement, min_area: f64) -> Self {
-        let mut plate = SpacePlate {
-            vertices: arr
-                .vertices
-                .iter()
-                .map(|&pos| Vertex { pos, outgoing: None, alive: true })
-                .collect(),
-            half_edges: Vec::with_capacity(arr.edges.len() * 2),
-            faces: Vec::new(),
-            wall_rects: Vec::new(),
-        };
-
-        // Two half-edges per undirected edge, twinned. Record outgoing fans.
-        let mut fans: Vec<Vec<(HalfEdgeId, f64)>> = vec![Vec::new(); arr.vertices.len()];
-        for e in &arr.edges {
-            let (a, b, src, ht) = (e.a, e.b, e.source, e.half_thickness);
-            let pa = arr.vertices[a];
-            let pb = arr.vertices[b];
-            let fwd = HalfEdgeId(plate.half_edges.len() as u32);
-            let bwd = HalfEdgeId(plate.half_edges.len() as u32 + 1);
-            // Placeholder next/prev/face — patched after fans are sorted.
-            plate.half_edges.push(HalfEdge {
-                origin: VertexId(a as u32),
-                twin: bwd,
-                next: fwd,
-                prev: fwd,
-                face: FaceId(0),
-                source_element: src,
-                half_thickness: ht,
-                alive: true,
-            });
-            plate.half_edges.push(HalfEdge {
-                origin: VertexId(b as u32),
-                twin: fwd,
-                next: bwd,
-                prev: bwd,
-                face: FaceId(0),
-                source_element: src,
-                half_thickness: ht,
-                alive: true,
-            });
-            fans[a].push((fwd, (pb[1] - pa[1]).atan2(pb[0] - pa[0])));
-            fans[b].push((bwd, (pa[1] - pb[1]).atan2(pa[0] - pb[0])));
-        }
-
-        for (v, fan) in fans.iter_mut().enumerate() {
-            // total_cmp (not partial_cmp/unwrap) so any NaN angle from a
-            // degenerate/coincident segment sorts deterministically rather
-            // than corrupting the next/prev wiring nondeterministically.
-            fan.sort_by(|p, q| p.1.total_cmp(&q.1));
-            plate.vertices[v].outgoing = fan.first().map(|(h, _)| *h);
-        }
-
-        // `next`: after arriving along `e` at vertex v = dest(e), leave on the
-        // clockwise neighbour of `e.twin` in v's angular fan. That yields a
-        // CCW interior walk. `prev` is the inverse.
-        for he in 0..plate.half_edges.len() {
-            let h = HalfEdgeId(he as u32);
-            let dest = plate.dest(h);
-            let twin = plate.half_edges[he].twin;
-            let fan = &fans[dest.0 as usize];
-            let idx = fan.iter().position(|(e, _)| *e == twin);
-            let Some(idx) = idx else { continue }; // structurally impossible
-            let nxt = fan[(idx + fan.len() - 1) % fan.len()].0;
-            plate.half_edges[he].next = nxt;
-            plate.half_edges[nxt.0 as usize].prev = h;
-        }
-
-        // Walk cycles → faces. CCW (signed > 0) = room; CW = exterior.
-        let mut visited = vec![false; plate.half_edges.len()];
-        for start in 0..plate.half_edges.len() {
-            if visited[start] {
-                continue;
-            }
-            let mut cycle = Vec::new();
-            let mut cur = HalfEdgeId(start as u32);
-            loop {
-                if visited[cur.0 as usize] {
-                    break;
-                }
-                visited[cur.0 as usize] = true;
-                cycle.push(cur);
-                cur = plate.half_edges[cur.0 as usize].next;
-                if cur.0 as usize == start {
-                    break;
-                }
-            }
-            let signed = plate.signed_area_of_cycle(&cycle);
-            let is_outer = signed <= 0.0;
-            // Drop sub-min-area rooms by folding them into no face: we still
-            // need a face record (half-edges must point somewhere), so we
-            // keep the cycle but flag tiny CCW faces as outer so they're not
-            // surfaced as rooms. Exterior cycles are always kept as outer.
-            let too_small = !is_outer && signed.abs() < min_area;
-            let face = FaceId(plate.faces.len() as u32);
-            plate.faces.push(Face {
-                half_edge: cycle.first().copied(),
-                is_outer: is_outer || too_small,
-                // Centreline default: every bounded, non-tiny face is a room.
-                // `build_from_wall_rects` re-classifies to gaps-only afterwards.
-                is_room: !(is_outer || too_small),
-                floor_z: 0.0,
-                ceiling_z: 0.0,
-                non_planar_ceiling: false,
-                alive: true,
-            });
-            for h in cycle {
-                plate.half_edges[h.0 as usize].face = face;
-            }
-        }
-
-        plate
+    /// Outgoing half-edges around a vertex (via twin/next), live only.
+    fn outgoing_half_edges(&self, v: VertexId) -> impl Iterator<Item = HalfEdgeId> + '_ {
+        let start = self.vertices[v.0 as usize].outgoing;
+        VertexFan { plate: self, start, cur: None }
     }
 
-    // ───────────────────────────── edits ─────────────────────────────
+    fn signed_area_of_cycle(&self, cycle: &[HalfEdgeId]) -> f64 {
+        let edges = cycle.iter().map(|&h| {
+            let p = self.vertices[self.half_edges[h.0 as usize].origin.0 as usize].pos;
+            let q = self.vertices[self.dest(h).0 as usize].pos;
+            (p, q)
+        });
+        shoelace2_edges(edges) * 0.5
+    }
 
+    fn check_face(&self, face: FaceId) -> Result<(), EditError> {
+        match self.faces.get(face.0 as usize) {
+            Some(f) if f.alive && !f.is_outer => Ok(()),
+            Some(_) => Err(EditError::StaleHandle),
+            None => Err(EditError::StaleHandle),
+        }
+    }
+
+    /// Ensure `v.outgoing` doesn't point at tombstoned `dead`; pick any
+    /// surviving outgoing edge or isolate the vertex.
+    fn repair_vertex_outgoing(&mut self, v: VertexId, dead: HalfEdgeId) {
+        if self.vertices[v.0 as usize].outgoing != Some(dead) {
+            return;
+        }
+        let replacement = (0..self.half_edges.len())
+            .map(|i| HalfEdgeId(i as u32))
+            .find(|h| {
+                let he = &self.half_edges[h.0 as usize];
+                he.alive && he.origin == v && *h != dead
+            });
+        self.vertices[v.0 as usize].outgoing = replacement;
+        if replacement.is_none() {
+            self.vertices[v.0 as usize].alive = false;
+        }
+    }
+
+    /// Ensure `f`'s anchor half-edge is a live half-edge that still belongs to `f`.
+    fn reanchor_face_if_dead(&mut self, f: FaceId) {
+        let fi = f.0 as usize;
+        if fi >= self.faces.len() || !self.faces[fi].alive {
+            return;
+        }
+        let ok = matches!(
+            self.faces[fi].half_edge,
+            Some(h) if self.half_edges[h.0 as usize].alive && self.half_edges[h.0 as usize].face == f
+        );
+        if ok {
+            return;
+        }
+        let replacement = (0..self.half_edges.len())
+            .map(|i| HalfEdgeId(i as u32))
+            .find(|h| {
+                let he = &self.half_edges[h.0 as usize];
+                he.alive && he.face == f
+            });
+        self.faces[fi].half_edge = replacement;
+        if replacement.is_none() {
+            self.faces[fi].alive = false;
+        }
+    }
+
+    fn face_patch(&self, face: FaceId) -> FacePatch {
+        let outline = self.face_outline(face);
+        let area = polygon_area(&outline).abs();
+        let simple = is_simple_polygon(&outline);
+        FacePatch { face, outline, area, simple }
+    }
+}
+
+impl SpacePlate {
     /// Move `v` to `(x, y)`. Topology is untouched; every incident face is
     /// updated by construction (they all reference this one vertex). Returns
     /// a patch per incident *room* face — the same call updates a room and
@@ -533,7 +340,7 @@ impl SpacePlate {
             prev: pa_prev,
             face,
             source_element,
-            half_thickness: 0.0, // a user-drawn partition has no wall thickness yet
+            half_thickness: 0.0,
             alive: true,
         });
         self.half_edges.push(HalfEdge {
@@ -559,7 +366,7 @@ impl SpacePlate {
         self.faces.push(Face {
             half_edge: Some(e_ba),
             is_outer: false,
-            is_room: parent.is_room, // both halves of a split stay rooms
+            is_room: parent.is_room,
             floor_z: parent.floor_z,
             ceiling_z: parent.ceiling_z,
             non_planar_ceiling: parent.non_planar_ceiling,
@@ -580,9 +387,6 @@ impl SpacePlate {
     /// gain a boundary vertex. Returns the new vertex so the caller can use it
     /// as a `split_face` endpoint. Pass a point on the edge segment to keep
     /// areas unchanged (the caller projects the click onto the edge).
-    ///
-    /// This is what lets the user add a node where there wasn't a corner, so a
-    /// partition can start/end mid-wall rather than only at existing vertices.
     pub fn split_edge(&mut self, edge: HalfEdgeId, x: f64, y: f64) -> Result<VertexId, EditError> {
         check_finite(&[x, y])?;
         let h = edge;
@@ -596,7 +400,6 @@ impl SpacePlate {
         let t_next = self.half_edges[t.0 as usize].next;
         let h_src = self.half_edges[h.0 as usize].source_element;
         let t_src = self.half_edges[t.0 as usize].source_element;
-        // The two new halves continue the same wall → inherit its thickness.
         let h_ht = self.half_edges[h.0 as usize].half_thickness;
         let t_ht = self.half_edges[t.0 as usize].half_thickness;
 
@@ -606,10 +409,24 @@ impl SpacePlate {
 
         self.vertices.push(Vertex { pos: [x, y], outgoing: Some(e1), alive: true });
         self.half_edges.push(HalfEdge {
-            origin: n, twin: t, next: h_next, prev: h, face: f1, source_element: h_src, half_thickness: h_ht, alive: true,
+            origin: n,
+            twin: t,
+            next: h_next,
+            prev: h,
+            face: f1,
+            source_element: h_src,
+            half_thickness: h_ht,
+            alive: true,
         });
         self.half_edges.push(HalfEdge {
-            origin: n, twin: h, next: t_next, prev: t, face: f2, source_element: t_src, half_thickness: t_ht, alive: true,
+            origin: n,
+            twin: h,
+            next: t_next,
+            prev: t,
+            face: f2,
+            source_element: t_src,
+            half_thickness: t_ht,
+            alive: true,
         });
 
         // h becomes A→N; t becomes B→N. Their twins/nexts re-point through N.
@@ -668,7 +485,10 @@ impl SpacePlate {
 
         // Detach the removed half-edges from their endpoints' outgoing slot,
         // tombstone them, and drop any vertex left isolated.
-        for (he, origin) in [(h, self.half_edges[h.0 as usize].origin), (t, self.half_edges[t.0 as usize].origin)] {
+        for (he, origin) in [
+            (h, self.half_edges[h.0 as usize].origin),
+            (t, self.half_edges[t.0 as usize].origin),
+        ] {
             self.half_edges[he.0 as usize].alive = false;
             self.repair_vertex_outgoing(origin, he);
         }
@@ -682,15 +502,6 @@ impl SpacePlate {
     /// faces lose a boundary vertex; if `v` was a real corner the faces change
     /// shape (the edge becomes the straight chord A→B), which is the intended
     /// edit. Returns a patch per incident *room* face.
-    ///
-    /// Rejects:
-    /// - a vertex whose degree isn't exactly 2 — a wall junction or dangling
-    ///   tip has no unambiguous edge pair to merge (`VertexNotDissolvable`);
-    /// - a node where the wall thickness changes: the welded edge carries ONE
-    ///   `half_thickness` for both twins, so a 200 mm wall meeting a 150 mm one
-    ///   end-to-end has no single value to carry (`VertexNotDissolvable`);
-    /// - a weld whose two neighbours are already directly joined, which would
-    ///   make a parallel edge / collapse a triangle to a digon (`DegenerateCut`).
     pub fn dissolve_vertex(&mut self, v: VertexId) -> Result<Vec<FacePatch>, EditError> {
         let vi = v.0 as usize;
         if vi >= self.vertices.len() || !self.vertices[vi].alive {
@@ -714,14 +525,11 @@ impl SpacePlate {
             return Err(EditError::DegenerateCut);
         }
         // Degree-2 invariant: the edge arriving at v before o1 (in o1's face) is
-        // t2, and symmetrically prev(o2)==t1. If this doesn't hold one edge is a
-        // dangling antenna — bail rather than corrupt the rotation.
+        // t2, and symmetrically prev(o2)==t1.
         if self.half_edges[o1.0 as usize].prev != t2 || self.half_edges[o2.0 as usize].prev != t1 {
             return Err(EditError::VertexNotDissolvable);
         }
-        // Unlike `source_element`, thickness has no "unknown" to drop to that
-        // keeps `net_outline` honest: `0.0` would silently un-inset the whole
-        // welded run. Both twins must carry one value, so a mismatch refuses.
+        // Both twins must carry one thickness value, so a mismatch refuses.
         let ht = self.half_edges[t1.0 as usize].half_thickness;
         if (ht - self.half_edges[t2.0 as usize].half_thickness).abs() > EPS {
             return Err(EditError::VertexNotDissolvable);
@@ -731,9 +539,7 @@ impl SpacePlate {
         let qa = self.half_edges[o1.0 as usize].next; // what followed o1 in fa
         let qb = self.half_edges[o2.0 as usize].next; // what followed o2 in fb
 
-        // The welded X↔Y edge only carries a wall provenance when BOTH survivors
-        // agreed on one — otherwise it spans two different source walls and must
-        // drop to `None`, so we don't emit a stale IfcRelSpaceBoundary link.
+        // Only carry wall provenance when both survivors agreed on one.
         let welded_source = if self.half_edges[t1.0 as usize].source_element
             == self.half_edges[t2.0 as usize].source_element
         {
@@ -765,8 +571,6 @@ impl SpacePlate {
                 self.faces[face.0 as usize].half_edge = Some(keep);
             }
         }
-        // X keeps its survivor t1 (origin X) and Y keeps t2 (origin Y); their
-        // outgoing slots could only have referenced o1/o2 via v, now gone.
 
         let mut faces = vec![fa, fb];
         faces.sort();
@@ -777,105 +581,9 @@ impl SpacePlate {
             .map(|f| self.face_patch(f))
             .collect())
     }
+}
 
-    /// Author a brand-new room from a closed ring of points — the "draw a
-    /// room" affordance. The polygon becomes its **own** connected component:
-    /// a CCW interior room face plus the CW exterior face bounding it. It does
-    /// NOT merge into existing topology (there's no arrangement overlay), so
-    /// drawing over an existing room leaves two independent components — the
-    /// documented prototype limitation.
-    ///
-    /// `points` is the ring with no repeated closing vertex; winding is
-    /// normalised to CCW. Rejects a ring that is too short, self-intersecting,
-    /// or near-zero area (`InvalidPolygon`), and a NaN or infinite coordinate
-    /// (`NonFiniteCoordinate`). Returns the new room's patch.
-    pub fn add_face(&mut self, points: &[[f64; 2]], source_element: Option<u32>) -> Result<FacePatch, EditError> {
-        check_finite(points.as_flattened())?;
-        if points.len() < 3 || !is_simple_polygon(points) {
-            return Err(EditError::InvalidPolygon);
-        }
-        // Reject consecutive coincident points, including the closing wrap. A
-        // zero-length edge slips past `is_simple_polygon` (its segment-cross test
-        // treats a degenerate segment as parallel), so a ring like [A, A, B, C]
-        // has non-zero area yet would persist a duplicate vertex + zero-length
-        // half-edge — malformed for later editing/offsetting/baking. Reachable
-        // from the draw UI (e.g. a double-click landing the final corner twice).
-        let n = points.len();
-        for i in 0..n {
-            let a = points[i];
-            let b = points[(i + 1) % n];
-            if (a[0] - b[0]).abs() < EPS && (a[1] - b[1]).abs() < EPS {
-                return Err(EditError::InvalidPolygon);
-            }
-        }
-        let signed = polygon_area(points);
-        if signed.abs() < EPS {
-            return Err(EditError::InvalidPolygon);
-        }
-        // Normalise to CCW so the interior winds positive (room on the left).
-        let ring: Vec<[f64; 2]> =
-            if signed > 0.0 { points.to_vec() } else { points.iter().rev().copied().collect() };
-        let nn = ring.len() as u32;
-
-        let v0 = self.vertices.len() as u32; // first new vertex id
-        let h0 = self.half_edges.len() as u32; // first interior half-edge id
-        let g0 = h0 + nn; // first exterior (twin) half-edge id
-        let room = FaceId(self.faces.len() as u32);
-        let outer = FaceId(self.faces.len() as u32 + 1);
-
-        for (i, &p) in ring.iter().enumerate() {
-            self.vertices.push(Vertex { pos: p, outgoing: Some(HalfEdgeId(h0 + i as u32)), alive: true });
-        }
-        // Interior half-edges h_i: v_i → v_{i+1}, CCW, room on the left.
-        for i in 0..nn {
-            self.half_edges.push(HalfEdge {
-                origin: VertexId(v0 + i),
-                twin: HalfEdgeId(g0 + i),
-                next: HalfEdgeId(h0 + (i + 1) % nn),
-                prev: HalfEdgeId(h0 + (i + nn - 1) % nn),
-                face: room,
-                source_element,
-                half_thickness: 0.0, // a drawn room has no source wall thickness
-                alive: true,
-            });
-        }
-        // Exterior twins g_i: v_{i+1} → v_i, winding CW around the room.
-        for i in 0..nn {
-            self.half_edges.push(HalfEdge {
-                origin: VertexId(v0 + (i + 1) % nn),
-                twin: HalfEdgeId(h0 + i),
-                next: HalfEdgeId(g0 + (i + nn - 1) % nn),
-                prev: HalfEdgeId(g0 + (i + 1) % nn),
-                face: outer,
-                source_element,
-                half_thickness: 0.0,
-                alive: true,
-            });
-        }
-        self.faces.push(Face {
-            half_edge: Some(HalfEdgeId(h0)),
-            is_outer: false,
-            is_room: true, // a user-drawn partition is a room
-            floor_z: 0.0,
-            ceiling_z: 0.0,
-            non_planar_ceiling: false,
-            alive: true,
-        });
-        self.faces.push(Face {
-            half_edge: Some(HalfEdgeId(g0)),
-            is_outer: true,
-            is_room: false,
-            floor_z: 0.0,
-            ceiling_z: 0.0,
-            non_planar_ceiling: false,
-            alive: true,
-        });
-
-        Ok(self.face_patch(room))
-    }
-
-    // ─────────────────────────── queries ────────────────────────────
-
+impl SpacePlate {
     /// The face on the far side of `edge` — its twin's face. O(1). This is
     /// the "who's my neighbour across this wall" query the UX leans on.
     pub fn neighbor_across(&self, edge: HalfEdgeId) -> Option<FaceId> {
@@ -900,9 +608,10 @@ impl SpacePlate {
     }
 
     /// Geometric gap test used ONCE at build to classify face-based rooms: a
-    /// bounded face is a gap (room) when its centroid is not inside any wall
-    /// rectangle. True for the centreline build (no `wall_rects`). Not used after
-    /// build — `Face::is_room` is the carried-through source of truth.
+    /// bounded face is a gap (room) when its representative interior point is
+    /// not inside any wall rectangle. True for the centreline build (no
+    /// `wall_rects`). Not used after build — `Face::is_room` is the
+    /// carried-through source of truth.
     fn is_gap_face(&self, face: FaceId) -> bool {
         if self.wall_rects.is_empty() {
             return true;
@@ -911,16 +620,6 @@ impl SpacePlate {
         if outline.len() < 3 {
             return false;
         }
-        // A face of this arrangement lies wholly inside one wall rectangle or
-        // wholly outside every one — the rectangle edges are all in the
-        // arrangement, so no face straddles a wall boundary. One point of the
-        // face therefore decides it, PROVIDED the point is in the face.
-        //
-        // It used to be the average of the corners, which is not. On a concave
-        // ring that average leaves the face: an L-shaped corridor was judged by
-        // a point in the wall capping its long arm, and a room with a stub wall
-        // standing in it by a point inside that stub. Both read as "wall
-        // interior", so the room was dropped and the plan came back missing it.
         let Some(inside) = representative_point(&outline) else {
             return false;
         };
@@ -943,14 +642,12 @@ impl SpacePlate {
     /// centreline: each boundary edge is moved perpendicular by its own wall's
     /// half-thickness — inward for the net (inner) face, outward for the gross
     /// (outer) face — then adjacent offset lines are re-intersected for the
-    /// corners. Because every half-edge carries its source wall's thickness,
-    /// this needs no fuzzy edge↔wall matching (unlike the TS `offsetRoomFootprint`).
+    /// corners.
     ///
-    /// An edge shared with another room (its twin bounds a room, not the
-    /// exterior) is pinned to the centreline in **outward** mode so it can't
-    /// push into the neighbour. Falls back to the unchanged centreline outline
-    /// when no offset applies, a corner is degenerate, or an inset would invert
-    /// the polygon — so the result is always a sane ring.
+    /// An edge shared with another room is pinned to the centreline in
+    /// **outward** mode so it can't push into the neighbour. Falls back to the
+    /// unchanged centreline outline when no offset applies, a corner is
+    /// degenerate, or an inset would invert or self-intersect the polygon.
     pub fn net_outline(&self, face: FaceId, inset: bool) -> Vec<[f64; 2]> {
         let centre = self.face_outline(face);
         let n = centre.len();
@@ -959,10 +656,9 @@ impl SpacePlate {
         }
         let cycle: Vec<HalfEdgeId> = self.face_half_edges(face).collect();
         if cycle.len() != n {
-            return centre; // outline / cycle mismatch (e.g. a hole) — don't guess
+            return centre;
         }
         let sign = if inset { 1.0 } else { -1.0 };
-        // Per edge: a point on its offset line + the edge's unit direction.
         let mut lines: Vec<([f64; 2], [f64; 2])> = Vec::with_capacity(n);
         for i in 0..n {
             let a = centre[i];
@@ -996,40 +692,27 @@ impl SpacePlate {
             let pj = (i + n - 1) % n;
             let (pp, pd) = lines[pj];
             let (cp, cd) = lines[i];
-            // A wall that ends free inside a room is a SPUR: the face walks out
-            // along its axis and back, so the two edges meeting at the tip are
-            // antiparallel and their offset lines are parallel — one on each
-            // flank, a wall thickness apart. There is no corner to intersect
-            // here; there is an END to cap, and it needs two vertices where
-            // every other corner needs one. Emitting one collapsed the tip onto
-            // a single flank and the outline cut diagonally across the wall
-            // from the far flank's base — the "diagonally sliced wall end".
-            //
-            // The cap sits at the wall's real end, `half` beyond the axis tip
-            // (the axis stops half a thickness short so the end squares off),
-            // which for the gross outline means half short of it instead —
-            // hence `sign`.
-            //
-            // The topology says which corners are ends: the face walks OUT along
-            // a half-edge and BACK along its twin, so the two cycle entries
-            // meeting at the tip are twins. That is exact; an angle threshold
-            // alone would also fire on a genuinely sharp (near-antiparallel)
-            // corner between two different walls and cap what is a corner.
+            // A wall ending free inside a room is a spur: two antiparallel twin
+            // half-edges meeting at the tip need a two-vertex square end cap.
             let is_spur = self.half_edges[cycle[pj].0 as usize].twin == cycle[i];
             if is_spur {
                 let half = self.half_edges[cycle[pj].0 as usize]
                     .half_thickness
                     .max(self.half_edges[cycle[i].0 as usize].half_thickness);
-                let tip = [centre[i][0] + sign * half * pd[0], centre[i][1] + sign * half * pd[1]];
+                let tip = [
+                    centre[i][0] + sign * half * pd[0],
+                    centre[i][1] + sign * half * pd[1],
+                ];
                 verts.push(project(tip, pp, pd));
                 verts.push(project(tip, cp, cd));
                 continue;
             }
-            let hit = line_intersection(pp, [pp[0] + pd[0], pp[1] + pd[1]], cp, [cp[0] + cd[0], cp[1] + cd[1]]);
-            // Parallel offset lines (a collinear node, e.g. a mid-wall split, or
-            // two edges of equal thickness in a straight run) don't intersect —
-            // drop the corner onto the current offset line so it sits flush on
-            // the inset boundary instead of poking back to the centreline.
+            let hit = line_intersection(
+                pp,
+                [pp[0] + pd[0], pp[1] + pd[1]],
+                cp,
+                [cp[0] + cd[0], cp[1] + cd[1]],
+            );
             verts.push(hit.unwrap_or_else(|| project(centre[i], cp, cd)));
         }
         if verts.iter().any(|v| !v[0].is_finite() || !v[1].is_finite()) {
@@ -1040,27 +723,17 @@ impl SpacePlate {
             return centre;
         }
         if inset && got > polygon_area(&centre).abs() + 1e-6 {
-            return centre; // the inset inverted the polygon — keep the centreline
+            return centre;
         }
-        // A ring that crosses itself passes every test above: it is finite, it
-        // has area, and folding one lobe back over another only makes that area
-        // SMALLER, so the inset guard reads it as a healthy shrink. It is not a
-        // polygon any consumer can use — an area, a bake, a fill all take it
-        // differently — so hand back the centreline rather than a shape whose
-        // meaning depends on who measures it.
         if !is_simple_polygon(&verts) {
             return centre;
         }
         verts
     }
 
-    /// FACE-BASED boundary of a gap room: the gap outline IS the net (inner-face)
-    /// area, so this pushes every edge OUTWARD (into the wall, away from the room)
-    /// by `factor × the source wall's half-thickness`, then re-intersects corners.
-    /// `factor = 0` → net (the gap itself); `1` → the wall **axis / centre line**
-    /// (½ thickness — where the editable node sits, on the wall mid); `2` → the
-    /// gross outer face (full thickness). No shared-edge pinning: two rooms across
-    /// a wall correctly meet at the mid axis and overlap into it for gross.
+    /// FACE-BASED boundary of a gap room: pushes every edge OUTWARD by
+    /// `factor × the source wall's half-thickness`, then re-intersects corners.
+    /// `factor = 0` → net; `1` → wall axis / centre line; `2` → gross outer face.
     ///
     /// Falls back to the un-offset net ring when the offset cannot be built;
     /// `try_gap_boundary` is the same computation with that case as `None`.
@@ -1068,10 +741,8 @@ impl SpacePlate {
         self.try_gap_boundary(face, factor).unwrap_or_else(|| self.face_outline(face))
     }
 
-    /// `gap_boundary` with failure as `None`: the face has under 3 vertices, an
-    /// edge is degenerate, a corner is non-finite, or the offset ring collapsed
-    /// or ran away. `factor == 0` is the net ring itself, which is `Some`.
-    fn try_gap_boundary(&self, face: FaceId, factor: f64) -> Option<Vec<[f64; 2]>> {
+    /// `gap_boundary` with failure as `None`.
+    pub(super) fn try_gap_boundary(&self, face: FaceId, factor: f64) -> Option<Vec<[f64; 2]>> {
         let centre = self.face_outline(face);
         let n = centre.len();
         if n < 3 {
@@ -1084,8 +755,6 @@ impl SpacePlate {
         if cycle.len() != n {
             return None;
         }
-        // Per edge: the offset line (anchor + dir), the outward displacement
-        // vector applied, and |offset| (for the corner miter clamp below).
         let mut lines: Vec<([f64; 2], [f64; 2])> = Vec::with_capacity(n);
         let mut disp: Vec<[f64; 2]> = Vec::with_capacity(n);
         let mut off_mag: Vec<f64> = Vec::with_capacity(n);
@@ -1099,19 +768,12 @@ impl SpacePlate {
             }
             let (ux, uy) = (dx / l, dy / l);
             let half = self.half_edges[cycle[i].0 as usize].half_thickness;
-            // Outward (right of a→b on a CCW ring) = (uy, -ux), i.e. negate the
-            // inward normal (-uy, ux). Push the edge out by factor × half.
             let off = factor * half;
             let d = [uy * off, -ux * off];
             lines.push(([a[0] + d[0], a[1] + d[1]], [ux, uy]));
             disp.push(d);
             off_mag.push(off.abs());
         }
-        // Re-intersect adjacent offset lines at each corner. At a concave / very
-        // acute corner the two near-parallel lines meet far away (an unbounded
-        // miter), which would blow the polygon up; clamp any corner that moves
-        // more than MITER_LIMIT × the local offset to a bevel (the original
-        // corner displaced by the mean of its two edges' offsets).
         const MITER_LIMIT: f64 = 4.0;
         let mut verts: Vec<[f64; 2]> = Vec::with_capacity(n);
         for i in 0..n {
@@ -1123,7 +785,12 @@ impl SpacePlate {
                 centre[i][1] + 0.5 * (disp[pj][1] + disp[i][1]),
             ];
             let limit = MITER_LIMIT * off_mag[i].max(off_mag[pj]) + EPS;
-            let pt = match line_intersection(pp, [pp[0] + pd[0], pp[1] + pd[1]], cp, [cp[0] + cd[0], cp[1] + cd[1]]) {
+            let pt = match line_intersection(
+                pp,
+                [pp[0] + pd[0], pp[1] + pd[1]],
+                cp,
+                [cp[0] + cd[0], cp[1] + cd[1]],
+            ) {
                 Some(m) => {
                     let (ddx, ddy) = (m[0] - centre[i][0], m[1] - centre[i][1]);
                     if (ddx * ddx + ddy * ddy).sqrt() <= limit { m } else { bevel }
@@ -1132,8 +799,6 @@ impl SpacePlate {
             };
             verts.push(pt);
         }
-        // Final guards: any non-finite / degenerate / runaway (a still-exploded
-        // offset polygon should never dwarf the net area) → fall back to the net.
         let net_area = polygon_area(&centre).abs();
         let off_area = polygon_area(&verts).abs();
         if verts.iter().any(|v| !v[0].is_finite() || !v[1].is_finite())
@@ -1155,7 +820,13 @@ impl SpacePlate {
 
     /// Set the floor / ceiling planes of a face (the vertical dimension that
     /// turns a 2D face into a prismatic space at bake).
-    pub fn set_face_height(&mut self, face: FaceId, floor_z: f64, ceiling_z: f64, non_planar_ceiling: bool) {
+    pub fn set_face_height(
+        &mut self,
+        face: FaceId,
+        floor_z: f64,
+        ceiling_z: f64,
+        non_planar_ceiling: bool,
+    ) {
         if let Some(f) = self.faces.get_mut(face.0 as usize) {
             f.floor_z = floor_z;
             f.ceiling_z = ceiling_z;
@@ -1194,100 +865,5 @@ impl SpacePlate {
     /// for bulk render or seeding a fresh TS mirror after a rebuild.
     pub fn room_patches(&self) -> Vec<FacePatch> {
         self.rooms().map(|f| self.face_patch(f)).collect()
-    }
-
-    // ─────────────────────────── internals ──────────────────────────
-
-    fn dest(&self, h: HalfEdgeId) -> VertexId {
-        self.half_edges[self.half_edges[h.0 as usize].twin.0 as usize].origin
-    }
-
-    /// Walk the face cycle starting at its anchor half-edge.
-    fn face_half_edges(&self, face: FaceId) -> FaceWalk<'_> {
-        // Tolerate an out-of-range or tombstoned face id (a stale handle from
-        // JS) — yield an empty walk instead of panicking, so every public
-        // query (`face_outline`/`face_area`/`bounding_elements`) is safe at the
-        // wasm boundary.
-        let start = self
-            .faces
-            .get(face.0 as usize)
-            .filter(|f| f.alive)
-            .and_then(|f| f.half_edge);
-        FaceWalk { plate: self, start, cur: None }
-    }
-
-    /// Outgoing half-edges around a vertex (via twin/next), live only.
-    fn outgoing_half_edges(&self, v: VertexId) -> impl Iterator<Item = HalfEdgeId> + '_ {
-        let start = self.vertices[v.0 as usize].outgoing;
-        VertexFan { plate: self, start, cur: None }
-    }
-
-    fn signed_area_of_cycle(&self, cycle: &[HalfEdgeId]) -> f64 {
-        let edges = cycle.iter().map(|&h| {
-            let p = self.vertices[self.half_edges[h.0 as usize].origin.0 as usize].pos;
-            let q = self.vertices[self.dest(h).0 as usize].pos;
-            (p, q)
-        });
-        shoelace2_edges(edges) * 0.5
-    }
-
-    fn check_face(&self, face: FaceId) -> Result<(), EditError> {
-        match self.faces.get(face.0 as usize) {
-            Some(f) if f.alive && !f.is_outer => Ok(()),
-            Some(_) => Err(EditError::StaleHandle),
-            None => Err(EditError::StaleHandle),
-        }
-    }
-
-    /// After an edit, ensure `v.outgoing` doesn't point at the now-dead
-    /// half-edge `dead`; pick any surviving outgoing edge, else isolate. We
-    /// can't walk the vertex fan here (its start may be the dead edge), so we
-    /// scan — merges are rare and this keeps the rotation system honest.
-    fn repair_vertex_outgoing(&mut self, v: VertexId, dead: HalfEdgeId) {
-        if self.vertices[v.0 as usize].outgoing != Some(dead) {
-            return;
-        }
-        let replacement = (0..self.half_edges.len())
-            .map(|i| HalfEdgeId(i as u32))
-            .find(|h| {
-                let he = &self.half_edges[h.0 as usize];
-                he.alive && he.origin == v && *h != dead
-            });
-        self.vertices[v.0 as usize].outgoing = replacement;
-        if replacement.is_none() {
-            self.vertices[v.0 as usize].alive = false;
-        }
-    }
-
-    /// Ensure `f`'s anchor half-edge is a live half-edge that still belongs to
-    /// `f`; if the anchor was tombstoned (or re-homed), re-point it at any
-    /// surviving member, and tombstone the face if none remain.
-    fn reanchor_face_if_dead(&mut self, f: FaceId) {
-        let fi = f.0 as usize;
-        if fi >= self.faces.len() || !self.faces[fi].alive {
-            return;
-        }
-        let ok = matches!(self.faces[fi].half_edge, Some(h)
-            if self.half_edges[h.0 as usize].alive && self.half_edges[h.0 as usize].face == f);
-        if ok {
-            return;
-        }
-        let replacement = (0..self.half_edges.len())
-            .map(|i| HalfEdgeId(i as u32))
-            .find(|h| {
-                let he = &self.half_edges[h.0 as usize];
-                he.alive && he.face == f
-            });
-        self.faces[fi].half_edge = replacement;
-        if replacement.is_none() {
-            self.faces[fi].alive = false;
-        }
-    }
-
-    fn face_patch(&self, face: FaceId) -> FacePatch {
-        let outline = self.face_outline(face);
-        let area = polygon_area(&outline).abs();
-        let simple = is_simple_polygon(&outline);
-        FacePatch { face, outline, area, simple }
     }
 }

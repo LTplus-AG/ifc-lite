@@ -9,19 +9,24 @@ import { historyForEntity, purgeEntityHistory } from './indexed-mutation-history
 import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
-import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type Property, type QuantitySet, type Quantity } from '@ifc-lite/data';
-import { editableOwner, normalizeExtractedSets, predefinedSetRefusal } from './base-property-sets.js';
-import { quantityHistoryBefore } from './quantity-history-before.js';
-import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
+import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type Property, type QuantitySet } from '@ifc-lite/data';
+import { normalizeExtractedSets, predefinedSetRefusal } from './base-property-sets.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
-import type { IfcAttributeValue, PropertyValue, PropertyMutation, QuantityMutation, EntityTypeMutation, Mutation, NewEntity, EffectiveChange } from './types.js';
+import type { IfcAttributeValue, PropertyValue, PropertyMutation, EntityTypeMutation, Mutation, NewEntity, EffectiveChange } from './types.js';
 import { propertyKey, quantityKey, attributeKey, generateMutationId } from './types.js';
 import { changesForEntity } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
 import { applyMutationsBatch } from './apply-mutations.js';
 import { MutableOverlayState, type ForgottenEntityOverlay } from './mutable-overlay-state.js';
-import { deleteQuantityMember, deleteQuantitySetOverlay } from './quantity-member-delete.js';
-import { keptExplicitUnit } from './quantity-explicit-unit.js';
+import {
+  createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
+  readPropertyValue, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
+} from './property-overlay-ops.js';
+import {
+  createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp,
+  readQuantitiesForEntity, removeQuantityMutationOverlay,
+  writeQuantityOverlay, type QuantityOverlayContext,
+} from './quantity-overlay-ops.js';
 
 export type { AttributeExtractor } from './effective-changes.js';
 
@@ -216,119 +221,8 @@ export class MutablePropertyView extends MutableOverlayState {
     return [];
   }
 
-  /**
-   * Get all property sets with mutations applied. An explicit base provider
-   * lets an exporter supply its store without changing this live view.
-   */
-  getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[]): PropertySet[] {
-    const result: PropertySet[] = [];
-    const seenPsets = new Set<string>();
-    // First, add properties from base (on-demand or table) with mutations applied
-    const basePsets = baseProvider
-      ? baseProvider(this.resolveBaseEntityId(entityId))
-      : this.getBasePropertiesForEntity(entityId);
-
-    // Same-named type and occurrence sets share mutation keys. Resolve which
-    // instance claims each existing or new member before applying edits.
-    // A predefined set takes no edit (it refuses them), so it never claims a
-    // member: an ordinary same-named set keeps the edits recorded against it.
-    const claims = computeSetClaims(basePsets, pset => pset.properties, pset => !pset.predefined);
-
-    for (const pset of basePsets) {
-      // Skip deleted property sets
-      if (this.deletedPsets.has(`${entityId}:${pset.name}`)) {
-        continue;
-      }
-
-      seenPsets.add(pset.name);
-
-      const mutatedProperties = mutatedMembersForInstance<PropertySet, Property, PropertyMutation, Property>(
-        entityId,
-        pset,
-        pset.properties,
-        claims,
-        this.propertyMutations,
-        this.propertyKeysByEntity.get(entityId),
-        propertyKey,
-        (prop, mutation) => ({
-          name: prop.name,
-          type: mutation.valueType ?? prop.type,
-          value: mutation.value ?? null,
-          unit: mutation.unit ?? prop.unit,
-          // An edit that names its own unit replaces the explicit scale too;
-          // one that keeps the property's unit keeps its scale.
-          ...((mutation.unit === undefined || mutation.unit === prop.unit) && prop.unitSiScale !== undefined ? { unitSiScale: prop.unitSiScale } : {}),
-          ...((mutation.unit === undefined || mutation.unit === prop.unit) && prop.unitSiOffset !== undefined ? { unitSiOffset: prop.unitSiOffset } : {}),
-          dataType: mutation.dataType ?? prop.dataType,
-        }),
-        prop => prop,
-        (name, mutation) => ({
-          name,
-          type: mutation.valueType ?? PropertyValueType.String,
-          value: mutation.value ?? null,
-          unit: mutation.unit,
-          dataType: mutation.dataType,
-        }),
-      );
-
-      if (mutatedProperties.length > 0) {
-        result.push({
-          name: pset.name,
-          globalId: pset.globalId,
-          properties: mutatedProperties,
-          ...(pset.predefined ? { predefined: true as const } : {}),
-        });
-      }
-    }
-
-    // Add new property sets that don't exist in base
-    const newPsetsForEntity = this.newPsets.get(entityId);
-    if (newPsetsForEntity) {
-      for (const [psetName, pset] of newPsetsForEntity) {
-        if (!seenPsets.has(psetName)) {
-          result.push(pset);
-        }
-      }
-    }
-
-    return result;
-  }
-
-  /**
-   * Get a specific property value with mutations applied
-   */
-  getPropertyValue(
-    entityId: number,
-    psetName: string,
-    propName: string
-  ): PropertyValue | null {
-    const key = propertyKey(entityId, psetName, propName);
-    const mutation = this.propertyMutations.get(key);
-
-    if (mutation) {
-      if (mutation.operation === 'DELETE') {
-        return null;
-      }
-      return mutation.value ?? null;
-    }
-
-    // Check new property sets
-    const newPset = this.newPsets.get(entityId)?.get(psetName);
-    if (newPset) {
-      const prop = newPset.properties.find(p => p.name === propName);
-      if (prop) {
-        return prop.value;
-      }
-    }
-
-    // Fall back to on-demand extraction or base table. Scan every same-named
-    // pset (an entity can carry two, e.g. type + occurrence), not just the
-    // first -- see findQuantityInBaseSets's doc for why this doesn't import
-    // @ifc-lite/query's version.
-    // An ordinary set wins over a predefined one of the same name, as the edit path resolves it.
-    const owner = editableOwner(this.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName);
-    return owner?.properties.find(p => p.name === propName)?.value ?? null;
-  }
+  getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[]): PropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider); }
+  getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return readPropertyValue(this.overlayContext(), entityId, psetName, propName); }
 
   /** Throws when the edit would land in a predefined set; see `predefinedSetRefusal`. */
   private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false): void {
@@ -348,319 +242,16 @@ export class MutablePropertyView extends MutableOverlayState {
     if (refusal) throw new Error(refusal);
   }
 
-  /**
-   * Set a property value
-   * If the property set doesn't exist, creates it automatically
-   * @param skipHistory - If true, don't add to mutation history (used for undo/redo)
-   * @param dataType - IFC measure dataType this value was scaled against at
-   *   write time (e.g. an IDS correction, #3929/#3943), stored on the
-   *   `PropertyMutation` for a read-side overlay that needs to convert it
-   *   between unit frames. New, additive, optional — every existing caller
-   *   is unaffected.
-   */
   setProperty(
-    entityId: number,
-    psetName: string,
-    propName: string,
-    value: PropertyValue,
-    valueType: PropertyValueType = PropertyValueType.String,
-    unit?: string,
-    skipHistory: boolean = false,
-    dataType?: string
-  ): Mutation {
-    this.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
-    const key = propertyKey(entityId, psetName, propName);
-
-    // Get old value for undo
-    const oldValue = this.getPropertyValue(entityId, psetName, propName);
-    const prior = this.propertyMutations.get(key);
-    const oldDataType = prior?.dataType;
-
-    // Check if this pset exists in base
-    const basePsets = this.getBasePropertiesForEntity(entityId);
-    const psetExistsInBase = basePsets.some(p => p.name === psetName);
-    const psetExistsInNew = this.newPsets.get(entityId)?.has(psetName);
-
-    // Whether the property already existed BEFORE this call — decided up front
-    // because the block below may insert it into `newPsets`. A null value does
-    // NOT mean absent (an unset Boolean is present-but-empty), so existence is
-    // "had a value OR already an in-session property OR already present in the
-    // base pset (even with a null value)" (issue #1107). This drives the CREATE
-    // vs UPDATE classification so undo reverts an unset edit instead of
-    // deleting the whole property.
-    //
-    // `oldValue !== null` alone under-detects: a base property that already
-    // carries a null value (e.g. an unset Boolean present in the source IFC
-    // file, exactly the #1107 shape) makes `getPropertyValue()` return null on
-    // the very first edit even though the property genuinely exists — mirrors
-    // the `propExistsInBase` check `deleteProperty` below already relies on.
-    //
-    // The base-pset disjunct is qualified by "not currently masked": once the
-    // user has deleted the property (a DELETE marker on this key) or its whole
-    // pset (`deletedPsets`), the base row is no longer visible in
-    // `getForEntity`, so re-setting it is a CREATE and its undo must remove the
-    // property again. Counting the masked base row as present would classify
-    // that re-set as an UPDATE with `oldValue: null`, and the viewer's undo
-    // handler (mutationSlice.ts, "decide by mutation TYPE") would then replay
-    // that null — resurrecting, as a present-but-unset row, the very property
-    // the user had deleted.
-    const maskedInSession =
-      this.deletedPsets.has(`${entityId}:${psetName}`) ||
-      prior?.operation === 'DELETE';
-
-    const propExistedBefore =
-      oldValue !== null ||
-      (!maskedInSession &&
-        basePsets.some(
-          p => p.name === psetName && p.properties.some(prop => prop.name === propName),
-        )) ||
-      !!this.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName);
-
-    const newProp = { name: propName, type: valueType, value, unit, dataType };
-    // If pset doesn't exist anywhere, create it in newPsets
-    if (!psetExistsInBase && !psetExistsInNew) {
-      let entityPsets = this.newPsets.get(entityId);
-      if (!entityPsets) {
-        entityPsets = new Map();
-        this.newPsets.set(entityId, entityPsets);
-      }
-      entityPsets.set(psetName, { name: psetName, globalId: `new_${generateMutationId()}`, properties: [newProp] });
-    } else if (psetExistsInNew) {
-      // If pset exists in newPsets, add/update the property there
-      const pset = this.newPsets.get(entityId)!.get(psetName)!;
-      const existingPropIndex = pset.properties.findIndex(p => p.name === propName);
-      if (existingPropIndex >= 0) pset.properties[existingPropIndex] = newProp;
-      else pset.properties.push(newProp);
-    }
-
-    // Always store in propertyMutations for tracking
-    this.setPropertyMutation(entityId, key, {
-      operation: 'SET',
-      value,
-      valueType,
-      unit,
-      dataType,
-    }, [psetName, propName]);
-
-    const mutation: Mutation = {
-      id: generateMutationId(),
-      type: propExistedBefore ? 'UPDATE_PROPERTY' : 'CREATE_PROPERTY',
-      timestamp: Date.now(),
-      modelId: this.modelId,
-      entityId,
-      psetName,
-      propName,
-      oldValue,
-      newValue: value,
-      valueType,
-      ...(dataType !== undefined ? { dataType } : {}),
-      ...(oldDataType !== undefined ? { oldDataType } : {}),
-    };
-
-    if (!skipHistory) {
-      this.mutationHistory.push(mutation);
-    }
-    return mutation;
-  }
-
-  /**
-   * Delete a property
-   * @param skipHistory - If true, don't add to mutation history (used for undo/redo)
-   */
-  deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null {
-    this.refusePredefinedSet(entityId, psetName, 'delete from', propName);
-    const key = propertyKey(entityId, psetName, propName);
-    const oldValue = this.getPropertyValue(entityId, psetName, propName);
-    // The row's types, from any set of that name, so an undo restores it as it was rather than as text (a replay records no undo).
-    const row = skipHistory ? undefined : editableOwner(this.getForEntity(entityId).filter(set => set.name === psetName), propName)?.properties.find(prop => prop.name === propName);
-
-    // A property can legitimately exist with a null value — an unset Boolean
-    // added from bSDD lives in `newPsets` with value=null (issue #1107). So
-    // "absent" means "no value AND not an in-session property"; keying delete
-    // purely on `oldValue === null` made the trash button a silent no-op.
-    const inNewPset = !!this.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName);
-    if (oldValue === null && !inNewPset) {
-      return null; // Property doesn't exist
-    }
-
-    // A DELETE marker in `propertyMutations` only earns its keep when it is
-    // masking a value that genuinely exists in the base data — that's what
-    // `getForEntity`'s base-pset walk (and `collectPropertyChanges`) needs to
-    // skip. A purely in-session property (added via `setProperty`/
-    // `createPropertySet`, never in base) has nothing to mask: leaving a
-    // DELETE marker for it kept `collectModifiedEntityIds()` counting this
-    // entity as modified with zero effective rows to show for it (the same
-    // class of bug as the `newPsets` empty-map leak above, #1967 finding
-    // 2(b)) — so drop the mutation entry outright instead.
-    const basePsets = this.getBasePropertiesForEntity(entityId);
-    const propExistsInBase = basePsets.some(
-      p => !p.predefined && p.name === psetName && p.properties.some(prop => prop.name === propName),
-    );
-    if (propExistsInBase) {
-      this.setPropertyMutation(entityId, key, { operation: 'DELETE' }, [psetName, propName]);
-    } else {
-      this.deletePropertyMutation(entityId, key);
-    }
-
-    // Keep the verbatim newPsets read path (getForEntity / STEP export)
-    // consistent with getPropertyValue when the prop lives in an in-session
-    // pset: splice it out, and drop the pset if it becomes empty.
-    const entityPsets = this.newPsets.get(entityId);
-    const newPset = entityPsets?.get(psetName);
-    if (entityPsets && newPset) {
-      newPset.properties = newPset.properties.filter(p => p.name !== propName);
-      if (newPset.properties.length === 0) {
-        entityPsets.delete(psetName);
-        // An empty Map is still truthy, so leaving it in `newPsets` would keep
-        // `collectModifiedEntityIds()` / `hasChanges(entityId)` reporting this
-        // entity as modified with zero rows to show for it (maintainer finding
-        // 2(b) on #1967 — deleting the last property of an auto-created pset
-        // never cleared the entity out of `newPsets`).
-        if (entityPsets.size === 0) {
-          this.newPsets.delete(entityId);
-        }
-      }
-    }
-
-    const mutation: Mutation = {
-      id: generateMutationId(),
-      type: 'DELETE_PROPERTY',
-      timestamp: Date.now(),
-      modelId: this.modelId,
-      entityId,
-      psetName,
-      propName,
-      oldValue,
-      newValue: null,
-      valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
-    };
-
-    if (!skipHistory) {
-      this.mutationHistory.push(mutation);
-    }
-    return mutation;
-  }
-
-  /**
-   * Create a new property set
-   */
+    entityId: number, psetName: string, propName: string, value: PropertyValue,
+    valueType: PropertyValueType = PropertyValueType.String, unit?: string, skipHistory: boolean = false, dataType?: string,
+  ): Mutation { return writePropertyOverlay(this.overlayContext(), entityId, psetName, propName, value, valueType, unit, skipHistory, dataType); }
+  deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null { return removePropertyOverlay(this.overlayContext(), entityId, psetName, propName, skipHistory); }
   createPropertySet(
-    entityId: number,
-    psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>
-  ): Mutation {
-    this.refusePredefinedSet(entityId, psetName, 'replace');
-    const before = this.captureSetOverlay('property', entityId, psetName);
-    let entityPsets = this.newPsets.get(entityId);
-    if (!entityPsets) {
-      entityPsets = new Map();
-      this.newPsets.set(entityId, entityPsets);
-    }
-
-    const pset: PropertySet = {
-      name: psetName,
-      globalId: `new_${generateMutationId()}`,
-      properties: properties.map(p => ({
-        name: p.name,
-        type: p.type ?? PropertyValueType.String,
-        value: p.value,
-        unit: p.unit,
-        ...(p.dataType !== undefined ? { dataType: p.dataType } : {}),
-      })),
-    };
-
-    entityPsets.set(psetName, pset);
-
-    // Also add individual property mutations for consistency
-    for (const prop of properties) {
-      const key = propertyKey(entityId, psetName, prop.name);
-      this.setPropertyMutation(entityId, key, {
-        operation: 'SET',
-        value: prop.value,
-        valueType: prop.type ?? PropertyValueType.String,
-        unit: prop.unit,
-        ...(prop.dataType !== undefined ? { dataType: prop.dataType } : {}),
-      }, [psetName, prop.name]);
-    }
-
-    const mutation: Mutation = {
-      id: generateMutationId(),
-      type: 'CREATE_PROPERTY_SET',
-      timestamp: Date.now(),
-      modelId: this.modelId,
-      entityId,
-      psetName,
-      newValue: properties as unknown as PropertyValue,
-    };
-    this.stampSetOverlay(mutation, before);
-
-    this.mutationHistory.push(mutation);
-    return mutation;
-  }
-
-  /**
-   * Delete an entire property set
-   */
-  deletePropertySet(entityId: number, psetName: string): Mutation {
-    this.refusePredefinedSet(entityId, psetName, 'delete');
-    const before = this.captureSetOverlay('property', entityId, psetName);
-    // Also remove from new psets if it was created in this session
-    const entityPsets = this.newPsets.get(entityId);
-    const inSessionPset = entityPsets?.get(psetName);
-    if (entityPsets && inSessionPset) {
-      entityPsets.delete(psetName);
-      // An empty Map is still truthy, so leaving it in `newPsets` would keep
-      // `collectModifiedEntityIds()` / `hasChanges(entityId)` reporting this
-      // entity as modified with zero rows to show for it (maintainer finding
-      // 2(b) on #1967 — the `newPsets` empty-map leak that also affects
-      // `deleteProperty`).
-      if (entityPsets.size === 0) {
-        this.newPsets.delete(entityId);
-      }
-      // The individual SET mutations `createPropertySet` recorded for this
-      // pset's properties have nothing to mask either — same argument as
-      // `deleteProperty`'s in-session branch below, applied to every
-      // property this in-session pset carried, so drop each entry outright
-      // instead of leaving it orphaned in `propertyMutations`.
-      for (const prop of inSessionPset.properties) {
-        const key = propertyKey(entityId, psetName, prop.name);
-        this.deletePropertyMutation(entityId, key);
-      }
-    }
-
-    // A DELETE marker in `deletedPsets` only earns its keep when it is masking
-    // a pset that genuinely exists in the base data — same argument as
-    // `deleteProperty` one level down. A purely in-session pset (added via
-    // `createPropertySet`, never in the base file) has nothing to mask, so
-    // dropping it above already nets to nothing: recording a deletion here
-    // told the export review a pset would go when the net change was zero.
-    // EVERY same-named pset: `deletedPsets` masks by name so the panel hides
-    // both, but the DELETE markers the exporter reads are per PROPERTY —
-    // covering only the first left `getForEntity` and `getPropertyValue`
-    // disagreeing on whether the second still exists.
-    const existingPsets = this.getBasePropertiesForEntity(entityId);
-    for (const pset of existingPsets) {
-      if (pset.name !== psetName) continue;
-      this.deletedPsets.add(`${entityId}:${psetName}`);
-      for (const prop of pset.properties) {
-        const key = propertyKey(entityId, psetName, prop.name);
-        this.setPropertyMutation(entityId, key, { operation: 'DELETE' }, [psetName, prop.name]);
-      }
-    }
-
-    const mutation: Mutation = {
-      id: generateMutationId(),
-      type: 'DELETE_PROPERTY_SET',
-      timestamp: Date.now(),
-      modelId: this.modelId,
-      entityId,
-      psetName,
-    };
-    this.stampSetOverlay(mutation, before);
-
-    this.mutationHistory.push(mutation);
-    return mutation;
-  }
+    entityId: number, psetName: string,
+    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
+  ): Mutation { return createPropertySetOverlay(this.overlayContext(), entityId, psetName, properties); }
+  deletePropertySet(entityId: number, psetName: string): Mutation { return deletePropertySetOverlay(this.overlayContext(), entityId, psetName); }
 
   // ---------------------------------------------------------------------------
   // Quantity mutations
@@ -680,249 +271,18 @@ export class MutablePropertyView extends MutableOverlayState {
     return [];
   }
 
-  /**
-   * Get all quantity sets with mutations applied. The optional provider
-   * reads an external base store without changing this live view. Native
-   * exporters may opt into empty instances to retain a deleted last member
-   * as an ownership removal; ordinary quantity displays omit them.
-   */
   getQuantitiesForEntity(entityId: number, baseProvider?: (baseId: number) => QuantitySet[], includeEmptyInstances = false): QuantitySet[] {
-    const result: QuantitySet[] = [];
-    const seenQsets = new Set<string>();
-
-    const baseQsets = baseProvider
-      ? baseProvider(this.resolveBaseEntityId(entityId))
-      : this.getBaseQuantitiesForEntity(entityId);
-    // Same name-only key, and the same claiming rule, as the property path
-    // above (`same-name-set-claims.ts`): an edit or a brand-new quantity
-    // lands on exactly one same-named qset instance.
-    const claims = computeSetClaims(baseQsets, qset => qset.quantities);
-
-    for (const qset of baseQsets) {
-      if (this.deletedQsets.has(`${entityId}:${qset.name}`)) continue;
-
-      seenQsets.add(qset.name);
-
-      const mutatedQuantities = mutatedMembersForInstance<QuantitySet, Quantity, QuantityMutation, Quantity>(
-        entityId,
-        qset,
-        qset.quantities,
-        claims,
-        this.quantityMutations,
-        this.quantityKeysByEntity.get(entityId),
-        quantityKey,
-        (q, mutation) => ({
-          name: q.name,
-          type: mutation.quantityType ?? q.type,
-          value: mutation.value ?? q.value,
-          unit: mutation.unitRemoved ? undefined : mutation.unit ?? q.unit,
-          ...keptExplicitUnit(q, mutation),
-        }),
-        q => q,
-        (name, mutation) => ({
-          name,
-          type: mutation.quantityType ?? QuantityType.Count,
-          value: mutation.value ?? 0,
-          unit: mutation.unit ?? undefined,
-        }),
-      );
-
-      if (mutatedQuantities.length > 0 || includeEmptyInstances) {
-        result.push({ name: qset.name, globalId: qset.globalId, quantities: mutatedQuantities });
-      }
-    }
-
-    // Add new quantity sets that don't exist in base
-    const newQsetsForEntity = this.newQsets.get(entityId);
-    if (newQsetsForEntity) {
-      for (const [qsetName, qset] of newQsetsForEntity) {
-        if (!seenQsets.has(qsetName)) {
-          result.push(qset);
-        }
-      }
-    }
-
-    return result;
+    return readQuantitiesForEntity(this.overlayContext(), entityId, baseProvider, includeEmptyInstances);
   }
-
-  /**
-   * Create a new quantity set
-   */
-  createQuantitySet(
-    entityId: number,
-    qsetName: string,
-    quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>
-  ): Mutation {
-    const before = this.captureSetOverlay('quantity', entityId, qsetName);
-    let entityQsets = this.newQsets.get(entityId);
-    if (!entityQsets) {
-      entityQsets = new Map();
-      this.newQsets.set(entityId, entityQsets);
-    }
-
-    const qset: QuantitySet = {
-      name: qsetName,
-      quantities: quantities.map(q => ({
-        name: q.name,
-        type: q.quantityType,
-        value: q.value,
-        unit: q.unit,
-      })),
-    };
-
-    entityQsets.set(qsetName, qset);
-
-    // Track individual quantity mutations
-    for (const q of quantities) {
-      const key = quantityKey(entityId, qsetName, q.name);
-      this.setQuantityMutation(entityId, key, {
-        operation: 'SET',
-        value: q.value,
-        quantityType: q.quantityType,
-        unit: q.unit,
-      }, [qsetName, q.name]);
-    }
-
-    const mutation: Mutation = {
-      id: generateMutationId(),
-      type: 'CREATE_QUANTITY',
-      timestamp: Date.now(),
-      modelId: this.modelId,
-      entityId,
-      psetName: qsetName,
-      newValue: quantities as unknown as PropertyValue,
-    };
-    this.stampSetOverlay(mutation, before);
-
-    this.mutationHistory.push(mutation);
-    return mutation;
+  createQuantitySet(entityId: number, qsetName: string, quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>): Mutation {
+    return createQuantitySetOverlay(this.overlayContext(), entityId, qsetName, quantities);
   }
-
-  /**
-   * Set a single quantity value (add to existing or new quantity set)
-   */
-  setQuantity(
-    entityId: number,
-    qsetName: string,
-    quantName: string,
-    value: number,
-    qType: QuantityType = QuantityType.Count,
-    unit?: string | null,
-    skipHistory: boolean = false,
-  ): Mutation {
-    const key = quantityKey(entityId, qsetName, quantName);
-    const baseQsets = this.getBaseQuantitiesForEntity(entityId);
-
-    const before = quantityHistoryBefore(
-      this.quantityMutations.get(key), baseQsets,
-      this.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName),
-      qsetName, quantName,
-    );
-
-    const unitRemoved = unit === null || (unit === undefined && this.quantityMutations.get(key)?.unitRemoved === true);
-    const effectiveUnit = unit === undefined ? before.oldUnit ?? undefined : unit ?? undefined;
-
-    // Check if qset exists
-    const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
-    const qsetExistsInNew = this.newQsets.get(entityId)?.has(qsetName);
-
-    if (!qsetExistsInBase && !qsetExistsInNew) {
-      let entityQsets = this.newQsets.get(entityId);
-      if (!entityQsets) {
-        entityQsets = new Map();
-        this.newQsets.set(entityId, entityQsets);
-      }
-      entityQsets.set(qsetName, {
-        name: qsetName,
-        quantities: [{ name: quantName, type: qType, value, unit: effectiveUnit }],
-      });
-    } else if (qsetExistsInNew) {
-      const entityQsets = this.newQsets.get(entityId)!;
-      const qset = entityQsets.get(qsetName)!;
-      const idx = qset.quantities.findIndex(q => q.name === quantName);
-      if (idx >= 0) {
-        qset.quantities[idx] = { name: quantName, type: qType, value, unit: effectiveUnit };
-      } else {
-        qset.quantities.push({ name: quantName, type: qType, value, unit: effectiveUnit });
-      }
-    }
-
-    this.setQuantityMutation(entityId, key, {
-      operation: 'SET',
-      value,
-      quantityType: qType,
-      unit: effectiveUnit,
-      unitRemoved,
-    }, [qsetName, quantName]);
-
-    const mutation: Mutation = {
-      id: generateMutationId(),
-      type: before.isUpdate ? 'UPDATE_QUANTITY' : 'CREATE_QUANTITY',
-      timestamp: Date.now(),
-      modelId: this.modelId,
-      entityId,
-      psetName: qsetName,
-      propName: quantName,
-      oldValue: before.oldValue,
-      oldQuantityType: before.oldQuantityType,
-      oldUnit: before.oldUnit,
-      newValue: value,
-      quantityType: qType,
-      unit: effectiveUnit,
-      unitRemoved,
-    };
-
-    if (!skipHistory) {
-      this.mutationHistory.push(mutation);
-    }
-    return mutation;
+  setQuantity(entityId: number, qsetName: string, quantName: string, value: number, qType: QuantityType = QuantityType.Count, unit?: string | null, skipHistory: boolean = false): Mutation {
+    return writeQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, value, qType, unit, skipHistory);
   }
-
-  /** Delete one quantity while retaining the rest of its quantity set. */
-  deleteQuantity(
-    entityId: number,
-    qsetName: string,
-    quantName: string,
-    skipHistory: boolean = false,
-  ): Mutation | null {
-    const before = this.captureSetOverlay('quantity', entityId, qsetName);
-    return deleteQuantityMember({
-      modelId: this.modelId, entityId, qsetName, quantName,
-      baseQsets: this.getBaseQuantitiesForEntity(entityId), entityQsets: this.newQsets.get(entityId),
-      setMutation: (key, mutation) => this.setQuantityMutation(entityId, key, mutation, [qsetName, quantName]),
-      deleteMutation: key => { this.deleteQuantityMutation(entityId, key); },
-      deleteEntityQsets: () => { this.newQsets.delete(entityId); },
-      pushHistory: mutation => {
-        this.stampSetOverlay(mutation, before);
-        if (!skipHistory) this.mutationHistory.push(mutation);
-      },
-      mutationId: generateMutationId, key: () => quantityKey(entityId, qsetName, quantName),
-    });
-  }
-
-  /**
-   * Delete an entire quantity set - the inverse of `createQuantitySet`, and the
-   * exact mirror of `deletePropertySet` one level up.
-   *
-   * It was missing until #2508's zone write-back needed it, which is why
-   * `deletedQsets` existed but was only ever populated by the restore path.
-   * Without it, a writer that REPLACES an entity's quantity set can shrink it
-   * but never empty it: re-running with no quantities to write leaves the
-   * previous run's numbers in place, so the file states volumes beside a
-   * property saying the volume could not be computed.
-   */
-  deleteQuantitySet(entityId: number, qsetName: string): Mutation {
-    const before = this.captureSetOverlay('quantity', entityId, qsetName);
-    return deleteQuantitySetOverlay({
-      modelId: this.modelId, entityId, qsetName, baseQsets: this.getBaseQuantitiesForEntity(entityId),
-      entityQsets: this.newQsets.get(entityId), deleteEntityQsets: () => { this.newQsets.delete(entityId); },
-      deleteMutation: name => { this.deleteQuantityMutation(entityId, quantityKey(entityId, qsetName, name)); },
-      maskSet: () => { this.deletedQsets.add(`${entityId}:${qsetName}`); },
-      setMutation: name => this.setQuantityMutation(entityId, quantityKey(entityId, qsetName, name), { operation: 'DELETE' }, [qsetName, name]),
-      mutationId: generateMutationId,
-      pushHistory: mutation => { this.stampSetOverlay(mutation, before); this.mutationHistory.push(mutation); },
-    });
-  }
+  deleteQuantity(entityId: number, qsetName: string, quantName: string, skipHistory: boolean = false): Mutation | null { return deleteQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, skipHistory); }
+  deleteQuantitySet(entityId: number, qsetName: string): Mutation { return deleteQuantitySetOverlayOp(this.overlayContext(), entityId, qsetName); }
+  removeQuantityMutation(entityId: number, qsetName: string, quantName?: string): void { removeQuantityMutationOverlay(this.overlayContext(), entityId, qsetName, quantName); }
 
   // ---------------------------------------------------------------------------
   // Attribute mutations
@@ -1524,55 +884,6 @@ export class MutablePropertyView extends MutableOverlayState {
   }
 
   /**
-   * Remove a quantity mutation (used by undo for newly created quantities)
-   */
-  removeQuantityMutation(entityId: number, qsetName: string, quantName?: string): void {
-    this.markOverlayChanged(entityId);
-    if (quantName) {
-      const key = quantityKey(entityId, qsetName, quantName);
-      this.deleteQuantityMutation(entityId, key);
-      // Also remove from newQsets if present
-      const entityQsets = this.newQsets.get(entityId);
-      if (entityQsets) {
-        const qset = entityQsets.get(qsetName);
-        if (qset) {
-          qset.quantities = qset.quantities.filter(q => q.name !== quantName);
-          if (qset.quantities.length === 0) {
-            entityQsets.delete(qsetName);
-            // Same empty-Map trap as `deleteProperty`/`newPsets` (#1967
-            // finding 2(b)) — an empty Map is still truthy, so leave no
-            // trace of this entity in `newQsets` once its last qset is gone.
-            if (entityQsets.size === 0) {
-              this.newQsets.delete(entityId);
-            }
-          }
-        }
-      }
-    } else {
-      // Remove entire quantity set
-      const entityQsets = this.newQsets.get(entityId);
-      if (entityQsets) {
-        entityQsets.delete(qsetName);
-        if (entityQsets.size === 0) {
-          this.newQsets.delete(entityId);
-        }
-      }
-      // Remove all quantity mutations for this qset (only those for this entity).
-      const bucket = this.quantityKeysByEntity.get(entityId);
-      if (bucket) {
-        const prefix = `${entityId}:${qsetName}:`;
-        const toRemove: string[] = [];
-        for (const key of bucket) {
-          if (key.startsWith(prefix)) toRemove.push(key);
-        }
-        for (const key of toRemove) {
-          this.deleteQuantityMutation(entityId, key);
-        }
-      }
-    }
-  }
-
-  /**
    * Remove an attribute mutation (used by undo for newly set attributes)
    */
   removeAttributeMutation(entityId: number, attrName: string): void {
@@ -1857,5 +1168,24 @@ export class MutablePropertyView extends MutableOverlayState {
     if (data.mutations && Array.isArray(data.mutations)) {
       this.applyMutations(data.mutations);
     }
+  }
+
+  private overlayContext(): PropertyOverlayContext & QuantityOverlayContext {
+    return {
+      ...this.overlayState(),
+      modelId: this.modelId,
+      resolveBaseEntityId: id => this.resolveBaseEntityId(id),
+      getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
+      getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
+      refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),
+      setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t),
+      deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),
+      setQuantityMutation: (id, k, m, t?: readonly [string, string]) => this.setQuantityMutation(id, k, m, t),
+      deleteQuantityMutation: (id, k) => this.deleteQuantityMutation(id, k),
+      markOverlayChanged: id => this.markOverlayChanged(id),
+      captureSetOverlay: (kind, id, name) => this.captureSetOverlay(kind, id, name),
+      stampSetOverlay: (m, b) => this.stampSetOverlay(m, b),
+      pushHistory: m => this.mutationHistory.push(m),
+    };
   }
 }

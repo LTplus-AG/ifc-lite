@@ -172,13 +172,16 @@ function main() {
   // proves exactly one shape, `needs.changes.outputs.<filter> == 'true'` and no
   // other filter term: a second filter, a negation (`!= 'true'`, `== 'false'`),
   // a bare truthy test or fromJSON(...) can each exclude canary changes.
-  const refs = [...(jobCondition(job.text, JOB) ?? '').matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)(\s*==\s*'true')?/g)]
+  const cond = jobCondition(job.text, JOB) ?? '';
+  const refs = [...cond.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)(\s*==\s*'true')?/g)]
     .filter((m) => filters.has(m[1])).map((m) => ({ name: m[1], positive: m[2] !== undefined }));
   if (refs.length === 0) {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;
   }
   const names = [...new Set(refs.map((r) => r.name))];
+  // `!(...)` / `!needs...` can invert the filter term; `!=` on event guards is fine.
+  if (/!\s*\(|!\s*needs\./.test(cond)) fail(`${WORKFLOW}:${JOB}'s if: negates an expression (\`!(\` or \`!needs.\`); this gate cannot prove a filter term is not inverted.`);
   if (names.length > 1 || refs.some((r) => !r.positive)) {
     const terms = refs.map((r) => (r.positive ? `${r.name} == 'true'` : `${r.name} (other form)`)).join(', ');
     fail(`${WORKFLOW}:${JOB}'s if: must test exactly one filter, as \`needs.changes.outputs.<filter> == 'true'\`; it tests ${terms}.`);

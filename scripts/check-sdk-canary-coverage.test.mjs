@@ -361,3 +361,13 @@ test('a positive filter ANDed with a negated filter term fails closed', () => {
     assert.match(out, /must test exactly one filter.*it tests sdk_canary == 'true', other \(other form\)/);
   });
 });
+
+test('a negation wrapped around the filter term fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "!(needs.changes.outputs.sdk_canary == 'true')"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /negates an expression/);
+  });
+});

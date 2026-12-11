@@ -77,7 +77,8 @@ export function stageSceneBatchBuffersGpu(
     const arenaUsage = options.arenaCopySource ? GPUBufferUsage.COPY_SRC : 0;
     const vertexUsage = GPUBufferUsage.VERTEX | (options.copySource ? GPUBufferUsage.COPY_SRC : 0) | arenaUsage;
     let vertexExpanded = false;
-    if (vertexCount > 0 && !(options.onMerged && !quantFrame)) {
+    // Capture retains the CPU merge, so oct16 transport never changes snapshot normals.
+    if (vertexCount > 0) {
       const dstVertex = track(device.createBuffer({
         size: Math.max(4, vertexCount * (quantFrame ? 12 : BYTES_PER_VERTEX)),
         usage: vertexUsage | GPUBufferUsage.STORAGE,

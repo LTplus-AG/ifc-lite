@@ -12,7 +12,7 @@ import { hasWorkspaceHistory } from '@/lib/model-placement/history';
  * toolbar (viewer/commenter roles cannot unlock authoring).
  */
 
-import { Extension, EditProperty, ImportData, Undo, Redo, Appearance, Layer } from '@/icons';
+import { Extension, EditProperty, ImportData, Undo, Redo, Appearance, Layer, Changes } from '@/icons';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { useTranslation } from '@/i18n';
@@ -95,6 +95,7 @@ export function AuthorTab() {
             />
             <RibbonCommandSmallButton
               commandId="panel:changes"
+              icon={Changes}
               active={activeWorkspacePanels.has('changes')}
               commandContext={{ activateRightPanel: () => useViewerStore.getState().toggleWorkspacePanel('changes', 'ribbon') }}
             />

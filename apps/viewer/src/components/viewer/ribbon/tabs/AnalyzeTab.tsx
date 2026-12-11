@@ -3,17 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Ribbon Analyze tab. Panel groups match `PANEL_GROUPS` 1:1. `BCF Topics` stays
- * featured in Check alongside its right-rail pin, while the remaining curated
- * right-rail pins stay on the rail and in Browse panels.
+ * Ribbon Analyze tab. Panel groups match `PANEL_GROUPS` 1:1. `BCF Topics`
+ * (Check) and `Lists` (Quantify) stay featured alongside their right-rail
+ * pins, while the remaining curated right-rail pins (`hierarchy`, `properties`,
+ * `review`, `measurements`) stay on the rail and in Browse panels.
  */
 import type { ElementType } from 'react';
-import { ClipboardPen } from 'lucide-react';
 import {
   Compare,
   Layer,
   Clash,
   Check,
+  IdsStudio,
   Issue,
   Script,
   Schedule,
@@ -25,6 +26,7 @@ import {
   Cost,
   Flow,
   Drawing,
+  List,
 } from '@/icons';
 import { useViewerStore } from '@/store';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -67,9 +69,9 @@ export function AnalyzeTab() {
     bottomAnalysisExtensions,
   } = useWorkspacePanelControls('ribbon');
 
-  // Groups come directly from `PANEL_GROUPS`. `BCF Topics` stays featured in
-  // Check alongside its right-rail pin, filling Check's 2×2 small stack cleanly
-  // with zero extra horizontal width at 1280px.
+  // Groups come directly from `PANEL_GROUPS`. `BCF Topics` (Check) and `Lists`
+  // (Quantify) stay featured alongside their right-rail pins; the remaining
+  // curated right-rail pins stay on the rail and in Browse panels.
   const featuredPanels: FeaturedPanel[] = [
     // Coordinate
     { id: 'semantic', commandId: 'panel:semantic', icon: Flow, emphasis: 'small' },
@@ -79,10 +81,11 @@ export function AnalyzeTab() {
     { id: 'clash', commandId: 'panel:clash', icon: Clash, tooltipKey: 'ribbon.analyze.clashTooltip', emphasis: 'large' },
     { id: 'compare', commandId: 'panel:compare', icon: Compare, tooltipKey: 'ribbon.analyze.compareTooltip', emphasis: 'large' },
     { id: 'lens', commandId: 'panel:lens', icon: Coloring, tooltipKey: 'ribbon.analyze.lensTooltip', emphasis: 'small' },
-    { id: 'idsStudio', commandId: 'panel:idsStudio', icon: ClipboardPen, tooltipKey: 'ribbon.analyze.idsStudioTooltip', emphasis: 'small' },
+    { id: 'idsStudio', commandId: 'panel:idsStudio', icon: IdsStudio, tooltipKey: 'ribbon.analyze.idsStudioTooltip', emphasis: 'small' },
     { id: 'loadReport', commandId: 'panel:loadReport', icon: LoadReport, tooltipKey: 'ribbon.analyze.loadReportTooltip', emphasis: 'small' },
     { id: 'bcf', commandId: 'panel:bcf', icon: Issue, emphasis: 'small' },
     // Quantify
+    { id: 'lists', commandId: 'panel:lists', icon: List, tooltipKey: 'ribbon.analyze.listsTooltip', emphasis: 'large' },
     { id: 'cost', commandId: 'panel:cost', icon: Cost, tooltipKey: 'ribbon.analyze.costTooltip', emphasis: 'large' },
     { id: 'gantt', commandId: 'panel:gantt', icon: Schedule, tooltipKey: 'ribbon.analyze.scheduleTooltip', emphasis: 'small' },
     { id: 'charts', commandId: 'panel:charts', icon: Chart, tooltipKey: 'ribbon.analyze.chartsTooltip', emphasis: 'small' },

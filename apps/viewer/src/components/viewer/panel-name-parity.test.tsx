@@ -24,7 +24,7 @@ const TITLE = 'Unified validation panel';
 afterEach(() => {
   cleanup();
   setLocale('en');
-  useViewerStore.setState({ sidebarHiddenIds: [], sidebarCustomizing: false, floatingPanels: [], poppedOutIds: [], pointCloudAssetCount: 0, bcfPanelVisible: false });
+  useViewerStore.setState({ sidebarHiddenIds: [], sidebarCustomizing: false, floatingPanels: [], poppedOutIds: [], pointCloudAssetCount: 0, bcfPanelVisible: false, listPanelVisible: false });
 });
 
 describe('workspace panel name parity (#5858)', () => {
@@ -156,6 +156,27 @@ describe('workspace panel name parity (#5858)', () => {
     assert.ok([...document.querySelectorAll('[role="option"]')].some((option) => option.textContent?.includes('Schedule (Gantt)')), 'the former schedule name still finds the panel');
     typeInto(search, 'Drawing (2D)');
     assert.ok([...document.querySelectorAll('[role="option"]')].some((option) => option.textContent?.includes('Drawing')), 'the former drawing name still finds the panel');
+    cleanup();
+  });
+
+  it('renders Lists in the Analyze ribbon tab and toggles the Lists panel', () => {
+    setLocale('en');
+    useViewerStore.setState({ listPanelVisible: false });
+
+    const ribbon = render(<AnalyzeTab />);
+    const listsButton = ribbon.querySelector('button[data-command-id="panel:lists"]') as HTMLButtonElement | null;
+    assert.ok(listsButton, 'Analyze tab renders the Lists ribbon button');
+    assert.equal(listsButton.getAttribute('aria-label'), 'Lists');
+    assert.ok(listsButton.querySelector('svg'), 'Lists ribbon button renders an SVG icon');
+    const descriptionId = listsButton.getAttribute('aria-describedby');
+    assert.ok(descriptionId, 'Lists ribbon button links its tooltip');
+    assert.equal(document.getElementById(descriptionId)?.textContent, 'Entity lists');
+
+    click(listsButton);
+    assert.equal(useViewerStore.getState().listPanelVisible, true, 'clicking Lists opens the Lists panel');
+
+    click(listsButton);
+    assert.equal(useViewerStore.getState().listPanelVisible, false, 'clicking Lists again closes the Lists panel');
     cleanup();
   });
 

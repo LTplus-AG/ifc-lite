@@ -98,6 +98,9 @@ to choose AgX at one stop above neutral exposure. The available modes are
 `none` (the default highlight roll-off), `aces`, and `agx`. The built-in viewer
 uses the direct SDR canvas path. Gaussian splats require SDR raster rendering because the
 current splat backend composites display-referred colour.
+HDR integrations can also call `renderer.setRasterResolveOptions({ temporalAA: true })`
+to accumulate jittered samples. Temporal AA reprojects the previous HDR frame
+and discards history on hide, isolate, and incompatible scene changes.
 The floating-point target adds approximately 24 bytes per drawing-buffer pixel
 with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
 `renderer.getRenderTargetBytes()` for the allocation estimate.
@@ -1482,7 +1485,7 @@ the rest of a host's lifecycle:
 | `setOverlayTheme(theme)` | Overlay colours: the selection fill, the section-plane accent, overlay lines and the clash tints. The optional `selectionOutline` and `hoverOutline` (sRGB RGBA; the alpha is ignored) colour the selection and hover outlines; leave them out to keep the default selection blue |
 | `setPointCloudOptions(options)`, `setEdlOptions(options)` | Point-cloud display and Eye-Dome Lighting |
 | `getFrameStats()`, `getDiagnostics()` | Statistics of the last frame and renderer diagnostics |
-| `setGpuInstancing(enabled)` | Turn GPU instancing on or off; returns `false` when refused because instanced geometry is already loaded |
+| `setGpuInstancing(enabled, minOccurrences?)` | Turn GPU instancing on or off. With no threshold it engages immediately. Pass a minimum occurrence count to delay engagement. Returns `false` if instanced geometry is already loaded |
 | `destroy()` | Release GPU resources |
 
 ## Next Steps

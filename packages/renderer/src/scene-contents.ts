@@ -53,6 +53,7 @@ import type { ColdGeometryProvider } from './residency.js';
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { CompactSceneStats } from './scene-compact.js';
+import type { GpuInstancingStats } from './scene-gpu-instancing.js';
 import type { InstancedClashSnapshot } from './scene-instance-materialization.js';
 export type { InstancedClashOccurrence, InstancedClashSnapshot, InstancedClashTemplate } from './scene-instance-materialization.js';
 
@@ -196,6 +197,8 @@ export interface SceneContents {
   getTriangleCounts?(): ReadonlyMap<number, number> | null;
   /** Compact geometry: meshes drawn from compact pages, and those a load decoded to buckets by reason; null before the page code loaded. */
   getCompactStats?(): CompactSceneStats | null;
+  /** Instancing diagnostics: live instanced occurrences and templates, and whether the GPU-driven pool was requested and engaged. */
+  getInstancingStats?(): GpuInstancingStats & { occurrences: number; templates: number };
   /** The viewport has supplied the complete flat-source snapshot for this Scene. */
   isTriangleCountReplayComplete?(): boolean;
   setTriangleCountReplayComplete?(complete: boolean): void;

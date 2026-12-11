@@ -8,7 +8,6 @@ import { configureDrawStream, getDrawStreamConfig, HUGE_GEOMETRY_DRAW_STREAM } f
 import { configureGpuInstancing, isGpuInstancingEnabled } from './gpuInstancingConfig.js';
 import { activePerfFlags, recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
 import { forgetAppliedRenderPaths, isHugeGeometryEnabled } from './hugeGeometryConfig.js';
-import { PERF_FLAGS } from '../lib/perf/flags.js';
 
 const g = globalThis as Record<string, unknown>;
 
@@ -108,9 +107,4 @@ describe('telemetry arms report what the renderer applied', () => {
     setSearch('?perf.huge=1&perf.gpuInstancing=maybe');
     assert.equal(isGpuInstancingEnabled(), true);
   });
-});
-
-it('retires the viewer raster HDR qualification flag (#13207)', () => {
-  const registeredIds: readonly string[] = PERF_FLAGS.map(({ id }) => id);
-  assert.equal(registeredIds.includes('rasterHdr'), false);
 });

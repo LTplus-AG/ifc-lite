@@ -2,6 +2,28 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/** Bytes of the `History` uniform: a mat4x4f and a vec4u. */
+export const TEMPORAL_PARAMS_BYTES = 80;
+
+/** The `History` uniform for `reprojection` (previous clip from current clip), or invalid history when null. */
+export function packTemporalParams(reprojection: ArrayLike<number> | null): ArrayBuffer {
+  const data = new ArrayBuffer(TEMPORAL_PARAMS_BYTES);
+  if (reprojection) {
+    new Float32Array(data, 0, 16).set(reprojection);
+    new Uint32Array(data, 64, 4)[0] = 1;
+  }
+  return data;
+}
+
+/**
+ * Relative depth difference that still counts as the same surface: wide
+ * enough for jitter and float32 rounding, narrow enough that a surface
+ * revealed behind a hidden one rejects its stale history.
+ */
+const HISTORY_DEPTH_TOLERANCE = 0.01;
+/** Share of the clamped history in each output: about eight frames to converge. */
+const HISTORY_WEIGHT = 0.85;
+
 /** The closest sample in the reverse-Z buffer represents the visible surface. */
 export function temporalRasterShader(sampleCount: number): string {
   const depthType = sampleCount > 1 ? 'texture_depth_multisampled_2d' : 'texture_depth_2d';
@@ -51,7 +73,7 @@ fn depthAt(pixel: vec2i) -> f32 {
   }
   let prevPixel = vec2i(uv * vec2f(dims));
   let storedDepth = textureLoad(previousDepth, prevPixel, 0).r;
-  if (storedDepth == 0.0 || abs(storedDepth - previous.z) > max(0.00001, abs(previous.z) * 0.01)) {
+  if (storedDepth == 0.0 || abs(storedDepth - previous.z) > max(0.00001, abs(previous.z) * ${HISTORY_DEPTH_TOLERANCE})) {
     return out;
   }
 
@@ -66,7 +88,7 @@ fn depthAt(pixel: vec2i) -> f32 {
     }
   }
   let clamped = clamp(textureLoad(previousColor, prevPixel, 0), lo, hi);
-  out.color = vec4f(mix(color.rgb, clamped.rgb, 0.85), color.a);
+  out.color = vec4f(mix(color.rgb, clamped.rgb, ${HISTORY_WEIGHT}), color.a);
   return out;
 }
 `;

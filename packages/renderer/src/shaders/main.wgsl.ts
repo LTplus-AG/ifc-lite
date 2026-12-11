@@ -77,6 +77,8 @@ export const mainShaderSource = `
         }
         @binding(0) @group(1) var<uniform> env: Environment;
         ${diffuseIrradianceWgsl}
+        // Selection highlight tint (#5484), set by Renderer.setOverlayTheme via
+        // updateSelectionColor — written only on theme change, never per frame.
         // TRUE LINEAR-LIGHT RGB: re-lit by lightTerm below exactly like the WGSL
         // constant it replaces, then ACES-tonemapped + gamma-encoded on output.
         @binding(4) @group(1) var<uniform> selectionColor: vec4<f32>;

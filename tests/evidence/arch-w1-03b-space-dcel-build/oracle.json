@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "SpacePlate::build auto-prunes dangling orphan spur walls after arrangement resolution so derived plates contain only room boundaries.",
+  "key": "rust/geometry/src/space_dcel/build.rs",
+  "mutation": "tests/evidence/arch-w1-03b-space-dcel-build/prune-orphans.oracle.patch",
+  "test": "rust/geometry/src/space_dcel/tests.rs"
+}

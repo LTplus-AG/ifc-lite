@@ -38,7 +38,7 @@ Therefore Phase 2 follows a two-step **Witness-First Refactor Protocol**:
 
 ## 2. M0 Baseline Scorecard (`origin/main @ 8ebc98755b`)
 
-Measured on the `origin/main @ 8ebc98755b` tree via the exploratory M0 scorecard commit (`4a1e7188f8` in §5.1, adding only the scorecard script atop `8ebc98755b`; reproducible from any branch carrying this script via `node scripts/perf/codebase-health-scorecard.mjs --root <path-to-8ebc98755b-checkout> --json`), hardened to separate `live` measurements from ratchet `budget` rows — tagging each budget's `source` as `committed-*` vs `worktree-*` against `meta.commit` — mirror `rust/processing/tests/common/source_walk.rs`, preserve `#2` function keys, validate Knip JSON schema, handle `#![cfg(test)]`/`cfg(all(test, ...))`/test-gated struct fields, and stamp `dirty` worktree status.
+Measured on the `origin/main @ 8ebc98755b` tree via the exploratory M0 scorecard commit (`4a1e7188f8` in §6.1, adding only the scorecard script atop `8ebc98755b`; reproducible from any branch carrying this script via `node scripts/perf/codebase-health-scorecard.mjs --root <path-to-8ebc98755b-checkout> --json`), hardened to separate `live` measurements from ratchet `budget` rows — tagging each budget's `source` as `committed-*` vs `worktree-*` against `meta.commit` — mirror `rust/processing/tests/common/source_walk.rs`, preserve `#2` function keys, validate Knip JSON schema, handle `#![cfg(test)]`/`cfg(all(test, ...))`/test-gated struct fields, and stamp `dirty` worktree status.
 
 | Metric | M0 Live Measured | M0 Committed Budget / Allowlist | Measurement Source & Notes |
 |---|---:|---:|---|

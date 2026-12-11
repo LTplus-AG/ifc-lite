@@ -3,9 +3,18 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Finite local-source preparation pilot. No remote fetching or coverage claims.
 pub mod elevation_catalog;
+mod cli;
+mod footprints;
+mod durable;
+mod index;
+mod preparation;
+mod reader;
+
+pub use cli::run_local_pilot;
 
 pub async fn run_cli(args: &[String]) -> anyhow::Result<bool> {
-    elevation_catalog::run_cli(args).await.map_err(anyhow::Error::msg)
+    if elevation_catalog::run_cli(args).await.map_err(anyhow::Error::msg)? { return Ok(true); }
+    run_local_pilot(args)
 }
 
 pub fn routes_from_env<S: Clone + Send + Sync + 'static>() -> anyhow::Result<axum::Router<S>> {

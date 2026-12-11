@@ -187,8 +187,6 @@ jobs:
       agents_md: ${{ steps.all.outputs.agents_md || steps.filter.outputs.agents_md }}
       license_headers: ${{ steps.all.outputs.license_headers || steps.filter.outputs.license_headers }}
       perf_ratchet: ${{ steps.all.outputs.perf_ratchet || steps.filter.outputs.perf_ratchet }}
-      # PR-only, so no `steps.all` override: batches do not run the canary.
-      sdk_canary: ${{ steps.filter.outputs.sdk_canary }}
       # `true` only for a title/body `edited` of a head that already has a
       # completed aggregate verdict. Every lane then skips (no filter output
       # above is `true`) and the aggregate replays the verdict. See the
@@ -625,8 +623,7 @@ jobs:
               # tests/structural-coverage/** and tests/models/manifest.json here.
               - 'docs/guide/*structural*.md'
               - 'tests/e2e/**'
-              # The SDK canary bundles. The `sdk-canary` lane needs `build`, which
-              # runs on `frontend`, so every `sdk_canary` path must also be here.
+              # The SDK canary bundles, read by the `sdk-canary` lane.
               - 'tests/extensions/canaries/**'
               # Perf tools consume benchmark helpers; the CI path-coverage mirror
               # reads every tracked benchmark input, so all must trigger Node tests.
@@ -814,69 +811,6 @@ jobs:
               - 'scripts/perf/instructions.sh'
               - 'scripts/perf/instructions-report.mjs'
               - 'scripts/perf/elf-rw-loads.mjs'
-              - '.github/workflows/test.yml'
-            # The SDK canary lane (`sdk-canary` below) runs the CLI from
-            # build-output against tests/extensions/canaries. It needs `build`,
-            # so each path here must also be in `frontend` or `perf_ratchet`
-            # (test.yml is). This is every
-            # package @ifc-lite/cli and @ifc-lite/extensions build from;
-            # scripts/check-sdk-canary-coverage.mjs derives that closure from
-            # the package.json graph and fails if this list falls behind it.
-            # `@ifc-lite/viewer-core` lives in packages/viewer.
-            sdk_canary:
-              - 'packages/a2ui/**'
-              - 'packages/ai/**'
-              - 'packages/bcf/**'
-              - 'packages/bcf-api/**'
-              - 'packages/cache/**'
-              - 'packages/clash/**'
-              - 'packages/cli/**'
-              - 'packages/codegen/**'
-              - 'packages/collab/**'
-              - 'packages/create/**'
-              - 'packages/data/**'
-              - 'packages/diff/**'
-              - 'packages/documents-api/**'
-              - 'packages/drawing-2d/**'
-              - 'packages/encoding/**'
-              - 'packages/export/**'
-              - 'packages/extensions/**'
-              - 'packages/flow/**'
-              - 'packages/flow-nodes/**'
-              - 'packages/geometry/**'
-              - 'packages/georef-check/**'
-              - 'packages/geo/**'
-              - 'packages/geodata-ch/**'
-              - 'packages/ids/**'
-              - 'packages/ids-authoring/**'
-              - 'packages/ifcx/**'
-              - 'packages/lens/**'
-              - 'packages/lists/**'
-              - 'packages/load-trace/**'
-              - 'packages/mcp/**'
-              - 'packages/merge/**'
-              - 'packages/mutations/**'
-              - 'packages/oci/**'
-              - 'packages/opencde-foundation/**'
-              - 'packages/parser/**'
-              - 'packages/pointcloud/**'
-              - 'packages/query/**'
-              - 'packages/rhino3dm/**'
-              - 'packages/rules/**'
-              - 'packages/regex-guard/**'
-              - 'packages/sandbox/**'
-              - 'packages/sdk/**'
-              - 'packages/semantic/**'
-              - 'packages/site-context/**'
-              - 'packages/spatial/**'
-              - 'packages/tiles3d/**'
-              - 'packages/timing-ladder/**'
-              - 'packages/viewer/**'
-              - 'packages/wasm/**'
-              - 'packages/wasm-lifecycle/**'
-              - 'packages/world-frame-fixtures/**'
-              - 'scripts/ci-run-sdk-canaries.mjs'
-              - 'tests/extensions/canaries/**'
               - '.github/workflows/test.yml'
             docs:
               - 'tests/fixtures/cli-retained/**'
@@ -1623,18 +1557,16 @@ jobs:
           state: stop
 
   # SDK canary (RFC §06 §5): runs every bundle under tests/extensions/canaries
-  # through `ifc-lite ext test` against this PR's @ifc-lite/extensions, to flag
-  # SDK-shape regressions before merge. It reuses `build`'s build-output. As a
-  # separate workflow it rebuilt the WASM engine itself and was cancelled at
-  # 15 minutes on every WASM cache miss (#13305).
-  # PR-only and NOT judged by the aggregate (UNJUDGED_BY_DESIGN in
-  # scripts/check-ci-aggregate-coverage.mjs): it was an optional lane before
-  # and stays one. Drafts run it too: it no longer builds anything, and Test
-  # has no `ready_for_review` trigger to run it later. The release PR skips it.
+  # through `ifc-lite ext test` against this PR's @ifc-lite/extensions, on
+  # `build`'s build-output, to flag SDK-shape regressions before merge.
+  # `frontend` covers the CLI's whole package closure, which
+  # scripts/check-sdk-canary-coverage.mjs checks. PR-only and optional: not
+  # judged by the aggregate (UNJUDGED_BY_DESIGN in
+  # scripts/check-ci-aggregate-coverage.mjs). The release PR skips it.
   sdk-canary:
     name: SDK canary bundles
     needs: [changes, build]
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref != 'changeset-release/main' && needs.changes.outputs.sdk_canary == 'true' && needs.changes.outputs.replay != 'true'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref != 'changeset-release/main' && needs.changes.outputs.frontend == 'true' && needs.changes.outputs.replay != 'true'
     runs-on: ${{ (vars.SELF_HOSTED_CI == 'true' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'ci:hosted')) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -2500,10 +2432,9 @@ jobs:
         run: node scripts/check-workflow-report-paths.mjs
       # Same class as the gate above (#3452), for a case it cannot see: the
       # `sdk-canary` lane runs the CLI built from a package closure, and a
-      # change to any package in it must trigger the lane. This derives the
-      # FULL transitive workspace-dependency closure of the packages the lane
-      # runs from the real package.json graph and fails when the `sdk_canary`
-      # filter does not cover all of it.
+      # change to any package in it must trigger the lane. This derives that
+      # closure from the real package.json graph and fails when the filters
+      # gating the lane do not cover all of it.
       - name: Check SDK canary path coverage
         run: node scripts/check-sdk-canary-coverage.mjs
       # The CSV cell escaper reached NINE hand-rolled copies and no two were

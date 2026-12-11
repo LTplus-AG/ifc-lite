@@ -9,7 +9,7 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 /**
  * The packages the canaries run: the CLI that executes `ext test`, and the
  * extensions SDK the bundles are written against. check-sdk-canary-coverage.mjs
- * walks their workspace closure and checks test.yml's `sdk_canary` filter covers it.
+ * walks their workspace closure and checks the filters gating test.yml's lane cover it.
  */
 export const SDK_CANARY_PACKAGES = ['@ifc-lite/extensions', '@ifc-lite/cli'];
 

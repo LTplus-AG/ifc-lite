@@ -4,8 +4,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Ratchet: test.yml's `sdk_canary` path filter, which gates the `sdk-canary`
- * lane, must cover every workspace package that lane runs.
+ * Ratchet: the path filters that gate test.yml's `sdk-canary` lane must cover
+ * every workspace package that lane runs.
  *
  * THE DEFECT (#3452). The canary runs the CLI and the extensions SDK, built
  * with the FULL transitive workspace-dependency closure of both (turbo's
@@ -24,10 +24,6 @@
  * workspace graph (both -- turbo's package graph does not distinguish them) to
  * the full transitive closure, and checks every package's directory against the
  * filters the lane's `if:` names. Anything uncovered is a NAMED violation.
- *
- * Until #13305 the lane was its own workflow (sdk-canary.yml) with an
- * `on.pull_request.paths` list and a `pnpm turbo build --filter=...` step this
- * gate read. It now lives in test.yml and reuses `build`'s build-output.
  *
  * FAILS CLOSED. A missing workflow or lane, an unparseable filter block, a
  * filter the lane names that does not exist, a closure package with no
@@ -71,10 +67,9 @@ function main() {
   } catch (err) {
     fail(`cannot read ${WORKFLOW}: ${err.code || err.message}.`);
   }
-  const targets = TARGETS;
-  if (targets.length === 0) fail('no canary packages to check. Refusing to check coverage of an empty target set as if it were correct.');
+  if (TARGETS.length === 0) fail('no canary packages to check. Refusing to check coverage of an empty target set as if it were correct.');
 
-  // 2. The real workspace dependency graph: every packages/* package, keyed
+  // The real workspace dependency graph: every packages/* package, keyed
   //    by its package.json `name`, with the union of its `dependencies` and
   //    `devDependencies` that use the `workspace:` protocol.
   const { packages } = listWorkspacePackages(ROOT, fail, ['packages']);
@@ -91,9 +86,9 @@ function main() {
     byName.set(name, { rel: pkg.rel, workspaceDeps });
   }
 
-  // 3. BFS the transitive closure from every build target.
+  // BFS the transitive closure from every build target.
   const closure = new Set();
-  const queue = [...targets];
+  const queue = [...TARGETS];
   while (queue.length > 0) {
     const name = queue.pop();
     if (closure.has(name)) continue;
@@ -109,7 +104,7 @@ function main() {
     for (const dep of info.workspaceDeps) queue.push(dep);
   }
 
-  // 4. The trigger: the union of the `changes` filters the lane's `if:` names.
+  // The trigger: the union of the `changes` filters the lane's `if:` names.
   //    A lane with no filter in its `if:` runs on every path, so nothing can be
   //    uncovered -- the same convention check-ci-path-coverage uses.
   const job = splitJobs(text).find((j) => j.id === JOB);
@@ -127,7 +122,7 @@ function main() {
   }
   const paths = gating.flatMap((name) => filters.get(name) ?? fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`));
 
-  // 5. The mechanical diff: every closure package's directory must be
+  // The mechanical diff: every closure package's directory must be
   //    covered by some glob in `paths`.
   const violations = [];
   for (const name of [...closure].sort()) {
@@ -140,23 +135,20 @@ function main() {
   if (violations.length > 0) {
     console.error(
       `\n❌ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} runs ${closure.size} package(s) ` +
-        `(transitively, from ${targets.join(', ')}) but its filters (${gating.join(', ')}) cover only ` +
+        `(transitively, from ${TARGETS.join(', ')}) but its filters (${gating.join(', ')}) cover only ` +
         `${closure.size - violations.length} of them.\n`,
     );
     for (const v of violations) {
       console.error(`  • ${v.name} (${v.rel}/**) can break the canary without triggering it.`);
     }
-    console.error(
-      '\nA change to any of the packages above breaks the canary job without the job ever\n' +
-        `running. Add each missing directory to the \`sdk_canary\` filter in ${WORKFLOW}.\n`,
-    );
+    console.error(`\nAdd each missing directory to a filter that gates ${WORKFLOW}:${JOB}.\n`);
     process.exitCode = 1;
     return;
   }
 
   console.log(
     `✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB}'s filters (${gating.join(', ')}) cover all ` +
-      `${closure.size} package(s) transitively built from ${targets.join(', ')}.`,
+      `${closure.size} package(s) transitively built from ${TARGETS.join(', ')}.`,
   );
 }
 

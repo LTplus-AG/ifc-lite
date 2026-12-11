@@ -321,4 +321,14 @@ describe('IfcCreator placement datum', () => {
     expect(result.content).toContain('IFCWALL');
     expect(productsByName(result.content).get('subWall')!.worldZ).toBeCloseTo(1.5, 9);
   });
+
+  it('allows Proxy-wrapped IfcCreator instances to add elements and call toIfc()', () => {
+    const proxied = new Proxy(new IfcCreator({ Name: 'proxy fixture' }), {});
+    const storey = proxied.addIfcBuildingStorey({ Name: 'P1', Elevation: 2.25 });
+    proxied.addIfcWall(storey, { Start: [0, 0, 0], End: [3, 0, 0], Thickness: 0.2, Height: 2.8, Name: 'proxyWall' });
+    const result = proxied.toIfc();
+    expect(Object.keys(proxied)).toEqual([]);
+    expect(result.content).toContain('IFCWALL');
+    expect(productsByName(result.content).get('proxyWall')!.worldZ).toBeCloseTo(2.25, 9);
+  });
 });

@@ -7,7 +7,7 @@
  * empty-container drop planning, finalization, and statistics assembly for `MergedExporter`.
  */
 
-import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import { asSourceBytes } from '@ifc-lite/parser';
 import { needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { classifyEntityTypeConversion } from './schema-conversion-loss-report.js';
 import { getCompleteEntityIndex, getMaxExpressId, inSourceOrder, type CompleteEntityIndex } from './entity-iteration.js';
@@ -29,22 +29,9 @@ import {
 import { InverseClaims, claimInverses, type InverseClaimInput } from './merged-inverse-claims.js';
 import type {
   MergeExportOptions, MergeModelInput, MergeSetup,
-  MergeStoreAccess, ModelMergePlan, ModelMode, ModelVisibility, SpatialLookup,
+  MergeStoreAccess, ModelMergePlan, ModelMode, ModelVisibility,
 } from './merged-exporter-types.js';
-
-/** Spatial unification callbacks supplied by `MergedExporter` until spatial-unify is extracted. */
-export interface MergeSpatialHooks {
-  buildSpatialLookup: (dataStore: IfcDataStore) => SpatialLookup;
-  unifySpatialEntities: (
-    dataStore: IfcDataStore,
-    lookup: SpatialLookup,
-    firstModelOffset: number,
-    elevationFactor: number,
-    sharedRemap: Map<number, number>,
-    skipEntityIds: Set<number>,
-    mergeModes: Pick<MergeSetup, 'mergeSites' | 'mergeBuildings' | 'mergeStoreys'>,
-  ) => void;
-}
+import { buildSpatialLookup, unifySpatialEntities } from './merged-spatial-unify.js';
 
 function canUnifyConvertedType(type: string, from: IfcSchemaVersion, to: IfcSchemaVersion): boolean {
   const { targetType, kind } = classifyEntityTypeConversion(type, from, to);
@@ -71,7 +58,6 @@ export function buildMergeSetup(
   options: MergeExportOptions,
   models: MergeModelInput[],
   access: MergeStoreAccess,
-  spatial: MergeSpatialHooks,
 ): MergeSetup {
   let nextAvailableId = 1;
   const modelOffsets = new Map<string, number>();
@@ -103,7 +89,7 @@ export function buildMergeSetup(
     applications: new Map(),
     minted: new MintedRecords(nextAvailableId),
     firstProjectIds: access.findEntitiesByType(firstModel.dataStore, 'IFCPROJECT'),
-    spatialLookup: spatial.buildSpatialLookup(firstModel.dataStore),
+    spatialLookup: buildSpatialLookup(firstModel.dataStore, access),
     parentClaims: new InverseClaims(options.schema || 'IFC4'),
     primaryScale,
     primaryUnits,
@@ -205,7 +191,6 @@ export function planMergedContainerDrops(
   models: MergeModelInput[],
   setup: MergeSetup,
   access: MergeStoreAccess,
-  spatial: MergeSpatialHooks,
 ): { byModel: Map<string, Set<number>>; count: number } | null {
   if (!options.dropEmptyContainers) return null;
   const claims = new InverseClaims(options.schema || 'IFC4', isStructureRelation);
@@ -226,9 +211,9 @@ export function planMergedContainerDrops(
         primaryContext, setup.firstModelOffset, setup.assumeShared ? setup.primaryScale : resolveUnitScale(model),
         infraRemap, new Set(), offset,
       );
-      spatial.unifySpatialEntities(
+      unifySpatialEntities(
         model.dataStore, setup.spatialLookup, setup.firstModelOffset, mode.lengthFactor,
-        sharedRemap, new Set(), setup,
+        sharedRemap, new Set(), setup, access,
       );
     }
     const visibility = access.computeIncludedEntityIds(model, options, entities, source);
@@ -277,7 +262,6 @@ export function planMergedModel(
   sharedShapes: SharedProductShapes,
   targetSchema: IfcSchemaVersion,
   access: MergeStoreAccess,
-  spatial: MergeSpatialHooks,
   visibility?: TypeSetVisibility | null,
   modelIndex = 0,
 ): ModelMergePlan {
@@ -309,9 +293,9 @@ export function planMergedModel(
       sharedRemap, skipEntityIds, offset,
     );
     if (folded) setup.keptContexts.push(...kept.map(id => id + offset));
-    spatial.unifySpatialEntities(
+    unifySpatialEntities(
       model.dataStore, setup.spatialLookup, setup.firstModelOffset, lengthFactor,
-      sharedRemap, skipEntityIds, setup,
+      sharedRemap, skipEntityIds, setup, access,
     );
   }
 

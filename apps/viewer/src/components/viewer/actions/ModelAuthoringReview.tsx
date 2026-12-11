@@ -17,6 +17,8 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { mutationDenialKey } from '@/store/mutation-permission';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { cn } from '@/lib/utils';
 import { selectChangedEntity } from '@/lib/changes/select-changed-entity';
 import type { ModelAuthoringBatch } from '@/lib/actions/model-authoring';
@@ -66,6 +68,7 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const editEnabled = useViewerStore((s) => s.editEnabled);
   const models = useViewerStore((s) => s.models);
+  const unboundedReadOnly = hasUnboundedStreamingModel(models);
   const modelPlacement = useViewerStore((s) => s.modelPlacement);
   const [preparedVersion, setPreparedVersion] = useState(0);
   const [preparing, setPreparing] = useState(false);
@@ -131,7 +134,10 @@ export function ModelAuthoringReview({ batch, origin }: { batch: ModelAuthoringB
       <p className="text-muted-foreground">{t('modelAuthoring.counts', { ready: counts.ready,
         attention: counts.conflict + counts['missing-target'] + counts['ambiguous-target'] + counts.invalid,
         other: counts.unchanged + counts.unsupported + counts.blocked + counts.denied })}</p>
-      {!editEnabled && !receipt && <div className="rounded border border-warn-border bg-warn-surface p-2 space-y-1.5">
+      {!receipt && unboundedReadOnly && <div className="rounded border border-warn-border bg-warn-surface p-2">
+        <p>{t(mutationDenialKey('unbounded-read-only'))}</p>
+      </div>}
+      {!receipt && !unboundedReadOnly && !editEnabled && <div className="rounded border border-warn-border bg-warn-surface p-2 space-y-1.5">
         <p>{t('modelChanges.editModeRequired')}</p>
         <Button size="sm" variant="outline" className="h-7" onClick={() => useViewerStore.getState().setEditEnabled(true)}>{t('modelChanges.turnOnEditMode')}</Button>
       </div>}

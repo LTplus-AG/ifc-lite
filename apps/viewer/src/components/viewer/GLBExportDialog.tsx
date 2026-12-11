@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/select';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { posthog, trackExportCompleted } from '@/lib/analytics';
 import { toast } from '@/components/ui/toast';
 import { isNoRenderGeometryError } from '@ifc-lite/geometry';
@@ -107,6 +108,9 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
 
     try {
       const produced = await produceNativeGlb(selectedModelId, { geometryResult: selectedModel.geometryResult }, { visibleOnly, includeMetadata, lit, colorSource }, undefined, fromSource => { fromSourceBytes = fromSource; });
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       fromSourceBytes = produced.fromSourceBytes;
       const blob = produced.blob;
       downloadBlob(blob, modelExportFilename(selectedModel.name, 'glb', visibleOnly ? '_visible' : ''));

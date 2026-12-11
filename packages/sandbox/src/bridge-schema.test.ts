@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import type { BimContext } from '@ifc-lite/sdk';
+import { IfcCreator, type BimContext } from '@ifc-lite/sdk';
 import { NAMESPACE_SCHEMAS } from './bridge-schema.js';
+import { creatorRegistry } from './creator-registry.js';
 import { createSandbox } from './sandbox.js';
 
 const CREATE_ONLY_PERMISSIONS = {
@@ -81,6 +82,26 @@ describe('bim.create bridge schema', () => {
     } finally {
       sandboxA.dispose();
       sandboxB.dispose();
+    }
+  });
+
+  it('names the failing IfcCreator method when dynamic dispatch encounters a non-callable property', () => {
+    const createNamespace = NAMESPACE_SCHEMAS.find((schema) => schema.name === 'create');
+    const getWorldPlacementId = createNamespace?.methods.find(
+      (method) => method.name === 'getWorldPlacementId',
+    );
+    expect(getWorldPlacementId).toBeDefined();
+
+    const sessionId = 'test-non-callable-dispatch';
+    const creator = new IfcCreator({ Name: 'DispatchTest' });
+    Object.defineProperty(creator, 'getWorldPlacementId', { value: null, configurable: true });
+    const handle = creatorRegistry.registerForSession(sessionId, creator);
+    try {
+      expect(() =>
+        getWorldPlacementId!.call({} as BimContext, [handle], { sandboxSessionId: sessionId }),
+      ).toThrow('IfcCreator.getWorldPlacementId is not a function');
+    } finally {
+      creatorRegistry.removeSession(sessionId);
     }
   });
 });

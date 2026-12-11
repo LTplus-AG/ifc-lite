@@ -194,9 +194,8 @@ async function buildClashCatalogInner(
     for (let i = 0; i < sourceMeshes.length; i += 1) {
       if ((i & 255) === 0) await maybeYield();
       const mesh = sourceMeshes[i];
-      const tris = meshTriangleCount(mesh);
-      if (tris === 0 && !mesh.compact && (!mesh.positions || mesh.positions.length === 0)) continue;
-      if (mesh.compact && tris === 0) continue;
+      const tris = Math.floor(meshTriangleCount(mesh));
+      if (tris === 0 || (mesh.compact ? compactRow(mesh.compact).vertexCount === 0 : (!mesh.positions || mesh.positions.length < 3))) continue;
 
       const localRef = localIdInParseRange(range, mesh.expressId)
         ?? state.resolveGlobalIdInModel(modelId, mesh.expressId)?.expressId
@@ -221,7 +220,7 @@ async function buildClashCatalogInner(
       let allExact = true, totalTris = 0;
 
       for (const part of g.parts) {
-        totalTris += meshTriangleCount(part.mesh);
+        totalTris += Math.floor(meshTriangleCount(part.mesh));
         const cRef = part.mesh.compact;
         if (cRef) {
           allExact = false;
@@ -276,7 +275,7 @@ async function buildClashCatalogInner(
         for (let oi = 0; oi < occurrences.length; oi += 1) {
           const occ = occurrences[oi];
           const tpl = snap.templates[occ.templateIndex];
-          if (!tpl || tpl.positions.length === 0) continue;
+          if (!tpl || tpl.positions.length < 3 || tpl.indices.length < 3) continue;
           const tplOwner = tpl.modelIndex ?? (singleModel ? 0 : undefined);
           if (ownerIdx !== undefined && tplOwner !== ownerIdx) continue;
           const b = occ.byteOffset;

@@ -929,7 +929,7 @@ fn crossing_vertex_evidence_carries_the_direction_it_was_measured_along_5405() {
     // so no side face is nearer.
     let slab = tri_mesh_of(&box_mesh([0.0, 0.0, 0.0], [5.0, 5.0, 0.5]));
     let cube = tri_mesh_of(&box_mesh([0.0, 0.0, 0.99], [0.5, 0.5, 0.5]));
-    let flags = vec![true; cube.count];
+    let flags = vec![1u8; cube.count];
     let e = crate::depth::crossing_vertex_penetration(&cube, &slab, &flags).expect("vertices inside");
     assert!((e.depth - 0.01).abs() < 1e-6, "{}", e.depth); // f32 corners
     assert!(e.axis[0].abs() < 1e-9 && e.axis[1].abs() < 1e-9, "{:?}", e.axis);

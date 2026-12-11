@@ -1563,13 +1563,17 @@ jobs:
   # `frontend` covers the CLI's whole package closure, which
   # scripts/check-sdk-canary-coverage.mjs checks. PR-only and optional: not
   # judged by the aggregate (UNJUDGED_BY_DESIGN in
-  # scripts/check-ci-aggregate-coverage.mjs). Drafts, Mergify queue drafts and
-  # the release PR skip it; a PR leaving draft runs it on its next push. Like
-  # the advisory lanes, a no-op `edited` run republishes it as skipped.
+  # scripts/check-ci-aggregate-coverage.mjs), and continue-on-error like the
+  # other advisory lanes, so a red canary shows on its own check without
+  # failing the run that push replay and ci:full read. Drafts run it (Test has
+  # no `ready_for_review` trigger to catch them later); Mergify queue drafts
+  # and the release PR skip it. Like the advisory lanes, a no-op `edited` run
+  # republishes it as skipped.
   sdk-canary:
     name: SDK canary bundles
     needs: [changes, build]
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && github.event.pull_request.head.ref != 'changeset-release/main' && needs.changes.outputs.frontend == 'true' && needs.changes.outputs.replay != 'true'
+    continue-on-error: true
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'mergify[bot]' && github.event.pull_request.head.ref != 'changeset-release/main' && needs.changes.outputs.frontend == 'true' && needs.changes.outputs.replay != 'true'
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:

@@ -39,7 +39,6 @@ export async function armObserver(page, { sampleEntityId = null } = {}) {
       pickUnblockedAt: null,
       selectedAt: null,
       selectedGlobalId: null,
-      prevLoadId,
       unsub: null,
     };
     const isPickUnblocked = (s) => {
@@ -54,12 +53,6 @@ export async function armObserver(page, { sampleEntityId = null } = {}) {
         if (s.progress !== null && s.progress.percent < 100) return false;
       }
       return true;
-    };
-    const hasModelGeometry = (s) => {
-      const trace = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
-      const hasFirstAppend = trace && trace.loadId !== prevLoadId
-        && trace.spans.some((sp) => (sp.name === 'geometry.firstAppend' || sp.name === 'scene.snapshotAdopted') && sp.end !== null);
-      return Boolean(hasFirstAppend || (s.geometryResult?.meshes?.length ?? 0) > 0);
     };
     obs.tryPropQuery = (ds) => {
       try {
@@ -76,28 +69,37 @@ export async function armObserver(page, { sampleEntityId = null } = {}) {
         obs.propertyQueryError = error instanceof Error ? error.message : String(error);
       }
     };
-    const inspect = (s) => {
+    obs.inspect = (s) => {
       const trace = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
-      const loadStarted = Boolean(trace && trace.loadId !== prevLoadId);
+      if (!trace || trace.loadId === prevLoadId) return false;
       const ds = s.ifcDataStore;
-      if (obs.storeReadyAt === null && loadStarted && ds && ds !== prevStoreRef && ds.entities?.count > 0 && ds.spatialHierarchy?.project) {
+      if (obs.storeReadyAt === null && ds && ds !== prevStoreRef && ds.entities?.count > 0 && ds.spatialHierarchy?.project) {
         obs.storeReadyAt = performance.now();
         obs.tryPropQuery(ds);
       }
-      if (obs.pickUnblockedAt === null && loadStarted && obs.storeReadyAt !== null && hasModelGeometry(s) && isPickUnblocked(s)) {
-        const settledHook = globalThis.__ifc_lite_scene_settled__;
-        const frame = globalThis.__ifc_lite_render_frame__?.();
-        const origin = obs.originAt ?? obs.armAt;
-        if (typeof settledHook === 'function' && settledHook() && frame && frame.timestamp >= origin) {
-          obs.pickUnblockedAt = performance.now();
-        }
+      const adoptedAt = trace.spans.find(sp => sp.name === 'scene.snapshotAdopted' && sp.end !== null)?.end;
+      const firstVis = adoptedAt != null || trace.spans.some(sp => sp.name === 'geometry.firstVisible' && sp.end !== null);
+      const frame = globalThis.__ifc_lite_render_frame__?.();
+      const drawFloor = Math.max(obs.originAt ?? obs.armAt, adoptedAt ?? -Infinity);
+      if (!(obs.pickUnblockedFrameAt >= drawFloor)) obs.pickUnblockedAt = null;
+      const drew = frame && frame.timestamp >= drawFloor
+        && (frame.drawCalls > 0 || frame.batchesDrawn > 0 || frame.instancedDrawn > 0);
+      if (!firstVis || !drew) return false;
+      if (!(obs.firstDrawnAt >= drawFloor)) obs.firstDrawnAt = frame.timestamp;
+      if (obs.propertyQueryAt === null || !isPickUnblocked(s) || !globalThis.__ifc_lite_scene_settled__?.()) return false;
+      if (obs.pickUnblockedAt === null) {
+        obs.pickUnblockedFrameAt = frame.timestamp;
+        obs.pickUnblockedAt = performance.now();
       }
-      if (obs.pickUnblockedAt !== null && obs.selectedAt === null && s.selectedEntityId !== null) {
+      return true;
+    };
+    obs.unsub = store.subscribe(s => {
+      obs.inspect(s);
+      if (obs.pickUnblockedAt !== null && obs.selectedAt === null && s.selectedEntityId != null) {
         obs.selectedAt = performance.now();
         obs.selectedGlobalId = s.selectedEntityId;
       }
-    };
-    obs.unsub = store.subscribe(inspect);
+    });
     const input = document.getElementById('file-input-open');
     input?.addEventListener('change', () => { obs.originAt ??= performance.now(); }, { capture: true, once: true });
     globalThis.__reopenObs = obs;
@@ -110,31 +112,9 @@ export async function waitForPickReady(page, timeoutMs) {
     const obs = globalThis.__reopenObs;
     const s = globalThis.__ifc_lite_viewer_store__?.getState();
     if (!obs || !s) return false;
-    const trace = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
-    const loadStarted = Boolean(trace && trace.loadId !== obs.prevLoadId);
-    if (!loadStarted) return false;
-    const ds = s.ifcDataStore;
-    if (obs.storeReadyAt === null && ds && ds.entities?.count > 0 && ds.spatialHierarchy?.project) {
-      obs.storeReadyAt = performance.now();
-      obs.tryPropQuery(ds);
-    }
+    const ready = obs.inspect(s);
     if (obs.propertyQueryError) throw new Error(obs.propertyQueryError);
-    const streaming = s.geometryStreamingActive || [...(s.models?.values?.() ?? [])].some((m) => m.geometryRestorePending)
-      || (s.loading && ([...(s.models?.values?.() ?? [])].some((m) => m.loadState === 'streaming-geometry') || (s.progress !== null && s.progress.percent < 100)));
-    const adoptedAt = trace.spans.find(sp => sp.name === 'scene.snapshotAdopted' && sp.end !== null)?.end;
-    const firstVis = adoptedAt != null || trace.spans.some(sp => sp.name === 'geometry.firstVisible' && sp.end !== null);
-    const settledHook = globalThis.__ifc_lite_scene_settled__;
-    const frame = globalThis.__ifc_lite_render_frame__?.();
-    const drawFloor = Math.max(obs.originAt ?? obs.armAt, adoptedAt ?? -Infinity);
-    const drew = frame && frame.timestamp >= drawFloor
-      && (frame.drawCalls > 0 || frame.batchesDrawn > 0 || frame.instancedDrawn > 0);
-    if (firstVis && drew && (obs.firstDrawnAt == null || obs.firstDrawnAt < drawFloor)) obs.firstDrawnAt = frame.timestamp;
-    const sceneOk = typeof settledHook === 'function' && settledHook() && drew;
-    if (obs.propertyQueryAt !== null && firstVis && !streaming && sceneOk) {
-      obs.pickUnblockedAt ??= performance.now();
-      return true;
-    }
-    return false;
+    return ready;
   }, null, { timeout: timeoutMs, polling: 'raf' });
 }
 
@@ -194,14 +174,13 @@ export async function readTimingsAndTrace(page) {
     const trace = globalThis.__IFC_LITE_LOAD_TRACE__?.latest();
     const origin = obs.originAt ?? obs.armAt;
     const spanEnd = (name) => trace?.spans?.find((s) => s.name === name && s.end !== null)?.end ?? null;
-    const adoptedAt = spanEnd('scene.snapshotAdopted');
-    let firstFrameAt = spanEnd('geometry.firstVisible') ?? obs.firstDrawnAt;
-    if (adoptedAt !== null) firstFrameAt = obs.firstDrawnAt >= adoptedAt ? obs.firstDrawnAt : null;
+    const drawFloor = Math.max(origin, spanEnd('scene.snapshotAdopted') ?? -Infinity);
+    const firstFrameAt = obs.firstDrawnAt >= drawFloor ? obs.firstDrawnAt : null;
     const ms = (at) => (at !== null && at !== undefined ? Math.round((at - origin) * 10) / 10 : null);
     const firstFrameMs = ms(firstFrameAt);
     const storeReadyMs = ms(obs.storeReadyAt);
     const propertyQueryMs = ms(obs.propertyQueryAt);
-    const pickUnblockedMs = ms(obs.pickUnblockedAt);
+    const pickUnblockedMs = ms(obs.pickUnblockedFrameAt >= drawFloor ? obs.pickUnblockedAt : null);
     const pickDoneMs = ms(obs.selectedAt);
     const candidates = [firstFrameMs, storeReadyMs, propertyQueryMs, pickDoneMs].filter((v) => v !== null);
     const interactiveMs = candidates.length === 4 ? Math.max(...candidates) : null;

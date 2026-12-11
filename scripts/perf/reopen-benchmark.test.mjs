@@ -111,32 +111,39 @@ it('#12981 rejects an unsettled cache before reload on either benchmark side', a
   await assert.rejects(wait(), /background cache writes before reload/);
 });
 
-it('#12981 snapshot timing prefers the post-adoption model draw over the visibility span', async () => {
-  const adoption = { name: 'scene.snapshotAdopted', start: 11, end: 12 }, spans = [];
-  let frame = { timestamp: 11, batchesDrawn: 1 };
+it('#12981 picks become ready only after a post-adoption model draw', async () => {
+  const adoption = { name: 'scene.snapshotAdopted', start: 11, end: 12 }, spans = [], state = {};
+  let frame = { timestamp: 0, drawCalls: 0 }, listener;
   const page = evaluateInPage({
-    __ifc_lite_viewer_store__: { getState: () => ({}) },
-    __ifc_lite_scene_settled__: () => spans.includes(adoption), __ifc_lite_render_frame__: () => frame,
-    performance: { now: () => frame.timestamp }, __reopenObs: { originAt: 0, propertyQueryAt: 5 },
-    __reopenFrameTimes: [15], // A texture timestamp alone cannot establish a draw.
-    __IFC_LITE_LOAD_TRACE__: { latest: () => ({ loadId: 'reopen', spans }) },
+    __ifc_lite_viewer_store__: { getState: () => state, subscribe: callback => { listener = callback; } },
+    __ifc_lite_scene_settled__: () => true, __ifc_lite_render_frame__: () => frame,
+    performance: { now: () => frame.timestamp }, document: { getElementById: () => null },
+    __IFC_LITE_LOAD_TRACE__: { latest: () => spans.length ? { loadId: 'reopen', spans } : null },
   });
-  assert.equal((await readTimingsAndTrace(page)).firstFrameMs, null);
+  await armObserver(page);
+  state.ifcDataStore = { entities: { count: 1, expressId: [20] }, spatialHierarchy: { project: {} }, getProperties: () => [] };
+  spans.push({ name: 'geometry.firstVisible', start: 10, end: 10 }, adoption);
+  frame = { timestamp: 15, drawCalls: 0 };
+  listener(state);
+  assert.equal((await readTimingsAndTrace(page)).pickUnblockedMs, null);
   page.waitForFunction = async fn => {
-    spans.push({ name: 'geometry.firstVisible', start: 10, end: 10 });
-    assert.equal(page.evaluate(fn), false);
-    spans.push(adoption);
+    assert.equal(page.evaluate(fn), false); // Blank frame after adoption.
+    frame = { timestamp: 11, batchesDrawn: 1 };
     assert.equal(page.evaluate(fn), false); // Geometry drawn before adoption.
-    frame = { timestamp: 15, drawCalls: 0 };
-    assert.equal(page.evaluate(fn), false); // Post-adoption frame without model geometry.
     frame = { timestamp: 22, instancedDrawn: 1 };
     assert.equal(page.evaluate(fn), true);
-    assert.equal((await readTimingsAndTrace(page)).firstFrameMs, 22);
     frame = { timestamp: 30, drawCalls: 1 };
     assert.equal(page.evaluate(fn), true);
   };
   await waitForPickReady(page, 100);
-  assert.equal((await readTimingsAndTrace(page)).firstFrameMs, 22);
+  const { firstFrameMs, pickUnblockedMs } = await readTimingsAndTrace(page);
+  assert.deepEqual([firstFrameMs, pickUnblockedMs], [22, 22]);
+});
+
+it('#12981 a visibility span alone cannot time a cold frame', async () => {
+  const page = evaluateInPage({ __reopenObs: { originAt: 0 },
+    __IFC_LITE_LOAD_TRACE__: { latest: () => ({ spans: [{ name: 'geometry.firstVisible', start: 10, end: 10 }] }) } });
+  assert.equal((await readTimingsAndTrace(page)).firstFrameMs, null);
 });
 
 function compareDecodedFrames(width, height, cold, reopen) {

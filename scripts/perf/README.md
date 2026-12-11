@@ -19,7 +19,7 @@ georeference facts, and cached symbolic `IfcGrid`/`IfcAnnotation` overlays). Ver
 counts, spatial hierarchy, IDs and properties for up to 20 sampled entities, pick and projection
 results, and offline Service Worker reload preserving `crossOriginIsolated` on both models
 (exact pixel identity on the architectural model, near-zero mean channel difference on the
-huge compact-paged model). Snapshot first-frame timing uses observed model draws.
+huge compact-paged model). First-frame timing uses observed model draws.
 
 Lessons:
 - Pre-warming `<Viewport>` behind the welcome overlay on real WebGPU browsers removes both

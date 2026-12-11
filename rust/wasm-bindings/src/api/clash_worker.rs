@@ -3,6 +3,14 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Compact WASM bindings for the multi-worker 1 GB+ clash pipeline.
+//!
+//! Packed `runChunk` protocol:
+//! - `packed`: `[pos_r_len, idx_r_len, inst_len, elem_len, pair_len, flags, ...pos_r, ...idx_r, ...inst_proto_ids, ...elem_slots, ...pair_a, ...pair_b, ...orig_pair_idx]`
+//! - `flags`: bit 0 = `is_self_rule`, bit 1 = `mode` (0 hard, 1 clearance), bit 2 = `report_touch`.
+//! - `elem_slots`: bit 31 = instanced slot; low 31 bits = flat or instance index.
+//! - Return metadata: `[active_pairs, invalid_elements, hit_count, orig_idx_0, status_and_kind_0, ...]`
+//!   where `status_and_kind = status | (distance_kind << 8)`.
+//! - Companion floats (11 `f64`s per hit) are staged and consumed once by `takeChunkFloats()`.
 
 use ifc_lite_clash::{BroadPhaseCursor, ChunkWorker};
 use wasm_bindgen::prelude::*;

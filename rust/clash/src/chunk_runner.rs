@@ -96,7 +96,9 @@ impl ChunkWorker {
         let pair_n = pair_len as usize;
         let inst_n = inst_len as usize;
         check_packed_len(packed, 6, &[pos_r_len as usize, idx_r_len as usize, inst_n, elem_len as usize, pair_n, pair_n, pair_n])?;
-        if inst_mat3.len() < inst_n.saturating_mul(9) || inst_origins.len() < inst_n.saturating_mul(3) {
+        if inst_n.checked_mul(9).is_none_or(|need| inst_mat3.len() < need)
+            || inst_n.checked_mul(3).is_none_or(|need| inst_origins.len() < need)
+        {
             return Err("truncated packed body");
         }
         let mut off = 6;
@@ -288,22 +290,30 @@ fn filter_active_pairs(
         let passes = if is_self_rule { ab_a.inflate(margin).intersects(&ab_b) } else { ab_b.inflate(margin).intersects(&ab_a) };
         if !passes { continue; }
         remaining_uses[a] += 1;
-        remaining_uses[b] += 1;
+        if a != b {
+            remaining_uses[b] += 1;
+        }
         active_pairs.extend_from_slice(&[a_u, b_u, ord]);
     }
     (active_pairs, remaining_uses)
 }
 
 fn read_range(ranges: &[u32], slot: usize, max_len: usize) -> Option<(usize, usize)> {
-    let &[off_u, len_u] = ranges.get(slot * 2..slot * 2 + 2)? else { return None; };
+    let start = slot.checked_mul(2)?;
+    let end = start.checked_add(2)?;
+    let &[off_u, len_u] = ranges.get(start..end)? else { return None; };
     let (off, len) = (off_u as usize, len_u as usize);
-    off.checked_add(len).filter(|&end| end <= max_len).map(|_| (off, len))
+    off.checked_add(len).filter(|&e| e <= max_len).map(|_| (off, len))
 }
 
 fn read_inst_params(data: &ChunkData<'_>, slot: usize) -> Option<(usize, [f32; 9], [f64; 3])> {
     let pid = *data.inst_proto_ids.get(slot)? as usize;
-    let m: [f32; 9] = data.inst_mat3.get(slot * 9..slot * 9 + 9)?.try_into().ok()?;
-    let o: [f64; 3] = data.inst_origins.get(slot * 3..slot * 3 + 3)?.try_into().ok()?;
+    let m0 = slot.checked_mul(9)?;
+    let m1 = m0.checked_add(9)?;
+    let o0 = slot.checked_mul(3)?;
+    let o1 = o0.checked_add(3)?;
+    let m: [f32; 9] = data.inst_mat3.get(m0..m1)?.try_into().ok()?;
+    let o: [f64; 3] = data.inst_origins.get(o0..o1)?.try_into().ok()?;
     Some((pid, m, o))
 }
 

@@ -294,3 +294,35 @@ fn short_object_ids_still_filter_supplied_elements_and_packed_rejects_short_buff
     assert!(worker.run_chunk_packed(Vec::new(), Vec::new(), &[0, 0, 1, 0, 0, 0, 0], &[0.0; 8], &[0.0; 3], 0.002, 0.0).is_err());
     assert!(worker.run_chunk_packed(Vec::new(), Vec::new(), &[0, 0, 1, 0, 0, 0, 0], &[0.0; 9], &[0.0; 2], 0.002, 0.0).is_err());
 }
+
+#[test]
+fn overflow_slot_indices_and_self_pair_belady_counts_13222() {
+    // Overflowing slot indices (such as 0x8000_0000 on wasm32) must never wrap to slot 0.
+    assert_eq!(read_range(&[0, 3], usize::MAX / 2 + 1, 3), None);
+    let (pos, idx) = unit_box_mesh();
+    let mut worker = ChunkWorker::new(4 * 1024 * 1024);
+    worker
+        .register_prototypes_packed(pos.clone(), idx.clone(), &[1, 0, pos.len() as u32, 0, idx.len() as u32])
+        .unwrap();
+    let ident = [1.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let bad_pid = 0x8000_0000u32;
+    let res = worker
+        .run_chunk_packed(
+            Vec::new(), Vec::new(),
+            &[0, 0, 1, 1, 0, 0, bad_pid, INST_BIT],
+            &ident, &[0.0, 0.0, 0.0], 0.002, 0.0,
+        )
+        .unwrap();
+    assert_eq!((res.meta[0], res.meta[1], res.meta[2]), (0, 1, 0));
+
+    // Self-pair (a == b) must count 1 remaining use (not 2) so Belady evicts cleanly.
+    let unit = Aabb::new([0.0; 3], [1.0; 3]);
+    let (active, rem) = filter_active_pairs(&[unit], &[1], &[0], &[0], &[9], true, 0.002);
+    assert_eq!(active, vec![0, 0, 9]);
+    assert_eq!(rem, vec![1]);
+    let self_res = worker.run_chunk(
+        pos.clone(), &[0, pos.len() as u32], idx.clone(), &[0, idx.len() as u32],
+        &[], &[], &[], &[0], &[0], &[0], &[9], true, 0, 0.002, 0.0, false,
+    );
+    assert_eq!((self_res.meta[0], self_res.meta[1]), (1, 0));
+}

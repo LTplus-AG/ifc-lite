@@ -81,7 +81,9 @@ impl ClashSession {
         for (e, pr) in pos_ranges.chunks_exact(2).enumerate() {
             let (mut po, mut pl, mut io, mut il) = (0u32, 0u32, 0u32, 0u32);
             let mut ab = [0.0f64; 6];
-            if let (Some(&[i0, i1]), Some(ab_s)) = (idx_ranges.get(e * 2..e * 2 + 2), aabbs.get(e * 6..e * 6 + 6)) {
+            let idx_pair = e.checked_mul(2).and_then(|o| o.checked_add(2).and_then(|end| idx_ranges.get(o..end)));
+            let ab_slice = e.checked_mul(6).and_then(|o| o.checked_add(6).and_then(|end| aabbs.get(o..end)));
+            if let (Some(&[i0, i1]), Some(ab_s)) = (idx_pair, ab_slice) {
                 let (p0, p1, i0u, i1u) = (pr[0] as usize, pr[1] as usize, i0 as usize, i1 as usize);
                 if p0.checked_add(p1).is_some_and(|end| end <= positions.len())
                     && i0u.checked_add(i1u).is_some_and(|end| end <= indices.len())

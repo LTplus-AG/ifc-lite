@@ -37,6 +37,7 @@ import type { PhotorealBlocker } from '@/lib/photoreal/photoreal-watch';
 import { getPhotorealSettings, subscribePhotorealSettings } from '@/lib/photoreal/photoreal-settings-store';
 import type { PhotorealExportProgress } from '@/lib/photoreal/photoreal-worker-protocol';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { ExportDialogShell, type ExportDialogShellActivity, type ExportDialogShellResult } from './ExportDialogShell';
 
 const PRESETS: readonly PhotorealExportPreset[] = ['viewport', '1080p', '4k', 'custom'];
@@ -120,6 +121,9 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
         blob = await exportPhotorealStill(current, alpha, setProgress, controller.signal);
       }
       controller.signal.throwIfAborted(); // Stop pressed as the file arrived
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       downloadBlob(blob, filename);
       trackExportCompleted({ surface, format: video ? 'mp4-render' : 'png-render', size_kb: Math.round(blob.size / 1024) });
       const message = t(video ? 'geometryExport.renderVideo.exported' : 'geometryExport.renderStill.exported');

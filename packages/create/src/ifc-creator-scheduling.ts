@@ -185,6 +185,8 @@ export function ifc2x3Unsupported(op: string, what: string): Error {
 export interface SchedulingContext {
   schema: 'IFC2X3' | 'IFC4' | 'IFC4X3';
   ownerRef: string;
+  allocId: () => number;
+  line: (id: number, type: string, attrs: string) => void;
   emit: EmitEntity;
   newGlobalId: () => string;
   ifc4Only: (value: string) => string;
@@ -243,16 +245,15 @@ export function emitRelSequence(
   params: SequenceParams,
   ctx: SchedulingContext,
 ): number {
+  const relId = ctx.allocId();
+  const globalId = ctx.newGlobalId();
   const seqType = optEnum(params.SequenceType ?? 'FINISH_START');
   const userDef = optStr(params.UserDefinedSequenceType);
 
   if (params.TimeLag !== undefined && ctx.schema === 'IFC2X3') {
     throw ifc2x3Unsupported('addIfcRelSequence', 'TimeLag durations (IfcLagTime)');
   }
-  // Note: preserve original ID allocation order — relId is allocated BEFORE lagId!
-  // We allocate lag only after checking schema, keeping IDs monotonic via caller's emit order.
   let lagRef = ctx.schema === 'IFC2X3' ? '0.' : '$';
-  const globalId = ctx.newGlobalId();
   if (params.TimeLag !== undefined) {
     const lagValue = `IFCDURATION('${esc(params.TimeLag)}')`;
     const durType = optEnum(params.LagDurationType ?? 'WORKTIME');
@@ -260,10 +261,12 @@ export function emitRelSequence(
     lagRef = `#${lagId}`;
   }
 
-  return ctx.emit(
+  ctx.line(
+    relId,
     'IFCRELSEQUENCE',
     `'${globalId}',${ctx.ownerRef},$,$,#${predecessorTaskId},#${successorTaskId},${lagRef},${seqType}${ctx.ifc4Only(userDef)}`,
   );
+  return relId;
 }
 
 /** Emit an IfcRelAssignsToControl. */

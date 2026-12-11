@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/chat/chatAttachments.ts
++++ b/apps/viewer/src/components/viewer/chat/chatAttachments.ts
+@@ -117,7 +117,7 @@
+         size: file.size,
+         textContent: text,
+       };
+-      if (file.name.endsWith('.tsv')) {
++      if (file.name.endsWith('.csv') || file.name.endsWith('.tsv')) {
+         const { columns, rows } = parseCSV(text);
+         attachment.csvColumns = columns;
+         attachment.csvData = rows;

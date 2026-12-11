@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
+import ts from 'typescript';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -171,5 +172,57 @@ describe('generateFromSchema — supplemental Rust schemas (#4203)', () => {
     } finally {
       rmSync(outputDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('generateFromSchema — test-compile.ts unused-locals cleanliness', () => {
+  let outputDir: string;
+
+  afterEach(() => {
+    if (outputDir) rmSync(outputDir, { recursive: true, force: true });
+  });
+
+  it('emits test-compile.ts with zero --noUnusedLocals diagnostics', () => {
+    outputDir = mkdtempSync(join(tmpdir(), 'ifc-codegen-test-compile-'));
+    const schema = [
+      'SCHEMA TEST;',
+      'TYPE IfcLabel = STRING;',
+      'END_TYPE;',
+      'TYPE IfcUnusedMeasure = REAL;',
+      'END_TYPE;',
+      'ENTITY IfcProject;',
+      '  Name : OPTIONAL IfcLabel;',
+      'END_ENTITY;',
+      'ENTITY IfcWall;',
+      '  Name : OPTIONAL IfcLabel;',
+      'END_ENTITY;',
+      'ENTITY IfcExtrudedAreaSolid;',
+      '  Depth : REAL;',
+      'END_ENTITY;',
+      'END_SCHEMA;',
+    ].join('\n');
+
+    generateFromSchema(schema, outputDir, { skipCollisionCheck: true });
+
+    const testCompilePath = join(outputDir, 'test-compile.ts');
+    const options: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      strict: true,
+      noUnusedLocals: true,
+      noEmit: true,
+      skipLibCheck: true,
+    };
+    const program = ts.createProgram([testCompilePath], options);
+    const sourceFile = program.getSourceFile(testCompilePath);
+    expect(sourceFile).toBeDefined();
+
+    const unusedCodes = new Set([6133, 6192, 6196, 6198]);
+    const unusedDiagnostics = ts
+      .getPreEmitDiagnostics(program, sourceFile)
+      .filter((d) => unusedCodes.has(d.code))
+      .map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'));
+    expect(unusedDiagnostics).toEqual([]);
   });
 });

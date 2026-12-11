@@ -8076,6 +8076,10 @@
     "DataType: type",
     "DivergentAttribute: interface",
     "EnumRestrictions: interface",
+    "EvaluationMesh: interface",
+    "EvaluationRequest: interface",
+    "EvaluationResult: type",
+    "Evaluator: interface",
     "FederatedCompositionResult: interface",
     "FederatedFileInput: interface",
     "FederatedIfcxParseResult: interface",
@@ -8112,6 +8116,7 @@
     "PROPERTY_TYPE_NAMES: const",
     "PROVENANCE_KEY: const",
     "PROVENANCE_VERSION: const",
+    "ParamDiagnostic: interface",
     "ParsedPath: interface",
     "PathEntry: interface",
     "PathIndex: class",
@@ -8791,6 +8796,9 @@
     "requestPasswordToken: function",
     "resolveApiBaseUrl: function",
     "resolveFetch: function"
+  ],
+  "@ifc-lite/param-runtime": [
+    "createIfcxEvaluator: function"
   ],
   "@ifc-lite/parser": [
     "AttributeOpinion: interface",
@@ -15729,6 +15737,7 @@
     "AnalyticSourceContextJs: type",
     "AnalyticSourceKeyJs: interface",
     "AnalyticStatusJs: type",
+    "ClashChunkWorker: class",
     "ClashIntersectionSolidJs: class",
     "ClashRunResult: class",
     "ClashSession: class",
@@ -15882,6 +15891,7 @@
     "AnalyticSourceContextJs: type",
     "AnalyticSourceKeyJs: interface",
     "AnalyticStatusJs: type",
+    "ClashChunkWorker: class",
     "ClashIntersectionSolidJs: class",
     "ClashRunResult: class",
     "ClashSession: class",

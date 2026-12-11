@@ -4,12 +4,18 @@
 
 /** Pure workspace target resolution, shared by entry and palette prerequisites (#8947). */
 import type { ViewerState } from '@/store';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { fromGlobalIdFromModels } from '@/store/globalId';
 import { selectEffectiveStoreyId } from './effective-storeys';
 
-/** `preferred`, else the active model, else the first loaded model with a parsed store: the edit target. */
+/** `preferred`, else the active model, else the first loaded editable model with a parsed store: the edit target. */
 export function resolveModelId(s: Pick<ViewerState, 'models' | 'activeModelId'>, preferred: string | undefined): string | null {
-  const hasStore = (id: string | undefined): id is string => id !== undefined && s.models.get(id)?.ifcDataStore != null;
+  if (hasUnboundedStreamingModel(s.models)) return null;
+  const hasStore = (id: string | undefined): id is string => {
+    if (id === undefined) return false;
+    const model = s.models.get(id);
+    return model?.ifcDataStore != null && !model.isUnboundedStreaming;
+  };
   return [preferred, s.activeModelId ?? undefined, ...s.models.keys()].find(hasStore) ?? null;
 }
 

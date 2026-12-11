@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Remove the delimited-data line cap so the attachment hint leaks lines beyond the preview.",
+  "key": "apps/viewer/src/components/mcp/playground-attachment-describe.ts",
+  "mutation": "tests/evidence/arch-w2-02-mcp-attachments/mutation.oracle.patch",
+  "test": "apps/viewer/src/components/mcp/playground-attachment-describe.test.ts"
+}

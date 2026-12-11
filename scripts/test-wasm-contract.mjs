@@ -87,6 +87,7 @@ const [
 const {
   initSync,
   IfcAPI,
+  ClashChunkWorker,
   Contours2D,
   union2d,
   difference2d,
@@ -115,6 +116,7 @@ assert.equal(typeof pipelineContracts.runBudgetRefusalContract, 'function', '#92
 pipelineContracts.runBudgetRefusalContract({ IfcAPI, test });
 runEarlyContracts({ IfcAPI, api, test, skip, root: ROOT_DIR });
 runScanOutlineContracts({ test }); // #6871, fixture-free
+(await import('./lib/wasm-clash-worker-contracts.mjs')).runClashWorkerContracts({ ClashChunkWorker, test }); // #13222, fixture-free
 (await import('./lib/wasm-step-page-contracts.mjs')).runStepPageContracts(api, test); // #7540, fixture-free: must precede unrelated fixture early-exit.
 (await import('./lib/wasm-stray-apostrophe-contracts.mjs')).runStrayApostropheContracts(api, test); // #7541, fixture-free
 await (await import('./lib/wasm-scan-refusal-contracts.mjs')).runScanRefusalContracts(api, test); // #7393, fixture-free

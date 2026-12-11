@@ -110,7 +110,7 @@ export async function __acquireFileBufferWithThreshold(
     // releaseLock can throw if the reader is already closed/released by the
     // platform after a stream error. The lock is gone either way, so cleanup
     // is safe to swallow here. (CR feedback on #627.)
-    try { reader.releaseLock(); } catch { /* cleanup — safe to ignore */ }
+    try { reader.releaseLock(); } catch { /* swallow-ok: stream lock release during error cleanup */ }
   }
 
   // Early EOF leaves the buffer incomplete. Use the same read error as the

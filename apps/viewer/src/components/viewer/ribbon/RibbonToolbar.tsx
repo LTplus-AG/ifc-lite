@@ -13,7 +13,7 @@
  * `useRibbonContextualTab`), which the user can turn off in View.
  */
 
-import React, { Suspense } from 'react';
+import { Suspense } from 'react';
 import { ChevronDown, ChevronUp, Terminal } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
@@ -23,6 +23,7 @@ import { selectActiveLoadProgress } from '@/store/slices/loadingSlice';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useViewerStore, type RibbonTabId } from '@/store';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { availableRibbonTabs } from './ribbon-tabs';
@@ -58,7 +59,8 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
   // walkthrough can open one; it starts on Home and is never persisted.
   const { t } = useTranslation();
   const inModel = useViewerStore((s) => s.workspaceMode === 'model');
-  const canEdit = useViewerStore((s) => s.canCollabEdit());
+  const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));
+  const canEdit = useViewerStore((s) => s.canCollabEdit()) && !unboundedStreaming;
   const tabs = availableRibbonTabs();
   const storedTab = useViewerStore((s) => s.ribbonTab);
   const activeTab = tabs.some((tab) => tab.id === storedTab) ? storedTab : 'home';
@@ -170,7 +172,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
         <div className="ml-1 flex shrink-0 items-center gap-1 border-l border-divider pl-2">
           <RibbonCommandSmallButton commandId="tool:edit-mode"
             active={inModel} aria-pressed={inModel} aria-disabled={!canEdit || undefined}
-            tooltip={canEdit ? undefined : t('ribbon.author.editLockedTooltip')}
+            tooltip={unboundedStreaming ? t('mutationPermission.unboundedReadOnly') : canEdit ? undefined : t('ribbon.author.editLockedTooltip')}
             className="h-7 w-auto shrink-0 whitespace-nowrap border border-divider px-2 text-xs" />
           <Tooltip>
             <TooltipTrigger asChild>

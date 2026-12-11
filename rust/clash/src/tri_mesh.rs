@@ -14,7 +14,7 @@ use std::rc::Rc;
 use crate::aabb::Aabb;
 #[cfg(test)]
 use crate::bvh::Bvh;
-pub(crate) use crate::mesh_geom::TriMeshScratch;
+pub(crate) use crate::mesh_geom::{instanced_world_vertex_f32, TriMeshScratch};
 #[cfg(test)]
 use crate::mesh_geom::vertex_f64;
 use crate::mesh_geom::{
@@ -121,12 +121,49 @@ impl TriMesh {
         let bvh = MeshBvh::Compact(TriBvh::build_with_scratch(&scratch.tri_boxes, &mut scratch.bvh_indices));
         Self {
             geom: MeshGeom::FlatF32 { positions, pos_off, vertex_count, indices, idx_off, clean_indices },
-            count,
-            bvh,
-            probe_seed,
-            dop,
-            obb_cache: RefCell::new(None),
+            count, bvh, probe_seed, dop, obb_cache: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn from_instanced_f32(
+        proto_pos: &[f32], indices: Rc<Vec<u32>>, idx_off: usize, idx_len: usize,
+        mat3: [f32; 9], origin: [f64; 3], scratch: &mut TriMeshScratch,
+    ) -> Self {
+        let origin_is_zero = origin[0] == 0.0 && origin[1] == 0.0 && origin[2] == 0.0;
+        let mut world = Vec::with_capacity(proto_pos.len());
+        for c in proto_pos.chunks_exact(3) {
+            world.extend_from_slice(&instanced_world_vertex_f32(c[0], c[1], c[2], &mat3, &origin, origin_is_zero));
+        }
+        let world_len = world.len();
+        Self::from_flat_f32(Rc::new(world), 0, world_len, indices, idx_off, idx_len, scratch)
+    }
+
+    pub(crate) fn empty() -> Self {
+        Self {
+            geom: MeshGeom::FlatF32 {
+                positions: Rc::new(Vec::new()), pos_off: 0, vertex_count: 0,
+                indices: Rc::new(Vec::new()), idx_off: 0, clean_indices: None,
+            },
+            count: 0, bvh: MeshBvh::Compact(TriBvh::empty()),
+            probe_seed: 1.0, dop: DopSlabs::empty(), obb_cache: RefCell::new(None),
+        }
+    }
+
+    pub(crate) fn mem_bytes(&self) -> usize {
+        let bvh_bytes = match &self.bvh {
+            MeshBvh::Compact(b) => b.mem_bytes(),
+            #[cfg(test)]
+            MeshBvh::Wide(b) => b.mem_bytes(),
+        };
+        let extra = match &self.geom {
+            #[cfg(test)]
+            MeshGeom::OwnedF64 { positions, indices } => positions.capacity() * 8 + indices.capacity() * 4,
+            MeshGeom::FlatF32 { positions, clean_indices, .. } => {
+                (if Rc::strong_count(positions) == 1 { positions.capacity() * 4 } else { 0 })
+                    + clean_indices.as_ref().map_or(0, |v| v.capacity() * 4)
+            }
+        };
+        bvh_bytes + extra + std::mem::size_of::<Self>()
     }
 
     /// Memoized `Obb` for this mesh, or `None` when the mesh is not (within
@@ -173,12 +210,9 @@ impl TriMesh {
         self.dop.separated_from(&other.dop, margin)
     }
 
-    /// Append triangle indices whose bounds intersect `bounds` into `out`.
     #[inline]
     pub fn query_tris_into(&self, bounds: &Aabb, out: &mut Vec<u32>) {
-        if self.count == 0 {
-            return;
-        }
+        if self.count == 0 { return; }
         match &self.bvh {
             MeshBvh::Compact(b) => b.query_aabb_into(bounds, out),
             #[cfg(test)]
@@ -186,23 +220,11 @@ impl TriMesh {
         }
     }
 
-    /// Dual-BVH pruning when both meshes use compact `TriBvh`s; returns `true`
-    /// if `out` was populated with the exact set of overlapping `self` triangles.
     #[inline]
-    pub(crate) fn collect_overlapping_tris(
-        &self,
-        other: &TriMesh,
-        margin: f64,
-        out: &mut Vec<u32>,
-    ) -> bool {
-        if self.count == 0 || other.count == 0 {
-            return true;
-        }
+    pub(crate) fn collect_overlapping_tris(&self, other: &TriMesh, margin: f64, out: &mut Vec<u32>) -> bool {
+        if self.count == 0 || other.count == 0 { return true; }
         match (&self.bvh, &other.bvh) {
-            (MeshBvh::Compact(a), MeshBvh::Compact(b)) => {
-                a.collect_overlapping_small_tris(b, margin, out);
-                true
-            }
+            (MeshBvh::Compact(a), MeshBvh::Compact(b)) => { a.collect_overlapping_small_tris(b, margin, out); true }
             #[cfg(test)]
             _ => false,
         }
@@ -223,15 +245,11 @@ impl TriMesh {
     /// index order and summed in `f64`, bit-identical to the TS `vertexCentroid`.
     pub fn vertex_centroid(&self) -> Vec3 {
         let n = self.vertex_count();
-        if n == 0 {
-            return [0.0, 0.0, 0.0];
-        }
+        if n == 0 { return [0.0, 0.0, 0.0]; }
         let mut s = [0.0f64; 3];
         for i in 0..n {
             let v = self.vertex(i as u32);
-            s[0] += v[0];
-            s[1] += v[1];
-            s[2] += v[2];
+            s[0] += v[0]; s[1] += v[1]; s[2] += v[2];
         }
         let nf = n as f64;
         [s[0] / nf, s[1] / nf, s[2] / nf]
@@ -243,9 +261,7 @@ impl TriMesh {
             let [a, b, c] = self.tri(t as usize);
             let q = closest_pt_point_triangle(p, a, b, c);
             let d2 = dist_sq(p, q);
-            if d2 < best.0 {
-                best = (d2, q);
-            }
+            if d2 < best.0 { best = (d2, q); }
         }
         (best.0.sqrt(), best.1)
     }
@@ -256,9 +272,7 @@ impl TriMesh {
             let [a, b, c] = self.tri(t);
             let q = closest_pt_point_triangle(p, a, b, c);
             let d2 = dist_sq(p, q);
-            if d2 < best.0 {
-                best = (d2, q);
-            }
+            if d2 < best.0 { best = (d2, q); }
         }
         (best.0.sqrt(), best.1)
     }

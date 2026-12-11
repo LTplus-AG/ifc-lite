@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "PR 4/7 introduces new viewer clash catalog, cancellation-safe interval bounds, and compact exclusion modules; reverting all production modules stops the new unit tests from loading, so the revert oracle verifies the core f32 outward-rounding step via this surgical mutation.",
+  "key": "apps/viewer/src/lib/clash/clash-interval-bounds.ts",
+  "mutation": "tests/evidence/clash-viewer-catalog/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/clash/clash-interval-bounds.test.ts"
+}

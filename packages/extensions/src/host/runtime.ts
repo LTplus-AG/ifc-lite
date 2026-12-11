@@ -302,14 +302,23 @@ export class ExtensionRuntime {
       if (file) {
         const source = file.text ?? new TextDecoder().decode(file.bytes);
         const wrapped = wrapEntrySource(source, { entryFnName: 'deactivate', filename: entryPath });
-        if (wrapped.ok) {
+        if (!wrapped.ok) {
+          console.warn(
+            `[extension-runtime] Deactivate entry "${entryPath}" failed validation for ${extensionId}:`,
+            wrapped.errors,
+          );
+        } else {
           const ctx: ExtensionContextV1 = { bim: this.sdk };
-          await record.sandbox.setGlobal('__ifclite_ctx__', ctx);
           try {
-            await record.sandbox.run(wrapped.value, { filename: entryPath });
-          } catch {
-            // We swallow deactivate errors so a misbehaving deactivate
-            // cannot block unload. The sandbox dispose still runs.
+            await record.sandbox.setGlobal('__ifclite_ctx__', ctx);
+            const result = await record.sandbox.run(wrapped.value, { filename: entryPath });
+            if (isPromiseLike(result.value)) {
+              void Promise.resolve(result.value).catch((error: unknown) => {
+                console.warn(`[extension-runtime] Async deactivate entry failed for ${extensionId}:`, error);
+              });
+            }
+          } catch (error) {
+            console.warn(`[extension-runtime] Deactivate entry failed for ${extensionId}:`, error);
           }
         }
       }
@@ -332,7 +341,7 @@ export class ExtensionRuntime {
       try {
         await pending;
       } catch {
-        // Activation failed — no record was registered, nothing to dispose.
+        // swallow-ok: activation failure already reported to caller; nothing registered to dispose
       }
     }
     const record = this.active.get(extensionId);
@@ -370,4 +379,13 @@ export class ExtensionRuntime {
       await this.deactivate(id);
     }
   }
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === 'object' || typeof value === 'function')
+    && value !== null
+    && 'then' in value
+    && typeof (value as { then?: unknown }).then === 'function'
+  );
 }

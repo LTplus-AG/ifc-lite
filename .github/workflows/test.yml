@@ -233,6 +233,11 @@ jobs:
           # push fetch their own base. The push path's paths-filter needed
           # depth 2 already; PRs filter via the API.
           fetch-depth: 2
+      # The same test runs in scripts-tests. Check the combined queue tree
+      # here as well, before the jobs that depend on changes start.
+      - name: Check viewer timing coverage before queue builds
+        if: github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'queue/') || startsWith(github.head_ref, 'mergify/merge-queue/')))
+        run: node --test --test-name-pattern="^live CI has concurrency-2 timings" scripts/viewer-test-shards.test.mjs
       # A RELEASE COMMIT THAT STILL CARRIES A CHANGESET PUBLISHES NOTHING
       # (#5647). changesets/action publishes only a tree with no pending
       # changesets, and Release runs once per push, on its tip. So a push that

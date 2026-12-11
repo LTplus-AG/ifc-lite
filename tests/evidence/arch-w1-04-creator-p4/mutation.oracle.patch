@@ -1,0 +1,12 @@
+diff --git a/packages/create/src/ifc-creator-structural.ts b/packages/create/src/ifc-creator-structural.ts
+--- a/packages/create/src/ifc-creator-structural.ts
++++ b/packages/create/src/ifc-creator-structural.ts
+@@ -41,7 +41,7 @@ export function emitWall(ctx: ElementEmitterContext, storeyId: number, params: W
+   const dir: Point3D = vecNorm([dx, dy, dz]);
+ 
+   const placementId = emitLocalPlacement(ctx.emit, ctx.getStoreyPlacement(storeyId), {
+-    Location: [params.Start[0], params.Start[1], params.Start[2] + 1],
++    Location: params.Start,
+     RefDirection: dir,
+   });
+ 

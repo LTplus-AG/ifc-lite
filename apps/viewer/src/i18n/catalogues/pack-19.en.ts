@@ -113,9 +113,9 @@ export const pack19En = {
   'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenced by an IFC4X3 IfcRigidOperation or IfcWellKnownText CRS definition. This view is read-only.',
   'properties.georef.noProjectedCrs': 'No projected CRS',
   'properties.georef.epsgButton': 'EPSG',
-  'properties.georef.doubleGeorefHeading': 'This model is georeferenced twice. ifc-lite corrected it.',
+  'properties.georef.doubleGeorefHeading': 'This model is georeferenced twice. IFClite corrected it.',
   'properties.georef.doubleGeorefBody':
-    'The geometry already sits at map coordinates (E {eastingValue} N {northingValue}), and this IfcMapConversion repeats the same offset. ifc-lite places the geometry where it already is; a tool that applied the conversion on top would put the model {displacement} away.',
+    'The geometry already sits at map coordinates (E {eastingValue} N {northingValue}), and this IfcMapConversion repeats the same offset. IFClite places the geometry where it already is; a tool that applied the conversion on top would put the model {displacement} away.',
   'properties.georef.rotationOverrideNote':
     'This file also authors a map rotation that cannot be reconciled with its own coordinates, so the model is placed grid-aligned. Check the orientation, and set Model rotation in map coordinates by hand if it looks wrong.',
   'properties.georef.distanceUnknown': 'an unknown distance',
@@ -133,7 +133,7 @@ export const pack19En = {
   'properties.georef.rawValuesSiteAnchorFix': "The file's own values are shown below exactly as authored. Fix the IfcSite placement in the authoring tool so it uses the file's length unit; no IfcMapConversion edit here can express this correction.",
   'properties.georef.correctionOffsets': 'set Eastings and Northings to 0',
   'properties.georef.siteAnchorUnitNote':
-    "Its IfcSite placement writes these coordinates in the map unit instead of the file's length unit (a factor of {ratio}), so ifc-lite scales the site anchor to match.",
+    "Its IfcSite placement writes these coordinates in the map unit instead of the file's length unit (a factor of {ratio}), so IFClite scales the site anchor to match.",
   'properties.georef.siteAnchorHeightCorrected': 'Its height is corrected the same way.',
   'properties.georef.siteAnchorHeightUncorrected': 'The height in that placement is not corrected; check the elevation.',
   'properties.georef.correctionAngle': 'set Model rotation in map coordinates to 0',
@@ -141,8 +141,8 @@ export const pack19En = {
   'properties.georef.rawValuesCorrection':
     "The file's own values are shown below exactly as authored. The export is worth fixing at source; to bake the correction in here, {edits}, then use Export IFC (with changes).",
   'properties.georef.rawValuesCorrectionFactor': {
-    one: "The file's own values are shown below exactly as authored. The export is worth fixing at source; to bake the correction in here, {edits}, then use Export IFC (with changes). {factors} is not editable in ifc-lite; set it to 1 in the authoring tool, or the exported file is still scaled by it.",
-    other: "The file's own values are shown below exactly as authored. The export is worth fixing at source; to bake the correction in here, {edits}, then use Export IFC (with changes). {factors} are not editable in ifc-lite; set them to 1 in the authoring tool, or the exported file is still scaled by them.",
+    one: "The file's own values are shown below exactly as authored. The export is worth fixing at source; to bake the correction in here, {edits}, then use Export IFC (with changes). {factors} is not editable in IFClite; set it to 1 in the authoring tool, or the exported file is still scaled by it.",
+    other: "The file's own values are shown below exactly as authored. The export is worth fixing at source; to bake the correction in here, {edits}, then use Export IFC (with changes). {factors} are not editable in IFClite; set them to 1 in the authoring tool, or the exported file is still scaled by them.",
   },
   'properties.georef.projectedCrsHeading': 'Projected CRS',
   'properties.georef.missingCrsNotice': 'Coordinate operation exists, but projected CRS is missing.',
@@ -155,7 +155,7 @@ export const pack19En = {
   'properties.georef.scaleCompensatedNote':
     'Per IFC schema, IfcMapConversion.Scale (times the IfcMapConversionScaled factor on each axis) should bridge the unit difference between the project length unit and map CRS unit. Current {attribute} = {authoredValue}; expected ≈ {expectedValue}.',
   'properties.georef.scaleCompensatedDetail':
-    'ifc-lite compensates and places the geometry at 1× — no action needed here, but a tool that follows the schema strictly will render this file at {specEffectiveScale}× its physical size.',
+    'IFClite compensates and places the geometry at 1× — no action needed here, but a tool that follows the schema strictly will render this file at {specEffectiveScale}× its physical size.',
   'properties.georef.scaleUncompensatedDetail':
     'Geometry is being placed at {effectiveScale}× its physical size — adjust {fixAttribute} to fix.',
   'properties.georef.scaleFixAttributeScale': 'Scale (or MapUnit)',

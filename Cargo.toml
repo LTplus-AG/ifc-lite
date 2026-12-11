@@ -28,7 +28,7 @@ ifc-lite-landxml = { version = "33.0.0", path = "rust/landxml" }
 ifc-lite-ifcx-kernel = { version = "33.0.0", path = "rust/ifcx-kernel" }
 # The ifcx-param evaluator, a registry crate (LTplus-AG/ifcx-param), one exact version for the
 # workspace: a 0.x minor may break the API, and the kernel pins move with it.
-ifcx-param = "=0.2.1"
+ifcx-param = "=0.3.0"
 
 # Third-party dependencies declared by more than one member. A member opts in
 # with `dep.workspace = true` and may only ADD features (`features = [...]`) or
@@ -137,13 +137,13 @@ opt-level = "z"
 [profile.wasm-core.package.ifc-lite-landxml]
 opt-level = "z"
 [profile.wasm-core.package.ifc-lite-clash]
-opt-level = "s"
+opt-level = "z"
 [profile.wasm-core.package.quick-xml]
-opt-level = "s"
+opt-level = "z"
 [profile.wasm-core.package.serde_json]
 opt-level = "s"
 [profile.wasm-core.package.serde-wasm-bindgen]
-opt-level = "s"
+opt-level = "z"
 
 [profile.wasm-core.package.png]
 opt-level = "s"

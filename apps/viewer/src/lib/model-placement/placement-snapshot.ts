@@ -18,11 +18,13 @@ export function placementSnapshotIsCurrent(snapshot: Snapshot, state: SnapshotSt
     state.models.has(id) && equalTranslation(position, displayedTranslation(state.modelPlacement, id))
     && equalRotation(snapshot.rotations.get(id)!, placementFor(state.modelPlacement, id).rotation));
 }
-const jobs = new WeakMap<object, Snapshot>();
-export function rememberPlacementSnapshot(job: object, state: SnapshotState, ids: Iterable<string>): void {
-  jobs.set(job, placementSnapshot(state, ids));
+type JobState = SnapshotState & { mutationVersion: number };
+const jobs = new WeakMap<object, { placement: Snapshot; placementRevision: number; mutationVersion: number }>();
+export function rememberPlacementSnapshot(job: object, state: JobState, ids: Iterable<string>): void {
+  jobs.set(job, { placement: placementSnapshot(state, ids), placementRevision: state.modelPlacement.revision, mutationVersion: state.mutationVersion });
 }
-export function jobPlacementIsCurrent(job: object, state: SnapshotState): boolean {
-  const snapshot = jobs.get(job);
-  return !snapshot || placementSnapshotIsCurrent(snapshot, state);
+export function jobPlacementIsCurrent(job: object, state: JobState): boolean {
+  const captured = jobs.get(job);
+  return !captured || (captured.placementRevision === state.modelPlacement.revision && captured.mutationVersion === state.mutationVersion
+    && placementSnapshotIsCurrent(captured.placement, state));
 }

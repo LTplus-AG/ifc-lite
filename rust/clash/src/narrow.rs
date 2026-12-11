@@ -89,12 +89,12 @@ pub fn test_pair(
     // every other pair has a genuine AABB overlap bound to floor-test.
     let contained = aabb_contains(aabb_b, aabb_a) || aabb_contains(aabb_a, aabb_b);
     let mut cross_small = if contained {
-        Some(vec![false; small.count])
+        Some(vec![0u8; small.count])
     } else {
         None
     };
     let mut cross_large = if contained {
-        Some(vec![false; large.count])
+        Some(vec![0u8; large.count])
     } else {
         None
     };
@@ -130,8 +130,8 @@ pub fn test_pair(
             if tri_tri_intersect(s0, s1, s2, l0, l1, l2) {
                 intersects = true;
                 if let (Some(cs), Some(cl)) = (cross_small.as_mut(), cross_large.as_mut()) {
-                    cs[ts] = true;
-                    cl[tl as usize] = true;
+                    cs[ts] = 1;
+                    cl[tl as usize] = 1;
                 }
                 let c = mid(centroid(s0, s1, s2), centroid(l0, l1, l2));
                 contact_sum[0] += c[0];

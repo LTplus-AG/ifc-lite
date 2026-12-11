@@ -47,7 +47,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 // negotiated one at mount (Settings choice, host locale, browser languages; English default).
 import { startLocales } from './i18n/locales.boot';
 import { installWasmVersionSkewRecovery } from './lib/wasm-version-skew';
-import { installChunkVersionSkewRecovery } from './lib/chunk-version-skew';
+import { importOptionalChunk, installChunkVersionSkewRecovery } from './lib/chunk-version-skew';
 import { scheduleWasmPrewarm, scheduleFastPath } from './lib/wasm-prewarm';
 import { initializeUserContent } from './lib/storage/content-boot';
 import type { FileSourceProviderFactory } from './services/sources/source-host';
@@ -230,6 +230,15 @@ export function mountViewer(container: HTMLElement, options: ViewerBootstrapOpti
   };
   const unsubscribeSchemaWarm = useViewerStore.subscribe(startSchemaWarm);
   startSchemaWarm(useViewerStore.getState());
+
+  const scheduleOfflineBoot = () => {
+    void importOptionalChunk(async () => {
+      const { startOfflineAndOpfsBoot } = await import('./lib/offline-opfs-boot');
+      startOfflineAndOpfsBoot();
+    }, (err) => { console.warn('[offline-opfs-boot] skipped:', err); });
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(scheduleOfflineBoot, { timeout: 1500 });
+  else setTimeout(scheduleOfflineBoot, 0);
 
   return handle;
 }

@@ -29,7 +29,7 @@ export const pack15Ru = {
   "document.pageFooter.color": "Цвет нижнего колонтитула страницы",
   "document.pageFooter.resetColor": "Сбросить цвет нижнего колонтитула страницы",
   "document.pageFooter.reset": "Сбросить нижний колонтитул страницы",
-  "document.print.footer": "Сгенерировано {timestamp} · ifc-lite",
+  "document.print.footer": "Сгенерировано {timestamp} · IFClite",
   "document.print.pageCounter": "Страница {page} / {total}",
   "document.print.passPercent": "{percent}% пройдено",
   "document.print.partialCounts": "Проверено {checked} · Пройдено/не пройдено недоступно (частичный отчёт)",

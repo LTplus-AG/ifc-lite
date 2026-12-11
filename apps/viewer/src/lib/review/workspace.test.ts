@@ -124,3 +124,28 @@ test('a native decision change and clear replace pinned evidence and invalidate 
   assert.equal(summary().humanDecision, null);
   useReviewAssistantCard.setState({ card: null, project: null });
 });
+
+test('#12980 a Review card stays pinned when the cache write completes', async t => {
+  const { pinReviewCard } = await import('./assistant');
+  const { useReviewAssistantCard } = await import('./assistant-state');
+  const { buildCards } = await import('./cards');
+  const { finding } = await import('./test-support');
+  const { useViewerStore } = await import('@/store');
+  const { fixtureModel, fixtureModels } = await import('@/test/store-fixture');
+  const initial = useViewerStore.getState();
+  t.after(() => {
+    useReviewAssistantCard.setState({ card: null, project: null });
+    useViewerStore.setState(initial, true);
+  });
+  useViewerStore.setState(fixtureModels(fixtureModel('arch')));
+  useViewerStore.getState().updateModel('arch', { cacheState: 'writing' });
+  const card = buildCards([finding('cached-card', 'validation', [])], []).cards[0];
+  pinReviewCard(card, null);
+  const { updateModel } = useViewerStore.getState();
+
+  updateModel('arch', { cacheState: 'none' });
+  assert.equal(useReviewAssistantCard.getState().card, card);
+
+  updateModel('arch', { name: 'Renamed' });
+  assert.equal(useReviewAssistantCard.getState().card, null);
+});

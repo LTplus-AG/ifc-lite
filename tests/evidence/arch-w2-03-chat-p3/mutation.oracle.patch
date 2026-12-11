@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/chat/chatTurnController.ts
++++ b/apps/viewer/src/components/viewer/chat/chatTurnController.ts
+@@ -278,7 +278,7 @@
+     });
+     const { handleChunk, completeTurn, rollbackAssistantTurnIfNeeded, commitAssistantTurn, responseEditState } = response;
+     const cancelEdits = () => {
+-      if (ownsTask()) { commitAssistantTurn(); }
++      if (ownsTask()) { rollbackAssistantTurnIfNeeded(); commitAssistantTurn(); }
+     };
+     abortController.signal.addEventListener('abort', cancelEdits, { once: true });
+     const handleComplete = (fullText: string) => settleTurnAfter(

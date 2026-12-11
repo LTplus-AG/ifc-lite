@@ -72,6 +72,8 @@ import { buildGeometryCacheKey } from './geometryCacheKey.js';
 import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { setCached } from '../services/cacheService.js';
 import { useIfcLoader } from './useIfcLoader.js';
+import { getOpfsFastReopen, registerOpfsFastReopen } from './opfsReopenBridge.js';
+import { registerPickStarter } from './ingest/pickStart.js';
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -208,7 +210,7 @@ async function captureCacheHitPayload(
   tierPin: TessellationQuality | null,
   /** Passed through to `loadFile` verbatim — the same options object the
    *  resource-retry re-entry builds (`tryResourceRetry` in `useIfcLoader.ts`). */
-  loadOptions?: { tierOverride?: TessellationQuality; isResourceRetry?: boolean },
+  loadOptions?: { tierOverride?: TessellationQuality; isResourceRetry?: boolean; beforePrimaryReset?: () => void },
 ): Promise<Record<string, unknown>> {
   // Set the fidelity inputs BEFORE deriving the key: `loadFile` reads
   // `geometryMode` from the store and the tier override from localStorage, and
@@ -352,4 +354,44 @@ describe('useIfcLoader — a cache HIT reports the geometry fidelity it served (
       + 'at the capture site, or a value inferred from the tier, dies here',
     );
   });
+});
+
+
+it('#12980 a refused OPFS adoption resumes the normal cache load after its primary reset', async t => {
+  const priorHandler = getOpfsFastReopen();
+  const priorStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  const priorWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+  let starts = 0;
+  let attempts = 0;
+  let resets = 0;
+  const off = registerPickStarter(() => { starts++; });
+  const restoreWorker = () => {
+    if (priorWorker) Object.defineProperty(globalThis, 'Worker', priorWorker);
+    else Reflect.deleteProperty(globalThis, 'Worker');
+  };
+  t.after(() => {
+    off();
+    registerOpfsFastReopen(priorHandler);
+    if (priorStorage) Object.defineProperty(navigator, 'storage', priorStorage);
+    else Reflect.deleteProperty(navigator, 'storage');
+    restoreWorker();
+  });
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory() {} } });
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: globalThis.Worker ?? class {} });
+  registerOpfsFastReopen(async ({ beginLoad }) => {
+    attempts++;
+    beginLoad(true);
+    // Worker availability only stands in for the browser's OPFS admission check.
+    // Let the ordinary load hash its source using the real Node test environment.
+    restoreWorker();
+    return 'miss';
+  });
+
+  const served = await captureCacheHitPayload('opfs-refused-direct-commit.ifc', 'exact', 'high', {
+    beforePrimaryReset: () => { resets++; },
+  });
+  assert.equal(served.load_path, 'cache', 'the canonical loader served the ordinary cache entry');
+  assert.equal(attempts, 1);
+  assert.equal(resets, 1);
+  assert.equal(starts, 1, 'normal pick starters ran once after the refusal');
 });

@@ -4,6 +4,7 @@
 
 /** WebGPU render pipelines & bind-group layouts for `UnboundedTileLayer`. */
 
+import { rasterSceneShader } from '../shaders/color-transfer.wgsl.js';
 import { UNBOUNDED_UNIFORM_BYTES, UNBOUNDED_UNIFORM_STRIDE } from './unbounded-clip.js';
 import {
   UNBOUNDED_FLAT_WGSL,
@@ -48,7 +49,7 @@ export function createUnboundedPipelines(
     ],
   });
 
-  const flatMod = device.createShaderModule({ label: 'unbounded-flat', code: UNBOUNDED_FLAT_WGSL });
+  const flatMod = device.createShaderModule({ label: 'unbounded-flat', code: rasterSceneShader(UNBOUNDED_FLAT_WGSL, colorFormat) });
   const flatVerts: GPUVertexBufferLayout[] = [{
     arrayStride: 20,
     attributes: [
@@ -80,7 +81,7 @@ export function createUnboundedPipelines(
     multisample: { count: sampleCount },
   });
 
-  const instMod = device.createShaderModule({ label: 'unbounded-inst', code: UNBOUNDED_INSTANCED_WGSL });
+  const instMod = device.createShaderModule({ label: 'unbounded-inst', code: rasterSceneShader(UNBOUNDED_INSTANCED_WGSL, colorFormat) });
   const instVerts: GPUVertexBufferLayout[] = [
     {
       arrayStride: 16,
@@ -127,7 +128,7 @@ export function createUnboundedPipelines(
     multisample: { count: sampleCount },
   });
 
-  const hlodMod = device.createShaderModule({ label: 'unbounded-hlod', code: UNBOUNDED_HLOD_BOX_WGSL });
+  const hlodMod = device.createShaderModule({ label: 'unbounded-hlod', code: rasterSceneShader(UNBOUNDED_HLOD_BOX_WGSL, colorFormat) });
   const hlod = device.createRenderPipeline({
     label: 'unbounded-hlod-box',
     layout: device.createPipelineLayout({ bindGroupLayouts: [uniformOnlyLayout] }),

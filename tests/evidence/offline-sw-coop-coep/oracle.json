@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omit Cross-Origin-Embedder-Policy header preservation from the emitted offline Service Worker.",
+  "key": "apps/viewer/vite-plugins/offline-sw.ts",
+  "mutation": "tests/evidence/offline-sw-coop-coep/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/offline-sw.test.ts"
+}

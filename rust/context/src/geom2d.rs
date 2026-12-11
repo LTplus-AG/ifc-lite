@@ -69,6 +69,25 @@ pub(crate) fn point_in_poly_xy(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
     inside
 }
 
+/// Even-odd point-in-polygon test for an open 2D ring.
+pub(crate) fn point_in_open_poly_xy(p: [f64; 2], open: &[[f64; 2]]) -> bool {
+    let n = open.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    for i in 0..n {
+        let a = open[i];
+        let b = open[(i + 1) % n];
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+        {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
 /// True if `p` lies on closed segment `[a, b]` (within tolerance).
 pub(crate) fn on_segment_2d(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> bool {
     let len = (b[0] - a[0]).hypot(b[1] - a[1]);
@@ -78,6 +97,35 @@ pub(crate) fn on_segment_2d(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> bool {
     let (min_x, max_x) = if a[0] < b[0] { (a[0], b[0]) } else { (b[0], a[0]) };
     let (min_y, max_y) = if a[1] < b[1] { (a[1], b[1]) } else { (b[1], a[1]) };
     p[0] >= min_x - 1e-9 && p[0] <= max_x + 1e-9 && p[1] >= min_y - 1e-9 && p[1] <= max_y + 1e-9
+}
+
+/// True if closed segments `[a, b]` and `[c, d]` intersect (cross, touch, or overlap).
+pub(crate) fn segments_intersect_closed(
+    a: [f64; 2],
+    b: [f64; 2],
+    c: [f64; 2],
+    d: [f64; 2],
+) -> bool {
+    if a[0].max(b[0]) < c[0].min(d[0]) - 1e-9
+        || c[0].max(d[0]) < a[0].min(b[0]) - 1e-9
+        || a[1].max(b[1]) < c[1].min(d[1]) - 1e-9
+        || c[1].max(d[1]) < a[1].min(b[1]) - 1e-9
+    {
+        return false;
+    }
+    let d1 = cross_2d(c, d, a);
+    let d2 = cross_2d(c, d, b);
+    let d3 = cross_2d(a, b, c);
+    let d4 = cross_2d(a, b, d);
+    if ((d1 > EPS && d2 < -EPS) || (d1 < -EPS && d2 > EPS))
+        && ((d3 > EPS && d4 < -EPS) || (d3 < -EPS && d4 > EPS))
+    {
+        return true;
+    }
+    on_segment_2d(c, d, a)
+        || on_segment_2d(c, d, b)
+        || on_segment_2d(a, b, c)
+        || on_segment_2d(a, b, d)
 }
 
 /// True if open segments `(a, b)` and `(c, d)` strictly cross each other.
@@ -96,6 +144,16 @@ pub(crate) fn segments_intersect_open(
     let d4 = cross_2d(a, b, d);
     ((d1 > EPS && d2 < -EPS) || (d1 < -EPS && d2 > EPS))
         && ((d3 > EPS && d4 < -EPS) || (d3 < -EPS && d4 > EPS))
+}
+
+/// True if `target` lies inside the local CCW interior cone at vertex `curr`
+/// with neighbors `prev -> curr -> next`.
+pub(crate) fn in_cone_ccw(prev: [f64; 2], curr: [f64; 2], next: [f64; 2], target: [f64; 2]) -> bool {
+    if cross_2d(prev, curr, next) >= 0.0 {
+        cross_2d(prev, curr, target) > -EPS && cross_2d(curr, next, target) > -EPS
+    } else {
+        cross_2d(prev, curr, target) > EPS || cross_2d(curr, next, target) > EPS
+    }
 }
 
 /// Clip a 3D polygon in XY against directed half-plane `a -> b` (CCW inside = left).

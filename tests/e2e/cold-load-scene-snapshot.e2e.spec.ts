@@ -38,6 +38,15 @@ const WORLD_VIEW_FIXTURE = 'tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc'
 // Both fixtures are past the small-file tier, so they load as compact GPU records (cache v29): a compact entry
 // stores its paged meshes as their records, and the reopen draws them from pages again without decoding one.
 
+/** Match the emitted URL, including builds that name lazy chunks by hash alone. */
+function lazyChunkPath(source: string): string {
+  const manifest = JSON.parse(readFileSync(resolve('apps/viewer/dist/.vite/manifest.json'), 'utf8')) as
+    Record<string, { file: string; isDynamicEntry?: boolean }>;
+  const entry = manifest[source];
+  if (!entry?.isDynamicEntry) throw new Error(`No lazy viewer build entry for ${source}`);
+  return `/${entry.file}`;
+}
+
 interface LoadSummary {
   spans: string[];
   meshes: number;
@@ -184,7 +193,8 @@ test.describe('optional snapshot chunks', () => {
       // Warm with OPFS disabled and a below-threshold fixture so the targeted chunk is still lazy.
       const page = await admittedPage(context);
       const blocked: string[] = [];
-      await context.route(new RegExp(`/assets/${chunk}-[\\w-]+\\.js$`), route => {
+      const pathname = lazyChunkPath(`src/hooks/${chunk}.ts`);
+      await context.route(url => url.pathname === pathname, route => {
         blocked.push(route.request().url());
         return route.abort();
       });
@@ -206,7 +216,8 @@ test('#12980 a missing offline boot chunk preserves the open viewer', async ({ p
   test.skip(!existsSync(WARM_UP_FIXTURE), `${WARM_UP_FIXTURE} missing — run \`pnpm fixtures\``);
   let failImport!: () => void;
   const held = new Promise<void>(resolve => { failImport = resolve; });
-  await page.route('**/assets/offline-opfs-boot-*.js', async route => {
+  const pathname = lazyChunkPath('src/lib/offline-opfs-boot.ts');
+  await page.route(url => url.pathname === pathname, async route => {
     await held;
     await route.fulfill({ status: 404 });
   });
@@ -339,7 +350,7 @@ for (const openDuringRecovery of [false, true]) test(
 });
 
 
-test('#12980 Frame Building excludes the authored site after an OPFS reopen', async ({ context }) => {
+test('#12980 Frame Building excludes the authored site after an offline OPFS reopen', async ({ context }) => {
   test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Authored IFC missing — run pnpm fixtures');
   const moveCamera = async (page: Page, command: 'fitAll' | 'frameBuildingExtent') => {
     await page.evaluate(name => (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState().cameraCallbacks[name](), command);
@@ -359,22 +370,39 @@ test('#12980 Frame Building excludes the authored site after an OPFS reopen', as
   const all = await moveCamera(cold, 'fitAll');
   const building = await moveCamera(cold, 'frameBuildingExtent');
   expect(Math.hypot(...building.map((value, axis) => value - all[axis]))).toBeGreaterThan(0.01);
+  await cold.waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, { timeout: LOAD_TIMEOUT_MS });
+  const reopenAssets = ['src/lib/offline-opfs-boot.ts', 'src/hooks/opfsReopen.ts'].map(lazyChunkPath);
+  const cached = await cold.evaluate(paths => Promise.all(paths.map(async path => Boolean(await caches.match(path)))), reopenAssets);
+  expect(cached, 'the installed service worker precached the hashed reopen modules').toEqual([true, true]);
   await cold.close();
 
+  await context.setOffline(true);
   const warm = await context.newPage();
-  await warm.goto('/?perfTrace=1');
-  await warm.locator('#file-input-open').setInputFiles(resolve(process.cwd(), WARM_UP_FIXTURE));
-  await warm.waitForFunction(() => {
-    const globals = globalThis as Record<string, any>;
-    const state = globals.__ifc_lite_viewer_store__?.getState();
-    const load = globals.__IFC_LITE_LOAD_TRACE__?.latest();
-    return load?.attrs?.loadPath === 'cache' && load.attrs.cacheTier === 'opfs'
-      && state?.loading === false && state.getActiveModel()?.geometryResult?.meshes.length === 0
-      && (globals.__ifc_lite_render_frame__?.()?.batchesDrawn ?? 0) > 0;
-  }, null, { timeout: LOAD_TIMEOUT_MS });
-  const reopened = await moveCamera(warm, 'frameBuildingExtent');
-  for (let axis = 0; axis < building.length; axis++) expect(reopened[axis]).toBeCloseTo(building[axis], 2);
-  await warm.close();
+  try {
+    await warm.goto('/');
+    expect(await warm.evaluate(() => crossOriginIsolated)).toBe(true);
+    const reopenedFromOpfs = warm.waitForEvent('console', {
+      predicate: message => message.text().startsWith('[OPFS Cache] INSTANT REOPEN '),
+      timeout: LOAD_TIMEOUT_MS,
+    });
+    await Promise.all([
+      reopenedFromOpfs,
+      warm.locator('#file-input-open').setInputFiles(resolve(process.cwd(), WARM_UP_FIXTURE)),
+    ]);
+    await warm.waitForFunction(() => {
+      const globals = globalThis as Record<string, any>;
+      const state = globals.__ifc_lite_viewer_store__?.getState();
+      const model = state?.getActiveModel();
+      return state?.loading === false && model?.loadState === 'complete' && model.cacheState === 'hit'
+        && Boolean(model.ifcDataStore) && model.geometryResult?.meshes.length === 0
+        && (globals.__ifc_lite_render_frame__?.()?.batchesDrawn ?? 0) > 0;
+    }, null, { timeout: LOAD_TIMEOUT_MS });
+    const reopened = await moveCamera(warm, 'frameBuildingExtent');
+    for (let axis = 0; axis < building.length; axis++) expect(reopened[axis]).toBeCloseTo(building[axis], 2);
+  } finally {
+    await warm.close();
+    await context.setOffline(false);
+  }
 });
 
 test('#12980 clears pending cache state after a sub-threshold World View IFC is refused by OPFS', async ({ context }) => {

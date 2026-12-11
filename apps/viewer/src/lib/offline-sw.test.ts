@@ -104,31 +104,39 @@ function createSwHarness(
 }
 
 describe('offlineServiceWorker Vite plugin', () => {
-  it('#12980 precaches only the HTML shell, its imports and styles, and offline reopen roots', () => {
+  it('#12980 precaches only the HTML shell and offline reopen roots with hash-only output names', () => {
     const bundle = {
       'index.html': { type: 'asset' as const, source: '<html><head><link rel="stylesheet" href="/assets/main.css"><script type="module" src="/assets/entry.js"></script></head></html>' },
       'assets/entry.js': { type: 'chunk' as const, isEntry: true, code: 'console.log("v1")', imports: ['assets/vendor.js'], viteMetadata: { importedCss: new Set(['assets/extra.css']) } },
       'assets/vendor.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
-      'assets/opfsReopen-abc12345.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: ['assets/opfs-store-def45678.js'] },
+      'assets/BwnvW1DM.js': {
+        type: 'chunk' as const, code: 'export {}', facadeModuleId: '/repo/apps/viewer/src/hooks/opfsReopen.ts',
+        imports: ['assets/C4x0QGBD.js'],
+      },
       'assets/source-identity.worker-abc12345.js': { type: 'asset' as const, source: 'export {}' },
-      'assets/opfs-store-def45678.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
+      'assets/dpl_release1/opfs-io.worker-abc12345.js': { type: 'asset' as const, source: 'export {}' },
+      'assets/C4x0QGBD.js': { type: 'chunk' as const, code: 'export {}', imports: [] },
       'assets/maplibre-gl-huge.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
       'assets/cesium-huge.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
       'assets/cesium-unused.css': { type: 'asset' as const, source: 'body {}' },
       'assets/auxiliary-entry.js': { type: 'chunk' as const, isEntry: true, code: 'export {}' },
-      'assets/afterLoadIdle-abc12345.js': { type: 'chunk' as const, code: 'export {}' },
-      'assets/opfsSnapshotWrite-abc12345.js': { type: 'chunk' as const, code: 'export {}' },
+      'assets/8sfBXqdg.js': {
+        type: 'chunk' as const, code: 'export {}', moduleIds: ['/repo/apps/viewer/src/lib/offline-opfs-boot.ts'],
+      },
+      'assets/DEV9tD9N.js': {
+        type: 'chunk' as const, code: 'export {}', moduleIds: ['/repo/apps/viewer/src/hooks/opfsSnapshotWrite.ts'],
+      },
       'assets/entry.js.map': { type: 'asset' as const, source: '{}' },
     };
     const urls = collectPrecacheUrls(bundle);
-    for (const expected of ['/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/opfsReopen-abc12345.js', '/assets/opfs-store-def45678.js', '/assets/source-identity.worker-abc12345.js', '/assets/afterLoadIdle-abc12345.js']) {
+    for (const expected of ['/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/BwnvW1DM.js', '/assets/C4x0QGBD.js', '/assets/source-identity.worker-abc12345.js', '/assets/dpl_release1/opfs-io.worker-abc12345.js', '/assets/8sfBXqdg.js']) {
       assert.ok(urls.includes(expected), expected);
     }
     assert.equal(urls.includes('/assets/maplibre-gl-huge.js'), false);
     assert.equal(urls.includes('/assets/cesium-huge.js'), false);
     assert.equal(urls.includes('/assets/cesium-unused.css'), false);
     assert.equal(urls.includes('/assets/auxiliary-entry.js'), false);
-    assert.equal(urls.includes('/assets/opfsSnapshotWrite-abc12345.js'), false);
+    assert.equal(urls.includes('/assets/DEV9tD9N.js'), false);
     assert.equal(urls.includes('/'), false, 'only one shell HTML request');
     assert.equal(urls.includes('/assets/entry.js.map'), false);
     assert.notEqual(

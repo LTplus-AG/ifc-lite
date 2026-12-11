@@ -11,14 +11,24 @@
 import crypto from 'node:crypto';
 import type { Plugin } from 'vite';
 
-// Lazy roots needed after boot for an offline snapshot reopen. Their static
-// dependencies are followed below. Other features are cached on demand.
-const REOPEN_ROOTS = new Set([
-  'offline-opfs-boot', 'opfsReopen', 'opfs-io.worker', 'source-identity.worker',
-  'georef-diagnosis', 'overlay-parse', 'overlay-parse.worker', 'tier1-index', 'opfs-cpu-geometry',
-  'afterLoadIdle', // keeps full source revalidation on the idle queue when offline
+// Lazy roots needed after boot for an offline snapshot reopen. Match source
+// modules because the output names can consist of only a hash (#13288).
+const REOPEN_MODULES = new Set([
+  'src/lib/offline-opfs-boot.ts', 'src/hooks/opfsReopen.ts', 'src/lib/geo/georef-diagnosis.ts',
+  'src/lib/overlay-parse/index.ts', 'src/lib/search/tier1-index.ts',
+  'src/services/opfs-cache/opfs-cpu-geometry.ts',
+  'src/lib/perf/afterLoadIdle.ts', // keeps full source revalidation on the idle queue when offline
 ]);
-const HASHED_MODULE = /^assets\/([^/]+)-[\w-]{8}\.m?js$/;
+// Vite emits the worker sub-builds as assets, with the worker name intact.
+const REOPEN_WORKER = /^assets\/(?:dpl_[A-Za-z0-9]+\/)?(?:opfs-io|source-identity|overlay-parse)\.worker-[\w-]+\.m?js$/;
+
+function isReopenModule(id: string): boolean {
+  const path = id.replaceAll('\\', '/');
+  const viewerRoot = '/apps/viewer/';
+  const start = path.lastIndexOf(viewerRoot);
+  return REOPEN_MODULES.has(start < 0 ? path : path.slice(start + viewerRoot.length));
+}
+
 const SHELL_ASSET_REF_RE = /(?:src|href)=["'](\/[^"']+)["']/g;
 
 function extractIndexAssetUrls(html: string): string[] {
@@ -38,6 +48,8 @@ interface BundleLikeItem {
   source?: string | Uint8Array;
   code?: string;
   imports?: string[];
+  facadeModuleId?: string | null;
+  moduleIds?: readonly string[];
   viteMetadata?: { importedCss?: Set<string> };
 }
 
@@ -61,11 +73,10 @@ export function collectPrecacheUrls(bundle: Record<string, BundleLikeItem>): str
       addChunkTree(url.slice(1));
     }
   }
-  for (const fileName of Object.keys(bundle)) {
-    const name = HASHED_MODULE.exec(fileName)?.[1];
-    if (!name || !REOPEN_ROOTS.has(name)) continue;
-    urls.add(`/${fileName}`);
-    addChunkTree(fileName);
+  for (const [fileName, item] of Object.entries(bundle)) {
+    if (item.type === 'chunk') {
+      if ((item.facadeModuleId && isReopenModule(item.facadeModuleId)) || item.moduleIds?.some(isReopenModule)) addChunkTree(fileName);
+    } else if (REOPEN_WORKER.test(fileName)) urls.add(`/${fileName}`);
   }
   return [...urls].sort();
 }

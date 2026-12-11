@@ -160,7 +160,7 @@ export function stripRustCfgTest(rawCode) {
       else if (ch === '[') bracket += 1;
       else if (ch === ']') bracket = Math.max(0, bracket - 1);
       else if (!isItem && ch === '<' && strippedCode[i + 1] !== '<' && strippedCode[i - 1] !== '<') angle += 1;
-      else if (!isItem && ch === '>' && strippedCode[i - 1] !== '-' && strippedCode[i - 1] !== '=' && strippedCode[i + 1] !== '>' && strippedCode[i - 1] !== '>') angle = Math.max(0, angle - 1);
+      else if (!isItem && ch === '>' && strippedCode[i - 1] !== '-' && strippedCode[i - 1] !== '=') angle = Math.max(0, angle - 1);
       else if (ch === ';' && !sawBrace && paren === 0 && bracket === 0) {
         chars[i++] = ' '; break;
       } else if (!isItem && ch === ',' && !sawBrace && paren === 0 && bracket === 0 && angle === 0) {

@@ -976,8 +976,8 @@ function collectMeshes(
       tagCompactMesh(meshData, compactRows, i);
     });
     collectSessionGpuParametric(session, collection);
-    session.pendingMeshes.push(...staged.meshes);
-    session.pendingTransfers.push(...staged.transfers);
+    for (let i = 0; i < staged.meshes.length; i++) session.pendingMeshes.push(staged.meshes[i]);
+    for (let i = 0; i < staged.transfers.length; i++) session.pendingTransfers.push(staged.transfers[i]);
     session.cumulativeMeshBytes += staged.meshBytes;
 
     // Instanced-only entities: hashes present in the collection but with no flat

@@ -1,0 +1,263 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// #13091/W05: namespace, source-coordinate and topology invariants.
+use ifc_lite_city_model::{parse_citygml, CityError, ParseOptions};
+fn document(inner: &str) -> String {
+    format!(
+        r#"<c:CityModel xmlns:c="http://www.opengis.net/citygml/2.0" xmlns:b="http://www.opengis.net/citygml/building/2.0" xmlns:g="http://www.opengis.net/gml" xmlns:x="http://www.w3.org/1999/xlink"><g:boundedBy><g:Envelope srsName="urn:ogc:def:crs:EPSG::25832" srsDimension="3" axisLabels="E N h" uomLabels="m m m"/></g:boundedBy><c:cityObjectMember><b:Building g:id="building">{inner}</b:Building></c:cityObjectMember></c:CityModel>"#
+    )
+}
+fn polygon(id: &str) -> String {
+    format!(
+        r#"<g:Polygon g:id="{id}"><g:exterior><g:LinearRing><g:posList>4000000.25 2000000.5 30 4000010.25 2000000.5 30 4000010.25 2000010.5 30 4000000.25 2000010.5 30 4000000.25 2000000.5 30</g:posList></g:LinearRing></g:exterior><g:interior><g:LinearRing><g:pos>4000002.25 2000002.5 30</g:pos><g:pos>4000002.25 2000004.5 30</g:pos><g:pos>4000004.25 2000004.5 30</g:pos><g:pos>4000004.25 2000002.5 30</g:pos><g:pos>4000002.25 2000002.5 30</g:pos></g:LinearRing></g:interior></g:Polygon>"#
+    )
+}
+fn area(m: &ifc_lite_city_model::CityMesh) -> f64 {
+    m.indices
+        .chunks_exact(3)
+        .map(|t| {
+            let p = |i: u32| {
+                let k = i as usize * 3;
+                [m.positions[k] as f64, m.positions[k + 1] as f64]
+            };
+            let a = p(t[0]);
+            let b = p(t[1]);
+            let c = p(t[2]);
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5
+        })
+        .sum()
+}
+#[test]
+fn issue_13091_citygml_holes_source_origin_inherited_declarations_and_identity() {
+    let source=document(&format!("<b:boundedBy><b:RoofSurface><b:lod2MultiSurface><g:MultiSurface><g:surfaceMember>{}</g:surfaceMember></g:MultiSurface></b:lod2MultiSurface></b:RoofSurface></b:boundedBy>",polygon("roof")));
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert!(model.complete, "{:?}", model.diagnostics);
+    assert_eq!(model.metadata["format"], "CityGML");
+    assert_eq!(
+        model.metadata["referenceSystem"],
+        "urn:ogc:def:crs:EPSG::25832"
+    );
+    assert_eq!(model.metadata["axisLabels"], "E N h");
+    assert_eq!(model.metadata["uomLabels"], "m m m");
+    let f = &model.features[0];
+    assert_eq!(f.id, "building");
+    assert_eq!(f.origin, [4000000.25, 2000000.5, 30.0]);
+    assert!((area(&f.mesh) - 96.0).abs() < 1e-7);
+    assert_eq!(f.mesh.parts[0].name, "RoofSurface");
+    assert_eq!(
+        f.mesh.parts[0].semantic.as_ref().unwrap()["polygonId"],
+        "roof"
+    );
+}
+#[test]
+fn issue_13091_citygml_local_solid_xlinks_do_not_duplicate_surface_definitions() {
+    let body = format!(
+        r##"<b:lod2Solid><g:Solid><g:exterior><g:CompositeSurface><g:surfaceMember x:href="#roof"/></g:CompositeSurface></g:exterior></g:Solid></b:lod2Solid><b:boundedBy><b:RoofSurface><b:lod2MultiSurface><g:MultiSurface><g:surfaceMember>{}</g:surfaceMember></g:MultiSurface></b:lod2MultiSurface></b:RoofSurface></b:boundedBy>"##,
+        polygon("roof")
+    );
+    let model = parse_citygml(document(&body).as_bytes(), &ParseOptions::default()).unwrap();
+    assert!(model.complete, "{:?}", model.diagnostics);
+    assert_eq!(model.features[0].mesh.parts.len(), 1);
+    assert!((area(&model.features[0].mesh) - 96.0).abs() < 1e-7);
+}
+#[test]
+fn issue_13091_citygml_xlink_cycles_remote_missing_and_work_budget_report() {
+    let body = r##"<b:lod2MultiSurface><g:MultiSurface g:id="loop"><g:surfaceMember x:href="#loop"/><g:surfaceMember x:href="https://invalid.test/file.gml#x"/><g:surfaceMember x:href="#missing"/></g:MultiSurface></b:lod2MultiSurface>"##;
+    let source = document(body);
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert!(!model.complete);
+    for code in ["cyclic_xlink", "remote_xlink", "missing_xlink_target"] {
+        assert!(model.diagnostics.iter().any(|d| d.code == code), "{code}");
+    }
+    let mut options = ParseOptions::default();
+    options.limits.max_references = 3;
+    assert!(matches!(
+        parse_citygml(source.as_bytes(), &options),
+        Err(CityError::Limit(_))
+    ));
+}
+#[test]
+fn issue_13091_citygml_namespaces_entities_depth_and_mixed_frames_reject() {
+    for source in [
+        "<!DOCTYPE x [<!ENTITY e SYSTEM 'file:///etc/passwd'>]><x/>",
+        "<CityModel/>",
+        "<a:CityModel/>",
+    ] {
+        assert!(parse_citygml(source.as_bytes(), &ParseOptions::default()).is_err());
+    }
+    let source = document(&format!(
+        "<b:lod2MultiSurface><g:MultiSurface>{}</g:MultiSurface></b:lod2MultiSurface>",
+        polygon("roof")
+    ))
+    .replace("<g:Polygon ", "<g:Polygon srsName=\"EPSG:4326\" ");
+    assert!(parse_citygml(source.as_bytes(), &ParseOptions::default()).is_err());
+    let mut options = ParseOptions::default();
+    options.limits.max_nesting = 2;
+    assert!(matches!(
+        parse_citygml(document("").as_bytes(), &options),
+        Err(CityError::Limit(_))
+    ));
+    options = ParseOptions::default();
+    options.limits.max_xml_nodes = 2;
+    assert!(matches!(
+        parse_citygml(document("").as_bytes(), &options),
+        Err(CityError::Limit(_))
+    ));
+}
+#[test]
+fn issue_13091_citygml_lod_building_parts_and_scalar_properties() {
+    let source = document(&format!(
+        r#"<g:name>A &amp; B</g:name><b:measuredHeight uom="m">12.5</b:measuredHeight><b:lod1MultiSurface>{}</b:lod1MultiSurface><b:lod2MultiSurface>{}</b:lod2MultiSurface><b:consistsOfBuildingPart><b:BuildingPart g:id="part"><g:name>Wing</g:name></b:BuildingPart></b:consistsOfBuildingPart>"#,
+        polygon("low"),
+        polygon("high")
+    ));
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert!(model.complete, "{:?}", model.diagnostics);
+    assert_eq!(model.features.len(), 2);
+    assert_eq!(model.features[0].children, ["part"]);
+    assert_eq!(model.features[1].parents, ["building"]);
+    assert_eq!(model.features[0].attributes["name"]["value"], "A & B");
+    assert_eq!(model.features[0].attributes["measuredHeight"]["uom"], "m");
+    assert_eq!(model.features[0].mesh.parts.len(), 1);
+    assert_eq!(
+        model.features[0].mesh.parts[0].semantic.as_ref().unwrap()["polygonId"],
+        "high"
+    );
+    assert!(model.features[1].mesh.indices.is_empty());
+}
+#[test]
+fn issue_13091_citygml_unknown_ade_cannot_spoof_geometry() {
+    let source = document(&format!(
+        r#"<vendor:lod2MultiSurface xmlns:vendor="urn:vendor">{}</vendor:lod2MultiSurface>"#,
+        polygon("hidden")
+    ));
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert!(!model.complete);
+    assert!(model.features[0].mesh.indices.is_empty());
+    assert!(model
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "unsupported_ade"));
+}
+#[test]
+fn issue_13091_citygml_pinned_ogc_and_german_sources() {
+    let Ok(directory) = std::env::var("CITYGML_SOURCE_DIRECTORY") else {
+        eprintln!("SKIP real CityGML sources: set CITYGML_SOURCE_DIRECTORY to the research corpus directory (rights unreviewed; outside pnpm fixtures)");
+        return;
+    };
+    for name in ["building-v1.gml", "building-v2.gml", "building-lod2.gml"] {
+        let bytes = std::fs::read(std::path::Path::new(&directory).join(name)).unwrap();
+        let model = parse_citygml(&bytes, &ParseOptions::default()).unwrap();
+        assert_eq!(model.features.len(), 1);
+        assert_eq!(
+            model.features[0].mesh.parts.len(),
+            7,
+            "{name}: solid references must not duplicate definitions"
+        );
+        let feature = &model.features[0];
+        assert!(!feature.mesh.indices.is_empty());
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for p in feature.mesh.positions.chunks_exact(3) {
+            for k in 0..3 {
+                let world = feature.origin[k] + p[k] as f64;
+                min[k] = min[k].min(world);
+                max[k] = max[k].max(world);
+            }
+        }
+        if name == "building-lod2.gml" {
+            assert_eq!(min, [458875.0, 5438350.0, 112.0]);
+            assert_eq!(max, [458885.0, 5438355.0, 117.0]);
+            assert_eq!(
+                model.metadata["referenceSystem"],
+                "urn:ogc:def:crs,crs:EPSG::25832,crs:EPSG::5783"
+            );
+            assert!(model
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "unsupported_city_object"));
+        } else {
+            assert!(model.complete, "{:?}", model.diagnostics);
+            assert_eq!(min, [0.0; 3]);
+            assert_eq!(max, [6.0, 12.0, 9.0]);
+        }
+    }
+}
+
+#[test]
+fn issue_13091_citygml_xlink_lod_is_selected_at_referencing_property() {
+    let source = document(&format!(
+        r##"<b:lod1MultiSurface><g:MultiSurface><g:surfaceMember x:href="#shared"/></g:MultiSurface></b:lod1MultiSurface><b:lod2MultiSurface>{}</b:lod2MultiSurface>"##,
+        polygon("shared")
+    ));
+    let options = ParseOptions {
+        preferred_lod: Some("1".into()),
+        ..Default::default()
+    };
+    let model = parse_citygml(source.as_bytes(), &options).unwrap();
+    assert!(model.complete);
+    assert_eq!(model.features[0].mesh.parts.len(), 1);
+    assert_eq!(model.features[0].mesh.parts[0].lod.as_deref(), Some("1"));
+    assert!((area(&model.features[0].mesh) - 96.0).abs() < 1e-7);
+}
+
+#[test]
+fn issue_13091_citygml_long_xlink_dag_has_bounded_work_without_recursive_stack() {
+    let mut body = String::from("<b:lod2MultiSurface><g:MultiSurface>");
+    for i in 0..1000 {
+        let next = if i == 999 {
+            "roof".to_owned()
+        } else {
+            format!("node{}", i + 1)
+        };
+        body.push_str(&format!(r##"<g:surfaceMember g:id="node{i}"><g:surfaceMember x:href="#{next}"/><g:surfaceMember x:href="#{next}"/></g:surfaceMember>"##));
+    }
+    body.push_str(&polygon("roof"));
+    body.push_str("</g:MultiSurface></b:lod2MultiSurface>");
+    let source = document(&body);
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert!(model.complete, "{:?}", model.diagnostics);
+    assert_eq!(model.features[0].mesh.parts.len(), 1);
+    let mut limited = ParseOptions::default();
+    limited.limits.max_references = 5000;
+    assert!(matches!(
+        parse_citygml(source.as_bytes(), &limited),
+        Err(CityError::Limit(_))
+    ));
+}
+
+#[test]
+fn issue_13091_citygml_unavailable_lod_is_not_a_complete_empty_success() {
+    let source = document(&format!(
+        "<b:lod2MultiSurface>{}</b:lod2MultiSurface>",
+        polygon("roof")
+    ));
+    let options = ParseOptions {
+        preferred_lod: Some("4".into()),
+        ..Default::default()
+    };
+    let model = parse_citygml(source.as_bytes(), &options).unwrap();
+    assert!(!model.complete);
+    assert!(model.features[0].mesh.indices.is_empty());
+    assert!(model.diagnostics.iter().any(|d| d.code == "missing_lod"));
+}
+
+#[test]
+fn issue_13863_citygml_unresolved_city_object_member_xlink_marks_incomplete() {
+    let source = r##"<c:CityModel xmlns:c="http://www.opengis.net/citygml/2.0" xmlns:x="http://www.w3.org/1999/xlink"><c:cityObjectMember x:href="#missing-bldg"/></c:CityModel>"##;
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert!(
+        !model.complete,
+        "unresolved cityObjectMember xlink:href must report incomplete"
+    );
+    assert!(
+        model
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "unresolved_city_object_member"),
+        "expected unresolved_city_object_member diagnostic, got {:?}",
+        model.diagnostics
+    );
+}

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "CityGML partial geometry diagnostics mark the parsed model incomplete.",
+  "key": "rust/city-model/src/citygml.rs",
+  "mutation": "tests/evidence/context-citygml-incomplete-diagnostic/behaviour.oracle.patch",
+  "test": "rust/city-model/tests/citygml.rs"
+}

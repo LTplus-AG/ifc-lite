@@ -4,10 +4,14 @@
 
 //! Owned, bounded CityJSON 1.1/2.0 admission. Coordinates remain source XYZ;
 //! renderers add each feature's f64 origin before applying their axis/CRS frame.
+mod citygml;
+mod citygml_geometry;
 mod limits;
 mod parse;
 mod tessellate;
+mod xml_tree;
 
+pub use citygml::parse_citygml;
 pub use limits::{Limits, ParseOptions};
 pub use parse::parse_cityjson;
 use serde::{Deserialize, Serialize};

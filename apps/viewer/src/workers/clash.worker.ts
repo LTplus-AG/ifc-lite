@@ -14,6 +14,7 @@
  */
 
 import init, * as IfcWasm from '@ifc-lite/wasm';
+import { findDuplicateCandidatesF64 } from '../lib/clash/clash-dup-sweep';
 
 interface ClashChunkWorkerLike {
   registerPrototypes(positions: Float32Array, indices: Uint32Array, ranges: Uint32Array): void;
@@ -33,13 +34,19 @@ interface ClashWasmExports {
 }
 
 export type ClashWorkerRequest =
-  | { type: 'init'; id: number; wasmModule?: WebAssembly.Module; maxBvhBytes: number }
+  | { type: 'init'; id: number; wasmModule?: WebAssembly.Module; maxBvhBytes: number; skipWasm?: boolean }
   | { type: 'registerPrototypes'; id: number; positions: Float32Array; posRanges: Uint32Array; indices: Uint32Array; idxRanges: Uint32Array }
   | { type: 'broadSetCatalog'; id: number; aabbsF64: Float64Array; objectIds?: Uint32Array }
   | { type: 'broadClearCatalog'; id: number }
   | { type: 'broadInit'; id: number; aabbsF64?: Float64Array; objectIds?: Uint32Array; groupA: Uint32Array; groupB?: Uint32Array; margin: number; maxPairs: number }
   | { type: 'broadNextPage'; id: number; pageLimit: number }
   | { type: 'broadDispose'; id: number }
+  | {
+      type: 'dupSweep'; id: number;
+      aabbsF64: Float64Array; objectIds?: Uint32Array;
+      positionTolerance: number; exactTolerance: number;
+      legacyIou: boolean; iouThreshold: number; exactThreshold: number;
+    }
   | {
       type: 'runChunk'; id: number; maxBvhBytes: number;
       flatPositions: Float32Array<ArrayBuffer>; flatPosRanges: Uint32Array<ArrayBuffer>;
@@ -53,6 +60,7 @@ export type ClashWorkerResponse =
   | { type: 'ready'; id: number; wasmMemoryBytes: number }
   | { type: 'ack'; id: number; wasmMemoryBytes: number }
   | { type: 'broadPage'; id: number; pairs: Uint32Array; startOrdinal: number; accepted: number; dropped: number; done: boolean; wasmMemoryBytes: number }
+  | { type: 'dupResult'; id: number; packed: Uint32Array; wasmMemoryBytes: number }
   | {
       type: 'chunkResult'; id: number;
       meta: Uint32Array; floats: Float64Array;
@@ -90,6 +98,10 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
     if (!req) return;
     try {
       if (req.type === 'init') {
+        if (req.skipWasm) {
+          send({ type: 'ready', id: req.id, wasmMemoryBytes: currentWasmBytes() });
+          return;
+        }
         const out = req.wasmModule ? wasmExports.initSync({ module: req.wasmModule }) : await init();
         wasmMemory = out.memory;
         const WorkerCtor = wasmExports.ClashChunkWorker;
@@ -97,6 +109,16 @@ if (typeof workerScope.window === 'undefined' && typeof workerScope.postMessage 
         chunkWorker?.free();
         chunkWorker = new WorkerCtor(req.maxBvhBytes);
         send({ type: 'ready', id: req.id, wasmMemoryBytes: currentWasmBytes() });
+        return;
+      }
+
+      if (req.type === 'dupSweep') {
+        const packed = findDuplicateCandidatesF64(
+          req.aabbsF64, req.objectIds,
+          req.positionTolerance, req.exactTolerance,
+          req.legacyIou, req.iouThreshold, req.exactThreshold,
+        );
+        send({ type: 'dupResult', id: req.id, packed, wasmMemoryBytes: currentWasmBytes() }, [packed.buffer]);
         return;
       }
 

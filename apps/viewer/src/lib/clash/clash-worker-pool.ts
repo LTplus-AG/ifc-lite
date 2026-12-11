@@ -51,7 +51,7 @@ export class ClashWorkerHandle {
   wasmMemoryBytes = WORKER_BASE_OVERHEAD_BYTES;
   prototypesLoaded = false;
 
-  async init(wasmModule: WebAssembly.Module | null, maxBvhBytes: number): Promise<void> {
+  async init(wasmModule: WebAssembly.Module | null, maxBvhBytes: number, skipWasm = false): Promise<void> {
     if (this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
 
     const spawnAndInit = async (mod: WebAssembly.Module | undefined): Promise<void> => {
@@ -79,11 +79,11 @@ export class ClashWorkerHandle {
       w.onerror = (ev) => { this.failAll(new Error(ev.message || 'Clash worker crashed')); };
       w.onmessageerror = () => { this.failAll(new Error('Clash worker message deserialization error')); };
 
-      const res = await this.send({ type: 'init', id: 0, wasmModule: mod, maxBvhBytes });
+      const res = await this.send({ type: 'init', id: 0, wasmModule: mod, maxBvhBytes, skipWasm });
       if (res.type !== 'ready') throw new Error('Unexpected worker init reply');
     };
 
-    if (wasmModule) {
+    if (wasmModule && !skipWasm) {
       try { await spawnAndInit(wasmModule); return; } catch (err) {
         if (this.disposed) throw err;
         // Handle BOTH synchronous DataCloneError on postMessage(wasmModule) AND receiver init failure.
@@ -158,29 +158,32 @@ export class ClashWorkerPool {
     this.perWorkerBvhCapBytes = Math.max(8 * MiB, Math.min(20 * MiB, perWorkerShare));
   }
 
-  async init(signal?: AbortSignal): Promise<void> {
+  async init(signal?: AbortSignal, opts?: { skipWasm?: boolean }): Promise<void> {
+    const skipWasm = opts?.skipWasm ?? false;
     if (signal?.aborted || this.disposed) {
       throw new DOMException('Clash run aborted', 'AbortError');
     }
-    try {
-      const compileP = compileSharedWasmModule();
-      if (signal) {
-        this.wasmModule = await new Promise<WebAssembly.Module | null>((resolve, reject) => {
-          if (signal.aborted) { reject(new DOMException('Clash run aborted', 'AbortError')); return; }
-          const onAb = () => reject(new DOMException('Clash run aborted', 'AbortError'));
-          signal.addEventListener('abort', onAb, { once: true });
-          compileP.then(
-            (m) => { signal.removeEventListener('abort', onAb); resolve(m); },
-            () => { signal.removeEventListener('abort', onAb); resolve(null); },
-          );
-        });
-      } else {
-        this.wasmModule = await compileP;
+    if (!skipWasm) {
+      try {
+        const compileP = compileSharedWasmModule();
+        if (signal) {
+          this.wasmModule = await new Promise<WebAssembly.Module | null>((resolve, reject) => {
+            if (signal.aborted) { reject(new DOMException('Clash run aborted', 'AbortError')); return; }
+            const onAb = () => reject(new DOMException('Clash run aborted', 'AbortError'));
+            signal.addEventListener('abort', onAb, { once: true });
+            compileP.then(
+              (m) => { signal.removeEventListener('abort', onAb); resolve(m); },
+              () => { signal.removeEventListener('abort', onAb); resolve(null); },
+            );
+          });
+        } else {
+          this.wasmModule = await compileP;
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') throw err;
+        // swallow-ok: workers fall back to async init() when shared compilation is unavailable
+        this.wasmModule = null;
       }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') throw err;
-      // swallow-ok: workers fall back to async init() when shared compilation is unavailable
-      this.wasmModule = null;
     }
     if (signal?.aborted || this.disposed) {
       throw new DOMException('Clash run aborted', 'AbortError');
@@ -192,7 +195,7 @@ export class ClashWorkerPool {
     }
     this.workers.push(...spawned);
     try {
-      await Promise.all(spawned.map((w) => w.init(this.wasmModule, this.perWorkerBvhCapBytes)));
+      await Promise.all(spawned.map((w) => w.init(this.wasmModule, this.perWorkerBvhCapBytes, skipWasm)));
     } catch (err) {
       this.dispose();
       throw err;

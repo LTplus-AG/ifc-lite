@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "PR 6/7 introduces new off-thread duplicate sweep and time-sliced publish preparation modules; reverting all production files prevents clash-polish.test.ts from loading the new modules, so this surgical mutation breaks pre-sorted cache publication in clash-publish-prep.ts to prove the test catches the regression.",
+  "key": "apps/viewer/src/lib/clash/clash-publish-prep.ts",
+  "mutation": "tests/evidence/clash-viewer-wiring/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/clash/clash-polish.test.ts"
+}

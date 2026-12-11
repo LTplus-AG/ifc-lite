@@ -66,9 +66,10 @@ import {
   type ClashSettingsGroupBy,
   type SaveResult,
 } from '@/lib/clash/persistence';
-import { deriveGroups } from './clash-result-projection';
+import { deriveGroups, type PrecomputedClashProjection } from './clash-result-projection';
 import { reportClashSettingsSaveFailure } from '@/lib/clash/settings-save-notice';
 import { notifyClashDecision } from '@/lib/clash/host-decisions';
+import { clearLastPublishedClashRun } from '@/lib/clash/host-run-publish';
 
 import type { HostClashRules } from '@/lib/clash/host-rules';
 export type ClashGroupBy = ClashSettingsGroupBy;
@@ -276,7 +277,7 @@ export interface ClashSlice {
 
   setClashPanelVisible: (visible: boolean) => void;
   toggleClashPanel: () => void;
-  setClashResult: (result: ClashResult | null) => void;
+  setClashResult: (result: ClashResult | null, precomputed?: PrecomputedClashProjection) => void;
   /**
    * Overrides the derived spatial-cluster grouping with an explicit one, and
    * marks it `'manual'` in `clashGroupsKind`. Used only by the duplicate scan
@@ -555,11 +556,24 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     // Stores the RAW run and publishes the exclusion-filtered view (plus its
     // clusters) in the same commit, so no consumer can observe a result that
     // still contains clashes the user excluded.
-    setClashResult: (raw) => {
+    setClashResult: (raw, precomputed) => {
       const state = get();
+      const usePrecomputed = raw !== null
+        && precomputed !== undefined
+        && precomputed.rawResult === raw
+        && precomputed.rulesRef === state.clashExclusions
+        && precomputed.clusterEpsilon === state.clashClusterEpsilon;
       set({
         clashRawResult: raw,
-        ...deriveGroups(state, raw, state.clashExclusions, state.clashClusterEpsilon, true),
+        ...(usePrecomputed
+          ? {
+              clashResult: precomputed.clashResult,
+              clashGroups: precomputed.clashGroups,
+              clashGroupsKind: precomputed.clashGroupsKind,
+              clashExclusionCounts: precomputed.clashExclusionCounts,
+              clashSuppressedCount: precomputed.clashSuppressedCount,
+            }
+          : deriveGroups(state, raw, state.clashExclusions, state.clashClusterEpsilon, true)),
       });
     },
     setClashGroups: (clashGroups) => set({ clashGroups, clashGroupsKind: clashGroups ? 'manual' : null }),
@@ -948,13 +962,8 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
       return { ok: true };
     },
 
-    clearClash: () =>
-      // Keep presets + settings (workspace prefs, like saved lenses): only the
-      // run result plus the focused-clash presentation is cleared. The
-      // presentation half is the shared `CLASH_FOCUS_RESET`, not a second hand-
-      // written field list, so `clearClash` and `clearClashFocus` cannot drift
-      // into clearing different subsets. The `clashSolidRequestSeq` bump comes
-      // with it: an in-flight solid compute must be invalidated here too.
+    clearClash: () => {
+      clearLastPublishedClashRun();
       set((s) => ({
         ...CLASH_FOCUS_RESET,
         clashResult: null,
@@ -967,6 +976,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
         clashError: null, clashErrorKind: null,
         clashProgress: null,
         clashSolidRequestSeq: s.clashSolidRequestSeq + 1,
-      })),
+      }));
+    },
   };
 };

@@ -166,8 +166,8 @@ export function gatingFilters(jobText, jobId) {
   const expr = jobCondition(jobText, jobId);
   if (expr === null) return null;
   const isFilter = (n) => !NON_FILTER_OUTPUTS.has(n);
-  const positives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)\s*==\s*'true'/g)].map((m) => m[1]).filter(isFilter);
-  const negatives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)\s*!=\s*'true'/g)].map((m) => m[1]).filter(isFilter);
+  const positives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*==\s*'true'/g)].map((m) => m[1]).filter(isFilter);
+  const negatives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*!=\s*'true'/g)].map((m) => m[1]).filter(isFilter);
   if (positives.length === 0) {
     // An `if:` that never mentions a filter output (e.g. `always()`, or an
     // event-name guard) does not path-gate the job.

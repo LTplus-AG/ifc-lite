@@ -46,7 +46,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, globToRegExp, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
@@ -73,14 +73,18 @@ function ignoreReaches(glob, rel) {
   return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
 }
 
-/**
- * Globs match FILE paths, and any file in a package can break the canary. Probe
- * synthetic paths no filter would list by name, at depths 1, 2 and 4: only a
- * glob set covering the whole subtree (`packages/**`, `packages/<pkg>/**`)
- * matches all three. `packages/*`, named files or a fixed-depth `*` chain do not.
- */
-const PROBES = ['probe.__any__', '__p__/probe.__any__', '__p__/a/b/probe.__any__'];
-const coversSubtree = (rel, globs) => PROBES.every((probe) => matchesAny(`${rel}/${probe}`, globs));
+// Only a recursive suffix rooted at the package or an ancestor guarantees
+// coverage at arbitrary depth. A finite list of file patterns cannot prove it.
+function coversSubtree(rel, globs) {
+  const parts = rel.split('/');
+  const ancestors = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+  return globs.some((glob) => {
+    if (glob === '**') return true;
+    if (!glob.endsWith('/**')) return false;
+    const prefix = globToRegExp(glob.slice(0, -3));
+    return ancestors.some((dir) => prefix.test(dir));
+  });
+}
 
 class CheckFailure extends Error {}
 function fail(message) {
@@ -106,7 +110,7 @@ function main() {
     if (typeof name !== 'string' || name === '') {
       fail(`${pkg.dir}/package.json has no string "name" -- cannot key the dependency graph.`);
     }
-    const deps = { ...(pkg.pkgJson.dependencies || {}), ...(pkg.pkgJson.devDependencies || {}) };
+    const deps = { ...pkg.pkgJson.dependencies, ...pkg.pkgJson.devDependencies };
     const workspaceDeps = Object.entries(deps)
       .filter(([, spec]) => typeof spec === 'string' && spec.startsWith('workspace:'))
       .map(([dep]) => dep);
@@ -173,7 +177,12 @@ function main() {
   // Allowlisted by construction: a negation, `||`, parens, fromJSON(...), a
   // second filter or a negated filter all fail, rather than one regex each.
   const cond = jobCondition(job.text, JOB) ?? '';
-  const mentioned = [...cond.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)/g)].filter((m) => filters.has(m[1]));
+  // Bracket access can hide a filter from the dotted-name scan below.
+  const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
+  if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
+    fail(`${WORKFLOW}:${JOB}'s if: must use dotted access to changes outputs; got: ${cond}`);
+  }
+  const mentioned = [...cond.matchAll(/needs\.changes\.outputs\.([\w-]+)/g)].filter((m) => filters.has(m[1]));
   if (mentioned.length === 0) {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;

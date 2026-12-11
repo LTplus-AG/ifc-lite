@@ -352,6 +352,65 @@ test('a fixed-depth * chain that matches a deep path but not package.json fails'
   });
 });
 
+test('#13321 fixed-depth globs cannot cover a package at the lane or PR trigger', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const paths = [1, 2, 3, 4].map((depth) => 'packages/cli' + '/*'.repeat(depth));
+    writeWorkflow(root, WORKFLOW(paths));
+    const lane = run(root);
+    assert.equal(lane.status, 1, lane.out);
+    assert.match(lane.out, /@t\/cli .* can break the canary/);
+
+    const trigger = '    paths:\n' + paths.map((path) => `      - '${path}'`).join('\n');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', trigger));
+    const pr = run(root);
+    assert.equal(pr.status, 1, pr.out);
+    assert.match(pr.out, /keep Test from starting/);
+  });
+});
+
+test('#13321 a package wildcard followed by a recursive glob covers every descendant', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/*/**']));
+    const { status, out } = run(root);
+    assert.equal(status, 0, out);
+  });
+});
+
+test('#13321 hyphenated output names must refer to a defined filter', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary-typo'));
+    const typo = run(root);
+    assert.equal(typo.status, 1, typo.out);
+    assert.match(typo.out, /sdk_canary-typo.*does not define/);
+
+    writeWorkflow(root, WORKFLOW(['packages/**']).replaceAll('sdk_canary', 'sdk-canary-paths'));
+    const valid = run(root);
+    assert.equal(valid.status, 0, valid.out);
+    assert.match(valid.out, /filters .*sdk-canary-paths.* cover all/);
+  });
+});
+
+test('#13321 bracket access to changes outputs fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const access of [
+      "needs.changes.outputs['sdk_canary']",
+      "needs.changes.outputs [ 'sdk_canary' ]",
+      "needs.changes['outputs'].sdk_canary",
+      "needs['changes'].outputs.sdk_canary",
+      "needs . changes . outputs['sdk_canary']",
+    ]) {
+      writeWorkflow(root, WORKFLOW(['docs/**']).replace('needs.changes.outputs.sdk_canary', access));
+      const { status, out } = run(root);
+      assert.equal(status, 1, out);
+      assert.match(out, /dotted/);
+    }
+  });
+});
+
 test('a positive filter ANDed with a negated filter term fails closed', () => {
   withTree((root) => {
     writePkg(root, 'cli');

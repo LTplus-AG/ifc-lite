@@ -331,4 +331,23 @@ describe('IfcCreator placement datum', () => {
     expect(result.content).toContain('IFCWALL');
     expect(productsByName(result.content).get('proxyWall')!.worldZ).toBeCloseTo(2.25, 9);
   });
+
+  it('allows deep object-wrapping reactive-style Proxies to call getWorldPlacementId and toIfc()', () => {
+    const wrapReactive = <T extends object>(target: T): T => new Proxy(target, {
+      get(t, prop, receiver) {
+        const value: unknown = Reflect.get(t, prop, receiver);
+        if (typeof value === 'object' && value !== null) {
+          return wrapReactive(value);
+        }
+        return value;
+      },
+    });
+    const reactiveCreator = wrapReactive(new IfcCreator({ Name: 'reactive proxy fixture' }));
+    expect(reactiveCreator.getWorldPlacementId()).toBeGreaterThan(0);
+    const storey = reactiveCreator.addIfcBuildingStorey({ Name: 'R1', Elevation: 3.5 });
+    reactiveCreator.addIfcWall(storey, { Start: [0, 0, 0], End: [2, 0, 0], Thickness: 0.2, Height: 2.6, Name: 'reactiveWall' });
+    const result = reactiveCreator.toIfc();
+    expect(result.content).toContain('IFCWALL');
+    expect(productsByName(result.content).get('reactiveWall')!.worldZ).toBeCloseTo(3.5, 9);
+  });
 });

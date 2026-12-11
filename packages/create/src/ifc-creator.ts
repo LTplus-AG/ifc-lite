@@ -63,7 +63,11 @@ import { IfcCreatorState } from './ifc-creator-state.js';
 const CREATOR_STATE = Symbol('ifcCreatorState');
 
 function stateOf(creator: object): IfcCreatorState {
-  const state: unknown = Reflect.get(creator, CREATOR_STATE);
+  const getter: unknown = Reflect.get(creator, CREATOR_STATE);
+  if (typeof getter !== 'function') {
+    throw new TypeError('IfcCreator method called on an incompatible receiver');
+  }
+  const state: unknown = Reflect.apply(getter, undefined, []);
   if (!(state instanceof IfcCreatorState)) {
     throw new TypeError('IfcCreator method called on an incompatible receiver');
   }
@@ -72,7 +76,12 @@ function stateOf(creator: object): IfcCreatorState {
 
 export class IfcCreator {
   constructor(params: ProjectParams = {}) {
-    Object.defineProperty(this, CREATOR_STATE, { value: new IfcCreatorState(params) });
+    const state = new IfcCreatorState(params);
+    Object.defineProperty(this, CREATOR_STATE, {
+      value: () => state,
+      writable: true,
+      configurable: true,
+    });
   }
 
   // --- Spatial Structure ---

@@ -609,7 +609,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     try {
       session.presence.patch({ role });
     } catch {
-      /* cleanup — safe to ignore: presence may not accept the patch in older runtimes */
+      /* swallow-ok: presence may not accept the patch in older runtimes */
     }
 
     const geomApi = apis.geom;

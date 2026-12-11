@@ -30,7 +30,7 @@ export function textureUrlBasename(url: string): string {
   try {
     name = decodeURIComponent(name);
   } catch {
-    // Malformed percent-encoding: match on the raw spelling.
+    // swallow-ok: malformed percent-encoding falls back to raw spelling
   }
   return name.toLowerCase();
 }

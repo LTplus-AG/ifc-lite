@@ -2,14 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { colorTransferWgsl } from './shaders/color-transfer.wgsl.js';
+
 /**
  * Opt-in HDR resolve pass for the WebGPU raster viewer (#12435).
  *
  * Resolves the single-sample `rgba16float` scene colour target onto the SDR
- * canvas. Defaults to `'none'` at `0 EV` (exact passthrough of the existing
- * display-encoded shading pipeline from #12446), and supports opt-in exposure
- * and filmic tone mapping (`'aces'` / `'agx'`) for HDR scene lighting without
- * adding extra render targets or passes.
+ * canvas. The input is scene-linear. By default, the resolve applies the SDR
+ * highlight roll-off and sRGB encoding at 0 EV. ACES and AgX replace the
+ * highlight roll-off when explicitly selected.
  */
 
 export type RasterToneMapping = 'none' | 'aces' | 'agx';
@@ -18,6 +19,12 @@ export interface RasterResolveOptions {
   toneMapping?: RasterToneMapping;
   /** Exposure adjustment in photographic stops (`2^exposureEv`), clamped to [-8, 8]. */
   exposureEv?: number;
+}
+
+/** Convert the public display-encoded clear colour for the linear scene attachment. */
+function linearRasterClearColor(color: GPUColorDict): GPUColorDict {
+  const linear = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  return { r: linear(color.r), g: linear(color.g), b: linear(color.b), a: color.a };
 }
 
 const TONE_MAP_MODE: Readonly<Record<RasterToneMapping, number>> = {
@@ -29,6 +36,22 @@ const TONE_MAP_MODE: Readonly<Record<RasterToneMapping, number>> = {
 function clampExposureEv(ev: number | undefined): number {
   if (ev === undefined || !Number.isFinite(ev)) return 0;
   return Math.max(-8, Math.min(8, ev));
+}
+
+function srgbChannel(linear: number): number {
+  return linear <= 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055;
+}
+
+function neutralCompress(r: number, g: number, b: number): [number, number, number] {
+  const rgb = [Math.max(0, r), Math.max(0, g), Math.max(0, b)] as const;
+  const peak = Math.max(...rgb);
+  const start = 0.76;
+  if (peak < start) return [...rgb];
+  const shoulder = 1 - start;
+  const newPeak = 1 - shoulder ** 2 / (peak + shoulder - start);
+  const saturation = 1 / (1 + 0.15 * (peak - newPeak));
+  const rollOff = (channel: number) => channel * (newPeak / peak) * saturation + newPeak * (1 - saturation);
+  return [rollOff(rgb[0]), rollOff(rgb[1]), rollOff(rgb[2])];
 }
 
 function acesChannel(x: number): number {
@@ -63,15 +86,15 @@ function agxRgb(r: number, g: number, b: number): [number, number, number] {
   const og = -0.0528968517574562 * er + 1.15190312990417 * eg - 0.0989611768448433 * eb;
   const ob = -0.0529716355144438 * er - 0.0980434501171241 * eg + 1.15107367264116 * eb;
   return [
-    Math.max(0, Math.min(1, or)),
-    Math.max(0, Math.min(1, og)),
-    Math.max(0, Math.min(1, ob)),
+    Math.max(0, Math.min(1, or)) ** 2.2,
+    Math.max(0, Math.min(1, og)) ** 2.2,
+    Math.max(0, Math.min(1, ob)) ** 2.2,
   ];
 }
 
 /**
  * Pure CPU mirror of the WGSL resolve tone-mapping shader, used to verify
- * monotonicity, HDR highlight compression and exact `'none'` passthrough.
+ * the final display-encoded RGB values.
  */
 export function resolveToneMapRgb(
   r: number,
@@ -85,9 +108,9 @@ export function resolveToneMapRgb(
   const sr = r * scale;
   const sg = g * scale;
   const sb = b * scale;
-  if (toneMapping === 'none') return [sr, sg, sb];
-  if (toneMapping === 'aces') return [acesChannel(sr), acesChannel(sg), acesChannel(sb)];
-  return agxRgb(sr, sg, sb);
+  const mapped = toneMapping === 'none' ? neutralCompress(sr, sg, sb)
+    : toneMapping === 'aces' ? [acesChannel(sr), acesChannel(sg), acesChannel(sb)] : agxRgb(sr, sg, sb);
+  return [srgbChannel(mapped[0]), srgbChannel(mapped[1]), srgbChannel(mapped[2])];
 }
 
 /** Pack resolve shader uniforms: `[mode, exposureScale, 0, 0]` (16 bytes). */
@@ -99,6 +122,7 @@ export function packRasterResolveUniforms(options: RasterResolveOptions = {}): F
 }
 
 export const RASTER_RESOLVE_SHADER = `
+  ${colorTransferWgsl}
   struct ResolveParams {
     mode: f32,
     exposure: f32,
@@ -139,27 +163,32 @@ export const RASTER_RESOLVE_SHADER = `
     let minEv = -12.47393;
     let maxEv = 4.026069;
     let val = clamp((log2(max(inset * x, vec3f(1e-10))) - minEv) / (maxEv - minEv), vec3f(0.0), vec3f(1.0));
-    return clamp(outset * agxContrast(val), vec3f(0.0), vec3f(1.0));
+    // The AgX contrast fit returns gamma-encoded values. Decode before sRGB output.
+    return pow(clamp(outset * agxContrast(val), vec3f(0.0), vec3f(1.0)), vec3f(2.2));
   }
 
   @fragment fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let texel = textureLoad(scene, vec2i(pixel.xy), 0);
     let exposed = texel.rgb * params.exposure;
     if (params.mode < 0.5) {
-      return vec4f(exposed, texel.a);
+      return vec4f(linearToSrgb(clamp(neutralCompress(exposed), vec3f(0.0), vec3f(1.0))), texel.a);
     }
     if (params.mode < 1.5) {
-      return vec4f(aces(exposed), texel.a);
+      return vec4f(linearToSrgb(aces(exposed)), texel.a);
     }
-    return vec4f(agx(exposed), texel.a);
+    return vec4f(linearToSrgb(agx(exposed)), texel.a);
   }
 `;
 
 /**
  * Single-sample floating-point scene colour target and SDR resolve pass.
- * Defaults to exact passthrough (`toneMapping: 'none'`, `exposureEv: 0`).
+ * Defaults to SDR highlight roll-off at 0 EV, followed by sRGB encoding.
  */
 export class RasterResolve {
+  clearColor(color: GPUColorDict): GPUColorDict {
+    return linearRasterClearColor(color);
+  }
+
   private readonly pipeline: GPURenderPipeline;
   private readonly uniformBuffer: GPUBuffer;
   private target: { texture: GPUTexture; view: GPUTextureView; binding: GPUBindGroup } | null = null;

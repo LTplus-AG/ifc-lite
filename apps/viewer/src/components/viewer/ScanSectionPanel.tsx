@@ -186,5 +186,3 @@ export function ScanSectionPanel({
     </div>
   );
 }
-
-export default ScanSectionPanel;

@@ -42,6 +42,8 @@ import { annotatePrepassComplete } from './omitted-type-records.js'; // F2 #8341
 import { WorkerGlobalPlan, type IfcAPIWithPrepassColumns } from './global-instance-plan.js';
 import { handlePrefixScout, runInlineWarmup } from './worker-prefix-scout.js';
 import { scanShardWindowedOn, type GeometryWorkerShardRefusedMessage, type ShardScanApi, type ShardScanColumns } from './shard-window-scan.js';
+import type { FileShardScanResult } from './shard-file-scan.js'; // out-of-core-only modules load lazily
+import { isBlockedSourceTransfer } from './blocked-source-types.js';
 import { WorkerSparseSession, type BatchCallArgs, type GeometryWorkerSparseStatsMessage } from './geometry-worker-sparse.js';
 import type {
   GeometryWorkerBatchMessage, GeometryWorkerErrorMessage,
@@ -363,12 +365,21 @@ function applyEmitSparseFacts(ifcApi: IfcAPI, on: boolean): void {
   else if (on) throw new Error('Out-of-core geometry requires a WASM build with sparse pre-pass support');
 }
 
-function postShardResult(shardIndex: number, shard: ShardScanColumns | null): void {
+function postShardResult(shardIndex: number, shard: ShardScanColumns | FileShardScanResult | null): void {
   if (!shard) return postWorkerMessage({ type: 'shard-result', shardIndex, windowRefused: true } satisfies GeometryWorkerShardRefusedMessage);
-  const { ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStart } = shard;
+  const { ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStart, typeIndices, typeStrings } = shard;
+  const fileFields = 'compressedBlocks' in shard
+    ? { compressedBlocks: shard.compressedBlocks, blockSizes: shard.blockSizes, storedMask: shard.storedMask, sha256ChunkHexes: shard.sha256ChunkHexes }
+    : {};
+  const transfers: Transferable[] = [
+    ids.buffer, starts.buffer, lengths.buffer, classes.buffer,
+    ...(oversizedIdStarts ? [oversizedIdStarts.buffer] : []),
+    ...(typeIndices ? [typeIndices.buffer] : []),
+    ...('compressedBlocks' in shard ? [shard.compressedBlocks.buffer, shard.blockSizes.buffer, shard.storedMask.buffer] : []),
+  ];
   postWorkerMessage(
-    { type: 'shard-result', shardIndex, ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStart } as GeometryWorkerShardResultMessage,
-    [ids.buffer, starts.buffer, lengths.buffer, classes.buffer, ...(oversizedIdStarts ? [oversizedIdStarts.buffer] : [])],
+    { type: 'shard-result', shardIndex, ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStart, typeIndices, typeStrings, ...fileFields } as GeometryWorkerShardResultMessage,
+    transfers,
   );
 }
 
@@ -390,7 +401,7 @@ function prepareSabViewRetry(context: string, err: unknown): void {
  * the per-mesh accumulators between successive `stream-chunk` calls.
  */
 interface ProcessingSession {
-  sharedBuffer: SharedArrayBuffer;
+  sharedBuffer?: SharedArrayBuffer;
   localBytes: Uint8Array;
   sabFallbackTaken: boolean;
   unitScale: number;
@@ -442,9 +453,10 @@ let batchSizing: BatchSizingConfig = DEFAULT_BATCH_SIZING;
 let adaptiveBatchJobs = batchSizing.maxJobs;
 
 const inCallHeartbeat = createInCallHeartbeat(postWorkerHeartbeat);
+let pendingFallbackSourceBuffer: SharedArrayBuffer | null = null;
 
 function startSession(input: {
-  sharedBuffer: SharedArrayBuffer;
+  sharedBuffer?: SharedArrayBuffer;
   unitScale: number;
   rtcX: number; rtcY: number; rtcZ: number;
   needsShift: boolean;
@@ -458,9 +470,10 @@ function startSession(input: {
   materialColorCounts?: Uint32Array;
   materialColors?: Uint8Array;
 }): ProcessingSession {
+  const sharedBuffer = input.sharedBuffer ?? pendingFallbackSourceBuffer ?? undefined;
   return {
-    sharedBuffer: input.sharedBuffer,
-    localBytes: viewSharedBytes(input.sharedBuffer),
+    sharedBuffer,
+    localBytes: sharedBuffer ? viewSharedBytes(sharedBuffer) : new Uint8Array(0),
     sabFallbackTaken: false,
     unitScale: input.unitScale,
     rtcX: input.rtcX, rtcY: input.rtcY, rtcZ: input.rtcZ,
@@ -741,7 +754,7 @@ async function processBatch(session: ProcessingSession, jobs: Uint32Array): Prom
     // (#1097, secondary window). Ping liveness before we recurse / re-init.
     postWorkerHeartbeat();
     // (An out-of-core session has its own copy retry, per read: a refused batch goes straight to the split.)
-    if (!sparseSession && !isWasmRuntimeTrap(err) && !session.sabFallbackTaken && session.localBytes.buffer instanceof SharedArrayBuffer) {
+    if (!sparseSession && !isWasmRuntimeTrap(err) && !session.sabFallbackTaken && session.sharedBuffer && typeof SharedArrayBuffer !== 'undefined' && session.localBytes.buffer instanceof SharedArrayBuffer) {
       session.sabFallbackTaken = true;
       console.warn(`[Worker] processGeometryBatch rejected SAB view (${msg}), falling back to copy`);
       session.localBytes = materialiseSharedBytes(session.sharedBuffer);
@@ -1033,6 +1046,38 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       return;
     }
 
+    if (e.data.type === 'prepass-streaming-sparse') {
+      const ifcApi = await ensureInit();
+      postWorkerMessage({ type: 'prepass-progress', phase: 'parsing' });
+      const driver = await import('./worker-sparse-prepass.js').catch((error: unknown) => {
+        postPrepassEvent({ type: 'sparse-facts', unsupported: `sparse pre-pass module unavailable: ${String(error)}` });
+        return null;
+      });
+      if (!driver) return;
+      driver.runSparsePrepass(ifcApi, e.data, (event) => {
+        annotatePrepassComplete(ifcApi, event);
+        postPrepassEvent(event);
+      });
+      return;
+    }
+    if (e.data.type === 'scan-file-shard') {
+      const ifcApi = await ensureInit();
+      sourcePreparedForStream = false;
+      const { scanFileShard } = await import('./shard-file-scan.js');
+      const res = await scanFileShard(ifcApi, e.data.file, e.data.rangeStart, e.data.rangeEnd);
+      postShardResult(e.data.shardIndex, res);
+      return;
+    }
+
+    if (e.data.type === 'set-source-buffer') {
+      pendingFallbackSourceBuffer = e.data.sharedBuffer;
+      if (activeSession) {
+        activeSession.sharedBuffer = e.data.sharedBuffer;
+        activeSession.localBytes = viewSharedBytes(e.data.sharedBuffer);
+      }
+      return;
+    }
+
     if (e.data.type === 'scan-shard') {
       // SPIKE (sharded pre-pass): scan this worker's byte range of the file and
       // post the entity-index columns + handoff back for main-thread stitching.
@@ -1176,7 +1221,8 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
 
     if (e.data.type === 'set-sparse-source') {
       const ifcApi = await ensureInit();
-      sparseSession = new WorkerSparseSession(e.data);
+      const backing = e.data.sharedBuffer;
+      sparseSession = new WorkerSparseSession(e.data, isBlockedSourceTransfer(backing) ? (await import('./blocked-source.js')).byteSourceFromBacking(backing) : undefined);
       sparseSession.applyTo(ifcApi);
       // The session is a content install: nothing from an earlier load survives it.
       cachedEntityIndex = cachedPrepassColumns = null;
@@ -1186,13 +1232,6 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     }
 
     if (e.data.type === 'set-prepass-columns') {
-      // Install the three per-content structures the pre-pass computed once
-      // (issue #957 / #563) so this worker's first batch skips its own
-      // full-file rebuild. Cache-and-replay like set-entity-index so a
-      // recovery re-init re-installs them. Applied AFTER the entity index
-      // (whose setter clears these caches); the pre-pass emits this event
-      // after `entity-index`, and the worker handles messages FIFO, so the
-      // ordering holds. Absent setters (older engine) ⇒ lazy rebuild fallback.
       await ensureInit();
       cachedPrepassColumns = e.data;
       prepassColumnsApplied = false;
@@ -1206,10 +1245,6 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     }
 
     if (e.data.type === 'set-merge-layers') {
-      // Cache the requested flag — if the API already exists, push it
-      // through immediately; otherwise the next `new IfcAPI()` path
-      // will pick it up via `applyMergeLayersToApi`. Default is false
-      // so omitting this message keeps existing behaviour intact.
       mergeLayersFlag = e.data.enabled === true;
       mergeLayersApplied = false;
       applyMergeLayersToApi(); applyWorkerGpuParametric(api);
@@ -1218,14 +1253,11 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     if (e.data.type === 'set-compact-geometry') { setCompactCellSize(e.data.cellSize); return; }
     if (e.data.type === 'set-gpu-parametric') { setWorkerGpuParametricFlag(e.data.enabled, api); return; }
     if (e.data.type === 'set-instancing-enabled') {
-      // Default on; the host disables it for federated loads so their geometry stays
-      // on the flat path (processBatch falls back to plain processGeometryBatch).
       instancingEnabled = e.data.enabled === true;
       return;
     }
 
     if (e.data.type === 'set-compute-geometry-hashes') {
-      // Same cache-and-replay contract as set-merge-layers (issue #924).
       const tol = e.data.tolerance;
       geometryHashTolerance = tol != null && tol > 0 ? tol : null;
       geometryHashApplied = false;
@@ -1234,7 +1266,6 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     }
 
     if (e.data.type === 'set-tessellation-quality') {
-      // Same cache-and-replay contract as set-merge-layers (issue #976).
       tessellationQuality = e.data.level ?? null;
       tessellationQualityApplied = false;
       applyTessellationQualityToApi();
@@ -1242,7 +1273,6 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     }
 
     if (e.data.type === 'set-skip-small-cuts') {
-      // Same cache-and-replay contract as set-merge-layers (issue #1286).
       skipSmallCuts = e.data.enabled === true;
       skipVoids = e.data.skipVoids === true;
       if (api) applySkipVoids(api, skipVoids);
@@ -1259,27 +1289,11 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       if (sparseSession) postWorkerMessage({ type: 'sparse-stats', stats: sparseSession.stats } satisfies GeometryWorkerSparseStatsMessage);
       emitSessionEnd(activeSession);
       activeSession = null;
-      if (sparseSession) api?.sparseEnd();
-      sparseSession = null;
-      // Release the per-load entity index and drop the applied flag. Workers
-      // are normally terminated after a load, but a reused worker must not
-      // retain the (large) index buffers across loads, nor replay a stale
-      // index on a recovery re-init before the next load's set-entity-index
-      // arrives. The next load re-populates via its own set-entity-index.
-      cachedEntityIndex = null;
-      entityIndexApplied = false;
-      // Same rationale for the per-content pre-pass columns: drop them so a
-      // reused worker cannot replay a previous load's referenced-repmaps /
-      // material-layer index. The next load re-populates via set-prepass-columns.
-      cachedPrepassColumns = null;
-      prepassColumnsApplied = false; workerGlobalPlan.clear();
-      // Release this worker's reference to the session source bytes and drop the
-      // applied flag. The wasm-side copy is reclaimed on worker termination (the
-      // pool is per-load) or overwritten by the next load's setSourceBytes on a
-      // reused instance; mirrors the entity index.
-      cachedSourceBytes = null;
-      sourceBytesApplied = false;
-      sourcePreparedForStream = false;
+      if (sparseSession) { api?.sparseEnd(); sparseSession = null; }
+      pendingFallbackSourceBuffer = null;
+      cachedEntityIndex = cachedPrepassColumns = cachedSourceBytes = null;
+      entityIndexApplied = prepassColumnsApplied = sourceBytesApplied = sourcePreparedForStream = false;
+      workerGlobalPlan.clear();
       installedSourceSessionId = undefined;
       return;
     }

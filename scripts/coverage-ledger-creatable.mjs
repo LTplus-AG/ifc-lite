@@ -17,8 +17,12 @@ function exportedStringSet(src, name) {
 
 const CREATOR_MODULES = [
   'packages/create/src/ifc-creator.ts',
+  'packages/create/src/ifc-creator-preamble.ts',
   'packages/create/src/ifc-creator-geometry.ts',
   'packages/create/src/ifc-creator-profiles.ts',
+  'packages/create/src/ifc-creator-openings.ts',
+  'packages/create/src/ifc-creator-elements.ts',
+  'packages/create/src/ifc-creator-scheduling.ts',
 ];
 
 /** Derive static and schema-selected entity creation paths from their implementation sources. */

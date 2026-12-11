@@ -130,7 +130,7 @@ function clientFor(config: RemeshConfig): RemeshClientLike | Promise<RemeshClien
 }
 
 async function startClient(config: RemeshConfig): Promise<RemeshClientLike> {
-  let current = client ? await client.catch(() => null) : null;
+  let current = client ? await client.catch(() => /* swallow-ok: failed prior start triggers fresh client below */ null) : null;
   if (!current?.alive) {
     const started = factory(config);
     client = started;

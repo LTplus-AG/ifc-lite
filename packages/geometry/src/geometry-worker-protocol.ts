@@ -19,6 +19,7 @@ import type {
   GlobalPlanColumns,
 } from './global-instance-plan.js';
 import type { GeometryWorkerSetSparseSourceMessage } from './geometry-worker-sparse.js';
+import type { GeometryWorkerScanFileShardMessage } from './shard-file-scan.js';
 import type { MeshData, TessellationQuality } from './types.js';
 import type { GeometryWorkerSetCompactGeometryMessage } from './worker-compact.js';
 import type { GeometryWorkerSetGpuParametricMessage } from './worker-gpu-parametric.js';
@@ -26,6 +27,7 @@ import type {
   GeometryWorkerPrefixScoutMessage,
   GeometryWorkerWarmupInlineMessage,
 } from './worker-prefix-scout.js';
+import type { GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass.js';
 
 export interface GeometryWorkerInitMessage {
   type: 'init';
@@ -40,7 +42,7 @@ export interface GeometryWorkerInitMessage {
  */
 export interface GeometryWorkerStreamStartMessage {
   type: 'stream-start';
-  sharedBuffer: SharedArrayBuffer;
+  sharedBuffer?: SharedArrayBuffer;
   sourceSessionId?: string;
   unitScale: number;
   rtcX: number;
@@ -221,6 +223,9 @@ export type GeometryWorkerRequest =
   | GeometryWorkerSetCompactGeometryMessage
   | GeometryWorkerSetGpuParametricMessage
   | GeometryWorkerScanShardMessage
+  | GeometryWorkerScanFileShardMessage
+  | GeometryWorkerPrePassSparseMessage
+  | { type: 'set-source-buffer'; sharedBuffer: SharedArrayBuffer }
   | GeometryWorkerResolveStylesShardMessage
   | GeometryWorkerPrePassShardedMessage
   | GeometryWorkerFinalizeStylesMessage
@@ -240,6 +245,12 @@ export interface GeometryWorkerShardResultMessage {
   handoff: number;
   oversizedIdStarts?: Uint32Array;
   malformedStart?: number;
+  typeIndices?: Uint16Array;
+  typeStrings?: string[];
+  compressedBlocks?: Uint8Array;
+  blockSizes?: Uint32Array;
+  storedMask?: Uint8Array;
+  sha256ChunkHexes?: string[];
 }
 
 /** Response to `resolve-styles-shard`: raw resolved style maps as flat columns. */

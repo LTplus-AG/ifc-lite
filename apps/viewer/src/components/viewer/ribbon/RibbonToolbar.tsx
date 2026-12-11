@@ -13,7 +13,7 @@
  * `useRibbonContextualTab`), which the user can turn off in View.
  */
 
-import React, { Suspense } from 'react';
+import { Suspense } from 'react';
 import { ChevronDown, ChevronUp, Terminal } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';

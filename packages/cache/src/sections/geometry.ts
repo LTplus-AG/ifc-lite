@@ -309,6 +309,6 @@ export function readMeshRecord(reader: BufferReader, version: number, meshIndex:
   };
   if (version >= 19) readProvenance(reader, mesh, pool);
   if (version >= 22) readFinish(reader, mesh);
-  if (version >= 25) readMeshMetadata(reader, mesh);
+  if (version >= 25) readMeshMetadata(reader, mesh, version);
   return mesh;
 }

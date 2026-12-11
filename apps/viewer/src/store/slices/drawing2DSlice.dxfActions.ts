@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { StateCreator } from 'zustand';
 import { DEFAULT_DXF_PLACEMENT } from '@ifc-lite/drawing-2d';
-import { isDxfReferenceFrame } from '@/hooks/dxfReferencePlane';
+import { isDxfReferenceFrame } from '@/hooks/dxfReferenceFrameGuard';
 import type { Drawing2DSlice, DxfUnderlayState } from './drawing2DSlice';
 type Actions = Pick<Drawing2DSlice, 'addDxfUnderlay' | 'removeDxfUnderlay' | 'setDxfUnderlayVisible' | 'setDxfUnderlayVisible3D' | 'setDxfUnderlayOpacity' | 'toggleDxfUnderlayLayer' | 'updateDxfUnderlayPlacement' | 'setDxfUnderlayGeoreferenced' | 'clearDxfUnderlays'>;
 export function createDxfUnderlayActions(set: Parameters<StateCreator<Drawing2DSlice>>[0]): Actions {

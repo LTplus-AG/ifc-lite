@@ -16,7 +16,7 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Camera } from '@ifc-lite/renderer';
-import { createCentreSurfaceZoom, SURFACE_PICK_IDLE_MS } from './zoomSurface.js';
+import { createCentreSurfaceZoom, createZoomSurfacePicker, SURFACE_PICK_IDLE_MS } from './zoomSurface.js';
 
 const WALL_Z = 2;
 /** The toolbar zoom-in's step. */
@@ -92,9 +92,21 @@ describe('toolbar zoom-in stops short of the surface at the viewport centre (#59
     r.clicks(1);
     opts.isStreaming = false;
     const zs: number[] = [];
-    for (let i = 0; i < 150; i++) { clock += 50; zs.push(...r.clicks(1)); }
+    // 100 clicks (~5.0 budget) is well past plain zoom's ~42-click wall crossing,
+    // yet within the tactile standoff detent once streaming ends and the pick kicks in.
+    for (let i = 0; i < 100; i++) { clock += 50; zs.push(...r.clicks(1)); }
     assert.ok(r.raycasts.length > 0, 'never picked after streaming ended');
     zs.forEach((z, i) => assert.ok(z > WALL_Z, `step ${i}: camera at z ${z} is at or behind the wall`));
+  });
+
+  it('sustained clicks past the standoff detent push cleanly through the wall and re-pick interior', () => {
+    const r = rig();
+    r.clicks(120);
+    assert.ok(r.camera.getPosition().z > WALL_Z, 'holds in front of the wall through the tactile detent');
+    const picksBefore = r.raycasts.length;
+    r.clicks(20);
+    assert.ok(r.camera.getPosition().z < WALL_Z, `sustained clicks must push through into interior (z=${r.camera.getPosition().z})`);
+    assert.ok(r.raycasts.length > picksBefore, 'behind-eye cached wall hit must invalidate and re-pick');
   });
 
   it('re-picks after another camera move took it off the picked ray', () => {
@@ -122,6 +134,72 @@ describe('toolbar zoom-in stops short of the surface at the viewport centre (#59
       const zs = r.clicks(3);
       assert.equal(r.raycasts.length, 0, label);
       assert.ok(zs[zs.length - 1] < 10, `${label}: still zooms (plain)`);
+    }
+  });
+
+  it('preserves expressId/normal from intersection or intersection.point across a 35 cm double-sided wall exit (#13193)', () => {
+    const outerZ = 2.0, innerZ = 1.65;
+    const shapes = [
+      [
+        'metadata beside point (production shape)',
+        (z: number, normalZ: number) => ({
+          intersection: { point: { x: 0, y: 0, z }, expressId: 7, modelIndex: 2, normal: { x: 0, y: 0, z: normalZ } },
+        }),
+      ],
+      [
+        'metadata nested on intersection.point (fallback shape)',
+        (z: number, normalZ: number) => ({
+          intersection: { point: { x: 0, y: 0, z, expressId: 7, modelIndex: 2, normal: { x: 0, y: 0, z: normalZ } } },
+        }),
+      ],
+    ] as const;
+
+    for (const [label, makeHit] of shapes) {
+      const camera = new Camera();
+      camera.setAspect(800 / 600);
+      camera.setSceneBounds({ min: { x: -10, y: 0, z: -10 }, max: { x: 10, y: 10, z: 10 } });
+      camera.setPosition(0, 0, 2.06);
+      camera.setTarget(0, 0, 0);
+      const renderer = {
+        getScene: () => ({ getMeshes: () => [], getBatchedMeshes: () => [], getInstancedEntityCount: () => 10 }),
+        raycastScene: () => {
+          const z = camera.getPosition().z;
+          if (z > outerZ) return makeHit(outerZ, 1);
+          if (z > innerZ) return makeHit(innerZ, -1);
+          return null;
+        },
+      };
+      const opts = () => ({ isStreaming: false, hiddenIds: new Set<number>(), isolatedIds: null });
+      const picked = createZoomSurfacePicker(renderer, camera, opts)(400, 300);
+      assert.equal(picked?.expressId, 7, label);
+      assert.equal(picked?.modelIndex, 2, label);
+      assert.deepEqual(picked?.normal, { x: 0, y: 0, z: 1 }, label);
+
+      const canvas = { getBoundingClientRect: () => ({ width: 800, height: 600 }) as DOMRect };
+      const zoom = createCentreSurfaceZoom(renderer, camera, canvas, opts);
+      // Load 0.30 detent pressure + break outer face, stopping right past outerZ inside the 35 cm wall.
+      for (let i = 0; i < 3; i++) zoom(-100);
+      zoom(-80);
+      assert.ok(camera.getPosition().z < outerZ && camera.getPosition().z > innerZ, `${label}: expected eye inside wall (z=${camera.getPosition().z})`);
+      // Next inward step re-picks the exit face and glides through without a second detent.
+      zoom(-100);
+      assert.ok(camera.getPosition().z < innerZ, `${label}: exit face lost wall identity/normal and triggered a second detent (z=${camera.getPosition().z})`);
+    }
+  });
+
+  it('invalidates cached centre-zoom surface picks when FOV, lens shift, or projection mode changes (#13193)', () => {
+    for (const [label, mutate] of [
+      ['setFOV', (c: Camera) => c.setFOV(Math.PI / 3)],
+      ['setLensShift', (c: Camera) => c.setLensShift(0.15, -0.05)],
+      ['setProjectionMode', (c: Camera) => c.setProjectionMode('orthographic')],
+      ['setAspect', (c: Camera) => c.setAspect(16 / 9)],
+    ] as const) {
+      const r = rig();
+      r.clicks(2);
+      assert.equal(r.raycasts.length, 1, `${label}: initial pick`);
+      mutate(r.camera);
+      r.clicks(1);
+      assert.equal(r.raycasts.length, 2, `${label}: stale cached surface hit was reused`);
     }
   });
 });

@@ -572,10 +572,14 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     await runFallbackCase('file', true);
   });
 
-  it('a File load with no outOfCore option honours perf.ooc=0 and the shard-scan kill switch: one whole-file read, no shard scans', async () => {
+  it.each([
+    { setting: 'URL opt-out with no global override', globalOoc: undefined, search: '?perf.ooc=0' },
+    { setting: 'global opt-out overriding the URL', globalOoc: 0, search: '?perf.ooc=1' },
+  ])('#13010: File loading honours the $setting and skips shard scans when disabled', async ({ globalOoc, search }) => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.stubGlobal('__IFC_LITE_OOC', 0); // restored by afterEach's unstubAllGlobals, even when this test times out
+    vi.stubGlobal('__IFC_LITE_OOC', globalOoc);
+    vi.stubGlobal('location', { search });
     vi.stubGlobal('__IFC_LITE_SHARD_SCAN', 0);
     type Msg = { type: string; [k: string]: unknown };
     const created: Array<{ received: Msg[] }> = [];
@@ -614,7 +618,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     })) events.push(ev.type);
 
     expect(events.at(-1)).toBe('complete');
-    expect(decisions).toEqual([false]); // perf.ooc=0 overrides the File default
+    expect(decisions).toEqual([false]); // The configured opt-out overrides the File default.
     const all = created.flatMap((w) => w.received);
     expect(all.map((m) => m.type)).not.toContain('scan-file-shard'); // the kill switch holds for File inputs
     const prepass = all.filter((m) => m.type === 'prepass-streaming');

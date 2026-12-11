@@ -19,9 +19,15 @@ export function dragNavigationFor(tool: string, panning = tool === 'pan'): DragN
   return tool === 'walk' ? 'look' : 'orbit';
 }
 
-export function applyDragNavigation(camera: Camera, kind: DragNavigation, dx: number, dy: number): void {
+export function applyDragNavigation(
+  camera: Camera,
+  kind: DragNavigation,
+  dx: number,
+  dy: number,
+  panOptions?: Parameters<Camera['pan']>[3],
+): void {
   if (kind === 'pan') {
-    camera.pan(dx, dy, false);
+    camera.pan(dx, dy, false, panOptions);
   } else if (kind === 'look') {
     const look = flyLook({ position: camera.getPosition(), target: camera.getTarget(), up: camera.getUp() }, dx, dy);
     if (look) {

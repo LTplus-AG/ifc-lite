@@ -388,8 +388,7 @@ describe('Scene device recovery (#4885)', () => {
   it('preserves distinct occurrence colours for a shared express ID', () => {
     const scene = new Scene(), first = device();
     scene.addInstancedShard(first.gpu, repeatedEntityShard(), 9);
-    scene['instancedGhosted'].add(42);
-    scene['lastGhostAlpha'] = 0.25;
+    scene['instancedGhosted'].set(42, 0.25);
     scene.discardGpuResourcesForRecovery();
 
     const second = device();

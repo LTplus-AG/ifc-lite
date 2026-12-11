@@ -1,0 +1,8 @@
+diff --git a/apps/viewer/src/components/viewer/drawing/drawSheetChrome2D.ts b/apps/viewer/src/components/viewer/drawing/drawSheetChrome2D.ts
+--- a/apps/viewer/src/components/viewer/drawing/drawSheetChrome2D.ts
++++ b/apps/viewer/src/components/viewer/drawing/drawSheetChrome2D.ts
+@@ -200,3 +200,3 @@
+       ctx.fillStyle = SHEET_INK;
+-      ctx.fillText(field.label, screenFieldX, valueY);
++      ctx.fillText(field.value, screenFieldX, valueY);
+     }

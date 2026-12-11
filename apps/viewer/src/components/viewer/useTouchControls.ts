@@ -13,7 +13,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlane } from '@/store';
 import { invalidateSelectionPick, markTouchSelection, selectViewportTarget } from './referenceSelection.js';
 import { focusedClashOrbitPivot, sceneAnchorOrbitPivot } from './orbitPivot.js';
-import { cameraPoseKey, createZoomSurfacePicker, type SurfacePoint } from './zoomSurface.js';
+import { cameraPoseKey, createZoomSurfacePicker, isPointInFrontOfCamera, type SurfacePoint } from './zoomSurface.js';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { pickViewportAppearanceFace, viewportFacePickError } from './appearance/face-mask/viewport-face-picker.js';
@@ -22,6 +22,7 @@ import { beginMeasurePress, canvasTouches, notePenTouches, routeMeasureTap, view
 import { placesOnTap, routeToolTap } from './toolTap.js';
 import { createCommandTouchPress } from './commandTouchPress.js';
 import { applyDragNavigation, dragNavigationFor, type DragNavigation } from './dragNavigation.js';
+import { createDragPanAnchor } from './panSurface.js';
 import { openContextMenuAt } from './contextMenuSelection.js';
 import { createTouchLongPress, HOLD_MS } from './touchLongPress.js';
 import { withinTapSlop } from './tapSlop.js';
@@ -90,6 +91,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
     const camera = renderer.getCamera();
     const touchState = touchStateRef.current;
     const pickSurface = createZoomSurfacePicker(renderer, camera, getPickOptions);
+    const panAnchor = createDragPanAnchor(camera, canvas, pickSurface);
     // The surface a pinch zooms in toward (#5547, the wheel's #5393): picked
     // once per pinch, on its first zoom-in step, at the pinch midpoint. The
     // surface step moves the camera along the ray through that point, so it
@@ -179,13 +181,12 @@ export function useTouchControls(params: UseTouchControlsParams): void {
         pressGrabs = grabs;
         longPress.begin(touchState.touches[0], { hold: !grabs });
 
-        if (drag !== 'pan') anchorOrbitPivotUnderFinger(touchState.touches[0]); // as the mouse, a pan has no pivot
+        if (drag === 'pan') panAnchor.beginClient(touchState.touches[0].clientX, touchState.touches[0].clientY);
+        else anchorOrbitPivotUnderFinger(touchState.touches[0]); // as the mouse, a pan has no pivot
       } else if (touchState.touches.length === 1) {
-        // Single touch after multi-touch - just update center for orbit
-        touchState.lastCenter = {
-          x: touchState.touches[0].clientX,
-          y: touchState.touches[0].clientY,
-        };
+        // Single touch after multi-touch - just update center for orbit/pan
+        touchState.lastCenter = { x: touchState.touches[0].clientX, y: touchState.touches[0].clientY };
+        if (drag === 'pan') panAnchor.beginClient(touchState.lastCenter.x, touchState.lastCenter.y);
       } else if (touchState.touches.length === 2) {
         const dx = touchState.touches[1].clientX - touchState.touches[0].clientX;
         const dy = touchState.touches[1].clientY - touchState.touches[0].clientY;
@@ -194,11 +195,9 @@ export function useTouchControls(params: UseTouchControlsParams): void {
           x: (touchState.touches[0].clientX + touchState.touches[1].clientX) / 2,
           y: (touchState.touches[0].clientY + touchState.touches[1].clientY) / 2,
         };
-        // Reset gesture lock for new 2-finger interaction
-        touchState.twoFingerGesture = 'none';
-        touchState.gestureDistanceAccum = 0;
-        touchState.gesturePanAccum = 0;
-        pinchSurface = null;
+        // Reset gesture lock for new 2-finger interaction and prime depth probe (#8769)
+        touchState.twoFingerGesture = 'none'; touchState.gestureDistanceAccum = 0; touchState.gesturePanAccum = 0;
+        pinchSurface = null; panAnchor.end(); panAnchor.primeClient(touchState.lastCenter.x, touchState.lastCenter.y);
       }
     };
 
@@ -219,7 +218,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
         // a nudge and its interaction frame would discard the tap's pick as stale.
         if ((!touchState.didMove && !touchState.multiTouch) || command.move(touchState.touches[0], e)) return; // or a command drag (#9092)
 
-        applyDragNavigation(camera, drag, dx, dy); // the mouse drag's move: Pan pans, Walk looks (#9042)
+        applyDragNavigation(camera, drag, dx, dy, drag === 'pan' ? panAnchor.options() : undefined); // the mouse drag's move: Pan pans, Walk looks (#9042)
         touchState.lastCenter = {
           x: touchState.touches[0].clientX,
           y: touchState.touches[0].clientY,
@@ -249,21 +248,21 @@ export function useTouchControls(params: UseTouchControlsParams): void {
           // Lock gesture after enough movement (8px threshold)
           const threshold = 8;
           if (touchState.gestureDistanceAccum > threshold || touchState.gesturePanAccum > threshold) {
-            touchState.twoFingerGesture =
-              touchState.gestureDistanceAccum > touchState.gesturePanAccum ? 'pinch' : 'pan';
+            touchState.twoFingerGesture = touchState.gestureDistanceAccum > touchState.gesturePanAccum ? 'pinch' : 'pan';
+            if (touchState.twoFingerGesture === 'pan') panAnchor.beginClient(touchState.lastCenter.x, touchState.lastCenter.y);
           }
         }
 
         // Apply only the locked gesture
         if (touchState.twoFingerGesture === 'pan') {
-          camera.pan(panDx, panDy, false);
+          camera.pan(panDx, panDy, false, panAnchor.options());
         } else if (touchState.twoFingerGesture === 'pinch') {
           const rect = canvas.getBoundingClientRect();
           const x = centerX - rect.left, y = centerY - rect.top, delta = zoomDelta * 3;
           // Only a zoom-in step (negative delta, as `Camera.zoom` reads it)
           // can pass through a surface, so only it picks.
           if (delta < 0) {
-            if (pinchSurface?.pose !== cameraPoseKey(camera)) pinchSurface = { point: pickSurface(x, y), pose: '' };
+            if (pinchSurface?.pose !== cameraPoseKey(camera) || (pinchSurface.point && !isPointInFrontOfCamera(camera, pinchSurface.point))) pinchSurface = { point: pickSurface(x, y), pose: '' };
             // The depth probe (#8769) is cheap: re-pick every step, keeping the known point on a miss.
             else if (pickSurface.live?.()) pinchSurface.point = pickSurface(x, y) ?? pinchSurface.point;
             camera.zoom(delta, false, x, y, rect.width, rect.height, false, pinchSurface.point ?? undefined);
@@ -294,7 +293,8 @@ export function useTouchControls(params: UseTouchControlsParams): void {
       // pivots under the finger (not the old pinch pivot).
       if (previousTouchCount >= 2 && touchState.touches.length === 1) {
         touchState.lastCenter = { x: touchState.touches[0].clientX, y: touchState.touches[0].clientY };
-        if (drag !== 'pan') anchorOrbitPivotUnderFinger(touchState.touches[0]);
+        if (drag === 'pan') panAnchor.beginClient(touchState.touches[0].clientX, touchState.touches[0].clientY);
+        else { panAnchor.end(); anchorOrbitPivotUnderFinger(touchState.touches[0]); }
       }
 
       // Only clear interaction when all fingers are lifted (gesture truly ended).
@@ -307,7 +307,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
 
       if (touchState.touches.length === 0) {
         camera.stopInertia();
-        pivotGesture++; // the gesture ended: a probe still in flight is moot
+        pivotGesture++; panAnchor.end(); // the gesture ended: a probe still in flight is moot
 
         // One-finger taps that didn't move and are short of a long press,
         // Either <300ms or a point-placement press before long-press (#9092, #9228).
@@ -364,7 +364,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
       }
       touchState.touches = [];
       touchState.multiTouch = false;
-      pivotGesture++;
+      pivotGesture++; panAnchor.end();
     };
 
     // Use { passive: false } to ensure preventDefault() works on mobile
@@ -384,7 +384,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
     document.addEventListener('touchmove', preventOverscroll, { passive: false });
 
     return () => {
-      disposed = true;
+      disposed = true; panAnchor.end();
       invalidateSelectionPick(canvas);
       longPress.dispose(); command.cancel();
       canvas.removeEventListener('touchstart', handleTouchStart);

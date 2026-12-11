@@ -18,13 +18,13 @@ export interface MeasureLayer {
   measureCurrent: Pt | null;
   measureResults: readonly { start: Pt; end: Pt; distance: number }[];
   measureSnapPoint: Pt | null;
-  sectionAxis: 'down' | 'front' | 'side';
-  transform: { x: number; y: number; scale: number };
+  /** Drawing metres to screen pixels: the canvas's markup mapping, sheet placement included (#13212). */
+  toScreen: (p: Pt) => Pt;
   unitDisplayOverrides: Record<string, string>;
 }
 
 export function drawMeasurements2D(ctx: CanvasRenderingContext2D, layer: MeasureLayer): void {
-  const { measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, sectionAxis, transform, unitDisplayOverrides } = layer;
+  const { measureMode, measureStart, measureCurrent, measureResults, measureSnapPoint, toScreen, unitDisplayOverrides } = layer;
   const drawMeasureLine = (
     start: { x: number; y: number },
     end: { x: number; y: number },
@@ -32,17 +32,8 @@ export function drawMeasurements2D(ctx: CanvasRenderingContext2D, layer: Measure
     color: string = '#2196F3',
     isActive: boolean = false
   ) => {
-    // Convert drawing coords to screen coords with axis-specific transforms
-    const measureScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
-    const measureScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
-    const screenStart = {
-      x: start.x * measureScaleX + transform.x,
-      y: start.y * measureScaleY + transform.y,
-    };
-    const screenEnd = {
-      x: end.x * measureScaleX + transform.x,
-      y: end.y * measureScaleY + transform.y,
-    };
+    const screenStart = toScreen(start);
+    const screenEnd = toScreen(end);
 
     // Draw line
     ctx.strokeStyle = color;
@@ -106,13 +97,7 @@ export function drawMeasurements2D(ctx: CanvasRenderingContext2D, layer: Measure
 
   // Draw snap indicator
   if (measureMode && measureSnapPoint) {
-    // Use axis-specific transforms (matching canvas rendering)
-    const snapScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
-    const snapScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
-    const screenSnap = {
-      x: measureSnapPoint.x * snapScaleX + transform.x,
-      y: measureSnapPoint.y * snapScaleY + transform.y,
-    };
+    const screenSnap = toScreen(measureSnapPoint);
 
     // Draw snap crosshair
     ctx.strokeStyle = '#4CAF50';

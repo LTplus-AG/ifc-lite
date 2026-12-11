@@ -49,12 +49,13 @@ export interface EntityIndexSink {
  * can follow a geometry worker's completion. Callers also release on stream
  * completion or shutdown: empty or failed geometry must never park metadata.
  * A deadline also releases slow streams before the parser's own handoff timeout
- * could start a redundant scan. Release is idempotent; late indexes pass through.
+ * could start a redundant scan. Use a null deadline when a File parser has not
+ * started yet and must wait for its source. Release is idempotent; late indexes pass through.
  */
 export function forwardEntityIndexTo(
   resolveSink: () => EntityIndexSink | null | undefined,
   deferUntilWorkerFinishes = false,
-  maximumWaitMs = 10_000,
+  maximumWaitMs: number | null = 10_000,
 ) {
   let ready = !deferUntilWorkerFinishes;
   let pending: Parameters<EntityIndexSink['setEntityIndex']> | undefined;
@@ -81,7 +82,7 @@ export function forwardEntityIndexTo(
     pending = undefined;
     if (args) forward(...args);
   };
-  if (deferUntilWorkerFinishes) timer = setTimeout(release, maximumWaitMs);
+  if (deferUntilWorkerFinishes && maximumWaitMs !== null) timer = setTimeout(release, maximumWaitMs);
   return Object.assign(forward, { release });
 }
 

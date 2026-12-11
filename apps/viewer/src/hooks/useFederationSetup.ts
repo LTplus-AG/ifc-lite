@@ -13,8 +13,7 @@
 
 import { trackExportCompleted } from '@/lib/analytics';
 import { useCallback } from 'react';
-import { useShallow } from 'zustand/react/shallow';
-import { useViewerStore, type FederatedModel } from '../store/index.js';
+import { useViewerStore, type ViewerState } from '../store/index.js';
 import { useIfc } from './useIfc.js';
 import { findReferenceSpatialModel } from './ingest/federationAlign.js';
 import {
@@ -47,24 +46,23 @@ export interface FederationSetupApplyResult {
   failedSlots: Array<{ name: string; reason: string }>;
 }
 
+/** Store values captured when Save is requested, including the alignment inputs. */
+export type FederationSetupSnapshot = Pick<ViewerState,
+  'models' | 'anchorModelIdOverride' | 'georefMutations' | 'modelTags' | 'modelTagAssignments'
+>;
+
 export function useFederationSetup() {
   const { addModel, realignFederation } = useIfc();
-  const { anchorModelIdOverride, setAnchorModelIdOverride } = useViewerStore(
-    useShallow((s) => ({
-      anchorModelIdOverride: s.anchorModelIdOverride,
-      setAnchorModelIdOverride: s.setAnchorModelIdOverride,
-    })),
-  );
+  const setAnchorModelIdOverride = useViewerStore((s) => s.setAnchorModelIdOverride);
 
   /** Build and download the current federation as a portable setup file. Read-only — never mutates the store. */
-  const exportFederationSetup = useCallback(async (): Promise<{ ok: true } | { ok: false; error: string }> => {
-    const state = useViewerStore.getState();
-    const models = Array.from(state.models.values()) as FederatedModel[]; // Map insertion order = load order.
+  const exportFederationSetup = useCallback(async (state: FederationSetupSnapshot): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const models = Array.from(state.models.values()); // Map insertion order = load order.
     if (models.length === 0) {
       return { ok: false, error: 'No models loaded — nothing to save.' };
     }
-    const reference = findReferenceSpatialModel();
-    const anchorModelId = reference?.modelId ?? anchorModelIdOverride ?? null;
+    const reference = findReferenceSpatialModel(state);
+    const anchorModelId = reference?.modelId ?? state.anchorModelIdOverride ?? null;
 
     const setup = await buildFederationSetupFile(models, anchorModelId, state);
     const json = serializeFederationSetupFile(setup);
@@ -74,7 +72,7 @@ export function useFederationSetup() {
     downloadFile(json, `${sanitizeFilename(stem, { fallback: 'federation' })}.federation.json`, 'application/json;charset=utf-8;');
     trackExportCompleted({ format: 'json', surface: 'federation_panel' });
     return { ok: true };
-  }, [anchorModelIdOverride]);
+  }, []);
 
   /** Match saved slots to freshly-picked local files, without applying anything yet (for the review step). */
   const matchFederationSetup = useCallback(

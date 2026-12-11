@@ -36,11 +36,20 @@ function mockDevice() {
 }
 
 describe('RasterResolve tone mapping and exposure (#12435)', () => {
-  it('keeps none + 0 EV as an exact passthrough and scales with exposureEv', () => {
-    assert.equal(typeof rasterResolve.resolveToneMapRgb, 'function');
-    assert.deepEqual(rasterResolve.resolveToneMapRgb(0.25, 0.5, 0.75, 'none', 0), [0.25, 0.5, 0.75]);
-    assert.deepEqual(rasterResolve.resolveToneMapRgb(0.25, 0.5, 0.75, 'none', 1), [0.5, 1.0, 1.5]);
-    assert.deepEqual(rasterResolve.resolveToneMapRgb(0.5, 1.0, 2.0, 'none', -1), [0.25, 0.5, 1.0]);
+  it('matches display-encoded swatches for all curves and exposures (#13207)', () => {
+    const references = {
+      none: [[49, 137, 251, 254], [71, 188, 253, 255]],
+      aces: [[40, 165, 245, 255], [71, 206, 252, 255]],
+      agx: [[52, 143, 224, 248], [79, 174, 239, 254]],
+    };
+    for (const mode of ['none', 'aces', 'agx'] as const) {
+      for (const [ev, expected] of references[mode].entries()) {
+        for (const [index, linear] of [0.03125, 0.25, 2, 8].entries()) {
+          const rgb = rasterResolve.resolveToneMapRgb(linear, linear, linear, mode, ev);
+          assert.ok(rgb.every((v) => Math.abs(v * 255 - expected[index]) <= 2), `${mode} at ${ev} EV, linear ${linear}: ${rgb}`);
+        }
+      }
+    }
   });
 
   it('compresses HDR highlights monotonically into [0, 1] for both ACES and AgX', () => {

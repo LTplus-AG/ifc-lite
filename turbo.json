@@ -15,6 +15,7 @@
     "tsconfig.packages.json",
     "tsconfig.tests.base.json",
     "scripts/typecheck-tests.mjs",
+    "scripts/tsc7.mjs",
     "scripts/lib/is-main-entry.mjs",
     "scripts/*worker-urls.*",
     "scripts/lib/shipped-target.*",
@@ -63,7 +64,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "pkg/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-semantic/**", "pkg-core/**"],
+      "outputs": ["dist/**", "pkg/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-ifcx-param/**", "pkg-semantic/**", "pkg-render-optics/**", "pkg-core/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "src/**",

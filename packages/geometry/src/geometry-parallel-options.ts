@@ -27,10 +27,12 @@ export interface ProcessParallelOptions {
     typeStrings?: string[],
   ) => void;
   /**
-   * Optional browser `File` backing for zero-whole-file-SAB out-of-core ingest
-   * (>= 200 MiB). When provided alongside an empty `buffer`, shard workers read
-   * 16 MiB chunks directly from `file`, deflate 64 KiB blocks into one shared
-   * compressed SAB, and fire `onBlockedSource` before sparse pre-pass begins.
+   * Internal pool input for out-of-core ingest. Supply a browser `File` alongside
+   * an empty `buffer`. Out-of-core File sharding requires an eligible file of
+   * at least 10 MiB, shard scanning enabled, and two or more workers. Workers read
+   * 16 MiB chunks directly from `file` and assemble 64 KiB blocks in a shared SAB.
+   * Each block is raw LZ4 (`storedMask = 2`) or stored verbatim (`storedMask = 1`)
+   * if compression does not shrink it. `onBlockedSource` fires before the sparse pre-pass.
    */
   file?: File;
   /**
@@ -53,6 +55,8 @@ export interface ProcessParallelOptions {
    * all geometry on the flat path or its opaque repeated occurrences are dropped.
    */
   enableInstancing?: boolean;
+  /** Emit compact `IFGP` binary GPU parametric descriptors for standalone extrusions & sweeps (off by default). */
+  gpuParametric?: boolean;
   /**
    * Encode eligible flat meshes as compact GPU records in the workers, at this
    * cell size in metres (`COMPACT_CELL_METRES`; see compact-geometry.ts). Such a
@@ -71,10 +75,10 @@ export interface ProcessParallelOptions {
    *  apply, or the outcome once the prepass columns reach the workers. Silent for a load with instancing off. */
   onGlobalInstancingDecision?: (applies: boolean) => void;
   /**
-   * Out-of-core ingest for this load (`geometry-parallel-sparse.ts`), as the host decided it (a staged rollout);
-   * unset, the explicit global or URL param (`?perf.ooc`). A `file` source is the exception: unset, it runs out of
-   * core (a `File` input exists to avoid one whole-file buffer) unless that param is explicitly off (`perf.ooc=0`),
-   * which reads it whole. The pool decides once per load.
+   * Host override for out-of-core ingest. The pool checks this option first, then
+   * `globalThis.__IFC_LITE_OOC`, then `?perf.ooc`. With all three unset, contiguous
+   * input defaults off and eligible `File` input defaults on. A global false
+   * value opts a `File` out even when the URL parameter is absent.
    */
   outOfCore?: boolean;
   /** Hears whether this load's pool meshed out of core (the host's telemetry arm): `false` at the start when it does

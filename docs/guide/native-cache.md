@@ -1,6 +1,6 @@
 # Native Cache Builder
 
-`ifc-build-cache` builds the binary `.ifclite` cache of an IFC file natively, outside the browser, in the format `@ifc-lite/cache` reads (format v29). A server, a build step or a function can prepare the cache once, and a browser then only downloads and reads it with `BinaryCacheReader` instead of parsing and tessellating the model itself.
+`ifc-build-cache` builds the binary `.ifclite` cache of an IFC file natively, outside the browser, in the format `@ifc-lite/cache` reads (format v30). A server, a build step or a function can prepare the cache once, and a browser then only downloads and reads it with `BinaryCacheReader` instead of parsing and tessellating the model itself.
 
 The format is specified in [`packages/cache/SPEC.md`](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/cache/SPEC.md). The native writer lives in the `rust/cache` crate (`ifc-lite-cache`) and runs the canonical Rust processing pipeline (`ifc-lite-processing`); it adds no ingest or geometry of its own.
 

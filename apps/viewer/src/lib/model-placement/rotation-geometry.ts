@@ -96,31 +96,68 @@ function growByWorldBox(bounds: { min: number[]; max: number[] }, box: EntityWor
   }
 }
 
+/**
+ * Horizontal stored-coordinate magnitude past which a bake moves a mesh's
+ * horizontal centre out of its f32 `positions` and into its f64 `origin`. The
+ * same 1 km as the Rust `LARGE_COORD_THRESHOLD_METERS` past which the IFC
+ * load applies an RTC shift; below it one f32 step is at most about 0.06 mm.
+ */
+const FAR_POSITION_M = 1000;
+
+/** Horizontal bounds centre of `positions`, or null when every finite x and z
+ * stays within {@link FAR_POSITION_M} and the stored values are fine as they are. */
+function farHorizontalCentre(positions: Float32Array): [number, number] | null {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i], z = positions[i + 2];
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  if (!Number.isFinite(minX)) return null;
+  if (Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minZ), Math.abs(maxZ)) <= FAR_POSITION_M) return null;
+  return [(minX + maxX) / 2, (minZ + maxZ) / 2];
+}
+
 function rotateMesh(mesh: MeshData, yaw: Yaw, boxYaw: Yaw, bounds: { min: number[]; max: number[] }): void {
   const origin = mesh.origin;
+  const positions = mesh.positions;
+  // Rewriting a vertex rounds it to f32 at its own magnitude. Far from the
+  // render-frame zero that step is centimetres (about 3 cm at 500 km), and each
+  // turned corner rounds a different way, so the element comes back distorted
+  // and a thin one can collapse. A mesh whose stored x or z is that large (no `origin`, as
+  // IFCX and other absolute-coordinate loads arrive, or an origin that does
+  // not carry the distance) first has its horizontal centre moved into the f64
+  // origin; the vertices then turn as small vectors. `restore` deletes an
+  // origin the pristine mesh did not have, so a zero angle still writes back
+  // the original bytes.
+  const centre = farHorizontalCentre(positions);
+  const framed = origin !== undefined || centre !== null;
+  const cx = centre ? centre[0] : 0, cz = centre ? centre[1] : 0;
   // With a per-element local frame the ORIGIN carries the pivot and the vertices
   // rotate about zero as plain vectors. Folding the pivot into the local frame
   // instead (what the per-entity path does) would write pivot-sized values into
   // f32 vertex coordinates — fine for one element, ruinous for a whole model at
   // georeferenced distance, which is the case this feature exists for.
   let ox = 0, oz = 0;
-  if (origin) {
-    const dx = origin[0] - yaw.px, dz = origin[2] - yaw.pz;
+  const oy = origin ? origin[1] : 0;
+  if (framed) {
+    const dx = (origin ? origin[0] : 0) + cx - yaw.px, dz = (origin ? origin[2] : 0) + cz - yaw.pz;
     ox = yaw.px + dx * yaw.cos + dz * yaw.sin;
     oz = yaw.pz - dx * yaw.sin + dz * yaw.cos;
-    mesh.origin = [ox, origin[1], oz];
+    mesh.origin = [ox, oy, oz];
   }
-  const positions = mesh.positions;
-  // No origin means the positions are already absolute world coords, so they
-  // rotate about the pivot themselves.
-  const px = origin ? 0 : yaw.px, pz = origin ? 0 : yaw.pz;
+  // Without a frame the positions are absolute world coords, so they rotate
+  // about the pivot themselves; with one, about the frame's (re-centred) zero.
+  const px = framed ? cx : yaw.px, pz = framed ? cz : yaw.pz;
+  const qx = framed ? 0 : yaw.px, qz = framed ? 0 : yaw.pz;
   for (let i = 0; i < positions.length; i += 3) {
     const dx = positions[i] - px, dz = positions[i + 2] - pz;
-    positions[i] = px + dx * yaw.cos + dz * yaw.sin;
-    positions[i + 2] = pz - dx * yaw.sin + dz * yaw.cos;
+    positions[i] = qx + dx * yaw.cos + dz * yaw.sin;
+    positions[i + 2] = qz - dx * yaw.sin + dz * yaw.cos;
     // Measure the WORLD box from the stored f32, so it bounds the geometry as
     // it now exists rather than the arithmetic that produced it.
-    const wx = positions[i] + ox, wy = positions[i + 1] + (origin ? origin[1] : 0), wz = positions[i + 2] + oz;
+    const wx = positions[i] + ox, wy = positions[i + 1] + oy, wz = positions[i + 2] + oz;
     if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) continue;
     bounds.min[0] = Math.min(bounds.min[0], wx); bounds.max[0] = Math.max(bounds.max[0], wx);
     bounds.min[1] = Math.min(bounds.min[1], wy); bounds.max[1] = Math.max(bounds.max[1], wy);

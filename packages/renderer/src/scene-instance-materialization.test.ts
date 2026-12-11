@@ -76,4 +76,74 @@ describe('materializeShardOccurrences', () => {
   it('limits work to the wanted entities', () => {
     assert.deepEqual(materializeShardOccurrences(shard(), 0, 'k', (id) => id === 12).map((m) => m.expressId), [12]);
   });
+
+  it('iterateInstancedPieces yields template-local geometry and transforms without copying arrays (#12881)', () => {
+    const scene = new Scene();
+    const s = shard();
+    scene.addInstancedShard(device(), s, 3);
+    assert.equal(typeof scene.iterateInstancedPieces, 'function');
+    const first = Array.from(scene.iterateInstancedPieces());
+    const second = Array.from(scene.iterateInstancedPieces());
+    assert.equal(first.length, 2);
+    assert.equal(second.length, 2);
+    // Repeated walks reuse the exact template typed arrays — zero world-space array copies.
+    for (let i = 0; i < first.length; i++) {
+      assert.equal(first[i].positions, second[i].positions);
+      assert.equal(first[i].normals, second[i].normals);
+      assert.equal(first[i].indices, second[i].indices);
+    }
+    // Transforming template-local vertices by linear + origin matches getInstancedMeshDataPieces.
+    const materialized = [11, 12].flatMap((id) => scene.getInstancedMeshDataPieces(id) ?? []);
+    assert.equal(first.length, materialized.length);
+    for (let idx = 0; idx < first.length; idx++) {
+      const piece = first[idx];
+      const mat = materialized[idx];
+      assert.equal(piece.expressId, mat.expressId);
+      assert.equal(piece.modelIndex, mat.modelIndex);
+      assert.deepEqual(piece.origin, mat.origin);
+      assert.deepEqual(piece.color, mat.color);
+      assert.equal(piece.geometryItemId, mat.geometryItemId);
+      const [m0, m1, m2, m4, m5, m6, m8, m9, m10] = piece.linear;
+      for (let k = 0; k < piece.positions.length; k += 3) {
+        const x = piece.positions[k], y = piece.positions[k + 1], z = piece.positions[k + 2];
+        assert.ok(Math.abs((m0 * x + m4 * y + m8 * z) - mat.positions[k]) < 1e-5);
+        assert.ok(Math.abs((m1 * x + m5 * y + m9 * z) - mat.positions[k + 1]) < 1e-5);
+        assert.ok(Math.abs((m2 * x + m6 * y + m10 * z) - mat.positions[k + 2]) < 1e-5);
+      }
+    }
+    // f64 canonical anchor precision survives on the rotated far-translated occurrence.
+    for (const v of first[0].origin.slice(0, 2)) assert.notEqual(v, Math.fround(v));
+  });
+
+  it('getInstancedClashSnapshot exposes live templates/entityMap without copying and empties after releaseGeometryData', () => {
+    const scene = new Scene();
+    scene.addInstancedShard(device(), shard(), 3);
+    const snap = scene.getInstancedClashSnapshot();
+    assert.equal(snap.entityMap.size, 2);
+    assert.equal(snap.isSuppressed(11), false);
+    const occ11 = snap.entityMap.get(11);
+    assert.ok(occ11 && occ11.length === 1);
+    const tpl = snap.templates[occ11[0].templateIndex];
+    assert.ok(tpl && tpl.positions.length === 9 && tpl.indices.length === 3);
+    assert.equal(tpl.modelIndex, 3);
+    // Repeated reads share the exact template buffer references (zero copies).
+    assert.equal(scene.getInstancedClashSnapshot().templates[occ11[0].templateIndex]?.positions, tpl.positions);
+
+    // Clearing and loading a fresh shard resets both containers in place so a
+    // retained snapshot never mixes old-model templates with new occurrences.
+    scene.clear();
+    assert.equal(snap.templates.length, 0);
+    assert.equal(snap.entityMap.size, 0);
+    const secondShard = shard();
+    secondShard.instances[0].entityId = 99;
+    scene.addInstancedShard(device(), secondShard, 7);
+    const occ99 = snap.entityMap.get(99);
+    assert.ok(occ99 && occ99.length === 1);
+    assert.equal(snap.templates[occ99[0].templateIndex]?.modelIndex, 7);
+
+    scene.releaseGeometryData();
+    const afterRelease = scene.getInstancedClashSnapshot();
+    assert.equal(afterRelease.templates.length, 0);
+    assert.equal(afterRelease.entityMap.size, 0);
+  });
 });

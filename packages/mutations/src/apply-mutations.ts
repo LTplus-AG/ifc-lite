@@ -28,6 +28,9 @@ export interface MutationApplyTarget {
     propName: string,
     newValue: PropertyValue,
     valueType?: PropertyValueType,
+    unit?: string,
+    skipHistory?: boolean,
+    dataType?: string,
   ): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string): unknown;
   deletePropertySet(entityId: number, psetName: string): unknown;
@@ -59,7 +62,7 @@ export interface MutationApplyTarget {
   createPropertySet(
     entityId: number,
     psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string }>,
+    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
   ): unknown;
   deleteEntity(expressId: number): unknown;
 }
@@ -138,13 +141,26 @@ export function applyMutationsBatch(
       case 'CREATE_PROPERTY':
       case 'UPDATE_PROPERTY':
         if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
-          target.setProperty(
-            mutation.entityId,
-            mutation.psetName,
-            mutation.propName,
-            mutation.newValue,
-            mutation.valueType
-          );
+          if (mutation.dataType !== undefined) {
+            target.setProperty(
+              mutation.entityId,
+              mutation.psetName,
+              mutation.propName,
+              mutation.newValue,
+              mutation.valueType,
+              undefined,
+              false,
+              mutation.dataType,
+            );
+          } else {
+            target.setProperty(
+              mutation.entityId,
+              mutation.psetName,
+              mutation.propName,
+              mutation.newValue,
+              mutation.valueType
+            );
+          }
         }
         break;
 
@@ -265,7 +281,7 @@ export function applyMutationsBatch(
           target.createPropertySet(
             mutation.entityId,
             mutation.psetName,
-            mutation.newValue as unknown as Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string }>,
+            mutation.newValue as unknown as Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
           );
         }
         break;

@@ -38,6 +38,10 @@ vi.mock('@ifc-lite/wasm', () => ({
   IfcAPI: wasm.MockIfcAPI,
 }));
 
+vi.mock('./worker-sparse-prepass.js', () => {
+  throw new Error('Failed to fetch dynamically imported module');
+});
+
 let originalSelf: unknown;
 let originalPostMessage: unknown;
 let importCounter = 0;
@@ -95,4 +99,16 @@ it('#11478: a fresh sparse API restores its arena without replaying a cached fil
   expect(wasm.created).toHaveLength(2);
   expect(wasm.created[1].sparsePreambleBytes).toBe(3);
   expect(wasm.created[1].sourceBytes).toBeUndefined();
+});
+
+it('#13010: a missing sparse pre-pass chunk requests a whole-file restart', async () => {
+  const postMessage = vi.fn();
+  globalThis.postMessage = postMessage;
+  await send({ type: 'init', wasmModule: {} as WebAssembly.Module });
+  await send({ type: 'prepass-streaming-sparse' });
+  await vi.waitFor(() => expect(postMessage).toHaveBeenCalledWith({
+    type: 'prepass-stream',
+    event: { type: 'sparse-facts', unsupported: expect.stringContaining('sparse pre-pass module unavailable') },
+  }));
+  expect(postMessage.mock.calls.map(([message]) => message.type)).not.toContain('error');
 });

@@ -21,6 +21,7 @@ import assert from 'node:assert';
 import { Scene } from './scene.js';
 import { DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
+import type { RenderPipeline } from './pipeline.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage = {
   MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16,
@@ -161,25 +162,75 @@ describe('setInstancedGhosting (#2606)', () => {
     assert.deepEqual(alphasSince(writes, mark), [GHOST, GHOST]);
   });
 
-  it('keeps a colour override\'s RGB while ghosting it', () => {
-    const { scene, writes } = sceneWith([1, 2]);
+  it('keeps an occurrence with a deliberate colour override solid, as the flat path does (#13209)', () => {
+    const { scene, writes } = sceneWith([1, 2, 3]);
     scene.setInstancedColorOverrides(new Map([[2, [1, 0, 0, 1] as const]]));
     const mark = writes.length;
 
     scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
 
+    assert.deepEqual(alphasSince(writes, mark), [GHOST], 'only entity 3 fades; entity 2 keeps its solid override');
+  });
+
+  it('decides from its own copy of the colour overrides, as the flat path does (#13209)', () => {
+    // A caller can mutate a tint tuple after handing it over (#5490). The flat
+    // path keeps a copy, so the instanced ghost decision has to read one too.
+    const { scene, device, writes } = sceneWith([1, 2]);
+    const tint: [number, number, number, number] = [1, 0, 0, 1];
+    scene.setColorOverrides(new Map([[2, tint]]), device, {} as RenderPipeline);
+    tint[3] = 0.15; // would turn it ghost-tier, and fade it, if the caller's tuple were read
+    const mark = writes.length;
+
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+
+    assert.deepEqual(alphasSince(writes, mark), []);
+  });
+
+  it('fades an occurrence once its deliberate override is dropped (#13209)', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedColorOverrides(new Map([[2, [1, 0, 0, 1] as const]]));
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+
+    scene.setInstancedColorOverrides(null);
+    const mark = writes.length;
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+
+    const last = writes.slice(mark).filter((w) => w.data.length === 4).at(-1);
+    assert.deepEqual(last?.data, [F32(0.4), F32(0.5), F32(0.6), GHOST], 'its own colour at the ghost alpha');
+  });
+
+  it('fades an occurrence whose colour override is ghost-tier, in its own colour', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedColorOverrides(new Map([[2, [0.6, 0.6, 0.6, 0.15] as const]]));
+    const mark = writes.length;
+
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+
     const faded = writes.slice(mark).filter((w) => w.data.length === 4).at(-1);
-    assert.deepEqual(faded?.data.slice(0, 3), [1, 0, 0], 'the lens tint survives the fade');
-    assert.equal(faded?.data[3], GHOST);
+    assert.deepEqual(faded?.data, [F32(0.4), F32(0.5), F32(0.6), GHOST]);
+  });
+
+  it('un-fades an occurrence when a deliberate override lands while ghosted (#13209)', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+
+    scene.setInstancedColorOverrides(new Map([[2, [1, 0, 0, 1] as const]]));
+    const mark = writes.length;
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA); // next frame
+
+    const last = writes.slice(mark).filter((w) => w.data.length === 4).at(-1);
+    assert.deepEqual(last?.data, [1, 0, 0, 1]);
+    assert.equal(scene.hasTransparentInstances(), false);
   });
 
   it('keeps the fade when an override is DROPPED while ghosted', () => {
     // The composition seam's other direction, and the one that reintroduced the
     // bug: dropping an override restores full alpha, and the ghost set has not
     // changed — so without a dirty flag the per-frame call early-returns and the
-    // occurrence sits solid inside an otherwise ghosted model, forever.
+    // occurrence sits solid inside an otherwise ghosted model, forever. A
+    // ghost-tier override, since a deliberate one is not ghosted at all (#13209).
     const { scene, writes } = sceneWith([1, 2]);
-    scene.setInstancedColorOverrides(new Map([[2, [1, 0, 0, 1] as const]]));
+    scene.setInstancedColorOverrides(new Map([[2, [0.6, 0.6, 0.6, 0.15] as const]]));
     scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
 
     scene.setInstancedColorOverrides(null);
@@ -220,12 +271,57 @@ describe('setInstancedGhosting (#2606)', () => {
   it('restores to the override, not the original colour, when X-Ray clears', () => {
     const { scene, writes } = sceneWith([1, 2]);
     scene.setInstancedColorOverrides(new Map([[2, [1, 0, 0, 1] as const]]));
-    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA);
+    // A user fade is what still fades a deliberate override under X-Ray (#13209).
+    scene.setInstancedGhosting(new Set([1]), null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.5]]));
     const mark = writes.length;
 
-    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA);
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, null);
 
     const restored = writes.slice(mark).filter((w) => w.data.length === 4).at(-1);
     assert.deepEqual(restored?.data, [1, 0, 0, 1], 'the lens tint must not be lost');
+  });
+});
+
+describe('setInstancedGhosting with per-element alphas (#13179)', () => {
+  it('fades an overridden occurrence to its own alpha, with no X-Ray, and reports it translucent', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    const mark = writes.length;
+
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.3]]));
+
+    assert.deepEqual(alphasSince(writes, mark), [F32(0.3)]);
+    assert.equal(scene.hasTransparentInstances(), true);
+  });
+
+  it('restores the occurrence when its override is dropped', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.3]]));
+    const mark = writes.length;
+
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map());
+
+    assert.deepEqual(alphasSince(writes, mark), [1]);
+    assert.equal(scene.hasTransparentInstances(), false);
+  });
+
+  it('keeps a lens tint and takes the override alpha', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedColorOverrides(new Map([[2, [1, 0, 0, 1] as const]]));
+    const mark = writes.length;
+
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.5]]));
+
+    assert.deepEqual(writes.slice(mark).filter((w) => w.data.length === 4).at(-1)?.data, [1, 0, 0, 0.5]);
+  });
+
+  it('drops a ghost-tier lens colour for the original one, as the flat path does (#13179)', () => {
+    const { scene, writes } = sceneWith([1, 2]);
+    scene.setInstancedGhosting(null, null, DEFAULT_GHOST_ALPHA, new Map([[2, 0.5]]));
+    const mark = writes.length;
+
+    scene.setInstancedColorOverrides(new Map([[2, [0.6, 0.6, 0.6, 0.15] as const]]));
+
+    const last = writes.slice(mark).filter((w) => w.data.length === 4).at(-1)?.data;
+    assert.deepEqual(last, [F32(0.4), F32(0.5), F32(0.6), 0.5], 'the original colour at the fade, not the ghost-tier grey');
   });
 });

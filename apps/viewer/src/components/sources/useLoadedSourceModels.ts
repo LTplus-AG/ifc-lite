@@ -7,7 +7,7 @@ import type { SourceFile } from '@ifc-lite/plugin-api';
 import { useIfc } from '@/hooks/useIfc';
 import { toast } from '@/components/ui/toast';
 import { syncSourceModel } from '@/lib/sources/syncSourceModel';
-import { useSourceHost } from '@/services/sources/SourceHostProvider';
+import { useSourceHost } from '@/services/sources/source-host-context';
 import { useViewerStore } from '@/store';
 import type { SourceDownloadState } from '@/lib/sources/downloadProgress';
 import { useSourceSyncProgress } from './SourceDownloadStatus';

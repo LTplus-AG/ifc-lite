@@ -154,7 +154,6 @@ test('CI redesign step 5: the CSG accept gates are JUDGED, not exempt, and advis
   // runs the full suites, and the viewer status reporter posts a separate verdict.
   assert.deepEqual(Object.keys(UNJUDGED_BY_DESIGN), [
     'node-tests-selected', 'viewer-tests-selected', 'viewer-e2e-selected', 'viewer-shards-status', 'native-adapter-reuse-dry', 'native-adapter-reuse-shadow',
-    'typecheck-native',
   ]);
 });
 

@@ -24,7 +24,6 @@ const CLASS_MATERIAL_DEF_REPR = 6, CLASS_REL_ASSOCIATES_MATERIAL = 7, CLASS_REL_
 const CLASS_REL_FILLS = 9, CLASS_REL_AGGREGATES = 10, CLASS_MAPPED_ITEM = 11;
 const CLASS_REL_DEFINES_BY_TYPE = 12, CLASS_MATERIAL_LAYER_SET = 13;
 const CLASS_FLAG_TYPE_CANDIDATE = 0x40, CLASS_FLAG_GEOMETRY_JOB = 0x80;
-// Stage 1 grows RTC candidates to at most MAX_RTC_CANDIDATES, then refuses (each pass re-decodes the whole list).
 const FIRST_WAVE_JOBS = 1024, INITIAL_RTC_SAMPLE_COUNT = 64, RTC_BATCH_STEP = 128, MAX_STAGE_RETRIES = 16, MAX_RTC_CANDIDATES = 8192;
 const MAX_SPARSE_HEADER_BYTES = 2 * 1024 * 1024, MAX_STAGE1_CLOSURE_BYTES = 32 * 1024 * 1024;
 
@@ -174,8 +173,8 @@ export function runSparsePrepass(
       case CLASS_REL_DEFINES_BY_TYPE: definesByTypeIds.push(id); break;
       case CLASS_MATERIAL_LAYER_SET: hasLayerSet = true; break;
     }
-    if (code === 0) {
-      if ((cls & CLASS_FLAG_GEOMETRY_JOB) !== 0 && !isDisabledType[ti]) geomJobRows.push(i);
+    if (code === 0 && !isDisabledType[ti]) {
+      if ((cls & CLASS_FLAG_GEOMETRY_JOB) !== 0) geomJobRows.push(i);
       if (!skipTypeGeometry && (cls & CLASS_FLAG_TYPE_CANDIDATE) !== 0) typeCandidateIds.push(id);
     }
   }
@@ -277,7 +276,8 @@ export function runSparsePrepass(
       if (handleMisses(metaResult.misses, missAttempts < MAX_STAGE_RETRIES, true)) { missAttempts++; continue; }
       if (metaResult.misses.length > 0) { emitRefusal('sparse pre-pass Stage 1 exceeded retry budget'); return; }
       if (!metaResult.rtcResolved && rtcCandidates.length >= MAX_RTC_CANDIDATES && expandRtcCandidates(0)) { emitRefusal('sparse pre-pass RTC sample budget exhausted'); return; }
-      if (!metaResult.rtcResolved && expandRtcCandidates(RTC_BATCH_STEP)) {
+      const nextBatch = Math.min(RTC_BATCH_STEP, MAX_RTC_CANDIDATES - rtcCandidates.length);
+      if (!metaResult.rtcResolved && nextBatch > 0 && expandRtcCandidates(nextBatch)) {
         rtcCandidatesArr = u32From(rtcCandidates); missAttempts = 0; continue;
       }
       if (metaResult.rtcSampleCount === 0 && !allowPlacementFallback) {

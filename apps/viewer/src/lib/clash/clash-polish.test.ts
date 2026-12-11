@@ -17,10 +17,10 @@ import { CLASH_COLOR_A } from './clash-colors';
 import { createClashDetection } from './clash-native-detection';
 import { createClashFocus } from './clash-native-focus';
 import { findDuplicateCandidatesF64 } from './clash-dup-sweep';
-import { computeMeshSignature, sameShape } from './clash-duplicates-worker';
+import { coincidentObjects, computeMeshSignature, sameShape } from './clash-duplicates-worker';
 import { clashElementCache } from './element-cache';
 import { resolveClashElementOnDemand } from './clash-focus-resolve';
-import { prepareClashPublishAsync } from './clash-publish-prep';
+import { mergeSortAsync, prepareClashPublishAsync } from './clash-publish-prep';
 import { typePairExclusion } from './exclusions';
 
 function makeClash(i: number, kind = i): Clash {
@@ -48,7 +48,7 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     useViewerStore.getState().clearClashExclusions(); useViewerStore.setState({ pendingColorUpdates: null });
   });
 
-  it('findDuplicateCandidatesF64 matches findDuplicates pairs on touching, NaN, and multi-part inputs', () => {
+  it('findDuplicateCandidatesF64 matches findDuplicates pairs on touching, NaN, and multi-part inputs', async () => {
     const boxes: Array<{ min: [number, number, number]; max: [number, number, number]; ref: number }> = [
       { min: [0, 0, 0], max: [1, 1, 1], ref: 10 },
       { min: [0.0005, 0, 0], max: [1.0005, 1, 1], ref: 11 }, // exact duplicate (< 1 mm)
@@ -67,13 +67,17 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     const aabbs = new Float64Array(boxes.length * 6), objIds = new Uint32Array(boxes.length);
     for (let i = 0; i < boxes.length; i += 1) { aabbs.set([...boxes[i].min, ...boxes[i].max], i * 6); objIds[i] = boxes[i].ref; }
     const packed = findDuplicateCandidatesF64(aabbs, objIds, 0.01, 0.001, false, 0.9, 0.99);
-    const gotRefs = new Set<string>();
+    const gotRefs = new Set<string>(), flags = new Map<string, number>();
     for (let k = 0; k < packed.length; k += 3) {
+      flags.set(`${packed[k]}:${packed[k + 1]}`, packed[k + 2]);
       const ra = boxes[packed[k]].ref, rb = boxes[packed[k + 1]].ref;
       gotRefs.add(`${Math.min(ra, rb)}:${Math.max(ra, rb)}`);
     }
     const expRefs = new Set(expected.clashes.map((c) => `${Math.min(c.a.ref, c.b.ref)}:${Math.max(c.a.ref, c.b.ref)}`));
     assert.deepEqual(gotRefs, expRefs);
+    assert.equal(flags.get('0:1'), 1);
+    assert.equal(flags.get('0:2'), 0);
+    assert.deepEqual(await coincidentObjects(packed, objIds), new Set([10, 11]));
 
     // Shape-signature parity with `shape-signature.ts`: NaN/Infinity fail closed, small areas/volumes
     // aren't gated by 1e-6 cutoffs, and an unreferenced NaN vertex 0 never poisons valid triangles.
@@ -82,7 +86,7 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     assert.equal(sameShape({ area: Infinity, volume: 1 }, { area: Infinity, volume: 1 }), false);
     assert.equal(sameShape({ area: 1e-8, volume: 0 }, { area: 1e-8, volume: 0 }), true);
     assert.equal(sameShape({ area: 1e-3, volume: 5e-7 }, { area: 1e-3, volume: 0 }), false);
-    const sig = computeMeshSignature(new Float32Array([NaN, NaN, NaN, 0, 0, 0, 2, 0, 0, 0, 2, 0]), new Uint32Array([1, 2, 3]));
+    const sig = await computeMeshSignature(new Float32Array([NaN, NaN, NaN, 0, 0, 0, 2, 0, 0, 0, 2, 0]), new Uint32Array([1, 2, 3]));
     assert.equal(sig.area, 2);
     assert.equal(sig.volume, 0);
   });
@@ -120,6 +124,28 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     const stalePrep = await prepareClashPublishAsync(raw, useViewerStore.getState().clashExclusions, 1.5, 'severity');
     useViewerStore.getState().setClashResult(raw, stalePrep);
     assert.notStrictEqual(useViewerStore.getState().clashGroups, stalePrep.clashGroups);
+  });
+
+  it('preserves large connected group metadata and cancels candidate scans and late merges (#13286)', async () => {
+    const clashes = Array.from({ length: 10001 }, (_, i): Clash => ({
+      ...makeClash(i, 3), id: `墙-🚧-${10001 - i}`, point: [i, 0, 0],
+    }));
+    const raw = { clashes, summary: summarizeClashes(clashes), rulesRun: [], settings: { tolerance: 0.002, excludeVoidsAndHosts: true } };
+    const prep = await prepareClashPublishAsync(raw, [], 1.5, 'severity');
+    assert.equal(prep.clashGroups?.[0].members.length, clashes.length);
+    assert.deepEqual(prep.clashGroups, deriveGroups({ clashGroups: null, clashGroupsKind: null }, raw, [], 1.5, true).clashGroups);
+    const tied = clashes.slice(0, 4097);
+    assert.deepEqual(await mergeSortAsync(tied, () => 0), tied);
+    const scan = new AbortController(), merge = new AbortController();
+    const triples = new Uint32Array(300_000 * 3);
+    for (let i = 0; i < triples.length; i += 3) triples.set([0, 1, 1], i);
+    const pending = coincidentObjects(triples, new Uint32Array([10, 11]), scan.signal);
+    scan.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+    await assert.rejects(mergeSortAsync(Array.from({ length: 8192 }, (_, i) => i), (a, b) => {
+      if (a === 0 && b === 4096) merge.abort(); // first comparison of the final merge
+      return a - b;
+    }, merge.signal), { name: 'AbortError' });
   });
 
   it('cancels a dense grid before the next outer slice (#13286)', async t => {

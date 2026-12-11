@@ -5,7 +5,7 @@
 /** Time-slice filtering, clustering and sorting before the atomic store commit. */
 import {
   CLASH_RULE_PRESETS, DISCIPLINES, SEVERITY_RANK, groupClashes, penetrationDepth,
-  type AABB, type Clash, type ClashGroup, type ClashResult, type ClashSeverity, type ClashSortBy, type ClashSummary, type Vec3,
+  type Clash, type ClashGroup, type ClashResult, type ClashSeverity, type ClashSortBy, type ClashSummary, type Vec3,
 } from '@ifc-lite/clash';
 import { exclusionMatches, type ClashExclusionRule } from '@/lib/clash/exclusions';
 import { cachePresortedClashes, type PrecomputedClashProjection } from '@/store/slices/clash-result-projection';
@@ -20,23 +20,11 @@ const distSq3 = (a: Vec3, b: Vec3): number => {
   return dx * dx + dy * dy + dz * dz;
 };
 
-async function maybeYield(sliceStart: number, signal?: AbortSignal): Promise<number> {
-  if (performance.now() - sliceStart < SLICE_MS) return sliceStart;
+export async function maybeYield(sliceStart: number, signal?: AbortSignal): Promise<number> {
+  if (!signal?.aborted && performance.now() - sliceStart < SLICE_MS) return sliceStart;
   await yieldSlice();
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   return performance.now();
-}
-
-function fnv1a(input: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    const code = input.charCodeAt(i);
-    hash ^= code & 0xff;
-    hash = (hash + ((hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24))) >>> 0;
-    hash ^= (code >>> 8) & 0xff;
-    hash = (hash + ((hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24))) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
 }
 
 function disciplineForRule(rule: string): string | undefined {
@@ -47,48 +35,47 @@ function disciplineForRule(rule: string): string | undefined {
   return undefined;
 }
 
-function makeClusterGroup(members: Clash[], title: string, discipline: string | undefined): ClashGroup {
-  let bounds: AABB = members[0].bounds;
-  let px = members[0].point[0], py = members[0].point[1], pz = members[0].point[2];
-  let best: ClashSeverity = members[0].severity;
-  let sig = members[0].id;
-  if (members.length > 1) {
-    let min0 = bounds.min[0], min1 = bounds.min[1], min2 = bounds.min[2];
-    let max0 = bounds.max[0], max1 = bounds.max[1], max2 = bounds.max[2];
-    const ids = new Array<string>(members.length);
-    ids[0] = members[0].id;
-    for (let i = 1; i < members.length; i += 1) {
-      const m = members[i], b = m.bounds;
-      ids[i] = m.id;
-      if (b.min[0] < min0) min0 = b.min[0]; if (b.min[1] < min1) min1 = b.min[1]; if (b.min[2] < min2) min2 = b.min[2];
-      if (b.max[0] > max0) max0 = b.max[0]; if (b.max[1] > max1) max1 = b.max[1]; if (b.max[2] > max2) max2 = b.max[2];
-      px += m.point[0]; py += m.point[1]; pz += m.point[2];
-      if (SEVERITY_RANK[m.severity] < SEVERITY_RANK[best]) best = m.severity;
+async function makeClusterGroup(members: Clash[], title: string, discipline: string | undefined, signal?: AbortSignal): Promise<ClashGroup> {
+  const min: Vec3 = [...members[0].bounds.min], max: Vec3 = [...members[0].bounds.max];
+  const point: Vec3 = [0, 0, 0], ids: string[] = [];
+  let severity = members[0].severity, sliceStart = performance.now();
+  for (const m of members) {
+    if ((ids.length & 511) === 511) sliceStart = await maybeYield(sliceStart, signal);
+    ids.push(m.id);
+    for (let k = 0; k < 3; k++) {
+      min[k] = Math.min(min[k], m.bounds.min[k]);
+      max[k] = Math.max(max[k], m.bounds.max[k]);
+      point[k] += m.point[k];
     }
-    bounds = { min: [min0, min1, min2], max: [max0, max1, max2] };
-    px /= members.length; py /= members.length; pz /= members.length;
-    ids.sort();
-    sig = ids.join('\n');
+    if (SEVERITY_RANK[m.severity] < SEVERITY_RANK[severity]) severity = m.severity;
   }
-  const group: ClashGroup = { id: `grp-${fnv1a(`\n${sig}`)}`, title, members, bounds, representativePoint: [px, py, pz], severity: best };
-  if (discipline !== undefined) group.discipline = discipline;
-  return group;
+  // Stream the oracle's newline-prefixed, sorted IDs as UTF-16LE FNV-1a.
+  let hash = 0x811c9dc5, units = 0;
+  for (const id of await mergeSortAsync(ids, cmpStr, signal)) {
+    for (let i = -1; i < id.length; i++) {
+      if ((++units & 4095) === 0) sliceStart = await maybeYield(sliceStart, signal);
+      const code = i < 0 ? 10 : id.charCodeAt(i);
+      hash = Math.imul(hash ^ (code & 255), 16777619);
+      hash = Math.imul(hash ^ (code >>> 8), 16777619);
+    }
+  }
+  for (let k = 0; k < 3; k++) point[k] = members.length === 1 ? members[0].point[k] : point[k] / members.length;
+  const id = `grp-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  return { id, title, members, bounds: { min, max }, representativePoint: point, severity, ...(discipline === undefined ? {} : { discipline }) };
 }
 
-async function mergeSortAsync<T>(input: readonly T[], cmp: (a: T, b: T) => number, signal?: AbortSignal): Promise<T[]> {
+export async function mergeSortAsync<T>(input: readonly T[], cmp: (a: T, b: T) => number, signal?: AbortSignal): Promise<T[]> {
   const n = input.length;
-  let src = input.slice();
-  if (n <= 1) return src;
-  let dst = new Array<T>(n);
+  let src = input.slice(), dst = new Array<T>(n);
   let sliceStart = performance.now();
   for (let width = 1; width < n; width <<= 1) {
     for (let left = 0; left < n; left += width * 2) {
-      sliceStart = await maybeYield(sliceStart, signal);
       const mid = Math.min(left + width, n), right = Math.min(left + width * 2, n);
-      let i = left, j = mid, k = left;
-      while (i < mid && j < right) dst[k++] = cmp(src[i], src[j]) <= 0 ? src[i++] : src[j++];
-      while (i < mid) dst[k++] = src[i++];
-      while (j < right) dst[k++] = src[j++];
+      let i = left, j = mid;
+      for (let k = left; k < right; k++) {
+        if ((k & 1023) === 0) sliceStart = await maybeYield(sliceStart, signal);
+        dst[k] = j === right || (i < mid && cmp(src[i], src[j]) <= 0) ? src[i++] : src[j++];
+      }
     }
     const swap = src; src = dst; dst = swap;
   }
@@ -111,13 +98,14 @@ async function applyExclusionsAsync(
   if (rules.length === 0) return { result: raw, counts, suppressed: 0 };
 
   const kept: Clash[] = [];
-  let suppressed = 0;
+  let suppressed = 0, comparisons = 0;
   let sliceStart = performance.now();
   for (let i = 0; i < raw.clashes.length; i += 1) {
     if ((i & 255) === 0) sliceStart = await maybeYield(sliceStart, signal);
     const clash = raw.clashes[i];
     let drop = false;
     for (let r = 0; r < rules.length; r += 1) {
+      if ((++comparisons & 1023) === 0) sliceStart = await maybeYield(sliceStart, signal);
       const rule = rules[r];
       if (!exclusionMatches(rule, clash.a, clash.b)) continue;
       counts.set(rule.id, (counts.get(rule.id) ?? 0) + 1);
@@ -127,9 +115,14 @@ async function applyExclusionsAsync(
   }
   if (suppressed === 0) return { result: raw, counts, suppressed: 0 };
 
+  const summary = await summarizeAsync(kept, signal);
+  return { result: { ...raw, clashes: kept, summary }, counts, suppressed };
+}
+
+export async function summarizeAsync(kept: Clash[], signal?: AbortSignal): Promise<ClashSummary> {
   const byRule = new Map<string, number>(), byTypePair = new Map<string, number>();
   const bySeverity: Record<ClashSeverity, number> = { critical: 0, major: 0, minor: 0, info: 0 };
-  sliceStart = performance.now();
+  let sliceStart = performance.now();
   for (let i = 0; i < kept.length; i += 1) {
     if ((i & 511) === 0) sliceStart = await maybeYield(sliceStart, signal);
     const c = kept[i];
@@ -138,10 +131,7 @@ async function applyExclusionsAsync(
     byTypePair.set(pair, (byTypePair.get(pair) ?? 0) + 1);
     bySeverity[c.severity] += 1;
   }
-  const summary: ClashSummary = {
-    total: kept.length, byRule: Object.fromEntries(byRule), byTypePair: Object.fromEntries(byTypePair), bySeverity,
-  };
-  return { result: { ...raw, clashes: kept, summary }, counts, suppressed };
+  return { total: kept.length, byRule: Object.fromEntries(byRule), byTypePair: Object.fromEntries(byTypePair), bySeverity };
 }
 
 async function clusterInt32GridAsync(
@@ -150,8 +140,10 @@ async function clusterInt32GridAsync(
 ): Promise<boolean> {
   const n = bucket.length;
   if (!(n > 64 && n < 16_000_000 && epsilon > 0 && Number.isFinite(epsilon) && Number.isFinite(epsilonSq) && epsilonSq >= MIN_NORMAL_F64)) return false;
+  let sliceStart = performance.now(), visits = 0;
   const int32Max = 2_000_000_000 * epsilon;
   for (let i = 0; i < n; i += 1) {
+    if ((i & 4095) === 0) sliceStart = await maybeYield(sliceStart, signal);
     const p = bucket[i].point;
     if ((Number.isFinite(p[0]) && Math.abs(p[0]) > int32Max)
       || (Number.isFinite(p[1]) && Math.abs(p[1]) > int32Max)
@@ -162,7 +154,6 @@ async function clusterInt32GridAsync(
   const mask = cap - 1;
   const slotX = new Int32Array(cap), slotY = new Int32Array(cap), slotZ = new Int32Array(cap);
   const head = new Int32Array(cap).fill(-1), next = new Int32Array(n).fill(-1);
-  let sliceStart = performance.now(), visits = 0;
 
   for (let i = 0; i < n; i += 1) {
     if ((i & 255) === 0) sliceStart = await maybeYield(sliceStart, signal);
@@ -257,7 +248,7 @@ async function clusterClashesAsync(result: ClashResult, epsilon: number, signal?
     let emitted = 0;
     for (const members of byRoot.values()) {
       if ((emitted & 255) === 0) sliceStart = await maybeYield(sliceStart, signal);
-      groups.push(makeClusterGroup(members, title, discipline));
+      groups.push(await makeClusterGroup(members, title, discipline, signal));
       emitted += 1;
     }
   }
@@ -268,10 +259,6 @@ async function clusterClashesAsync(result: ClashResult, epsilon: number, signal?
   );
 }
 
-/**
- * Prepare exclusion filtering, spatial clustering, and initial list sorting in
- * `<= 2 ms` slices before committing a large clash result to the viewer store.
- */
 export async function prepareClashPublishAsync(
   raw: ClashResult, rules: readonly ClashExclusionRule[], clusterEpsilon: number, sortBy: ClashSortBy,
   opts?: { skipClusters?: boolean; signal?: AbortSignal },

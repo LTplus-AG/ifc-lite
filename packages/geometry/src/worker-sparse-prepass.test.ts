@@ -91,7 +91,7 @@ function makeMockApi(handlers: {
         return handlers.stage1 ? handlers.stage1(slices) : {
           meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
           sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
-          rtcSampleCount: 1,
+          rtcSampleCount: 50,
           rtcResolved: true,
           misses: new Uint32Array(0),
         };
@@ -217,7 +217,7 @@ describe('runSparsePrepass', () => {
     expect(events.at(-1)).toEqual({ type: 'complete', totalJobs: expectedJobIds.length, omittedTypeRecords: 0 });
   });
 
-  it('retries Stage 1, 2, and 3 after marking dangling absent references and sets allowPlacementFallback when rtcSampleCount === 0', () => {
+  it('retries Stage 1, 2, and 3 after marking dangling absent references', () => {
     const fixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', [
       { id: 1, text: '#1=IFCPROJECT();\n', cls: 2, type: 'IFCPROJECT' },
       { id: 2, text: '#2=IFCREPRESENTATIONMAP();\n', cls: 0, type: 'IFCREPRESENTATIONMAP' },
@@ -226,14 +226,13 @@ describe('runSparsePrepass', () => {
 
     let s1Calls = 0, s2Calls = 0, s3Calls = 0;
     const { api, stageCalls, markedAbsent } = makeMockApi({
-      stage1: (slices) => {
+      stage1: () => {
         s1Calls++;
-        const allowFallback = slices[0][6] !== 0;
         return {
           meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
           sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
-          rtcSampleCount: 0,
-          rtcResolved: allowFallback,
+          rtcSampleCount: 50,
+          rtcResolved: s1Calls > 1,
           // First call reports only a dangling ID (#9999 not in index) so known.length === 0 && absent.length === 1.
           misses: s1Calls === 1 ? Uint32Array.of(9999) : new Uint32Array(0),
         };
@@ -261,11 +260,44 @@ describe('runSparsePrepass', () => {
 
     // Each stage marks its absent dangling ID and retries so Rust reaches its misses.is_empty() diagnostics path.
     expect(markedAbsent).toEqual([[9999], [8888], [7777]]);
-    expect(s1Calls).toBe(3); // call 1: dangling #9999 -> call 2: misses empty, rtcSampleCount=0 -> call 3: allowPlacementFallback=1
-    expect(stageCalls[1][2].slices[0][6]).toBe(1);
+    expect(s1Calls).toBe(2);
+    expect(stageCalls[1].map(({ slices }) => slices[0][6])).toEqual([0, 0]);
     expect(s2Calls).toBe(2);
     expect(s3Calls).toBe(2);
     expect(events.find((e) => e.type === 'complete')?.omittedTypeRecords).toBe(1);
+  });
+
+  it('#13010: zero RTC samples request whole-file placement bounds before later stages', () => {
+    const fixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', [
+      { id: 1, text: '#1=IFCPROJECT();\n', cls: 2, type: 'IFCPROJECT' },
+    ]);
+    const reason = 'placement-bounds RTC fallback requires whole-file scan';
+    const { api, stageCalls } = makeMockApi({
+      stage1: ([header]) => ({
+        sparseFacts: header[6] ? { unsupported: reason } : {},
+        rtcSampleCount: 0, rtcResolved: false, misses: new Uint32Array(0),
+      }),
+    });
+    const events: Record<string, unknown>[] = [];
+    runSparsePrepass(api, { type: 'prepass-streaming-sparse', ...fixture }, (event) => events.push(event));
+    expect(stageCalls[1].map(({ slices }) => slices[0][6])).toEqual([0, 1]);
+    expect(stageCalls[2]).toHaveLength(0);
+    expect(stageCalls[3]).toHaveLength(0);
+    expect(events).toMatchObject([{ type: 'sparse-facts', unsupported: reason }]);
+  });
+
+  it('#13010: never reads RTC candidates beyond the 8192-row budget', () => {
+    const records = Array.from({ length: 8400 }, (_, i) => ({
+      id: i + 1, text: `#${i + 1}=IFCWALL();\n`, type: 'IFCWALL', cls: 0x80,
+    }));
+    const fixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', records);
+    const { api, stageCalls } = makeMockApi({
+      stage1: () => ({ sparseFacts: {}, rtcSampleCount: 1, rtcResolved: false, misses: new Uint32Array(0) }),
+    });
+    const events: Record<string, unknown>[] = [];
+    runSparsePrepass(api, { type: 'prepass-streaming-sparse', ...fixture }, (event) => events.push(event));
+    expect(stageCalls[1].at(-1)?.slices[1]).toHaveLength(8192);
+    expect(events).toMatchObject([{ type: 'sparse-facts', unsupported: 'sparse pre-pass RTC sample budget exhausted' }]);
   });
 
   it('refuses oversized (> 2 MiB) STEP headers via unsupportedReason instead of silently truncating', () => {
@@ -331,7 +363,7 @@ describe('runSparsePrepass', () => {
           stage1: () => ({
             meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
             sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
-            rtcSampleCount: 1, rtcResolved: true, misses: Uint32Array.of(4),
+            rtcSampleCount: 50, rtcResolved: false, misses: Uint32Array.of(4),
           }),
         } : {}),
         ...(stage === 2 ? {
@@ -370,7 +402,7 @@ describe('runSparsePrepass', () => {
         return {
           meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
           sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
-          rtcSampleCount: 1, rtcResolved: miss === undefined, misses: miss === undefined ? new Uint32Array(0) : Uint32Array.of(miss),
+          rtcSampleCount: 50, rtcResolved: miss === undefined, misses: miss === undefined ? new Uint32Array(0) : Uint32Array.of(miss),
         };
       },
     });
@@ -403,7 +435,7 @@ describe('runSparsePrepass', () => {
         return {
           meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
           sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
-          rtcSampleCount: 1, rtcResolved: miss === undefined, misses: miss === undefined ? new Uint32Array(0) : Uint32Array.of(miss),
+          rtcSampleCount: 50, rtcResolved: miss === undefined, misses: miss === undefined ? new Uint32Array(0) : Uint32Array.of(miss),
         };
       },
     });

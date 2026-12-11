@@ -179,10 +179,9 @@ engine nor the decoder.
 
 ## Out-of-core ingest
 
-For a contiguous source, out-of-core meshing defaults off. Enable it with `?perf.ooc=1` or
-`globalThis.__IFC_LITE_OOC = 1` before loading. A browser `File` supplied with an empty byte buffer
-defaults to out-of-core ingest. Set `?perf.ooc=0` or `globalThis.__IFC_LITE_OOC = false` to use the
-whole-file path for a `File`. An explicit host `outOfCore` setting takes precedence over either flag.
+For a contiguous source, out-of-core meshing defaults off. Before loading, enable it
+with `globalThis.__IFC_LITE_OOC = 1` or, when the global is unset, `?perf.ooc=1`.
+The pool reads the explicit host `outOfCore` option first, then the global, then the URL.
 
 Each sparse worker reads the ranges needed by its current batch using one shared index. Its
 arena resets before a batch predicted to exceed the configured budget (`?perf.oocBudgetMb`) and
@@ -199,9 +198,16 @@ those copies are small. A load also stays on the default path when the arena cou
 same output: with `mergeLayers`, with the global instance plan, and for a file that contains
 annotation fill areas or reuses an entity id. A batch whose records cannot all be found after four retries is
 refused, and the pool's usual recovery splits it. The main thread, the parser and the pre-pass
-still hold the contiguous source. With eligible `File` input, shard workers assemble a shared
-block-compressed source for the sparse pre-pass. `?perf.shardScan=0` skips shard scanning on either
-source. A `File` is then read into a shared buffer for the serial pre-pass.
+still hold the contiguous source. `?perf.shardScan=0` skips shard scanning.
+
+### Internal File-backed ingest
+
+The internal parallel pool accepts a browser `File` with an empty byte buffer.
+Eligible files default to out-of-core ingest under the same setting precedence.
+A global false or, when the global is unset, `?perf.ooc=0` selects whole-file ingest.
+With two or more workers and shard scanning enabled, the workers assemble the
+block-compressed source using raw LZ4 and verbatim blocks. If shard scanning is
+disabled, the pool reads the file into a shared buffer for the serial pre-pass.
 
 A host that rolls the flag out itself (the viewer's `perf-ooc` ramp) sets `GeometryProcessor.outOfCore`
 (`ProcessParallelOptions.outOfCore`) for each load. `onOutOfCoreDecision(ran)` then hears once per pool

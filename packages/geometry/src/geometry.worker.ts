@@ -1430,14 +1430,17 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     if (e.data.type === 'prepass-streaming-sparse') {
       const ifcApi = await ensureInit();
       postWorkerMessage({ type: 'prepass-progress', phase: 'parsing' });
-      const { runSparsePrepass } = await import('./worker-sparse-prepass.js');
-      runSparsePrepass(ifcApi, e.data, (event) => {
+      const driver = await import('./worker-sparse-prepass.js').catch((error: unknown) => {
+        postPrepassEvent({ type: 'sparse-facts', unsupported: `sparse pre-pass module unavailable: ${String(error)}` });
+        return null;
+      });
+      if (!driver) return;
+      driver.runSparsePrepass(ifcApi, e.data, (event) => {
         annotatePrepassComplete(ifcApi, event);
         postPrepassEvent(event);
       });
       return;
     }
-
     if (e.data.type === 'scan-file-shard') {
       const ifcApi = await ensureInit();
       sourcePreparedForStream = false;

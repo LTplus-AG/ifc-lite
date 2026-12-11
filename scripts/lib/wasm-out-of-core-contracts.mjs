@@ -28,6 +28,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepassFixture } from './wasm-prepass-owned-columns-contract.mjs';
 
 // The runner must start with only the wasm package built: the geometry build is imported when present.
 const SESSION = fileURLToPath(new URL('../../packages/geometry/dist/geometry-worker-sparse.js', import.meta.url));
@@ -48,7 +49,7 @@ const JOBS_PER_BATCH = 16;
 const MIB = 1024 * 1024;
 
 /** The streaming pre-pass events a pool forwards to its workers, by type. */
-function prepass(IfcAPI, bytes, sparseFacts) {
+function prepass(IfcAPI, bytes, sparseFacts, disabledTypes) {
   const api = new IfcAPI();
   try {
     if (sparseFacts) api.setEmitSparseFacts(true);
@@ -56,7 +57,7 @@ function prepass(IfcAPI, bytes, sparseFacts) {
     api.buildPrePassStreaming(bytes, (event) => {
       if (event.type === 'jobs') events.jobs.push(event.jobs);
       else events[event.type] = event;
-    }, 50_000, undefined, false);
+    }, 50_000, disabledTypes, false);
     return events;
   } finally {
     api.clearPrePassCache?.();
@@ -158,7 +159,7 @@ function makeLz4BlockedBacking(bytes, blockSize = 4096) {
   };
 }
 
-function checkSparsePrepassParity(IfcAPI, bytes, refEvents) {
+function checkSparsePrepassParity(IfcAPI, bytes, refEvents, disabledTypes) {
   assert.ok(SPARSE_PREPASS_BUILT, 'worker-sparse-prepass dist must exist');
   const api = new IfcAPI();
   try {
@@ -176,7 +177,7 @@ function checkSparsePrepassParity(IfcAPI, bytes, refEvents) {
         sortedIds: sorted.ids, sortedStarts: sorted.starts, sortedLengths: sorted.lengths,
         fileIds: shard.ids, fileStarts: shard.starts, fileLengths: shard.lengths,
         fileClasses: shard.classes, fileTypeIndices: shard.typeIndices, typeStrings: shard.typeStrings,
-        totalRecords: shard.ids.length, chunkSize: 50_000,
+        totalRecords: shard.ids.length, chunkSize: 50_000, disabledTypes,
       }, (evt) => {
         if (evt.type === 'jobs') got.jobs.push(evt.jobs);
         else got[evt.type] = evt;
@@ -312,6 +313,21 @@ export function runOutOfCoreContracts(IfcAPI, test, skip, rootDir) {
     const reused = `${unique}\n#2=IFCDIRECTION((1.,0.,0.));`;
     assert.match(prepass(IfcAPI, step(reused), true)['sparse-facts'].unsupported, /reused/);
   });
+  const typeFilterTest = '#13010: sparse and whole-file pre-passes honor disabled orphan wall types';
+  if (SPARSE_PREPASS_BUILT) {
+    test(typeFilterTest, () => {
+      const bytes = prepassFixture({ typeGeometry: true });
+      for (const [disabledTypes, expected] of [[undefined, [200, 100, 300]], [['IFCWALLTYPE'], [200, 100]]]) {
+        const events = prepass(IfcAPI, bytes, true, disabledTypes);
+        const ids = events.jobs.flatMap((chunk) => [...chunk].filter((_, index) => index % 3 === 0));
+        assert.deepEqual(ids, expected);
+        assert.equal(events.complete.totalJobs, expected.length);
+        checkSparsePrepassParity(IfcAPI, bytes, events, disabledTypes);
+      }
+    });
+  } else {
+    skip(typeFilterTest, 'packages/geometry is not built — run `pnpm build`');
+  }
   for (const fixture of FIXTURES) {
     const path = join(rootDir, fixture.path);
     const name = `out-of-core: ${fixture.path.split('/').pop()} meshes byte-identical to the whole-file worker`;

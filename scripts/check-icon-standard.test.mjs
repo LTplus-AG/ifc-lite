@@ -54,14 +54,26 @@ describe('check-icon-standard guard', () => {
     );
     writeFixture(
       root,
+      'apps/viewer/src/icons/bad-single-quote.svg',
+      "<svg width='24' height='24' viewBox='0 0 24 24' fill='none'><path stroke='#000' stroke-width='3' d='M2 2h20'/></svg>",
+    );
+    writeFixture(
+      root,
+      'apps/viewer/src/icons/good-single-quote.svg',
+      "<svg width='24' height='24' viewBox='0 0 24 24' fill='none'><path stroke='#000' stroke-width='1' d='M2 2h20'/></svg>",
+    );
+    writeFixture(
+      root,
       'apps/viewer/src/icons/bad-box.svg',
       '<svg width="24" height="24" viewBox="0 0 16 16" fill="none"><path stroke="#000" stroke-width="1" d="M2 2h12"/></svg>',
     );
 
     const violations = checkIconSvgs(root);
-    assert.equal(violations.length, 2);
+    assert.equal(violations.length, 3);
     assert.ok(violations.some((v) => v.includes('bad-stroke.svg') && v.includes('stroke-width')));
+    assert.ok(violations.some((v) => v.includes('bad-single-quote.svg') && v.includes('stroke-width')));
     assert.ok(violations.some((v) => v.includes('bad-box.svg') && v.includes('viewBox')));
+    assert.equal(violations.some((v) => v.includes('good-single-quote.svg')), false);
   });
 
   it('rejects non-chevron lucide imports and optional icon regression in ribbon', async () => {
@@ -92,10 +104,21 @@ describe('check-icon-standard guard', () => {
       'apps/viewer/src/components/mcp/BadButton.tsx',
       "import { ArrowUp, Square } from 'lucide-react';\nexport function BadButton() { return <ArrowUp size={14} strokeWidth={2.5} />; }\n",
     );
+    writeFixture(
+      root,
+      'apps/viewer/src/components/mcp/SpacedBadButton.tsx',
+      "import { ArrowUp } from 'lucide-react';\nexport function SpacedBadButton() { return <ArrowUp size={14} strokeWidth = {2.5} />; }\n",
+    );
+    writeFixture(
+      root,
+      'apps/viewer/src/components/mcp/SpacedGoodButton.tsx',
+      "import { ArrowUp } from 'lucide-react';\nexport function SpacedGoodButton() { return <ArrowUp size={14} strokeWidth = {2} />; }\n",
+    );
 
     const violations = checkLucideStrokeWeights(root);
-    assert.equal(violations.length, 1);
-    assert.ok(violations[0].includes('BadButton.tsx'));
-    assert.ok(violations[0].includes('2.5'));
+    assert.equal(violations.length, 2);
+    assert.ok(violations.some((v) => v.includes('BadButton.tsx') && v.includes('2.5')));
+    assert.ok(violations.some((v) => v.includes('SpacedBadButton.tsx') && v.includes('2.5')));
+    assert.equal(violations.some((v) => v.includes('SpacedGoodButton.tsx')), false);
   });
 });

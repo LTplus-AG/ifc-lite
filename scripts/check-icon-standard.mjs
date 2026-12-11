@@ -87,13 +87,14 @@ export function checkIconSvgs(root = REPO_ROOT) {
   for (const file of walkFiles(iconsDir, (p) => p.endsWith('.svg'))) {
     const rel = toPosix(relative(root, file));
     const svg = readFileSync(file, 'utf8');
-    if (!/\bviewBox="0 0 24 24"/.test(svg)) {
+    if (!/\bviewBox\s*=\s*(?:"0 0 24 24"|'0 0 24 24')/.test(svg)) {
       violations.push(`${rel}: expected viewBox="0 0 24 24"`);
     }
-    for (const m of svg.matchAll(/\bstroke-width="([^"]+)"/g)) {
-      const width = Number(m[1]);
+    for (const m of svg.matchAll(/\bstroke-width\s*=\s*(?:"([^"]+)"|'([^']+)')/g)) {
+      const raw = m[1] ?? m[2];
+      const width = Number(raw);
       if (!Number.isFinite(width) || width !== 1) {
-        violations.push(`${rel}: stroke-width="${m[1]}" violates 1px house icon standard`);
+        violations.push(`${rel}: stroke-width="${raw}" violates 1px house icon standard`);
       }
     }
   }
@@ -147,9 +148,9 @@ export function checkLucideStrokeWeights(root = REPO_ROOT) {
     let match;
     while ((match = tagRe.exec(source))) {
       const openingTag = readJsxOpeningTag(source, match.index);
-      const swMatch = /\bstrokeWidth=(?:\{\s*([\d.]+)\s*\}|"([\d.]+)")/.exec(openingTag);
+      const swMatch = /\bstrokeWidth\s*=\s*(?:\{\s*([\d.]+)\s*\}|"([\d.]+)"|'([\d.]+)')/.exec(openingTag);
       if (!swMatch) continue;
-      const width = Number(swMatch[1] ?? swMatch[2]);
+      const width = Number(swMatch[1] ?? swMatch[2] ?? swMatch[3]);
       if (Number.isFinite(width) && width > 2) {
         const line = source.slice(0, match.index).split('\n').length;
         violations.push(`${rel}:${line}: <${match[1]} strokeWidth={${width}} /> exceeds max 2px weight`);

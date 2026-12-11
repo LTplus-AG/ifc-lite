@@ -1490,13 +1490,14 @@ export class Renderer {
      * load-complete telemetry snapshot (issue #1682 observability).
      */
     getFrameStats(): FrameStats | null { return this._lastFrameStats; }
-    /** Screen-sized render targets currently allocated, by owner (render-target-bytes.ts). */
     /** Set exposure and tone mapping for the opt-in HDR raster target. */
     setRasterResolveOptions(options: RasterResolveOptions): void {
-        this.rasterResolveOptions = { ...this.rasterResolveOptions, ...options };
-        this.rasterResolve?.setOptions(this.rasterResolveOptions);
+        if (options.toneMapping !== undefined) this.rasterResolveOptions.toneMapping = options.toneMapping;
+        if (options.exposureEv !== undefined) this.rasterResolveOptions.exposureEv = options.exposureEv;
+        this.rasterResolve?.setOptions(options);
         if (this.rasterResolve) this.requestRender();
     }
+    /** Screen-sized render targets currently allocated, by owner (render-target-bytes.ts). */
     getRenderTargetBytes(): RenderTargetBytes { return renderTargetBytes({ main: [...(this.pipeline?.renderTargets() ?? []), this.rasterResolve?.texture ?? null], picker: this.picker?.renderTargets(),
         post: this.postPasses?.renderTargets(), shadowResolution: this.shadowPass?.getResolution() ?? null }); }
 

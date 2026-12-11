@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "PR 7/7 introduces the 1 GB synthetic MEP generator and real-browser clash benchmark probes; reverting all new files prevents clash-bench-ifc.test.mjs from importing them, so this surgical mutation disables the 512 MiB peak-memory hard-target gate in evaluateTargetChecks to prove the test catches regressions.",
+  "key": "scripts/perf/clash-1gb-probe-scenarios.mjs",
+  "mutation": "tests/evidence/clash-1gb-probes/behaviour.oracle.patch",
+  "test": "scripts/perf/clash-bench-ifc.test.mjs"
+}

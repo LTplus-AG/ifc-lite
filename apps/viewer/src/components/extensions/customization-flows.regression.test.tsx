@@ -49,13 +49,15 @@ import { replaceEvidence, setConversationGenerationLanguage, useAssistant } from
 import { setGenerationLanguagePreference } from '@/lib/assistant/language.js';
 import { assistantLibrary, openConversation, useAssistantLibrary } from '@/lib/assistant/library.js';
 import { decodeConversation } from '@/lib/assistant/persistence.js';
+import { migrateSavedLens } from '@/lib/lens/migrate-saved-lens.js';
 import { recipeRefusals, stepAvailability, type HostSnapshot } from '@/lib/assistant/reuse/recipe-availability.js';
 import type { AssistantRecipe } from '@/lib/assistant/reuse/recipe.js';
 
 const hosts: ExtensionHostService[] = [], createTestHost = (): ExtensionHostService => { const h = new ExtensionHostService({ sdk: {} as BimContext }); hosts.push(h); return h; };
-function runCoord(id: string, input: unknown): Promise<unknown> {
-  const op = coordinationFlavorOperations.find((entry) => entry.id === id)!, toolHost = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) })), commit = <T,>(w: () => T) => w();
-  return op.execute(input, { host: toolHost, commit, commitAsync: async (w) => w(), ownGeometry: async (w) => w(), retain: () => {}, artifacts: operationArtifacts(toolHost, commit) });
+async function runCoord<R = unknown>(id: string, input: unknown): Promise<R> {
+  const op = coordinationFlavorOperations.find((entry) => entry.id === id)!, toolHost = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) })), commit = <W,>(w: () => W) => w();
+  const res = await op.execute(input, { host: toolHost, commit, commitAsync: async (w) => w(), ownGeometry: async (w) => w(), retain: () => {}, artifacts: operationArtifacts(toolHost, commit) });
+  op.validateResult(res); return res as R;
 }
 const makeFlavor = (id: string, name: string, overrides: Partial<Flavor> = {}): Flavor => ({
   schemaVersion: 1, id, name, description: `${name} description`, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', extensions: [], lenses: [], savedQueries: [], keybindings: [], layout: { state: {} }, settings: {}, ...overrides,
@@ -106,14 +108,28 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await host.flavors.put(makeFlavor('flv.coord-cap', 'Coord Cap', { updatedAt: '2026-01-01T00:00:00.000Z' }), 'seed-coord');
     const detach = attachCoordinationExtensions(host);
     try {
+      for (const opId of ['extensions.createFlavor', 'extensions.resetFlavors'] as const) {
+        const entry = coordinationFlavorOperations.find((e) => e.id === opId)!;
+        assert.deepEqual([entry.effects, entry.policy], [['configuration', 'model', 'view', 'network'], { model: 'native-reviewed', network: 'native-provider' }], `${opId} matches switchFlavor effects/policy`);
+      }
       await runCoord('extensions.editFlavor', { id: 'flv.coord-cap', expected_updated_at: '2026-01-01T00:00:00.000Z', action: 'capture', name: '' });
       assert.deepEqual((await host.flavors.list()).find((f) => f.id === 'flv.coord-cap')?.extensions.map((e) => e.id), [manifest.id], 'coordination capture records enabled extensions');
-      await runCoord('extensions.createFlavor', { name: 'Coord Snapshot', description: 'desc', snapshot: true });
+      const snapRes = await runCoord<{ state: string; unapplied: unknown[] }>('extensions.createFlavor', { name: 'Coord Snapshot', description: 'desc', snapshot: true });
+      assert.deepEqual([snapRes.state, snapRes.unapplied], ['completed', []], 'coordination snapshot create reports completed state');
       assert.deepEqual((await host.flavors.getActive())?.extensions.map((e) => e.id), [manifest.id], 'coordination snapshot create records enabled extensions');
       useViewerStore.getState().setSidebarWidthPct(37);
-      await runCoord('extensions.resetFlavors', { expected_active_id: (await host.flavors.activeId()) ?? '' });
+      const resetRes = await runCoord<{ state: string; id: string; unapplied: unknown[] }>('extensions.resetFlavors', { expected_active_id: (await host.flavors.activeId()) ?? '' });
+      assert.deepEqual([resetRes.state, resetRes.id, resetRes.unapplied], ['completed', DEFAULT_FLAVOR_ID, []], 'clean coordination reset reports completed outcome');
       assert.notEqual(useViewerStore.getState().sidebarWidthPct, 37, 'coordination resetFlavors invokes full switchFlavor sidebar reset');
       assert.equal((await host.listInstalled()).every((r) => !r.enabled), true, 'coordination resetFlavors deactivates enabled extensions');
+      const refused = { unapplied: [{ part: 'layout' as const, reason: 'unavailable' as const, message: 'blocked' }] }, origSwitch = host.switchFlavor.bind(host);
+      host.switchFlavor = async () => refused;
+      try {
+        const pCreate = await runCoord<{ state: string; unapplied: unknown[] }>('extensions.createFlavor', { name: 'Partial Empty', description: 'desc', snapshot: false });
+        assert.deepEqual([pCreate.state, pCreate.unapplied], ['partial', refused.unapplied], 'empty createFlavor surfaces partial unapplied outcome');
+        const pReset = await runCoord<{ state: string; id: string; unapplied: unknown[] }>('extensions.resetFlavors', { expected_active_id: (await host.flavors.activeId()) ?? '' });
+        assert.deepEqual([pReset.state, pReset.id, pReset.unapplied], ['partial', DEFAULT_FLAVOR_ID, refused.unapplied], 'resetFlavors surfaces partial unapplied outcome');
+      } finally { host.switchFlavor = origSwitch; }
     } finally { detach(); }
   });
 
@@ -306,9 +322,13 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
       await waitFor(() => !(document.body.textContent?.includes('uncaptured') ?? false), 'clears uncaptured badge once modified built-in lens is captured');
       act(() => { useViewerStore.setState({ savedLenses: [BUILTIN_LENSES[0]] }); });
       await waitFor(() => document.body.textContent?.includes('1 uncaptured') ?? false, 'shows uncaptured badge when captured modified built-in lens is reverted');
-      const legacyUntouched = makeFlavor('flv.legacy-builtin', 'Legacy Untouched', { lenses: [{ id: BUILTIN_LENSES[0].id, name: BUILTIN_LENSES[0].name, definition: JSON.parse(JSON.stringify(BUILTIN_LENSES[0])) }] });
+      const structural = BUILTIN_LENSES.find((b) => b.id === 'lens-structural')!, migratedStructural = migrateSavedLens(structural)!;
+      act(() => { useViewerStore.setState({ savedLenses: [{ id: structural.id, builtin: true, ...migratedStructural }] }); });
+      assert.equal(captureNativeFlavor(flvBuiltIn).lenses.length, 0, 'migrated untouched lens-structural is excluded from live capture');
+      act(() => { useViewerStore.setState({ savedLenses: [BUILTIN_LENSES[0]] }); });
+      const legacyUntouched = makeFlavor('flv.legacy-builtin', 'Legacy Untouched', { lenses: [{ id: BUILTIN_LENSES[0].id, name: BUILTIN_LENSES[0].name, definition: JSON.parse(JSON.stringify(BUILTIN_LENSES[0])) }, { id: structural.id, name: structural.name, definition: JSON.parse(JSON.stringify(migratedStructural)) }] });
       await act(async () => { await host.flavors.put(legacyUntouched, 'seed-legacy'); await host.flavors.activate(legacyUntouched.id); });
-      await waitFor(() => (document.body.textContent?.includes('Legacy Untouched') ?? false) && !(document.body.textContent?.includes('uncaptured') ?? false), 'legacy untouched built-in lens produces zero false drift');
+      await waitFor(() => (document.body.textContent?.includes('Legacy Untouched') ?? false) && !(document.body.textContent?.includes('uncaptured') ?? false), 'legacy untouched built-ins incl. key-reordered lens-structural produce zero false drift');
 
       const clearToasts = () => getToasts().forEach((item) => dismiss(item.id));
       host.switchFlavor = async () => ({ unapplied: [{ part: 'layout', reason: 'unavailable', message: 'storage blocked' }] });

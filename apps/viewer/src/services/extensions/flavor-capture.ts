@@ -9,8 +9,18 @@ import { AUTO_COLOR_FROM_LIST_ID } from '@/lib/lens/persistence';
 import { serializeClashConfig } from '@/lib/clash/persistence.flavor';
 import { useViewerStore } from '@/store';
 
+function deepSame(x: unknown, y: unknown): boolean {
+  if (Object.is(x, y)) return true;
+  if (!x || !y || typeof x !== 'object' || typeof y !== 'object') return false;
+  if (Array.isArray(x) !== Array.isArray(y)) return false;
+  if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((v, i) => deepSame(v, y[i]));
+  const ax = x as Record<string, unknown>, ay = y as Record<string, unknown>;
+  const kx = Object.keys(ax).filter((k) => ax[k] !== undefined), ky = Object.keys(ay).filter((k) => ay[k] !== undefined);
+  return kx.length === ky.length && kx.every((k) => Object.hasOwn(ay, k) && deepSame(ax[k], ay[k]));
+}
+
 function isModifiedFromBuiltin(lens: Pick<Lens, 'name' | 'rules' | 'autoColor' | 'capturedScope'>, original: Lens): boolean {
-  return lens.name !== original.name || JSON.stringify(lens.rules) !== JSON.stringify(original.rules) || JSON.stringify(lens.autoColor) !== JSON.stringify(original.autoColor) || JSON.stringify(lens.capturedScope) !== JSON.stringify(original.capturedScope);
+  return lens.name !== original.name || !deepSame(lens.rules, original.rules) || !deepSame(lens.autoColor, original.autoColor) || !deepSame(lens.capturedScope, original.capturedScope);
 }
 function encodeFlavorLens(lens: Lens): Flavor['lenses'][number] {
   return { id: lens.id, name: lens.name ?? lens.id, definition: encodeSavedLens(lens) as unknown as Flavor['lenses'][number]['definition'] };
@@ -48,16 +58,7 @@ export function countUncapturedLensDrift(liveSavedLenses: readonly Lens[], profi
 }
 
 export function sameCapturedLens(a: Flavor['lenses'][number], b: Flavor['lenses'][number]): boolean {
-  const same = (x: unknown, y: unknown): boolean => {
-    if (Object.is(x, y)) return true;
-    if (!x || !y || typeof x !== 'object' || typeof y !== 'object') return false;
-    if (Array.isArray(x) !== Array.isArray(y)) return false;
-    if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((v, i) => same(v, y[i]));
-    const ax = x as Record<string, unknown>, ay = y as Record<string, unknown>;
-    const kx = Object.keys(ax).filter((k) => ax[k] !== undefined), ky = Object.keys(ay).filter((k) => ay[k] !== undefined);
-    return kx.length === ky.length && kx.every((k) => Object.hasOwn(ay, k) && same(ax[k], ay[k]));
-  };
-  return a.id === b.id && a.name === b.name && same(a.definition, b.definition);
+  return a.id === b.id && a.name === b.name && deepSame(a.definition, b.definition);
 }
 
 export async function captureEnabledFlavorExtensions(host: Pick<ExtensionHostService, 'listInstalled'>): Promise<Flavor['extensions']> {

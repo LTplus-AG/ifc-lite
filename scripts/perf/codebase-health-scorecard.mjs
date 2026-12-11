@@ -17,7 +17,7 @@
  *   node scripts/perf/codebase-health-scorecard.mjs --skip-knip
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -57,7 +57,7 @@ function gitMeta(root) {
   }
 }
 
-const readJson = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null);
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 
 /** Strict `<budget> <path> <key>` parser mirroring `function_length_ratchet.rs` (preserves `#2` keys). */
 export function parseFunctionLengthAllowlist(text, label = 'function_length_allowlist.txt') {
@@ -102,8 +102,7 @@ export function parsePositionalAllowlist(text, label = 'positional_read_allowlis
   return rows;
 }
 
-function parseCommentedCountedRows(path) {
-  if (!existsSync(path)) return [];
+export function parseCommentedCountedRows(path) {
   const rows = [];
   for (const raw of readFileSync(path, 'utf8').split('\n')) {
     const line = raw.replace(/#.*$/, '').trim();
@@ -115,8 +114,7 @@ function parseCommentedCountedRows(path) {
   return rows;
 }
 
-function readDataLines(path) {
-  if (!existsSync(path)) return [];
+export function readDataLines(path) {
   return readFileSync(path, 'utf8')
     .split('\n')
     .map((l) => l.replace(/#.*$/, '').trim())
@@ -214,7 +212,8 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   const rustProd = scanRustProduction(root);
 
   const escapeLive = scanEscapeHatches(root);
-  const escapeBaseline = readJson(join(root, 'scripts/ts-escape-hatch-baseline.json'))?.totals ?? {};
+  const escapeBaseline = readJson(join(root, 'scripts/ts-escape-hatch-baseline.json')).totals;
+  if (!escapeBaseline || typeof escapeBaseline !== 'object') throw new Error('scripts/ts-escape-hatch-baseline.json: missing totals');
   const escapeTopByCategory = {};
   for (const cat of ['any-type', 'as-unknown-as', 'catch-swallow', 'promise-swallow']) {
     escapeTopByCategory[cat] = Object.entries(escapeLive.files)
@@ -225,7 +224,8 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   }
 
   const uiDriftLive = scanUiDrift(root);
-  const uiDriftBaseline = readJson(join(root, 'scripts/ui-drift-baseline.json'))?.totals ?? {};
+  const uiDriftBaseline = readJson(join(root, 'scripts/ui-drift-baseline.json')).totals;
+  if (!uiDriftBaseline || typeof uiDriftBaseline !== 'object') throw new Error('scripts/ui-drift-baseline.json: missing totals');
   const uiDriftGrand = Object.values(uiDriftLive.totals).reduce((a, b) => a + b, 0);
   const uiDriftTopFiles = Object.entries(uiDriftLive.files)
     .map(([path, counts]) => ({ path, total: Object.values(counts).reduce((a, b) => a + b, 0), ...counts }))
@@ -236,8 +236,8 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
   const lintAndEffects = runOxlintAndEffects(root);
   const unusedRel = 'scripts/unused-locals-baseline.json';
   const unusedPath = join(root, unusedRel);
-  const unusedRaw = existsSync(unusedPath) ? readFileSync(unusedPath, 'utf8') : null;
-  const unusedLocalsBaseline = unusedRaw ? JSON.parse(unusedRaw) : {};
+  const unusedRaw = readFileSync(unusedPath, 'utf8');
+  const unusedLocalsBaseline = JSON.parse(unusedRaw);
   const unusedEntries = Object.entries(unusedLocalsBaseline).sort((a, b) => b[1] - a[1] || cmpAscii(a[0], b[0]));
 
   const floatSortAllow = parseFloatSortAllowlist(
@@ -274,7 +274,7 @@ export function collectScorecard(root, { skipKnip = false } = {}) {
       lintedFiles: lintAndEffects.lintedFiles,
       viewerUseEffect: {
         ...lintAndEffects.viewerUseEffect,
-        baseline: readJson(join(root, 'scripts/viewer-use-effect-baseline.json'))?.['apps/viewer/src'] ?? null,
+        baseline: readJson(join(root, 'scripts/viewer-use-effect-baseline.json'))['apps/viewer/src'],
       },
       exhaustiveDeps: lintAndEffects.exhaustiveDeps,
       jsxA11y: lintAndEffects.jsxA11y,

@@ -23,8 +23,10 @@ import {
   allowlistSourceLabel,
   collectScorecard,
   formatDirtyFlag,
+  parseCommentedCountedRows,
   parseFunctionLengthAllowlist,
   parsePositionalAllowlist,
+  readDataLines,
 } from './codebase-health-scorecard.mjs';
 
 test('stripRustCfgTest preserves production code after a test-gated struct field', () => {
@@ -202,6 +204,8 @@ test('workspace graph scope, oxlint target check, knip exit status, allowlist pr
   const tmp = mkdtempSync(join(tmpdir(), 'ifc-health-ts-'));
   try {
     assert.throws(() => collectScorecard(tmp, { skipKnip: true }), /requires a Git checkout/);
+    assert.throws(() => parseCommentedCountedRows(join(tmp, 'missing.txt')), /ENOENT/);
+    assert.throws(() => readDataLines(join(tmp, 'missing.txt')), /ENOENT/);
     writeFileSync(join(tmp, '.oxlintrc.json'), '{}');
     assert.throws(() => assertOxlintTargets(tmp), /oxlint target\(s\) missing/);
     mkdirSync(join(tmp, 'packages/a'), { recursive: true });

@@ -476,7 +476,9 @@ describe('groupClashes — spatial hash boundary & large-cluster parity', () => 
       clash({ id: 'sub-b', a: PIPE2, b: BEAM2, rule: 'R', point: [4e-162, 0, 0] }),
     ];
     for (let i = 0; i < 65; i += 1) {
-      clashes.push(clash({ id: `far-${i}`, a: PIPE, b: BEAM, rule: 'R', point: [10 + i, 0, 0] }));
+      // Keep filler points well inside `int32MaxCoord` (`2e9 * 1.6e-162`) so the
+      // only guard keeping this partition out of the spatial hash is `epsilonSq >= MIN_NORMAL_F64`.
+      clashes.push(clash({ id: `far-${i}`, a: PIPE, b: BEAM, rule: 'R', point: [(10 + i) * 1e-162, 0, 0] }));
     }
     const groups = groupClashes(makeResult(clashes), { by: 'cluster', epsilon: 1.6e-162 });
     const joined = groups.find((g) => g.members.some((m) => m.id === 'sub-a'));

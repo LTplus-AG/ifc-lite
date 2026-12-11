@@ -161,6 +161,7 @@ fi
 
 # Keep live glue and its matching binary until both builds and stitching finish.
 # The staging directory lives beside the installed outputs for same-filesystem renames.
+mkdir -p packages/wasm
 STAGING_DIR=$(mktemp -d 'packages/wasm/.wasm-build.XXXXXX')
 cleanup_staging() {
   if [ -e "$STAGING_DIR/previous-pkg" ] || [ -e "$STAGING_DIR/previous-pkg-extras" ]; then

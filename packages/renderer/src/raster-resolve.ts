@@ -2,6 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RasterTemporalPass } from './raster-temporal-pass.js';
+import type { ResolvedEnvironment } from './environment.js';
+import type { TemporalRasterFrame } from './raster-temporal-history.js';
+import type { RelativeToEyeFrame } from './relative-to-eye.js';
+import type { RenderOptions } from './types.js';
+export { RasterTemporalHistory } from './raster-temporal-history.js';
+export { temporalRasterShader } from './raster-temporal-shader.js';
 import { colorTransferWgsl } from './shaders/color-transfer.wgsl.js';
 
 /**
@@ -17,6 +24,8 @@ export type RasterToneMapping = 'none' | 'aces' | 'agx';
 
 export interface RasterResolveOptions {
   toneMapping?: RasterToneMapping;
+  /** Accumulate subpixel samples in the opt-in HDR target. */
+  temporalAA?: boolean;
   /** Exposure adjustment in photographic stops (`2^exposureEv`), clamped to [-8, 8]. */
   exposureEv?: number;
 }
@@ -192,7 +201,44 @@ export class RasterResolve {
   private readonly pipeline: GPURenderPipeline;
   private readonly uniformBuffer: GPUBuffer;
   private target: { texture: GPUTexture; view: GPUTextureView; binding: GPUBindGroup } | null = null;
-  private options: Required<RasterResolveOptions> = { toneMapping: 'none', exposureEv: 0 };
+  private options: Required<RasterResolveOptions> = { toneMapping: 'none', exposureEv: 0, temporalAA: false };
+  private temporal: RasterTemporalPass | null = null;
+  private temporalIndex = 0;
+  private pendingTemporal: TemporalRasterFrame | null = null;
+
+  /** Advance jitter only after GPU submission, so abandoned frames never become history. */
+  jitter(): readonly [number, number] {
+    if (!this.options.temporalAA) return [0, 0];
+    const sequence = [[-0.25, -0.125], [0.25, 0.125], [-0.375, 0.375], [0.375, -0.375],
+      [-0.125, -0.25], [0.125, 0.25], [-0.375, -0.375], [0.375, 0.375]] as const;
+    return sequence[this.temporalIndex % sequence.length];
+  }
+
+  encodeTemporal(encoder: GPUCommandEncoder, frame: RelativeToEyeFrame, depth: GPUTextureView, samples: number,
+    visibilityVersion: number, geometryVersion: number, appearanceVersion: number, options: RenderOptions, environment: ResolvedEnvironment): GPUTextureView | undefined {
+    if (!this.options.temporalAA || !this.target) return undefined;
+    this.temporal ??= new RasterTemporalPass(this.device, samples);
+    const { width, height } = this.target.texture;
+    const input: TemporalRasterFrame = { width, height, visibilityVersion, geometryVersion,
+      viewProjection: frame.getViewProjection(), eye: frame.getCameraWorld(),
+      appearanceKey: JSON.stringify([appearanceVersion, options.sectionPlane, options.extraSectionPlanes, options.clipBox, options.clearColor, environment]),
+    };
+    const view = this.temporal.encode(encoder, input, this.target.view, depth);
+    this.pendingTemporal = input;
+    return view;
+  }
+
+  submitted(): boolean {
+    if (!this.temporal || !this.pendingTemporal) return false;
+    const continueAccumulating = this.temporal.submitted(this.pendingTemporal);
+    this.pendingTemporal = null;
+    this.temporalIndex++;
+    return continueAccumulating;
+  }
+
+  renderTargets(): GPUTexture[] {
+    return [...(this.target ? [this.target.texture] : []), ...(this.temporal?.renderTargets() ?? [])];
+  }
 
   constructor(private readonly device: GPUDevice, canvasFormat: GPUTextureFormat, initialOptions?: RasterResolveOptions) {
     const shader = device.createShaderModule({ code: RASTER_RESOLVE_SHADER, label: 'Raster resolve' });
@@ -216,7 +262,14 @@ export class RasterResolve {
   setOptions(next: RasterResolveOptions): void {
     const toneMapping = next.toneMapping ?? this.options.toneMapping;
     const exposureEv = next.exposureEv !== undefined ? clampExposureEv(next.exposureEv) : this.options.exposureEv;
-    this.options = { toneMapping, exposureEv };
+    const temporalAA = next.temporalAA ?? this.options.temporalAA;
+    if (!temporalAA && this.temporal) {
+      this.temporal.destroy();
+      this.temporal = null;
+      this.pendingTemporal = null;
+      this.temporalIndex = 0;
+    }
+    this.options = { toneMapping, exposureEv, temporalAA };
     const packed = packRasterResolveUniforms(this.options);
     this.device.queue.writeBuffer(this.uniformBuffer, 0, packed.buffer, packed.byteOffset, packed.byteLength);
   }
@@ -248,7 +301,7 @@ export class RasterResolve {
     }
   }
 
-  encode(encoder: GPUCommandEncoder, canvas: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites): void {
+  encode(encoder: GPUCommandEncoder, canvas: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites, source?: GPUTextureView): void {
     if (!this.target) return;
     const pass = encoder.beginRenderPass({
       label: 'Raster resolve',
@@ -256,7 +309,10 @@ export class RasterResolve {
       colorAttachments: [{ view: canvas, loadOp: 'clear', storeOp: 'store' }],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, this.target.binding);
+    pass.setBindGroup(0, source ? this.device.createBindGroup({
+      layout: this.pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: source }, { binding: 1, resource: { buffer: this.uniformBuffer } }],
+    }) : this.target.binding);
     pass.draw(3);
     pass.end();
   }
@@ -268,6 +324,7 @@ export class RasterResolve {
 
   destroy(): void {
     this.destroyTarget();
+    this.temporal?.destroy();
     this.uniformBuffer.destroy();
   }
 }

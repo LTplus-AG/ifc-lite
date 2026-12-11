@@ -576,16 +576,16 @@ function collectMeshes(
     // so `collection.free()` in finally still runs if extraction throws.
     const geometryFingerprints = extractGeometryFingerprints(collection);
     const compactRows = encodeSessionCompact(session, collection); // before any mesh is read: an encoded mesh's arrays come back empty
-    collectSessionGpuParametric(session, collection);
 
     // Stage into batch-local arrays before mutating `session` so a mid-batch throw
     // that triggers binary-split retry in `processBatch` never duplicates earlier
-    // meshes, transfer buffers, or cumulative byte counts.
+    // meshes, transfer buffers, GPU-parametric records, or cumulative byte counts.
     const staged = stageMeshCollection(collection, geometryFingerprints, (meshData, i) => {
       tagCompactMesh(meshData, compactRows, i);
     });
-    session.pendingMeshes.push(...staged.meshes);
-    session.pendingTransfers.push(...staged.transfers);
+    collectSessionGpuParametric(session, collection);
+    for (let i = 0; i < staged.meshes.length; i++) session.pendingMeshes.push(staged.meshes[i]);
+    for (let i = 0; i < staged.transfers.length; i++) session.pendingTransfers.push(staged.transfers[i]);
     session.cumulativeMeshBytes += staged.meshBytes;
 
     // Instanced-only entities: hashes present in the collection but with no flat

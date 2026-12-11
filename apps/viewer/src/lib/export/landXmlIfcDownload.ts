@@ -15,6 +15,9 @@
 
 import type { LandXmlIfcOptions } from '@ifc-lite/create';
 import { buildExportFilename, downloadBlob, stripExtension } from './download.js';
+import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
+import { resolve as resolveTranslation } from '@/i18n/registry';
 import { landXmlCrsName, landXmlIfcSource, type LandXmlExportPlan } from './landXmlIfcPlan.js';
 import { landXmlToIfcArchive, type AppearancePlanRunner } from './landXmlIfcImagery.js';
 import { createAppearancePlanner } from '@/lib/appearance/planner-worker-client.js';
@@ -115,6 +118,9 @@ export async function buildLandXmlIfcArtifact(input: LandXmlIfcDownloadInput): P
 export async function downloadLandXmlAsIfc(input: LandXmlIfcDownloadInput): Promise<LandXmlIfcDownloadResult> {
   const artifact = await buildLandXmlIfcArtifact(input);
   if (artifact.status === 'refused') return artifact;
+  if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+    return { status: 'refused', reason: resolveTranslation(UNBOUNDED_READ_ONLY_REASON) };
+  }
   downloadBlob(artifact.blob, artifact.filename);
   const { blob: _blob, ...result } = artifact;
   return result;

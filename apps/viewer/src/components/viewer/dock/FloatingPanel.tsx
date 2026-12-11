@@ -73,7 +73,7 @@ export function FloatingPanel({
   onClose,
 }: FloatingPanelProps) {
   const { t } = useTranslation();
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   // Tear down any in-flight drag / resize listeners if the panel unmounts mid-
   // gesture (closed / docked while dragging) so stale window listeners don't
   // keep firing onRect for a panel that no longer exists (#1208).
@@ -183,11 +183,10 @@ export function FloatingPanel({
   );
 
   return (
-    // Pointer-down raises floating panel z-order; keyboard focus handles activation independently.
-    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
-    <section
+    // Pointer-down raises floating panel z-order; keyboard focus handles activation independently, and inner panels own their <section> landmark.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div
       ref={ref}
-      aria-label={title}
       style={{ ...computeFloatingPanelStyle(panel, bounds, area), zIndex }}
       onMouseDown={onFocus}
       className="absolute pointer-events-auto flex flex-col border border-foreground bg-background overflow-hidden"
@@ -250,6 +249,6 @@ export function FloatingPanel({
                 : 'bottom-0 right-0 h-3 w-3 cursor-nwse-resize',
         )}
       />
-    </section>
+    </div>
   );
 }

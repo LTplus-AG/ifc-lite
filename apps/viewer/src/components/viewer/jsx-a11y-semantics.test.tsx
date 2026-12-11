@@ -4,9 +4,9 @@
 
 /**
  * Behavioral accessibility coverage for the viewer jsx-a11y burn-down (W1-16a):
- * native semantic elements replacing ARIA role stand-ins (<output>, <section>),
- * combobox aria-controls linkage, heading children, and mount-focus callback
- * refs replacing JSX autoFocus.
+ * native semantic elements replacing ARIA role stand-ins (<output>),
+ * combobox aria-controls linkage, heading children, non-duplicating
+ * FloatingPanel chrome, and mount-focus callback refs replacing JSX autoFocus.
  */
 
 import '@/test/setup-dom.js';
@@ -112,13 +112,13 @@ it('HudValueField and LocationMapSearchBar focus on mount via callback ref witho
   assert.equal(closed, true, 'Escape closes the search bar');
 });
 
-it('FloatingPanel renders a named <section> landmark and AlertTitle renders heading children', () => {
+it('FloatingPanel does not duplicate an inner <section> region landmark and AlertTitle renders heading children', () => {
   const container = render(
     <>
       <AlertTitle>Connection notice</AlertTitle>
       <FloatingPanel
-        panel={{ id: 'properties', snap: 'free', x: 10, y: 10, w: 320, h: 240 }}
-        title="Properties"
+        panel={{ id: 'semantic', snap: 'free', x: 10, y: 10, w: 320, h: 240 }}
+        title="Linked records"
         zIndex={10}
         bounds={{ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }}
         area={{ width: 800, height: 600, top: 0 }}
@@ -128,7 +128,7 @@ it('FloatingPanel renders a named <section> landmark and AlertTitle renders head
         onDock={() => {}}
         onClose={() => {}}
       >
-        <div>Body</div>
+        <section aria-label="Linked records">Body</section>
       </FloatingPanel>
     </>,
   );
@@ -137,8 +137,9 @@ it('FloatingPanel renders a named <section> landmark and AlertTitle renders head
   assert.ok(heading, 'AlertTitle renders an h5 heading');
   assert.equal(heading.textContent, 'Connection notice');
 
-  const section = container.querySelector('section[aria-label="Properties"]');
-  assert.ok(section, 'FloatingPanel renders as a named <section> landmark');
+  const regions = container.querySelectorAll('section[aria-label="Linked records"]');
+  assert.equal(regions.length, 1, 'FloatingPanel leaves region ownership to the inner panel landmark');
+  assert.equal(regions[0].textContent, 'Body');
 });
 
 it('useBottomStripHeight computes consistent [minHeight, maxHeight] bounds for BottomStrip splitter', () => {

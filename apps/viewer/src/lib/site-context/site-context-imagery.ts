@@ -275,7 +275,7 @@ export function drapeSiteContextTerrain(modelId: string, change: Partial<Terrain
       hazard: change.hazard ?? info?.hazard !== undefined,
     }, signal);
   });
-  drapeQueue = run.catch(() => undefined);
+  drapeQueue = run.catch(() => { /* swallow-ok: rejection returned to caller via run; keeps serial drape queue alive */ });
   return run;
 }
 

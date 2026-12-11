@@ -207,30 +207,30 @@ export function parseKnipReport(rawStdout) {
   if (!report || typeof report !== 'object' || !Array.isArray(report.issues)) {
     throw new Error('knip JSON report missing required `issues` array (schema mismatch)');
   }
-  if (report.files !== undefined && !Array.isArray(report.files)) {
-    throw new Error('knip JSON report schema mismatch: expected array for `files`');
-  }
-  const unusedFiles = new Set(report.files ?? []);
+  const unusedFiles = new Set();
+  const addFileKeys = (list, label) => {
+    if (list === undefined) return;
+    if (!Array.isArray(list)) throw new Error(`knip JSON report schema mismatch: expected array for \`${label}\``);
+    for (const f of list) {
+      const key = typeof f === 'string' ? f : (f && typeof f === 'object' ? (f.file ?? f.path ?? f.name) : null);
+      if (typeof key !== 'string' || key.length === 0) throw new Error(`knip JSON report schema mismatch: invalid entry in \`${label}\``);
+      unusedFiles.add(key);
+    }
+  };
+  addFileKeys(report.files, 'files');
   const counts = Object.fromEntries([['files', 0], ...KNIP_ITEM_CATEGORIES.map((k) => [k, 0])]);
   const issuesByFile = [];
   for (const item of report.issues) {
     if (!item || typeof item !== 'object') throw new Error('knip JSON report schema mismatch: non-object issue entry');
-    if (item.files !== undefined && !Array.isArray(item.files)) throw new Error('knip JSON report schema mismatch: expected array for `issues[].files`');
-    if (item.files) {
-      for (const f of item.files) {
-        const key = typeof f === 'string' ? f : (f && typeof f === 'object' ? (f.file ?? f.path ?? f.name) : null);
-        if (typeof key !== 'string' || key.length === 0) {
-          throw new Error('knip JSON report schema mismatch: invalid entry in `issues[].files`');
-        }
-        unusedFiles.add(key);
-      }
-    }
+    addFileKeys(item.files, 'issues[].files');
     let itemCount = item.files ? item.files.length : 0;
     for (const k of Object.keys(item)) {
       if (k === 'file' || k === 'files' || k === 'owners') continue;
       if (!KNIP_ITEM_CATEGORY_SET.has(k)) throw new Error(`knip JSON report schema mismatch: unknown issue category \`${k}\``);
       const val = item[k];
-      if (val !== undefined && !Array.isArray(val)) throw new Error(`knip JSON report schema mismatch: expected array for \`${k}\``);
+      if (val !== undefined && (!Array.isArray(val) || val.some((e) => e === null || e === undefined))) {
+        throw new Error(`knip JSON report schema mismatch: invalid array for \`${k}\``);
+      }
       const len = val ? val.length : 0;
       counts[k] = (counts[k] ?? 0) + len;
       itemCount += len;

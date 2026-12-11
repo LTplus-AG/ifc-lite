@@ -125,22 +125,14 @@ test('parseKnipReport validates schema and counts issues[].files plus nsExports/
   assert.equal(classMemberOnly.counts.classMembers, 1);
   assert.equal(classMemberOnly.counts.catalog, 1);
   assert.equal(classMemberOnly.totalIssues, 2);
-  assert.throws(
-    () => parseKnipReport('{"issues":[{"file":"a.ts","exports":{"x":{}}}]}'),
-    /schema mismatch/,
-  );
-  assert.throws(
-    () => parseKnipReport('{"issues":[{"file":"a.ts","classMembers":"bad"}]}'),
-    /schema mismatch/,
-  );
-  assert.throws(
-    () => parseKnipReport('{"issues":[{"file":"a.ts","exportz":["x"]}]}'),
-    /schema mismatch/,
-  );
-  assert.throws(
-    () => parseKnipReport('{"issues":[{"file":"a.ts","files":[null]}]}'),
-    /schema mismatch/,
-  );
+  for (const bad of [
+    '{"issues":[],"files":[null]}',
+    '{"issues":[{"file":"a.ts","exports":{"x":{}}}]}',
+    '{"issues":[{"file":"a.ts","exports":[null]}]}',
+    '{"issues":[{"file":"a.ts","classMembers":"bad"}]}',
+    '{"issues":[{"file":"a.ts","exportz":["x"]}]}',
+    '{"issues":[{"file":"a.ts","files":[null]}]}',
+  ]) assert.throws(() => parseKnipReport(bad), /schema mismatch/);
 });
 
 test('formatDirtyFlag distinguishes clean, dirty, and unknown git status', () => {

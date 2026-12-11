@@ -1,0 +1,11 @@
+--- a/rust/city-model/src/height_grid.rs
++++ b/rust/city-model/src/height_grid.rs
+@@ -227,7 +227,7 @@
+         }
+         *target = (mesh.positions.len() / 3) as u32;
+         for (coordinate, offset) in grid.positions[i].iter().zip(origin) {
+-            let local = *coordinate as f32;
++            let local = (*coordinate - offset) as f32;
+             if !local.is_finite() {
+                 return Err(invalid("height-grid local coordinate span exceeds f32"));
+             }

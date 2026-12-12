@@ -47,21 +47,12 @@ import { offsetError } from './rust-internal-deps.mjs';
 export const OFFSET_FILE_NAME = 'rust-major-offset.json';
 
 /**
- * Floors. Each one is a count that CANNOT legitimately fall this low in this
- * repo, so reaching one means the scan looked somewhere wrong — and a scan
- * that examined nothing must never render as agreement. Measured on
- * `upstream/main` @ 4000cf5b7: 37 public workspace packages, 6 internal
- * dependency literals in the root `[workspace.dependencies]` table, 14 across
- * every manifest.
- *
- * Since #7672 the member crates INHERIT those literals (`ifc-lite-core.workspace
- * = true`) instead of repeating them, so the root table is the only home of the
- * literals (8 of them: core, diff, geometry, processing, clash, export, wasm,
- * landxml) and the members contribute inherited declarations instead (17 at
- * #7672). The total floor counts both: 8 + 17 = 25 measured, floor 15.
+ * Reject incomplete scans. Every internal workspace dependency needs a root
+ * literal, including ifc-lite-ifcx-kernel (#13017). The total also counts
+ * member declarations that inherit those versions via workspace = true.
  */
 export const MIN_WORKSPACE_PACKAGES = 20;
-export const MIN_WORKSPACE_DEP_LITERALS = 8;
+export const MIN_WORKSPACE_DEP_LITERALS = 9;
 export const MIN_TOTAL_DEP_DECLARATIONS = 15;
 
 /**

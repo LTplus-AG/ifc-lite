@@ -23,7 +23,13 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const SYNC = join(scriptDir, 'sync-versions.js');
 const GATE = join(scriptDir, 'check-rust-major-offset.mjs');
 
-const MEMBERS = ['core', 'geometry', 'processing', 'clash', 'export', 'ffi', 'wasm-bindings', 'landxml'];
+const MEMBERS = ['core', 'geometry', 'processing', 'clash', 'export', 'ffi', 'wasm-bindings', 'landxml', 'ifcx-kernel'];
+
+// Discover the expected names independently of the scanner used by both CLIs.
+// #13017 skipped ifcx-kernel in both halves, so agreement alone was insufficient.
+const manifest = readFileSync(join(scriptDir, '..', 'Cargo.toml'), 'utf8');
+const table = manifest.split(/^\[workspace\.dependencies\]\s*$/m)[1].split(/^\[/m)[0];
+const internalNames = [...table.matchAll(/^(ifc-lite-[\w-]+)\s*=/gm)].map(match => match[1]);
 
 function run(script, root) {
   try {
@@ -47,8 +53,8 @@ function makeTree(t, { npmVersion = '6.1.0', stale = '6.0.1', offsetFile, packag
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: `p${i}`, version: i === 0 ? npmVersion : '0.1.0' }));
   }
 
-  const deps = ['core', 'diff', 'geometry', 'processing', 'clash', 'export', 'wasm', 'landxml']
-    .map((n) => `ifc-lite-${n} = { version = "${stale}", path = "rust/${n}" }`)
+  const deps = internalNames
+    .map(name => `${name} = { version = "${stale}", path = "rust/${name.slice('ifc-lite-'.length)}" }`)
     .join('\n');
   const members = MEMBERS.map((m) => `"rust/${m}"`).join(', ');
   writeFileSync(
@@ -103,7 +109,7 @@ test('offset 1 (the #3210 case): npm stays on its minor, the crates go to 7.1.0'
   const cargoToml = readFileSync(join(root, 'Cargo.toml'), 'utf8');
   assert.match(cargoToml, /\[workspace\.package\]\nversion = "7\.1\.0"/);
   assert.equal(cargoToml.includes('6.1.0'), false, 'no npm version may survive in the Rust manifest');
-  assert.equal((cargoToml.match(/7\.1\.0/g) ?? []).length, 9, 'workspace version + eight internal literals');
+  assert.equal((cargoToml.match(/7\.1\.0/g) ?? []).length, 1 + internalNames.length, 'workspace version and every internal literal');
 
   for (const member of MEMBERS) {
     assert.match(readFileSync(join(root, 'rust', member, 'Cargo.toml'), 'utf8'), /version = "7\.1\.0"/, member);
@@ -216,4 +222,22 @@ test('a workspace scan below the floor stops the release rather than syncing to 
   // The manifests must be left where they were, not rewritten to the root
   // package's version off a scan that found nothing.
   assert.match(readFileSync(join(root, 'Cargo.toml'), 'utf8'), /version = "6\.0\.1"/);
+});
+
+test('#13017 the checker flags every stale workspace dependency and sync repairs them all', t => {
+  const root = makeTree(t, { npmVersion: '33.0.0', stale: '33.0.0', offsetFile: OFFSET_1 });
+  const path = join(root, 'Cargo.toml');
+  const stale = readFileSync(path, 'utf8').replace('version = "33.0.0"', 'version = "34.0.0"');
+  writeFileSync(path, stale);
+  const before = run(GATE, root);
+  assert.equal(before.code, 1, before.out);
+  assert.ok(internalNames.includes('ifc-lite-ifcx-kernel'));
+  for (const name of internalNames) {
+    assert.ok(before.out.includes(`Cargo.toml pins ${name} at 33.0.0`), name);
+  }
+  const sync = run(SYNC, root);
+  assert.equal(sync.code, 0, sync.out);
+  assert.equal(readFileSync(path, 'utf8'), stale.replaceAll('33.0.0', '34.0.0'));
+  const after = run(GATE, root);
+  assert.equal(after.code, 0, after.out);
 });

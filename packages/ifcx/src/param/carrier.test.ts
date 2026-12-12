@@ -305,3 +305,28 @@ it('#13344 diagnoses a masked inherited reference even without an inputsHash', a
   assert.equal(s.calls(), 0);
   assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(3).fill(['invalid', 'nullValue']));
 });
+
+it('#13344 checks nested output geometry while keeping separate product children independent', async () => {
+  for (const branch of ['Body', 'unlisted', 'product', 'metadata']) {
+    const s = sample();
+    const parent = branch === 'Body' ? s.body : s.occurrence;
+    Object.assign(parent, { children: { ...(parent === s.occurrence ? s.occurrence.children : {}), detail: 'group' } });
+    s.nodes.push({
+      path: 'group',
+      attributes: branch === 'product' ? { 'bsi::ifc::class': { code: 'IfcWall' } } : {},
+      children: { detail: 'leaf' },
+    }, {
+      path: 'leaf',
+      attributes: branch === 'metadata' ? {} : { 'usd::usdgeom::mesh': mesh },
+    });
+    const buffer = file(s.nodes);
+    const models = [
+      await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'nested.ifcx', buffer }], s.options),
+    ];
+    for (const model of models) assert.equal(model.meshes.length, branch === 'metadata' ? 1 : 2);
+    const invalid = branch === 'Body' || branch === 'unlisted';
+    assert.deepEqual(s.diagnostics.map(d => d.code), invalid ? ['outputDigest', 'outputDigest'] : [], branch);
+    assert.equal(s.calls(), 0);
+  }
+});

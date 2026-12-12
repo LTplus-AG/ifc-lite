@@ -99,7 +99,7 @@ function* staleOccurrences(
   if (stamped.length === 0) return;
 
   const { documents, profiles } = projectContext(composed);
-  const verify = bakeVerifier();
+  const verify = bakeVerifier(pathToId);
   const definitions = new Map<string, ReturnType<typeof readDefinition>>();
   for (const { node, expressId, stamp } of stamped) {
     const path = node.path;

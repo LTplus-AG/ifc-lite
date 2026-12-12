@@ -85,18 +85,36 @@ export function bakedIdentity(payload: {
   return { digest, path: uuidV5(IDENTITY_NAMESPACE, 'baked/' + digest) };
 }
 
-export function bakeVerifier() {
+// Output digests cover the listed node, never its children. Walk all geometry
+// owned by this occurrence, stopping at entities with their own express id.
+function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, ids: ReadonlyMap<string, number>) {
+  const visited = new Set([node]);
+  const queue = [node];
+  let work = 0;
+  for (const parent of queue) {
+    for (const [name, child] of parent.children) {
+      if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
+      const listed = parent === node && Object.hasOwn(outputs, name);
+      // Check each edge before deduplicating shared subtrees. A second edge
+      // to a verified mesh cannot borrow the first edge's digest.
+      if (!listed && (child.attributes.has(PARAM_BAKED) || child.attributes.has(ATTR.MESH))) {
+        throw new CarrierError('outputDigest', name);
+      }
+      if (visited.has(child) || (!listed && ids.has(child.path))) continue;
+      visited.add(child);
+      queue.push(child);
+    }
+  }
+}
+
+export function bakeVerifier(ids: ReadonlyMap<string, number>) {
   const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity>>();
   return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: readonly string[]) => {
     const dependencies = paramRecord(stamp.dependencies);
     if (stamp.language !== 'ifcx-param/1.0') return 'unverified';
     const outputs = paramRecord(stamp.outputDigest);
     if (!outputs) throw new CarrierError('outputDigest', node.path);
-    for (const [name, child] of node.children) {
-      if (!Object.hasOwn(outputs, name) && (child.attributes.has(PARAM_BAKED) || child.attributes.has(ATTR.MESH))) {
-        throw new CarrierError('outputDigest', name);
-      }
-    }
+    checkOutputEdges(node, outputs, ids);
     for (const [name, expected] of Object.entries(outputs)) {
       const child = node.children.get(name);
       if (!child || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected) {

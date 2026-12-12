@@ -78,7 +78,7 @@ export function composeFederated(
     if (path.includes('/')) continue;
 
     const pre = mergeNodesForPath(path, layers, retainOpinions);
-    if (Object.keys(pre.inherits).length) rememberOwn(pre, pre.attributes);
+    rememberOwn(pre, pre);
     preComposed.set(path, pre);
 
     pathCount++;

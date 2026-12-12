@@ -153,6 +153,16 @@ describe('privacy features switched off', () => {
 });
 
 describe('panels, commands, shortcuts and tools switched off', () => {
+  it('each Google image permission hides IFCRender independently while local Render stays available', () => {
+    assert.equal(paletteIds().has('view:ifcrender'), true);
+    for (const feature of ['ai.ifcrender', 'ai.assistant', 'privacy.third-party', 'export.files'] as const) {
+      resetFeaturesForTest({ default: 'all', disable: [feature] });
+      const commands = paletteIds();
+      assert.equal(commands.has('view:ifcrender'), false, feature);
+      assert.equal(commands.has('view:render'), true, feature);
+    }
+  });
+
   it('the command palette lists no command of a feature that is off', () => {
     const all = paletteIds();
     resetFeaturesForTest(NOTHING);

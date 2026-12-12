@@ -137,6 +137,12 @@ The customisation system itself does not make network calls. The default local-f
 
 5. **Third-party map and geodata services.** Some viewer features ask services outside the deployment directly from the browser: the hosted icon font, map tiles for georeferenced models, the 3D world context, projection and terrain lookups (epsg.io, cdn.proj.org, Open-Meteo), and the Swiss [Site context](site-context.md) and Surface runoff sections. bSDD lookups go through the deployment's `/api/bsdd` proxy. Site context and Surface runoff send map coordinates derived from the model (the site centre and chosen radius, or the bounding box of the area the flood check reads) to the federal geodata services (geo.admin.ch), and only when you click their load, drape or run controls; no model file, property value or GlobalId is sent. A deployment turns all of these off with the `privacy.third-party` feature.
 
+6. **IFCRender.** By default the viewer prepares images and a brief locally. Opening the Gemini app follows a link without including the images or brief. You choose what to share in that app. Importing the result into the viewer is local.
+
+   If a deployment enables the optional API workflow, Generate sends the displayed brief, prepared model view and any additional images shown in the review step directly to Google Gemini with your own key. These can include a selection guide, a reference photograph and a previous result. Treat visible text, finishes, dimensions and surroundings as project data. The IFC itself, raw identifiers, camera metadata and project coordinates are not added to the request. The key stays in tab memory until cleared, the model set changes or the page is left. Only enter a restricted key on a trusted deployment. Code executing on the same page could access it. Review [Google’s processing terms](https://ai.google.dev/gemini-api/terms) before sharing confidential material.
+
+   Session results disappear on reload unless saved. Saved results, source shots, camera information, selection guides, prompts, settings and history stay in this origin’s IndexedDB. Reference photos are not separately stored. Use Gallery to delete saved images. Downloads remain on your device.
+
 ## What you can do
 
 | Goal | How |

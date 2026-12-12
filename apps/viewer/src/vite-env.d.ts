@@ -6,6 +6,8 @@
 /// <reference types="unplugin-icons/types/react" />
 
 interface ImportMetaEnv {
+  readonly VITE_IFCRENDER_ENABLED?: string;
+  readonly VITE_IFCRENDER_API_ENABLED?: string;
   /**
    * Same-origin URL of this deployment's `ViewerRuntimeConfig`. Set = the
    * build loads `main-hosted.tsx`, which fetches it before mounting and

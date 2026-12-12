@@ -4,6 +4,8 @@
 
 /** Ribbon-only view actions. Shared camera and panel commands live in the main table. */
 import { BookmarkPlus, LocateFixed, Move, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { openIfcRender } from '@/lib/ifcrender/launch';
+import { Screenshot } from '@/icons';
 import { Render, Spatial } from '@/icons';
 import { useViewerStore } from '@/store';
 import { resolve as t } from '@/i18n/registry';
@@ -36,7 +38,7 @@ const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 
 type RibbonViewCommandId =
   | 'view:zoom-in' | 'view:zoom-out' | 'view:rotate-left' | 'view:rotate-right'
-  | 'view:move-georef' | 'view:follow-work' | 'view:centreline' | 'view:save-host-view' | 'view:render';
+  | 'view:move-georef' | 'view:follow-work' | 'view:centreline' | 'view:save-host-view' | 'view:ifcrender' | 'view:render';
 
 export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & { id: RibbonViewCommandId })[] = [
   {
@@ -54,6 +56,11 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
         toast.error(t('ribbon.view.saveHostViewFailed', { reason: err instanceof Error ? err.message : String(err) }));
       });
     },
+  },
+  {
+    id: 'view:ifcrender', labelKey: 'ribbon.view.ifcrender', ribbonTooltipKey: 'ribbon.view.ifcrenderTooltip',
+    keywords: 'IFCRender Google Gemini AI photo image visualization', category: 'View', icon: Screenshot,
+    surfaces: paletteAndRibbon, enabled: alwaysEnabled, run: () => openIfcRender(),
   },
   {
     // Path-traced Render mode (#12386): the session chunk loads on first use.

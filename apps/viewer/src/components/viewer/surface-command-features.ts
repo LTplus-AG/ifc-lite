@@ -12,6 +12,7 @@
  * `isSurfaceCommandAvailable` and renders nothing for a command that is off.
  */
 
+import { IFC_RENDER_FEATURES, isIfcRenderEnabled } from '@/lib/ifcrender/availability';
 import { isFeatureEnabled, type FeatureId } from '@/lib/features';
 import { toolFeatureRows } from '@/lib/features/tools';
 import { isPanelAvailable, PANEL_FEATURE } from '@/lib/panels/availability';
@@ -27,6 +28,7 @@ export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureI
 
   // Panel commands without a `panelId` take their panel's feature from PANEL_FEATURE.
   'view:lighting': PANEL_FEATURE.environment,
+  'view:ifcrender': IFC_RENDER_FEATURES,
   'view:render': 'view.render',
   'vis:save-view': PANEL_FEATURE.presentation,
   'vis:toggle-presentation': PANEL_FEATURE.presentation,
@@ -89,6 +91,7 @@ function commandFeatures(id: string): readonly FeatureId[] {
 }
 
 export function isSurfaceCommandAvailable(command: Pick<SurfaceCommandDefinition, 'id' | 'panelId'>): boolean {
+  if (command.id === 'view:ifcrender' && !isIfcRenderEnabled()) return false;
   if (!commandFeatures(command.id).every(isFeatureEnabled)) return false;
   return command.panelId === undefined || isPanelAvailable(command.panelId);
 }

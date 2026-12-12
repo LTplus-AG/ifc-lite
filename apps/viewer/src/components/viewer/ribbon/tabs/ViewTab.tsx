@@ -20,6 +20,7 @@ import {
   Spatial,
   SiteContext,
   FloodCheck,
+  Screenshot,
   Render,
   ElementTooltips,
   Select,
@@ -167,6 +168,7 @@ export function ViewTab() {
           icon={Render}
           active={renderActive || activeWorkspacePanels.has('render')}
         />
+        <RibbonCommandLargeButton commandId="view:ifcrender" icon={Screenshot} />
         <RibbonCommandLargeButton
           commandId="vis:toggle-presentation"
           icon={Viewpoint}

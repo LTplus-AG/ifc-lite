@@ -1,0 +1,141 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { test, expect } from '@playwright/test';
+
+// Build and test with the same flags. CI's default runs the real, keyless viewer path.
+const disabled = process.env.VITE_IFCRENDER_ENABLED === 'false';
+const api = process.env.VITE_IFCRENDER_API_ENABLED === 'true';
+
+test('a disabled deployment keeps IFCRender off', async ({ page }) => {
+  test.skip(!disabled, 'Deployment enables IFCRender');
+  await page.goto('/?model=/samples/building-architecture.ifc');
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await expect(page.locator('[data-command-id="view:render"]')).toBeVisible();
+  await expect(page.locator('[data-command-id="view:ifcrender"]')).toHaveCount(0);
+});
+
+test('manual handoff imports a result against the reviewed IFC view without provider traffic', async ({ page }) => {
+  test.skip(disabled, 'Deployment disables IFCRender');
+  const traffic: string[] = [];
+  await page.route(/^https:\/\/(?:generativelanguage\.googleapis\.com|gemini\.google\.com)\//, async route => {
+    traffic.push(route.request().url());
+    await route.abort();
+  });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.goto('/?model=/samples/building-architecture.ifc');
+  await page.waitForFunction(() => {
+    const s = globalThis.__ifc_lite_viewer_store__?.getState();
+    return s?.models.size === 1 && !s.loading && !s.geometryStreamingActive;
+  }, undefined, { timeout: 90000 });
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await button('IFCRender').click();
+  const studio = page.getByRole('dialog', { name: 'IFCRender' });
+  await expect(studio.getByAltText('Captured view')).toBeVisible({ timeout: 15000 });
+  await button('Review inputs').click();
+  await expect(studio.getByRole('link', { name: /Open Gemini/ })).toHaveAttribute('href', 'https://gemini.google.com/app');
+  await expect(studio.getByLabel(/Gemini API key/)).toHaveCount(0);
+  await expect(studio.getByRole('combobox', { name: 'Generation method' })).toHaveCount(api ? 1 : 0);
+  const download = page.waitForEvent('download');
+  await button('Download 1').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^IFCRender-1\.jpg$/);
+  const input = studio.getByLabel('Import generated image');
+  await input.setInputFiles({ name: 'invalid.png', mimeType: 'image/png', buffer: Buffer.from('invalid') });
+  await expect(studio.getByRole('alert')).toContainText('valid PNG');
+  // Use the downloaded image as a deterministic, same-aspect return from the manual workflow.
+  const localPath = test.info().outputPath(file.suggestedFilename());
+  await file.saveAs(localPath);
+  await input.setInputFiles(localPath);
+  await expect(button('Save locally')).toBeVisible();
+  await expect(studio.getByText(/Imported image/)).toBeVisible();
+  await studio.getByRole('radiogroup').locator('label').filter({ hasText: 'Side by side' }).click();
+  await expect(studio.getByAltText('Source', { exact: true })).toBeVisible();
+  await expect(studio.getByAltText('AI concept', { exact: true })).toBeVisible();
+  await test.info().attach('Local comparison', { body: await studio.screenshot(), contentType: 'image/png' });
+  await button('Save locally').click();
+  await expect(button('Favorite')).toBeVisible();
+  await button('Refine').click();
+  await page.getByLabel('Describe your refinement').fill('Warm evening light');
+  await button('Review inputs').click();
+  await expect(button('Download 2')).toBeVisible();
+  // Closing a project must clear its draft and reviewed attachments, even with the dialog open.
+  await page.evaluate(() => globalThis.__ifc_lite_viewer_store__!.getState().clearAllModels());
+  await expect(studio.getByLabel('Scene brief')).toHaveValue('');
+  await expect(button('Download 2')).toHaveCount(0);
+  await expect(button('Review inputs')).toBeDisabled();
+  expect(traffic).toEqual([]);
+});
+
+test('IFCRender keeps the IFC local, sends the reviewed frame once and refines from the same source', async ({ page }) => {
+  test.skip(disabled || !api, 'Requires explicit API opt-in');
+  const requests: { mimeType: string; data: string }[][] = [];
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.route('https://generativelanguage.googleapis.com/**', async route => {
+    const request = route.request();
+    const { contents, generationConfig } = request.postDataJSON();
+    expect(request.headers()['x-goog-api-key']).toBe('fixture-credential');
+    expect(request.url()).not.toContain('fixture-credential');
+    expect(request.postData()).not.toContain('building-architecture.ifc');
+    expect(request.postData()).not.toContain('ISO-10303-21');
+    expect(generationConfig.imageConfig.imageSize).toBe('1K');
+    const images = contents[0].parts.flatMap((part: { inlineData?: { mimeType: string; data: string } }) => part.inlineData ? [part.inlineData] : []);
+    requests.push(images);
+    if (requests.length === 4) {
+      await route.fulfill({ status: 429, body: 'Untrusted provider text' });
+      return;
+    }
+    await route.fulfill({ json: { candidates: [{ content: { parts: [{ inlineData: images[0] }] } }] } });
+  });
+  await page.goto('/?model=/samples/building-architecture.ifc');
+  await page.waitForFunction(() => {
+    const s = globalThis.__ifc_lite_viewer_store__?.getState();
+    return s?.models.size === 1 && !s.loading && !s.geometryStreamingActive;
+  }, undefined, { timeout: 90000 });
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await button('IFCRender').click();
+  const studio = page.getByRole('dialog', { name: 'IFCRender' });
+  const capture = studio.getByAltText('Captured view');
+  await expect(capture).toBeVisible({ timeout: 15000 });
+  await button('More context').click();
+  await expect(button('Review inputs')).toBeEnabled();
+  await test.info().attach('IFCRender composition', { body: await studio.screenshot(), contentType: 'image/png' });
+  await button('Review inputs').click();
+  await expect(page.getByRole('link', { name: /Open Gemini/ })).toHaveAttribute('href', 'https://gemini.google.com/app');
+  const chooseApi = async () => {
+    await studio.getByRole('combobox', { name: 'Generation method' }).click();
+    await page.getByRole('option', { name: 'Gemini API', exact: true }).click();
+  };
+  await chooseApi();
+  await page.getByLabel(/Gemini API key/).fill('fixture-credential');
+  await page.getByLabel(/Save inputs/).check();
+  expect(requests).toHaveLength(0);
+  await button('Generate · 1 paid request').click();
+  await expect(button('Refine')).toBeVisible({ timeout: 10000 });
+  await expect(button('Favorite')).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toHaveLength(1);
+  expect(requests[0][0].data.length).toBeGreaterThan(5000);
+  await button('Refine').click();
+  await page.getByLabel('Describe your refinement').fill('Soft evening light');
+  await button('Review inputs').click();
+  await chooseApi();
+  await button('Generate · 1 paid request').click();
+  await expect(button('Refine')).toBeVisible({ timeout: 10000 });
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toHaveLength(2);
+  expect(requests[1][0].data === requests[0][0].data).toBe(true);
+  // A partial batch retains the paid result, stops at the quota response and never retries.
+  await button('New variation').click();
+  await button('Review inputs').click();
+  await chooseApi();
+  await studio.getByRole('combobox', { name: 'Images' }).click();
+  await page.getByRole('option', { name: '3', exact: true }).click();
+  await button('Generate · 3 paid requests').click();
+  await expect(studio.getByRole('alert')).toContainText('quota');
+  expect(requests).toHaveLength(4);
+  await expect(studio.getByRole('button', { name: /^AI concept [0-9]/ })).toHaveCount(3);
+  await expect(studio).not.toContainText('Untrusted provider text');
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes('fixture-credential'))).toBe(false);
+});

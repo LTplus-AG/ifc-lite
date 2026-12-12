@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { IfcRenderHost } from './ifcrender/Host';
 import { PersistentToolHosts } from './PersistentToolHosts';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Panel, Group as PanelGroup, Separator as PanelResizeHandle } from 'react-resizable-panels';
@@ -253,6 +254,7 @@ export function ViewerLayout() {
         )}>
           <Suspense fallback={null}><KeyboardShortcutsDialog open={shortcutsDialog.open} onClose={shortcutsDialog.close} initialTab={shortcutsDialog.tab} /></Suspense>
         </ChunkErrorBoundary>}
+        <IfcRenderHost />
         <SettingsDialogHost />
         <FlavorDialogHost />
         <Suspense fallback={null}><AgentBridgeHost /></Suspense>

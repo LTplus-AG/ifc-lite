@@ -12,6 +12,8 @@
  * sessions (`photoreal-settings-store.ts`).
  */
 
+import { isIfcRenderEnabled } from '@/lib/ifcrender/availability';
+import { openIfcRender } from '@/lib/ifcrender/launch';
 import { isFeatureEnabled } from '@/lib/features';
 import { isAbortError } from '@/lib/runs/abort';
 import { useCallback, useContext, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -106,6 +108,8 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           <RenderPanelIcon className="h-4 w-4 text-muted-foreground" />
           <span className="flex-1 text-sm font-medium">{t('ribbon.view.render')}</span>
         </>}
+        {active && isIfcRenderEnabled() && <Button size="sm" variant="outline" disabled={!stats?.presented}
+          onClick={() => openIfcRender(true)}>{t('ribbon.view.ifcrender')}</Button>}
         <Button
           type="button"
           variant={requested ? 'outline' : 'default'}

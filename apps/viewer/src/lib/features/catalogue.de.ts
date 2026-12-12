@@ -80,6 +80,7 @@ export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
   'automate.flows': { label: 'Flows', description: 'Der Bereich Flow: Automatisierung mit Knoten.' },
   'automate.extensions': { label: 'Erweiterungen', description: 'Erweiterungen und Profile installieren und ausführen. Ist es aus, starten installierte Erweiterungen nicht.' },
 
+  'ai.ifcrender': { label: 'IFCRender', description: 'Architekturbilder mit eigenem Gemini-API-Schlüssel erstellen oder eine Ansicht für die Gemini-App vorbereiten.' },
   'ai.assistant': { label: 'KI-Assistent',
     description: 'Jede KI-Funktion: der Bereich Assistent, der KI-Chat im Bereich Skript, „Mit KI besprechen“, die IDS- und Flow-Assistenten, Ideen für Erweiterungen, die lokale Agent-Brücke und die Einstellungen für KI-Schlüssel.' },
 

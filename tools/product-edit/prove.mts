@@ -186,6 +186,18 @@ for (const scene of [layered, standalone]) {
     assert.equal(indices.length % 3, 0);
     assert.ok(positions.every(Number.isFinite));
     assert.ok(indices.every(i => Number.isInteger(i) && i >= 0 && i < positions.length / 3));
+    // #13346: the fixture translates B by 1.4 m along IFC Y. Compute the
+    // viewer's Y-up coordinates independently of either parser's transform.
+    const offset = side === 'A' ? 0 : 1.4;
+    for (const [i, index] of stored.faceVertexIndices.entries()) {
+      const [x, y, z] = stored.points[index];
+      const start = indices[i] * 3;
+      for (const [axis, expected] of [x, z, -(y + offset)].entries()) {
+        // Allow float32 rounding of both the local vertex and placement.
+        assert.ok(Math.abs(positions[start + axis] - expected) < 2e-7,
+          side + ' misplaced parsed triangle corner ' + i + ' axis ' + axis);
+      }
+    }
     for (let i = 0; i < indices.length; i += 3) {
       const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
       const edge = (v: number) => [0, 1, 2].map(k => positions[v + k] - positions[a + k]);

@@ -730,3 +730,56 @@ it('#13344 one stored clearance cannot satisfy two unconditional envelopes', asy
   assert.equal(requests.length, 1, 'the complete stored bake needs no second refresh');
   assert.equal(s.diagnostics.length, 1);
 });
+
+it('#13344 resolves hierarchical type edges consistently across standalone and federated reads', async () => {
+  for (const target of ['root/t', 'root/group/t']) {
+    const s = sample();
+    s.nodes[2].attributes![key] = 5;
+    s.occurrence.inherits = { blockType: target };
+    s.nodes.push({ path: 'root', children: { t: 'type', group: 'branch' } },
+      { path: 'branch', children: { t: 'type' } });
+    const requests: string[] = [];
+    s.options.evaluator = { evaluate: async request => {
+      requests.push(request.valuesJson);
+      return { status: 'pending', message: 'requested' };
+    } };
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, s.options);
+    await parseFederatedIfcx([{ name: 'hierarchy.ifcx', buffer }], s.options);
+    assert.deepEqual(requests, ['{"n":5}', '{"n":5}']);
+    assert.deepEqual(s.diagnostics.map(d => d.message), ['requested', 'requested']);
+  }
+});
+
+it('#13344 replacing or clearing a Body preserves nested products at their occurrence placement', async () => {
+  for (const clear of [false, true]) {
+    const s = sample();
+    s.nodes[2].attributes![key] = 5;
+    s.occurrence.attributes!['usd::xformop'] = { transform: [
+      [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [10, 0, 0, 1],
+    ] };
+    Object.assign(s.body, { children: { product: 'wall' } });
+    s.nodes.push({ path: 'wall', attributes: {
+      'bsi::ifc::class': { code: 'IfcWall' }, 'usd::usdgeom::mesh': mesh,
+    } });
+    s.options.evaluator = { evaluate: async () => ({
+      status: 'ok', sourceHash: hash('replacement'), records: clear ? { representations: {} } : {},
+      meshes: clear ? [] : [{
+        name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+      }],
+    }) };
+    const buffer = file(s.nodes);
+    const models = [
+      await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'product.ifcx', buffer }], s.options),
+    ];
+    for (const model of models) {
+      const widths = (id: string) => model.meshes.filter(m => m.expressId === model.pathToId.get(id))
+        .map(m => Math.max(...m.positions.filter((_, i) => i % 3 === 0)));
+      assert.deepEqual(widths('wall'), [11]);
+      assert.deepEqual(widths('item'), clear ? [] : [12]);
+    }
+    assert.deepEqual(s.diagnostics, []);
+  }
+});

@@ -163,31 +163,7 @@ export class PathIndex {
     }
 
     // Try parsing and walking
-    const parsed = parsePath(path);
-    if (parsed.segments.length > 0) {
-      return this.walkPath(parsed.root, parsed.segments);
-    }
-
-    return null;
-  }
-
-  /**
-   * Walk a path through children relationships.
-   */
-  private walkPath(root: string, segments: string[]): string | null {
-    let current = root;
-
-    for (const segment of segments) {
-      const children = this.childNameIndex.get(current);
-      if (!children) return null;
-
-      const next = children.get(segment);
-      if (!next) return null;
-
-      current = next;
-    }
-
-    return current;
+    return walkChildPath(path, (parent, name) => this.childNameIndex.get(parent)?.get(name));
   }
 
   /**
@@ -246,6 +222,19 @@ export class PathIndex {
       childRelationships,
     };
   }
+}
+
+// Follow only the authored segments. This bounds the walk even for cyclic child graphs.
+export function walkChildPath(path: string, child: (parent: string, name: string) => string | null | undefined) {
+  const { root, segments } = parsePath(path);
+  if (!segments.length) return null;
+  let current = root;
+  for (const segment of segments) {
+    const next = child(current, segment);
+    if (!next) return null;
+    current = next;
+  }
+  return current;
 }
 
 /**

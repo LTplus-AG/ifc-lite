@@ -108,24 +108,40 @@ export function applyEvaluatedMeshes(
       throw new Error(`Evaluated IFCX mesh would replace authored child ${name}`);
     }
   }
-  for (const mesh of meshes) {
-    const previous = bakedEdges.get(mesh.name);
-    bakedEdges.delete(mesh.name);
+  function presentation(previous?: ComposedNode) {
     const attributes = new Map<string, unknown>();
     for (const key of PRESENTATION) {
       if (previous?.attributes.has(key)) attributes.set(key, previous.attributes.get(key));
     }
+    return attributes;
+  }
+  // Keep a presentation-only copy of a non-leaf bake at its original path.
+  // The graph uses that path for root discovery. Dropping it would re-root
+  // the old subtree and render its products without the occurrence transform.
+  function retainSubtree(previous: ComposedNode, replacement?: ComposedNode): ComposedNode {
+    const attributes = presentation(previous);
+    const nested = new Map(previous.children);
+    if (replacement) nested.set(replacement.path, replacement);
+    return { path: previous.path, attributes, children: nested };
+  }
+  for (const mesh of meshes) {
+    const previous = bakedEdges.get(mesh.name);
+    bakedEdges.delete(mesh.name);
+    const attributes = presentation(previous?.children.size ? undefined : previous);
     // A new envelope has no stored visibility to copy; the bake says it is hidden.
-    if (mesh.invisible && !attributes.has(ATTR.VISIBILITY)) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
+    if (mesh.invisible && !previous?.attributes.has(ATTR.VISIBILITY)) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
     // Use an extraction-only identity so a shared baked node stays addressable.
     const prefix = `\0ifcx-param:${JSON.stringify([owner.path, mesh.name])}:`;
     let index = 0;
-    while (composed.has(prefix + index)) index++;
+    while (composed.has(prefix + index) || previous?.children.has(prefix + index)) index++;
     const path = prefix + index;
     const child: ComposedNode = { path, attributes, children: new Map() };
-    children.set(mesh.name, child);
+    children.set(mesh.name, previous?.children.size ? retainSubtree(previous, child) : child);
     scene.meshes.set(child, mesh);
   }
-  for (const name of bakedEdges.keys()) children.delete(name);
+  for (const [name, previous] of bakedEdges) {
+    if (previous.children.size) children.set(name, retainSubtree(previous));
+    else children.delete(name);
+  }
   scene.edges.set(owner, children);
 }

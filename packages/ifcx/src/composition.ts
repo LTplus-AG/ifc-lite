@@ -10,6 +10,7 @@
 import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
 import { rememberOwn, missingReferences } from './param/carrier.js';
+import { walkChildPath } from './path-resolver.js';
 import { inheritsField } from './definitions.js';
 
 interface PreComposedNode {
@@ -138,8 +139,15 @@ function composeNode(
     return node;
   }
 
-  // Resolve inherits first (type-level data)
-  for (const inheritPath of Object.values(pre.inherits)) {
+  // Resolve traversal targets while keeping the authored edges for the bake digest.
+  const links = inheritsField(pre.inherits, target => {
+    if (typeof target !== 'string' || preComposed.has(target) || !target.includes('/')) return target;
+    return walkChildPath(target, (parent, name) => {
+      const children = preComposed.get(parent)?.children;
+      return children && Object.hasOwn(children, name) ? children[name] : undefined;
+    });
+  });
+  for (const inheritPath of Object.values(links.inherits ?? {})) {
     if (inheritPath) {
       const inherited = composeNode(inheritPath, preComposed, composed, new Set(visited));
       // Copy inherited attributes (can be overridden)
@@ -176,7 +184,7 @@ function composeNode(
   }
 
   rememberOwn(node, pre);
-  Object.assign(node, inheritsField(pre.inherits, (p) => p));
+  Object.assign(node, links);
 
   composed.set(path, node);
   return node;

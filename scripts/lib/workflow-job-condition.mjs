@@ -97,14 +97,13 @@ export function jobDeclarations(jobs, jobId) {
   const declarations = Object.fromEntries(jobs.map(({ id }) => [id, {}]));
   const changes = jobs.find(job => job.id === 'changes');
   if (changes) {
-    // The no-install consumers only need the simple, single-line all step.
-    const all = changes.text.match(/^      (?:- )? *id: all\n        run: ([^\n]+)$/m);
-    if (all) declarations.changes.steps = [{ id: 'all', run: all[1] }];
     for (const block of changes.text.split(/^      - /m).slice(1)) {
-      if (!/^(?:        )?id: filter\s*$/m.test(block)) continue;
+      const id = block.match(/^(?:        )?id: (all|filter)\s*$/m)?.[1];
+      if (!id) continue;
+      const run = block.match(/^(?:        )?run: (.+)$/m)?.[1];
       const uses = block.match(/^(?:        )?uses:\s*(\S+)/m)?.[1];
       const guard = block.match(/^(?:        )?if: *(.*)$/m)?.[1];
-      (declarations.changes.steps ??= []).push({ id: 'filter', uses, if: guard });
+      (declarations.changes.steps ??= []).push({ id, run, uses, if: guard });
     }
     declarations.changes.outputs = Object.fromEntries(jobField(changes.text, 'outputs').map(field => {
       const key = field.match(/^([\w-]+):\s+\S/);
@@ -169,6 +168,8 @@ export function ungroup(raw) {
   return text;
 }
 
+const push = "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))";
+const head = "(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))";
 function activeFilter(steps) {
   const matches = steps?.filter(step => step.id === 'filter') ?? [];
   if (matches.length !== 1) return false;
@@ -176,8 +177,6 @@ function activeFilter(steps) {
   if (!step.uses?.startsWith('dorny/paths-filter@')) return false;
   if (step.if === undefined) return true;
   const guard = String(step.if).replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
-  const push = "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))";
-  const head = "(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))";
   return booleanOnPR(guard) === true || guard ===
     `github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || (${head} || ${push})) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'`;
 }
@@ -193,6 +192,9 @@ export function directFilterExport(value, name, steps) {
   // A string "false" is truthy and would shadow the paths-filter result.
   const producers = (steps ?? []).filter(step => step.id === 'all');
   if (producers.length !== 1) return false;
+  const guard = unwrap(String(producers[0].if ?? ''));
+  if (guard !== "github.event_name == 'merge_group'" && guard !==
+    `(github.event_name == 'merge_group' || (steps.lane.outputs.batch == 'true' || (${head} || ${push}))) && steps.noop.outputs.noop != 'true'`) return false;
   const loop = producers[0].run?.trim().match(/^for k in ([\w -]+); do echo "\$k=true" >> "\$GITHUB_OUTPUT"; done$/);
   return loop?.[1].split(/ +/).includes(name) ?? false;
 }
@@ -280,8 +282,6 @@ export function negatedReference(prefix) {
 export function ordinaryPrControl(name, value) {
   const expression = String(value).trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
   if (!expression) return false;
-  const push = "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))";
-  const head = "(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))";
   const controls = {
     noop: "steps.noop.outputs.noop || 'false'",
     replay: "steps.pushreplay.outputs.replay || 'false'",
@@ -293,7 +293,7 @@ export function ordinaryPrControl(name, value) {
 
 // Compile once per job. CI coverage supplies one input at a time, whereas
 // the local mirror tests the entire diff against each named filter.
-export function pathPredicate(expression, filters, outputs) {
+export function pathPredicate(expression, filters, outputs, exclusions) {
   const implicitSuccess = !/\b(?:always|success|failure|cancelled)\s*\(/i.test(expression.replace(/'(?:[^']|'')*'/g, ''));
   function compile(raw) {
     const text = ungroup(raw);
@@ -306,12 +306,14 @@ export function pathPredicate(expression, filters, outputs) {
         ? match => tests.some(test => test(match))
         : match => tests.every(test => test(match));
     }
+    if (exclusions && /\bgithub\s*\.\s*(?:triggering_)?actor\b/i.test(text)) return () => false;
     const result = text.match(/^needs\s*\.\s*[\w-]+\s*\.\s*result\s*(==|!=)\s*'([^']+)'$/i);
     if (implicitSuccess && result) return () => (result[2].toLowerCase() === 'success') === (result[1] === '==');
     const constant = armValue(text, outputs) ?? booleanOnPR(text);
     if (constant !== undefined) return () => constant;
     const term = text.match(/^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'true'$/i);
     if (!term || !filters.has(term[1])) return null;
+    if (term[2] === '!=') exclusions?.add(term[1]);
     return match => match(term[1]) === (term[2] === '==');
   }
   return compile(unwrap(expression));
@@ -334,7 +336,7 @@ function acceptsSkip(condition, id) {
 
 // A null predicate means no path restriction. A compiled predicate returns
 // the first blocking job for this diff, or null when all requirements pass.
-export function jobBlockers(jobs, declarations, filters, gatingFilters) {
+export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusions) {
   const byId = new Map(jobs.map(job => [job.id, job]));
   const cache = new Map();
   const visiting = new Set();
@@ -351,7 +353,7 @@ export function jobBlockers(jobs, declarations, filters, gatingFilters) {
     }
     let test;
     const names = gatingFilters(job.text, id, filters, declarations, condition => {
-      test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {});
+      test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {}, exclusions);
     });
     if (test) tests.push(match => test(match) ? null : { id, names });
     visiting.delete(id);

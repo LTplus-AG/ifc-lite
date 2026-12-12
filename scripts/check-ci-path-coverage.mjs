@@ -177,6 +177,7 @@ if (workflowFiles.length === 0) {
 }
 
 const gates = new Map();
+const exclusions = new Set();
 let jobCount = 0;
 
 function recordGate(gate, reaches, site) {
@@ -184,7 +185,7 @@ function recordGate(gate, reaches, site) {
   if (!prev) return void gates.set(gate, { reaches, sites: [site] });
   prev.sites.push(site);
   const prior = prev.reaches;
-  prev.reaches = prior && reaches ? path => prior(path) || reaches(path) : null;
+  prev.reaches = prior && reaches ? (path, extra) => prior(path, extra) || reaches(path, extra) : null;
 }
 
 for (const file of workflowFiles) {
@@ -204,10 +205,17 @@ for (const file of workflowFiles) {
     if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
     jobs = splitJobs(text);
     const localFilters = rel === FILTER_WORKFLOW ? filters : new Map();
-    const blockers = jobBlockers(jobs, parse(text).jobs, localFilters, gatingFilters);
+    const hits = new Map();
+    const matches = (path, name) => {
+      if (!hits.has(path)) hits.set(path, new Map());
+      const row = hits.get(path);
+      if (!row.has(name)) row.set(name, matchesAny(path, localFilters.get(name)));
+      return row.get(name);
+    };
+    const blockers = jobBlockers(jobs, parse(text).jobs, localFilters, gatingFilters, exclusions);
     for (const job of jobs) {
       const blocked = blockers(job.id);
-      if (blocked) job.reaches = path => !blocked(name => matchesAny(path, localFilters.get(name)));
+      if (blocked) job.reaches = (path, extra) => !blocked(name => extra.has(name) || matches(path, name));
     }
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
@@ -222,7 +230,7 @@ for (const file of workflowFiles) {
 
   for (const job of jobs) {
     const reaches = prPaths === null ? job.reaches ?? null
-      : path => matchesAny(path, prPaths) && (!job.reaches || job.reaches(path));
+      : (path, extra) => matchesAny(path, prPaths) && (!job.reaches || job.reaches(path, extra));
 
     // Only this literal printf/sort wrapper preserves its arguments as filenames (a shard runner picks a subset).
     const commands = job.text.replace(/\\\r?\n/g, ' ').replace(
@@ -255,6 +263,12 @@ if (gates.size === 0) {
 const gateInputs = new Map();
 let totalInputs = 0;
 
+// Extra files can turn any exclusion on. Union alternative sites BEFORE
+// checking each combination so complementary jobs can cover a mixed PR.
+if (exclusions.size > 8) throw new Error('Too many negative path filters to prove mixed PR coverage');
+const variants = [new Set()];
+for (const name of exclusions) variants.push(...variants.map(set => new Set([...set, name])));
+
 for (const [gate, info] of gates) {
   if (!exists(gate)) {
     console.error(
@@ -270,7 +284,8 @@ for (const [gate, info] of gates) {
   // A gate's own source file is trivially an input; keep it, it is the
   // self-coverage case and it must hold for every gate, not just this one.
   const inputs = [...new Set([gate, ...derived])].sort();
-  gateInputs.set(gate, { inputs, reaches: info.reaches, sites: info.sites });
+  const reaches = info.reaches && (path => variants.every(extra => info.reaches(path, extra)));
+  gateInputs.set(gate, { inputs, reaches, sites: info.sites });
   totalInputs += inputs.length;
 }
 

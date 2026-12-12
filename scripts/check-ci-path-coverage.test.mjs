@@ -1087,7 +1087,7 @@ test('#13321 rejects outer comparisons and empty bare metadata', () => {
   }
 });
 
-test('#13321 paths must reach prerequisites and survive negative filters', () => {
+test('#13321 paths must reach prerequisites and survive negative filters', async () => {
   const front = "needs.changes.outputs.frontend == 'true'";
   const other = "needs.changes.outputs.rust == 'true'";
   const base = WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'docs/**'", DEFAULT_STEPS)
@@ -1096,10 +1096,27 @@ test('#13321 paths must reach prerequisites and survive negative filters', () =>
     .replace('  gated:', `  build:\n    needs: changes\n    if: ${condition}\n    runs-on: ubuntu-latest\n  gated:`);
   const optional = build(other).replace(front, "always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && " + front);
   const excluded = base.replace(front, front + " && needs.changes.outputs.rust != 'true'");
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const src = ['src/covered/thing.ts'];
+  assert.equal(ciJobSkipReason(excluded, 'gated', src), null);
+  assert.ok(ciJobSkipReason(excluded, 'gated', [...src, 'docs/x.md']));
+  const complementary = excluded + `  backup:
+    needs: changes
+    if: ${other}
+    runs-on: ubuntu-latest
+    steps:
+${DEFAULT_STEPS}
+`;
+  const shadow = excluded.replace('steps.filter.outputs.rust', 'steps.all.outputs.rust || steps.filter.outputs.rust')
+    .replace('      - uses:', '      - id: all\n        run: for k in rust; do echo "$k=true" >> "$GITHUB_OUTPUT"; done\n      - uses:');
+  assert.throws(() => ciJobSkipReason(shadow, 'gated', src), /wired to/);
   for (const [workflow, status] of [
+    [excluded, 1], [shadow, 1], [complementary, 0],
+    [base.replace(front, front + " && github.actor == 'alice'"), 1],
+    [base.replace(front, front + " || github.actor == 'alice'"), 0],
     [excluded.replace('docs/**', 'src/covered/thing.ts'), 1],
     [optional, 0], [optional.replace('always() && ', ''), 1],
-    [build(other), 1], [build(front), 0], [excluded, 0], [excluded.replace('docs/**', 'src/**'), 1],
+    [build(other), 1], [build(front), 0], [excluded.replace('docs/**', 'src/**'), 1],
     [base.replace(front, "needs.changes.outputs.lane == 'push' || " + front + " && needs.changes.outputs.noop != 'true'"), 0],
     [base.replace('        id: filter', '        id: filter\n        if: false'), 1],
   ]) withTree({ workflow }, root => {

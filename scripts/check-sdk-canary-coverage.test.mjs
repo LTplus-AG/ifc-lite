@@ -768,7 +768,8 @@ test('#13321 the all step must only write true and literal whitespace matters', 
     writePkg(root, 'cli');
     const base = WORKFLOW(['packages/**']);
     const all = value => base.replace(LIVE, `sdk_canary: '\${{ steps.all.outputs.sdk_canary || steps.filter.outputs.sdk_canary }}'`)
-      .replace('      - uses:', `      - id: all
+      .replace('      - uses:', `      - if: github.event_name == 'merge_group'
+        id: all
         run: for k in sdk_canary; do echo "$k=${value}" >> "$GITHUB_OUTPUT"; done
       - uses:`);
     for (const [workflow, expected] of [

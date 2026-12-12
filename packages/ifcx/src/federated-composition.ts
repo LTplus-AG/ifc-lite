@@ -14,17 +14,14 @@
  * - Inheritance is resolved across layer boundaries
  */
 
-import type { IfcxLayer } from './layer-stack.js';
-import { LayerStack } from './layer-stack.js';
+import { type IfcxLayer, LayerStack } from './layer-stack.js';
 import { PathIndex } from './path-resolver.js';
 import { applyTombstones } from './tombstones.js';
 import { recordLayerOpinions } from './opinions.js';
+import { rememberOwn, transferOwn } from './param/carrier.js';
 import { inheritsField } from './definitions.js';
 import type {
-  ComposeOptions,
-  ComposedNodeWithSources,
-  FederatedCompositionResult,
-  PreComposedNode,
+  ComposeOptions, ComposedNodeWithSources, FederatedCompositionResult, PreComposedNode,
 } from './federated-types.js';
 
 export type { ComposeOptions, ComposedNodeWithSources, FederatedCompositionResult } from './federated-types.js';
@@ -81,6 +78,7 @@ export function composeFederated(
     if (path.includes('/')) continue;
 
     const pre = mergeNodesForPath(path, layers, retainOpinions);
+    if (Object.keys(pre.inherits).length) rememberOwn(pre, pre.attributes);
     preComposed.set(path, pre);
 
     pathCount++;
@@ -362,6 +360,7 @@ function composeNode(
   };
 
   if (pre) {
+    transferOwn(pre, node);
     // Copy attributes (null removal masks resolved here — never emitted)
     for (const [key, value] of Object.entries(pre.attributes)) {
       if (value === null) continue;

@@ -9,6 +9,7 @@
 
 import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
+import { rememberOwn, missingReferences } from './param/carrier.js';
 import { inheritsField } from './definitions.js';
 
 interface PreComposedNode {
@@ -132,6 +133,7 @@ function composeNode(
   };
 
   if (!pre) {
+    missingReferences.add(node);
     composed.set(path, node);
     return node;
   }
@@ -173,6 +175,7 @@ function composeNode(
     }
   }
 
+  if (Object.keys(pre.inherits).length) rememberOwn(node, pre.attributes);
   Object.assign(node, inheritsField(pre.inherits, (p) => p));
 
   composed.set(path, node);

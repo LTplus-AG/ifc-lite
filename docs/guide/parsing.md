@@ -453,6 +453,15 @@ worker. A worker that times out or crashes is replaced on the next request. A
 failed worker start, or a definition whose evaluation killed the worker, fails
 at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 
+For typed parametric occurrences, the reader checks authored input ownership
+before comparing input hashes. A forbidden type override or conflicting inherited
+input produces an invalid diagnostic and keeps the stored geometry. The reader
+also checks v1 output markers, content digests and node paths. A changed definition
+dependency or representation set reports stale. A matching input hash with
+incomplete verification reports pending with code `unverified`. Stored geometry
+remains displayable in these cases. Diagnostic silence alone cannot authorize
+a write or certify all transitive dependencies.
+
 ### IFC5 Features
 
 | Feature | Description |

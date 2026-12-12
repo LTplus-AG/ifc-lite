@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MPL-2.0
+import { it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { uuidV5 } from '@ifc-lite/encoding';
+import { parseIfcx, parseFederatedIfcx, addIfcxOverlay } from '../index.js';
+import type { IfcxNode, IfcxParseOptions, ParamDiagnostic } from '../index.js';
+
+const hash = (s: string) => 'sha256-' + createHash('sha256').update(s).digest('hex');
+const doc = '{"id":"example.org/block","inputs":{"n":{"type":"integer"}},"interface":{"envelopes":{"service":{}}},"version":"1.0.0"}';
+const digest = hash(doc);
+const pin = { definition: 'example.org/block@1.0.0', digest };
+const key = 'ifcxparam::value::org.example::block::n';
+const ref = 'ifcxparam::ref';
+const inputsHash = hash(JSON.stringify({ attributes: { [ref]: pin, [key]: 4 }, v: 'ifcx-param-inputs/1' }));
+const mesh = {
+  faceVertexIndices: [0, 1, 2],
+  points: [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+  ],
+};
+const attributes = { 'usd::usdgeom::mesh': mesh };
+const outputDigest = hash(JSON.stringify({ attributes, inherits: {} }));
+const path = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + outputDigest);
+const file = (data: IfcxNode[]) =>
+  new TextEncoder().encode(
+    JSON.stringify({
+      header: { ifcxVersion: 'ifcx_alpha' },
+      data,
+    }),
+  ).buffer;
+function sample() {
+  const dependencies = { definition: digest, uses: {}, packages: {} };
+  const stamp = {
+    language: 'ifcx-param/1.0',
+    dependencies,
+    inputsHash,
+    outputDigest: { Body: outputDigest },
+    sourceHash: hash('source'),
+    evaluator: 'fixture',
+  };
+  const profile = { representations: ['Body'] };
+  const body = { path, attributes: { ...structuredClone(attributes), 'ifcxparam::baked': { outputDigest } } };
+  const occurrence: IfcxNode = {
+    path: 'item',
+    inherits: { blockType: 'type' },
+    children: { Body: path },
+    attributes: { 'bsi::ifc::class': { code: 'IfcBuildingElementProxy' }, 'ifcxparam::derived': stamp },
+  };
+  const nodes: IfcxNode[] = [
+    {
+      path: 'project',
+      attributes: { 'bsi::ifc::class': { code: 'IfcProject' }, 'ifcxparam::bakeProfile': profile },
+      children: { item: 'item', ['definition:' + digest.slice(7)]: 'doc' },
+    },
+    { path: 'doc', attributes: { 'ifcxparam::definition': doc } },
+    { path: 'type', attributes: { [ref]: pin, [key]: 4 } },
+    occurrence,
+    body,
+  ];
+  const diagnostics: ParamDiagnostic[] = [];
+  let calls = 0;
+  const options: IfcxParseOptions = {
+    onParamDiagnostic: (d) => diagnostics.push(d),
+    evaluator: {
+      evaluate: async () => {
+        calls++;
+        return { status: 'failed', message: 'unexpected dispatch' };
+      },
+    },
+  };
+  return { nodes, occurrence, body, dependencies, profile, options, diagnostics, calls: () => calls };
+}
+
+it('#13035 rejects own type inputs even on cache hits and after layer composition', async () => {
+  for (const n of [4, 5]) {
+    const s = sample();
+    const layer = { path: 'item', attributes: { [key]: n } };
+    const base = { name: 'base.ifcx', buffer: file(s.nodes) };
+    const initial = await parseFederatedIfcx([base], s.options);
+    assert.equal(s.diagnostics.length, 0);
+    const models = [
+      await parseIfcx(file([...s.nodes, layer]), s.options),
+      await parseFederatedIfcx([base, { name: 'edit.ifcx', buffer: file([layer]) }], s.options),
+      await addIfcxOverlay(initial, file([layer]), 'edit.ifcx', s.options),
+    ];
+    for (const m of models) assert.equal(m.meshes.length, 1);
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(
+      s.diagnostics.map((d) => d.code),
+      Array(3).fill('typeOverride'),
+    );
+  }
+});
+
+it('#13035 reports rejected or unverifiable carriers while retaining stored geometry', async () => {
+  for (const [code, mutate] of [
+    [
+      'outputDigest',
+      (s) => {
+        s.body.attributes['usd::usdgeom::mesh'].points[0][0] = 0.1;
+      },
+    ],
+    [
+      'outputDigest',
+      (s) => {
+        s.body.path = 'other';
+        s.occurrence.children = { Body: 'other' };
+      },
+    ],
+    [
+      'dependencies',
+      (s) => {
+        s.dependencies.definition = hash('other');
+      },
+    ],
+    [
+      'unverified',
+      (s) => {
+        s.dependencies.packages = { name: hash('unknown') };
+      },
+    ],
+    [
+      'profile',
+      (s) => {
+        s.profile.representations.push('Clearance');
+      },
+    ],
+    [
+      'typeOverride',
+      (s) => {
+        s.occurrence.attributes![ref] = { ...pin, digest: hash('other') };
+      },
+    ],
+    [
+      'invalidTypeEdge',
+      (s) => {
+        s.occurrence.inherits = { blockType: 'missing' };
+      },
+    ],
+    [
+      'inheritsConflict',
+      (s) => {
+        s.occurrence.inherits = { blockType: 'type', extra: 'type' };
+      },
+    ],
+  ] as [string, (s: ReturnType<typeof sample>) => void][]) {
+    const s = sample();
+    mutate(s);
+    const result = await parseIfcx(file(s.nodes), s.options);
+    assert.equal(result.meshes.length, 1);
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(
+      s.diagnostics.map((d) => d.code),
+      [code],
+      code,
+    );
+  }
+});

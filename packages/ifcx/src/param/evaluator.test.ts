@@ -10,7 +10,7 @@ import type { Evaluator, IfcxParseOptions, IfcxParseResult } from '../index.js';
 import { ATTR, type IfcxNode } from '../types.js';
 import type { ParamDiagnostic } from './evaluator.js';
 
-const definitionJson = '{"id":"example.org/test/block","inputs":{"width":{"type":"length"}},"version":"1.0.0"}';
+const definitionJson = '{"id":"example.org/test/block","inputs":{"width":{"scope":"instance","type":"length"}},"version":"1.0.0"}';
 const digest = (text: string) => `sha256-${createHash('sha256').update(text).digest('hex')}`;
 const pin = { definition: 'example.org/test/block@1.0.0', digest: digest(definitionJson) };
 const widthKey = 'ifcxparam::value::org.example::test.block::width';
@@ -92,7 +92,8 @@ it('#13035 replaces only the stale occurrence’s baked edge across all parser e
   const layers = await parseFederatedIfcx([...baseLayer(), { name: 'changed.ifcx', buffer: overlay() }], options);
   const initial = await parseFederatedIfcx(baseLayer(), options);
   const updated = await addIfcxOverlay(initial, overlay(), 'changed.ifcx', options);
-  assert.deepEqual(diagnostics, []);
+  // These minimal stamps omit dependency records, even when the input hash matches.
+  assert.deepEqual(diagnostics.map(d => d.code), Array(5).fill('unverified'));
   for (const model of [single, layers, updated]) {
     assert.deepEqual(meshWidths(model, 'changed'), [2, 3]);
     assert.deepEqual(meshWidths(model, 'current'), [1]);
@@ -105,7 +106,7 @@ it('#13035 compares the stamp when reading baked-only and preserves geometry whe
   const diagnostics: ParamDiagnostic[] = [];
   const options: IfcxParseOptions = { onParamDiagnostic: d => diagnostics.push(d) };
   assert.deepEqual(meshWidths(await parseIfcx(base(2), options), 'changed'), [1, 3]);
-  assert.deepEqual(diagnostics.map(({ path, status }) => [path, status]), [['changed', 'stale']]);
+  assert.deepEqual(diagnostics.map(({ path, status }) => [path, status]), [['changed', 'stale'], ['current', 'pending']]);
 
   diagnostics.length = 0;
   const evaluateOptions: IfcxParseOptions = { ...options, evaluator: { evaluate } };
@@ -124,7 +125,7 @@ it('#13035 keeps the baked body on evaluator rejection, pending output, or uncha
   const pending = await read(async () => ({ status: 'pending', message: 'missing material' }));
   const unchanged = await read(async request => ({ ...await evaluate(request), sourceHash: stamp.sourceHash }));
   for (const model of [rejected, pending, unchanged]) assert.deepEqual(meshWidths(model, 'changed'), [1, 3]);
-  assert.deepEqual(diagnostics, [
+  assert.deepEqual(diagnostics.filter(d => d.code !== 'unverified'), [
     { path: 'changed', status: 'failed', message: 'worker timeout' },
     { path: 'changed', status: 'pending', message: 'missing material' },
   ]);
@@ -227,7 +228,7 @@ it('#13035 keeps the entire shared-use group baked when either the parent or chi
     assert.deepEqual(meshWidths(model, 'changed'), [1, 3]);
     assert.deepEqual(meshWidths(model, childPath), [1]);
     const stale = [parentWidth === 2 ? 'changed' : '', childWidth === 2 ? childPath : ''].filter(Boolean);
-    assert.deepEqual(diagnostics.map(({ path, status }) => [path, status]).sort(), stale.sort().map(path => [path, 'pending']));
+    assert.deepEqual(diagnostics.filter(d => d.code !== 'unverified').map(({ path, status }) => [path, status]).sort(), stale.sort().map(path => [path, 'pending']));
   }
 });
 
@@ -241,7 +242,7 @@ it('#13035 diagnoses malformed evaluator results and keeps the baked edge', asyn
     });
     assert.deepEqual(meshWidths(model, 'changed'), [1, 3]);
   }
-  assert.deepEqual(diagnostics, Array(2).fill({
+  assert.deepEqual(diagnostics.filter(d => d.code !== 'unverified'), Array(2).fill({
     path: 'changed', status: 'failed', message: 'Invalid IFCX evaluator result',
   }));
 });

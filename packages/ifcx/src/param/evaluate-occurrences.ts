@@ -6,7 +6,8 @@ import type { IfcxParseOptions } from '../parse-result.js';
 import { ATTR, type ComposedNode } from '../types.js';
 import type { EvaluatedScene, EvaluationResult, Evaluator } from './evaluator.js';
 import { generatedUseMembers } from './generated-use.js';
-import { hashInputs, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
+import { bakeVerifier, carrier } from './carrier.js';
+import { CarrierError, hashInputs, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 import { applyEvaluatedMeshes, readEvaluationResult } from './evaluated-meshes.js';
 
@@ -17,7 +18,7 @@ const DEFAULT_PROFILE = ['Body'];
 const DOCUMENT_NAME = /^definition:([0-9a-f]{64})$/;
 const DIGEST = /^sha256-[0-9a-f]{64}$/;
 
-function projectContext(composed: ReadonlyMap<string, ComposedNode>, includeProfiles: boolean) {
+function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
   const documents = new Map<string, string>();
   const profiles = new Map<ComposedNode, unknown>();
   const projects: ComposedNode[] = [];
@@ -35,17 +36,15 @@ function projectContext(composed: ReadonlyMap<string, ComposedNode>, includeProf
       }
     }
   }
-  if (includeProfiles) {
-    // Visit each composed node once, including across cyclic and shared edges.
-    // A project is seeded before any descendants, so nested projects own their profile.
-    const queue = [...projects];
-    for (const project of projects) profiles.set(project, project.attributes.get(PROFILE));
-    for (const node of queue) {
-      for (const child of node.children.values()) {
-        if (profiles.has(child)) continue;
-        profiles.set(child, profiles.get(node));
-        queue.push(child);
-      }
+  // Visit each composed node once, including across cyclic and shared edges.
+  // A project is seeded before any descendants, so nested projects own their profile.
+  const queue = [...projects];
+  for (const project of projects) profiles.set(project, project.attributes.get(PROFILE));
+  for (const node of queue) {
+    for (const child of node.children.values()) {
+      if (profiles.has(child)) continue;
+      profiles.set(child, profiles.get(node));
+      queue.push(child);
     }
   }
   return { documents, profiles };
@@ -68,7 +67,11 @@ function readDefinition(json: string) {
       || jcsCanonicalString(value) !== json) {
     throw new Error('Invalid embedded parametric definition');
   }
-  return { id: doc.id, version: doc.version, inputs };
+  const envelopes = paramRecord(doc.interface)?.envelopes;
+  const clearance = Object.keys(paramRecord(envelopes) ?? {}).length > 0
+    || (Array.isArray(envelopes) && envelopes.length > 0)
+    || (Array.isArray(doc.representations) && doc.representations.some(r => paramRecord(r)?.identifier === 'Clearance'));
+  return { id: doc.id, version: doc.version, inputs, clearance };
 }
 
 function errorMessage(error: unknown): string {
@@ -78,22 +81,38 @@ function errorMessage(error: unknown): string {
 function* staleOccurrences(
   composed: Map<string, ComposedNode>,
   pathToId: Map<string, number>,
-  { evaluator, onParamDiagnostic }: IfcxParseOptions,
+  { onParamDiagnostic }: IfcxParseOptions,
 ) {
   const stamped = [];
   for (const node of composed.values()) {
     const expressId = pathToId.get(node.path);
     const stamp = paramRecord(node.attributes.get(DERIVED));
-    if (expressId !== undefined && node.attributes.has(PARAM_REF) && typeof stamp?.inputsHash === 'string') {
+    if (expressId !== undefined && node.attributes.has(PARAM_REF) && stamp && typeof stamp.inputsHash !== 'string') {
+      onParamDiagnostic?.({ path: node.path, status: 'pending', code: 'unverified', message: 'Missing input hash' });
+    }
+    if (expressId !== undefined && typeof stamp?.inputsHash === 'string') {
       stamped.push({ node, expressId, stamp });
     }
   }
   if (stamped.length === 0) return;
 
-  const { documents, profiles } = projectContext(composed, evaluator !== undefined);
+  const { documents, profiles } = projectContext(composed);
+  const verify = bakeVerifier();
   const definitions = new Map<string, ReturnType<typeof readDefinition>>();
   for (const { node, expressId, stamp } of stamped) {
     const path = node.path;
+    const invalid = (error: unknown) => {
+      const code = error instanceof CarrierError ? error.code : undefined;
+      onParamDiagnostic?.({ path, status: code === 'unverified' ? 'pending' : 'invalid',
+        message: errorMessage(error), ...(code ? { code } : {}) });
+    };
+    let projected: ReturnType<typeof carrier>;
+    try {
+      projected = carrier(node, composed);
+    } catch (error) {
+      invalid(error);
+      continue;
+    }
     const pin = paramRecord(node.attributes.get(PARAM_REF));
     if (typeof pin?.digest !== 'string' || !DIGEST.test(pin.digest) || typeof pin.definition !== 'string') {
       onParamDiagnostic?.({ path, status: 'invalid', message: 'Invalid parametric definition pin' });
@@ -115,9 +134,20 @@ function* staleOccurrences(
       if (`${definition.id}@${definition.version}` !== pin.definition) {
         throw new Error('Embedded parametric definition does not match the pinned id and version');
       }
-      projection = hashInputs(node.attributes, definition);
+      projection = hashInputs(projected.attributes, definition, projected.typedOwn);
+      // A project's requested Clearance does not require an envelope on a handle.
+      const requested = representations(profiles.get(node));
+      const effective = definition.clearance && requested.includes('Clearance') ? ['Body', 'Clearance'] : DEFAULT_PROFILE;
+      const reason = verify(node, stamp, pin.digest, effective);
+      if (reason && reason !== 'unverified') {
+        onParamDiagnostic?.({ path, status: 'stale', code: reason, message: 'Stored bake no longer matches ' + reason });
+        continue;
+      }
+      if (reason && projection.inputsHash === stamp.inputsHash) {
+        onParamDiagnostic?.({ path, status: 'pending', code: reason, message: 'Stored bake could not be verified' });
+      }
     } catch (error) {
-      onParamDiagnostic?.({ path, status: 'invalid', message: errorMessage(error) });
+      invalid(error);
       continue;
     }
     if (projection.inputsHash !== stamp.inputsHash) {

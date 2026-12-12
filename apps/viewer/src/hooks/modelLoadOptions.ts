@@ -13,6 +13,8 @@ export type CompositionOutcome = 'loaded' | 'failed';
 export interface IfcxOverlayAddOptions {
   /** Disable card Retry when the caller owns the work that follows a successful load. */
   offerRetry?: boolean;
+  /** Guard the exact base and selection after overlay reads, before replacing the scene. */
+  beforePrimaryReset?: () => void;
 }
 
 export interface ModelLoadOptions {

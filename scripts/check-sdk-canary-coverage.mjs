@@ -123,6 +123,17 @@ function coversSubtree(rel, globs, compile = globToRegExp) {
   return true;
 }
 
+function workflowPatternRemedy(pattern, error) {
+  const group = pattern.match(/\[[^\]]+\]/)?.[0];
+  const reason = group ? `Unsupported character class ${group}.` : error.message;
+  // Only a singleton literal can lose its brackets without changing the match.
+  if (/^[\w./*-]*\[[A-Za-z0-9]\][+?]?[\w./*-]*$/.test(pattern)) {
+    const equivalent = pattern.replace(group, group[1]);
+    return `${reason} Use ${JSON.stringify(equivalent)} to match the same paths.`;
+  }
+  return `${reason} Rewrite with supported patterns that match exactly the same paths.`;
+}
+
 class CheckFailure extends Error {}
 function fail(message) {
   throw new CheckFailure(message);
@@ -188,7 +199,7 @@ function main() {
       try {
         workflowPathRegExp(pattern);
       } catch (err) {
-        fail(`${WORKFLOW} on.pull_request.${field} cannot check ${JSON.stringify(pattern)}. ${err.message} Use explicit paths or simple wildcards.`);
+        fail(`${WORKFLOW} on.pull_request.${field} cannot check ${JSON.stringify(pattern)}. ${workflowPatternRemedy(pattern, err)}`);
       }
     }
   }

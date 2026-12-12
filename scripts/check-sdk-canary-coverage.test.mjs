@@ -275,14 +275,18 @@ test('#13321 unsupported workflow patterns name the field and give a remedy', ()
   withTree((root) => {
     writePkg(root, 'cli');
     for (const field of ['paths-ignore', 'paths']) {
-      const pattern = 'packages/cl[i]+/**';
-      writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', `    ${field}:\n      - '${pattern}'`));
-      const { status, out } = run(root);
-      assert.equal(status, 1, out);
-      assert.ok(out.includes(`check-sdk-canary-coverage: .github/workflows/test.yml on.pull_request.${field}`), out);
-      assert.ok(out.includes(pattern), out);
-      assert.match(out, /Use explicit paths/);
-      assert.doesNotMatch(out, /at compileGlob/);
+      for (const group of ['[i]', '[i-j]', '[ij]']) {
+        const pattern = `packages/cl${group}+/**`;
+        writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', `    ${field}:\n      - '${pattern}'`));
+        const { status, out } = run(root);
+        assert.equal(status, 1, out);
+        assert.ok(out.includes(`check-sdk-canary-coverage: .github/workflows/test.yml on.pull_request.${field}`), out);
+        assert.ok(out.includes(pattern), out);
+        assert.ok(out.includes(`Unsupported character class ${group}`), out);
+        if (group === '[i]') assert.ok(out.includes('Use "packages/cli+/**"'), out);
+        else assert.doesNotMatch(out, /Use "/);
+        assert.doesNotMatch(out, /simple wildcards|at compileGlob/);
+      }
     }
   });
 });

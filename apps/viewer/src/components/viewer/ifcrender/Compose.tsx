@@ -63,6 +63,9 @@ export function Compose({ source, brief, patch, options, capture, reference, ref
         <Choice label={t('ifcrender.environment')} value={brief.site} change={site => patch({ site })}
           choices={[['existing', t('ifcrender.keepSite')], ['promenade', t('ifcrender.promenade')], ['pier', t('ifcrender.timberPier')], ['interior', t('ifcrender.interior')]]} />
       </div>
+      {source?.shot.materialPickFailed && <output className="block text-xs text-warning">
+        {t('ifcrender.materialPickFailed')}
+      </output>}
       {source && source.shot.materials.length > 0 && <Checkbox
         label={<>{t('ifcrender.modelMaterialCues')} · {source.shot.materials.join(', ')}</>}
         checked={brief.useMaterials} onCheckedChange={useMaterials => patch({ useMaterials })} />}

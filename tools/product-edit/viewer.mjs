@@ -118,9 +118,25 @@ try {
     assert.equal(await panel.getByText('Apply', { exact: true }).isDisabled(), true);
     await count.fill('5');
     await see('SPL80-05');
-    await select('B');
-    await see('SPL80-04');
-    await select('A');
+    // #13347: hold both worker starts so neither selection has been revalidated.
+    const binding = /product_edit_bg\.wasm/;
+    const gate = Promise.withResolvers();
+    await page.route(binding, async (route) => {
+      await gate.promise;
+      await route.continue();
+    }, { times: 2 });
+    try {
+      for (const side of ['B', 'A']) {
+        const starting = page.waitForRequest(binding);
+        await select(side);
+        await starting;
+      }
+      assert.equal(await panel.getByText('Apply', { exact: true }).isVisible(), false, 'stale Apply');
+      assert.equal(await panel.getByText('SPL80-05', { exact: false }).isVisible(), false);
+    } finally {
+      gate.resolve();
+    }
+    console.log('PASS rapid A-B-A invalidated the preview before revalidation');
     await see('SPL80-04');
     await count.fill('5');
     await see('SPL80-05');

@@ -48,7 +48,9 @@ export function ProductEditor() {
   const [copies, setCopies] = useState<string[]>([]);
   const [retry, setRetry] = useState(0);
   const generation = useRef(0);
-  const [validated, setValidated] = useState<{ store: IfcxDataStore; side: Side }>();
+  // Each visit needs its own validation, even if we return to A while B is pending.
+  const visit = useMemo(() => ({ store, side, loading, busy, retry }), [store, side, loading, busy, retry]);
+  const [validated, setValidated] = useState<typeof visit>();
   useEffect(() => {
     const id = ++generation.current;
     if (!layers || !store || !side || loading || busy) return;
@@ -58,7 +60,7 @@ export function ProductEditor() {
         if (disposed || id !== generation.current) return;
         setDraft(undefined);
         setProblem('');
-        setValidated({ store, side });
+        setValidated(visit);
         setBase(result);
         setValue(String(result.count ?? 4));
       },
@@ -74,7 +76,7 @@ export function ProductEditor() {
       disposed = true;
       client.stop();
     };
-  }, [client, layers, store, side, loading, busy, retry]);
+  }, [client, layers, store, side, loading, busy, visit]);
   const recovery = copies.length ? (
     <div className="p-3 text-xs" role="alert">
       Edit interrupted. Keep a copy of the previous product.
@@ -91,7 +93,7 @@ export function ProductEditor() {
     </div>
   ) : null;
   if (!store || !layers || !side || loading || busy) return recovery;
-  const authorized = validated?.store === store && validated.side === side;
+  const authorized = validated === visit;
   const current = () =>
     active() === store &&
     useViewerStore.getState().selectedEntityId === selected &&

@@ -21,7 +21,6 @@ self.onmessage = async ({ data }: MessageEvent<{ layers: string[]; side: Side; n
       throw error;
     }));
     const state = restore(make, layers);
-    if (n !== undefined && layers.length >= 32) throw new Error('Save and reopen before adding more layers.');
     const candidate = n === undefined ? undefined : edit(make, state, side, n);
     const shown = candidate?.next ?? state;
     self.postMessage({

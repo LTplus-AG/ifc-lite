@@ -175,7 +175,7 @@ function composeNode(
     }
   }
 
-  if (Object.keys(pre.inherits).length) rememberOwn(node, pre.attributes);
+  rememberOwn(node, pre);
   Object.assign(node, inheritsField(pre.inherits, (p) => p));
 
   composed.set(path, node);

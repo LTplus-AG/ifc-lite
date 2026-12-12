@@ -11,5 +11,6 @@ export const FILM = {
   av1: 'https://mk4ubrbsy6myymvq.public.blob.vercel-storage.com/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4',
   h264: 'https://mk4ubrbsy6myymvq.public.blob.vercel-storage.com/year-one/ifclite-year-one-v2-web-720p-8dZL9fAaoxlMNTgECRDyK1NnqoE19c.mp4',
   master: 'https://mk4ubrbsy6myymvq.public.blob.vercel-storage.com/year-one/ifclite-year-one-v2-4k-Q8Jo9zpdk0EeeQIlmHXdunCeFyTuss.mp4',
-  captions: '/year-one.en.vtt',
+  // Resolved against the deployment base so a sub-path deploy (/viewer/) finds it.
+  captions: `${import.meta.env.BASE_URL ?? '/'}year-one.en.vtt`,
 } as const;

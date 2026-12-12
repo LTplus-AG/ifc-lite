@@ -88,16 +88,22 @@ function ignoreReaches(glob, rel) {
 // depth from a minimum onward. Prove the finite gap before the recursive tail
 // is covered too, without probing synthetic filenames (#13321).
 function coversSubtree(rel, globs, compile = globToRegExp) {
+  const workflow = compile === workflowPathRegExp;
+  // A lane ? consumes one character. With a star it covers any nonempty name.
+  const wholeName = (segment) => segment === '*' || (!workflow && (segment === '?*' || segment === '*?'));
   const parts = rel.split('/');
   const depths = new Set();
   let recursiveFrom = Infinity;
   for (const glob of globs) {
     const segments = glob.split('/');
+    // Only GitHub lets a globstar attached to a name absorb the following slash.
+    // Matching the directory boundary proves that every suffix can be appended.
+    if (workflow && glob.endsWith('**') && !glob.endsWith('/**') && compile(glob).test(`${rel}/`)) return true;
     const recursive = segments.at(-1) === '**';
     // A trailing /** needs a descendant file. In **/* the final * is the file.
     let required = recursive ? 1 : 0;
     let unbounded = false;
-    while (segments.at(-1) === '*' || segments.at(-1) === '**') {
+    while (wholeName(segments.at(-1)) || segments.at(-1) === '**') {
       if (segments.pop() === '**') unbounded = true;
       else required++;
     }
@@ -177,6 +183,15 @@ function main() {
     fail(`cannot read the pull_request trigger of ${WORKFLOW}: ${err.message}`);
   }
   if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
+  for (const [field, patterns] of [['paths', trigger.paths], ['paths-ignore', trigger.pathsIgnore]]) {
+    for (const pattern of patterns ?? []) {
+      try {
+        workflowPathRegExp(pattern);
+      } catch (err) {
+        fail(`${WORKFLOW} on.pull_request.${field} cannot check ${JSON.stringify(pattern)}. ${err.message} Use explicit paths or simple wildcards.`);
+      }
+    }
+  }
   const blocked = members.filter(
     ({ rel }) => (trigger.paths && !coversSubtree(rel, trigger.paths, workflowPathRegExp)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
   );

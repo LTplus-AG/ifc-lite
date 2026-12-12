@@ -271,6 +271,22 @@ test('a paths-ignore inside a closure package (src only) fails closed', () => {
   });
 });
 
+test('#13321 unsupported workflow patterns name the field and give a remedy', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const field of ['paths-ignore', 'paths']) {
+      const pattern = 'packages/cl[i]+/**';
+      writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', `    ${field}:\n      - '${pattern}'`));
+      const { status, out } = run(root);
+      assert.equal(status, 1, out);
+      assert.ok(out.includes(`check-sdk-canary-coverage: .github/workflows/test.yml on.pull_request.${field}`), out);
+      assert.ok(out.includes(pattern), out);
+      assert.match(out, /Use explicit paths/);
+      assert.doesNotMatch(out, /at compileGlob/);
+    }
+  });
+});
+
 test('#13321 quantified ignores distinguish matching package paths from siblings', () => {
   withTree((root) => {
     writePkg(root, 'cli');
@@ -394,6 +410,9 @@ for (const scope of ['lane', 'pull_request']) {
     withTree((root) => {
       writePkg(root, 'cli');
       for (const [paths, expected] of [
+        [['packages/cli**'], scope === 'pull_request' ? 0 : 1],
+        [['packages/client**'], 1],
+        [['packages/cli*'], 1],
         [['packages/cl?/**'], scope === 'lane' ? 0 : 1],
         [['packages/cl?i/**'], scope === 'lane' ? 1 : 0],
         ...(scope === 'pull_request' ? [
@@ -401,7 +420,12 @@ for (const scope of ['lane', 'pull_request']) {
           [['packages/clii?/**'], 0],
           [['packages/clii+/**'], 1],
           [['packages/cx+i/**'], 1],
-        ] : []),
+        ] : [
+          [['packages/cli/?*', 'packages/cli/*/**'], 0],
+          [['packages/cli/*?', 'packages/cli/?*/**'], 0],
+          [['packages/cli/??*', 'packages/cli/*/**'], 1],
+          [['packages/cli/?', 'packages/cli/*/**'], 1],
+        ]),
         [['packages/cli/*', 'packages/cli/*/**'], 0],
         [['packages/**/*'], 0],
         [['packages/cli/**/*'], 0],

@@ -149,8 +149,14 @@ async function home(page) {
  */
 export const DATA_ENTITY_IDS = ({ fraction, limit }) => {
   const s = globalThis.__ifc_lite_viewer_store__.getState();
+  // The colour step cycles RGB by sample index. Sorting by fresh model UUIDs
+  // rotates the palette between arms even when the sampled ids match (#13207).
+  const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const tables = [...(s.models ?? [])].filter(([, model]) => model.ifcDataStore?.entities?.count)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([modelId, model]) => [modelId, model.ifcDataStore.entities]);
+    .sort(([, a], [, b]) => compare(a.name, b.name)
+      || compare(a.sourceFingerprint ?? '', b.sourceFingerprint ?? '')
+      || a.idOffset - b.idOffset)
+    .map(([modelId, model]) => [modelId, model.ifcDataStore.entities]);
   const total = tables.reduce((n, [, t]) => n + t.count, 0);
   if (!total) return null;
   const want = Math.min(limit, Math.max(1, Math.round(total * fraction)));

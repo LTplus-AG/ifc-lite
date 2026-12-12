@@ -77,16 +77,31 @@ function QualityGateEditor() {
   </details>;
 }
 
+function useQualityGateRows(): QualityGateRow[] {
+  const result = useViewerStore(s => s.clashRawResult);
+  const running = useViewerStore(s => s.clashRunning);
+  const stale = useAnalysisStaleness(analysisStampOf(result));
+  return useMemo(() => result ? evaluateQualityGates(result, stale || running, runRequestOf(result)?.kind === 'duplicates' ? 'duplicates' : 'clash') : [], [result, stale, running]);
+}
+
+/** One-line value for the section toggle: the lowest evaluated percentage, or nothing. */
+export function useQualityGateSummary(): string | null {
+  const config = useQualityGatePreferences(s => s.config);
+  const rows = useQualityGateRows();
+  const evaluated = rows.filter(row => row.percent !== null);
+  if (evaluated.length === 0) return null;
+  const worst = evaluated.reduce((a, b) => (a.percent as number) <= (b.percent as number) ? a : b);
+  return `${displayQualityPercent(worst.percent as number, config[worst.kind])}%`;
+}
+
+/** The gate editor and cards; the panel's section toggle supplies the title. */
 export function ClashQualityGates() {
   const { t } = useTranslation();
   const result = useViewerStore(s => s.clashRawResult);
-  const running = useViewerStore(s => s.clashRunning);
   const models = useViewerStore(s => s.models);
   const config = useQualityGatePreferences(s => s.config);
-  const stale = useAnalysisStaleness(analysisStampOf(result));
-  const rows = useMemo(() => result ? evaluateQualityGates(result, stale || running, runRequestOf(result)?.kind === 'duplicates' ? 'duplicates' : 'clash') : [], [result, stale, running]);
-  return <section className="space-y-2 border-b border-border px-3 py-2">
-    <h3 className="text-xs font-medium">{t('clashQuality.title')}</h3>
+  const rows = useQualityGateRows();
+  return <section className="space-y-2 border-b border-border px-3 py-2" aria-label={t('clashQuality.title')}>
     <QualityGateEditor />
     {result && <>
       <p className="text-2xs text-muted-foreground">{t('clashQuality.metric')}</p>

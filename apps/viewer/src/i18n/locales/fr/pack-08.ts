@@ -177,6 +177,7 @@ export const pack08Fr = {
     'sont des résultats à ≈0 m — des faces coïncidentes, comme un mur qui rencontre une dalle. Masquez-les pour vous concentrer sur les véritables chevauchements.',
   // Detection controls
   'clashPanel.detectionSectionLabel': 'Détection',
+  'clashPanel.viewSectionLabel': 'Affichage et export',
   'clashPanel.rerunTooltip': 'Relancer la détection sur l’ensemble du modèle',
   'clashPanel.rerunTooltipMatrix': 'Relancer le jeu de règles activé',
   'clashPanel.rerunTooltipPreset': 'Relancer la règle « {name} »',

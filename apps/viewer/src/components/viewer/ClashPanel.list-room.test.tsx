@@ -1,0 +1,124 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Once a clash run has results, the panel must give the list the height: the
+ * setup, quality gates, sort/filter/export and exclusions fold into one strip
+ * of toggles (closed by default) instead of stacking above the list, and each
+ * one is still a single click away.
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import type { Clash, ClashResult } from '@ifc-lite/clash';
+import { typeAnyExclusion } from '@/lib/clash/exclusions';
+import { useViewerStore } from '@/store';
+import { cleanup, click, render } from '@/test/render.js';
+import { ClashPanel } from './ClashPanel.js';
+
+Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { get: () => 800, configurable: true });
+Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { get: () => 600, configurable: true });
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => 800, configurable: true });
+Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => 600, configurable: true });
+
+const initial = useViewerStore.getState();
+
+function clash(id: string, tag: string): Clash {
+  return {
+    id,
+    a: { key: `${id}-a`, ref: 1, model: 'm', tag },
+    b: { key: `${id}-b`, ref: 2, model: 'm', tag: 'IfcColumn' },
+    rule: 'hard-clash',
+    status: 'hard',
+    distance: -0.05,
+    point: [0, 0, 0],
+    bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    severity: 'major',
+  };
+}
+
+const CLASHES = [clash('c1', 'IfcWall'), clash('c2', 'IfcBeam'), clash('c3', 'IfcSlab')];
+const RESULT: ClashResult = {
+  clashes: CLASHES,
+  summary: { total: 3, byRule: { 'hard-clash': 3 }, byTypePair: {}, bySeverity: { critical: 0, major: 3, minor: 0, info: 0 } },
+  rulesRun: [{ id: 'rule-0', name: 'Rule 0', a: 'IfcWall', b: 'IfcSlab', mode: 'hard' }],
+  settings: { tolerance: 0.002, excludeVoidsAndHosts: true },
+};
+
+afterEach(() => {
+  cleanup();
+  useViewerStore.setState(initial, true);
+});
+
+async function mount(state: Record<string, unknown> = {}) {
+  useViewerStore.setState({ clashResult: RESULT, clashGroups: [], clashHideTouching: false, ...state });
+  let ui!: HTMLElement;
+  await act(async () => { ui = render(<ClashPanel />); });
+  return ui;
+}
+
+const text = (root: ParentNode) => root.textContent?.replace(/\s+/g, ' ') ?? '';
+const toggle = (root: ParentNode, label: RegExp) =>
+  [...root.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((b) => label.test(b.textContent ?? ''));
+const button = (root: ParentNode, label: RegExp) =>
+  [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) => label.test(b.textContent ?? ''));
+
+describe('Clash panel keeps the list roomy once results exist', () => {
+  it('stacks none of the setup, gate, filter or export controls above the list by default', async () => {
+    const ui = await mount();
+    const t = text(ui);
+    assert.doesNotMatch(t, /Configure quality gates/);
+    assert.doesNotMatch(t, /Hide touching/);
+    assert.doesNotMatch(t, /Highlight all/);
+    // Booleans only: a failing assert.equal on a DOM node tries to print the whole tree.
+    assert.ok(!ui.querySelector('select[aria-label="Sort by"], select[aria-label="Sort"]'), 'sort select is folded');
+    assert.ok(!button(ui, /Detect all clashes/), 'setup is folded');
+    // The results themselves are on screen.
+    assert.match(t, /IfcWall/);
+    for (const label of [/Detection/, /Quality gates/, /View and export/]) {
+      assert.ok(toggle(ui, label), `a toggle for ${label}`);
+      assert.equal(toggle(ui, label)?.getAttribute('aria-expanded'), 'false');
+    }
+  });
+
+  it('keeps every folded control one click away', async () => {
+    const ui = await mount();
+    // Check each toggle exists before clicking it, so a missing one is a plain assertion failure.
+    for (const label of [/Quality gates/, /View and export/, /Detection/]) assert.ok(toggle(ui, label), `a toggle for ${label}`);
+    click(toggle(ui, /Quality gates/)!);
+    assert.match(text(ui), /Configure quality gates/);
+
+    click(toggle(ui, /View and export/)!);
+    assert.match(text(ui), /Hide touching/);
+    assert.ok(button(ui, /Highlight all/));
+    assert.ok(button(ui, /Clear/));
+    assert.ok(button(ui, /BCF/), 'export stays reachable');
+    assert.doesNotMatch(text(ui), /Configure quality gates/, 'one section open at a time');
+
+    click(toggle(ui, /Detection/)!);
+    assert.ok(button(ui, /Detect all clashes/));
+
+    click(toggle(ui, /Detection/)!);
+    assert.ok(!button(ui, /Detect all clashes/), 'the same toggle closes it again');
+  });
+
+  it('folds the exclusion list behind a toggle that names how many it hides', async () => {
+    const rule = typeAnyExclusion('IfcDoor');
+    const ui = await mount({ clashExclusions: [rule] });
+    assert.doesNotMatch(text(ui), /IfcDoor/, 'the rule list is folded');
+    const excluded = toggle(ui, /Excluded/);
+    assert.ok(excluded);
+    click(excluded!);
+    assert.match(text(ui), /IfcDoor/, 'the rule is listed once opened');
+    assert.ok(button(ui, /Clear all/));
+  });
+
+  it('keeps the setup open before the first run', async () => {
+    const ui = await mount({ clashResult: null });
+    assert.ok(button(ui, /Detect all clashes/));
+    assert.ok(!ui.querySelector('[data-clash-section-strip]'), 'no strip before the first run');
+  });
+});

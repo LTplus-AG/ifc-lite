@@ -6,7 +6,6 @@ import { CLASH_REVIEW_CHOICES, reviewOfChoice, type ClashReviewChoice } from '@/
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import {
-  X,
   Play,
   Crosshair,
   Copy,
@@ -19,8 +18,8 @@ import {
   ChevronRight,
   Layers,
   MessageSquare,
-  Ban,
   FolderPlus,
+  Ban,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -28,7 +27,6 @@ import { toast } from '@/components/ui/toast';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useClash, type ClashFocusMode } from '@/hooks/useClash';
 import type { SaveResult } from '@/lib/clash/persistence';
-import type { ClashExclusionKind } from '@/lib/clash/exclusions';
 import { formatClashSolidVolumeM3 } from '@/lib/clash/clash-solid-volume-format';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { rerunClashRequest, rerunTooltip, runRequestOf } from '@/lib/clash/run-request';
@@ -46,7 +44,9 @@ import { ClashManualGroupDialog } from '@/components/viewer/ClashManualGroupDial
 import { useManualClashGroups } from '@/components/viewer/useManualClashGroups';
 import { ClashGroupingCheckbox, RemoveFromClashGroupButton } from '@/components/viewer/ClashManualGroupControls';
 import { ClashGroupHeaderWithActions } from '@/components/viewer/ClashGroupHeaderWithActions';
-import { ClashQualityGates } from './ClashQualityGates';
+import { ClashQualityGates, useQualityGateSummary } from './ClashQualityGates';
+import { ClashSectionStrip, type ClashStripSection } from '@/components/viewer/clash/ClashSectionStrip';
+import { ClashExclusionsList } from '@/components/viewer/clash/ClashExclusionsList';
 import { ClashResultSummary, type ClashResultView } from '@/components/viewer/ClashResultSummary';
 import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
 import { ClashHostRules } from '@/components/viewer/clash/ClashHostRules';
@@ -100,11 +100,6 @@ const REVIEW_STATUS: Record<ClashReviewChoice, { labelKey: TranslationKey; color
   open: { labelKey: 'clashPanel.reviewStatus.open', color: '#7aa2f7' }, resolved: { labelKey: 'clashPanel.reviewStatus.resolved', color: '#9ece6a' },
   accepted: { labelKey: 'clashPanel.reviewStatus.accepted', color: '#73daca' },
   ignored: { labelKey: 'clashPanel.reviewStatus.ignored', color: '#a9b1d6' },
-};
-
-/** `typeAny`/`typePair`/`elementPair` exclusion-kind badges (#4918). */
-const EXCLUSION_KIND_LABEL_KEY: Record<ClashExclusionKind, TranslationKey> = {
-  typeAny: 'clashPanel.excluded.kindAny', typePair: 'clashPanel.excluded.kindType', elementPair: 'clashPanel.excluded.kindPair',
 };
 
 function shortName(key: string): string {
@@ -324,10 +319,10 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   const topicFlight = useAsyncRun();
   const creatingTopic = topicFlight.busy;
   const runTopic = topicFlight.start;
-  // The whole detection-controls block is collapsible so the result list gets
-  // vertical room: auto-open before the first run (discoverability), auto-collapse
-  // once a result is on screen, with a manual override once the user toggles it.
-  const [controlsOverride, setControlsOverride] = useState<boolean | null>(null);
+  // The setup, quality gates, filters and exclusions fold into one strip of
+  // toggles once a result exists, so the result list gets the vertical room.
+  // None is open by default; opening one closes the previous.
+  const [openSection, setOpenSection] = useState<string | null>(null);
 
   // Clear the clash colours + overlap box when the panel closes/unmounts so they
   // don't linger on the model after the user leaves clash mode. Restore the
@@ -651,191 +646,106 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
       : { label: t('clashPanel.progress.preparing'), percent: null }
     : null;
 
-  return (
-    <AnalysisPanel
-      icon={<Crosshair className="text-clash-overlap" />}
-      title={t('clashPanel.title')}
-      onClose={onClose}
-      run={{
-        hasResult: result != null,
-        running,
-        onRerun: rerunLast,
-        onCancel: cancelRun,
-        rerunLabel: rerunTooltip(t, lastRun),
-        cancelLabel: t('clashPanel.cancel'),
-      }}
-      onClearResults={clearAll}
-      actions={[
-        { id: 'clash-settings', label: t('clashTools.settings.title'), icon: <Settings2 className="h-4 w-4" />, onSelect: () => setSettingsOpen(true) },
-        savedReports.action,
-        { id: 'clash-revision-compare', label: t('clashTools.revisionCompare.triggerTooltip'), icon: <GitCompare className="h-4 w-4" />, onSelect: () => setCompareOpen(true) },
-        { id: 'clash-help', label: t('clashPanel.helpTooltip'), icon: <Info className="h-4 w-4" />, pressed: showHelp, onSelect: () => setShowHelp((v) => !v) },
-      ]}
-      dialogs={(
-        <>
-          <ClashSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
-          <ClashRevisionCompareDialog open={compareOpen} onOpenChange={setCompareOpen} />
-          {savedReports.dialog}
-        </>
-      )}
-      error={error}
-      progress={progressState}
-      staleFor={rawResult}
-    >
-      {showHelp && <ClashHelp />}
-
-      {/* Run controls — collapse to a slim bar once a result exists so the list
-          gets vertical room; expand (or before the first run) shows full setup. */}
-      {(() => {
-        // With no result there is nothing to collapse for and the run controls are
-        // the only way forward, so force them open (ignoring any pinned override);
-        // once a result exists, default collapsed with the user's override winning.
-        const controlsOpen = result == null ? true : (controlsOverride ?? false);
-        return (
-      <div className="p-3 space-y-3 border-b border-border">
-        {result && (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setControlsOverride(!controlsOpen)}
-              aria-expanded={controlsOpen}
-              className="flex flex-1 items-center gap-1.5 text-2xs uppercase tracking-wide text-muted-foreground hover:text-foreground"
-            >
-              {controlsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              <span>{t('clashPanel.detectionSectionLabel')}</span>
-              <span className="normal-case tracking-normal text-muted-foreground">{mode}</span>
-            </button>
-          </div>
-        )}
-
-        {controlsOpen && (
-          <>
-            <ClashHostRules run={runHostRules} running={running} shapeOnlyReason={shapeOnlyReason} />
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-md border border-border overflow-hidden text-xs shrink-0">
-                {(['hard', 'clearance'] as const).map((m) => (
-                  // The selected mode is the shared pressed state (#8802 R4), so
-                  // the panel's one solid primary stays "Detect all clashes".
-                  <Button key={m} type="button" variant="toggle" aria-pressed={mode === m} onClick={() => setMode(m)}
-                    className="h-auto rounded-none px-2.5 py-1 text-xs font-normal capitalize">
-                    {m}
-                  </Button>
-                ))}
-              </div>
-              <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t('clashPanel.tolLabelTooltip')}>
-                {t('clashPanel.help.tolAbbrev')}
-                <input
-                  type="number"
-                  step={0.001}
-                  min={0}
-                  value={tolerance}
-                  onChange={(e) => setTolerance(Number(e.target.value))}
-                  className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-foreground"
-                />
-              </label>
-              {mode === 'clearance' && (
-                <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t('clashPanel.gapLabelTooltip')}>
-                  {t('clashPanel.help.gapAbbrev')}
-                  <input
-                    type="number"
-                    step={0.01}
-                    min={0}
-                    value={clearance}
-                    onChange={(e) => setClearance(Number(e.target.value))}
-                    className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-foreground"
-                  />
-                </label>
-              )}
-            </div>
-
-            <AnalysisRunButton
-              className="h-8"
-              running={running}
-              canRun={!shapeOnly}
-              title={shapeOnlyReason}
-              onRun={() => { void runAll(); }}
-              onCancel={cancelRun}
-              runLabel={t('clashPanel.detectAll')}
-              cancelLabel={t('clashPanel.cancel')}
-              icon={<Crosshair className="h-4 w-4" aria-hidden="true" />}
-              {...tourAnchor(TOUR_ANCHORS.clashRun)}
-            />
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                className="flex-1 h-7 text-xs"
-                disabled={running || shapeOnly}
-                onClick={() => void runDuplicates()}
-                title={shapeOnlyReason ?? t('clashPanel.findDuplicatesTooltip')}
-              >
-                <Copy className="h-3.5 w-3.5 mr-1.5" />
-                {t('clashPanel.findDuplicates')}
-              </Button>
-              <Button
-                variant="outline"
-                className="flex-1 h-7 text-xs"
-                disabled={running || shapeOnly}
-                onClick={() => void runMatrix()}
-                title={shapeOnlyReason ?? t('clashPanel.disciplineMatrixTooltip')}
-              >
-                <Play className="h-3.5 w-3.5 mr-1.5" />
-                {t('clashPanel.disciplineMatrix')}
-              </Button>
-            </div>
-
-            {presets.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {presets.map((p) => (
-                  <button
-                    key={p.id}
-                    disabled={running || shapeOnly}
-                    onClick={() => void runPreset(p.id)}
-                    title={shapeOnlyReason ?? p.description}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
-                      'border-border hover:bg-muted disabled:opacity-50',
-                    )}
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ background: SEVERITY[p.severity].color }} />
-                    {p.name}
-                  </button>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-
-      </div>
-        );
-      })()}
-
-      <ClashModelTagNotice />
-
-      <ClashQualityGates />
-
-      {/* Summary */}
-      {result && (
-        <AnalysisStaleRegion className="px-3 py-2.5 border-b border-border" {...tourAnchor(TOUR_ANCHORS.clashSummary)}>
-          <ClashResultSummary
-            total={total}
-            shown={shown}
-            issueCount={issueCount}
-            manualGroupCount={manualGroupCount}
-            resultView={resultView}
-            effectiveView={effectiveResultView}
-            setResultView={setResultView}
-            clusterEpsilon={clusterEpsilon}
-            groupsAvailable={groups != null}
-            duplicateSetView={isDuplicateSetView}
-            bySeverity={bySeverity}
+  const detectionControls = (
+    <>
+      <ClashHostRules run={runHostRules} running={running} shapeOnlyReason={shapeOnlyReason} />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-md border border-border overflow-hidden text-xs shrink-0">
+          {(['hard', 'clearance'] as const).map((m) => (
+            // The selected mode is the shared pressed state (#8802 R4), so
+            // the panel's one solid primary stays "Detect all clashes".
+            <Button key={m} type="button" variant="toggle" aria-pressed={mode === m} onClick={() => setMode(m)}
+              className="h-auto rounded-none px-2.5 py-1 text-xs font-normal capitalize">
+              {m}
+            </Button>
+          ))}
+        </div>
+        <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t('clashPanel.tolLabelTooltip')}>
+          {t('clashPanel.help.tolAbbrev')}
+          <input
+            type="number"
+            step={0.001}
+            min={0}
+            value={tolerance}
+            onChange={(e) => setTolerance(Number(e.target.value))}
+            className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-foreground"
           />
-        </AnalysisStaleRegion>
-      )}
+        </label>
+        {mode === 'clearance' && (
+          <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t('clashPanel.gapLabelTooltip')}>
+            {t('clashPanel.help.gapAbbrev')}
+            <input
+              type="number"
+              step={0.01}
+              min={0}
+              value={clearance}
+              onChange={(e) => setClearance(Number(e.target.value))}
+              className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-foreground"
+            />
+          </label>
+        )}
+      </div>
 
-      {/* Toolbar: group-by + sort + actions */}
-      {result && total > 0 && (
-        <div className="px-3 py-2 border-b border-border text-xs space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <AnalysisRunButton
+        className="h-8"
+        running={running}
+        canRun={!shapeOnly}
+        title={shapeOnlyReason}
+        onRun={() => { void runAll(); }}
+        onCancel={cancelRun}
+        runLabel={t('clashPanel.detectAll')}
+        cancelLabel={t('clashPanel.cancel')}
+        icon={<Crosshair className="h-4 w-4" aria-hidden="true" />}
+        {...tourAnchor(TOUR_ANCHORS.clashRun)}
+      />
+      <div className="flex gap-2">
+        <Button
+          variant="outline"
+          className="flex-1 h-7 text-xs"
+          disabled={running || shapeOnly}
+          onClick={() => void runDuplicates()}
+          title={shapeOnlyReason ?? t('clashPanel.findDuplicatesTooltip')}
+        >
+          <Copy className="h-3.5 w-3.5 mr-1.5" />
+          {t('clashPanel.findDuplicates')}
+        </Button>
+        <Button
+          variant="outline"
+          className="flex-1 h-7 text-xs"
+          disabled={running || shapeOnly}
+          onClick={() => void runMatrix()}
+          title={shapeOnlyReason ?? t('clashPanel.disciplineMatrixTooltip')}
+        >
+          <Play className="h-3.5 w-3.5 mr-1.5" />
+          {t('clashPanel.disciplineMatrix')}
+        </Button>
+      </div>
+
+      {presets.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {presets.map((p) => (
+            <button
+              key={p.id}
+              disabled={running || shapeOnly}
+              onClick={() => void runPreset(p.id)}
+              title={shapeOnlyReason ?? p.description}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
+                'border-border hover:bg-muted disabled:opacity-50',
+              )}
+            >
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: SEVERITY[p.severity].color }} />
+              {p.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+
+  const filtersContent = (
+    <div className="space-y-1.5 border-b border-border px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <Layers className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
             {effectiveResultView === 'issues' ? (
               <span className="text-muted-foreground" title={t('clashPanel.clusterRadiusTooltip', { epsilon: clusterEpsilon })}>
@@ -870,7 +780,157 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
                 <option key={s} value={s}>{t(SORT_LABEL_KEY[s])}</option>
               ))}
             </select>
-            <ClashExportActions selectedId={selectedId} creatingTopic={creatingTopic} createBcfTopic={createBcfTopic} selectedClashes={selectedClashes} filteredIds={visibleClashIds} />
+          </div>
+    {/* Filters: touching + review status, grouped so "what's shown" reads
+        as one control cluster (#1468). */}
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-muted-foreground">
+      <label className="inline-flex items-center gap-1.5 cursor-pointer" title={t('clashPanel.hideTouchingTooltip')}>
+        <input type="checkbox" checked={hideTouching} onChange={(e) => setHideTouching(e.target.checked)} className="accent-[#f7768e]" />
+        {t('clashPanel.hideTouchingLabel')}{touchingCount > 0 ? ` (${touchingCount})` : ''}
+      </label>
+      <span className="h-3.5 w-px bg-border" aria-hidden="true" />
+      {CLASH_REVIEW_STATUSES.map((s) => {
+        const on = statusFilter.has(s);
+        return (
+          <button
+            key={s}
+            type="button"
+            onClick={() => toggleStatusFilter(s)}
+            aria-pressed={on}
+            title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'common.hide' : 'common.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
+              on ? 'border-transparent text-foreground' : 'border-border opacity-60 hover:opacity-100',
+            )}
+            style={on ? { background: `${REVIEW_STATUS[s].color}1f`, borderColor: `${REVIEW_STATUS[s].color}66` } : undefined}
+          >
+            <span className="h-1.5 w-1.5 rounded-full" style={{ background: REVIEW_STATUS[s].color }} />
+            {t(REVIEW_STATUS[s].labelKey)}
+            <span className="tabular-nums opacity-70">{reviewCounts[s]}</span>
+          </button>
+        );
+      })}
+    </div>
+    {/* View: on-select focus mode + bulk highlight / clear. */}
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+      <div className="inline-flex items-center gap-1" title={t('clashPanel.focusModeTooltip')} {...tourAnchor(TOUR_ANCHORS.clashFocusMode)}>
+        <span>{t('clashPanel.onSelectLabel')}</span>
+        <div className="inline-flex rounded-md border border-border overflow-hidden">
+          {([
+            ['highlight', 'clashPanel.focusMode.highlightLabel', 'clashPanel.focusMode.highlightTooltip'],
+            ['isolate', 'common.isolate', 'clashPanel.focusMode.isolateTooltip'],
+            ['ghost', 'clashPanel.focusMode.ghostLabel', 'clashPanel.focusMode.ghostTooltip'],
+          ] as [ClashFocusMode, TranslationKey, TranslationKey][]).map(([m, labelKey, tipKey]) => (
+            <Button key={m} type="button" variant="toggle" aria-pressed={focusMode === m} title={t(tipKey)}
+              onClick={() => changeFocusMode(m)} className="h-auto rounded-none px-1.5 py-0.5 text-xs font-normal">
+              {t(labelKey)}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div className="ml-auto flex items-center gap-1 shrink-0">
+        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" title={t('clashPanel.highlightAllTooltip')} onClick={highlightAll}>
+          {t('clashPanel.highlightAllButton')}
+        </Button>
+        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" title={t('clashPanel.clearHighlightTooltip')} onClick={clearHighlight}>
+          {t('clashPanel.clearButton')}
+        </Button>
+      </div>
+    </div>
+      <ClashExportActions selectedId={selectedId} creatingTopic={creatingTopic} createBcfTopic={createBcfTopic} selectedClashes={selectedClashes} filteredIds={visibleClashIds} />
+    </div>
+  );
+
+  const qualitySummary = useQualityGateSummary();
+  const stripSections: ClashStripSection[] = [
+    { id: 'detection', label: t('clashPanel.detectionSectionLabel'), content: <div className="space-y-3 border-b border-border p-3">{detectionControls}</div> },
+    { id: 'quality', label: t('clashQuality.title'), summary: qualitySummary, content: <ClashQualityGates /> },
+    { id: 'filters', label: t('clashPanel.viewSectionLabel'), hidden: total === 0, content: filtersContent },
+    {
+      id: 'excluded', label: t('clashPanel.excluded.header'), hidden: exclusions.length === 0,
+      summary: suppressedCount > 0 ? t('clashPanel.excluded.countHidden', { count: suppressedCount }) : exclusions.length,
+      content: (
+        <ClashExclusionsList
+          exclusions={exclusions}
+          suppressedCount={suppressedCount}
+          countOf={exclusionCountOf}
+          onSetEnabled={(id, enabled) => applyExclusion(() => setExclusionEnabled(id, enabled))}
+          onRemove={(id) => applyExclusion(() => removeExclusion(id))}
+          onClearAll={() => applyExclusion(clearExclusions)}
+        />
+      ),
+    },
+  ];
+
+  return (
+    <AnalysisPanel
+      icon={<Crosshair className="text-clash-overlap" />}
+      title={t('clashPanel.title')}
+      onClose={onClose}
+      run={{
+        hasResult: result != null,
+        running,
+        onRerun: rerunLast,
+        onCancel: cancelRun,
+        rerunLabel: rerunTooltip(t, lastRun),
+        cancelLabel: t('clashPanel.cancel'),
+      }}
+      onClearResults={clearAll}
+      actions={[
+        { id: 'clash-settings', label: t('clashTools.settings.title'), icon: <Settings2 className="h-4 w-4" />, onSelect: () => setSettingsOpen(true) },
+        savedReports.action,
+        { id: 'clash-revision-compare', label: t('clashTools.revisionCompare.triggerTooltip'), icon: <GitCompare className="h-4 w-4" />, onSelect: () => setCompareOpen(true) },
+        { id: 'clash-help', label: t('clashPanel.helpTooltip'), icon: <Info className="h-4 w-4" />, pressed: showHelp, onSelect: () => setShowHelp((v) => !v) },
+      ]}
+      dialogs={(
+        <>
+          <ClashSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+          <ClashRevisionCompareDialog open={compareOpen} onOpenChange={setCompareOpen} />
+          {savedReports.dialog}
+        </>
+      )}
+      error={error}
+      progress={progressState}
+      staleFor={rawResult}
+    >
+      {showHelp && <ClashHelp />}
+
+      {/* Before the first run the setup is the only way forward, so it sits open;
+          once a result exists it folds into the section strip below, so the list
+          keeps the height. */}
+      {result == null && <div className="p-3 space-y-3 border-b border-border">{detectionControls}</div>}
+
+      <ClashModelTagNotice />
+
+      {result && <ClashSectionStrip sections={stripSections} openId={openSection} onOpenChange={setOpenSection} />}
+
+      {/* Summary */}
+      {result && (
+        <AnalysisStaleRegion className="px-3 py-1.5 border-b border-border" {...tourAnchor(TOUR_ANCHORS.clashSummary)}>
+          <ClashResultSummary
+            total={total}
+            shown={shown}
+            issueCount={issueCount}
+            manualGroupCount={manualGroupCount}
+            resultView={resultView}
+            effectiveView={effectiveResultView}
+            setResultView={setResultView}
+            clusterEpsilon={clusterEpsilon}
+            groupsAvailable={groups != null}
+            duplicateSetView={isDuplicateSetView}
+            bySeverity={bySeverity}
+          />
+        </AnalysisStaleRegion>
+      )}
+
+      {/* Toolbar: group-by + sort + actions */}
+      {result && total > 0 && (
+        <div className="px-3 py-1.5 border-b border-border text-xs space-y-1">
+          {/* Selection: which findings the bulk actions above apply to (U02, #6925). */}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <SelectAllControl selection={clashSelection} pageKeys={visibleClashIds} populationTotal={visibleClashIds.length} />
+            {/* A select-all line already states the selected count. */}
+            <SelectionSummary highlighted={selectedId !== null} selected={clashSelection.state.selectAll ? 0 : checkedClashIds.size} />
             <ResultAction
               acts="selected"
               selection={clashSelection.state}
@@ -880,68 +940,6 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
               label={`${t('clashPanel.groupSelectedButton')}${selectedClashes.length > 0 ? ` (${selectedClashes.length})` : ''}`}
               onRun={openCreateGroupDialog}
             />
-          </div>
-          {/* Selection: which findings the bulk actions above apply to (U02, #6925). */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <SelectAllControl selection={clashSelection} pageKeys={visibleClashIds} populationTotal={visibleClashIds.length} />
-            {/* A select-all line already states the selected count. */}
-            <SelectionSummary highlighted={selectedId !== null} selected={clashSelection.state.selectAll ? 0 : checkedClashIds.size} />
-          </div>
-          {/* Filters: touching + review status, grouped so "what's shown" reads
-              as one control cluster (#1468). */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-muted-foreground">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer" title={t('clashPanel.hideTouchingTooltip')}>
-              <input type="checkbox" checked={hideTouching} onChange={(e) => setHideTouching(e.target.checked)} className="accent-[#f7768e]" />
-              {t('clashPanel.hideTouchingLabel')}{touchingCount > 0 ? ` (${touchingCount})` : ''}
-            </label>
-            <span className="h-3.5 w-px bg-border" aria-hidden="true" />
-            {CLASH_REVIEW_STATUSES.map((s) => {
-              const on = statusFilter.has(s);
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => toggleStatusFilter(s)}
-                  aria-pressed={on}
-                  title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'common.hide' : 'common.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
-                    on ? 'border-transparent text-foreground' : 'border-border opacity-60 hover:opacity-100',
-                  )}
-                  style={on ? { background: `${REVIEW_STATUS[s].color}1f`, borderColor: `${REVIEW_STATUS[s].color}66` } : undefined}
-                >
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: REVIEW_STATUS[s].color }} />
-                  {t(REVIEW_STATUS[s].labelKey)}
-                  <span className="tabular-nums opacity-70">{reviewCounts[s]}</span>
-                </button>
-              );
-            })}
-          </div>
-          {/* View: on-select focus mode + bulk highlight / clear. */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-            <div className="inline-flex items-center gap-1" title={t('clashPanel.focusModeTooltip')} {...tourAnchor(TOUR_ANCHORS.clashFocusMode)}>
-              <span>{t('clashPanel.onSelectLabel')}</span>
-              <div className="inline-flex rounded-md border border-border overflow-hidden">
-                {([
-                  ['highlight', 'clashPanel.focusMode.highlightLabel', 'clashPanel.focusMode.highlightTooltip'],
-                  ['isolate', 'common.isolate', 'clashPanel.focusMode.isolateTooltip'],
-                  ['ghost', 'clashPanel.focusMode.ghostLabel', 'clashPanel.focusMode.ghostTooltip'],
-                ] as [ClashFocusMode, TranslationKey, TranslationKey][]).map(([m, labelKey, tipKey]) => (
-                  <Button key={m} type="button" variant="toggle" aria-pressed={focusMode === m} title={t(tipKey)}
-                    onClick={() => changeFocusMode(m)} className="h-auto rounded-none px-1.5 py-0.5 text-xs font-normal">
-                    {t(labelKey)}
-                  </Button>
-                ))}
-              </div>
-            </div>
-            <div className="ml-auto flex items-center gap-1 shrink-0">
-              <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" title={t('clashPanel.highlightAllTooltip')} onClick={highlightAll}>
-                {t('clashPanel.highlightAllButton')}
-              </Button>
-              <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" title={t('clashPanel.clearHighlightTooltip')} onClick={clearHighlight}>
-                {t('clashPanel.clearButton')}
-              </Button>
-            </div>
           </div>
           {selectedId && clashSolidStatus !== 'none' && (
             <div className="text-2xs text-muted-foreground" data-testid="clash-solid-status">
@@ -963,59 +961,6 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
         </div>
       )}
 
-      {/* The user's own exclusions: what is hidden, how much, and how to undo it.
-          Always listed while any rule exists — a suppression the user cannot see
-          is indistinguishable from a detector that missed something. */}
-      {exclusions.length > 0 && (
-        <div className="border-b border-border bg-muted/20 px-3 py-1.5 text-2xs">
-          <div className="flex items-center gap-1.5">
-            <Ban className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="font-medium">{t('clashPanel.excluded.header')}</span>
-            <span className="text-muted-foreground">
-              {t('clashPanel.excluded.summary', { count: exclusions.length })}
-              {suppressedCount > 0 && t('clashPanel.excluded.hiddenSuffix', { count: suppressedCount })}
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-auto h-5 px-1.5 text-2xs"
-              title={t('clashPanel.excluded.clearAllTooltip')}
-              onClick={() => applyExclusion(clearExclusions)}
-            >
-              {t('clashPanel.excluded.clearAllButton')}
-            </Button>
-          </div>
-          <ul className="mt-1 max-h-24 space-y-0.5 overflow-auto">
-            {exclusions.map((rule) => {
-              const n = exclusionCountOf(rule);
-              return (
-                <li key={rule.id} className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={rule.enabled}
-                    onChange={(e) => applyExclusion(() => setExclusionEnabled(rule.id, e.target.checked))}
-                    aria-label={t('clashPanel.excluded.toggleAriaLabel', { action: t(rule.enabled ? 'clashPanel.action.disable' : 'clashPanel.action.enable'), label: rule.label })}
-                    className="h-3 w-3 shrink-0 accent-primary"
-                  />
-                  <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-2xs uppercase tracking-wide text-muted-foreground">{t(EXCLUSION_KIND_LABEL_KEY[rule.kind])}</span>
-                  <span className={cn('truncate', !rule.enabled && 'text-muted-foreground line-through')}>{rule.label}</span>
-                  <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-                    {rule.enabled ? t('clashPanel.excluded.countHidden', { count: n }) : t('clashPanel.excluded.countWouldHide', { count: n })}
-                  </span>
-                  <button
-                    onClick={() => applyExclusion(() => removeExclusion(rule.id))}
-                    aria-label={t('clashPanel.excluded.removeAriaLabel', { label: rule.label })}
-                    title={t('clashPanel.excluded.removeTooltip')}
-                    className="shrink-0 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
 
       {/* Results — virtualized so 10k+ clashes stay smooth (#1277). */}
       <AnalysisStaleRegion className="flex-1 min-h-0 flex flex-col">

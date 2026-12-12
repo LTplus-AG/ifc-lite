@@ -45,7 +45,7 @@ function configuredBcfCallbackPaths(env: Record<string, string>): string[] {
     try {
       paths.push(new URL(value).pathname);
     } catch {
-      // Not a URL; the form reports that when the user tries to sign in.
+      // swallow-ok: non-URL value skipped here; form validates on sign-in
     }
   }
   return paths;

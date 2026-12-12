@@ -233,6 +233,11 @@ jobs:
           # push fetch their own base. The push path's paths-filter needed
           # depth 2 already; PRs filter via the API.
           fetch-depth: 2
+      # The same test runs in scripts-tests. Check the combined queue tree
+      # here as well, before the jobs that depend on changes start.
+      - name: Check viewer timing coverage before queue builds
+        if: github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'queue/') || startsWith(github.head_ref, 'mergify/merge-queue/')))
+        run: node --test --test-name-pattern="^live CI has concurrency-2 timings" scripts/viewer-test-shards.test.mjs
       # A RELEASE COMMIT THAT STILL CARRIES A CHANGESET PUBLISHES NOTHING
       # (#5647). changesets/action publishes only a tree with no pending
       # changesets, and Release runs once per push, on its tip. So a push that
@@ -478,6 +483,10 @@ jobs:
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - 'scripts/build-wasm.sh'
+              - 'scripts/lib/stitch-wasm-extras.mjs'
+              - 'scripts/lib/wasm-dts-scanner.mjs'
+              - 'scripts/lib/wasm-export-parity.mjs'
+              - 'scripts/lib/is-main-entry.mjs'
               - '.cargo/config.toml'
               - 'scripts/build-imported-geometry.mjs'
               - 'scripts/lib/imported-artifacts.mjs'
@@ -618,6 +627,9 @@ jobs:
               # tests/structural-coverage/** and tests/models/manifest.json here.
               - 'docs/guide/*structural*.md'
               - 'tests/e2e/**'
+              # The SDK canary bundles, read by the `sdk-canary` lane. A PR that
+              # edits only these runs the frontend lanes too; rare enough to accept.
+              - 'tests/extensions/canaries/**'
               # Perf tools consume benchmark helpers; the CI path-coverage mirror
               # reads every tracked benchmark input, so all must trigger Node tests.
               - 'tests/benchmark/**'
@@ -831,6 +843,9 @@ jobs:
               - 'scripts/*worker-urls.*'
               - 'scripts/run-build-wasm.mjs'
               - 'scripts/build-wasm.sh'
+              - 'scripts/lib/stitch-wasm-extras.mjs'
+              - 'scripts/lib/wasm-dts-scanner.mjs'
+              - 'scripts/lib/wasm-export-parity.mjs'
               - '.github/workflows/test.yml'
               - '.github/workflows/docs.yml'
               - '.github/actions/setup-docs-api/**'
@@ -1073,7 +1088,7 @@ jobs:
       - name: Verify committed wasm types are in sync
         if: needs.changes.outputs.wasm_prebuilt != 'true'
         run: |
-          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts packages/wasm/pkg-render-optics/ifc-lite-render-optics.d.ts"
+          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-extras/ifc-lite-extras.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts packages/wasm/pkg-render-optics/ifc-lite-render-optics.d.ts"
           if ! git diff --quiet -- $dts; then
             echo "::error::Committed wasm types are out of sync with the Rust source. Run 'bash scripts/build-wasm.sh' and commit the regenerated declarations shown below ($dts)."
             git diff -- $dts
@@ -1122,6 +1137,7 @@ jobs:
             packages/*/dist
             packages/*/wasm
             packages/*/pkg
+            packages/*/pkg-extras
             packages/*/pkg-diff
             packages/*/pkg-rhino
             packages/*/pkg-geoparquet
@@ -1548,6 +1564,46 @@ jobs:
         uses: ./.github/actions/setup-report-integration
         with:
           state: stop
+
+  # SDK canary (RFC §06 §5): runs every bundle under tests/extensions/canaries
+  # through `ifc-lite ext test` against this PR's @ifc-lite/extensions, on
+  # `build`'s build-output, to flag SDK-shape regressions before merge.
+  # `frontend` covers the CLI's whole package closure, which
+  # scripts/check-sdk-canary-coverage.mjs checks. PR-only and optional: not
+  # judged by the aggregate (UNJUDGED_BY_DESIGN in
+  # scripts/check-ci-aggregate-coverage.mjs) and continue-on-error, like the
+  # other advisory lanes, so a red canary does not fail the run. Drafts run it
+  # (Test has no `ready_for_review` trigger); queue batches and the release PR
+  # skip it. A no-op `edited` run republishes it as skipped.
+  sdk-canary:
+    name: SDK canary bundles
+    needs: [changes, build]
+    # A failed job still reports failure on its own check while the workflow can pass.
+    # Example (failed job, successful run): https://github.com/Suor/django-cacheops/actions/runs/39761520071/job/119766591058
+    continue-on-error: true
+    if: github.event_name == 'pull_request' && needs.changes.outputs.batch != 'true' && github.event.pull_request.head.ref != 'changeset-release/main' && needs.changes.outputs.frontend == 'true' && needs.changes.outputs.replay != 'true'
+    runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: ''
+      - name: Restore pnpm store
+        uses: ./.github/actions/restore-pnpm-store
+      - run: pnpm install --frozen-lockfile
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-output
+          path: packages
+      - name: Run canary bundles
+        run: node scripts/ci-run-sdk-canaries.mjs
 
   typecheck:
     name: Typecheck
@@ -2389,14 +2445,11 @@ jobs:
         run: node scripts/check-ci-aggregate-coverage.mjs
       - name: Check workflow report paths and anti-vacuity guards
         run: node scripts/check-workflow-report-paths.mjs
-      # Same class as the gate above (#3452), for a case it cannot see: its
-      # own scan only recognises gates invoked as a literal `node
-      # scripts/*.mjs` in a `run:` step, and sdk-canary.yml's job is `pnpm
-      # turbo build` + `node packages/cli/dist/index.js ext test` -- no gate
-      # script at all. This instead derives the FULL transitive
-      # workspace-dependency closure `turbo build` walks from the real
-      # package.json graph and fails when sdk-canary.yml's own `paths:`
-      # filter does not cover all of it.
+      # Same class as the gate above (#3452), for a case it cannot see: the
+      # `sdk-canary` lane runs the CLI built from a package closure, and a
+      # change to any package in it must trigger the lane. This derives that
+      # closure from the real package.json graph and fails when the filters
+      # gating the lane do not cover all of it.
       - name: Check SDK canary path coverage
         run: node scripts/check-sdk-canary-coverage.mjs
       # The CSV cell escaper reached NINE hand-rolled copies and no two were
@@ -2710,6 +2763,7 @@ jobs:
             scripts/ids-conformance/lib/*.test.mjs \
             scripts/ids-conformance/lib/adapters/*.test.mjs \
             scripts/grok-bot/*.test.mjs \
+            scripts/wasm-contract/*.test.mjs \
             | sort -u)
       - name: Mergify CI Upload
         if: (success() || failure()) && env.HAS_MERGIFY_TOKEN == 'true' && hashFiles('mergify-junit.xml') != ''
@@ -3065,7 +3119,7 @@ jobs:
   # regressions — unit suites mock the WASM boundary and the Rust tests
   # exercise a different mesh pipeline (#858/#957).
   viewer-e2e:
-    name: Viewer E2E smoke (${{ matrix.shard }}/8)
+    name: Viewer E2E smoke (${{ matrix.shard }}/12)
     needs: [changes, build]
     # PR-only: see the `push:` trigger comment. The post-merge run repeats the
     # cheap unit lanes that catch cross-PR collisions, not the whole matrix.
@@ -3081,8 +3135,10 @@ jobs:
       # #7655: working SwiftShader presentation adds real rendering work;
       # four shards exhausted the 13-minute cap with 30 tests passing.
       # Split the same suite further without relaxing test or job bounds.
+      # Eight hit the cap again in queue batches b-0745..b-0747 (9-14 min
+      # shards); twelve, same bounds (scripts/ci-e2e-shards.mjs SHARD_COUNT).
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       # CI_SHARD_RETRY: the retry's time budget is what is left of this job.
       - name: Record the job start for the shard retry
@@ -3177,7 +3233,7 @@ jobs:
         run: |
           # To a file first, so a refusal fails the step (a failing process
           # substitution would not) instead of running every spec unfiltered.
-          node scripts/ci-e2e-shards.mjs --shard ${{ matrix.shard }}/8 > "$RUNNER_TEMP/e2e-files.txt"
+          node scripts/ci-e2e-shards.mjs --shard ${{ matrix.shard }}/12 > "$RUNNER_TEMP/e2e-files.txt"
           mapfile -t e2e_files < "$RUNNER_TEMP/e2e-files.txt"
           [ "${#e2e_files[@]}" -gt 0 ]
           timeout --signal=INT --kill-after=30s 13m pnpm test:e2e:ci "${e2e_files[@]}" --reporter=list,@mergifyio/playwright${{ (vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on') && ',json' || '' }}
@@ -3191,7 +3247,7 @@ jobs:
           E2E_GPU_STRICT: '0'
           CI_SHARD_RETRY: ${{ vars.CI_SHARD_RETRY }}
           JOB_TIMEOUT_MINUTES: '20'  # this job's timeout-minutes
-          E2E_SHARD: ${{ matrix.shard }}/8
+          E2E_SHARD: ${{ matrix.shard }}/12
           LAST_RUN: test-results/.last-run.json
           REPORT_JSON: ${{ runner.temp }}/e2e-attempt1.json
           REPORT_DIR: ${{ runner.temp }}/shard-retry
@@ -3236,7 +3292,7 @@ jobs:
   # Measure catch rate and runtime cost for changed specs and the general
   # smoke spec. Other paths stay unmapped. An 'on' mode requires a mapper
   # from specs through page helpers to viewer imports, fixtures, and routes.
-  # Full PRs and queue runs retain all eight shards and their verdict.
+  # Full PRs and queue runs retain all twelve shards and their verdict.
   viewer-e2e-selected:
     name: Viewer E2E shadow (selected for this PR)
     needs: [changes, build]

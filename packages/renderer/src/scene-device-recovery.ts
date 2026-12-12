@@ -12,7 +12,8 @@ import type { TexturedMesh } from './scene.js';
 import { destroyGpuResources, splitMeshDataForBufferLimit } from './scene-geometry.js';
 import { cloneOverrides } from './scene-derived-batches.js';
 import { foldOccurrenceWorldBox, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
-import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
+import { occurrenceSphereRadius } from './gpu-instance-pool.js';
+import { destroyTemplateBuffer, poolStandInBuffer, poolStandInDeltas } from './gpu-instance-groups.js';
 import { writeOccurrenceColor, type OccurrenceColorWriter } from './instanced-override-color.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { createSceneBatchShell } from './scene-batch-upload.js';
@@ -296,7 +297,12 @@ function restoreFlatBuckets(
 function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): void {
   host.instancedDevice = device;
   host.instancedTemplates = new Array(host.instancedTemplateCpu.length);
-  const pooled = host.gpuInstancePoolEnabled?.() === true, radiiBySlot = new Map<number, Float32Array>();
+  const requestedPool = host.gpuInstancePoolEnabled?.() === true;
+  const limits = device.limits;
+  const bytes = requestedPool ? host.instancedTemplateCpu.reduce((total, template) => total + (template?.instanceData.byteLength ?? 0), 0) : 0;
+  const pooled = requestedPool && (!limits || bytes <= Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize));
+  if (requestedPool && !pooled) host.dropGpuInstancePool?.();
+  const radiiBySlot = new Map<number, Float32Array>();
   for (let slot = 0; slot < host.instancedTemplateCpu.length; slot++) {
     const cpu = host.instancedTemplateCpu[slot];
     if (!cpu) continue;
@@ -319,7 +325,7 @@ function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): 
       indexBuffer = createStaticGpuBuffer(device, cpu.indices, GPUBufferUsage.INDEX);
       const instanceCount = cpu.instanceData.byteLength / INSTANCE_STRIDE_BYTES;
       instanceBuffer = pooled ? poolStandInBuffer(device) : createStaticGpuBuffer(device, cpu.instanceData, GPUBufferUsage.VERTEX);
-      rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : instanceCount);
+      rteDeltas = pooled ? poolStandInDeltas(device) : createInstancedRteDeltaStream(device, instanceCount);
       if (pooled) radiiBySlot.set(slot, new Float32Array(instanceCount).fill(Infinity));
       host.instancedTemplates[slot] = {
         modelIndex: cpu.modelIndex, vertexBuffer, indexBuffer, indexCount: cpu.indices.length,
@@ -327,7 +333,7 @@ function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): 
         bounds: null, maxOccRadius: 0, selectedCount: 0,
       };
     } catch (error) {
-      vertexBuffer?.destroy(); indexBuffer?.destroy(); instanceBuffer?.destroy(); rteDeltas?.buffer.destroy();
+      vertexBuffer?.destroy(); indexBuffer?.destroy(); destroyTemplateBuffer(instanceBuffer); destroyTemplateBuffer(rteDeltas?.buffer);
       throw error;
     }
   }
@@ -354,7 +360,7 @@ function hasRenderableTexture(mesh: MeshData): boolean {
   return Boolean(mesh.uvs) && Boolean(mesh.texture || (mesh.textureRef && mesh.textureBitmap));
 }
 
-function restoreInstancedAppearance(host: SceneRecoveryHost, device: GPUDevice): void {
+export function /* every instanced id's flags and colour, re-written through the lane writes (a rebuilt or newly engaged pool starts blank) */ restoreInstancedAppearance(host: Pick<SceneRecoveryHost, 'instancedEntityMap' | 'writeInstanceFlags' | 'instancedOverrideColors' | 'writeInstanceColor' | 'instancedGhosted' | 'writeOriginalInstanceColors'>, device: GPUDevice): void {
   for (const eid of host.instancedEntityMap.keys()) {
     host.writeInstanceFlags(device, eid);
     writeOccurrenceColor(host, device, eid, host.instancedOverrideColors?.get(eid), host.instancedGhosted.get(eid));

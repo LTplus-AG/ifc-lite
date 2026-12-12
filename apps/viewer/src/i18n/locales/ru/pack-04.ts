@@ -161,6 +161,7 @@ export const pack04Ru = {
   "assistantRecipes.need.assistantModel": "Выберите модель ИИ для помощника.",
   "assistantRecipes.need.bcfServer": "Сервер BCF не подключён. Подключите его в панели BCF перед публикацией.",
   "assistantRecipes.need.savedFlow": "Граф сценария, используемый этим рецептом, отсутствует в вашей библиотеке Сценариев.",
+  "assistantRecipes.need.panelAvailable": "Панель, необходимая для этого шага, отключена в этом рабочем пространстве.",
   "assistantRecipes.curated.delivery.title": "Проверка поставки",
   "assistantRecipes.curated.delivery.description": "Запустите проверку IDS, запросите объяснение непройденных проверок, подготовьте исправления для рассмотрения и черновик отчёта.",
   "assistantRecipes.curated.clash.title": "Координация коллизий",

@@ -60,7 +60,14 @@ function ParamField({ def, value, onChange, invalidLabel, node }: { def: ParamDe
             value={text}
             onChange={(e) => {
               setJsonText(e.target.value);
-              try { onChange(JSON.parse(e.target.value)); } catch { /* keep typing; the border says it is not JSON yet */ }
+              let parsed: unknown;
+              try {
+                parsed = JSON.parse(e.target.value);
+              } catch {
+                // swallow-ok: while typing, the input border shows incomplete JSON
+                return;
+              }
+              onChange(parsed);
             }}
             onBlur={() => setJsonText(null)}
           />

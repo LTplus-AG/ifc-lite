@@ -10,8 +10,7 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import React from 'react';
-import { HelpCircle } from 'lucide-react';
-import { AddFile, CloudSources, Loading, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom, Reposition } from '@/icons';
+import { AddFile, CloudSources, Help, Learn, Loading, ModelTags, OpenFederationSetup, OpenFile, SaveFederationSetup, Refresh, Share, CollabsRoom, Reposition } from '@/icons';
 import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
@@ -99,6 +98,7 @@ export function FileTab({
           <RibbonCommandSmallButton commandId="model:reposition" icon={Reposition} />
           <RibbonCommandSmallButton
             commandId={modelTags.id}
+            icon={ModelTags}
             tooltip={t(modelTags.labelKey)}
             disabled={!modelTags.enabled({ canEditInSession })}
           />
@@ -108,7 +108,7 @@ export function FileTab({
             <RibbonCommandSmallButton
               key={command.id}
               commandId={command.id}
-              icon={command.id === saveSetup.id ? SaveFederationSetup : undefined}
+              icon={command.id === saveSetup.id ? SaveFederationSetup : OpenFederationSetup}
               tooltip={t(command.labelKey)}
               disabled={!command.enabled({ canEditInSession })}
             />
@@ -160,7 +160,7 @@ export function FileTab({
       <RibbonGroup label={t('ribbon.file.helpGroup')}>
         <RibbonSmallStack>
           <RibbonContentSmallButton
-            icon={HelpCircle}
+            icon={Help}
             contentLabel={t('ribbon.file.shortcutsAbout')}
             contentSource="registered"
             contentId="help:shortcuts"
@@ -168,7 +168,7 @@ export function FileTab({
             tooltip={t('ribbon.infoTooltip')}
             onClick={() => onShowShortcuts?.()}
           />
-          <RibbonCommandSmallButton commandId="learn:hub" />
+          <RibbonCommandSmallButton commandId="learn:hub" icon={Learn} />
         </RibbonSmallStack>
       </RibbonGroup>
     </>

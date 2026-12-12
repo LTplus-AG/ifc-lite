@@ -142,6 +142,45 @@ interface ViewerRuntimeExports {
   }>;
   boundsMin: [number, number, number];
   boundsMax: [number, number, number];
+  fitCamera(): void;
+  getCamPos(): [number, number, number];
+  handleCommand(cmd: Record<string, unknown>): void;
+  colorOverrides: Map<number, [number, number, number, number]>;
+  getSection(): { enabled: boolean; plane: [number, number, number, number] };
+  getCameraState(): { target: [number, number, number]; dist: number; theta: number; phi: number };
+  foldOrigin(positions: Float32Array, origin?: [number, number, number]): Float32Array;
+  parseMeshesViaPrePass(
+    api: {
+      buildPrePassOnce(bytes: Uint8Array): {
+        totalJobs: number;
+        jobs: Uint32Array;
+        unitScale: number;
+        rtcOffset: [number, number, number];
+        needsShift: boolean;
+        voidKeys: Uint32Array;
+        voidCounts: Uint32Array;
+        voidValues: Uint32Array;
+        styleIds: Uint32Array;
+        styleColors: Float32Array;
+        planeAngleToRadians: number;
+        materialElementIds: Uint32Array;
+        materialColorCounts: Uint32Array;
+        materialColors: Float32Array;
+      };
+      processGeometryBatch(...args: unknown[]): {
+        length: number;
+        get(index: number): { expressId: number; free(): void } | undefined;
+        free(): void;
+      };
+      clearPrePassCache(): void;
+    },
+    content: string,
+    opts: {
+      batchSize?: number;
+      onBatch?: (meshes: Array<{ expressId: number }>, progress: { percent: number }) => void;
+      onComplete?: () => void;
+    },
+  ): Promise<void>;
 }
 
 interface SubDataUpload {
@@ -320,7 +359,21 @@ function runViewerScript(modelName: string): ViewerVmResult {
     TextDecoder,
   };
 
-  const epilogue = `\nglobalThis.__viewer = { mat4, addMeshBatch, entityMap, boundsMin, boundsMax };`;
+  const epilogue = `\nglobalThis.__viewer = {
+    mat4,
+    addMeshBatch,
+    entityMap,
+    boundsMin,
+    boundsMax,
+    fitCamera,
+    getCamPos,
+    handleCommand,
+    colorOverrides,
+    foldOrigin,
+    parseMeshesViaPrePass,
+    getSection: () => ({ enabled: sectionEnabled, plane: sectionPlane }),
+    getCameraState: () => ({ target: camTarget, dist: camDist, theta: camTheta, phi: camPhi }),
+  };`;
   const context = vm.createContext(sandbox);
   new vm.Script(`${match[1]}${epilogue}`, {
     // Reject browser-only dynamic `/wasm/ifc-lite.js` imports immediately so
@@ -434,5 +487,114 @@ describe('getViewerHtml — inline client script execution', () => {
       [0, 0, 1, 255, 0, 0, 1, 255, 0, 0, 1, 255],
       'each vertex must encode dense pickIndex 1 as [0, 0, 1], not namespaced expressId 16_800_101',
     );
+  });
+
+  it('frames ingested bounds with fitCamera and handles color, section, and camera commands', () => {
+    const { runtime } = runViewerScript('house.ifc');
+
+    runtime.addMeshBatch([
+      {
+        expressId: 202,
+        ifcType: 'IfcSlab',
+        positions: new Float32Array([0, 0, 0, 10, 0, 0, 10, 4, 6]),
+        normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+        color: [0.7, 0.7, 0.7, 1],
+      },
+    ]);
+
+    runtime.fitCamera();
+    const fitted = runtime.getCameraState();
+    assert.deepEqual(Array.from(fitted.target), [5, 2, 3]);
+    assert.equal(fitted.dist, 15);
+    const camPos = runtime.getCamPos();
+    const dx = camPos[0] - fitted.target[0];
+    const dy = camPos[1] - fitted.target[1];
+    const dz = camPos[2] - fitted.target[2];
+    assert.ok(Math.abs(Math.hypot(dx, dy, dz) - fitted.dist) < 1e-6);
+
+    runtime.handleCommand({ action: 'colorizeEntities', ids: [202], color: [1, 0, 0, 1] });
+    assert.deepEqual(Array.from(runtime.colorOverrides.get(202) ?? []), [1, 0, 0, 1]);
+
+    runtime.handleCommand({ action: 'section', axis: 'y', position: 2.5 });
+    assert.equal(runtime.getSection().enabled, true);
+    assert.deepEqual(Array.from(runtime.getSection().plane), [0, 1, 0, 2.5]);
+
+    runtime.handleCommand({ action: 'clearSection' });
+    assert.equal(runtime.getSection().enabled, false);
+
+    runtime.handleCommand({
+      action: 'camera',
+      state: { target: [1, 2, 3], position: [1, 2, 13] },
+    });
+    const moved = runtime.getCameraState();
+    assert.deepEqual(Array.from(moved.target), [1, 2, 3]);
+    assert.ok(Math.abs(moved.dist - 10) < 1e-6);
+
+    runtime.handleCommand({ action: 'reset' });
+    assert.equal(runtime.colorOverrides.size, 0);
+    assert.equal(runtime.getSection().enabled, false);
+    assert.deepEqual(Array.from(runtime.getCameraState().target), [5, 2, 3]);
+  });
+
+  it('folds local mesh origins and streams pre-pass batches with deterministic WASM handle cleanup', async () => {
+    const { runtime } = runViewerScript('house.ifc');
+
+    const local = new Float32Array([1, 2, 3, 4, 5, 6]);
+    const shifted = runtime.foldOrigin(local, [10, 20, 30]);
+    assert.deepEqual(Array.from(shifted), [11, 22, 33, 14, 25, 36]);
+    assert.strictEqual(runtime.foldOrigin(local, [0, 0, 0]), local);
+
+    const receivedIds: number[] = [];
+    const percents: number[] = [];
+    let freedMeshes = 0;
+    let freedCollections = 0;
+    let cacheCleared = 0;
+    let completed = 0;
+
+    const mockApi = {
+      buildPrePassOnce: () => ({
+        totalJobs: 2,
+        jobs: new Uint32Array([101, 0, 10, 202, 10, 20]),
+        unitScale: 1,
+        rtcOffset: [0, 0, 0] as [number, number, number],
+        needsShift: false,
+        voidKeys: new Uint32Array(0),
+        voidCounts: new Uint32Array(0),
+        voidValues: new Uint32Array(0),
+        styleIds: new Uint32Array(0),
+        styleColors: new Float32Array(0),
+        planeAngleToRadians: 1,
+        materialElementIds: new Uint32Array(0),
+        materialColorCounts: new Uint32Array(0),
+        materialColors: new Float32Array(0),
+      }),
+      processGeometryBatch: (_bytes: unknown, jobSlice: unknown) => {
+        const ids = Array.from(jobSlice as Uint32Array);
+        const batchMeshes = [{ expressId: ids[0], free: () => { freedMeshes += 1; } }];
+        return {
+          length: batchMeshes.length,
+          get: (index: number) => batchMeshes[index],
+          free: () => { freedCollections += 1; },
+        };
+      },
+      clearPrePassCache: () => { cacheCleared += 1; },
+    };
+
+    await runtime.parseMeshesViaPrePass(mockApi, 'ISO-10303-21;', {
+      batchSize: 1,
+      onBatch: (meshes, progress) => {
+        for (const mesh of meshes) receivedIds.push(mesh.expressId);
+        percents.push(progress.percent);
+      },
+      onComplete: () => { completed += 1; },
+    });
+
+    assert.deepEqual(receivedIds, [101, 202]);
+    assert.deepEqual(percents, [50, 100]);
+    assert.equal(freedMeshes, 2, 'every MeshDataJs handle must be freed');
+    assert.equal(freedCollections, 2, 'every MeshCollection handle must be freed');
+    assert.equal(cacheCleared, 1, 'pre-pass cache must be cleared in finally');
+    assert.equal(completed, 1, 'onComplete must run once after streaming');
   });
 });

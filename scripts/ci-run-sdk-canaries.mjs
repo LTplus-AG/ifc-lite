@@ -6,6 +6,13 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
+/**
+ * The packages the canaries run: the CLI that executes `ext test`, and the
+ * extensions SDK the bundles are written against. check-sdk-canary-coverage.mjs
+ * walks their workspace closure and checks the filters gating test.yml's lane cover it.
+ */
+export const SDK_CANARY_PACKAGES = ['@ifc-lite/extensions', '@ifc-lite/cli'];
+
 export function runSdkCanaries(root, run) {
   // Keep the repository-relative input in one literal so the CI path-coverage
   // audit sees the real tree this guard reads, not each join() fragment.

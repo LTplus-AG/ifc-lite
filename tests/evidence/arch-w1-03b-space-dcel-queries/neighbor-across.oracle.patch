@@ -1,11 +1,9 @@
 --- a/rust/geometry/src/space_dcel/queries.rs
 +++ b/rust/geometry/src/space_dcel/queries.rs
-@@ -19,7 +19,7 @@ impl SpacePlate {
+@@ -19,5 +19,5 @@ impl SpacePlate {
          if !he.alive {
              return None;
          }
 -        None
 +        Some(self.half_edges[he.twin.0 as usize].face)
      }
- 
-     /// Every live interior (room) face. In the FACE-BASED build (`wall_rects`

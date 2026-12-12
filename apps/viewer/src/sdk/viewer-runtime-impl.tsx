@@ -79,7 +79,7 @@ export function useExtensionHostLifecycle(
       service.init()
         .then((statuses) => {
           syncFlag();
-          const failed = statuses.filter((s) => !s.ok);
+          const failed = statuses.filter((s) => !s.ok && s.record.enabled);
           if (failed.length > 0) {
             const label = failed.length === 1
               ? `Extension "${failed[0].id}" failed to load.`

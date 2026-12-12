@@ -94,7 +94,7 @@ export const pack47Ru = {
   "webgpuTroubleshooting.fullGuideLink": "Полное руководство по устранению неполадок",
   "webgpuTroubleshooting.restOfToolkit.heading": "Остальная часть набора инструментов",
   "webgpuTroubleshooting.restOfToolkit.introNoGpu": "Если ничего из вышеперечисленного не помогло, вероятно, это ограничение оборудования или драйвера (заблокированный GPU, виртуальная машина/удалённая сессия без проброса GPU или отсутствующие драйверы Vulkan/Metal/D3D12) — никакой флаг браузера это не исправит.",
-  "webgpuTroubleshooting.restOfToolkit.introOther": "Даже после решения этой проблемы WebGPU нужен только 3D-окну просмотра ifc-lite.",
+  "webgpuTroubleshooting.restOfToolkit.introOther": "Даже после решения этой проблемы WebGPU нужен только 3D-окну просмотра IFClite.",
   "webgpuTroubleshooting.restOfToolkit.cpuLine": "Остальная часть инструментария работает на центральном процессоре без какого-либо браузера:",
   "webgpuTroubleshooting.restOfToolkit.cliCommand": "npx @ifc-lite/cli query model.ifc --type IfcWall",
   "webgpuTroubleshooting.restOfToolkit.cliDocsLink": "Документация по инструментарию командной строки",

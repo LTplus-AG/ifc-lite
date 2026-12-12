@@ -4,9 +4,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Which spec files each `Viewer E2E smoke (n/8)` job runs.
+ * Which spec files each `Viewer E2E smoke (n/SHARD_COUNT)` job runs.
  *
- *   node scripts/ci-e2e-shards.mjs --shard <n>/8
+ *   node scripts/ci-e2e-shards.mjs --shard <n>/<SHARD_COUNT>
  *
  * prints one Playwright file filter per line (an anchored, regex-escaped path:
  * Playwright treats positional arguments as regular expressions over the file
@@ -53,7 +53,13 @@ import { dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
-export const SHARD_COUNT = 8;
+/**
+ * Twelve since #13316's follow-up: at eight, queue batches b-0745..b-0747 ran
+ * shards at 9-14 min of job time against the 13-minute test cap, because the
+ * suite runs ~30% slower than this table on a busy runner (b-0747 shard 8:
+ * 729s of tests where the table says 557s). Twelve plans ~373s a shard.
+ */
+export const SHARD_COUNT = 12;
 export const PROJECT = 'viewer-e2e-ci';
 /** Where the project's specs live. Walked alone (not all of tests/): the viewer-e2e job's triggers cover this directory, and ci-path-coverage rejects a gate input outside them. */
 const E2E_DIR = 'tests/e2e';
@@ -62,93 +68,103 @@ const E2E_DIR = 'tests/e2e';
  * Seconds a file's tests take, as the rounded MEDIAN over four successful
  * `Viewer E2E smoke` queue runs of the sum of its list-reporter passing
  * durations (`✓ n [viewer-e2e-ci] › file:line:col › title (12.3s)`). Source
- * runs (all 8 shards each, every job `success`): 48477183296 (4177.5s),
- * 48467954743 (4350.3s), 48460601082 (4119.6s), 48453525440 (4343.8s); sum of
- * rounded medians across all 83 selected specs is 4332s. `reporter-6729` skips
- * under `E2E_GPU_STRICT=0` (0s). Setup around the tests (fixtures, server) is
+ * runs (all 8 shards each, every job `success`): 48793154658 (b-0726, 4596.6s),
+ * 48792468048 (b-0722, 4269.3s), 48791588244 (b-0721, 3849.8s), 48785996287
+ * (b-0720, 3082.3s), plus the 3 post-#12980 `cold-load-scene-snapshot.e2e.spec.ts`
+ * observations (48792468048 `290.8s`, b-0724 job `150022864541` `358.0s`,
+ * b-0730 job `150052840013` `370.4s`, median `358s`); sum of rounded medians
+ * across all 88 selected specs is 4445s. `reporter-6729` skips under
+ * `E2E_GPU_STRICT=0` (0s). Setup around the tests (fixtures, server) is
  * the same on every shard and is not in these numbers.
  */
 export const TIMINGS_S = Object.freeze(Object.fromEntries([
-  ["tests/e2e/document-text.e2e.spec.ts", 383],
-  ["tests/e2e/viewport-hud.e2e.spec.ts", 335],
-  ["tests/e2e/validation-colors.e2e.spec.ts", 254],
-  ["tests/e2e/ortho-depth-nudge.e2e.spec.ts", 221],
-  ["tests/e2e/command-palette-access.e2e.spec.ts", 204],
-  ["tests/e2e/viewer-smoke.e2e.spec.ts", 197],
-  ["tests/e2e/rhino-import.e2e.spec.ts", 156],
-  ["tests/e2e/saved-clash-reports-6947.e2e.spec.ts", 151],
-  ["tests/e2e/ribbon-band-overflow.e2e.spec.ts", 107],
-  ["tests/e2e/assistant-check-authoring.e2e.spec.ts", 96],
-  ["tests/e2e/semantic-assist.e2e.spec.ts", 93],
-  ["tests/e2e/flow-ai-review.e2e.spec.ts", 90],
-  ["tests/e2e/compare-impact-6921.e2e.spec.ts", 88],
-  ["tests/e2e/command-palette-ux.e2e.spec.ts", 82],
-  ["tests/e2e/entity-context-menu.e2e.spec.ts", 79],
-  ["tests/e2e/model-reposition.e2e.spec.ts", 75],
-  ["tests/e2e/landxml-units-smoke.e2e.spec.ts", 68],
-  ["tests/e2e/gaussian-browser-journey.e2e.spec.ts", 66],
-  ["tests/e2e/ortho-axis-views-9501.e2e.spec.ts", 59],
-  ["tests/e2e/command-palette-access-extension.e2e.spec.ts", 58],
-  ["tests/e2e/assistant-report-claims.e2e.spec.ts", 57],
-  ["tests/e2e/cold-load-scene-snapshot.e2e.spec.ts", 56],
-  ["tests/e2e/small-file-fast-path.e2e.spec.ts", 54],
-  ["tests/e2e/assistant-context.e2e.spec.ts", 52],
-  ["tests/e2e/lists-value-rules.e2e.spec.ts", 52],
-  ["tests/e2e/semantic-linked-records.e2e.spec.ts", 50],
-  ["tests/e2e/flow-assistant-context.e2e.spec.ts", 49],
+  ["tests/e2e/viewport-hud.e2e.spec.ts", 380],
+  ["tests/e2e/cold-load-scene-snapshot.e2e.spec.ts", 358],
+  ["tests/e2e/document-text.e2e.spec.ts", 334],
+  ["tests/e2e/validation-colors.e2e.spec.ts", 258],
+  ["tests/e2e/ortho-depth-nudge.e2e.spec.ts", 208],
+  ["tests/e2e/viewer-smoke.e2e.spec.ts", 173],
+  ["tests/e2e/command-palette-access.e2e.spec.ts", 162],
+  ["tests/e2e/camera-orbit-zoom.e2e.spec.ts", 127],
+  ["tests/e2e/rhino-import.e2e.spec.ts", 127],
+  ["tests/e2e/saved-clash-reports-6947.e2e.spec.ts", 102],
+  ["tests/e2e/ribbon-band-overflow.e2e.spec.ts", 94],
+  ["tests/e2e/assistant-check-authoring.e2e.spec.ts", 87],
+  ["tests/e2e/compare-impact-6921.e2e.spec.ts", 84],
+  ["tests/e2e/semantic-assist.e2e.spec.ts", 84],
+  ["tests/e2e/entity-context-menu.e2e.spec.ts", 80],
+  ["tests/e2e/command-palette-ux.e2e.spec.ts", 71],
+  ["tests/e2e/model-reposition.e2e.spec.ts", 70],
+  ["tests/e2e/flow-ai-review.e2e.spec.ts", 68],
+  ["tests/e2e/landxml-units-smoke.e2e.spec.ts", 67],
+  ["tests/e2e/ortho-axis-views-9501.e2e.spec.ts", 55],
+  ["tests/e2e/command-palette-access-extension.e2e.spec.ts", 54],
+  ["tests/e2e/gaussian-browser-journey.e2e.spec.ts", 54],
+  ["tests/e2e/assistant-report-claims.e2e.spec.ts", 52],
+  ["tests/e2e/assistant-context.e2e.spec.ts", 51],
+  ["tests/e2e/lists-value-rules.e2e.spec.ts", 51],
+  ["tests/e2e/flow-assistant-context.e2e.spec.ts", 50],
+  ["tests/e2e/semantic-linked-records.e2e.spec.ts", 49],
   ["tests/e2e/assistant-artifacts.e2e.spec.ts", 47],
-  ["tests/e2e/rhino-export.e2e.spec.ts", 47],
-  ["tests/e2e/ribbon-reachability-5874.e2e.spec.ts", 47],
-  ["tests/e2e/content-storage.e2e.spec.ts", 46],
-  ["tests/e2e/review-workspace.e2e.spec.ts", 43],
-  ["tests/e2e/target-size-focus-5826.e2e.spec.ts", 43],
-  ["tests/e2e/ids-bcf-export.e2e.spec.ts", 42],
-  ["tests/e2e/retained-browser-never-fetch.e2e.spec.ts", 42],
-  ["tests/e2e/mobile-form-factor.e2e.spec.ts", 39],
-  ["tests/e2e/visibility-scenarios.e2e.spec.ts", 36],
-  ["tests/e2e/reopen-held-pick.e2e.spec.ts", 35],
+  ["tests/e2e/ids-bcf-export.e2e.spec.ts", 47],
+  ["tests/e2e/small-file-fast-path.e2e.spec.ts", 47],
+  ["tests/e2e/content-storage.e2e.spec.ts", 45],
+  ["tests/e2e/retained-browser-never-fetch.e2e.spec.ts", 43],
+  ["tests/e2e/rhino-export.e2e.spec.ts", 41],
+  ["tests/e2e/visibility-scenarios.e2e.spec.ts", 41],
+  ["tests/e2e/review-workspace.e2e.spec.ts", 40],
+  ["tests/e2e/ribbon-reachability-5874.e2e.spec.ts", 35],
   ["tests/e2e/document-chart-source-6629.e2e.spec.ts", 34],
-  ["tests/e2e/hierarchy-row-selection.e2e.spec.ts", 34],
-  ["tests/e2e/section-measure-lasting-5893.e2e.spec.ts", 33],
-  ["tests/e2e/mobile-journey.e2e.spec.ts", 31],
-  ["tests/e2e/update-edited-quantities.e2e.spec.ts", 30],
-  ["tests/e2e/swept-disk-inspection.e2e.spec.ts", 29],
-  ["tests/e2e/swept-disk-centreline.e2e.spec.ts", 27],
-  ["tests/e2e/visibility-chips.e2e.spec.ts", 26],
-  ["tests/e2e/hierarchy-names.e2e.spec.ts", 23],
-  ["tests/e2e/visibility-empty-result.e2e.spec.ts", 21],
-  ["tests/e2e/selection-mask-depth.e2e.spec.ts", 20],
-  ["tests/e2e/bulk-target-sources.e2e.spec.ts", 19],
-  ["tests/e2e/deviation-attribution.e2e.spec.ts", 19],
-  ["tests/e2e/keyboard-dispatcher.e2e.spec.ts", 19],
-  ["tests/e2e/selective-clipping.e2e.spec.ts", 19],
-  ["tests/e2e/bulk-filter-groups.e2e.spec.ts", 18],
-  ["tests/e2e/copc-deviation.e2e.spec.ts", 18],
+  ["tests/e2e/reopen-held-pick.e2e.spec.ts", 34],
+  ["tests/e2e/mobile-form-factor.e2e.spec.ts", 33],
+  ["tests/e2e/target-size-focus-5826.e2e.spec.ts", 33],
+  ["tests/e2e/hierarchy-row-selection.e2e.spec.ts", 32],
+  ["tests/e2e/section-measure-lasting-5893.e2e.spec.ts", 31],
+  ["tests/e2e/camera-adaptive-pan.e2e.spec.ts", 28],
+  ["tests/e2e/mobile-journey.e2e.spec.ts", 28],
+  ["tests/e2e/update-edited-quantities.e2e.spec.ts", 25],
+  ["tests/e2e/swept-disk-centreline.e2e.spec.ts", 24],
+  ["tests/e2e/swept-disk-inspection.e2e.spec.ts", 24],
+  ["tests/e2e/visibility-chips.e2e.spec.ts", 22],
+  ["tests/e2e/hierarchy-names.e2e.spec.ts", 21],
+  ["tests/e2e/deviation-attribution.e2e.spec.ts", 20],
+  ["tests/e2e/keyboard-dispatcher.e2e.spec.ts", 20],
+  ["tests/e2e/selective-clipping.e2e.spec.ts", 20],
   ["tests/e2e/section-extra-planes.e2e.spec.ts", 18],
-  ["tests/e2e/swept-disk-source-snap.e2e.spec.ts", 18],
-  ["tests/e2e/federation-control-triplet.e2e.spec.ts", 16],
-  ["tests/e2e/symbolic-parse-outcomes.e2e.spec.ts", 15],
-  ["tests/e2e/wheel-zoom-easing.e2e.spec.ts", 15],
-  ["tests/e2e/panel-groups-5873.e2e.spec.ts", 13],
+  ["tests/e2e/wheel-zoom-easing.e2e.spec.ts", 18],
+  ["tests/e2e/selection-mask-depth.e2e.spec.ts", 17],
+  ["tests/e2e/swept-disk-source-snap.e2e.spec.ts", 16],
+  ["tests/e2e/symbolic-parse-outcomes.e2e.spec.ts", 16],
+  ["tests/e2e/visibility-empty-result.e2e.spec.ts", 15],
+  ["tests/e2e/bulk-filter-groups.e2e.spec.ts", 14],
+  ["tests/e2e/copc-deviation.e2e.spec.ts", 14],
+  ["tests/e2e/panel-groups-5873.e2e.spec.ts", 14],
+  ["tests/e2e/federation-control-triplet.e2e.spec.ts", 13],
+  ["tests/e2e/bulk-target-sources.e2e.spec.ts", 12],
   ["tests/e2e/edge-line-continuity.e2e.spec.ts", 10],
-  ["tests/e2e/omitted-type-records-8341.e2e.spec.ts", 10],
-  ["tests/e2e/navigation-presets.e2e.spec.ts", 9],
+  ["tests/e2e/omitted-type-records-8341.e2e.spec.ts", 9],
   ["tests/e2e/projection-texture.e2e.spec.ts", 9],
-  ["tests/e2e/ribbon-labels.e2e.spec.ts", 9],
-  ["tests/e2e/sticky-overrides.e2e.spec.ts", 8],
-  ["tests/e2e/command-palette-entry.e2e.spec.ts", 7],
+  ["tests/e2e/navigation-presets.e2e.spec.ts", 8],
+  ["tests/e2e/unbounded-pick-section-exempt.e2e.spec.ts", 8],
   ["tests/e2e/dialog-notices.e2e.spec.ts", 7],
-  ["tests/e2e/document-block-jump-8227.e2e.spec.ts", 7],
-  ["tests/e2e/lens-filter-groups.e2e.spec.ts", 7],
-  ["tests/e2e/ribbon-entity-actions.e2e.spec.ts", 7],
-  ["tests/e2e/copc-lod.e2e.spec.ts", 5],
-  ["tests/e2e/mobile-long-press.e2e.spec.ts", 5],
-  ["tests/e2e/mobile-panels.e2e.spec.ts", 5],
-  ["tests/e2e/geometry-backing-idb.e2e.spec.ts", 4],
-  ["tests/e2e/mobile-page-zoom.e2e.spec.ts", 3],
-  ["tests/e2e/ribbon-classic-migration.e2e.spec.ts", 3],
+  ["tests/e2e/sticky-overrides.e2e.spec.ts", 7],
+  ["tests/e2e/command-palette-entry.e2e.spec.ts", 6],
+  ["tests/e2e/document-block-jump-8227.e2e.spec.ts", 6],
+  ["tests/e2e/lens-filter-groups.e2e.spec.ts", 6],
+  ["tests/e2e/ribbon-entity-actions.e2e.spec.ts", 6],
+  ["tests/e2e/ribbon-labels.e2e.spec.ts", 6],
+  ["tests/e2e/copc-lod.e2e.spec.ts", 4],
+  ["tests/e2e/mobile-long-press.e2e.spec.ts", 4],
+  ["tests/e2e/mobile-panels.e2e.spec.ts", 4],
+  ["tests/e2e/geometry-backing-idb.e2e.spec.ts", 3],
+  ["tests/e2e/mobile-page-zoom.e2e.spec.ts", 2],
+  // raster-diffuse-ibl: one observation, b-0747 shard 8 (job 150249494021).
+  ["tests/e2e/raster-diffuse-ibl.e2e.spec.ts", 3],
+  ["tests/e2e/raster-resolve-reference.e2e.spec.ts", 2],
+  ["tests/e2e/raster-taa-stationary-hide.e2e.spec.ts", 2],
+  ["tests/e2e/ribbon-classic-migration.e2e.spec.ts", 2],
   ["tests/e2e/usd-export.e2e.spec.ts", 2],
-  ["tests/e2e/laz-wasm.e2e.spec.ts", 1],
+  ["tests/e2e/laz-wasm.e2e.spec.ts", 0],
   ["tests/e2e/perspective-distance-depth.e2e.spec.ts", 0],
   ["tests/e2e/projection-depth.e2e.spec.ts", 0],
   ["tests/e2e/reporter-6729.e2e.spec.ts", 0],
@@ -249,7 +265,7 @@ export function fileFilter(file) {
 }
 
 /**
- * @param {string} spec `n/8`
+ * @param {string} spec `n/SHARD_COUNT`
  * @returns {number} the 1-based shard
  */
 export function parseShard(spec) {
@@ -262,7 +278,7 @@ export function parseShard(spec) {
 }
 
 /**
- * The Playwright filters for one shard of `n/8`.
+ * The Playwright filters for one shard of `n/SHARD_COUNT`.
  * @param {string} spec
  * @param {string} [root]
  * @param {Record<string, number>} [timings]
@@ -296,7 +312,7 @@ export function listedFiles(text, testDir = '') {
 /**
  * Refuse unless Playwright's listed files are exactly the plan's.
  * @param {string} listOutput
- * @param {string[]} planned the union of the 8 shards
+ * @param {string[]} planned the union of the SHARD_COUNT shards
  * @param {string} [testDir] repo-relative testDir the --list paths are relative to
  */
 export function assertListMatchesPlan(listOutput, planned, testDir = '') {
@@ -316,7 +332,7 @@ export function assertListMatchesPlan(listOutput, planned, testDir = '') {
 
 /**
  * `--check-list <file>` compares Playwright's --list output with the plan.
- * `--shard n/8` prints that shard's filters. `--plan` prints every shard's
+ * `--shard n/SHARD_COUNT` prints that shard's filters. `--plan` prints every shard's
  * files and predicted seconds as JSON. `--root <dir>` and `--timings <json
  * file>` point either at another tree or table: the tests drive the CLI with
  * fixtures, so they observe it the way the workflow does.
@@ -330,7 +346,7 @@ function main(argv) {
       const { shards } = packShards(selectedFiles(root), SHARD_COUNT, timings);
       const testDir = configTestDir(readFileSync(join(root, 'playwright.config.ts'), 'utf8'));
       assertListMatchesPlan(readFileSync(opt('--check-list'), 'utf8'), shards.flat(), testDir);
-      console.log('ci-e2e-shards: the 8 shards cover exactly the files Playwright lists');
+      console.log(`ci-e2e-shards: the ${SHARD_COUNT} shards cover exactly the files Playwright lists`);
       return;
     }
     if (argv.includes('--plan')) {

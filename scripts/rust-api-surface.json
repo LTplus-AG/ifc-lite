@@ -121,6 +121,9 @@
   },
   "ifc-lite-clash": {
     "Aabb": "struct { max: [f64; 3]; min: [f64; 3] }",
+    "BroadPhaseCursor": "struct {  }",
+    "ChunkResult": "struct { floats: Vec<f64>; meta: Vec<u32> }",
+    "ChunkWorker": "struct {  }",
     "ClashRecord": "struct { a: u32; b: u32; bounds: [f64; 6]; distance: f64; distance_kind: DistanceKind; point: [f64; 3]; status: ClashStatus }",
     "ClashSession": "struct {  }",
     "ClashStatus": "enum (variants: unparsed)",

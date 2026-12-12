@@ -78,6 +78,11 @@ export class PhotorealSceneSync {
     return this.host.options.renderer.getSectionRangeBounds?.(frame) ?? null;
   }
 
+  /** What to collect for `frame`; call once surface optics are loaded. */
+  private collectVisibility(frame: RenderOptions, sceneSource: Parameters<typeof photorealCollectVisibility>[1], range: SectionRange) {
+    return { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, range, viewerEntityType), surfaceOptics: lookupPhotorealOptics };
+  }
+
   private readRevision(): number {
     return this.unsubscribeGeometry ? this.geometryEvents : this.host.options.renderer.getPickGeometryRevision();
   }
@@ -96,7 +101,7 @@ export class PhotorealSceneSync {
       const key = photorealContentKey(frame, revision, overrides, rangeKey);
       const opticsReady = loadPhotorealOptics(this.host.signal);
       if (opticsReady) await opticsReady;
-      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, range, viewerEntityType), surfaceOptics: lookupPhotorealOptics };
+      const visibility = this.collectVisibility(frame, sceneSource, range);
       const scene = await collectPhotorealSceneAsync(sceneSource, visibility, {
         signal: this.host.signal, readGeometryRevision: () => this.geometryEvents,
       });
@@ -150,7 +155,7 @@ export class PhotorealSceneSync {
     const frame = host.options.renderOptions();
     const sceneSource = host.options.renderer.getScene();
     const range = this.readSectionRange(frame);
-    const key = photorealContentKey(frame, this.readRevision(), sceneSource.getColorOverrides?.(), sectionRangeKey(range));
+    const key = this.readKey(frame);
     const startedAt = performance.now();
     const edits = photorealEditKey();
     const worker = host.worker();
@@ -159,9 +164,9 @@ export class PhotorealSceneSync {
     try {
       // A geometry event that changed nothing visible (GPU paging, a count
       // replay, a type Render excludes) ends after the walk: no copies, no BVH.
-      const opticsReady = loadPhotorealOptics(host.signal);
+      const opticsReady = loadPhotorealOptics(this.host.signal);
       if (opticsReady) await opticsReady;
-      const visibility = { ...photorealVisibility(frame), ...photorealCollectVisibility(frame, sceneSource, range, viewerEntityType), surfaceOptics: lookupPhotorealOptics };
+      const visibility = this.collectVisibility(frame, sceneSource, range);
       const data = await collectPhotorealSceneAsync(sceneSource, visibility, {
         signal: host.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
         readGeometryRevision: () => this.readRevision(),

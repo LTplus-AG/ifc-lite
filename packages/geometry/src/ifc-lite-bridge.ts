@@ -26,6 +26,7 @@ import {
   wasmRuntimeUnrecoverableError,
 } from './wasm-runtime-trap.js';
 import { initWasmWithRetry } from './wasm-init-retry.js';
+import { ensureWasmExtras } from './wasm-extras.js';
 import init, {
   IfcAPI,
   SymbolicRepresentationCollection,
@@ -101,6 +102,8 @@ export class IfcLiteBridge {
    */
   private skipSmallCuts: boolean = false;
   private skipVoids = false;
+  private extrasRequested = false;
+  private explicitlyDisposed = false;
 
   private isWasmRuntimeError(error: unknown): boolean {
     return isWasmRuntimeTrap(error);
@@ -119,26 +122,22 @@ export class IfcLiteBridge {
    * Free the WASM handle if one exists, best-effort, then drop the JS-side
    * reference either way. `free()` runs Rust code — if the runtime just
    * trapped (or is what's trapping), `free()` itself can throw or trap
-   * again, so any failure here is logged (never rethrown) and we fall back
-   * to just nulling the reference via `reset()`. This never throws: callers
+   * again. The reference is reset in either case. This never throws: callers
    * rely on that so a secondary `free()` failure can never replace/mask
    * whatever error the caller is already unwinding with.
    */
   private disposeBestEffort(): void {
     try {
-      this.dispose();
+      this.releaseEngine();
     } catch (error) {
-      // Freeing can trap again if the allocator is what trapped: drop the
-      // reference anyway and report via `log.error` (guarded, since a
-      // throwing logger would break this method's never-throw contract).
+      // A throwing logger must not mask the original WASM error.
       try {
         log.error('Secondary failure while disposing WASM handle', error, {
           operation: 'disposeBestEffort',
         });
       } catch {
-        // A logger that throws must not escape this best-effort path either.
+        // swallow-ok: throwing logger must not escape best-effort dispose
       }
-      this.reset();
     }
   }
 
@@ -148,22 +147,20 @@ export class IfcLiteBridge {
    */
   init(): Promise<void> {
     // Concurrent callers share one attempt; one overtaken by dispose() rejects.
+    this.explicitlyDisposed = false;
     return this.lifetime.init();
   }
 
   private async startEngine(attempt: LifetimeAttempt): Promise<void> {
     try {
-      // In the browser/worker, wasm-bindgen resolves and fetches the .wasm
-      // itself; under Node the bytes are read from the installed package.
-      const wasmInitArg = await readNodeWasmBytes('@ifc-lite/wasm/ifc-lite_bg.wasm');
-      // Raw package resolution and Node's supplied bytes retain their paths; the
-      // browser path joins the realm's one main-thread init (#7036), which a host
-      // may already have started when the load was requested.
-      if (wasmInitArg) {
-        await initWasmWithRetry(async () => { await init({ module_or_path: wasmInitArg }); }, { label: 'ifc-lite-bridge' });
-      } else {
-        await initMainThreadEngine();
-      }
+      // Node reads bytes from the installed package; browsers join the shared main-thread init (#7036).
+      const coreInit = async () => {
+        const wasmInitArg = await readNodeWasmBytes('@ifc-lite/wasm/ifc-lite_bg.wasm');
+        if (wasmInitArg) await initWasmWithRetry(() => init({ module_or_path: wasmInitArg }), { label: 'ifc-lite-bridge' });
+        else await initMainThreadEngine();
+      };
+      if (this.extrasRequested) await Promise.all([coreInit(), ensureWasmExtras()]);
+      else await coreInit();
 
       // The WASM bundle has no in-WASM thread pool; rayon `par_iter()`
       // (e.g. FacetedBrep preprocessing) runs sequentially on the main
@@ -220,6 +217,13 @@ export class IfcLiteBridge {
     this.ifcApi = null;
   }
 
+  /** Lazily load `@ifc-lite/wasm/extras`, even before `init()`. No-op after `dispose()`. */
+  ensureExtras(): Promise<void> {
+    if (this.explicitlyDisposed) return Promise.resolve();
+    this.extrasRequested = true;
+    return ensureWasmExtras();
+  }
+
   /**
    * Free the underlying WASM `IfcAPI` handle deterministically (AGENTS.md
    * "Free every WASM handle deterministically"). `clearPrePassCache` only
@@ -234,6 +238,12 @@ export class IfcLiteBridge {
    * a later `init()` builds a fresh handle (audit P6).
    */
   dispose(): void {
+    this.explicitlyDisposed = true;
+    this.extrasRequested = false;
+    this.releaseEngine();
+  }
+
+  private releaseEngine(): void {
     this.lifetime.dispose();
     // reset() even if free() throws, so the next init() rebuilds.
     try { this.ifcApi?.free(); } finally { this.reset(); }

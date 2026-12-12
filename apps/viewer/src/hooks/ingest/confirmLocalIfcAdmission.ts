@@ -104,13 +104,14 @@ export function createLocalIfcLoadAdmission(file: File, options: {
   let sourceAllowsServer = true;
   let archiveModelBytes: number | undefined;
   let denseShare: number | undefined;
+  let preflight: Promise<ArrayBuffer | null> | undefined;
   const admit = createLocalIfcAdmission({ ...options, denseShare: () => denseShare, tryServer: () => sourceAllowsServer ? server(Math.max(file.size, archiveModelBytes ?? 0)) : Promise.resolve(false) });
   return {
     admit,
     allowsServer: () => sourceAllowsServer,
     setServer: (attempt: (bytes: number) => Promise<boolean>) => { server = attempt; },
     archiveModelLimit: () => archiveModelBytes,
-    preflight: () => preflightLocalIfcSource(file, { ...options, admit: async (bytes, head) => {
+    preflight: () => preflight ??= preflightLocalIfcSource(file, { ...options, admit: async (bytes, head) => {
       if (headIsZip(head)) {
         // Small legacy ZIP layouts stay local with a hard extraction cap, never a guessed server route.
         const archive = await (await import('./archiveServerAdmission')).inspectIfcArchiveAdmission(file) ?? (file.size <= 1024 * 1024

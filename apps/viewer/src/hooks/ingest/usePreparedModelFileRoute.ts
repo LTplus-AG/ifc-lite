@@ -72,7 +72,7 @@ export function prepareModelFiles(files: readonly File[], handles: Handles | und
     route(resolved, alignHandles(files, handles, resolved));
   }).finally(() => { pendingCount -= 1; });
   // A rejected bundle is reported to its own caller and must not stall later picks.
-  queue = turn.catch(() => undefined);
+  queue = turn.catch(() => { /* swallow-ok: rejection reported to caller via turn; keeps queue unblocked */ });
   return turn;
 }
 

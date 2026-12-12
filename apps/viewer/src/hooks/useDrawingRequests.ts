@@ -15,7 +15,7 @@ type DrawingStatus = 'idle' | 'generating' | 'ready' | 'error';
 
 interface DrawingRequestsParams {
   /** Cuts and publishes one drawing; writes a terminal status while `isCurrent()`. */
-  computeDrawing: (isRegenerate: boolean, isCurrent: () => boolean) => Promise<void>;
+  computeDrawing: (isRegenerate: boolean, isCurrent: () => boolean, signal: AbortSignal) => Promise<void>;
   /** The drawing on screen, kept by a cancelled cut. */
   drawing: Drawing2D | null;
   setDrawingStatus: (status: DrawingStatus) => void;
@@ -57,14 +57,14 @@ export function useDrawingRequests({
 
   const generateDrawing = useCallback((isRegenerate = false) => {
     markActiveDrawingGenerationStarted();
-    return queue.request(async (isCurrent) => {
+    return queue.request(async (isCurrent, signal) => {
       setIsRegenerating(isRegenerate);
       if (!isRegenerate) overlayRaised.current = true;
       try {
         // Instanced shards still queued: cut again once the queue moves, whether or not the panel
         // is open to re-request it; a queue that stops moving rejects (r4661532635).
         for (;;) {
-          try { await computeDrawing(isRegenerate, isCurrent); break; } catch (error) {
+          try { await computeDrawing(isRegenerate, isCurrent, signal); break; } catch (error) {
             if (!(error instanceof DrawingGeometryPendingError)) throw error;
             if (!isCurrent()) return;
             await instancedDrainSettled(isCurrent);

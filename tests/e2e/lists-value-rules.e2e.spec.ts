@@ -32,10 +32,12 @@ type Api = { getState(): {
   models: Map<string, { geometryResult?: {
     meshes: Array<{ expressId: number }>;
     instancedGeometryHashes?: Map<number, bigint>;
-  }; ifcDataStore: Store | null }>;
+    totalTriangles: number;
+  }; ifcDataStore: Store | null; loadState?: string; geometryRestorePending?: boolean }>;
   /** A single loaded model may keep its store on this legacy slot only. */
   ifcDataStore: Store | null;
   loading: boolean;
+  geometryStreamingActive: boolean;
   listDefinitions: Array<{ name: string; groups: unknown; unreadableConditions?: unknown[] }>;
   listResult: { rows: Array<{ modelId: string; entityId: number }> } | null;
   selectedEntityIds: Set<number>;
@@ -43,12 +45,23 @@ type Api = { getState(): {
   setListPanelVisible(visible: boolean): void;
 } };
 
+type ReopenWindow = {
+  __IFC_LITE_LOAD_TRACE__?: { latest(): {
+    start: number;
+    attrs?: { loadPath?: string; cacheTier?: string };
+    spans: Array<{ name: string; end: number | null; attrs?: { storage?: string; outcome?: string } }>;
+  } | undefined };
+  __ifc_lite_render_frame__?: () => { timestamp: number; drawCalls?: number } | null;
+};
+
 async function waitForModels(page: Page, count: number) {
   await page.waitForFunction(([key, n]) => {
-    const api = (globalThis as unknown as Record<string, Api>)[key as string];
-    const models = [...(api?.getState().models.values() ?? [])];
-    return !!api && !api.getState().loading && models.length === n
-      && models.every((model) => (model.geometryResult?.meshes.length ?? 0) > 0 && !!model.ifcDataStore);
+    const state = (globalThis as unknown as Record<string, Api>)[key]?.getState();
+    // A direct OPFS reopen can render the whole model with an empty CPU mesh
+    // array. Federated imports can also publish atomically without loadState.
+    return !!state && !state.loading && !state.geometryStreamingActive && state.models.size === n
+      && [...state.models.values()].every(model => (model.loadState ?? 'complete') === 'complete'
+        && !model.geometryRestorePending && !!model.ifcDataStore);
   }, [STORE, count] as const, { timeout: 180_000 });
 }
 
@@ -58,7 +71,10 @@ test('Lists model readiness waits for parsed IFC after geometry (#6291)', async 
     const probe = { polls: 0 };
     const state = {
       loading: false,
-      models: new Map([['model', { geometryResult: { meshes: [{}] }, ifcDataStore: null as Store | null }]]),
+      geometryStreamingActive: false,
+      models: new Map([['model', {
+        loadState: 'complete', geometryResult: { meshes: [], totalTriangles: 12 }, ifcDataStore: null as Store | null,
+      }]]),
     };
     (globalThis as Record<string, unknown>).__listReadinessProbe = probe;
     (globalThis as Record<string, unknown>)[key] = { getState: () => { probe.polls++; return state; } };
@@ -76,7 +92,7 @@ test('Lists model readiness waits for parsed IFC after geometry (#6291)', async 
     api.getState().models.get('model')!.ifcDataStore = {} as Store;
   }, STORE);
   await pending;
-  expect(ready).toBe(true);
+  expect(ready, 'completed GPU geometry needs only its parsed IFC store for Lists').toBe(true);
 });
 
 test('Lists run waits for fresh two-model rows after a prior one-model result (#6291)', async ({ page }) => {
@@ -103,7 +119,6 @@ test('Lists run waits for fresh two-model rows after a prior one-model result (#
 });
 
 async function openFirstModel(page: Page) {
-  await page.goto('/');
   await page.waitForFunction((key) => !!(globalThis as Record<string, unknown>)[key], STORE, { timeout: 120_000 });
   await page.locator('#file-input-open').setInputFiles(join(process.cwd(), FIXTURE));
   await waitForModels(page, 1);
@@ -129,6 +144,7 @@ async function runAndReadRows(page: Page, expectedModels: number) {
 test('a saved exact-Container List value rule is created, reopened and run on one and two authored models (#6190)', async ({ page }, testInfo) => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)), `${FIXTURE} missing — run \`pnpm fixtures\``);
   await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/?perfTrace=1');
   await openFirstModel(page);
   const storeys = await page.evaluate((key) => {
     const state = (globalThis as unknown as Record<string, Api>)[key].getState();
@@ -156,9 +172,33 @@ test('a saved exact-Container List value rule is created, reopened and run on on
     { kind: 'listCondition', source: 'spatial', propertyName: 'Container', operator: 'equals', value: KEPT },
   ] }]);
 
-  // Reopen after a reload: the list comes back from localStorage, not from memory.
+  // #12980: finish the OPFS write before reloading so this exercises GPU-only
+  // reopen rather than an ordinary cold parse. The list comes from localStorage.
+  const snapshot = await page.waitForFunction(() => (globalThis as ReopenWindow).__IFC_LITE_LOAD_TRACE__?.latest()?.spans
+    .find(span => span.name === 'cache.writeSceneSnapshot' && span.end !== null && span.attrs?.storage === 'opfs')?.attrs?.outcome,
+  null, { timeout: 120_000 });
+  expect(await snapshot.jsonValue()).toBe('written');
   await page.reload();
   await openFirstModel(page);
+  await page.waitForFunction(() => {
+    const viewer = globalThis as ReopenWindow;
+    const load = viewer.__IFC_LITE_LOAD_TRACE__?.latest();
+    const frame = viewer.__ifc_lite_render_frame__?.();
+    return Boolean(load && frame && frame.timestamp >= load.start && (frame.drawCalls ?? 0) > 0);
+  }, null, { timeout: 120_000 });
+  const reopened = await page.evaluate(key => {
+    const viewer = globalThis as unknown as ReopenWindow & Record<string, Api>;
+    const [model] = viewer[key].getState().models.values();
+    return {
+      tier: viewer.__IFC_LITE_LOAD_TRACE__?.latest()?.attrs?.cacheTier,
+      path: viewer.__IFC_LITE_LOAD_TRACE__?.latest()?.attrs?.loadPath,
+      loadState: model.loadState,
+      meshes: model.geometryResult?.meshes.length,
+      triangles: model.geometryResult?.totalTriangles,
+    };
+  }, STORE);
+  expect(reopened).toMatchObject({ tier: 'opfs', path: 'cache', loadState: 'complete', meshes: 0 });
+  expect(reopened.triangles).toBeGreaterThan(0);
   await page.getByRole('button', { name: `Edit list ${LIST}` }).click();
   await expect(page.getByLabel('List value source')).toHaveValue('spatial');
   await expect(page.getByLabel('Spatial level')).toHaveValue('Container');

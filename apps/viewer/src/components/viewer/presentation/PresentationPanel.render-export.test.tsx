@@ -48,6 +48,9 @@ it('counts every view the video plays, with the length it plays them for (#12438
   const seconds = views.reduce((ms, v) => ms + presentationStepMs(v), 0) / 1000;
   const summary = () => /Saved views: (\d+)\. Frames: (\d+), ([\d.]+) s\./.exec(document.body.textContent ?? '');
   await waitFor(() => summary() !== null, 'the first click opens the lazy video dialog');
+  const background = document.getElementById('render-video-background');
+  assert.ok(background, 'the MP4 dialog exposes its own background choice');
+  assert.equal(background.textContent?.trim(), 'Viewer colour', 'the default names the theme backdrop');
   const shown = summary();
   assert.ok(shown, 'the dialog describes the sequence');
   assert.equal(shown[1], '3', 'all three views are in the file');

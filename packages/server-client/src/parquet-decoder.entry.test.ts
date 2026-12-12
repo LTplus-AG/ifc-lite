@@ -24,7 +24,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
-import { decodeParquetGeometry } from './parquet-decoder.js';
+import { decodeParquetGeometry, readFlatTables } from './parquet-decoder.js';
 
 const require = createRequire(import.meta.url);
 
@@ -156,5 +156,25 @@ describe('decodeParquetGeometry against the resolved parquet-wasm', () => {
     expect(Array.from(mesh.positions)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     expect(Array.from(mesh.indices)).toEqual([0, 1, 2]);
     expect(mesh.color).toEqual([0.25, 0.5, 0.75, 1]);
+  });
+
+  it('returns unmodified apache-arrow Table instances from readFlatTables with numRows and vectors intact', async () => {
+    const { meshArrow, vertexArrow, indexArrow } = await readFlatTables(oneTriangleGeometry());
+
+    expect(meshArrow).toBeInstanceOf(arrow.Table);
+    expect(vertexArrow).toBeInstanceOf(arrow.Table);
+    expect(indexArrow).toBeInstanceOf(arrow.Table);
+
+    expect((meshArrow as { numRows?: number }).numRows).toBe(1);
+    expect((vertexArrow as { numRows?: number }).numRows).toBe(3);
+    expect((indexArrow as { numRows?: number }).numRows).toBe(1);
+    expect((meshArrow as { schema?: { fields?: unknown[] } }).schema?.fields?.length).toBeGreaterThan(0);
+
+    const expressIds = meshArrow.getChild('express_id');
+    expect(expressIds).not.toBeNull();
+    expect((expressIds as { length?: number }).length).toBe(1);
+    expect(Array.from(expressIds!.toArray())).toEqual([42]);
+    expect(expressIds!.get(0)).toBe(42);
+    expect(meshArrow.getChild('nonexistent_column')).toBeNull();
   });
 });

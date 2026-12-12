@@ -4,33 +4,34 @@
 
 //! JavaScript API for IFC-Lite; feature methods live in focused child modules.
 
-mod alignment_lines;
-mod analytic_serialization;
-mod appearance;
-mod appearance_page;
-mod appearance_atlas;
-mod appearance_transfer;
-mod annotation_plane;
-mod captured_mesh;
-mod appearance_calibration;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod alignment_lines;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod analytic_serialization;
+#[cfg(any(feature = "appearance", not(feature = "core")))] mod appearance;
+#[cfg(any(feature = "appearance", not(feature = "core")))] mod appearance_page;
+#[cfg(any(feature = "appearance", not(feature = "core")))] mod appearance_atlas;
+#[cfg(any(feature = "appearance", not(feature = "core")))] mod appearance_transfer;
+#[cfg(any(feature = "appearance", not(feature = "core")))] mod annotation_plane;
+#[cfg(any(feature = "appearance", not(feature = "core")))] mod captured_mesh;
+#[cfg(any(feature = "appearance", not(feature = "core")))] mod appearance_calibration;
 #[cfg(feature = "scan")] mod scan_outline;
 #[cfg(feature = "scan")] mod scan_registration;
 #[cfg(feature = "scan")] mod scan_proposals;
 #[cfg(feature = "scan")] mod scan_segmentation;
 #[cfg(feature = "pdf-vector")] mod pdf_vector;
-mod bool2d;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod bool2d;
 #[cfg(feature = "clash")] mod clash;
 #[cfg(feature = "clash")] mod clash_solid;
-mod csg_console;
-mod csg_diagnostics;
-mod diagnose;
-mod door_topology;
-mod entity_index;
-mod content_lifetime;
-mod content_caches;
-mod content_install;
-mod content_lazy;
-mod extrusion_definitions;
+#[cfg(feature = "clash")] mod clash_worker;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod csg_console;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod csg_diagnostics;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod diagnose;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod door_topology;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod entity_index;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod content_lifetime;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod content_caches;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod content_install;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod content_lazy;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod extrusion_definitions;
 #[cfg(feature = "export")] mod export_data;
 #[cfg(feature = "export")] mod export_dfjson;
 #[cfg(feature = "export")] mod export_glb;
@@ -38,38 +39,41 @@ mod extrusion_definitions;
 #[cfg(all(feature = "export", feature = "landxml"))] mod export_landxml;
 #[cfg(feature = "export")] mod export_obj;
 #[cfg(feature = "export")] mod export_step;
-mod extract_profiles;
-mod gpu_meshes;
-mod grid_lines;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod extract_profiles;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod gpu_meshes;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod grid_lines;
 #[cfg(feature = "landxml")] mod landxml;
 #[cfg(feature = "landxml")] mod landxml_stream;
-mod mesh_outline;
-mod overlay_frame;
-mod parsing;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod mesh_outline;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod overlay_frame;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod parsing;
 // Opt-in retained-geometry host contract over the private module-Worker executor.
 #[cfg(all(feature = "retained-browser", target_arch = "wasm32"))]
 mod retained_browser;
-mod pipeline_diagnostics;
-mod simplify;
-mod skip_voids;
-mod swept_disk_descriptions;
-mod space_plate;
-mod space_plate_input;
-pub(crate) mod styling;
-mod symbolic;
-mod zone_split;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod pipeline_diagnostics;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod simplify;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod skip_voids;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod swept_disk_descriptions;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod space_plate;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod space_plate_input;
+#[cfg(any(feature = "core", not(feature = "extras")))] pub(crate) mod styling;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod symbolic;
+#[cfg(any(feature = "tools", not(feature = "core")))] mod zone_split;
 
+#[cfg(any(feature = "core", not(feature = "extras")))]
 use csg_diagnostics::{drain_and_log_csg_diagnostics, warn_refused_products};
 
 use wasm_bindgen::prelude::*;
 
 /// `TessellationQuality::Medium` as the atomic discriminant stored on
 /// [`IfcAPI::tessellation_quality`] (0 = Lowest … 4 = Highest).
+#[cfg(any(feature = "core", not(feature = "extras")))]
 const TESSELLATION_QUALITY_MEDIUM: u8 = 2;
 
 /// One content's `IfcIndexedColourMap` index (#858) and the don't-bake split
 /// guard ids derived from it once (`style::indexed_colour_split_guard_ids`,
 /// EDGE-WASM-5, #7691). Held in [`IfcAPI`]'s per-content cache slot.
+#[cfg(any(feature = "core", not(feature = "extras")))]
 pub(crate) struct IndexedColourCache {
     /// Geometry id → full per-triangle palette.
     pub(crate) maps:
@@ -81,8 +85,8 @@ pub(crate) struct IndexedColourCache {
 /// Main IFC-Lite API
 #[wasm_bindgen]
 pub struct IfcAPI {
-    initialized: bool,
-    content: content_caches::ContentState,
+    #[cfg(any(feature = "core", not(feature = "extras")))] initialized: bool,
+    #[cfg(any(feature = "core", not(feature = "extras")))] content: content_caches::ContentState,
 
     /// When `true`, `processGeometryBatch` suppresses geometry emission for
     /// every `IfcBuildingElementPart` whose `IfcRelAggregates` parent (a) has
@@ -93,7 +97,7 @@ pub struct IfcAPI {
     ///
     /// Stored as an atomic so it can be toggled from JS between parse calls
     /// without locking — all parse paths read it once at the top.
-    merge_layers: std::sync::atomic::AtomicBool,
+    #[cfg(any(feature = "core", not(feature = "extras")))] merge_layers: std::sync::atomic::AtomicBool,
 
     /// When `true`, `processGeometryBatch` computes a per-entity geometry
     /// fingerprint (see `ifc_lite_geometry::geom_hash`) and returns it on the
@@ -103,35 +107,35 @@ pub struct IfcAPI {
     ///
     /// Atomic so it can be toggled from JS between parse calls without locking;
     /// the batch path reads it once at the top.
-    compute_geometry_hashes: std::sync::atomic::AtomicBool,
+    #[cfg(any(feature = "core", not(feature = "extras")))] compute_geometry_hashes: std::sync::atomic::AtomicBool,
 
     /// Quantization grid (metres) used when `compute_geometry_hashes` is on.
     /// Stored as `f64::to_bits` in a `u64` atomic so the `(enabled, tolerance)`
     /// pair stays lock-free. Only read when `compute_geometry_hashes` is true.
-    geometry_hash_tolerance_bits: std::sync::atomic::AtomicU64,
+    #[cfg(any(feature = "core", not(feature = "extras")))] geometry_hash_tolerance_bits: std::sync::atomic::AtomicU64,
 
     /// Tessellation detail level applied by `processGeometryBatch` (issue #976,
     /// step 4). Stored as the `TessellationQuality` discriminant (0 = Lowest …
     /// 4 = Highest) in an atomic so JS can toggle it between parse calls
     /// without locking — same contract as `merge_layers`. Default is Medium,
     /// which reproduces the historical hardcoded densities byte-for-byte.
-    tessellation_quality: std::sync::atomic::AtomicU8,
+    #[cfg(any(feature = "core", not(feature = "extras")))] tessellation_quality: std::sync::atomic::AtomicU8,
 
     /// Tier-independent small-cut skip switch (#1286). When set, `processGeometryBatch`
     /// drops `IfcBooleanResult` differences whose cutter is tiny relative to its host
     /// (steel copes/notches) WITHOUT lowering the tessellation tier, so curves keep
     /// full density. Default off ⇒ every cut runs (byte-identical to before). Applied
     /// to the per-batch `GeometryRouter` via `GeometryRouter::set_skip_small_cuts`.
-    skip_small_cuts: std::sync::atomic::AtomicBool,
-    skip_voids: std::sync::atomic::AtomicBool,
+    #[cfg(any(feature = "core", not(feature = "extras")))] skip_small_cuts: std::sync::atomic::AtomicBool,
+    #[cfg(any(feature = "core", not(feature = "extras")))] skip_voids: std::sync::atomic::AtomicBool,
     /// Content-key planning in the streaming pre-pass (`setGlobalKeyPlanning`).
-    global_key_planning: std::sync::atomic::AtomicBool,
+    #[cfg(any(feature = "core", not(feature = "extras")))] global_key_planning: std::sync::atomic::AtomicBool,
 
     /// Distinct refused record identities for the current load; repeated reads
     /// and batches are unioned before publishing the diagnostics counter.
-    pipeline_refusals: std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+    #[cfg(any(feature = "core", not(feature = "extras")))] pipeline_refusals: std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
     /// F2 (#8341): distinct omitted type records for the current load.
-    pipeline_omitted_type_records: std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+    #[cfg(any(feature = "core", not(feature = "extras")))] pipeline_omitted_type_records: std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
 
     /// Per-load structured pipeline diagnostics (`PipelineDiagnostics`
     /// contract, see `api::pipeline_diagnostics`): every
@@ -142,10 +146,10 @@ pub struct IfcAPI {
     /// `buildPrePassStreaming`, `setEntityIndex`, `setSourceBytes`) - deliberately NOT by
     /// `clearPrePassCache`, which runs at end-of-load before a host reads the
     /// diagnostics.
-    pipeline_diagnostics: std::sync::Mutex<ifc_lite_processing::PipelineDiagnosticsReport>,
-
+    #[cfg(any(feature = "core", not(feature = "extras")))] pipeline_diagnostics: std::sync::Mutex<ifc_lite_processing::PipelineDiagnosticsReport>,
 }
 
+#[cfg(any(feature = "core", not(feature = "extras")))]
 #[wasm_bindgen]
 impl IfcAPI {
     /// Create and initialize the IFC API
@@ -322,6 +326,9 @@ impl IfcAPI {
     }
 }
 
+#[cfg(all(feature = "extras", not(feature = "core")))] mod extras_api;
+
+#[cfg(any(feature = "core", not(feature = "extras")))]
 impl IfcAPI {
     /// Internal accessor used by the parse pipelines to decide whether to
     /// skip `IfcBuildingElementPart` emission. Not exposed to JS — JS
@@ -373,12 +380,13 @@ impl Default for IfcAPI {
 /// Safely set a property on a JavaScript object.
 /// Returns true if successful, false otherwise.
 /// This avoids panicking on edge cases like non-extensible objects.
+#[cfg(any(feature = "core", not(feature = "extras")))]
 #[inline]
 fn set_js_prop(obj: &JsValue, key: &str, value: &JsValue) -> bool {
     js_sys::Reflect::set(obj, &JsValue::from_str(key), value).unwrap_or(false)
 }
 
-#[cfg(test)] mod mod_tests;
+#[cfg(all(test, any(feature = "core", not(feature = "extras"))))] mod mod_tests;
 
 #[cfg(all(feature = "retained-browser", target_arch = "wasm32"))]
 mod retained_model;

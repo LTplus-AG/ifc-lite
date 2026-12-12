@@ -525,8 +525,10 @@ export class Picker {
       bindSectionExclusions(pass, this.device, 1);
       pass.setBindGroup(0, this.instancedPickBindGroup);
       instancePool.draw(pass);
-    } else if (instancedTemplates && instancedTemplates.length > 0 && this.instancedPickPipeline && this.instancedPickBindGroup && pointRteSnapshot) {
-      const instanceRuns = uploadInstancedRteDeltas(this.device, instancedTemplates, pointRteSnapshot.getCameraWorld());
+    }
+    const directTemplates = instancePool ? instancedTemplates?.filter((template) => template.poolGroup === undefined) : instancedTemplates;
+    if (directTemplates && directTemplates.length > 0 && this.instancedPickPipeline && this.instancedPickBindGroup && pointRteSnapshot) {
+      const instanceRuns = uploadInstancedRteDeltas(this.device, directTemplates, pointRteSnapshot.getCameraWorld());
       writeInstancedPickUniforms(
         this.device,
         this.instancedUniformBuffer,
@@ -538,7 +540,7 @@ export class Picker {
       pass.setPipeline(this.instancedPickPipeline);
       bindSectionExclusions(pass, this.device, 1);
       pass.setBindGroup(0, this.instancedPickBindGroup);
-      for (const [i, it] of instancedTemplates.entries()) {
+      for (const [i, it] of directTemplates.entries()) {
         pass.setVertexBuffer(0, it.vertexBuffer);
         pass.setVertexBuffer(1, it.instanceBuffer);
         pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, it.rteDeltas.buffer);

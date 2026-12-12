@@ -245,6 +245,18 @@ export class RelativeToEyeFrame {
     return new RelativeToEyeSnapshot(this.renderEpoch, this.cameraWorld, this.viewProj);
   }
 
+  /** Clone for a raster pass with a subpixel clip-space offset. */
+  withRasterJitter(x: number, y: number): RelativeToEyeFrame {
+    this.requireAvailable();
+    const frame = new RelativeToEyeFrame();
+    frame.cameraWorld = this.cameraWorld;
+    frame.viewProj = this.getViewProjection();
+    frame.renderEpoch = this.renderEpoch;
+    frame.invalidationEpoch = this.invalidationEpoch;
+    addClipJitter(frame.viewProj.m, x, y);
+    return frame;
+  }
+
   /**
    * Pack the translation-free `viewProj`, matching `RteFrameUniform` in WGSL.
    * The camera stays CPU f64 only; each drawable supplies its already-split
@@ -353,4 +365,13 @@ export function rteRelativePositionF32(
     result[axis] = Math.fround(Math.fround(Math.fround(local[axis]) + highDelta) + lowDelta);
   }
   return result;
+}
+
+/** Offset a column-major view-projection by (`x`, `y`) in clip space, in place; returns `m`. */
+export function addClipJitter(m: Float32Array, x: number, y: number): Float32Array {
+  for (let column = 0; column < 16; column += 4) {
+    m[column] += x * m[column + 3];
+    m[column + 1] += y * m[column + 3];
+  }
+  return m;
 }

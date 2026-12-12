@@ -377,3 +377,112 @@ describe('isClusterGroupingIneffective', () => {
     expect(isClusterGroupingIneffective(clashes, elementGroups)).toBe(false);
   });
 });
+
+describe('groupClashes — spatial hash boundary & large-cluster parity', () => {
+  it('joins boundary pair (-1e-17 vs 1 at epsilon = 1) even inside spatial-hash path (n > 64)', () => {
+    // At epsilon = 1, -1e-17 lands in cell -1 and 1 lands in cell 1, yet
+    // distSq([-1e-17, 0, 0], [1, 0, 0]) === 1 <= 1. Outward cell range must catch it.
+    const clashes = [
+      clash({ id: 'edge-a', a: PIPE, b: BEAM, rule: 'R', point: [-1e-17, 0, 0] }),
+      clash({ id: 'edge-b', a: PIPE2, b: BEAM2, rule: 'R', point: [1, 0, 0] }),
+    ];
+    for (let i = 0; i < 80; i += 1) {
+      clashes.push(clash({ id: `pad-${i}`, a: PIPE, b: BEAM, rule: 'R', point: [100 + i * 5, 0, 0] }));
+    }
+    const groups = groupClashes(makeResult(clashes), { by: 'cluster', epsilon: 1 });
+    const edgeGroup = groups.find((g) => g.members.some((m) => m.id === 'edge-a'));
+    expect(edgeGroup).toBeDefined();
+    expect(edgeGroup!.members.map((m) => m.id)).toEqual(['edge-a', 'edge-b']);
+  });
+
+  it('matches exact O(N^2) connected components and bit-exact representativePoint on 300 mixed points', () => {
+    let seed = 0x51a7_c0de;
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0xffff_ffff;
+    };
+    const clashes = Array.from({ length: 300 }, (_, i) =>
+      clash({
+        id: `c-${i}`,
+        a: PIPE,
+        b: BEAM,
+        rule: 'R',
+        point: [rand() * 12 - 6, rand() * 12 - 6, rand() * 4 - 2],
+      }),
+    );
+    // Inject a NaN point to confirm non-finite coords stay isolated cleanly
+    clashes.push(clash({ id: 'c-nan', a: PIPE, b: BEAM, rule: 'R', point: [NaN, 0, 0] }));
+
+    const eps = 1.5;
+    const got = groupClashes(makeResult(clashes), { by: 'cluster', epsilon: eps });
+
+    // Reference O(N^2) union-find
+    const n = clashes.length;
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (x: number): number => {
+      while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+      return x;
+    };
+    const epsSq = eps * eps;
+    for (let i = 0; i < n; i += 1) {
+      const pi = clashes[i].point;
+      for (let j = i + 1; j < n; j += 1) {
+        const pj = clashes[j].point;
+        const dx = pi[0] - pj[0], dy = pi[1] - pj[1], dz = pi[2] - pj[2];
+        if (dx * dx + dy * dy + dz * dz <= epsSq) {
+          const ri = find(i), rj = find(j);
+          if (ri !== rj) parent[ri] = rj;
+        }
+      }
+    }
+    const refGroups = new Map<number, string[]>();
+    for (let i = 0; i < n; i += 1) {
+      const r = find(i);
+      const list = refGroups.get(r) ?? [];
+      list.push(clashes[i].id);
+      refGroups.set(r, list);
+    }
+    const refSigs = [...refGroups.values()].map((ids) => ids.join(',')).sort();
+    const gotSigs = got.map((g) => g.members.map((m) => m.id).join(',')).sort();
+    expect(gotSigs).toEqual(refSigs);
+  });
+
+  it('handles huge coordinates and epsilon = 0 cleanly via exact fallback', () => {
+    const huge = Array.from({ length: 70 }, (_, i) =>
+      clash({ id: `h-${i}`, a: PIPE, b: BEAM, rule: 'R', point: [1e14 + (i < 2 ? 0.5 * i : i * 10), 0, 0] }),
+    );
+    const gHuge = groupClashes(makeResult(huge), { by: 'cluster', epsilon: 1 });
+    expect(gHuge.find((g) => g.members.some((m) => m.id === 'h-0'))!.members.map((m) => m.id)).toEqual(['h-0', 'h-1']);
+
+    const zero = Array.from({ length: 70 }, (_, i) =>
+      clash({ id: `z-${i}`, a: PIPE, b: BEAM, rule: 'R', point: [i < 2 ? 0 : i, 0, 0] }),
+    );
+    const gZero = groupClashes(makeResult(zero), { by: 'cluster', epsilon: 0 });
+    expect(gZero.find((g) => g.members.some((m) => m.id === 'z-0'))!.members.map((m) => m.id)).toEqual(['z-0', 'z-1']);
+  });
+
+  it('preserves NaN bounds propagation in unionOfBounds (exact Math.min/Math.max parity)', () => {
+    const c1 = clash({ id: 'nan-a', a: PIPE, b: BEAM, rule: 'R', point: [0, 0, 0] });
+    const c2 = clash({ id: 'nan-b', a: PIPE2, b: BEAM2, rule: 'R', point: [0.2, 0, 0] });
+    c2.bounds = { min: [NaN, 0, 0], max: [1, NaN, 1] };
+    const [group] = groupClashes(makeResult([c1, c2]), { by: 'cluster', epsilon: 1 });
+    expect(Number.isNaN(group.bounds.min[0])).toBe(true);
+    expect(Number.isNaN(group.bounds.max[1])).toBe(true);
+  });
+
+  it('uses exact direct fallback when epsilonSq is subnormal (1.6e-162)', () => {
+    const clashes = [
+      clash({ id: 'sub-a', a: PIPE, b: BEAM, rule: 'R', point: [1.44e-162, 0, 0] }),
+      clash({ id: 'sub-b', a: PIPE2, b: BEAM2, rule: 'R', point: [4e-162, 0, 0] }),
+    ];
+    for (let i = 0; i < 65; i += 1) {
+      // Keep filler points well inside `int32MaxCoord` (`2e9 * 1.6e-162`) so the
+      // only guard keeping this partition out of the spatial hash is `epsilonSq >= MIN_NORMAL_F64`.
+      clashes.push(clash({ id: `far-${i}`, a: PIPE, b: BEAM, rule: 'R', point: [(10 + i) * 1e-162, 0, 0] }));
+    }
+    const groups = groupClashes(makeResult(clashes), { by: 'cluster', epsilon: 1.6e-162 });
+    const joined = groups.find((g) => g.members.some((m) => m.id === 'sub-a'));
+    expect(joined).toBeDefined();
+    expect(joined!.members.map((m) => m.id)).toEqual(['sub-a', 'sub-b']);
+  });
+});

@@ -326,7 +326,7 @@ jobs:
       # the regression observed on Release #403 after #657 untracked the wasm.
       # Rust + wasm-pack for the wasm32 build (pure-Rust kernel — no C++
       # toolchain since M9). Single-sourced in
-      # .github/actions/setup-wasm-build (shared with test.yml / sdk-canary.yml).
+      # .github/actions/setup-wasm-build (shared with test.yml).
       - name: Setup WASM build toolchain
         if: steps.changesets-read.outputs.publish == 'true'
         uses: ./.github/actions/setup-wasm-build

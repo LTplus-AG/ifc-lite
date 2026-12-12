@@ -453,6 +453,64 @@ worker. A worker that times out or crashes is replaced on the next request. A
 failed worker start, or a definition whose evaluation killed the worker, fails
 at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 
+For typed parametric occurrences, the reader checks authored input ownership
+before comparing input hashes. After those checks, a derived stamp that is
+present but is not a JSON object reports `invalidStamp`. With a valid pin,
+an empty stamp (`ifcxparam::derived` set to `{}`) reports `outputDigest` because
+the digest map is missing. A valid stamp with `outputDigest: {}` can describe
+a conditional bake that emitted no children. Required envelopes still apply.
+An inheritance cycle or a truncated inherited input reports pending with code
+`unverified` and keeps the stored geometry without dispatching an evaluator.
+A forbidden type override or conflicting inherited
+input produces an invalid diagnostic and keeps the stored geometry. The reader
+also checks v1 output markers, content digests and node paths. Unlisted meshes in the
+occurrence’s geometry, including meshes nested below a listed output, produce
+an `outputDigest` diagnostic. This includes a mesh on the occurrence itself.
+If a baked child inherits its mesh, the digest covers the template reference
+but cannot verify the inherited vertices. The reader reports pending with
+code `unverified` and keeps the stored geometry without evaluation.
+A child IfcProduct owns its own geometry. A representation entity remains
+part of its owner's geometry. Stamps without a language still undergo output
+and profile checks. They may also have separate unmarked, unclassified leaf
+details outside Body and Clearance. The evaluator receives the
+authored representation list. The effective profile includes Body even when
+omitted and includes requested Clearance only when declared. A stored bake
+can omit Body or a conditional envelope that emitted no geometry. The stamp
+lists emitted children only, so their absence alone cannot establish a
+profile change. Each requested unconditional envelope needs its own named mesh.
+If two projects request different effective profiles for a shared occurrence,
+the reader reports `profileConflict`
+and retains its stored geometry without evaluation. The same applies when
+a refresh requires choosing between distinct authored lists, even if both
+resolve to the same effective profile. A changed definition
+dependency reports stale. A detected profile change triggers evaluation
+when an evaluator is available and reports stale otherwise. Before replacing
+geometry for either an input or a profile change, the reader compares the
+returned representation identifiers with the effective profile. When the
+evaluator supplies records, the reader also checks each named envelope and
+each representation’s material partition against the returned meshes.
+An envelope list excludes extra clearance meshes even when representation
+records are unavailable. A mismatch reports `failed` with code `profile`
+and keeps the stored meshes. An empty
+mesh list can clear the bake when the evaluator explicitly returns an empty
+`records.representations` object and omits `records.envelopes`. An explicit
+empty envelope map is invalid. For input-only refreshes with a changed source
+hash, evaluators may omit both fields and return an empty mesh list for either
+v1 or unversioned stamps. Evaluators can also express an empty Body with
+zero-length position and index arrays. An empty mesh cannot satisfy a
+required clearance envelope. Non-type edges
+contribute to the stored input hash but cannot supply typed values for
+evaluation. A stale template-only value reports pending instead of dispatching
+an incomplete request. An explicitly unsupported stamp language reports
+`unverified` and prevents evaluation. In both cases the reader keeps the
+stored geometry.
+
+When the input hash matches but the reader cannot fully verify the stored
+bake, it reports pending with code `unverified`. If a profile change triggers
+a successful refresh, the reader uses the refreshed meshes for extraction.
+The diagnostic still refers to the stored bake. Diagnostic silence alone
+cannot authorize a write or certify all transitive dependencies.
+
 ### IFC5 Features
 
 | Feature | Description |

@@ -8,6 +8,46 @@ import { PARAM_BAKED, paramRecord } from './inputs-hash.js';
 
 const PRESENTATION = [ATTR.TRANSFORM, ATTR.VISIBILITY, ATTR.DIFFUSE_COLOR, ATTR.OPACITY];
 
+// The profile identifies representation families. The evaluation's records
+// identify individual children within them (ifcx-param, Material partition).
+export function matchesRecordedOutputs(names: readonly string[], records: Readonly<Record<string, unknown>>) {
+  const remaining = new Set(names);
+  if (records.envelopes !== undefined) {
+    const envelopes = paramRecord(records.envelopes);
+    if (!envelopes) return false;
+    const ids = Object.keys(envelopes);
+    if (!ids.length) return false;
+    for (const id of ids) {
+      if (!remaining.delete('Clearance.' + id)) return false;
+    }
+  }
+  // Older adapters can supply presentation metadata without a record set.
+  if (records.representations === undefined) {
+    // An envelope list is still authoritative when Body records are absent.
+    return records.envelopes === undefined || [...remaining].every(name => !/^Clearance(?:[.@]|$)/.test(name));
+  }
+  const representations = paramRecord(records.representations);
+  if (!representations) return false;
+  for (const [key, list] of Object.entries(representations)) {
+    if (!Array.isArray(list) || !list.length) return false;
+    const parts = new Set<string | undefined>();
+    for (const value of list) {
+      const record = paramRecord(value);
+      if (!record || (record.part !== undefined && typeof record.part !== 'string')) return false;
+      parts.add(record.part);
+    }
+    // One part stays under its unsuffixed representation key.
+    if (parts.size === 1) {
+      if (!remaining.delete(key)) return false;
+    } else {
+      for (const part of parts) {
+        if (!part || !remaining.delete(key + '.' + part)) return false;
+      }
+    }
+  }
+  return remaining.size === 0;
+}
+
 function isMesh(value: unknown): value is EvaluationMesh {
   const mesh = paramRecord(value);
   const positions = mesh?.positions;
@@ -18,6 +58,8 @@ function isMesh(value: unknown): value is EvaluationMesh {
     && positions.length % 3 === 0
     && positions.every(Number.isFinite)
     && indices instanceof Uint32Array && indices.length % 3 === 0
+    && ((vertexCount >= 3 && indices.length >= 3)
+      || (mesh.name === 'Body' && vertexCount === 0 && indices.length === 0))
     && indices.every(index => index < vertexCount)
     && (mesh.invisible === undefined || typeof mesh.invisible === 'boolean');
 }
@@ -68,24 +110,40 @@ export function applyEvaluatedMeshes(
       throw new Error(`Evaluated IFCX mesh would replace authored child ${name}`);
     }
   }
-  for (const mesh of meshes) {
-    const previous = bakedEdges.get(mesh.name);
-    bakedEdges.delete(mesh.name);
+  function presentation(previous?: ComposedNode) {
     const attributes = new Map<string, unknown>();
     for (const key of PRESENTATION) {
       if (previous?.attributes.has(key)) attributes.set(key, previous.attributes.get(key));
     }
+    return attributes;
+  }
+  // Keep a presentation-only copy of a non-leaf bake at its original path.
+  // The graph uses that path for root discovery. Dropping it would re-root
+  // the old subtree and render its products without the occurrence transform.
+  function retainSubtree(previous: ComposedNode, replacement?: ComposedNode): ComposedNode {
+    const attributes = presentation(previous);
+    const nested = new Map(previous.children);
+    if (replacement) nested.set(replacement.path, replacement);
+    return { path: previous.path, attributes, children: nested };
+  }
+  for (const mesh of meshes) {
+    const previous = bakedEdges.get(mesh.name);
+    bakedEdges.delete(mesh.name);
+    const attributes = presentation(previous?.children.size ? undefined : previous);
     // A new envelope has no stored visibility to copy; the bake says it is hidden.
-    if (mesh.invisible && !attributes.has(ATTR.VISIBILITY)) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
+    if (mesh.invisible && !previous?.attributes.has(ATTR.VISIBILITY)) attributes.set(ATTR.VISIBILITY, { visibility: 'invisible' });
     // Use an extraction-only identity so a shared baked node stays addressable.
     const prefix = `\0ifcx-param:${JSON.stringify([owner.path, mesh.name])}:`;
     let index = 0;
-    while (composed.has(prefix + index)) index++;
+    while (composed.has(prefix + index) || previous?.children.has(prefix + index)) index++;
     const path = prefix + index;
     const child: ComposedNode = { path, attributes, children: new Map() };
-    children.set(mesh.name, child);
+    children.set(mesh.name, previous?.children.size ? retainSubtree(previous, child) : child);
     scene.meshes.set(child, mesh);
   }
-  for (const name of bakedEdges.keys()) children.delete(name);
+  for (const [name, previous] of bakedEdges) {
+    if (previous.children.size) children.set(name, retainSubtree(previous));
+    else children.delete(name);
+  }
   scene.edges.set(owner, children);
 }

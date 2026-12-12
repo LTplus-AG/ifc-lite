@@ -163,31 +163,7 @@ export class PathIndex {
     }
 
     // Try parsing and walking
-    const parsed = parsePath(path);
-    if (parsed.segments.length > 0) {
-      return this.walkPath(parsed.root, parsed.segments);
-    }
-
-    return null;
-  }
-
-  /**
-   * Walk a path through children relationships.
-   */
-  private walkPath(root: string, segments: string[]): string | null {
-    let current = root;
-
-    for (const segment of segments) {
-      const children = this.childNameIndex.get(current);
-      if (!children) return null;
-
-      const next = children.get(segment);
-      if (!next) return null;
-
-      current = next;
-    }
-
-    return current;
+    return walkChildPath(path, (parent, name) => this.childNameIndex.get(parent)?.get(name));
   }
 
   /**
@@ -246,6 +222,86 @@ export class PathIndex {
       childRelationships,
     };
   }
+}
+
+interface ChildSource {
+  children: Record<string, string | null>;
+  inherits: Record<string, string | null>;
+}
+
+// Resolve before composition mutates the merged nodes. A local child (including
+// a null mask) wins, then the last-listed template with an opinion on the name.
+export function resolveCompositionPaths(nodes: ReadonlyMap<string, ChildSource>) {
+  const cache = new Map<string, string | null>();
+  const updates: Array<[Record<string, string | null>, string, string]> = [];
+  for (const node of nodes.values()) {
+    for (const links of [node.inherits, node.children]) {
+      for (const [edge, target] of Object.entries(links)) {
+        if (typeof target !== 'string' || !target.includes('/') || nodes.has(target)) continue;
+        if (!cache.has(target)) cache.set(target, compositionTarget(nodes, target));
+        const id = cache.get(target);
+        if (id) updates.push([links, edge, id]);
+      }
+    }
+  }
+  for (const [links, edge, id] of updates) links[edge] = id;
+}
+
+function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: string) {
+  let remaining = 65_536;
+  const active = new Set<string>();
+  function resolve(path: string, depth: number): string | null {
+    if (nodes.has(path) || !path.includes('/')) return path;
+    // Only nested hierarchical references recurse. Bound those separately
+    // from the iterative template walk and fail closed on exhaustion.
+    // A back edge invalidates only this candidate. Siblings remain eligible.
+    if (active.has(path)) return null;
+    if (depth > 64) {
+      remaining = -1;
+      return null;
+    }
+    active.add(path);
+    const result = walkChildPath(path, (parent, name) => {
+      const seen = new Set<string>();
+      const stack = [parent];
+      while (stack.length && --remaining >= 0) {
+        // Resolve on pop so a weaker template cannot consume the budget
+        // before the last-listed template gets to supply its own child.
+        const current = resolve(stack.pop()!, depth + 1);
+        if (!current || seen.has(current)) continue;
+        seen.add(current);
+        const source = nodes.get(current);
+        if (!source) continue;
+        if (Object.hasOwn(source.children, name)) {
+          const child = source.children[name];
+          return typeof child === 'string' ? resolve(child, depth + 1) : null;
+        }
+        for (const ref of Object.values(source.inherits)) {
+          if (--remaining < 0) return null;
+          if (typeof ref !== 'string') continue;
+          stack.push(ref);
+        }
+      }
+      return null;
+    });
+    active.delete(path);
+    return result;
+  }
+  const id = resolve(target, 0);
+  return remaining < 0 ? null : id;
+}
+
+// Follow only the authored segments. This bounds the walk even for cyclic child graphs.
+function walkChildPath(path: string, child: (parent: string, name: string) => string | null | undefined) {
+  const { root, segments } = parsePath(path);
+  if (!segments.length) return null;
+  let current = root;
+  for (const segment of segments) {
+    const next = child(current, segment);
+    if (!next) return null;
+    current = next;
+  }
+  return current;
 }
 
 /**

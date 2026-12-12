@@ -9,11 +9,14 @@
 
 import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
+import { rememberOwn, transferOwn, missingReferences } from './param/carrier.js';
+import { resolveCompositionPaths } from './path-resolver.js';
 import { inheritsField } from './definitions.js';
 
 interface PreComposedNode {
   path: string;
   children: Record<string, string | null>;
+  removedChildren?: Set<string>;
   inherits: Record<string, string | null>;
   attributes: Record<string, unknown>;
 }
@@ -41,8 +44,12 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
   // Phase 2: Flatten to pre-composition nodes
   const preComposed = new Map<string, PreComposedNode>();
   for (const [path, nodes] of nodesByPath) {
-    preComposed.set(path, flattenNodes(path, nodes));
+    const pre = flattenNodes(path, nodes);
+    rememberOwn(pre, pre);
+    preComposed.set(path, pre);
   }
+
+  resolveCompositionPaths(preComposed);
 
   // Phase 3: Resolve inherits and build tree
   const composed = new Map<string, ComposedNode>();
@@ -132,20 +139,30 @@ function composeNode(
   };
 
   if (!pre) {
+    missingReferences.add(node);
     composed.set(path, node);
     return node;
   }
 
-  // Resolve inherits first (type-level data)
-  for (const inheritPath of Object.values(pre.inherits)) {
+  const links = inheritsField(pre.inherits);
+  for (const inheritPath of Object.values(links.inherits ?? {})) {
     if (inheritPath) {
       const inherited = composeNode(inheritPath, preComposed, composed, new Set(visited));
       // Copy inherited attributes (can be overridden)
       for (const [key, value] of inherited.attributes) {
         node.attributes.set(key, value);
       }
-      // Copy inherited children
+      // A composed map omits removals. Carry them through templates so a
+      // stronger mask also cancels children supplied by earlier inherits.
+      const removed = preComposed.get(inheritPath)?.removedChildren;
+      if (removed) {
+        for (const key of removed) {
+          node.children.delete(key);
+          (pre.removedChildren ??= new Set()).add(key);
+        }
+      }
       for (const [key, child] of inherited.children) {
+        pre.removedChildren?.delete(key);
         node.children.set(key, child);
       }
     }
@@ -165,15 +182,18 @@ function composeNode(
   // Resolve children. A null opinion is a removal mask: it deletes the
   // (possibly inherited) child and never appears in composed output.
   for (const [name, childPath] of Object.entries(pre.children)) {
-    if (childPath === null) {
+    if (childPath === null || (typeof childPath === 'string' && childPath.includes('/') && !preComposed.has(childPath))) {
+      (pre.removedChildren ??= new Set()).add(name);
       node.children.delete(name);
     } else if (childPath) {
+      pre.removedChildren?.delete(name);
       const child = composeNode(childPath, preComposed, composed, new Set(visited));
       node.children.set(name, child);
     }
   }
 
-  Object.assign(node, inheritsField(pre.inherits, (p) => p));
+  transferOwn(pre, node);
+  Object.assign(node, links);
 
   composed.set(path, node);
   return node;

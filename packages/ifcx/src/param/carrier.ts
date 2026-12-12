@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: MPL-2.0
+import { expandTypeNamesToDescendants } from '@ifc-lite/data';
+import { uuidV5 } from '@ifc-lite/encoding';
+import { ATTR, type ComposedNode } from '../types.js';
+import { CarrierError, PARAM_BAKED, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
+import { jcsCanonicalBytes, jcsCanonicalString } from './jcs.js';
+import { IDENTITY_NAMESPACE } from './generated-use.js';
+
+// Keep provenance private and scoped to the lifetime of the composed node.
+// Equal values are still separate opinions, so comparing values loses information.
+export const missingReferences = new WeakSet<ComposedNode>();
+interface Opinions {
+  keys: Set<string>;
+  inherits: Record<string, string>;
+  masked?: Set<string>;
+}
+const own = new WeakMap<object, Opinions>();
+export function rememberOwn(node: object, pre: {
+  attributes: Record<string, unknown>;
+  inherits: Record<string, string | null>;
+}) {
+  const edges = Object.entries(pre.inherits).filter((e): e is [string, string] => !!e[1]);
+  const masks = Object.keys(pre.attributes).filter(key => resolved.test(key) && pre.attributes[key] === null);
+  if (!edges.length && !masks.length) return;
+  own.set(node, {
+    keys: new Set(Object.keys(pre.attributes)),
+    inherits: Object.fromEntries(edges),
+    masked: masks.length ? new Set(masks) : undefined,
+  });
+}
+export function transferOwn(source: object, target: ComposedNode) {
+  const opinions = own.get(source);
+  if (opinions) own.set(target, opinions);
+}
+
+const MAX_CARRIER_WORK = 65_536;
+const resolved = /^ifcxparam::(?:ref$|row$|catalog$|(?:value|slot|bind)::)/;
+export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedNode>) {
+  const keys = own.get(node)?.keys;
+  const masked = own.get(node)?.masked?.values().next().value;
+  if (masked) throw new CarrierError('nullValue', masked);
+  if (!node.inherits) return { attributes: node.attributes };
+  let type: ComposedNode | undefined;
+  // Composition breaks cycles with stubs. Only a completed branch can be
+  // reused safely: a back edge means the inherited values may be incomplete.
+  const active = new Set<ComposedNode>();
+  const complete = new Set<ComposedNode>();
+  const stack = [{ current: node, leaving: false }];
+  let work = 0;
+  while (stack.length) {
+    const { current, leaving } = stack.pop()!;
+    if (leaving) {
+      active.delete(current);
+      complete.add(current);
+      continue;
+    }
+    if (complete.has(current)) continue;
+    if (active.has(current)) throw new CarrierError('unverified', current.path);
+    active.add(current);
+    stack.push({ current, leaving: true });
+    const supplied = new Set<string>();
+    for (const [edge, path] of Object.entries(current.inherits ?? {})) {
+      if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
+      const parent = scene.get(path);
+      if (current === node && edge.endsWith('Type')) {
+        if (type || !parent || missingReferences.has(parent)) throw new CarrierError('invalidTypeEdge', edge);
+        type = parent;
+      }
+      if (!parent || missingReferences.has(parent)) throw new CarrierError('unverified', path);
+      // A stronger authored value can restore an input removed by a template.
+      for (const key of own.get(parent)?.masked ?? []) {
+        if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
+        if (!node.attributes.has(key)) throw new CarrierError('nullValue', key);
+      }
+      stack.push({ current: parent, leaving: false });
+      for (const key of parent.attributes.keys()) {
+        if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
+        if (!resolved.test(key)) continue;
+        // Federated composition may stop at its depth limit, then finish
+        // the parent in a later pass without updating its earlier consumer.
+        if (!current.attributes.has(key)) {
+          if (own.get(current)?.masked?.has(key)) continue;
+          throw new CarrierError('unverified', current.path);
+        }
+        if (supplied.has(key)) throw new CarrierError('inheritsConflict', key);
+        supplied.add(key);
+      }
+    }
+  }
+  if (!keys) throw new CarrierError('unverified', node.path);
+  if (
+    type?.attributes.has(PARAM_REF) &&
+    keys.has(PARAM_REF) &&
+    jcsCanonicalString(type.attributes.get(PARAM_REF)) !== jcsCanonicalString(node.attributes.get(PARAM_REF))
+  ) {
+    throw new CarrierError('typeOverride', PARAM_REF);
+  }
+  // inputsHash covers composed attributes. A non-type edge can supply the
+  // pin but cannot authorize a value for evaluation (value-resolution, Composition).
+  const unsupported = [...node.attributes.keys()].some(key =>
+    resolved.test(key) && key !== PARAM_REF && !keys.has(key) && !type?.attributes.has(key));
+  return { attributes: node.attributes, typedOwn: type ? keys : undefined, unsupported };
+}
+
+export function bakedIdentity(payload: {
+  attributes: Record<string, unknown>;
+  inherits: Record<string, string>;
+}) {
+  const digest = sha256Digest(jcsCanonicalBytes(payload));
+  return { digest, path: uuidV5(IDENTITY_NAMESPACE, 'baked/' + digest) };
+}
+
+function representationName(output: string) {
+  return output.split(/[.@]/, 1)[0];
+}
+
+let products: ReadonlySet<string> | undefined;
+function isProduct(node: ComposedNode) {
+  const code = paramRecord(node.attributes.get(ATTR.CLASS))?.code;
+  if (typeof code !== 'string') return false;
+  products ??= new Set(expandTypeNamesToDescendants(['IfcProduct'], 'IFC4X3'));
+  return products.has(code.toUpperCase());
+}
+
+// Output digests cover the listed node, never its children. Walk all geometry
+// owned by this occurrence, stopping at separate IFC products.
+function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, legacy: boolean) {
+  if (node.attributes.has(ATTR.MESH)) throw new CarrierError('outputDigest', node.path);
+  const visited = new Set([node]);
+  const queue = [node];
+  let work = 0;
+  for (const parent of queue) {
+    for (const [name, child] of parent.children) {
+      if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
+      const listed = parent === node && Object.hasOwn(outputs, name);
+      if (!listed && !child.attributes.has(PARAM_BAKED) && isProduct(child)) continue;
+      // Unversioned carriers can include independent authored detail alongside
+      // the baked edges. Only their marked and listed outputs belong to the bake.
+      if (legacy && parent === node && !listed && !child.attributes.has(PARAM_BAKED)
+          && !child.attributes.has(ATTR.CLASS) && !child.children.size && !['Body', 'Clearance'].includes(representationName(name))) continue;
+      // Check each edge before deduplicating shared subtrees. A second edge
+      // to a verified mesh cannot borrow the first edge's digest.
+      if (!listed && (child.attributes.has(PARAM_BAKED) || child.attributes.has(ATTR.MESH))) {
+        throw new CarrierError('outputDigest', name);
+      }
+      if (visited.has(child)) continue;
+      visited.add(child);
+      queue.push(child);
+    }
+  }
+}
+
+function verifiedDependencies(dependencies: Record<string, unknown> | undefined) {
+  if (!dependencies?.definition || !paramRecord(dependencies.uses) || !paramRecord(dependencies.packages)) return false;
+  for (const [key, value] of Object.entries(dependencies)) {
+    if (key === 'definition') continue;
+    if (!['uses', 'packages', 'meshes'].includes(key)) return false;
+    const entries = paramRecord(value);
+    if (!entries || Object.keys(entries).length) return false;
+  }
+  return true;
+}
+
+export interface BakeProfile {
+  allowed: readonly string[];
+  required: readonly string[];
+  requiredEnvelopes: readonly string[];
+}
+
+export function matchesProfile(outputs: readonly string[], profile: BakeProfile) {
+  const names = new Set(outputs.map(representationName));
+  if (![...names].every(name => profile.allowed.includes(name))
+      || !profile.required.every(name => names.has(name))) return false;
+  if (!profile.requiredEnvelopes.length) return true;
+  const children = new Set(outputs);
+  return profile.requiredEnvelopes.every(name => children.has(name));
+}
+
+interface BakeCheck {
+  stale?: 'dependencies' | 'profile';
+  unverified: boolean;
+}
+
+// A digest can address a point list without a drawable face. Validate the
+// stored topology once per composed child, independently of its authored hash.
+function hasIndexedFaces(value: unknown): boolean {
+  const mesh = paramRecord(value);
+  const points = mesh?.points;
+  const indices = mesh?.faceVertexIndices;
+  const counts = mesh?.faceVertexCounts;
+  if (!Array.isArray(points) || points.length < 3 || !Array.isArray(indices) || indices.length < 3) return false;
+  if (!points.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return false;
+  if (!indices.every(i => Number.isInteger(i) && i >= 0 && i < points.length)) return false;
+  if (counts === undefined || (Array.isArray(counts) && !counts.length)) return indices.length % 3 === 0;
+  if (!Array.isArray(counts)) return false;
+  let remaining = indices.length;
+  for (const count of counts) {
+    if (!Number.isInteger(count) || count < 3 || count > remaining) return false;
+    remaining -= count;
+  }
+  return remaining === 0;
+}
+
+export function bakeVerifier() {
+  const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity> & { hasFaces: boolean }>();
+  return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: BakeProfile): BakeCheck => {
+    const dependencies = paramRecord(stamp.dependencies);
+    // Legacy stamps omitted the language. An explicit unknown version cannot
+    // be interpreted or refreshed by the v1 evaluator.
+    const legacy = stamp.language === undefined;
+    if (!legacy && stamp.language !== 'ifcx-param/1.0') throw new CarrierError('unverified', node.path);
+    const outputs = paramRecord(stamp.outputDigest);
+    if (!outputs) throw new CarrierError('outputDigest', node.path);
+    checkOutputEdges(node, outputs, legacy);
+    let missingGeometry = false;
+    let inheritedMesh = false;
+    for (const [name, expected] of Object.entries(outputs)) {
+      const child = node.children.get(name);
+      if (!child || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected) {
+        throw new CarrierError('outputDigest', name);
+      }
+      let identity = cache.get(child);
+      if (!identity) {
+        const opinions = own.get(child);
+        const keys = opinions?.keys;
+        if (child.inherits && !keys) throw new CarrierError('unverified', child.path);
+        const attributes = Object.fromEntries(
+          [...child.attributes].filter(([key]) => key !== PARAM_BAKED && (!keys || keys.has(key))),
+        );
+        identity = {
+          ...bakedIdentity({ attributes, inherits: opinions?.inherits ?? {} }),
+          hasFaces: hasIndexedFaces(child.attributes.get(ATTR.MESH)),
+        };
+        cache.set(child, identity);
+      }
+      // The pin covers the authored template path, not the mesh at that
+      // path. Keep checking all digests before reporting incomplete proof.
+      if (child.inherits && child.attributes.has(ATTR.MESH) && !own.get(child)?.keys.has(ATTR.MESH)) {
+        inheritedMesh = true;
+      }
+      if (!identity.hasFaces) missingGeometry = true;
+      if (identity.digest !== expected || identity.path !== child.path)
+        throw new CarrierError('outputDigest', name);
+    }
+    if (inheritedMesh) throw new CarrierError('unverified', node.path);
+    if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
+      return { stale: 'dependencies', unverified: false };
+    const changed = missingGeometry || !matchesProfile(Object.keys(outputs), profile);
+    return { stale: changed ? 'profile' : undefined, unverified: legacy || !verifiedDependencies(dependencies) };
+  };
+}

@@ -9,16 +9,14 @@
  * Rules: LTplus-AG/ifcx-param spec/hashes-records.md. Pinned digests, paths and the
  * body key preimage are copied from its spec/vectors at eda70e1.
  *
- * ifc-lite has no outputDigest or baked path function yet, so `digest` and `bakedPath`
- * below state the spec's rule over the real canonicaliser and `uuidV5`. Point the test
- * at the production derivation once there is one.
+ * This independent preimage oracle also runs against the base checkout.
+ * carrier.test.ts exercises the production path through the public parser.
  */
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { createHash } from 'node:crypto';
-// By source path: a manifest dependency would make this test-only change a production one.
-import { uuidV5 } from '../../../encoding/src/uuid-v5.js';
+import { uuidV5 } from '@ifc-lite/encoding';
 import { jcsCanonicalBytes } from './jcs.js';
 
 /** `sha256-<hex>` over the RFC 8785 bytes of a preimage. */

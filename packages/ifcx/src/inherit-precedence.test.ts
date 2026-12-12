@@ -134,3 +134,25 @@ it('#13344 a cyclic template reference cannot erase a valid sibling child', () =
     }
   }
 });
+
+it('#13344 the returned path index follows inherited children, local overrides and layer removals', () => {
+  const stack = createLayerStack();
+  const base = stack.addLayer(makeFile([
+    { path: 'template', children: { Body: 'mesh' } },
+    { path: 'group', inherits: { template: 'template' } },
+    { path: 'root', children: { product: 'group' } },
+    { path: 'mesh' }, { path: 'own' },
+  ]), new ArrayBuffer(0), 'base');
+  for (const expected of ['mesh', 'own', null]) {
+    if (expected !== 'mesh') stack.addLayer(makeFile([
+      { path: 'group', children: { Body: expected } },
+    ], expected ?? 'mask'), new ArrayBuffer(0), expected ?? 'mask');
+    const { composed, pathIndex } = composeFederated(stack);
+    assert.equal(composed.get('group')?.children.get('Body')?.path ?? null, expected);
+    assert.equal(pathIndex.resolvePath('group/Body'), expected);
+    assert.equal(pathIndex.resolvePath('root/product/Body'), expected);
+    assert.equal(pathIndex.getChildren('group')?.get('Body') ?? null, expected);
+    assert.equal(pathIndex.getEntry('mesh')?.hierarchicalPaths.includes('group/Body'), expected === 'mesh');
+    assert.equal(pathIndex.getEntry('mesh')?.primaryLayer, base);
+  }
+});

@@ -15,7 +15,7 @@
  */
 
 import { type IfcxLayer, LayerStack } from './layer-stack.js';
-import { PathIndex, resolveCompositionPaths } from './path-resolver.js';
+import { PathIndex, composedPathIndex, resolveCompositionPaths } from './path-resolver.js';
 import { applyTombstones } from './tombstones.js';
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
@@ -30,11 +30,11 @@ export type { ComposeOptions, ComposedNodeWithSources, FederatedCompositionResul
  * Compose multiple IFCX layers into a unified stage.
  *
  * Algorithm:
- * 1. Build path index across all layers
+ * 1. Select enabled layers in strength order
  * 2. Collect all unique paths
  * 3. For each path, merge nodes from all layers (strongest first)
  * 4. Resolve inheritance references (may cross layers)
- * 5. Build parent-child tree from children references
+ * 5. Build the tree, apply deletions and index the surviving edges
  */
 export function composeFederated(
   layerStack: LayerStack,
@@ -59,10 +59,6 @@ export function composeFederated(
       },
     };
   }
-
-  // Build path index
-  const pathIndex = new PathIndex();
-  pathIndex.buildIndex(layers);
 
   onProgress?.('indexing', 100);
   onProgress?.('merging', 0);
@@ -134,7 +130,7 @@ export function composeFederated(
 
   return {
     composed,
-    pathIndex,
+    pathIndex: composedPathIndex(layers, composed),
     roots,
     stats: {
       totalNodes: composed.size,

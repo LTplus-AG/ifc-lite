@@ -10,6 +10,7 @@
  * - Hierarchical paths: "uuid/ChildName/GrandchildName"
  */
 
+import type { ComposedNode, IfcxNode } from './types.js';
 import type { IfcxLayer } from './layer-stack.js';
 
 /**
@@ -334,4 +335,27 @@ export function parsePath(path: string): ParsedPath {
  */
 export function createPathIndex(): PathIndex {
   return new PathIndex();
+}
+
+// Keep layer provenance for each surviving UUID, but index its effective
+// children only once. Raw layer edges miss inherited names and revive masks.
+export function composedPathIndex(layers: IfcxLayer[], composed: ReadonlyMap<string, ComposedNode>): PathIndex {
+  const index = new PathIndex();
+  const indexed = new Set<string>();
+  index.buildIndex(layers.map(layer => {
+    const nodesByPath = new Map<string, IfcxNode[]>();
+    for (const path of layer.nodesByPath.keys()) {
+      const node = composed.get(path);
+      if (!node) continue;
+      if (!node.children.size || indexed.has(path)) {
+        nodesByPath.set(path, []);
+        continue;
+      }
+      indexed.add(path);
+      const children = Object.fromEntries([...node.children].map(([name, child]) => [name, child.path]));
+      nodesByPath.set(path, [{ path, children }]);
+    }
+    return { ...layer, nodesByPath };
+  }));
+  return index;
 }

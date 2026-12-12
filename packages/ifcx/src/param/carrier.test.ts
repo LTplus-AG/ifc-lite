@@ -1070,3 +1070,22 @@ it('#13344 a mesh digest cannot certify an inherited transform after a template 
     assert.equal(s.calls(), 0);
   }
 });
+
+it('#13344 reopening a hashed empty Body is current but an empty required envelope is stale', async () => {
+  for (const name of ['Body', 'Clearance.service']) {
+    const s = sample();
+    const empty = { 'usd::usdgeom::mesh': { faceVertexIndices: [], points: [] } };
+    const digest = hash(JSON.stringify({ attributes: empty, inherits: {} }));
+    const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + digest);
+    if (name === 'Body') s.nodes.pop();
+    else s.profile.representations.push('Clearance');
+    s.nodes.push({ path: id, attributes: { ...empty, 'ifcxparam::baked': { outputDigest: digest } } });
+    s.occurrence.children![name] = id;
+    Object.assign(s.stamp.outputDigest, { [name]: digest });
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, { onParamDiagnostic: s.options.onParamDiagnostic });
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), name === 'Body' ? [] : [['stale', 'profile']]);
+    await parseFederatedIfcx([{ name: 'empty.ifcx', buffer }], s.options);
+    assert.equal(s.calls(), name === 'Body' ? 0 : 1);
+  }
+});

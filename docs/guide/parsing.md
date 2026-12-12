@@ -498,7 +498,8 @@ mesh list can clear the bake when the evaluator explicitly returns an empty
 empty envelope map is invalid. For input-only refreshes with a changed source
 hash, evaluators may omit both fields and return an empty mesh list for either
 v1 or unversioned stamps. Evaluators can also express an empty Body with
-zero-length position and index arrays. An empty mesh cannot satisfy a
+zero-length position and index arrays. A matching stored Body with empty points
+and indices stays current on reopen. An empty mesh cannot satisfy a
 required clearance envelope. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
 evaluation. A stale template-only value reports pending instead of dispatching

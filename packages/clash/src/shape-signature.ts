@@ -80,8 +80,8 @@ interface BoundaryPiece {
 
 // Combine signed contributions only when a connected set of inputs closes
 // edge for edge. Unrelated sheets and unmatched subdivisions (T-junctions)
-// retain per-input magnitudes. No welding tolerance or shell inference inside
-// one input. The index and iterative walk each visit every residual edge once.
+// retain per-input magnitudes. This first walk uses each residual edge once
+// to identify candidates for the more precise triangle connectivity check.
 function joinedVolume(pieces: BoundaryPiece[]): number {
   if (pieces.length < 2) return Math.abs(pieces[0]?.signed ?? 0);
 
@@ -101,12 +101,12 @@ function joinedVolume(pieces: BoundaryPiece[]): number {
     const stack = [start];
     seen[start] = 1;
     let closed = true;
-    const group: ClashElement[] = [];
+    const group: BoundaryPiece[] = [];
     let separate = 0;
     while (stack.length) {
       const i = stack.pop()!;
       const piece = pieces[i];
-      group.push(piece.part);
+      group.push(piece);
       separate += Math.abs(piece.signed);
       for (const [edge, direction] of piece.boundary) {
         const adjacent = owners.get(edge)!;
@@ -125,39 +125,105 @@ function joinedVolume(pieces: BoundaryPiece[]): number {
         }
       }
     }
-    // Paired edges alone also describe two coincident sheets. Only share
-    // a volume when the group encloses a nonzero signed volume.
-    const signed = closed ? joinedIntegral(group) : 0;
-    volume += signed === 0 ? separate : Math.abs(signed);
+    const joined = closed ? shellVolume(group) : null;
+    volume += joined ?? separate;
   }
   return volume;
 }
 
-// Every finite f32 world coordinate is an integer multiple of 2^-149.
-// Sum determinants in those units before dividing by 6. Opposite sheets
-// cancel exactly regardless of triangle order, without an epsilon that
-// would discard thin shells. Only fully paired groups pay for a second pass.
-function joinedIntegral(group: ClashElement[]): number {
+// An input can supply faces to multiple disjoint shells. Only shared edges
+// connect triangles. Pair interior edges within their own input so coincident
+// sheets can have the same triangulation without sharing interior edges.
+function shellVolume(group: BoundaryPiece[]): number | null {
+  const count = group.reduce((n, { part }) => n + Math.floor(part.indices.length / 3), 0);
+  const neighbours = new Int32Array(3 * count).fill(-1);
+  const inputs = new Uint32Array(count);
+  const terms: bigint[] = [];
+  const seams = new Map<string, number>();
   const v = new Array<number>(9);
-  let sum = 0n;
-  for (const part of group) {
+  const vertices = new Array<string>(3);
+  const coords = new Array<bigint>(9);
+  for (const [input, { part, boundary }] of group.entries()) {
+    const interior = new Map<string, number>();
     for (let i = 0; i + 2 < part.indices.length; i += 3) {
       if (!readTriangle(part, i, v)) continue;
       if (!v.every(Number.isFinite)) return Number.NaN;
-      const [ax, ay, az, bx, by, bz, cx, cy, cz] = v.map(x => BigInt(x * 2 ** 149));
-      sum += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+      if (triangleArea(v) === 0) continue;
+
+      const triangle = terms.length;
+      inputs[triangle] = input;
+      for (let k = 0; k < 3; k++) vertices[k] = vertexKey(v, 3 * k);
+      for (let side = 0; side < 3; side++) {
+        const key = edgeKey(vertices[side], vertices[(side + 1) % 3]);
+        const edges = boundary.has(key) ? seams : interior;
+        const slot = 3 * triangle + side;
+        const other = edges.get(key);
+        if (other === undefined) {
+          edges.set(key, slot);
+        } else {
+          if (neighbours[other] !== -1) return null; // ambiguous edge
+          neighbours[other] = triangle;
+          neighbours[slot] = Math.floor(other / 3);
+        }
+      }
+      // Every finite f32 world coordinate is an integer multiple of 2^-149.
+      for (let k = 0; k < 9; k++) coords[k] = BigInt(v[k] * 2 ** 149);
+      const [ax, ay, az, bx, by, bz, cx, cy, cz] = coords;
+      terms.push(ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx));
     }
   }
-  return Number(sum) / (6 * 2 ** (3 * 149));
+
+  return sumShellVolumes(neighbours, inputs, terms);
+}
+
+// Walk each triangle once and take the magnitude before adding the next shell.
+function sumShellVolumes(neighbours: Int32Array, inputs: Uint32Array, terms: bigint[]): number | null {
+  let total = 0n;
+  const seen = new Uint8Array(terms.length);
+  for (let start = 0; start < terms.length; start++) {
+    if (seen[start]) continue;
+    const stack = [start];
+    seen[start] = 1;
+    let sum = 0n;
+    const byInput = new Map<number, bigint>();
+    while (stack.length) {
+      const t = stack.pop()!;
+      sum += terms[t];
+      byInput.set(inputs[t], (byInput.get(inputs[t]) ?? 0n) + terms[t]);
+      for (let side = 0; side < 3; side++) {
+        const other = neighbours[3 * t + side];
+        if (other === -1) return null;
+        if (!seen[other]) {
+          seen[other] = 1;
+          stack.push(other);
+        }
+      }
+    }
+    // Doubled sheets cancel exactly. Keep their independent magnitudes
+    // without imposing a minimum volume on even the thinnest solid.
+    if (sum === 0n) {
+      for (const value of byInput.values()) total += value < 0n ? -value : value;
+    } else {
+      total += sum < 0n ? -sum : sum;
+    }
+  }
+  return Number(total) / (6 * 2 ** (3 * 149));
+}
+
+function vertexKey(v: number[], offset: number): string {
+  return `${v[offset]},${v[offset + 1]},${v[offset + 2]}`;
+}
+
+function edgeKey(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
 // A consistently oriented closed surface has no unmatched directed edges.
 // Cancel by exact world position so duplicated vertices at face seams join.
 // Keep multiplicities: repeated edges in the same direction do not cancel.
 function addEdge(boundary: Map<string, number>, a: string, b: string): void {
-  const forward = a < b;
-  const key = forward ? `${a}|${b}` : `${b}|${a}`;
-  const balance = (boundary.get(key) ?? 0) + (forward ? 1 : -1);
+  const key = edgeKey(a, b);
+  const balance = (boundary.get(key) ?? 0) + (a < b ? 1 : -1);
   if (balance === 0) boundary.delete(key);
   else boundary.set(key, balance);
 }
@@ -194,27 +260,31 @@ function readTriangle(el: ClashElement, i: number, v: number[]): boolean {
   return true;
 }
 
+function triangleArea(v: number[]): number {
+  const e1x = v[3] - v[0];
+  const e1y = v[4] - v[1];
+  const e1z = v[5] - v[2];
+  const e2x = v[6] - v[0];
+  const e2y = v[7] - v[1];
+  const e2z = v[8] - v[2];
+  const nx = e1y * e2z - e1z * e2y;
+  const ny = e1z * e2x - e1x * e2z;
+  const nz = e1x * e2y - e1y * e2x;
+  return Math.sqrt(nx * nx + ny * ny + nz * nz) / 2;
+}
+
 function measurePart(el: ClashElement, boundary: Map<string, number> | null) {
   const v = new Array<number>(9);
   let area = 0;
   let volume = 0;
   for (let i = 0; i + 2 < el.indices.length; i += 3) {
     if (!readTriangle(el, i, v)) continue;
-    const e1x = v[3] - v[0];
-    const e1y = v[4] - v[1];
-    const e1z = v[5] - v[2];
-    const e2x = v[6] - v[0];
-    const e2y = v[7] - v[1];
-    const e2z = v[8] - v[2];
-    const nx = e1y * e2z - e1z * e2y;
-    const ny = e1z * e2x - e1x * e2z;
-    const nz = e1x * e2y - e1y * e2x;
-    const triangleArea = Math.sqrt(nx * nx + ny * ny + nz * nz) / 2;
-    area += triangleArea;
-    if (boundary && triangleArea > 0) {
-      const a = `${v[0]},${v[1]},${v[2]}`;
-      const b = `${v[3]},${v[4]},${v[5]}`;
-      const c = `${v[6]},${v[7]},${v[8]}`;
+    const surface = triangleArea(v);
+    area += surface;
+    if (boundary && surface > 0) {
+      const a = vertexKey(v, 0);
+      const b = vertexKey(v, 3);
+      const c = vertexKey(v, 6);
       addEdge(boundary, a, b);
       addEdge(boundary, b, c);
       addEdge(boundary, c, a);

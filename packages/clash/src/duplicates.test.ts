@@ -941,6 +941,40 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     expect(findDuplicates([whole, extra, a, c, b, d]).clashes).toEqual(baseline);
   });
 
+  it.each([0, 5])('separates opposite shells sharing a bottom-face input at z=%i (#13322)', z => {
+    const left = box('original', [10.5, 0.5, z + 0.5], 0.5, 12);
+    const right = { ...boxOf(left.key, [13.5, 0.5, z + 1], [0.5, 0.5, 1], 12), ref: left.ref };
+    const a = { ...left, key: 'copy', ref: nextRef++ };
+    const b = { ...right, key: a.key, ref: a.ref };
+    const scan = (...parts: ClashElement[]) =>
+      findDuplicates([left, right, ...parts]).clashes.map(({ id, severity }) => ({ id, severity }));
+    const baseline = scan(a, b);
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+
+    // boxMesh emits -Z as face 4. Reverse all of the second shell, including
+    // its bottom. The volumes must add to 3 even when the bottoms share a mesh.
+    const split = (part: ClashElement, reverse: boolean) => {
+      const face = part.indices.slice(24, 30);
+      const rest = part.indices.filter((_, i) => i < 24 || i >= 30);
+      return [
+        { ...part, indices: reverse ? face.reverse() : face },
+        { ...part, indices: reverse ? rest.reverse() : rest },
+      ];
+    };
+    const [bottomA, sidesA] = split(a, false);
+    for (const reverse of [false, true]) {
+      const [bottomB, sidesB] = split(b, reverse);
+      const bottoms: ClashElement = {
+        ...bottomA, bounds: { min: [10, 0, z], max: [14, 1, z] },
+        positions: Float32Array.of(...a.positions, ...b.positions),
+        indices: Uint32Array.of(...bottomA.indices, ...bottomB.indices.map(i => i + a.positions.length / 3)),
+      };
+      expect(scan(bottomA, sidesA, bottomB, sidesB)).toEqual(baseline);
+      expect(scan(bottoms, sidesA, sidesB)).toEqual(baseline);
+      expect(scan(sidesB, sidesA, bottoms)).toEqual(baseline);
+    }
+  });
+
   it('joins a split shell one float32 step thick at x=10 (#13322)', () => {
     const min: Vec3 = [10, 0, 0];
     const max: Vec3 = [10 + 2 ** -20, 2 ** -12, 2 ** -12];
@@ -1018,6 +1052,23 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     const positions = second.positions.slice();
     positions[second.indices[0] * 3] = Number.NaN;
     expect(scan({ ...second, positions })).toMatchObject([{ severity: 'minor' }]);
+  });
+
+  it('rejects infinite area and volume even when the other part matches exactly (#13322)', () => {
+    const whole = box('whole', [10.5, 0.5, 0.5], 0.5, 12);
+    const copy = { ...whole, key: 'copy', ref: nextRef++ };
+    // Only the first x overflows. Both integrals become infinite, so a
+    // relative tolerance alone would accept Infinity <= Infinity.
+    const extra: ClashElement = {
+      ...copy,
+      positions: Float32Array.of(4, 0, 0, 0, 1, 1, 0, -1, -2),
+      indices: Uint32Array.of(0, 1, 2),
+      transform: [1e38, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      bounds: { min: [0, -1, -2], max: [4e38, 1, 1] },
+    };
+    const baseline = findDuplicates([whole, copy]).clashes;
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+    expect(findDuplicates([whole, copy, extra]).clashes).toMatchObject([{ id: baseline[0].id, severity: 'minor' }]);
   });
 
   it('keeps disjoint cubes with a T-junction independent when one is reversed (#13322)', () => {

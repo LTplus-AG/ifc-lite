@@ -2,6 +2,7 @@
 import schemas from './schemas.json' with { type: 'json' };
 
 /** The development pilot accepts only its own exact paired-product snapshots and ordered deltas. */
+export const maxLayers = 32;
 export type Side = 'A' | 'B';
 export type Counts = Partial<Record<Side, number>>;
 export const paths = { A: '7123d101-382e-4867-9033-8291bf64d9a1', B: '7123d101-382e-4867-9033-8291bf64d9a2' };
@@ -133,14 +134,17 @@ export function fixture(engine: Engine, original = false, typeValues: Record<str
     }
     data.push(...bodies.values());
     const file = JSON.stringify({ ...header('portable-silencers'), data });
-    return { file, results, data, counts };
+    return { file, results, data, counts, layerCount: 1 };
   }
   return { build, occurrence, evaluate, type };
 }
 export type Snapshot = ReturnType<ReturnType<typeof fixture>['build']>;
 export function edit(make: ReturnType<typeof fixture>, base: Snapshot, side: Side, n: number) {
+  if (!Number.isInteger(n)) throw new Error('Missing or invalid splitter count');
+  if (base.layerCount >= maxLayers) throw new Error('Product stack full. Reopen the saved snapshot to continue.');
   if (base.counts[side] === n) throw new Error('Refusing unchanged product layer');
   const next = make.build({ ...base.counts, [side]: n });
+  next.layerCount = base.layerCount + 1;
   const { stamp, body } = next.results[side];
   const data: ProductNode[] = [
     { path: paths[side], attributes: { [key]: n, [DERIVED]: stamp }, children: { Body: body.path } },
@@ -167,7 +171,7 @@ export function edit(make: ReturnType<typeof fixture>, base: Snapshot, side: Sid
 }
 /** Replay every layer and reject any extra, stale or altered data before a write. */
 export function restore(make: ReturnType<typeof fixture>, layers: string[]) {
-  if (!layers.length || layers.length > 32 || layers.some((s) => s.length > 262144))
+  if (!layers.length || layers.length > maxLayers || layers.some((s) => s.length > 262144))
     throw new Error('Unsupported product stack');
   const counts: Counts = {};
   const base = JSON.parse(layers[0]);

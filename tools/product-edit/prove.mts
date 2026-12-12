@@ -69,6 +69,31 @@ noOp.data = noOp.data.slice(0, 1);
 noOp.schemas = Object.fromEntries(Object.keys(noOp.data[0].attributes).map(k => [k, noOp.schemas[k]]));
 const repeated = JSON.stringify(noOp);
 assert.throws(() => restore(make, [next.file, repeated, repeated]), /unchanged product layer/);
+// #13346: omission cannot erase an authored value. Recreate the old
+// serializer's exact reset layer, including its default body and stamp.
+const omitted = JSON.parse(delta);
+omitted.header.id = 'silencer-A-undefined-from-5-default';
+delete omitted.data[0].attributes[key];
+omitted.data[0].attributes['ifcxparam::derived'] = base.results.A.stamp;
+omitted.data[0].children.Body = base.results.A.body.path;
+omitted.data.length = 1;
+omitted.schemas = Object.fromEntries([key, 'ifcxparam::derived'].map(k => [k, omitted.schemas[k]]));
+assert.throws(() => restore(fixture(evaluate), [next.file, JSON.stringify(omitted)]), /splitter count/);
+
+// Exercise both replay and chained edits without changing the native comparison count.
+const wasmMake = fixture(evaluate);
+const layers = [base.file];
+let cursor = base;
+for (let i = 1; i < 32; i++) {
+  const step = edit(wasmMake, cursor, 'A', i % 2 ? 5 : 4);
+  layers.push(step.delta);
+  cursor = step.next;
+}
+const full = restore(wasmMake, layers);
+assert.equal(full.file, cursor.file);
+for (const snapshot of [cursor, full])
+  assert.throws(() => edit(wasmMake, snapshot, 'A', 4), /stack/);
+assert.equal(edit(wasmMake, restore(wasmMake, [full.file]), 'A', 4).next.file, explicit.file);
 // Storing a previously absent default still changes provenance.
 assert.equal(edit(make, base, 'A', 4).next.file, explicit.file);
 assert.throws(

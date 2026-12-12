@@ -1,5 +1,15 @@
 # @ifc-lite/codegen
 
+## 1.21.3
+
+### Patch Changes
+
+- [#13249](https://github.com/LTplus-AG/ifc-lite/pull/13249) [`72ee082`](https://github.com/LTplus-AG/ifc-lite/commit/72ee0821d9909fa3f9bbe601bb714674601de0cd) Thanks [@louistrue](https://github.com/louistrue)! - Emit only referenced `types`, `enums`, and `selects` imports in generated `entities.ts`, reference all imported symbols in generated `test-compile.ts`, remove the dead `_generateGeometryCategories_removed` function from `rust-generator.ts`, and regenerate the committed schema outputs.
+
+- [#12969](https://github.com/LTplus-AG/ifc-lite/pull/12969) [`4749f3f`](https://github.com/LTplus-AG/ifc-lite/commit/4749f3f5cae11a5c3868161524c137feaeb23f07) Thanks [@louistrue](https://github.com/louistrue)! - Compact generated Rust `IfcType` tables (with boxed `UnknownIfcType`), `SchemaSlot` declaration masks, fixed-width exact-kernel operations, and single-threaded WASM build profile (`[profile.wasm-core]` with size optimization scoped to cold crates) to reduce single-thread WASM bundle size and native parse/geometry instruction counts with zero public API or panic-telemetry changes.
+- Updated dependencies [[`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1), [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7), [`a44716c`](https://github.com/LTplus-AG/ifc-lite/commit/a44716c3ec0aed90b2dec4f60728578a865add10)]:
+  - @ifc-lite/data@7.2.1
+
 ## 1.21.2
 
 ### Patch Changes

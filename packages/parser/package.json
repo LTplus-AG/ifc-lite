@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/parser",
-  "version": "11.4.3",
+  "version": "11.5.0",
   "description": "IFC/STEP parser for IFC-Lite",
   "type": "module",
   "sideEffects": [

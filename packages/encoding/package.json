@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/encoding",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "IFC string encoding/decoding and property value parsing for IFC-Lite",
   "type": "module",
   "sideEffects": false,

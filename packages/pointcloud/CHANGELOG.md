@@ -1,5 +1,20 @@
 # @ifc-lite/pointcloud
 
+## 0.16.1
+
+### Patch Changes
+
+- [#13266](https://github.com/LTplus-AG/ifc-lite/pull/13266) [`f15d032`](https://github.com/LTplus-AG/ifc-lite/commit/f15d032ac96f06992497f6b361284d901415804b) Thanks [@louistrue](https://github.com/louistrue)! - Release the redundant compressed LAZ buffer after opening and report decoder cleanup failures. Preserve error details in collaboration and extension recovery, reject malformed MCP bridge frames, and clarify the types and cleanup paths used by queries and server polling.
+
+- [#13045](https://github.com/LTplus-AG/ifc-lite/pull/13045) [`6471664`](https://github.com/LTplus-AG/ifc-lite/commit/6471664175db76e0f006123be8a2f660d28cd2aa) Thanks [@louistrue](https://github.com/louistrue)! - Distinguish genuine E57 file truncation (`src.size < requiredPhysicalEnd`) from an unexpected I/O short read on a full-size source in `readE57LogicalRange`, and reject negative logical offsets or lengths.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+
 ## 0.16.0
 
 ### Minor Changes

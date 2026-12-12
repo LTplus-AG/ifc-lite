@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/codegen",
-  "version": "1.21.2",
+  "version": "1.21.3",
   "description": "TypeScript, Rust and validator code generator from IFC EXPRESS schemas",
   "type": "module",
   "repository": {

@@ -1,5 +1,51 @@
 # @ifc-lite/data
 
+## 7.2.1
+
+### Patch Changes
+
+- [#12518](https://github.com/LTplus-AG/ifc-lite/pull/12518) [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4) Thanks [@petruconduraru](https://github.com/petruconduraru)! - A door or window type's `IfcDoorLiningProperties`, `IfcDoorPanelProperties`,
+  `IfcWindowLiningProperties` and `IfcWindowPanelProperties` now read as property
+  sets in the property readers (`extractTypePropertiesOnDemand`,
+  `extractTypeEntityOwnProperties`), named by their `Name`, as the IDS bridge
+  already read them. The new `readPredefinedPropertySet` export is the one reader
+  both use. Such a set carries `predefined: true` and is read-only: the viewer
+  shows it without an editor, and `MutablePropertyView` (so the SDK's
+  `mutate.setProperty` / `deleteProperty` too) refuses an edit, delete or
+  re-creation of it with an error, because the export would otherwise write the
+  edit as a second `IfcPropertySet` of the same name beside the unchanged record.
+  Only sets on types are read; an occurrence's own lining set, assigned through
+  `IfcRelDefinesByProperties`, is not.
+  
+  A named predefined record whose every attribute is unset reads as no set, like
+  an empty `IfcPropertySet`, yet it is refused the same way: the new
+  `extractPredefinedPropertySetNames` in `@ifc-lite/parser` names it for
+  `MutablePropertyView.setPredefinedSetNames`, which the SDK and the viewer wire
+  up.
+  
+  Breaking (`@ifc-lite/mutations`, `@ifc-lite/sdk`): `setProperty`,
+  `deleteProperty`, `deletePropertySet` and `createPropertySet` (and the SDK's
+  `mutate.setProperty` / `deleteProperty`) now throw on predefined lining and
+  panel sets where they used to record an edit that exported as a second,
+  same-named `IfcPropertySet`.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+
+- [#12999](https://github.com/LTplus-AG/ifc-lite/pull/12999) [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7) Thanks [@louistrue](https://github.com/louistrue)! - Add an opt-in `lazyIndexes` parse option (default false; `WorkerParser` and `parseColumnar`). Without it every load keeps plain `Map`s exactly as before. With it, pre-pass column parses back `byType` with a lazy columnar `LazyByTypeMap`, borrow SharedArrayBuffer pre-pass columns instead of copying them, and `WorkerParser` requests the `columns-by-type-v1` worker transport, whose on-demand relationship maps arrive as CSR-packed `LazyPackedIdListMap`s. A `keys()` + `get(type)` walk over a `LazyByTypeMap` costs O(entities), not types x entities. Also forward optional pre-interned `typeIndices`/`typeStrings` on `WorkerParser.setEntityIndex`, and avoid eager `byType` bucket materialization in data, SDK, create, and viewer readers.
+
+- [#12975](https://github.com/LTplus-AG/ifc-lite/pull/12975) [`a44716c`](https://github.com/LTplus-AG/ifc-lite/commit/a44716c3ec0aed90b2dec4f60728578a865add10) Thanks [@louistrue](https://github.com/louistrue)! - Prepare data, parser, and renderer foundations for zero-copy instant model re-open:
+  
+  - `@ifc-lite/data`: build `EntityTable` lookup indexes lazily and binary-search sorted `expressId` columns on cache/OPFS rehydration.
+  - `@ifc-lite/parser`: add opt-in `directLazyLookup: true` on `attachDataStoreAccessors` to resolve single-entity `getProperties`/`getQuantities` via `RelationshipType.DefinesByProperties` when on-demand maps are lazy and unmaterialized (O(degree) for single-set entities; multi-set ordering lazily caches `byType` ranks once per store).
+  - `@ifc-lite/renderer`: extend finished-scene snapshots (revision 6) with optional compact GPU pages + LOD1 buffers, zero-copy `Uint8Array` subview decoding, `sceneSnapshotPolicyCompatible` (`f32` snapshot adoption on quantized renderers), `Picker.waitLanesReady()` for immediate lane picking after snapshot adoption, pristine-capture preservation across `requantizeEarlyBatches`, and `queue.writeTexture` upload for `SymbolicTextAtlas`.
+- Updated dependencies [[`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1)]:
+  - @ifc-lite/encoding@2.5.1
+
 ## 7.2.0
 
 ### Minor Changes

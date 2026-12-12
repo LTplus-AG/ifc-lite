@@ -1,5 +1,63 @@
 # @ifc-lite/ids
 
+## 4.0.11
+
+### Patch Changes
+
+- [#13269](https://github.com/LTplus-AG/ifc-lite/pull/13269) [`1d9dc10`](https://github.com/LTplus-AG/ifc-lite/commit/1d9dc10fef74039f2b496a920b94f45868e4799f) Thanks [@louistrue](https://github.com/louistrue)! - Replace untyped `any` annotations with structural and ambient types across `server-client`, `export`, and `parser`, document an intentional catch swallow in `sdk`, and remove unused imports/locals across the touched packages.
+
+- [#12518](https://github.com/LTplus-AG/ifc-lite/pull/12518) [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4) Thanks [@petruconduraru](https://github.com/petruconduraru)! - A door or window type's `IfcDoorLiningProperties`, `IfcDoorPanelProperties`,
+  `IfcWindowLiningProperties` and `IfcWindowPanelProperties` now read as property
+  sets in the property readers (`extractTypePropertiesOnDemand`,
+  `extractTypeEntityOwnProperties`), named by their `Name`, as the IDS bridge
+  already read them. The new `readPredefinedPropertySet` export is the one reader
+  both use. Such a set carries `predefined: true` and is read-only: the viewer
+  shows it without an editor, and `MutablePropertyView` (so the SDK's
+  `mutate.setProperty` / `deleteProperty` too) refuses an edit, delete or
+  re-creation of it with an error, because the export would otherwise write the
+  edit as a second `IfcPropertySet` of the same name beside the unchanged record.
+  Only sets on types are read; an occurrence's own lining set, assigned through
+  `IfcRelDefinesByProperties`, is not.
+  
+  A named predefined record whose every attribute is unset reads as no set, like
+  an empty `IfcPropertySet`, yet it is refused the same way: the new
+  `extractPredefinedPropertySetNames` in `@ifc-lite/parser` names it for
+  `MutablePropertyView.setPredefinedSetNames`, which the SDK and the viewer wire
+  up.
+  
+  Breaking (`@ifc-lite/mutations`, `@ifc-lite/sdk`): `setProperty`,
+  `deleteProperty`, `deletePropertySet` and `createPropertySet` (and the SDK's
+  `mutate.setProperty` / `deleteProperty`) now throw on predefined lining and
+  panel sets where they used to record an edit that exported as a second,
+  same-named `IfcPropertySet`.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+
+- [#13038](https://github.com/LTplus-AG/ifc-lite/pull/13038) [`2e626dd`](https://github.com/LTplus-AG/ifc-lite/commit/2e626ddaf3c8eecf72e39943fa7da7fb41099927) Thanks [@madsik](https://github.com/madsik)! - IDS: the words for a bounds restriction now name every facet it checks ([#13031](https://github.com/LTplus-AG/ifc-lite/issues/13031)). Which values pass or fail does not change.
+  
+  What changes:
+  
+  - `formatConstraint`, and with it `expectedValue` and `failureReason`: `xs:length`, `xs:minLength` and `xs:maxLength` read `exactly 2 characters`, `>= 5 characters` and `<= 3 characters`, where they read `any value`. A restriction with both inclusive bounds keeps its other facets: `between 0 and 10 and <= 1 fraction digits`, where it read `between 0 and 10`.
+  - `getConstraintMismatchReason`: a text that breaks a length facet reads `"ABCD" (4 characters) must have at most 3 characters`, where it read `"ABCD" is not a valid number`. An inclusive bound is compared as the matcher compares it, without a 1e-6 tolerance, so a value just past it reads `-1e-7 must be >= 0`, where the reason was empty.
+  - The translated descriptions (`checkedDescription`, and `describeConstraint` of `createTranslationService`) name every bound, the lower one first: `greater than 0 and less than 5`, where only the first bound was named. Lengths, digit counts and a facet that cannot be read have words in all five locales (`at most 3 characters long`, `at most 2 digits long`, `within a restriction that cannot be read (xs:maxLength="three")`), where they read `any value` in English. A count of 1 reads in the singular (`given to at most 1 decimal place`), and the facets that could be read are named before one that could not (`at least 0 and within a restriction that cannot be read (xs:maxInclusive="oops")`). The exported `en`, `de` and `fr` catalogues, and the `it` and `ru` ones, each gain eleven keys under `constraints.bounds`: `length`, `minLength`, `maxLength`, `totalDigits`, `fractionDigits`, the same five with `One` for a count of 1 (`lengthOne` and so on), and `unreadable`. No key is renamed or removed.
+  
+  What does not change:
+  
+  - A restriction with one bound, or with only a min and max pair (`between 0 and 10`), reads as before, in every locale.
+  - The English expected value and reason for a facet that cannot be read.
+  - The order of the English expected value (`<= 10 and > 6`).
+- Updated dependencies [[`1d9dc10`](https://github.com/LTplus-AG/ifc-lite/commit/1d9dc10fef74039f2b496a920b94f45868e4799f), [`c217db8`](https://github.com/LTplus-AG/ifc-lite/commit/c217db88fc8b04ec8626b96fe2e7e462d371d434), [`72ee082`](https://github.com/LTplus-AG/ifc-lite/commit/72ee0821d9909fa3f9bbe601bb714674601de0cd), [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1), [`64e223b`](https://github.com/LTplus-AG/ifc-lite/commit/64e223b12ee4742c770c2db24cd2e9223f4868a8), [`91f2417`](https://github.com/LTplus-AG/ifc-lite/commit/91f2417a3776dd8efc4b2341c818a9b28b3837c9), [`0604175`](https://github.com/LTplus-AG/ifc-lite/commit/0604175a04ff712ec7382f8475ee85083c11764b), [`3a012c8`](https://github.com/LTplus-AG/ifc-lite/commit/3a012c88221ae6c47c01845aaa51bd0cfd60f432), [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7), [`a44716c`](https://github.com/LTplus-AG/ifc-lite/commit/a44716c3ec0aed90b2dec4f60728578a865add10), [`2a19b85`](https://github.com/LTplus-AG/ifc-lite/commit/2a19b85b871efddf36aace666d41e2a5af37477d), [`934389b`](https://github.com/LTplus-AG/ifc-lite/commit/934389b13777ada41bd2a980d5991c710dd88ac8), [`4749f3f`](https://github.com/LTplus-AG/ifc-lite/commit/4749f3f5cae11a5c3868161524c137feaeb23f07)]:
+  - @ifc-lite/parser@11.5.0
+  - @ifc-lite/codegen@1.21.3
+  - @ifc-lite/data@7.2.1
+  - @ifc-lite/encoding@2.5.1
+  - @ifc-lite/regex-guard@0.3.1
+
 ## 4.0.10
 
 ### Patch Changes

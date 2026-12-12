@@ -160,6 +160,22 @@ function isPathFilterOutput(name, filters) {
   return filters?.has(name) || (!NON_FILTER_OUTPUTS.has(name) && (!filters || !JOB_METADATA.has(name)));
 }
 
+export class PathConditionError extends Error {}
+
+export function checkedCondition(condition, id) {
+  // Literal access to unrelated jobs is equivalent to a dotted dependency.
+  const cond = condition.replace(
+    /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
+    (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
+  );
+  // Bracket access can hide a filter from the dotted-name scan below.
+  const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
+  if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
+    throw new PathConditionError(`${id}'s if: must use dotted access to changes outputs; got: ${cond}`);
+  }
+  return cond;
+}
+
 export function referencedFilters(condition, filters) {
   const names = [...condition.matchAll(/\bneeds\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/gi)].map(m => m[1]);
   return names.filter(name => isPathFilterOutput(name, filters));
@@ -174,8 +190,9 @@ export function referencedFilters(condition, filters) {
  * no filter reference at all -- that job always runs, which is full coverage.
  */
 export function gatingFilters(jobText, jobId, filters) {
-  const expr = jobCondition(jobText, jobId);
-  if (expr === null) return null;
+  const raw = jobCondition(jobText, jobId);
+  if (raw === null) return null;
+  const expr = filters ? checkedCondition(raw, jobId) : raw;
   if (filters) {
     const unknown = referencedFilters(expr, filters).filter(name => !filters.has(name));
     if (unknown.length) throw new Error(`job ${jobId} gates on unknown filter(s) ${unknown.join(', ')}`);

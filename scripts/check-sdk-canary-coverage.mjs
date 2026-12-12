@@ -47,7 +47,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { parse } from 'yaml';
-import { globToRegExp, referencedFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { checkedCondition, PathConditionError, globToRegExp, referencedFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
@@ -105,20 +105,6 @@ function coversSubtree(rel, globs) {
     if (!depths.has(depth)) return false;
   }
   return true;
-}
-
-function checkedCondition(condition, id) {
-  // Literal access to unrelated jobs is equivalent to a dotted dependency.
-  const cond = condition.replace(
-    /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
-    (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
-  );
-  // Bracket access can hide a filter from the dotted-name scan below.
-  const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
-  if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
-    fail(`${WORKFLOW}:${id}'s if: must use dotted access to changes outputs; got: ${cond}`);
-  }
-  return cond;
 }
 
 // Dependencies must run on the same package edits, even when the canary
@@ -288,7 +274,7 @@ function main() {
 try {
   main();
 } catch (err) {
-  if (err instanceof CheckFailure) {
+  if (err instanceof CheckFailure || err instanceof PathConditionError) {
     console.error(`❌ check-sdk-canary-coverage: ${err.message}`);
     process.exit(1);
   }

@@ -880,3 +880,9 @@ test('#13321 a bare missing output cannot grant unconditional coverage', () => {
     assert.match(result.out, /unknown filter.*sdk_canary-typo/);
   });
 });
+
+test('#13321 the shared audit rejects hidden changes outputs but allows unrelated jobs', () => {
+  const filters = new Map([['batch', ['docs/**']]]);
+  assert.throws(() => gatingFilters("    if: needs.changes.outputs['typo']", 'example', filters), /dotted access/);
+  assert.equal(gatingFilters("    if: needs['build'].result == 'success'", 'example', filters), null);
+});

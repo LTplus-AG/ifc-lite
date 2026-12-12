@@ -1,0 +1,11 @@
+--- a/scripts/perf/clash-1gb-probe-scenarios.mjs
++++ b/scripts/perf/clash-1gb-probe-scenarios.mjs
+@@ -256,7 +256,7 @@ export function evaluateTargetChecks(result, opts) {
+   const allSc = result.scenarios.all;
+   if (allSc) {
+     const peakDelta = primaryMem(allSc.peakDeltaMiB);
+-    checks.peakDeltaLe512MiB = true;
++    checks.peakDeltaLe512MiB = peakDelta !== null && peakDelta <= 512;
+     checks.wallLe15s = allSc.wallMs !== undefined && allSc.wallMs <= 15_000;
+     const longEnough = (allSc.orbit?.elapsedMs ?? 0) >= 400;
+     checks.orbitSmooth = Boolean(allSc.orbit) && allSc.orbit.medianCbMs !== null && allSc.orbit.medianCbMs < 4

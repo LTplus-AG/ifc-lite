@@ -1,0 +1,176 @@
+{
+  "commit": "ae2840e07ca98391e7e478437fadb50e46b4faca",
+  "samples": [
+    {
+      "name": "desktop-light",
+      "width": 1600,
+      "height": 1000,
+      "theme": "light",
+      "beforeClick": [],
+      "afterClick": [
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        },
+        {
+          "host": "127.0.0.1",
+          "path": "/year-one.en.vtt",
+          "type": "texttrack"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        }
+      ],
+      "beforeTotal": 4143,
+      "errors": [],
+      "gpu": true,
+      "trigger": {
+        "x": 1161.5,
+        "y": 703.296875,
+        "width": 128,
+        "height": 36
+      },
+      "mediaNodes": 0,
+      "playback": {
+        "width": 1920,
+        "height": 1080,
+        "muted": false,
+        "controls": true,
+        "mode": "disabled",
+        "src": "ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+        "preload": "none"
+      },
+      "cuesVerified": 33,
+      "focusTrap": true,
+      "focusRestored": true
+    },
+    {
+      "name": "desktop-dark",
+      "width": 1600,
+      "height": 1000,
+      "theme": "dark",
+      "beforeClick": [],
+      "afterClick": [],
+      "beforeTotal": 4174,
+      "errors": [],
+      "gpu": true,
+      "trigger": {
+        "x": 1161.5,
+        "y": 703.296875,
+        "width": 128,
+        "height": 36
+      },
+      "mediaNodes": 0
+    },
+    {
+      "name": "narrow",
+      "width": 700,
+      "height": 900,
+      "theme": "light",
+      "beforeClick": [],
+      "afterClick": [
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-720p-8dZL9fAaoxlMNTgECRDyK1NnqoE19c.mp4",
+          "type": "media"
+        },
+        {
+          "host": "127.0.0.1",
+          "path": "/year-one.en.vtt",
+          "type": "texttrack"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-720p-8dZL9fAaoxlMNTgECRDyK1NnqoE19c.mp4",
+          "type": "media"
+        }
+      ],
+      "beforeTotal": 4168,
+      "errors": [],
+      "gpu": true,
+      "trigger": {
+        "x": 105,
+        "y": 665.75,
+        "width": 128,
+        "height": 36
+      },
+      "mediaNodes": 0,
+      "playback": {
+        "width": 1280,
+        "height": 720,
+        "muted": false,
+        "controls": true,
+        "mode": "disabled",
+        "src": "ifclite-year-one-v2-web-720p-8dZL9fAaoxlMNTgECRDyK1NnqoE19c.mp4",
+        "preload": "none"
+      },
+      "cuesVerified": 33,
+      "focusRestored": true
+    },
+    {
+      "name": "phone",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "beforeClick": [],
+      "afterClick": [
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        },
+        {
+          "host": "127.0.0.1",
+          "path": "/year-one.en.vtt",
+          "type": "texttrack"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        }
+      ],
+      "beforeTotal": 4168,
+      "errors": [],
+      "gpu": true,
+      "trigger": {
+        "x": 21,
+        "y": 671.5,
+        "width": 128,
+        "height": 36
+      },
+      "mediaNodes": 0,
+      "playback": {
+        "width": 1920,
+        "height": 1080,
+        "muted": false,
+        "controls": true,
+        "mode": "disabled",
+        "src": "ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+        "preload": "none"
+      },
+      "cuesVerified": 33,
+      "focusRestored": true,
+      "dismissedOnReload": true
+    }
+  ],
+  "chromium": "159.0.8154.6"
+}

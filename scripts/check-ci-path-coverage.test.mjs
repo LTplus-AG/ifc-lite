@@ -17,6 +17,8 @@
  * file, not just that the exit code moved.
  */
 
+import { ciJobSkipReason } from './lib/pre-handoff-ci-mirror.mjs';
+import { readFilterGlobs } from './ci-base-stale.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -126,7 +128,7 @@ function makeTree(overrides = {}) {
   // The check reads its own source and its own lib out of the tree it is
   // pointed at, so the fixture must carry both for self-coverage to resolve.
   writeFileSync(join(root, 'scripts/check-ci-path-coverage.mjs'), readFileSync(CHECK, 'utf8'));
-  for (const lib of ['ci-path-coverage.mjs', 'workflow-job-condition.mjs']) {
+  for (const lib of ['changes-filters.mjs', 'ci-path-coverage.mjs', 'workflow-job-condition.mjs']) {
     writeFileSync(join(root, 'scripts/lib', lib), readFileSync(join(HERE, 'lib', lib), 'utf8'));
   }
   writeFileSync(
@@ -154,6 +156,56 @@ test('a tree with no holes passes', () => {
     const { status, out } = run(root);
     assert.equal(status, 0, out);
     assert.match(out, /all inside their own trigger/);
+  });
+});
+
+test('#13321 only the changes producer can supply paths to the audit, mirror and stale-base check', () => {
+  const decoy = `  unrelated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            frontend:
+              - '**'
+            rust:
+              - '**'`;
+  const workflow = (path, every = false) => WORKFLOW(`            frontend:
+              - '${path}'${every ? "\n              - 'docs/**'" : ''}
+            rust:
+              - 'rust/**'`, DEFAULT_STEPS)
+    .replace('          filters: |', every ? '          predicate-quantifier: every\n          filters: |' : '          filters: |')
+    .replace('  changes:', `${decoy}\n  changes:`)
+    .replace('  gated:', '  perf-ratchet:') + `
+  native-instructions:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo native
+`;
+  for (const [path, expected] of [['docs/**', 1], ['**', 0]]) {
+    const fixtureWorkflow = workflow(path);
+    withTree({ workflow: fixtureWorkflow, gate: "const dir = 'packages/cli';" }, (root) => {
+      mkdirSync(join(root, 'packages/cli'), { recursive: true });
+      writeFileSync(join(root, 'packages/cli/package.json'), '{"name":"@t/cli"}');
+      const result = run(root);
+      assert.equal(result.status, expected, result.out);
+      if (expected) assert.match(result.out, /packages\/cli/);
+    });
+    assert.equal(ciJobSkipReason(fixtureWorkflow, 'perf-ratchet', ['packages/cli/package.json']) === null, !expected);
+    assert.deepEqual(readFilterGlobs(fixtureWorkflow), { perfGlobs: [path], rustGlobs: ['rust/**'], nativeGlobs: ['rust/**'] });
+  }
+  const intersection = workflow('**', true);
+  assert.throws(() => readFilterGlobs(intersection), /predicate-quantifier: every/);
+  const inline = workflow('**').replace(/        id: filter[\s\S]*?\n  perf-ratchet:/,
+    `        id: filter\n        with: {filters: "frontend: ['docs/**']"}\n  perf-ratchet:`);
+  assert.throws(() => ciJobSkipReason(inline, 'perf-ratchet', ['src/a']), /paths-filter.*with/);
+  assert.throws(() => readFilterGlobs(inline), /paths-filter.*with/);
+  withTree({ workflow: inline }, (root) => {
+    const result = run(root);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /paths-filter.*with/);
   });
 });
 

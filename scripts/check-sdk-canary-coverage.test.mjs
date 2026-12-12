@@ -364,6 +364,26 @@ test('#13321 an earlier filter block cannot hide the exported every predicate', 
   });
 });
 
+test('#13321 an inline paths-filter input cannot borrow an earlier broad block', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const broad = quantifiedWorkflow(['**'], 'some');
+    const inline = `      - uses: dorny/paths-filter@v4
+        id: filter
+        with: {filters: "sdk_canary: ['docs/**']", predicate-quantifier: every}`;
+    const masked = broad.replace('id: filter', 'id: other').replace('  sdk-canary:', `${inline}\n  sdk-canary:`);
+    for (const [workflow, status] of [
+      [broad, 0], [quantifiedWorkflow(['docs/**'], 'every'), 1], [masked, 1],
+      [broad.replace('dorny/paths-filter@v4', 'other/action@v1'), 1],
+    ]) {
+      writeWorkflow(root, workflow);
+      const result = run(root);
+      assert.equal(result.status, status, result.out);
+      if (workflow === masked) assert.match(result.out, /changes.*paths-filter.*single/i);
+    }
+  });
+});
+
 test('#13321 a lane or job output named filters is not another step input', () => {
   withTree((root) => {
     writePkg(root, 'cli');

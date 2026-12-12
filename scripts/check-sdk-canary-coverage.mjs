@@ -46,7 +46,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { gatingFilters, globToRegExp, parseFilterBlock, splitJobs, workflowPathRegExp } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, globToRegExp, splitJobs, workflowPathRegExp } from './lib/ci-path-coverage.mjs';
+import { changesFilters } from './lib/changes-filters.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
@@ -121,55 +122,6 @@ function coversSubtree(rel, globs, compile = globToRegExp) {
     if (!depths.has(depth)) return false;
   }
   return true;
-}
-
-// Only direct step inputs count. The literal filters YAML has its own keys.
-function filterInputs(changes) {
-  const lines = changes.split('\n').filter((line) => line.trim());
-  const steps = lines.findIndex((line) => /^    steps:\s*(?:#.*)?$/.test(line));
-  if (steps < 0) return '';
-  let inputs;
-  let stepDepth;
-  for (let i = steps + 1; i < lines.length; i++) {
-    const depth = lines[i].search(/\S/);
-    if (depth <= 4 && !lines[i].trimStart().startsWith('- ')) break;
-    const key = lines[i].replace(/^( *)- /, '$1  ');
-    if (key !== lines[i]) stepDepth ??= depth + 2;
-    if (key.search(/\S/) !== stepDepth || !/^with:\s*(?:#.*)?$/.test(key.trim())) continue;
-    const start = i + 1;
-    const inputDepth = lines[start]?.search(/\S/);
-    while (i + 1 < lines.length && lines[i + 1].search(/\S/) > stepDepth) i++;
-    const block = lines.slice(start, i + 1);
-    for (const line of block) {
-      if (line.search(/\S/) !== inputDepth || !/^['"]?filters['"]?\s*:/.test(line.trim())) continue;
-      if (inputs) fail(`${WORKFLOW}: changes has multiple filters blocks. Use a single filters block so the canary patterns and predicate come from the same step.`);
-      inputs = block;
-    }
-  }
-  return inputs?.join('\n') ?? '';
-}
-
-// Read only siblings of the filters block in the same step's with: mapping.
-// The dependency-free block reader accepts the same literal YAML layout.
-function laneQuantifier(text) {
-  const lines = text.split('\n');
-  const start = lines.findIndex((line) => /^\s*filters:\s*\|\s*$/.test(line));
-  const indent = lines[start].search(/\S/);
-  let mode;
-  for (const direction of [-1, 1]) {
-    for (let i = start + direction; i >= 0 && i < lines.length; i += direction) {
-      const line = lines[i];
-      if (!line.trim() || line.trimStart().startsWith('#')) continue;
-      const depth = line.search(/\S/);
-      if (depth < indent) break;
-      if (depth !== indent || !/^['"]?predicate-quantifier['"]?\s*:/.test(line.trim())) continue;
-      const value = line.slice(line.indexOf(':') + 1).trim();
-      const match = value.match(/^(['"]?)(some|every)\1(?:\s+#.*)?$/);
-      if (mode || !match) fail(`${WORKFLOW}: set predicate-quantifier once to a literal some or every.`);
-      mode = match[2];
-    }
-  }
-  return mode ?? 'some';
 }
 
 function workflowPatternRemedy(pattern, error) {
@@ -269,10 +221,9 @@ function main() {
   const jobs = splitJobs(text);
   const job = jobs.find((j) => j.id === JOB);
   if (!job) fail(`${WORKFLOW} has no \`${JOB}\` job. This gate reads that job by name; if it moved, move it here too.`);
-  const changes = filterInputs(jobs.find((j) => j.id === 'changes')?.text ?? '');
-  let filters;
+  let filters, every;
   try {
-    filters = parseFilterBlock(changes);
+    ({ filters, every } = changesFilters(text));
   } catch (err) {
     fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
@@ -307,7 +258,6 @@ function main() {
       fail(`${WORKFLOW} filter ${gating[0]} cannot check ${JSON.stringify(path)}. ${err.message} Use supported positive patterns covering the entire package.`);
     }
   }
-  const every = laneQuantifier(changes) === 'every';
   const violations = members.filter(({ rel }) => every
     ? !paths.every((path) => coversSubtree(rel, [path]))
     : !coversSubtree(rel, paths));

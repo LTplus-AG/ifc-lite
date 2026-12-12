@@ -22,7 +22,7 @@ export function rememberOwn(node: object, pre: {
   inherits: Record<string, string | null>;
 }) {
   const edges = Object.entries(pre.inherits).filter((e): e is [string, string] => !!e[1]);
-  if (!edges.length) return;
+  if (!edges.length && !Object.hasOwn(pre.attributes, PARAM_BAKED)) return;
   own.set(node, {
     keys: new Set(Object.keys(pre.attributes)),
     inherits: Object.fromEntries(edges),
@@ -237,8 +237,11 @@ export function bakeVerifier() {
         const opinions = own.get(child);
         const keys = opinions?.keys;
         if (child.inherits && !keys) throw new CarrierError('unverified', child.path);
+        // Composition omits authored nulls from the visible map. Recreate
+        // only own opinions so an inherited mask never enters the digest.
         const attributes = Object.fromEntries(
-          [...child.attributes].filter(([key]) => key !== PARAM_BAKED && (!keys || keys.has(key))),
+          [...(keys ?? child.attributes.keys())].filter(key => key !== PARAM_BAKED)
+            .map(key => [key, child.attributes.get(key) ?? null]),
         );
         identity = {
           ...bakedIdentity({ attributes, inherits: opinions?.inherits ?? {} }),

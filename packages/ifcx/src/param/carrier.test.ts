@@ -1099,3 +1099,54 @@ it('#13344 reopening a hashed empty Body is current but an empty required envelo
     assert.equal(s.calls(), name.startsWith('Body') ? 0 : 1);
   }
 });
+
+it('#13344 hashes authored null masks before refresh, including on a child without templates', async () => {
+  for (const template of [false, true]) for (const altered of [false, true]) {
+    const s = sample();
+    const inherits: Record<string, string> = template ? { placement: 'template' } : {};
+    const payload = { 'usd::usdgeom::mesh': { faceVertexIndices: mesh.faceVertexIndices, points: mesh.points },
+      'usd::xformop': null };
+    const digest = hash(JSON.stringify({ attributes: payload, inherits }));
+    const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + digest);
+    s.nodes.pop();
+    s.nodes.push({ path: id, inherits, attributes: { ...payload, 'ifcxparam::baked': { outputDigest: digest } } },
+      { path: 'template', attributes: { 'usd::xformop': { transform: [
+        [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [9, 0, 0, 1],
+      ] } } });
+    if (altered) s.nodes.push({ path: id, attributes: { 'usd::visibility': null } });
+    s.occurrence.children = { Body: id };
+    s.stamp.outputDigest.Body = digest;
+    s.nodes[2].attributes![key] = 5;
+    const requests: string[] = [];
+    s.options.evaluator = { evaluate: async request => {
+      requests.push(request.valuesJson);
+      return { status: 'ok', sourceHash: hash('updated'), records: {}, meshes: [{
+        name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+      }] };
+    } };
+    const buffer = file(s.nodes);
+    for (const model of [await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'mask.ifcx', buffer }], s.options)]) {
+      assert.deepEqual(model.meshes.map(m => Math.max(...m.positions)), [altered ? 1 : 2]);
+    }
+    assert.deepEqual(requests, altered ? [] : ['{"n":5}', '{"n":5}']);
+    assert.deepEqual(s.diagnostics.map(d => d.code), altered ? ['outputDigest', 'outputDigest'] : []);
+  }
+});
+
+it('#13344 follows long child aliases without dropping the stored Body', async () => {
+  const s = sample();
+  s.occurrence.children = { Body: 'n0/body' };
+  for (let i = 0; i < 128; i++) {
+    s.nodes.push({ path: 'n' + i, children: { body: i === 127 ? path : 'n' + (i + 1) + '/body' } });
+  }
+  const buffer = file(s.nodes);
+  for (const model of [await parseIfcx(buffer, s.options),
+    await parseFederatedIfcx([{ name: 'chain.ifcx', buffer }], s.options)]) {
+    const item = model.meshes.filter(m => m.expressId === model.pathToId.get('item'));
+    assert.deepEqual(item.map(m => Math.max(...m.positions)), [1]);
+  }
+  assert.deepEqual(s.diagnostics, []);
+  assert.equal(s.calls(), 0);
+});

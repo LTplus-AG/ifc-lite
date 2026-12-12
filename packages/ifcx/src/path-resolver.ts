@@ -232,13 +232,16 @@ interface ChildSource {
 // a null mask) wins, then the last-listed template with an opinion on the name.
 export function resolveCompositionPaths(nodes: ReadonlyMap<string, ChildSource>) {
   const cache = new Map<string, string | null>();
+  const roots = new Map<string, string | null>();
   const updates: Array<[Record<string, string | null>, string, string]> = [];
   for (const node of nodes.values()) {
     for (const links of [node.inherits, node.children]) {
       for (const [edge, target] of Object.entries(links)) {
         if (typeof target !== 'string' || !target.includes('/') || nodes.has(target)) continue;
-        if (!cache.has(target)) cache.set(target, compositionTarget(nodes, target));
-        const id = cache.get(target);
+        // A cyclic root result is reusable only as a root, never inside
+        // another walk with different active ancestors.
+        if (!cache.has(target) && !roots.has(target)) roots.set(target, compositionTarget(nodes, target, cache));
+        const id = cache.has(target) ? cache.get(target) : roots.get(target);
         if (id) updates.push([links, edge, id]);
       }
     }
@@ -246,48 +249,72 @@ export function resolveCompositionPaths(nodes: ReadonlyMap<string, ChildSource>)
   for (const [links, edge, id] of updates) links[edge] = id;
 }
 
-function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: string) {
+function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: string, cache: Map<string, string | null>) {
   let remaining = 65_536;
-  const active = new Set<string>();
-  function resolve(path: string, depth: number): string | null {
-    if (nodes.has(path) || !path.includes('/')) return path;
-    // Only nested hierarchical references recurse. Bound those separately
-    // from the iterative template walk and fail closed on exhaustion.
-    // A back edge invalidates only this candidate. Siblings remain eligible.
-    if (active.has(path)) return null;
-    if (depth > 64) {
-      remaining = -1;
-      return null;
-    }
-    active.add(path);
-    const result = walkChildPath(path, (parent, name) => {
+  function charge() {
+    if (--remaining < 0) throw new RangeError('IFCX path resolution work limit exceeded');
+  }
+
+  // Yield nested aliases to the explicit stack below. A failed template
+  // candidate leaves weaker siblings eligible, but a local mask is final.
+  function* resolve(path: string): Generator<string, string | null, string | null> {
+    const { root, segments } = parsePath(path);
+    if (!segments.length) return null;
+    let parent = root;
+    for (const name of segments) {
       const seen = new Set<string>();
-      const stack = [parent];
-      while (stack.length && --remaining >= 0) {
-        // Resolve on pop so a weaker template cannot consume the budget
-        // before the last-listed template gets to supply its own child.
-        const current = resolve(stack.pop()!, depth + 1);
+      const candidates = [parent];
+      let next: string | null = null;
+      while (candidates.length) {
+        charge();
+        const current = yield candidates.pop()!;
         if (!current || seen.has(current)) continue;
         seen.add(current);
         const source = nodes.get(current);
         if (!source) continue;
         if (Object.hasOwn(source.children, name)) {
           const child = source.children[name];
-          return typeof child === 'string' ? resolve(child, depth + 1) : null;
+          if (typeof child === 'string') next = yield child;
+          break;
         }
         for (const ref of Object.values(source.inherits)) {
-          if (--remaining < 0) return null;
-          if (typeof ref !== 'string') continue;
-          stack.push(ref);
+          charge();
+          if (typeof ref === 'string') candidates.push(ref);
         }
       }
-      return null;
-    });
-    active.delete(path);
-    return result;
+      if (!next) return null;
+      parent = next;
+    }
+    return parent;
   }
-  const id = resolve(target, 0);
-  return remaining < 0 ? null : id;
+
+  const active = new Set([target]);
+  const frames = [{ path: target, walk: resolve(target) }];
+  let result: string | null = null;
+  let cyclic = false;
+  while (frames.length) {
+    const frame = frames[frames.length - 1];
+    const step = frame.walk.next(result);
+    if (step.done) {
+      result = step.value;
+      active.delete(frame.path);
+      frames.pop();
+      // A back edge can make the result depend on the active ancestors.
+      if (!cyclic) cache.set(frame.path, result);
+      continue;
+    }
+    const ref = step.value;
+    if (nodes.has(ref) || !ref.includes('/')) result = ref;
+    else if (active.has(ref)) {
+      cyclic = true;
+      result = null;
+    } else if (cache.has(ref)) result = cache.get(ref)!;
+    else {
+      active.add(ref);
+      frames.push({ path: ref, walk: resolve(ref) });
+    }
+  }
+  return result;
 }
 
 // Follow only the authored segments. This bounds the walk even for cyclic child graphs.

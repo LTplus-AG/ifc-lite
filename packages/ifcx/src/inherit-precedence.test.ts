@@ -190,3 +190,12 @@ it('#13344 long names exhaust the path text budget before the edge limit', () =>
   assert.ok(pathIndex.getStats().hierarchicalCount < 50);
   assert.equal(pathIndex.resolvePath('p0' + ('/' + name).repeat(50)), 'p50');
 });
+
+it('#13344 exhaustion reports the alias work limit instead of silently masking a child', () => {
+  const input = makeFile([{ path: 'item', children: { Body: 'loop' + '/next'.repeat(65_537) } },
+    { path: 'loop', children: { next: 'loop' } }]);
+  const stack = createLayerStack();
+  stack.addLayer(input, new ArrayBuffer(0), 'limit');
+  assert.throws(() => composeIfcx(input), /IFCX path resolution work limit/);
+  assert.throws(() => composeFederated(stack), /IFCX path resolution work limit/);
+});

@@ -409,6 +409,11 @@ When `pathIndex.getStats().hierarchicalTruncated` is true, the cached
 `hierarchicalPaths` lists are incomplete. Use `pathIndex.resolvePath(path)`
 to look up any alias directly, including those outside the cache.
 
+Composition resolves nested aliases iteratively. Each uncached target allows
+65,536 candidate visits and template edge inspections combined. Exceeding
+that budget raises a `RangeError` with `IFCX path resolution work limit exceeded`
+so callers can distinguish exhaustion from an explicit child removal.
+
 ### Direct IFCX Parsing
 
 ```typescript
@@ -474,7 +479,9 @@ input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the
 occurrence’s geometry, including meshes nested below a listed output, produce
 an `outputDigest` diagnostic. This includes a mesh on the occurrence itself.
-A baked child's digest covers its authored template reference. If the template
+A baked child's digest covers its authored template reference and its own
+null attribute masks, even though those masks disappear from the visible
+attribute map. If the template
 supplies or masks the mesh, transform, visibility, diffuse color or opacity, the digest
 cannot verify those inherited values. The reader reports pending with
 code `unverified` and keeps the stored geometry without evaluation.

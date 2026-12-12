@@ -7,7 +7,7 @@ import { compose, initialBrief } from './brief.js';
 import assert from 'node:assert/strict';
 import { beforeEach, it } from 'node:test';
 import {
-  branchIds, PAGE_SIZE, readRender, removeRenders, renderPage, saveRender,
+  afterRemoval, branchIds, PAGE_SIZE, readRender, removeRenders, renderPage, saveRender,
   sessionPage, setFavorite, type RenderRecord,
 } from './library.js';
 
@@ -48,16 +48,27 @@ it('keeps the immutable source across refinements and releases it after the last
 it('removes a branch across unsaved and saved versions, preserving its siblings', async () => {
   const session = [render('C', 'B')];
   for (const row of [render('A'), render('B', 'A'), render('D', 'C'), render('E', 'A')]) await saveRender(row);
-  assert.deepEqual(new Set(await removeRenders(session, 'B', 'branch')), new Set(['B', 'C', 'D']));
+  assert.deepEqual(new Set((await removeRenders(session, 'B', 'branch')).ids), new Set(['B', 'C', 'D']));
   assert.deepEqual((await renderPage([], 0, false)).items.map(row => row.id), ['A', 'E']);
   assert.equal(await readRender('D'), undefined);
   assert.equal(await (await readRender('E'))?.shot.image.text(), 'source');
 });
 
+it('reparents a session-only child when its saved parent was opened from history (#13352)', async () => {
+  for (const row of [render('A'), render('B', 'A'), render('D', 'C')]) await saveRender(row);
+  const session = [render('C', 'B'), render('unrelated')];
+  const next = afterRemoval(session, await removeRenders(session, 'B', 'version'));
+  assert.equal(next[0].parentId, 'A');
+  assert.equal(session[0].parentId, 'B', 'React state is immutable');
+  const branch = await removeRenders(next, 'A', 'branch');
+  assert.deepEqual(afterRemoval(next, branch).map(row => row.id), ['unrelated']);
+  assert.equal(await readRender('D'), undefined);
+});
+
 it('retains branch reachability across a deleted intermediate version and bounds cycles', async () => {
   for (const row of [render('A'), render('B', 'A'), render('C', 'B')]) await saveRender(row);
   await removeRenders([], 'B', 'version');
-  assert.deepEqual(await removeRenders([], 'A', 'branch'), ['A', 'C']);
+  assert.deepEqual((await removeRenders([], 'A', 'branch')).ids, ['A', 'C']);
   assert.deepEqual(branchIds([render('A', 'B'), render('B', 'A')], 'A'), new Set(['A', 'B']));
 });
 
@@ -83,7 +94,7 @@ it('reflects favorites after reopening and clears saved copies without losing un
   await setFavorite('A', true);
   assert.equal((await readRender('A'))?.favorite, true);
   assert.deepEqual((await renderPage(session, 0, true)).items.map(row => row.id), ['A']);
-  assert.deepEqual(await removeRenders(session, '', 'all'), ['A']);
+  assert.deepEqual((await removeRenders(session, '', 'all')).ids, ['A']);
   assert.equal(await readRender('A'), undefined);
 });
 

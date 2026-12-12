@@ -28,7 +28,7 @@ function galleryImage() {
   ], { type: 'image/png' });
 }
 
-it('reuses expanded gallery PNGs without raising the external upload limit (#13352)', async () => {
+it('resizes large viewport, guide and gallery PNGs without raising the external upload limit (#13352)', async () => {
   const blob = galleryImage();
   await assert.rejects(prepareImage(blob, 'reference'), /24 MiB/);
   await assert.rejects(prepareImage(blob, 'result'), /24 MiB/);
@@ -41,8 +41,11 @@ it('reuses expanded gallery PNGs without raising the external upload limit (#133
     },
   });
   try {
-    const input = await prepareImage(blob, 'refinement');
-    assert.deepEqual([input.width, input.height, input.blob.type], [2048, 1365, 'image/jpeg']);
+    for (const role of ['source', 'guide', 'refinement'] as const) {
+      const input = await prepareImage(blob, role);
+      assert.deepEqual([input.width, input.height], [2048, 1365]);
+      assert.equal(input.blob.type, role === 'guide' ? 'image/png' : 'image/jpeg');
+    }
   } finally {
     for (const key of ['createImageBitmap', 'OffscreenCanvas'] as const) {
       if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);

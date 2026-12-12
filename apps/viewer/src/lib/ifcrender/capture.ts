@@ -21,6 +21,7 @@ export interface Shot extends ShotFrame {
   width: number;
   height: number;
   materials: string[];
+  materialPickFailed?: boolean;
   light: string;
   guide?: Blob;
   trace: boolean;
@@ -101,7 +102,7 @@ async function raster(
       const view = viewportCaptureOptions(renderer)!;
       // Start the pick against this exact projection and clip state, before the
       // lease restores a temporary composition. A stale pick yields no cues.
-      const owners = guide ? null : visibleOwners(renderer, view).catch(() => new Set<number>());
+      const owners = guide ? null : visibleOwners(renderer, view);
       return { target, camera, owners };
     },
   });
@@ -146,15 +147,18 @@ async function capture(signal: AbortSignal, options: CaptureOptions): Promise<Sh
     if (!size) throw new CaptureError('The Render viewport is unavailable.');
     const image = await exportPhotorealStill(size, false, undefined, signal);
     verify();
-    source = { ...size, image, camera: frame.camera, owners: visibleOwners(renderer, view).catch(() => new Set<number>()) };
+    source = { ...size, image, camera: frame.camera, owners: visibleOwners(renderer, view) };
   } else {
     source = await raster(renderer, false, signal, verify, framing);
   }
   verify();
-  const owners = await source.owners ?? new Set<number>();
+  const owners = await source.owners;
   verify();
-  if (selection && !selected.some(id => owners.has(id))) throw new CaptureError('Bring the selection into view for the finish guide.');
-  const materials = materialSuggestions(renderer, owners, view);
+  if (selection) {
+    if (!owners) throw new CaptureError('Could not check visibility for the selection guide. Retake the shot or disable the guide.');
+    if (!selected.some(id => owners.has(id))) throw new CaptureError('Bring the selection into view for the finish guide.');
+  }
+  const materials = owners ? materialSuggestions(renderer, owners, view) : [];
   const guide = selection ? await raster(renderer, true, signal, verify, framing) : undefined;
   verify();
   if (guide && (guide.width !== source.width || guide.height !== source.height || guide.camera.key !== source.camera.key)) {
@@ -163,7 +167,7 @@ async function capture(signal: AbortSignal, options: CaptureOptions): Promise<Sh
   const { camera, image, width, height } = source;
   const light = describeLight(camera, view, trace ? getPhotorealSettings() : undefined);
   return { id: crypto.randomUUID(), ...frame, camera, originalCameraKey: frame.camera.key,
-    image, width, height, trace, light, materials, guide: guide?.image };
+    image, width, height, trace, light, materials, materialPickFailed: owners === null, guide: guide?.image };
 }
 
 export async function captureShot(signal: AbortSignal, options: CaptureOptions): Promise<Shot> {

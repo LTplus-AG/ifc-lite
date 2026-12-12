@@ -36,6 +36,7 @@ export const ifcrenderRu = {
   "ifcrender.promenade": "Набережная",
   "ifcrender.timberPier": "Деревянный причал",
   "ifcrender.interior": "Интерьер",
+  "ifcrender.materialPickFailed": "Не удалось проверить видимые материалы. Сделайте новый снимок или продолжите без подсказок по материалам.",
   "ifcrender.modelMaterialCues": "Подсказки по материалам модели",
   "ifcrender.finishStudy": "Варианты отделки",
   "ifcrender.keepVisibleMaterials": "Сохранить видимые материалы",

@@ -29,12 +29,12 @@ function frame(w: number, h: number, role: ImageRole) {
 }
 
 async function decode(blob: Blob, role: ImageRole): Promise<ImageBitmap> {
-  // Full-resolution results are re-encoded as PNG. A compressed photo can
-  // expand beyond the external-input limit. Only allow this for gallery PNGs,
-  // bounded by the RGBA pixel budget plus overhead for PNG rows and chunks.
-  const galleryPng = role === 'refinement' && blob.type === 'image/png';
-  const maxBytes = galleryPng ? LIMITS.maxPixels * 5 : LIMITS.maxImageBytes;
-  if (blob.size > maxBytes && galleryPng) throw new Error('The saved image is too large to refine.');
+  // Internal canvases can produce large PNGs before resizing. Keep both
+  // external routes (reference uploads and result imports) at 24 MiB.
+  const internal = role === 'source' || role === 'guide' || role === 'refinement';
+  const internalPng = internal && blob.type === 'image/png';
+  const maxBytes = internalPng ? LIMITS.maxPixels * 5 : LIMITS.maxImageBytes;
+  if (blob.size > maxBytes && internalPng) throw new Error('The captured image is too large to prepare.');
   if (!blob.size || blob.size > maxBytes) throw new Error('Choose a non-empty image up to 24 MiB.');
   try {
     const { width, height } = inspectImage(new Uint8Array(await blob.arrayBuffer()), blob.type);

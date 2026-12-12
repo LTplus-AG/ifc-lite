@@ -510,9 +510,12 @@ If the exclusive end (`offset + BigInt(bytes.length)`) exceeds `2^64 - 1`,
 `pushChunk` throws before consuming any bytes or changing scanner state.
 A chunk ending exactly at that limit is valid. The scanner hashes the
 STEP-decoded `GlobalId` so equivalent spellings produce the same hash.
-Streamed relationships capture up to 2,048 raw bytes of that literal.
+The scanner captures up to 2,048 raw bytes of the `GlobalId` literal.
 If it exceeds the limit, the scanner omits the hash and reports truncation
-while still streaming the relationship edges.
+while still reading later attributes and relationship edges. When a streamed
+relationship endpoint is outside the supported ID range (1 to 4,294,967,295),
+the scanner keeps valid edges and counts the incomplete relationship once
+in `truncatedRecordCount`. Only record IDs contribute to `oversizedIdCount`.
 
 Consume each result before reading more data, including the final blocks
 returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`
@@ -523,6 +526,10 @@ discards a known axis, point or direction required by a pending placement,
 `truncatedRecordCount` reports the lost promotion. Spatial nodes omitted
 after the summary cap do not reserve placement slots. Always call
 `scanner.free()` in a `finally` block.
+
+A successful `seedSharedPlacements()` call overrides a previously scanned
+placement with the same ID for subsequent lookups. A later STEP definition
+or successful seed for that ID replaces the seeded transform.
 
 The `prodIds` column lists geometry jobs with a valid `Representation`
 reference. For example, an `IfcWall` with `$` for `Representation` still

@@ -6,7 +6,7 @@
 //! [`super::UnboundedStreamScanner`].
 
 use super::header::Phase;
-use super::parse::{close_truncated_step_string, find_byte, K_SPATIAL_FIRST, K_SPATIAL_LAST};
+use super::parse::{close_truncated_step_string, find_byte, guid_literal_start, K_SPATIAL_FIRST, K_SPATIAL_LAST};
 use super::section::SectionTracker;
 use super::wire::*;
 use ifc_lite_core::parser::is_step_space;
@@ -61,7 +61,6 @@ pub(super) struct UnboundedStreamScannerCore {
     pub rel_slot: u8,
     pub rel_in_ref: bool,
     pub rel_cur_id: u64,
-    pub rel_cur_has_digits: bool,
     pub rel_elem_count: u32,
     pub rel_single_id: u32,
     pub rel_truncated: bool,
@@ -99,7 +98,7 @@ impl UnboundedStreamScannerCore {
             rec_type_len: 0, rec_ifc_type: IfcType::IfcCartesianPoint, rec_kind: 0,
             rec_body: Vec::new(), rec_body_cap: 0, rec_body_truncated: false,
             rec_str_len: 0, rec_str_start: 0, rec_str_truncated: false, rec_stream_rel: 0,
-            rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0, rel_cur_has_digits: false,
+            rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0,
             rel_elem_count: 0, rel_single_id: 0, rel_truncated: false,
             promotions: Default::default(),
             #[cfg(test)]
@@ -218,27 +217,7 @@ impl UnboundedStreamScannerCore {
                         }
                         i += 1; continue;
                     }
-                    if self.rec_active && self.rec_phase == Phase::Body {
-                        if self.rec_str_truncated && !self.rec_body_truncated
-                            && self.rec_stream_rel == 0 && self.rec_body_cap > 0
-                        {
-                            if (K_SPATIAL_FIRST..=K_SPATIAL_LAST).contains(&self.rec_kind) {
-                                self.v_push(V_CLIPPED_STRINGS, self.rec_str_start as u32);
-                            }
-                            close_truncated_step_string(&mut self.rec_body, self.rec_str_start);
-                            self.rec_body.truncate(self.rec_body_cap);
-                        }
-                        self.append_body_byte(b'\'');
-                        if self.rec_stream_rel != 0 && self.rec_body_cap != 0 {
-                            // Never hash a clipped prefix, even if it happens to
-                            // decode to 22 characters. Later slots stream directly.
-                            if self.rec_str_truncated {
-                                self.rel_truncated = true;
-                                self.rec_body.clear();
-                            }
-                            self.rec_body_cap = 0;
-                        }
-                    }
+                    if self.rec_active && self.rec_phase == Phase::Body { self.finish_record_string(); }
                     self.in_quote = false;
                     self.rec_str_truncated = false;
                     continue;
@@ -339,6 +318,27 @@ impl UnboundedStreamScannerCore {
             self.rec_str_truncated = false;
         } else { self.pending_slash = true; }
         hit + 1
+    }
+
+    fn finish_record_string(&mut self) {
+        if self.rec_body_cap == 0 { return; }
+        if self.rec_str_truncated && self.rec_body.len() < self.rec_body_cap {
+            // Keep the quotes for later slots, but never hash a clipped prefix.
+            if self.rec_ifc_type.is_subtype_of(IfcType::IfcRoot)
+                && guid_literal_start(&self.rec_body).is_some_and(|i| i + 1 == self.rec_str_start)
+            {
+                self.rec_body.truncate(self.rec_str_start);
+                self.rec_body_truncated = true;
+            } else {
+                if (K_SPATIAL_FIRST..=K_SPATIAL_LAST).contains(&self.rec_kind) {
+                    self.v_push(V_CLIPPED_STRINGS, self.rec_str_start as u32);
+                }
+                close_truncated_step_string(&mut self.rec_body, self.rec_str_start);
+                self.rec_body.truncate(self.rec_body_cap);
+            }
+        }
+        self.append_body_byte(b'\'');
+        if self.rec_stream_rel != 0 { self.rec_body_cap = 0; }
     }
 
     #[inline(never)]

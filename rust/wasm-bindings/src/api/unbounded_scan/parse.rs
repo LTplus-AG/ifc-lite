@@ -60,12 +60,16 @@ pub(super) fn find_byte(s: &[u8], b: u8) -> Option<usize> {
     None
 }
 
+/// Offset of the first attribute's opening quote, skipping leading STEP trivia.
+pub(super) fn guid_literal_start(body: &[u8]) -> Option<usize> {
+    let i = skip_trivia(body, find_byte(body, b'(')? + 1)?;
+    (body.get(i) == Some(&b'\'')).then_some(i)
+}
+
 /// Extract FNV-1a 64-bit hash of attribute 0 if it is a valid 22-char IFC GlobalId string.
 #[inline(never)]
 pub(super) fn extract_guid_hash64(body: &[u8]) -> Option<u64> {
-    let open = find_byte(body, b'(')?;
-    let i = skip_trivia(body, open + 1)?;
-    if body.get(i) != Some(&b'\'') { return None; }
+    let i = guid_literal_start(body)?;
     let end = step_string_literal_end(body, i)?;
     let decoded = decode_step_literal(&body[i..end])?;
     let guid = decoded.as_bytes();

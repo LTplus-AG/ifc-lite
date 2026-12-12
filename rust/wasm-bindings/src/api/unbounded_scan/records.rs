@@ -51,7 +51,7 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     pub(super) fn reset_rel_stream(&mut self) {
         self.rel_depth = 1; self.rel_slot = 0; self.rel_in_ref = false;
-        self.rel_cur_id = 0; self.rel_cur_has_digits = false;
+        self.rel_cur_id = 0;
         self.rel_elem_count = 0; self.rel_single_id = 0; self.rel_truncated = false;
         self.v_clear(V_REL_TARGETS);
         self.v_clear(V_REL_RELATING);
@@ -63,7 +63,6 @@ impl UnboundedStreamScannerCore {
             if self.rel_in_ref {
                 if b.is_ascii_digit() {
                     if self.rel_cur_id <= 0xFFFF_FFFF { self.rel_cur_id = self.rel_cur_id * 10 + u64::from(b - b'0'); }
-                    self.rel_cur_has_digits = true;
                     continue;
                 }
                 self.flush_rel_ref();
@@ -71,7 +70,7 @@ impl UnboundedStreamScannerCore {
             if b == b'(' { self.rel_depth = self.rel_depth.saturating_add(1); }
             else if b == b')' { self.rel_depth = self.rel_depth.saturating_sub(1); }
             else if b == b',' && self.rel_depth == 1 { self.rel_slot = self.rel_slot.saturating_add(1); }
-            else if b == b'#' { self.rel_in_ref = true; self.rel_cur_id = 0; self.rel_cur_has_digits = false; }
+            else if b == b'#' { self.rel_in_ref = true; self.rel_cur_id = 0; }
         }
     }
 
@@ -84,7 +83,12 @@ impl UnboundedStreamScannerCore {
     pub(super) fn flush_rel_ref(&mut self) {
         if !self.rel_in_ref { return; }
         self.rel_in_ref = false;
-        if !self.rel_cur_has_digits || self.rel_cur_id == 0 || self.rel_cur_id > 0xFFFF_FFFF { return; }
+        if !(1..=u64::from(u32::MAX)).contains(&self.rel_cur_id) {
+            // Only the indexed endpoints can lose an edge. Preserve valid
+            // siblings and count the relationship once when it completes.
+            self.rel_truncated |= matches!(self.rel_slot, 4 | 5);
+            return;
+        }
         let ref_id = self.rel_cur_id as u32;
         match (self.rec_stream_rel, self.rel_slot) {
             (REL_CONTAINED, 4) => { self.rel_elem_count = self.rel_elem_count.saturating_add(1); }

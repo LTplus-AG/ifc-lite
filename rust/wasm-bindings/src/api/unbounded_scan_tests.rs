@@ -16,6 +16,117 @@ const DIRECT_SHAPE: &str = "#97=IFCFACETEDBREP(#96);\
     #98=IFCSHAPEREPRESENTATION($,'Body','Brep',(#97));\
     #99=IFCPRODUCTDEFINITIONSHAPE($,$,(#98));";
 
+// #13169 r4898168036: a fragment need not contain the referenced definitions.
+// Keep valid edges and charge the relationship once, on its semicolon.
+#[test]
+fn refused_streamed_endpoints_report_one_loss_and_keep_valid_edges() {
+    for (targets, relating, keys, values, losses) in [
+        ("#2,#4294967296", "#3", vec![2], vec![3], 1),
+        ("#2,#0,#4294967296,#,#4", "#3", vec![2, 4], vec![3, 3], 1),
+        ("#2", "#4294967296", vec![], vec![], 1),
+        ("#2", "IFCPROPERTYSETDEFINITIONSET((#3,#4294967296,#5))", vec![2, 2], vec![3, 5], 1),
+        ("#0002,#4294967295", "#3", vec![2, u32::MAX], vec![3, 3], 0),
+    ] {
+        // OwnerHistory and quoted text are not indexed relationship endpoints.
+        let metadata = if losses == 0 { "#4294967296,'#4294967296'" } else { "$,$" };
+        let src = format!(
+            "#1=IFCRELDEFINESBYPROPERTIES('0123456789abcdefghijkl',{metadata},$,({targets}),{relating});"
+        );
+        for width in [1, 7, src.len()] {
+            let mut scanner = UnboundedStreamScanner::new(true);
+            let mut pieces = src.as_bytes().chunks(width).enumerate().peekable();
+            while let Some((i, piece)) = pieces.next() {
+                let out = scanner.process_chunk_internal(piece, (i * width) as u64, false);
+                assert_eq!(out.oversized_id_count, 0);
+                if pieces.peek().is_some() {
+                    assert!(out.col(COL_PROP_KEYS).is_empty());
+                    assert_eq!(out.truncated_record_count, 0);
+                } else {
+                    assert_eq!(out.col(COL_PROP_KEYS), keys.as_slice());
+                    assert_eq!(out.col(COL_PROP_VALS), values.as_slice());
+                    assert_eq!(out.truncated_record_count, losses, "{src}");
+                }
+            }
+            let tail = scanner.process_chunk_internal(&[], src.len() as u64, true);
+            assert_eq!(tail.truncated_record_count, 0);
+            assert!(!tail.truncated_eof);
+        }
+    }
+}
+
+// #13169 r4898168081: the first literal can exceed the raw cap even if
+// its decoded GlobalId has 22 characters. Later strings are independent.
+#[test]
+fn clipped_wall_global_id_never_hashes_a_prefix_or_hides_the_product() {
+    let guid = "0123456789abcdefghijkl";
+    let hash = ifc_lite_core::hash::fnv1a64(guid.as_bytes());
+    let page = r"\PA\";
+    let exact = format!(r"{}\X4\0000003000000031\X0\23456789abcdefghijkl", page.repeat(501));
+    let over = format!(r"{}\X2\0030\X0\123456789abcdefghijkl", page.repeat(504));
+    assert_eq!((exact.len(), over.len()), (2048, 2049));
+    for (id, clipped) in [
+        (format!("{}{guid}", page.repeat(513)), true),
+        (over, true),
+        (format!("{exact}{page}"), true),
+        (exact, false),
+        (guid.to_owned(), false),
+    ] {
+        let src = format!(
+            "#30=IFCWALL( /* lead */ '{id}',$,'Wall','{}',$,$,#99,$);", "x".repeat(2100)
+        );
+        for width in [1, 17, src.len()] {
+            let mut scanner = UnboundedStreamScanner::new(true);
+            scanner.process_chunk_internal(DIRECT_SHAPE.as_bytes(), 0, false);
+            let mut pieces = src.as_bytes().chunks(width).enumerate().peekable();
+            while let Some((i, piece)) = pieces.next() {
+                let offset = (DIRECT_SHAPE.len() + i * width) as u64;
+                let out = scanner.process_chunk_internal(piece, offset, false);
+                if pieces.peek().is_some() {
+                    assert_eq!(out.truncated_record_count, 0);
+                    assert!(out.col(COL_GUID_IDS).is_empty());
+                    continue;
+                }
+                assert_eq!(out.col(COL_PROD_IDS), &[30]);
+                assert_eq!(out.truncated_record_count, u32::from(clipped), "length {}", id.len());
+                if clipped {
+                    assert!(out.col(COL_GUID_IDS).is_empty());
+                } else {
+                    assert_eq!(out.col(COL_GUID_IDS), &[30]);
+                    assert_eq!(out.col(COL_GUID_HASH_LO), &[hash as u32]);
+                    assert_eq!(out.col(COL_GUID_HASH_LO + 1), &[(hash >> 32) as u32]);
+                }
+            }
+            let next = b"#31=IFCWALL('1123456789abcdefghijkl',$,$,$,$,$,#99,$);";
+            let out = scanner.process_chunk_internal(next, (DIRECT_SHAPE.len() + src.len()) as u64, true);
+            assert_eq!(out.col(COL_GUID_IDS), &[31]);
+            assert_eq!(out.truncated_record_count, 0);
+        }
+    }
+}
+
+// #13169 r4898168081: account for the record once even if another
+// indexed field is lost. A later literal alone is not the GlobalId.
+#[test]
+fn clipped_global_id_and_other_losses_count_only_once() {
+    let long = "x".repeat(2100);
+    let src = format!(
+        "#1=IFCWALL($,$,'{long}',$,$,$,$,$);\
+         #2=IFCWALL('{long}',$,$,$,$,$,#999,$);\
+         #3=IFCBUILDINGSTOREY('{long}',$,'{long}',$,$,$,$,$,.ELEMENT.,7.);\
+         #4=IFCRELDEFINESBYPROPERTIES('{long}',$,$,$,(#2,#4294967296),#5);"
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.entity_count, 4);
+    assert_eq!(out.truncated_record_count, 3);
+    assert_eq!(out.col(COL_PROD_IDS), &[2]);
+    assert_eq!(out.col(COL_PROP_KEYS), &[2]);
+    assert_eq!(out.col(COL_PROP_VALS), &[5]);
+    assert_eq!(out.spatial_node_names, ["x".repeat(256)]);
+    assert_eq!(out.spatial_node_elevations, [7.]);
+    assert!(out.col(COL_GUID_IDS).is_empty());
+}
+
 // #13169 r4897731768: the operand belongs to the literal, even if the
 // directive spans three pushes or is immediately followed by its closing quote.
 #[test]

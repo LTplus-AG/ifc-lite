@@ -87,6 +87,8 @@ impl UnboundedStreamScanner {
         Self { inner: UnboundedStreamScannerCore::new(start_in_data) }
     }
 
+    /// A successful seed overrides any previously scanned placement with the
+    /// same ID until a later STEP definition or successful seed replaces it.
     #[wasm_bindgen(js_name = seedSharedPlacements)]
     pub fn seed_shared_placements(&mut self, ids: &[u32], parents: &[u32], mats: &[f64]) {
         self.inner.seed_shared_placements(ids, parents, mats);

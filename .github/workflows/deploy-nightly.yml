@@ -51,8 +51,7 @@ permissions:
   # scheduled run dies before moving production. Same scope, for the same read,
   # as dirty-pr-scan.yml.
   checks: read
-  # Opening the issue when production cannot advance — see "Report a stuck
-  # production branch".
+  # Report and clear nightly deployment alerts.
   issues: write
 
 concurrency:
@@ -79,8 +78,15 @@ jobs:
       # the real hazard: a truncated history makes `--is-ancestor` return a
       # WRONG answer rather than an error, and at ~41 commits/day the depth
       # you would need is unbounded.
+      # Reserve three minutes for diagnostics and the scheduled issue report.
+      # Each step has a new shell, so share an absolute deadline (#13326).
+      - name: Set deployment deadline
+        id: budget
+        run: echo "DEPLOY_DEADLINE=$(( $(date +%s) + 27 * 60 ))" >> "$GITHUB_ENV"
+
       - name: Advance production
         id: advance
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           # Contents + Workflows write, scoped to this repository. GITHUB_TOKEN
@@ -397,7 +403,7 @@ jobs:
           # succeeded, and the stuck-production issue CLOSED ITSELF while
           # production was broken (ifc-lite-dev, strict mkdocs, 2026-09-17).
           # Only READY verifies. Production builds take 4-8 min plus queueing,
-          # so this polls for up to 20 min of wall clock (the job timeout is 30). A project
+          # so this polls for up to 25 min of wall clock (the job timeout is 30). A project
           # whose only production deployment stays ERROR/CANCELED for three
           # consecutive polls fails the step immediately: a redeploy of the same
           # commit gets that minute to appear, and nothing longer is worth
@@ -423,11 +429,12 @@ jobs:
           declare -A missing_polls=()
           declare -A triggered=()
           trigger_production_build() {
-            local project="$1" body resp code
+            local project="$1" body resp code timeout
             body="$(jq -cn --arg p "$project" --arg sha "$SHA" --argjson repo "${REPO_ID:-0}" \
               '{name: $p, project: $p, target: "production",
                 gitSource: {type: "github", repoId: $repo, ref: "production", sha: $sha}}')"
-            resp="$(curl -sS --max-time 20 -w '\n%{http_code}' -X POST \
+            timeout="$(request_budget 20)" || return 0
+            resp="$(curl -sS --max-time "$timeout" -w '\n%{http_code}' -X POST \
               -H "Authorization: Bearer $VERCEL_TOKEN" -H 'Content-Type: application/json' \
               "https://api.vercel.com/v13/deployments?teamId=$TEAM_ID&forceNew=1&skipAutoDetectionConfirmation=1" \
               -d "$body" 2>/dev/null || true)"
@@ -438,19 +445,27 @@ jobs:
               echo "::warning::$project: Vercel created no production deployment for $SHA and creating one via the API failed (HTTP ${code:-000}): $(printf '%s' "$resp" | sed '$d' | jq -r '.error.message // .' 2>/dev/null | head -c 300)"
             fi
           }
-          # Bounded by WALL CLOCK, not only by polls (#4917 review): three
-          # serial API calls per poll can each take up to --max-time, so a poll
-          # count alone could outrun the 30-min job timeout and lose the final
-          # diagnostic. 20 min of polling leaves room for it to print.
-          deadline=$((SECONDS + 1200))
-          for attempt in $(seq 1 60); do
+          # A slow advance shortens verification. Even the last poll can make
+          # three serial GETs and three recovery POSTs, so cap each separately.
+          deadline=$(( $(date +%s) + 25 * 60 ))
+          if (( DEPLOY_DEADLINE < deadline )); then deadline=$DEPLOY_DEADLINE; fi
+          request_budget() {
+            local remaining=$((deadline - $(date +%s)))
+            (( remaining > 0 )) || return 1  # curl --max-time 0 is unlimited
+            echo "$((remaining < $1 ? remaining : $1))"
+          }
+          while (( $(date +%s) < deadline )); do
             still=""
             api_errors=""
             for project in $pending; do
               # `|| true` and `--max-time`: a DNS blip or a 502 HTML body must
               # retry, not abort the step under `set -e`. The single condition
               # this loop exists to absorb is the one it must survive.
-              resp="$(curl -sS --max-time 15 -w '\n%{http_code}' \
+              if ! timeout="$(request_budget 15)"; then
+                still="$still $project"
+                continue
+              fi
+              resp="$(curl -sS --max-time "$timeout" -w '\n%{http_code}' \
                 -H "Authorization: Bearer $VERCEL_TOKEN" \
                 "https://api.vercel.com/v6/deployments?app=$project&teamId=$TEAM_ID&sha=$SHA&target=production&limit=100" \
                 2>/dev/null || true)"
@@ -516,8 +531,9 @@ jobs:
             done
             pending="$(echo "$still" | xargs || true)"
             [ -z "$pending" ] && break
-            [ "$SECONDS" -ge "$deadline" ] && break
-            [ "$attempt" -lt 60 ] && sleep 20 || true
+            remaining=$((deadline - $(date +%s)))
+            (( remaining > 0 )) || break
+            sleep "$((remaining < 20 ? remaining : 20))"
           done
 
           if [ -n "$pending" ]; then
@@ -525,13 +541,10 @@ jobs:
               echo "::error::Vercel API did not answer for:$api_errors"
               echo "::error::That is an API/token problem, not necessarily a deploy-config one."
             fi
-            echo "::error::No READY production deployment for $SHA on:$pending"
-            echo "::error::If the API answered, check each project's Production Branch is"
-            echo "::error::'production', its Ignored Build Step still exits 1 for production, and"
-            echo "::error::vercel.json git.deploymentEnabled still sets \"production\": true."
-            echo "::error::A project that never created a deployment was given one via the API"
-            echo "::error::above; if that failed too, VERCEL_TOKEN cannot deploy and the project's"
-            echo "::error::Git integration must be checked in the dashboard."
+            echo "::error::Verification deadline reached before confirming READY for $SHA on:$pending"
+            echo "::error::Check the latest production builds on Vercel. Queued or running builds may still finish."
+            echo "::error::If no build exists, check the API response above, Git integration, Production Branch,"
+            echo "::error::Ignored Build Step and vercel.json git.deploymentEnabled."
             exit 1
           fi
           echo "verified=true" >> "$GITHUB_OUTPUT"
@@ -539,30 +552,43 @@ jobs:
 
       # AN ISSUE, NOT A RED RUN, following the pattern in
       # .github/workflows/review-lane-canary.yml: a failed scheduled workflow
-      # is a row in a tab nobody opens. Here that row means production stopped
-      # advancing, so every later nightly is a no-op too and the sites quietly
-      # age. `always()` rather than `failure()` so a job CANCELLED by
-      # `timeout-minutes` still reports, instead of hanging silently. (The
+      # is easy to miss. The ref may already have advanced when verification
+      # times out. Use always() to report cancellations as well. (The
       # concurrency group does not cancel anything — `cancel-in-progress` is
       # false, so it only queues.) Updated in place, so a week of failures is
       # one thread.
-      - name: Report a stuck production branch
+      - name: Report an unverified nightly deployment
         if: always() && job.status != 'success' && github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          body="$(printf 'The nightly Vercel deploy did not complete at %s (job status: %s).\n\nRun: %s/%s/actions/runs/%s\n\nNothing has deployed since it last succeeded, and every further nightly will behave the same way until this is resolved — the production sites are frozen at whatever `production` currently points to.\n\nUsual causes, in order:\n\n1. `main` has been red for 40 commits on its first-parent line, so no known-good commit was found. Check the `Build + WASM + Rust + Node` gate on recent commits — and that it still carries that name.\n2. Someone pushed to `production` directly, or `main` was rewritten, so `production` holds commits `main` does not. Reconcile the two branches by hand.\n3. A Vercel project no longer deploys from `production` (check its Production Branch, its Ignored Build Step, and `git.deploymentEnabled` in its vercel.json).\n4. The ref write returned HTTP 403: check that DEPLOY_PAT is configured, unexpired, organization-approved, and has Contents and Workflows write permission. GITHUB_TOKEN cannot move production across workflow-file changes.\n5. The job timed out or was cancelled.\n\nThen re-run this workflow. This issue is updated in place by each failing run, and it closes itself on the next successful run.\n' \
-            "$(date -u +%FT%TZ)" "${{ job.status }}" "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_ID}")"
+          body="$(
+            printf 'The nightly workflow could not confirm all three production deployments at %s (job status: %s).\n\nRun: %s/%s/actions/runs/%s\n\n' \
+              "$(date -u +%FT%TZ)" "${{ job.status }}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            cat <<'MESSAGE'
+          Check the failed step and the current `production` SHA first. The branch may already have advanced. Verification waits up to 25 minutes for all three Vercel projects to reach READY. A slow branch update shortens that window. Queued or running builds can finish later. Check each production deployment for that SHA before retrying.
+
+          Other possible causes:
+
+          1. `main` has been red for 40 commits on its first-parent line, so no known-good commit was found. Check the `Build + WASM + Rust + Node` gate on recent commits — and that it still carries that name.
+          2. Someone pushed to `production` directly, or `main` was rewritten, so `production` holds commits `main` does not. Reconcile the two branches by hand.
+          3. A Vercel project no longer deploys from `production` (check its Production Branch, its Ignored Build Step, and `git.deploymentEnabled` in its vercel.json).
+          4. The ref write returned HTTP 403: check that DEPLOY_PAT is configured, unexpired, organization-approved, and has Contents and Workflows write permission. GITHUB_TOKEN cannot move production across workflow-file changes.
+          5. The job timed out or was cancelled.
+
+          Once the builds finish or the failure is fixed, re-run this workflow to verify. This issue is updated in place by each failing run, and it closes itself on the next successful run.
+          MESSAGE
+          )"
           existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
             --label production-branch-stuck --limit 1 --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
             gh label create production-branch-stuck --repo "$GITHUB_REPOSITORY" \
-              --color b60205 --description "The nightly deploy cannot advance the production branch." 2>/dev/null || true
+              --color b60205 --description "The nightly workflow could not confirm all production deployments." 2>/dev/null || true
             gh issue create --repo "$GITHUB_REPOSITORY" \
-              --title "Nightly deploy cannot advance production" \
+              --title "Nightly production deployment could not be verified" \
               --label production-branch-stuck --body "$body"
           fi
 
@@ -580,5 +606,5 @@ jobs:
             --label production-branch-stuck --limit 1 --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
             gh issue close "$existing" --repo "$GITHUB_REPOSITORY" \
-              --comment "The nightly deploy advanced \`production\` again and Vercel picked it up. Closing as resolved."
+              --comment "All three Vercel projects have a READY production deployment for the verified commit. Closing as resolved."
           fi

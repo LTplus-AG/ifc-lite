@@ -21,6 +21,11 @@ use super::placement::{body_shape_rep_tier, is_drawable_rep_item, REP_TIER_SHIFT
 use super::wire::*;
 use ifc_lite_core::{is_geometry_job, IfcType};
 
+enum RepresentationList {
+    Shapes,
+    Items(u32),
+}
+
 impl UnboundedStreamScannerCore {
     #[inline(never)]
     pub(super) fn put_pair(&mut self, map: usize, vec: usize, id: u32, a: u32, b: u32) {
@@ -151,6 +156,9 @@ impl UnboundedStreamScannerCore {
         }
         if self.rec_body.is_empty() && self.rec_kind != K_SKIP_BODY && self.rec_stream_rel == 0 { return; }
 
+        if matches!(self.rec_kind, K_POINT | K_DIR | K_AXIS2D | K_AXIS3D) {
+            self.invalidate_shared_input(id, out);
+        }
         let body = self.rec_body.as_slice();
         if self.rec_ifc_type.is_subtype_of(IfcType::IfcRoot) {
             if let Some(h) = extract_guid_hash64(body) {
@@ -168,22 +176,16 @@ impl UnboundedStreamScannerCore {
             K_MAPPED_ITEM => { if let Some(rm) = parse_ref_at(body, 0) { self.m_put(M_DRAWABLE_ITEMS, id, rm); } return; }
             K_SHAPE_REP => {
                 let tier = body_shape_rep_tier(body);
-                if tier == 0 {
+                if tier == 0 && !record_truncated {
                     // An excluded representation is known, unlike a forward reference.
                     self.put_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, id, 0, 0);
                 } else {
-                    self.capture_ref_list(
-                        id, 3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS,
-                        tier << REP_TIER_SHIFT, record_truncated, out,
-                    );
+                    self.capture_ref_list(id, RepresentationList::Items(tier.max(1)), record_truncated, out);
                 }
                 return;
             }
             K_PROD_SHAPE => {
-                self.capture_ref_list(
-                    id, 2, 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS,
-                    0, record_truncated, out,
-                );
+                self.capture_ref_list(id, RepresentationList::Shapes, record_truncated, out);
                 return;
             }
             K_UNIT_ASSIGN => { out.push(COL_UNIT_ASSIGN_IDS, id); return; }
@@ -278,28 +280,21 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn capture_ref_list(
-        &mut self,
-        id: u32,
-        slot: usize,
-        limit: usize,
-        map: usize,
-        pairs: usize,
-        items: usize,
-        start_tag: u32,
-        record_truncated: bool,
-        out: &mut ChunkOutput,
-    ) {
+    fn capture_ref_list(&mut self, id: u32, list: RepresentationList, counted: bool, out: &mut ChunkOutput) {
+        let (slot, limit, map, pairs, items, tag) = match list {
+            RepresentationList::Shapes => (2, 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, 0),
+            RepresentationList::Items(tier) => (3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS,
+                V_SHAPE_REP_ITEMS, tier << REP_TIER_SHIFT),
+        };
         let mut refs = std::mem::take(self.vm(V_SCRATCH_REFS));
         parse_ref_list_at(&self.rec_body, slot, &mut refs);
-        if refs.len() > limit && !record_truncated {
-            out.truncated_record_count += 1;
-        }
-        let take = refs.len().min(limit);
-        if take > 0 {
-            let s = (self.v(items).len() as u32) | start_tag;
-            self.v_extend(items, &refs[..take]);
+        if counted || refs.len() > limit {
+            if !counted { out.truncated_record_count += 1; }
+            // Preserve the tier but never let a later product use a partial list.
+            self.put_pair(map, pairs, id, tag, INCOMPLETE_LIST);
+        } else {
+            let s = (self.v(items).len() as u32) | tag;
+            self.v_extend(items, &refs);
             self.put_pair(map, pairs, id, s, self.v(items).len() as u32);
         }
         *self.vm(V_SCRATCH_REFS) = refs;

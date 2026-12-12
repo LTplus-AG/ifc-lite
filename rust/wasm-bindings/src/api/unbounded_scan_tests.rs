@@ -132,6 +132,47 @@ fn pending_root_retries_on_axis_replacement() {
     assert_eq!(scanner.inner.promotion_visits - initial, 1);
 }
 
+// #13169: a promoted matrix depends on its axis and the axis's leaf
+// definitions. Evicting local points must not resurrect a superseded matrix.
+#[test]
+fn settled_root_recomputes_only_for_replaced_inputs() {
+    for (change, x, xx, zz) in [
+        ("#20=IFCAXIS2PLACEMENT3D(#22,#23,#24);", 7., 1., 1.),
+        ("#21=IFCCARTESIANPOINT((7.,0.,0.));", 7., 1., 1.),
+        ("#24=IFCDIRECTION((0.,1.,0.));", 1., 0., 1.),
+        ("#23=IFCDIRECTION((0.,0.,-1.));", 1., 1., -1.),
+    ] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let mut first = format!(
+            "{DIRECT_SHAPE}#10=IFCLOCALPLACEMENT($,#20);#20=IFCAXIS2PLACEMENT3D(#21,#23,#24);\
+             #21=IFCCARTESIANPOINT((1.,0.,0.));#22=IFCCARTESIANPOINT((7.,0.,0.));\
+             #23=IFCDIRECTION((0.,0.,1.));#24=IFCDIRECTION((1.,0.,0.));\
+             #50=IFCAXIS2PLACEMENT3D(#22,$,$);"
+        );
+        for id in 1000..1100 {
+            first.push_str(&format!("#{id}=IFCLOCALPLACEMENT($,#50);"));
+        }
+        let initial = scanner.process_chunk_internal(first.as_bytes(), 0, false);
+        assert_eq!(initial.col(COL_SHARED_PLACE_IDS).len(), 101);
+        let visits = scanner.inner.promotion_visits;
+        let mut next = String::from(change);
+        for id in 2000..2000 + 32_769 {
+            next.push_str(&format!("#{id}=IFCCARTESIANPOINT((0.,0.,0.));"));
+        }
+        let updated = scanner.process_chunk_internal(next.as_bytes(), first.len() as u64, false);
+        assert_eq!(updated.col(COL_SHARED_PLACE_IDS), &[10]);
+        assert_eq!(updated.shared_place_mats[0], xx);
+        assert_eq!(updated.shared_place_mats[3], x);
+        assert_eq!(updated.shared_place_mats[10], zz);
+        assert_eq!(scanner.inner.promotion_visits - visits, 1);
+        let wall = b"#30=IFCWALL($,$,$,$,$,#10,#99,$);";
+        let out = scanner.process_chunk_internal(wall, (first.len() + next.len()) as u64, true);
+        assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[0]);
+        assert_eq!(out.prod_world_xyz, [x as f32, 0., 0.]);
+        assert_eq!(out.truncated_record_count, 0);
+    }
+}
+
 // #13169: count actual work, independent of CI hardware and timing.
 #[test]
 fn one_root_per_push_only_visits_new_placements() {
@@ -295,6 +336,40 @@ fn forward_map_hints_report_loss_on_the_original_product() {
         assert_eq!(out.col(COL_PROD_IDS).len(), products);
         assert_eq!(out.col(COL_PROD_REP_MAP_IDS), vec![0; products]);
         assert_eq!(out.truncated_record_count, losses);
+    }
+}
+
+// #13169: a capped list can hide a stronger body from a later product.
+#[test]
+fn incomplete_representation_lists_remain_uncertain_across_chunks() {
+    let prefix = "#40=IFCMAPPEDITEM(#500,#2);\
+        #100=IFCSHAPEREPRESENTATION($,'Body-FallBack','MappedRepresentation',(#40));\
+        #90=IFCFACETEDBREP(#70);#91=IFCCARTESIANPOINT((1.,2.,3.));\
+        #101=IFCSHAPEREPRESENTATION($,'Body','Brep',(#90));";
+    let wall = b"#301=IFCWALL($,$,$,$,$,$,#201,$);";
+    for extra in [false, true] {
+        let mut reps = String::from(prefix);
+        let mut refs = String::from("#100");
+        for id in 2000..2031 {
+            reps.push_str(&format!("#{id}=IFCSHAPEREPRESENTATION($,'Axis','Curve2D',(#91));"));
+            refs.push_str(&format!(",#{id}"));
+        }
+        if extra { refs.push_str(",#101"); }
+        reps.push_str(&format!("#201=IFCPRODUCTDEFINITIONSHAPE($,$,({refs}));"));
+        let mut items = vec!["#91"; 64];
+        if extra { items.push("#90"); }
+        let body = format!("{prefix}#102=IFCSHAPEREPRESENTATION($,'Body','Brep',({}));\
+            #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#100,#102));", items.join(","));
+        let weak = format!("{prefix}#102=IFCSHAPEREPRESENTATION($,'Body-FallBack','Brep',({}));\
+            #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#102,#101));", items.join(","));
+        for (text, weaker) in [(reps, false), (body, false), (weak, true)] {
+            let mut scanner = UnboundedStreamScanner::new(true);
+            let first = scanner.process_chunk_internal(text.as_bytes(), 0, false);
+            assert_eq!(first.truncated_record_count, u32::from(extra));
+            let out = scanner.process_chunk_internal(wall, text.len() as u64, true);
+            assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[if extra || weaker { 0 } else { 500 }]);
+            assert_eq!(out.truncated_record_count, u32::from(extra && !weaker));
+        }
     }
 }
 
@@ -511,6 +586,29 @@ fn whole_file_requires_a_complete_terminator() {
     assert_eq!(scan("DATA;ENDSEC;", false, 1), (0, true));
     assert_eq!(scan("DATA;END-ISO-10303-21;", false, 1), (0, true));
     assert_eq!(scan("HEADER;ENDSEC;END-ISO-10303-21;", false, 1), (0, true));
+}
+
+// #13169: long strings cannot grow the streamed prefix or per-record
+// auxiliary vectors. A relationship still streams its references normally.
+#[test]
+fn streamed_relationship_repeated_long_strings_stay_bounded() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let head = b"#1=IFCRELDEFINESBYPROPERTIES('0123456789abcdefghijkl',$,(";
+    scanner.process_chunk_internal(head, 0, false);
+    let mut offset = head.len() as u64;
+    let part = format!("'{}',", "x".repeat(2100));
+    let scratch: usize = scanner.inner.vecs.iter().map(Vec::len).sum();
+    for _ in 0..64 {
+        scanner.process_chunk_internal(part.as_bytes(), offset, false);
+        offset += part.len() as u64;
+        assert!(scanner.inner.rec_body.len() <= 128);
+        assert_eq!(scanner.inner.vecs.iter().map(Vec::len).sum::<usize>(), scratch);
+    }
+    let out = scanner.process_chunk_internal(b"$),$,(#30,#31),#32);", offset, true);
+    assert_eq!(out.col(COL_GUID_IDS), &[1]);
+    assert_eq!(out.col(COL_PROP_KEYS), &[30, 31]);
+    assert_eq!(out.col(COL_PROP_VALS), &[32, 32]);
+    assert_eq!(out.truncated_record_count, 0);
 }
 
 // #13169: leading trivia must not consume a streamed relationship's GUID budget.

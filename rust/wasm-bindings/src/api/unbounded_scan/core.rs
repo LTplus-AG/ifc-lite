@@ -6,7 +6,7 @@
 //! [`super::UnboundedStreamScanner`].
 
 use super::header::Phase;
-use super::parse::{close_truncated_step_string, find_byte};
+use super::parse::{close_truncated_step_string, find_byte, K_SPATIAL_FIRST, K_SPATIAL_LAST};
 use super::section::SectionTracker;
 use super::wire::*;
 use ifc_lite_core::parser::is_step_space;
@@ -158,6 +158,7 @@ impl UnboundedStreamScannerCore {
                 continue;
             };
             self.forget_pending(id);
+            self.forget_shared_inputs(id);
             if self.insert_shared_placement(id, parent, mat) == 0
                 && self.record_omitted_shared_placement(id)
             {
@@ -200,13 +201,16 @@ impl UnboundedStreamScannerCore {
                         i += 1; continue;
                     }
                     if self.rec_active && self.rec_phase == Phase::Body {
-                        if self.rec_str_truncated && !self.rec_body_truncated && self.rec_body_cap > 0 {
-                            self.v_push(V_CLIPPED_STRINGS, self.rec_str_start as u32);
+                        if self.rec_str_truncated && !self.rec_body_truncated
+                            && self.rec_stream_rel == 0 && self.rec_body_cap > 0
+                        {
+                            if (K_SPATIAL_FIRST..=K_SPATIAL_LAST).contains(&self.rec_kind) {
+                                self.v_push(V_CLIPPED_STRINGS, self.rec_str_start as u32);
+                            }
                             close_truncated_step_string(&mut self.rec_body, self.rec_str_start);
-                            self.rec_body.push(b'\'');
-                        } else {
-                            self.append_body_byte(b'\'');
+                            self.rec_body.truncate(self.rec_body_cap);
                         }
+                        self.append_body_byte(b'\'');
                     }
                     self.in_quote = false;
                     self.rec_str_truncated = false;

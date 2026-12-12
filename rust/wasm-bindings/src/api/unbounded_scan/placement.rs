@@ -20,7 +20,7 @@ const AXIS_FLAG_PLANAR: u32 = 1;
 const AXIS_FLAG_REFUSED: u32 = 2;
 // A replacement keeps its slot reserved while its new dependencies are
 // unresolved. Slots are bounded by MAX_SHARED_PLACEMENTS (65,536).
-const STALE_SLOT: u32 = 1 << 31;
+pub(super) const STALE_SLOT: u32 = 1 << 31;
 pub(super) const REP_TIER_SHIFT: u32 = 30;
 const REP_OFFSET_MASK: u32 = (1 << REP_TIER_SHIFT) - 1;
 
@@ -230,6 +230,7 @@ impl UnboundedStreamScannerCore {
         if pending { self.forget_pending(id); }
         let shared = self.m_get(M_SHARED_PLACE, id);
         if let Some(slot) = shared {
+            self.forget_shared_inputs(id);
             self.m_put(M_SHARED_PLACE, id, slot | STALE_SLOT);
         }
         self.store_placement(id, parent, axis);
@@ -286,6 +287,7 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     fn resolve_rep_map_id(&self, prod_rep_id: u32) -> Option<u32> {
         let (rs, re) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id)?;
+        if re == INCOMPLETE_LIST { return None; }
         let reps = self.v(V_PROD_SHAPE_REPS).get(rs as usize..re as usize)?;
         let (mut best_tier, mut best_map) = (4u32, 0u32);
         let mut unknown_tier = u32::MAX;
@@ -297,6 +299,10 @@ impl UnboundedStreamScannerCore {
             };
             let tier = raw_s >> REP_TIER_SHIFT;
             if tier == 0 || tier > best_tier || (tier == best_tier && best_map != 0) { continue; }
+            if ie == INCOMPLETE_LIST {
+                unknown_tier = unknown_tier.min(tier);
+                continue;
+            }
             let is = (raw_s & REP_OFFSET_MASK) as usize;
             let items = self.v(V_SHAPE_REP_ITEMS).get(is..ie as usize)?;
             for &item in items {

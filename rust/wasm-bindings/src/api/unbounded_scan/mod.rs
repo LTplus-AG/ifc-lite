@@ -7,6 +7,7 @@
 #![cfg(any(feature = "core", not(feature = "extras")))]
 
 mod core;
+mod eviction;
 mod parse;
 mod placement;
 mod records;

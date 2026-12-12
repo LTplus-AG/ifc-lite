@@ -493,8 +493,13 @@ Free functions beside the 2D operations below: `clashIntersectionSolid(positions
 
 Use `new UnboundedStreamScanner(false)` from `@ifc-lite/wasm` to index a STEP
 file without decoding the entire file into a string. It runs in the core
-bundle without `initExtras()`. Pass `true` only when starting inside a
-`DATA;` section at a record boundary.
+bundle without `initExtras()`. In whole-file mode (`false`), `ENDSEC;`
+closes a single section. After the last data section, `finish()` expects
+the complete `END-ISO-10303-21;` marker, including its semicolon. A missing
+or partial marker sets `truncatedEof`. Pass `true` only for a fragment
+starting at a record boundary inside a data section. Fragments need no
+file terminator, but unfinished records, strings and comments still set
+`truncatedEof`.
 
 Feed consecutive byte slices to `pushChunk(bytes, offsetLo, offsetHi)`. For
 an absolute byte offset `offset` of type `bigint`, pass
@@ -502,7 +507,11 @@ an absolute byte offset `offset` of type `bigint`, pass
 Consume each result before reading more data, including the final blocks
 returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`
 on each result and `truncatedEof` at the end before treating the index as
-complete. Always call `scanner.free()` in a `finally` block.
+complete. The scanner keeps up to 16,384 pending shared placements across
+chunks, including defined placements awaiting their axes. If eviction
+discards a known axis, point or direction required by a pending placement,
+`truncatedRecordCount` reports the lost promotion. Always call
+`scanner.free()` in a `finally` block.
 
 ### ClashChunkWorker
 

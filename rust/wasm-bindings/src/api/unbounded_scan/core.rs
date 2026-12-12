@@ -165,7 +165,7 @@ impl UnboundedStreamScannerCore {
     pub fn process_chunk(&mut self, chunk: &[u8], base_off: u64, flush_eof: bool) -> ChunkOutput {
         let mut out = ChunkOutput { truncated_record_count: self.pending_truncated_count, ..ChunkOutput::default() };
         self.pending_truncated_count = 0;
-        self.clear_chunk_scratch();
+        self.clear_chunk_scratch(&mut out);
         let len = chunk.len();
         let mut i = 0usize;
         while i < len {
@@ -259,8 +259,7 @@ impl UnboundedStreamScannerCore {
             out.truncated_eof = self.rec_active
                 || self.in_quote
                 || self.in_comment
-                || (!self.started_in_data
-                    && (self.in_data || !self.section.saw_data_closed || self.section.has_pending_data()));
+                || (!self.started_in_data && (self.pending_slash || !self.section.file_complete));
             self.flush_cur_block(&mut out);
         }
         out
@@ -341,8 +340,13 @@ impl UnboundedStreamScannerCore {
     fn append_body_byte(&mut self, b: u8) { self.append_body_slice(&[b]); }
 
     #[inline(never)]
-    fn append_body_slice(&mut self, s: &[u8]) {
+    fn append_body_slice(&mut self, mut s: &[u8]) {
         if self.rec_body_cap == 0 || s.is_empty() { return; }
+        // Comments arrive as spaces. Reserve the streamed prefix for the first
+        // attribute without stripping anything inside the quoted GlobalId.
+        if self.rec_stream_rel != 0 && self.rec_body == b"(" {
+            while s.first().is_some_and(|&b| is_step_space(b)) { s = &s[1..]; }
+        }
         let rem = self.rec_body_cap.saturating_sub(self.rec_body.len());
         let take = rem.min(s.len());
         if take > 0 { self.rec_body.extend_from_slice(&s[..take]); }
@@ -370,19 +374,12 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    fn clear_chunk_scratch(&mut self) {
+    fn clear_chunk_scratch(&mut self, out: &mut ChunkOutput) {
         self.m_clear(M_CONTAIN);
         self.v_clear(V_PRODUCTS);
         self.v_clear(V_CONTAIN_IDS);
-        if self.point_slab.len() > 2 * 1024 * 1024 || self.m(M_POINT_SPANS).len() > 32_768 || self.v(V_POINT_PAIRS).len() > 65_536 {
-            self.point_slab.clear(); self.m_clear(M_POINT_SPANS); self.v_clear(V_POINT_PAIRS);
-        }
-        if self.dir_slab.len() > 256 * 1024 || self.m(M_DIR_SPANS).len() > 8_192 || self.v(V_DIR_PAIRS).len() > 16_384 {
-            self.dir_slab.clear(); self.m_clear(M_DIR_SPANS); self.v_clear(V_DIR_PAIRS);
-        }
+        self.evict_placement_scratch(out);
         for (m, v1, v2) in [
-            (M_AXES, V_AXIS_QUADS, usize::MAX),
-            (M_PLACEMENTS, V_PLACE_PAIRS, usize::MAX),
             (M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS),
             (M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS),
             (M_MAPPED_ITEMS, usize::MAX, usize::MAX),

@@ -178,7 +178,7 @@ pub(super) fn parse_ref_list_at(body: &[u8], slot: usize, out: &mut Vec<u32>) ->
     top_level_attr(body, slot).is_some_and(|slice| parse_refs_in_slice(slice, out))
 }
 
-/// Extract an unquoted ASCII slice at `slot` without allocating or STEP-decoding.
+/// Decode the STEP literal at `slot`, borrowing plain UTF-8 and defaulting to empty.
 #[inline(never)]
 pub(super) fn decoded_attr(body: &[u8], slot: usize) -> std::borrow::Cow<'_, str> {
     top_level_attr(body, slot).and_then(decode_step_literal).unwrap_or_default()

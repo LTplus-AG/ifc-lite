@@ -133,3 +133,31 @@ pub fn evaluate(request: &str) -> String {
         .unwrap_or_else(|error| json!({"error":error}))
         .to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // #13342: run the bundled definition, including its actual gapOpen expression.
+    #[test]
+    fn blocked_duct_cannot_emit_a_body() {
+        let description = run(json!({"describe": true})).unwrap();
+        let evaluate_count = |count: u32| {
+            let request = json!({
+                "type": {
+                    "path": "7123d101-382e-4867-9033-8291bf64d9a3",
+                    "attributes": {"ifcxparam::ref": description["pin"]}
+                },
+                "occurrence": {
+                    "path": "7123d101-382e-4867-9033-8291bf64d9a1",
+                    "inherits": {"ductSilencerType": "7123d101-382e-4867-9033-8291bf64d9a3"},
+                    "attributes": {(format!("{PREFIX}splitters")): count}
+                }
+            });
+            serde_json::from_str::<Json>(&evaluate(&request.to_string())).unwrap()
+        };
+        let open = evaluate_count(5);
+        assert!(open["body"]["path"].is_string(), "{open}");
+        assert_eq!(evaluate_count(10), json!({"error": "check gapOpen failed"}));
+    }
+}

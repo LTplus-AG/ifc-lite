@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 set -euo pipefail
 cd "$(dirname "$0")"
+cargo test --locked --lib
 cargo build --locked --bin product-edit
 cargo build --locked --target wasm32-unknown-unknown --lib --release
 wasm-bindgen --target web --out-dir ../../apps/viewer/src/product-engine target/wasm32-unknown-unknown/release/product_edit.wasm

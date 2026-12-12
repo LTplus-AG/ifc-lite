@@ -242,7 +242,6 @@
 # facing vote and a footprint restriction; both were measured to decline pushes
 # the pre-fix code made, and both were deleted.
      504 rust/geometry/src/router/voids/synthesis.rs
-     869 rust/geometry/src/space_dcel/mod.rs
      782 rust/geometry/src/triangulation.rs
 # -40 (C4-15, #8341): the RelVoids/RelAggregates scans fold through the shared
 # geometry kernel in void_rels.rs; 745 -> 642.

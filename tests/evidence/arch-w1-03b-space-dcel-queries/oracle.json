@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "SpacePlate::neighbor_across resolves the adjacent face across a live wall half-edge via its twin.",
+  "key": "rust/geometry/src/space_dcel/queries.rs",
+  "mutation": "tests/evidence/arch-w1-03b-space-dcel-queries/neighbor-across.oracle.patch",
+  "test": "rust/geometry/src/space_dcel/tests.rs"
+}

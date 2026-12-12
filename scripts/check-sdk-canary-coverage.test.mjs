@@ -322,6 +322,62 @@ test('a negated pull_request paths entry fails closed instead of reading as cove
   });
 });
 
+test('#13321 validate every lane glob before pruning file-specific patterns', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const excluded = '!packages/cli/package.json';
+    for (const paths of [[excluded, 'packages/cli/**'], ['packages/cli/**', excluded]]) {
+      for (const mode of ['every', 'some']) {
+        writeWorkflow(root, quantifiedWorkflow(paths, mode));
+        const { status, out } = run(root);
+        assert.equal(status, 1, out);
+        assert.match(out, /sdk_canary.*!packages\/cli\/package.json/);
+        assert.doesNotMatch(out, /at compileGlob/);
+      }
+    }
+  });
+});
+
+function quantifiedWorkflow(paths, mode) {
+  return WORKFLOW(paths)
+    .replace('    steps:', `    outputs:\n      sdk_canary: \${{ steps.filter.outputs.sdk_canary }}\n    steps:`)
+    .replace('          filters:', `          predicate-quantifier: ${mode}\n          filters:`);
+}
+
+test('#13321 only the predicate beside the active filters applies, in either key order', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const workflow = WORKFLOW(['docs/**', 'packages/cli/**']);
+    const extraStep = '      - uses: other/action@v1\n        with:\n          predicate-quantifier: every\n';
+    const beforeJob = (suffix) => workflow.replace('  sdk-canary:', suffix + '  sdk-canary:');
+    writeWorkflow(root, beforeJob(extraStep));
+    const control = run(root);
+    assert.equal(control.status, 0, control.out);
+    writeWorkflow(root, beforeJob('          "predicate-quantifier": every # all patterns\n' + extraStep));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /predicate-quantifier: every/);
+  });
+});
+
+test('#13321 every requires each pattern to cover the subtree independently', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const mixed = ['docs/**', 'packages/cli/**'];
+    const union = ['packages/cli/*', 'packages/cli/*/**'];
+    for (const [paths, mode, expected] of [
+      [mixed, 'every', 1], [mixed, 'some', 0], [union, "'every'", 1], [union, 'some', 0],
+      [['packages/cli/**'], 'every', 0], [['packages/**', 'packages/cli/**'], 'every', 0],
+      [mixed, `\${{ inputs.mode }}`, 1],
+    ]) {
+      writeWorkflow(root, quantifiedWorkflow(paths, mode));
+      const { status, out } = run(root);
+      assert.equal(status, expected, `${mode} ${paths}: ${out}`);
+      if (expected) assert.match(out, /predicate-quantifier/);
+    }
+  });
+});
+
 test('a filter that matches the package directory but no file in it fails (packages/*)', () => {
   withTree((root) => {
     writePkg(root, 'cli');

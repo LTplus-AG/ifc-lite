@@ -123,6 +123,29 @@ function coversSubtree(rel, globs, compile = globToRegExp) {
   return true;
 }
 
+// Read only siblings of the filters block in the same step's with: mapping.
+// The dependency-free block reader accepts the same literal YAML layout.
+function laneQuantifier(text) {
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => /^\s*filters:\s*\|\s*$/.test(line));
+  const indent = lines[start].search(/\S/);
+  let mode;
+  for (const direction of [-1, 1]) {
+    for (let i = start + direction; i >= 0 && i < lines.length; i += direction) {
+      const line = lines[i];
+      if (!line.trim() || line.trimStart().startsWith('#')) continue;
+      const depth = line.search(/\S/);
+      if (depth < indent) break;
+      if (depth !== indent || !/^['"]?predicate-quantifier['"]?\s*:/.test(line.trim())) continue;
+      const value = line.slice(line.indexOf(':') + 1).trim();
+      const match = value.match(/^(['"]?)(some|every)\1(?:\s+#.*)?$/);
+      if (mode || !match) fail(`${WORKFLOW}: set predicate-quantifier once to a literal some or every.`);
+      mode = match[2];
+    }
+  }
+  return mode ?? 'some';
+}
+
 function workflowPatternRemedy(pattern, error) {
   const group = pattern.match(/\[[^\]]+\]/)?.[0];
   const reason = group ? `Unsupported character class ${group}.` : error.message;
@@ -217,11 +240,13 @@ function main() {
   // The lane: the union of the `changes` filters the lane's `if:` names.
   //    A lane with no filter in its `if:` runs on every path, so nothing can be
   //    uncovered -- the same convention check-ci-path-coverage uses.
-  const job = splitJobs(text).find((j) => j.id === JOB);
+  const jobs = splitJobs(text);
+  const job = jobs.find((j) => j.id === JOB);
   if (!job) fail(`${WORKFLOW} has no \`${JOB}\` job. This gate reads that job by name; if it moved, move it here too.`);
+  const changes = jobs.find((j) => j.id === 'changes')?.text ?? '';
   let filters;
   try {
-    filters = parseFilterBlock(text);
+    filters = parseFilterBlock(changes);
   } catch (err) {
     fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
@@ -248,8 +273,18 @@ function main() {
   const gating = [gate[1].slice('needs.changes.outputs.'.length)];
   const paths = filters.get(gating[0]);
 
-  // The mechanical diff: the filter must match files in every closure package.
-  const violations = members.filter(({ rel }) => !coversSubtree(rel, paths));
+  // Even a file-specific exclusion can remove a required input under every.
+  for (const path of paths) {
+    try {
+      globToRegExp(path);
+    } catch (err) {
+      fail(`${WORKFLOW} filter ${gating[0]} cannot check ${JSON.stringify(path)}. ${err.message} Use supported positive patterns covering the entire package.`);
+    }
+  }
+  const every = laneQuantifier(changes) === 'every';
+  const violations = members.filter(({ rel }) => every
+    ? !paths.every((path) => coversSubtree(rel, [path]))
+    : !coversSubtree(rel, paths));
 
   if (violations.length > 0) {
     console.error(
@@ -260,7 +295,8 @@ function main() {
     for (const v of violations) {
       console.error(`  • ${v.name} (${v.rel}/**) can break the canary without triggering it.`);
     }
-    console.error(`\nAdd each missing directory to a filter that gates ${WORKFLOW}:${JOB}.\n`);
+    if (every) console.error('With predicate-quantifier: every, each pattern must cover every listed package. Widen each restrictive pattern.');
+    else console.error(`\nAdd each missing directory to a filter that gates ${WORKFLOW}:${JOB}.\n`);
     process.exitCode = 1;
     return;
   }

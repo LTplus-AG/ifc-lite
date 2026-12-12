@@ -46,15 +46,18 @@ export interface ShapeSignature {
  * Volume uses the signed integral Σ v0 · (v1 × v2) / 6. Its magnitude
  * measures enclosed volume for a closed, consistently wound surface. For
  * open sheets it can depend on the origin, and inconsistent winding can
- * change the result. A single mesh keeps its whole-surface integral.
+ * change the result. Two single meshes keep their whole-surface integrals.
+ * If either side has multiple inputs, both sides resolve connected shells.
  *
- * Linear except for containment among matched multipart shells (see
- * `enclosedVolume`). Computed at most once per occurrence (see `signatureOf` in
- * `duplicates.ts`), only for elements that already reached the exact-duplicate
- * gate — so a model with no coincident pairs pays nothing for it.
+ * Linear except for containment among matched shells (see `enclosedVolume`).
+ * Only measured at the exact-duplicate gate, at most once per occurrence
+ * and mode per scan (see `shapesMatch` in `duplicates.ts`).
  */
-export function shapeSignature(parts: readonly ClashElement[]): ShapeSignature {
-  if (parts.length === 1) {
+export function shapeSignature(
+  parts: readonly ClashElement[],
+  mode: 'whole' | 'shells' = parts.length === 1 ? 'whole' : 'shells',
+): ShapeSignature {
+  if (mode === 'whole' && parts.length === 1) {
     const { area, signed } = measurePart(parts[0], null);
     return { area, volume: Math.abs(signed) };
   }
@@ -310,6 +313,7 @@ function measurePart(el: ClashElement, boundary: Map<string, number> | null) {
 
 /** Two zero volume terms agree, leaving the decision to surface area. */
 function relClose(x: number, y: number): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
   const scale = Math.max(Math.abs(x), Math.abs(y));
   return Math.abs(x - y) <= SHAPE_REL_TOL * scale;
 }

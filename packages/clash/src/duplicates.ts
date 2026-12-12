@@ -12,7 +12,7 @@
  * reported, and a tessellation-invariant shape signature (surface area +
  * enclosed volume) decides only whether a reported pair is labelled an exact
  * duplicate. Triangle contact checks are confined to potential cavities
- * within one multipart signature. The broad phase is a
+ * within an occurrence when either side has multiple inputs. The broad phase is a
  * one-axis sort-and-sweep, which handles mixed-scale models correctly (no grid
  * cell size to mis-tune), so it is cheap enough to run on every load; the
  * signature is computed lazily, only for pairs that already coincide. Matching
@@ -197,7 +197,7 @@ export function findDuplicates(elements: ClashElement[], options: DuplicateOptio
   // A placement can have several material/CSG parts. Sibling placements
   // share a selection ref but have distinct keys, so each needs its own
   // signature. Keep self-exclusion at object granularity below (#13322).
-  type Occurrence = { parts: ClashElement[]; signature?: ShapeSignature };
+  type Occurrence = { parts: ClashElement[]; whole?: ShapeSignature; shells?: ShapeSignature };
   const byOccurrence = new Map<string, Occurrence>();
   const occurrences = elements.map(element => {
     const key = JSON.stringify([element.model, element.ref, element.key]);
@@ -209,10 +209,13 @@ export function findDuplicates(elements: ClashElement[], options: DuplicateOptio
     occurrence.parts.push(element);
     return occurrence;
   });
-  // Only measure occurrences that reach the exact gate, once per scan.
-  const signatureOf = (i: number): ShapeSignature => {
-    const occurrence = occurrences[i];
-    return occurrence.signature ??= shapeSignature(occurrence.parts);
+  // A single mesh can meet both single and multipart partners in one scan.
+  // Compare like with like, caching each measurement only when needed.
+  const shapesMatch = (a: Occurrence, b: Occurrence): boolean => {
+    const mode = a.parts.length === 1 && b.parts.length === 1 ? 'whole' : 'shells';
+    const left = a[mode] ??= shapeSignature(a.parts, mode);
+    const right = b[mode] ??= shapeSignature(b.parts, mode);
+    return sameShape(left, right);
   };
 
   // A key repeated inside one model across *different* elements is a defect in
@@ -269,7 +272,7 @@ export function findDuplicates(elements: ClashElement[], options: DuplicateOptio
       exact = dist <= exactTolerance;
     }
     // Only now, on a pair that already coincides, is the shape worth measuring.
-    if (exact) exact = sameShape(signatureOf(i), signatureOf(j));
+    if (exact) exact = shapesMatch(occurrences[i], occurrences[j]);
     const severity: ClashSeverity = exact ? 'major' : 'minor';
 
     const id = clashPairId(DUPLICATES_RULE.id, identity.pairKey(elA), identity.pairKey(elB));

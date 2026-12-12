@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { findDuplicates } from './duplicates.js';
+import { fromPositions } from './math/aabb.js';
 import { groupClashes } from './grouping.js';
 import { groupDuplicateSets } from './duplicate-sets.js';
 import { makeExclusionSet, qualifiedKey } from './exclude.js';
@@ -1031,6 +1032,72 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     }
   });
 
+  function packedBoxes(key: string, ref: number, boxes: Geom[]): ClashElement {
+    const vertices: number[] = [];
+    const faces: number[] = [];
+    for (const mesh of boxes) {
+      faces.push(...mesh.indices.map(i => i + vertices.length / 3));
+      vertices.push(...mesh.positions);
+    }
+    const positions = Float32Array.from(vertices);
+    return { key, ref, model: 'm', tag: 'IfcWall', positions, indices: Uint32Array.from(faces), bounds: fromPositions(positions) };
+  }
+
+  it('measures both sides by shell when only one occurrence is partitioned (#13322)', () => {
+    const wholeRef = nextRef++;
+    const copyRef = nextRef++;
+    // Seven 1 × 1 × 1/7 slabs have the same total area (18) and bounds
+    // as the three unit cubes. Their volume is 1, the false match that
+    // cancellation inside a single mixed-winding mesh would produce.
+    const slabs = [0, 3, 1, 5, 2, 4, 6].map((y, i) =>
+      boxMesh([10 + i, y / 7, 0], [11 + i, (y + 1) / 7, 1]));
+    const thin = [0, 1].map(side => packedBoxes('copy', copyRef, slabs.filter((_, i) => i % 2 === side)));
+    for (let mask = 0; mask < 8; mask++) {
+      const cubes = [10, 13, 16].map((x, i) => {
+        const mesh = boxMesh([x, 0, 0], [x + 1, 1, 1]);
+        if (mask & (1 << i)) mesh.indices.reverse();
+        return mesh;
+      });
+      const whole = packedBoxes('whole', wholeRef, cubes);
+      const ends = packedBoxes('copy', copyRef, [cubes[0], cubes[2]]);
+      const middle = packedBoxes('copy', copyRef, [cubes[1]]);
+      const baseline = findDuplicates([whole, { ...whole, ref: copyRef, key: 'copy' }]).clashes;
+      expect(baseline).toMatchObject([{ severity: 'major' }]);
+      for (const reverse of [false, true]) {
+        const scan = (...parts: ClashElement[]) =>
+          findDuplicates(reverse ? [...parts, whole] : [whole, ...parts]).clashes;
+        expect(scan(ends, middle)).toMatchObject([{ id: baseline[0].id, severity: 'major' }]);
+        expect(scan(...thin)).toMatchObject([{ id: baseline[0].id, severity: 'minor' }]);
+      }
+    }
+  });
+
+  it('keeps whole and shell measurements separate across partners in either order (#13322)', () => {
+    // Signed volumes +8, -1, +1. A whole integral gives 8, separate solids give 10.
+    const large = box('large', [10, 0, 0], 1, 12);
+    const reversed = box('right', [16, 0, 0], 0.5, 12);
+    reversed.indices.reverse();
+    const middle = box('middle', [13, 0, 0], 0.5, 12);
+    const whole = packedBoxes('whole', nextRef++, [large, reversed, middle]);
+    const ends = packedBoxes('split', nextRef++, [large, reversed]);
+    const centre = packedBoxes('split', ends.ref, [middle]);
+    const outward = packedBoxes('outward', nextRef++, [large, { ...reversed, indices: reversed.indices.slice().reverse() }, middle]);
+    const scan = (...parts: ClashElement[]) =>
+      findDuplicates(parts).clashes.map(({ id, severity }) => ({ id, severity }));
+    const singles = scan(whole, outward);
+    const mixed = scan(whole, ends, centre);
+    const uniform = scan(outward, ends, centre);
+    expect(singles).toMatchObject([{ severity: 'minor' }]);
+    expect(mixed).toMatchObject([{ severity: 'major' }]);
+    expect(uniform).toMatchObject([{ severity: 'major' }]);
+    expect(scan(centre, ends, whole)).toEqual(mixed);
+    for (const order of [[whole, outward, ends, centre], [ends, centre, whole, outward]]) {
+      const result = scan(...order);
+      expect(result).toHaveLength(3);
+      expect(result).toEqual(expect.arrayContaining([...singles, ...mixed, ...uniform]));
+    }
+  });
+
   it.each([0, 5])('separates opposite shells sharing a bottom-face input at z=%i (#13322)', z => {
     const left = box('original', [10.5, 0.5, z + 0.5], 0.5, 12);
     const right = { ...boxOf(left.key, [13.5, 0.5, z + 1], [0.5, 0.5, 1], 12), ref: left.ref };
@@ -1158,7 +1225,12 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     };
     const baseline = findDuplicates([whole, copy]).clashes;
     expect(baseline).toMatchObject([{ severity: 'major' }]);
-    expect(findDuplicates([whole, copy, extra]).clashes).toMatchObject([{ id: baseline[0].id, severity: 'minor' }]);
+    const expected = [{ id: baseline[0].id, severity: 'minor' }];
+    expect(findDuplicates([whole, copy, extra]).clashes).toMatchObject(expected);
+    // The single-input route also reaches the exact gate with supplied bounds.
+    const malformed = { ...extra, bounds: whole.bounds };
+    expect(findDuplicates([whole, malformed]).clashes).toMatchObject(expected);
+    expect(findDuplicates([malformed, whole]).clashes).toMatchObject(expected);
   });
 
   it('keeps disjoint cubes with a T-junction independent when one is reversed (#13322)', () => {

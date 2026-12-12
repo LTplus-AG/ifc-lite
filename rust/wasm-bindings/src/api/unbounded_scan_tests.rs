@@ -11,6 +11,150 @@ use super::wire::{
 };
 use super::{UnboundedStreamScanner, SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
 
+// #13169: malformed headers cannot inherit IfcRoot membership across records.
+#[test]
+fn malformed_header_does_not_inherit_guid_eligibility() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = b"#6=IFCWALL('0123456789abcdefghijkl',$,$,$,$,$,$,$);";
+    assert_eq!(scanner.process_chunk_internal(first, 0, false).col(COL_GUID_IDS), &[6]);
+    let next = b"#7=IFCFOO[('1123456789abcdefghijkl')];#8=IFCWALL('2123456789abcdefghijkl',$,$,$,$,$,$,$);";
+    let out = scanner.process_chunk_internal(next, first.len() as u64, true);
+    assert_eq!(out.col(COL_GUID_IDS), &[8]);
+}
+
+// #13169: count actual work, independent of CI hardware and timing.
+#[test]
+fn one_root_per_push_only_visits_new_placements() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let axis = b"#1=IFCCARTESIANPOINT((1.,2.,3.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);";
+    scanner.process_chunk_internal(axis, 0, false);
+    let mut offset = axis.len() as u64;
+    let count = 16_384;
+    for id in 10..10 + count {
+        let root = format!("#{id}=IFCLOCALPLACEMENT($,#2);");
+        let out = scanner.process_chunk_internal(root.as_bytes(), offset, false);
+        assert_eq!(out.col(COL_SHARED_PLACE_IDS), &[id]);
+        assert_eq!(out.truncated_record_count, 0);
+        offset += root.len() as u64;
+    }
+    let visits = scanner.inner.promotion_visits;
+    eprintln!("{count} independent roots, {visits} placement updates and promotion visits");
+    assert!((count as usize..=2 * count as usize).contains(&visits), "{visits} promotion visits");
+}
+
+#[test]
+fn pending_roots_only_retry_on_their_own_dependency() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let mut roots = String::new();
+    for id in 100..1100 {
+        roots.push_str(&format!("#{id}=IFCLOCALPLACEMENT($,#20);"));
+    }
+    scanner.process_chunk_internal(roots.as_bytes(), 0, false);
+    let mut offset = roots.len() as u64;
+    let initial = scanner.inner.promotion_visits;
+    for id in 1200..1300 {
+        let point = format!("#{id}=IFCCARTESIANPOINT((1.,2.,3.));");
+        scanner.process_chunk_internal(point.as_bytes(), offset, false);
+        offset += point.len() as u64;
+    }
+    assert_eq!(scanner.inner.promotion_visits, initial);
+    // Seeding supersedes a pending definition and must release its retry entry.
+    scanner.seed_shared_placements(&[100], &[0], &[1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.]);
+    assert_eq!(scanner.inner.m(super::wire::M_PENDING_PLACE).len(), 999);
+    let axis = b"#20=IFCAXIS2PLACEMENT3D(#21,$,$);";
+    scanner.process_chunk_internal(axis, offset, false);
+    let out = scanner.process_chunk_internal(b"#21=IFCCARTESIANPOINT((1.,2.,3.));", offset + axis.len() as u64, true);
+    assert_eq!(out.col(COL_SHARED_PLACE_IDS), (101..1100).collect::<Vec<_>>());
+    assert_eq!(out.truncated_record_count, 0);
+    assert!(scanner.inner.m(super::wire::M_PENDING_PLACE).is_empty());
+}
+
+#[test]
+fn parent_promotion_tracks_distinct_children_and_forward_retries() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let mut offset = 0;
+    for (text, expected) in [
+        ("#1=IFCLOCALPLACEMENT(#9,#20);", &[][..]),
+        ("#2=IFCLOCALPLACEMENT(#1,#20);", &[]),
+        ("#2=IFCLOCALPLACEMENT(#1,#20);#3=IFCLOCALPLACEMENT(#1,#20);", &[]),
+        ("#20=IFCAXIS2PLACEMENT3D(#21,#22,$);", &[]),
+        ("#21=IFCCARTESIANPOINT((7.,8.,9.));", &[]),
+        ("#22=IFCDIRECTION((0.,0.,1.));", &[1]),
+        ("#4=IFCLOCALPLACEMENT(#1,#20);", &[]),
+        ("#5=IFCLOCALPLACEMENT(#9,#20);#6=IFCLOCALPLACEMENT(#5,#20);", &[]),
+        ("#6=IFCLOCALPLACEMENT(#5,#20);#7=IFCLOCALPLACEMENT(#5,#20);#7=IFCLOCALPLACEMENT(#8,#20);", &[]),
+        ("#8=IFCLOCALPLACEMENT(#5,#20);", &[5]),
+    ] {
+        let out = scanner.process_chunk_internal(text.as_bytes(), offset, false);
+        assert_eq!(out.col(COL_SHARED_PLACE_IDS), expected, "{text}");
+        assert_eq!(out.truncated_record_count, 0);
+        offset += text.len() as u64;
+    }
+}
+
+const FALLBACK: &str = "#40=IFCMAPPEDITEM(#500,#2);\
+    #100=IFCSHAPEREPRESENTATION($,'Body-FallBack','MappedRepresentation',(#40));\
+    #101=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#90));\
+    #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#100));\
+    #301=IFCWALL('0123456789abcdefghijk1',$,'Body',$,$,$,#201,$);";
+
+// #13169: drawability depends on the item type even when the body budget is zero.
+#[test]
+fn skipped_body_items_still_select_drawable_representations() {
+    for (item, map) in [("IFCFACETEDBREP(#70)", 0), ("IFCPOLYLINE((#1,#2))", 500),
+                        ("IFCBSPLINECURVEWITHKNOTS(1,(#1,#2),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.)", 500)] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let text = format!("#90={item};{FALLBACK}");
+        let out = scanner.process_chunk_internal(text.as_bytes(), 0, true);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{item}");
+        assert_eq!(out.truncated_record_count, 0);
+    }
+}
+
+#[test]
+fn non_drawable_cap_reports_only_new_omissions_once() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let mut fill = String::new();
+    for id in 1000..17_384 {
+        fill.push_str(&format!("#{id}=IFCPOLYLINE((#1,#2));"));
+    }
+    let full = scanner.process_chunk_internal(fill.as_bytes(), 0, false);
+    assert_eq!(full.truncated_record_count, 0);
+    let next = format!("#1000=IFCPOLYLINE((#1,#2));#90=IFCPOLYLINE((#1,#2));{FALLBACK}");
+    let overflow = scanner.process_chunk_internal(next.as_bytes(), fill.len() as u64, false);
+    assert_eq!(overflow.col(COL_PROD_REP_MAP_IDS), &[0]);
+    assert_eq!(overflow.truncated_record_count, 1);
+    let long = format!("#91=IFCPOLYLINE({}(#1,#2));", " ".repeat(17_000));
+    let end = scanner.process_chunk_internal(long.as_bytes(), (fill.len() + next.len()) as u64, true);
+    assert_eq!(end.truncated_record_count, 1, "body and classification overflow belong to one record");
+    assert_eq!(scanner.inner.m(super::wire::M_NON_DRAWABLE).len(), 16_384);
+}
+
+// #13169: omitted spatial rows must not consume pending placement capacity.
+#[test]
+fn omitted_storeys_leave_room_for_real_roots_and_products() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let mut offset = 0;
+    for batch in 0..2 {
+        let mut rows = String::new();
+        for i in 0..16_384 {
+            let id = 1000 + batch * 16_384 + i;
+            let place = if batch == 0 { "$".to_owned() } else { format!("#{}", 50_000 + i) };
+            rows.push_str(&format!("#{id}=IFCBUILDINGSTOREY($,$,$,$,$,{place},$,$,.ELEMENT.,0.);"));
+        }
+        let out = scanner.process_chunk_internal(rows.as_bytes(), offset, false);
+        assert_eq!(out.spatial_node_kinds.len(), if batch == 0 { 16_384 } else { 0 });
+        assert_eq!(out.truncated_record_count, if batch == 0 { 0 } else { 16_384 });
+        offset += rows.len() as u64;
+    }
+    let next = b"#1=IFCCARTESIANPOINT((1.,2.,3.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);\
+                 #3=IFCLOCALPLACEMENT($,#2);#4=IFCBUILDING($,$,$,$,$,#3,#99,$,.ELEMENT.,$,$,$);";
+    let out = scanner.process_chunk_internal(next, offset, true);
+    assert_eq!(out.col(COL_SHARED_PLACE_IDS), &[3]);
+    assert_eq!(out.col(COL_PROD_IDS), &[4]);
+    assert_eq!(out.truncated_record_count, 1, "only the building summary was omitted");
+}
+
 // #13169: a defined root waiting for its axis must survive placement cache eviction.
 #[test]
 fn pending_root_survives_placement_eviction() {

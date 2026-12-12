@@ -63,8 +63,9 @@ pub(super) struct UnboundedStreamScannerCore {
     pub rel_elem_count: u32,
     pub rel_single_id: u32,
     pub rel_truncated: bool,
-    pub place_dirty: bool,
-    pub has_unresolved_promote: bool,
+    pub promotions: super::promotion::Promotions,
+    #[cfg(test)]
+    pub promotion_visits: usize,
 
     pub cur_block_active: bool,
     pub cur_block_min_id: u32,
@@ -97,7 +98,9 @@ impl UnboundedStreamScannerCore {
             rec_str_len: 0, rec_str_start: 0, rec_str_truncated: false, rec_stream_rel: 0,
             rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0, rel_cur_has_digits: false,
             rel_elem_count: 0, rel_single_id: 0, rel_truncated: false,
-            place_dirty: false, has_unresolved_promote: false,
+            promotions: Default::default(),
+            #[cfg(test)]
+            promotion_visits: 0,
             cur_block_active: false, cur_block_min_id: 0, cur_block_max_id: 0,
             cur_block_start: 0, cur_block_end: 0,
             spatial_nodes_emitted: 0, spatial_name_bytes_emitted: 0, agg_edges_emitted: 0,
@@ -153,6 +156,7 @@ impl UnboundedStreamScannerCore {
                 self.pending_truncated_count += 1;
                 continue;
             };
+            self.forget_pending(id);
             if self.insert_shared_placement(id, parent, mat) == 0
                 && self.record_omitted_shared_placement(id)
             {
@@ -329,6 +333,7 @@ impl UnboundedStreamScannerCore {
                 } else if b == b';' {
                     self.finish_record(next_abs, out);
                 } else if !is_step_space(b) && self.rec_type_len > 0 {
+                    self.rec_ifc_type = IfcType::from_str(self.rec_type_str());
                     self.rec_body_cap = 512; self.rec_phase = 3; self.append_body_byte(b);
                 } else if !is_step_space(b) { self.rec_active = false; }
             }
@@ -383,7 +388,6 @@ impl UnboundedStreamScannerCore {
             (M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS),
             (M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS),
             (M_MAPPED_ITEMS, usize::MAX, usize::MAX),
-            (M_NON_DRAWABLE, usize::MAX, usize::MAX),
         ] {
             self.maybe_clear_table(m, v1, v2);
         }

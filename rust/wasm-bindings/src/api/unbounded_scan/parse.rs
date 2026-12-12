@@ -5,6 +5,7 @@
 //! Pure STEP attribute, placement-transform, and GUID helpers for
 //! [`super::UnboundedStreamScanner`].
 
+use ifc_lite_core::hash::fnv1a64;
 use ifc_lite_core::parser::{skip_step_trivia, step_numeric_literal_len};
 use ifc_lite_core::{decode_ifc_string, IfcType};
 use ifc_lite_processing::style::default_color_for_type;
@@ -44,13 +45,6 @@ pub(super) const IDENTITY_AFFINE: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0
 /// absence from a refused/overflowing/malformed reference token.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum RefAttr { Absent, Valid(u32), Refused }
-
-#[inline(never)]
-pub(super) fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for &b in bytes { h = (h ^ u64::from(b)).wrapping_mul(0x00000100000001B3); }
-    h
-}
 
 #[inline]
 fn is_guid_char(b: u8) -> bool { b.is_ascii_alphanumeric() || b == b'_' || b == b'$' }

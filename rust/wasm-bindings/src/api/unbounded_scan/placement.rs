@@ -202,37 +202,23 @@ impl UnboundedStreamScannerCore {
         };
         let (ax, rd) = if planar { (0, opt_dir(1)) } else { (opt_dir(1), opt_dir(2)) };
         self.put_axis(id, pt, ax, rd, flags);
-        if self.has_unresolved_promote { self.place_dirty = true; }
+        self.wake_placements(id);
     }
 
     #[inline(never)]
-    pub(super) fn push_pending_spatial_place(&mut self, pid: u32, out: &mut ChunkOutput) {
-        if self.is_shared_settled(pid) || self.m_get(M_PENDING_PLACE, pid).is_some() { return; }
-        if self.m(M_PENDING_PLACE).len() < 16_384 {
-            self.m_put(M_PENDING_PLACE, pid, 1);
-        } else if self.record_omitted_shared_placement(pid) {
-            out.truncated_record_count += 1;
-        }
-    }
-
-    #[inline(never)]
-    pub(super) fn capture_local_placement(&mut self, id: u32, out: &mut ChunkOutput) {
+    pub(super) fn capture_local_placement(&mut self, id: u32, out: &mut ChunkOutput, counted: bool) {
         let body = self.rec_body.as_slice();
-        let parent = match parse_opt_ref_at(body, 0) {
-            RefAttr::Valid(p) => p,
-            RefAttr::Absent => 0,
-            RefAttr::Refused => { self.put_pair(M_PLACEMENTS, V_PLACE_PAIRS, id, 0, 0); return; }
+        let (parent, axis) = match (parse_opt_ref_at(body, 0), parse_opt_ref_at(body, 1)) {
+            (RefAttr::Valid(p), RefAttr::Valid(a)) => (p, a),
+            (RefAttr::Absent, RefAttr::Valid(a)) => (0, a),
+            _ => (0, 0),
         };
-        let rel = match parse_opt_ref_at(body, 1) {
-            RefAttr::Valid(r) => r,
-            _ => { self.put_pair(M_PLACEMENTS, V_PLACE_PAIRS, id, 0, 0); return; }
-        };
-        self.put_pair(M_PLACEMENTS, V_PLACE_PAIRS, id, parent, rel);
-        if parent == 0 {
-            self.push_pending_spatial_place(id, out);
-            self.place_dirty = true;
-        } else if self.has_unresolved_promote || self.m_get(M_SHARED_PLACE, parent).is_none() {
-            self.place_dirty = true;
+        self.store_placement(id, parent, axis);
+        // A previously missing placement or a replacement definition is ready
+        // for another attempt, even when it is not itself a root.
+        if self.m_get(M_PENDING_PLACE, id).is_some() || (parent == 0 && axis != 0) {
+            self.forget_pending(id);
+            self.queue_placement(id, 0, out, counted);
         }
     }
 
@@ -248,7 +234,7 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    fn local_affine_for_axis(&self, axis_id: u32, out: &mut [f64; 12]) -> bool {
+    pub(super) fn local_affine_for_axis(&self, axis_id: u32, out: &mut [f64; 12]) -> bool {
         if axis_id == 0 { return false; }
         let Some(slot) = self.m_get(M_AXES, axis_id) else { return false; };
         let base = (slot as usize) * 4;
@@ -311,56 +297,8 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    fn promote_shared_placements(&mut self, out: &mut ChunkOutput) {
-        self.m_clear(M_CONTAIN);
-        let n_place = self.v(V_PLACE_PAIRS).len() / 2;
-        for slot in 0..n_place {
-            if let Some(&parent) = self.v(V_PLACE_PAIRS).get(slot * 2) {
-                if parent != 0 && !self.is_shared_settled(parent) {
-                    self.inc_contain(parent, 1);
-                }
-            }
-        }
-        let mut promote = std::mem::take(self.vm(V_SCRATCH_REFS));
-        promote.clear();
-        map_keys_ge(self.m(M_PENDING_PLACE), 1, &mut promote);
-        self.m_clear(M_PENDING_PLACE);
-        map_keys_ge(self.m(M_CONTAIN), 2, &mut promote);
-        self.m_clear(M_CONTAIN);
-        sort_u32(&mut promote);
-        let mut prev_pid = 0u32;
-        let mut mat = [0.0f64; 12];
-        for &pid in &promote {
-            if pid == prev_pid { continue; }
-            prev_pid = pid;
-            if self.is_shared_settled(pid) { continue; }
-            let Some((parent, axis_id)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, pid) else {
-                self.push_pending_spatial_place(pid, out);
-                continue;
-            };
-            if !self.local_affine_for_axis(axis_id, &mut mat) {
-                self.push_pending_spatial_place(pid, out);
-                continue;
-            }
-            let res = self.insert_shared_placement(pid, parent, &mat);
-            if res == 2 {
-                out.push_cols(COL_SHARED_PLACE_IDS, &[pid, parent]);
-                extend_f64(&mut out.shared_place_mats, &mat);
-            } else if res == 0 && self.record_omitted_shared_placement(pid) {
-                out.truncated_record_count += 1;
-            }
-        }
-        promote.clear();
-        *self.vm(V_SCRATCH_REFS) = promote;
-        self.has_unresolved_promote = !self.m(M_PENDING_PLACE).is_empty();
-    }
-
-    #[inline(never)]
     pub(super) fn resolve_chunk_products(&mut self, out: &mut ChunkOutput) {
-        if self.place_dirty {
-            self.place_dirty = false;
-            self.promote_shared_placements(out);
-        }
+        self.promote_shared_placements(out);
         let mut mat = [0.0f64; 12];
         for p in self.v(V_PRODUCTS).chunks_exact(PROD_STRIDE) {
             let &[pid, rgba, place, rep, s_lo, s_hi, rlen, refused] = p else { continue; };

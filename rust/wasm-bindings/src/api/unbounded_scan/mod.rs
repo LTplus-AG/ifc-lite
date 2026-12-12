@@ -10,6 +10,7 @@ mod core;
 mod eviction;
 mod parse;
 mod placement;
+mod promotion;
 mod records;
 mod section;
 pub(crate) mod wire;
@@ -20,6 +21,57 @@ use wasm_bindgen::prelude::*;
 
 #[cfg(test)]
 pub(super) use self::parse::{SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
+
+#[wasm_bindgen(typescript_custom_section)]
+const SCAN_CHUNK_TYPES: &str = r#"
+/** Owned columns returned by UnboundedStreamScanner.pushChunk and finish. */
+export interface UnboundedScanChunk {
+    entityCount: number;
+    oversizedIdCount: number;
+    truncatedRecordCount: number;
+    truncatedEof: boolean;
+    blockMinIds: Uint32Array;
+    blockMaxIds: Uint32Array;
+    blockStartLo: Uint32Array;
+    blockStartHi: Uint32Array;
+    blockLens: Uint32Array;
+    guidHashLo: Uint32Array;
+    guidHashHi: Uint32Array;
+    guidIds: Uint32Array;
+    propKeys: Uint32Array;
+    propVals: Uint32Array;
+    typeKeys: Uint32Array;
+    typeVals: Uint32Array;
+    voidKeys: Uint32Array;
+    voidVals: Uint32Array;
+    styleKeys: Uint32Array;
+    styleVals: Uint32Array;
+    matKeys: Uint32Array;
+    matVals: Uint32Array;
+    repMapIds: Uint32Array;
+    projectIds: Uint32Array;
+    unitAssignIds: Uint32Array;
+    prodIds: Uint32Array;
+    prodRgba8: Uint32Array;
+    prodUnresolvedParent: Uint32Array;
+    prodRepMapIds: Uint32Array;
+    prodStartLo: Uint32Array;
+    prodStartHi: Uint32Array;
+    prodLens: Uint32Array;
+    sharedPlaceIds: Uint32Array;
+    sharedPlaceParents: Uint32Array;
+    spatialNodeIds: Uint32Array;
+    aggParents: Uint32Array;
+    aggChildren: Uint32Array;
+    spatialContainIds: Uint32Array;
+    spatialContainCounts: Uint32Array;
+    prodWorldXyz: Float32Array;
+    sharedPlaceMats: Float64Array;
+    spatialNodeKinds: Uint8Array;
+    spatialNodeElevations: Float64Array;
+    spatialNodeNames: string[];
+}
+"#;
 
 /// Stateful streaming STEP lexer & index extractor for unbounded IFC files.
 #[wasm_bindgen]
@@ -39,13 +91,13 @@ impl UnboundedStreamScanner {
         self.inner.seed_shared_placements(ids, parents, mats);
     }
 
-    #[wasm_bindgen(js_name = pushChunk)]
+    #[wasm_bindgen(js_name = pushChunk, unchecked_return_type = "UnboundedScanChunk")]
     pub fn push_chunk(&mut self, chunk: &[u8], offset_lo: u32, offset_hi: u32) -> JsValue {
         let base_off = u64::from(offset_lo) | (u64::from(offset_hi) << 32);
         chunk_output_to_js(&self.inner.process_chunk(chunk, base_off, false))
     }
 
-    #[wasm_bindgen(js_name = finish)]
+    #[wasm_bindgen(js_name = finish, unchecked_return_type = "UnboundedScanChunk")]
     pub fn finish(&mut self) -> JsValue {
         chunk_output_to_js(&self.inner.process_chunk(&[], 0, true))
     }

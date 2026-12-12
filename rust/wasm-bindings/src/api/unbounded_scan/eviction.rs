@@ -37,15 +37,13 @@ impl UnboundedStreamScannerCore {
             if places { keep.push((id, parent, axis)); }
         }
         for id in lost {
-            self.maps[M_PENDING_PLACE].remove(&id);
+            self.forget_pending(id);
             if self.record_omitted_shared_placement(id) { out.truncated_record_count += 1; }
         }
-        self.has_unresolved_promote = !self.m(M_PENDING_PLACE).is_empty();
         if places {
-            self.m_clear(M_PLACEMENTS);
-            self.v_clear(V_PLACE_PAIRS);
+            self.clear_local_placements();
             for (id, parent, axis) in keep {
-                self.put_pair(M_PLACEMENTS, V_PLACE_PAIRS, id, parent, axis);
+                self.store_placement(id, parent, axis);
             }
         }
         if axes {

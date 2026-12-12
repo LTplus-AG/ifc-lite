@@ -13,7 +13,7 @@ use super::parse::{
     default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at, parse_ref_at,
     parse_ref_list_at, parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_DIR,
     K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
-    K_SPATIAL_FIRST, K_SPATIAL_LAST, K_UNIT_ASSIGN, REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP,
+    K_SKIP_BODY, K_SPATIAL_FIRST, K_SPATIAL_LAST, K_UNIT_ASSIGN, REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP,
     REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
     SPATIAL_PROJECT, SPATIAL_STOREY,
 };
@@ -148,7 +148,7 @@ impl UnboundedStreamScannerCore {
         if self.cur_block_end.saturating_sub(self.cur_block_start) >= BLOCK_TARGET_BYTES {
             self.flush_cur_block(out);
         }
-        if self.rec_body.is_empty() && self.rec_stream_rel == 0 { return; }
+        if self.rec_body.is_empty() && self.rec_kind != K_SKIP_BODY && self.rec_stream_rel == 0 { return; }
 
         let body = self.rec_body.as_slice();
         if self.rec_ifc_type.is_subtype_of(IfcType::IfcRoot) {
@@ -162,7 +162,7 @@ impl UnboundedStreamScannerCore {
             K_DIR => { self.capture_slab(true, id); return; }
             K_AXIS3D => { self.capture_axis(id, false); return; }
             K_AXIS2D => { self.capture_axis(id, true); return; }
-            K_LOCAL_PLACE => { self.capture_local_placement(id, out); return; }
+            K_LOCAL_PLACE => { self.capture_local_placement(id, out, record_truncated); return; }
             K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
             K_MAPPED_ITEM => { if let Some(rm) = parse_ref_at(body, 0) { self.m_put(M_MAPPED_ITEMS, id, rm); } return; }
             K_SHAPE_REP => {
@@ -193,11 +193,15 @@ impl UnboundedStreamScannerCore {
             _ => {
                 if self.rec_ifc_type.is_subtype_of(IfcType::IfcRepresentationItem)
                     && !is_drawable_rep_item(&self.rec_ifc_type)
-                    && self.m(M_NON_DRAWABLE).len() < 16_384
                 {
-                    self.m_put(M_NON_DRAWABLE, id, 1);
+                    if self.m(M_NON_DRAWABLE).len() < 16_384 {
+                        self.m_put(M_NON_DRAWABLE, id, 1);
+                    } else if !record_truncated && self.m_get(M_NON_DRAWABLE, id).is_none() {
+                        out.truncated_record_count += 1;
+                    }
                     return;
                 }
+                if self.rec_kind == K_SKIP_BODY { return; }
             }
         }
         let body = self.rec_body.as_slice();
@@ -229,18 +233,12 @@ impl UnboundedStreamScannerCore {
             (M_POINT_SPANS, V_POINT_PAIRS, s, self.point_slab.len() as u32)
         };
         self.put_pair(map, pairs, id, s, e);
-        if self.has_unresolved_promote { self.place_dirty = true; }
+        self.wake_placements(id);
     }
 
     #[inline(never)]
     fn emit_spatial_node(&mut self, sk: u8, id: u32, record_truncated: bool, out: &mut ChunkOutput) {
         if sk == SPATIAL_PROJECT { out.push(COL_PROJECT_IDS, id); }
-        else if let Some(place_id) = parse_ref_at(&self.rec_body, 5) {
-            if !self.is_shared_settled(place_id) {
-                self.push_pending_spatial_place(place_id, out);
-                self.place_dirty = true;
-            }
-        }
         if self.spatial_nodes_emitted >= MAX_SPATIAL_NODES {
             if !record_truncated { out.truncated_record_count += 1; }
             return;
@@ -252,13 +250,19 @@ impl UnboundedStreamScannerCore {
             .filter(|s| !s.is_empty())
             .or_else(|| parse_step_string_at(body, long_slot))
             .unwrap_or_default();
-        if self.spatial_name_bytes_emitted.saturating_add(name.len()) > MAX_SPATIAL_NAME_BYTES {
+        let name_dropped = self.spatial_name_bytes_emitted.saturating_add(name.len()) > MAX_SPATIAL_NAME_BYTES;
+        if name_dropped {
             name.clear();
             if !record_truncated { out.truncated_record_count += 1; }
         } else {
             self.spatial_name_bytes_emitted += name.len();
         }
         let elevation = if sk == SPATIAL_STOREY { parse_f64_at(body, 9).unwrap_or(f64::NAN) } else { f64::NAN };
+        if sk != SPATIAL_PROJECT {
+            if let Some(place_id) = parse_ref_at(body, 5) {
+                self.queue_placement(place_id, 0, out, record_truncated || name_dropped);
+            }
+        }
         out.push(COL_SPATIAL_NODE_IDS, id);
         out.spatial_node_kinds.push(sk);
         out.spatial_node_elevations.push(elevation);

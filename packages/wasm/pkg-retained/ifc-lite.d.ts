@@ -60,6 +60,56 @@ export interface RtcFrame {
 
 
 
+/** Owned columns returned by UnboundedStreamScanner.pushChunk and finish. */
+export interface UnboundedScanChunk {
+    entityCount: number;
+    oversizedIdCount: number;
+    truncatedRecordCount: number;
+    truncatedEof: boolean;
+    blockMinIds: Uint32Array;
+    blockMaxIds: Uint32Array;
+    blockStartLo: Uint32Array;
+    blockStartHi: Uint32Array;
+    blockLens: Uint32Array;
+    guidHashLo: Uint32Array;
+    guidHashHi: Uint32Array;
+    guidIds: Uint32Array;
+    propKeys: Uint32Array;
+    propVals: Uint32Array;
+    typeKeys: Uint32Array;
+    typeVals: Uint32Array;
+    voidKeys: Uint32Array;
+    voidVals: Uint32Array;
+    styleKeys: Uint32Array;
+    styleVals: Uint32Array;
+    matKeys: Uint32Array;
+    matVals: Uint32Array;
+    repMapIds: Uint32Array;
+    projectIds: Uint32Array;
+    unitAssignIds: Uint32Array;
+    prodIds: Uint32Array;
+    prodRgba8: Uint32Array;
+    prodUnresolvedParent: Uint32Array;
+    prodRepMapIds: Uint32Array;
+    prodStartLo: Uint32Array;
+    prodStartHi: Uint32Array;
+    prodLens: Uint32Array;
+    sharedPlaceIds: Uint32Array;
+    sharedPlaceParents: Uint32Array;
+    spatialNodeIds: Uint32Array;
+    aggParents: Uint32Array;
+    aggChildren: Uint32Array;
+    spatialContainIds: Uint32Array;
+    spatialContainCounts: Uint32Array;
+    prodWorldXyz: Float32Array;
+    sharedPlaceMats: Float64Array;
+    spatialNodeKinds: Uint8Array;
+    spatialNodeElevations: Float64Array;
+    spatialNodeNames: string[];
+}
+
+
+
 export interface LandXmlTerrainOptionsJs {
     /** `YYYY-MM-DD`, the required `LandXML@date`; the caller owns the clock. */
     date: string;
@@ -2787,9 +2837,9 @@ export class SymbolicText {
 export class UnboundedStreamScanner {
     free(): void;
     [Symbol.dispose](): void;
-    finish(): any;
+    finish(): UnboundedScanChunk;
     constructor(start_in_data: boolean);
-    pushChunk(chunk: Uint8Array | number[], offset_lo: number, offset_hi: number): any;
+    pushChunk(chunk: Uint8Array | number[], offset_lo: number, offset_hi: number): UnboundedScanChunk;
     seedSharedPlacements(ids: Uint32Array | number[], parents: Uint32Array | number[], mats: Float64Array | number[]): void;
 }
 

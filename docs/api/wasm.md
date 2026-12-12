@@ -510,8 +510,26 @@ on each result and `truncatedEof` at the end before treating the index as
 complete. The scanner keeps up to 16,384 pending shared placements across
 chunks, including defined placements awaiting their axes. If eviction
 discards a known axis, point or direction required by a pending placement,
-`truncatedRecordCount` reports the lost promotion. Always call
-`scanner.free()` in a `finally` block.
+`truncatedRecordCount` reports the lost promotion. Spatial nodes omitted
+after the summary cap do not reserve placement slots. The scanner also
+reports a lost classification when it cannot index another non-drawable
+representation item. In that case a zero representation-map hint is
+inconclusive. Always call `scanner.free()` in a `finally` block.
+
+Both `pushChunk()` and `finish()` return an `UnboundedScanChunk`, exported
+by `@ifc-lite/wasm`. Each result owns its arrays. The scalar fields
+`entityCount`, `oversizedIdCount`, `truncatedRecordCount` and `truncatedEof`
+describe that result. The index columns are `Uint32Array` values, including
+paired low and high words for offsets and GUID hashes. For example,
+`(BigInt(chunk.blockStartHi[i]) << 32n) | BigInt(chunk.blockStartLo[i])`
+recovers a block's byte offset. The remaining columns use the following types.
+
+| Field | Type |
+| --- | --- |
+| `prodWorldXyz` | `Float32Array` |
+| `sharedPlaceMats`, `spatialNodeElevations` | `Float64Array` |
+| `spatialNodeKinds` | `Uint8Array` |
+| `spatialNodeNames` | `string[]` |
 
 ### ClashChunkWorker
 

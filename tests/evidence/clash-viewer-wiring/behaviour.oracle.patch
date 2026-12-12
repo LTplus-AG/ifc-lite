@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/lib/clash/clash-publish-prep.ts
++++ b/apps/viewer/src/lib/clash/clash-publish-prep.ts
+@@ -286,6 +286,7 @@
+   const { result, counts, suppressed } = await applyExclusionsAsync(raw, rules, signal);
+   const clashGroups = opts?.skipClusters ? null : await clusterClashesAsync(result, clusterEpsilon, signal);
+   const sorted = await mergeSortAsync(result.clashes, clashComparator(sortBy), signal);
++  cachePresortedClashes(result.clashes, sortBy, sorted);
+   return {
+     rawResult: raw, rulesRef: rules, clusterEpsilon,
+     clashResult: result, clashGroups, clashGroupsKind: clashGroups ? 'derived' : null,

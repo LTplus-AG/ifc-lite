@@ -15,6 +15,43 @@ import { isSceneSettled } from '@/lib/scene-settled';
 import { viewportSelection } from './heldSelection.js';
 
 let solidClash: { opacity: Map<number, number>; clash: ReadonlyMap<number, unknown>; kept: Map<number, number> | null } | null = null;
+let cachedClashSel: {
+  selectedId: number | null;
+  selectedIds: Set<number>;
+  clash: ReadonlyMap<number, readonly number[]> | null | undefined;
+  applied: ReadonlyMap<number, readonly number[]> | null;
+  result: { selectedId: number | null; selectedIds: Set<number> };
+} | null = null;
+
+/**
+ * Apply clash paint stripping against either unflushed `pendingColorUpdates`
+ * (closing the 1-frame pre-effect hydration window after `highlightAll`) or
+ * the scene's applied color overrides, memoized in O(1) across orbit frames.
+ */
+export function resolveClashSelectionForFrame(
+  base: { selectedId: number | null; selectedIds: Set<number> },
+  clash: ReadonlyMap<number, readonly number[]> | null | undefined,
+  sceneColors: ReadonlyMap<number, readonly number[]> | null,
+  pendingColors: ReadonlyMap<number, readonly number[]> | null | undefined,
+): { selectedId: number | null; selectedIds: Set<number> } {
+  const applied = pendingColors != null ? pendingColors : sceneColors;
+  if (!clash?.size || !applied?.size) {
+    cachedClashSel = null;
+    return base;
+  }
+  if (
+    cachedClashSel
+    && cachedClashSel.selectedId === base.selectedId
+    && cachedClashSel.selectedIds === base.selectedIds
+    && cachedClashSel.clash === clash
+    && cachedClashSel.applied === applied
+  ) {
+    return cachedClashSel.result;
+  }
+  const result = preserveClashPaintInSelection(base, clash, applied);
+  cachedClashSel = { selectedId: base.selectedId, selectedIds: base.selectedIds, clash, applied, result };
+  return result;
+}
 
 /**
  * The user's per-element opacity for this frame (#13179). X-Ray owns
@@ -41,12 +78,12 @@ export function viewportRenderOptions(
   renderer: Renderer, p: UseAnimationLoopParams, continuous: boolean,
   throttleMs = 0, contributionCull?: RenderOptions['contributionCull'], lod?: RenderOptions['lod'],
 ): RenderOptions {
-  const colors = renderer.getScene().getColorOverrides();
-  const selection = preserveClashPaintInSelection(
-    chartAwareRendererSelectionFromStore(p.selectedEntityIdRef.current, p.selectedEntityIdsRef.current, colors),
-    p.clashHighlightColorsRef.current, colors,
-  );
   const state = useViewerStore.getState();
+  const colors = renderer.getScene().getColorOverrides();
+  const selection = resolveClashSelectionForFrame(
+    chartAwareRendererSelectionFromStore(p.selectedEntityIdRef.current, p.selectedEntityIdsRef.current, colors),
+    p.clashHighlightColorsRef.current, colors, state.pendingColorUpdates,
+  );
   const held = isGeometryHeld(state);
   const visibleSelection = viewportSelection(state, selection.selectedId, selection.selectedIds);
   const clash = p.clashHighlightColorsRef.current;

@@ -36,6 +36,13 @@ interface PendingReq {
   reject: (err: Error) => void;
 }
 
+export class ClashWorkerUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'ClashWorkerUnavailableError';
+  }
+}
+
 export class ClashWorkerHandle {
   private worker: Worker | null = null;
   private nextId = 1;
@@ -44,7 +51,7 @@ export class ClashWorkerHandle {
   wasmMemoryBytes = WORKER_BASE_OVERHEAD_BYTES;
   prototypesLoaded = false;
 
-  async init(wasmModule: WebAssembly.Module | null, maxBvhBytes: number): Promise<void> {
+  async init(wasmModule: WebAssembly.Module | null, maxBvhBytes: number, skipWasm = false): Promise<void> {
     if (this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
 
     const spawnAndInit = async (mod: WebAssembly.Module | undefined): Promise<void> => {
@@ -72,18 +79,22 @@ export class ClashWorkerHandle {
       w.onerror = (ev) => { this.failAll(new Error(ev.message || 'Clash worker crashed')); };
       w.onmessageerror = () => { this.failAll(new Error('Clash worker message deserialization error')); };
 
-      const res = await this.send({ type: 'init', id: 0, wasmModule: mod, maxBvhBytes });
+      const res = await this.send({ type: 'init', id: 0, wasmModule: mod, maxBvhBytes, skipWasm });
       if (res.type !== 'ready') throw new Error('Unexpected worker init reply');
     };
 
-    if (wasmModule) {
+    if (wasmModule && !skipWasm) {
       try { await spawnAndInit(wasmModule); return; } catch (err) {
         if (this.disposed) throw err;
         // Handle BOTH synchronous DataCloneError on postMessage(wasmModule) AND receiver init failure.
         this.terminateOnly();
       }
     }
-    try { await spawnAndInit(undefined); } catch (err) { this.terminateOnly(); throw err; }
+    try { await spawnAndInit(undefined); } catch (err) {
+      this.terminateOnly();
+      if (this.disposed || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+      throw new ClashWorkerUnavailableError(err instanceof Error ? err.message : String(err), { cause: err });
+    }
   }
 
   send(req: ClashWorkerRequest, transfer?: Transferable[]): Promise<ClashWorkerResponse> {
@@ -149,6 +160,7 @@ export class ClashWorkerPool {
   private readonly workers: ClashWorkerHandle[] = [];
   private disposed = false;
   private reservedBytes = 0;
+  private skipWasm = false;
 
   constructor(workerCount = pickClashWorkerCount(), protoBytes = 0) {
     this.workerCount = Math.max(1, workerCount);
@@ -158,8 +170,7 @@ export class ClashWorkerPool {
     this.perWorkerBvhCapBytes = Math.max(8 * MiB, Math.min(20 * MiB, perWorkerShare));
   }
 
-  async init(signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted || this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
+  private async compileWasm(signal?: AbortSignal): Promise<void> {
     try {
       const extrasUrl = new URL('../../../../../packages/wasm/pkg-extras/ifc-lite-extras_bg.wasm', import.meta.url);
       const compileP = compileSharedWasmModule(extrasUrl.href);
@@ -179,10 +190,16 @@ export class ClashWorkerPool {
       // swallow-ok: workers fall back to async init() when shared compilation is unavailable
       this.wasmModule = null;
     }
+  }
+
+  async init(signal?: AbortSignal, opts?: { skipWasm?: boolean }): Promise<void> {
+    this.skipWasm = opts?.skipWasm ?? false;
+    if (signal?.aborted || this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
+    if (!this.skipWasm) await this.compileWasm(signal);
     if (signal?.aborted || this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
     const spawned = Array.from({ length: this.workerCount }, () => new ClashWorkerHandle());
     this.workers.push(...spawned);
-    try { await Promise.all(spawned.map((w) => w.init(this.wasmModule, this.perWorkerBvhCapBytes))); }
+    try { await Promise.all(spawned.map((w) => w.init(this.wasmModule, this.perWorkerBvhCapBytes, this.skipWasm))); }
     catch (err) { this.dispose(); throw err; }
     if (signal?.aborted || this.disposed) { this.dispose(); throw new DOMException('Clash run aborted', 'AbortError'); }
   }
@@ -200,7 +217,7 @@ export class ClashWorkerPool {
     current.dispose();
     const fresh = new ClashWorkerHandle();
     this.workers[index] = fresh;
-    await fresh.init(this.wasmModule, this.perWorkerBvhCapBytes);
+    await fresh.init(this.wasmModule, this.perWorkerBvhCapBytes, this.skipWasm);
   }
 
   canAdmit(bytes: number): boolean { return this.reservedBytes === 0 || this.reservedBytes + bytes <= this.admissionBudgetBytes; }

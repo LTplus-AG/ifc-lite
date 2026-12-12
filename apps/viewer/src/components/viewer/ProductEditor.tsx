@@ -5,6 +5,7 @@ import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId.js';
 import { coordinationComposition } from '@/services/coordination-loader.js';
 import { paths, type Side } from '@/lib/product/pair.js';
+import { installProductLayers } from '@/lib/product/install.js';
 import { files, PreviewClient, readProduct, sameStack, type Preview } from '@/lib/product/session.js';
 import { Button } from '../ui/button.js';
 import { Input } from '../ui/input.js';
@@ -148,13 +149,7 @@ export function ProductEditor() {
     setDraft(undefined);
     setBusy(true);
     try {
-      const host = coordinationComposition();
-      const outcome = revert
-        ? await host.loadFederatedIfcx(files(target), guard, undefined, false)
-        : await host.addIfcxOverlays(files(target.slice(-1)), {
-            beforePrimaryReset: guard,
-            offerRetry: false,
-          });
+      const outcome = await installProductLayers(coordinationComposition(), target, revert, guard);
       const owner = active();
       if (transaction !== token || outcome !== 'loaded' || !owner || !sameStack(readProduct(owner), target))
         throw new Error('Installation failed');

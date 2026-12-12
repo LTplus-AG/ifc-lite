@@ -138,7 +138,7 @@ function checkPrerequisites(jobs, filters, members) {
           const term = part.trim();
           if (term === 'true' || term === 'success()' || term === 'always()') return true;
           const event = term.match(/^github\.event_name\s*(==|!=)\s*'([^']+)'$/);
-          if (event) return (event[1] === '==') === (event[2] === 'pull_request');
+          if (event) return (event[1] === '==') === (event[2].toLowerCase() === 'pull_request');
           return /^needs\.changes\.outputs\.(?:batch|replay|noop|queue_push)\s*!=\s*'true'$/.test(term)
             || /^needs\.[\w-]+\.result\s*==\s*'success'$/.test(term);
         });

@@ -596,6 +596,7 @@ test('#13321 absent metadata, disabled prerequisites and indirect output reads f
       [workflow(`\${{ false }}`), /build/],
       [workflow('false'), /build/],
       [workflow(`\${{ false && true }}`), /build/],
+      [workflow("github.event_name != 'PULL_REQUEST' && needs.changes.outputs.sdk_canary == 'true'"), /build/],
       [workflow("false && needs.changes.outputs.sdk_canary == 'true'"), /build/],
       [workflow('true', '[build]'), /direct.*changes/],
     ]) {
@@ -604,7 +605,7 @@ test('#13321 absent metadata, disabled prerequisites and indirect output reads f
       assert.equal(result.status, 1, result.out);
       assert.match(result.out, reason);
     }
-    for (const cond of ['true', `\${{ true }}`]) {
+    for (const cond of ['true', "github.event_name == 'PULL_REQUEST'", `\${{ true }}`]) {
       writeWorkflow(root, workflow(cond));
       const result = run(root);
       assert.equal(result.status, 0, result.out);

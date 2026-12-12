@@ -13,7 +13,7 @@ use super::parse::{
     unquoted_attr_slice, RefAttr, IDENTITY_AFFINE,
 };
 use super::wire::*;
-use ifc_lite_core::IfcType;
+use ifc_lite_core::{slot::IfcRepresentation, IfcType};
 use ifc_lite_geometry::placement::Axis2Placement;
 
 const AXIS_FLAG_PLANAR: u32 = 1;
@@ -52,8 +52,10 @@ fn eq_ascii_lower(a: &[u8], lower: &[u8]) -> bool {
 /// `3` = `Body-FallBack` or legacy body representation.
 #[inline(never)]
 pub(super) fn body_shape_rep_tier(body: &[u8]) -> u32 {
-    let id = unquoted_attr_slice(body, 1).map(trim_step_trivia).unwrap_or(b"");
-    let raw_ty = unquoted_attr_slice(body, 2).map(trim_step_trivia).unwrap_or(b"");
+    let id = unquoted_attr_slice(body, IfcRepresentation::REPRESENTATION_IDENTIFIER.index())
+        .map(trim_step_trivia).unwrap_or(b"");
+    let raw_ty = unquoted_attr_slice(body, IfcRepresentation::REPRESENTATION_TYPE.index())
+        .map(trim_step_trivia).unwrap_or(b"");
     let eff_ty = if !raw_ty.is_empty() {
         raw_ty
     } else if eq_ascii_lower(id, b"body") || eq_ascii_lower(id, b"body-fallback") {
@@ -236,7 +238,9 @@ impl UnboundedStreamScannerCore {
         self.store_placement(id, parent, axis);
         // A previously missing placement or a replacement definition is ready
         // for another attempt, even when it is not itself a root.
-        if pending || shared.is_some() || (parent == 0 && axis != 0) {
+        if pending || shared.is_some() || self.m_get(M_OMITTED_SHARED, id).is_some()
+            || (parent == 0 && axis != 0)
+        {
             self.queue_placement(id, 0, out, counted);
         }
     }
@@ -292,6 +296,7 @@ impl UnboundedStreamScannerCore {
         let (mut best_tier, mut best_map) = (4u32, 0u32);
         let mut unknown_tier = u32::MAX;
         for &sr in reps {
+            if best_tier == 1 && best_map != 0 { break; }
             let Some((raw_s, ie)) = self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr) else {
                 // Even an already known fallback could be superseded by a Body.
                 unknown_tier = 1;
@@ -315,9 +320,9 @@ impl UnboundedStreamScannerCore {
                 }
             }
         }
-        // Any known map in the winning tier is a usable hint. Missing items
-        // in a weaker tier cannot change a direct body's selection.
-        if unknown_tier < best_tier || (unknown_tier == best_tier && best_map == 0) {
+        // A map locks its tier in document order. Only earlier unknowns
+        // in that tier, or unknowns in a stronger tier, can displace it.
+        if unknown_tier <= best_tier {
             None
         } else {
             Some(best_map)
@@ -334,7 +339,8 @@ impl UnboundedStreamScannerCore {
 
     #[inline(never)]
     pub(super) fn is_shared_settled(&self, pid: u32) -> bool {
-        self.shared_slot(pid).is_some() || self.m_get(M_OMITTED_SHARED, pid).is_some()
+        // An omission deduplicates loss reports, never a retry of a definition.
+        self.shared_slot(pid).is_some()
     }
 
     #[inline(never)]

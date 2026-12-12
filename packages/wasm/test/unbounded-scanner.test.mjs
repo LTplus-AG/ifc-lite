@@ -59,6 +59,33 @@ async function loadScanner() {
 }
 
 describe('@ifc-lite/wasm UnboundedStreamScanner', () => {
+  // #13169 r4897731774: fail before consuming a pending record or its block.
+  it('rejects an overflowing exclusive end and accepts a retry ending at u64::MAX', async (t) => {
+    if (!existsSync(wasmPath) || !existsSync(wasmJsPath)) {
+      t.skip('wasm bundle not built — run `bash scripts/build-wasm.sh` first');
+      return;
+    }
+    const { UnboundedStreamScanner } = await loadScanner();
+    const scanner = new UnboundedStreamScanner(true);
+    try {
+      const bytes = new TextEncoder().encode('#1=IFCCARTESIANPOINT((1.,2.,3.));');
+      const max = (1n << 64n) - 1n;
+      const start = max - BigInt(bytes.length);
+      const push = (piece, offset) => scanner.pushChunk(piece, Number(offset & 0xffffffffn), Number(offset >> 32n));
+      assert.throws(() => push(bytes, start + 1n), /STEP chunk end exceeds u64/);
+      assert.equal(push(bytes.subarray(0, 4), start).entityCount, 0);
+      assert.throws(() => push(bytes.subarray(4), start + 5n), /STEP chunk end exceeds u64/);
+      assert.equal(push(bytes.subarray(4), start + 4n).entityCount, 1);
+      const tail = scanner.finish();
+      assert.equal(tail.truncatedEof, false);
+      assert.deepEqual([...tail.blockMinIds], [1]);
+      assert.deepEqual([...tail.blockLens], [bytes.length]);
+      assert.equal((BigInt(tail.blockStartHi[0]) << 32n) | BigInt(tail.blockStartLo[0]), start);
+    } finally {
+      scanner.free();
+    }
+  });
+
   it('streams chunks with 64-bit offsets, spatial hierarchy, and exact JS marshalling', async (t) => {
     if (!existsSync(wasmPath) || !existsSync(wasmJsPath)) {
       t.skip('wasm bundle not built — run `bash scripts/build-wasm.sh` first');
@@ -123,7 +150,7 @@ describe('@ifc-lite/wasm UnboundedStreamScanner', () => {
       assert.equal(containCounts.get(8), 1);
       assert.deepEqual(prodIds, [30]);
       assert.deepEqual(prodRepMaps, [20]);
-      assert.ok(blocks.length >= 1 && blocks[0].start > 55_000_000_000n);
+      assert.equal(blocks[0].start, base64 + BigInt(SAMPLE_IFC.indexOf('#1=IFCPROJECT')));
     } finally {
       scanner.free();
     }

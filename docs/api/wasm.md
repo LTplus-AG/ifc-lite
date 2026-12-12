@@ -506,6 +506,11 @@ file terminator, but unfinished records, strings and comments still set
 Feed consecutive byte slices to `pushChunk(bytes, offsetLo, offsetHi)`. For
 an absolute byte offset `offset` of type `bigint`, pass
 `Number(offset & 0xffffffffn)` and `Number(offset >> 32n)`, in that order.
+If the exclusive end (`offset + BigInt(bytes.length)`) exceeds `2^64 - 1`,
+`pushChunk` throws before consuming any bytes or changing scanner state.
+A chunk ending exactly at that limit is valid. The scanner hashes the
+STEP-decoded `GlobalId` so equivalent spellings produce the same hash.
+
 Consume each result before reading more data, including the final blocks
 returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`
 on each result and `truncatedEof` at the end before treating the index as
@@ -524,6 +529,9 @@ emits one row in the chunk that completes it. The scanner resolves
 A known direct body can legitimately have a zero hint. If a
 missing shape, representation or item could change the selection, the
 scanner emits zero and counts that product in `truncatedRecordCount`.
+This includes an unknown earlier item in the same tier. An invalid
+reference in a representation list counts once for the incomplete list
+and again for each product whose selection it could change.
 Later chunks do not replay the row. The count is an aggregate for the
 chunk and does not identify individual rows. Treat zero hints in a chunk
 with a nonzero count as inconclusive.

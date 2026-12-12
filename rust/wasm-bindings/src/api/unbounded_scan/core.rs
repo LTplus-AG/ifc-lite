@@ -38,6 +38,7 @@ pub(super) struct UnboundedStreamScannerCore {
     pub pending_slash: bool,
     pub pending_star: bool,
     pub pending_quote_close: bool,
+    quote_tail: [u8; 3],
     pub section: SectionTracker,
 
     pub rec_active: bool,
@@ -91,7 +92,8 @@ impl UnboundedStreamScannerCore {
         Box::new(Self {
             started_in_data: start_in_data, in_data: start_in_data,
             in_quote: false, in_comment: false, pending_slash: false,
-            pending_star: false, pending_quote_close: false, section: SectionTracker::default(),
+            pending_star: false, pending_quote_close: false, quote_tail: [0; 3],
+            section: SectionTracker::default(),
             rec_active: false, rec_phase: Phase::Id, rec_start: 0, rec_id: 0,
             rec_id_has_digits: false, rec_type: TypeBuf::default(),
             rec_type_len: 0, rec_ifc_type: IfcType::IfcCartesianPoint, rec_kind: 0,
@@ -174,8 +176,17 @@ impl UnboundedStreamScannerCore {
         }
     }
 
+    // Retain only the possible \S\ prefix across pushes, even outside records
+    // and after a bounded string capture has stopped accepting bytes.
+    fn remember_quote_tail(&mut self, bytes: &[u8]) {
+        let n = bytes.len().min(3);
+        self.quote_tail.rotate_left(n);
+        self.quote_tail[3 - n..].copy_from_slice(&bytes[bytes.len() - n..]);
+    }
+
     #[inline(never)]
-    pub fn process_chunk(&mut self, chunk: &[u8], base_off: u64, flush_eof: bool) -> ChunkOutput {
+    pub fn process_chunk(&mut self, chunk: &[u8], base_off: u64, flush_eof: bool) -> Result<ChunkOutput, &'static str> {
+        base_off.checked_add(chunk.len() as u64).ok_or("STEP chunk end exceeds u64")?;
         let mut out = ChunkOutput { truncated_record_count: self.pending_truncated_count, ..ChunkOutput::default() };
         self.pending_truncated_count = 0;
         self.clear_chunk_scratch(&mut out);
@@ -226,9 +237,16 @@ impl UnboundedStreamScannerCore {
                 let start = i;
                 if let Some(rel) = find_byte(&chunk[i..], b'\'') {
                     let hit = i + rel;
-                    if self.rec_active && self.rec_phase == Phase::Body { self.append_string_slice(&chunk[start..hit]); }
-                    i = hit + 1; self.pending_quote_close = true;
+                    self.remember_quote_tail(&chunk[start..hit]);
+                    let operand = ifc_lite_core::step_encoding::is_page_quote_operand(&self.quote_tail, 3);
+                    self.quote_tail = [0; 3];
+                    if self.rec_active && self.rec_phase == Phase::Body {
+                        self.append_string_slice(&chunk[start..hit + usize::from(operand)]);
+                    }
+                    i = hit + 1;
+                    self.pending_quote_close = !operand;
                 } else {
+                    self.remember_quote_tail(&chunk[start..]);
                     if self.rec_active && self.rec_phase == Phase::Body { self.append_string_slice(&chunk[start..len]); }
                     break;
                 }
@@ -284,7 +302,7 @@ impl UnboundedStreamScannerCore {
                 || (!self.started_in_data && (self.pending_slash || !self.section.file_complete));
             self.flush_cur_block(&mut out);
         }
-        out
+        Ok(out)
     }
 
     #[inline(never)]

@@ -93,14 +93,15 @@ impl UnboundedStreamScanner {
     }
 
     #[wasm_bindgen(js_name = pushChunk, unchecked_return_type = "UnboundedScanChunk")]
-    pub fn push_chunk(&mut self, chunk: &[u8], offset_lo: u32, offset_hi: u32) -> JsValue {
+    pub fn push_chunk(&mut self, chunk: &[u8], offset_lo: u32, offset_hi: u32) -> Result<JsValue, JsError> {
         let base_off = u64::from(offset_lo) | (u64::from(offset_hi) << 32);
-        chunk_output_to_js(&self.inner.process_chunk(chunk, base_off, false))
+        let output = self.inner.process_chunk(chunk, base_off, false).map_err(JsError::new)?;
+        Ok(chunk_output_to_js(&output))
     }
 
     #[wasm_bindgen(js_name = finish, unchecked_return_type = "UnboundedScanChunk")]
     pub fn finish(&mut self) -> JsValue {
-        chunk_output_to_js(&self.inner.process_chunk(&[], 0, true))
+        chunk_output_to_js(&self.inner.process_chunk(&[], 0, true).expect("empty span fits u64"))
     }
 }
 
@@ -112,7 +113,7 @@ impl UnboundedStreamScanner {
         base_off: u64,
         flush_eof: bool,
     ) -> ChunkOutput {
-        self.inner.process_chunk(chunk, base_off, flush_eof)
+        self.inner.process_chunk(chunk, base_off, flush_eof).expect("valid test span")
     }
 
     #[cfg(test)]

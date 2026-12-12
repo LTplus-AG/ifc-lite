@@ -164,6 +164,7 @@ impl UnboundedStreamScannerCore {
             }
             let res = self.insert_shared_placement(pid, parent, &mat);
             if res == 2 {
+                self.maps[M_OMITTED_SHARED].remove(&pid);
                 self.remember_shared_inputs(pid, axis);
                 out.push_cols(COL_SHARED_PLACE_IDS, &[pid, parent]);
                 extend_f64(&mut out.shared_place_mats, &mat);

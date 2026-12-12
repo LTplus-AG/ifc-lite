@@ -6,8 +6,9 @@
 //! [`super::UnboundedStreamScanner`].
 
 use ifc_lite_core::hash::fnv1a64;
-use ifc_lite_core::parser::{skip_step_trivia, step_numeric_literal_len};
-use ifc_lite_core::{decode_ifc_string, IfcType};
+use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber};
+use ifc_lite_core::step_encoding::{decode_step_literal, step_string_literal_end};
+use ifc_lite_core::IfcType;
 use ifc_lite_processing::style::default_color_for_type;
 
 pub(super) const REL_PROPS: u8 = 1;
@@ -65,26 +66,15 @@ pub(super) fn extract_guid_hash64(body: &[u8]) -> Option<u64> {
     let open = find_byte(body, b'(')?;
     let i = skip_trivia(body, open + 1)?;
     if body.get(i) != Some(&b'\'') { return None; }
-    let start = i + 1;
-    let end = start + 22;
-    if end >= body.len() || body[end] != b'\'' { return None; }
-    if body.get(end + 1) == Some(&b'\'') { return None; }
-    let slice = &body[start..end];
-    if !slice.iter().all(|&b| is_guid_char(b)) { return None; }
-    Some(fnv1a64(slice))
+    let end = step_string_literal_end(body, i)?;
+    let decoded = decode_step_literal(&body[i..end])?;
+    let guid = decoded.as_bytes();
+    (guid.len() == 22 && guid.iter().copied().all(is_guid_char)).then(|| fnv1a64(guid))
 }
 
-/// Advance past a STEP single-quoted string starting at `i` (returns index after closing `'`, or `s.len()`).
 #[inline(never)]
 fn skip_step_quote(s: &[u8], start: usize) -> usize {
-    let mut i = start + 1;
-    while let Some(&b) = s.get(i) {
-        i += 1;
-        if b == b'\'' {
-            if s.get(i) == Some(&b'\'') { i += 1; } else { break; }
-        }
-    }
-    i
+    step_string_literal_end(s, start).unwrap_or(s.len())
 }
 
 /// Strip leading and trailing STEP whitespace and `/* ... */` comments without
@@ -165,7 +155,8 @@ pub(super) fn parse_ref_at(body: &[u8], slot: usize) -> Option<u32> {
 /// Extract all valid `u32` `#id` references from a list attribute `(#1, #2, ...)` or single `#1`,
 /// skipping STEP `/* ... */` comments and `'...'` string literals.
 #[inline(never)]
-pub(super) fn parse_refs_in_slice(slice: &[u8], out: &mut Vec<u32>) {
+fn parse_refs_in_slice(slice: &[u8], out: &mut Vec<u32>) -> bool {
+    let mut refused = false;
     let mut i = 0usize;
     while let Some(next) = skip_trivia(slice, i) {
         i = next;
@@ -173,16 +164,18 @@ pub(super) fn parse_refs_in_slice(slice: &[u8], out: &mut Vec<u32>) {
         if b == b'\'' { i = skip_step_quote(slice, i); }
         else if b == b'#' {
             let (id, next_i) = parse_hash_digits(slice, i + 1);
-            if let Some(v) = id { super::wire::push_u32(out, v); }
+            if let Some(v) = id { super::wire::push_u32(out, v); } else { refused = true; }
             i = next_i;
         } else { i += 1; }
     }
+    refused
 }
 
+/// True if at least one reference was refused, so the list is incomplete.
 #[inline(never)]
-pub(super) fn parse_ref_list_at(body: &[u8], slot: usize, out: &mut Vec<u32>) {
+pub(super) fn parse_ref_list_at(body: &[u8], slot: usize, out: &mut Vec<u32>) -> bool {
     out.clear();
-    if let Some(slice) = top_level_attr(body, slot) { parse_refs_in_slice(slice, out); }
+    top_level_attr(body, slot).is_some_and(|slice| parse_refs_in_slice(slice, out))
 }
 
 /// Extract an unquoted ASCII slice at `slot` without allocating or STEP-decoding.
@@ -261,46 +254,27 @@ pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) 
 /// and indicate whether the selected string lost any bytes during capture or decoding.
 #[inline(never)]
 pub(super) fn parse_step_string_at(body: &[u8], slot: usize, clipped: &[u32]) -> Option<(String, bool)> {
-    let inner = unquoted_attr_slice(body, slot)?;
-    let mut raw = Vec::new();
-    let mut i = 0;
-    while let Some(&b) = inner.get(i) {
-        if raw.len() >= 2064 { break; }
-        i += if b == b'\'' && inner.get(i + 1) == Some(&b'\'') { 2 } else { 1 };
-        raw.push(b);
-    }
-    let mut decoded = decode_ifc_string(&String::from_utf8_lossy(&raw)).into_owned();
+    let literal = top_level_attr(body, slot)?;
+    let mut decoded = decode_step_literal(literal)?.into_owned();
     let mut end = decoded.len().min(256);
     while end > 0 && !decoded.is_char_boundary(end) { end -= 1; }
     // Lexer offsets point just past opening quotes. Only a clipped selected
     // attribute matters, not a long Description or an unused LongName.
-    let lost = end < decoded.len() || i < inner.len() || clipped.iter().any(|&start| {
-        body.get(start as usize..).is_some_and(|s| s.as_ptr() == inner.as_ptr())
+    let lost = end < decoded.len() || clipped.iter().any(|&start| {
+        body.get(start as usize..).is_some_and(|s| s.as_ptr() == literal[1..].as_ptr())
     });
     decoded.truncate(end);
     Some((decoded, lost))
 }
 
 #[inline(never)]
-fn parse_step_i64(lit: &[u8]) -> Option<i64> {
-    let (&first, rest) = lit.split_first()?;
-    let (neg, digits) = if first == b'-' { (true, rest) } else if first == b'+' { (false, rest) } else { (false, lit) };
-    let mut val: i64 = 0;
-    for &d in digits { val = val.checked_mul(10)?.checked_sub(i64::from(d - b'0'))?; }
-    if neg { Some(val) } else { val.checked_neg() }
-}
-
-#[inline(never)]
 fn step_coord(bytes: &[u8], i: usize) -> Option<(f64, usize)> {
     let start = skip_trivia(bytes, i)?;
-    let len = step_numeric_literal_len(bytes.get(start..)?)?;
-    let lit = bytes.get(start..start + len)?;
-    let is_real = find_byte(lit, b'.').is_some() || find_byte(lit, b'e').is_some() || find_byte(lit, b'E').is_some();
-    let val = if is_real {
-        let v: f64 = core::str::from_utf8(lit).ok()?.parse().ok()?;
-        v.is_finite().then_some(v)?
-    } else {
-        parse_step_i64(lit)? as f64
+    let (number, len) = read_step_number(bytes.get(start..)?)?;
+    let val = match number {
+        StepNumber::Integer(value) => value as f64,
+        StepNumber::Real(value) => value,
+        StepNumber::Unrepresentable(_) => return None,
     };
     Some((val, skip_trivia(bytes, start + len)?))
 }

@@ -19,7 +19,7 @@ use super::parse::{
 };
 use super::placement::{body_shape_rep_tier, is_drawable_rep_item, REP_TIER_SHIFT};
 use super::wire::*;
-use ifc_lite_core::{is_geometry_job, IfcType};
+use ifc_lite_core::{is_geometry_job, slot, IfcType};
 
 enum RepresentationList {
     Shapes,
@@ -173,7 +173,12 @@ impl UnboundedStreamScannerCore {
             K_AXIS2D => { self.capture_axis(id, true); return; }
             K_LOCAL_PLACE => { self.capture_local_placement(id, out, record_truncated); return; }
             K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
-            K_MAPPED_ITEM => { if let Some(rm) = parse_ref_at(body, 0) { self.m_put(M_DRAWABLE_ITEMS, id, rm); } return; }
+            K_MAPPED_ITEM => {
+                if let Some(rm) = parse_ref_at(body, slot::IfcMappedItem::MAPPING_SOURCE.index()) {
+                    self.m_put(M_DRAWABLE_ITEMS, id, rm);
+                }
+                return;
+            }
             K_SHAPE_REP => {
                 let tier = body_shape_rep_tier(body);
                 if tier == 0 && !record_truncated {
@@ -213,8 +218,8 @@ impl UnboundedStreamScannerCore {
         }
         let body = self.rec_body.as_slice();
         if is_geometry_job(self.rec_type_str(), body) {
-            if let Some(rep_id) = parse_ref_at(body, 6) {
-                let (place_id, refused) = match parse_opt_ref_at(body, 5) {
+            if let Some(rep_id) = parse_ref_at(body, slot::IfcProduct::REPRESENTATION.index()) {
+                let (place_id, refused) = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
                     RefAttr::Valid(p) => (p, 0u32),
                     RefAttr::Absent => (0u32, 0u32),
                     RefAttr::Refused => (0u32, 1u32),
@@ -269,7 +274,7 @@ impl UnboundedStreamScannerCore {
         if name_loss && !record_truncated { out.truncated_record_count += 1; }
         let elevation = if sk == SPATIAL_STOREY { parse_f64_at(body, 9).unwrap_or(f64::NAN) } else { f64::NAN };
         if sk != SPATIAL_PROJECT {
-            if let Some(place_id) = parse_ref_at(body, 5) {
+            if let Some(place_id) = parse_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
                 self.queue_placement(place_id, 0, out, record_truncated || name_loss);
             }
         }
@@ -282,13 +287,17 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     fn capture_ref_list(&mut self, id: u32, list: RepresentationList, counted: bool, out: &mut ChunkOutput) {
         let (slot, limit, map, pairs, items, tag) = match list {
-            RepresentationList::Shapes => (2, 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, 0),
-            RepresentationList::Items(tier) => (3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS,
+            RepresentationList::Shapes => (slot::IfcProductDefinitionShape::REPRESENTATIONS.index(),
+                32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, 0),
+            RepresentationList::Items(tier) => (slot::IfcRepresentation::ITEMS.index(),
+                64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS,
                 V_SHAPE_REP_ITEMS, tier << REP_TIER_SHIFT),
         };
         let mut refs = std::mem::take(self.vm(V_SCRATCH_REFS));
-        parse_ref_list_at(&self.rec_body, slot, &mut refs);
-        if counted || refs.len() > limit {
+        // DecodedEntity's shallow ID iterators skip refused members. The
+        // streaming hint must retain that uncertainty until product emission.
+        let refused = parse_ref_list_at(&self.rec_body, slot, &mut refs);
+        if counted || refused || refs.len() > limit {
             if !counted { out.truncated_record_count += 1; }
             // Preserve the tier but never let a later product use a partial list.
             self.put_pair(map, pairs, id, tag, INCOMPLETE_LIST);

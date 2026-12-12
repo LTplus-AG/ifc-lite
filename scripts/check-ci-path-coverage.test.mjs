@@ -886,3 +886,34 @@ test('#13321 the shared audit rejects hidden changes outputs but allows unrelate
   assert.throws(() => gatingFilters("    if: needs.changes.outputs['typo']", 'example', filters), /dotted access/);
   assert.equal(gatingFilters("    if: needs['build'].result == 'success'", 'example', filters), null);
 });
+
+test('#13321 metadata must be declared by changes before it can be ignored', () => {
+  const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS)
+    .replace("needs.changes.outputs.frontend == 'true'", 'needs.changes.outputs.lane');
+  withTree({ workflow }, root => {
+    const result = run(root);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /lane/);
+  });
+  withTree({ workflow: workflow.replace('  changes:', '  changes:\n    outputs: {lane: full}') }, root => {
+    const result = run(root);
+    assert.equal(result.status, 0, result.out);
+  });
+});
+
+test('#13321 CI mirror and stale-base audit cannot drop bracket filters from an OR', async () => {
+  const { readFilterGlobs } = await import('./ci-base-stale.mjs');
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const workflow = condition => WORKFLOW("            frontend:\n              - 'packages/**'\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace('  gated:', '  perf-ratchet:').replace("needs.changes.outputs.frontend == 'true'", condition)
+    + "  native-instructions:\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  for (const suffix of ['', " || needs.changes.outputs.rust == 'true'"]) {
+    const hidden = workflow("needs.changes.outputs['frontend'] == 'true'" + suffix);
+    assert.throws(() => readFilterGlobs(hidden), /dotted access/);
+    assert.throws(() => ciJobSkipReason(hidden, 'perf-ratchet', ['docs/x']), /dotted access/);
+    const dotted = workflow("needs['build'].result == 'success' && needs.changes.outputs.frontend == 'true'" + suffix);
+    assert.ok(readFilterGlobs(dotted).perfGlobs.includes('packages/**'));
+    assert.equal(ciJobSkipReason(dotted, 'perf-ratchet', ['packages/a']), null);
+    assert.match(ciJobSkipReason(dotted, 'perf-ratchet', ['docs/x']), /no changed path/);
+  }
+});

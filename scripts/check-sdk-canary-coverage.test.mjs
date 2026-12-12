@@ -65,6 +65,7 @@ ${trigger}
 
 jobs:
   changes:
+    outputs: {noop: 'false', replay: 'false', replay_run: '', replay_queue: 'false', batch: 'false', queue_push: 'false'}
     runs-on: ubuntu-latest
     steps:
       - uses: dorny/paths-filter@v4
@@ -553,5 +554,33 @@ test('#13321 every declared prerequisite must cover the canary closure', () => {
     assert.equal(covered.status, 0, covered.out);
     writeWorkflow(root, workflow(`${docs} && ${broad}`, '', 'build'));
     assert.equal(run(root).status, 1);
+  });
+});
+
+test('#13321 absent metadata, disabled prerequisites and indirect output reads fail closed', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    const workflow = (condition, needs = '[changes, build]') => base.replace('  sdk-canary:', `  build:
+    needs: changes
+    if: ${condition}
+    runs-on: ubuntu-latest
+  sdk-canary:`).replace('needs: [changes]', 'needs: ' + needs);
+    for (const [text, reason] of [
+      [base.replace("needs.changes.outputs.sdk_canary == 'true'", 'needs.changes.outputs.lane'), /lane/],
+      [workflow(`\${{ false }}`), /build/],
+      [workflow('false'), /build/],
+      [workflow('true', '[build]'), /direct.*changes/],
+    ]) {
+      writeWorkflow(root, text);
+      const result = run(root);
+      assert.equal(result.status, 1, result.out);
+      assert.match(result.out, reason);
+    }
+    for (const cond of ['true', `\${{ true }}`]) {
+      writeWorkflow(root, workflow(cond));
+      const result = run(root);
+      assert.equal(result.status, 0, result.out);
+    }
   });
 });

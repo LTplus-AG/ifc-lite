@@ -160,9 +160,11 @@ function isPathFilterOutput(name, filters) {
   return filters?.has(name) || (!NON_FILTER_OUTPUTS.has(name) && (!filters || !JOB_METADATA.has(name)));
 }
 
+const OUTPUT_REFERENCE = /\bneeds\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/gi;
+
 export class PathConditionError extends Error {}
 
-export function checkedCondition(condition, id) {
+export function checkedCondition(condition, id, filters, jobs) {
   // Literal access to unrelated jobs is equivalent to a dotted dependency.
   const cond = condition.replace(
     /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
@@ -173,11 +175,23 @@ export function checkedCondition(condition, id) {
   if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
     throw new PathConditionError(`${id}'s if: must use dotted access to changes outputs; got: ${cond}`);
   }
+  if (jobs) {
+    const outputs = jobs.changes?.outputs ?? {};
+    const needs = [jobs[id]?.needs ?? []].flat();
+    for (const [, name] of cond.matchAll(OUTPUT_REFERENCE)) {
+      if (!needs.includes('changes')) {
+        throw new PathConditionError(`${id} reads changes outputs without a direct dependency on changes`);
+      }
+      if (!isPathFilterOutput(name, filters) && !Object.hasOwn(outputs, name)) {
+        throw new PathConditionError(`${id} reads undeclared changes output ${name}`);
+      }
+    }
+  }
   return cond;
 }
 
 export function referencedFilters(condition, filters) {
-  const names = [...condition.matchAll(/\bneeds\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/gi)].map(m => m[1]);
+  const names = [...condition.matchAll(OUTPUT_REFERENCE)].map(m => m[1]);
   return names.filter(name => isPathFilterOutput(name, filters));
 }
 
@@ -189,10 +203,10 @@ export function referencedFilters(condition, filters) {
  * job run LESS often and so cannot add coverage. Returns `null` for a job with
  * no filter reference at all -- that job always runs, which is full coverage.
  */
-export function gatingFilters(jobText, jobId, filters) {
+export function gatingFilters(jobText, jobId, filters, jobs) {
   const raw = jobCondition(jobText, jobId);
   if (raw === null) return null;
-  const expr = filters ? checkedCondition(raw, jobId) : raw;
+  const expr = checkedCondition(raw, jobId, filters, jobs);
   if (filters) {
     const unknown = referencedFilters(expr, filters).filter(name => !filters.has(name));
     if (unknown.length) throw new Error(`job ${jobId} gates on unknown filter(s) ${unknown.join(', ')}`);

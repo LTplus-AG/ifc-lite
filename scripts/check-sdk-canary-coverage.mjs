@@ -110,8 +110,7 @@ function coversSubtree(rel, globs) {
 // Dependencies must run on the same package edits, even when the canary
 // never reads their result. Each AND clause must cover every package; a
 // parenthesized OR of positive path filters may cover them together.
-function checkPrerequisites(text, filters, members) {
-  const jobs = parse(text).jobs;
+function checkPrerequisites(jobs, filters, members) {
   const seen = new Set();
   const pending = [JOB];
   while (pending.length) {
@@ -120,10 +119,13 @@ function checkPrerequisites(text, filters, members) {
     seen.add(id);
     const job = jobs[id];
     if (!job) fail(`${JOB} requires missing job ${id}`);
-    const needs = job.needs ?? [];
-    pending.push(...(Array.isArray(needs) ? needs : [needs]));
-    if (id === JOB || job.if === undefined) continue;
-    const cond = checkedCondition(String(job.if), id);
+    const needs = [job.needs ?? []].flat();
+    pending.push(...needs);
+    if (job.if === undefined) continue;
+    const expression = String(job.if).trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
+    if (/^(?:false|0|null|''|!\s*true)$/i.test(expression)) fail(`Job ${id} is disabled`);
+    if (id === JOB) continue;
+    const cond = checkedCondition(expression, id, filters, jobs);
     const names = referencedFilters(cond, filters);
     if (!names.length) continue;
     const unsupported = () => fail(`Cannot prove path coverage of prerequisite ${id}: ${cond}`);
@@ -229,8 +231,9 @@ function main() {
   // comparisons with exactly one filter term, `needs.changes.outputs.<f> == 'true'`.
   // Allowlisted by construction: a negation, `||`, parens, fromJSON(...), a
   // second filter or a negated filter all fail, rather than one regex each.
-  const cond = checkedCondition(jobCondition(job.text, JOB) ?? '', JOB);
-  checkPrerequisites(text, filters, members);
+  const jobs = parse(text).jobs;
+  const cond = checkedCondition(jobCondition(job.text, JOB) ?? '', JOB, filters, jobs);
+  checkPrerequisites(jobs, filters, members);
   const mentioned = referencedFilters(cond, filters);
   for (const name of mentioned) {
     if (!filters.has(name)) fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`);

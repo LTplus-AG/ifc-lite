@@ -166,14 +166,24 @@ export function branchIds(rows: Pick<RenderRecord, 'id' | 'parentId'>[], root: s
 
 export type Removal = 'version' | 'branch' | 'all';
 
+// A saved parent can be absent from this tab. Return its link with the committed
+// deletion so the tab applies the same reparenting as the IndexedDB transaction.
+export type RemovalResult = { ids: string[]; parentId?: string };
+
+export function afterRemoval(session: RenderRecord[], { ids, parentId }: RemovalResult): RenderRecord[] {
+  const deleted = new Set(ids);
+  return session.filter(row => !deleted.has(row.id)).map(row =>
+    row.parentId && deleted.has(row.parentId) ? { ...row, parentId } : row);
+}
+
 /** Clear removes saved copies and their session entries. Unsaved work survives. */
-export async function removeRenders(session: RenderRecord[], root: string, scope: Removal): Promise<string[]> {
+export async function removeRenders(session: RenderRecord[], root: string, scope: Removal): Promise<RemovalResult> {
   return transaction('readwrite', async tx => {
     const entries = tx.objectStore('entries');
     const saved: Entry[] = await request(entries.getAll());
     if (scope === 'all') {
       for (const name of stores) tx.objectStore(name).clear();
-      return saved.map(row => row.id);
+      return { ids: saved.map(row => row.id) };
     }
     const rows = combined(session, saved);
     const ids = scope === 'branch' ? branchIds(rows, root) : new Set([root]);
@@ -195,6 +205,6 @@ export async function removeRenders(session: RenderRecord[], root: string, scope
     for (const row of saved) {
       if (ids.has(row.id) && !remainingShots.has(row.shotId)) tx.objectStore('shots').delete(row.shotId);
     }
-    return [...ids];
+    return { ids: [...ids], parentId: removed?.parentId };
   });
 }

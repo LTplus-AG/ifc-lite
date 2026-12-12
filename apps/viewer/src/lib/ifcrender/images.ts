@@ -5,7 +5,7 @@
 import { DEFAULT_APPEARANCE_ASSET_LIMITS, inspectImage, validateDimensions } from '../appearance/asset-format.js';
 
 export type PreparedImage = { blob: Blob; width: number; height: number; aspectRatio: string };
-type ImageRole = 'source' | 'guide' | 'reference' | 'result';
+type ImageRole = 'source' | 'guide' | 'reference' | 'result' | 'refinement';
 
 const LIMITS = { ...DEFAULT_APPEARANCE_ASSET_LIMITS, maxImageBytes: 24 * 1024 * 1024, maxPixels: 32 * 1024 * 1024 };
 const INPUT_EDGE = 2048;
@@ -28,8 +28,14 @@ function frame(w: number, h: number, role: ImageRole) {
   return { width, height, aspectRatio, drawW: w * fit, drawH: h * fit };
 }
 
-async function decode(blob: Blob): Promise<ImageBitmap> {
-  if (!blob.size || blob.size > LIMITS.maxImageBytes) throw new Error('Choose a non-empty image up to 24 MiB.');
+async function decode(blob: Blob, role: ImageRole): Promise<ImageBitmap> {
+  // Full-resolution results are re-encoded as PNG. A compressed photo can
+  // expand beyond the external-input limit. Only allow this for gallery PNGs,
+  // bounded by the RGBA pixel budget plus overhead for PNG rows and chunks.
+  const galleryPng = role === 'refinement' && blob.type === 'image/png';
+  const maxBytes = galleryPng ? LIMITS.maxPixels * 5 : LIMITS.maxImageBytes;
+  if (blob.size > maxBytes && galleryPng) throw new Error('The saved image is too large to refine.');
+  if (!blob.size || blob.size > maxBytes) throw new Error('Choose a non-empty image up to 24 MiB.');
   try {
     const { width, height } = inspectImage(new Uint8Array(await blob.arrayBuffer()), blob.type);
     validateDimensions(width, height, LIMITS);
@@ -41,7 +47,7 @@ async function decode(blob: Blob): Promise<ImageBitmap> {
 }
 
 export async function prepareImage(blob: Blob, role: ImageRole): Promise<PreparedImage> {
-  const bitmap = await decode(blob);
+  const bitmap = await decode(blob, role);
   try {
     validateDimensions(bitmap.width, bitmap.height, LIMITS);
     const { width, height, aspectRatio, drawW, drawH } = frame(bitmap.width, bitmap.height, role);

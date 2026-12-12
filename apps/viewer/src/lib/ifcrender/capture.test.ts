@@ -1,0 +1,91 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { act } from 'react';
+import { useViewerStore } from '@/store';
+import { captureLifecycle } from '@/test/capture-lifecycle';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { DEFAULT_PHOTOREAL_SETTINGS } from '../photoreal/photoreal-settings';
+import { captureBlocker, captureShot, restoreShotCamera, shotStatus } from './capture';
+import { describeLight } from './guide';
+
+const options = { trace: false, selection: false, framing: 'current' } as const;
+
+it('refuses World, provider clipping remaining after exit, and site layers even outside World', async () => {
+  const h = await captureLifecycle(1);
+  try {
+    act(() => useViewerStore.setState({ ...fixtureModels(fixtureModel('A')), cesiumEnabled: true }));
+    assert.match(captureBlocker() ?? '', /World/);
+    act(() => useViewerStore.setState({ cesiumEnabled: false }));
+    h.params.terrainClipYRef.current = 0;
+    assert.match(captureBlocker() ?? '', /terrain imagery/);
+    h.params.terrainClipYRef.current = null;
+    assert.equal(captureBlocker(), null);
+    await assert.rejects(captureShot(new AbortController().signal, { ...options, trace: true }), /Start Render/);
+    act(() => useViewerStore.setState({ siteContextModels: new Map([['terrain', {
+      kind: 'terrain', attribution: [], issues: [], complete: true, origin: [0, 0, 0],
+    }]]) }));
+    await assert.rejects(captureShot(new AbortController().signal, options), /site context/);
+    assert.equal(h.captures.length, 0);
+  } finally { await h.dispose(); }
+});
+
+it('captures a wider margin without moving the live camera, and rejects changed scenes', async () => {
+  const h = await captureLifecycle(1);
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'OffscreenCanvas');
+  // Exercise the renderer and presentation lifecycle. Stub only the offscreen copy
+  // boundary, recording its source before the GPU test harness discards the frame.
+  class Copy {
+    constructor(readonly width: number, readonly height: number) {}
+    getContext() { return { fillRect() {}, drawImage(canvas: HTMLCanvasElement) { canvas.toDataURL(); } }; }
+    async convertToBlob() { return new Blob(['copy']); }
+  }
+  Object.defineProperty(globalThis, 'OffscreenCanvas', { configurable: true, value: Copy });
+  try {
+    act(() => useViewerStore.setState(fixtureModels(fixtureModel('A'))));
+    h.params.selectedEntityIdRef.current = 7;
+    h.params.hiddenEntitiesRef.current = new Set([33]);
+    h.step();
+    const camera = h.renderer.getCamera();
+    camera.setTarget(0, 0, 0);
+    camera.setPosition(0, 0, 10);
+    const pending = captureShot(new AbortController().signal, { ...options, framing: 'context' });
+    await h.flush();
+    const owned = h.frames.at(-1);
+    h.step();
+    const shot = await pending;
+    assert.equal(owned?.selectedId, null);
+    assert.deepEqual([...(owned?.hiddenIds ?? [])], [33]);
+    assert.equal(h.captures[0]?.camera.z, 13);
+    assert.equal(shot.camera.p.z, 13);
+    assert.equal(shot.camera.aspect, shot.width / shot.height);
+    assert.equal(camera.getPosition().z, 10);
+    assert.equal(shotStatus(shot), 'ready');
+    const env = { sunDirection: [1, 1, 0] as [number, number, number] };
+    assert.match(describeLight(shot.camera, { environment: env }), /right/);
+    assert.match(describeLight({ ...shot.camera, p: { x: 0, y: 0, z: -10 } }, { environment: env }), /left/);
+    assert.doesNotMatch(describeLight(shot.camera, { environment: env }, {
+      ...DEFAULT_PHOTOREAL_SETTINGS, environment: 'hdri',
+    }), /right|left/);
+    camera.setPosition(2, 0, 10);
+    assert.equal(shotStatus(shot), 'changed');
+    assert.equal(shotStatus({ ...shot, guide: new Blob(['guide']) }), 'blocked');
+    h.params.terrainClipYRef.current = 0;
+    assert.equal(shotStatus(shot), 'blocked');
+    h.params.terrainClipYRef.current = null;
+    camera.setPosition(0, 0, 10);
+    h.params.hiddenEntitiesRef.current = new Set([33, 34]);
+    assert.equal(shotStatus(shot), 'changed');
+    act(() => useViewerStore.setState({ ...fixtureModels(fixtureModel('B')), cameraCallbacks: { applyViewpoint: () => assert.fail('wrong model') } }));
+    assert.equal(shotStatus(shot), 'blocked');
+    assert.equal(restoreShotCamera(shot), false);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'OffscreenCanvas', saved);
+    else Reflect.deleteProperty(globalThis, 'OffscreenCanvas');
+    await h.dispose();
+  }
+});

@@ -1,4 +1,8 @@
 {
+  "ribbon.view.ifcrender": {
+    "value": "IFCRender",
+    "reason": "IFCRender is the product name in all locales."
+  },
   "renderPanel.scene.background.transparent": {
     "value": "Transparent",
     "reason": "renderPanel.scene.background.transparent: „Transparent“ is the German adjective for a see-through background, spelled the same as in English."

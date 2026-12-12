@@ -783,3 +783,39 @@ it('#13344 replacing or clearing a Body preserves nested products at their occur
     assert.deepEqual(s.diagnostics, []);
   }
 });
+
+it('#13344 a correctly hashed but meshless child cannot satisfy required Clearance.service', async () => {
+  const s = sample();
+  s.profile.representations.push('Clearance');
+  const empty = hash('{"attributes":{},"inherits":{}}');
+  const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + empty);
+  s.nodes.push({ path: id, attributes: { 'ifcxparam::baked': { outputDigest: empty } } });
+  s.occurrence.children!['Clearance.service'] = id;
+  Object.assign(s.stamp.outputDigest, { 'Clearance.service': empty });
+  const buffer = file(s.nodes);
+  const stored = await parseIfcx(buffer, { onParamDiagnostic: s.options.onParamDiagnostic });
+  assert.equal(stored.meshes.length, 1);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['stale', 'profile']]);
+  await parseFederatedIfcx([{ name: 'missing.ifcx', buffer }], s.options);
+  assert.equal(s.calls(), 1);
+});
+
+it('#13344 a Body-only refresh without records may omit conditional but not required Clearance', async () => {
+  for (const conditional of [true, false]) {
+    const s = sample();
+    setClearanceDefinition(s, conditional ? doc.replace('"service":{}', '"service":{"when":"= false"}') : doc);
+    s.nodes[2].attributes![key] = 5;
+    s.options.evaluator = { evaluate: async () => ({
+      status: 'ok', sourceHash: hash('changed'), records: {},
+      meshes: [{ name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]) }],
+    }) };
+    const buffer = file(s.nodes);
+    for (const model of [await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'refresh.ifcx', buffer }], s.options)]) {
+      assert.equal(model.meshes.length, 1);
+      assert.equal(Math.max(...model.meshes[0].positions), conditional ? 2 : 1);
+    }
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), conditional ? [] : Array(2).fill(['failed', 'profile']));
+  }
+});

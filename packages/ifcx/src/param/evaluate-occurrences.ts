@@ -237,8 +237,10 @@ async function evaluateStale(
         // language. Older evaluators signal an empty result with meshes alone.
         const emptyWithoutRecords = !profileChanged && result.meshes.length === 0
           && result.records.representations === undefined && result.records.envelopes === undefined;
+        // Without representation records, require Body for a nonempty result.
+        // Clearance remains subject to the definition's own conditions.
         const expected = result.records.representations === undefined && !emptyWithoutRecords
-          ? { ...effective, required: effective.allowed } : effective;
+          ? { ...effective, required: ['Body', ...effective.required] } : effective;
         const names = result.meshes.map(m => m.name);
         if (matchesProfile(names, expected) && matchesRecordedOutputs(names, result.records)) {
           applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);

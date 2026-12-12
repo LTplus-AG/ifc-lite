@@ -182,11 +182,16 @@ export function bakeVerifier() {
     const outputs = paramRecord(stamp.outputDigest);
     if (!outputs) throw new CarrierError('outputDigest', node.path);
     checkOutputEdges(node, outputs, legacy);
+    let missingGeometry = false;
     for (const [name, expected] of Object.entries(outputs)) {
       const child = node.children.get(name);
       if (!child || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected) {
         throw new CarrierError('outputDigest', name);
       }
+      // A valid digest can address an empty payload. Check the composed mesh
+      // separately, without skipping identity checks on any listed output.
+      const points = paramRecord(child.attributes.get(ATTR.MESH))?.points;
+      if (!Array.isArray(points) || points.length < 3) missingGeometry = true;
       let identity = cache.get(child);
       if (!identity) {
         const opinions = own.get(child);
@@ -203,7 +208,7 @@ export function bakeVerifier() {
     }
     if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
       return { stale: 'dependencies', unverified: false };
-    const changed = !matchesProfile(Object.keys(outputs), profile);
+    const changed = missingGeometry || !matchesProfile(Object.keys(outputs), profile);
     return { stale: changed ? 'profile' : undefined, unverified: legacy || !verifiedDependencies(dependencies) };
   };
 }

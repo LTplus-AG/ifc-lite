@@ -10,6 +10,7 @@
  * ~400-line module limit; not part of the public package surface.
  */
 
+import { enclosedVolume, type MatchedShell } from './shell-volumes.js';
 import type { ClashElement } from './types.js';
 
 /**
@@ -47,7 +48,8 @@ export interface ShapeSignature {
  * open sheets it can depend on the origin, and inconsistent winding can
  * change the result. A single mesh keeps its whole-surface integral.
  *
- * O(triangles), and computed at most once per occurrence (see `signatureOf` in
+ * Linear except for containment among matched multipart shells (see
+ * `enclosedVolume`). Computed at most once per occurrence (see `signatureOf` in
  * `duplicates.ts`), only for elements that already reached the exact-duplicate
  * gate — so a model with no coincident pairs pays nothing for it.
  */
@@ -95,6 +97,8 @@ function joinedVolume(pieces: BoundaryPiece[]): number {
   }
 
   let volume = 0;
+  const shells: MatchedShell[] = [];
+  let sheets = 0n;
   const seen = new Uint8Array(pieces.length);
   for (let start = 0; start < pieces.length; start++) {
     if (seen[start]) continue;
@@ -125,19 +129,25 @@ function joinedVolume(pieces: BoundaryPiece[]): number {
         }
       }
     }
-    const joined = closed ? shellVolume(group) : null;
-    volume += joined ?? separate;
+    const joined = closed ? matchedShells(group) : null;
+    if (joined === 'invalid') return Number.NaN;
+    if (!joined) volume += separate;
+    else {
+      sheets += joined.sheets;
+      for (const shell of joined.shells) shells.push(shell);
+    }
   }
-  return volume;
+  return volume + Number(sheets + enclosedVolume(shells)) / (6 * 2 ** (3 * 149));
 }
 
 // An input can supply faces to multiple disjoint shells. Only shared edges
 // connect triangles. Pair interior edges within their own input so coincident
 // sheets can have the same triangulation without sharing interior edges.
-function shellVolume(group: BoundaryPiece[]): number | null {
+function matchedShells(group: BoundaryPiece[]) {
   const count = group.reduce((n, { part }) => n + Math.floor(part.indices.length / 3), 0);
   const neighbours = new Int32Array(3 * count).fill(-1);
   const inputs = new Uint32Array(count);
+  const positions = new Float32Array(9 * count);
   const terms: bigint[] = [];
   const seams = new Map<string, number>();
   const v = new Array<number>(9);
@@ -147,11 +157,12 @@ function shellVolume(group: BoundaryPiece[]): number | null {
     const interior = new Map<string, number>();
     for (let i = 0; i + 2 < part.indices.length; i += 3) {
       if (!readTriangle(part, i, v)) continue;
-      if (!v.every(Number.isFinite)) return Number.NaN;
+      if (!v.every(Number.isFinite)) return 'invalid' as const;
       if (triangleArea(v) === 0) continue;
 
       const triangle = terms.length;
       inputs[triangle] = input;
+      positions.set(v, 9 * triangle);
       for (let k = 0; k < 3; k++) vertices[k] = vertexKey(v, 3 * k);
       for (let side = 0; side < 3; side++) {
         const key = edgeKey(vertices[side], vertices[(side + 1) % 3]);
@@ -173,21 +184,24 @@ function shellVolume(group: BoundaryPiece[]): number | null {
     }
   }
 
-  return sumShellVolumes(neighbours, inputs, terms);
+  return collectShells(neighbours, inputs, terms, positions);
 }
 
-// Walk each triangle once and take the magnitude before adding the next shell.
-function sumShellVolumes(neighbours: Int32Array, inputs: Uint32Array, terms: bigint[]): number | null {
-  let total = 0n;
+// Keep winding until we know which components enclose other components.
+function collectShells(neighbours: Int32Array, inputs: Uint32Array, terms: bigint[], positions: Float32Array) {
+  const shells: MatchedShell[] = [];
+  let sheets = 0n;
   const seen = new Uint8Array(terms.length);
   for (let start = 0; start < terms.length; start++) {
     if (seen[start]) continue;
     const stack = [start];
     seen[start] = 1;
+    const triangles: number[] = [];
     let sum = 0n;
     const byInput = new Map<number, bigint>();
     while (stack.length) {
       const t = stack.pop()!;
+      triangles.push(t);
       sum += terms[t];
       byInput.set(inputs[t], (byInput.get(inputs[t]) ?? 0n) + terms[t]);
       for (let side = 0; side < 3; side++) {
@@ -202,12 +216,12 @@ function sumShellVolumes(neighbours: Int32Array, inputs: Uint32Array, terms: big
     // Doubled sheets cancel exactly. Keep their independent magnitudes
     // without imposing a minimum volume on even the thinnest solid.
     if (sum === 0n) {
-      for (const value of byInput.values()) total += value < 0n ? -value : value;
+      for (const value of byInput.values()) sheets += value < 0n ? -value : value;
     } else {
-      total += sum < 0n ? -sum : sum;
+      shells.push({ signed: sum, positions, triangles });
     }
   }
-  return Number(total) / (6 * 2 ** (3 * 149));
+  return { sheets, shells };
 }
 
 function vertexKey(v: number[], offset: number): string {

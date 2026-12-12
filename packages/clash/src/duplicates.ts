@@ -11,7 +11,8 @@
  * clash, so it gets its own lightweight pass: AABB proximity decides *what* is
  * reported, and a tessellation-invariant shape signature (surface area +
  * enclosed volume) decides only whether a reported pair is labelled an exact
- * duplicate. No narrow-phase triangle-vs-triangle work. The broad phase is a
+ * duplicate. Triangle contact checks are confined to potential cavities
+ * within one multipart signature. The broad phase is a
  * one-axis sort-and-sweep, which handles mixed-scale models correctly (no grid
  * cell size to mis-tune), so it is cheap enough to run on every load; the
  * signature is computed lazily, only for pairs that already coincide. Matching
@@ -164,10 +165,10 @@ export const DUPLICATES_RULE: ClashRule = {
  * what that does not cover — none of the five carries pipe or duct segments, so
  * the pipe-in-sleeve case is evidenced only by the constructed fixtures above.
  *
- * Closing the residual would need a narrow phase, which this pass deliberately
- * does not run, and the cheap substitutes are worse rather than merely weaker.
+ * Closing the residual would need a narrow phase between occurrences,
+ * which this pass deliberately omits.
  * An area-weighted centroid plus surface inertia — the obvious candidate, and
- * the same O(triangles) cost as the signature (3.6 ms vs 2.6 ms over
+ * the same O(triangles) cost as a single-mesh signature (3.6 ms vs 2.6 ms over
  * dental_clinic's 236,795 triangles) — discriminates *less* on every nested
  * case measured, contributes nothing at all when the nesting is concentric
  * (identical centroids for pipe-in-sleeve and pipe-plus-insulation), and is not

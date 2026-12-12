@@ -941,6 +941,82 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     expect(findDuplicates([whole, extra, a, c, b, d]).clashes).toEqual(baseline);
   });
 
+  it.each([0, 10])('preserves cavities across face partitions and tessellations at x=%i (#13322)', x => {
+    function nested(inward: boolean, seg: number) {
+      const cube = (r: number) => boxMesh([x - r, -r, -r], [x + r, r, r], seg);
+      const outer = cube(1);
+      const inner = cube(0.5);
+      // Reverse each inner triangle without changing the face order.
+      if (inward) {
+        for (let i = 0; i < inner.indices.length; i += 3) inner.indices.subarray(i, i + 3).reverse();
+      }
+      return elementOf('nested', [x - 1, -1, -1], [x + 1, 1, 1], {
+        positions: Float32Array.of(...outer.positions, ...inner.positions),
+        indices: Uint32Array.of(...outer.indices, ...inner.indices.map(i => i + outer.positions.length / 3)),
+      }, 'IfcWall', 'm');
+    }
+
+    for (const inward of [true, false]) {
+      const whole = nested(inward, 1);
+      for (const seg of [1, 2]) {
+        for (const copyInward of [true, false]) {
+          const copy = { ...nested(copyInward, seg), key: 'copy' };
+          const baseline = findDuplicates([whole, copy]).clashes;
+          // 8 - 1 for a cavity, 8 + 1 for equal winding. Check both mismatches.
+          expect(baseline).toMatchObject([{ severity: inward === copyInward ? 'major' : 'minor' }]);
+          for (const bottomOnly of [false, true]) {
+            const parts = [true, false].map(first => {
+              const indices = copy.indices.filter((_, i) => {
+                const face = Math.floor(i / (6 * seg * seg)) % 6;
+                return (bottomOnly ? face === 4 : face % 2 === 0) === first;
+              });
+              const bounds = bottomOnly && first ? { ...copy.bounds, max: [x + 1, 1, -0.5] as Vec3 } : copy.bounds;
+              return { ...copy, indices, bounds };
+            });
+            for (const order of [parts, parts.slice().reverse()]) {
+              expect(findDuplicates([whole, ...order]).clashes).toMatchObject([
+                { id: baseline[0].id, severity: baseline[0].severity },
+              ]);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it.each(['outside', 'touching', 'crossing', 'inside'])('checks actual tetrahedron containment for a shell that is %s (#13322)', kind => {
+    // The outer solid occupies x+y+z <= 4 in the positive octant. For the
+    // contact cases both X extremes are inside, but the other vertices reach
+    // or cross the sloped face. Checking parity at those extremes cannot suffice.
+    const tetra = (min: Vec3, max: Vec3, apexX: number) => {
+      const [x, y, z] = min;
+      return elementOf('original', min, max, {
+        positions: Float32Array.of(x, y, z, max[0], y, z, apexX, max[1], z, apexX, y, max[2]),
+        indices: Uint32Array.of(0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3),
+      }, 'IfcWall', 'm');
+    };
+    const outer = tetra([0, 0, 0], [4, 4, 4], 0);
+    const limit = kind === 'touching' ? 2.75 : kind === 'inside' ? 2.25 : 3;
+    const inner = kind === 'outside' ? tetra([2, 2, 2], [3.5, 3.5, 3.5], 2)
+      : tetra([0.25, 0.25, 0.25], [2.5, limit, limit], 1);
+    inner.ref = outer.ref;
+    const a = { ...outer, key: 'copy', ref: nextRef++ };
+    const b = { ...inner, key: a.key, ref: a.ref, indices: inner.indices.slice() };
+    for (let i = 0; i < b.indices.length; i += 3) b.indices.subarray(i, i + 3).reverse();
+    const bases = {
+      ...a, bounds: { ...a.bounds, max: [4, 4, b.bounds.min[2]] as Vec3 },
+      positions: Float32Array.of(...a.positions, ...b.positions),
+      indices: Uint32Array.of(...a.indices.slice(0, 3), ...b.indices.slice(0, 3).map(i => i + 4)),
+    };
+    const parts = [bases, { ...a, indices: a.indices.slice(3) }, { ...b, indices: b.indices.slice(3) }];
+    // The original adds two closed inputs. Only a true cavity in the split
+    // copy should reduce its volume enough to disagree with that original.
+    for (const order of [parts, parts.slice().reverse()]) {
+      const severity = kind === 'inside' ? 'minor' : 'major';
+      expect(findDuplicates([outer, inner, ...order]).clashes).toMatchObject([{ severity }]);
+    }
+  });
+
   it.each([0, 5])('separates opposite shells sharing a bottom-face input at z=%i (#13322)', z => {
     const left = box('original', [10.5, 0.5, z + 0.5], 0.5, 12);
     const right = { ...boxOf(left.key, [13.5, 0.5, z + 1], [0.5, 0.5, 1], 12), ref: left.ref };

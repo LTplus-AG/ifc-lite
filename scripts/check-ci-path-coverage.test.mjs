@@ -938,3 +938,33 @@ test('#13321 a declared path filter must also be exported by changes', () => {
     assert.match(result.out, /undeclared changes output frontend/);
   });
 });
+
+test('#13321 every path output occurrence must be a recognized filter comparison', () => {
+  const filters = new Map([['docs', ['docs/**']]]);
+  const gate = expression => gatingFilters(`    if: "${expression}"`, 'example', filters);
+  assert.deepEqual(gate("needs . changes.outputs.docs == 'true'"), ['docs']);
+  assert.deepEqual(gate("Needs.Changes.Outputs.docs != 'true'"), []);
+  for (const expression of [
+    "'true' == needs.changes.outputs.docs",
+    "needs.changes.outputs.docs == 'true' || needs.changes.outputs.docs",
+    "needs.changes.outputs.docs == 'false'",
+  ]) {
+    assert.throws(() => gate(expression), /example.*docs.*== 'true'/);
+  }
+});
+
+test('#13321 noncanonical filter expressions cannot hide an uncovered source tree', () => {
+  const base = WORKFLOW(DEFAULT_FILTERS.replace("              - 'src/**'\n", ''), DEFAULT_STEPS);
+  for (const [condition, reason] of [
+    ["needs . changes.outputs.frontend == 'true'", /cannot trigger it/],
+    ["Needs.changes.Outputs.frontend == 'true'", /cannot trigger it/],
+    [`\${{ 'true' == needs.changes.outputs.frontend }}`, /cannot classify filter frontend/],
+  ]) {
+    const workflow = base.replace("needs.changes.outputs.frontend == 'true'", condition);
+    withTree({ workflow, gate: "const scan = 'src';\n" }, root => {
+      const result = run(root);
+      assert.equal(result.status, 1, result.out);
+      assert.match(result.out, reason);
+    });
+  }
+});

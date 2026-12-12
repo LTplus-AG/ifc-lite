@@ -212,19 +212,23 @@ export function gatingFilters(jobText, jobId, filters, jobs) {
   const raw = jobCondition(jobText, jobId);
   if (raw === null) return null;
   const expr = checkedCondition(raw, jobId, filters, jobs);
-  if (filters) {
-    const unknown = referencedFilters(expr, filters).filter(name => !filters.has(name));
-    if (unknown.length) throw new Error(`job ${jobId} gates on unknown filter(s) ${unknown.join(', ')}`);
+  const positives = [];
+  let gated = false;
+  // Classify each occurrence, even repeated mentions of the same name.
+  // Otherwise a partially parsed OR can silently drop an entire set of paths.
+  for (const reference of expr.matchAll(OUTPUT_REFERENCE)) {
+    const name = reference[1];
+    if (!isPathFilterOutput(name, filters)) continue;
+    if (filters && !filters.has(name)) throw new PathConditionError(`job ${jobId} gates on unknown filter ${name}`);
+    const suffix = expr.slice(reference.index + reference[0].length);
+    const comparison = suffix.match(/^\s*(==|!=)\s*'true'(?=\s*(?:$|&&|\|\||\)|\}\}))/i);
+    if (!comparison) {
+      throw new PathConditionError(`job ${jobId} cannot classify filter ${name}. Use needs.changes.outputs.${name} == 'true' or != 'true'.`);
+    }
+    gated = true;
+    if (comparison[1] === '==') positives.push(name);
   }
-  const isFilter = name => isPathFilterOutput(name, filters);
-  const positives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*==\s*'true'/g)].map((m) => m[1]).filter(isFilter);
-  const negatives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*!=\s*'true'/g)].map((m) => m[1]).filter(isFilter);
-  if (positives.length === 0) {
-    // An `if:` that never mentions a filter output (e.g. `always()`, or an
-    // event-name guard) does not path-gate the job.
-    return negatives.length === 0 ? null : [];
-  }
-  return positives;
+  return gated ? positives : null;
 }
 
 /**

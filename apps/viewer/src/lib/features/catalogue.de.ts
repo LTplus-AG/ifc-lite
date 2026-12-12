@@ -26,6 +26,7 @@ export const FEATURE_GROUPS_DE: Readonly<Record<FeatureGroupId, string>> = {
   export: 'Export',
   privacy: 'Telemetrie und Datenschutz',
   help: 'Hilfe',
+  promo: 'Aktionen',
 };
 
 export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
@@ -97,6 +98,8 @@ export const FEATURE_CATALOGUE_DE: Readonly<Record<FeatureId, FeatureText>> = {
     description: 'Dienste außerhalb der Installation, die der Viewer selbst nutzt: die Symbolschrift, Kartenkacheln für georeferenzierte Modelle, der Reiter buildingSMART Data Dictionary (über den Proxy der Installation) und der 3D-Weltkontext.' },
 
   'help.tours': { label: 'Geführte Touren', description: 'Die interaktiven Touren, ihre Einladungen und der Lernbereich.' },
+  'promo.year-one-film': { label: 'Geburtstagsfilm von IFClite',
+    description: 'Die zeitlich begrenzte Einladung zum Musikvideo zum ersten Geburtstag auf dem leeren Startbildschirm.' },
   'help.product-links': { label: 'Links zum Produkt',
     description: 'Links aus dem Viewer hinaus: zur ifc-lite-Website und zu ihrer Seite für KI-Assistenten sowie die Bitte, das Projekt auf GitHub zu markieren.' },
 };

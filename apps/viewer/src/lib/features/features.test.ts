@@ -102,7 +102,7 @@ describe('the catalogue a build publishes', () => {
 
   it('marks the features that concern the deployment rather than the users\' work', () => {
     const deployment = featureCatalogueDocument().features.filter((feature) => feature.audience === 'deployment').map((feature) => feature.id);
-    assert.deepEqual(deployment, ['privacy.analytics', 'privacy.vercel-analytics', 'privacy.notice', 'privacy.third-party', 'help.product-links']);
+    assert.deepEqual(deployment, ['privacy.analytics', 'privacy.vercel-analytics', 'privacy.notice', 'privacy.third-party', 'help.product-links', 'promo.year-one-film']);
   });
 });
 

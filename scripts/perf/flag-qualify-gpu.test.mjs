@@ -8,13 +8,14 @@ import { STEPS } from './flag-qualify-gpu.mjs';
 
 // #13207: each arm opens a new browser. Compare the actual override assigned
 // to each source entity, independent of UUID, insertion order and global id.
-async function colours(order, uuids) {
+async function colours(order, uuids, sameName = false) {
   const models = new Map();
   const source = new Map();
   for (const index of order) {
     const expressId = Uint32Array.from({ length: 100 }, (_, i) => 100 - i);
     models.set(uuids[index], {
-      name: ['building-architecture.ifc', 'building-architecture-rev-b.ifc'][index],
+      idOffset: models.size * 1_000_000,
+      name: sameName ? 'building.ifc' : ['building-architecture.ifc', 'building-architecture-rev-b.ifc'][index],
       ifcDataStore: { entities: { count: expressId.length, expressId } },
     });
   }
@@ -23,7 +24,7 @@ async function colours(order, uuids) {
     models,
     toGlobalId(modelId, id) {
       const globalId = source.size + 1;
-      source.set(globalId, [models.get(modelId).name, id]);
+      source.set(globalId, [uuids.indexOf(modelId), id]);
       return globalId;
     },
     setSectionPlaneEnabled() {},
@@ -51,4 +52,10 @@ test('federation colour overrides survive a different UUID and load order (#1320
   assert.equal(new Set(Object.values(reference).map(String)).size, 3);
   assert.deepEqual(await colours([0, 1], ['z', 'c']), reference);
   assert.deepEqual(await colours([1, 0], ['x', 'y']), reference);
+});
+
+test('same-name models without fingerprints keep their colours when offsets swap (#13207)', async () => {
+  const reference = await colours([0, 1], ['a', 'b'], true);
+  assert.equal(Object.keys(reference).length, 40);
+  assert.deepEqual(await colours([1, 0], ['a', 'b'], true), reference);
 });

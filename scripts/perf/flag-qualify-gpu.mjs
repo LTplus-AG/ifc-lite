@@ -152,23 +152,31 @@ export const DATA_ENTITY_IDS = ({ fraction, limit }) => {
   // The colour step cycles RGB by sample index. Sorting by fresh model UUIDs
   // rotates the palette between arms even when the sampled ids match (#13207).
   const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const compareSource = (a, b) => compare(a.name, b.name)
+    || compare(a.sourceFingerprint ?? '', b.sourceFingerprint ?? '');
   const tables = [...(s.models ?? [])].filter(([, model]) => model.ifcDataStore?.entities?.count)
-    .sort(([, a], [, b]) => compare(a.name, b.name)
-      || compare(a.sourceFingerprint ?? '', b.sourceFingerprint ?? '')
-      || a.idOffset - b.idOffset)
-    .map(([modelId, model]) => [modelId, model.ifcDataStore.entities]);
-  const total = tables.reduce((n, [, t]) => n + t.count, 0);
+    .sort(([, a], [, b]) => compareSource(a, b));
+  const total = tables.reduce((n, [, model]) => n + model.ifcDataStore.entities.count, 0);
   if (!total) return null;
   const want = Math.min(limit, Math.max(1, Math.round(total * fraction)));
-  const out = [];
+  const out = [], channels = [];
+  let previous, groupStart = 0;
   // Each model's share, evenly strided over its own ids sorted natively; only picked ids become global ids.
-  for (const [modelId, table] of tables) {
+  for (const [modelId, model] of tables) {
+    // Offsets follow load order. Tied sources must start on the same RGB
+    // channel, regardless of which one's samples are appended first.
+    if (!previous || compareSource(previous, model) !== 0) groupStart = out.length;
+    previous = model;
+    const table = model.ifcDataStore.entities;
     const sorted = Uint32Array.from(table.expressId.subarray(0, table.count)).sort();
     const share = Math.max(1, Math.round((want * table.count) / total));
     const step = Math.max(1, Math.floor(sorted.length / share));
-    for (let i = 0, n = 0; i < sorted.length && n < share; i += step, n++) out.push(s.toGlobalId(modelId, sorted[i]));
+    for (let i = 0, n = 0; i < sorted.length && n < share; i += step, n++) {
+      out.push(s.toGlobalId(modelId, sorted[i]));
+      channels.push((groupStart + n) % 3);
+    }
   }
-  return { total, ids: out };
+  return { total, ids: out, channels };
 };
 
 /** Up to `limit` element global ids, the same set on every load: from the data store, else the sorted geometry ids. */
@@ -250,7 +258,14 @@ export const STEPS = [
   { id: 'colour', area: 'colour override', frame: true, run: async (page) => {
     await action('setSectionPlaneEnabled', false)(page);
     const sample = await elementIds(page, 0.2, 20000);
-    await page.evaluate((ids) => globalThis.__ifc_lite_viewer_store__.getState().setPendingColorUpdates(new Map(ids.map((id, i) => [id, [i % 3 === 0 ? 1 : 0.1, i % 3 === 1 ? 1 : 0.1, i % 3 === 2 ? 1 : 0.1, 1]]))), sample.ids);
+    await page.evaluate(({ ids, channels }) => {
+      const updates = new Map(ids.map((id, i) => {
+        const rgba = [0.1, 0.1, 0.1, 1];
+        rgba[channels?.[i] ?? i % 3] = 1; // Geometry-only samples have no model table.
+        return [id, rgba];
+      }));
+      globalThis.__ifc_lite_viewer_store__.getState().setPendingColorUpdates(updates);
+    }, sample);
     await page.waitForFunction(() => globalThis.__ifc_lite_viewer_store__.getState().pendingColorUpdates === null, null, { timeout: 30000 }).catch(() => null);
     return { facts: { coloured: sample.ids.length } };
   } },

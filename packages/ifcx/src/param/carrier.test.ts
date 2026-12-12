@@ -410,3 +410,49 @@ it('#13344 a successful profile refresh still reports unverifiable stored depend
   assert.equal(Math.max(...result.meshes[0].positions), 2);
   assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['pending', 'unverified']]);
 });
+
+it('#13344 checks unversioned output content and effective profiles before dispatch', async () => {
+  for (const changed of ['mesh', 'profile']) {
+    const s = sample();
+    Reflect.deleteProperty(s.stamp, 'language');
+    if (changed === 'mesh') {
+      s.nodes[2].attributes![key] = 5;
+      s.body.attributes['usd::usdgeom::mesh'].points[0][0] = 0.25;
+    } else s.profile.representations.push('Clearance');
+    const result = await parseIfcx(file(s.nodes), s.options);
+    assert.equal(result.meshes.length, 1);
+    assert.equal(s.calls(), changed === 'mesh' ? 0 : 1);
+    if (changed === 'mesh') assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest']);
+  }
+});
+
+it('#13344 never invents a profile for distinct authored lists with the same effective outputs', async () => {
+  for (const first of [true, false]) {
+    const s = sample();
+    s.nodes[2].attributes![key] = 5;
+    s.profile.representations = [];
+    const other = { path: 'other', children: { shared: 'item' }, attributes: {
+      'bsi::ifc::class': { code: 'IfcProject' }, 'ifcxparam::bakeProfile': { representations: ['Body', 'Body'] },
+    } };
+    if (first) s.nodes.unshift(other);
+    else s.nodes.push(other);
+    const result = await parseIfcx(file(s.nodes), s.options);
+    assert.equal(result.meshes.length, 1);
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(s.diagnostics.map(d => d.code), ['profileConflict']);
+  }
+});
+
+it('#13344 a representation entity cannot hide an unlisted mesh', async () => {
+  const s = sample();
+  s.nodes[2].attributes![key] = 5;
+  s.occurrence.children!.extra = 'representation';
+  s.nodes.push({ path: 'representation', attributes: {
+    'bsi::ifc::class': { code: 'IfcShapeRepresentation' }, 'usd::usdgeom::mesh': mesh,
+  } });
+  const buffer = file(s.nodes);
+  await parseIfcx(buffer, s.options);
+  await parseFederatedIfcx([{ name: 'shape.ifcx', buffer }], s.options);
+  assert.equal(s.calls(), 0);
+  assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest', 'outputDigest']);
+});

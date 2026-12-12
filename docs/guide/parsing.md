@@ -459,11 +459,16 @@ input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the
 occurrence’s geometry, including meshes nested below a listed output, produce
 an `outputDigest` diagnostic. This includes a mesh on the occurrence itself.
-A separate child product owns its own geometry. The evaluator receives the
+A child IfcProduct owns its own geometry. A representation entity remains
+part of its owner's geometry. Stamps without a language still undergo output
+and profile checks. They may also have separate unmarked, unclassified leaf
+details outside Body and Clearance. The evaluator receives the
 authored representation list. Verification includes Body even when omitted
 and includes requested Clearance only when declared. If two projects request different
 effective profiles for a shared occurrence, the reader reports `profileConflict`
-and retains its stored geometry without evaluation. A changed definition
+and retains its stored geometry without evaluation. The same applies when
+a refresh requires choosing between distinct authored lists, even if both
+resolve to the same effective profile. A changed definition
 dependency reports stale. A changed effective profile triggers evaluation
 when an evaluator is available and reports stale otherwise. Non-type edges
 contribute to the stored input hash but cannot supply typed values for

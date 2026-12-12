@@ -108,7 +108,7 @@ function* staleOccurrences(
   if (stamped.length === 0) return;
 
   const { documents, profiles } = projectContext(composed);
-  const verify = bakeVerifier(pathToId);
+  const verify = bakeVerifier();
   const definitions = new Map<string, ReturnType<typeof readDefinition>>();
   for (const { node, expressId, stamp } of stamped) {
     const path = node.path;
@@ -156,11 +156,14 @@ function* staleOccurrences(
       }
       const clearance = requested?.size === 1 && requested.has('Clearance');
       const effective = clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE;
-      // The kernel always adds Body to the effective set. Its caller still
-      // receives the original list, including order, duplicates and omissions.
-      profile = requested?.size === 1 ? requested.get(clearance ? 'Clearance' : 'Body') ?? effective : effective;
+      const authored = requested?.get(clearance ? 'Clearance' : 'Body');
+      const ambiguous = requested && (requested.size > 1 || authored === null);
+      profile = authored ?? DEFAULT_PROFILE;
       const { stale: reason, unverified } = verify(node, stamp, pin.digest, effective);
       profileChanged = reason === 'profile';
+      if (ambiguous && (profileChanged || projection.inputsHash !== stamp.inputsHash)) {
+        throw new CarrierError('profileConflict', path);
+      }
       if (projected.unsupported && (projection.inputsHash !== stamp.inputsHash || profileChanged)) {
         throw new CarrierError('unverified', path);
       }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { expandTypeNamesToDescendants } from '@ifc-lite/data';
 import { uuidV5 } from '@ifc-lite/encoding';
 import { ATTR, type ComposedNode } from '../types.js';
 import { CarrierError, PARAM_BAKED, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
@@ -85,9 +86,17 @@ export function bakedIdentity(payload: {
   return { digest, path: uuidV5(IDENTITY_NAMESPACE, 'baked/' + digest) };
 }
 
+let products: ReadonlySet<string> | undefined;
+function isProduct(node: ComposedNode) {
+  const code = paramRecord(node.attributes.get(ATTR.CLASS))?.code;
+  if (typeof code !== 'string') return false;
+  products ??= new Set(expandTypeNamesToDescendants(['IfcProduct'], 'IFC4X3'));
+  return products.has(code.toUpperCase());
+}
+
 // Output digests cover the listed node, never its children. Walk all geometry
-// owned by this occurrence, stopping at entities with their own express id.
-function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, ids: ReadonlyMap<string, number>) {
+// owned by this occurrence, stopping at separate IFC products.
+function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, legacy: boolean) {
   if (node.attributes.has(ATTR.MESH)) throw new CarrierError('outputDigest', node.path);
   const visited = new Set([node]);
   const queue = [node];
@@ -96,7 +105,11 @@ function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, 
     for (const [name, child] of parent.children) {
       if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
       const listed = parent === node && Object.hasOwn(outputs, name);
-      if (!listed && ids.has(child.path) && !child.attributes.has(PARAM_BAKED)) continue;
+      if (!listed && !child.attributes.has(PARAM_BAKED) && isProduct(child)) continue;
+      // Unversioned carriers can include independent authored detail alongside
+      // the baked edges. Only their marked and listed outputs belong to the bake.
+      if (legacy && parent === node && !listed && !child.attributes.has(PARAM_BAKED)
+          && !child.attributes.has(ATTR.CLASS) && !child.children.size && !/^(Body|Clearance)(\.|$)/.test(name)) continue;
       // Check each edge before deduplicating shared subtrees. A second edge
       // to a verified mesh cannot borrow the first edge's digest.
       if (!listed && (child.attributes.has(PARAM_BAKED) || child.attributes.has(ATTR.MESH))) {
@@ -125,17 +138,17 @@ interface BakeCheck {
   unverified: boolean;
 }
 
-export function bakeVerifier(ids: ReadonlyMap<string, number>) {
+export function bakeVerifier() {
   const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity>>();
   return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: readonly string[]): BakeCheck => {
     const dependencies = paramRecord(stamp.dependencies);
     // Legacy stamps omitted the language. An explicit unknown version cannot
     // be interpreted or refreshed by the v1 evaluator.
-    if (stamp.language === undefined) return { unverified: true };
-    if (stamp.language !== 'ifcx-param/1.0') throw new CarrierError('unverified', node.path);
+    const legacy = stamp.language === undefined;
+    if (!legacy && stamp.language !== 'ifcx-param/1.0') throw new CarrierError('unverified', node.path);
     const outputs = paramRecord(stamp.outputDigest);
     if (!outputs) throw new CarrierError('outputDigest', node.path);
-    checkOutputEdges(node, outputs, ids);
+    checkOutputEdges(node, outputs, legacy);
     for (const [name, expected] of Object.entries(outputs)) {
       const child = node.children.get(name);
       if (!child || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected) {
@@ -159,6 +172,6 @@ export function bakeVerifier(ids: ReadonlyMap<string, number>) {
       return { stale: 'dependencies', unverified: false };
     const names = new Set(Object.keys(outputs).map((name) => name.split('.')[0]));
     const changed = profile.some(name => !names.has(name)) || [...names].some(name => !profile.includes(name));
-    return { stale: changed ? 'profile' : undefined, unverified: !verifiedDependencies(dependencies) };
+    return { stale: changed ? 'profile' : undefined, unverified: legacy || !verifiedDependencies(dependencies) };
   };
 }

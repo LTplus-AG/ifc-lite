@@ -36,6 +36,7 @@ export const ifcrenderFr = {
   "ifcrender.promenade": "Promenade en bord de mer",
   "ifcrender.timberPier": "Jetée en bois",
   "ifcrender.interior": "Intérieur",
+  "ifcrender.materialPickFailed": "Impossible de vérifier les matériaux visibles. Refaites la capture ou continuez sans suggestions de matériaux.",
   "ifcrender.modelMaterialCues": "Indications sur les matériaux du modèle",
   "ifcrender.finishStudy": "Étude des finitions",
   "ifcrender.keepVisibleMaterials": "Conserver les matériaux visibles",

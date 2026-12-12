@@ -33,9 +33,15 @@ export function describeLight(
 
 /** One rectangle pick per shot limits suggestions to on-screen owners. The picker may
  * use approximate bounds on large scenes. This is a reviewable legend, never a mask. */
-export async function visibleOwners(renderer: Renderer, options: RenderOptions): Promise<Set<number>> {
+export async function visibleOwners(renderer: Renderer, options: RenderOptions): Promise<Set<number> | null> {
   const canvas = renderer.getCanvas();
-  const owners = await renderer.pickRect(0, 0, canvas.clientWidth, canvas.clientHeight, options);
+  let owners: Set<number>;
+  try {
+    owners = await renderer.pickRect(0, 0, canvas.clientWidth, canvas.clientHeight, options);
+  } catch {
+    // A readback failure cannot establish that the selection is outside the view.
+    return null;
+  }
   for (const id of owners) {
     if (options.hiddenIds?.has(id) || (options.isolatedIds && !options.isolatedIds.has(id))
       || options.transparencyOverrides?.get(id) === 0) owners.delete(id);

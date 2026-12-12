@@ -36,6 +36,7 @@ export const ifcrenderEn = {
   "ifcrender.promenade": "Promenade",
   "ifcrender.timberPier": "Timber pier",
   "ifcrender.interior": "Interior",
+  "ifcrender.materialPickFailed": "Could not check visible materials. Retake the shot or continue without material suggestions.",
   "ifcrender.modelMaterialCues": "Model material cues",
   "ifcrender.finishStudy": "Finish study",
   "ifcrender.keepVisibleMaterials": "Keep visible materials",

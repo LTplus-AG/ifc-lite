@@ -34,8 +34,7 @@ it('refuses World, provider clipping remaining after exit, and site layers even 
   } finally { await h.dispose(); }
 });
 
-it('captures a wider margin without moving the live camera, and rejects changed scenes', async () => {
-  const h = await captureLifecycle(1);
+function installCopy() {
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'OffscreenCanvas');
   // Exercise the renderer and presentation lifecycle. Stub only the offscreen copy
   // boundary, recording its source before the GPU test harness discards the frame.
@@ -45,6 +44,46 @@ it('captures a wider margin without moving the live camera, and rejects changed 
     async convertToBlob() { return new Blob(['copy']); }
   }
   Object.defineProperty(globalThis, 'OffscreenCanvas', { configurable: true, value: Copy });
+  return () => {
+    if (saved) Object.defineProperty(globalThis, 'OffscreenCanvas', saved);
+    else Reflect.deleteProperty(globalThis, 'OffscreenCanvas');
+  };
+}
+
+it('a failed visibility pick is distinct from a successful empty pick (#13352)', async t => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    act(() => useViewerStore.setState(fixtureModels(fixtureModel('A'))));
+    h.params.selectedEntityIdRef.current = 7;
+    h.step();
+    let fail = true;
+    t.mock.method(h.renderer, 'pickRect', async () => {
+      if (fail) throw new Error('device readback failed');
+      return new Set<number>();
+    });
+    const take = async (selection: boolean) => {
+      const pending = captureShot(new AbortController().signal, { ...options, selection });
+      await h.flush();
+      h.step();
+      return pending;
+    };
+    await assert.rejects(take(true), /could not check visibility/i);
+    const degraded = await take(false);
+    assert.equal(degraded.materialPickFailed, true);
+    assert.deepEqual(degraded.materials, []);
+    fail = false;
+    await assert.rejects(take(true), /Bring the selection into view/);
+    assert.equal((await take(false)).materialPickFailed, false);
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('captures a wider margin without moving the live camera, and rejects changed scenes', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
   try {
     act(() => useViewerStore.setState(fixtureModels(fixtureModel('A'))));
     h.params.selectedEntityIdRef.current = 7;
@@ -84,8 +123,7 @@ it('captures a wider margin without moving the live camera, and rejects changed 
     assert.equal(shotStatus(shot), 'blocked');
     assert.equal(restoreShotCamera(shot), false);
   } finally {
-    if (saved) Object.defineProperty(globalThis, 'OffscreenCanvas', saved);
-    else Reflect.deleteProperty(globalThis, 'OffscreenCanvas');
+    restore();
     await h.dispose();
   }
 });

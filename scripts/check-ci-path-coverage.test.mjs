@@ -1014,11 +1014,23 @@ test('#13321 CI distinguishes literal output guards and normalizes context acces
 test('#13321 an impossible OR arm does not mask a viable path filter', async () => {
   const { readFilterGlobs } = await import('./ci-base-stale.mjs');
   const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const live = `rust: '\${{ steps.filter.outputs.rust }}'`;
   const base = WORKFLOW("            rust:\n              - 'rust/**'\n            frontend:\n              - 'src/**'", DEFAULT_STEPS)
-    .replace("frontend: 'true'", "frontend: 'false'")
+    .replace("frontend: 'true'", "frontend: 'false'").replace("rust: 'true'", live)
     .replace('  gated:', '  perf-ratchet:').replace('if: needs', "if: needs.changes.outputs.rust == 'true' || needs")
     + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
   assert.equal(ciJobSkipReason(base, 'perf-ratchet', ['rust/a.rs']), null);
+  assert.match(ciJobSkipReason(base, 'perf-ratchet', ['docs/a.md']), /no changed path/);
   assert.deepEqual(readFilterGlobs(base).perfGlobs, ['rust/**']);
-  assert.throws(() => readFilterGlobs(base.replace("rust: 'true'", "rust: 'false'")), /constant output/);
+  assert.throws(() => readFilterGlobs(base.replace(live, "rust: 'false'")), /constant output/);
+});
+
+test('#13321 a constant true OR arm runs the mirror even for docs', async () => {
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const workflow = WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace(/    outputs: .*/, "    outputs: {frontend: 'false', rust: 'true'}")
+    .replace('if: needs', "if: needs.changes.outputs.rust == 'true' || needs");
+  for (const path of ['docs/a.md', 'rust/lib.rs']) {
+    assert.equal(ciJobSkipReason(workflow, 'gated', [path]), null);
+  }
 });

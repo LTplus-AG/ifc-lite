@@ -664,3 +664,38 @@ for (const key of ['batch', 'sdk_canary']) {
     });
   });
 }
+
+test('#13321 bracketed step outputs cannot hide a mismatched filter', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    for (const source of ["steps.filter.outputs['other']", "steps['filter'].outputs.other"]) {
+      writeWorkflow(root, WORKFLOW(['packages/**']).replace("sdk_canary: 'true'", 'sdk_canary: "${{ ' + source + ' }}"'));
+      const result = run(root);
+      assert.equal(result.status, 1, result.out);
+      assert.match(result.out, /dotted access/);
+    }
+  });
+});
+
+for (const [label, value, guard, expected] of [
+  ['PR-valued batch', `"\${{ github.event_name == 'pull_request' }}"`, "batch != 'true'", 1],
+  ['viable event alternative', "'false'", "batch == 'true' || github.event_name == 'pull_request'", 0],
+  ['impossible event alternative', "'false'", "batch == 'true' || github.event_name == 'push'", 1],
+  ['push-valued batch', `"\${{ github.event_name == 'push' }}"`, "batch != 'true'", 0],
+]) {
+  test('#13321 checks prerequisite with ' + label, () => {
+    withTree(root => {
+      writePkg(root, 'cli');
+      const workflow = WORKFLOW(['packages/**']).replace("batch: 'false'", 'batch: ' + value)
+        .replace('  sdk-canary:', `  build:
+    needs: changes
+    if: needs.changes.outputs.${guard}
+    runs-on: ubuntu-latest
+  sdk-canary:`).replace('needs: [changes]', 'needs: [changes, build]');
+      writeWorkflow(root, workflow);
+      const result = run(root);
+      assert.equal(result.status, expected, result.out);
+      if (expected) assert.match(result.out, /constant output|cannot prove/i);
+    });
+  });
+}

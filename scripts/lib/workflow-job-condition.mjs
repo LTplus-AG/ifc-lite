@@ -114,22 +114,45 @@ export function jobDeclarations(jobs, jobId) {
   return declarations;
 }
 
-// Remove only impossible alternatives in a flat disjunction of comparisons.
-// Leave other expressions for the caller's strict condition validation.
+// Evaluate only literals and simple event comparisons for the PR being audited.
+// An unknown runtime value must remain a dependency of the condition.
+function prEvent(op, literal) {
+  return (literal.toLowerCase() === 'pull_request') === (op === '==');
+}
+
+export function prOutput(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value.includes('${{')) return value.toLowerCase();
+  const expression = value.match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
+  const event = expression?.match(/^github\s*\.\s*event_name\s*(==|!=)\s*'([^']*)'$/i);
+  if (event) return String(prEvent(event[1], event[2]));
+  return expression?.match(/^(?:'(true|false)'|(true|false))$/i)?.[0].replaceAll("'", '').toLowerCase();
+}
+
+function armValue(arm, outputs) {
+  const event = arm.match(/^github\.event_name\s*(==|!=)\s*'([^']*)'$/i);
+  if (event) return prEvent(event[1], event[2]);
+  const output = arm.match(/^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'([^']*)'$/);
+  if (!output) return undefined;
+  const value = prOutput(outputs[output[1]]);
+  if (value === undefined) return undefined;
+  return (value === output[3].toLowerCase()) === (output[2] === '==');
+}
+
+// Fold complete flat disjunctions only. A true arm removes the path constraint;
+// a false arm contributes no paths. Preserve an impossible clause for diagnosis.
 export function pruneConstantAlternatives(condition, outputs) {
   if (!condition.includes('||')) return condition;
-  const comparison = /^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'([^']*)'$/;
   return condition.replace(/^(\s*\$\{\{)?([\s\S]*?)(\}\}\s*)?$/, (_, start, body, end) => {
     const clauses = body.split('&&').map(clause => {
       const text = clause.trim();
       const grouped = text.startsWith('(') && text.endsWith(')');
       const arms = (grouped ? text.slice(1, -1) : text).split('||').map(s => s.trim());
-      if (arms.length < 2 || (!grouped && body.includes('&&')) || !arms.every(a => comparison.test(a))) return clause;
-      const viable = arms.filter(arm => {
-        const [, name, op, literal] = arm.match(comparison);
-        const value = String(outputs[name] ?? '');
-        return value.includes('${{') || (value.toLowerCase() === literal.toLowerCase()) === (op === '==');
-      });
+      if (arms.length < 2 || (!grouped && body.includes('&&'))) return clause;
+      if (!arms.every(a => /^(?:github\.event_name|needs\.changes\.outputs\.[\w-]+)\s*(?:==|!=)\s*'[^']*'$/i.test(a))) return clause;
+      const values = arms.map(arm => armValue(arm, outputs));
+      if (values.includes(true)) return 'true';
+      const viable = arms.filter((arm, i) => values[i] !== false);
       if (!viable.length || viable.length === arms.length) return clause;
       return viable.length === 1 ? viable[0] : '(' + viable.join(' || ') + ')';
     });

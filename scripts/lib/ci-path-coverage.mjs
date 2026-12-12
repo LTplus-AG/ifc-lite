@@ -9,7 +9,7 @@
  * against hand-written fixtures without a checkout of the real workflows.
  */
 
-import { jobCondition, pruneConstantAlternatives } from './workflow-job-condition.mjs';
+import { jobCondition, prOutput, pruneConstantAlternatives } from './workflow-job-condition.mjs';
 
 /**
  * Translate one `dorny/paths-filter` glob into a RegExp over repo-relative
@@ -191,6 +191,9 @@ export function checkedCondition(condition, id, filters, jobs) {
       if (!Object.hasOwn(outputs, name)) {
         throw new PathConditionError(`${id} reads undeclared changes output ${name}. Export it in changes.outputs.`);
       }
+      if (/\bsteps(?:\s*\.\s*filter(?:\s*\.\s*outputs)?)?\s*\[/i.test(String(outputs[name]))) {
+        throw new PathConditionError(`${id} needs dotted access in the export of ${name}. Use steps.filter.outputs.<filter>.`);
+      }
       const sources = String(outputs[name]).matchAll(/\bsteps\s*\.\s*filter\s*\.\s*outputs\s*\.\s*([\w-]+)/gi);
       for (const [, source] of sources) {
         if (source === name && filters.has(name)) continue;
@@ -200,8 +203,8 @@ export function checkedCondition(condition, id, filters, jobs) {
     cond = pruneConstantAlternatives(cond, outputs);
     for (const reference of cond.matchAll(OUTPUT_REFERENCE)) {
       const name = reference[1];
-      const value = String(outputs[name] ?? '');
-      if (value.includes('${{')) continue;
+      const value = prOutput(outputs[name]);
+      if (value === undefined) continue;
       const suffix = cond.slice(reference.index + reference[0].length);
       const comparison = suffix.match(/^\s*(==|!=)\s*'([^']*)'/);
       if (comparison) {

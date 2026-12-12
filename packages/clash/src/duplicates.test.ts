@@ -934,6 +934,23 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     const extra = { ...box(whole.key, [13.5, 0.5, 0.5], 0.5, 12), ref: whole.ref };
     const reversed = { ...extra, key: copy.key, ref: copy.ref, indices: extra.indices.slice().reverse() };
     expect(findDuplicates([whole, extra, a, reversed, b]).clashes).toEqual(baseline);
+
+    // Each connected shell needs its own sign even if both arrive in pieces.
+    const c = { ...reversed, indices: reversed.indices.filter((_, i) => first(i)) };
+    const d = { ...reversed, indices: reversed.indices.filter((_, i) => !first(i)) };
+    expect(findDuplicates([whole, extra, a, c, b, d]).clashes).toEqual(baseline);
+  });
+
+  it('joins a split shell one float32 step thick at x=10 (#13322)', () => {
+    const min: Vec3 = [10, 0, 0];
+    const max: Vec3 = [10 + 2 ** -20, 2 ** -12, 2 ** -12];
+    const whole = elementOf('whole', min, max, boxMesh(min, max), 'IfcPlate', 'm');
+    const split = { ...whole, key: 'split', ref: nextRef++ };
+    // The signed contributions nearly cancel. The enclosed volume is 2^-44.
+    const parts = [0, 1].map(side => ({
+      ...split, indices: split.indices.filter((_, i) => Math.floor(i / 6) % 2 === side),
+    }));
+    expect(findDuplicates([whole, ...parts]).clashes).toMatchObject([{ severity: 'major' }]);
   });
 
   it('keeps independently closed parts exact across winding and vertex seams (#13322)', () => {
@@ -956,6 +973,64 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     const damaged = { ...other, indices: other.indices.slice() };
     damaged.indices.subarray(-6).reverse();
     expect(scan(copy, damaged)).toEqual([{ id: baseline[0].id, severity: 'minor' }]);
+  });
+
+  function expectIndependentWinding(left: ClashElement, right: ClashElement) {
+    const a = { ...left, key: 'copy', ref: nextRef++ };
+    const b = { ...right, key: a.key, ref: a.ref };
+    const scan = (...parts: ClashElement[]) =>
+      findDuplicates([left, { ...right, ref: left.ref }, ...parts]).clashes.map(({ id, severity }) => ({ id, severity }));
+    const baseline = scan(a, b);
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+    const reversed = { ...b, indices: b.indices.slice().reverse() };
+    expect(scan(a, reversed)).toEqual(baseline);
+    expect(scan(reversed, a)).toEqual(baseline);
+  }
+
+  it.each([10, 11])('keeps YZ sheets at x=10 and x=%i independent when one is reversed (#13322)', secondX => {
+    const sheet = (x: number) => elementOf('original', [x, 0, 0], [x, 1, 1], {
+      positions: Float32Array.of(x, 0, 0, x, 1, 0, x, 1, 1, x, 0, 1),
+      indices: Uint32Array.of(0, 1, 2, 0, 2, 3),
+    }, 'IfcPlate', 'm');
+    expectIndependentWinding(sheet(10), sheet(secondX));
+  });
+
+  it.each([false, true])('cancels coincident fans exactly with oblique=%s (#13322)', oblique => {
+    // Reversing the fan changes the rounding order of the world-frame sum.
+    const yz = [[0, 0], [1, 0], [1, 1], [0, 1], [0.125, 0.25]];
+    const vertices = yz.flatMap(([y, z]) => [oblique ? 10 + y + z : 10, y, z]);
+    const sheet = () => elementOf('original', [10, 0, 0], [oblique ? 12 : 10, 1, 1], {
+      positions: Float32Array.from(vertices),
+      indices: Uint32Array.of(0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4),
+    }, 'IfcPlate', 'm');
+    expectIndependentWinding(sheet(), sheet());
+  });
+
+  it('refuses exact severity when multipart world positions overflow (#13322)', () => {
+    const whole = box('whole', [10.5, 0.5, 0.5], 0.5, 12);
+    const copy = { ...whole, key: 'split', ref: nextRef++ };
+    const first = { ...copy, indices: copy.indices.slice(0, 18) };
+    const second = { ...copy, indices: copy.indices.slice(18) };
+    const scan = (part: ClashElement) => findDuplicates([whole, first, part]).clashes;
+    expect(scan(second)).toMatchObject([{ severity: 'major' }]);
+    const overflow = [1e38, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    expect(scan({ ...second, transform: overflow })).toMatchObject([{ severity: 'minor' }]);
+    const positions = second.positions.slice();
+    positions[second.indices[0] * 3] = Number.NaN;
+    expect(scan({ ...second, positions })).toMatchObject([{ severity: 'minor' }]);
+  });
+
+  it('keeps disjoint cubes with a T-junction independent when one is reversed (#13322)', () => {
+    const cube = (x: number) => {
+      const mesh = box('original', [x + 0.5, 0.5, 0.5], 0.5, 12);
+      // Split the top face's front edge only. Its neighbour still spans the full edge.
+      const [a, b, c] = mesh.indices.slice(-6);
+      const mid = mesh.positions.length / 3;
+      mesh.positions = Float32Array.of(...mesh.positions, x + 0.5, 0, 1);
+      mesh.indices = Uint32Array.of(...mesh.indices.slice(0, -6), a, mid, c, mid, b, c, ...mesh.indices.slice(-3));
+      return mesh;
+    };
+    expectIndependentWinding(cube(10), cube(13));
   });
 
   it('labels an exact duplicate major even when a mismatched submesh pair is swept first', () => {

@@ -38,40 +38,117 @@ export interface ShapeSignature {
 }
 
 /**
- * A tessellation-invariant fingerprint of an element's world-space triangle
- * soup. Both numbers are integrals over the *surface*, so re-triangulating the
- * same surface leaves them unchanged — which the triangle count this replaced
- * did not: a 12- and a 48-triangle box are the same object and read as
- * different, while a round and a square column of equal bounds can share a
- * count and read as the same.
+ * Fingerprint an occurrence using world-space surface integrals. Replacing
+ * a planar face with finer triangles preserves both integrals. Multipart
+ * joins require matching edges across the seam, even after subdivision.
  *
- * Volume is `|Σ v0 · (v1 × v2)| / 6` (the divergence theorem). It is exact for
- * a closed, consistently wound mesh and 0 for a flat sheet; an inconsistently
- * wound mesh yields some other tessellation-dependent number — usually pushing
- * the pair towards `minor`, but with no guarantee: two different open meshes
- * whose volume terms both cancel to ~0 are decided on area alone, and the
- * absolute value deliberately equates opposite windings, so a wholly reversed
- * mesh — the same solid, wound inward — matches the mesh it copies. Area is
- * invariant regardless of winding, so the pair of numbers degrades to an
- * area-only comparison rather than to noise.
+ * Volume uses the signed integral Σ v0 · (v1 × v2) / 6. Its magnitude
+ * measures enclosed volume for a closed, consistently wound surface. For
+ * open sheets it can depend on the origin, and inconsistent winding can
+ * change the result. A single mesh keeps its whole-surface integral.
  *
  * O(triangles), and computed at most once per occurrence (see `signatureOf` in
  * `duplicates.ts`), only for elements that already reached the exact-duplicate
  * gate — so a model with no coincident pairs pays nothing for it.
  */
 export function shapeSignature(parts: readonly ClashElement[]): ShapeSignature {
-  let area = 0;
-  let closedVolume = 0;
-  let openVolume = 0;
-  for (const part of parts) {
-    const measured = measurePart(part, parts.length > 1);
-    area += measured.area;
-    // Independently closed solids may have opposite winding. Open pieces
-    // still need one signed integral in the common world frame (#13322).
-    if (measured.closed) closedVolume += Math.abs(measured.volume);
-    else openVolume += measured.volume;
+  if (parts.length === 1) {
+    const { area, signed } = measurePart(parts[0], null);
+    return { area, volume: Math.abs(signed) };
   }
-  return { area, volume: closedVolume + Math.abs(openVolume) };
+  let area = 0;
+  let volume = 0;
+  const pieces: BoundaryPiece[] = [];
+  for (const part of parts) {
+    const boundary = new Map<string, number>();
+    const measured = measurePart(part, boundary);
+    // A nonfinite world vertex (including an overflowed transform) makes
+    // the part's area nonfinite. Refuse exact severity for the occurrence.
+    if (!Number.isFinite(measured.area)) return { area: 0, volume: 0 };
+    area += measured.area;
+    if (boundary.size) pieces.push({ part, boundary, signed: measured.signed });
+    else volume += Math.abs(measured.signed);
+  }
+  return { area, volume: volume + joinedVolume(pieces) };
+}
+
+interface BoundaryPiece {
+  part: ClashElement;
+  boundary: Map<string, number>;
+  signed: number;
+}
+
+// Combine signed contributions only when a connected set of inputs closes
+// edge for edge. Unrelated sheets and unmatched subdivisions (T-junctions)
+// retain per-input magnitudes. No welding tolerance or shell inference inside
+// one input. The index and iterative walk each visit every residual edge once.
+function joinedVolume(pieces: BoundaryPiece[]): number {
+  if (pieces.length < 2) return Math.abs(pieces[0]?.signed ?? 0);
+
+  const owners = new Map<string, number[]>();
+  for (const [i, piece] of pieces.entries()) {
+    for (const edge of piece.boundary.keys()) {
+      const list = owners.get(edge);
+      if (list) list.push(i);
+      else owners.set(edge, [i]);
+    }
+  }
+
+  let volume = 0;
+  const seen = new Uint8Array(pieces.length);
+  for (let start = 0; start < pieces.length; start++) {
+    if (seen[start]) continue;
+    const stack = [start];
+    seen[start] = 1;
+    let closed = true;
+    const group: ClashElement[] = [];
+    let separate = 0;
+    while (stack.length) {
+      const i = stack.pop()!;
+      const piece = pieces[i];
+      group.push(piece.part);
+      separate += Math.abs(piece.signed);
+      for (const [edge, direction] of piece.boundary) {
+        const adjacent = owners.get(edge)!;
+        if (adjacent.length !== 2 || Math.abs(direction) !== 1) {
+          closed = false;
+          continue;
+        }
+        const other = adjacent[0] === i ? adjacent[1] : adjacent[0];
+        if (pieces[other].boundary.get(edge) !== -direction) {
+          closed = false;
+          continue;
+        }
+        if (!seen[other]) {
+          seen[other] = 1;
+          stack.push(other);
+        }
+      }
+    }
+    // Paired edges alone also describe two coincident sheets. Only share
+    // a volume when the group encloses a nonzero signed volume.
+    const signed = closed ? joinedIntegral(group) : 0;
+    volume += signed === 0 ? separate : Math.abs(signed);
+  }
+  return volume;
+}
+
+// Every finite f32 world coordinate is an integer multiple of 2^-149.
+// Sum determinants in those units before dividing by 6. Opposite sheets
+// cancel exactly regardless of triangle order, without an epsilon that
+// would discard thin shells. Only fully paired groups pay for a second pass.
+function joinedIntegral(group: ClashElement[]): number {
+  const v = new Array<number>(9);
+  let sum = 0n;
+  for (const part of group) {
+    for (let i = 0; i + 2 < part.indices.length; i += 3) {
+      if (!readTriangle(part, i, v)) continue;
+      if (!v.every(Number.isFinite)) return Number.NaN;
+      const [ax, ay, az, bx, by, bz, cx, cy, cz] = v.map(x => BigInt(x * 2 ** 149));
+      sum += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+    }
+  }
+  return Number(sum) / (6 * 2 ** (3 * 149));
 }
 
 // A consistently oriented closed surface has no unmatched directed edges.
@@ -85,45 +162,44 @@ function addEdge(boundary: Map<string, number>, a: string, b: string): void {
   else boundary.set(key, balance);
 }
 
-function measurePart(el: ClashElement, checkClosure: boolean) {
-  // The usual single-mesh occurrence needs only the magnitude of its integral.
-  const boundary = checkClosure ? new Map<string, number>() : null;
+// Both passes use the same world-space f32 rounding and index checks.
+function readTriangle(el: ClashElement, i: number, v: number[]): boolean {
   const { positions, indices } = el;
   const m = el.transform;
   const vertexCount = Math.floor(positions.length / 3);
-  const triangles = Math.floor(indices.length / 3);
-  // Reuse three world-space vertices across triangles.
-  const v = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let k = 0; k < 3; k += 1) {
+    const vi = indices[i + k];
+    if (vi >= vertexCount) {
+      // An out-of-range index has no position to read; skipping the triangle
+      // keeps the signature finite instead of poisoning it with NaN.
+      return false;
+    }
+    const o = vi * 3;
+    const x = positions[o];
+    const y = positions[o + 1];
+    const z = positions[o + 2];
+    if (m) {
+      // f32-round the transformed coords exactly as `TriMesh.vertex` does, so
+      // a signature never disagrees with the narrow phase about where a
+      // vertex is.
+      v[k * 3] = Math.fround(m[0] * x + m[4] * y + m[8] * z + m[12]);
+      v[k * 3 + 1] = Math.fround(m[1] * x + m[5] * y + m[9] * z + m[13]);
+      v[k * 3 + 2] = Math.fround(m[2] * x + m[6] * y + m[10] * z + m[14]);
+    } else {
+      v[k * 3] = x;
+      v[k * 3 + 1] = y;
+      v[k * 3 + 2] = z;
+    }
+  }
+  return true;
+}
+
+function measurePart(el: ClashElement, boundary: Map<string, number> | null) {
+  const v = new Array<number>(9);
   let area = 0;
   let volume = 0;
-  for (let t = 0; t < triangles; t += 1) {
-    let ok = true;
-    for (let k = 0; k < 3; k += 1) {
-      const vi = indices[t * 3 + k];
-      if (vi >= vertexCount) {
-        // An out-of-range index has no position to read; skipping the triangle
-        // keeps the signature finite instead of poisoning it with NaN.
-        ok = false;
-        break;
-      }
-      const o = vi * 3;
-      const x = positions[o];
-      const y = positions[o + 1];
-      const z = positions[o + 2];
-      if (m) {
-        // f32-round the transformed coords exactly as `TriMesh.vertex` does, so
-        // a signature never disagrees with the narrow phase about where a
-        // vertex is.
-        v[k * 3] = Math.fround(m[0] * x + m[4] * y + m[8] * z + m[12]);
-        v[k * 3 + 1] = Math.fround(m[1] * x + m[5] * y + m[9] * z + m[13]);
-        v[k * 3 + 2] = Math.fround(m[2] * x + m[6] * y + m[10] * z + m[14]);
-      } else {
-        v[k * 3] = x;
-        v[k * 3 + 1] = y;
-        v[k * 3 + 2] = z;
-      }
-    }
-    if (!ok) continue;
+  for (let i = 0; i + 2 < el.indices.length; i += 3) {
+    if (!readTriangle(el, i, v)) continue;
     const e1x = v[3] - v[0];
     const e1y = v[4] - v[1];
     const e1z = v[5] - v[2];
@@ -147,11 +223,10 @@ function measurePart(el: ClashElement, checkClosure: boolean) {
       - v[1] * (v[3] * v[8] - v[5] * v[6])
       + v[2] * (v[3] * v[7] - v[4] * v[6])) / 6;
   }
-  return { area, volume, closed: boundary?.size === 0 };
+  return { area, signed: volume };
 }
 
-/** Relative agreement, with 0 vs 0 counting as agreement (a flat sheet has no
- *  volume, so such a pair is decided on area alone). */
+/** Two zero volume terms agree, leaving the decision to surface area. */
 function relClose(x: number, y: number): boolean {
   const scale = Math.max(Math.abs(x), Math.abs(y));
   return Math.abs(x - y) <= SHAPE_REL_TOL * scale;

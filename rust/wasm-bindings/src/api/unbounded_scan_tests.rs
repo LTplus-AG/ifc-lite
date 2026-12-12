@@ -627,6 +627,69 @@ fn product_rows_require_a_representation_reference() {
     assert_eq!(out.truncated_record_count, 0);
 }
 
+// #13169 r4898758930: a refused Representation loses the product row,
+// but the entity and its GlobalId are still indexed at the semicolon.
+#[test]
+fn refused_product_representation_reports_one_loss_without_a_row() {
+    let walls = b"#30=IFCWALL('0123456789abcdefghijkl',$,$,$,$,$,#4294967296,$);\
+                  #31=IFCWALL('1123456789abcdefghijkl',$,$,$,$,$,#0,$);\
+                  #32=IFCWALL('2123456789abcdefghijkl',$,$,$,$,$,#99X,$);";
+    for width in [1, walls.len()] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let mut ids = Vec::new();
+        for (i, piece) in walls.chunks(width).enumerate() {
+            let out = scanner.process_chunk_internal(piece, (i * width) as u64, false);
+            let completed = piece.iter().filter(|&&b| b == b';').count() as u32;
+            assert_eq!(out.entity_count, completed);
+            assert!(out.col(COL_PROD_IDS).is_empty());
+            assert_eq!(out.oversized_id_count, 0);
+            assert_eq!(out.truncated_record_count, completed);
+            ids.extend_from_slice(out.col(COL_GUID_IDS));
+        }
+        assert_eq!(ids, [30, 31, 32]);
+        let end = scanner.process_chunk_internal(&[], walls.len() as u64, true);
+        assert_eq!(end.truncated_record_count, 0);
+        assert!(!end.truncated_eof);
+    }
+}
+
+// #13169 r4898758930: splitting a valid reference after '#' must not
+// charge the absent representation before it or lose the represented row.
+#[test]
+fn split_valid_and_absent_product_representations_are_lossless() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let prefix = format!("{DIRECT_SHAPE}#30=IFCWALL($,$,$,$,$,$,$,$);#31=IFCWALL($,$,$,$,$,$,#");
+    let first = scanner.process_chunk_internal(prefix.as_bytes(), 0, false);
+    assert!(first.col(COL_PROD_IDS).is_empty());
+    assert_eq!(first.truncated_record_count, 0);
+    assert_eq!(first.oversized_id_count, 0);
+    let out = scanner.process_chunk_internal(b"99,$);", prefix.len() as u64, true);
+    assert_eq!(out.col(COL_PROD_IDS), &[31]);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
+    assert_eq!(out.truncated_record_count, 0);
+    assert_eq!(out.oversized_id_count, 0);
+}
+
+// #13169 r4898758930: clipping or spatial metadata can already have
+// charged this record before the Representation slot is examined.
+#[test]
+fn refused_product_representation_shares_prior_record_losses() {
+    let src = format!(
+        "#30=IFCWALL('{}',$,$,$,$,$,#4294967296,$);\
+         #31=IFCBUILDINGSTOREY($,$,'{}',$,$,$,#4294967296,$,.ELEMENT.,2.);\
+         #32=IFCWALL($,$,$,$,$,$,#4294967296,$){};",
+        "G".repeat(2049), "N".repeat(257), " ".repeat(17_000)
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.entity_count, 3);
+    assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[31]);
+    assert_eq!(out.spatial_node_names, ["N".repeat(256)]);
+    assert!(out.col(COL_PROD_IDS).is_empty());
+    assert_eq!(out.oversized_id_count, 0);
+    assert_eq!(out.truncated_record_count, 3);
+}
+
 // #13169: malformed headers cannot inherit IfcRoot membership across records.
 #[test]
 fn malformed_header_does_not_inherit_guid_eligibility() {

@@ -134,9 +134,7 @@ impl UnboundedStreamScannerCore {
         }
         let before = out.truncated_record_count;
         let record_truncated = self.rec_body_truncated || self.rel_truncated || rec_bytes > u64::from(u32::MAX);
-        if record_truncated {
-            out.truncated_record_count += 1;
-        }
+        if record_truncated { out.truncated_record_count += 1; }
         let id = self.rec_id as u32;
 
         // Monotonic-run block splitting: flush cleanly on any ID decrease, an oversized
@@ -223,8 +221,10 @@ impl UnboundedStreamScannerCore {
             }
         }
         let body = self.rec_body.as_slice();
-        if is_geometry_job(self.rec_type_str(), body) {
-            if let Some(rep_id) = parse_ref_at(body, slot::IfcProduct::REPRESENTATION.index()) {
+        if !is_geometry_job(self.rec_type_str(), body) { return; }
+        let counted = out.truncated_record_count != before;
+        match parse_opt_ref_at(body, slot::IfcProduct::REPRESENTATION.index()) {
+            RefAttr::Valid(rep_id) => {
                 let (place_id, refused) = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
                     RefAttr::Valid(p) => (p, 0u32),
                     RefAttr::Absent => (0u32, 0u32),
@@ -234,9 +234,11 @@ impl UnboundedStreamScannerCore {
                 self.v_extend(V_PRODUCTS, &[
                     id, default_rgba8_for_type(ty), place_id, rep_id,
                     self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, refused,
-                    u32::from(out.truncated_record_count != before),
+                    u32::from(counted),
                 ]);
             }
+            RefAttr::Refused if !counted => out.truncated_record_count += 1,
+            RefAttr::Absent | RefAttr::Refused => {}
         }
     }
 

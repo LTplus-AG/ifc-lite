@@ -538,10 +538,16 @@ placement with the same ID for subsequent lookups. A later STEP definition
 or successful seed for that ID replaces the seeded transform.
 
 The `prodIds` column lists geometry jobs with a valid `Representation`
-reference. For example, an `IfcWall` with `$` for `Representation` still
-contributes to `entityCount` but has no product row. Each qualifying record
-emits one row in the chunk that completes it. The scanner resolves
-`prodRepMapIds` using definitions available at the end of that chunk.
+reference. An `IfcWall` with `$` for `Representation` contributes to
+`entityCount` and emits no product row. The absent reference adds no loss.
+A malformed or out-of-range reference such as `#4294967296` also emits no
+product row, but counts the record once in `truncatedRecordCount`, even if
+another limit already affected that record. It leaves `oversizedIdCount`
+unchanged.
+
+Each qualifying record emits one row in the chunk that completes it.
+The scanner resolves `prodRepMapIds` using definitions available at the
+end of that chunk.
 A known direct body can legitimately have a zero hint. If a
 missing shape, representation or item could change the selection, the
 scanner emits zero and counts that product in `truncatedRecordCount`.

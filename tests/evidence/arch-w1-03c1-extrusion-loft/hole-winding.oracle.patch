@@ -1,0 +1,9 @@
+--- a/rust/geometry/src/extrusion_loft.rs
++++ b/rust/geometry/src/extrusion_loft.rs
+@@ -86,5 +86,5 @@
+     create_lofted_side_walls(&outer_start, &outer_end, depth, Ring::Outer, &mut mesh);
+     for (sh, eh) in &lofted_hole_pairs {
+-        create_lofted_side_walls(sh, eh, depth, Ring::Outer, &mut mesh);
++        create_lofted_side_walls(sh, eh, depth, Ring::Hole, &mut mesh);
+     }
+     if let Some(mat) = transform {

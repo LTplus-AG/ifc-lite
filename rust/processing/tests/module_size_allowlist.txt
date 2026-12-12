@@ -93,7 +93,6 @@
 # +9: #1806 review — extrude_profile_watertight rejects < 3-vertex hole rings before
 # triangulation (triangulate_constrained drops them from the cap while create_side_walls
 # still emits their walls → cracked mesh); erroring defers the cut to the exact kernel.
-    1078 rust/geometry/src/extrusion.rs
 # #10511 moved cut vertex canonicalization into facet_weld/cut_vertices.rs.
 # +87: the #3341 far-endpoint soundness guarantee (`sound_far`) and the argument
 # it rests on, which has to be local because the comment it replaces asserted a

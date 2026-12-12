@@ -142,10 +142,9 @@ async function home(page) {
 }
 
 /**
- * In page: up to `limit` global ids sampled evenly from every entity the models' data stores hold, or
- * `null` without a data store. The data store is the same whatever a flag does to geometry (a flag that
- * routes elements to instanced or merged draws drops them from `geometryResult.meshes`), so both arms
- * hide, isolate and colour the same elements; ids without geometry change nothing on screen.
+ * In page: sample the models' data stores, or per-model mesh ids for a geometry-only
+ * federation. Return null for the single-model geometry fallback. Prefer data
+ * stores because flags that merge or instance geometry can change mesh lists.
  */
 export const DATA_ENTITY_IDS = ({ fraction, limit }) => {
   const s = globalThis.__ifc_lite_viewer_store__.getState();
@@ -154,25 +153,44 @@ export const DATA_ENTITY_IDS = ({ fraction, limit }) => {
   const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const compareSource = (a, b) => compare(a.name, b.name)
     || compare(a.sourceFingerprint ?? '', b.sourceFingerprint ?? '');
-  const tables = [...(s.models ?? [])].filter(([, model]) => model.ifcDataStore?.entities?.count)
-    .sort(([, a], [, b]) => compareSource(a, b));
-  const total = tables.reduce((n, [, model]) => n + model.ifcDataStore.entities.count, 0);
-  if (!total) return null;
+  const models = [...(s.models ?? [])].sort(([, a], [, b]) => compareSource(a, b));
+  const sources = [];
+  for (const [modelId, model] of models) {
+    const table = model.ifcDataStore?.entities;
+    if (table?.count) sources.push({ modelId, model, table, count: table.count });
+  }
+  // A global stride across offset ranges can select different local entities
+  // when loads finish in a different order. Mesh ids are already global.
+  if (!sources.length && models.length > 1) {
+    for (const [, model] of models) {
+      const ids = new Set();
+      for (const mesh of model.geometryResult?.meshes ?? []) ids.add(mesh.expressId);
+      if (ids.size) sources.push({ model, ids, count: ids.size });
+    }
+  }
+  if (!sources.length) return null;
+  const total = sources.reduce((n, source) => n + source.count, 0);
   const want = Math.min(limit, Math.max(1, Math.round(total * fraction)));
+  const quota = count => Math.max(1, Math.round((want * count) / total));
+  // If rounding would exceed the geometry fallback's cap, round down per
+  // source instead of truncating the last (possibly tied) model.
+  const roundDown = !sources[0].table && sources.reduce((n, s) => n + quota(s.count), 0) > limit;
   const out = [], channels = [];
   let previous, groupStart = 0;
-  // Each model's share, evenly strided over its own ids sorted natively; only picked ids become global ids.
-  for (const [modelId, model] of tables) {
+  // Sort within each source so its offset cannot change the stride.
+  for (const { modelId, model, table, ids, count } of sources) {
     // Offsets follow load order. Tied sources must start on the same RGB
     // channel, regardless of which one's samples are appended first.
     if (!previous || compareSource(previous, model) !== 0) groupStart = out.length;
     previous = model;
-    const table = model.ifcDataStore.entities;
-    const sorted = Uint32Array.from(table.expressId.subarray(0, table.count)).sort();
-    const share = Math.max(1, Math.round((want * table.count) / total));
+    const sorted = table
+      ? Uint32Array.from(table.expressId.subarray(0, count)).sort()
+      : [...ids].sort((a, b) => a - b);
+    const share = roundDown ? Math.floor((want * count) / total) : quota(count);
+    if (!share) continue;
     const step = Math.max(1, Math.floor(sorted.length / share));
     for (let i = 0, n = 0; i < sorted.length && n < share; i += step, n++) {
-      out.push(s.toGlobalId(modelId, sorted[i]));
+      out.push(table ? s.toGlobalId(modelId, sorted[i]) : sorted[i]);
       channels.push((groupStart + n) % 3);
     }
   }
@@ -261,7 +279,7 @@ export const STEPS = [
     await page.evaluate(({ ids, channels }) => {
       const updates = new Map(ids.map((id, i) => {
         const rgba = [0.1, 0.1, 0.1, 1];
-        rgba[channels?.[i] ?? i % 3] = 1; // Geometry-only samples have no model table.
+        rgba[channels?.[i] ?? i % 3] = 1; // Single-model geometry uses the original index.
         return [id, rgba];
       }));
       globalThis.__ifc_lite_viewer_store__.getState().setPendingColorUpdates(updates);

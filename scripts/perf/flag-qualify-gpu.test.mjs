@@ -4,7 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { STEPS } from './flag-qualify-gpu.mjs';
+import { DATA_ENTITY_IDS, STEPS } from './flag-qualify-gpu.mjs';
+import { ELEMENT_IDS } from './huge-geometry-page.mjs';
 
 // #13207: each arm opens a new browser. Compare the actual override assigned
 // to each source entity, independent of UUID, insertion order and global id.
@@ -58,4 +59,82 @@ test('same-name models without fingerprints keep their colours when offsets swap
   const reference = await colours([0, 1], ['a', 'b'], true);
   assert.equal(Object.keys(reference).length, 40);
   assert.deepEqual(await colours([1, 0], ['a', 'b'], true), reference);
+});
+
+// Geometry meshes already carry global ids. Keep an independent lookup so a
+// different offset or mesh arrival order cannot disguise a changed selection.
+async function geometryRun(counts, order, sameName = false) {
+  const models = new Map(), source = new Map();
+  for (const index of order) {
+    const meshes = [];
+    for (let local = 1; local <= counts[index]; local++) {
+      const expressId = source.size + 1;
+      source.set(expressId, ['A', 'B'][index] + '#' + local);
+      meshes.push({ expressId }, { expressId }); // Two submeshes per entity.
+    }
+    models.set('uuid-' + models.size, {
+      name: sameName || index === 0 ? 'A.ifc' : 'B.ifc',
+      geometryResult: { meshes: order[0] === 0 ? meshes.reverse() : meshes },
+    });
+  }
+  const result = {};
+  const state = {
+    models,
+    clearSelection() {},
+    showAll() {},
+    hideEntities(ids) { result.hidden = ids.map(id => source.get(id)).sort(); },
+    isolateEntities(ids) { result.isolated = ids.map(id => source.get(id)).sort(); },
+    setSectionPlaneEnabled() {},
+    setPendingColorUpdates(updates) {
+      result.painted = Object.fromEntries([...updates].map(([id, rgba]) => [source.get(id), rgba]));
+    },
+    pendingColorUpdates: null,
+  };
+  const page = {
+    evaluate: async (fn, arg) => fn(arg),
+    waitForFunction: async (fn) => assert.ok(fn()),
+  };
+  globalThis.__ifc_lite_viewer_store__ = { getState: () => state };
+  try {
+    if (counts.length === 1) result.unsorted = ELEMENT_IDS({ fraction: 0.2, limit: 20 });
+    for (const id of ['hide', 'isolate', 'colour']) await STEPS.find(step => step.id === id).run(page);
+    return result;
+  } finally {
+    delete globalThis.__ifc_lite_viewer_store__;
+  }
+}
+
+for (const counts of [[5, 5], [4, 6]]) {
+  test(`geometry-only federation ${counts.join('+')} keeps source membership and RGB across offsets (#13207)`, async () => {
+    const first = await geometryRun(counts, [0, 1]);
+    assert.deepEqual(first.painted, { 'A#1': [1, 0.1, 0.1, 1], 'B#1': [0.1, 1, 0.1, 1] });
+    assert.ok(first.hidden.length && first.isolated.length);
+    assert.deepEqual(await geometryRun(counts, [1, 0]), first);
+  });
+}
+
+test('geometry-only sources tied on name keep the same per-source RGB phase (#13207)', async () => {
+  const reference = await geometryRun([10, 10], [0, 1], true);
+  assert.equal(Object.keys(reference.painted).length, 4);
+  assert.deepEqual(await geometryRun([10, 10], [1, 0], true), reference);
+});
+
+test('single-model qualification sorts distinct mesh ids while the shared benchmark uses arrival order', async () => {
+  const result = await geometryRun([10], [0]);
+  assert.deepEqual(result.unsorted, { total: 10, ids: [10, 5] });
+  assert.deepEqual(result.painted, { 'A#1': [1, 0.1, 0.1, 1], 'A#6': [0.1, 1, 0.1, 1] });
+});
+
+test('rounding per-model geometry shares cannot overflow the sample limit (#13207)', () => {
+  const models = new Map(['A', 'B'].map((name, index) => [name, {
+    name, geometryResult: { meshes: Array.from({ length: 10 }, (_, i) => ({ expressId: index * 10 + i + 1 })) },
+  }]));
+  globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models }) };
+  try {
+    const sample = DATA_ENTITY_IDS({ fraction: 0.2, limit: 3 });
+    assert.equal(sample.total, 20);
+    assert.deepEqual(sample.ids, [1, 11]);
+  } finally {
+    delete globalThis.__ifc_lite_viewer_store__;
+  }
 });

@@ -120,10 +120,14 @@ function Session({ results, setResults }: {
   }
 
   useEffect(() => {
-    const clear = () => setKey('');
-    window.addEventListener('pagehide', clear);
+    const leavePage = () => {
+      // A cached page can resume with a pending batch that captured the old key.
+      runner.current?.abort();
+      setKey('');
+    };
+    window.addEventListener('pagehide', leavePage);
     return () => {
-      window.removeEventListener('pagehide', clear);
+      window.removeEventListener('pagehide', leavePage);
       runner.current?.abort();
     };
   }, []);
@@ -189,6 +193,8 @@ function Session({ results, setResults }: {
     });
   }
 
+  const hasRefinement = !!brief.instructions.trim() || !!brief.finish.trim() || !!brief.reference
+    || brief.light !== 'viewer' || brief.site !== 'existing' || !brief.useMaterials;
   const status = busy === 'send' ? t('ifcrender.generatingWithGoogle') : t('ifcrender.preparingImage');
   return <Dialog open={open} onOpenChange={value => { if (!value) close(); }}>
     <DialogContent onOpenAutoFocus={onOpen} scrollBody className="max-w-5xl gap-3 p-4 sm:p-6">
@@ -231,7 +237,7 @@ function Session({ results, setResults }: {
               })} />
             <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
               <Button variant="ghost" onClick={close}>{t('ifcrender.backToModel')}</Button>
-              <Button disabled={!source || (!!parent && !brief.instructions.trim() && !brief.finish.trim())} onClick={review}>
+              <Button disabled={!source || (!!parent && !hasRefinement)} onClick={review}>
                 {t('ifcrender.reviewInputs')}
               </Button>
             </div>

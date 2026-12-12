@@ -5,6 +5,7 @@
 import { isIfcRenderApiEnabled } from './availability.js';
 import { prepareImage, type PreparedImage } from './images.js';
 
+// Stable model IDs as published at https://ai.google.dev/gemini-api/docs/image-generation
 const MODELS = { flash: 'gemini-3.1-flash-image', pro: 'gemini-3-pro-image' };
 const MAX_REPLY = 34 * 1024 * 1024; // 24 MiB of image after base64 decoding, plus JSON.
 const UNKNOWN = 'Google did not return a confirmed result. The request may have been billed.';

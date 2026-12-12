@@ -57,9 +57,29 @@ test('manual handoff imports a result against the reviewed IFC view without prov
   await button('Save locally').click();
   await expect(button('Favorite')).toBeVisible();
   await button('Refine').click();
-  await page.getByLabel('Describe your refinement').fill('Warm evening light');
+  const choose = async (label: string, option: string) => {
+    await studio.getByRole('combobox', { name: label, exact: true }).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  await expect(button('Review inputs')).toBeDisabled();
+  await choose('Lighting', 'Overcast');
+  await expect(button('Review inputs')).toBeEnabled();
   await button('Review inputs').click();
+  await expect(studio).toContainText('soft overcast daylight');
+  await button('Edit shot').click();
+  await choose('Lighting', 'Keep result');
+  await expect(button('Review inputs')).toBeDisabled();
+  await choose('Environment', 'Promenade');
+  await button('Review inputs').click();
+  await expect(studio).toContainText('dry waterfront promenade');
   await expect(button('Download 2')).toBeVisible();
+  await button('Edit shot').click();
+  await choose('Environment', 'Keep site');
+  await expect(button('Review inputs')).toBeDisabled();
+  await studio.locator('input[type="file"]').setInputFiles(localPath);
+  await expect(button('Review inputs')).toBeEnabled();
+  await button('Review inputs').click();
+  await expect(button('Download 3')).toBeVisible();
   // Closing a project must clear its draft and reviewed attachments, even with the dialog open.
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__!.getState().clearAllModels());
   await expect(studio.getByLabel('Scene brief')).toHaveValue('');
@@ -85,6 +105,13 @@ test('IFCRender keeps the IFC local, sends the reviewed frame once and refines f
     if (requests.length === 4) {
       await route.fulfill({ status: 429, body: 'Untrusted provider text' });
       return;
+    }
+    if (requests.length === 5) {
+      // Simulate a bfcache round trip while the first request is in flight.
+      await page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      });
     }
     await route.fulfill({ json: { candidates: [{ content: { parts: [{ inlineData: images[0] }] } }] } });
   });
@@ -150,4 +177,15 @@ test('IFCRender keeps the IFC local, sends the reviewed frame once and refines f
   await expect(studio.getByRole('button', { name: /^AI concept [0-9]/ })).toHaveCount(3);
   await expect(studio).not.toContainText('Untrusted provider text');
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes('fixture-credential'))).toBe(false);
+  await button('New variation').click();
+  await button('Review inputs').click();
+  await chooseApi();
+  await page.getByLabel(/Save inputs/).uncheck();
+  await studio.getByRole('combobox', { name: 'Images' }).click();
+  await page.getByRole('option', { name: '3', exact: true }).click();
+  await button('Generate · 3 paid requests').click();
+  await expect(studio.getByRole('alert')).toContainText('Cancelled');
+  await expect(page.getByLabel(/Gemini API key/)).toHaveValue('');
+  await expect(button('Generate · 3 paid requests')).toBeDisabled();
+  expect(requests).toHaveLength(5);
 });

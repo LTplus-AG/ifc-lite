@@ -195,12 +195,16 @@ function clearSaved(session: RenderRecord[], saved: Entry[]): RemovalResult {
   return { ids: [...deleted], clearedParents };
 }
 
+function survivingParent(child: string, ancestor: string | undefined, deleted: ReadonlySet<string>) {
+  return ancestor === undefined || ancestor === child || deleted.has(ancestor) ? undefined : ancestor;
+}
+
 export function afterRemoval(session: RenderRecord[], { ids, parentId, clearedParents }: RemovalResult): RenderRecord[] {
   const deleted = new Set(ids);
   return session.filter(row => !deleted.has(row.id)).map(row => {
     if (!row.parentId || !deleted.has(row.parentId)) return row;
     const ancestor = clearedParents?.get(row.parentId) ?? parentId;
-    return { ...row, parentId: ancestor === row.id ? undefined : ancestor };
+    return { ...row, parentId: survivingParent(row.id, ancestor, deleted) };
   });
 }
 
@@ -226,7 +230,7 @@ export async function removeRenders(session: RenderRecord[], root: string, scope
         remainingShots.add(row.shotId);
         // Keep descendants reachable from the nearest retained ancestor.
         if (scope === 'version' && row.parentId === root) {
-          entries.put({ ...row, parentId: removed?.parentId }, row.id);
+          entries.put({ ...row, parentId: survivingParent(row.id, removed?.parentId, ids) }, row.id);
         }
       }
     }

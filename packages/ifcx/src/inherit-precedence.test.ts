@@ -191,12 +191,46 @@ it('#13344 long names exhaust the path text budget before the edge limit', () =>
   assert.equal(pathIndex.resolvePath('p0' + ('/' + name).repeat(50)), 'p50');
 });
 
-it('#13344 exhaustion reports the alias work limit instead of silently masking a child', () => {
+it('#13344 repeated inherited steps resolve without repeated template expansion', () => {
   const input = makeFile([{ path: 'item', children: { Body: 'loop' + '/next'.repeat(65_537) } },
     { path: 'loop', inherits: { source: 'template' } },
     { path: 'template', children: { next: 'loop' } }]);
   const stack = createLayerStack();
   stack.addLayer(input, new ArrayBuffer(0), 'limit');
+  for (const scene of [composeIfcx(input), composeFederated(stack).composed]) {
+    assert.equal(scene.get('item')?.children.get('Body')?.path, 'loop');
+  }
+});
+
+it('#13344 federated aliases see only children available at the configured inheritance depth', () => {
+  const stack = createLayerStack();
+  stack.addLayer(makeFile([
+    { path: 'root', inherits: { first: 'intermediate' } },
+    { path: 'intermediate', inherits: { second: 'source' } },
+    { path: 'source', children: { Body: 'mesh' } },
+    { path: 'mesh' },
+    { path: 'lookup', children: { result: 'root/Body' } },
+  ]), new ArrayBuffer(0), 'depth');
+  for (const maxInheritDepth of [0, 1]) {
+    const { composed, pathIndex } = composeFederated(stack, { maxInheritDepth });
+    const expected = maxInheritDepth ? 'mesh' : undefined;
+    assert.equal(composed.get('root')?.children.get('Body')?.path, expected);
+    assert.equal(pathIndex.resolvePath('root/Body'), expected ?? null);
+    assert.equal(composed.get('lookup')?.children.get('result')?.path, expected);
+  }
+});
+
+it('#13344 excessive template fan-out still reports the path work limit', () => {
+  const inherits: Record<string, string> = {};
+  for (let i = 0; i <= 65_536; i++) inherits['branch' + i] = 'template';
+  const input = makeFile([
+    { path: 'item', inherits: { type: 'root/t' } },
+    { path: 'root', inherits },
+    { path: 'template', children: { t: 'type' } },
+    { path: 'type' },
+  ]);
+  const stack = createLayerStack();
+  stack.addLayer(input, new ArrayBuffer(0), 'fan-out');
   assert.throws(() => composeIfcx(input), /IFCX path resolution work limit/);
   assert.throws(() => composeFederated(stack), /IFCX path resolution work limit/);
 });

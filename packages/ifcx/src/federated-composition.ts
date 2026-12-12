@@ -15,7 +15,8 @@
  */
 
 import { type IfcxLayer, LayerStack } from './layer-stack.js';
-import { PathIndex, composedPathIndex, resolveCompositionPaths } from './path-resolver.js';
+import { PathIndex, composedPathIndex } from './path-resolver.js';
+import { resolveCompositionPaths } from './composition-paths.js';
 import { applyTombstones } from './tombstones.js';
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
@@ -87,7 +88,8 @@ export function composeFederated(
   onProgress?.('inheritance', 0);
 
   // Phase 2: Resolve inheritance
-  resolveCompositionPaths(preComposed);
+  // The last visited template contributes its own fields at the depth limit.
+  resolveCompositionPaths(preComposed, 'inherits', maxInheritDepth + 1);
   let inheritanceResolutions = 0;
   let crossLayerReferences = 0;
   const visited = new Set<string>();
@@ -105,6 +107,9 @@ export function composeFederated(
     crossLayerReferences += result.crossLayer;
   }
 
+  // Resolve child aliases from the actual merged fields, including masks.
+  // Walking raw templates again would bypass maxInheritDepth.
+  resolveCompositionPaths(preComposed, 'children', 0);
   onProgress?.('inheritance', 100);
   onProgress?.('tree', 0);
 

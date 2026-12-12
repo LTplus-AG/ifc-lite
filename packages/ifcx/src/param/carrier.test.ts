@@ -482,19 +482,27 @@ it('#13344 refuses a cyclic type chain even when composition supplied a partial 
   }
 });
 
-it('#13344 a shared ancestor in two completed inheritance branches still permits refresh', async () => {
-  const s = sample();
-  s.nodes[2].attributes![key] = 5;
-  s.nodes[2].inherits = { left: 'left', right: 'right' };
-  s.nodes.push(
-    { path: 'left', inherits: { template: 'shared' } },
-    { path: 'right', inherits: { template: 'shared' } },
-    { path: 'shared', attributes: { 'bsi::ifc::prop::Name': 'Shared' } },
-  );
-  const buffer = file(s.nodes);
-  await parseIfcx(buffer, s.options);
-  await parseFederatedIfcx([{ name: 'diamond.ifcx', buffer }], s.options);
-  assert.equal(s.calls(), 2);
+it('#13344 shared input authors survive a diamond but distinct equal opinions conflict', async () => {
+  for (const separate of [false, true]) {
+    const s = sample();
+    delete s.nodes[2].attributes![key];
+    s.nodes[2].inherits = { left: 'left', right: 'right' };
+    s.nodes.push(
+      { path: 'left', inherits: { template: 'shared' } },
+      { path: 'right', inherits: { template: 'shared' }, attributes: separate ? { [key]: 5 } : {} },
+      { path: 'shared', attributes: { [key]: 5 } },
+    );
+    const requests: string[] = [];
+    s.options.evaluator = { evaluate: async request => {
+      requests.push(request.valuesJson);
+      return { status: 'pending', message: 'requested' };
+    } };
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, s.options);
+    await parseFederatedIfcx([{ name: 'diamond.ifcx', buffer }], s.options);
+    assert.deepEqual(requests, separate ? [] : Array(2).fill('{"n":5}'));
+    if (separate) assert.deepEqual(s.diagnostics.map(d => d.code), Array(2).fill('inheritsConflict'));
+  }
 });
 
 it('#13344 an incomplete profile refresh preserves the original bake', async () => {

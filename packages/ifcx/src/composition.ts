@@ -10,7 +10,7 @@
 import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
 import { rememberOwn, transferOwn, missingReferences } from './param/carrier.js';
-import { resolveCompositionPaths } from './path-resolver.js';
+import { resolveCompositionPaths } from './composition-paths.js';
 import { inheritsField } from './definitions.js';
 
 interface PreComposedNode {

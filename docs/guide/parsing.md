@@ -410,7 +410,9 @@ When `pathIndex.getStats().hierarchicalTruncated` is true, the cached
 to look up any alias directly, including those outside the cache.
 
 Composition follows explicit child names iteratively, bounded by the number
-of segments in the input. Each uncached target separately allows 65,536
+of segments in the input. Repeated inherited steps reuse the resolved child.
+Federated child aliases follow the children present after depth-limited
+inheritance and removal masks. Each uncached target separately allows 65,536
 template edge inspections and nested alias expansions combined. Exceeding
 that budget raises a `RangeError` with `IFCX path resolution work limit exceeded`
 so callers can distinguish exhaustion from an explicit child removal.
@@ -475,6 +477,8 @@ the digest map is missing. A valid stamp with `outputDigest: {}` can describe
 a conditional bake that emitted no children. Required envelopes still apply.
 An inheritance cycle or a truncated inherited input reports pending with code
 `unverified` and keeps the stored geometry without dispatching an evaluator.
+Two inheritance branches carrying a single ancestor’s input share one
+authored opinion. Separate authors conflict even when their values match.
 A forbidden type override or conflicting inherited
 input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the

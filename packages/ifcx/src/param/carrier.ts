@@ -54,29 +54,35 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
   // Composition breaks cycles with stubs. Only a completed branch can be
   // reused safely: a back edge means the inherited values may be incomplete.
   const active = new Set<ComposedNode>();
-  const complete = new Set<ComposedNode>();
+  const authors = new Map<ComposedNode, Map<string, ComposedNode>>();
   const stack = [{ current: node, leaving: false }];
   let work = 0;
   while (stack.length) {
     const { current, leaving } = stack.pop()!;
-    if (leaving) {
-      active.delete(current);
-      complete.add(current);
+    if (!leaving) {
+      if (authors.has(current)) continue;
+      if (active.has(current)) throw new CarrierError('unverified', current.path);
+      active.add(current);
+      stack.push({ current, leaving: true });
+      for (const [edge, path] of Object.entries(current.inherits ?? {})) {
+        if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
+        const parent = scene.get(path);
+        if (current === node && edge.endsWith('Type')) {
+          if (type || !parent || missingReferences.has(parent)) throw new CarrierError('invalidTypeEdge', edge);
+          type = parent;
+        }
+        if (!parent || missingReferences.has(parent)) throw new CarrierError('unverified', path);
+        stack.push({ current: parent, leaving: false });
+      }
       continue;
     }
-    if (complete.has(current)) continue;
-    if (active.has(current)) throw new CarrierError('unverified', current.path);
-    active.add(current);
-    stack.push({ current, leaving: true });
-    const supplied = new Set<string>();
-    for (const [edge, path] of Object.entries(current.inherits ?? {})) {
-      if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
-      const parent = scene.get(path);
-      if (current === node && edge.endsWith('Type')) {
-        if (type || !parent || missingReferences.has(parent)) throw new CarrierError('invalidTypeEdge', edge);
-        type = parent;
-      }
-      if (!parent || missingReferences.has(parent)) throw new CarrierError('unverified', path);
+    active.delete(current);
+    // Completed parents identify the author of each inherited input. Two
+    // branches may carry one opinion, even though distinct authors conflict.
+    const supplied = new Map<string, ComposedNode>();
+    const direct = new Set<ComposedNode>();
+    for (const path of Object.values(current.inherits ?? {})) {
+      const parent = scene.get(path)!;
       // A truncated composition may have missed an inherited removal too.
       for (const key of maskedInputs.get(parent) ?? []) {
         if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
@@ -84,7 +90,6 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
           throw new CarrierError('unverified', current.path);
         }
       }
-      stack.push({ current: parent, leaving: false });
       for (const key of parent.attributes.keys()) {
         if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
         if (!resolved.test(key)) continue;
@@ -94,10 +99,16 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
           if (maskedInputs.get(current)?.has(key)) continue;
           throw new CarrierError('unverified', current.path);
         }
-        if (supplied.has(key)) throw new CarrierError('inheritsConflict', key);
-        supplied.add(key);
+        const author = authors.get(parent)?.get(key) ?? parent;
+        if (direct.has(parent) || (supplied.has(key) && supplied.get(key) !== author))
+          throw new CarrierError('inheritsConflict', key);
+        supplied.set(key, author);
       }
+      direct.add(parent);
     }
+    // Own opinions supersede inherited authors for downstream consumers.
+    for (const key of supplied.keys()) if (own.get(current)?.keys.has(key)) supplied.delete(key);
+    authors.set(current, supplied);
   }
   if (!keys) throw new CarrierError('unverified', node.path);
   if (

@@ -49,7 +49,7 @@ import { parseArgs } from 'node:util';
 import { parse } from 'yaml';
 import { checkedCondition, PathConditionError, globToRegExp, referencedFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
-import { jobCondition } from './lib/workflow-job-condition.mjs';
+import { jobCondition, splitOperator } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
@@ -124,19 +124,26 @@ function checkPrerequisites(jobs, filters, members) {
     if (job.if === undefined) continue;
     const expression = String(job.if).trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
     if (/^(?:false|0|null|''|!\s*true)$/i.test(expression)) fail(`Job ${id} is disabled`);
-    if (id === JOB) continue;
+
     const cond = checkedCondition(expression, id, filters, jobs);
     const unsupported = () => fail(
       `Cannot prove path coverage of prerequisite ${id}: ${cond}. ` +
       "Use positive comparisons like needs.changes.outputs.<filter> == 'true', join clauses with && and group || alternatives in parentheses.",
     );
-    for (const clause of cond.split('&&').map(s => s.trim())) {
+    const clauses = splitOperator(cond, '&&');
+    for (const clause of clauses.map(s => s.trim())) {
+      // The canary's own filter shape and package coverage are checked below.
+      if (id === JOB && referencedFilters(clause, filters).length) continue;
       // Only credit an unfiltered clause when it is true for an ordinary PR.
       // The changes job's push-only restrictions are behind a positive PR arm.
       if (!referencedFilters(clause, filters).length) {
-        const guaranteed = clause.split('||').some(part => {
+        const guaranteed = splitOperator(clause, '||').some(part => {
           const term = part.trim();
           if (term === 'true' || term === 'success()' || term === 'always()') return true;
+          if (id === JOB && term === "github.event.pull_request.head.ref != 'changeset-release/main'") return true;
+          const literal = term.match(/^needs\.changes\.outputs\.([\w-]+)\s*(?:==|!=)\s*'[^']*'$/);
+          // checkedCondition already verified the polarity of literal outputs.
+          if (literal && !String(jobs.changes.outputs[literal[1]]).includes('${{')) return true;
           const event = term.match(/^github\.event_name\s*(==|!=)\s*'([^']+)'$/);
           if (event) return (event[1] === '==') === (event[2].toLowerCase() === 'pull_request');
           return /^needs\.changes\.outputs\.(?:batch|replay|noop|queue_push)\s*!=\s*'true'$/.test(term)
@@ -146,8 +153,8 @@ function checkPrerequisites(jobs, filters, members) {
         continue;
       }
       const wrapped = clause.startsWith('(') && clause.endsWith(')');
-      if (clause.includes('||') && !wrapped && cond.includes('&&')) unsupported();
-      const paths = (wrapped ? clause.slice(1, -1) : clause).split('||').flatMap(term => {
+      if (splitOperator(clause, '||').length > 1 && !wrapped && clauses.length > 1) unsupported();
+      const paths = splitOperator(wrapped ? clause.slice(1, -1) : clause, '||').flatMap(term => {
         const name = term.trim().match(/^needs\.changes\.outputs\.([\w-]+)\s*==\s*'true'$/)?.[1];
         if (!filters.has(name)) unsupported();
         return filters.get(name);
@@ -256,7 +263,7 @@ function main() {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;
   }
-  const atoms = cond.split('&&').map((c) => c.trim().match(/^([A-Za-z_][\w.-]*)\s*(==|!=)\s*'([^']*)'$/));
+  const atoms = splitOperator(cond, '&&').map((c) => c.trim().match(/^([A-Za-z_][\w.-]*)\s*(==|!=)\s*'([^']*)'$/));
   const filterAtoms = atoms.filter((a) => a && a[1].startsWith('needs.changes.outputs.') && filters.has(a[1].slice('needs.changes.outputs.'.length)));
   const gate = filterAtoms[0];
   if (atoms.some((a) => !a) || filterAtoms.length !== 1 || filterAtoms.length !== mentioned.length || gate[2] !== '==' || gate[3] !== 'true') {

@@ -1034,3 +1034,24 @@ test('#13321 a constant true OR arm runs the mirror even for docs', async () => 
     assert.equal(ciJobSkipReason(workflow, 'gated', [path]), null);
   }
 });
+
+test('#13321 shared CI guards distinguish literal operators from real ones', async () => {
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const base = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS)
+    .replace(/    outputs: .*/, `    outputs: {lane: full, frontend: '\${{ steps.filter.outputs.frontend }}'}`);
+  const mirror = cond => ciJobSkipReason(base.replace("needs.changes.outputs.frontend == 'true'", cond), 'gated', ['docs/a.md']);
+  const lane = "needs.changes.outputs.lane == 'push'";
+  assert.equal(mirror(lane + " || github.event_name == 'pull_request'"), null);
+  assert.throws(() => mirror(lane), /constant output/);
+  assert.match(mirror("needs.changes.outputs.frontend == 'true'"), /no changed path/);
+  assert.throws(() => ciJobSkipReason(base.replace(`'\${{ steps.filter.outputs.frontend }}'`, `"\${{ steps.filter.outputs['rust'] }}"`), 'gated', ['docs/a.md']), /dotted/);
+});
+
+test('#13321 splitting operators preserves Actions strings and doubled apostrophes', async () => {
+  const { splitOperator } = await import('./lib/workflow-job-condition.mjs');
+  for (const op of ['&&', '||']) {
+    const left = `github.event_name == 'a'' ${op} b'`;
+    assert.deepEqual(splitOperator(left + op + 'true', op), [left, 'true']);
+    assert.throws(() => splitOperator(left.slice(0, -1), op), /Unterminated/);
+  }
+});

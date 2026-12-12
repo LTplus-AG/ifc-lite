@@ -678,6 +678,8 @@ test('#13321 bracketed step outputs cannot hide a mismatched filter', () => {
 });
 
 for (const [label, value, guard, expected] of [
+  ['compound PR batch', `"\${{ github.event_name == 'pull_request' && true }}"`, "batch != 'true'", 1],
+  ['compound push batch', `"\${{ github.event_name == 'push' && true }}"`, "batch != 'true'", 0],
   ['PR-valued batch', `"\${{ github.event_name == 'pull_request' }}"`, "batch != 'true'", 1],
   ['viable event alternative', "'false'", "batch == 'true' || github.event_name == 'pull_request'", 0],
   ['impossible event alternative', "'false'", "batch == 'true' || github.event_name == 'push'", 1],
@@ -699,3 +701,42 @@ for (const [label, value, guard, expected] of [
     });
   });
 }
+
+test('#13321 quoted operators cannot enable a prerequisite', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    for (const [guard, status] of [
+      ["github.event_name == 'push || true || schedule'", 1],
+      ["github.event_name == 'push'' || true || schedule'", 1],
+      ["github.event_name != 'push && schedule'", 0],
+      ["github.event_name == 'push' || true", 0],
+      ["github.event_name == 'pull_request' && false", 1],
+      ["github.event_name == 'push || schedule' || github.event_name == 'pull_request'", 0],
+    ]) {
+      writeWorkflow(root, WORKFLOW(['packages/**']).replace('  sdk-canary:', `  build:
+    needs: changes
+    if: ${guard}
+    runs-on: ubuntu-latest
+  sdk-canary:`).replace('needs: [changes]', 'needs: [changes, build]'));
+      const result = run(root);
+      assert.equal(result.status, status, guard + ' ' + result.out);
+    }
+  });
+});
+
+test('#13321 checks the canary event and rejects transformed filter exports', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    for (const [workflow, expected] of [
+      [base.replace("'pull_request'", "'push'"), 1],
+      [WORKFLOW(null).replace("'pull_request'", "'push'"), 1],
+      [base.replace("sdk_canary: 'true'", `sdk_canary: "\${{ steps.filter.outputs.sdk_canary != 'true' }}"`), 1],
+      [base.replace("sdk_canary: 'true'", `sdk_canary: "\${{ steps.filter.outputs.sdk_canary }}"`), 0],
+    ]) {
+      writeWorkflow(root, workflow);
+      const result = run(root);
+      assert.equal(result.status, expected, result.out);
+    }
+  });
+});

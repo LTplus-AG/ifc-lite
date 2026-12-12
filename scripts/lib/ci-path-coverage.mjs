@@ -9,7 +9,7 @@
  * against hand-written fixtures without a checkout of the real workflows.
  */
 
-import { jobCondition, prOutput, pruneConstantAlternatives } from './workflow-job-condition.mjs';
+import { directFilterExport, jobCondition, prOutput, pruneConstantAlternatives } from './workflow-job-condition.mjs';
 
 /**
  * Translate one `dorny/paths-filter` glob into a RegExp over repo-relative
@@ -196,8 +196,8 @@ export function checkedCondition(condition, id, filters, jobs) {
       }
       const sources = String(outputs[name]).matchAll(/\bsteps\s*\.\s*filter\s*\.\s*outputs\s*\.\s*([\w-]+)/gi);
       for (const [, source] of sources) {
-        if (source === name && filters.has(name)) continue;
-        throw new PathConditionError(`${id} reads ${name} wired to filter ${source}. Export the matching filter or use a separate metadata output.`);
+        if (source === name && filters.has(name) && directFilterExport(outputs[name], name)) continue;
+        throw new PathConditionError(`${id} reads ${name} wired to filter ${source}. Export the matching filter directly without transforming it.`);
       }
     }
     cond = pruneConstantAlternatives(cond, outputs);

@@ -114,6 +114,41 @@ export function jobDeclarations(jobs, jobId) {
   return declarations;
 }
 
+// Actions uses doubled single quotes for an apostrophe inside a literal.
+// Split only at real operators. Leave grouping to the caller's grammar.
+export function splitOperator(text, operator) {
+  const parts = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "'") {
+      if (quoted && text[i + 1] === "'") i++;
+      else quoted = !quoted;
+    } else if (!quoted && text.startsWith(operator, i)) {
+      parts.push(text.slice(start, i));
+      start = i + operator.length;
+      i = start - 1;
+    }
+  }
+  if (quoted) throw new Error('Unterminated string in workflow condition');
+  return [...parts, text.slice(start)];
+}
+
+export function directFilterExport(value, name) {
+  const expr = String(value).trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
+  if (!expr) return false;
+  const arms = splitOperator(expr, '||').map(a => a.replace(/\s*\.\s*/g, '.').trim());
+  return arms.at(-1) === `steps.filter.outputs.${name}` &&
+    (arms.length === 1 || (arms.length === 2 && arms[0] === `steps.all.outputs.${name}`));
+}
+
+function booleanOnPR(term) {
+  if (/^(true|false)$/i.test(term)) return term.toLowerCase() === 'true';
+  const event = term.match(/^github\s*\.\s*event_name\s*(==|!=)\s*'((?:[^']|'')*)'$/i);
+  if (event) return prEvent(event[1], event[2]);
+  return undefined;
+}
+
 // Evaluate only literals and simple event comparisons for the PR being audited.
 // An unknown runtime value must remain a dependency of the condition.
 function prEvent(op, literal) {
@@ -124,9 +159,13 @@ export function prOutput(raw) {
   const value = String(raw ?? '').trim();
   if (!value.includes('${{')) return value.toLowerCase();
   const expression = value.match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
-  const event = expression?.match(/^github\s*\.\s*event_name\s*(==|!=)\s*'([^']*)'$/i);
-  if (event) return String(prEvent(event[1], event[2]));
-  return expression?.match(/^(?:'(true|false)'|(true|false))$/i)?.[0].replaceAll("'", '').toLowerCase();
+  if (!expression) return undefined;
+  const literal = expression.match(/^'(true|false)'$/i);
+  if (literal) return literal[1].toLowerCase();
+  const groups = splitOperator(expression, '||').map(group =>
+    splitOperator(group, '&&').map(term => booleanOnPR(term.trim())));
+  if (groups.some(group => group.includes(undefined))) return undefined;
+  return String(groups.some(group => group.every(Boolean)));
 }
 
 function armValue(arm, outputs) {
@@ -144,11 +183,12 @@ function armValue(arm, outputs) {
 export function pruneConstantAlternatives(condition, outputs) {
   if (!condition.includes('||')) return condition;
   return condition.replace(/^(\s*\$\{\{)?([\s\S]*?)(\}\}\s*)?$/, (_, start, body, end) => {
-    const clauses = body.split('&&').map(clause => {
+    const terms = splitOperator(body, '&&');
+    const clauses = terms.map(clause => {
       const text = clause.trim();
       const grouped = text.startsWith('(') && text.endsWith(')');
-      const arms = (grouped ? text.slice(1, -1) : text).split('||').map(s => s.trim());
-      if (arms.length < 2 || (!grouped && body.includes('&&'))) return clause;
+      const arms = splitOperator(grouped ? text.slice(1, -1) : text, '||').map(s => s.trim());
+      if (arms.length < 2 || (!grouped && terms.length > 1)) return clause;
       if (!arms.every(a => /^(?:github\.event_name|needs\.changes\.outputs\.[\w-]+)\s*(?:==|!=)\s*'[^']*'$/i.test(a))) return clause;
       const values = arms.map(arm => armValue(arm, outputs));
       if (values.includes(true)) return 'true';

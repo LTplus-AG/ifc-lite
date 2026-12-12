@@ -344,6 +344,26 @@ function quantifiedWorkflow(paths, mode) {
     .replace('          filters:', `          predicate-quantifier: ${mode}\n          filters:`);
 }
 
+test('#13321 an earlier filter block cannot hide the exported every predicate', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const first = `      - uses: dorny/paths-filter@v4
+        id: other
+        with:
+          predicate-quantifier: some
+          filters: |
+            sdk_canary:
+              - 'packages/cli/**'`;
+    for (const narrow of ['!packages/cli/package.json', 'docs/**']) {
+      const workflow = quantifiedWorkflow([narrow, 'packages/cli/**'], 'every');
+      writeWorkflow(root, workflow.replace('    steps:', `    steps:\n${first}`));
+      const { status, out } = run(root);
+      assert.equal(status, 1, out);
+      assert.match(out, /changes.*multiple filters.*single/i);
+    }
+  });
+});
+
 test('#13321 only the predicate beside the active filters applies, in either key order', () => {
   withTree((root) => {
     writePkg(root, 'cli');

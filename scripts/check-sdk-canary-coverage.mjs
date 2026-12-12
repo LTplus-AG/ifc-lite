@@ -244,6 +244,9 @@ function main() {
   const job = jobs.find((j) => j.id === JOB);
   if (!job) fail(`${WORKFLOW} has no \`${JOB}\` job. This gate reads that job by name; if it moved, move it here too.`);
   const changes = jobs.find((j) => j.id === 'changes')?.text ?? '';
+  if (changes.split('\n').filter((line) => /^\s*['"]?filters['"]?\s*:/.test(line)).length > 1) {
+    fail(`${WORKFLOW}: changes has multiple filters blocks. Use a single filters block so the canary patterns and predicate come from the same step.`);
+  }
   let filters;
   try {
     filters = parseFilterBlock(changes);

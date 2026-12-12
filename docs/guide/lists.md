@@ -130,6 +130,24 @@ Filters select whole elements before expansion. An occurrence assignment takes p
 
 For `@ifc-lite/lists`, set `materialLayers: true` and provide `getMaterialLayerSets(expressId)`. Each set contains an ordered `layers` array with optional `materialName`, `name` and `thickness` in metres. Columns with source `material` support `Material`, `LayerSetName`, `LayerIndex`, `LayerName` and `LayerThickness`. The viewer converts thickness from metres to the chosen display unit. Each result row carries one-based `layer.set` and `layer.index` alongside the unchanged `modelId` and `entityId`. A provider without layer support raises an error. Narrow the scope if expansion exceeds five million cells per model.
 
+## Material component schedules
+
+Choose **Columns → One row per material component** for a mixed model. This switches from layers only to all material assignments. Keep **Kind**, **Material set** and **Member #** visible to distinguish repeated members. A row selects the source element. Count includes both ends of a taper and any unresolved assignment rows.
+
+| Assignment | What the schedule reports |
+| --- | --- |
+| Single material or material list | One row per material, preserving list order and duplicates, including one-member lists |
+| Layer or layer set, including usage and offset members | Set order and nominal thickness, even for a negative direction sense. An unnamed material falls back to the member name. |
+| Profile or profile set, including usage and offset members | Material profile name, referenced section name and IFC profile class. Tapered usages show Start and End separately. |
+| Constituent or constituent set | Material, constituent name and declared fraction from 0 to 1. The member number identifies the source entry and implies no physical order. |
+| Unreadable assignment | An Unresolved row alongside any readable members |
+
+In Archicad exports, a door can use a material list while a wall uses a layer set. In some Revit exports, an occurrence's complex quantity with discrimination `Layer` carries a child length called `Width` or `Thickness`. A single unambiguous name match to a constituent supplies its thickness. The reader honors an explicit unit before the project unit. Duplicate matches stay blank. The element's overall width, fractions and profile dimensions never supply a material thickness.
+
+Schedules follow IFC material relationships and their type fallback. They do not infer materials from visual styles, arbitrary property strings or solid geometry. A source without the underlying records may have less detail. Layer offsets do not change nominal thickness. No material volume is estimated.
+
+For `@ifc-lite/lists`, use `materialLayers: 'components'` with `getMaterialComponentSets(expressId)`. Each set supplies a `kind`, an optional `name` and its ordered `members`. Additional material column keys are `MaterialKind`, `MaterialCategory`, `Fraction`, `ProfileName`, `ProfileType` and `ProfilePosition`. The layer index and name columns identify the member of each assignment.
+
 ## Export saved lists together
 
 In **Lists → Saved lists**, choose **Export workbook**. Select lists in the desired tab order. The numbers show worksheet positions. Select a list again to remove it, then select **Download XLSX** when ready.

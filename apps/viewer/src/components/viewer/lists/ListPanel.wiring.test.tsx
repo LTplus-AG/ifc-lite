@@ -155,6 +155,28 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     assert.deepEqual(saved.columns.map(col => col.propertyName), ['NeverThere', 'Material', 'LayerIndex', 'LayerName', 'LayerThickness']);
   });
 
+  it('switches to material components, retains the saved mode and exposes profiles and fractions', () => {
+    const definition = definitionWithNoMatch();
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const press = (text: string) => {
+      const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+      assert.ok(button, text);
+      click(button);
+    };
+    press('One row per material layer');
+    press('One row per material component');
+    press('Save');
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.equal(saved.materialLayers, 'components');
+    const fields = saved.columns.map(col => col.propertyName);
+    assert.equal(new Set(fields).size, fields.length);
+    for (const key of ['MaterialKind', 'Material', 'LayerThickness', 'Fraction', 'ProfileType', 'ProfileName', 'ProfilePosition']) {
+      assert.ok(fields.includes(key), key);
+    }
+  });
+
   it('numbers workbook sheets in selection order and closes without changing the active list', () => {
     seedStore(['Walls', 'Slabs'].map(name => ({ ...definitionWithNoMatch(), name, id: name })));
     const container = render(<ListPanel />);

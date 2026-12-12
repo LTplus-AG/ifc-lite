@@ -7,7 +7,7 @@ import { getBoolean, getNumber, getReference, getReferences } from './attribute-
 import { resolveEntityLengthUnitScale } from './unit-extractor.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { MaterialRecordReader } from './material-overlay.js';
-import { getInheritanceChain } from './ifc-schema.js';
+import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 import type { MaterialInfo, MaterialLayerInfo, MaterialProfileInfo, MaterialConstituentInfo } from './material-resolver.js';
 
 /**
@@ -48,6 +48,22 @@ export function resolveMaterial(
         if (next === undefined) return null;
         materialId = next; continue;
     }
+    if (typeUpper === 'IFCMATERIALPROFILESETUSAGETAPERING') {
+        // Only a set is legal at either endpoint. Never recurse into another
+        // usage, even if a malformed file points back at this relationship.
+        const profiles: MaterialProfileInfo[] = [];
+        for (const [slot, position] of [[0, 'Start'], [3, 'End']] as const) {
+            const id = getReference(attrs[slot]);
+            if (!id || read(id)?.type.toUpperCase() !== 'IFCMATERIALPROFILESET') { unresolved = true; continue; }
+            const set = resolveMaterial(store, read, id, new Set(), originEntityId);
+            if (!set?.profiles || set.unresolved) unresolved = true;
+            for (const profile of set?.profiles ?? []) profiles.push({ ...profile, position, setName: set?.name });
+        }
+        return { type: 'MaterialProfileSet', profiles, ...(unresolved ? { unresolved: true } : {}) };
+    }
+
+    // A material definition may be associated directly, without its usual
+    // containing set. Reuse the set member decoder without inventing a name.
     switch (typeUpper) {
         case 'IFCMATERIAL': {
             // IfcMaterial: [Name, Description, Category]
@@ -59,9 +75,12 @@ export function resolveMaterial(
             };
         }
 
+        case 'IFCMATERIALLAYERWITHOFFSETS':
+        case 'IFCMATERIALLAYER':
         case 'IFCMATERIALLAYERSET': {
+            const direct = typeUpper !== 'IFCMATERIALLAYERSET';
             // IfcMaterialLayerSet: [MaterialLayers, LayerSetName, Description]
-            const layerIds = getReferences(attrs[0]) ?? [];
+            const layerIds = direct ? [materialId] : getReferences(attrs[0]) ?? [];
             const layers: MaterialLayerInfo[] = [];
 
             for (const layerId of layerIds) {
@@ -108,15 +127,18 @@ export function resolveMaterial(
 
             return {
                 type: 'MaterialLayerSet',
-                name: typeof attrs[1] === 'string' ? attrs[1] : undefined,
-                description: typeof attrs[2] === 'string' ? attrs[2] : undefined,
+                name: !direct && typeof attrs[1] === 'string' ? attrs[1] : undefined,
+                description: !direct && typeof attrs[2] === 'string' ? attrs[2] : undefined,
                 layers, ...(unresolved ? { unresolved: true } : {}),
             };
         }
 
+        case 'IFCMATERIALPROFILEWITHOFFSETS':
+        case 'IFCMATERIALPROFILE':
         case 'IFCMATERIALPROFILESET': {
+            const direct = typeUpper !== 'IFCMATERIALPROFILESET';
             // IfcMaterialProfileSet: [Name, Description, MaterialProfiles, CompositeProfile]
-            const profileIds = getReferences(attrs[2]) ?? [];
+            const profileIds = direct ? [materialId] : getReferences(attrs[2]) ?? [];
             const profiles: MaterialProfileInfo[] = [];
 
             for (const profId of profileIds) {
@@ -144,7 +166,14 @@ export function resolveMaterial(
                     }
                 }
 
+                const profileId = getReference(pa[3]);
+                const shape = profileId ? read(profileId) : null;
+                const isProfile = shape && isMaterialMemberOf(shape.type.toUpperCase(), 'IFCPROFILEDEF');
                 profiles.push({
+                    ...(isProfile ? {
+                        profileType: normalizeIfcTypeName(shape.type),
+                        profileName: typeof shape.attributes[1] === 'string' ? shape.attributes[1] : undefined,
+                    } : {}),
                     materialName,
                     name: typeof pa[0] === 'string' ? pa[0] : undefined,
                     category: typeof pa[5] === 'string' ? pa[5] : undefined,
@@ -154,15 +183,17 @@ export function resolveMaterial(
 
             return {
                 type: 'MaterialProfileSet',
-                name: typeof attrs[0] === 'string' ? attrs[0] : undefined,
-                description: typeof attrs[1] === 'string' ? attrs[1] : undefined,
+                name: !direct && typeof attrs[0] === 'string' ? attrs[0] : undefined,
+                description: !direct && typeof attrs[1] === 'string' ? attrs[1] : undefined,
                 profiles, ...(unresolved ? { unresolved: true } : {}),
             };
         }
 
+        case 'IFCMATERIALCONSTITUENT':
         case 'IFCMATERIALCONSTITUENTSET': {
+            const direct = typeUpper !== 'IFCMATERIALCONSTITUENTSET';
             // IfcMaterialConstituentSet: [Name, Description, MaterialConstituents]
-            const constituentIds = getReferences(attrs[2]) ?? [];
+            const constituentIds = direct ? [materialId] : getReferences(attrs[2]) ?? [];
             const constituents: MaterialConstituentInfo[] = [];
 
             for (const constId of constituentIds) {
@@ -194,10 +225,13 @@ export function resolveMaterial(
                     }
                 }
 
+                const raw = ca[3];
+                const fraction = getNumber(Array.isArray(raw) && raw.length === 2
+                    && String(raw[0]).toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? raw[1] : raw);
                 constituents.push({
                     materialName,
                     name: typeof ca[0] === 'string' ? ca[0] : undefined,
-                    fraction: getNumber(ca[3]),
+                    fraction: fraction !== undefined && fraction >= 0 && fraction <= 1 ? fraction : undefined,
                     category: typeof ca[4] === 'string' ? ca[4] : undefined,
                     materialCategory,
                 });
@@ -205,8 +239,8 @@ export function resolveMaterial(
 
             return {
                 type: 'MaterialConstituentSet',
-                name: typeof attrs[0] === 'string' ? attrs[0] : undefined,
-                description: typeof attrs[1] === 'string' ? attrs[1] : undefined,
+                name: !direct && typeof attrs[0] === 'string' ? attrs[0] : undefined,
+                description: !direct && typeof attrs[1] === 'string' ? attrs[1] : undefined,
                 constituents, ...(unresolved ? { unresolved: true } : {}),
             };
         }

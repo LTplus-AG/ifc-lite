@@ -325,3 +325,54 @@ END-ISO-10303-21;`;
     [id, 20, 'Board', 1, 'Face', 0.025],
   ]));
 });
+
+it('separates list members, direct material, fractions and both profile positions without fabricating thickness', async () => {
+  const source = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,$);
+#10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
+#20=IFCMATERIAL('Steel',$,'Metal');
+#21=IFCMATERIAL('Board',$,$);
+#22=IFCMATERIALLIST((#20,#21,#20));
+#23=IFCMATERIALCONSTITUENT('Facing',$,#21,0.25,$);
+#24=IFCMATERIALCONSTITUENTSET('Panel',$,(#23));
+#25=IFCRECTANGLEPROFILEDEF(.AREA.,'R100',$,0.1,0.2);
+#26=IFCMATERIALPROFILE('Web',$,#20,#25,$,$);
+#27=IFCMATERIALPROFILESET('Begin',$,(#26),$);
+#28=IFCMATERIALPROFILESET('Finish',$,(#26),$);
+#29=IFCMATERIALPROFILESETUSAGETAPERING(#27,5,$,#28,5);
+#30=IFCMATERIALLAYER($,0.005,.F.,'Air gap',$,$,$);
+#31=IFCMATERIALPROFILESETUSAGE(#27,5,$);
+#41=IFCRELASSOCIATESMATERIAL('0Mat000000000000000041',$,$,$,(#10),#21);
+#42=IFCRELASSOCIATESMATERIAL('0Mat000000000000000042',$,$,$,(#10),#22);
+#43=IFCRELASSOCIATESMATERIAL('0Mat000000000000000043',$,$,$,(#10),#24);
+#44=IFCRELASSOCIATESMATERIAL('0Mat000000000000000044',$,$,$,(#10),#29);
+#45=IFCRELASSOCIATESMATERIAL('0Mat000000000000000045',$,$,$,(#10),#30);
+#46=IFCRELASSOCIATESMATERIAL('0Mat000000000000000046',$,$,$,(#10),#31);
+#47=IFCRELASSOCIATESMATERIAL('0Mat000000000000000047',$,$,$,(#10),#31);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
+  const provider = createListDataProvider(store);
+  const def = definition({
+    materialLayers: 'components',
+    columns: ['MaterialKind', 'Material', 'LayerIndex', 'LayerThickness', 'Fraction', 'ProfileName', 'ProfilePosition'].map(propertyName => ({
+      id: propertyName, source: 'material', propertyName,
+    })),
+  });
+  const { rows } = executeList(migrateLegacyListDefinition(JSON.parse(JSON.stringify(def))), provider);
+  assert.deepEqual(rows.map(r => r.values), [
+    ['Material', 'Board', 1, null, null, null, null],
+    ['List', 'Steel', 1, null, null, null, null],
+    ['List', 'Board', 2, null, null, null, null],
+    ['List', 'Steel', 3, null, null, null, null],
+    ['Constituent', 'Board', 1, null, 0.25, null, null],
+    ['Profile', 'Steel', 1, null, null, 'R100', 'Start'],
+    ['Profile', 'Steel', 1, null, null, 'R100', 'End'],
+    ['Layer', 'Air gap', 1, 0.005, null, null, null],
+    ['Profile', 'Steel', 1, null, null, 'R100', null],
+  ]);
+  assert.equal(new Set(rows.map(r => JSON.stringify(r.layer))).size, rows.length);
+  assert.equal(executeList({ ...def, materialLayers: true }, provider).rows.length, 1);
+});

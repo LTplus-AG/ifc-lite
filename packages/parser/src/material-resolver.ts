@@ -11,6 +11,7 @@
 import { EntityExtractor } from './entity-extractor.js';
 import { getReference, getReferences } from './attribute-helpers.js';
 import { materialRecordReader, materialAssignmentState, type MaterialReadView, type MaterialRecordReader } from './material-overlay.js';
+import { attachConstituentWidths } from './material-constituent-widths.js';
 import { resolveMaterial } from './material-definitions.js';
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
@@ -51,6 +52,12 @@ export interface MaterialLayerInfo {
 }
 
 export interface MaterialProfileInfo {
+    /** Referenced IfcProfileDef, independent of the IfcMaterialProfile label. */
+    profileName?: string;
+    profileType?: string;
+    /** Tapering assignments have two distinct sets, even when they share materials. */
+    position?: 'Start' | 'End';
+    setName?: string;
     materialName?: string;
     name?: string;
     /** IfcMaterialProfile.Category. */
@@ -60,6 +67,8 @@ export interface MaterialProfileInfo {
 }
 
 export interface MaterialConstituentInfo {
+    /** Explicit matching complex layer width in metres, never inferred from Fraction. */
+    thickness?: number;
     materialName?: string;
     name?: string;
     fraction?: number;
@@ -83,7 +92,7 @@ export function extractAllMaterialsOnDemand(
 ): MaterialInfo[] {
     const { ownerId, defIds, complete } = materialAssignmentState(store, entityId, view);
     const read = materialRecordReader(store, view);
-    return defIds.map((id): MaterialInfo => {
+    const materials = defIds.map((id): MaterialInfo => {
         const record = read(id);
         if (!store.source?.length) {
             const edits = view?.getEffectiveChanges?.().some(edit => {
@@ -98,6 +107,10 @@ export function extractAllMaterialsOnDemand(
         }
         return resolveMaterial(store, read, id, new Set(), view?.resolveBaseEntityId?.(entityId) ?? entityId) ?? { type: 'Material', unresolved: true };
     });
+    if (store.source?.length && materials.some(info => info.constituents?.length)) {
+        attachConstituentWidths(store, view?.resolveBaseEntityId?.(entityId) ?? entityId, materials, read);
+    }
+    return materials;
 }
 
 /**

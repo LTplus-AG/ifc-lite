@@ -31,7 +31,7 @@ import { validEntry } from '../zones/index.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveListEntitySets, effectiveListNumberAttribute, effectiveListStringAttribute, effectiveListTypeName, effectiveOccurrenceQuantitySets, effectiveTypeQuantitySets } from './effective-provider-entities.js';
 import type { ZoneListContext } from './zone-list-context.js';
-import { materialNamesOf } from './list-material-names.js';
+import { componentSets, materialNamesOf } from './list-material-names.js';
 export type { ZoneListContext } from './zone-list-context.js';
 
 /**
@@ -238,6 +238,7 @@ export function createListDataProvider(
     getMaterialNames(entityId: number): string[] {
       return [...new Set(extractAllMaterialsOnDemand(store, entityId, view).flatMap(materialNamesOf))];
     },
+    getMaterialComponentSets: id => extractAllMaterialsOnDemand(store, id, view).flatMap(componentSets),
     getMaterialLayerSets(entityId) {
       return extractAllMaterialsOnDemand(store, entityId, view)
         .flatMap(({ name, layers }) => layers ? [{ name, layers }] : []);

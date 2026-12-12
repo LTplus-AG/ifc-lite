@@ -38,6 +38,7 @@ import { collectScopeTypes } from '@/lib/lists/scope-types';
 import { rebuildGrouping } from './list-table-utils';
 import { GroupingBody } from './ListGroupingBody';
 import { CapturedScopeControl } from '../result/CapturedScopeControl';
+import { materialColumns } from './material-columns';
 import { Section, Chip } from './ListBuilder.parts';
 import { ListModelTagScopeEditor } from './ListModelTagScopeEditor';
 import { FilterGroupEditor, type FilterGroupEditorState } from '../FilterGroupEditor';
@@ -185,23 +186,23 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
     });
   }, []);
 
-  const layerColumns: ColumnDefinition[] = [
-    { id: 'layer-index', source: 'material', propertyName: 'LayerIndex', label: t('lists.builder.layerIndex') },
-    { id: 'layer-name', source: 'material', propertyName: 'LayerName', label: t('lists.builder.layerName') },
-    { id: 'layer-thickness', source: 'material', propertyName: 'LayerThickness', label: t('lists.builder.layerThickness') },
-  ];
-  const toggleLayers = () => {
-    if (materialLayers) {
-      for (const col of columns) {
-        if (col.source === 'material' && col.propertyName.startsWith('Layer')) removeColumn(col.id);
-      }
-    } else {
-      if (!columns.some(col => col.source === 'material' && col.propertyName === 'Material')) {
-        addColumn({ id: 'col-material', source: 'material', propertyName: 'Material', label: t('lists.builder.layerMaterial') });
-      }
-      for (const col of layerColumns) addColumn(col);
+  const layerColumns = materialColumns(materialLayers === 'components', t);
+  const toggleLayers = (mode: true | 'components') => {
+    const next = materialLayers === mode ? false : mode;
+    const fields = next ? materialColumns(next === 'components', t) : [];
+    for (const col of columns) {
+      if (col.source !== 'material' || col.propertyName === 'Material') continue;
+      const replacement = fields.find(field => field.propertyName === col.propertyName);
+      if (!replacement) removeColumn(col.id);
+      else setColumns(prev => prev.map(c => c.id === col.id ? { ...c, label: replacement.label } : c));
     }
-    setMaterialLayers(!materialLayers);
+    if (next && !columns.some(col => col.source === 'material' && col.propertyName === 'Material')) {
+      addColumn({ id: 'col-material', source: 'material', propertyName: 'Material', label: t('lists.builder.layerMaterial') });
+    }
+    for (const field of fields) {
+      if (!columns.some(col => col.source === 'material' && col.propertyName === field.propertyName)) addColumn(field);
+    }
+    setMaterialLayers(next);
   };
 
   // Edit a column's definition IN PLACE — same array position, same id, so the
@@ -389,8 +390,11 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
           {/* Columns */}
           <Section label={t('lists.builder.sectionColumns')} hint={columns.length > 0 ? formatLocaleCount(columns.length, locale) : undefined}>
             <div className="space-y-1">
-              <Chip selected={materialLayers} onClick={toggleLayers}>{t('lists.builder.layerRows')}</Chip>
-              {materialLayers && <p className="text-xs text-muted-foreground">{t('lists.builder.layerHint')}</p>}
+              <div className="flex flex-wrap gap-1.5">
+                <Chip selected={materialLayers === true} onClick={() => toggleLayers(true)}>{t('lists.builder.layerRows')}</Chip>
+                <Chip selected={materialLayers === 'components'} onClick={() => toggleLayers('components')}>{t('lists.builder.componentRows')}</Chip>
+              </div>
+              {materialLayers && <p className="text-xs text-muted-foreground">{t(materialLayers === 'components' ? 'lists.builder.componentHint' : 'lists.builder.layerHint')}</p>}
             </div>
             {columns.length > 0 && (
               <SelectedColumns

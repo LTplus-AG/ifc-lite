@@ -66,7 +66,7 @@ export interface ListScheduleRow {
 }
 
 export interface ListRow {
-  /** One-based positions within the source element. Selection still uses modelId and entityId. */
+  /** One-based assignment and member positions within the source element. Selection still uses modelId and entityId. */
   layer?: { set: number; index: number };
   /** Entity reference for 3D selection */
   entityId: number;

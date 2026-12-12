@@ -243,7 +243,7 @@ export function ListPanel() {
           ? (editingList ? t('lists.panel.editList') : t('lists.panel.newList')) : t('lists.panel.results')}
         meta={view === 'results' && listResult && (
           <span className="text-xs text-muted-foreground">
-            ({listRunDefinition(listResult)?.materialLayers ? t('lists.layerCount', { count: listResult.totalCount }) : t('lists.panel.resultsSummary', {
+            ({listRunDefinition(listResult)?.materialLayers ? t(listRunDefinition(listResult)?.materialLayers === 'components' ? 'lists.componentCount' : 'lists.layerCount', { count: listResult.totalCount }) : t('lists.panel.resultsSummary', {
               count: listResult.totalCount,
               countDisplay: formatLocaleCount(listResult.totalCount, locale),
               ms: listResult.executionTime.toFixed(0),

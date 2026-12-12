@@ -57,11 +57,11 @@ export function executeList(
 
   for (let i = 0; i < matchedIds.length; i++) {
     const entityId = matchedIds[i];
-    const values = extractColumnValues(definition.columns, entityId, provider, columnMeta, definition.materialLayers);
+    const values = extractColumnValues(definition.columns, entityId, provider, columnMeta, !!definition.materialLayers);
     rows[i] = { entityId, modelId, values };
   }
 
-  if (definition.materialLayers) rows = expandMaterialLayers(rows, provider, definition.columns);
+  if (definition.materialLayers) rows = expandMaterialLayers(rows, provider, definition.columns, definition.materialLayers);
   if (definition.sortBy) {
     const colIndex = definition.columns.findIndex(c => c.id === definition.sortBy!.columnId);
     if (colIndex >= 0) {

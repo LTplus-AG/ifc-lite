@@ -53,3 +53,74 @@ describe('material set members that are subtypes of the member entity', () => {
         expect(all[0]?.profiles?.map((p) => [p.materialName, p.name, p.category])).toEqual([['Steel', 'Body', 'Cat']]);
     });
 });
+
+describe('direct material definitions and profile usage endpoints', () => {
+    it('decodes directly assigned members, including offsets, without treating the layer material as a set name', async () => {
+        const store = await parse([...COMMON,
+            "#20=IFCMATERIALLAYERWITHOFFSETS(#1,0.0125,.F.,'Finish',$,$,$,.AXIS2.,(0.,0.));",
+            "#21=IFCMATERIALPROFILEWITHOFFSETS('Web',$,#2,#25,$,'Core',(0.,0.));",
+            "#22=IFCMATERIALCONSTITUENT('Board',$,#1,IFCNORMALISEDRATIOMEASURE(0.25),$);",
+            "#25=IFCRECTANGLEPROFILEDEF(.AREA.,'R-100',$,100.,40.);",
+            "#30=IFCRELASSOCIATESMATERIAL('0Rel000000000000000030',$,$,$,(#10),#20);",
+            "#31=IFCRELASSOCIATESMATERIAL('0Rel000000000000000031',$,$,$,(#10),#21);",
+            "#32=IFCRELASSOCIATESMATERIAL('0Rel000000000000000032',$,$,$,(#10),#22);",
+        ]);
+        const [layer, profile, part] = extractAllMaterialsOnDemand(store, 10);
+        expect(layer.name).toBeUndefined();
+        expect(layer.layers?.[0]).toMatchObject({ materialName: 'Gypsum', name: 'Finish', thickness: 0.0125 });
+        expect(profile.profiles?.[0]).toMatchObject({ name: 'Web', materialName: 'Steel', profileName: 'R-100', profileType: 'IfcRectangleProfileDef' });
+        expect(part.constituents?.[0]).toMatchObject({ name: 'Board', materialName: 'Gypsum', fraction: 0.25 });
+    });
+
+    it('keeps both end sets of a taper and terminates on a malformed self-reference', async () => {
+        for (const end of [24, 25]) {
+            const store = await parse([...COMMON,
+                "#20=IFCRECTANGLEPROFILEDEF(.AREA.,'Box',$,1.,0.5);",
+                "#21=IFCMATERIALPROFILE('Main',$,#2,#20,$,$);",
+                "#22=IFCMATERIALPROFILE('End cap',$,#1,#20,$,$);",
+                "#23=IFCMATERIALPROFILESET('Start set',$,(#21),$);",
+                "#24=IFCMATERIALPROFILESET('End set',$,(#22),$);",
+                `#25=IFCMATERIALPROFILESETUSAGETAPERING(#23,5,$,#${end},5);`,
+                "#30=IFCRELASSOCIATESMATERIAL('0Rel000000000000000030',$,$,$,(#11),#25);",
+            ]);
+            const [info] = extractAllMaterialsOnDemand(store, 11);
+            const rows = info.profiles?.map(p => [p.position, p.setName, p.materialName]);
+            expect(rows).toEqual([['Start', 'Start set', 'Steel'], ...end === 24 ? [['End', 'End set', 'Gypsum']] : []]);
+            expect(!!info.unresolved).toBe(end === 25);
+        }
+    });
+});
+
+describe('constituent widths from named complex quantities', () => {
+    const rows = [
+        ...COMMON,
+        "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+        "#4=IFCUNITASSIGNMENT((#3));",
+        "#5=IFCPROJECT('0Pro000000000000000005',$,'Demo',$,$,$,$,$,#4);",
+        "#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+        "#20=IFCMATERIALCONSTITUENT('Face',$,#1,0.,$);",
+        "#21=IFCMATERIALCONSTITUENT('Core',$,#2,$,$);",
+        "#22=IFCMATERIALCONSTITUENTSET('Assembly',$,(#20,#21));",
+        "#23=IFCRELASSOCIATESMATERIAL('0Rel000000000000000023',$,$,$,(#10),#22);",
+        "#30=IFCQUANTITYLENGTH('Width',$,$,100.,$);",
+        "#31=IFCQUANTITYLENGTH('Width',$,#6,0.2,$);",
+        "#32=IFCPHYSICALCOMPLEXQUANTITY(' FACE ',$,(#30),'Layer',$,$);",
+        "#33=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#31),'Layer',$,$);",
+        "#34=IFCQUANTITYLENGTH('Width',$,$,300.,$);",
+        "#35=IFCELEMENTQUANTITY('0Qty000000000000000035',$,'Qto_WallBaseQuantities',$,$,(#34,#33,#32));",
+        "#36=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000036',$,$,$,(#10),#35);",
+    ];
+    it('matches by name in reverse order, converts project and explicit units, and keeps zero fraction', async () => {
+        const store = await parse(rows);
+        const [info] = extractAllMaterialsOnDemand(store, 10);
+        expect(info.constituents?.map(c => [c.materialName, c.thickness, c.fraction]))
+            .toEqual([['Gypsum', 0.1, 0], ['Steel', 0.2, undefined]]);
+    });
+    it('never guesses widths for duplicate names, duplicate quantities or non-layer groups', async () => {
+        for (const [from, to] of [["'Core',$,#2", "'Face',$,#2"], ['#34,#33,#32', '#34,#33,#32,#32'], ["'Layer'", "'Other'"]]) {
+            const store = await parse(rows.map(row => row.replace(from, to)));
+            const [info] = extractAllMaterialsOnDemand(store, 10);
+            expect(info.constituents?.[0].thickness).toBeUndefined();
+        }
+    });
+});

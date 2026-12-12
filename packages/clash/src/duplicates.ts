@@ -11,7 +11,8 @@
  * clash, so it gets its own lightweight pass: AABB proximity decides *what* is
  * reported, and a tessellation-invariant shape signature (surface area +
  * enclosed volume) decides only whether a reported pair is labelled an exact
- * duplicate. No narrow-phase triangle-vs-triangle work. The broad phase is a
+ * duplicate. Triangle contact checks are confined to potential cavities
+ * within an occurrence when either side has multiple inputs. The broad phase is a
  * one-axis sort-and-sweep, which handles mixed-scale models correctly (no grid
  * cell size to mis-tune), so it is cheap enough to run on every load; the
  * signature is computed lazily, only for pairs that already coincide. Matching
@@ -164,10 +165,10 @@ export const DUPLICATES_RULE: ClashRule = {
  * what that does not cover — none of the five carries pipe or duct segments, so
  * the pipe-in-sleeve case is evidenced only by the constructed fixtures above.
  *
- * Closing the residual would need a narrow phase, which this pass deliberately
- * does not run, and the cheap substitutes are worse rather than merely weaker.
+ * Closing the residual would need a narrow phase between occurrences,
+ * which this pass deliberately omits.
  * An area-weighted centroid plus surface inertia — the obvious candidate, and
- * the same O(triangles) cost as the signature (3.6 ms vs 2.6 ms over
+ * the same O(triangles) cost as a single-mesh signature (3.6 ms vs 2.6 ms over
  * dental_clinic's 236,795 triangles) — discriminates *less* on every nested
  * case measured, contributes nothing at all when the nesting is concentric
  * (identical centroids for pipe-in-sleeve and pipe-plus-insulation), and is not
@@ -193,42 +194,28 @@ export function findDuplicates(elements: ClashElement[], options: DuplicateOptio
   /** clash id → index into `clashes`, for the cross-part dedup + upgrade below. */
   const seen = new Map<string, number>();
 
-  // Shape signatures are only needed for pairs that already coincide within
-  // `exactTolerance`, and each element's is O(its triangles). Compute them
-  // lazily and keep them, so a model with no coincident pairs never touches a
-  // vertex and a duplicated element is measured once however many partners it
-  // has.
-  //
-  // The signature is aggregated over ALL the meshes one element emitted (one
-  // per material / CSG part, sharing `(model, ref)`): area and volume both sum
-  // over parts. The exact-duplicate label is a statement about the ELEMENT
-  // pair, and the several cross-part pairs of one element pair collapse to a
-  // single clash id below — so comparing per-part signatures would let
-  // whichever part pairing the sweep reached first decide the label. Summing
-  // per-part |volume|s counts any overlap between parts twice, but it does so
-  // identically on both copies, so the comparison is unaffected.
-  const partsOf = new Map<string, number[]>();
-  for (let i = 0; i < elements.length; i += 1) {
-    const k = `${elements[i].model} ${elements[i].ref}`;
-    const list = partsOf.get(k);
-    if (list) list.push(i);
-    else partsOf.set(k, [i]);
-  }
-  const signatures = new Map<string, ShapeSignature>();
-  const signatureOf = (i: number): ShapeSignature => {
-    const k = `${elements[i].model} ${elements[i].ref}`;
-    const cached = signatures.get(k);
-    if (cached) return cached;
-    let area = 0;
-    let volume = 0;
-    for (const part of partsOf.get(k) ?? [i]) {
-      const s = shapeSignature(elements[part]);
-      area += s.area;
-      volume += s.volume;
+  // A placement can have several material/CSG parts. Sibling placements
+  // share a selection ref but have distinct keys, so each needs its own
+  // signature. Keep self-exclusion at object granularity below (#13322).
+  type Occurrence = { parts: ClashElement[]; whole?: ShapeSignature; shells?: ShapeSignature };
+  const byOccurrence = new Map<string, Occurrence>();
+  const occurrences = elements.map(element => {
+    const key = JSON.stringify([element.model, element.ref, element.key]);
+    let occurrence = byOccurrence.get(key);
+    if (!occurrence) {
+      occurrence = { parts: [] };
+      byOccurrence.set(key, occurrence);
     }
-    const computed: ShapeSignature = { area, volume };
-    signatures.set(k, computed);
-    return computed;
+    occurrence.parts.push(element);
+    return occurrence;
+  });
+  // A single mesh can meet both single and multipart partners in one scan.
+  // Compare like with like, caching each measurement only when needed.
+  const shapesMatch = (a: Occurrence, b: Occurrence): boolean => {
+    const mode = a.parts.length === 1 && b.parts.length === 1 ? 'whole' : 'shells';
+    const left = a[mode] ??= shapeSignature(a.parts, mode);
+    const right = b[mode] ??= shapeSignature(b.parts, mode);
+    return sameShape(left, right);
   };
 
   // A key repeated inside one model across *different* elements is a defect in
@@ -285,7 +272,7 @@ export function findDuplicates(elements: ClashElement[], options: DuplicateOptio
       exact = dist <= exactTolerance;
     }
     // Only now, on a pair that already coincides, is the shape worth measuring.
-    if (exact) exact = sameShape(signatureOf(i), signatureOf(j));
+    if (exact) exact = shapesMatch(occurrences[i], occurrences[j]);
     const severity: ClashSeverity = exact ? 'major' : 'minor';
 
     const id = clashPairId(DUPLICATES_RULE.id, identity.pairKey(elA), identity.pairKey(elB));
@@ -295,7 +282,7 @@ export function findDuplicates(elements: ClashElement[], options: DuplicateOptio
       // this id, and which pair arrives first is an artefact of the sweep
       // order. The label must not be: if a later pair shows the copies
       // actually coincide within `exactTolerance` (the shape term is already
-      // per-element), upgrade the recorded finding — and carry this pair's
+      // per-occurrence), upgrade the recorded finding — and carry this pair's
       // geometry, so the record describes the coincident parts rather than
       // the loose cross pairing that happened to be swept first.
       if (severity === 'major' && clashes[existing].severity === 'minor') {

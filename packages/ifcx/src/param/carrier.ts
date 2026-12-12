@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { uuidV5 } from '@ifc-lite/encoding';
-import type { ComposedNode } from '../types.js';
+import { ATTR, type ComposedNode } from '../types.js';
 import { CarrierError, PARAM_BAKED, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalBytes, jcsCanonicalString } from './jcs.js';
 import { IDENTITY_NAMESPACE } from './generated-use.js';
@@ -92,6 +92,11 @@ export function bakeVerifier() {
     if (stamp.language !== 'ifcx-param/1.0') return 'unverified';
     const outputs = paramRecord(stamp.outputDigest);
     if (!outputs) throw new CarrierError('outputDigest', node.path);
+    for (const [name, child] of node.children) {
+      if (!Object.hasOwn(outputs, name) && (child.attributes.has(PARAM_BAKED) || child.attributes.has(ATTR.MESH))) {
+        throw new CarrierError('outputDigest', name);
+      }
+    }
     for (const [name, expected] of Object.entries(outputs)) {
       const child = node.children.get(name);
       if (!child || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected) {

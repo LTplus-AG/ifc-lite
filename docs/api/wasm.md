@@ -538,6 +538,12 @@ no prior loss, the count increases by two.
 Spatial nodes omitted after the summary cap do not reserve placement slots.
 Always call `scanner.free()` in a `finally` block.
 
+A spatial product with a malformed or out-of-range `ObjectPlacement` keeps
+its spatial node and counts once in `truncatedRecordCount`, even without
+a `Representation`. If it also emits a product row, `prodUnresolvedParent`
+contains the product's own ID. An explicit `$` means no placement and adds
+no loss. `IfcProject` has no `ObjectPlacement` attribute.
+
 A successful `seedSharedPlacements()` call overrides a previously scanned
 placement with the same ID for subsequent lookups. A later STEP definition
 or successful seed for that ID replaces the seeded transform.

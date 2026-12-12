@@ -670,6 +670,80 @@ fn split_valid_and_absent_product_representations_are_lossless() {
     assert_eq!(out.oversized_id_count, 0);
 }
 
+// #13169 r4900432141: without a product row the spatial record is the
+// only place to report a refused ObjectPlacement. Split inside the token.
+#[test]
+fn refused_site_placement_without_representation_keeps_the_node() {
+    for (left, right) in [("$", "X"), ("#429496729", "6")] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let prefix = format!("#31=IFCSITE($,$,'Site',$,$,{left}");
+        let suffix = format!("{right},$,$,.ELEMENT.,$,$,$,$,$);");
+        let first = scanner.process_chunk_internal(prefix.as_bytes(), 0, false);
+        assert!(first.col(COL_SPATIAL_NODE_IDS).is_empty());
+        assert_eq!(first.truncated_record_count, 0);
+        let out = scanner.process_chunk_internal(suffix.as_bytes(), prefix.len() as u64, true);
+        assert_eq!(out.entity_count, 1);
+        assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[31]);
+        assert_eq!(out.spatial_node_names, ["Site"]);
+        assert!(out.col(COL_PROD_IDS).is_empty());
+        assert!(out.col(COL_SHARED_PLACE_IDS).is_empty());
+        assert_eq!(out.oversized_id_count, 0);
+        assert_eq!(out.truncated_record_count, 1, "{left}{right}");
+    }
+}
+
+// #13169 r4900432141: keep the product's unresolved marker even when
+// the spatial node already reports the refused placement.
+#[test]
+fn represented_spatial_placement_refusal_preserves_product_marker() {
+    let prefix = format!("{DIRECT_SHAPE}#31=IFCBUILDINGSTOREY($,$,'Level',$,$,#429496729");
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = scanner.process_chunk_internal(prefix.as_bytes(), 0, false);
+    assert_eq!(first.truncated_record_count, 0);
+    let suffix = b"6,#99,$,.ELEMENT.,2.);#32=IFCSITE($,$,'Site',$,$,$,#99,$,.ELEMENT.,$,$,$,$,$);";
+    let out = scanner.process_chunk_internal(suffix, prefix.len() as u64, true);
+    assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[31, 32]);
+    assert_eq!(out.col(COL_PROD_IDS), &[31, 32]);
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[31, 0]);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
+// #13169 r4900432141: prior name loss, refused Representation and deferred
+// map uncertainty must each share the site's placement refusal charge.
+#[test]
+fn refused_spatial_placement_shares_the_record_loss() {
+    for (name, rep) in [("N".repeat(257), "$"), ("Site".into(), "$X"), ("Site".into(), "#999")] {
+        let src = format!("#31=IFCSITE($,$,'{name}',$,$,$X,{rep},$,.ELEMENT.,$,$,$,$,$);");
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+        assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[31]);
+        assert_eq!(out.spatial_node_names[0].len(), name.len().min(256));
+        if rep == "#999" {
+            assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[31]);
+        } else {
+            assert!(out.col(COL_PROD_IDS).is_empty());
+        }
+        assert_eq!(out.truncated_record_count, 1, "{rep}");
+    }
+}
+
+// #13169 r4900432141: a project has LongName in slot 5. An absent site
+// placement does nothing, while a valid one promotes a non-root pair.
+#[test]
+fn spatial_placement_defaults_and_valid_promotion_stay_lossless() {
+    let src = b"#1=IFCCARTESIANPOINT((1.,2.,3.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);\
+        #10=IFCLOCALPLACEMENT(#9,#2);#30=IFCPROJECT($,$,$,$,$,'Campus',$,$,$);\
+        #31=IFCSITE($,$,'Absent',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);\
+        #32=IFCSITE($,$,'Valid',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);";
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src, 0, true);
+    assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[30, 31, 32]);
+    assert_eq!(out.spatial_node_names, ["Campus", "Absent", "Valid"]);
+    assert_eq!(out.col(COL_SHARED_PLACE_IDS), &[10]);
+    assert!(out.col(COL_PROD_IDS).is_empty());
+    assert_eq!(out.truncated_record_count, 0);
+}
+
 // #13169 r4899171371: a leading $ alone cannot decide whether a storey's
 // Representation is absent. The following chunk may complete a refused token.
 #[test]

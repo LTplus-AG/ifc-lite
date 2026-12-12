@@ -283,20 +283,24 @@ impl UnboundedStreamScannerCore {
         } else {
             self.spatial_name_bytes_emitted += name.len();
         }
-        let name_loss = shortened || name_dropped;
-        if name_loss && !record_truncated { out.truncated_record_count += 1; }
+        let mut node_loss = shortened || name_dropped;
         let elevation = if sk == SPATIAL_STOREY { parse_f64_at(body, 9).unwrap_or(f64::NAN) } else { f64::NAN };
         if sk != SPATIAL_PROJECT {
-            if let Some(place_id) = parse_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
-                let placement_counted = self.promotions.counted.contains(&place_id);
-                self.queue_placement(place_id, 0, out, placement_counted);
+            match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
+                RefAttr::Valid(place_id) => {
+                    let placement_counted = self.promotions.counted.contains(&place_id);
+                    self.queue_placement(place_id, 0, out, placement_counted);
+                }
+                RefAttr::Refused => node_loss = true,
+                RefAttr::Absent => {}
             }
         }
+        if node_loss && !record_truncated { out.truncated_record_count += 1; }
         out.push(COL_SPATIAL_NODE_IDS, id);
         out.spatial_node_kinds.push(sk);
         out.spatial_node_elevations.push(elevation);
         out.spatial_node_names.push(name);
-        record_truncated || name_loss
+        record_truncated || node_loss
     }
 
     #[inline(never)]

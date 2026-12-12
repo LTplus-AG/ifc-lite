@@ -352,6 +352,57 @@ test('a fixed-depth * chain that matches a deep path but not package.json fails'
   });
 });
 
+test('#13321 fixed-depth globs cannot cover a package at the lane or PR trigger', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const paths = [1, 2, 3, 4].map((depth) => 'packages/cli' + '/*'.repeat(depth));
+    writeWorkflow(root, WORKFLOW(paths));
+    const lane = run(root);
+    assert.equal(lane.status, 1, lane.out);
+    assert.match(lane.out, /@t\/cli .* can break the canary/);
+
+    const trigger = '    paths:\n' + paths.map((path) => `      - '${path}'`).join('\n');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', trigger));
+    const pr = run(root);
+    assert.equal(pr.status, 1, pr.out);
+    assert.match(pr.out, /keep Test from starting/);
+  });
+});
+
+test('#13321 a package wildcard followed by a recursive glob covers every descendant', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/*/**']));
+    const { status, out } = run(root);
+    assert.equal(status, 0, out);
+  });
+});
+
+for (const scope of ['lane', 'pull_request']) {
+  test(`#13321 ${scope} coverage combines complete depths with a recursive tail`, () => {
+    withTree((root) => {
+      writePkg(root, 'cli');
+      for (const [paths, expected] of [
+        [['packages/cl?/**'], scope === 'lane' ? 0 : 1],
+        [['packages/cli/*', 'packages/cli/*/**'], 0],
+        [['packages/**/*'], 0],
+        [['packages/cli/**/*'], 0],
+        [['packages/cli/**/*.ts'], 1],
+        [['packages/cli/*/*/**', 'packages/cli/*', 'packages/cli/*/*'], 0],
+        [['packages/cli/*', 'packages/cli/src/**'], 1],
+        [['packages/cli/*', 'packages/cli/*/*/**'], 1],
+        [['packages/cli/*/**'], 1],
+      ]) {
+        const trigger = '    paths:\n' + paths.map((path) => `      - '${path}'`).join('\n');
+        writeWorkflow(root, scope === 'lane' ? WORKFLOW(paths) : WORKFLOW(['packages/**'], 'sdk_canary', trigger));
+        const { status, out } = run(root);
+        assert.equal(status, expected, `${paths}: ${out}`);
+        if (expected) assert.match(out, /@t\/cli/);
+      }
+    });
+  });
+}
+
 test('a positive filter ANDed with a negated filter term fails closed', () => {
   withTree((root) => {
     writePkg(root, 'cli');

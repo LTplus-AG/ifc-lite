@@ -46,7 +46,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, globToRegExp, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
@@ -73,14 +73,38 @@ function ignoreReaches(glob, rel) {
   return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
 }
 
-/**
- * Globs match FILE paths, and any file in a package can break the canary. Probe
- * synthetic paths no filter would list by name, at depths 1, 2 and 4: only a
- * glob set covering the whole subtree (`packages/**`, `packages/<pkg>/**`)
- * matches all three. `packages/*`, named files or a fixed-depth `*` chain do not.
- */
-const PROBES = ['probe.__any__', '__p__/probe.__any__', '__p__/a/b/probe.__any__'];
-const coversSubtree = (rel, globs) => PROBES.every((probe) => matchesAny(`${rel}/${probe}`, globs));
+// A suffix of whole wildcard segments covers either one file depth or every
+// depth from a minimum onward. Prove the finite gap before the recursive tail
+// is covered too, without probing synthetic filenames (#13321).
+function coversSubtree(rel, globs) {
+  const parts = rel.split('/');
+  const depths = new Set();
+  let recursiveFrom = Infinity;
+  for (const glob of globs) {
+    const segments = glob.split('/');
+    const recursive = segments.at(-1) === '**';
+    // A trailing /** needs a descendant file. In **/* the final * is the file.
+    let required = recursive ? 1 : 0;
+    let unbounded = false;
+    while (segments.at(-1) === '*' || segments.at(-1) === '**') {
+      if (segments.pop() === '**') unbounded = true;
+      else required++;
+    }
+    if (!required) continue;
+    const prefix = segments.length ? globToRegExp(segments.join('/')) : null;
+    for (let i = 0; i <= parts.length; i++) {
+      if (prefix ? !prefix.test(parts.slice(0, i).join('/')) : i !== 0) continue;
+      const depth = required - (parts.length - i);
+      if (unbounded) recursiveFrom = Math.min(recursiveFrom, Math.max(1, depth));
+      else if (depth > 0) depths.add(depth);
+    }
+  }
+  if (!Number.isFinite(recursiveFrom)) return false;
+  for (let depth = 1; depth < recursiveFrom; depth++) {
+    if (!depths.has(depth)) return false;
+  }
+  return true;
+}
 
 class CheckFailure extends Error {}
 function fail(message) {
@@ -106,7 +130,7 @@ function main() {
     if (typeof name !== 'string' || name === '') {
       fail(`${pkg.dir}/package.json has no string "name" -- cannot key the dependency graph.`);
     }
-    const deps = { ...(pkg.pkgJson.dependencies || {}), ...(pkg.pkgJson.devDependencies || {}) };
+    const deps = { ...pkg.pkgJson.dependencies, ...pkg.pkgJson.devDependencies };
     const workspaceDeps = Object.entries(deps)
       .filter(([, spec]) => typeof spec === 'string' && spec.startsWith('workspace:'))
       .map(([dep]) => dep);
@@ -143,7 +167,7 @@ function main() {
   }
   if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
   const blocked = members.filter(
-    ({ rel }) => (trigger.paths && !coversSubtree(rel, trigger.paths)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
+    ({ rel }) => (trigger.paths && !coversSubtree(rel, trigger.paths.filter(glob => !/[?+]/.test(glob)))) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
   );
   if (blocked.length > 0) {
     fail(

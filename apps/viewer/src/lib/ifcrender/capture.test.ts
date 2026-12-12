@@ -9,6 +9,7 @@ import { setImmediate } from 'node:timers/promises';
 import { act } from 'react';
 import { useViewerStore } from '@/store';
 import { captureLifecycle } from '@/test/capture-lifecycle';
+import { MODEL_ID, seedModelingSession } from '@/test/modeling-session-fixture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { DEFAULT_PHOTOREAL_SETTINGS } from '../photoreal/photoreal-settings';
 import { captureBlocker, captureShot, restoreShotCamera, shotStatus } from './capture';
@@ -106,6 +107,41 @@ it('blocks a stale guide when only a secondary selection changes in place (#1335
     assert.equal(shotStatus(shot), 'blocked');
     h.params.selectedEntityIdsRef.current = new Set([8, 7]);
     assert.equal(shotStatus(shot), 'ready');
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('blocks reuse and camera restore after a same-ID model replacement (#13352)', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    await act(async () => { await seedModelingSession(); });
+    const { models, updateModel } = useViewerStore.getState();
+    const original = models.get(MODEL_ID)!;
+    const geometry = original.geometryResult;
+    assert.ok(geometry);
+    const second = { ...fixtureModel('B'), loadedAt: 123 };
+    act(() => useViewerStore.setState({
+      ...fixtureModels(original, second),
+      cameraCallbacks: { applyViewpoint: () => assert.fail('camera applied to a replacement') },
+    }));
+    h.step();
+    const pending = captureShot(new AbortController().signal, options);
+    await h.flush();
+    h.step();
+    const shot = await pending;
+    act(() => updateModel('B', { name: 'Renamed' }));
+    assert.equal(shotStatus(shot), 'ready');
+    act(() => updateModel('B', { ifcDataStore: fixtureModel('B').ifcDataStore }));
+    assert.equal(shotStatus(shot), 'blocked');
+    assert.equal(restoreShotCamera(shot), false);
+    act(() => updateModel('B', { ifcDataStore: second.ifcDataStore }));
+    assert.equal(shotStatus(shot), 'ready');
+    act(() => updateModel(MODEL_ID, { geometryResult: { ...geometry } }));
+    assert.equal(shotStatus(shot), 'blocked');
+    assert.equal(restoreShotCamera(shot), false);
   } finally {
     restore();
     await h.dispose();

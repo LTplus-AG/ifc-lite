@@ -627,6 +627,9 @@ jobs:
               # tests/structural-coverage/** and tests/models/manifest.json here.
               - 'docs/guide/*structural*.md'
               - 'tests/e2e/**'
+              # The SDK canary bundles, read by the `sdk-canary` lane. A PR that
+              # edits only these runs the frontend lanes too; rare enough to accept.
+              - 'tests/extensions/canaries/**'
               # Perf tools consume benchmark helpers; the CI path-coverage mirror
               # reads every tracked benchmark input, so all must trigger Node tests.
               - 'tests/benchmark/**'
@@ -1562,6 +1565,46 @@ jobs:
         with:
           state: stop
 
+  # SDK canary (RFC §06 §5): runs every bundle under tests/extensions/canaries
+  # through `ifc-lite ext test` against this PR's @ifc-lite/extensions, on
+  # `build`'s build-output, to flag SDK-shape regressions before merge.
+  # `frontend` covers the CLI's whole package closure, which
+  # scripts/check-sdk-canary-coverage.mjs checks. PR-only and optional: not
+  # judged by the aggregate (UNJUDGED_BY_DESIGN in
+  # scripts/check-ci-aggregate-coverage.mjs) and continue-on-error, like the
+  # other advisory lanes, so a red canary does not fail the run. Drafts run it
+  # (Test has no `ready_for_review` trigger); queue batches and the release PR
+  # skip it. A no-op `edited` run republishes it as skipped.
+  sdk-canary:
+    name: SDK canary bundles
+    needs: [changes, build]
+    # A failed job still reports failure on its own check while the workflow can pass.
+    # Example (failed job, successful run): https://github.com/Suor/django-cacheops/actions/runs/39761520071/job/119766591058
+    continue-on-error: true
+    if: github.event_name == 'pull_request' && needs.changes.outputs.batch != 'true' && github.event.pull_request.head.ref != 'changeset-release/main' && needs.changes.outputs.frontend == 'true' && needs.changes.outputs.replay != 'true'
+    runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: ''
+      - name: Restore pnpm store
+        uses: ./.github/actions/restore-pnpm-store
+      - run: pnpm install --frozen-lockfile
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-output
+          path: packages
+      - name: Run canary bundles
+        run: node scripts/ci-run-sdk-canaries.mjs
+
   typecheck:
     name: Typecheck
     needs: [changes, build]
@@ -2402,14 +2445,11 @@ jobs:
         run: node scripts/check-ci-aggregate-coverage.mjs
       - name: Check workflow report paths and anti-vacuity guards
         run: node scripts/check-workflow-report-paths.mjs
-      # Same class as the gate above (#3452), for a case it cannot see: its
-      # own scan only recognises gates invoked as a literal `node
-      # scripts/*.mjs` in a `run:` step, and sdk-canary.yml's job is `pnpm
-      # turbo build` + `node packages/cli/dist/index.js ext test` -- no gate
-      # script at all. This instead derives the FULL transitive
-      # workspace-dependency closure `turbo build` walks from the real
-      # package.json graph and fails when sdk-canary.yml's own `paths:`
-      # filter does not cover all of it.
+      # Same class as the gate above (#3452), for a case it cannot see: the
+      # `sdk-canary` lane runs the CLI built from a package closure, and a
+      # change to any package in it must trigger the lane. This derives that
+      # closure from the real package.json graph and fails when the filters
+      # gating the lane do not cover all of it.
       - name: Check SDK canary path coverage
         run: node scripts/check-sdk-canary-coverage.mjs
       # The CSV cell escaper reached NINE hand-rolled copies and no two were

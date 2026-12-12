@@ -4,9 +4,9 @@
 
 /**
  * Executable proof that `scripts/check-sdk-canary-coverage.mjs` cannot pass
- * vacuously, and that it actually fires on the shape of #3452: a
- * `paths:` filter that names the direct build targets but not their
- * transitive workspace dependencies.
+ * vacuously, and that it actually fires on the shape of #3452: a path
+ * filter that names the canary's direct packages but not their transitive
+ * workspace dependencies.
  *
  * Built against a synthetic tree (`--root`) so these assertions do not move
  * when the real workspace graph does, and so a fixture can reintroduce the
@@ -25,9 +25,9 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CHECK = join(HERE, 'check-sdk-canary-coverage.mjs');
 
-function run(root) {
+function run(root, targets = '@t/cli') {
   try {
-    const out = execFileSync(process.execPath, [CHECK, '--root', root], {
+    const out = execFileSync(process.execPath, [CHECK, '--root', root, '--targets', targets], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -55,30 +55,41 @@ function writePkg(root, name, deps = {}, devDeps = {}) {
   );
 }
 
-const WORKFLOW = (paths, filters = '@t/cli') => `name: SDK canary
+/** A test.yml with a `changes` filter block and the `sdk-canary` lane; `paths: null` leaves the lane unfiltered. */
+const WORKFLOW = (paths, filter = 'sdk_canary', trigger = '') => `name: Test
 
 on:
   pull_request:
     branches: [main]
-${paths === null ? '' : `    paths:\n${paths.map((p) => `      - '${p}'`).join('\n')}\n`}
+${trigger}
+
 jobs:
-  canary:
+  changes:
     runs-on: ubuntu-latest
     steps:
-      - name: Build
-        run: pnpm turbo build ${filters
-          .split(',')
-          .map((f) => `--filter=${f}`)
-          .join(' ')}
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            other:
+              - 'docs/**'
+${paths === null ? '' : `            sdk_canary:\n${paths.map((p) => `              - '${p}'`).join('\n')}\n`}
+  sdk-canary:
+    needs: [changes]
+    if: github.event_name == 'pull_request'${paths === null ? '' : ` && needs.changes.outputs.${filter} == 'true'`}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run canary bundles
+        run: node scripts/ci-run-sdk-canaries.mjs
 `;
 
 function writeWorkflow(root, text) {
   const dir = join(root, '.github/workflows');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'sdk-canary.yml'), text);
+  writeFileSync(join(dir, 'test.yml'), text);
 }
 
-test('a package reachable only through a devDependency, and left out of paths, fails by name', () => {
+test('a package reachable only through a devDependency, and left out of the filter, fails by name', () => {
   withTree((root) => {
     // cli -> mid (dependency) -> leaf (devDependency of mid, the shape
     // `timing-ladder`/`world-frame-fixtures` actually take in the real repo).
@@ -93,7 +104,7 @@ test('a package reachable only through a devDependency, and left out of paths, f
   });
 });
 
-test('widening paths to cover the full closure turns it green', () => {
+test('widening the filter to cover the full closure turns it green', () => {
   withTree((root) => {
     writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
     writePkg(root, 'mid', {}, { '@t/leaf': 'workspace:^' });
@@ -101,11 +112,11 @@ test('widening paths to cover the full closure turns it green', () => {
     writeWorkflow(root, WORKFLOW(['packages/cli/**', 'packages/mid/**', 'packages/leaf/**']));
     const { status, out } = run(root);
     assert.equal(status, 0);
-    assert.match(out, /covers all 3 package/);
+    assert.match(out, /cover all 3 package/);
   });
 });
 
-test('multiple --filter build targets are all walked', () => {
+test('every canary package is walked', () => {
   withTree((root) => {
     writePkg(root, 'cli', { '@t/shared': 'workspace:^' });
     writePkg(root, 'extensions', { '@t/other': 'workspace:^' });
@@ -113,23 +124,23 @@ test('multiple --filter build targets are all walked', () => {
     writePkg(root, 'other');
     writeWorkflow(
       root,
-      WORKFLOW(['packages/cli/**', 'packages/extensions/**'], '@t/cli,@t/extensions'),
+      WORKFLOW(['packages/cli/**', 'packages/extensions/**']),
     );
-    const { status, out } = run(root);
+    const { status, out } = run(root, '@t/cli,@t/extensions');
     assert.equal(status, 1);
     assert.match(out, /@t\/shared/);
     assert.match(out, /@t\/other/);
   });
 });
 
-test('no path filter at all (paths absent) passes trivially -- everything reaches the job', () => {
+test('a lane with no path filter passes trivially -- everything reaches the job', () => {
   withTree((root) => {
     writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
     writePkg(root, 'mid');
     writeWorkflow(root, WORKFLOW(null));
     const { status, out } = run(root);
     assert.equal(status, 0);
-    assert.match(out, /no path filter/);
+    assert.match(out, /not path-filtered/);
   });
 });
 
@@ -154,29 +165,221 @@ test('a missing workflow file fails closed', () => {
   });
 });
 
-test('a turbo build step with no --filter= arguments fails closed', () => {
+test('a lane gated on a filter the changes job does not define fails closed', () => {
   withTree((root) => {
     writePkg(root, 'cli');
-    writeWorkflow(
-      root,
-      `name: SDK canary
-
-on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'packages/cli/**'
-
-jobs:
-  canary:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Build
-        run: pnpm turbo build
-`,
-    );
+    writeWorkflow(root, WORKFLOW(['packages/cli/**'], 'sdk_canary_typo'));
     const { status, out } = run(root);
     assert.equal(status, 1);
-    assert.match(out, /no --filter=<pkg> arguments/);
+    assert.match(out, /sdk_canary_typo/);
+  });
+});
+
+test('a workflow without the sdk-canary lane fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/cli/**']).replace('  sdk-canary:', '  renamed-lane:'));
+    const { status, out } = run(root);
+    assert.equal(status, 1);
+    assert.match(out, /no `sdk-canary` job/);
+  });
+});
+
+test('an empty package list fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/cli/**']));
+    const { status, out } = run(root, '');
+    assert.equal(status, 1);
+    assert.match(out, /no canary packages/);
+  });
+});
+
+test('a lane gated on more than one filter fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/cli/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary == 'true' && needs.changes.outputs.other == 'true'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1);
+    assert.match(out, /must be a flat && chain/);
+  });
+});
+
+test('a flag with no value fails instead of falling back', () => {
+  const out = (() => {
+    try {
+      execFileSync(process.execPath, [CHECK, '--targets'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      return null;
+    } catch (err) {
+      return `${err.stdout ?? ''}${err.stderr ?? ''}`;
+    }
+  })();
+  assert.match(out ?? '', /--targets <value>' argument missing/);
+});
+
+test('a pull_request paths trigger that misses a closure package fails closed (Test never starts)', () => {
+  withTree((root) => {
+    writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
+    writePkg(root, 'mid');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'packages/cli/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /keep Test from starting for @t\/mid \(packages\/mid\/\*\*\)/);
+  });
+});
+
+test('a pull_request paths-ignore that matches a closure package fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
+    writePkg(root, 'mid');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths-ignore:\n      - 'packages/mid/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /@t\/mid/);
+    assert.doesNotMatch(out, /@t\/cli/);
+  });
+});
+
+test('a pull_request trigger that covers the closure, or ignores only elsewhere, passes', () => {
+  withTree((root) => {
+    writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
+    writePkg(root, 'mid');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'packages/**'"));
+    assert.equal(run(root).status, 0);
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths-ignore:\n      - 'docs/**'"));
+    assert.equal(run(root).status, 0);
+  });
+});
+
+test('a workflow with no pull_request trigger fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace('  pull_request:\n    branches: [main]', '  push:\n    branches: [main]'));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /no pull_request trigger/);
+  });
+});
+
+test('a paths-ignore inside a closure package (src only) fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths-ignore:\n      - 'packages/cli/src/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /keep Test from starting for @t\/cli/);
+  });
+});
+
+test('a paths-ignore on a sibling directory with a shared name prefix passes', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths-ignore:\n      - 'packages/client/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 0, out);
+  });
+});
+
+test('a negated pull_request paths entry fails closed instead of reading as coverage', () => {
+  withTree((root) => {
+    writePkg(root, 'cli', { '@t/mid': 'workspace:^' });
+    writePkg(root, 'mid');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'packages/**'\n      - '!packages/mid/**'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /negated entry \(!packages\/mid\/\*\*\)/);
+  });
+});
+
+test('a filter that matches the package directory but no file in it fails (packages/*)', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/*']));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /@t\/cli \(packages\/cli\/\*\*\) can break the canary/);
+  });
+});
+
+test('a lane gated only on a negated filter fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary != 'true'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /must be a flat && chain/);
+  });
+});
+
+test('a filter named in a form the gate does not read fails closed, not "every path"', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /must be a flat && chain/);
+    assert.doesNotMatch(out, /not path-filtered/);
+  });
+});
+
+test('a pull_request paths trigger that names package directories but no files fails', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'packages/*'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /keep Test from starting for @t\/cli/);
+  });
+});
+
+test('a filter naming only some files in a package fails (any file can break the canary)', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/*/package.json', 'packages/*/src/index.ts']));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /@t\/cli \(packages\/cli\/\*\*\) can break the canary/);
+  });
+});
+
+test('a fixed-depth * chain that matches a deep path but not package.json fails', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/*/*/*/**']));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /@t\/cli \(packages\/cli\/\*\*\) can break the canary/);
+  });
+});
+
+test('a positive filter ANDed with a negated filter term fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary == 'true' && needs.changes.outputs.other != 'true'"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /must be a flat && chain/);
+  });
+});
+
+test('a negation wrapped around the filter term fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "!(needs.changes.outputs.sdk_canary == 'true')"));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /must be a flat && chain/);
+  });
+});
+
+test('a filter term placed under || or compared to false through parens fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const form of ["needs.changes.outputs.sdk_canary == 'true' || github.event_name == 'push'", "(needs.changes.outputs.sdk_canary == 'true') == false"]) {
+      writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", form));
+      const { status, out } = run(root);
+      assert.equal(status, 1, `${form}: ${out}`);
+      assert.match(out, /must be a flat && chain/);
+    }
   });
 });

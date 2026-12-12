@@ -165,10 +165,13 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // The QUEUE_REF_CI off switch's no-op job: runs only on a `queue/**` push with
     // the switch off, so every PR publishes it as `skipped`, which is presence.
     'Queue ref CI off (nothing tested)',
+    // Moved in from its own optional workflow (#13305); `skipped` unless the
+    // PR touches the canary's package closure.
+    'SDK canary bundles',
   ]) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 76);
+  assert.equal(names.length, 77);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

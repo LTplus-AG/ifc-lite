@@ -36,11 +36,13 @@ export interface IfcxParamBakedChild {
     name: string;
     path: string;
     outputDigest: string;
+    /** An envelope: the bake marks it invisible. */
+    invisible: boolean;
     mesh: { positions: Float64Array; indices: Uint32Array };
 }
 "#;
 
-/// Evaluate an ifcx-param 0.2.1 slice definition and bake the requested representations.
+/// Evaluate an ifcx-param 0.3.0 slice definition and bake the requested representations.
 /// `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
 /// contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
 #[wasm_bindgen(js_name = evaluateIfcxParamSlice, unchecked_return_type = "IfcxParamSliceResult")]
@@ -93,6 +95,9 @@ pub(crate) struct Diagnostic {
     at: Option<String>,
 }
 
+/// How many load errors a diagnostic message lists before it counts the rest.
+const LISTED_LOAD_ERRORS: usize = 10;
+
 impl Diagnostic {
     fn new(status: &'static str, message: String) -> Self {
         Self {
@@ -110,11 +115,32 @@ impl Diagnostic {
         self
     }
 
-    fn load(error: LoadError) -> Self {
-        let diagnostic = Self::new("load-error", error.to_string());
-        match error {
-            LoadError::Invalid { code, path, .. } => diagnostic.located(Some(code), path),
-            LoadError::Unsupported { path, .. } => diagnostic.located(None, path),
+    /// The first invalid member by field path locates the diagnostic and leads the message; an
+    /// unsupported member does so only when nothing is invalid, since it is no error of the
+    /// document. The message lists the first [`LISTED_LOAD_ERRORS`] errors and counts the rest.
+    fn load(mut errors: Vec<LoadError>) -> Self {
+        let first = errors
+            .iter()
+            .position(|e| matches!(e, LoadError::Invalid { .. }))
+            .unwrap_or(0);
+        if first < errors.len() {
+            errors[..=first].rotate_right(1);
+        }
+        let mut message = errors
+            .iter()
+            .take(LISTED_LOAD_ERRORS)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        if errors.len() > LISTED_LOAD_ERRORS {
+            message += &format!("; and {} more", errors.len() - LISTED_LOAD_ERRORS);
+        }
+        let diagnostic = Self::new("load-error", message);
+        match errors.into_iter().next() {
+            Some(LoadError::Invalid { code, path, .. }) => diagnostic.located(Some(code), path),
+            Some(LoadError::Unsupported { path, .. }) => {
+                diagnostic.located(Some("unsupported"), path)
+            }
             _ => diagnostic,
         }
     }
@@ -122,9 +148,13 @@ impl Diagnostic {
     fn evaluation(error: Failure) -> Self {
         let mut diagnostic = Self::new("evaluation-error", error.to_string());
         match error {
-            Failure::Evaluation { code, path, at } => {
+            Failure::Evaluation { code, path, at, .. } => {
                 diagnostic.at = at;
                 diagnostic.located(Some(code), path)
+            }
+            Failure::Unsupported { path, at, .. } => {
+                diagnostic.at = at;
+                diagnostic.located(Some("unsupported"), path)
             }
             Failure::Validation(errors) => match errors.first() {
                 Some(error) => {
@@ -208,10 +238,16 @@ fn baked_child(name: &str, child: &BakedChild) -> Result<JsValue, JsValue> {
         ("positions", Float64Array::from(positions.as_slice()).into()),
         ("indices", Uint32Array::from(indices.as_slice()).into()),
     ])?;
+    let invisible = matches!(
+        child.attributes.get("usd::usdgeom::visibility"),
+        Some(Value::Object(visibility))
+            if matches!(visibility.get("visibility"), Some(Value::String(value)) if value == "invisible")
+    );
     object([
         ("name", name.into()),
         ("path", child.path.as_str().into()),
         ("outputDigest", child.output_digest.as_str().into()),
+        ("invisible", invisible.into()),
         ("mesh", mesh),
     ])
 }

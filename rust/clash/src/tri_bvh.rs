@@ -201,7 +201,7 @@ fn build_tri_node(indices: &mut [u32], tri_boxes: &[[f32; 6]], nodes: &mut Vec<T
     me
 }
 
-fn sort_dedup_u32(v: &mut Vec<u32>) {
+pub(crate) fn sort_dedup_u32(v: &mut Vec<u32>) {
     let n = v.len();
     if n <= 1 { return; }
     let mut gap = n / 2;

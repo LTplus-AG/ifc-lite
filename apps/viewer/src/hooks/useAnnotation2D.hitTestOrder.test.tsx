@@ -28,6 +28,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useRef } from 'react';
 import { useAnnotation2D } from './useAnnotation2D.js';
+import { drawingViewMapping } from '@/lib/drawing2d-markup/drawing-view-mapping.js';
 import type {
   SelectedAnnotation2D, TextAnnotation2D, CloudAnnotation2D,
   Measure2DResult, PolygonArea2DResult,
@@ -50,8 +51,7 @@ function Probe({
   const containerRef = useRef<HTMLDivElement>(null);
   const result = useAnnotation2D({
     drawing: null,
-    viewTransform: { x: 0, y: 0, scale: 1 },
-    sectionAxis: 'down',
+    mapping: drawingViewMapping({ x: 0, y: 0, scale: 1 }, 'down'),
     containerRef,
     activeTool: 'none',
     setActiveTool: () => {},

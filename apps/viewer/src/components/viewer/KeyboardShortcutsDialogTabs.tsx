@@ -80,9 +80,10 @@ export function PrivacyBanner() { // exported for ViewportWelcomeCard.privacy.te
   );
 }
 
+const PACKAGE_VERSIONS = typeof __PACKAGE_VERSIONS__ !== 'undefined' ? __PACKAGE_VERSIONS__ : [];
+
 export function AboutTab() {
   const { t, locale } = useTranslation(); const [showPackages, setShowPackages] = useState(false);
-  const packageVersions = typeof __PACKAGE_VERSIONS__ !== 'undefined' ? __PACKAGE_VERSIONS__ : [];
 
   return (
     <div className="space-y-3">
@@ -165,7 +166,7 @@ export function AboutTab() {
       </p>
 
       {/* Package Versions */}
-      {packageVersions.length > 0 && (
+      {PACKAGE_VERSIONS.length > 0 && (
         <div className="pt-2 border-t">
           <button
             aria-expanded={showPackages}
@@ -178,12 +179,12 @@ export function AboutTab() {
               <ChevronRight className="h-3 w-3" />
             )}
             <Package className="h-3 w-3" />
-            {t('keyboardShortcuts.about.packagesCount', { count: packageVersions.length })}
+            {t('keyboardShortcuts.about.packagesCount', { count: PACKAGE_VERSIONS.length })}
           </button>
           {showPackages && (
             <div className="rounded-md border bg-muted/30 p-2 mt-1.5 max-h-48 overflow-y-auto">
               <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">
-                {packageVersions.map((pkg) => (
+                {PACKAGE_VERSIONS.map((pkg) => (
                   <div
                     key={pkg.name}
                     className="flex items-center justify-between text-xs py-0.5 px-1 min-w-0"

@@ -8,12 +8,12 @@ import { expect, test } from '@playwright/test';
 test.use({ viewport: { width: 1280, height: 900 } });
 
 const TAB_BUTTON_COUNTS = [
-  ['File', 24], // includes Render still and video export (#12437, #12438)
-  ['Home', 8], // Walk from point beside Walk (#12224)
-  ['View', 27], // Settings moved to the persistent header (#5857); Site context and Surface runoff; Structural group (#10604); Render (#12386)
-  ['Elements', 21], // includes selected mesh hover outline (#5748), Presentation layers (#7619) and Transparent, Opacity, Reset transparency (#13179)
-  ['Analyze', 18], // commands including Linked records (#6643) plus the panel-browser content trigger (#5873)
-  ['Author', 7], // includes Change sets (#6232 D4); every create kind is a Model workspace command, not a button (#6232 B1); Model itself sits in the tab row (#9296)
+  ['File', 17], // Model, Federation (Reposition + setup/tags), IFC split + everyday exports + More formats (incl. #12437, #12438), Help
+  ['Home', 9], // Select #1, Walk split button, Measure/Section/Annotate, Home/Fit all/Show all
+  ['View', 17], // Camera (Orthographic, Views menu, 2x2 zoom/rotate), Display, Site, Structural menu, Interface
+  ['Elements', 14], // Selection-first (Isolate/Hide/Frame/Show all + Transparent/Opacity/Reset transparency #13179 + Copy/Actions), Visibility + Tree view menu
+  ['Analyze', 19], // Browse panels + 1:1 PANEL_GROUPS shortcuts (incl. BCF Topics in Check, Lists in Quantify, and IDS Studio)
+  ['Author', 9], // Edit (Undo/Redo/Change sets/Changes), Surface, Properties, Customize (Extensions + Profiles); Model stays in tab row (#9296)
 ] as const;
 
 // A ribbon change edits only its tab's count above; the total follows.
@@ -99,13 +99,13 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
   expect(visited.View, 'View includes the selected-source centreline command (#5778)').toContain('Centreline');
   expect(browserCount, 'Analyze has one panel-browser content trigger').toBe(BROWSE_PANELS_TRIGGERS);
   expect(Object.values(visited).reduce((total, names) => total + names.length, 0) - browserCount).toBe(RIBBON_COMMAND_TOTAL);
-  // #7619: the added hierarchy command is unique and opens its actual sidebar
-  // grouping, after the inventory above checks its accessible pointer target.
+  // #7619: Presentation layers stays reachable from Elements via Tree view and
+  // switches the live sidebar grouping.
   const presentationLayerCommandName = 'Presentation layers';
-  expect(visited.Elements.filter((name) => name === presentationLayerCommandName)).toHaveLength(1);
   await page.getByRole('tab', { name: 'Elements', exact: true }).click();
   await page.getByRole('tabpanel', { name: 'Elements', exact: true })
-    .getByRole('button', { name: presentationLayerCommandName, exact: true }).click();
+    .getByRole('button', { name: 'Tree view', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: presentationLayerCommandName, exact: true }).click();
   await page.waitForFunction(() => (globalThis as typeof globalThis & {
     __ifc_lite_viewer_store__?: { getState(): { hierarchyMode: string } };
   }).__ifc_lite_viewer_store__?.getState().hierarchyMode === 'presentation-layers');
@@ -115,6 +115,10 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
     body: await page.screenshot(),
     contentType: 'image/png',
   });
+  // Lists remains directly reachable in Analyze -> Quantify beside the right-rail pin.
+  expect(visited.Analyze.filter((name) => name === 'Lists')).toHaveLength(1);
+  // #13298: BCF Topics stays directly reachable in Analyze -> Check beside the right-rail pin.
+  expect(visited.Analyze.filter((name) => name === 'BCF Topics')).toHaveLength(1);
   // #6643: the new command is unique and opens the actual linked-records panel.
   expect(visited.Analyze.filter((name) => name === 'Linked records')).toHaveLength(1);
   await page.getByRole('tab', { name: 'Analyze', exact: true }).click();
@@ -127,13 +131,14 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
     body: await linkedRecords.screenshot(),
     contentType: 'image/png',
   });
-  // #6587: the added command is unique, reachable, and dispatches to the real
-  // selected-model upload dialog. Opening it never creates a remote asset.
-  const ionCommandName = 'Upload edited IFC to your Cesium ion account';
-  expect(visited.File.filter((name) => name === ionCommandName)).toHaveLength(1);
+  // #6587: Upload to Cesium ion stays reachable via File -> More formats and
+  // dispatches to the real selected-model upload dialog via the outside dialog host,
+  // returning keyboard focus to the More formats launcher on Escape.
   await page.getByRole('tab', { name: 'File', exact: true }).click();
-  await page.getByRole('tabpanel', { name: 'File', exact: true })
-    .getByRole('button', { name: ionCommandName, exact: true }).click();
+  const moreFormatsButton = page.getByRole('tabpanel', { name: 'File', exact: true })
+    .getByRole('button', { name: 'More formats', exact: true });
+  await moreFormatsButton.click();
+  await page.getByRole('menuitem', { name: 'Upload to Cesium ion', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Upload to Cesium ion', exact: true });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('combobox')).toContainText('building-architecture.ifc');
@@ -143,9 +148,22 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
     body: await dialog.screenshot(),
     contentType: 'image/png',
   });
-  // The footer Close and top-right close icon share the same accessible name.
-  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
+  await expect(moreFormatsButton).toBeFocused();
+  // Verify menu-grouped Walk from point (#12224), Views, and Structural (#10604) commands stay reachable.
+  await page.getByRole('tab', { name: 'Home', exact: true }).click();
+  await page.getByRole('button', { name: 'Walk navigation options', exact: true }).click();
+  await expect(page.locator('[data-command-id="tool:walkFromPoint"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await page.getByRole('button', { name: 'Views', exact: true }).click();
+  await expect(page.locator('[data-command-id="view:top"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Structural', exact: true }).click();
+  await expect(page.locator('[data-command-id="model:derive-structural"]')).toBeVisible();
+  await expect(page.locator('[data-command-id="vis:structural-both"]')).toBeVisible();
+  await page.keyboard.press('Escape');
   await testInfo.attach('reachable-ribbon-commands.json', {
     body: JSON.stringify(visited, null, 2),
     contentType: 'application/json',

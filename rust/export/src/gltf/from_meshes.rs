@@ -285,5 +285,5 @@ pub(crate) fn export_glb_from_meshes_in_frame(
         &mut ch,
     );
     let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
-    (pack_glb(&json, &[&ch.pos, &ch.norm, &ch.idx, &ch.uv]), stats)
+    (pack_glb(&json, &ch.runs()), stats)
 }

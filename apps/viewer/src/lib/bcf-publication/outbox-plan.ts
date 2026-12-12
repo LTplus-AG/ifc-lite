@@ -21,10 +21,11 @@ import type { BcfPublication, OutboxEntry, OutboxOperation, PublicationTarget } 
 /** Topic fields the publisher owns and compares for update conflicts. */
 const OWNED_FIELDS = ['title', 'description', 'topic_type', 'topic_status', 'priority', 'labels', 'assigned_to', 'stage', 'due_date'] as const;
 
-export function ownedFields(dto: Readonly<Record<string, unknown>> | undefined): Record<string, unknown> {
+export function ownedFields(dto: object | undefined): Record<string, unknown> {
   const owned: Record<string, unknown> = {};
+  if (!dto) return owned;
   for (const field of OWNED_FIELDS) {
-    const value = dto?.[field];
+    const value: unknown = Reflect.get(dto, field);
     if (value === undefined || value === null || Array.isArray(value) && value.length === 0) continue;
     owned[field] = Array.isArray(value) ? [...value].map(String).sort() : value;
   }
@@ -36,20 +37,20 @@ export function ownedFields(dto: Readonly<Record<string, unknown>> | undefined):
  * value wherever it states a field (null included, which a server uses for a
  * value it would not keep), the sent value only where the response omits it.
  */
-export function confirmedOwnedFields(response: Readonly<Record<string, unknown>>, sent: Readonly<Record<string, unknown>>): Record<string, unknown> {
+export function confirmedOwnedFields(response: object, sent: object): Record<string, unknown> {
   const stored: Record<string, unknown> = {};
-  for (const field of OWNED_FIELDS) stored[field] = Object.hasOwn(response, field) ? response[field] : sent[field];
+  for (const field of OWNED_FIELDS) stored[field] = Object.hasOwn(response, field) ? Reflect.get(response, field) : Reflect.get(sent, field);
   return ownedFields(stored);
 }
 
 /** The owned fields a server DTO states, nulls included, for `confirmedOwnedFields` later. */
-export function statedOwnedFields(dto: Readonly<Record<string, unknown>>): Record<string, unknown> {
+export function statedOwnedFields(dto: object): Record<string, unknown> {
   const stated: Record<string, unknown> = {};
-  for (const field of OWNED_FIELDS) if (Object.hasOwn(dto, field)) stated[field] = dto[field];
+  for (const field of OWNED_FIELDS) if (Object.hasOwn(dto, field)) stated[field] = Reflect.get(dto, field);
   return stated;
 }
 
-export function sameOwnedFields(left: Readonly<Record<string, unknown>> | undefined, right: Readonly<Record<string, unknown>> | undefined): boolean {
+export function sameOwnedFields(left: object | undefined, right: object | undefined): boolean {
   return JSON.stringify(ownedFields(left)) === JSON.stringify(ownedFields(right));
 }
 

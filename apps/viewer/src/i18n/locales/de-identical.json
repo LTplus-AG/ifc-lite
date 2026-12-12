@@ -876,8 +876,8 @@
     "reason": "Preserved technical syntax/identifier or proper name: InfluxDB 2. Required for exact control, schema, format, shortcut or product recognition."
   },
   "keyboardShortcuts.about.appName": {
-    "value": "ifc-lite",
-    "reason": "Preserved technical syntax/identifier or proper name: ifc-lite. Required for exact control, schema, format, shortcut or product recognition."
+    "value": "IFClite",
+    "reason": "Preserved technical syntax/identifier or proper name: IFClite. Required for exact control, schema, format, shortcut or product recognition."
   },
   "keyboardShortcuts.about.githubLink": {
     "value": "GitHub",
@@ -1052,8 +1052,8 @@
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
   },
   "mcp.mcpLanding.brand": {
-    "value": "ifc-lite",
-    "reason": "Preserved technical syntax/identifier or proper name: ifc-lite. Required for exact control, schema, format, shortcut or product recognition."
+    "value": "IFClite",
+    "reason": "Preserved technical syntax/identifier or proper name: IFClite. Required for exact control, schema, format, shortcut or product recognition."
   },
   "mcp.mcpLanding.bsddWallBadge": {
     "value": "bSDD · IfcWall",
@@ -1726,14 +1726,6 @@
   "shellChrome.activityBar.altShortcutHint": {
     "value": "Alt+{key}",
     "reason": "Preserved technical syntax/identifier or proper name: Alt+{key}. Required for exact control, schema, format, shortcut or product recognition."
-  },
-  "shellChrome.activityBar.panelsCaption": {
-    "value": "Panels",
-    "reason": "Same-spelling German label or established UI term (Panels); placeholders retain runtime content."
-  },
-  "shellChrome.layout.panelsLabel": {
-    "value": "Panels",
-    "reason": "Same-spelling German label or established UI term (Panels); placeholders retain runtime content."
   },
   "shellChrome.statusBar.appVersion": {
     "value": "v{version}",

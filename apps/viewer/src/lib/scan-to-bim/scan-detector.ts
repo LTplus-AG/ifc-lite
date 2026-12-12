@@ -20,7 +20,7 @@
  * the older result.
  */
 
-import { ensureWasm } from '@/lib/wasm/ensure-wasm';
+import { ensureViewerWasmExtras } from '@/lib/wasm/ensure-wasm';
 import type { ScanDetectWorkerRequest, ScanDetectWorkerResponse } from '@/workers/scanDetect.worker';
 import { runScanDetectJob, type ScanDetectJob, type ScanDetectResult, type ScanDetectStage } from './detect-job';
 
@@ -69,7 +69,7 @@ function inProcessDetector(): ScanDetector {
           resolve(outcome);
         };
         pending = { id, settle };
-        ensureWasm()
+        ensureViewerWasmExtras()
           .then(() => {
             if (id !== latest || settled) return;
             const result = runScanDetectJob(job, onStage);

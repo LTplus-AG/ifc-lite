@@ -173,6 +173,20 @@ test.describe('Rhino .3dm import in the built viewer', () => {
     await writeFile(farIfcPath, Buffer.from(shifted, 'latin1'));
 
     const journey = await openViewerWith(page, farIfcPath, 'open the far-origin AC20 house');
+    // #12980: a cache publication after the click must not cancel the
+    // palette's deferred action when the export source is still the same.
+    await page.evaluate(() => {
+      const refresh = (event: MouseEvent) => {
+        if (!(event.target instanceof Element) || !event.target.closest('[data-command-id="export:3dm"]')) return;
+        document.removeEventListener('click', refresh);
+        queueMicrotask(() => {
+          const state = globalThis.__ifc_lite_viewer_store__.getState();
+          const model = state.activeModelId === null ? undefined : state.models.get(state.activeModelId);
+          if (model) state.updateModel(model.id, { cacheState: model.cacheState });
+        });
+      };
+      document.addEventListener('click', refresh);
+    });
     const localBytes = await exportTo3dm(page, 'local', 'ac20-far-local.3dm');
     const worldBytes = await exportTo3dm(page, 'world', 'ac20-far-world.3dm');
 

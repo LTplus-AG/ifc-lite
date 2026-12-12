@@ -33,7 +33,7 @@ export async function boundedIteratorReturn(
   try {
     await Promise.race([
       Promise.resolve(iterator.return(undefined)).catch(() => {
-        /* cleanup — safe to ignore */
+        /* swallow-ok: iterator.return cleanup failure is safe to ignore */
       }),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, cleanupMs);

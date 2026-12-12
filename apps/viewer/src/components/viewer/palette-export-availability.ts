@@ -7,9 +7,19 @@ import { selectHasModel } from '@/hooks/model-presence';
 import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes';
 import { hasRetainedGeometryModel, hasRetainedShapeOnlyModel,
   RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { listIonExportModels } from './export-model-selection';
 import type { RegisteredExportCommand } from './toolbar/export-commands';
 import type { PaletteAvailability } from './palette-availability';
+
+function sameModelSources(previous: ViewerState['models'], current: ViewerState['models']): boolean {
+  if (previous.size !== current.size) return false;
+  for (const [id, model] of previous) {
+    const live = current.get(id);
+    if (!live || live.loadedAt !== model.loadedAt || live.ifcDataStore !== model.ifcDataStore || live.sourceFile !== model.sourceFile) return false;
+  }
+  return true;
+}
 
 /** Recheck the export registry's prerequisites before palette telemetry/recents (#8947).
  * Format-specific configuration remains in the existing runner and dialogs. */
@@ -18,11 +28,17 @@ export function paletteExportAvailability(command: RegisteredExportCommand,
   const s = useViewerStore.getState();
   const disabled = (reasonKey: Extract<PaletteAvailability, { status: 'disabled' }>['reasonKey']): PaletteAvailability =>
     ({ status: 'disabled', reasonKey });
-  // A deferred row retains its render's export runner. Refuse a different
-  // model snapshot rather than combine old source data with a new filename.
+  // A deferred row retains its render's runner. Guard captured inputs for
+  // direct downloads. Dialogs resolve their inputs live, so cache and render
+  // bookkeeping for the same loaded sources can continue during activation.
   if (activationContext && (activationContext.activeModelId !== s.activeModelId
-    || activationContext.ifcDataStore !== s.ifcDataStore || activationContext.models !== s.models)) {
+    || activationContext.ifcDataStore !== s.ifcDataStore
+    || (activationContext.models !== s.models
+      && (command.kind !== 'dialog' || !sameModelSources(activationContext.models, s.models))))) {
     return disabled('commandPalette.export.unavailable');
+  }
+  if (hasUnboundedStreamingModel(s.models) && command.id !== 'screenshot') {
+    return disabled(UNBOUNDED_READ_ONLY_REASON);
   }
   if (hasRetainedShapeOnlyModel(s.models) && ['glb', 'kmz', 'ion', 'usd', '3dm'].includes(command.id)) {
     return disabled(RETAINED_SHAPE_ONLY_REASON);

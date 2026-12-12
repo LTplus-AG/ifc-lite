@@ -5,6 +5,7 @@ import { GeometryProcessor } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import type { SchemaVersion } from '@/store/types';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import { resolveEnergyExportMutationSource } from '@/components/viewer/energy-export-source';
 import { resolve as t } from '@/i18n/registry';
@@ -12,7 +13,9 @@ export class NoEnergyRoomsError extends Error {}
 
 /** Exact native energy dialog producer; preserves skipped-space diagnostics. */
 export async function produceNativeEnergy(selectedModel: { id: string; name: string; schemaVersion: SchemaVersion }, format: 'hbjson' | 'dfjson', checkpoint = () => {}) {
-  if (hasRetainedGeometryModel(useViewerStore.getState().models)) throw new Error(t(RETAINED_EXACT_ONLY_REASON));
+  const models = useViewerStore.getState().models;
+  if (hasUnboundedStreamingModel(models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
+  if (hasRetainedGeometryModel(models)) throw new Error(t(RETAINED_EXACT_ONLY_REASON));
   checkpoint();
       const modelId = selectedModel.id;
       const exportDataStore = await ensureModelExportReady(modelId); checkpoint();
@@ -57,7 +60,10 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
         // deterministically") — mirrors the CLI-side `runEnergyExport` helper.
         const processor = new GeometryProcessor();
         try {
-          await processor.init(); checkpoint();
+          await processor.init();
+          checkpoint();
+          await processor.ensureExtras();
+          checkpoint();
           if (format === 'hbjson') {
             const result = processor.exportHbjsonWithStats(content, baseName);
             if (result === null) {

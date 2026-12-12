@@ -5,6 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as rasterResolve from './raster-resolve.js';
+import { RESOLVE_SWATCH_LINEAR, RESOLVE_SWATCH_REFERENCE } from './__fixtures__/raster-resolve-swatches.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
 (globalThis as Record<string, unknown>).GPUTextureUsage = { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4 };
@@ -36,11 +37,15 @@ function mockDevice() {
 }
 
 describe('RasterResolve tone mapping and exposure (#12435)', () => {
-  it('keeps none + 0 EV as an exact passthrough and scales with exposureEv', () => {
-    assert.equal(typeof rasterResolve.resolveToneMapRgb, 'function');
-    assert.deepEqual(rasterResolve.resolveToneMapRgb(0.25, 0.5, 0.75, 'none', 0), [0.25, 0.5, 0.75]);
-    assert.deepEqual(rasterResolve.resolveToneMapRgb(0.25, 0.5, 0.75, 'none', 1), [0.5, 1.0, 1.5]);
-    assert.deepEqual(rasterResolve.resolveToneMapRgb(0.5, 1.0, 2.0, 'none', -1), [0.25, 0.5, 1.0]);
+  it('matches display-encoded swatches for all curves and exposures (#13207)', () => {
+    for (const mode of ['none', 'aces', 'agx'] as const) {
+      for (const [ev, expected] of RESOLVE_SWATCH_REFERENCE[mode].entries()) {
+        for (const [index, linear] of RESOLVE_SWATCH_LINEAR.entries()) {
+          const rgb = rasterResolve.resolveToneMapRgb(linear, linear, linear, mode, ev);
+          assert.ok(rgb.every((v) => Math.abs(v * 255 - expected[index]) <= 2), `${mode} at ${ev} EV, linear ${linear}: ${rgb}`);
+        }
+      }
+    }
   });
 
   it('compresses HDR highlights monotonically into [0, 1] for both ACES and AgX', () => {

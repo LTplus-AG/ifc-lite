@@ -59,18 +59,18 @@ function fnv1a(input: string): string {
 
 /** Union of all member bounds. `members` is assumed non-empty. */
 function unionOfBounds(members: Clash[]): AABB {
-  let acc = members[0].bounds;
+  const acc = members[0].bounds;
   if (members.length === 1) return acc;
   let min0 = acc.min[0], min1 = acc.min[1], min2 = acc.min[2];
   let max0 = acc.max[0], max1 = acc.max[1], max2 = acc.max[2];
   for (let i = 1; i < members.length; i += 1) {
     const b = members[i].bounds;
-    if (b.min[0] < min0) min0 = b.min[0];
-    if (b.min[1] < min1) min1 = b.min[1];
-    if (b.min[2] < min2) min2 = b.min[2];
-    if (b.max[0] > max0) max0 = b.max[0];
-    if (b.max[1] > max1) max1 = b.max[1];
-    if (b.max[2] > max2) max2 = b.max[2];
+    min0 = Math.min(min0, b.min[0]);
+    min1 = Math.min(min1, b.min[1]);
+    min2 = Math.min(min2, b.min[2]);
+    max0 = Math.max(max0, b.max[0]);
+    max1 = Math.max(max1, b.max[1]);
+    max2 = Math.max(max2, b.max[2]);
   }
   return { min: [min0, min1, min2], max: [max0, max1, max2] };
 }
@@ -174,7 +174,8 @@ export function makeGroup(
  * Spatial DBSCAN-style clustering: two clashes join iff they share the same
  * `rule` AND the same sorted type-pair AND their `point`s are within `epsilon`
  * (transitively). Partitioning by (rule, type-pair) first keeps unrelated
- * conflicts apart even when co-located. O(n^2) within each partition.
+ * conflicts apart even when co-located. Uses spatial-hash clustering for
+ * larger partitions with an exact direct-scan fallback.
  */
 function clusterGroups(clashes: Clash[], epsilon: number): ClashGroup[] {
   const partitions = new Map<string, Clash[]>();

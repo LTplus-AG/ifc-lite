@@ -16,6 +16,11 @@
  * headroom and the main-thread budget.
  */
 
+import { DEFAULT_WORKER_BLOCK_CACHE_BYTES, SHARD_WINDOW_MAX_BYTES } from './ooc-limits.js';
+
+/** What an out-of-core worker holds beyond its arena: the largest shard-scan window and its block cache, in MiB. */
+const OOC_WORKER_EXTRA_MB = (SHARD_WINDOW_MAX_BYTES + DEFAULT_WORKER_BLOCK_CACHE_BYTES) / (1024 * 1024);
+
 export interface WorkerCountInputs {
   /** File size in megabytes. */
   fileSizeMB: number;
@@ -154,8 +159,10 @@ export function computeWorkerCount(inputs: WorkerCountInputs): WorkerCountResult
     && inputs.oocArenaBudgetMB > 0
     ? inputs.oocArenaBudgetMB
     : defaultOocArenaMB;
+  // An out-of-core worker holds its arena, the largest shard-scan window its wasm heap took (a wasm heap never
+  // shrinks), and its block cache over a block-compressed source.
   const perWorkerMB = inputs.outOfCore
-    ? Math.max(96, oocArenaMB * 1.4)
+    ? Math.max(96, oocArenaMB * 1.4) + OOC_WORKER_EXTRA_MB
     : Math.max(64, fileSizeMB * 1.5);
   const remaining = totalRAMmb - reservedHeadroomMB - mainBudgetMB;
   const memoryCap = remaining > 0

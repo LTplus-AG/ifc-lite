@@ -44,17 +44,17 @@ interface LayersPanelProps {
 const AUTHOR_META: Record<LayerAuthorKind, { labelKey: TranslationKey; cls: string; Icon: typeof User }> = {
   human: {
     labelKey: 'layersPanel.panel.authorHuman',
-    cls: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300',
+    cls: 'border-ok-border bg-ok-surface text-ok',
     Icon: User,
   },
   agent: {
     labelKey: 'layersPanel.panel.authorAgent',
-    cls: 'border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-300',
+    cls: 'border-info-border bg-info-surface text-info',
     Icon: Bot,
   },
   hybrid: {
     labelKey: 'layersPanel.panel.authorHybrid',
-    cls: 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-300',
+    cls: 'border-warn-border bg-warn-surface text-warn',
     Icon: Users2,
   },
 };
@@ -62,9 +62,9 @@ const AUTHOR_META: Record<LayerAuthorKind, { labelKey: TranslationKey; cls: stri
 /** Stratum accent by author kind; unsigned layers stay neutral. */
 function accentClass(kind: LayerAuthorKind | undefined): string {
   switch (kind) {
-    case 'human': return 'bg-emerald-500/60';
-    case 'agent': return 'bg-violet-500/60';
-    case 'hybrid': return 'bg-amber-500/60';
+    case 'human': return 'bg-ok-solid';
+    case 'agent': return 'bg-info-solid';
+    case 'hybrid': return 'bg-warn-solid';
     default: return 'bg-border';
   }
 }
@@ -129,7 +129,7 @@ function LayerStratum({
       style={{ animationDelay: `${(position - 1) * 40}ms`, animationFillMode: 'backwards' }}
     >
       {/* Stratum accent: author-kind tinted, the panel's one signature detail. */}
-      <span className={`w-[3px] shrink-0 self-stretch rounded-full ${accentClass(entry.authorKind)}`} aria-hidden />
+      <span className={`w-1 shrink-0 self-stretch rounded-full ${accentClass(entry.authorKind)}`} aria-hidden />
       <button
         type="button"
         className="min-w-0 flex-1 text-left"

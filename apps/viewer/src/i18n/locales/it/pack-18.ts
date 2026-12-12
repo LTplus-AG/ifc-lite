@@ -38,7 +38,7 @@ export const pack18It = {
   "document.pageFooter.color": "Colore del piè di pagina",
   "document.pageFooter.resetColor": "Reimposta il colore del piè di pagina",
   "document.pageFooter.reset": "Reimposta il piè di pagina",
-  "document.print.footer": "Generato {timestamp} · ifc-lite",
+  "document.print.footer": "Generato {timestamp} · IFClite",
   "document.print.pageCounter": "Pagina {page} / {total}",
   "document.print.passPercent": "{percent}% superati",
   "document.print.partialCounts": "Controllati {checked} · Superati/non superati non disponibili (rapporto parziale)",

@@ -15,9 +15,8 @@ import type {
   SnapVisualization,
   ActiveMeasurement,
   EdgeLockState,
-  SectionPlane,
 } from '@/store';
-import type { MeasurementConstraintEdge, OrthogonalAxis, Vec3 } from '@/store/types.js';
+import type { MeasurementConstraintEdge, OrthogonalAxis } from '@/store/types.js';
 import type { MeasureCameraState } from './measureCameraState.js';
 
 export interface MouseState {

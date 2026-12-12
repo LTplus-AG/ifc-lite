@@ -14,6 +14,7 @@
  */
 
 import { useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Check, ChevronRight, ShieldAlert, X, ShieldCheck } from 'lucide-react';
 import {
   computeRisks,
@@ -45,14 +46,19 @@ interface PlanCardProps {
 export function PlanCard({ plan, onApprove, onCancel, readOnly }: PlanCardProps) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<AuthoringPlan>(plan);
+  if (useChanged([plan])) setDraft(plan);
   const risks = useMemo<CapabilityRisk[]>(() => {
-    const parsed = draft.capabilities
+    const parsed = plan.capabilities
       .map((raw) => parseCapability(raw))
       .filter((r): r is { ok: true; value: ReturnType<typeof parseCapability> extends { ok: true; value: infer V } ? V : never } => r.ok)
       .map((r) => r.value);
     return computeRisks(parsed);
-  }, [draft.capabilities]);
-  const overall = overallTier(risks);
+  }, [plan.capabilities]);
+  const selectedRisks = useMemo(
+    () => risks.filter((risk) => draft.capabilities.includes(risk.capability.raw)),
+    [risks, draft.capabilities],
+  );
+  const overall = overallTier(selectedRisks);
 
   const toggleCapability = (raw: string) => {
     setDraft((p) => ({
@@ -133,7 +139,7 @@ export function PlanCard({ plan, onApprove, onCancel, readOnly }: PlanCardProps)
 
       <div className="space-y-1.5">
         <Label className="text-2xs uppercase tracking-wide">{t('extensionsPanels.planCard.capabilitiesLabel')}</Label>
-        {draft.capabilities.length === 0 ? (
+        {plan.capabilities.length === 0 ? (
           <div className="text-xs text-muted-foreground italic">{t('extensionsPanels.planCard.noCapabilitiesRequested')}</div>
         ) : (
           <ul className="space-y-1">
@@ -206,7 +212,7 @@ export function PlanCard({ plan, onApprove, onCancel, readOnly }: PlanCardProps)
             <X className="mr-1 h-3.5 w-3.5" />
             {t('common.cancel')}
           </Button>
-          <Button size="sm" onClick={() => onApprove(draft)}>
+          <Button size="sm" onClick={() => onApprove(draft)} disabled={draft.summary.trim().length === 0}>
             <Check className="mr-1 h-3.5 w-3.5" />
             {t('extensionsPanels.planCard.authorItButton')}
           </Button>

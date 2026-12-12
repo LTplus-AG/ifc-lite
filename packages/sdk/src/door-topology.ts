@@ -35,6 +35,7 @@ async function topologyJson(bytes: Uint8Array, from?: number, to?: number, spati
   const processor = new GeometryProcessor({ preferNative: false });
   try {
     await processor.init();
+    await processor.ensureExtras();
     return processor.doorTopology(bytes, from, to, spatial);
   } finally {
     processor.dispose();

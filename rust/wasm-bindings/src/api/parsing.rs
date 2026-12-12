@@ -35,30 +35,21 @@ impl IfcAPI {
     }
 
     fn scan_entities_fast_inner(content: &[u8]) -> JsValue {
-        use serde::{Deserialize, Serialize};
-        use serde_wasm_bindgen::to_value;
-
-        #[derive(Serialize, Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct EntityRefJs {
-            express_id: u32,
-            #[serde(rename = "type")]
-            entity_type: String,
-            byte_offset: usize,
-            byte_length: usize,
-            line_number: usize,
-        }
-
         let mut scanner = EntityScanner::new(content);
-        let mut refs = Vec::new();
+        let arr = js_sys::Array::new();
         let bytes = content;
 
         // Track line numbers efficiently: count newlines up to each entity start
         let mut last_position = 0;
         let mut line_count = 1; // Start at line 1
 
-        // Cache type name strings: ~776 unique types repeated across 8M+ entities
-        let mut type_cache: rustc_hash::FxHashMap<&str, String> = rustc_hash::FxHashMap::default();
+        // Cache JS string handles for unique type names (~776 types repeated across 8M+ entities)
+        let mut type_cache: rustc_hash::FxHashMap<&str, JsValue> = rustc_hash::FxHashMap::default();
+        let k_express_id = JsValue::from_str("expressId");
+        let k_type = JsValue::from_str("type");
+        let k_byte_offset = JsValue::from_str("byteOffset");
+        let k_byte_length = JsValue::from_str("byteLength");
+        let k_line_number = JsValue::from_str("lineNumber");
 
         while let Some((id, type_name, start, end)) = scanner.next_entity() {
             // Count newlines between last position and current start
@@ -71,16 +62,15 @@ impl IfcAPI {
 
             let entity_type = type_cache
                 .entry(type_name)
-                .or_insert_with(|| type_name.to_string())
-                .clone();
+                .or_insert_with(|| JsValue::from_str(type_name));
 
-            refs.push(EntityRefJs {
-                express_id: id,
-                entity_type,
-                byte_offset: start,
-                byte_length: end - start,
-                line_number: line_count,
-            });
+            let obj = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(&obj, &k_express_id, &JsValue::from_f64(id as f64));
+            let _ = js_sys::Reflect::set(&obj, &k_type, entity_type);
+            let _ = js_sys::Reflect::set(&obj, &k_byte_offset, &JsValue::from_f64(start as f64));
+            let _ = js_sys::Reflect::set(&obj, &k_byte_length, &JsValue::from_f64((end - start) as f64));
+            let _ = js_sys::Reflect::set(&obj, &k_line_number, &JsValue::from_f64(line_count as f64));
+            arr.push(&obj);
 
             last_position = end;
         }
@@ -101,7 +91,7 @@ impl IfcAPI {
         // Set as own properties of the returned array rather than wrapping it
         // in an object, so every existing caller that expects an array keeps
         // working; two property writes per scan, nothing per record.
-        let out = to_value(&refs).unwrap_or_else(|_| js_sys::Array::new().into());
+        let out: JsValue = arr.into();
         let _ = js_sys::Reflect::set(
             &out,
             &JsValue::from_str("oversizedIdCount"),
@@ -121,32 +111,27 @@ impl IfcAPI {
     /// Much faster than scanning all entities (3x speedup for large files)
     #[wasm_bindgen(js_name = scanGeometryEntitiesFast)]
     pub fn scan_geometry_entities_fast(&self, content: &str) -> JsValue {
-        use serde::{Deserialize, Serialize};
-        use serde_wasm_bindgen::to_value;
-
-        #[derive(Serialize, Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct GeometryEntityRefJs {
-            express_id: u32,
-            #[serde(rename = "type")]
-            entity_type: String,
-            byte_offset: usize,
-            byte_length: usize,
-        }
-
         let mut scanner = EntityScanner::new(content.as_bytes());
-        let mut refs = Vec::new();
+        let arr = js_sys::Array::new();
+        let mut type_cache: rustc_hash::FxHashMap<&str, JsValue> = rustc_hash::FxHashMap::default();
+        let k_express_id = JsValue::from_str("expressId");
+        let k_type = JsValue::from_str("type");
+        let k_byte_offset = JsValue::from_str("byteOffset");
+        let k_byte_length = JsValue::from_str("byteLength");
 
         // Only scan entities that have geometry - skip IFCCARTESIANPOINT, IFCDIRECTION, etc.
         while let Some((id, type_name, start, end)) = scanner.next_entity() {
             // Fast filter: only process entities that can have geometry
             if ifc_lite_core::has_geometry_by_name(type_name) {
-                refs.push(GeometryEntityRefJs {
-                    express_id: id,
-                    entity_type: type_name.to_string(),
-                    byte_offset: start,
-                    byte_length: end - start,
-                });
+                let entity_type = type_cache
+                    .entry(type_name)
+                    .or_insert_with(|| JsValue::from_str(type_name));
+                let obj = js_sys::Object::new();
+                let _ = js_sys::Reflect::set(&obj, &k_express_id, &JsValue::from_f64(id as f64));
+                let _ = js_sys::Reflect::set(&obj, &k_type, entity_type);
+                let _ = js_sys::Reflect::set(&obj, &k_byte_offset, &JsValue::from_f64(start as f64));
+                let _ = js_sys::Reflect::set(&obj, &k_byte_length, &JsValue::from_f64((end - start) as f64));
+                arr.push(&obj);
             }
         }
 
@@ -158,7 +143,7 @@ impl IfcAPI {
             scanner.malformed_record_start().is_some(),
         );
 
-        to_value(&refs).unwrap_or_else(|_| js_sys::Array::new().into())
+        arr.into()
     }
 
 }

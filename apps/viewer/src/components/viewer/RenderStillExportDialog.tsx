@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
+import '@/i18n/catalogues/render-panel.register';
 import { useTranslation } from '@/i18n';
 import { trackExportCompleted } from '@/lib/analytics';
 import { isFeatureEnabled } from '@/lib/features';
@@ -37,6 +38,7 @@ import type { PhotorealBlocker } from '@/lib/photoreal/photoreal-watch';
 import { getPhotorealSettings, subscribePhotorealSettings } from '@/lib/photoreal/photoreal-settings-store';
 import type { PhotorealExportProgress } from '@/lib/photoreal/photoreal-worker-protocol';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { ExportDialogShell, type ExportDialogShellActivity, type ExportDialogShellResult } from './ExportDialogShell';
 
 const PRESETS: readonly PhotorealExportPreset[] = ['viewport', '1080p', '4k', 'custom'];
@@ -65,6 +67,7 @@ export function RenderStillExportDialog(props: RenderExportDialogProps) {
 function RenderExportDialog({ surface, trigger, video = false }: RenderExportDialogProps & { video?: boolean }) {
   const { t } = useTranslation();
   const views = useViewerStore((s) => s.basketViews);
+  const [videoBackground, setVideoBackground] = useState<'sky' | 'viewer' | null>(null);
   const [fps, setFps] = useState<number>(30);
   const available = useSyncExternalStore(subscribePhotoreal, photorealAvailable, photorealAvailable);
   const settings = useSyncExternalStore(subscribePhotorealSettings, getPhotorealSettings, getPhotorealSettings);
@@ -76,6 +79,7 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
   const abort = useRef<AbortController | null>(null);
 
   const sky = settings.background === 'sky';
+  const background = videoBackground ?? (sky ? 'sky' : 'viewer');
   const alpha = !video && !sky && (alphaChoice ?? settings.background === 'transparent');
   const viewport = (open && photorealViewportSize()) || { width: 1920, height: 1080 };
   const filename = modelExportFilename(activeModelName(useViewerStore.getState()), video ? 'mp4' : 'png', '_render');
@@ -115,11 +119,14 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
         if (!count) return { success: false, message: t('geometryExport.renderVideo.noViews') };
         controller.signal.throwIfAborted();
         const { frames: played } = presentationPath(latestViews, fps);
-        blob = await exportPhotorealVideo(current, played, { fps }, setProgress, controller.signal);
+        blob = await exportPhotorealVideo(current, played, { fps, background }, setProgress, controller.signal);
       } else {
         blob = await exportPhotorealStill(current, alpha, setProgress, controller.signal);
       }
       controller.signal.throwIfAborted(); // Stop pressed as the file arrived
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       downloadBlob(blob, filename);
       trackExportCompleted({ surface, format: video ? 'mp4-render' : 'png-render', size_kb: Math.round(blob.size / 1024) });
       const message = t(video ? 'geometryExport.renderVideo.exported' : 'geometryExport.renderStill.exported');
@@ -172,7 +179,10 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
     exportDisabled={!available || !!problem || (video && (!frames || tooLong))}
     onExport={handleExport}
     closeOnSuccess
-    onOpenStateChange={setOpen}
+    onOpenStateChange={(next) => {
+      setOpen(next);
+      if (!next) setVideoBackground(null);
+    }}
     footerLeading={({ isExporting }) => isExporting && <Button variant="ghost" size="sm" onClick={() => abort.current?.abort()}>
       <Square className="h-4 w-4 mr-2" />{t('geometryExport.renderStill.stop')}
     </Button>}
@@ -197,6 +207,17 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
     </div>}
     {problem && <p role="alert" className="text-sm text-destructive">{describe(problem, limits)}</p>}
     {video ? <>
+      <div className="space-y-2">
+        <Label htmlFor="render-video-background">{t('renderPanel.scene.background.label')}</Label>
+        <Select value={background} disabled={isExporting}
+          onValueChange={(value) => setVideoBackground(value === 'sky' ? 'sky' : 'viewer')}>
+          <SelectTrigger id="render-video-background"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="sky">{t('renderPanel.scene.background.sky')}</SelectItem>
+            <SelectItem value="viewer">{t('renderPanel.scene.background.viewer')}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
       <div className="space-y-2">
         <Label htmlFor="render-video-fps">{t('geometryExport.renderVideo.fpsLabel')}</Label>
         <Select value={String(fps)} onValueChange={(value) => setFps(Number(value))} disabled={isExporting}>

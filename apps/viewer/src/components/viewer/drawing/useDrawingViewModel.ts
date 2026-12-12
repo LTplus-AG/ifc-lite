@@ -20,6 +20,8 @@ import { useMeasure2D } from '@/hooks/useMeasure2D';
 import { useElementTags } from '@/hooks/useElementTags';
 import { useDimension2D } from '@/hooks/useDimension2D';
 import { useAnnotation2D } from '@/hooks/useAnnotation2D';
+import { useSheetPlacement } from '@/hooks/useSheetPlacement';
+import { drawingViewMapping } from '@/lib/drawing2d-markup/drawing-view-mapping';
 import { useDrawingWithReferences } from '@/hooks/useReferenceImagesForDrawing';
 import { useDxfUnderlaysForDrawing } from '@/hooks/useDxfUnderlay';
 import { drawingWithDxfBounds, referenceOnlyBounds } from '@/hooks/dxfDrawingBounds';
@@ -154,23 +156,26 @@ export function useDrawingViewModel() {
     isPinned, cachedSheetTransformRef, referenceBounds,
   });
 
+  // One drawing-to-screen mapping for every markup hook and the text editor, placed on the sheet as the canvas places the cut (#13212).
+  const sheetSource = sheetEnabled && activeSheet ? { sheet: activeSheet, isPinned, cached: cachedSheetTransformRef.current } : undefined;
+  const sheetPlacement = useSheetPlacement(drawing, drawnPlane.axis, sheetSource);
+  const markupMapping = useMemo(() => drawingViewMapping(viewTransform, drawnPlane.axis, sheetPlacement), [viewTransform, drawnPlane.axis, sheetPlacement]);
   const measureHandlers = useMeasure2D({
-    drawing, viewTransform, setViewTransform, sectionAxis: drawnPlane.axis, containerRef,
+    drawing, mapping: markupMapping, setViewTransform, containerRef,
     measure2DMode, measure2DStart, measure2DCurrent,
     measure2DShiftLocked, measure2DLockedAxis,
     setMeasure2DStart, setMeasure2DCurrent, setMeasure2DShiftLocked,
     setMeasure2DSnapPoint, cancelMeasure2D, completeMeasure2D,
   });
 
-  const elementTags = useElementTags(drawing, viewTransform, drawnPlane.axis, containerRef,
-    sheetEnabled && activeSheet ? { sheet: activeSheet, isPinned, cached: cachedSheetTransformRef.current } : undefined);
+  const elementTags = useElementTags(drawing, markupMapping, containerRef);
   const dimensionTool = useDimension2D({
     drawing, viewTransform, axis: drawnPlane.axis, containerRef, drawnPlane,
     displayScale: displayOptions.scale, showHiddenLines: displayOptions.showHiddenLines, unitDisplayOverrides,
-    sheet: sheetEnabled && activeSheet ? { sheet: activeSheet, isPinned, cached: cachedSheetTransformRef.current } : undefined,
+    sheet: sheetSource,
   });
   const annotationHandlers = useAnnotation2D({
-    drawing, viewTransform, sectionAxis: drawnPlane.axis, containerRef,
+    drawing, mapping: markupMapping, containerRef,
     activeTool: annotation2DActiveTool, setActiveTool: setAnnotation2DActiveTool,
     polygonArea2DPoints, addPolygonArea2DPoint, completePolygonArea2D, cancelPolygonArea2D,
     textAnnotations2D, addTextAnnotation2D, setTextAnnotation2DEditing,
@@ -316,7 +321,7 @@ export function useDrawingViewModel() {
     exportableDrawing: status === 'ready' ? drawing : null,
     isPinned, togglePinned, containerRef, cachedSheetTransformRef,
     openDrawer, toggleDrawer, closeDrawer,
-    viewTransform, zoomIn, zoomOut, fitToView,
+    viewTransform, markupMapping, zoomIn, zoomOut, fitToView,
     canvasMouseHandlers, cursorClass,
     measure2DMode, measure2DStart, measure2DCurrent, measure2DResults, measure2DSnapPoint, measure2DShiftLocked,
     annotation2DActiveTool, selectTool, annotation2DCursorPos,

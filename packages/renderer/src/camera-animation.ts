@@ -31,6 +31,7 @@ import { presetDirectionTarget, presetViewTarget, resolvePresetBounds } from './
 import { applyImmediateCameraPose } from './camera-animation-immediate.js';
 import { inertiaStep } from './camera-inertia.js';
 import { interpolateCameraFrame } from './camera-orbit-frame.js';
+import { clonePanOptions, type PanOptions } from './camera-pan.js';
 
 /**
  * Manages camera animations: tweened transitions between positions,
@@ -40,6 +41,7 @@ import { interpolateCameraFrame } from './camera-orbit-frame.js';
 export class CameraAnimator {
   // Inertia system
   private velocity = { orbit: { x: 0, y: 0 }, pan: { x: 0, y: 0 }, zoom: 0 };
+  private panOptions: PanOptions | undefined = undefined;
   private damping = 0.92; // Inertia factor (0-1), higher = more damping
   private now: () => number = () => Date.now(); // the clock timed tweens read; offline samplers substitute their own (#12438)
   private minVelocity = 0.001; // Minimum velocity threshold
@@ -81,10 +83,11 @@ export class CameraAnimator {
     this.velocity.orbit.y += deltaY * 0.001;
   }
 
-  addPanVelocity(deltaX: number, deltaY: number, panSpeed: number): void {
-    if (!areFiniteNumbers(deltaX, deltaY, panSpeed)) return;
-    this.velocity.pan.x += deltaX * panSpeed * 0.1;
-    this.velocity.pan.y += deltaY * panSpeed * 0.1;
+  addPanVelocity(deltaX: number, deltaY: number, options?: PanOptions): void {
+    if (!areFiniteNumbers(deltaX, deltaY)) return;
+    this.velocity.pan.x += deltaX * 0.001;
+    this.velocity.pan.y += deltaY * 0.001;
+    this.panOptions = clonePanOptions(options);
   }
 
   addZoomVelocity(normalizedDelta: number): void {
@@ -190,14 +193,17 @@ export class CameraAnimator {
     }
 
     if (Math.abs(this.velocity.pan.x) > this.minVelocity || Math.abs(this.velocity.pan.y) > this.minVelocity) {
-      if (this.controls.pan(this.velocity.pan.x * 1000 * step.travel, this.velocity.pan.y * 1000 * step.travel)) {
+      if (this.controls.pan(this.velocity.pan.x * 100 * step.travel, this.velocity.pan.y * 100 * step.travel, this.panOptions)) {
         this.velocity.pan.x *= step.decay;
         this.velocity.pan.y *= step.decay;
         isAnimating = true;
       } else {
         this.velocity.pan.x = 0;
         this.velocity.pan.y = 0;
+        this.panOptions = undefined;
       }
+    } else if (this.panOptions) {
+      this.panOptions = undefined;
     }
 
     if (Math.abs(this.velocity.zoom) > this.minVelocity) {
@@ -351,6 +357,7 @@ export class CameraAnimator {
     this.velocity.orbit.y = 0;
     this.velocity.pan.x = 0;
     this.velocity.pan.y = 0;
+    this.panOptions = undefined;
     this.velocity.zoom = 0;
   }
 

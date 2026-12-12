@@ -16,11 +16,11 @@
  * Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §6.
  */
 
-import { captureNativeFlavor, createNativeFlavor } from '@/services/extensions/flavor-capture';
+import { captureEnabledFlavorExtensions, captureFlavorLenses, captureNativeFlavor, countUncapturedLensDrift, createNativeFlavor } from '@/services/extensions/flavor-capture';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Palette } from 'lucide-react';
-import type { Flavor } from '@ifc-lite/extensions';
+import { DEFAULT_FLAVOR_ID, type Flavor } from '@ifc-lite/extensions';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
 import { toast } from '@/components/ui/toast';
@@ -52,7 +52,21 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const { preview, clearPreview, handleFiles, busy: previewBusy, startImport } = useFlavorImportReview(host, open);
   const busy = actionBusy || previewBusy;
   const [mergeTarget, setMergeTarget] = useState<Flavor | null>(null);
-  const liveLensCount = useViewerStore((s) => s.savedLenses.length);
+  const savedLenses = useViewerStore((s) => s.savedLenses);
+  const liveLenses = useMemo(() => captureFlavorLenses(savedLenses), [savedLenses]);
+  const activeFlavor = useMemo(() => flavors.find((f) => f.id === activeId), [flavors, activeId]);
+  const uncapturedLensCount = useMemo(
+    () => (activeFlavor ? countUncapturedLensDrift(savedLenses, activeFlavor.lenses) : 0),
+    [activeFlavor, savedLenses],
+  );
+
+  const reportSwitchOutcome = (id: string, outcome: Awaited<ReturnType<typeof host.switchFlavor>>): boolean => {
+    if (outcome.unapplied.length > 0) {
+      toast.error(flavorSwitchPartial(t, locale, id, outcome.unapplied));
+      return false;
+    }
+    return true;
+  };
   const fileInputRef = useRef<HTMLInputElement>(null);
   const failure = (operation: string, err: unknown) => flavorFailure(t, operation, err);
 
@@ -124,14 +138,13 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const handleCaptureInto = async (flavorId: string) => {
     setBusy(true);
     try {
-      const target = await host.flavors.list().then((list) => list.find((f) => f.id === flavorId));
-      if (!target) {
+      const extensions = await captureEnabledFlavorExtensions(host);
+      const next = await host.flavors.update(flavorId, (latest) => captureNativeFlavor(latest, extensions), 'capture current state');
+      if (!next) {
         toast.error(t('extensionsFlavors.flavorDialog.toast.notFound', { id: flavorId }));
         return;
       }
-      const next = captureNativeFlavor(target); const lenses = next.lenses;
-      await host.flavors.put(next, 'capture current state');
-      toast.success(t('extensionsFlavors.flavorDialog.toast.captured', { count: lenses.length, countDisplay: formatLocaleNumber(locale, lenses.length), name: localizedFlavorName(target, t) }));
+      toast.success(t('extensionsFlavors.flavorDialog.toast.captured', { count: next.lenses.length, countDisplay: formatLocaleNumber(locale, next.lenses.length), name: localizedFlavorName(next, t) }));
     } catch (err) {
       toast.error(failure(t('extensionsFlavors.flavorDialog.operation.capture'), err));
     } finally {
@@ -147,10 +160,16 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const handleCreate = async (opts: { name: string; snapshot: boolean }) => {
     setBusy(true);
     try {
-      const flavor = createNativeFlavor(opts.name, t(opts.snapshot ? 'extensionsFlavors.flavorDialog.snapshotDescription' : 'extensionsFlavors.flavorDialog.emptyDescription'), opts.snapshot); const id = flavor.id, lenses = flavor.lenses;
+      const extensions = opts.snapshot ? await captureEnabledFlavorExtensions(host) : [];
+      const flavor = createNativeFlavor(opts.name, t(opts.snapshot ? 'extensionsFlavors.flavorDialog.snapshotDescription' : 'extensionsFlavors.flavorDialog.emptyDescription'), opts.snapshot, extensions); const id = flavor.id, lenses = flavor.lenses;
       await host.flavors.put(flavor, opts.snapshot ? 'created from current state' : 'created empty');
-      await host.flavors.activate(id);
-      toast.success(opts.snapshot
+      let switchedCleanly = true;
+      if (opts.snapshot) {
+        await host.flavors.activate(id);
+      } else {
+        switchedCleanly = reportSwitchOutcome(id, await host.switchFlavor(id));
+      }
+      if (switchedCleanly) toast.success(opts.snapshot
         ? t('extensionsFlavors.flavorDialog.toast.createdSnapshot', { name: opts.name, count: lenses.length, countDisplay: formatLocaleNumber(locale, lenses.length) })
         : t('extensionsFlavors.flavorDialog.toast.createdEmpty', { name: opts.name }));
     } catch (err) {
@@ -164,14 +183,13 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const handleRename = async (id: string, name: string) => {
     setBusy(true);
     try {
-      const target = await host.flavors.list().then((list) => list.find((f) => f.id === id));
-      if (!target) {
-        toast.error(t('extensionsFlavors.flavorDialog.toast.notFound', { id }));
-        return;
-      }
-      if (target.name === name) return;
-      await host.flavors.put({ ...target, name, updatedAt: new Date().toISOString() }, `renamed to "${name}"`);
-      toast.success(t('extensionsFlavors.flavorDialog.toast.renamed', { name }));
+      let unchanged = false;
+      const updated = await host.flavors.update(id, (latest) => {
+        unchanged = latest.name === name;
+        return unchanged ? null : { ...latest, name, updatedAt: new Date().toISOString() };
+      }, `renamed to "${name}"`);
+      if (!updated) { toast.error(t('extensionsFlavors.flavorDialog.toast.notFound', { id })); return; }
+      if (!unchanged) toast.success(t('extensionsFlavors.flavorDialog.toast.renamed', { name }));
     } catch (err) {
       toast.error(failure(t('extensionsFlavors.flavorDialog.operation.rename'), err));
     } finally {
@@ -212,7 +230,10 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
     setBusy(true);
     try {
       await host.flavors.resetToDefaults();
-      toast.success(t('extensionsFlavors.flavorDialog.toast.reset'));
+      const outcome = await host.switchFlavor(DEFAULT_FLAVOR_ID);
+      if (reportSwitchOutcome(DEFAULT_FLAVOR_ID, outcome)) {
+        toast.success(t('extensionsFlavors.flavorDialog.toast.reset'));
+      }
     } catch (err) {
       toast.error(failure(t('extensionsFlavors.flavorDialog.operation.reset'), err));
     } finally {
@@ -226,7 +247,17 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
       try {
         const flavor = await host.flavors.importFlavor(preview.unpacked, { strategy });
         if (!isCurrent()) return;
-        toast.success(t('extensionsFlavors.flavorDialog.toast.imported', { name: localizedFlavorName(flavor, t) }));
+        let switchedCleanly = true;
+        if (strategy === 'replace') {
+          const currentActiveId = await host.flavors.activeId();
+          if (!isCurrent()) return;
+          if (flavor.id === currentActiveId) {
+            const outcome = await host.switchFlavor(flavor.id);
+            if (!isCurrent()) return;
+            switchedCleanly = reportSwitchOutcome(flavor.id, outcome);
+          }
+        }
+        if (switchedCleanly) toast.success(t('extensionsFlavors.flavorDialog.toast.imported', { name: localizedFlavorName(flavor, t) }));
         clearPreview();
       } catch (err) {
         if (!isCurrent()) return;
@@ -274,7 +305,8 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
               readPhase={phase}
               activeId={activeId}
               busy={busy}
-              liveLensCount={liveLensCount}
+              liveLenses={liveLenses}
+              uncapturedLensCount={uncapturedLensCount}
               onActivate={(id) => void handleActivate(id)}
               onExport={(id) => void handleExport(id)}
               onDelete={(id) => void handleDelete(id)}

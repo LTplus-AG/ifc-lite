@@ -80,10 +80,8 @@ export function createClashFocus(options: {
     state.setClashHighlightColors(colors);
     state.setPendingColorUpdates(colors);
     let contactDrawn = false;
-    const cachedA = elementsByIdentity.current.get(elementIdentity(clash.a));
-    const cachedB = elementsByIdentity.current.get(elementIdentity(clash.b));
-    const elA = cachedA ?? resolveClashElementOnDemand(clash.a);
-    const elB = cachedB ?? resolveClashElementOnDemand(clash.b);
+    const elA = a && (elementsByIdentity.current.get(elementIdentity(clash.a)) ?? resolveClashElementOnDemand(clash.a));
+    const elB = b && (elementsByIdentity.current.get(elementIdentity(clash.b)) ?? resolveClashElementOnDemand(clash.b));
     if (elA && elB) {
       try {
         const clusters = contactClusters(
@@ -200,10 +198,13 @@ export function createClashFocus(options: {
     releaseOwnedClashVisibility(state);
     const colors = new Map<number, [number, number, number, number]>();
     for (const id of globalIds) colors.set(id, CLASH_COLOR_A);
+    const pending = state.lensAppliedColors?.size
+      ? new Map<number, [number, number, number, number]>([...state.lensAppliedColors, ...colors])
+      : colors;
     state.setSelectedEntityIds([...globalIds]);
     state.addEntitiesToSelection(refs);
     state.setClashHighlightColors(colors);
-    state.setPendingColorUpdates(colors);
+    state.setPendingColorUpdates(pending);
     state.setClashOverlapBox(null);
     state.setClashContactLines(null);
     state.clearClashSolid();

@@ -23,6 +23,7 @@ import type { TranslationKey } from '@/i18n';
 import { useViewerStore, type ViewerState } from '@/store';
 import { canMutate, mutationDenialKey, mutationPermission, transientMutationDenialReason } from '@/store/mutation-permission';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { getWebGPUStatus } from '@/hooks/useWebGPU';
 import { selectCanRefreshModels, selectHasModelsLoaded } from '@/hooks/model-presence';
 import { modelWorkspaceTarget, resolveModelId } from '@/lib/commands/modeling/workspace-target';
@@ -122,6 +123,7 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
   }
   if (id.startsWith('measure:')) {
     if (s.loading) return blocked('commandPalette.availability.loading');
+    if (hasUnboundedStreamingModel(s.models)) return blocked(UNBOUNDED_READ_ONLY_REASON);
     if (hasRetainedShapeOnlyModel(s.models)) return blocked(RETAINED_SHAPE_ONLY_REASON);
   }
 
@@ -166,6 +168,9 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
       if (!loaded) return blocked('commandPalette.availability.model');
     } else {
       if (s.loading) return blocked('commandPalette.availability.loading');
+      if (id === 'file:add-model' && hasUnboundedStreamingModel(s.models)) {
+        return blocked(UNBOUNDED_FEDERATION_REASON);
+      }
       if (id === 'file:refresh') {
         if (!loaded) return blocked('commandPalette.availability.model');
         if (!selectCanRefreshModels(s)) return blocked('commandPalette.availability.refresh');
@@ -177,9 +182,13 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
     }
   }
   if (id === 'ui:activity' && !context.openActivity) return blocked('commandPalette.availability.host');
+  if (id === 'tool:edit-mode' && !s.editEnabled && hasUnboundedStreamingModel(s.models)) {
+    return blocked('mutationPermission.unboundedReadOnly');
+  }
   if (id === 'tool:edit-mode' && !s.editEnabled && !modelWorkspaceTarget(s)) {
     return blocked('commandPalette.availability.ifc');
   }
+  if (id === 'tool:measure' && hasUnboundedStreamingModel(s.models)) return blocked(UNBOUNDED_READ_ONLY_REASON);
   if (id === 'tool:measure' && hasRetainedShapeOnlyModel(s.models)) return blocked(RETAINED_SHAPE_ONLY_REASON);
   if (selectionActions.has(id) && !loaded) return blocked('commandPalette.availability.model');
   if (selectionActions.has(id) && s.selectedEntityId === null && s.selectedEntityIds.size === 0) {

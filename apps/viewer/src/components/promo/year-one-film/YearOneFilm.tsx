@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Play, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
 import { isFeatureEnabled } from '@/lib/features';
@@ -61,26 +62,25 @@ function FilmInvite({ wide, intentHoldMs }: Props) {
               <circle cx="2" cy="2" r="2.5" fill="currentColor" />
             </svg>
           )}
-          <DialogTrigger asChild>
-            <button type="button" aria-label={play} title={play}
-              className={`group flex min-h-9 items-center gap-2 px-2 font-medium ${FOCUS}`}>
-              <span className="grid size-5 place-items-center rounded-full border border-current group-hover:bg-primary group-hover:text-primary-foreground">
-                <Play className="ml-px size-2.5 fill-current" aria-hidden="true" />
-              </span>
-              {t('yearOneFilm.title')}
-              <span className="font-mono text-muted-foreground">{FILM.duration}</span>
-            </button>
+          <DialogTrigger aria-label={play} title={play}
+            className={`group flex min-h-9 items-center gap-2 px-2 font-medium ${FOCUS}`}>
+            <span className="grid size-5 place-items-center rounded-full border border-current group-hover:bg-primary group-hover:text-primary-foreground">
+              <Play className="ml-px size-2.5 fill-current" aria-hidden="true" />
+            </span>
+            {t('yearOneFilm.title')}
+            <span className="font-mono text-muted-foreground">{FILM.duration}</span>
           </DialogTrigger>
-          <button type="button" aria-label={dismiss} title={dismiss} className={CROSS}
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={dismiss} title={dismiss}
+            className={`motion-reduce:transition-none [&_svg]:size-3.5 ${CROSS}`}
             onClick={() => { dismissNotice(NOTICE); setHidden(true); }}>
             <X className="size-3.5" aria-hidden="true" />
-          </button>
+          </Button>
         </div>
       </div>
       <DialogContent hideCloseButton overlayClassName="motion-reduce:animate-none!"
         className="w-[calc(100%-2rem)] max-w-[min(64rem,145dvh)] gap-0 overflow-x-hidden rounded-xl border-border p-0 shadow-xl motion-reduce:animate-none!">
         <div className="flex items-center justify-between gap-3 py-2 ps-4 pe-2">
-          <DialogTitle className="text-sm sm:text-base">{t('yearOneFilm.intro')}</DialogTitle>
+          <DialogTitle className="text-sm leading-snug sm:text-base">{t('yearOneFilm.intro')}</DialogTitle>
           <DialogClose className={CROSS} aria-label={t('common.close')}>
             <X className="size-4" aria-hidden="true" />
           </DialogClose>

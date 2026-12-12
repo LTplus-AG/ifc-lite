@@ -179,6 +179,10 @@ function decidesLane(steps = []) {
   return lane?.run?.trim() === 'node scripts/ci-pr-lane.mjs --decide' && lane.if === undefined;
 }
 
+function validNoop(step) {
+  return step?.run?.trim() === 'node scripts/ci-verdict-replay.mjs --probe' &&
+    step.if === "github.event_name == 'pull_request' && github.event.action == 'edited'";
+}
 function activeFilter(steps = []) {
   const step = uniqueStep(steps, 'filter');
   if (!step?.uses?.startsWith('dorny/paths-filter@')) return false;
@@ -187,8 +191,7 @@ function activeFilter(steps = []) {
   if (booleanOnPR(guard) === true) return true;
   for (const producer of steps) {
     if (producer.id === 'release' && producer.run?.trim() !== 'node scripts/ci-release-lane.mjs --decide') return false;
-    if (producer.id === 'noop' && (producer.run?.trim() !== 'node scripts/ci-verdict-replay.mjs --probe' ||
-      producer.if !== "github.event_name == 'pull_request' && github.event.action == 'edited'")) return false;
+    if (producer.id === 'noop' && !validNoop(producer)) return false;
   }
   return decidesLane(steps) && guard ===
     `github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || (${head} || ${push})) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'`;
@@ -294,6 +297,7 @@ export function negatedReference(prefix) {
 export function ordinaryPrControl(name, value, steps = []) {
   const expression = String(value).trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
   if (!expression) return false;
+  if (name === 'noop' && !validNoop(uniqueStep(steps, 'noop'))) return false;
   if ((name === 'batch' || name === 'lane') && !decidesLane(steps)) return false;
   const controls = {
     lane: "steps.lane.outputs.lane || 'full'",
@@ -310,11 +314,9 @@ const laneControls = new Set([
   'always()', 'success()', '!cancelled()', "!contains(needs.*.result, 'cancelled')",
   'github.event.pull_request.draft != true', 'github.event.pull_request.draft == false',
   'github.event.pull_request.head.repo.full_name == github.repository', "vars.CLAUDE_REVIEW_ENABLED == 'true'",
-  "github.event.action != 'labeled'", "github.event.label.name == 'ci:native-adapter'",
+  "github.event.action != 'labeled'",
   "github.event.pull_request.head.ref != 'changeset-release/main'",
   "!inputs.bisect_sha", 'inputs.diagnostic_6516 != true',
-  "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')",
-  "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')",
   "!contains(github.event.pull_request.labels.*.name, 'revert-oracle-exempt')",
   "vars.CI_PR_VIEWER_SELECT == 'shadow'", "vars.CI_PR_E2E_SELECT == 'shadow'",
   "!" + head.replaceAll('github.head_ref', 'github.event.pull_request.head.ref'),
@@ -323,7 +325,7 @@ const laneControls = new Set([
 
 // Compile once per job. CI coverage supplies one input at a time, whereas
 // the local mirror tests the entire diff against each named filter.
-export function pathPredicate(expression, filters, outputs, exclusions, steps) {
+export function pathPredicate(expression, filters, outputs, exclusions, steps, label) {
   function compile(raw) {
     const text = ungroup(raw);
     for (const operator of ['||', '&&']) {
@@ -335,7 +337,7 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps) {
         : match => tests.every(test => test(match));
     }
     const result = text.match(/^needs\s*\.\s*[\w-]+\s*\.\s*result\s*(==|!=)\s*'([^']+)'$/i);
-    if (laneControls.has(text)) return () => true;
+    if (laneControls.has(text) || (label && text === `contains(github.event.pull_request.labels.*.name, '${label}')`)) return () => true;
     // Coverage must hold when prerequisites succeed, even under always().
     if (result) return () => (result[2].toLowerCase() === 'success') === (result[1] === '==');
     const constant = armValue(text, outputs) ?? booleanOnPR(text);
@@ -386,7 +388,7 @@ export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusio
     }
     let test;
     const names = gatingFilters(job.text, id, filters, declarations, condition => {
-      test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {}, exclusions, declarations.changes?.steps);
+      test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {}, exclusions, declarations.changes?.steps, job.optIn);
     });
     if (test) tests.push(match => test(match) ? null : { id, names });
     visiting.delete(id);

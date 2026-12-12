@@ -157,10 +157,11 @@ try {
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
-// 2. Workflows -> jobs -> gates, with the globs that can trigger each.
-//    `null` glob set means "no path filter", i.e. every path triggers it.
-// ---------------------------------------------------------------------------
+// Only these dedicated jobs audit paths under an explicit label.
+function optIn(site) {
+  if (['benchmark.yml:benchmark', 'xmatch-fixture.yml:content-matching-fixture'].includes(site)) return 'ci:benchmark';
+  if (/^geometry-platform\.yml:na-(native|emscripten|wasm|viewer|browser|cli-parity)$/.test(site)) return 'ci:native-adapter';
+}
 
 let workflowFiles;
 try {
@@ -204,6 +205,7 @@ for (const file of workflowFiles) {
     if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
     if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
     jobs = splitJobs(text);
+    for (const job of jobs) job.optIn = optIn(`${file}:${job.id}`);
     const localFilters = rel === FILTER_WORKFLOW ? filters : new Map();
     const hits = new Map();
     const matches = (path, name) => {
@@ -255,11 +257,7 @@ if (gates.size === 0) {
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
-// 3. Derive each gate's inputs from its own source.
-// ---------------------------------------------------------------------------
-
-/** gate -> input paths */
+// Derive each gate's inputs from its own source.
 const gateInputs = new Map();
 let totalInputs = 0;
 
@@ -522,5 +520,5 @@ if (failures.length > 0) {
 console.log(
   `✅ check-ci-path-coverage: ${gates.size} gate(s) across ${jobCount} PR-triggered job(s); ` +
     `${totalInputs} derived input path(s), all inside their own trigger ` +
-    `(${allow.length} reasoned exemption(s)).`,
+    `(${allow.length} reasoned exemption(s), dedicated benchmark and native jobs checked with their opt-in labels).`,
 );

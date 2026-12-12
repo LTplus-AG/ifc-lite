@@ -1086,6 +1086,15 @@ test('#13321 paths must reach prerequisites and survive negative filters', () =>
   const src = ['src/covered/thing.ts'];
   assert.equal(ciJobSkipReason(excluded, 'gated', src), null);
   assert.ok(ciJobSkipReason(excluded, 'gated', [...src, 'docs/x.md']));
+  for (const name of ['ci:benchmark', 'ci:native-adapter']) {
+    const label = `contains(github.event.pull_request.labels.*.name, '${name}')`;
+    checkWorkflow(base.replace(front, label), 1);
+    checkWorkflow(base.replace(front, front + ' && ' + label), 1);
+    checkWorkflow(base.replace(front, front + ' || ' + label), 0);
+  }
+  const noop = base.replace("noop: 'false'", `noop: "\${{ steps.noop.outputs.noop || 'false' }}"`)
+    .replace(front, front + " && needs.changes.outputs.noop != 'true'");
+  checkWorkflow(noop.replace('      - uses:', '      - id: noop\n        run: echo "noop=true" >> "$GITHUB_OUTPUT"\n      - uses:'), 1);
   const repo = base.replace(front, front + " || github.repository == 'LTplus-AG/ifc-lite'");
   assert.equal(ciJobSkipReason(repo, 'gated', ['docs/x.md']), null);
   const complementary = excluded + `  backup:

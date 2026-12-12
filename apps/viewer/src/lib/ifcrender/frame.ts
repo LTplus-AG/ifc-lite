@@ -65,7 +65,8 @@ export function readFrame(renderer: Renderer, trace: boolean, selection: boolean
     objectIdentity(state.appearanceAssignments), objectIdentity(state.appearanceDraft), state.typeVisibility,
     options.clearColor, options.visualEnhancement, options.environment, options.sunShadows, options.buildingRotation,
     Array.from(state.models.values(), m => [m.visible, objectIdentity(m.geometryResult)]),
-    selection && [options.selectedId, objectIdentity(options.selectedIds), options.selectedModelIndex],
+    // Guide pixels depend on membership, independent of Set identity or insertion order.
+    selection && [options.selectedId, [...(options.selectedIds ?? [])].sort((a, b) => a - b), options.selectedModelIndex],
     trace && [getPhotorealSettings(), objectIdentity(getPhotorealHdri())],
   ]);
   return { camera: readViewerCamera(renderer), models: [...state.models.keys()], revision };

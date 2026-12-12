@@ -5,6 +5,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { act } from 'react';
 import { useViewerStore } from '@/store';
 import { captureLifecycle } from '@/test/capture-lifecycle';
@@ -75,6 +76,36 @@ it('a failed visibility pick is distinct from a successful empty pick (#13352)',
     fail = false;
     await assert.rejects(take(true), /Bring the selection into view/);
     assert.equal((await take(false)).materialPickFailed, false);
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('blocks a stale guide when only a secondary selection changes in place (#13352)', async t => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    act(() => useViewerStore.setState(fixtureModels(fixtureModel('A'))));
+    const ids = new Set([7, 8]);
+    h.params.selectedEntityIdRef.current = 7;
+    h.params.selectedEntityIdsRef.current = ids;
+    t.mock.method(h.renderer, 'pickRect', async () => new Set([7, 8, 9]));
+    h.step();
+    const pending = captureShot(new AbortController().signal, { ...options, selection: true });
+    // Present the clean image and the highlighted guide on separate frames.
+    await h.flush();
+    h.step();
+    await setImmediate();
+    h.step();
+    const shot = await pending;
+    assert.ok(shot.guide);
+    assert.equal(shotStatus(shot), 'ready');
+    ids.delete(8);
+    ids.add(9);
+    assert.equal(shotStatus(shot), 'blocked');
+    h.params.selectedEntityIdsRef.current = new Set([8, 7]);
+    assert.equal(shotStatus(shot), 'ready');
   } finally {
     restore();
     await h.dispose();

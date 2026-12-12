@@ -83,6 +83,41 @@ it('a failed visibility pick is distinct from a successful empty pick (#13352)',
   }
 });
 
+it('refuses subject bounds containing a fully transparent object even without a guide (#13352)', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    let boundsReads = 0;
+    act(() => useViewerStore.setState({
+      ...fixtureModels(fixtureModel('A')),
+      elementOpacity: new Map([[7, 0]]),
+      cameraCallbacks: { selectionBounds() {
+        boundsReads++;
+        return { min: { x: -1, y: -1, z: -1 }, max: { x: 1, y: 1, z: 1 } };
+      } },
+    }));
+    h.params.selectedEntityIdRef.current = 7;
+    h.step();
+    const take = async () => {
+      const pending = captureShot(new AbortController().signal, { ...options, framing: 'subject' });
+      await h.flush();
+      h.step();
+      return pending;
+    };
+    await assert.rejects(take(), /Select visible objects/);
+    h.params.selectedEntityIdsRef.current = new Set([7, 8]);
+    await assert.rejects(take(), /Select visible objects/);
+    assert.equal(boundsReads, 0);
+    act(() => useViewerStore.setState({ elementOpacity: new Map([[7, 0.5]]) }));
+    const shot = await take();
+    assert.equal(boundsReads, 1);
+    assert.equal(shotStatus(shot), 'ready');
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
 it('blocks a stale guide when only a secondary selection changes in place (#13352)', async t => {
   const h = await captureLifecycle(1);
   const restore = installCopy();

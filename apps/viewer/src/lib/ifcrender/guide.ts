@@ -31,6 +31,12 @@ export function describeLight(
   return lateral > 0 ? 'Sunlight comes from camera right.' : 'Sunlight comes from camera left.';
 }
 
+/** Apply the same visibility rules to subject bounds and picked owners. */
+export function isVisibleInView(id: number, options: RenderOptions): boolean {
+  return !options.hiddenIds?.has(id) && (!options.isolatedIds || options.isolatedIds.has(id))
+    && options.transparencyOverrides?.get(id) !== 0;
+}
+
 /** One rectangle pick per shot limits suggestions to on-screen owners. The picker may
  * use approximate bounds on large scenes. This is a reviewable legend, never a mask. */
 export async function visibleOwners(renderer: Renderer, options: RenderOptions): Promise<Set<number> | null> {
@@ -43,8 +49,7 @@ export async function visibleOwners(renderer: Renderer, options: RenderOptions):
     return null;
   }
   for (const id of owners) {
-    if (options.hiddenIds?.has(id) || (options.isolatedIds && !options.isolatedIds.has(id))
-      || options.transparencyOverrides?.get(id) === 0) owners.delete(id);
+    if (!isVisibleInView(id, options)) owners.delete(id);
   }
   return owners;
 }

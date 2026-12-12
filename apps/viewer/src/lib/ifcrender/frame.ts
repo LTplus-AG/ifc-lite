@@ -14,6 +14,7 @@ import { readViewerCamera, type ViewerCameraSnapshot } from '../photoreal/photor
 import { getPhotorealHdri, getPhotorealSettings } from '../photoreal/photoreal-settings-store';
 import { photorealEditKey } from '../photoreal/photoreal-viewer-lookups';
 import { photorealContentKey } from '../photoreal/photoreal-watch';
+import { isVisibleInView } from './guide';
 
 export class CaptureError extends Error {}
 
@@ -87,7 +88,7 @@ export function readFrame(renderer: Renderer, trace: boolean, selection: boolean
 
 export function selectedIds(options: RenderOptions): number[] {
   const ids = options.selectedIds?.size ? [...options.selectedIds] : options.selectedId == null ? [] : [options.selectedId];
-  return ids.filter(id => !options.hiddenIds?.has(id) && (!options.isolatedIds || options.isolatedIds.has(id)));
+  return ids.filter(id => isVisibleInView(id, options));
 }
 
 /** Rendering can resize the drawing buffer and update the aspect. The pose and

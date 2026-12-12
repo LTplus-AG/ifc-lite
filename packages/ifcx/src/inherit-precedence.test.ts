@@ -156,3 +156,37 @@ it('#13344 the returned path index follows inherited children, local overrides a
     assert.equal(pathIndex.getEntry('mesh')?.primaryLayer, base);
   }
 });
+
+it('#13344 bounds inherited alias enumeration but still resolves uncached paths', () => {
+  const nodes: IfcxNode[] = [];
+  for (let i = 0; i < 15; i++) {
+    nodes.push({ path: 'n' + i, inherits: { template: 't' + i } },
+      { path: 't' + i, children: { a: 'n' + (i + 1), b: 'n' + (i + 1) } });
+  }
+  nodes.push({ path: 'n15' });
+  const stack = createLayerStack();
+  stack.addLayer(makeFile(nodes), new ArrayBuffer(0), 'aliases');
+  const { pathIndex } = composeFederated(stack);
+  const stats = pathIndex.getStats();
+  assert.ok(stats.hierarchicalCount <= 65_536);
+  assert.equal(stats.hierarchicalTruncated, true);
+  for (const name of ['a', 'b']) {
+    assert.equal(pathIndex.resolvePath('n0' + ('/' + name).repeat(15)), 'n15');
+  }
+  assert.equal(pathIndex.resolvePath('n0/b/missing'), null);
+  pathIndex.clear();
+  assert.equal(pathIndex.getStats().hierarchicalTruncated, undefined);
+});
+
+it('#13344 long names exhaust the path text budget before the edge limit', () => {
+  const stack = createLayerStack();
+  const name = 'x'.repeat(4096);
+  const nodes = Array.from({ length: 50 }, (_, i) => ({
+    path: 'p' + i, children: { [name]: 'p' + (i + 1) },
+  }));
+  stack.addLayer(makeFile([...nodes, { path: 'p50' }]), new ArrayBuffer(0), 'long names');
+  const { pathIndex } = composeFederated(stack);
+  assert.equal(pathIndex.getStats().hierarchicalTruncated, true);
+  assert.ok(pathIndex.getStats().hierarchicalCount < 50);
+  assert.equal(pathIndex.resolvePath('p0' + ('/' + name).repeat(50)), 'p50');
+});

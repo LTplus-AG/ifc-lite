@@ -31,7 +31,7 @@ export interface ParsedPath {
 export interface PathEntry {
   /** Canonical UUID for this path */
   uuid: string;
-  /** All known hierarchical paths to this node */
+  /** Cached paths. Check getStats().hierarchicalTruncated before assuming completeness. */
   hierarchicalPaths: string[];
   /** Layer IDs where this path is defined */
   definedInLayers: string[];
@@ -98,52 +98,47 @@ export class PathIndex {
     this.buildHierarchicalIndex();
   }
 
-  /**
-   * Build hierarchical path index by walking children relationships.
-   */
+  private hierarchicalTruncated = false;
+
+  // Cache aliases only as an optimization. Bound both edge attempts (including
+  // cycles) and path storage across all roots. resolvePath can still walk
+  // uncached names using the complete child map.
   private buildHierarchicalIndex(): void {
-    // For each root node, build full hierarchical paths
-    for (const uuid of this.byUuid.keys()) {
-      this.indexHierarchicalPaths(uuid, uuid, []);
-    }
-  }
-
-  /**
-   * Recursively index hierarchical paths for a node.
-   */
-  private indexHierarchicalPaths(
-    rootUuid: string,
-    currentUuid: string,
-    pathSegments: string[],
-    // Uuids on the current DFS branch. A malformed IFCX layer can contain a
-    // child cycle (A -> B -> A); without this guard the recursion never
-    // terminates and overflows the stack. A node reached by two distinct
-    // (non-ancestral) paths is still indexed under both — only true ancestry
-    // cycles are cut.
-    ancestors: Set<string> = new Set([rootUuid])
-  ): void {
-    const children = this.childNameIndex.get(currentUuid);
-    if (!children) return;
-
-    for (const [childName, childUuid] of children) {
-      if (ancestors.has(childUuid)) continue;
-
-      const newSegments = [...pathSegments, childName];
-      const hierarchicalPath = `${rootUuid}/${newSegments.join('/')}`;
-
-      // Map hierarchical path to UUID
-      this.byHierarchy.set(hierarchicalPath, childUuid);
-
-      // Add to entry's hierarchical paths
-      const entry = this.byUuid.get(childUuid);
-      if (entry) {
-        entry.hierarchicalPaths.push(hierarchicalPath);
+    let attempts = 65_536;
+    let characters = 4_194_304;
+    for (const root of this.byUuid.keys()) {
+      const children = this.childNameIndex.get(root);
+      if (!children) continue;
+      const ancestors = new Set([root]);
+      const stack = [{ uuid: root, path: root, edges: children.entries() }];
+      while (stack.length) {
+        const frame = stack[stack.length - 1];
+        const edge = frame.edges.next();
+        if (edge.done) {
+          ancestors.delete(frame.uuid);
+          stack.pop();
+          continue;
+        }
+        if (--attempts < 0) {
+          this.hierarchicalTruncated = true;
+          return;
+        }
+        const [name, uuid] = edge.value;
+        if (ancestors.has(uuid)) continue;
+        characters -= frame.path.length + 1 + name.length;
+        if (characters < 0) {
+          this.hierarchicalTruncated = true;
+          return;
+        }
+        const path = frame.path + '/' + name;
+        this.byHierarchy.set(path, uuid);
+        this.byUuid.get(uuid)?.hierarchicalPaths.push(path);
+        const next = this.childNameIndex.get(uuid);
+        if (next) {
+          ancestors.add(uuid);
+          stack.push({ uuid, path, edges: next.entries() });
+        }
       }
-
-      // Recurse
-      ancestors.add(childUuid);
-      this.indexHierarchicalPaths(rootUuid, childUuid, newSegments, ancestors);
-      ancestors.delete(childUuid);
     }
   }
 
@@ -199,6 +194,7 @@ export class PathIndex {
    * Clear the index.
    */
   clear(): void {
+    this.hierarchicalTruncated = false;
     this.byUuid.clear();
     this.byHierarchy.clear();
     this.childNameIndex.clear();
@@ -210,6 +206,7 @@ export class PathIndex {
   getStats(): {
     uuidCount: number;
     hierarchicalCount: number;
+    hierarchicalTruncated?: true;
     childRelationships: number;
   } {
     let childRelationships = 0;
@@ -220,6 +217,7 @@ export class PathIndex {
     return {
       uuidCount: this.byUuid.size,
       hierarchicalCount: this.byHierarchy.size,
+      ...(this.hierarchicalTruncated ? { hierarchicalTruncated: true } : {}),
       childRelationships,
     };
   }

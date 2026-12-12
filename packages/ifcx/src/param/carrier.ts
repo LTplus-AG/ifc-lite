@@ -4,7 +4,7 @@ import { uuidV5 } from '@ifc-lite/encoding';
 import { ATTR, type ComposedNode } from '../types.js';
 import { CarrierError, PARAM_BAKED, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalBytes, jcsCanonicalString } from './jcs.js';
-import { PRESENTATION } from './evaluated-meshes.js';
+import { PRESENTATION, representationName } from './evaluated-meshes.js';
 import { IDENTITY_NAMESPACE } from './generated-use.js';
 
 // Keep provenance private and scoped to the lifetime of the composed node.
@@ -15,6 +15,7 @@ interface Opinions {
   inherits: Record<string, string>;
 }
 const own = new WeakMap<object, Opinions>();
+const inheritedRenderMasks = new WeakSet<ComposedNode>();
 const maskedInputs = new WeakMap<ComposedNode, Set<string>>();
 export function rememberOwn(node: object, pre: {
   attributes: Record<string, unknown>;
@@ -33,7 +34,13 @@ export function transferOwn(source: object, target: ComposedNode, removed?: Set<
     if (masks.length) maskedInputs.set(target, new Set(masks));
   }
   const opinions = own.get(source);
-  if (opinions) own.set(target, opinions);
+  if (opinions) {
+    own.set(target, opinions);
+    // A template can remove a previously inherited placement or style.
+    // Its null opinion no longer appears in the composed attribute map.
+    if (removed && renderedAttributes.some(key => removed.has(key) && !opinions.keys.has(key)))
+      inheritedRenderMasks.add(target);
+  }
 }
 
 const MAX_CARRIER_WORK = 65_536;
@@ -113,10 +120,6 @@ export function bakedIdentity(payload: {
 }) {
   const digest = sha256Digest(jcsCanonicalBytes(payload));
   return { digest, path: uuidV5(IDENTITY_NAMESPACE, 'baked/' + digest) };
-}
-
-function representationName(output: string) {
-  return output.split(/[.@]/, 1)[0];
 }
 
 let products: ReadonlySet<string> | undefined;
@@ -246,10 +249,11 @@ export function bakeVerifier() {
       // A template path does not pin the values it contributes to extraction.
       // Check all digests before reporting incomplete verification.
       const keys = own.get(child)?.keys;
-      if (child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key))) {
+      if (inheritedRenderMasks.has(child)
+          || (child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key)))) {
         inheritedOutput = true;
       }
-      if (identity.topology === 'invalid' || (identity.topology === 'empty' && name !== 'Body'))
+      if (identity.topology === 'invalid' || (identity.topology === 'empty' && representationName(name) !== 'Body'))
         missingGeometry = true;
       if (identity.digest !== expected || identity.path !== child.path)
         throw new CarrierError('outputDigest', name);

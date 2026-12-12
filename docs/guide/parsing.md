@@ -401,6 +401,14 @@ resources were preserved. Other resource formats are not extracted.
 An archive with zero or more than one `.ifc`/`.ifcxml` entry throws rather
 than guessing which one to load.
 
+### Federated path aliases
+
+The federated path index caches hierarchical aliases across all roots up to
+65,536 child edge attempts or 4,194,304 UTF-16 code units of path text.
+When `pathIndex.getStats().hierarchicalTruncated` is true, the cached
+`hierarchicalPaths` lists are incomplete. Use `pathIndex.resolvePath(path)`
+to look up any alias directly, including those outside the cache.
+
 ### Direct IFCX Parsing
 
 ```typescript
@@ -467,7 +475,7 @@ also checks v1 output markers, content digests and node paths. Unlisted meshes i
 occurrence’s geometry, including meshes nested below a listed output, produce
 an `outputDigest` diagnostic. This includes a mesh on the occurrence itself.
 A baked child's digest covers its authored template reference. If the template
-supplies the mesh, transform, visibility, diffuse color or opacity, the digest
+supplies or masks the mesh, transform, visibility, diffuse color or opacity, the digest
 cannot verify those inherited values. The reader reports pending with
 code `unverified` and keeps the stored geometry without evaluation.
 A child IfcProduct owns its own geometry. A representation entity remains
@@ -497,8 +505,8 @@ mesh list can clear the bake when the evaluator explicitly returns an empty
 `records.representations` object and omits `records.envelopes`. An explicit
 empty envelope map is invalid. For input-only refreshes with a changed source
 hash, evaluators may omit both fields and return an empty mesh list for either
-v1 or unversioned stamps. Evaluators can also express an empty Body with
-zero-length position and index arrays. A matching stored Body with empty points
+v1 or unversioned stamps. Evaluators can also express an empty Body or Body part
+(such as `Body.frame`) with zero-length position and index arrays. A matching stored Body with empty points
 and indices stays current on reopen. An empty mesh cannot satisfy a
 required clearance envelope. Non-type edges
 contribute to the stored input hash but cannot supply typed values for

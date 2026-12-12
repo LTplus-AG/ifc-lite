@@ -48,6 +48,10 @@ export function matchesRecordedOutputs(names: readonly string[], records: Readon
   return remaining.size === 0;
 }
 
+export function representationName(output: string) {
+  return output.split(/[.@]/, 1)[0];
+}
+
 function isMesh(value: unknown): value is EvaluationMesh {
   const mesh = paramRecord(value);
   const positions = mesh?.positions;
@@ -59,7 +63,7 @@ function isMesh(value: unknown): value is EvaluationMesh {
     && positions.every(Number.isFinite)
     && indices instanceof Uint32Array && indices.length % 3 === 0
     && ((vertexCount >= 3 && indices.length >= 3)
-      || (mesh.name === 'Body' && vertexCount === 0 && indices.length === 0))
+      || (representationName(mesh.name) === 'Body' && vertexCount === 0 && indices.length === 0))
     && indices.every(index => index < vertexCount)
     && (mesh.invisible === undefined || typeof mesh.invisible === 'boolean');
 }

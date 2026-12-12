@@ -988,20 +988,22 @@ it('#13344 a stronger type value restores a masked template input without hiding
   }
 });
 
-it('#13344 an empty Body buffer pair still clears the prior bake on an input change', async () => {
-  const s = sample();
-  s.nodes[2].attributes![key] = 5;
-  s.options.evaluator = { evaluate: async () => ({
-    status: 'ok', sourceHash: hash('empty'), records: {},
-    meshes: [{ name: 'Body', positions: new Float64Array(0), indices: new Uint32Array(0) }],
-  }) };
-  const buffer = file(s.nodes);
-  for (const model of [await parseIfcx(buffer, s.options),
-    await parseFederatedIfcx([{ name: 'empty-body.ifcx', buffer }], s.options)]) {
-    assert.deepEqual(model.meshes.map(m => [m.positions.length, m.indices.length]), [[0, 0]]);
-  }
-  assert.deepEqual(s.diagnostics, []);
-});
+for (const name of ['Body', 'Body.frame', 'Body@steel']) {
+  it('#13344 empty ' + name + ' buffers clear the prior bake on an input change', async () => {
+    const s = sample();
+    s.nodes[2].attributes![key] = 5;
+    s.options.evaluator = { evaluate: async () => ({
+      status: 'ok', sourceHash: hash('empty'), records: {},
+      meshes: [{ name, positions: new Float64Array(0), indices: new Uint32Array(0) }],
+    }) };
+    const buffer = file(s.nodes);
+    for (const model of [await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'empty-body.ifcx', buffer }], s.options)]) {
+      assert.deepEqual(model.meshes.map(m => [m.positions.length, m.indices.length]), [[0, 0]]);
+    }
+    assert.deepEqual(s.diagnostics, []);
+  });
+}
 
 it('#13344 a missing output map differs from a valid empty conditional bake', async () => {
   for (const missing of [true, false]) {
@@ -1045,8 +1047,12 @@ it('#13344 a mesh digest cannot certify an inherited transform after a template 
   const transform = (x: number) => ({ transform: [
     [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [x, 0, 0, 1],
   ] });
-  for (const local of [false, true]) {
+  for (const [removed, local, changed] of [
+    [false, false, false], [false, true, false], [true, true, false],
+    [true, false, false], [true, false, true],
+  ]) {
     const s = sample();
+    if (changed) s.nodes[2].attributes![key] = 5;
     const inherits = { placement: 'template' };
     const payload = { 'usd::usdgeom::mesh': { faceVertexIndices: mesh.faceVertexIndices, points: mesh.points },
       ...(local ? { 'usd::xformop': transform(2) } : {}) };
@@ -1057,14 +1063,14 @@ it('#13344 a mesh digest cannot certify an inherited transform after a template 
       { path: 'template', attributes: { 'usd::xformop': transform(1) } });
     s.occurrence.children = { Body: id };
     s.stamp.outputDigest.Body = digest;
-    const change = { path: 'template', attributes: { 'usd::xformop': transform(7) } };
+    const change = { path: 'template', attributes: { 'usd::xformop': removed ? null : transform(7) } };
     const models = [
       await parseIfcx(file([...s.nodes, change]), s.options),
       await parseFederatedIfcx([{ name: 'base.ifcx', buffer: file(s.nodes) },
         { name: 'change.ifcx', buffer: file([change]) }], s.options),
     ];
     for (const model of models) {
-      assert.deepEqual(model.meshes.map(m => Math.max(...m.positions)), [local ? 3 : 8]);
+      assert.deepEqual(model.meshes.map(m => Math.max(...m.positions)), [local ? 3 : removed ? 1 : 8]);
     }
     assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), local ? [] : Array(2).fill(['pending', 'unverified']));
     assert.equal(s.calls(), 0);
@@ -1072,20 +1078,24 @@ it('#13344 a mesh digest cannot certify an inherited transform after a template 
 });
 
 it('#13344 reopening a hashed empty Body is current but an empty required envelope is stale', async () => {
-  for (const name of ['Body', 'Clearance.service']) {
+  for (const name of ['Body', 'Body.frame', 'Body@steel', 'Clearance.service']) {
     const s = sample();
     const empty = { 'usd::usdgeom::mesh': { faceVertexIndices: [], points: [] } };
     const digest = hash(JSON.stringify({ attributes: empty, inherits: {} }));
     const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + digest);
-    if (name === 'Body') s.nodes.pop();
+    if (name.startsWith('Body')) {
+      s.nodes.pop();
+      s.occurrence.children = {};
+      Reflect.deleteProperty(s.stamp.outputDigest, 'Body');
+    }
     else s.profile.representations.push('Clearance');
     s.nodes.push({ path: id, attributes: { ...empty, 'ifcxparam::baked': { outputDigest: digest } } });
     s.occurrence.children![name] = id;
     Object.assign(s.stamp.outputDigest, { [name]: digest });
     const buffer = file(s.nodes);
     await parseIfcx(buffer, { onParamDiagnostic: s.options.onParamDiagnostic });
-    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), name === 'Body' ? [] : [['stale', 'profile']]);
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), name.startsWith('Body') ? [] : [['stale', 'profile']]);
     await parseFederatedIfcx([{ name: 'empty.ifcx', buffer }], s.options);
-    assert.equal(s.calls(), name === 'Body' ? 0 : 1);
+    assert.equal(s.calls(), name.startsWith('Body') ? 0 : 1);
   }
 });

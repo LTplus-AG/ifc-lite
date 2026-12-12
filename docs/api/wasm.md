@@ -552,7 +552,17 @@ produces a product row.
 
 Each qualifying record emits one row in the chunk that completes it.
 The scanner resolves `prodRepMapIds` using definitions available at the
-end of that chunk. An admitted primary `Body` excludes all legacy shapes,
+end of that chunk. A shape with omitted `ContextOfItems` remains eligible.
+The scanner excludes geometric contexts with `ContextType` equal to `Plan`
+(ignoring case and surrounding whitespace) or `CoordinateSpaceDimension`
+equal to 2. It also excludes subcontexts of such parents. The scanner
+retains up to 16,384 context definitions and checks at most one parent.
+At capacity, replacements still take effect and each omitted definition
+counts once. An unresolved context or parent that could change the hint
+produces zero and one loss for the affected product. Definitions arriving
+in a later chunk apply to subsequent products.
+
+An admitted primary `Body` excludes all legacy shapes,
 even if the primary has no drawable items. Direct primary bodies take
 precedence over mapped primary bodies, followed by `Body-FallBack`.
 Without a primary, legacy and `Body-FallBack` shapes share one tier.

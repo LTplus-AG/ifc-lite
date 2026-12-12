@@ -57,8 +57,6 @@ pub const M_NON_DRAWABLE: usize = 11;
 pub const M_EVICTED_NON_DRAWABLE: usize = 12;
 pub const MAP_COUNT: usize = 13;
 
-pub const INCOMPLETE_LIST: u32 = u32::MAX;
-
 pub const V_SHARED_PARENTS: usize = 0;
 pub const V_POINT_PAIRS: usize = 1;
 pub const V_DIR_PAIRS: usize = 2;

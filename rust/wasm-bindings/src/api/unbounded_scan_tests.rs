@@ -2500,6 +2500,122 @@ fn stronger_bodies_and_known_non_drawables_preserve_hint_order() {
     ]);
 }
 
+// #13169 r4899453378: #101 is the known 3D legacy map #600. Only an
+// admitted #120 can displace it with the primary map #500.
+const CONTEXT_BODY: &str = "#120=IFCSHAPEREPRESENTATION(#10,'Body','MappedRepresentation',(#41));\
+    #200=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#120));\
+    #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#120,#101));";
+
+#[test]
+fn planar_bodies_do_not_suppress_three_dimensional_legacy_shapes() {
+    for context in [
+        "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,' pLaN ',3,1.E-5,#2,$);",
+        "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',2,1.E400,#2,$);",
+        "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',2.,1.E-5,#2,$);",
+        "#10=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Plan',*,*,*,*,#3,$,.PLAN_VIEW.,$);",
+        "#10=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#11,$,.MODEL_VIEW.,$);\
+         #11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',2,1.E-5,#2,$);",
+    ] {
+        let src = format!("{BODY_ROLES}{CONTEXT_BODY}{context}\
+            #300=IFCWALL($,$,$,$,$,$,#200,$);#301=IFCWALL($,$,$,$,$,$,#201,$);");
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[600, 600], "{context}");
+        assert_eq!(out.truncated_record_count, 0);
+    }
+}
+
+// #13169 r4899453378: late contexts and parent changes affect future
+// products only. Multiple unknowns cost one loss on the affected product.
+#[test]
+fn forward_contexts_resolve_without_replaying_products() {
+    let defs = format!("{BODY_ROLES}{CONTEXT_BODY}\
+        #121=IFCSHAPEREPRESENTATION(#12,'Body','MappedRepresentation',(#41));\
+        #202=IFCPRODUCTDEFINITIONSHAPE($,$,(#120,#121,#101));\
+        #300=IFCWALL($,$,$,$,$,$,#202,$);");
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = scanner.process_chunk_internal(defs.as_bytes(), 0, false);
+    assert_eq!(first.col(COL_PROD_IDS), &[300]);
+    assert_eq!(first.col(COL_PROD_REP_MAP_IDS), &[0]);
+    assert_eq!(first.truncated_record_count, 1);
+    let mut offset = defs.len() as u64;
+    for (i, (context, map, loss)) in [
+        ("#10=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#11,$,.MODEL_VIEW.,$);", 0, 1),
+        ("#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);", 500, 0),
+        ("#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',3,1.E-5,#2,$);", 600, 0),
+        ("#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);", 500, 0),
+        ("#120=IFCSHAPEREPRESENTATION(#11,'Body','MappedRepresentation',(#41));", 600, 0),
+        ("#120=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#41));", 500, 0),
+    ].into_iter().enumerate() {
+        for byte in context.as_bytes() {
+            let out = scanner.process_chunk_internal(std::slice::from_ref(byte), offset, false);
+            assert!(out.col(COL_PROD_IDS).is_empty());
+            assert_eq!(out.truncated_record_count, 0);
+            offset += 1;
+        }
+        let id = 301 + i as u32;
+        let wall = format!("#{id}=IFCWALL($,$,$,$,$,$,#201,$);");
+        let out = scanner.process_chunk_internal(wall.as_bytes(), offset, false);
+        assert_eq!(out.col(COL_PROD_IDS), &[id]);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{context}");
+        assert_eq!(out.truncated_record_count, loss);
+        offset += wall.len() as u64;
+    }
+    let end = scanner.process_chunk_internal(&[], offset, true);
+    assert!(end.col(COL_PROD_IDS).is_empty());
+    assert_eq!(end.truncated_record_count, 0);
+}
+
+// #13169 r4899453378: even an undrawable primary can exclude legacy
+// geometry. A missing context makes that exclusion conditional.
+#[test]
+fn conditional_primary_can_change_legacy_admission_without_drawing() {
+    let src = format!("{BODY_ROLES}\
+        #120=IFCSHAPEREPRESENTATION(#10,'Body','Body',(#1));\
+        #200=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#102,#120));\
+        #300=IFCWALL($,$,$,$,$,$,#200,$);");
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
+// #13169 r4899453378: an omitted context admits the Body. Neither a
+// later same-tier candidate nor an unknown legacy context can displace it.
+#[test]
+fn omitted_context_and_irrelevant_unknowns_preserve_the_winner() {
+    let src = format!("{BODY_ROLES}{CONTEXT_BODY}\
+        #121=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#40));\
+        #122=IFCSHAPEREPRESENTATION(#11,$,$,(#41));\
+        #202=IFCPRODUCTDEFINITIONSHAPE($,$,(#122,#121,#120));\
+        #300=IFCWALL($,$,$,$,$,$,#202,$);");
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[600]);
+    assert_eq!(out.truncated_record_count, 0);
+}
+
+// #13169 r4899453378: the bounded context table must still replace a
+// previous definition when full. A refused new ID cannot imply admission.
+#[test]
+fn context_cap_reports_omissions_and_accepts_replacement() {
+    let mut src = format!("{BODY_ROLES}{CONTEXT_BODY}#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,$,#2,$);");
+    for id in 20_000..36_382 {
+        src.push_str(&format!("#{id}=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,$,#2,$);"));
+    }
+    src.push_str("#16393=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,$,#2,$);\
+        #10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',2,$,#2,$);\
+        #121=IFCSHAPEREPRESENTATION(#16393,'Body','MappedRepresentation',(#41));\
+        #202=IFCPRODUCTDEFINITIONSHAPE($,$,(#121));");
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let defs = scanner.process_chunk_internal(src.as_bytes(), 0, false);
+    assert_eq!(defs.truncated_record_count, 1);
+    let walls = b"#300=IFCWALL($,$,$,$,$,$,#200,$);#301=IFCWALL($,$,$,$,$,$,#202,$);";
+    let out = scanner.process_chunk_internal(walls, src.len() as u64, true);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[600, 0]);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
 // #13169 r4899171364: an excluded Body does not suppress a legacy shape.
 // Without an admitted primary the first eligible map still wins.
 #[test]

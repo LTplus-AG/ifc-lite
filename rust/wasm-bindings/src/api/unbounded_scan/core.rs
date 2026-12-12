@@ -6,7 +6,7 @@
 //! [`super::UnboundedStreamScanner`].
 
 use super::header::Phase;
-use super::parse::{close_truncated_step_string, find_byte, guid_literal_start, K_SHAPE_REP, K_SPATIAL_FIRST, K_SPATIAL_LAST};
+use super::parse::{close_truncated_step_string, find_byte, guid_literal_start, K_CONTEXT, K_SHAPE_REP, K_SPATIAL_FIRST, K_SPATIAL_LAST};
 use super::section::SectionTracker;
 use super::wire::*;
 use ifc_lite_core::parser::is_step_space;
@@ -65,6 +65,7 @@ pub(super) struct UnboundedStreamScannerCore {
     pub rel_elem_count: u32,
     pub rel_single_id: u32,
     pub rel_truncated: bool,
+    pub contexts: FxHashMap<u32, super::representation::Context>,
     pub promotions: super::promotion::Promotions,
     #[cfg(test)]
     pub promotion_visits: usize,
@@ -101,7 +102,7 @@ impl UnboundedStreamScannerCore {
             rec_str_len: 0, rec_str_start: 0, rec_str_truncated: false, rec_stream_rel: 0,
             rel_guid_boundary: None, rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0,
             rel_elem_count: 0, rel_single_id: 0, rel_truncated: false,
-            promotions: Default::default(),
+            contexts: Default::default(), promotions: Default::default(),
             #[cfg(test)]
             promotion_visits: 0,
             cur_block_active: false, cur_block_min_id: 0, cur_block_max_id: 0,
@@ -332,7 +333,7 @@ impl UnboundedStreamScannerCore {
                 self.rec_body.truncate(self.rec_str_start);
                 self.rec_body_truncated = true;
             } else {
-                if matches!(self.rec_kind, K_SPATIAL_FIRST..=K_SPATIAL_LAST | K_SHAPE_REP) {
+                if matches!(self.rec_kind, K_SPATIAL_FIRST..=K_SPATIAL_LAST | K_SHAPE_REP | K_CONTEXT) {
                     self.v_push(V_CLIPPED_STRINGS, self.rec_str_start as u32);
                 }
                 close_truncated_step_string(&mut self.rec_body, self.rec_str_start);

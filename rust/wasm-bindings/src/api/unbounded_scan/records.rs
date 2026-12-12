@@ -11,7 +11,7 @@ use super::core::{
 };
 use super::parse::{
     default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at, parse_ref_at,
-    parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_DIR,
+    parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_CONTEXT, K_DIR,
     K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
     K_SKIP_BODY, K_SPATIAL_FIRST, K_SPATIAL_LAST, K_UNIT_ASSIGN, REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP,
     REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
@@ -176,6 +176,7 @@ impl UnboundedStreamScannerCore {
                 }
                 return;
             }
+            K_CONTEXT => { self.capture_context(id, record_truncated, out); return; }
             K_SHAPE_REP => {
                 let (role, clipped) = body_shape_rep_role(body, self.v(V_CLIPPED_STRINGS), record_truncated);
                 if clipped && !record_truncated { out.truncated_record_count += 1; }

@@ -11,6 +11,56 @@ export interface RtcFrame {
 
 
 
+/** Owned columns returned by UnboundedStreamScanner.pushChunk and finish. */
+export interface UnboundedScanChunk {
+    entityCount: number;
+    oversizedIdCount: number;
+    truncatedRecordCount: number;
+    truncatedEof: boolean;
+    blockMinIds: Uint32Array;
+    blockMaxIds: Uint32Array;
+    blockStartLo: Uint32Array;
+    blockStartHi: Uint32Array;
+    blockLens: Uint32Array;
+    guidHashLo: Uint32Array;
+    guidHashHi: Uint32Array;
+    guidIds: Uint32Array;
+    propKeys: Uint32Array;
+    propVals: Uint32Array;
+    typeKeys: Uint32Array;
+    typeVals: Uint32Array;
+    voidKeys: Uint32Array;
+    voidVals: Uint32Array;
+    styleKeys: Uint32Array;
+    styleVals: Uint32Array;
+    matKeys: Uint32Array;
+    matVals: Uint32Array;
+    repMapIds: Uint32Array;
+    projectIds: Uint32Array;
+    unitAssignIds: Uint32Array;
+    prodIds: Uint32Array;
+    prodRgba8: Uint32Array;
+    prodUnresolvedParent: Uint32Array;
+    prodRepMapIds: Uint32Array;
+    prodStartLo: Uint32Array;
+    prodStartHi: Uint32Array;
+    prodLens: Uint32Array;
+    sharedPlaceIds: Uint32Array;
+    sharedPlaceParents: Uint32Array;
+    spatialNodeIds: Uint32Array;
+    aggParents: Uint32Array;
+    aggChildren: Uint32Array;
+    spatialContainIds: Uint32Array;
+    spatialContainCounts: Uint32Array;
+    prodWorldXyz: Float32Array;
+    sharedPlaceMats: Float64Array;
+    spatialNodeKinds: Uint8Array;
+    spatialNodeElevations: Float64Array;
+    spatialNodeNames: string[];
+}
+
+
+
 export class AlignmentAxisJs {
     free(): void;
     [Symbol.dispose](): void;
@@ -1847,6 +1897,22 @@ export class SymbolicText {
 }
 
 /**
+ * Stateful streaming STEP lexer & index extractor for unbounded IFC files.
+ */
+export class UnboundedStreamScanner {
+    free(): void;
+    [Symbol.dispose](): void;
+    finish(): UnboundedScanChunk;
+    constructor(start_in_data: boolean);
+    pushChunk(chunk: Uint8Array | number[], offset_lo: number, offset_hi: number): UnboundedScanChunk;
+    /**
+     * A successful seed overrides any previously scanned placement with the
+     * same ID until a later STEP definition or successful seed replaces it.
+     */
+    seedSharedPlacements(ids: Uint32Array | number[], parents: Uint32Array | number[], mats: Float64Array | number[]): void;
+}
+
+/**
  * Get WASM memory to allow JavaScript to create TypedArray views
  */
 export function get_memory(): any;
@@ -1902,6 +1968,7 @@ export interface InitOutput {
     readonly __wbg_symbolicpolyline_free: (a: number, b: number) => void;
     readonly __wbg_symbolicrepresentationcollection_free: (a: number, b: number) => void;
     readonly __wbg_symbolictext_free: (a: number, b: number) => void;
+    readonly __wbg_unboundedstreamscanner_free: (a: number, b: number) => void;
     readonly alignmentaxisjs_GlobalId: (a: number, b: number) => void;
     readonly alignmentaxisjs_Name: (a: number, b: number) => void;
     readonly alignmentaxisjs_approximate: (a: number) => number;
@@ -2128,6 +2195,10 @@ export interface InitOutput {
     readonly symbolictext_worldY: (a: number) => number;
     readonly symbolictext_x: (a: number) => number;
     readonly symbolictext_y: (a: number) => number;
+    readonly unboundedstreamscanner_finish: (a: number) => any;
+    readonly unboundedstreamscanner_new: (a: number) => number;
+    readonly unboundedstreamscanner_pushChunk: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly unboundedstreamscanner_seedSharedPlacements: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly version: (a: number) => void;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;

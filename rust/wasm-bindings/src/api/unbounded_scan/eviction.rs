@@ -1,0 +1,117 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Evict chunk-local placement data without silently losing pending promotions.
+
+use super::core::UnboundedStreamScannerCore;
+use super::wire::*;
+
+impl UnboundedStreamScannerCore {
+    #[inline(never)]
+    fn maybe_clear_table(&mut self, m: usize, v1: usize, v2: usize) {
+        let over = self.m(m).len() > 16_384
+            || (v1 != usize::MAX && self.v(v1).len() > 65_536)
+            || (v2 != usize::MAX && self.v(v2).len() > 65_536);
+        if over {
+            self.m_clear(m);
+            if v1 != usize::MAX { self.v_clear(v1); }
+            if v2 != usize::MAX { self.v_clear(v2); }
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn clear_chunk_scratch(&mut self, out: &mut ChunkOutput) {
+        self.m_clear(M_CONTAIN);
+        self.v_clear(V_PRODUCTS);
+        self.v_clear(V_CONTAIN_IDS);
+        self.evict_placement_scratch(out);
+        for (m, v1, v2) in [
+            (M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS),
+            (M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS),
+            (M_DRAWABLE_ITEMS, usize::MAX, usize::MAX),
+        ] {
+            self.maybe_clear_table(m, v1, v2);
+        }
+    }
+
+    // The transform slabs can go away before a later Body references their
+    // items. Keep only IDs, with a separate bound. Older batches that no
+    // longer fit become unknown and are reported at product resolution.
+    fn evict_non_drawable(&mut self, map: usize) {
+        const MAX_RETAINED: usize = 65_536;
+        let (live, history) = self.maps.split_at_mut(M_EVICTED_NON_DRAWABLE);
+        let ids = &mut live[map];
+        let recent = &mut history[0];
+        if ids.len() <= MAX_RETAINED {
+            if recent.len() + ids.len() > MAX_RETAINED {
+                recent.clear();
+            }
+            recent.extend(ids.keys().map(|&id| (id, 1)));
+        }
+        ids.clear();
+    }
+
+    fn evict_placement_scratch(&mut self, out: &mut ChunkOutput) {
+        let points = self.point_slab.len() > 2 * 1024 * 1024
+            || self.m(M_POINT_SPANS).len() > 32_768 || self.v(V_POINT_PAIRS).len() > 65_536;
+        let dirs = self.dir_slab.len() > 256 * 1024
+            || self.m(M_DIR_SPANS).len() > 8_192 || self.v(V_DIR_PAIRS).len() > 16_384;
+        let axes = self.m(M_AXES).len() > 16_384 || self.v(V_AXIS_QUADS).len() > 65_536;
+        // A full pending set can retain 16,384 pairs at compaction. Allow
+        // another 16,384 fresh slots before rebuilding those pairs again.
+        // put_pair reuses duplicate IDs, so each slot costs exactly two u32s.
+        let pending = self.m(M_PENDING_PLACE).len();
+        self.promotions.peak_pending = self.promotions.peak_pending.max(pending);
+        let places = self.m(M_PLACEMENTS).len() > 16_384 + self.promotions.peak_pending
+            || self.v(V_PLACE_PAIRS).len() > 65_536;
+        if !(points || dirs || axes || places) { return; }
+
+        // Both lists are bounded by the 16,384 pending IDs. A forward reference
+        // without a definition has nothing to lose and stays in the pending set.
+        let mut keep = Vec::new();
+        let mut lost = Vec::new();
+        for &id in self.m(M_PENDING_PLACE).keys() {
+            if self.is_shared_settled(id) { continue; }
+            let Some((parent, axis)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, id) else { continue; };
+            if let Some(slot) = self.m_get(M_AXES, axis) {
+                let start = slot as usize * 4;
+                let quad = &self.v(V_AXIS_QUADS)[start..start + 4];
+                if axes || (points && self.m(M_POINT_SPANS).contains_key(&quad[0]))
+                    || (dirs && quad[1..3].iter().any(|d| self.m(M_DIR_SPANS).contains_key(d)))
+                {
+                    lost.push(id);
+                    continue;
+                }
+            }
+            if places { keep.push((id, parent, axis, self.promotions.counted.contains(&id))); }
+        }
+        for id in lost {
+            self.forget_pending(id);
+            if self.record_omitted_shared_placement(id) && !self.promotions.counted.contains(&id) {
+                out.truncated_record_count += 1;
+            }
+        }
+        if places {
+            self.clear_local_placements();
+            self.promotions.peak_pending = keep.len();
+            for (id, parent, axis, counted) in keep {
+                self.store_placement(id, parent, axis, counted);
+            }
+        }
+        if axes {
+            self.evict_non_drawable(M_AXES);
+            self.v_clear(V_AXIS_QUADS);
+        }
+        if points {
+            self.point_slab.clear();
+            self.evict_non_drawable(M_POINT_SPANS);
+            self.v_clear(V_POINT_PAIRS);
+        }
+        if dirs {
+            self.dir_slab.clear();
+            self.evict_non_drawable(M_DIR_SPANS);
+            self.v_clear(V_DIR_PAIRS);
+        }
+    }
+}

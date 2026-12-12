@@ -170,30 +170,32 @@ export class ClashWorkerPool {
     this.perWorkerBvhCapBytes = Math.max(8 * MiB, Math.min(20 * MiB, perWorkerShare));
   }
 
+  private async compileWasm(signal?: AbortSignal): Promise<void> {
+    try {
+      const extrasUrl = new URL('../../../../../packages/wasm/pkg-extras/ifc-lite-extras_bg.wasm', import.meta.url);
+      const compileP = compileSharedWasmModule(extrasUrl.href);
+      this.wasmModule = signal
+        ? await new Promise<WebAssembly.Module | null>((resolve, reject) => {
+          if (signal.aborted) { reject(new DOMException('Clash run aborted', 'AbortError')); return; }
+          const onAb = () => reject(new DOMException('Clash run aborted', 'AbortError'));
+          signal.addEventListener('abort', onAb, { once: true });
+          compileP.then(
+            (m) => { signal.removeEventListener('abort', onAb); resolve(m); },
+            () => { signal.removeEventListener('abort', onAb); resolve(null); },
+          );
+        })
+        : await compileP;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      // swallow-ok: workers fall back to async init() when shared compilation is unavailable
+      this.wasmModule = null;
+    }
+  }
+
   async init(signal?: AbortSignal, opts?: { skipWasm?: boolean }): Promise<void> {
     this.skipWasm = opts?.skipWasm ?? false;
     if (signal?.aborted || this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
-    if (!this.skipWasm) {
-      try {
-        const extrasUrl = new URL('../../../../../packages/wasm/pkg-extras/ifc-lite-extras_bg.wasm', import.meta.url);
-        const compileP = compileSharedWasmModule(extrasUrl.href);
-        this.wasmModule = signal
-          ? await new Promise<WebAssembly.Module | null>((resolve, reject) => {
-            if (signal.aborted) { reject(new DOMException('Clash run aborted', 'AbortError')); return; }
-            const onAb = () => reject(new DOMException('Clash run aborted', 'AbortError'));
-            signal.addEventListener('abort', onAb, { once: true });
-            compileP.then(
-              (m) => { signal.removeEventListener('abort', onAb); resolve(m); },
-              () => { signal.removeEventListener('abort', onAb); resolve(null); },
-            );
-          })
-          : await compileP;
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') throw err;
-        // swallow-ok: workers fall back to async init() when shared compilation is unavailable
-        this.wasmModule = null;
-      }
-    }
+    if (!this.skipWasm) await this.compileWasm(signal);
     if (signal?.aborted || this.disposed) throw new DOMException('Clash run aborted', 'AbortError');
     const spawned = Array.from({ length: this.workerCount }, () => new ClashWorkerHandle());
     this.workers.push(...spawned);

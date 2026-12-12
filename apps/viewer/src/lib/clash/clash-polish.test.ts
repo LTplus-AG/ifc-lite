@@ -8,6 +8,9 @@ import {
   findDuplicates, sortClashes, summarizeClashes,
   type Clash, type ClashElement, type ClashResult, type ClashSortBy,
 } from '@ifc-lite/clash';
+import { adoptCompactMeshes, compactHydrationStats, loadCompactGeometry } from '@ifc-lite/geometry/compact';
+import { yieldToTask } from '@ifc-lite/data/yield';
+import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { seedCoincidentWalls } from '@/test/clash-run-fixture';
@@ -21,7 +24,7 @@ import { createClashFocus } from './clash-native-focus';
 import { findDuplicateCandidatesF64 } from './clash-dup-sweep';
 import { buildClashCatalog } from './clash-catalog';
 import { decodeCatalogElementGeometry } from './clash-catalog-geom';
-import { refineDuplicateCandidates, computeMeshSignature, sameShape } from './clash-duplicates-worker';
+import { prepareDuplicateSweep, refineDuplicateCandidates, computeMeshSignature, sameShape } from './clash-duplicates-worker';
 import { clashElementCache } from './element-cache';
 import { resolveClashElementOnDemand } from './clash-focus-resolve';
 import { mergeSortAsync, prepareClashPublishAsync } from './clash-publish-prep';
@@ -33,8 +36,8 @@ function makeClash(i: number, kind = i): Clash {
   const x = (i % 15) * 0.4, y = Math.floor(i / 15) * 2.5;
   return {
     id: `clash-${String(i).padStart(4, '0')}`,
-    a: { model: 'm1', key: `G-A-${i}`, ref: 100 + i * 2, tag: tags[kind % tags.length] },
-    b: { model: 'm1', key: `G-B-${i}`, ref: 101 + i * 2, tag: tags[(kind + 1) % tags.length] },
+    a: { model: 'A', key: `G-A-${i}`, ref: 1 + i * 2, tag: tags[kind % tags.length] },
+    b: { model: 'A', key: `G-B-${i}`, ref: 2 + i * 2, tag: tags[(kind + 1) % tags.length] },
     rule: kind % 3 === 0 ? 'mep-struct' : 'all-clashes', status: 'hard',
     distance: -((i % 17) * 0.01 + 0.005), distanceKind: 'mesh',
     point: [x, y, (i % 5) * 0.2], bounds: { min: [x - 0.1, y - 0.1, 0], max: [x + 0.1, y + 0.1, 0.2] },
@@ -46,7 +49,7 @@ function boxPositions(min: [number, number, number], max: [number, number, numbe
   return new Float32Array([min[0], min[1], min[2], max[0], max[1], max[2], max[0], min[1], min[2]]);
 }
 
-describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', () => {
+describe('clash worker duplicates, publish and highlightAll (#13286)', () => {
   beforeEach(() => {
     useViewerStore.getState().clearClash(); useViewerStore.getState().clearEntitySelection();
     useViewerStore.getState().clearClashExclusions(); useViewerStore.setState({ pendingColorUpdates: null });
@@ -119,14 +122,19 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     const subSync = deriveGroups({ clashGroups: null, clashGroupsKind: null }, raw, rules, 1e-160, true);
     assert.deepEqual(subPrep.clashGroups, subSync.clashGroups);
     // Store commits precomputed projection atomically when inputs match, and recomputes on stale rules/epsilon.
-    const store = useViewerStore.getState();
-    const prepMatch = await prepareClashPublishAsync(raw, store.clashExclusions, store.clashClusterEpsilon, 'severity');
-    store.setClashResult(raw, prepMatch);
-    assert.strictEqual(useViewerStore.getState().clashGroups, prepMatch.clashGroups);
-    store.setClashClusterEpsilon(3.0);
-    const stalePrep = await prepareClashPublishAsync(raw, useViewerStore.getState().clashExclusions, 1.5, 'severity');
-    useViewerStore.getState().setClashResult(raw, stalePrep);
-    assert.notStrictEqual(useViewerStore.getState().clashGroups, stalePrep.clashGroups);
+    const get = useViewerStore.getState;
+    get().setClashClusterEpsilon(1.5);
+    const prep = await prepareClashPublishAsync(raw, get().clashExclusions, 1.5, 'severity');
+    get().setClashResult(raw, prep);
+    assert.strictEqual(get().clashGroups, prep.clashGroups);
+    get().setClashClusterEpsilon(3);
+    get().setClashResult(raw, prep);
+    assert.deepEqual(get().clashGroups, deriveGroups(get(), raw, get().clashExclusions, get().clashClusterEpsilon, true).clashGroups);
+    get().setClashClusterEpsilon(1.5);
+    get().addClashExclusion(rules[0]);
+    get().setClashResult(raw, prep);
+    assert.equal(get().clashSuppressedCount, 1);
+    assert.ok(get().clashGroups?.every(g => g.members.every(c => c.id !== 'clash-0092')));
   });
 
   it('preserves large connected group metadata and cancels late merges (#13286)', async () => {
@@ -146,13 +154,17 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     }, merge.signal), { name: 'AbortError' });
   });
 
-  it('cancels a dense grid before the next outer slice (#13286)', async t => {
+  for (const queued of [false, true]) it(`cancels inside the dense grid (queued: ${queued})`, async t => {
     const controller = new AbortController();
     let reads = 0, now = 0;
     t.mock.method(performance, 'now', () => now);
     const clashes = Array.from({ length: 200 }, (_, i) => ({
       ...makeClash(i, 3), get point(): Clash['point'] {
-        if (++reads === 202) { now = 3; controller.abort(); } // after range validation, inside the dense slice
+        if (++reads === 202) {
+          now = 3;
+          if (queued) void yieldToTask().then(() => controller.abort());
+          else controller.abort();
+        }
         return [0, 0, 0];
       },
     }));
@@ -161,44 +173,47 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     assert.ok(reads < 400, 'cancel before visiting every point a second time');
   });
 
-  it('highlightAll GPU-tints clashing IDs, layers over lensAppliedColors, and strips selection (0 hydration)', () => {
-    const c0 = makeClash(0), c1 = makeClash(1);
-    const raw: ClashResult = { clashes: [c0, c1], summary: summarizeClashes([c0, c1]), rulesRun: [], settings: { tolerance: 0.002, excludeVoidsAndHosts: true } };
-    const { fromGlobalId: prevFrom, resolveGlobalIdInModel: prevResolve, lensAppliedColors: prevLens } = useViewerStore.getState();
-    const lensColor: [number, number, number, number] = [0.1, 0.8, 0.2, 1];
-    useViewerStore.setState({
-      models: new Map(),
-      lensAppliedColors: new Map([[99, lensColor], [c0.a.ref, [0, 0, 1, 1]]]),
-      fromGlobalId: (gid) => ({ modelId: 'm1', expressId: gid }),
-      resolveGlobalIdInModel: (modelId, gid) => ({ modelId, expressId: gid }),
-    });
-    try {
-      useViewerStore.getState().setClashResult(raw);
-      createClashFocus({ installClashIsolation: () => {}, installClashGhost: () => {} }).highlightAll();
-
-      const s = useViewerStore.getState();
-      const expectedIds = [c0.a.ref, c0.b.ref, c1.a.ref, c1.b.ref];
-      assert.equal(s.clashHighlightColors?.size, expectedIds.length);
-      assert.deepEqual(s.pendingColorUpdates?.get(99), lensColor);
-      for (const id of expectedIds) {
-        assert.deepEqual(s.clashHighlightColors?.get(id), CLASH_COLOR_A);
-        assert.deepEqual(s.pendingColorUpdates?.get(id), CLASH_COLOR_A);
-      }
-      // Pre-flush, post-flush, and explicit empty-map clear signal handling.
-      const preFlush = resolveClashSelectionForFrame({ selectedId: expectedIds[0], selectedIds: new Set(expectedIds) }, s.clashHighlightColors, null, s.pendingColorUpdates);
-      assert.equal(preFlush.selectedId, null);
-      assert.equal(preFlush.selectedIds.size, 0);
-      const applied = new Map(s.pendingColorUpdates!);
-      const postFlush = resolveClashSelectionForFrame({ selectedId: expectedIds[0], selectedIds: new Set(expectedIds) }, s.clashHighlightColors, applied, null);
-      assert.equal(postFlush.selectedId, null);
-      assert.equal(postFlush.selectedIds.size, 0);
-      const cleared = resolveClashSelectionForFrame({ selectedId: expectedIds[0], selectedIds: new Set(expectedIds) }, s.clashHighlightColors, applied, new Map());
-      assert.equal(cleared.selectedId, expectedIds[0]);
-      assert.equal(cleared.selectedIds.size, expectedIds.length);
-    } finally {
-      useViewerStore.setState({ fromGlobalId: prevFrom, resolveGlobalIdInModel: prevResolve, lensAppliedColors: prevLens });
+  it('highlights loaded compact walls without hydration and excludes released rows from duplicate coverage', async t => {
+    await loadCompactGeometry();
+    await seedCoincidentWalls(1, 4);
+    const { models, lensAppliedColors } = useViewerStore.getState(), meshes = models.get('A')!.geometryResult!.meshes;
+    t.after(() => useViewerStore.setState({ models: new Map(), lensAppliedColors }));
+    const records = new Uint8Array(36);
+    records[12] = records[26] = 128;
+    for (const mesh of meshes) Object.assign(mesh, { compact: { batch: 0, row: 0 } });
+    adoptCompactMeshes(meshes, [{ records, table: Uint32Array.of(0, 0, 3, 0, 3, 10, 3), indices: Uint16Array.of(0, 1, 2),
+      windows: new Float64Array(3), bounds: Float64Array.of(0, 0, 0, 0.125, 0.125, 0), cells: new Int32Array(3) }]);
+    const clashes = [makeClash(0), makeClash(1)], lens = [0.1, 0.8, 0.2, 1] as [number, number, number, number];
+    useViewerStore.setState({ lensAppliedColors: new Map([[99, lens], [1, [0, 0, 1, 1]]]) });
+    useViewerStore.getState().setClashResult({ clashes, summary: summarizeClashes(clashes), rulesRun: [], settings: { tolerance: 0.002, excludeVoidsAndHosts: true } });
+    assert.ok(meshes.every(m => m.compact));
+    const before = compactHydrationStats();
+    createClashFocus({ installClashIsolation: () => {}, installClashGhost: () => {} }).highlightAll();
+    assert.deepEqual(compactHydrationStats(), before);
+    const { clashHighlightColors: colors, pendingColorUpdates: pending } = useViewerStore.getState();
+    assert.deepEqual(colors, new Map(meshes.map(m => [m.expressId, CLASH_COLOR_A])));
+    assert.deepEqual(pending, new Map([...colors!, [99, lens]]));
+    for (const selectedId of [1, 99]) {
+      const base = { selectedId, selectedIds: new Set([1, 2, 3, 4, 99]) };
+      const kept = { selectedId: selectedId === 99 ? 99 : null, selectedIds: new Set([99]) };
+      assert.deepEqual(resolveClashSelectionForFrame(base, colors, null, pending), kept);
+      assert.deepEqual(resolveClashSelectionForFrame(base, colors, pending!, null), kept);
+      assert.deepEqual(resolveClashSelectionForFrame(base, colors, pending!, new Map()), base);
     }
+    const catalog = await buildClashCatalog();
+    releaseCpuMeshBuffers([meshes[1]]);
+    const sweep = await prepareDuplicateSweep(catalog);
+    assert.ok(sweep);
+    assert.equal(sweep.coverage.matchedA, 3);
+    assert.deepEqual(sweep.coverage.matchedElements?.map(e => e.ref), [1, 3, 4]);
+    const packed = findDuplicateCandidatesF64(sweep.exactAabbs, catalog.objectIds, 0.01, 0.001, false, 0.9, 0.99);
+    assert.deepEqual([...packed], [0, 2, 1, 0, 3, 1, 2, 3, 1]);
+    releaseCpuMeshBuffers(meshes);
+    assert.equal(await refineDuplicateCandidates(catalog, sweep.exactAabbs, packed), null);
+    assert.equal(await prepareDuplicateSweep(catalog), null);
+  });
 
+  it('resolves placed and federated meshes by published ID', () => {
     // On-demand focus: engineering Z-up -> render Y-up placement, instanced miss stays null (no flat fallback),
     // and overlapping local/global ranges resolve by published mesh ID (#13286).
     const prevPlacement = useViewerStore.getState().modelPlacement;
@@ -261,8 +276,12 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
     assert.ok(Math.abs(sig.volume - 1) < 1e-12 && sig.area === 6);
     assert.deepEqual(Array.from(objectIds), [0, 1, 1, 1]);
     const packed = findDuplicateCandidatesF64(aabbs, objectIds, 0.01, 0.001, false, 0.9, 0.99);
+    const first = meshes[0].positions;
+    let reads = 0;
+    Object.defineProperty(meshes[0], 'positions', { get() { reads++; return first; } });
     const hits = await refineDuplicateCandidates(catalog, aabbs, packed);
-    assert.deepEqual(hits.map(c => [c.b.key.split(':inst:')[1], c.severity]), [['0:0', 'major'], ['2:0', 'minor']]);
+    assert.equal(reads, 1);
+    assert.deepEqual(hits?.map(c => [c.b.key.split(':inst:')[1], c.severity]), [['0:0', 'major'], ['2:0', 'minor']]);
     const scan = new AbortController(), triples = new Uint32Array(300_000 * 3);
     for (let i = 0; i < triples.length; i += 3) triples.set([0, 1, 1], i);
     const pending = refineDuplicateCandidates(catalog, aabbs, triples, scan.signal);
@@ -273,15 +292,20 @@ describe('clash 1 GB worker dupSweep + Phase 2 publish & highlightAll polish', (
   it('falls back to main-thread detection when Worker creation is CSP-blocked and clearClash empties clashElementCache', async () => {
     const prevWorker = globalThis.Worker, prevRenderer = getGlobalRenderer();
     const mockScene = { getInstancedClashSnapshot: () => ({ templates: [], entityMap: new Map(), isSuppressed: () => false }), getAllInstancedMeshData: () => [] };
-    (globalThis as { Worker: unknown }).Worker = class BlockedWorker { constructor() { throw new DOMException('CSP blocked worker', 'SecurityError'); } };
+    let attempts = 0;
+    (globalThis as { Worker: unknown }).Worker = class BlockedWorker { constructor() { attempts++; throw new DOMException('CSP blocked worker', 'SecurityError'); } };
     setGlobalRendererRef({ current: { getScene: () => mockScene } as never });
     try {
       await seedCoincidentWalls(1);
       const det = createClashDetection({ runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation: () => {} });
-      await det.runDuplicates();
-      assert.equal(useViewerStore.getState().clashError, null); assert.equal(useViewerStore.getState().clashResult?.clashes.length, 1);
-      await det.runAll();
-      assert.equal(useViewerStore.getState().clashError, null); assert.equal(useViewerStore.getState().clashResult?.clashes.length, 1);
+      for (const scan of [det.runDuplicates, det.runAll]) {
+        useViewerStore.getState().clearClash();
+        const before = attempts;
+        await scan();
+        assert.ok(attempts > before);
+        assert.equal(useViewerStore.getState().clashError, null);
+        assert.equal(useViewerStore.getState().clashResult?.clashes.length, 1);
+      }
       assert.equal(clashElementCache.current.size, 2);
       useViewerStore.getState().clearClash(); assert.equal(clashElementCache.current.size, 0);
     } finally {

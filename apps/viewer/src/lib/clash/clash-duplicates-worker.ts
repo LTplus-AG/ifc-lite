@@ -7,6 +7,7 @@ import {
   DUPLICATES_RULE,
   type AABB, type Clash, type ClashProgress, type ClashResult, type ClashSeverity, type Vec3,
 } from '@ifc-lite/clash';
+import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { maybeYield, mergeSortAsync, summarizeAsync } from './clash-publish-prep';
 import { buildClashCatalog } from './clash-catalog';
 import {
@@ -63,6 +64,27 @@ function overlapAabb(aabbs: Float64Array, i: number, j: number): AABB {
 const minExtent = (b: AABB): number => Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
 const centerOf = (b: AABB): Vec3 => [(b.min[0] + b.max[0]) * 0.5, (b.min[1] + b.max[1]) * 0.5, (b.min[2] + b.max[2]) * 0.5];
 
+const hasReleasedPart = (catalog: ClashCatalog, i: number) => catalog.flatParts[i]?.some(p => isReleasedMesh(p.mesh));
+
+export async function prepareDuplicateSweep(catalog: ClashCatalog, signal?: AbortSignal) {
+  // CPU release can empty compact parts between catalog admission and the sweep.
+  const eligible = new Uint32Array(catalog.count);
+  const exactAabbs = new Float64Array(catalog.count * 6);
+  let count = 0, sliceStart = performance.now();
+  for (let i = 0; i < catalog.count; i += 1) {
+    if ((i & 255) === 0) sliceStart = await maybeYield(sliceStart, signal);
+    if (!hasReleasedPart(catalog, i) && computeExactElementAabb(catalog, i, exactAabbs, i * 6)) {
+      eligible[count++] = i;
+    } else exactAabbs.fill(NaN, i * 6, i * 6 + 6);
+  }
+  if (!count) return null;
+  const sharedTable: SharedCoverageTable = {
+    modelIds: catalog.modelIds, modelIdx: catalog.modelIdx, keys: catalog.keys, refs: catalog.refs,
+  };
+  const coverage = createCompactRuleCoverage(DUPLICATES_RULE.id, sharedTable, eligible.subarray(0, count), null, false, false);
+  return { exactAabbs, sharedTable, coverage };
+}
+
 export async function runDuplicatesWithWorkers(opts: {
   positionTolerance: number; exactTolerance?: number; signal?: AbortSignal; onProgress?: (p: ClashProgress) => void;
 }): Promise<WorkerClashRunOutput | null> {
@@ -72,16 +94,9 @@ export async function runDuplicatesWithWorkers(opts: {
   onProgress?.({ phase: 'broad', rule: DUPLICATES_RULE.id, done: 0, total: 0 });
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const catalog = await buildClashCatalog(signal);
-  if (catalog.count === 0) return null;
-
-  // The sweep needs exact world AABBs, not conservative catalog bounds.
-  const exactAabbs = new Float64Array(catalog.count * 6);
-  let sliceStart = performance.now();
-  for (let i = 0; i < catalog.count; i += 1) {
-    if ((i & 255) === 0) sliceStart = await maybeYield(sliceStart, signal);
-    if (!computeExactElementAabb(catalog, i, exactAabbs, i * 6)) exactAabbs.fill(NaN, i * 6, i * 6 + 6);
-  }
-
+  const sweep = await prepareDuplicateSweep(catalog, signal);
+  if (!sweep) return null;
+  const { exactAabbs, sharedTable, coverage } = sweep;
   const pool = new ClashWorkerPool(1);
   const onAbort = () => pool.dispose();
   signal?.addEventListener('abort', onAbort, { once: true });
@@ -100,18 +115,10 @@ export async function runDuplicatesWithWorkers(opts: {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
 
   const clashes = await refineDuplicateCandidates(catalog, exactAabbs, packed, signal);
-  const sharedTable: SharedCoverageTable = {
-    modelIds: catalog.modelIds, modelIdx: catalog.modelIdx, keys: catalog.keys, refs: catalog.refs,
-  };
-  const allIndices = new Uint32Array(catalog.count);
-  for (let i = 0; i < catalog.count; i++) {
-    if ((i & 4095) === 0) sliceStart = await maybeYield(sliceStart, signal);
-    allIndices[i] = i;
-  }
-
+  if (!clashes) return null;
   const result: ClashResult = {
     clashes, summary: await summarizeAsync(clashes, signal), rulesRun: [DUPLICATES_RULE],
-    ruleCoverage: [createCompactRuleCoverage(DUPLICATES_RULE.id, sharedTable, allIndices, null, false, false)],
+    ruleCoverage: [coverage],
     settings: { tolerance: positionTolerance, excludeVoidsAndHosts: true },
   };
   const buildElementTypes = createLazyElementTypesBuilder(sharedTable, catalog.tags, catalog.count);
@@ -120,10 +127,11 @@ export async function runDuplicatesWithWorkers(opts: {
 
 export async function refineDuplicateCandidates(
   catalog: ClashCatalog, exactAabbs: Float64Array, packed: Uint32Array, signal?: AbortSignal,
-): Promise<Clash[]> {
+): Promise<Clash[] | null> {
   // Each row merges one occurrence in world space. Only the sweep excludes by object ID.
   const sigCache = new Map<number, ShapeSig>();
-  const signatureOf = async (idx: number): Promise<ShapeSig> => {
+  const signatureOf = async (idx: number) => {
+    if (hasReleasedPart(catalog, idx)) return null;
     const { positions, indices } = decodeCatalogElementGeometry(catalog, idx);
     const sig = await computeMeshSignature(positions, indices, signal);
     sigCache.set(idx, sig);
@@ -142,26 +150,24 @@ export async function refineDuplicateCandidates(
       catalog.modelIds[catalog.modelIdx[j]], catalog.keys[j], catalog.localRefs[j],
     )) continue;
 
-    if (exact) exact = sameShape(sigCache.get(i) ?? await signatureOf(i), sigCache.get(j) ?? await signatureOf(j));
+    if (exact) {
+      const a = sigCache.get(i) ?? await signatureOf(i), b = sigCache.get(j) ?? await signatureOf(j);
+      if (!a || !b) return null;
+      exact = sameShape(a, b);
+    }
     const severity: ClashSeverity = exact ? 'major' : 'minor';
     const id = catalogClashPairId(DUPLICATES_RULE.id, pairKeyForCatalog(catalog, i), pairKeyForCatalog(catalog, j));
 
     const existing = seen.get(id);
-    if (existing !== undefined) {
-      if (severity === 'major' && findings[existing].severity === 'minor') {
-        const bounds = overlapAabb(exactAabbs, i, j);
-        findings[existing] = { ...findings[existing], severity, distance: -Math.max(0, minExtent(bounds)), point: centerOf(bounds), bounds };
-      }
-      continue;
-    }
-
-    seen.set(id, findings.length);
+    if (existing !== undefined && (!exact || findings[existing].severity === 'major')) continue;
     const bounds = overlapAabb(exactAabbs, i, j);
-    findings.push({
-      id, a: catalogElementRef(catalog, i), b: catalogElementRef(catalog, j),
-      rule: DUPLICATES_RULE.id, status: 'hard', distance: -Math.max(0, minExtent(bounds)),
-      distanceKind: 'estimate', point: centerOf(bounds), bounds, severity,
-    });
+    const hit = { bounds, severity, distance: -Math.max(0, minExtent(bounds)), point: centerOf(bounds) };
+    if (existing !== undefined) findings[existing] = { ...findings[existing], ...hit };
+    else {
+      seen.set(id, findings.length);
+      findings.push({ id, a: catalogElementRef(catalog, i), b: catalogElementRef(catalog, j),
+        rule: DUPLICATES_RULE.id, status: 'hard', distanceKind: 'estimate', ...hit });
+    }
   }
 
   return mergeSortAsync(findings, (x, y) => x.id < y.id ? -1 : x.id > y.id ? 1 : 0, signal);

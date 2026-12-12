@@ -76,7 +76,13 @@ function jobField(text, key) {
     const flow = key === 'needs' ? /^\[(.*)\]$/ : /^\{(.*)\}$/;
     const match = value.match(flow);
     if (!match) throw new Error(`Unsupported ${key} declaration: ${value}`);
-    return match[1].trim() ? match[1].split(',').map(field => field.trim()) : [];
+    const entries = match[1].trim() ? match[1].split(',').map(field => field.trim()) : [];
+    // Accept only complete, simple scalars. A comma inside a quoted value
+    // must not manufacture another key, as in {rust: 'true, lane: true'}.
+    if (key === 'outputs' && entries.some(entry => !/^[\w-]+:\s+(?:[\w.-]+|'[^']*'|"[^"\\]*")$/.test(entry))) {
+      throw new Error('Unsupported outputs mapping. Use one output per line.');
+    }
+    return entries;
   }
   const fields = [];
   for (const line of lines.slice(index + 1)) {

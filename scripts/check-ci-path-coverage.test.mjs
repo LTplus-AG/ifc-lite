@@ -981,6 +981,7 @@ test('#13321 the mirror and stale-base audit require exported outputs and direct
   const mixed = base.replace('if: needs', `if: ${lane} && needs`);
   for (const [workflow, reason] of [
     [mixed, /undeclared changes output lane/],
+    [mixed.replace("outputs:\n      rust: 'true'", "outputs: {rust: 'true, lane: true'}"), /Unsupported outputs/],
     [base.replace("needs.changes.outputs.rust == 'true'", lane), /undeclared changes output lane/],
     [base.replace('    needs: changes', ''), /direct dependency on changes/],
     [base.replace("      rust: 'true'", "      other: 'true'"), /undeclared changes output rust/],

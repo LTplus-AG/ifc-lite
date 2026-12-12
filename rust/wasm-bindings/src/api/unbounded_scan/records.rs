@@ -127,7 +127,6 @@ impl UnboundedStreamScannerCore {
         if !self.rec_id_has_digits || self.rec_id == 0 || self.rec_id > 0xFFFF_FFFF {
             out.oversized_id_count += 1; return;
         }
-        let before = out.truncated_record_count;
         let record_truncated = self.rec_body_truncated || self.rel_truncated || rec_bytes > u64::from(u32::MAX);
         if record_truncated { out.truncated_record_count += 1; }
         let id = self.rec_id as u32;
@@ -163,6 +162,7 @@ impl UnboundedStreamScannerCore {
             }
         }
         if self.rec_stream_rel != 0 { self.emit_streamed_rel(record_truncated, out); return; }
+        let mut counted = record_truncated;
         match self.rec_kind {
             K_POINT => { self.capture_slab(false, id); return; }
             K_DIR => { self.capture_slab(true, id); return; }
@@ -197,7 +197,7 @@ impl UnboundedStreamScannerCore {
             rk @ REL_VOIDS..=REL_INDEXED_TEXTURE_MAP => { extract_small_rel_edges(rk, id, body, record_truncated, out); return; }
             sk_raw @ K_SPATIAL_FIRST..=K_SPATIAL_LAST => {
                 let sk = sk_raw - K_SPATIAL_FIRST + 1;
-                self.emit_spatial_node(sk, id, record_truncated, out);
+                counted = self.emit_spatial_node(sk, id, record_truncated, out);
                 if sk == SPATIAL_PROJECT { return; }
             }
             K_OPENING => return,
@@ -224,7 +224,6 @@ impl UnboundedStreamScannerCore {
         let body = self.rec_body.as_slice();
         let (geometric, spatial) = geometry_flags_by_name(self.rec_type_str());
         if !geometric && !spatial { return; }
-        let counted = out.truncated_record_count != before;
         match parse_opt_ref_at(body, slot::IfcProduct::REPRESENTATION.index()) {
             RefAttr::Valid(rep_id) => {
                 let (place_id, refused) = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
@@ -261,12 +260,14 @@ impl UnboundedStreamScannerCore {
         self.wake_placements(id);
     }
 
+    /// Return whether the spatial record itself was counted. A queue refusal
+    /// can also increment the chunk total for a different placement record.
     #[inline(never)]
-    fn emit_spatial_node(&mut self, sk: u8, id: u32, record_truncated: bool, out: &mut ChunkOutput) {
+    fn emit_spatial_node(&mut self, sk: u8, id: u32, record_truncated: bool, out: &mut ChunkOutput) -> bool {
         if sk == SPATIAL_PROJECT { out.push(COL_PROJECT_IDS, id); }
         if self.spatial_nodes_emitted >= MAX_SPATIAL_NODES {
             if !record_truncated { out.truncated_record_count += 1; }
-            return;
+            return true;
         }
         self.spatial_nodes_emitted += 1;
         let body = self.rec_body.as_slice();
@@ -287,13 +288,15 @@ impl UnboundedStreamScannerCore {
         let elevation = if sk == SPATIAL_STOREY { parse_f64_at(body, 9).unwrap_or(f64::NAN) } else { f64::NAN };
         if sk != SPATIAL_PROJECT {
             if let Some(place_id) = parse_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
-                self.queue_placement(place_id, 0, out, record_truncated || name_loss);
+                let placement_counted = self.promotions.counted.contains(&place_id);
+                self.queue_placement(place_id, 0, out, placement_counted);
             }
         }
         out.push(COL_SPATIAL_NODE_IDS, id);
         out.spatial_node_kinds.push(sk);
         out.spatial_node_elevations.push(elevation);
         out.spatial_node_names.push(name);
+        record_truncated || name_loss
     }
 
     #[inline(never)]

@@ -532,6 +532,9 @@ placement, `truncatedRecordCount` reports the lost promotion. If body clipping
 already counted that placement, a failed promotion adds no further loss.
 Retries of the same omitted placement share that loss. A new STEP definition
 for the same ID gets its own loss count if promotion fails again.
+The scanner counts a spatial node and its placement separately. If it
+shortens a site's name and the full queue refuses a placement that has
+no prior loss, the count increases by two.
 Spatial nodes omitted after the summary cap do not reserve placement slots.
 Always call `scanner.free()` in a `finally` block.
 

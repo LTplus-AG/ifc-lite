@@ -2224,6 +2224,77 @@ fn clipped_placement_counts_once_when_promotion_is_refused() {
     assert_eq!(scanner.process_chunk_internal(&[], offset, true).truncated_record_count, 0);
 }
 
+// #13169 r4899964694: #10 is a defined, resolvable non-root. Only the
+// site requests its promotion. Unrelated roots stay pending on missing #50.
+fn spatial_placement_queue(clipped: bool, pending: u32) -> (UnboundedStreamScanner, u64) {
+    let padding = if clipped { " ".repeat(17_000) } else { String::new() };
+    let mut src = format!(
+        "#1=IFCCARTESIANPOINT((7.,8.,9.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);\
+         #10=IFCLOCALPLACEMENT(#9,#2){padding};"
+    );
+    for id in 20_000..20_000 + pending {
+        src.push_str(&format!("#{id}=IFCLOCALPLACEMENT($,#50);"));
+    }
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, false);
+    assert_eq!(out.truncated_record_count, u32::from(clipped));
+    assert!(out.col(COL_SHARED_PLACE_IDS).is_empty());
+    (scanner, src.len() as u64)
+}
+
+// #13169 r4899964694: the site and the refused placement are distinct.
+#[test]
+fn shortened_site_and_refused_placement_count_separately() {
+    let (mut scanner, offset) = spatial_placement_queue(false, 16_384);
+    let site = format!("#31=IFCSITE($,$,'{}',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);", "N".repeat(257));
+    let out = scanner.process_chunk_internal(site.as_bytes(), offset, false);
+    assert_eq!(out.spatial_node_names, ["N".repeat(256)]);
+    assert!(out.col(COL_SHARED_PLACE_IDS).is_empty());
+    assert_eq!(out.truncated_record_count, 2);
+    let again = b"#32=IFCSITE($,$,'Next',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);";
+    let out = scanner.process_chunk_internal(again, offset + site.len() as u64, true);
+    assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[32]);
+    assert_eq!(out.truncated_record_count, 0);
+}
+
+// #13169 r4899964694: a clean site cannot charge a clipped placement again.
+#[test]
+fn clean_sites_do_not_recount_a_clipped_placement() {
+    let (mut scanner, offset) = spatial_placement_queue(true, 16_384);
+    let sites = b"#31=IFCSITE($,$,'First',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);\
+                  #32=IFCSITE($,$,'Next',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);";
+    let out = scanner.process_chunk_internal(sites, offset, true);
+    assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[31, 32]);
+    assert!(out.col(COL_SHARED_PLACE_IDS).is_empty());
+    assert_eq!(out.truncated_record_count, 0);
+}
+
+// #13169 r4899964694: a placement loss cannot mark the site's own
+// Representation loss as counted. Name and Representation share one charge.
+#[test]
+fn placement_refusal_does_not_mask_site_representation_loss() {
+    let (mut scanner, offset) = spatial_placement_queue(false, 16_384);
+    let first = b"#31=IFCSITE($,$,'First',$,$,#10,$X,$,.ELEMENT.,$,$,$,$,$);";
+    let out = scanner.process_chunk_internal(first, offset, false);
+    assert!(out.col(COL_PROD_IDS).is_empty());
+    assert_eq!(out.truncated_record_count, 2);
+    let next = format!("#32=IFCSITE($,$,'{}',$,$,#10,$X,$,.ELEMENT.,$,$,$,$,$);", "N".repeat(257));
+    let out = scanner.process_chunk_internal(next.as_bytes(), offset + first.len() as u64, true);
+    assert_eq!(out.spatial_node_names, ["N".repeat(256)]);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
+// #13169 r4899964694: with a slot left, the site alone incurs a loss.
+#[test]
+fn shortened_site_promotes_placement_in_last_available_slot() {
+    let (mut scanner, offset) = spatial_placement_queue(false, 16_383);
+    let site = format!("#31=IFCSITE($,$,'{}',$,$,#10,$,$,.ELEMENT.,$,$,$,$,$);", "N".repeat(257));
+    let out = scanner.process_chunk_internal(site.as_bytes(), offset, true);
+    assert_eq!(out.spatial_node_names, ["N".repeat(256)]);
+    assert_eq!(out.col(COL_SHARED_PLACE_IDS), &[10]);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
 // #13169 r4898530937: compaction must preserve the counted flag on the
 // pending pair. Losing its axis later still counts the unclipped peer.
 #[test]

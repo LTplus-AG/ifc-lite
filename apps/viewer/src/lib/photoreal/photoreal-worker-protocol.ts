@@ -23,6 +23,8 @@ export interface PhotorealWorkerView {
 
 /** A camera per frame, encoded as video (#12438). */
 export interface PhotorealAnimation {
+  /** Opaque MP4 background override. Never mutates the live Render settings. */
+  background?: 'viewer' | 'sky';
   cameras: ViewerCameraSnapshot[];
   fps: number;
 }

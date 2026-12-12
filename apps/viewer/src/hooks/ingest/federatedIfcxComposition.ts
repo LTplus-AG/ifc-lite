@@ -22,6 +22,7 @@ import { ifcxLoadProgress, ifcxViewerPayload, type ViewerModelPayload } from './
 /** The data store of an IFCX (IFC5) model; a composition also keeps its layers' bytes. */
 export interface IfcxDataStore extends IfcDataStore {
   schemaVersion: 'IFC5';
+  productPaths?: ReadonlyMap<string, number>;
   /** Original buffers for re-composition when adding overlays */
   _federatedBuffers?: Array<{ buffer: ArrayBuffer; name: string }>;
 }

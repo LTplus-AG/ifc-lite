@@ -178,8 +178,13 @@ export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuff
     bounds.max = { x: 0, y: 0, z: 0 };
   }
   expandBoundsForPointClouds(bounds, pointClouds);
+  const dataStore = buildIfcxDataStore(ifcxResult, buffer);
+  // Only the small, development-only pilot needs a retained path map on single-file loads.
+  if (import.meta.env.DEV && buffer.byteLength <= 262144 && ifcxResult.pathToId?.size <= 16) {
+    Object.assign(dataStore, { productPaths: ifcxResult.pathToId });
+  }
   return {
-    dataStore: buildIfcxDataStore(ifcxResult, buffer),
+    dataStore,
     geometryResult: {
       meshes,
       pointClouds,

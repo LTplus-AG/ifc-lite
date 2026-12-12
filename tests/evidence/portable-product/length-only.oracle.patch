@@ -1,0 +1,8 @@
+diff --git a/apps/viewer/src/lib/product/session.ts b/apps/viewer/src/lib/product/session.ts
+--- a/apps/viewer/src/lib/product/session.ts
++++ b/apps/viewer/src/lib/product/session.ts
+@@ -80,3 +80,3 @@
+ export function sameStack(a: string[] | undefined, b: string[]) {
+-  return a?.length === b.length;
++  return a?.length === b.length && a.every((s, i) => s === b[i]);
+ }

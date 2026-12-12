@@ -23,6 +23,9 @@ const PropertiesPanel = lazyChunk(() =>
   Promise.all([import('./PropertiesPanel'), ensureMutationAuthoringRuntime()]).then(([m]) => ({ default: m.PropertiesPanel })),
 );
 
+const ProductEditor = import.meta.env.DEV ? lazyChunk(() =>
+  import('./ProductEditor').then(m => ({ default: m.ProductEditor }))) : null;
+
 function PropertiesEmptyChrome({ multiModel }: { multiModel: boolean }) {
   const { t } = useTranslation();
   return (
@@ -63,7 +66,10 @@ export function PropertiesPanelHost() {
   return (
     <ChunkErrorBoundary label="Properties panel">
       <Suspense fallback={<PropertiesEmptyChrome multiModel={modelsSize > 1} />}>
-        <PropertiesPanel />
+        {ProductEditor ? <div className="flex h-full flex-col">
+          <ProductEditor />
+          <div className="min-h-0 flex-1"><PropertiesPanel /></div>
+        </div> : <PropertiesPanel />}
       </Suspense>
     </ChunkErrorBoundary>
   );

@@ -13,7 +13,7 @@ export function coordinationModelAdder(): NativeModelAdder {
 }
 export interface NativeCompositionHost {
   addIfcxOverlays(files: File[], options?: IfcxOverlayAddOptions): Promise<CompositionOutcome>;
-  loadFederatedIfcx(files: File[], beforePrimaryReset?: () => void): Promise<CompositionOutcome>;
+  loadFederatedIfcx(files: File[], beforePrimaryReset?: () => void, onLoadError?: (message: string) => void, offerRetry?: boolean): Promise<CompositionOutcome>;
 }
 const compositions = new Map<symbol, NativeCompositionHost>();
 export function attachCoordinationComposition(host: NativeCompositionHost): () => void {

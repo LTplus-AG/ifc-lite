@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: MPL-2.0
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { IfcxDataStore } from '@/hooks/ingest/federatedIfcxComposition.js';
+import { useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId.js';
+import { coordinationComposition } from '@/services/coordination-loader.js';
+import { paths, type Side } from '@/lib/product/pair.js';
+import { installProductLayers, productRecovery } from '@/lib/product/install.js';
+import { files, PreviewClient, readProduct, sameStack, type Preview } from '@/lib/product/session.js';
+import { Button } from '../ui/button.js';
+import { Input } from '../ui/input.js';
+import { toast } from '../ui/toast.js';
+import { downloadBlob } from '@/lib/export/download.js';
+
+function active() {
+  const state = useViewerStore.getState();
+  if (state.models.size > 1 || state.ifcDataStore?.schemaVersion !== 'IFC5') return;
+  return state.ifcDataStore as IfcxDataStore;
+}
+function globalId(store: IfcxDataStore, side: Side) {
+  const models = useViewerStore.getState().models;
+  const local = store.productPaths?.get(paths[side]);
+  if (local !== undefined) return toGlobalIdFromModels(models, models.keys().next().value ?? 'legacy', local);
+}
+function download(text: string, name = 'silencers-edited.ifcx') {
+  downloadBlob(new Blob([text], { type: 'application/json' }), name);
+}
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+type History = { owner: IfcxDataStore; before: string[]; after: string[]; side: Side };
+const undoFor = new WeakMap<IfcxDataStore, History>();
+let transaction: symbol | undefined;
+export function ProductEditor() {
+  const store = useViewerStore((s) =>
+    s.models.size <= 1 && s.ifcDataStore?.schemaVersion === 'IFC5'
+      ? (s.ifcDataStore as IfcxDataStore)
+      : undefined,
+  );
+  const selected = useViewerStore((s) => s.selectedEntityId);
+  const loading = useViewerStore((s) => s.loading);
+  const layers = useMemo(() => store && readProduct(store), [store]);
+  const side = store && layers && (['A', 'B'] as const).find((k) => globalId(store, k) === selected);
+  const client = useMemo(() => new PreviewClient(), []);
+  const [base, setBase] = useState<Preview>();
+  const [draft, setDraft] = useState<Preview>();
+  const [value, setValue] = useState('');
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  const history = store && undoFor.get(store);
+  const [copies, setCopies] = useState<string[]>([]);
+  const [retry, setRetry] = useState(0);
+  const generation = useRef(0);
+  // Each visit needs its own validation, even if we return to A while B is pending.
+  const visit = useMemo(() => ({ store, side, loading, busy, retry }), [store, side, loading, busy, retry]);
+  const [validated, setValidated] = useState<typeof visit>();
+  useEffect(() => {
+    const id = ++generation.current;
+    if (!layers || !store || !side || loading || busy) return;
+    let disposed = false;
+    client.request(layers, side).then(
+      (result) => {
+        if (disposed || id !== generation.current) return;
+        setDraft(undefined);
+        setProblem('');
+        setValidated(visit);
+        setBase(result);
+        setValue(String(result.count ?? 4));
+      },
+      (e) => {
+        if (!disposed && id === generation.current) {
+          setValidated(undefined);
+          setBase(undefined);
+          setProblem(message(e));
+        }
+      },
+    );
+    return () => {
+      disposed = true;
+      client.stop();
+    };
+  }, [client, layers, store, side, loading, busy, visit]);
+  const recovery = copies.length ? (
+    <div className="p-3 text-xs" role="alert">
+      Edit interrupted. Keep a copy of the previous product.
+      {copies.map((copy, i) => (
+        <div key={i}>
+          <Button size="sm" variant="outline" onClick={() => download(copy, `silencers-recovery-${i + 1}.ifcx`)}>
+            Download previous product file {i + 1}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setCopies((all) => all.filter((c) => c !== copy))}>
+            Discard copy {i + 1}
+          </Button>
+        </div>
+      ))}
+    </div>
+  ) : null;
+  if (!store || !layers || !side || loading || busy) return recovery;
+  const authorized = validated === visit;
+  const current = () =>
+    active() === store &&
+    useViewerStore.getState().selectedEntityId === selected &&
+    sameStack(readProduct(store), layers);
+  const undo = history?.owner === store && sameStack(layers, history.after) ? history : undefined;
+  function change(text: string) {
+    if (!side || !layers || !base || !authorized) return;
+    const id = ++generation.current;
+    setValue(text);
+    setDraft(undefined);
+    setProblem('');
+    if (!/^([1-9]|1[0-9]|20)$/.test(text)) {
+      setProblem('Enter a whole number from 1 to 20.');
+      return;
+    }
+    if (Number(text) === (base.count ?? 4)) return;
+    client.request(layers, side, Number(text)).then(
+      (result) => {
+        if (generation.current === id && current()) setDraft(result);
+      },
+      (e) => {
+        if (generation.current === id)
+          setProblem(
+            message(e).includes('gapOpen') ? 'The splitters block airflow. Reduce the count.' : message(e),
+          );
+      },
+    );
+  }
+  async function install(revert: boolean) {
+    if (!store || !side || !layers || !authorized || !base || transaction || !current()) return;
+    const target = revert ? undo?.before : draft?.delta && [...layers, draft.delta];
+    if (!target) return;
+    const token = Symbol();
+    let entered = false;
+    const guard = () => {
+      if (transaction !== token || !current()) throw new Error('Selection or model changed');
+      entered = true;
+    };
+    const view = useViewerStore.getState().cameraCallbacks.getViewpoint?.();
+    const restoreView = (owner: IfcxDataStore, focus: Side) => {
+      const state = useViewerStore.getState();
+      try {
+        state.showWorkspacePanel('properties');
+        state.setSelectedEntityId(globalId(owner, focus) ?? null);
+        if (view) state.cameraCallbacks.applyViewpoint?.(view, false);
+      } catch (error) {
+        toast.error('Product loaded, but view restoration failed: ' + message(error));
+      }
+    };
+    transaction = token;
+    setValidated(undefined);
+    setDraft(undefined);
+    setBusy(true);
+    try {
+      const outcome = await installProductLayers(coordinationComposition(), target, revert, guard);
+      const owner = active();
+      if (transaction !== token || outcome !== 'loaded' || !owner || !sameStack(readProduct(owner), target))
+        throw new Error('Installation failed');
+      if (!revert) undoFor.set(owner, { owner, before: layers, after: target, side });
+      restoreView(owner, revert && undo ? undo.side : side);
+    } catch (error) {
+      const action = productRecovery(
+        entered && transaction === token,
+        active() === store && sameStack(readProduct(store), layers),
+      );
+      const retain = () => setCopies((all) => all.includes(base.committed) ? all : [...all, base.committed]);
+      if (action === 'restore') {
+        try {
+          const outcome = await coordinationComposition().loadFederatedIfcx(
+            files(layers),
+            () => {
+              const now = useViewerStore.getState();
+              if (transaction !== token || now.ifcDataStore || now.models.size) throw new Error('Another model is open');
+            },
+            undefined,
+            false,
+          );
+          const owner = active();
+          if (transaction !== token || outcome !== 'loaded' || !owner || !sameStack(readProduct(owner), layers))
+            throw new Error('Restore failed');
+          if (undo) undoFor.set(owner, { ...undo, owner });
+          restoreView(owner, side);
+        } catch (restoreError) {
+          console.warn('Product restore failed', restoreError);
+          retain();
+        }
+      } else if (action === 'retain') retain();
+      toast.error('Product edit refused: ' + message(error));
+      setProblem(message(error));
+    } finally {
+      if (transaction === token) transaction = undefined;
+      setBusy(false);
+    }
+  }
+  const shown = draft ?? (value === String(base?.count ?? 4) ? base : undefined);
+  const d = shown?.presentation.derived;
+  return (
+    <section className="border-b p-3 text-xs space-y-2" aria-label="Product editor">
+      {recovery}
+      <div className="flex justify-between">
+        <b>Silencer {side}</b>
+        <span>Occurrence · local study</span>
+      </div>
+      {base && authorized && (
+        <>
+          <div>800 × 600 × 1,200 mm · shared type</div>
+          {layers.length > 1 && <p>Local edits · download a copy to keep them.</p>}
+          <label>
+            Splitters{' '}
+            <Input
+              className="border rounded w-16 bg-background p-1"
+              type="number"
+              min="1"
+              max="20"
+              value={value}
+              onChange={(e) => change(e.target.value)}
+            />{' '}
+            {base.count === undefined ? 'Default' : 'Own value'}
+          </label>
+          {shown && d && (
+            <>
+              <svg role="img" aria-label="Inlet preview" viewBox="-425 -325 850 650" className="h-24 w-full">
+                <rect
+                  x="-412.5"
+                  y="-312.5"
+                  width="825"
+                  height="625"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="25"
+                />
+                {shown.presentation.records.representations.Body.flatMap((r) =>
+                  r.block
+                    ? [
+                        <rect
+                          key={r.block.y[0]}
+                          x={1000 * r.block.y[0]}
+                          y="-300"
+                          width={1000 * (r.block.y[1] - r.block.y[0])}
+                          height="600"
+                          className="fill-primary"
+                        />,
+                      ]
+                    : [],
+                )}
+              </svg>
+              <div>
+                {d.articleNumber}
+                <br />
+                {(d.gap * 1000).toFixed(1)} mm gap · {d.mass.toFixed(2)} kg
+              </div>
+              {shown.presentation.checks.gapInRange === 'fail' && (
+                <output>Warning · Gap outside the acoustic data range.</output>
+              )}
+            </>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={!draft} onClick={() => void install(false)}>
+              Apply
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => change(String(base.count ?? 4))}>Cancel</Button>
+            <Button size="sm" variant="outline" disabled={!undo} onClick={() => void install(true)}>
+              Undo edit
+            </Button>
+            <Button size="sm" variant="outline"
+              onClick={() => {
+                if (current()) download(base.committed);
+              }}
+            >
+              Save committed IFCX
+            </Button>
+          </div>
+        </>
+      )}
+      {problem && <p role="alert">{problem}</p>}
+      {problem && !authorized && (
+        <Button size="sm" onClick={() => setRetry((n) => n + 1)}>Retry evaluation</Button>
+      )}
+    </section>
+  );
+}

@@ -4,6 +4,7 @@ import { uuidV5 } from '@ifc-lite/encoding';
 import { ATTR, type ComposedNode } from '../types.js';
 import { CarrierError, PARAM_BAKED, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalBytes, jcsCanonicalString } from './jcs.js';
+import { PRESENTATION } from './evaluated-meshes.js';
 import { IDENTITY_NAMESPACE } from './generated-use.js';
 
 // Keep provenance private and scoped to the lifetime of the composed node.
@@ -12,23 +13,25 @@ export const missingReferences = new WeakSet<ComposedNode>();
 interface Opinions {
   keys: Set<string>;
   inherits: Record<string, string>;
-  masked?: Set<string>;
 }
 const own = new WeakMap<object, Opinions>();
+const maskedInputs = new WeakMap<ComposedNode, Set<string>>();
 export function rememberOwn(node: object, pre: {
   attributes: Record<string, unknown>;
   inherits: Record<string, string | null>;
 }) {
   const edges = Object.entries(pre.inherits).filter((e): e is [string, string] => !!e[1]);
-  const masks = Object.keys(pre.attributes).filter(key => resolved.test(key) && pre.attributes[key] === null);
-  if (!edges.length && !masks.length) return;
+  if (!edges.length) return;
   own.set(node, {
     keys: new Set(Object.keys(pre.attributes)),
     inherits: Object.fromEntries(edges),
-    masked: masks.length ? new Set(masks) : undefined,
   });
 }
-export function transferOwn(source: object, target: ComposedNode) {
+export function transferOwn(source: object, target: ComposedNode, removed?: Set<string>) {
+  if (removed) {
+    const masks = [...removed].filter(key => resolved.test(key));
+    if (masks.length) maskedInputs.set(target, new Set(masks));
+  }
   const opinions = own.get(source);
   if (opinions) own.set(target, opinions);
 }
@@ -37,7 +40,7 @@ const MAX_CARRIER_WORK = 65_536;
 const resolved = /^ifcxparam::(?:ref$|row$|catalog$|(?:value|slot|bind)::)/;
 export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedNode>) {
   const keys = own.get(node)?.keys;
-  const masked = own.get(node)?.masked?.values().next().value;
+  const masked = maskedInputs.get(node)?.values().next().value;
   if (masked) throw new CarrierError('nullValue', masked);
   if (!node.inherits) return { attributes: node.attributes };
   let type: ComposedNode | undefined;
@@ -67,10 +70,12 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
         type = parent;
       }
       if (!parent || missingReferences.has(parent)) throw new CarrierError('unverified', path);
-      // A stronger authored value can restore an input removed by a template.
-      for (const key of own.get(parent)?.masked ?? []) {
+      // A truncated composition may have missed an inherited removal too.
+      for (const key of maskedInputs.get(parent) ?? []) {
         if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
-        if (!node.attributes.has(key)) throw new CarrierError('nullValue', key);
+        if (!current.attributes.has(key) && !maskedInputs.get(current)?.has(key)) {
+          throw new CarrierError('unverified', current.path);
+        }
       }
       stack.push({ current: parent, leaving: false });
       for (const key of parent.attributes.keys()) {
@@ -79,7 +84,7 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
         // Federated composition may stop at its depth limit, then finish
         // the parent in a later pass without updating its earlier consumer.
         if (!current.attributes.has(key)) {
-          if (own.get(current)?.masked?.has(key)) continue;
+          if (maskedInputs.get(current)?.has(key)) continue;
           throw new CarrierError('unverified', current.path);
         }
         if (supplied.has(key)) throw new CarrierError('inheritsConflict', key);
@@ -201,6 +206,8 @@ function hasIndexedFaces(value: unknown): boolean {
   return remaining === 0;
 }
 
+const renderedAttributes = [ATTR.MESH, ...PRESENTATION];
+
 export function bakeVerifier() {
   const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity> & { hasFaces: boolean }>();
   return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: BakeProfile): BakeCheck => {
@@ -213,7 +220,7 @@ export function bakeVerifier() {
     if (!outputs) throw new CarrierError('outputDigest', node.path);
     checkOutputEdges(node, outputs, legacy);
     let missingGeometry = false;
-    let inheritedMesh = false;
+    let inheritedOutput = false;
     for (const [name, expected] of Object.entries(outputs)) {
       const child = node.children.get(name);
       if (!child || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected) {
@@ -233,16 +240,17 @@ export function bakeVerifier() {
         };
         cache.set(child, identity);
       }
-      // The pin covers the authored template path, not the mesh at that
-      // path. Keep checking all digests before reporting incomplete proof.
-      if (child.inherits && child.attributes.has(ATTR.MESH) && !own.get(child)?.keys.has(ATTR.MESH)) {
-        inheritedMesh = true;
+      // A template path does not pin the values it contributes to extraction.
+      // Check all digests before reporting incomplete verification.
+      const keys = own.get(child)?.keys;
+      if (child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key))) {
+        inheritedOutput = true;
       }
       if (!identity.hasFaces) missingGeometry = true;
       if (identity.digest !== expected || identity.path !== child.path)
         throw new CarrierError('outputDigest', name);
     }
-    if (inheritedMesh) throw new CarrierError('unverified', node.path);
+    if (inheritedOutput) throw new CarrierError('unverified', node.path);
     if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
       return { stale: 'dependencies', unverified: false };
     const changed = missingGeometry || !matchesProfile(Object.keys(outputs), profile);

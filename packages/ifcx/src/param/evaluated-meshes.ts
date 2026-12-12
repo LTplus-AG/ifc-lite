@@ -6,7 +6,7 @@ import { ATTR, type ComposedNode } from '../types.js';
 import type { EvaluatedScene, EvaluationMesh, EvaluationResult } from './evaluator.js';
 import { PARAM_BAKED, paramRecord } from './inputs-hash.js';
 
-const PRESENTATION = [ATTR.TRANSFORM, ATTR.VISIBILITY, ATTR.DIFFUSE_COLOR, ATTR.OPACITY];
+export const PRESENTATION = [ATTR.TRANSFORM, ATTR.VISIBILITY, ATTR.DIFFUSE_COLOR, ATTR.OPACITY];
 
 // The profile identifies representation families. The evaluation's records
 // identify individual children within them (ifcx-param, Material partition).

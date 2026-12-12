@@ -353,10 +353,13 @@ function composeNode(
   };
 
   if (pre) {
-    transferOwn(pre, node);
+    let removedAttributes: Set<string> | undefined;
     // Copy attributes (null removal masks resolved here — never emitted)
     for (const [key, value] of Object.entries(pre.attributes)) {
-      if (value === null) continue;
+      if (value === null) {
+        (removedAttributes ??= new Set()).add(key);
+        continue;
+      }
       node.attributes.set(key, value);
 
       // Track source
@@ -371,6 +374,8 @@ function composeNode(
         }
       }
     }
+
+    transferOwn(pre, node, removedAttributes);
 
     // Resolve and add children
     for (const [name, childPath] of Object.entries(pre.children)) {

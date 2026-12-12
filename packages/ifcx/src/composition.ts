@@ -17,6 +17,7 @@ interface PreComposedNode {
   path: string;
   children: Record<string, string | null>;
   removedChildren?: Set<string>;
+  removedAttributes?: Set<string>;
   inherits: Record<string, string | null>;
   attributes: Record<string, unknown>;
 }
@@ -148,13 +149,20 @@ function composeNode(
   for (const inheritPath of Object.values(links.inherits ?? {})) {
     if (inheritPath) {
       const inherited = composeNode(inheritPath, preComposed, composed, new Set(visited));
-      // Copy inherited attributes (can be overridden)
+      // Composed maps omit removals. Carry them across templates so a later
+      // inherit can mask an earlier value and a stronger value can restore it.
+      const parent = preComposed.get(inheritPath);
+      if (parent?.removedAttributes) {
+        for (const key of parent.removedAttributes) {
+          node.attributes.delete(key);
+          (pre.removedAttributes ??= new Set()).add(key);
+        }
+      }
       for (const [key, value] of inherited.attributes) {
+        pre.removedAttributes?.delete(key);
         node.attributes.set(key, value);
       }
-      // A composed map omits removals. Carry them through templates so a
-      // stronger mask also cancels children supplied by earlier inherits.
-      const removed = preComposed.get(inheritPath)?.removedChildren;
+      const removed = parent?.removedChildren;
       if (removed) {
         for (const key of removed) {
           node.children.delete(key);
@@ -173,8 +181,10 @@ function composeNode(
   // appear in composed output.
   for (const [key, value] of Object.entries(pre.attributes)) {
     if (value === null) {
+      (pre.removedAttributes ??= new Set()).add(key);
       node.attributes.delete(key);
     } else {
+      pre.removedAttributes?.delete(key);
       node.attributes.set(key, value);
     }
   }
@@ -192,7 +202,7 @@ function composeNode(
     }
   }
 
-  transferOwn(pre, node);
+  transferOwn(pre, node, pre.removedAttributes);
   Object.assign(node, links);
 
   composed.set(path, node);

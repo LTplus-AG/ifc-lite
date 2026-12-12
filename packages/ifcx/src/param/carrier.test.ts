@@ -1017,3 +1017,56 @@ it('#13344 a missing output map differs from a valid empty conditional bake', as
     assert.deepEqual(s.diagnostics.map(d => d.code), missing ? ['outputDigest', 'outputDigest'] : []);
   }
 });
+
+it('#13344 a stronger sibling mask removes a weaker type input before dispatch in both readers', async () => {
+  for (const mode of ['direct', 'nested', 'restored']) {
+    const s = sample();
+    s.nodes[2].attributes![key] = 5;
+    s.nodes.push({ path: 'mask', attributes: { [key]: null } },
+      { path: 'wrapped', inherits: { template: 'mask' } });
+    s.occurrence.inherits = mode === 'restored' ? { template: 'wrapped', blockType: 'type' }
+      : { blockType: 'type', template: mode === 'nested' ? 'wrapped' : 'mask' };
+    const requests: string[] = [];
+    s.options.evaluator = { evaluate: async request => {
+      requests.push(request.valuesJson);
+      return { status: 'pending', message: 'requested' };
+    } };
+    const buffer = file(s.nodes);
+    for (const model of [await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'mask.ifcx', buffer }], s.options)]) {
+      assert.equal(model.meshes.length, 1);
+    }
+    assert.deepEqual(requests, mode === 'restored' ? Array(2).fill('{"n":5}') : [], mode);
+    if (mode !== 'restored') assert.deepEqual(s.diagnostics.map(d => d.code), ['nullValue', 'nullValue']);
+  }
+});
+
+it('#13344 a mesh digest cannot certify an inherited transform after a template edit', async () => {
+  const transform = (x: number) => ({ transform: [
+    [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [x, 0, 0, 1],
+  ] });
+  for (const local of [false, true]) {
+    const s = sample();
+    const inherits = { placement: 'template' };
+    const payload = { 'usd::usdgeom::mesh': { faceVertexIndices: mesh.faceVertexIndices, points: mesh.points },
+      ...(local ? { 'usd::xformop': transform(2) } : {}) };
+    const digest = hash(JSON.stringify({ attributes: payload, inherits }));
+    const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + digest);
+    s.nodes.pop();
+    s.nodes.push({ path: id, inherits, attributes: { ...payload, 'ifcxparam::baked': { outputDigest: digest } } },
+      { path: 'template', attributes: { 'usd::xformop': transform(1) } });
+    s.occurrence.children = { Body: id };
+    s.stamp.outputDigest.Body = digest;
+    const change = { path: 'template', attributes: { 'usd::xformop': transform(7) } };
+    const models = [
+      await parseIfcx(file([...s.nodes, change]), s.options),
+      await parseFederatedIfcx([{ name: 'base.ifcx', buffer: file(s.nodes) },
+        { name: 'change.ifcx', buffer: file([change]) }], s.options),
+    ];
+    for (const model of models) {
+      assert.deepEqual(model.meshes.map(m => Math.max(...m.positions)), [local ? 3 : 8]);
+    }
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), local ? [] : Array(2).fill(['pending', 'unverified']));
+    assert.equal(s.calls(), 0);
+  }
+});

@@ -466,8 +466,9 @@ input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the
 occurrence’s geometry, including meshes nested below a listed output, produce
 an `outputDigest` diagnostic. This includes a mesh on the occurrence itself.
-If a baked child inherits its mesh, the digest covers the template reference
-but cannot verify the inherited vertices. The reader reports pending with
+A baked child's digest covers its authored template reference. If the template
+supplies the mesh, transform, visibility, diffuse color or opacity, the digest
+cannot verify those inherited values. The reader reports pending with
 code `unverified` and keeps the stored geometry without evaluation.
 A child IfcProduct owns its own geometry. A representation entity remains
 part of its owner's geometry. Stamps without a language still undergo output

@@ -10,7 +10,7 @@
 import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
 import { rememberOwn, transferOwn, missingReferences } from './param/carrier.js';
-import { resolveInheritedPaths } from './path-resolver.js';
+import { resolveCompositionPaths } from './path-resolver.js';
 import { inheritsField } from './definitions.js';
 
 interface PreComposedNode {
@@ -48,7 +48,7 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
     preComposed.set(path, pre);
   }
 
-  resolveInheritedPaths(preComposed);
+  resolveCompositionPaths(preComposed);
 
   // Phase 3: Resolve inherits and build tree
   const composed = new Map<string, ComposedNode>();

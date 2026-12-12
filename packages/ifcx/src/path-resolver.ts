@@ -231,21 +231,23 @@ interface ChildSource {
 
 // Resolve before composition mutates the merged nodes. A local child (including
 // a null mask) wins, then the last-listed template with an opinion on the name.
-export function resolveInheritedPaths(nodes: ReadonlyMap<string, ChildSource>) {
+export function resolveCompositionPaths(nodes: ReadonlyMap<string, ChildSource>) {
   const cache = new Map<string, string | null>();
-  const updates: Array<[ChildSource, string, string]> = [];
+  const updates: Array<[Record<string, string | null>, string, string]> = [];
   for (const node of nodes.values()) {
-    for (const [edge, target] of Object.entries(node.inherits)) {
-      if (typeof target !== 'string' || !target.includes('/') || nodes.has(target)) continue;
-      if (!cache.has(target)) cache.set(target, inheritedTarget(nodes, target));
-      const id = cache.get(target);
-      if (id) updates.push([node, edge, id]);
+    for (const links of [node.inherits, node.children]) {
+      for (const [edge, target] of Object.entries(links)) {
+        if (typeof target !== 'string' || !target.includes('/') || nodes.has(target)) continue;
+        if (!cache.has(target)) cache.set(target, compositionTarget(nodes, target));
+        const id = cache.get(target);
+        if (id) updates.push([links, edge, id]);
+      }
     }
   }
-  for (const [node, edge, id] of updates) node.inherits[edge] = id;
+  for (const [links, edge, id] of updates) links[edge] = id;
 }
 
-function inheritedTarget(nodes: ReadonlyMap<string, ChildSource>, target: string) {
+function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: string) {
   let remaining = 65_536;
   const active = new Set<string>();
   function resolve(path: string, depth: number): string | null {

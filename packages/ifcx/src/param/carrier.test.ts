@@ -907,3 +907,32 @@ it('#13344 hierarchical type edges resolve intermediate and final child referenc
     if (cycle) assert.deepEqual(s.diagnostics.map(d => d.code), ['invalidTypeEdge', 'invalidTypeEdge']);
   }
 });
+
+it('#13344 hierarchical Body edges verify and refresh the addressed bake in both readers', async () => {
+  for (const mode of ['current', 'stale', 'altered', 'masked']) {
+    const s = sample();
+    s.occurrence.children = { Body: 'root/body' };
+    s.nodes.push({ path: 'root', children: { body: path } });
+    if (mode === 'masked') s.nodes.push({ path: 'root', children: { body: null } });
+    if (mode !== 'current') s.nodes[2].attributes![key] = 5;
+    if (mode === 'altered') s.body.attributes['usd::usdgeom::mesh'].points[1][0] = 3;
+    const requests: string[] = [];
+    s.options.evaluator = { evaluate: async request => {
+      requests.push(request.valuesJson);
+      return { status: 'ok', sourceHash: hash('changed'), records: {}, meshes: [{
+        name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+      }] };
+    } };
+    const buffer = file(s.nodes);
+    for (const model of [await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'address.ifcx', buffer }], s.options)]) {
+      const item = model.meshes.filter(m => m.expressId === model.pathToId.get('item'));
+      assert.deepEqual(item.map(m => Math.max(...m.positions)),
+        mode === 'masked' ? [] : [mode === 'stale' ? 2 : mode === 'altered' ? 3 : 1], mode);
+    }
+    assert.deepEqual(requests, mode === 'stale' ? ['{"n":5}', '{"n":5}'] : []);
+    assert.deepEqual(s.diagnostics.map(d => d.code),
+      mode === 'altered' || mode === 'masked' ? ['outputDigest', 'outputDigest'] : []);
+  }
+});

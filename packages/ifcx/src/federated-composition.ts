@@ -15,7 +15,7 @@
  */
 
 import { type IfcxLayer, LayerStack } from './layer-stack.js';
-import { PathIndex, resolveInheritedPaths } from './path-resolver.js';
+import { PathIndex, resolveCompositionPaths } from './path-resolver.js';
 import { applyTombstones } from './tombstones.js';
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
@@ -91,7 +91,7 @@ export function composeFederated(
   onProgress?.('inheritance', 0);
 
   // Phase 2: Resolve inheritance
-  resolveInheritedPaths(preComposed);
+  resolveCompositionPaths(preComposed);
   let inheritanceResolutions = 0;
   let crossLayerReferences = 0;
   const visited = new Set<string>();
@@ -117,7 +117,7 @@ export function composeFederated(
 
   for (const [path] of preComposed) {
     if (!composed.has(path)) {
-      composeNode(path, preComposed, composed, new Set(), layers, pathIndex);
+      composeNode(path, preComposed, composed, new Set(), layers);
     }
   }
 
@@ -325,8 +325,7 @@ function composeNode(
   preComposed: Map<string, PreComposedNode>,
   composed: Map<string, ComposedNodeWithSources>,
   visiting: Set<string>,
-  layers: IfcxLayer[],
-  pathIndex: PathIndex
+  layers: IfcxLayer[]
 ): ComposedNodeWithSources {
   // Already composed?
   const existing = composed.get(path);
@@ -377,11 +376,8 @@ function composeNode(
     for (const [name, childPath] of Object.entries(pre.children)) {
       if (!childPath) continue;
 
-      // Child path might be hierarchical (uuid/ChildName) - resolve via pathIndex
-      const resolvedChildPath = pathIndex.resolvePath(childPath) || childPath;
-      const childPre = preComposed.get(resolvedChildPath);
-      if (childPre) {
-        const child = composeNode(resolvedChildPath, preComposed, composed, visiting, layers, pathIndex);
+      if (preComposed.has(childPath)) {
+        const child = composeNode(childPath, preComposed, composed, visiting, layers);
         node.children.set(name, child);
       }
     }

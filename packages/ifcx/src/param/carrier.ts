@@ -203,6 +203,7 @@ export function bakeVerifier() {
     if (!outputs) throw new CarrierError('outputDigest', node.path);
     checkOutputEdges(node, outputs, legacy);
     let missingGeometry = false;
+    let inheritedMesh = false;
     for (const [name, expected] of Object.entries(outputs)) {
       const child = node.children.get(name);
       if (!child || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected) {
@@ -222,10 +223,16 @@ export function bakeVerifier() {
         };
         cache.set(child, identity);
       }
+      // The pin covers the authored template path, not the mesh at that
+      // path. Keep checking all digests before reporting incomplete proof.
+      if (child.inherits && child.attributes.has(ATTR.MESH) && !own.get(child)?.keys.has(ATTR.MESH)) {
+        inheritedMesh = true;
+      }
       if (!identity.hasFaces) missingGeometry = true;
       if (identity.digest !== expected || identity.path !== child.path)
         throw new CarrierError('outputDigest', name);
     }
+    if (inheritedMesh) throw new CarrierError('unverified', node.path);
     if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
       return { stale: 'dependencies', unverified: false };
     const changed = missingGeometry || !matchesProfile(Object.keys(outputs), profile);

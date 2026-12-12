@@ -99,3 +99,22 @@ describe('inherits precedence agrees across composers', () => {
     assert.strictEqual(federated.get('child')?.attributes.get('test::value'), 'own');
   });
 });
+
+it('#13344 a later template child mask differs from no opinion for both direct and hierarchical reads', () => {
+  for (const mode of ['absent', 'removed', 'restored']) {
+    const nodes: IfcxNode[] = [
+      { path: 'lookup', children: { result: 'group/Body' } },
+      { path: 'group', inherits: { first: 'A', second: 'B' },
+        children: mode === 'restored' ? { Body: 'own' } : {} },
+      { path: 'A', children: { Body: 'mesh' } },
+      { path: 'B', inherits: { nested: 'template' } },
+      { path: 'template', children: mode === 'absent' ? {} : { Body: null } },
+      { path: 'mesh' }, { path: 'own' },
+    ];
+    const expected = mode === 'removed' ? undefined : mode === 'restored' ? 'own' : 'mesh';
+    for (const composed of [composeIfcx(makeFile(nodes)), composeWithFederated(nodes)]) {
+      assert.strictEqual(composed.get('group')!.children.get('Body')?.path, expected, mode);
+      assert.strictEqual(composed.get('lookup')!.children.get('result')?.path, expected, mode);
+    }
+  }
+});

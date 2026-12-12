@@ -16,6 +16,7 @@ import { inheritsField } from './definitions.js';
 interface PreComposedNode {
   path: string;
   children: Record<string, string | null>;
+  removedChildren?: Set<string>;
   inherits: Record<string, string | null>;
   attributes: Record<string, unknown>;
 }
@@ -151,8 +152,17 @@ function composeNode(
       for (const [key, value] of inherited.attributes) {
         node.attributes.set(key, value);
       }
-      // Copy inherited children
+      // A composed map omits removals. Carry them through templates so a
+      // stronger mask also cancels children supplied by earlier inherits.
+      const removed = preComposed.get(inheritPath)?.removedChildren;
+      if (removed) {
+        for (const key of removed) {
+          node.children.delete(key);
+          (pre.removedChildren ??= new Set()).add(key);
+        }
+      }
       for (const [key, child] of inherited.children) {
+        pre.removedChildren?.delete(key);
         node.children.set(key, child);
       }
     }
@@ -172,9 +182,11 @@ function composeNode(
   // Resolve children. A null opinion is a removal mask: it deletes the
   // (possibly inherited) child and never appears in composed output.
   for (const [name, childPath] of Object.entries(pre.children)) {
-    if (childPath === null) {
+    if (childPath === null || (typeof childPath === 'string' && childPath.includes('/') && !preComposed.has(childPath))) {
+      (pre.removedChildren ??= new Set()).add(name);
       node.children.delete(name);
     } else if (childPath) {
+      pre.removedChildren?.delete(name);
       const child = composeNode(childPath, preComposed, composed, new Set(visited));
       node.children.set(name, child);
     }

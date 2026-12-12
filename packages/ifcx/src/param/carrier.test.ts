@@ -936,3 +936,30 @@ it('#13344 hierarchical Body edges verify and refresh the addressed bake in both
       mode === 'altered' || mode === 'masked' ? ['outputDigest', 'outputDigest'] : []);
   }
 });
+
+it('#13344 the authored bake digest cannot verify a mesh supplied by a mutable template', async () => {
+  const s = sample();
+  const inherits = { geometry: 'template' };
+  const digest = hash(JSON.stringify({ attributes: {}, inherits }));
+  const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + digest);
+  s.nodes.pop();
+  s.nodes.push({ path: id, inherits, attributes: { 'ifcxparam::baked': { outputDigest: digest } } },
+    { path: 'template', attributes });
+  s.occurrence.children = { Body: id };
+  s.stamp.outputDigest.Body = digest;
+  const base = file(s.nodes);
+  const altered = structuredClone(mesh);
+  altered.points[1][0] = 3;
+  const change = { path: 'template', attributes: { 'usd::usdgeom::mesh': altered } };
+  const models = [
+    await parseIfcx(file([...s.nodes, change]), s.options),
+    await parseFederatedIfcx([{ name: 'base.ifcx', buffer: base },
+      { name: 'change.ifcx', buffer: file([change]) }], s.options),
+  ];
+  for (const model of models) {
+    const item = model.meshes.filter(m => m.expressId === model.pathToId.get('item'));
+    assert.deepEqual(item.map(m => Math.max(...m.positions)), [3]);
+  }
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['pending', 'unverified']));
+  assert.equal(s.calls(), 0);
+});

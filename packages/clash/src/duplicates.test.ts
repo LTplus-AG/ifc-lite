@@ -964,20 +964,34 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
           const baseline = findDuplicates([whole, copy]).clashes;
           // 8 - 1 for a cavity, 8 + 1 for equal winding. Check both mismatches.
           expect(baseline).toMatchObject([{ severity: inward === copyInward ? 'major' : 'minor' }]);
-          for (const bottomOnly of [false, true]) {
-            const parts = [true, false].map(first => {
-              const indices = copy.indices.filter((_, i) => {
-                const face = Math.floor(i / (6 * seg * seg)) % 6;
-                return (bottomOnly ? face === 4 : face % 2 === 0) === first;
-              });
-              const bounds = bottomOnly && first ? { ...copy.bounds, max: [x + 1, 1, -0.5] as Vec3 } : copy.bounds;
-              return { ...copy, indices, bounds };
-            });
+          const check = (...parts: ClashElement[]) => {
             for (const order of [parts, parts.slice().reverse()]) {
               expect(findDuplicates([whole, ...order]).clashes).toMatchObject([
                 { id: baseline[0].id, severity: baseline[0].severity },
               ]);
             }
+          };
+
+          const half = copy.indices.length / 2;
+          const outer = { ...copy, indices: copy.indices.slice(0, half) };
+          const inner: ClashElement = {
+            ...copy, indices: copy.indices.slice(half),
+            bounds: { min: [x - 0.5, -0.5, -0.5], max: [x + 0.5, 0.5, 0.5] },
+          };
+          check(outer, inner);
+          for (const bottomOnly of [false, true]) {
+            const split = (part: ClashElement, bottomMax: number) => [true, false].map(first => {
+              const indices = part.indices.filter((_, i) => {
+                const face = Math.floor(i / (6 * seg * seg)) % 6;
+                return (bottomOnly ? face === 4 : face % 2 === 0) === first;
+              });
+              const { min, max } = part.bounds;
+              const bounds = bottomOnly && first ? { min, max: [max[0], max[1], bottomMax] as Vec3 } : part.bounds;
+              return { ...part, indices, bounds };
+            });
+            check(...split(copy, -0.5));
+            check(outer, ...split(inner, -0.5));
+            check(...split(outer, -1), inner);
           }
         }
       }

@@ -59,7 +59,6 @@ export function shapeSignature(parts: readonly ClashElement[]): ShapeSignature {
     return { area, volume: Math.abs(signed) };
   }
   let area = 0;
-  let volume = 0;
   const pieces: BoundaryPiece[] = [];
   for (const part of parts) {
     const boundary = new Map<string, number>();
@@ -68,10 +67,11 @@ export function shapeSignature(parts: readonly ClashElement[]): ShapeSignature {
     // the part's area nonfinite. Refuse exact severity for the occurrence.
     if (!Number.isFinite(measured.area)) return { area: 0, volume: 0 };
     area += measured.area;
-    if (boundary.size) pieces.push({ part, boundary, signed: measured.signed });
-    else volume += Math.abs(measured.signed);
+    // A closed input is a group of one. Keep its winding until containment
+    // is known, since it may enclose or form a cavity in another group.
+    pieces.push({ part, boundary, signed: measured.signed });
   }
-  return { area, volume: volume + joinedVolume(pieces) };
+  return { area, volume: joinedVolume(pieces) };
 }
 
 interface BoundaryPiece {
@@ -85,8 +85,6 @@ interface BoundaryPiece {
 // retain per-input magnitudes. This first walk uses each residual edge once
 // to identify candidates for the more precise triangle connectivity check.
 function joinedVolume(pieces: BoundaryPiece[]): number {
-  if (pieces.length < 2) return Math.abs(pieces[0]?.signed ?? 0);
-
   const owners = new Map<string, number[]>();
   for (const [i, piece] of pieces.entries()) {
     for (const edge of piece.boundary.keys()) {

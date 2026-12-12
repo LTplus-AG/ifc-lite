@@ -233,11 +233,11 @@ async function evaluateStale(
       }));
       // An explicit default can change inputsHash without changing sourceHash.
       if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
-        // Unversioned input-only refreshes predate representation records.
-        // Preserve their empty-set contract without relaxing v1 profile checks.
-        const legacyEmpty = stamp.language === undefined && !profileChanged && result.meshes.length === 0
+        // The evaluator's record format is independent of the stored stamp
+        // language. Older evaluators signal an empty result with meshes alone.
+        const emptyWithoutRecords = !profileChanged && result.meshes.length === 0
           && result.records.representations === undefined && result.records.envelopes === undefined;
-        const expected = result.records.representations === undefined && !legacyEmpty
+        const expected = result.records.representations === undefined && !emptyWithoutRecords
           ? { ...effective, required: effective.allowed } : effective;
         const names = result.meshes.map(m => m.name);
         if (matchesProfile(names, expected) && matchesRecordedOutputs(names, result.records)) {

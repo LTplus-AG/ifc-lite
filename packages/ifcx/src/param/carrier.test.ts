@@ -538,7 +538,7 @@ it('#13344 checks ownership before rejecting a malformed derived stamp', async (
   }
 });
 
-it('#13344 input-only replacement requires the effective outputs or an explicit empty record set', async () => {
+it('#13344 input-only replacement checks declared outputs and accepts empty evaluator results', async () => {
   for (const mode of ['missing', 'wrong', 'empty', 'hasRecords']) {
     const s = sample();
     s.nodes[2].attributes![key] = 5;
@@ -556,12 +556,13 @@ it('#13344 input-only replacement requires the effective outputs or an explicit 
       await parseIfcx(buffer, s.options),
       await parseFederatedIfcx([{ name: 'input-only.ifcx', buffer }], s.options),
     ];
+    const clears = mode === 'missing' || mode === 'empty';
     for (const model of models) {
-      assert.equal(model.meshes.length, mode === 'empty' ? 0 : 1, mode);
-      if (mode !== 'empty') assert.equal(Math.max(...model.meshes[0].positions), 1);
+      assert.equal(model.meshes.length, clears ? 0 : 1, mode);
+      if (!clears) assert.equal(Math.max(...model.meshes[0].positions), 1);
     }
     assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]),
-      mode === 'empty' ? [] : Array(2).fill(['failed', 'profile']));
+      clears ? [] : Array(2).fill(['failed', 'profile']));
   }
 });
 

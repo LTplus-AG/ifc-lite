@@ -487,9 +487,9 @@ records are unavailable. A mismatch reports `failed` with code `profile`
 and keeps the stored meshes. An empty
 mesh list can clear the bake when the evaluator explicitly returns an empty
 `records.representations` object and omits `records.envelopes`. An explicit
-empty envelope map is invalid. For compatibility, an input-only refresh of
-an unversioned stamp can also clear the bake when both fields are absent.
-Non-type edges
+empty envelope map is invalid. For input-only refreshes with a changed source
+hash, evaluators may omit both fields and return an empty mesh list for either
+v1 or unversioned stamps. Required envelopes still apply. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
 evaluation. A stale template-only value reports pending instead of dispatching
 an incomplete request. A matching input hash with

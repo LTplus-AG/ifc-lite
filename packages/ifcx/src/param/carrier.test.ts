@@ -288,3 +288,20 @@ it('#13344 missing inputsHash does not hide invalid inputs or altered geometry',
     assert.equal(s.calls(), 0);
   }
 });
+
+it('#13344 diagnoses a masked inherited reference even without an inputsHash', async () => {
+  const s = sample();
+  const base = { name: 'base.ifcx', buffer: file(s.nodes) };
+  const initial = await parseFederatedIfcx([base], s.options);
+  assert.equal(s.diagnostics.length, 0);
+  Reflect.deleteProperty(s.stamp, 'inputsHash');
+  const layer = { path: 'item', attributes: { [ref]: null, 'ifcxparam::derived': s.stamp } };
+  const models = [
+    await parseIfcx(file([...s.nodes, layer]), s.options),
+    await parseFederatedIfcx([base, { name: 'mask.ifcx', buffer: file([layer]) }], s.options),
+    await addIfcxOverlay(initial, file([layer]), 'mask.ifcx', s.options),
+  ];
+  for (const model of models) assert.equal(model.meshes.length, 1);
+  assert.equal(s.calls(), 0);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(3).fill(['invalid', 'nullValue']));
+});

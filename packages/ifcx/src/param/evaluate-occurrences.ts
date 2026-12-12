@@ -91,7 +91,8 @@ function* staleOccurrences(
   for (const node of composed.values()) {
     const expressId = pathToId.get(node.path);
     const stamp = paramRecord(node.attributes.get(DERIVED));
-    if (expressId !== undefined && stamp && (node.attributes.has(PARAM_REF) || typeof stamp.inputsHash === 'string')) {
+    // A null opinion can remove the inherited pin. Validate ownership even if the stamp also lacks a hash.
+    if (expressId !== undefined && stamp) {
       stamped.push({ node, expressId, stamp });
     }
   }

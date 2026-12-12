@@ -20,7 +20,6 @@ import { ClashWorkerPool } from './clash-worker-pool';
 import type { WorkerClashRunOutput } from './clash-worker-runner';
 
 const SHAPE_REL_TOL = 0.05;
-
 export interface ShapeSig { area: number; volume: number; }
 
 /** Exact port of `packages/clash/src/shape-signature.ts` over transient buffers. */
@@ -85,7 +84,7 @@ export async function prepareDuplicateSweep(catalog: ClashCatalog, signal?: Abor
 
 export async function runDuplicatesWithWorkers(opts: {
   positionTolerance: number; exactTolerance?: number; signal?: AbortSignal; onProgress?: (p: ClashProgress) => void;
-}): Promise<WorkerClashRunOutput | null> {
+}): Promise<(WorkerClashRunOutput & { geometryRevision: number }) | 'empty' | 'incomplete'> {
   const { positionTolerance, exactTolerance = 0.001, signal, onProgress } = opts;
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   onProgress?.({ phase: 'broad', rule: DUPLICATES_RULE.id, done: 0, total: 0 });
@@ -93,9 +92,9 @@ export async function runDuplicatesWithWorkers(opts: {
   // During a catalog yield, CPU release can empty a mesh before its row is admitted.
   const revision = releasedGeometryMetadataVersion();
   const catalog = await buildClashCatalog(signal);
-  if (revision !== releasedGeometryMetadataVersion()) return null;
+  if (revision !== releasedGeometryMetadataVersion()) return 'incomplete';
   const sweep = await prepareDuplicateSweep(catalog, signal);
-  if (!sweep) return null;
+  if (!sweep) return catalog.count ? 'incomplete' : 'empty';
   const { exactAabbs, sharedTable, coverage } = sweep;
   const pool = new ClashWorkerPool(1);
   const onAbort = () => pool.dispose();
@@ -115,13 +114,14 @@ export async function runDuplicatesWithWorkers(opts: {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
 
   const clashes = await refineDuplicateCandidates(catalog, exactAabbs, packed, signal);
-  if (!clashes || revision !== releasedGeometryMetadataVersion()) return null;
+  if (!clashes) return 'incomplete';
   const result: ClashResult = {
     clashes, summary: await summarizeAsync(clashes, signal), rulesRun: [DUPLICATES_RULE], ruleCoverage: [coverage],
     settings: { tolerance: positionTolerance, excludeVoidsAndHosts: true },
   };
+  if (revision !== releasedGeometryMetadataVersion()) return 'incomplete';
   const buildElementTypes = createLazyElementTypesBuilder(sharedTable, catalog.tags, catalog.count);
-  return { result, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules: [], buildElementTypes };
+  return { result, geometryRevision: revision, federationIdentity: catalog.federationIdentity, exclusions: catalog.exclusions, rules: [], buildElementTypes };
 }
 
 export async function refineDuplicateCandidates(

@@ -206,7 +206,7 @@ describe('clash worker duplicates, publish and highlightAll (#13286)', () => {
     assert.equal((await refineDuplicateCandidates(catalog, sweep.exactAabbs, packed))?.[0].severity, 'major');
     const pendingScan = runDuplicatesWithWorkers({ positionTolerance: 0.01 });
     releaseCpuMeshBuffers([meshes[1]]);
-    assert.equal(await pendingScan, null);
+    assert.equal(await pendingScan, 'incomplete');
     assert.equal(await prepareDuplicateSweep(catalog), null);
     assert.equal(await refineDuplicateCandidates(catalog, sweep.exactAabbs, packed), null);
     releaseCpuMeshBuffers([meshes[0]]);
@@ -292,15 +292,29 @@ describe('clash worker duplicates, publish and highlightAll (#13286)', () => {
     assert.equal(await refineDuplicateCandidates(catalog, aabbs, packed), null);
   });
 
-  it('falls back to main-thread detection when Worker creation is CSP-blocked and clearClash empties clashElementCache', async () => {
+  it('reports duplicate refusals without fallback and retries CSP-blocked workers on the main thread', async t => {
     const prevWorker = globalThis.Worker, prevRenderer = getGlobalRenderer();
-    const mockScene = { getInstancedClashSnapshot: () => ({ templates: [], entityMap: new Map(), isSuppressed: () => false }), getAllInstancedMeshData: () => [] };
+    const snapshot = { templates: [], entityMap: new Map(), isSuppressed: () => false };
+    const mockScene = { getInstancedClashSnapshot: t.mock.fn(() => snapshot), getAllInstancedMeshData: t.mock.fn(() => []) };
     let attempts = 0;
     (globalThis as { Worker: unknown }).Worker = class BlockedWorker { constructor() { attempts++; throw new DOMException('CSP blocked worker', 'SecurityError'); } };
     setGlobalRendererRef({ current: { getScene: () => mockScene } as never });
     try {
-      await seedCoincidentWalls(1);
       const det = createClashDetection({ runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation: () => {} });
+      for (const empty of [true, false]) {
+        await seedCoincidentWalls(1, empty ? 0 : 2);
+        const { models, clashRunSeq } = useViewerStore.getState();
+        if (!empty) mockScene.getInstancedClashSnapshot.mock.mockImplementationOnce(() => {
+          queueMicrotask(() => releaseCpuMeshBuffers([models.get('A')!.geometryResult!.meshes[1]]));
+          return snapshot;
+        });
+        await det.runDuplicates();
+        const state = useViewerStore.getState();
+        assert.match(state.clashError ?? '', empty ? /No model geometry/ : /geometry was unavailable.*Try again or reload/);
+        assert.deepEqual([state.clashErrorKind, state.clashRunning, state.clashRunSeq, state.clashResult], ['unavailable', false, clashRunSeq, null]);
+        assert.equal(attempts + mockScene.getAllInstancedMeshData.mock.callCount(), 0);
+      }
+      await seedCoincidentWalls(1);
       for (const scan of [det.runDuplicates, det.runAll]) {
         useViewerStore.getState().clearClash();
         const before = attempts;

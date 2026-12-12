@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { clashElementCache } from '@/lib/clash/element-cache';
 import { beginAbortableRun, releaseAbortableRun } from '@/hooks/analysisRunCancellation';
 import { captureAnalysisStamp, stampAnalysisReport, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
@@ -34,9 +35,7 @@ import { nextFrameOrTimeout } from '@/utils/frameWait';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 
 function canUseClashWorkerPool(): boolean {
-  if (typeof Worker === 'undefined') return false;
-  const scene = getGlobalRenderer()?.getScene();
-  return typeof scene?.getInstancedClashSnapshot === 'function';
+  return typeof Worker !== 'undefined' && typeof getGlobalRenderer()?.getScene()?.getInstancedClashSnapshot === 'function';
 }
 
 const isWorkerStartupFailure = (err: unknown): boolean =>
@@ -47,16 +46,16 @@ function buildWorkerHostInputs(
   tagInputs: ClashModelTagInputs | null,
   presets: ClashRunHostContext['presets'],
 ): Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> {
-  const hostInputs: Pick<ClashRunHostContext, 'exclusions' | 'tagInputs' | 'presets' | 'rules' | 'elementTypes'> = {
-    exclusions: new Set<string>(), tagInputs, presets, rules: workerOut.rules, elementTypes: [],
+  return {
+    tagInputs, presets, rules: workerOut.rules,
+    get exclusions() { return workerOut.exclusions.toLegacyExclusionSet(); },
+    get elementTypes() { return workerOut.buildElementTypes(); },
   };
-  Object.defineProperty(hostInputs, 'exclusions', { enumerable: true, configurable: true, get: () => workerOut.exclusions.toLegacyExclusionSet() });
-  Object.defineProperty(hostInputs, 'elementTypes', { enumerable: true, configurable: true, get: () => workerOut.buildElementTypes() });
-  return hostInputs;
 }
 
 /** Run refusals this module reports through clashError, each with its clashErrorKind (#10871). */
 const CLASH_NO_GEOMETRY = 'No model geometry is loaded. Load an IFC model first.';
+const DUPLICATE_SCAN_INCOMPLETE = 'Some model geometry was unavailable during the duplicate scan. Try again or reload the model.';
 const CLASH_ALL_RULES_DISABLED = 'All rules are disabled — enable at least one in Clash settings (⚙).';
 const CLASH_RULE_GONE = 'That rule no longer exists — pick a rule to run, or restore it in Clash settings (⚙).';
 const CLASH_NO_HOST_RULES = 'No project rule is selected — select at least one to run.';
@@ -114,24 +113,9 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       const current = useViewerStore.getState();
       // Presets as they were when the run STARTED: an edit during the run must not relabel its findings.
       // The user's exclusion rules as they apply to this result now. Built off this tick (see the module).
-      const exclDesc = Object.getOwnPropertyDescriptor(hostInputs, 'exclusions');
-      const typesDesc = Object.getOwnPropertyDescriptor(hostInputs, 'elementTypes');
-      const ctx: ClashRunHostContext = {
-        models: current.models,
-        exclusionRules: current.clashExclusions,
-        reviews: current.clashReviews,
-        exclusions: exclDesc?.get ? new Set<string>() : hostInputs.exclusions,
-        tagInputs: hostInputs.tagInputs,
-        presets: hostInputs.presets,
-        rules: hostInputs.rules,
-        elementTypes: typesDesc?.get ? [] : hostInputs.elementTypes,
-      };
-      if (exclDesc?.get) {
-        Object.defineProperty(ctx, 'exclusions', { enumerable: true, configurable: true, get: exclDesc.get });
-      }
-      if (typesDesc?.get) {
-        Object.defineProperty(ctx, 'elementTypes', { enumerable: true, configurable: true, get: typesDesc.get });
-      }
+      // Copy the worker getters without evaluating them or capturing the full store.
+      const live = { models: current.models, exclusionRules: current.clashExclusions, reviews: current.clashReviews };
+      const ctx = Object.defineProperties(live, Object.getOwnPropertyDescriptors(hostInputs)) as typeof live & typeof hostInputs;
       void notifyClashRunComplete(res, ctx);
     }
     return published;
@@ -323,7 +307,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
             onProgress: (p) => { if (owns()) useViewerStore.getState().setClashProgress(p); },
           });
           if (!owns()) return;
-          if (!workerOut) { state.setClashError(CLASH_NO_GEOMETRY, 'unavailable'); return; }
+          if (workerOut === 'empty') return state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
+          if (workerOut === 'incomplete') return state.setClashError(DUPLICATE_SCAN_INCOMPLETE, 'unavailable');
           guard.track(workerOut.federationIdentity);
           const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
           const cur = useViewerStore.getState();
@@ -332,6 +317,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
             { skipClusters: true, signal: abortController.signal },
           );
           if (!owns()) return;
+          if (workerOut.geometryRevision !== releasedGeometryMetadataVersion()) return state.setClashError(DUPLICATE_SCAN_INCOMPLETE, 'unavailable');
           const hostInputs = buildWorkerHostInputs(workerOut, null, []);
           if (!publishClashResult(workerOut.federationIdentity, workerOut.result, owns, stamp, { kind: 'duplicates' }, hostInputs, precomputed)) return;
           elementsByIdentity.current = new Map();

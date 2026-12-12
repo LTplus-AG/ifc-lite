@@ -899,10 +899,7 @@ test('#13321 metadata must be declared by changes before it can be ignored', () 
   const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS)
     .replace("needs.changes.outputs.frontend == 'true'", 'needs.changes.outputs.lane');
   checkWorkflow(workflow, 1, /lane/);
-  withTree({ workflow: workflow.replace('outputs: {', 'outputs: {lane: full, ') }, root => {
-    const result = run(root);
-    assert.equal(result.status, 0, result.out);
-  });
+  checkWorkflow(workflow.replace('outputs: {', 'outputs: {lane: full, '), 0);
 });
 
 test('#13321 CI mirror and stale-base audit cannot drop bracket filters from an OR', () => {
@@ -995,13 +992,7 @@ test('#13321 CI distinguishes literal output guards and normalizes context acces
     [lane('push'), 1], [lane('FULL'), 0],
     [valid.replace(/frontend: [^,]+,/, "frontend: 'false',"), 1],
     [valid.replace('needs.changes.outputs.', 'Needs.Changes.Outputs .'), 0],
-  ]) {
-    withTree({ workflow }, root => {
-      const result = run(root);
-      assert.equal(result.status, expected, result.out);
-      if (expected) assert.match(result.out, /constant output/);
-    });
-  }
+  ]) checkWorkflow(workflow, expected, expected && /constant output/);
 });
 
 test('#13321 an impossible OR arm does not mask a viable path filter', () => {
@@ -1108,7 +1099,18 @@ ${DEFAULT_STEPS}
     .replace('outputs: {', `outputs: {docs: '\${{ steps.filter.outputs.docs }}', `)
     .replace('            rust:', "            docs:\n              - 'docs/**'\n            rust:");
   checkWorkflow(backup, 0);
-  checkWorkflow(backup.replace('docs/**', 'docs/sub/**'), 1);
+  const narrow = backup.replace("rust:\n              - 'docs/**'", "rust:\n              - 'docs/sub/**'");
+  const swapped = backup.replace('docs/**', 'docs/sub/**');
+  checkWorkflow(narrow, 0);
+  checkWorkflow(swapped, 1);
+  checkWorkflow(narrow.replace('docs/sub/**', "docs/sub/**'\n              - 'docs-other/**"), 1);
+  for (const [workflow, path, runs] of [
+    [narrow, 'docs/sub/a.md', [false, true]],
+    [narrow, 'docs/a.md', [true, true]],
+    [swapped, 'docs/a.md', [false, false]],
+  ]) {
+    assert.deepEqual(['gated', 'backup'].map(id => ciJobSkipReason(workflow, id, [...src, path]) === null), runs);
+  }
   const shadow = excluded.replace('steps.filter.outputs.rust', 'steps.all.outputs.rust || steps.filter.outputs.rust')
     .replace('      - uses:', '      - id: all\n        run: for k in rust; do echo "$k=true" >> "$GITHUB_OUTPUT"; done\n      - uses:');
   assert.throws(() => ciJobSkipReason(shadow, 'gated', src), /wired to/);

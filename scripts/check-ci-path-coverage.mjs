@@ -177,8 +177,6 @@ if (workflowFiles.length === 0) {
 }
 
 const gates = new Map();
-// Identical glob sets always fire together, even under different output names.
-const keys = new Map([...filters].map(([name, globs]) => [name, JSON.stringify([...new Set(globs)].sort())]));
 const exclusions = new Set();
 let jobCount = 0;
 
@@ -217,7 +215,7 @@ for (const file of workflowFiles) {
     const blockers = jobBlockers(jobs, parse(text).jobs, localFilters, gatingFilters, exclusions);
     for (const job of jobs) {
       const blocked = blockers(job.id);
-      if (blocked) job.reaches = (path, extra) => !blocked(name => extra.has(keys.get(name)) || matches(path, name));
+      if (blocked) job.reaches = (path, extra) => !blocked(name => extra.has(name) || matches(path, name));
     }
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
@@ -265,12 +263,20 @@ if (gates.size === 0) {
 const gateInputs = new Map();
 let totalInputs = 0;
 
-// Extra files can turn any exclusion on. Union alternative sites BEFORE
-// checking each combination so complementary jobs can cover a mixed PR.
-const groups = new Set([...exclusions].map(name => keys.get(name)));
+// Check mixed diffs across all sites together. An exclusion implies a backup
+// only when each glob matches an identical pattern or falls inside a literal subtree.
+function implies(source, target) {
+  return source.every(glob => target.some(pattern =>
+    glob === pattern || (/^[\w./-]+\/\*\*$/.test(pattern) && glob.startsWith(pattern.slice(0, -2)))));
+}
+const groups = new Map();
+for (const name of exclusions) {
+  const implied = [...filters.keys()].filter(key => implies(filters.get(name), filters.get(key)));
+  groups.set(JSON.stringify(implied), implied);
+}
 if (groups.size > 8) throw new Error('Too many negative path filters to prove mixed PR coverage');
 const variants = [new Set()];
-for (const key of groups) variants.push(...variants.map(set => new Set([...set, key])));
+for (const implied of groups.values()) variants.push(...variants.map(set => new Set([...set, ...implied])));
 
 for (const [gate, info] of gates) {
   if (!exists(gate)) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { PreComposedNode } from './federated-types.js';
-import { resolveCompositionPaths } from './composition-paths.js';
+import { reconcileInheritance } from './composition-paths.js';
 
 // A previously resolved template may already supply more children than a
 // fresh depth-limited lookup can see. Check the authored aliases against
@@ -8,47 +8,31 @@ import { resolveCompositionPaths } from './composition-paths.js';
 export function composeInheritance(
   nodes: Map<string, PreComposedNode>,
   maxDepth: number,
-  restore: (path: string) => PreComposedNode,
+  restoreNode: (path: string) => PreComposedNode,
 ) {
-  const aliases: Array<{ path: string; edge: string; target: string }> = [];
-  for (const [path, node] of nodes) {
-    for (const [edge, target] of Object.entries(node.inherits)) {
-      if (target?.includes('/')) aliases.push({ path, edge, target });
-    }
-  }
-  if (aliases.length) resolveCompositionPaths(nodes, 'inherits', maxDepth + 1);
-  // Aliases can change the children they depend on. Never return a graph
-  // with inconsistent targets if a cycle oscillates or fails to settle.
-  for (let pass = 0; pass < 16; pass++) {
-    const visited = new Set<string>();
-    let inheritanceResolutions = 0;
-    let crossLayerReferences = 0;
-    for (const [path, pre] of nodes) {
-      const result = resolveInheritance(path, pre, nodes, visited, new Set(), maxDepth);
-      inheritanceResolutions += result.resolutions;
-      crossLayerReferences += result.crossLayer;
-    }
-    if (!aliases.length) return { inheritanceResolutions, crossLayerReferences };
-    const previous = aliases.map(({ path, edge, target }) => {
-      const links = nodes.get(path)!.inherits;
-      const prior = links[edge];
-      links[edge] = target;
-      return prior;
-    });
-    resolveCompositionPaths(nodes, 'inherits', 0);
-    if (aliases.every(({ path, edge }, i) => nodes.get(path)!.inherits[edge] === previous[i]))
+  return reconcileInheritance(nodes, {
+    maxDepth,
+    compose() {
+      const visited = new Set<string>();
+      let inheritanceResolutions = 0;
+      let crossLayerReferences = 0;
+      for (const [path, pre] of nodes) {
+        const result = resolveInheritance(path, pre, nodes, visited, new Set(), maxDepth);
+        inheritanceResolutions += result.resolutions;
+        crossLayerReferences += result.crossLayer;
+      }
       return { inheritanceResolutions, crossLayerReferences };
-
-    // Rebuild all consumers of inherited data, including transitive consumers.
-    // Keep the newly resolved references but no attributes from the old target.
-    for (const [path, node] of nodes) {
-      if (!Object.keys(node.inherits).length) continue;
-      const fresh = restore(path);
-      fresh.inherits = node.inherits;
-      nodes.set(path, fresh);
-    }
-  }
-  throw new RangeError('IFCX inheritance alias reconciliation limit exceeded');
+    },
+    restore() {
+      // Rebuild all consumers, retaining only the new edge targets.
+      for (const [path, node] of nodes) {
+        if (!Object.keys(node.inherits).length) continue;
+        const fresh = restoreNode(path);
+        fresh.inherits = node.inherits;
+        nodes.set(path, fresh);
+      }
+    },
+  });
 }
 
 /**

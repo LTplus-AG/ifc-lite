@@ -25,6 +25,7 @@ import assert from 'node:assert';
 import type { IfcxFile, IfcxNode } from './types.js';
 import { composeIfcx } from './composition.js';
 import { composeFederated } from './federated-composition.js';
+import { parseIfcx, parseFederatedIfcx } from './index.js';
 import { createLayerStack } from './layer-stack.js';
 
 function makeFile(data: IfcxNode[], id = 'test'): IfcxFile {
@@ -283,15 +284,38 @@ it('#13344 inherited type aliases agree with the final path index in both templa
   }
 });
 
-it('#13344 oscillating inherited aliases stop with an explicit diagnostic', () => {
-  const stack = createLayerStack();
-  stack.addLayer(makeFile([
+function aliasChain(last: string) {
+  return makeFile([
     { path: 'root', inherits: { base: 'base', alias: 'root/T' } },
     { path: 'base', children: { T: 'a' } },
-    { path: 'a', children: { T: 'b' } },
-    { path: 'b', children: { T: 'a' } },
-  ]), new ArrayBuffer(0), 'oscillating');
-  assert.throws(() => composeFederated(stack), /inheritance alias reconciliation limit/);
+    { path: 'a', children: { T: 'b' }, attributes: { obsolete: true } },
+    { path: 'b', children: { T: last }, attributes: { current: true } },
+    { path: 'item', inherits: { blockType: 'root/T' }, children: { linked: 'root/T' } },
+  ]);
+}
+
+it('#13344 both readers reject oscillating inheritance aliases with the same diagnostic', async () => {
+  const input = aliasChain('a');
+  const stack = createLayerStack();
+  const buffer = new TextEncoder().encode(JSON.stringify(input)).buffer;
+  stack.addLayer(input, buffer, 'oscillating');
+  const error = { name: 'RangeError', message: 'IFCX inheritance alias reconciliation limit exceeded' };
+  assert.throws(() => composeFederated(stack), error);
+  assert.throws(() => composeIfcx(input), error);
+  await assert.rejects(parseIfcx(buffer), error);
+  await assert.rejects(parseFederatedIfcx([{ name: 'loop.ifcx', buffer }]), error);
+});
+
+it('#13344 a stable alias chain supplies the final type and child in both readers', () => {
+  const input = aliasChain('b');
+  for (const scene of [composeIfcx(input), composeWithFederated(input.data)]) {
+    assert.equal(scene.get('root')?.children.get('T')?.path, 'b');
+    const item = scene.get('item')!;
+    assert.equal(item.inherits?.blockType, 'b');
+    assert.equal(item.children.get('linked')?.path, 'b');
+    assert.equal(item.attributes.get('current'), true);
+    assert.equal(item.attributes.has('obsolete'), false);
+  }
 });
 
 it('#13344 rechecking an alias drops the superseded type and its inherited fields', () => {

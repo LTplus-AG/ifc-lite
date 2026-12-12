@@ -413,11 +413,11 @@ Direct lookup with `pathIndex.resolvePath(path)` remains available.
 
 Composition follows explicit child names iteratively, bounded by the number
 of segments in the input. Repeated inherited steps reuse the resolved child.
-Federated child aliases follow the children present after depth-limited
-inheritance and removal masks. Inheritance aliases are checked against those
-same children. When a target changes, the reader rebuilds inherited fields
-from the authored layers. If the aliases do not stabilize within 16 passes,
-composition raises a `RangeError` with `IFCX inheritance alias reconciliation limit exceeded`.
+Both standalone and federated readers recheck inheritance aliases before
+resolving child links. Federation checks the children available after
+depth-limited inheritance and removal masks, rebuilding inherited fields
+from the authored layers when a target changes. If the aliases do not
+stabilize within 16 passes, either reader raises a `RangeError` with `IFCX inheritance alias reconciliation limit exceeded`.
 
 Each uncached target separately allows 65,536
 template edge inspections and nested alias expansions combined. Exceeding

@@ -6,30 +6,67 @@ interface ChildSource {
   inherits: Record<string, string | null>;
 }
 
-// Resolve before composition mutates the merged nodes. A local child (including
-// a null mask) wins, then the last-listed template with an opinion on the name.
-export function resolveCompositionPaths(
-  nodes: ReadonlyMap<string, ChildSource>,
-  phase: 'all' | 'inherits' | 'children' = 'all',
-  maxDepth = Infinity,
-) {
-  const cache = new Map<string, string | null>();
-  const roots = new Map<string, string | null>();
-  const updates: Array<[Record<string, string | null>, string, string]> = [];
-  for (const node of nodes.values()) {
-    const fields = phase === 'all' ? [node.inherits, node.children] : [node[phase]];
-    for (const links of fields) {
-      for (const [edge, target] of Object.entries(links)) {
-        if (typeof target !== 'string' || !target.includes('/') || nodes.has(target)) continue;
-        // A cyclic root result is reusable only as a root, never inside
-        // another walk with different active ancestors.
-        if (!cache.has(target) && !roots.has(target)) roots.set(target, compositionTarget(nodes, target, cache, maxDepth));
-        const id = cache.has(target) ? cache.get(target) : roots.get(target);
-        if (id) updates.push([links, edge, id]);
-      }
+interface Alias {
+  path: string;
+  edge: string;
+  target: string;
+}
+
+function aliases(nodes: ReadonlyMap<string, ChildSource>, field: 'inherits' | 'children') {
+  const refs: Alias[] = [];
+  for (const [path, node] of nodes) {
+    for (const [edge, target] of Object.entries(node[field])) {
+      if (typeof target === 'string' && target.includes('/') && !nodes.has(target)) refs.push({ path, edge, target });
     }
   }
-  for (const [links, edge, id] of updates) links[edge] = id;
+  return refs;
+}
+
+// Resolve the original targets against one snapshot before changing any edge.
+// A cyclic result is reusable only at the root, never inside another walk.
+function updateLinks(nodes: ReadonlyMap<string, ChildSource>, field: 'inherits' | 'children', refs: Alias[], depth: number) {
+  const cache = new Map<string, string | null>();
+  const roots = new Map<string, string | null>();
+  for (const { target } of refs) {
+    if (!cache.has(target) && !roots.has(target)) roots.set(target, compositionTarget(nodes, target, cache, depth));
+  }
+  let changed = false;
+  for (const { path, edge, target } of refs) {
+    const links = nodes.get(path)![field];
+    const id = (cache.has(target) ? cache.get(target) : roots.get(target)) ?? target;
+    if (links[edge] !== id) {
+      links[edge] = id;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function resolveChildPaths(nodes: ReadonlyMap<string, ChildSource>, depth: number) {
+  updateLinks(nodes, 'children', aliases(nodes, 'children'), depth);
+}
+
+// Standalone composition can follow resolved templates directly. Federation
+// materializes the depth-limited children before each check, so it must
+// inspect those fields without walking the templates a second time.
+interface Federation<T> {
+  maxDepth: number;
+  compose: () => T;
+  restore: () => void;
+}
+
+export function reconcileInheritance(nodes: ReadonlyMap<string, ChildSource>): void;
+export function reconcileInheritance<T>(nodes: ReadonlyMap<string, ChildSource>, federation: Federation<T>): T;
+export function reconcileInheritance<T>(nodes: ReadonlyMap<string, ChildSource>, federation?: Federation<T>) {
+  const refs = aliases(nodes, 'inherits');
+  if (!refs.length) return federation?.compose();
+  updateLinks(nodes, 'inherits', refs, federation ? federation.maxDepth + 1 : Infinity);
+  for (let pass = 0; pass < 16; pass++) {
+    const result = federation?.compose();
+    if (!updateLinks(nodes, 'inherits', refs, federation ? 0 : Infinity)) return result;
+    if (pass < 15) federation?.restore();
+  }
+  throw new RangeError('IFCX inheritance alias reconciliation limit exceeded');
 }
 
 function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: string, cache: Map<string, string | null>, maxDepth: number) {

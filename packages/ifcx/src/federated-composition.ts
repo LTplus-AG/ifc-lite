@@ -16,7 +16,7 @@
 
 import { type IfcxLayer, LayerStack } from './layer-stack.js';
 import { PathIndex, composedPathIndex } from './path-resolver.js';
-import { resolveCompositionPaths } from './composition-paths.js';
+import { resolveChildPaths } from './composition-paths.js';
 import { composeInheritance } from './federated-inheritance.js';
 import { applyTombstones } from './tombstones.js';
 import { recordLayerOpinions } from './opinions.js';
@@ -99,7 +99,7 @@ export function composeFederated(
 
   // Resolve child aliases from the actual merged fields, including masks.
   // Walking raw templates again would bypass maxInheritDepth.
-  resolveCompositionPaths(preComposed, 'children', 0);
+  resolveChildPaths(preComposed, 0);
   onProgress?.('inheritance', 100);
   onProgress?.('tree', 0);
 

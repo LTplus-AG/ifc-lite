@@ -18,6 +18,9 @@ use ifc_lite_geometry::placement::Axis2Placement;
 
 const AXIS_FLAG_PLANAR: u32 = 1;
 const AXIS_FLAG_REFUSED: u32 = 2;
+// A replacement keeps its slot reserved while its new dependencies are
+// unresolved. Slots are bounded by MAX_SHARED_PLACEMENTS (65,536).
+const STALE_SLOT: u32 = 1 << 31;
 pub(super) const REP_TIER_SHIFT: u32 = 30;
 const REP_OFFSET_MASK: u32 = (1 << REP_TIER_SHIFT) - 1;
 
@@ -145,15 +148,19 @@ impl UnboundedStreamScannerCore {
         self.m_put(M_AXES, id, slot);
     }
 
-    /// Insert or update a shared placement. Returns `2` when newly inserted,
+    /// Insert or update a shared placement. Returns `2` when new or replaced,
     /// `1` when an existing ID was updated in place, or `0` when at capacity.
     #[inline(never)]
     pub(super) fn insert_shared_placement(&mut self, id: u32, parent: u32, mat: &[f64]) -> u8 {
         if let Some(slot) = self.m_get(M_SHARED_PLACE, id) {
-            let idx = slot as usize;
+            let idx = (slot & !STALE_SLOT) as usize;
             if let Some(p) = self.vm(V_SHARED_PARENTS).get_mut(idx) { *p = parent; }
             if let Some(dst) = self.shared_place_mats.get_mut(idx * 12..idx * 12 + 12) {
                 dst.copy_from_slice(mat);
+            }
+            if slot & STALE_SLOT != 0 {
+                self.m_put(M_SHARED_PLACE, id, slot & !STALE_SLOT);
+                return 2;
             }
             return 1;
         }
@@ -179,13 +186,19 @@ impl UnboundedStreamScannerCore {
 
     #[inline(never)]
     fn get_shared_placement(&self, id: u32, out: &mut [f64; 12]) -> Option<u32> {
-        let slot = self.m_get(M_SHARED_PLACE, id)? as usize;
+        let slot = self.shared_slot(id)?;
         out.copy_from_slice(self.shared_place_mats.get(slot * 12..slot * 12 + 12)?);
         self.v(V_SHARED_PARENTS).get(slot).copied()
     }
 
+    fn shared_slot(&self, id: u32) -> Option<usize> {
+        let slot = self.m_get(M_SHARED_PLACE, id)?;
+        (slot & STALE_SLOT == 0).then_some(slot as usize)
+    }
+
     #[inline(never)]
     pub(super) fn capture_axis(&mut self, id: u32, planar: bool) {
+        self.wake_placements(id);
         let body = self.rec_body.as_slice();
         let mut flags = if planar { AXIS_FLAG_PLANAR } else { 0 };
         let pt = match parse_opt_ref_at(body, 0) {
@@ -202,7 +215,6 @@ impl UnboundedStreamScannerCore {
         };
         let (ax, rd) = if planar { (0, opt_dir(1)) } else { (opt_dir(1), opt_dir(2)) };
         self.put_axis(id, pt, ax, rd, flags);
-        self.wake_placements(id);
     }
 
     #[inline(never)]
@@ -213,11 +225,17 @@ impl UnboundedStreamScannerCore {
             (RefAttr::Absent, RefAttr::Valid(a)) => (0, a),
             _ => (0, 0),
         };
+        // Remove the retry keys while the old axis is still available.
+        let pending = self.m_get(M_PENDING_PLACE, id).is_some();
+        if pending { self.forget_pending(id); }
+        let shared = self.m_get(M_SHARED_PLACE, id);
+        if let Some(slot) = shared {
+            self.m_put(M_SHARED_PLACE, id, slot | STALE_SLOT);
+        }
         self.store_placement(id, parent, axis);
         // A previously missing placement or a replacement definition is ready
         // for another attempt, even when it is not itself a root.
-        if self.m_get(M_PENDING_PLACE, id).is_some() || (parent == 0 && axis != 0) {
-            self.forget_pending(id);
+        if pending || shared.is_some() || (parent == 0 && axis != 0) {
             self.queue_placement(id, 0, out, counted);
         }
     }
@@ -260,27 +278,44 @@ impl UnboundedStreamScannerCore {
             || self.m_get(M_DIR_SPANS, id).is_some()
             || self.m_get(M_AXES, id).is_some()
             || self.m_get(M_NON_DRAWABLE, id).is_some()
+            || self.m_get(M_EVICTED_NON_DRAWABLE, id).is_some()
     }
 
+    /// Some(0) is a known direct body or no eligible representation. None
+    /// means a missing dependency could change which representation wins.
     #[inline(never)]
-    fn resolve_rep_map_id(&self, prod_rep_id: u32) -> u32 {
-        let Some((rs, re)) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id) else { return 0; };
-        let Some(reps) = self.v(V_PROD_SHAPE_REPS).get(rs as usize..re as usize) else { return 0; };
+    fn resolve_rep_map_id(&self, prod_rep_id: u32) -> Option<u32> {
+        let (rs, re) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id)?;
+        let reps = self.v(V_PROD_SHAPE_REPS).get(rs as usize..re as usize)?;
         let (mut best_tier, mut best_map) = (4u32, 0u32);
+        let mut unknown_tier = u32::MAX;
         for &sr in reps {
-            let Some((raw_s, ie)) = self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr) else { continue; };
+            let Some((raw_s, ie)) = self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr) else {
+                // Even an already known fallback could be superseded by a Body.
+                unknown_tier = 1;
+                continue;
+            };
             let tier = raw_s >> REP_TIER_SHIFT;
-            if tier == 0 || tier > best_tier { continue; }
+            if tier == 0 || tier > best_tier || (tier == best_tier && best_map != 0) { continue; }
             let is = (raw_s & REP_OFFSET_MASK) as usize;
-            let Some(items) = self.v(V_SHAPE_REP_ITEMS).get(is..ie as usize) else { continue; };
-            if items.is_empty() || items.iter().all(|&item| self.is_known_non_drawable(item)) { continue; }
-            if tier < best_tier { best_tier = tier; best_map = 0; }
-            if best_map != 0 { continue; }
+            let items = self.v(V_SHAPE_REP_ITEMS).get(is..ie as usize)?;
             for &item in items {
-                if let Some(rm) = self.m_get(M_MAPPED_ITEMS, item) { best_map = rm; break; }
+                if let Some(map) = self.m_get(M_DRAWABLE_ITEMS, item) {
+                    best_tier = tier;
+                    best_map = map;
+                    if map != 0 { break; }
+                } else if !self.is_known_non_drawable(item) {
+                    unknown_tier = unknown_tier.min(tier);
+                }
             }
         }
-        best_map
+        // Any known map in the winning tier is a usable hint. Missing items
+        // in a weaker tier cannot change a direct body's selection.
+        if unknown_tier < best_tier || (unknown_tier == best_tier && best_map == 0) {
+            None
+        } else {
+            Some(best_map)
+        }
     }
 
     #[inline(never)]
@@ -293,7 +328,7 @@ impl UnboundedStreamScannerCore {
 
     #[inline(never)]
     pub(super) fn is_shared_settled(&self, pid: u32) -> bool {
-        self.m_get(M_SHARED_PLACE, pid).is_some() || self.m_get(M_OMITTED_SHARED, pid).is_some()
+        self.shared_slot(pid).is_some() || self.m_get(M_OMITTED_SHARED, pid).is_some()
     }
 
     #[inline(never)]
@@ -301,7 +336,7 @@ impl UnboundedStreamScannerCore {
         self.promote_shared_placements(out);
         let mut mat = [0.0f64; 12];
         for p in self.v(V_PRODUCTS).chunks_exact(PROD_STRIDE) {
-            let &[pid, rgba, place, rep, s_lo, s_hi, rlen, refused] = p else { continue; };
+            let &[pid, rgba, place, rep, s_lo, s_hi, rlen, refused, counted] = p else { continue; };
             let (mut cur, mut acc, mut unresolved) = (place, IDENTITY_AFFINE, if refused != 0 { pid } else { 0u32 });
             if unresolved == 0 {
                 for _ in 0..MAX_PLACEMENT_HOPS {
@@ -312,7 +347,10 @@ impl UnboundedStreamScannerCore {
                 }
                 if unresolved == 0 && cur != 0 { unresolved = cur; }
             }
-            let rep_map_id = self.resolve_rep_map_id(rep);
+            let rep_map_id = self.resolve_rep_map_id(rep).unwrap_or_else(|| {
+                if counted == 0 { out.truncated_record_count += 1; }
+                0
+            });
             let (mut fx, mut fy, mut fz) = (acc[3] as f32, acc[7] as f32, acc[11] as f32);
             if !(fx.is_finite() && fy.is_finite() && fz.is_finite()) {
                 if unresolved == 0 { unresolved = if place != 0 { place } else { pid }; }

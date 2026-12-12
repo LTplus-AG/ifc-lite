@@ -8,6 +8,23 @@ use super::core::UnboundedStreamScannerCore;
 use super::wire::*;
 
 impl UnboundedStreamScannerCore {
+    // The transform slabs can go away before a later Body references their
+    // items. Keep only IDs, with a separate bound. Older batches that no
+    // longer fit become unknown and are reported at product resolution.
+    fn evict_non_drawable(&mut self, map: usize) {
+        const MAX_RETAINED: usize = 65_536;
+        let (live, history) = self.maps.split_at_mut(M_EVICTED_NON_DRAWABLE);
+        let ids = &mut live[map];
+        let recent = &mut history[0];
+        if ids.len() <= MAX_RETAINED {
+            if recent.len() + ids.len() > MAX_RETAINED {
+                recent.clear();
+            }
+            recent.extend(ids.keys().map(|&id| (id, 1)));
+        }
+        ids.clear();
+    }
+
     pub(super) fn evict_placement_scratch(&mut self, out: &mut ChunkOutput) {
         let points = self.point_slab.len() > 2 * 1024 * 1024
             || self.m(M_POINT_SPANS).len() > 32_768 || self.v(V_POINT_PAIRS).len() > 65_536;
@@ -54,17 +71,17 @@ impl UnboundedStreamScannerCore {
             }
         }
         if axes {
-            self.m_clear(M_AXES);
+            self.evict_non_drawable(M_AXES);
             self.v_clear(V_AXIS_QUADS);
         }
         if points {
             self.point_slab.clear();
-            self.m_clear(M_POINT_SPANS);
+            self.evict_non_drawable(M_POINT_SPANS);
             self.v_clear(V_POINT_PAIRS);
         }
         if dirs {
             self.dir_slab.clear();
-            self.m_clear(M_DIR_SPANS);
+            self.evict_non_drawable(M_DIR_SPANS);
             self.v_clear(V_DIR_PAIRS);
         }
     }

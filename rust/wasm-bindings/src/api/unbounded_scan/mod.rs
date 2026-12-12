@@ -8,6 +8,7 @@
 
 mod core;
 mod eviction;
+mod header;
 mod parse;
 mod placement;
 mod promotion;

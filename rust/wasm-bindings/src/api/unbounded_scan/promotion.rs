@@ -19,7 +19,8 @@ pub(super) struct Promotions {
     // the entire pending set and the next chunk still needs a recent child.
     pub(super) peak_pending: usize,
     // (missing STEP id, placement id). Zero sorts ready work first, in ID
-    // order. Each pending placement waits on just one dependency at a time.
+    // order. At most two keys per pending ID: a missing dependency and
+    // the axis whose replacement could change that dependency.
     work: BTreeSet<(u32, u32)>,
 }
 
@@ -27,7 +28,16 @@ impl UnboundedStreamScannerCore {
     pub(super) fn forget_pending(&mut self, id: u32) {
         if let Some(dep) = self.maps[M_PENDING_PLACE].remove(&id) {
             self.promotions.work.remove(&(dep, id));
+            if let Some(axis) = self.axis_retry_key(id, dep) {
+                self.promotions.work.remove(&(axis, id));
+            }
         }
+    }
+
+    fn axis_retry_key(&self, id: u32, dep: u32) -> Option<u32> {
+        if dep == 0 { return None; }
+        let (_, axis) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, id)?;
+        (axis != 0 && axis != dep).then_some(axis)
     }
 
     // A zero dependency schedules a new root or spatial reference immediately.
@@ -36,6 +46,9 @@ impl UnboundedStreamScannerCore {
         if self.m(M_PENDING_PLACE).len() < MAX_PENDING {
             self.m_put(M_PENDING_PLACE, pid, dep);
             self.promotions.work.insert((dep, pid));
+            if let Some(axis) = self.axis_retry_key(pid, dep) {
+                self.promotions.work.insert((axis, pid));
+            }
         } else if self.record_omitted_shared_placement(pid) && !counted {
             out.truncated_record_count += 1;
         }
@@ -43,10 +56,10 @@ impl UnboundedStreamScannerCore {
 
     pub(super) fn wake_placements(&mut self, dep: u32) {
         if dep == 0 || self.m(M_PENDING_PLACE).is_empty() { return; }
-        while let Some(&key) = self.promotions.work.range((dep, 0)..=(dep, u32::MAX)).next() {
-            self.promotions.work.remove(&key);
-            self.m_put(M_PENDING_PLACE, key.1, 0);
-            self.promotions.work.insert((0, key.1));
+        while let Some(&(_, id)) = self.promotions.work.range((dep, 0)..=(dep, u32::MAX)).next() {
+            self.forget_pending(id);
+            self.m_put(M_PENDING_PLACE, id, 0);
+            self.promotions.work.insert((0, id));
         }
     }
 

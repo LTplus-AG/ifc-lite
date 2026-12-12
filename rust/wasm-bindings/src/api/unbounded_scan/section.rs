@@ -27,6 +27,7 @@ pub(super) struct SectionTracker {
     keyword: Keyword,
     paren_depth: u32,
     saw_data_closed: bool,
+    saw_terminator: bool,
     pub file_complete: bool,
 }
 
@@ -81,7 +82,8 @@ impl SectionTracker {
                     *in_data = false;
                     self.saw_data_closed = true;
                 } else if self.keyword == Keyword::EndFile && !*in_data && self.saw_data_closed {
-                    self.file_complete = true;
+                    self.file_complete = !self.saw_terminator;
+                    self.saw_terminator = true;
                 }
             }
             self.reset();

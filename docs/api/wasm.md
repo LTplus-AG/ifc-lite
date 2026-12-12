@@ -496,7 +496,9 @@ file without decoding the entire file into a string. It runs in the core
 bundle without `initExtras()`. In whole-file mode (`false`), `ENDSEC;`
 closes a single section. After the last data section, `finish()` expects
 the complete `END-ISO-10303-21;` marker, including its semicolon. A missing
-or partial marker sets `truncatedEof`. Pass `true` only for a fragment
+or partial marker sets `truncatedEof`. Only whitespace and complete comments
+may follow that marker. A second terminator also sets `truncatedEof`.
+Pass `true` only for a fragment
 starting at a record boundary inside a data section. Fragments need no
 file terminator, but unfinished records, strings and comments still set
 `truncatedEof`.
@@ -511,10 +513,29 @@ complete. The scanner keeps up to 16,384 pending shared placements across
 chunks, including defined placements awaiting their axes. If eviction
 discards a known axis, point or direction required by a pending placement,
 `truncatedRecordCount` reports the lost promotion. Spatial nodes omitted
-after the summary cap do not reserve placement slots. The scanner also
-reports a lost classification when it cannot index another non-drawable
-representation item. In that case a zero representation-map hint is
-inconclusive. Always call `scanner.free()` in a `finally` block.
+after the summary cap do not reserve placement slots. Always call
+`scanner.free()` in a `finally` block.
+
+Each product appears once, in the chunk that completes its record. The
+scanner resolves `prodRepMapIds` using definitions available at the end of
+that chunk. A known direct body can legitimately have a zero hint. If a
+missing shape, representation or item could change the selection, the
+scanner emits zero and counts that product in `truncatedRecordCount`.
+Later chunks do not replay the row. The count is an aggregate for the
+chunk and does not identify individual rows. Treat zero hints in a chunk
+with a nonzero count as inconclusive.
+
+The scanner reports an omitted non-drawable classification at the item
+limit. It retains up to 65,536 point, direction and axis IDs independently
+of their placement data. If a classification is no longer available, a
+product that depends on it can also count as incomplete.
+
+Spatial names use `Name`, falling back to `LongName` when needed. Each
+selected name is limited to 2,048 bytes of raw string content and 256
+UTF-8 bytes after STEP decoding. Shortened
+names end at a character boundary. Shortening a name or dropping it at
+the 512 KiB total name limit counts the record once, even when the same
+record also exceeds another limit.
 
 Both `pushChunk()` and `finish()` return an `UnboundedScanChunk`, exported
 by `@ifc-lite/wasm`. Each result owns its arrays. The scalar fields

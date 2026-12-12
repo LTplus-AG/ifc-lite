@@ -139,7 +139,7 @@ fn parse_hash_digits(s: &[u8], start: usize) -> (Option<u32>, usize) {
 #[inline(never)]
 pub(super) fn parse_opt_ref(tok: &[u8]) -> RefAttr {
     let t = trim_step_trivia(tok);
-    if t.is_empty() || t == b"$" || t == b"*" { return RefAttr::Absent; }
+    if t == b"$" || t == b"*" { return RefAttr::Absent; }
     if t.first() != Some(&b'#') { return RefAttr::Refused; }
     let (id, end) = parse_hash_digits(t, 1);
     if end != t.len() { return RefAttr::Refused; }
@@ -250,14 +250,17 @@ pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) 
             _ => { i += 1; safe_end = i; }
         }
     }
+    if let Err(err) = core::str::from_utf8(&body[str_start..safe_end]) {
+        if err.error_len().is_none() { safe_end = str_start + err.valid_up_to(); }
+    }
     body.truncate(safe_end);
     if hex_unit != 0 && hex_has_char { body.extend_from_slice(b"\\X0\\"); }
 }
 
 /// Extract, apostrophe-unescape, and STEP-decode a single-quoted string at `slot`
-/// (bounded to 256 UTF-8 bytes on a valid character boundary).
+/// and indicate whether the selected string lost any bytes during capture or decoding.
 #[inline(never)]
-pub(super) fn parse_step_string_at(body: &[u8], slot: usize) -> Option<String> {
+pub(super) fn parse_step_string_at(body: &[u8], slot: usize, clipped: &[u32]) -> Option<(String, bool)> {
     let inner = unquoted_attr_slice(body, slot)?;
     let mut raw = Vec::new();
     let mut i = 0;
@@ -269,8 +272,13 @@ pub(super) fn parse_step_string_at(body: &[u8], slot: usize) -> Option<String> {
     let mut decoded = decode_ifc_string(&String::from_utf8_lossy(&raw)).into_owned();
     let mut end = decoded.len().min(256);
     while end > 0 && !decoded.is_char_boundary(end) { end -= 1; }
+    // Lexer offsets point just past opening quotes. Only a clipped selected
+    // attribute matters, not a long Description or an unused LongName.
+    let lost = end < decoded.len() || i < inner.len() || clipped.iter().any(|&start| {
+        body.get(start as usize..).is_some_and(|s| s.as_ptr() == inner.as_ptr())
+    });
     decoded.truncate(end);
-    Some(decoded)
+    Some((decoded, lost))
 }
 
 #[inline(never)]

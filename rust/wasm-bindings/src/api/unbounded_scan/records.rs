@@ -123,6 +123,7 @@ impl UnboundedStreamScannerCore {
         if !self.rec_id_has_digits || self.rec_id == 0 || self.rec_id > 0xFFFF_FFFF {
             out.oversized_id_count += 1; return;
         }
+        let before = out.truncated_record_count;
         let record_truncated = self.rec_body_truncated || self.rel_truncated || rec_bytes > u64::from(u32::MAX);
         if record_truncated {
             out.truncated_record_count += 1;
@@ -164,10 +165,13 @@ impl UnboundedStreamScannerCore {
             K_AXIS2D => { self.capture_axis(id, true); return; }
             K_LOCAL_PLACE => { self.capture_local_placement(id, out, record_truncated); return; }
             K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
-            K_MAPPED_ITEM => { if let Some(rm) = parse_ref_at(body, 0) { self.m_put(M_MAPPED_ITEMS, id, rm); } return; }
+            K_MAPPED_ITEM => { if let Some(rm) = parse_ref_at(body, 0) { self.m_put(M_DRAWABLE_ITEMS, id, rm); } return; }
             K_SHAPE_REP => {
                 let tier = body_shape_rep_tier(body);
-                if tier != 0 {
+                if tier == 0 {
+                    // An excluded representation is known, unlike a forward reference.
+                    self.put_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, id, 0, 0);
+                } else {
                     self.capture_ref_list(
                         id, 3, 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS,
                         tier << REP_TIER_SHIFT, record_truncated, out,
@@ -191,9 +195,10 @@ impl UnboundedStreamScannerCore {
             }
             K_OPENING => return,
             _ => {
-                if self.rec_ifc_type.is_subtype_of(IfcType::IfcRepresentationItem)
-                    && !is_drawable_rep_item(&self.rec_ifc_type)
-                {
+                if is_drawable_rep_item(&self.rec_ifc_type) {
+                    // Direct drawable. A mapped item stores its nonzero map ID above.
+                    self.m_put(M_DRAWABLE_ITEMS, id, 0);
+                } else if self.rec_ifc_type.is_subtype_of(IfcType::IfcRepresentationItem) {
                     if self.m(M_NON_DRAWABLE).len() < 16_384 {
                         self.m_put(M_NON_DRAWABLE, id, 1);
                     } else if !record_truncated && self.m_get(M_NON_DRAWABLE, id).is_none() {
@@ -216,6 +221,7 @@ impl UnboundedStreamScannerCore {
                 self.v_extend(V_PRODUCTS, &[
                     id, default_rgba8_for_type(ty), place_id, rep_id,
                     self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, refused,
+                    u32::from(out.truncated_record_count != before),
                 ]);
             }
         }
@@ -246,21 +252,23 @@ impl UnboundedStreamScannerCore {
         self.spatial_nodes_emitted += 1;
         let body = self.rec_body.as_slice();
         let long_slot = if sk == SPATIAL_PROJECT { 5 } else { 7 };
-        let mut name = parse_step_string_at(body, 2)
-            .filter(|s| !s.is_empty())
-            .or_else(|| parse_step_string_at(body, long_slot))
+        let clipped = self.v(V_CLIPPED_STRINGS);
+        let (mut name, shortened) = parse_step_string_at(body, 2, clipped)
+            .filter(|(s, lost)| !s.is_empty() || *lost)
+            .or_else(|| parse_step_string_at(body, long_slot, clipped))
             .unwrap_or_default();
         let name_dropped = self.spatial_name_bytes_emitted.saturating_add(name.len()) > MAX_SPATIAL_NAME_BYTES;
         if name_dropped {
             name.clear();
-            if !record_truncated { out.truncated_record_count += 1; }
         } else {
             self.spatial_name_bytes_emitted += name.len();
         }
+        let name_loss = shortened || name_dropped;
+        if name_loss && !record_truncated { out.truncated_record_count += 1; }
         let elevation = if sk == SPATIAL_STOREY { parse_f64_at(body, 9).unwrap_or(f64::NAN) } else { f64::NAN };
         if sk != SPATIAL_PROJECT {
             if let Some(place_id) = parse_ref_at(body, 5) {
-                self.queue_placement(place_id, 0, out, record_truncated || name_dropped);
+                self.queue_placement(place_id, 0, out, record_truncated || name_loss);
             }
         }
         out.push(COL_SPATIAL_NODE_IDS, id);

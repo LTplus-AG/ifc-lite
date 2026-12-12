@@ -71,11 +71,11 @@ function sample() {
       },
     },
   };
-  return { nodes, occurrence, body, dependencies, profile, options, diagnostics, calls: () => calls };
+  return { nodes, occurrence, body, stamp, dependencies, profile, options, diagnostics, calls: () => calls };
 }
 
 it('#13035 rejects own type inputs even on cache hits and after layer composition', async () => {
-  for (const n of [4, 5]) {
+  for (const n of [4, 5, null]) {
     const s = sample();
     const layer = { path: 'item', attributes: { [key]: n } };
     const base = { name: 'base.ifcx', buffer: file(s.nodes) };
@@ -90,7 +90,7 @@ it('#13035 rejects own type inputs even on cache hits and after layer compositio
     assert.equal(s.calls(), 0);
     assert.deepEqual(
       s.diagnostics.map((d) => d.code),
-      Array(3).fill('typeOverride'),
+      Array(3).fill(n === null ? 'nullValue' : 'typeOverride'),
     );
   }
 });
@@ -125,6 +125,7 @@ it('#13035 reports rejected or unverifiable carriers while retaining stored geom
     [
       'profile',
       (s) => {
+        delete s.options.evaluator;
         s.profile.representations.push('Clearance');
       },
     ],
@@ -158,4 +159,61 @@ it('#13035 reports rejected or unverifiable carriers while retaining stored geom
       code,
     );
   }
+});
+
+it('#13344 validates v1 content before relying on incomplete dependency records', async () => {
+  const s = sample();
+  Reflect.deleteProperty(s.stamp, 'dependencies');
+  s.nodes[2].attributes![key] = 5;
+  s.body.attributes['usd::usdgeom::mesh'].points[0][0] = 2;
+  await parseIfcx(file(s.nodes), s.options);
+  assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest']);
+  assert.equal(s.calls(), 0);
+});
+
+it('#13344 refreshes changed profiles with or without simultaneous input changes', async () => {
+  for (const count of [4, 5]) {
+    const s = sample();
+    s.nodes[2].attributes![key] = count;
+    s.profile.representations.push('Clearance');
+    const requests: string[] = [];
+    s.options.evaluator = { evaluate: async r => {
+      requests.push(r.valuesJson);
+      assert.deepEqual(r.profile, ['Body', 'Clearance']);
+      return { status: 'pending', message: 'requested' };
+    } };
+    await parseIfcx(file(s.nodes), s.options);
+    assert.deepEqual(requests, [JSON.stringify({ n: count })]);
+    assert.equal(s.diagnostics[0].message, 'requested');
+  }
+});
+
+it('#13344 hashes composed template values without sending a partial evaluation', async () => {
+  const s = sample();
+  s.occurrence.inherits = { template: 'type' };
+  await parseIfcx(file(s.nodes), s.options);
+  assert.equal(s.diagnostics.length, 0);
+  s.nodes[2].attributes![key] = 5;
+  await parseIfcx(file(s.nodes), s.options);
+  s.occurrence.inherits = { blockType: 'type', extra: 'missing' };
+  await parseIfcx(file(s.nodes), s.options);
+  assert.deepEqual(s.diagnostics.map(d => d.code), ['unverified', 'unverified']);
+  assert.equal(s.calls(), 0);
+});
+
+it('#13344 hashes the authored baked inheritance path even after federation resolves it', async () => {
+  const s = sample();
+  const inherits = { material: 'root/steel' };
+  const digest = hash(JSON.stringify({ attributes, inherits }));
+  const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + digest);
+  Object.assign(s.body, { path: id, inherits });
+  s.body.attributes['ifcxparam::baked'].outputDigest = digest;
+  s.occurrence.children = { Body: id };
+  s.stamp.outputDigest.Body = digest;
+  s.nodes.push({ path: 'root', children: { steel: 'steel-material' } }, { path: 'steel-material' });
+  const buffer = file(s.nodes);
+  await parseIfcx(buffer, s.options);
+  const result = await parseFederatedIfcx([{ name: 'base.ifcx', buffer }], s.options);
+  assert.equal(result.meshes.length, 1);
+  assert.deepEqual(s.diagnostics, []);
 });

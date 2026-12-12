@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+// The adapter build runs blocked_duct_cannot_emit_a_body against the actual evaluator.
 // Independent physical oracle for the paired-product fixture. Do not use the
 // definition's expressions to decide whether its saved expectations are sound.
-test('silencer flex cases conserve the duct width and withhold a blocked body', () => {
+test('silencer fixture expectations agree with the available duct width', () => {
   const source = new URL('../tools/product-edit/original.json', import.meta.url);
   const { inputs, flex } = JSON.parse(readFileSync(source, 'utf8'));
   const outcomes = new Set();

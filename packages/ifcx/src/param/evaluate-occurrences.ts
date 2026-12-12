@@ -81,7 +81,7 @@ function errorMessage(error: unknown): string {
 function* staleOccurrences(
   composed: Map<string, ComposedNode>,
   pathToId: Map<string, number>,
-  { onParamDiagnostic }: IfcxParseOptions,
+  { onParamDiagnostic, evaluator }: IfcxParseOptions,
 ) {
   const stamped = [];
   for (const node of composed.values()) {
@@ -125,6 +125,7 @@ function* staleOccurrences(
     }
 
     let projection: ReturnType<typeof hashInputs>;
+    let profileChanged = false;
     try {
       let definition = definitions.get(pin.digest);
       if (!definition) {
@@ -139,20 +140,24 @@ function* staleOccurrences(
       const requested = representations(profiles.get(node));
       const effective = definition.clearance && requested.includes('Clearance') ? ['Body', 'Clearance'] : DEFAULT_PROFILE;
       const reason = verify(node, stamp, pin.digest, effective);
-      if (reason && reason !== 'unverified') {
+      profileChanged = reason === 'profile';
+      if (projected.unsupported && (projection.inputsHash !== stamp.inputsHash || profileChanged)) {
+        throw new CarrierError('unverified', path);
+      }
+      if (reason === 'dependencies' || (profileChanged && !evaluator)) {
         onParamDiagnostic?.({ path, status: 'stale', code: reason, message: 'Stored bake no longer matches ' + reason });
         continue;
       }
-      if (reason && projection.inputsHash === stamp.inputsHash) {
+      if (reason === 'unverified' && (projection.inputsHash === stamp.inputsHash || stamp.language === 'ifcx-param/1.0')) {
         onParamDiagnostic?.({ path, status: 'pending', code: reason, message: 'Stored bake could not be verified' });
       }
     } catch (error) {
       invalid(error);
       continue;
     }
-    if (projection.inputsHash !== stamp.inputsHash) {
+    if (profileChanged || projection.inputsHash !== stamp.inputsHash) {
       yield {
-        node, expressId, stamp, definitionJson, definitionDigest: pin.digest,
+        node, expressId, stamp, definitionJson, profileChanged, definitionDigest: pin.digest,
         values: projection.values, profile: profiles.get(node),
       };
     }
@@ -167,7 +172,7 @@ async function evaluateStale(
 ) {
   const scene: EvaluatedScene = { edges: new Map(), meshes: new Map() };
   let generated: Set<string> | undefined;
-  for (const { node, expressId, stamp, definitionJson, definitionDigest, values, profile } of stale) {
+  for (const { node, expressId, stamp, definitionJson, definitionDigest, values, profile, profileChanged } of stale) {
     const path = node.path;
     generated ??= generatedUseMembers(composed);
     if (generated.has(path)) {
@@ -183,7 +188,7 @@ async function evaluateStale(
         profile: representations(profile),
         occurrence: { expressId, node, scene: composed },
       }));
-      if (result.status === 'ok' && result.sourceHash !== stamp.sourceHash) {
+      if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
         // Storing an explicit default can change inputsHash while leaving the source unchanged.
         applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);
       }

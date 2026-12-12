@@ -469,7 +469,9 @@ when an evaluator is available and reports stale otherwise. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
 evaluation. A stale template-only value reports pending instead of dispatching
 an incomplete request. A matching input hash with
-incomplete verification reports pending with code `unverified`. Stored geometry
+incomplete verification reports pending with code `unverified`, even when a
+profile change triggers a successful refresh. An explicitly unsupported stamp
+language also reports `unverified` and prevents evaluation. Stored geometry
 remains displayable in these cases. Diagnostic silence alone cannot authorize
 a write or certify all transitive dependencies.
 

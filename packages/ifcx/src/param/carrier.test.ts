@@ -263,7 +263,7 @@ it('#13344 missing dependency metadata cannot suppress a changed effective profi
   Reflect.deleteProperty(s.stamp, 'dependencies');
   s.profile.representations.push('Clearance');
   await parseIfcx(file(s.nodes), { onParamDiagnostic: s.options.onParamDiagnostic });
-  assert.deepEqual(s.diagnostics.map(d => d.code), ['profile']);
+  assert.deepEqual(s.diagnostics.map(d => d.code), ['unverified', 'profile']);
   const profiles: string[][] = [];
   await parseIfcx(file(s.nodes), {
     evaluator: { evaluate: async request => {
@@ -374,4 +374,39 @@ it('#13344 passes authored profiles through while verifying the effective repres
     await parseIfcx(file(s.nodes), s.options);
     assert.deepEqual(requests, [names, names]);
   }
+});
+
+it('#13344 never dispatches an explicitly unsupported stamp language', async () => {
+  for (const count of [4, 5]) {
+    const s = sample();
+    s.stamp.language = 'ifcx-param/2.0';
+    s.nodes[2].attributes![key] = count;
+    s.body.attributes['usd::usdgeom::mesh'].points[0][0] = 0.25;
+    const buffer = file(s.nodes);
+    const models = [
+      await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'future.ifcx', buffer }], s.options),
+    ];
+    for (const model of models) assert.equal(model.meshes.length, 1);
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['pending', 'unverified']));
+  }
+});
+
+it('#13344 a successful profile refresh still reports unverifiable stored dependencies', async () => {
+  const s = sample();
+  s.dependencies.packages = { table: hash('unresolved') };
+  s.profile.representations.push('Clearance');
+  const result = await parseIfcx(file(s.nodes), {
+    onParamDiagnostic: s.options.onParamDiagnostic,
+    evaluator: { evaluate: async () => ({
+      status: 'ok', sourceHash: s.stamp.sourceHash, records: {},
+      meshes: [{
+        name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+      }],
+    }) },
+  });
+  assert.equal(Math.max(...result.meshes[0].positions), 2);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['pending', 'unverified']]);
 });

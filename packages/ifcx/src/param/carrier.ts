@@ -109,11 +109,30 @@ function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, 
   }
 }
 
+function verifiedDependencies(dependencies: Record<string, unknown> | undefined) {
+  if (!dependencies?.definition || !paramRecord(dependencies.uses) || !paramRecord(dependencies.packages)) return false;
+  for (const [key, value] of Object.entries(dependencies)) {
+    if (key === 'definition') continue;
+    if (!['uses', 'packages', 'meshes'].includes(key)) return false;
+    const entries = paramRecord(value);
+    if (!entries || Object.keys(entries).length) return false;
+  }
+  return true;
+}
+
+interface BakeCheck {
+  stale?: 'dependencies' | 'profile';
+  unverified: boolean;
+}
+
 export function bakeVerifier(ids: ReadonlyMap<string, number>) {
   const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity>>();
-  return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: readonly string[]) => {
+  return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: readonly string[]): BakeCheck => {
     const dependencies = paramRecord(stamp.dependencies);
-    if (stamp.language !== 'ifcx-param/1.0') return 'unverified';
+    // Legacy stamps omitted the language. An explicit unknown version cannot
+    // be interpreted or refreshed by the v1 evaluator.
+    if (stamp.language === undefined) return { unverified: true };
+    if (stamp.language !== 'ifcx-param/1.0') throw new CarrierError('unverified', node.path);
     const outputs = paramRecord(stamp.outputDigest);
     if (!outputs) throw new CarrierError('outputDigest', node.path);
     checkOutputEdges(node, outputs, ids);
@@ -126,7 +145,7 @@ export function bakeVerifier(ids: ReadonlyMap<string, number>) {
       if (!identity) {
         const opinions = own.get(child);
         const keys = opinions?.keys;
-        if (child.inherits && !keys) return 'unverified';
+        if (child.inherits && !keys) throw new CarrierError('unverified', child.path);
         const attributes = Object.fromEntries(
           [...child.attributes].filter(([key]) => key !== PARAM_BAKED && (!keys || keys.has(key))),
         );
@@ -136,18 +155,10 @@ export function bakeVerifier(ids: ReadonlyMap<string, number>) {
       if (identity.digest !== expected || identity.path !== child.path)
         throw new CarrierError('outputDigest', name);
     }
-    if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin) return 'dependencies';
+    if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
+      return { stale: 'dependencies', unverified: false };
     const names = new Set(Object.keys(outputs).map((name) => name.split('.')[0]));
-    if (profile.some((name) => !names.has(name)) || [...names].some((name) => !profile.includes(name)))
-      return 'profile';
-    if (!dependencies?.definition) return 'unverified';
-    if (!paramRecord(dependencies.uses) || !paramRecord(dependencies.packages)) return 'unverified';
-    for (const [key, value] of Object.entries(dependencies)) {
-      if (key === 'definition') continue;
-      if (!['uses', 'packages', 'meshes'].includes(key)) return 'unverified';
-      const entries = paramRecord(value);
-      if (!entries || Object.keys(entries).length) return 'unverified';
-    }
-    return undefined;
+    const changed = profile.some(name => !names.has(name)) || [...names].some(name => !profile.includes(name));
+    return { stale: changed ? 'profile' : undefined, unverified: !verifiedDependencies(dependencies) };
   };
 }

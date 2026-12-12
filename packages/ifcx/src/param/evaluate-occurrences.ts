@@ -159,23 +159,23 @@ function* staleOccurrences(
       // The kernel always adds Body to the effective set. Its caller still
       // receives the original list, including order, duplicates and omissions.
       profile = requested?.size === 1 ? requested.get(clearance ? 'Clearance' : 'Body') ?? effective : effective;
-      const reason = verify(node, stamp, pin.digest, effective);
+      const { stale: reason, unverified } = verify(node, stamp, pin.digest, effective);
       profileChanged = reason === 'profile';
       if (projected.unsupported && (projection.inputsHash !== stamp.inputsHash || profileChanged)) {
         throw new CarrierError('unverified', path);
       }
-      if (reason === 'dependencies' || (profileChanged && !evaluator)) {
-        onParamDiagnostic?.({ path, status: 'stale', code: reason, message: 'Stored bake no longer matches ' + reason });
-        continue;
-      }
       // Missing freshness evidence cannot excuse a malformed carrier or bake.
       // A known profile change still requires a refresh, independent of the hash.
-      if (!profileChanged && typeof stamp.inputsHash !== 'string') {
+      if (!reason && typeof stamp.inputsHash !== 'string') {
         onParamDiagnostic?.({ path, status: 'pending', code: 'unverified', message: 'Missing input hash' });
         continue;
       }
-      if (reason === 'unverified' && (projection.inputsHash === stamp.inputsHash || stamp.language === 'ifcx-param/1.0')) {
-        onParamDiagnostic?.({ path, status: 'pending', code: reason, message: 'Stored bake could not be verified' });
+      if (unverified && (projection.inputsHash === stamp.inputsHash || stamp.language !== undefined)) {
+        onParamDiagnostic?.({ path, status: 'pending', code: 'unverified', message: 'Stored bake could not be verified' });
+      }
+      if (reason === 'dependencies' || (profileChanged && !evaluator)) {
+        onParamDiagnostic?.({ path, status: 'stale', code: reason, message: 'Stored bake no longer matches ' + reason });
+        continue;
       }
     } catch (error) {
       invalid(error);

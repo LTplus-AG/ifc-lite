@@ -25,7 +25,7 @@ import { afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { StringTable, EntityTableBuilder } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { render, renderCommits, cleanup, click, advance } from '@/test/render.js';
+import { render, renderCommits, cleanup, click, advance, waitFor } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import type { ListDefinition } from '@/lib/lists';
 import { PanelHostHeaderContext } from '@/components/ui/panel-host-header';
@@ -135,6 +135,68 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
   afterEach(() => {
     cleanup();
     useViewerStore.setState(initialState, true);
+  });
+
+  it('saves an ordered material layer list from the builder', () => {
+    const definition = definitionWithNoMatch();
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const button = (text: string) => [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+    const toggle = button('One row per material layer');
+    assert.ok(toggle);
+    click(toggle);
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+    const save = button('Save');
+    assert.ok(save);
+    click(save);
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.equal(saved.materialLayers, true);
+    assert.deepEqual(saved.columns.map(col => col.propertyName), ['NeverThere', 'Material', 'LayerIndex', 'LayerName', 'LayerThickness']);
+  });
+
+  it('numbers workbook sheets in selection order and closes without changing the active list', () => {
+    seedStore(['Walls', 'Slabs'].map(name => ({ ...definitionWithNoMatch(), name, id: name })));
+    const container = render(<ListPanel />);
+    const press = (text: string) => {
+      const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+      assert.ok(button, text);
+      click(button);
+    };
+    press('Export workbook');
+    press('–Slabs');
+    press('–Walls');
+    assert.ok(container.textContent?.includes('2Walls'));
+    press('1Slabs');
+    assert.ok(container.textContent?.includes('1Walls'));
+    assert.ok(container.textContent?.includes('Download XLSX (1)'));
+    press('Cancel');
+    assert.equal(useViewerStore.getState().activeListId, null);
+    assert.ok(container.textContent?.includes('Export workbook'));
+  });
+
+  it('reruns saved lists into one workbook in click order without replacing the open result', async (test) => {
+    const blobs: Blob[] = [];
+    const filenames: string[] = [];
+    test.mock.method(URL, 'createObjectURL', (blob: Blob) => { blobs.push(blob); return 'blob:http://localhost/1'; });
+    test.mock.method(HTMLAnchorElement.prototype, 'click', function (this: HTMLAnchorElement) { filenames.push(this.download); });
+    seedStore(['Walls', 'Names'].map(name => ({
+      ...definitionWithNoMatch(), name, id: name, columns: [{ id: 'name', source: 'attribute', propertyName: 'Name' }],
+    })));
+    const container = render(<ListPanel />);
+    for (const text of ['Export workbook', '–Names', '–Walls', 'Download XLSX (2)']) {
+      const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+      assert.ok(button, text);
+      click(button);
+    }
+    await waitFor(() => filenames.length > 0, 'workbook download');
+    assert.deepEqual(filenames, ['IFClite Lists.xlsx']);
+    const ExcelJS = (await import('exceljs')).default;
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await blobs[0].arrayBuffer());
+    assert.deepEqual(workbook.worksheets.map(ws => ws.name), ['Names', 'Walls']);
+    assert.equal(workbook.worksheets[0].getCell('A5').value, 'Wall A');
+    assert.equal(useViewerStore.getState().listResult, null);
   });
 
   it('#12041 shows the saved list editor title inside a host that labels the Lists tab', () => {

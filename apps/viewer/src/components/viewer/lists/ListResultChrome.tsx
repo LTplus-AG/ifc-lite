@@ -30,7 +30,7 @@ export function ListResultChrome({ result, visibleCount, filters, actions, child
   ];
   return <ResultView source={source} className="flex-1 min-h-0"
     header={<ResultSource source={source} models={models?.models ?? []}
-      population={t('lists.resultChrome.matched', { count: result.totalCount })} />}
+      population={t(definition?.materialLayers ? 'lists.layerCount' : 'lists.resultChrome.matched', { count: result.totalCount })} />}
     coverage={<ResultCoverage status={!definition || !models ? 'uncertain' : stale ? 'stale' : models.omittedModels.length || models.unavailableSnapshotModels || unavailableRows ? 'partial' : 'complete'}
       counts={t('lists.resultChrome.visible', { count: visibleCount })} incomplete={incomplete} />}
     summary={<span className="text-xs text-muted-foreground">{t('lists.panel.resultsSummary', {

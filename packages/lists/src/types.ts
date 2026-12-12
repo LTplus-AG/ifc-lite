@@ -88,6 +88,11 @@ export interface ListDataProvider {
    * element regardless of IFC class (when `entityTypes` is empty).
    */
   getAllEntityIds?(): number[];
+  /** Ordered occurrence layer sets, falling back to the defining type. Thickness is in metres. */
+  getMaterialLayerSets?(expressId: number): readonly {
+    name?: string;
+    layers: readonly { materialName?: string; name?: string; thickness?: number }[];
+  }[];
   /** Material name(s) for the element — top-level material plus any
    *  layer / constituent / profile / list-member names. */
   getMaterialNames?(expressId: number): string[];
@@ -195,6 +200,8 @@ export interface ListClassificationRef {
 // ============================================================================
 
 export interface ListDefinition {
+  /** Expand matched elements into ordered material layers after filtering. */
+  materialLayers?: boolean;
   id: string;
   name: string;
   description?: string;

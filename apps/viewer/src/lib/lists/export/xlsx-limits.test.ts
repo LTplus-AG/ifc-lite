@@ -67,3 +67,32 @@ describe('toXlsx Excel limits (#11463)', () => {
     assert.ok(checked >= 4, `header, group, member and total strings were all checked (${checked})`);
   });
 });
+
+it('writes a single ordered workbook with safe unique sheet names, numeric values and schedule totals', async () => {
+  const long = 'a'.repeat(26) + '😀 end';
+  const titles = ['Walls/Doors', 'walls:doors', 'WALLS-DOORS (2)', long, long, 'History', '=unsafe'];
+  async function* models() {
+    for (const [i, title] of titles.entries()) {
+      yield buildExportModel({
+        title, columns, numericCols: [false, true], columnWidths: [], generatedAt: 'now',
+        rows: [
+          { entityId: 1, modelId: 'm', values: ['=1+1', 1.25 + i] },
+          { entityId: 2, modelId: 'm', values: ['=1+1', 2.5] },
+        ],
+        grouping: i === 1 ? { columnId: 'n', sumColumnIds: ['q'], view: 'schedule' } : undefined,
+      });
+    }
+  }
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await (await toXlsx(models())).arrayBuffer());
+  assert.deepEqual(wb.worksheets.map(ws => ws.name), [
+    'Walls-Doors', 'walls-doors (2)', 'WALLS-DOORS (2) (2)', long.slice(0, 31), 'a'.repeat(26) + ' (2)', 'History (1)', '=unsafe',
+  ]);
+  assert.equal(wb.worksheets[0].getCell('A5').value, "'=1+1");
+  assert.equal(wb.worksheets[0].getCell('B5').value, 1.25);
+  assert.equal(wb.worksheets[1].getCell('B5').value, 2);
+  assert.equal(wb.worksheets[1].getCell('C5').value, 4.75);
+  assert.equal(wb.worksheets[1].getCell('C6').value, 4.75);
+  assert.equal(wb.worksheets[6].getCell('A1').value, "'=unsafe");
+});

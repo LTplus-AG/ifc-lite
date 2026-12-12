@@ -28,9 +28,14 @@ interface ColumnUnitKind {
   defaultSymbol: string;
 }
 
+function isLayerThickness(col: ColumnDefinition): boolean {
+  return col.source === 'material' && col.propertyName === 'LayerThickness';
+}
+
 /** `undefined` for a column with no unit semantics (not a quantity, and not
  *  a typed measure property) - i.e. non-convertible. */
 function columnUnitKind(col: ColumnDefinition): ColumnUnitKind | undefined {
+  if (isLayerThickness(col)) return { unitType: 'LENGTHUNIT', defaultSymbol: 'm' };
   if (col.quantityType !== undefined) {
     const entry = QUANTITY_TYPE_UNIT[col.quantityType];
     return entry ? { unitType: entry.unitType, defaultSymbol: entry.defaultSymbol } : undefined;
@@ -133,6 +138,7 @@ export function resolveListColumnUnits(
       return targets[colIndex]?.symbol ?? null;
     },
     sourceUnitSymbol(colIndex, modelId) {
+      if (isLayerThickness(columns[colIndex])) return 'm';
       const kind = kinds[colIndex];
       const pu = modelUnits.get(modelId);
       return kind && pu ? sourceUnitFor(pu, kind)?.symbol ?? null : null;
@@ -147,7 +153,9 @@ export function resolveListColumnUnits(
       if (typeof rawValue !== 'number' || !Number.isFinite(rawValue)) return rawValue;
       const pu = modelUnits.get(modelId);
       if (!pu) return rawValue; // unrecognized model — can't resolve its source unit safely
-      const from: LinearUnit = sourceUnitFor(pu, kind) ?? resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 });
+      // The parser already resolved layer thickness to SI for the owning project.
+      const from: LinearUnit = isLayerThickness(columns[colIndex]) ? { scale: 1, offset: 0 }
+        : sourceUnitFor(pu, kind) ?? resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 });
       // Identity short-circuit: when the row's declared unit already equals the
       // target (single model, no override — the common case), skip the round
       // trip. `v * s / s` is NOT an FP identity for non-power-of-two scales

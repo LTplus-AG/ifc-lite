@@ -10,6 +10,7 @@
 
 import type { PropertySet, Property, QuantitySet, Quantity } from '@ifc-lite/data';
 import { isWhollyNumeric, numberUnlessBlank, parsePropertyValue } from '@ifc-lite/encoding';
+import { expandMaterialLayers } from './material-layers.js';
 import { resolveSourceSet } from './source-set.js';
 import { compileNameMatcher } from './name-pattern.js';
 import { getWorldCoordinateValue, extractGeometryColumnValue } from './geometry-column.js';
@@ -51,16 +52,16 @@ export function executeList(
   // first matching entry seen — a side artifact of the same lookup used to
   // resolve `values[i]`, so display-unit conversion downstream (issue #1573)
   // knows what unit-KIND a raw numeric cell is in without re-deriving it.
-  const rows: ListRow[] = new Array(matchedIds.length);
+  let rows: ListRow[] = new Array(matchedIds.length);
   const columnMeta: ColumnMeta[] = definition.columns.map(() => ({}));
 
   for (let i = 0; i < matchedIds.length; i++) {
     const entityId = matchedIds[i];
-    const values = extractColumnValues(definition.columns, entityId, provider, columnMeta);
+    const values = extractColumnValues(definition.columns, entityId, provider, columnMeta, definition.materialLayers);
     rows[i] = { entityId, modelId, values };
   }
 
-  // Step 3: Sort if configured
+  if (definition.materialLayers) rows = expandMaterialLayers(rows, provider, definition.columns);
   if (definition.sortBy) {
     const colIndex = definition.columns.findIndex(c => c.id === definition.sortBy!.columnId);
     if (colIndex >= 0) {
@@ -69,7 +70,6 @@ export function executeList(
     }
   }
 
-  // Step 4: Group + summarise if configured
   const { groups, summary } = summariseListRows(definition, rows);
 
   // Merge the derived unit metadata onto the columns returned to the caller.
@@ -489,11 +489,10 @@ function extractColumnValues(
   columns: ColumnDefinition[],
   entityId: number,
   provider: ListDataProvider,
-  columnMeta: ColumnMeta[],
+  columnMeta: ColumnMeta[], materialLayers = false,
 ): CellValue[] {
-  // For efficiency, batch extract properties and quantities once per entity
   const needsProperties = columns.some(c => c.source === 'property');
-  const needsQuantities = columns.some(c => c.source === 'quantity');
+  const needsQuantities = !materialLayers && columns.some(c => c.source === 'quantity');
 
   let psets: PropertySet[] | undefined;
   let qsets: QuantitySet[] | undefined;
@@ -534,6 +533,7 @@ function extractColumnValues(
         break;
       }
       case 'quantity': {
+        if (materialLayers) { values[i] = null; break; }
         let quant = findQuantityEntry(qsets ?? [], col.psetName ?? '', col.propertyName);
         if (!quant) quant = findQuantityEntry(getTypeQsets(), col.psetName ?? '', col.propertyName) ?? openingDimensionQuantity(entityId, col.psetName ?? '', col.propertyName, provider);
         values[i] = quant ? formatQuantityValue(quant.value, quant.type) : null;
@@ -541,6 +541,7 @@ function extractColumnValues(
         break;
       }
       case 'material': {
+        if (materialLayers) { values[i] = null; break; }
         const names = provider.getMaterialNames?.(entityId) ?? [];
         values[i] = names.length > 0 ? uniqueJoin(names) : null;
         break;

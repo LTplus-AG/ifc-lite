@@ -289,3 +289,39 @@ describe('runListFederated (#5142)', () => {
     );
   });
 });
+
+it('resolves layers once per occurrence, prefers overrides, and keeps equal express ids in two models separate', async () => {
+  const source = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCWALL('0Wall000000000000000010',$,'Wall A',$,$,$,$,$,$);
+#20=IFCWALL('0Wall000000000000000020',$,'Wall B',$,$,$,$,$,$);
+#30=IFCWALLTYPE('0Type000000000000000030',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#31=IFCRELDEFINESBYTYPE('0Type000000000000000031',$,$,$,(#10,#20),#30);
+#40=IFCMATERIAL('Board',$,$);
+#41=IFCMATERIALLAYER(#40,25.,$,'Face',$,$,$);
+#42=IFCMATERIALLAYER(#40,0.,$,'Film',$,$,$);
+#43=IFCMATERIALLAYERSET((#41,#42),'Stack',$);
+#44=IFCMATERIALLAYERSET((#41),'Single',$);
+#45=IFCMATERIALLAYERSETUSAGE(#44,.AXIS2.,.POSITIVE.,0.,$);
+#46=IFCRELASSOCIATESMATERIAL('0Mat000000000000000046',$,$,$,(#30),#43);
+#47=IFCRELASSOCIATESMATERIAL('0Mat000000000000000047',$,$,$,(#20),#45);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
+  const pairs = ['a', 'b'].map(modelId => ({ modelId, store, provider: createListDataProvider(store, modelId) }));
+  const result = await runListFederated(definition({
+    materialLayers: true,
+    columns: ['Material', 'LayerIndex', 'LayerName', 'LayerThickness'].map(propertyName => ({
+      id: propertyName, source: 'material', propertyName,
+    })),
+  }), pairs, { models: new Map(pairs.map(p => [p.modelId, {}])), modelTags: new Map(), modelTagAssignments: new Map() });
+  assert.deepEqual(result.rows.map(r => [r.modelId, r.entityId, ...r.values]), ['a', 'b'].flatMap(id => [
+    [id, 10, 'Board', 1, 'Face', 0.025],
+    [id, 10, 'Board', 2, 'Film', 0],
+    [id, 20, 'Board', 1, 'Face', 0.025],
+  ]));
+});

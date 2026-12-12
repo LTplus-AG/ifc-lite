@@ -63,7 +63,7 @@ export async function runListFederated(
     // has no columns or presentation work: it applies the list's type/snapshot
     // scope only. Rules groups stay authoritative even when the user clears every rule.
     const candidates = new Map(scoped.map(({ modelId, provider }) => [modelId, executeList({
-      ...definition, groups: [], legacyConditions: [], columns: [], grouping: undefined, sortBy: undefined,
+      ...definition, materialLayers: false, groups: [], legacyConditions: [], columns: [], grouping: undefined, sortBy: undefined,
     }, provider, modelId, captured?.get(modelId)).rows.map(({ entityId }) => entityId)] as const));
     const hasRules = definition.groups.some((group) => group.rules.length > 0);
     const matchedByModel = new Map<string, Set<number>>();

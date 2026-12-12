@@ -37,6 +37,7 @@ export function isSavedListShape(value: unknown): value is Record<string, unknow
     || !Array.isArray(value.columns) || !value.columns.every((column) => isRecord(column)
       && typeof column.id === 'string' && typeof column.source === 'string' && COLUMN_SOURCE_SET.has(column.source)
       && typeof column.propertyName === 'string')) return false;
+  if (value.materialLayers !== undefined && typeof value.materialLayers !== 'boolean') return false;
   if (value.groups !== undefined && !Array.isArray(value.groups)) return false;
   if (value.capturedScope !== undefined && !isCapturedEntityScope(value.capturedScope)) return false;
   if (value.unreadableConditions !== undefined && (!Array.isArray(value.unreadableConditions)

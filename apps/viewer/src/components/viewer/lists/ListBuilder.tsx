@@ -103,12 +103,15 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const storeViews = useMemo(
     () => storesWithMutationViews(stores, models, mutationViews, modelIds),
+    // In-place edits must invalidate the scope types memoized from these views.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [stores, models, mutationViews, mutationVersion, modelIds],
   );
   const [description, setDescription] = useState(initial?.description ?? '');
   const [selectedTypes, setSelectedTypes] = useState<Set<IfcTypeEnum>>(
     new Set(initial?.entityTypes ?? [])
   );
+  const [materialLayers, setMaterialLayers] = useState(initial?.materialLayers ?? false);
   const [columns, setColumns] = useState<ColumnDefinition[]>(initial?.columns ?? []);
   const [filterState, setFilterState] = useState<FilterGroupEditorState>(() => ({
     groups: initial?.groups?.length ? initial.groups
@@ -182,6 +185,25 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
     });
   }, []);
 
+  const layerColumns: ColumnDefinition[] = [
+    { id: 'layer-index', source: 'material', propertyName: 'LayerIndex', label: t('lists.builder.layerIndex') },
+    { id: 'layer-name', source: 'material', propertyName: 'LayerName', label: t('lists.builder.layerName') },
+    { id: 'layer-thickness', source: 'material', propertyName: 'LayerThickness', label: t('lists.builder.layerThickness') },
+  ];
+  const toggleLayers = () => {
+    if (materialLayers) {
+      for (const col of columns) {
+        if (col.source === 'material' && col.propertyName.startsWith('Layer')) removeColumn(col.id);
+      }
+    } else {
+      if (!columns.some(col => col.source === 'material' && col.propertyName === 'Material')) {
+        addColumn({ id: 'col-material', source: 'material', propertyName: 'Material', label: t('lists.builder.layerMaterial') });
+      }
+      for (const col of layerColumns) addColumn(col);
+    }
+    setMaterialLayers(!materialLayers);
+  };
+
   // Edit a column's definition IN PLACE — same array position, same id, so the
   // column order and the results table's per-id width / index-based sort survive
   // (issue #1591 follow-up). The list is re-run from the existing Run action.
@@ -248,7 +270,8 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
 
   const buildDefinition = useCallback((): ListDefinition => {
     const validGroupIds = groupByColumnIds.filter(id => columns.some(c => c.id === id));
-    const sumCols = columns.filter(c => sumColumnIds.has(c.id)).map(c => c.id);
+    const sumCols = columns.filter(c => sumColumnIds.has(c.id)
+      && (!materialLayers || c.source === 'material' && c.propertyName === 'LayerThickness')).map(c => c.id);
     // Keep grouping when there's a valid group column OR any sum column — sums
     // alone still produce grand totals, and may have been set from the table.
     // The Builder form has no `view` control of its own (that toggle lives on
@@ -269,9 +292,10 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
       groups: filterState.groups,
       unreadableConditions,
       columns,
+      materialLayers: materialLayers || undefined,
       grouping,
     };
-  }, [initial, name, description, selectedTypes, modelTagScope, capturedScope, filterState.groups, unreadableConditions, columns, groupByColumnIds, sumColumnIds]);
+  }, [initial, name, description, selectedTypes, modelTagScope, capturedScope, filterState.groups, unreadableConditions, columns, materialLayers, groupByColumnIds, sumColumnIds]);
 
   const handleSave = useCallback(() => onSave(buildDefinition()), [buildDefinition, onSave]);
   const handleRun = useCallback(() => onExecute(buildDefinition()), [buildDefinition, onExecute]);
@@ -364,6 +388,10 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
 
           {/* Columns */}
           <Section label={t('lists.builder.sectionColumns')} hint={columns.length > 0 ? formatLocaleCount(columns.length, locale) : undefined}>
+            <div className="space-y-1">
+              <Chip selected={materialLayers} onClick={toggleLayers}>{t('lists.builder.layerRows')}</Chip>
+              {materialLayers && <p className="text-xs text-muted-foreground">{t('lists.builder.layerHint')}</p>}
+            </div>
             {columns.length > 0 && (
               <SelectedColumns
                 columns={columns}
@@ -377,6 +405,7 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
             <ColumnPicker
               discovered={discovered}
               zoneSets={zoneSets}
+              layerColumns={materialLayers ? layerColumns : []}
               selectedIds={selectedColumnIds}
               onAdd={addColumn}
               onToggle={toggleColumn}
@@ -541,6 +570,7 @@ function ColSourceTag({ col }: { col: ColumnDefinition }) {
 // ============================================================================
 
 interface ColumnPickerProps {
+  layerColumns: ColumnDefinition[];
   discovered: DiscoveredColumns;
   /** Every currently-defined zone set (issue #1810) — one quick-add chip per
    *  set, so "Zone: Sections" is as reachable as Material / Storey. */
@@ -551,7 +581,7 @@ interface ColumnPickerProps {
   isDuplicate: (draft: ColumnDraft, excludeId?: string) => boolean;
 }
 
-function ColumnPicker({ discovered, zoneSets, selectedIds, onAdd, onToggle, isDuplicate }: ColumnPickerProps) {
+function ColumnPicker({ layerColumns, discovered, zoneSets, selectedIds, onAdd, onToggle, isDuplicate }: ColumnPickerProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const toggleSection = (id: string) =>
     setExpanded(prev => {
@@ -577,7 +607,7 @@ function ColumnPicker({ discovered, zoneSets, selectedIds, onAdd, onToggle, isDu
     <div className="space-y-2">
       {/* Quick-add grid of the first-class columns */}
       <div className="flex flex-wrap gap-1.5">
-        {[...COMMON_COLUMNS, ...dynamicColumns].map(({ id, source, psetName, propertyName, label }) => {
+        {[...COMMON_COLUMNS, ...layerColumns, ...dynamicColumns].map(({ id, source, psetName, propertyName, label }) => {
           const selected = selectedIds.has(id);
           return (
             <Chip

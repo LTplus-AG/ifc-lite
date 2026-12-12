@@ -277,3 +277,12 @@ describe('resolveListColumnUnits (issue #1573 follow-up)', () => {
     assert.strictEqual(resolver.convertCell(0, 'Wall-01', 'm1'), 'Wall-01');
   });
 });
+
+it('converts layer thickness from parser metres only once across a mixed federation', () => {
+  const resolver = resolveListColumnUnits([{ id: 't', source: 'material', propertyName: 'LayerThickness' }],
+    new Map([['mm', MM_MODEL], ['ft', FT_MODEL]]), { LENGTHUNIT: 'mm' });
+  assert.equal(resolver.unitSymbol(0), 'mm');
+  assert.equal(resolver.sourceUnitSymbol(0, 'mm'), 'm');
+  assert.equal(resolver.convertCell(0, 0.025, 'mm'), 25);
+  assert.equal(resolver.convertCell(0, 0.025, 'ft'), 25);
+});

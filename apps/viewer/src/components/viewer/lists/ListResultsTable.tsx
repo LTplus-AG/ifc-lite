@@ -22,6 +22,7 @@ import { exportList, buildExportModel, type ExportFormat } from '@/lib/lists/exp
 import { resolveListColumnUnits } from '@/lib/units/list-column-units';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
+import { listRunDefinition } from '@/lib/lists/run-provenance';
 import { columnToAutoColor } from '@/lib/lists/columnToAutoColor';
 import { AUTO_COLOR_FROM_LIST_ID } from '@/store/slices/lensSlice';
 import { useTranslation } from '@/i18n/useTranslation'; import { ColumnHeaderMenu } from './ColumnHeaderMenu'; import { formatLocaleCount } from './formatLocaleCount';
@@ -338,7 +339,8 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
                       onSort={(dir) => { setSortCol(colIdx); setSortDir(dir); }}
                       onToggleGroup={() => toggleGroupBy(col.id)}
                       onToggleSum={() => toggleSum(col.id)}
-                      onColorBy={() => handleColorByColumn(col, colIdx)}
+                      onColorBy={col.source === 'material' && listRunDefinition(result)?.materialLayers
+                        ? undefined : () => handleColorByColumn(col, colIdx)}
                     />
                   )}
                   <ColumnResizeHandle

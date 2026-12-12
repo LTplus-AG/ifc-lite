@@ -236,12 +236,11 @@ export function createListDataProvider(
     },
 
     getMaterialNames(entityId: number): string[] {
-      // Union across ALL associations (elements may carry several).
-      const seen = new Set<string>();
-      for (const info of extractAllMaterialsOnDemand(store, entityId)) {
-        for (const n of materialNamesOf(info)) seen.add(n);
-      }
-      return [...seen];
+      return [...new Set(extractAllMaterialsOnDemand(store, entityId, view).flatMap(materialNamesOf))];
+    },
+    getMaterialLayerSets(entityId) {
+      return extractAllMaterialsOnDemand(store, entityId, view)
+        .flatMap(({ name, layers }) => layers ? [{ name, layers }] : []);
     },
 
     getClassifications(entityId: number): ListClassificationRef[] {

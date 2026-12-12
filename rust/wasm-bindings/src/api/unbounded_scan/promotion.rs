@@ -12,6 +12,13 @@ use std::collections::BTreeSet;
 
 const MAX_PENDING: usize = 16_384;
 
+// The matrix can outlive its local pair. Keep the definition's loss flag
+// with its dependencies until replacement, seeding or invalidation.
+struct PromotedInputs {
+    ids: [u32; 4],
+    counted: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Promotions {
     // Child counts follow the lifetime of the local placement table.
@@ -28,43 +35,43 @@ pub(super) struct Promotions {
     work: BTreeSet<(u32, u32)>,
     // Only promoted matrices need invalidation. At most four input IDs
     // (axis, point, two directions) per shared slot, even after eviction.
-    inputs: FxHashMap<u32, [u32; 4]>,
+    inputs: FxHashMap<u32, PromotedInputs>,
     dependents: BTreeSet<(u32, u32)>,
 }
 
 impl UnboundedStreamScannerCore {
-    fn remember_shared_inputs(&mut self, pid: u32, axis: u32) {
+    fn remember_shared_inputs(&mut self, pid: u32, axis: u32, counted: bool) {
         let Some(slot) = self.m_get(M_AXES, axis) else { return; };
         let start = slot as usize * 4;
         let quad = &self.v(V_AXIS_QUADS)[start..start + 3];
-        let inputs = [axis, quad[0], quad[1], quad[2]];
-        self.promotions.inputs.insert(pid, inputs);
-        for id in inputs {
+        let ids = [axis, quad[0], quad[1], quad[2]];
+        self.promotions.inputs.insert(pid, PromotedInputs { ids, counted });
+        for id in ids {
             if id != 0 { self.promotions.dependents.insert((id, pid)); }
         }
     }
 
-    pub(super) fn forget_shared_inputs(&mut self, pid: u32) -> Option<u32> {
-        let inputs = self.promotions.inputs.remove(&pid)?;
-        for id in inputs {
+    pub(super) fn forget_shared_inputs(&mut self, pid: u32) -> Option<(u32, bool)> {
+        let PromotedInputs { ids, counted } = self.promotions.inputs.remove(&pid)?;
+        for id in ids {
             if id != 0 { self.promotions.dependents.remove(&(id, pid)); }
         }
-        Some(inputs[0])
+        Some((ids[0], counted))
     }
 
     pub(super) fn invalidate_shared_input(&mut self, id: u32, out: &mut ChunkOutput) {
         while let Some(&key) = self.promotions.dependents.range((id, 0)..=(id, u32::MAX)).next() {
             let pid = key.1;
             self.promotions.dependents.remove(&key);
-            let Some(axis) = self.forget_shared_inputs(pid) else { continue; };
+            let Some((axis, counted)) = self.forget_shared_inputs(pid) else { continue; };
             let Some(slot) = self.m_get(M_SHARED_PLACE, pid) else { continue; };
             let parent = self.v(V_SHARED_PARENTS)[slot as usize];
             self.m_put(M_SHARED_PLACE, pid, slot | STALE_SLOT);
-            self.queue_placement(pid, 0, out, false);
+            self.queue_placement(pid, 0, out, counted);
             if self.m_get(M_PENDING_PLACE, pid).is_some() && self.m_get(M_PLACEMENTS, pid).is_none() {
                 // The matrix can outlive the local pair. Restore only the
                 // affected pair if it has room in the bounded retry queue.
-                self.store_placement(pid, parent, axis, false);
+                self.store_placement(pid, parent, axis, counted);
             }
         }
     }
@@ -163,7 +170,7 @@ impl UnboundedStreamScannerCore {
             let res = self.insert_shared_placement(pid, parent, &mat);
             if res == 2 {
                 self.maps[M_OMITTED_SHARED].remove(&pid);
-                self.remember_shared_inputs(pid, axis);
+                self.remember_shared_inputs(pid, axis, counted);
                 out.push_cols(COL_SHARED_PLACE_IDS, &[pid, parent]);
                 extend_f64(&mut out.shared_place_mats, &mat);
             } else if res == 0 && self.record_omitted_shared_placement(pid) && !counted {

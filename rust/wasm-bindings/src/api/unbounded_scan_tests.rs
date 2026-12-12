@@ -2015,6 +2015,101 @@ fn pending_placement_loss_survives_compaction() {
     assert_eq!(end.truncated_record_count, 1);
 }
 
+// #13169 r4898530937: #10 promotes before any queue pressure. Its local
+// pair can be evicted independently of the already published matrix.
+fn promoted_root(clipped: bool, compact: bool) -> (UnboundedStreamScanner, u64) {
+    let padding = if clipped { " ".repeat(17_000) } else { String::new() };
+    let src = format!(
+        "#21=IFCCARTESIANPOINT((1.,2.,3.));#20=IFCAXIS2PLACEMENT3D(#21,$,$);\
+         #10=IFCLOCALPLACEMENT($,#20){padding};"
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = scanner.process_chunk_internal(src.as_bytes(), 0, false);
+    assert_eq!(first.col(COL_SHARED_PLACE_IDS), &[10]);
+    assert_eq!(first.truncated_record_count, u32::from(clipped));
+    let mut offset = src.len() as u64;
+    if compact {
+        let mut children = String::new();
+        for id in 100..16_484 {
+            children.push_str(&format!("#{id}=IFCLOCALPLACEMENT(#10,#20);"));
+        }
+        let out = scanner.process_chunk_internal(children.as_bytes(), offset, false);
+        assert_eq!(out.truncated_record_count, 0);
+        offset += children.len() as u64;
+        scanner.process_chunk_internal(&[], offset, false);
+        assert_eq!(scanner.scratch_slot_counts().1, 0);
+    }
+    (scanner, offset)
+}
+
+fn replace_point_at_pending_limit() -> String {
+    let mut src = String::new();
+    for id in 20_000..36_384 {
+        src.push_str(&format!("#{id}=IFCLOCALPLACEMENT($,#50);"));
+    }
+    src.push_str("#21=IFCCARTESIANPOINT((7.,8.,9.));");
+    src.push_str(DIRECT_SHAPE);
+    src.push_str("#70=IFCWALL($,$,$,$,$,#10,#99,$);");
+    src
+}
+
+// #13169 r4898530937: a full retry queue refuses the invalidated matrix.
+// Only an unclipped definition incurs its first loss at this point.
+#[test]
+fn promoted_root_counts_once_on_invalidation_at_pending_limit() {
+    let src = replace_point_at_pending_limit();
+    for compact in [false, true] {
+        for clipped in [false, true] {
+            let (mut scanner, offset) = promoted_root(clipped, compact);
+            let out = scanner.process_chunk_internal(src.as_bytes(), offset, true);
+            assert_eq!(out.truncated_record_count, u32::from(!clipped));
+            assert!(out.col(COL_SHARED_PLACE_IDS).is_empty());
+            assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[if compact { 10 } else { 0 }]);
+            if !compact { assert_eq!(out.prod_world_xyz, [7., 8., 9.]); }
+        }
+    }
+}
+
+// #13169 r4898530937: a successful retry rebuilds the evicted pair.
+// The next invalidation must still use the original definition's loss flag.
+#[test]
+fn restored_pair_preserves_the_promoted_root_loss() {
+    let src = replace_point_at_pending_limit();
+    for clipped in [false, true] {
+        let (mut scanner, offset) = promoted_root(clipped, true);
+        let retry = b"#21=IFCCARTESIANPOINT((4.,5.,6.));";
+        let out = scanner.process_chunk_internal(retry, offset, false);
+        assert_eq!(out.col(COL_SHARED_PLACE_IDS), &[10]);
+        assert_eq!(out.shared_place_mats[3], 4.);
+        assert_eq!(out.truncated_record_count, 0);
+        assert_eq!(scanner.scratch_slot_counts().1, 1);
+        let end = scanner.process_chunk_internal(src.as_bytes(), offset + retry.len() as u64, true);
+        assert_eq!(end.truncated_record_count, u32::from(!clipped));
+        assert_eq!(end.prod_world_xyz, [7., 8., 9.]);
+    }
+}
+
+// #13169 r4898530937: a new definition starts clean. A seed also detaches
+// the old point, so replacing it cannot invalidate the seeded matrix.
+#[test]
+fn replacing_a_clipped_promotion_resets_its_loss_history() {
+    let src = replace_point_at_pending_limit();
+    let (mut scanner, offset) = promoted_root(true, false);
+    let replacement = b"#10=IFCLOCALPLACEMENT($,#20);";
+    let out = scanner.process_chunk_internal(replacement, offset, false);
+    assert_eq!(out.col(COL_SHARED_PLACE_IDS), &[10]);
+    assert_eq!(out.truncated_record_count, 0);
+    let end = scanner.process_chunk_internal(src.as_bytes(), offset + replacement.len() as u64, true);
+    assert_eq!(end.truncated_record_count, 1);
+
+    let (mut scanner, offset) = promoted_root(true, true);
+    scanner.seed_shared_placements(&[10], &[0], &[1., 0., 0., 10., 0., 1., 0., 0., 0., 0., 1., 0.]);
+    let end = scanner.process_chunk_internal(src.as_bytes(), offset, true);
+    assert_eq!(end.truncated_record_count, 0);
+    assert_eq!(end.col(COL_PROD_UNRESOLVED_PARENT), &[0]);
+    assert_eq!(end.prod_world_xyz, [10., 0., 0.]);
+}
+
 #[test]
 fn shared_placement_capacity_allows_updates_and_deduplicates_losses() {
     // (#13169) At 65,536 seeded placements, reseeding an existing ID must update its matrix in place

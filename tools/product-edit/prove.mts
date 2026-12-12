@@ -61,6 +61,16 @@ assert.equal(restore(make, [base.file, delta]).file, next.file);
 assert.equal(restore(make, [next.file]).file, next.file);
 assert.throws(() => restore(make, [explicit.file, delta]), /layer/);
 assert.throws(() => restore(make, [base.file, delta, delta]), /layer/);
+// #13346: a previously generated no-op could be appended repeatedly.
+assert.throws(() => edit(make, next, 'A', 5), /unchanged product layer/);
+const noOp = JSON.parse(delta);
+noOp.header.id = 'silencer-A-5-from-5-default';
+noOp.data = noOp.data.slice(0, 1);
+noOp.schemas = Object.fromEntries(Object.keys(noOp.data[0].attributes).map(k => [k, noOp.schemas[k]]));
+const repeated = JSON.stringify(noOp);
+assert.throws(() => restore(make, [next.file, repeated, repeated]), /unchanged product layer/);
+// Storing a previously absent default still changes provenance.
+assert.equal(edit(make, base, 'A', 4).next.file, explicit.file);
 assert.throws(
   () => restore(make, [base.file.replace(base.results.A.stamp.inputsHash, 'sha256-' + '0'.repeat(64))]),
   /snapshot/,

@@ -139,6 +139,7 @@ export function fixture(engine: Engine, original = false, typeValues: Record<str
 }
 export type Snapshot = ReturnType<ReturnType<typeof fixture>['build']>;
 export function edit(make: ReturnType<typeof fixture>, base: Snapshot, side: Side, n: number) {
+  if (base.counts[side] === n) throw new Error('Refusing unchanged product layer');
   const next = make.build({ ...base.counts, [side]: n });
   const { stamp, body } = next.results[side];
   const data: ProductNode[] = [

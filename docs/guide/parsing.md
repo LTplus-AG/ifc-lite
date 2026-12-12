@@ -455,8 +455,8 @@ at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 
 For typed parametric occurrences, the reader checks authored input ownership
 before comparing input hashes. A malformed derived stamp reports
-`invalidStamp` after the ownership checks. An inheritance cycle reports pending with code
-`unverified` and keeps the stored geometry without dispatching an evaluator.
+`invalidStamp` after the ownership checks. An inheritance cycle or a truncated
+inherited input reports pending with code `unverified` and keeps the stored geometry without dispatching an evaluator.
 A forbidden type override or conflicting inherited
 input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the
@@ -475,7 +475,9 @@ resolve to the same effective profile. A changed definition
 dependency reports stale. A changed effective profile triggers evaluation
 when an evaluator is available and reports stale otherwise. Before replacing
 geometry for either an input or a profile change, the reader compares the
-returned representation identifiers with the effective profile. A mismatch
+returned representation identifiers with the effective profile. When the
+evaluator supplies records, the reader also checks each named envelope and
+each representation’s material partition against the returned meshes. A mismatch
 reports `failed` with code `profile` and keeps the stored meshes. An empty
 mesh list can clear the bake when the evaluator explicitly returns an empty
 `records.representations` object and omits `records.envelopes`. Non-type edges

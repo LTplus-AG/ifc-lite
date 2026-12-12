@@ -400,7 +400,8 @@ it('#13344 a successful profile refresh hides the new envelope and reports unver
   const result = await parseIfcx(file(s.nodes), {
     onParamDiagnostic: s.options.onParamDiagnostic,
     evaluator: { evaluate: async () => ({
-      status: 'ok', sourceHash: s.stamp.sourceHash, records: {},
+      status: 'ok', sourceHash: s.stamp.sourceHash,
+      records: { representations: { Body: [{ part: 'frame' }] }, envelopes: { service: {} } },
       meshes: ['Body', 'Clearance.service'].map(name => ({
         name, invisible: name !== 'Body',
         positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
@@ -561,5 +562,49 @@ it('#13344 input-only replacement requires the effective outputs or an explicit 
     }
     assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]),
       mode === 'empty' ? [] : Array(2).fill(['failed', 'profile']));
+  }
+});
+
+it('#13344 refuses a truncated federated type input but accepts the complete chain', async () => {
+  const s = sample();
+  s.nodes[2].attributes = { [ref]: pin };
+  s.nodes[2].inherits = { template: 'ancestor0' };
+  for (let i = 0; i < 12; i++) {
+    s.nodes.push({ path: 'ancestor' + i, inherits: { template: 'ancestor' + (i + 1) } });
+  }
+  s.nodes.push({ path: 'ancestor12', attributes: { [key]: 5 } });
+  const layers = [{ name: 'deep.ifcx', buffer: file(s.nodes) }];
+  const requests: string[] = [];
+  s.options.evaluator = { evaluate: async r => {
+    requests.push(r.valuesJson);
+    return { status: 'pending', message: 'requested' };
+  } };
+  const partial = await parseFederatedIfcx(layers, s.options);
+  assert.equal(partial.meshes.length, 1);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['pending', 'unverified']]);
+  await parseFederatedIfcx(layers, { ...s.options, maxInheritDepth: 20 });
+  assert.deepEqual(requests, ['{"n":5}']);
+});
+
+it('#13344 each emitted envelope and material part needs its own replacement mesh', async () => {
+  for (const omit of ['Clearance.access', 'Body.frame', 'none']) {
+    const s = sample();
+    s.profile.representations.push('Clearance');
+    s.options.evaluator = { evaluate: async () => ({
+      status: 'ok', sourceHash: hash('split'), records: {
+        representations: { Body: [{ part: 'frame' }, { part: 'panel' }] },
+        envelopes: { service: {}, access: {} },
+      },
+      meshes: ['Body.frame', 'Body.panel', 'Clearance.service', 'Clearance.access']
+        .filter(name => name !== omit).map(name => ({
+          name, positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+          indices: new Uint32Array([0, 1, 2]),
+        })),
+    }) };
+    const result = await parseIfcx(file(s.nodes), s.options);
+    assert.equal(result.meshes.length, omit === 'none' ? 4 : 1, omit);
+    assert.equal(Math.max(...result.meshes[0].positions), omit === 'none' ? 2 : 1);
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), omit === 'none' ? [] : [['failed', 'profile']]);
   }
 });

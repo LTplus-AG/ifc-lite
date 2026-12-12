@@ -9,7 +9,7 @@ import { generatedUseMembers } from './generated-use.js';
 import { bakeVerifier, carrier, matchesProfile } from './carrier.js';
 import { CarrierError, hashInputs, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
-import { applyEvaluatedMeshes, readEvaluationResult } from './evaluated-meshes.js';
+import { applyEvaluatedMeshes, matchesRecordedOutputs, readEvaluationResult } from './evaluated-meshes.js';
 
 const DERIVED = 'ifcxparam::derived';
 const DEFINITION = 'ifcxparam::definition';
@@ -226,7 +226,8 @@ async function evaluateStale(
         const representations = paramRecord(result.records.representations);
         const empty = result.meshes.length === 0 && representations !== undefined
           && Object.keys(representations).length === 0 && result.records.envelopes === undefined;
-        if (empty || matchesProfile(result.meshes.map(m => m.name), effective)) {
+        const names = result.meshes.map(m => m.name);
+        if (empty || (matchesProfile(names, effective) && matchesRecordedOutputs(names, result.records))) {
           applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);
         } else {
           result = { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };

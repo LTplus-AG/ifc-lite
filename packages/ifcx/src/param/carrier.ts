@@ -69,6 +69,9 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
       for (const key of parent.attributes.keys()) {
         if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
         if (!resolved.test(key)) continue;
+        // Federated composition may stop at its depth limit, then finish
+        // the parent in a later pass without updating its earlier consumer.
+        if (!current.attributes.has(key)) throw new CarrierError('unverified', current.path);
         if (supplied.has(key)) throw new CarrierError('inheritsConflict', key);
         supplied.add(key);
       }
@@ -145,7 +148,7 @@ function verifiedDependencies(dependencies: Record<string, unknown> | undefined)
 }
 
 export function matchesProfile(outputs: readonly string[], profile: readonly string[]) {
-  const names = new Set(outputs.map(name => name.split('.')[0]));
+  const names = new Set(outputs.map(name => name.split(/[.@]/, 1)[0]));
   return names.size === profile.length && profile.every(name => names.has(name));
 }
 

@@ -8,6 +8,41 @@ import { PARAM_BAKED, paramRecord } from './inputs-hash.js';
 
 const PRESENTATION = [ATTR.TRANSFORM, ATTR.VISIBILITY, ATTR.DIFFUSE_COLOR, ATTR.OPACITY];
 
+// The profile identifies representation families. The evaluation's records
+// identify individual children within them (ifcx-param, Material partition).
+export function matchesRecordedOutputs(names: readonly string[], records: Readonly<Record<string, unknown>>) {
+  const remaining = new Set(names);
+  if (records.envelopes !== undefined) {
+    const envelopes = paramRecord(records.envelopes);
+    if (!envelopes) return false;
+    for (const id of Object.keys(envelopes)) {
+      if (!remaining.delete('Clearance.' + id)) return false;
+    }
+  }
+  // Older adapters can supply presentation metadata without a record set.
+  if (records.representations === undefined) return true;
+  const representations = paramRecord(records.representations);
+  if (!representations) return false;
+  for (const [key, list] of Object.entries(representations)) {
+    if (!Array.isArray(list) || !list.length) return false;
+    const parts = new Set<string | undefined>();
+    for (const value of list) {
+      const record = paramRecord(value);
+      if (!record || (record.part !== undefined && typeof record.part !== 'string')) return false;
+      parts.add(record.part);
+    }
+    // One part stays under its unsuffixed representation key.
+    if (parts.size === 1) {
+      if (!remaining.delete(key)) return false;
+    } else {
+      for (const part of parts) {
+        if (!part || !remaining.delete(key + '.' + part)) return false;
+      }
+    }
+  }
+  return remaining.size === 0;
+}
+
 function isMesh(value: unknown): value is EvaluationMesh {
   const mesh = paramRecord(value);
   const positions = mesh?.positions;

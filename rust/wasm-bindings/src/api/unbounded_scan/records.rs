@@ -11,20 +11,15 @@ use super::core::{
 };
 use super::parse::{
     default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at, parse_ref_at,
-    parse_ref_list_at, parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_DIR,
+    parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_DIR,
     K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
     K_SKIP_BODY, K_SPATIAL_FIRST, K_SPATIAL_LAST, K_UNIT_ASSIGN, REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP,
     REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
     SPATIAL_PROJECT, SPATIAL_STOREY,
 };
-use super::placement::{body_shape_rep_role, is_drawable_rep_item, REP_ROLE_SHIFT};
+use super::representation::{body_shape_rep_role, is_drawable_rep_item, RepresentationList};
 use super::wire::*;
 use ifc_lite_core::{geometry_flags_by_name, slot, IfcType};
-
-enum RepresentationList {
-    Shapes,
-    Items(u32),
-}
 
 impl UnboundedStreamScannerCore {
     #[inline(never)]
@@ -290,31 +285,6 @@ impl UnboundedStreamScannerCore {
         out.spatial_node_kinds.push(sk);
         out.spatial_node_elevations.push(elevation);
         out.spatial_node_names.push(name);
-    }
-
-    #[inline(never)]
-    fn capture_ref_list(&mut self, id: u32, list: RepresentationList, counted: bool, out: &mut ChunkOutput) {
-        let (slot, limit, map, pairs, items, tag) = match list {
-            RepresentationList::Shapes => (slot::IfcProductDefinitionShape::REPRESENTATIONS.index(),
-                32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, 0),
-            RepresentationList::Items(role) => (slot::IfcRepresentation::ITEMS.index(),
-                64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS,
-                V_SHAPE_REP_ITEMS, role << REP_ROLE_SHIFT),
-        };
-        let mut refs = std::mem::take(self.vm(V_SCRATCH_REFS));
-        // DecodedEntity's shallow ID iterators skip refused members. The
-        // streaming hint must retain that uncertainty until product emission.
-        let refused = parse_ref_list_at(&self.rec_body, slot, &mut refs);
-        if counted || refused || refs.len() > limit {
-            if !counted { out.truncated_record_count += 1; }
-            // Preserve the role but never let a later product use a partial list.
-            self.put_pair(map, pairs, id, tag, INCOMPLETE_LIST);
-        } else {
-            let s = (self.v(items).len() as u32) | tag;
-            self.v_extend(items, &refs);
-            self.put_pair(map, pairs, id, s, self.v(items).len() as u32);
-        }
-        *self.vm(V_SCRATCH_REFS) = refs;
     }
 
     #[inline(never)]

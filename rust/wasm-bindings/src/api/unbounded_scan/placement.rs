@@ -2,18 +2,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Chunk-local placement resolution, 2D/3D `Axis2Placement` decoding, and
-//! `Body` representation-map hints for [`super::UnboundedStreamScanner`].
+//! Chunk-local placement resolution and 2D/3D `Axis2Placement` decoding.
 
 use super::core::{
     UnboundedStreamScannerCore, MAX_PLACEMENT_HOPS, MAX_SHARED_PLACEMENTS, PROD_STRIDE,
 };
 use super::parse::{
-    decoded_attr, parse_opt_ref, parse_opt_ref_at, parse_vec3_body, top_level_attr,
+    parse_opt_ref, parse_opt_ref_at, parse_vec3_body, top_level_attr,
     RefAttr, IDENTITY_AFFINE,
 };
 use super::wire::*;
-use ifc_lite_core::{slot::IfcRepresentation, IfcType};
 use ifc_lite_geometry::placement::Axis2Placement;
 
 const AXIS_FLAG_PLANAR: u32 = 1;
@@ -21,96 +19,6 @@ const AXIS_FLAG_REFUSED: u32 = 2;
 // A replacement keeps its slot reserved while its new dependencies are
 // unresolved. Slots are bounded by MAX_SHARED_PLACEMENTS (65,536).
 pub(super) const STALE_SLOT: u32 = 1 << 31;
-// Keep all 30 item-offset bits. A zero tag marks a legacy list.
-// Excluded shapes use (0, 0), which has no items and cannot win.
-pub(super) const REP_ROLE_SHIFT: u32 = 30;
-const REP_OFFSET_MASK: u32 = (1 << REP_ROLE_SHIFT) - 1;
-const LEGACY: u32 = 0;
-const DIRECT: u32 = 1;
-const MAPPED: u32 = 2;
-const FALLBACK: u32 = 3;
-
-const BODY_REP_PIPE: &[u8] = b"|Body|SweptSolid|Brep|CSG|Clipping|Tessellation|MappedRepresentation|SolidModel|Surface|SurfaceModel|SurfaceOrSolidModel|Surface3D|AdvancedSurface|SectionedSurface|AdvancedSweptSolid|AdvancedBrep|";
-
-#[inline(never)]
-fn in_pipe_list(haystack: &[u8], needle: &[u8]) -> bool {
-    let mut i = 1usize;
-    while i < haystack.len() {
-        let mut j = i;
-        while j < haystack.len() && haystack[j] != b'|' { j += 1; }
-        if &haystack[i..j] == needle { return true; }
-        i = j + 1;
-    }
-    false
-}
-
-/// On clipping, preserve the strongest role still possible from the other
-/// label. Never use a partial spelling to admit or exclude a representation.
-pub(super) fn body_shape_rep_role(body: &[u8], clipped: &[u32], truncated: bool) -> (Option<u32>, bool) {
-    // A cut before the identifier can conceal a primary. A complete $
-    // establishes that this representation is not a primary Body.
-    let label = |slot| {
-        if truncated && top_level_attr(body, slot).is_none() { None }
-        else { decoded_attr(body, slot, clipped) }
-    };
-    let identifier = label(IfcRepresentation::REPRESENTATION_IDENTIFIER.index());
-    let rep_type = label(IfcRepresentation::REPRESENTATION_TYPE.index());
-    let id = identifier.as_deref().unwrap_or("Body").trim().as_bytes();
-    let ty = rep_type.as_deref().map(|v| v.trim().as_bytes());
-    (body_role(id, ty), identifier.is_none() || rep_type.is_none())
-}
-
-/// Classify the labels before assigning a tier, as in Select::Meshed.
-#[inline(never)]
-fn body_role(id: &[u8], ty: Option<&[u8]>) -> Option<u32> {
-    let named = |name: &[u8]| id.eq_ignore_ascii_case(name);
-    if named(b"Clearance") || named(b"Box") || named(b"Reference") { return None; }
-    let primary = named(b"Body");
-    let fallback = named(b"Body-FallBack");
-    let role = if primary { DIRECT } else if fallback { FALLBACK } else { LEGACY };
-    let Some(raw_ty) = ty else { return Some(role); };
-    let eff_ty = if !raw_ty.is_empty() {
-        raw_ty
-    } else if primary || fallback {
-        b"Body"
-    } else if named(b"Surface") {
-        b"Surface"
-    } else {
-        id
-    };
-    if !eff_ty.is_empty() && !in_pipe_list(BODY_REP_PIPE, eff_ty) { return None; }
-    if primary && eff_ty == b"MappedRepresentation" { return Some(MAPPED); }
-    if named(b"Axis") || named(b"FootPrint") || named(b"Lighting")
-        || named(b"Annotation") || named(b"Profile") || named(b"CoG")
-    {
-        return (!raw_ty.is_empty() && raw_ty != b"MappedRepresentation").then_some(LEGACY);
-    }
-    Some(role)
-}
-
-/// Whether `ty` is drawable under `tiers::Tiers::predict` (`IfcMappedItem`, builtin processor, or member face).
-#[inline(never)]
-pub(super) fn is_drawable_rep_item(ty: &IfcType) -> bool {
-    matches!(
-        ty,
-        IfcType::IfcMappedItem
-            | IfcType::IfcExtrudedAreaSolid | IfcType::IfcExtrudedAreaSolidTapered
-            | IfcType::IfcTriangulatedFaceSet | IfcType::IfcTriangulatedIrregularNetwork
-            | IfcType::IfcPolygonalFaceSet | IfcType::IfcFacetedBrep | IfcType::IfcFacetedBrepWithVoids
-            | IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult
-            | IfcType::IfcSweptDiskSolid | IfcType::IfcRevolvedAreaSolid
-            | IfcType::IfcSurfaceCurveSweptAreaSolid | IfcType::IfcFixedReferenceSweptAreaSolid
-            | IfcType::IfcSectionedSolidHorizontal | IfcType::IfcAdvancedBrep | IfcType::IfcAdvancedBrepWithVoids
-            | IfcType::IfcBSplineSurfaceWithKnots | IfcType::IfcRationalBSplineSurfaceWithKnots
-            | IfcType::IfcShellBasedSurfaceModel | IfcType::IfcFaceBasedSurfaceModel
-            | IfcType::IfcBlock | IfcType::IfcSphere | IfcType::IfcCsgSolid
-            | IfcType::IfcAlignment | IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge
-            | IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace | IfcType::IfcSurfaceOfLinearExtrusion
-            | IfcType::IfcCurveBoundedPlane | IfcType::IfcRectangularTrimmedSurface | IfcType::IfcCurveBoundedSurface
-            | IfcType::IfcFace | IfcType::IfcFaceOuterBound | IfcType::IfcFaceBound
-            | IfcType::IfcClosedShell | IfcType::IfcOpenShell
-    )
-}
 
 /// Build an orthonormal 3x4 affine matrix via the canonical [`Axis2Placement::matrix`] frame.
 #[inline(never)]
@@ -282,68 +190,6 @@ impl UnboundedStreamScannerCore {
         };
         *out = build_axis2_affine(origin, axis, ref_dir, planar);
         if out.iter().all(|v| v.is_finite()) { Ok(()) } else { Err(axis_id) }
-    }
-
-    #[inline(never)]
-    fn is_known_non_drawable(&self, id: u32) -> bool {
-        self.m_get(M_POINT_SPANS, id).is_some()
-            || self.m_get(M_DIR_SPANS, id).is_some()
-            || self.m_get(M_AXES, id).is_some()
-            || self.m_get(M_NON_DRAWABLE, id).is_some()
-            || self.m_get(M_EVICTED_NON_DRAWABLE, id).is_some()
-    }
-
-    /// Some(0) is a known direct body or no eligible representation. None
-    /// means a missing dependency could change which representation wins.
-    #[inline(never)]
-    fn resolve_rep_map_id(&self, prod_rep_id: u32) -> Option<u32> {
-        let (rs, re) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id)?;
-        if re == INCOMPLETE_LIST { return None; }
-        let reps = self.v(V_PROD_SHAPE_REPS).get(rs as usize..re as usize)?;
-        // At most 32 representations. Admission precedes drawability, so a
-        // later point-only Body must also exclude an earlier legacy map.
-        let has_primary = reps.iter().any(|&sr| {
-            self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr)
-                .is_some_and(|(start, _)| matches!(start >> REP_ROLE_SHIFT, DIRECT | MAPPED))
-        });
-        let (mut best_tier, mut best_map) = (4u32, 0u32);
-        let mut unknown_tier = u32::MAX;
-        for &sr in reps {
-            if best_tier == DIRECT && best_map != 0 { break; }
-            let Some((raw_s, ie)) = self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr) else {
-                // Even an already known fallback could be superseded by a Body.
-                unknown_tier = DIRECT;
-                continue;
-            };
-            let tier = match raw_s >> REP_ROLE_SHIFT {
-                LEGACY if has_primary || ie == 0 => continue,
-                LEGACY => FALLBACK, // No primary: both compete in document order.
-                role => role,
-            };
-            if tier > best_tier || (tier == best_tier && best_map != 0) { continue; }
-            if ie == INCOMPLETE_LIST {
-                unknown_tier = unknown_tier.min(tier);
-                continue;
-            }
-            let is = (raw_s & REP_OFFSET_MASK) as usize;
-            let items = self.v(V_SHAPE_REP_ITEMS).get(is..ie as usize)?;
-            for &item in items {
-                if let Some(map) = self.m_get(M_DRAWABLE_ITEMS, item) {
-                    best_tier = tier;
-                    best_map = map;
-                    if map != 0 { break; }
-                } else if !self.is_known_non_drawable(item) {
-                    unknown_tier = unknown_tier.min(tier);
-                }
-            }
-        }
-        // A map locks its tier in document order. Only earlier unknowns
-        // in that tier, or unknowns in a stronger tier, can displace it.
-        if unknown_tier <= best_tier {
-            None
-        } else {
-            Some(best_map)
-        }
     }
 
     #[inline(never)]

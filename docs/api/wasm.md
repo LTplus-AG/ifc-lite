@@ -552,16 +552,24 @@ produces a product row.
 
 Each qualifying record emits one row in the chunk that completes it.
 The scanner resolves `prodRepMapIds` using definitions available at the
-end of that chunk. A shape with both `RepresentationIdentifier` and
-`RepresentationType` absent or blank is a legacy shape. An admitted primary
-`Body` excludes all legacy shapes, regardless of order or whether the primary
-has drawable items. If the primary cannot draw, `Body-FallBack` remains
-eligible. Without an admitted primary, legacy and `Body-FallBack` shapes
-compete in document order. An unsupported effective type remains excluded.
-A known direct body can legitimately have a zero hint. If a
-missing shape, representation or item could change the selection, the
+end of that chunk. An admitted primary `Body` excludes all legacy shapes,
+even if the primary has no drawable items. Direct primary bodies take
+precedence over mapped primary bodies, followed by `Body-FallBack`.
+Without a primary, legacy and `Body-FallBack` shapes share one tier.
+Unsupported effective types remain excluded.
+
+Within a tier, a direct body type such as `SweptSolid` excludes shapes
+typed `MappedRepresentation` in either order, before testing drawability.
+The first drawable item among the remaining shapes wins in document order.
+For example, a solid with both labels absent has no type that excludes
+mapped shapes. If it precedes a mapped `Body-FallBack`, its zero hint wins.
+In reverse order, the map ID wins. Giving that legacy solid the
+`RepresentationType` `SweptSolid` makes its zero hint win in both orders.
+
+If a missing shape, representation or item could change the selection, the
 scanner emits zero and counts that product in `truncatedRecordCount`.
-This includes an unknown earlier item in the same tier. A rejected list
+This includes an unknown earlier item in the same tier or a later clipped
+type that could exclude an otherwise winning mapped shape. A rejected list
 reference or a `RepresentationIdentifier` or `RepresentationType` exceeding
 2,048 raw bytes counts once for the incomplete record. Each product whose
 selection could change also counts once. A clipped label cannot establish

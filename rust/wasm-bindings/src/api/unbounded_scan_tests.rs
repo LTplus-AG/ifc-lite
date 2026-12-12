@@ -2437,6 +2437,69 @@ fn admitted_primary_suppresses_legacy_before_testing_drawability() {
     }
 }
 
+// #13169 r4899431230: use the same solid with and without a direct type.
+// Resolve each wall in a later push so the list metadata has to survive.
+fn check_body_hints(cases: &[(&str, u32, u32)]) {
+    let defs = format!(
+        "{BODY_ROLES}#5=IFCEXTRUDEDAREASOLID(#6,#2,#7,1.);\
+         #104=IFCSHAPEREPRESENTATION(#3,$,$,(#5));\
+         #105=IFCSHAPEREPRESENTATION(#3,$,'SweptSolid',(#5));\
+         #106=IFCSHAPEREPRESENTATION(#3,'Body','MappedRepresentation',(#40));\
+         #107=IFCSHAPEREPRESENTATION(#3,$,$,(#1));\
+         #108=IFCSHAPEREPRESENTATION(#3,$,$,(#999));\
+         #109=IFCSHAPEREPRESENTATION(#3,'Body-FallBack','MappedRepresentation',(#999));\
+         #110=IFCSHAPEREPRESENTATION(#3,$,$,(#5,#999,#40));\
+         #111=IFCSHAPEREPRESENTATION(#3,'Body-FallBack','SweptSolid',(#1));\
+         #112=IFCSHAPEREPRESENTATION(#3,$,'{}SweptSolid',(#5));",
+        " ".repeat(2048)
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = scanner.process_chunk_internal(defs.as_bytes(), 0, false);
+    assert_eq!(first.truncated_record_count, 1); // #112 only
+    let mut offset = defs.len() as u64;
+    for &(shapes, map, loss) in cases {
+        let src = format!("#200=IFCPRODUCTDEFINITIONSHAPE($,$,({shapes}));#300=IFCWALL($,$,$,$,$,$,#200,$);");
+        let out = scanner.process_chunk_internal(src.as_bytes(), offset, false);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{shapes}");
+        assert_eq!(out.truncated_record_count, loss, "{shapes}");
+        offset += src.len() as u64;
+    }
+}
+
+// #13169 r4899431230: zero is a winning hint in document order.
+#[test]
+fn untyped_solid_locks_a_zero_hint_in_document_order() {
+    check_body_hints(&[("#104,#102", 0, 0), ("#102,#104", 500, 0), ("#110", 0, 0)]);
+}
+
+// #13169 r4899431230: Tiers::indices excludes mapped peers before drawing.
+#[test]
+fn direct_type_filters_mapped_peers_even_when_mapped_comes_first() {
+    check_body_hints(&[
+        ("#102,#105", 0, 0), ("#105,#102", 0, 0), ("#102,#111", 0, 0),
+        ("#109,#105", 0, 0), ("#101,#105", 600, 0),
+    ]);
+}
+
+// #13169 r4899431230: only an earlier unknown, a stronger candidate or
+// a possible type exclusion can change the first drawable selection.
+#[test]
+fn zero_hint_only_counts_relevant_unknowns() {
+    check_body_hints(&[
+        ("#104,#108", 0, 0), ("#108,#104", 0, 1), ("#104,#999", 0, 1),
+        ("#102,#112", 0, 1), ("#104,#112", 0, 0), ("#102,#112,#100", 500, 0),
+    ]);
+}
+
+// #13169 r4899431230: primary and non-drawable controls.
+#[test]
+fn stronger_bodies_and_known_non_drawables_preserve_hint_order() {
+    check_body_hints(&[
+        ("#104,#106", 600, 0), ("#106,#104", 600, 0), ("#107,#102", 500, 0),
+        ("#105,#102,#100", 500, 0), ("#100,#106", 600, 0), ("#102,#108", 500, 0),
+    ]);
+}
+
 // #13169 r4899171364: an excluded Body does not suppress a legacy shape.
 // Without an admitted primary the first eligible map still wins.
 #[test]

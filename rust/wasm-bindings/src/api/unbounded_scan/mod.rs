@@ -13,6 +13,7 @@ mod parse;
 mod placement;
 mod promotion;
 mod records;
+mod representation;
 mod section;
 pub(crate) mod wire;
 

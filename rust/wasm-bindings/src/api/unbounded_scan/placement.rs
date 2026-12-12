@@ -47,15 +47,29 @@ fn eq_ascii_lower(a: &[u8], lower: &[u8]) -> bool {
     true
 }
 
+/// On clipping, return the strongest tier still possible from the other
+/// label. Never use a partial spelling to admit or exclude a representation.
+pub(super) fn body_shape_rep_tier(body: &[u8], clipped: &[u32]) -> (u32, bool) {
+    let identifier = decoded_attr(body, IfcRepresentation::REPRESENTATION_IDENTIFIER.index(), clipped);
+    let rep_type = decoded_attr(body, IfcRepresentation::REPRESENTATION_TYPE.index(), clipped);
+    // An unknown identifier could be Body. A known type still limits
+    // which tiers it could occupy, including a definitely excluded type.
+    let id = identifier.as_deref().unwrap_or("Body").trim().as_bytes();
+    let ty = rep_type.as_deref().map(|v| v.trim().as_bytes());
+    (body_tier(id, ty), identifier.is_none() || rep_type.is_none())
+}
+
 /// Body representation tier matching `Select::Meshed`:
 /// `0` = non-body, `1` = primary direct `Body`, `2` = primary `Body` `MappedRepresentation`,
 /// `3` = `Body-FallBack` or legacy body representation.
 #[inline(never)]
-pub(super) fn body_shape_rep_tier(body: &[u8]) -> u32 {
-    let identifier = decoded_attr(body, IfcRepresentation::REPRESENTATION_IDENTIFIER.index());
-    let rep_type = decoded_attr(body, IfcRepresentation::REPRESENTATION_TYPE.index());
-    let id = identifier.trim().as_bytes();
-    let raw_ty = rep_type.trim().as_bytes();
+fn body_tier(id: &[u8], ty: Option<&[u8]>) -> u32 {
+    if eq_ascii_lower(id, b"clearance") || eq_ascii_lower(id, b"box") || eq_ascii_lower(id, b"reference") {
+        return 0;
+    }
+    let Some(raw_ty) = ty else {
+        return if eq_ascii_lower(id, b"body") { 1 } else { 3 };
+    };
     let eff_ty = if !raw_ty.is_empty() {
         raw_ty
     } else if eq_ascii_lower(id, b"body") || eq_ascii_lower(id, b"body-fallback") {
@@ -70,9 +84,6 @@ pub(super) fn body_shape_rep_tier(body: &[u8]) -> u32 {
         return if eff_ty == b"MappedRepresentation" { 2 } else { 1 };
     }
     if eq_ascii_lower(id, b"body-fallback") { return 3; }
-    if eq_ascii_lower(id, b"clearance") || eq_ascii_lower(id, b"box") || eq_ascii_lower(id, b"reference") {
-        return 0;
-    }
     if eq_ascii_lower(id, b"axis") || eq_ascii_lower(id, b"footprint") || eq_ascii_lower(id, b"lighting")
         || eq_ascii_lower(id, b"annotation") || eq_ascii_lower(id, b"profile") || eq_ascii_lower(id, b"cog")
     {

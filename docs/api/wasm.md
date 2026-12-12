@@ -512,10 +512,12 @@ A chunk ending exactly at that limit is valid. The scanner hashes the
 STEP-decoded `GlobalId` so equivalent spellings produce the same hash.
 The scanner captures up to 2,048 raw bytes of the `GlobalId` literal.
 If it exceeds the limit, the scanner omits the hash and reports truncation
-while still reading later attributes and relationship edges. When a streamed
-relationship endpoint is outside the supported ID range (1 to 4,294,967,295),
-the scanner keeps valid edges and counts the incomplete relationship once
-in `truncatedRecordCount`. Only record IDs contribute to `oversizedIdCount`.
+while still reading later attributes and relationship edges. If the scanner
+rejects an endpoint outside the supported ID range (1 to 4,294,967,295),
+it keeps valid edges and counts the incomplete record once in
+`truncatedRecordCount`. This includes void, style and indexed map edges.
+An absent optional `IfcStyledItem.Item` is valid. Only record IDs contribute
+to `oversizedIdCount`.
 
 Consume each result before reading more data, including the final blocks
 returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`
@@ -539,9 +541,11 @@ emits one row in the chunk that completes it. The scanner resolves
 A known direct body can legitimately have a zero hint. If a
 missing shape, representation or item could change the selection, the
 scanner emits zero and counts that product in `truncatedRecordCount`.
-This includes an unknown earlier item in the same tier. An invalid
-reference in a representation list counts once for the incomplete list
-and again for each product whose selection it could change.
+This includes an unknown earlier item in the same tier. A rejected list
+reference or a `RepresentationIdentifier` or `RepresentationType` exceeding
+2,048 raw bytes counts once for the incomplete record. Each product whose
+selection could change also counts once. A clipped label cannot establish
+a map preference from its captured prefix.
 Later chunks do not replay the row. The count is an aggregate for the
 chunk and does not identify individual rows. Treat zero hints in a chunk
 with a nonzero count as inconclusive.

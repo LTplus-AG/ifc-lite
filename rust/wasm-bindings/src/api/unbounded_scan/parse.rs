@@ -182,10 +182,21 @@ pub(super) fn parse_ref_list_at(body: &[u8], slot: usize, out: &mut Vec<u32>) ->
     top_level_attr(body, slot).is_some_and(|slice| parse_refs_in_slice(slice, out))
 }
 
-/// Decode the STEP literal at `slot`, borrowing plain UTF-8 and defaulting to empty.
+// Lexer offsets point just past opening quotes. Only the selected slot matters.
+fn literal_clipped(body: &[u8], literal: &[u8], clipped: &[u32]) -> bool {
+    let Some(content) = literal.strip_prefix(b"'") else { return false; };
+    clipped.iter().any(|&start| {
+        body.get(start as usize..).is_some_and(|s| s.as_ptr() == content.as_ptr())
+    })
+}
+
+/// An absent label defaults to empty. A clipped label is unknown, even if
+/// its captured prefix would decode to a valid representation identifier.
 #[inline(never)]
-pub(super) fn decoded_attr(body: &[u8], slot: usize) -> std::borrow::Cow<'_, str> {
-    top_level_attr(body, slot).and_then(decode_step_literal).unwrap_or_default()
+pub(super) fn decoded_attr<'a>(body: &'a [u8], slot: usize, clipped: &[u32]) -> Option<std::borrow::Cow<'a, str>> {
+    let literal = top_level_attr(body, slot).unwrap_or_default();
+    if literal_clipped(body, literal, clipped) { return None; }
+    Some(decode_step_literal(literal).unwrap_or_default())
 }
 
 fn hex_nibble(b: u8) -> Option<u32> {
@@ -261,11 +272,7 @@ pub(super) fn parse_step_string_at(body: &[u8], slot: usize, clipped: &[u32]) ->
     let mut decoded = decode_step_literal(literal)?.into_owned();
     let mut end = decoded.len().min(256);
     while end > 0 && !decoded.is_char_boundary(end) { end -= 1; }
-    // Lexer offsets point just past opening quotes. Only a clipped selected
-    // attribute matters, not a long Description or an unused LongName.
-    let lost = end < decoded.len() || clipped.iter().any(|&start| {
-        body.get(start as usize..).is_some_and(|s| s.as_ptr() == literal[1..].as_ptr())
-    });
+    let lost = end < decoded.len() || literal_clipped(body, literal, clipped);
     decoded.truncate(end);
     Some((decoded, lost))
 }

@@ -184,12 +184,14 @@ impl UnboundedStreamScannerCore {
                 return;
             }
             K_SHAPE_REP => {
-                let tier = body_shape_rep_tier(body);
+                let (tier, clipped) = body_shape_rep_tier(body, self.v(V_CLIPPED_STRINGS));
+                if clipped && !record_truncated { out.truncated_record_count += 1; }
+                let incomplete = record_truncated || clipped;
                 if tier == 0 && !record_truncated {
                     // An excluded representation is known, unlike a forward reference.
                     self.put_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, id, 0, 0);
                 } else {
-                    self.capture_ref_list(id, RepresentationList::Items(tier.max(1)), record_truncated, out);
+                    self.capture_ref_list(id, RepresentationList::Items(tier.max(1)), incomplete, out);
                 }
                 return;
             }
@@ -198,7 +200,7 @@ impl UnboundedStreamScannerCore {
                 return;
             }
             K_UNIT_ASSIGN => { out.push(COL_UNIT_ASSIGN_IDS, id); return; }
-            rk @ REL_VOIDS..=REL_INDEXED_TEXTURE_MAP => { extract_small_rel_edges(rk, id, body, out); return; }
+            rk @ REL_VOIDS..=REL_INDEXED_TEXTURE_MAP => { extract_small_rel_edges(rk, id, body, record_truncated, out); return; }
             sk_raw @ K_SPATIAL_FIRST..=K_SPATIAL_LAST => {
                 let sk = sk_raw - K_SPATIAL_FIRST + 1;
                 self.emit_spatial_node(sk, id, record_truncated, out);
@@ -377,17 +379,20 @@ impl UnboundedStreamScannerCore {
 }
 
 #[inline(never)]
-fn extract_small_rel_edges(rk: u8, id: u32, body: &[u8], out: &mut ChunkOutput) {
-    match rk {
-        REL_VOIDS => if let (Some(h), Some(o)) = (parse_ref_at(body, 4), parse_ref_at(body, 5)) {
-            out.push_cols(COL_VOID_KEYS, &[h, o]);
-        },
-        REL_STYLED_ITEM | REL_INDEXED_MAP => if let Some(t) = parse_ref_at(body, 0) {
-            out.push_cols(COL_STYLE_KEYS, &[t, id]);
-        },
-        REL_INDEXED_TEXTURE_MAP => if let Some(t) = parse_ref_at(body, 1) {
-            out.push_cols(COL_STYLE_KEYS, &[t, id]);
-        },
+fn extract_small_rel_edges(rk: u8, id: u32, body: &[u8], counted: bool, out: &mut ChunkOutput) {
+    use RefAttr::{Refused, Valid};
+    let (column, from, to) = match rk {
+        REL_VOIDS => (COL_VOID_KEYS,
+            parse_opt_ref_at(body, slot::IfcRelVoidsElement::RELATING_BUILDING_ELEMENT.index()),
+            parse_opt_ref_at(body, slot::IfcRelVoidsElement::RELATED_OPENING_ELEMENT.index())),
+        REL_STYLED_ITEM => (COL_STYLE_KEYS, parse_opt_ref_at(body, slot::IfcStyledItem::ITEM.index()), Valid(id)),
+        REL_INDEXED_MAP => (COL_STYLE_KEYS, parse_opt_ref_at(body, slot::IfcIndexedColourMap::MAPPED_TO.index()), Valid(id)),
+        REL_INDEXED_TEXTURE_MAP => (COL_STYLE_KEYS, parse_opt_ref_at(body, slot::IfcIndexedTextureMap::MAPPED_TO.index()), Valid(id)),
+        _ => return,
+    };
+    match (from, to) {
+        (Valid(a), Valid(b)) => out.push_cols(column, &[a, b]),
+        (Refused, _) | (_, Refused) if !counted => out.truncated_record_count += 1,
         _ => {}
     }
 }

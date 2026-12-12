@@ -16,6 +16,128 @@ const DIRECT_SHAPE: &str = "#97=IFCFACETEDBREP(#96);\
     #98=IFCSHAPEREPRESENTATION($,'Body','Brep',(#97));\
     #99=IFCPRODUCTDEFINITIONSHAPE($,$,(#98));";
 
+// #13169 r4898511920: both endpoints may be outside the fragment. Refusal
+// is different from an absent optional item or a non-indexed attribute.
+#[test]
+fn refused_void_and_style_endpoints_count_the_record_once() {
+    for (record, losses) in [
+        ("IFCRELVOIDSELEMENT('0123456789abcdefghijkl',$,$,$,#2,#4294967296)", 1),
+        ("IFCRELVOIDSELEMENT($,$,$,$,#4294967296,#3)", 1),
+        ("IFCRELVOIDSELEMENT($,$,$,$,#4294967296,#0)", 1),
+        ("IFCSTYLEDITEM(#4294967296,(#4),$)", 1),
+        ("IFCINDEXEDCOLOURMAP(#0,$,#10,(1))", 1),
+        ("IFCINDEXEDTEXTUREMAP((#11),#4294967296,#21)", 1),
+        ("IFCINDEXEDTRIANGLETEXTUREMAP((#12),#4294967296,#22,((1,2,3)))", 1),
+        ("IFCINDEXEDPOLYGONALTEXTUREMAP((#13),#4294967296,#23,(#33))", 1),
+        ("IFCSTYLEDITEM($,(#4294967296),$)", 0),
+    ] {
+        let src = format!("#1={record};");
+        for width in [1, 7, src.len()] {
+            let mut scanner = UnboundedStreamScanner::new(true);
+            let mut chunks = src.as_bytes().chunks(width).enumerate().peekable();
+            while let Some((i, piece)) = chunks.next() {
+                let out = scanner.process_chunk_internal(piece, (i * width) as u64, false);
+                let completed = chunks.peek().is_none();
+                assert_eq!(out.truncated_record_count, if completed { losses } else { 0 }, "{record}");
+                assert_eq!(out.oversized_id_count, 0);
+                assert!(out.col(COL_VOID_KEYS).is_empty() && out.col(COL_VOID_VALS).is_empty());
+                assert!(out.col(COL_STYLE_KEYS).is_empty() && out.col(COL_STYLE_VALS).is_empty());
+            }
+            let next = b"#6=IFCRELVOIDSELEMENT($,$,$,$,#0002,#4294967295);\
+                         #7=IFCSTYLEDITEM(#3,(#4),$);#8=IFCINDEXEDTEXTUREMAP((#4294967296),#5,#21);";
+            let out = scanner.process_chunk_internal(next, src.len() as u64, true);
+            assert_eq!(out.truncated_record_count, 0);
+            assert_eq!(out.col(COL_VOID_KEYS), &[2]);
+            assert_eq!(out.col(COL_VOID_VALS), &[u32::MAX]);
+            assert_eq!(out.col(COL_STYLE_KEYS), &[3, 5]);
+            assert_eq!(out.col(COL_STYLE_VALS), &[7, 8]);
+        }
+    }
+}
+
+// #13169 r4898511920: the same record may already have lost a GlobalId or
+// exceeded the body limit. Neither condition permits a second loss count.
+#[test]
+fn refused_small_edges_share_the_record_loss_count() {
+    let src = format!(
+        "#1=IFCRELVOIDSELEMENT('{}',$,$,$,#0,#4294967296);\
+         #2=IFCSTYLEDITEM(#4294967296,({}#4),$);",
+        "x".repeat(2049), "#3,".repeat(1500)
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.entity_count, 2);
+    assert_eq!(out.truncated_record_count, 2);
+    assert!(out.col(COL_VOID_KEYS).is_empty() && out.col(COL_STYLE_KEYS).is_empty());
+}
+
+// #13169 r4898511961: a clipped label cannot let the first fallback win.
+// Check the loss on the definition and again on the dependent product.
+#[test]
+fn clipped_representation_labels_do_not_publish_a_fallback_hint() {
+    let space = r"\X2\0020\X0\";
+    let exact_id = format!("{}    Body", space.repeat(170));
+    let exact_ty = format!("{}MappedRepresentation", space.repeat(169));
+    assert_eq!((exact_id.len(), exact_ty.len()), (2048, 2048));
+    let over_id = format!("{}Body", space.repeat(171));
+    let over_ty = format!(" {exact_ty}");
+    let misleading = format!("{exact_id}-FallBack");
+    let mapped = "MappedRepresentation";
+    for (id, ty, clipped) in [
+        (over_id.as_str(), mapped, true),
+        (misleading.as_str(), mapped, true),
+        ("Body", over_ty.as_str(), true),
+        (over_id.as_str(), over_ty.as_str(), true),
+        (exact_id.as_str(), exact_ty.as_str(), false),
+        ("Body", mapped, false),
+    ] {
+        let definitions = format!(
+            "#40=IFCMAPPEDITEM(#500,#2);#41=IFCMAPPEDITEM(#600,#2);\
+             #100=IFCSHAPEREPRESENTATION($,'Body-FallBack','MappedRepresentation',(#40));\
+             #200=IFCPRODUCTDEFINITIONSHAPE($,$,(#100,#101));\
+             #101=IFCSHAPEREPRESENTATION($,/* id */'{id}','{ty}',(#41));"
+        );
+        for width in [1, 19, definitions.len()] {
+            let mut scanner = UnboundedStreamScanner::new(true);
+            let mut chunks = definitions.as_bytes().chunks(width).enumerate().peekable();
+            while let Some((i, piece)) = chunks.next() {
+                let out = scanner.process_chunk_internal(piece, (i * width) as u64, false);
+                assert_eq!(out.truncated_record_count, u32::from(clipped && chunks.peek().is_none()));
+            }
+            let wall = b"#300=IFCWALL($,$,$,$,$,$,#200,$);";
+            let out = scanner.process_chunk_internal(wall, definitions.len() as u64, true);
+            assert_eq!(out.col(COL_PROD_IDS), &[300]);
+            assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[if clipped { 0 } else { 600 }]);
+            assert_eq!(out.truncated_record_count, u32::from(clipped));
+        }
+    }
+}
+
+// #13169 r4898511961: known attributes can constrain an incomplete tier.
+// A stronger direct Body or a known earlier map still decides the result.
+#[test]
+fn clipped_labels_only_affect_products_they_could_displace() {
+    let long = " ".repeat(2049);
+    let src = format!(
+        "#40=IFCMAPPEDITEM(#500,#2);#41=IFCMAPPEDITEM(#600,#2);#42=IFCFACETEDBREP(#3);\
+         #100=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#40));\
+         #101=IFCSHAPEREPRESENTATION($,'{long}Body','MappedRepresentation',(#41));\
+         #102=IFCSHAPEREPRESENTATION($,'Body-FallBack','{long}Brep',(#42));\
+         #103=IFCSHAPEREPRESENTATION($,'Body','Brep',(#42));\
+         #200=IFCPRODUCTDEFINITIONSHAPE($,$,(#100,#101));\
+         #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#103));\
+         #202=IFCPRODUCTDEFINITIONSHAPE($,$,(#102,#100));"
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let defs = scanner.process_chunk_internal(src.as_bytes(), 0, false);
+    assert_eq!(defs.truncated_record_count, 2);
+    let walls = b"#300=IFCWALL($,$,$,$,$,$,#200,$);#301=IFCWALL($,$,$,$,$,$,#201,$);\
+                  #302=IFCWALL($,$,$,$,$,$,#202,$);";
+    let out = scanner.process_chunk_internal(walls, src.len() as u64, true);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[500, 0, 500]);
+    assert_eq!(out.truncated_record_count, 0);
+}
+
 // #13169 r4898168036: a fragment need not contain the referenced definitions.
 // Keep valid edges and charge the relationship once, on its semicolon.
 #[test]

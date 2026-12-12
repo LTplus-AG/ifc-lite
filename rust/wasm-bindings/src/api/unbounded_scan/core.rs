@@ -6,7 +6,7 @@
 //! [`super::UnboundedStreamScanner`].
 
 use super::header::Phase;
-use super::parse::{close_truncated_step_string, find_byte, guid_literal_start, K_SPATIAL_FIRST, K_SPATIAL_LAST};
+use super::parse::{close_truncated_step_string, find_byte, guid_literal_start, K_SHAPE_REP, K_SPATIAL_FIRST, K_SPATIAL_LAST};
 use super::section::SectionTracker;
 use super::wire::*;
 use ifc_lite_core::parser::is_step_space;
@@ -330,7 +330,7 @@ impl UnboundedStreamScannerCore {
                 self.rec_body.truncate(self.rec_str_start);
                 self.rec_body_truncated = true;
             } else {
-                if (K_SPATIAL_FIRST..=K_SPATIAL_LAST).contains(&self.rec_kind) {
+                if matches!(self.rec_kind, K_SPATIAL_FIRST..=K_SPATIAL_LAST | K_SHAPE_REP) {
                     self.v_push(V_CLIPPED_STRINGS, self.rec_str_start as u32);
                 }
                 close_truncated_step_string(&mut self.rec_body, self.rec_str_start);

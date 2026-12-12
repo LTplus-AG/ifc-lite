@@ -868,3 +868,42 @@ it('#13344 hierarchical type paths follow inherited children and respect stronge
     if (mode === 'masked') assert.deepEqual(s.diagnostics.map(d => d.code), ['invalidTypeEdge', 'invalidTypeEdge']);
   }
 });
+
+it('#13344 a correctly hashed envelope needs an indexed face, not just points', async () => {
+  for (const [faceVertexCounts, faceVertexIndices, valid] of [
+    [undefined, [], false], [undefined, [0, 1], false], [[2, 1], [0, 1, 2], false],
+    [undefined, [0, 1, 3], false], [[3], [0, 1, 2], true],
+  ] as const) {
+    const s = sample();
+    s.profile.representations.push('Clearance');
+    const geometry = { 'usd::usdgeom::mesh': { faceVertexCounts, faceVertexIndices, points: mesh.points } };
+    const output = hash(JSON.stringify({ attributes: geometry, inherits: {} }));
+    const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + output);
+    s.nodes.push({ path: id, attributes: { ...geometry, 'ifcxparam::baked': { outputDigest: output } } });
+    s.occurrence.children!['Clearance.service'] = id;
+    Object.assign(s.stamp.outputDigest, { 'Clearance.service': output });
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, { onParamDiagnostic: s.options.onParamDiagnostic });
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), valid ? [] : [['stale', 'profile']]);
+    await parseFederatedIfcx([{ name: 'faces.ifcx', buffer }], s.options);
+    assert.equal(s.calls(), valid ? 0 : 1);
+  }
+});
+
+it('#13344 hierarchical type edges resolve intermediate and final child references', async () => {
+  for (const cycle of [false, true]) {
+    const s = sample();
+    s.nodes[2].attributes![key] = 5;
+    s.occurrence.inherits = { blockType: 'root/group/t' };
+    s.nodes.push(
+      { path: 'root', children: { group: 'other/group' } },
+      { path: 'other', children: { group: cycle ? 'root/group' : 'branch', actual: 'type' } },
+      { path: 'branch', children: { t: 'other/actual' } },
+    );
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, s.options);
+    await parseFederatedIfcx([{ name: 'nested.ifcx', buffer }], s.options);
+    assert.equal(s.calls(), cycle ? 0 : 2);
+    if (cycle) assert.deepEqual(s.diagnostics.map(d => d.code), ['invalidTypeEdge', 'invalidTypeEdge']);
+  }
+});

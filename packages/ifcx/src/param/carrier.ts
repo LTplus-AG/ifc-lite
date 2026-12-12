@@ -171,8 +171,28 @@ interface BakeCheck {
   unverified: boolean;
 }
 
+// A digest can address a point list without a drawable face. Validate the
+// stored topology once per composed child, independently of its authored hash.
+function hasIndexedFaces(value: unknown): boolean {
+  const mesh = paramRecord(value);
+  const points = mesh?.points;
+  const indices = mesh?.faceVertexIndices;
+  const counts = mesh?.faceVertexCounts;
+  if (!Array.isArray(points) || points.length < 3 || !Array.isArray(indices) || indices.length < 3) return false;
+  if (!points.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return false;
+  if (!indices.every(i => Number.isInteger(i) && i >= 0 && i < points.length)) return false;
+  if (counts === undefined || (Array.isArray(counts) && !counts.length)) return indices.length % 3 === 0;
+  if (!Array.isArray(counts)) return false;
+  let remaining = indices.length;
+  for (const count of counts) {
+    if (!Number.isInteger(count) || count < 3 || count > remaining) return false;
+    remaining -= count;
+  }
+  return remaining === 0;
+}
+
 export function bakeVerifier() {
-  const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity>>();
+  const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity> & { hasFaces: boolean }>();
   return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: BakeProfile): BakeCheck => {
     const dependencies = paramRecord(stamp.dependencies);
     // Legacy stamps omitted the language. An explicit unknown version cannot
@@ -188,10 +208,6 @@ export function bakeVerifier() {
       if (!child || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected) {
         throw new CarrierError('outputDigest', name);
       }
-      // A valid digest can address an empty payload. Check the composed mesh
-      // separately, without skipping identity checks on any listed output.
-      const points = paramRecord(child.attributes.get(ATTR.MESH))?.points;
-      if (!Array.isArray(points) || points.length < 3) missingGeometry = true;
       let identity = cache.get(child);
       if (!identity) {
         const opinions = own.get(child);
@@ -200,9 +216,13 @@ export function bakeVerifier() {
         const attributes = Object.fromEntries(
           [...child.attributes].filter(([key]) => key !== PARAM_BAKED && (!keys || keys.has(key))),
         );
-        identity = bakedIdentity({ attributes, inherits: opinions?.inherits ?? {} });
+        identity = {
+          ...bakedIdentity({ attributes, inherits: opinions?.inherits ?? {} }),
+          hasFaces: hasIndexedFaces(child.attributes.get(ATTR.MESH)),
+        };
         cache.set(child, identity);
       }
+      if (!identity.hasFaces) missingGeometry = true;
       if (identity.digest !== expected || identity.path !== child.path)
         throw new CarrierError('outputDigest', name);
     }

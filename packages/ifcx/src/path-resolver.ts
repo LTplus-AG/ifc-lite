@@ -247,15 +247,17 @@ export function resolveInheritedPaths(nodes: ReadonlyMap<string, ChildSource>) {
 
 function inheritedTarget(nodes: ReadonlyMap<string, ChildSource>, target: string) {
   let remaining = 65_536;
+  const active = new Set<string>();
   function resolve(path: string, depth: number): string | null {
     if (nodes.has(path) || !path.includes('/')) return path;
     // Only nested hierarchical references recurse. Bound those separately
     // from the iterative template walk and fail closed on exhaustion.
-    if (depth > 64) {
+    if (depth > 64 || active.has(path)) {
       remaining = -1;
       return null;
     }
-    return walkChildPath(path, (parent, name) => {
+    active.add(path);
+    const result = walkChildPath(path, (parent, name) => {
       const seen = new Set<string>();
       const stack = [parent];
       while (stack.length && --remaining >= 0) {
@@ -264,7 +266,10 @@ function inheritedTarget(nodes: ReadonlyMap<string, ChildSource>, target: string
         seen.add(current);
         const source = nodes.get(current);
         if (!source) continue;
-        if (Object.hasOwn(source.children, name)) return source.children[name];
+        if (Object.hasOwn(source.children, name)) {
+          const child = source.children[name];
+          return typeof child === 'string' ? resolve(child, depth + 1) : null;
+        }
         for (const ref of Object.values(source.inherits)) {
           if (--remaining < 0) return null;
           if (typeof ref !== 'string') continue;
@@ -274,6 +279,8 @@ function inheritedTarget(nodes: ReadonlyMap<string, ChildSource>, target: string
       }
       return null;
     });
+    active.delete(path);
+    return result;
   }
   const id = resolve(target, 0);
   return remaining < 0 ? null : id;

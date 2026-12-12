@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export const FILM_START = Date.parse('2026-12-12T00:00:00Z');
-// TODO(owner): confirm the last day of the campaign (inclusive, UTC).
+// TODO(remove-by: 2027-03-01, owner): retire the campaign after its last UTC day (#13336).
 export const FILM_END = Date.parse('2027-02-28T23:59:59.999Z');
 
 export const FILM = {

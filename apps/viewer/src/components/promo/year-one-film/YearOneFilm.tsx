@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Play, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
 import { isFeatureEnabled } from '@/lib/features';
@@ -70,23 +70,23 @@ function FilmInvite({ wide, intentHoldMs }: Props) {
             {t('yearOneFilm.title')}
             <span className="font-mono text-muted-foreground">{FILM.duration}</span>
           </DialogTrigger>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label={dismiss} title={dismiss}
+          <IconButton size="icon-sm" label={dismiss}
             className={`motion-reduce:transition-none [&_svg]:size-3.5 ${CROSS}`}
             onClick={() => { dismissNotice(NOTICE); setHidden(true); }}>
             <X className="size-3.5" aria-hidden="true" />
-          </Button>
+          </IconButton>
         </div>
       </div>
-      <DialogContent hideCloseButton overlayClassName="motion-reduce:animate-none!"
-        className="w-[calc(100%-2rem)] max-w-[min(64rem,145dvh)] gap-0 overflow-x-hidden rounded-xl border-border p-0 shadow-xl motion-reduce:animate-none!">
-        <div className="flex items-center justify-between gap-3 py-2 ps-4 pe-2">
+      <DialogContent hideCloseButton scrollBody overlayClassName="motion-reduce:animate-none!"
+        className="max-w-[min(64rem,145dvh)] gap-0 overflow-y-auto rounded-xl border-border p-0 shadow-xl motion-reduce:animate-none!">
+        <div className="flex shrink-0 items-center justify-between gap-3 py-2 ps-4 pe-2">
           <DialogTitle className="text-sm leading-snug sm:text-base">{t('yearOneFilm.intro')}</DialogTitle>
           <DialogClose className={CROSS} aria-label={t('common.close')}>
             <X className="size-4" aria-hidden="true" />
           </DialogClose>
         </div>
         <FilmPlayer />
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3">
           <DialogDescription className="text-xs">{t('yearOneFilm.note')}</DialogDescription>
           <a href={FILM.master} target="_blank" rel="noopener noreferrer"
             className={`inline-flex min-h-6 items-center gap-1 rounded text-xs font-medium underline-offset-4 hover:underline ${FOCUS}`}>
@@ -103,10 +103,22 @@ function FilmInvite({ wide, intentHoldMs }: Props) {
 // available if browser policy requires another gesture to start with sound.
 function startPlayback(video: HTMLVideoElement | null) {
   if (!video) return;
+  // A ref can reattach to the same element in Strict Mode. Restore its sources
+  // on each attachment so the cleanup below is reversible.
+  const sources = video.querySelectorAll('source');
+  for (const source of sources) {
+    if (source.dataset.src) source.src = source.dataset.src;
+  }
   void video.play().catch((error: unknown) => {
     if (!(error instanceof DOMException && error.name === 'AbortError')) console.warn('[welcome] Film playback failed', error);
   });
-  return () => video.pause();
+  return () => {
+    video.pause();
+    for (const source of sources) source.removeAttribute('src');
+    video.removeAttribute('src');
+    // Reset resource selection to abort outstanding range requests and release the buffer.
+    video.load();
+  };
 }
 
 function FilmPlayer() {
@@ -119,9 +131,9 @@ function FilmPlayer() {
           // React bubbles source errors. An AV1 miss still has a playable fallback.
           if (event.target === event.currentTarget) setFailed(true);
         }}
-        className="aspect-video w-full bg-black focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-        <source src={FILM.av1} type='video/mp4; codecs="av01.0.08M.10, opus"' />
-        <source src={FILM.h264} type='video/mp4; codecs="avc1.64001f, mp4a.40.2"' onError={() => setFailed(true)} />
+        className="aspect-video min-h-0 w-full bg-black object-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+        <source data-src={FILM.av1} type='video/mp4; codecs="av01.0.08M.10, opus"' />
+        <source data-src={FILM.h264} type='video/mp4; codecs="avc1.64001f, mp4a.40.2"' onError={() => setFailed(true)} />
         <track kind="captions" src={FILM.captions} srcLang="en" label={t('yearOneFilm.captions')} />
       </video>
       {failed && <output className="px-4 pt-3 text-sm">{t('yearOneFilm.unavailable')}</output>}

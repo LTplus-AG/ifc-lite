@@ -5,14 +5,31 @@ The callout and compact chip share a trigger and a Radix dialog. Activation moun
 the native player. A file pick retires the invitation for this welcome screen.
 Dismissal uses the tour notice store. The 4K master is a link only.
 
-The English WebVTT groups consecutive words in `lyrics-sync-v6.json` by line,
-from the first word’s `t_on` through the last word’s `t_off`. Only the product
-spelling changes, from “I-F-C Lite” to “IFClite”.
+The English WebVTT uses one cue per lyric line. Each cue starts when the first
+word begins and ends when the last word finishes. The lyrics are unchanged
+except for writing the product name as “IFClite”.
 
 ## How to remove
 
 - [ ] Delete this folder, including its tests.
-- [ ] Remove the import and mount in `components/viewer/welcome/ViewportWelcome.tsx`.
+- [ ] In `components/viewer/welcome/ViewportWelcome.tsx`, delete the `YearOneFilm`
+      import. Replace the entire `data-welcome-mark` wrapper after
+      `<ViewportWelcomeCard {...props} />`, including the film mount, with the
+      original wide-only mark below. This removes the narrow wrapper and the
+      `@container relative` positioning.
+
+      ```tsx
+      {wide && (
+        <div className="h-[min(560px,64vh)] min-h-[320px]" data-welcome-mark={idle ? 'mounted' : 'deferred'}>
+          {idle && (
+            <Suspense fallback={null}>
+              <WelcomeLayerScene />
+            </Suspense>
+          )}
+        </div>
+      )}
+      ```
+
 - [ ] Remove `promo.year-one-film` and the empty `promo` group from both feature
       catalogues, the deployment ID assertion and the deployment guide entry.
 - [ ] Delete the `yearOneFilm.` block from English pack 38 and the German,

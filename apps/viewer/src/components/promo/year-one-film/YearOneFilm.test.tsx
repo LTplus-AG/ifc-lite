@@ -47,7 +47,14 @@ function start() {
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
   const video = dialog?.querySelector('video');
   assert.ok(dialog && video);
-  return { button, dialog, video };
+  const sources = video.querySelectorAll<HTMLSourceElement>('source[src]');
+  assert.equal(sources.length, 2);
+  const assertReleased = () => {
+    assert.equal(video.paused, true);
+    assert.equal(video.hasAttribute('src'), false);
+    for (const source of sources) assert.equal(source.hasAttribute('src'), false);
+  };
+  return { button, dialog, video, sources, assertReleased };
 }
 
 it('offers the film only during its UTC window, including all of 28 February (#13336)', () => {
@@ -95,19 +102,17 @@ for (const wide of [true, false]) {
     assert.ok(root.querySelector(wide ? '[data-welcome-mark]' : '[data-welcome-flat-mark]'));
     assert.equal(root.querySelectorAll('button[aria-label^="Play Year one"]').length, 1);
     assert.equal(media(), null);
-    const { dialog, video } = start();
+    const { dialog, video, sources, assertReleased } = start();
     assert.equal(video.paused, false);
     assert.ok(video.controls);
     assert.equal(video.preload, 'none');
-    const sources = video.querySelectorAll('source');
-    assert.equal(sources.length, 2);
     assert.match(sources[0].type, /av01/);
     assert.match(sources[1].type, /avc1/);
     const track = video.querySelector('track[kind="captions"][srclang="en"]');
     assert.ok(track && !track.hasAttribute('default'));
-    assert.ok(dialog.querySelector('a[href*="-4k-"]'));
+    assert.equal(dialog.querySelector('a[href*="-4k-"]')?.textContent, 'Watch in 4K (550 MB)');
     act(markLoadIntent);
-    assert.equal(video.paused, true);
+    assertReleased();
     assert.equal(media(), null);
     assert.equal(trigger(), null);
     assert.equal(dialog.isConnected, false);
@@ -127,7 +132,7 @@ it('keeps the 4K link available and reports failure only after the last source f
 
 it('moves focus into the lightbox, wraps Tab and returns focus on Escape', async () => {
   welcome();
-  const { button, dialog } = start();
+  const { button, dialog, assertReleased } = start();
   const close = dialog.querySelector('button');
   const link = dialog.querySelector('a');
   assert.ok(close && link);
@@ -139,7 +144,10 @@ it('moves focus into the lightbox, wraps Tab and returns focus on Escape', async
   press(close, 'Escape');
   await advance(5); // Radix restores focus after unmount.
   assert.equal(dialog.isConnected, false);
+  assertReleased();
   assert.equal(document.activeElement, button);
+  const reopened = start();
+  assert.equal(reopened.video.paused, false);
 });
 
 it('stays out of an open that started before the welcome screen mounted', () => {
@@ -150,10 +158,11 @@ it('stays out of an open that started before the welcome screen mounted', () => 
 
 it('never resumes playback behind or after the welcome tour', () => {
   welcome();
-  const { video } = start();
+  const { video, assertReleased } = start();
   act(() => patchTourState({ status: 'running', tourId: 'welcome' }));
   assert.equal(trigger(), null);
   assert.equal(video.isConnected, false);
+  assertReleased();
   act(resetTourState);
   assert.ok(trigger());
   assert.equal(media(), null);

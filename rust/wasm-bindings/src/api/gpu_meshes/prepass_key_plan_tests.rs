@@ -129,3 +129,112 @@ fn past_the_cap_emits_the_jobs_exactly_as_off() {
     assert!(matches!(planned.first(), Some(Emitted::Plan(..))) && matches!(planned.last(), Some(Emitted::Complete(..))));
     assert!(planned[1..planned.len() - 1].iter().all(|e| matches!(e, Emitted::Jobs(_, _, Some(_)))), "every planned chunk carries its plan");
 }
+
+/// The measured 1M tiers (small-repeated 1M, mixed-campus 1.1M jobs) plan:
+/// keys read from raw records hash for less than off's routing key.
+#[test]
+fn the_measured_one_million_job_tiers_plan() {
+    assert_eq!(KeyPlanning::decide(true, 1_100_000), KeyPlanning::Planned);
+}
+
+/// The pre-pass's keys over `content`, and a decoder for the reference path.
+fn prepass_keys(content: &[u8]) -> PrepassKeys<'_> {
+    let index = Arc::new(ColumnarEntityIndex::from_scan(content).expect("index"));
+    PrepassKeys { content, decoder: EntityDecoder::with_arc_columnar_index(content, index), router: GeometryRouter::new() }
+}
+
+/// The decoded key of product `id`, as the pre-pass computed it before it
+/// read raw records (`GeometryRouter::geometry_item_key`).
+fn decoded_key(router: &GeometryRouter, decoder: &mut EntityDecoder, id: u32) -> Option<u128> {
+    let entity = decoder.decode_by_id(id).ok()?;
+    router.geometry_item_key(&entity, decoder)
+}
+
+/// Every pre-pass job of every geometry fixture keys as decoded, and the
+/// key reads the product, its shape and its representations without
+/// decoding them (nothing lands in the decoder's cache) for nearly all jobs.
+#[test]
+fn prepass_keys_equal_the_decoded_keys_without_decoding_on_every_fixture() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = std::fs::read_dir(root.join("../geometry/tests/fixtures"))
+        .expect("fixtures dir")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "ifc"))
+        .collect();
+    files.push(root.join("../../apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc"));
+    files.sort();
+    let (mut jobs_seen, mut undecoded) = (0usize, 0usize);
+    for file in &files {
+        let content = std::fs::read(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        let pre = crate::api::IfcAPI::new().build_prepass_once_data(&content);
+        let mut keys = prepass_keys(&content);
+        let (reference, mut reference_decoder) = (GeometryRouter::new(), EntityDecoder::new(&content));
+        for job in pre.simple_jobs.iter().chain(&pre.complex_jobs) {
+            if super::super::batch_partition::is_class_toggled(job.3.name()) {
+                continue;
+            }
+            let key = keys.item_key(job);
+            undecoded += usize::from(keys.decoder.get_cached(job.0).is_none());
+            jobs_seen += 1;
+            assert_eq!(key, decoded_key(&reference, &mut reference_decoder, job.0), "{}: #{}", file.display(), job.0);
+        }
+    }
+    assert!(files.len() > 30 && jobs_seen > 100, "{} files, {jobs_seen} jobs", files.len());
+    assert!(undecoded * 10 >= jobs_seen * 9, "keys read raw records: {undecoded} of {jobs_seen} jobs left undecoded");
+}
+
+/// One product (`#12`) after `records`, keyed by the pre-pass: its key, the
+/// decoded key, and whether keying left the product undecoded.
+fn key_one(records: &str) -> (Option<u128>, Option<u128>, bool) {
+    let content = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCPOLYLINE((#1,#2));\n#4=IFCCARTESIANPOINT((2.,0.,0.));\n#5=IFCPOLYLINE((#1,#4));\n\
+         #6=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,$,$);\n{records}ENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let bytes = content.as_bytes();
+    let start = content.find("#12=").expect("product record");
+    let end = start + content[start..].find(";\n").expect("record end") + 1;
+    let mut keys = prepass_keys(bytes);
+    let key = keys.item_key(&(12, start, end, IfcType::IfcProxy));
+    (key, decoded_key(&GeometryRouter::new(), &mut EntityDecoder::new(bytes), 12), keys.decoder.get_cached(12).is_none())
+}
+
+/// Records the strict raw readers settle key without decoding the product;
+/// the rest decode it. Either way the key is the decoded key.
+#[test]
+fn prepass_keys_fall_back_to_the_decoded_key() {
+    let proxy = "#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n";
+    let cases: &[(&str, String, bool)] = &[
+        ("plain", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#3,#5));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n{proxy}"), true),
+        ("two reps", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#5));\n#13=IFCSHAPEREPRESENTATION(#6,'Axis','Curve',(#3));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10,#13));\n{proxy}"), true),
+        ("empty reps", format!("#11=IFCPRODUCTDEFINITIONSHAPE($,$,());\n{proxy}"), true),
+        ("comments in lists", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#3 /* c */ ,#5));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(/*#7*/#10));\n{proxy}"), true),
+        ("no representation", "#12=IFCPROXY('g',$,$,$,$,$,$,.PRODUCT.,$);\n".into(), true),
+        ("short record", "#12=IFCPROXY('g',$,$,$,$,$);\n".into(), false),
+        ("dangling shape", "#12=IFCPROXY('g',$,$,$,$,$,#99,.PRODUCT.,$);\n".into(), false),
+        ("dangling rep", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#3));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10,#98));\n{proxy}"), false),
+        ("items not a list", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',$);\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n{proxy}"), false),
+        ("non-ref item", format!("#10=IFCSHAPEREPRESENTATION(#6,'Body','Curve',(#3,1.0));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n{proxy}"), false),
+    ];
+    for (name, records, raw) in cases {
+        let (key, decoded, undecoded) = key_one(records);
+        assert_eq!(key, decoded, "{name}: key");
+        assert_eq!(undecoded, *raw, "{name}: read raw");
+    }
+}
+
+/// A slot the key does not read is not the decoder's to refuse here: a
+/// representation whose ContextOfItems is above `u32::MAX` (the decoder
+/// refuses it, so the decoded key skips it) keys on its items, like the same
+/// representation with a readable context.
+#[test]
+fn prepass_keys_ignore_slots_the_key_does_not_read() {
+    let records = |context: &str| {
+        format!("#10=IFCSHAPEREPRESENTATION({context},'Body','Curve',(#3));\n#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n#12=IFCPROXY('g',$,$,$,$,$,#11,.PRODUCT.,$);\n")
+    };
+    let (readable, readable_decoded, _) = key_one(&records("#6"));
+    let (oversized, oversized_decoded, undecoded) = key_one(&records("#4294967296"));
+    assert!(readable.is_some() && readable == readable_decoded, "a readable context keys as decoded");
+    assert_eq!(oversized_decoded, None, "the decoder refuses the representation");
+    assert!(undecoded && oversized == readable, "the raw key reads only the items");
+}

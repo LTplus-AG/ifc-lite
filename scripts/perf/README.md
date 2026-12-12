@@ -161,9 +161,18 @@ first wave planned from its own keys, removed that on the real models. On a
 very large model of small, cheap elements the stages still dispatch at
 hashing speed, which is slower than the workers mesh, so the stream finished
 far behind off. The plan therefore stops at a job cap and such models load
-exactly as off. Hashing the stages on the geometry workers is the open lever:
-the planner itself is cheap, and the workers already hold the source and the
-entity index.
+exactly as off.
+
+The hashing was mostly decoding, not hashing: each key decoded the product,
+its shape and its representations (`decode_by_id`, allocating every
+attribute) before hashing the items. Reading those references from the raw
+records instead (`geometry_item_key_from_bytes`, falling back to the decoded
+path for any record the strict readers refuse) gives the same keys, except
+where the decoder refuses a record for a slot the key does not read, for a
+fraction of the cost, below the routing key that off computes per job
+anyway, so the job cap rose to 2M. Lesson: profile what a "hash" spends
+before parallelising it; the decode around it can dominate.
+Hashing on the geometry workers stays a lever if a larger model needs it.
 
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
 

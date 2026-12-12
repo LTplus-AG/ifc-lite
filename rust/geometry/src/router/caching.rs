@@ -291,14 +291,61 @@ impl GeometryRouter {
                 signatures.push(super::content_hash::item_signature(decoder, item, &mut memo, &mut refused));
             }
         }
-        if signatures.is_empty() {
-            return None;
-        }
-        signatures.sort_unstable();
-        let mix = super::content_hash::fold;
-        let h = signatures.into_iter().fold(mix(0, 0x17E3_C0DE), |h, s| mix(mix(h, s as u64), (s >> 64) as u64));
-        Some(h)
+        fold_item_signatures(signatures)
     }
+
+    /// [`Self::geometry_item_key`] for the product `id` whose raw STEP record
+    /// is `raw`, read without decoding the product, its shape or its
+    /// representations: their references come from the raw records, and only
+    /// the items are hashed. Decoding those three records was most of the
+    /// key's cost (native, 1M mapped items: 4.7–5.0 µs per product decoded,
+    /// 0.5–0.7 µs raw). A record the strict raw readers do not settle (a
+    /// non-reference member, a dangling reference, a short record) falls back
+    /// to the decoded path, so the key is the decoded key on every record the
+    /// decoder reads. A record the decoder refuses but the raw readers settle
+    /// (an unrepresentable REAL, or a reference above `u32::MAX`, in a slot the
+    /// key does not read) still keys here where the decoded path skips it; the
+    /// worker refuses that element or representation when it meshes, and the
+    /// renderer compares a keyed template's geometry before it shares a slot.
+    pub fn geometry_item_key_from_bytes(&self, id: u32, raw: &[u8], decoder: &mut ifc_lite_core::EntityDecoder) -> Option<u128> {
+        if let Some(key) = self.geometry_item_key_raw(raw, decoder) {
+            return key;
+        }
+        let element = decoder.decode_by_id(id).ok()?;
+        self.geometry_item_key(&element, decoder)
+    }
+
+    /// The raw half of [`Self::geometry_item_key_from_bytes`]: `None` when a
+    /// record needs the decoded path, else the key (`Some(None)` without items).
+    fn geometry_item_key_raw(&self, raw: &[u8], decoder: &mut ifc_lite_core::EntityDecoder) -> Option<Option<u128>> {
+        use crate::representation::structural::{pds_representation_ids_raw, product_shape_id_raw, rep_item_ids_raw_into};
+        let Some(shape_id) = product_shape_id_raw(raw)? else {
+            return Some(None); // no shape: no key, as decoded
+        };
+        let (mut rep_ids, mut items) = (Vec::new(), Vec::new());
+        pds_representation_ids_raw(decoder.get_raw_bytes(shape_id)?, &mut rep_ids)?;
+        for &rep_id in &rep_ids {
+            rep_item_ids_raw_into(decoder.get_raw_bytes(rep_id)?, &mut items)?; // refused part-way: never hashed
+        }
+        let mut memo = self.content_sig_memo.borrow_mut();
+        let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
+        let signatures = items
+            .into_iter()
+            .map(|item| super::content_hash::item_signature(decoder, item, &mut memo, &mut refused))
+            .collect();
+        Some(fold_item_signatures(signatures))
+    }
+}
+
+/// The item key of an element's item signatures: their sorted multiset folded
+/// into one hash, or `None` without items.
+fn fold_item_signatures(mut signatures: Vec<u128>) -> Option<u128> {
+    if signatures.is_empty() {
+        return None;
+    }
+    signatures.sort_unstable();
+    let mix = super::content_hash::fold;
+    Some(signatures.into_iter().fold(mix(0, 0x17E3_C0DE), |h, s| mix(mix(h, s as u64), (s >> 64) as u64)))
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@
 
 //! Shallow structural entries for callers that must not eagerly decode a shape.
 
+use ifc_lite_core::parser::{parse_ref, StepRecord};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// Identity only: no type admission, shape decoding or representation selection.
@@ -32,6 +33,38 @@ pub fn pds_representation_ids(pds: &DecodedEntity) -> impl Iterator<Item = u32> 
     pds.get_refs(slot::IfcProductDefinitionShape::REPRESENTATIONS.index())
         .unwrap_or_default()
         .into_iter()
+}
+
+/// [`product_shape_id`] read from the product's raw STEP record, undecoded:
+/// `Some(None)` for `$`, `None` when the record or the slot is not one the
+/// strict reader settles (the caller then decodes).
+#[inline]
+pub fn product_shape_id_raw(raw: &[u8]) -> Option<Option<u32>> {
+    let representation = StepRecord::parse(raw)?.attr(slot::IfcProduct::REPRESENTATION.index())?;
+    if representation == b"$" {
+        return Some(None);
+    }
+    parse_ref(representation).map(Some)
+}
+
+/// [`pds_representation_ids`] read from the shape's raw record into `out`.
+/// `None` (and `out` empty) unless Representations is a closed list of
+/// nothing but references (`()` gives `Some` with `out` empty).
+#[inline]
+pub fn pds_representation_ids_raw(raw: &[u8], out: &mut Vec<u32>) -> Option<()> {
+    out.clear(); // also when the record itself does not parse
+    StepRecord::parse(raw)?.ref_list_at(slot::IfcProductDefinitionShape::REPRESENTATIONS.index(), out)
+}
+
+/// [`rep_item_ids`] read from the representation's raw record, APPENDED to
+/// `out`. `None` unless Items is a closed list of nothing but references;
+/// `out` may then hold some of its items.
+#[inline]
+pub fn rep_item_ids_raw_into(raw: &[u8], out: &mut Vec<u32>) -> Option<()> {
+    StepRecord::parse(raw)?.try_each_ref_at(slot::IfcRepresentation::ITEMS.index(), |item| {
+        out.push(item);
+        true
+    })
 }
 
 /// Read MappingSource -> MappedRepresentation, decoding only the source.

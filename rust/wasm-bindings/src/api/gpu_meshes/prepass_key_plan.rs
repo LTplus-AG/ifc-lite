@@ -29,13 +29,16 @@ use wasm_bindgen::prelude::*;
 
 type Job = (u32, usize, usize, IfcType);
 
-/// Most occurrence jobs (type-geometry jobs do not count) the pre-pass plans content keys for. Hashing is serial on the
-/// pre-pass worker (about 28 µs per job on the PC, 2026-12-08) and each stage
-/// dispatches only once it is hashed, so a model of small cheap elements
-/// streams at hashing speed: 1M jobs took 37.8 s against 16.3 s off. Real
-/// models mesh slower than they hash (Holter, 61k jobs, hashes in 0.7 s under
-/// its meshing). Past the cap the load is instanced per batch, as off.
-pub(super) const GLOBAL_KEY_PLAN_MAX_JOBS: usize = 200_000;
+/// Most occurrence jobs (type-geometry jobs do not count) the pre-pass plans
+/// content keys for. Hashing is serial on the pre-pass worker and each stage
+/// dispatches only once it is hashed. Keys were read from decoded records at
+/// about 28 µs per job on the PC (2026-12-08), so 1M jobs streamed at hashing
+/// speed (37.8 s against 16.3 s off) and the cap was 200k. Read from the raw
+/// records they cost less than the routing key off already computes per job
+/// (native, 1M jobs: 0.5–1.0 µs against 0.7–1.2 µs), so the cap now only
+/// bounds the plan to sizes near the measured 1M tier. Past it the load is
+/// instanced per batch, as off.
+pub(super) const GLOBAL_KEY_PLAN_MAX_JOBS: usize = 2_000_000;
 
 /// Whether the pre-pass plans content keys for this load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,14 +162,17 @@ struct PrepassKeys<'a> {
 }
 
 impl JobKeys for PrepassKeys<'_> {
-    fn item_key(&mut self, &(id, _, _, ref ifc_type): &Job) -> Option<u128> {
+    fn item_key(&mut self, &(id, start, end, ref ifc_type): &Job) -> Option<u128> {
         // A class the viewer toggles as a class never instances, so it neither
         // counts toward a key's gate nor gets planned (`CLASS_TOGGLED_TYPES`).
         if super::batch_partition::is_class_toggled(ifc_type.name()) {
             return None;
         }
-        let entity = self.decoder.decode_by_id(id).ok()?;
-        self.router.geometry_item_key(&entity, &mut self.decoder)
+        // Read from the raw records, not decoded: the decode was most of the
+        // serial hashing cost that gates each stage's dispatch. A span outside
+        // the content reads as empty, which takes the decoded path.
+        let raw = self.content.get(start..end).unwrap_or_default();
+        self.router.geometry_item_key_from_bytes(id, raw, &mut self.decoder)
     }
 
     fn routing_key(&mut self, &(id, start, end, _): &Job) -> u32 {

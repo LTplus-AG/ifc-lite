@@ -207,21 +207,26 @@ it('#13344 repeated inherited steps resolve without repeated template expansion'
   }
 });
 
-it('#13344 federated aliases see only children available at the configured inheritance depth', () => {
-  const stack = createLayerStack();
-  stack.addLayer(makeFile([
-    { path: 'root', inherits: { first: 'intermediate' } },
-    { path: 'intermediate', inherits: { second: 'source' } },
-    { path: 'source', children: { Body: 'mesh' } },
-    { path: 'mesh' },
-    { path: 'lookup', children: { result: 'root/Body' } },
-  ]), new ArrayBuffer(0), 'depth');
-  for (const maxInheritDepth of [0, 1]) {
-    const { composed, pathIndex } = composeFederated(stack, { maxInheritDepth });
-    const expected = maxInheritDepth ? 'mesh' : undefined;
-    assert.equal(composed.get('root')?.children.get('Body')?.path, expected);
-    assert.equal(pathIndex.resolvePath('root/Body'), expected ?? null);
-    assert.equal(composed.get('lookup')?.children.get('result')?.path, expected);
+it('#13344 aliases and the path index follow the composed root in both template orders', () => {
+  const root = { path: 'root', inherits: { first: 'intermediate' } };
+  const intermediate = { path: 'intermediate', inherits: { second: 'source' } };
+  const source = { path: 'source', children: { Body: 'mesh' } };
+  for (const rootFirst of [true, false]) {
+    const stack = createLayerStack();
+    stack.addLayer(makeFile([
+      ...(rootFirst ? [root, intermediate, source] : [intermediate, source, root]),
+      { path: 'mesh' },
+      { path: 'lookup', children: { result: 'root/Body' } },
+    ]), new ArrayBuffer(0), 'depth');
+    for (const maxInheritDepth of [0, 1]) {
+      const { composed, pathIndex } = composeFederated(stack, { maxInheritDepth });
+      // The depth limit bounds recursive work. An already resolved intermediate
+      // can supply its child even when no more recursive descent is permitted.
+      const body = composed.get('root')?.children.get('Body')?.path;
+      assert.equal(body, rootFirst && maxInheritDepth === 0 ? undefined : 'mesh');
+      assert.equal(pathIndex.resolvePath('root/Body'), body ?? null);
+      assert.equal(composed.get('lookup')?.children.get('result')?.path, body);
+    }
   }
 });
 

@@ -9,10 +9,19 @@ import type { IfcxNode, IfcxParseOptions, ParamDiagnostic } from '../index.js';
 const hash = (s: string) => 'sha256-' + createHash('sha256').update(s).digest('hex');
 const doc = '{"id":"example.org/block","inputs":{"n":{"type":"integer"}},"interface":{"envelopes":{"service":{}}},"version":"1.0.0"}';
 const digest = hash(doc);
-const pin = { definition: 'example.org/block@1.0.0', digest };
+const pin = { digest, definition: 'example.org/block@1.0.0' };
 const key = 'ifcxparam::value::org.example::block::n';
 const ref = 'ifcxparam::ref';
-const inputsHash = hash(JSON.stringify({ attributes: { [ref]: pin, [key]: 4 }, v: 'ifcx-param-inputs/1' }));
+// SHA-256 of independently sorted, compact UTF-8 JSON. The fixture authors
+// the value before the reference and the digest before the definition.
+const inputsHash = 'sha256-2fc842a016400e7590d9aeafc65653f4ed1a7f49d9f34d9c27e2fee8270063c5';
+const conditionalDoc = doc.replace('"service":{}', '"service":{"when":"= false"}');
+const pairedDoc = doc.replace('"service":{}', '"access":{},"service":{}');
+const inputDigests = new Map([
+  [doc, inputsHash],
+  [conditionalDoc, 'sha256-43cc5e3a390b24e25f5559914c95dcf6209a199c566380a92e8d0a1028906759'],
+  [pairedDoc, 'sha256-b35c0794b943933abe6da93952c2091d61c8f032b17271a5fcffa752d1157c64'],
+]);
 const mesh = {
   points: [
     [0, 0, 0],
@@ -57,7 +66,7 @@ function sample() {
       children: { item: 'item', ['definition:' + digest.slice(7)]: 'doc' },
     },
     { path: 'doc', attributes: { 'ifcxparam::definition': doc } },
-    { path: 'type', attributes: { [ref]: pin, [key]: 4 } },
+    { path: 'type', attributes: { [key]: 4, [ref]: pin } },
     occurrence,
     body,
   ];
@@ -662,14 +671,15 @@ function setClearanceDefinition(s: ReturnType<typeof sample>, json: string) {
   const updated = { ...pin, digest: definition };
   s.nodes[2].attributes![ref] = updated;
   s.stamp.dependencies.definition = definition;
-  s.stamp.inputsHash = hash(JSON.stringify({ attributes: { [ref]: updated, [key]: 4 }, v: 'ifcx-param-inputs/1' }));
+  const expected = inputDigests.get(json);
+  assert.ok(expected, 'Missing independent input digest for clearance fixture');
+  s.stamp.inputsHash = expected;
   s.profile.representations.push('Clearance');
 }
 
 it('#13344 an inactive conditional envelope does not force a refresh of a matching Body', async () => {
   const s = sample();
-  const json = doc.replace('"service":{}', '"service":{"when":"= false"}');
-  setClearanceDefinition(s, json);
+  setClearanceDefinition(s, conditionalDoc);
   const result = await parseIfcx(file(s.nodes), s.options);
   assert.equal(result.meshes.length, 1);
   assert.equal(s.calls(), 0);
@@ -716,8 +726,7 @@ it('#13344 unversioned target-view meshes still require a digest', async () => {
 
 it('#13344 one stored clearance cannot satisfy two unconditional envelopes', async () => {
   const s = sample();
-  const json = doc.replace('"service":{}', '"access":{},"service":{}');
-  setClearanceDefinition(s, json);
+  setClearanceDefinition(s, pairedDoc);
   s.occurrence.children!['Clearance.service'] = path;
   Object.assign(s.stamp.outputDigest, { 'Clearance.service': outputDigest });
   const requests: string[][] = [];
@@ -811,7 +820,7 @@ it('#13344 a correctly hashed but meshless child cannot satisfy required Clearan
 it('#13344 a Body-only refresh without records may omit conditional but not required Clearance', async () => {
   for (const conditional of [true, false]) {
     const s = sample();
-    setClearanceDefinition(s, conditional ? doc.replace('"service":{}', '"service":{"when":"= false"}') : doc);
+    setClearanceDefinition(s, conditional ? conditionalDoc : doc);
     s.nodes[2].attributes![key] = 5;
     s.options.evaluator = { evaluate: async () => ({
       status: 'ok', sourceHash: hash('changed'), records: {},

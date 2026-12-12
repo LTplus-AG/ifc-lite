@@ -311,19 +311,25 @@ DATA;
 #47=IFCRELASSOCIATESMATERIAL('0Mat000000000000000047',$,$,$,(#20),#45);
 ENDSEC;
 END-ISO-10303-21;`;
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
-  const pairs = ['a', 'b'].map(modelId => ({ modelId, store, provider: createListDataProvider(store, modelId) }));
+  const pairs = await Promise.all(['a', 'b'].map(async modelId => {
+    const file = modelId === 'a' ? source : source.replace("'Board'", "'Stone'").replace('#40,25.', '#40,50.');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer);
+    return { modelId, store, provider: createListDataProvider(store, modelId) };
+  }));
   const result = await runListFederated(definition({
     materialLayers: true,
     columns: ['Material', 'LayerIndex', 'LayerName', 'LayerThickness'].map(propertyName => ({
       id: propertyName, source: 'material', propertyName,
     })),
   }), pairs, { models: new Map(pairs.map(p => [p.modelId, {}])), modelTags: new Map(), modelTagAssignments: new Map() });
-  assert.deepEqual(result.rows.map(r => [r.modelId, r.entityId, ...r.values]), ['a', 'b'].flatMap(id => [
-    [id, 10, 'Board', 1, 'Face', 0.025],
-    [id, 10, 'Board', 2, 'Film', 0],
-    [id, 20, 'Board', 1, 'Face', 0.025],
-  ]));
+  assert.deepEqual(result.rows.map(r => [r.modelId, r.entityId, ...r.values]), [
+    ['a', 10, 'Board', 1, 'Face', 0.025],
+    ['a', 10, 'Board', 2, 'Film', 0],
+    ['a', 20, 'Board', 1, 'Face', 0.025],
+    ['b', 10, 'Stone', 1, 'Face', 0.05],
+    ['b', 10, 'Stone', 2, 'Film', 0],
+    ['b', 20, 'Stone', 1, 'Face', 0.05],
+  ]);
 });
 
 it('separates list members, direct material, fractions and both profile positions without fabricating thickness', async () => {

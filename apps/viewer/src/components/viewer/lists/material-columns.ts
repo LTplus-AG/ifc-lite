@@ -5,6 +5,10 @@
 import type { ColumnDefinition } from '@ifc-lite/lists';
 import type { UseTranslationResult } from '@/i18n/useTranslation';
 
+export function canSumMaterialColumn(column: ColumnDefinition): boolean {
+  return column.source === 'material' && ['LayerThickness', 'LayerIndex', 'Fraction'].includes(column.propertyName);
+}
+
 export function materialColumns(components: boolean, t: UseTranslationResult['t']): ColumnDefinition[] {
   const column = (id: string, propertyName: string, label: string): ColumnDefinition =>
     ({ id, source: 'material', propertyName, label });

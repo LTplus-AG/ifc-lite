@@ -24,7 +24,8 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { evaluateAutoColorLens, evaluateLens } from '@ifc-lite/lens';
 import type { Lens } from '@ifc-lite/lens';
-import type { FilterRule } from '@ifc-lite/rules';
+import { createListDataProvider } from '../lists/adapter';
+import { Rule, type FilterRule } from '@ifc-lite/rules';
 import type { FederatedModel } from '@/store/types';
 import { configureMutationView } from '@/utils/configureMutationView';
 import { createLensDataProvider } from './adapter';
@@ -43,6 +44,9 @@ DATA;
 #60=IFCQUANTITYLENGTH('Length',$,$,5000.,$);
 #61=IFCELEMENTQUANTITY('0Qto00000000000000061',$,'Qto_WallBaseQuantities',$,'BaseQuantities',(#60));
 #62=IFCRELDEFINESBYPROPERTIES('0Rel00000000000000062',$,$,$,(#41),#61);
+#80=IFCMATERIAL('Board',$,$);
+#81=IFCMATERIAL('Brick',$,$);
+#82=IFCRELASSOCIATESMATERIAL('0Rel00000000000000082',$,$,$,(#41),#80);
 #70=IFCZONE('0Zone000000000000070',$,'Source zone',$,$);
 #71=IFCZONE('0Zone000000000000071',$,'Other zone',$,$);
 #72=IFCRELASSIGNSTOGROUP('0Rel00000000000000072',$,$,$,(#41),$,#70);
@@ -91,6 +95,22 @@ async function selectedIds(lens: Lens, store: IfcDataStore, view?: MutableProper
 }
 
 describe('lens adapter reads the live mutation overlay (#5207)', () => {
+  it('reads the same reassigned material in Lists, both Lens accessors and rule matches', async () => {
+    const store = await parsedStore();
+    const view = liveView(store);
+    const models = new Map([['m1', federatedModel('m1', store)]]);
+    const lens = createLensDataProvider(models, null, new Map([['m1', view]]));
+    const lists = createListDataProvider(store, 'm1', undefined, view);
+    assert.deepEqual(lens.getMaterialNames!(41), ['Board']);
+    view.setPositionalAttribute(82, 5, '#81');
+    assert.deepEqual(lists.getMaterialNames!(41), ['Brick']);
+    assert.deepEqual(lens.getMaterialNames!(41), ['Brick']);
+    assert.equal(lens.getMaterialName!(41), 'Brick');
+    assert.deepEqual(await selectedIds(ruleOn(Rule.material('eq', 'Brick')), store, view), [41]);
+    assert.deepEqual(await selectedIds(ruleOn(Rule.material('eq', 'Board')), store, view), []);
+    assert.deepEqual(await selectedIds(ruleOn(Rule.material('eq', 'Board')), store), [41]);
+  });
+
   it('By Zone follows retargeted, deleted, and authored group relationships (#5249)', async () => {
     const store = await parsedStore();
     const view = liveView(store);

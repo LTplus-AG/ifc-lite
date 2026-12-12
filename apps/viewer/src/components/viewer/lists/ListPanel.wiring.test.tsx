@@ -177,6 +177,48 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     }
   });
 
+  it('retains component totals when the builder saves an existing list', () => {
+    const definition: ListDefinition = {
+      ...definitionWithNoMatch(), materialLayers: 'components',
+      columns: ['LayerIndex', 'Fraction', 'LayerThickness'].map(propertyName => ({
+        id: propertyName, source: 'material', propertyName,
+      })),
+      grouping: { columnId: '', sumColumnIds: ['LayerIndex', 'Fraction', 'LayerThickness'] },
+    };
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const save = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Save');
+    assert.ok(save);
+    click(save);
+    assert.deepEqual(useViewerStore.getState().listDefinitions[0].grouping?.sumColumnIds, definition.grouping?.sumColumnIds);
+  });
+
+  it('toggles an imported thickness by field and clears its original sum without duplicating it', () => {
+    const definition: ListDefinition = {
+      ...definitionWithNoMatch(), materialLayers: true,
+      columns: [
+        { id: 'parent', source: 'attribute', propertyName: 'Name' },
+        { id: 'imported', source: 'material', propertyName: 'LayerThickness', label: 'Depth' },
+      ],
+      grouping: { columnId: 'parent', sumColumnIds: ['imported'] },
+    };
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const buttons = () => [...container.querySelectorAll('button')];
+    const chip = buttons().find(b => b.textContent?.trim() === 'Thickness' && b.hasAttribute('aria-pressed'));
+    assert.ok(chip);
+    assert.equal(chip.getAttribute('aria-pressed'), 'true');
+    click(chip);
+    const save = buttons().find(b => b.textContent?.trim() === 'Save');
+    assert.ok(save);
+    click(save);
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.deepEqual(saved.columns.map(col => col.id), ['parent']);
+    assert.deepEqual(saved.grouping?.sumColumnIds, []);
+  });
+
   it('numbers workbook sheets in selection order and closes without changing the active list', () => {
     seedStore(['Walls', 'Slabs'].map(name => ({ ...definitionWithNoMatch(), name, id: name })));
     const container = render(<ListPanel />);
@@ -205,6 +247,12 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     seedStore(['Walls', 'Names'].map(name => ({
       ...definitionWithNoMatch(), name, id: name, columns: [{ id: 'name', source: 'attribute', propertyName: 'Name' }],
     })));
+    const prior = {
+      columns: definitionWithNoMatch().columns,
+      rows: [{ modelId: MODEL_ID, entityId: 42, values: ['existing result'] }],
+      totalCount: 1, executionTime: 12,
+    };
+    useViewerStore.setState({ listResult: prior });
     const container = render(<ListPanel />);
     for (const text of ['Export workbook', '–Names', '–Walls', 'Download XLSX (2)']) {
       const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
@@ -218,7 +266,8 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     await workbook.xlsx.load(await blobs[0].arrayBuffer());
     assert.deepEqual(workbook.worksheets.map(ws => ws.name), ['Names', 'Walls']);
     assert.equal(workbook.worksheets[0].getCell('A5').value, 'Wall A');
-    assert.equal(useViewerStore.getState().listResult, null);
+    assert.equal(useViewerStore.getState().listResult, prior);
+    assert.equal(prior.rows[0].values[0], 'existing result');
   });
 
   it('#12041 shows the saved list editor title inside a host that labels the Lists tab', () => {

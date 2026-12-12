@@ -83,3 +83,14 @@ describe('opening dimensions fall back to OverallWidth / OverallHeight (#12568)'
     expect(executeList(definition, provider()).rows.map((r) => r.values[0])).toEqual([1.2]);
   });
 });
+
+it('does not multiply an opening height across three material layers', () => {
+  const door = provider();
+  door.getEntitiesByType = () => [1];
+  door.getMaterialLayerSets = () => [{ layers: [{}, {}, {}] }];
+  const def = list(IfcTypeEnum.IfcDoor, 'Qto_DoorBaseQuantities', 'Height');
+  def.columns.push({ id: 'native', source: 'attribute', propertyName: 'OverallHeight' });
+  expect(executeList(def, door).rows[0].values[0]).toBe(2.1);
+  const result = executeList({ ...def, materialLayers: true }, door);
+  expect(result.rows.map(row => row.values)).toEqual([[null, null], [null, null], [null, null]]);
+});

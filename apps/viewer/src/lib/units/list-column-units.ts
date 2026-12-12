@@ -28,7 +28,7 @@ interface ColumnUnitKind {
   defaultSymbol: string;
 }
 
-function isLayerThickness(col: ColumnDefinition): boolean {
+export function isLayerThickness(col: ColumnDefinition): boolean {
   return col.source === 'material' && col.propertyName === 'LayerThickness';
 }
 
@@ -151,11 +151,11 @@ export function resolveListColumnUnits(
       const target = targets[colIndex];
       if (!kind || !target) return rawValue;
       if (typeof rawValue !== 'number' || !Number.isFinite(rawValue)) return rawValue;
+      // Parser layer thickness is already in metres even when project units are unavailable.
+      if (isLayerThickness(columns[colIndex])) return convertValue(rawValue, { scale: 1, offset: 0 }, target);
       const pu = modelUnits.get(modelId);
-      if (!pu) return rawValue; // unrecognized model — can't resolve its source unit safely
-      // The parser already resolved layer thickness to SI for the owning project.
-      const from: LinearUnit = isLayerThickness(columns[colIndex]) ? { scale: 1, offset: 0 }
-        : sourceUnitFor(pu, kind) ?? resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 });
+      if (!pu) return rawValue;
+      const from = sourceUnitFor(pu, kind) ?? resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 });
       // Identity short-circuit: when the row's declared unit already equals the
       // target (single model, no override — the common case), skip the round
       // trip. `v * s / s` is NOT an FP identity for non-power-of-two scales

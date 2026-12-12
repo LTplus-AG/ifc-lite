@@ -14,7 +14,7 @@ import { groupingColumnIds, type CellValue, type ColumnDefinition, type ListRow,
 import type { ProjectUnits } from '@ifc-lite/parser';
 import type { GroupSort, GroupOrder } from '@/lib/lists/group-sort';
 import { buildGroupedExport, sumColumnIndices } from './grouping';
-import { resolveListColumnUnits } from '@/lib/units/list-column-units';
+import { isLayerThickness, resolveListColumnUnits } from '@/lib/units/list-column-units';
 
 export interface ExportColumn {
   id: string;
@@ -91,8 +91,8 @@ export interface BuildModelInput {
    * and measure property columns (`ColumnDefinition.dataType`, both populated
    * by `executeList`) export CONVERTED into ONE resolved target unit (see
    * `resolveListColumnUnits`), with the resolved symbol folded into the
-   * column label. Omitted (or empty) keeps the legacy raw-value, no-unit
-   * export. This is the SAME resolver the on-screen table
+   * column label. Without model units only layer thickness has a known
+   * source unit (metres). This is the same resolver the on-screen table
    * (`ListResultsTable`) uses, so the two can never disagree.
    */
   modelUnits?: Map<string, ProjectUnits>;
@@ -183,12 +183,13 @@ export function buildExportModel(input: BuildModelInput): ExportModel {
   // built rather than mutating `rows[i].values` in place — those arrays are
   // the live on-screen `ListRow`s (shared with sort/group/colour-by), so
   // converting for export must never leak back into them.
-  const resolver = modelUnits && modelUnits.size > 0 && unitDisplayOverrides
-    ? resolveListColumnUnits(columns, modelUnits, unitDisplayOverrides)
+  const resolver = unitDisplayOverrides && (modelUnits?.size || columns.some(isLayerThickness))
+    ? resolveListColumnUnits(columns, modelUnits ?? new Map(), unitDisplayOverrides)
     : null;
 
   if (resolver) {
-    columns.forEach((_, i) => {
+    columns.forEach((column, i) => {
+      if (!modelUnits?.size && !isLayerThickness(column)) return;
       const unit = resolver.unitSymbol(i);
       if (unit) {
         exportCols[i].unit = unit;

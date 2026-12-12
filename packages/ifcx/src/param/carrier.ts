@@ -37,12 +37,23 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
   if (masked) throw new CarrierError('nullValue', masked);
   if (!node.inherits) return { attributes: node.attributes };
   let type: ComposedNode | undefined;
-  const visited = new Set<ComposedNode>();
-  const queue = [node];
+  // Composition breaks cycles with stubs. Only a completed branch can be
+  // reused safely: a back edge means the inherited values may be incomplete.
+  const active = new Set<ComposedNode>();
+  const complete = new Set<ComposedNode>();
+  const stack = [{ current: node, leaving: false }];
   let work = 0;
-  for (const current of queue) {
-    if (visited.has(current)) continue;
-    visited.add(current);
+  while (stack.length) {
+    const { current, leaving } = stack.pop()!;
+    if (leaving) {
+      active.delete(current);
+      complete.add(current);
+      continue;
+    }
+    if (complete.has(current)) continue;
+    if (active.has(current)) throw new CarrierError('unverified', current.path);
+    active.add(current);
+    stack.push({ current, leaving: true });
     const supplied = new Set<string>();
     for (const [edge, path] of Object.entries(current.inherits ?? {})) {
       if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
@@ -54,7 +65,7 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
       if (!parent || missingReferences.has(parent)) throw new CarrierError('unverified', path);
       const invalid = own.get(parent)?.masked;
       if (invalid) throw new CarrierError('nullValue', invalid);
-      queue.push(parent);
+      stack.push({ current: parent, leaving: false });
       for (const key of parent.attributes.keys()) {
         if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
         if (!resolved.test(key)) continue;

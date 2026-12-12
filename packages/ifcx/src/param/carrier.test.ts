@@ -456,3 +456,39 @@ it('#13344 a representation entity cannot hide an unlisted mesh', async () => {
   assert.equal(s.calls(), 0);
   assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest', 'outputDigest']);
 });
+
+it('#13344 refuses a cyclic type chain even when composition supplied a partial input set', async () => {
+  for (const first of [true, false]) {
+    const s = sample();
+    const type = s.nodes[2];
+    type.attributes = { [ref]: pin };
+    type.inherits = { template: 'source' };
+    const source = { path: 'source', inherits: { template: 'type' }, attributes: { [key]: 5 } };
+    // Composing source first leaves type with the empty stub in the single-file reader.
+    if (first) s.nodes.unshift(source);
+    else s.nodes.push(source);
+    const buffer = file(s.nodes);
+    const models = [
+      await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'cycle.ifcx', buffer }], s.options),
+    ];
+    for (const model of models) assert.equal(model.meshes.length, 1);
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['pending', 'unverified']));
+  }
+});
+
+it('#13344 a shared ancestor in two completed inheritance branches still permits refresh', async () => {
+  const s = sample();
+  s.nodes[2].attributes![key] = 5;
+  s.nodes[2].inherits = { left: 'left', right: 'right' };
+  s.nodes.push(
+    { path: 'left', inherits: { template: 'shared' } },
+    { path: 'right', inherits: { template: 'shared' } },
+    { path: 'shared', attributes: { 'bsi::ifc::prop::Name': 'Shared' } },
+  );
+  const buffer = file(s.nodes);
+  await parseIfcx(buffer, s.options);
+  await parseFederatedIfcx([{ name: 'diamond.ifcx', buffer }], s.options);
+  assert.equal(s.calls(), 2);
+});

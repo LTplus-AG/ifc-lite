@@ -454,7 +454,9 @@ failed worker start, or a definition whose evaluation killed the worker, fails
 at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 
 For typed parametric occurrences, the reader checks authored input ownership
-before comparing input hashes. A forbidden type override or conflicting inherited
+before comparing input hashes. An inheritance cycle reports pending with code
+`unverified` and keeps the stored geometry without dispatching an evaluator.
+A forbidden type override or conflicting inherited
 input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the
 occurrence’s geometry, including meshes nested below a listed output, produce

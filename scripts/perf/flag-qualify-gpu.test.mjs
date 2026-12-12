@@ -63,7 +63,7 @@ test('same-name models without fingerprints keep their colours when offsets swap
 
 // Geometry meshes already carry global ids. Keep an independent lookup so a
 // different offset or mesh arrival order cannot disguise a changed selection.
-async function geometryRun(counts, order, sameName = false) {
+async function geometryRun(counts, order, sameName = false, steps = ['hide', 'isolate', 'colour']) {
   const models = new Map(), source = new Map();
   for (const index of order) {
     const meshes = [];
@@ -97,7 +97,7 @@ async function geometryRun(counts, order, sameName = false) {
   globalThis.__ifc_lite_viewer_store__ = { getState: () => state };
   try {
     if (counts.length === 1) result.unsorted = ELEMENT_IDS({ fraction: 0.2, limit: 20 });
-    for (const id of ['hide', 'isolate', 'colour']) await STEPS.find(step => step.id === id).run(page);
+    for (const id of steps) await STEPS.find(step => step.id === id).run(page);
     return result;
   } finally {
     delete globalThis.__ifc_lite_viewer_store__;
@@ -108,7 +108,8 @@ for (const counts of [[5, 5], [4, 6]]) {
   test(`geometry-only federation ${counts.join('+')} keeps source membership and RGB across offsets (#13207)`, async () => {
     const first = await geometryRun(counts, [0, 1]);
     assert.deepEqual(first.painted, { 'A#1': [1, 0.1, 0.1, 1], 'B#1': [0.1, 1, 0.1, 1] });
-    assert.ok(first.hidden.length && first.isolated.length);
+    assert.equal(first.hidden.length, 3);
+    assert.equal(first.isolated.length, 1);
     assert.deepEqual(await geometryRun(counts, [1, 0]), first);
   });
 }
@@ -133,8 +134,40 @@ test('rounding per-model geometry shares cannot overflow the sample limit (#1320
   try {
     const sample = DATA_ENTITY_IDS({ fraction: 0.2, limit: 3 });
     assert.equal(sample.total, 20);
-    assert.deepEqual(sample.ids, [1, 11]);
+    assert.deepEqual(sample.ids, [1, 6, 11]);
+    assert.deepEqual(DATA_ENTITY_IDS({ fraction: 0.2, limit: 1 }).ids, [1]);
+    models.get('B').name = 'A';
+    assert.match(DATA_ENTITY_IDS({ fraction: 0.2, limit: 1 }).error, /indistinguishable/i);
+    assert.deepEqual(DATA_ENTITY_IDS({ fraction: 0.2, limit: 3 }).ids, [1, 11]);
+    models.get('A').sourceContentHash = 'first';
+    models.get('B').sourceContentHash = 'second';
+    assert.deepEqual(DATA_ENTITY_IDS({ fraction: 0.2, limit: 1 }).ids, [1]);
   } finally {
     delete globalThis.__ifc_lite_viewer_store__;
   }
+});
+
+for (const counts of [[1, 1], [1, 2]]) {
+  test(`geometry-only ${counts.join('+')} spends one shared sample per action (#13207)`, async () => {
+    const first = await geometryRun(counts, [0, 1]);
+    const expected = counts[1] === 1 ? 'A#1' : 'B#1';
+    assert.deepEqual(first.hidden, [expected]);
+    assert.deepEqual(first.isolated, [expected]);
+    assert.deepEqual(first.painted, { [expected]: [1, 0.1, 0.1, 1] });
+    assert.deepEqual(await geometryRun(counts, [1, 0]), first);
+  });
+}
+
+test('an indivisible geometry quota reports an error instead of qualifying an empty action (#13207)', async () => {
+  for (const step of ['hide', 'isolate', 'colour']) {
+    for (const order of [[0, 1], [1, 0]]) {
+      await assert.rejects(geometryRun([1, 1], order, true, [step]), /indistinguishable.*budget/i);
+    }
+  }
+});
+
+test('same-name geometry with distinct counts can spend a one-entity budget (#13207)', async () => {
+  const first = await geometryRun([1, 2], [0, 1], true);
+  assert.deepEqual(first.hidden, ['B#1']);
+  assert.deepEqual(await geometryRun([1, 2], [1, 0], true), first);
 });

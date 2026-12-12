@@ -113,13 +113,19 @@ export function jobDeclarations(jobs, jobId) {
       return [key[1], value.replace(/^(['"])(.*)\1$/, '$2')];
     }));
   }
-  const target = jobs.find(job => job.id === jobId);
-  if (!target) throw new Error(`Missing job ${jobId}`);
-  declarations[jobId].needs = jobField(target.text, 'needs').map(field => {
-    const name = field.match(/^(?:-\s+)?([\w-]+)$/);
-    if (!name) throw new Error(`Unsupported needs entry for ${jobId}: ${field}`);
-    return name[1];
-  });
+  const pending = [jobId];
+  while (pending.length) {
+    const id = pending.pop();
+    const target = jobs.find(job => job.id === id);
+    if (!target) throw new Error(`Missing job ${id}`);
+    if (declarations[id].needs) continue;
+    declarations[id].needs = jobField(target.text, 'needs').map(field => {
+      const name = field.match(/^(?:-\s+)?([\w-]+)$/);
+      if (!name) throw new Error(`Unsupported needs entry for ${id}: ${field}`);
+      return name[1];
+    });
+    pending.push(...declarations[id].needs);
+  }
   return declarations;
 }
 
@@ -195,6 +201,9 @@ function booleanOnPR(term) {
   if (/^(true|false)$/i.test(term)) return term.toLowerCase() === 'true';
   const event = term.match(/^github\s*\.\s*event_name\s*(==|!=)\s*'((?:[^']|'')*)'$/i);
   if (event) return prEvent(event[1], event[2]);
+  // On pull_request the ref is refs/pull/<number>/merge, never a branch or tag.
+  const ref = term.match(/^github\s*\.\s*ref\s*(==|!=)\s*'([^']*)'$/i);
+  if (ref && !/^refs\/pull\/\d+\/merge$/i.test(ref[2])) return ref[1] === '!=';
   return undefined;
 }
 
@@ -284,7 +293,7 @@ export function ordinaryPrControl(name, value) {
 
 // Compile once per job. CI coverage supplies one input at a time, whereas
 // the local mirror tests the entire diff against each named filter.
-export function pathPredicate(expression, filters, outputs) {
+function pathPredicate(expression, filters, outputs) {
   function compile(raw) {
     const text = ungroup(raw);
     for (const operator of ['||', '&&']) {
@@ -302,16 +311,56 @@ export function pathPredicate(expression, filters, outputs) {
     if (!term || !filters.has(term[1])) return null;
     return match => match(term[1]) === (term[2] === '==');
   }
-  return compile(expression.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1'));
+  return compile(unwrap(expression));
+}
+
+function unwrap(expression) {
+  return expression.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
 }
 
 // Without a status function Actions adds success() implicitly, so an
 // upstream skip still suppresses the job even with a result comparison.
-export function acceptsSkip(condition, id) {
+function acceptsSkip(condition, id) {
   if (!condition) return false;
-  const terms = splitOperator(ungroup(condition), '&&').map(ungroup);
+  const terms = splitOperator(ungroup(unwrap(condition)), '&&').map(ungroup);
   if (!terms.some(term => /^(?:!cancelled|always)\(\)$/.test(term))) return false;
   const statuses = terms.filter(term => term.includes(`needs.${id}.result`));
   return statuses.length > 0 && statuses.every(term =>
     splitOperator(term, '||').some(arm => ungroup(arm) === `needs.${id}.result == 'skipped'`));
+}
+
+// A null predicate means no path restriction. A compiled predicate returns
+// the first blocking job for this diff, or null when all requirements pass.
+export function jobBlockers(jobs, declarations, filters, gatingFilters) {
+  const byId = new Map(jobs.map(job => [job.id, job]));
+  const cache = new Map();
+  const visiting = new Set();
+  function visit(id) {
+    if (cache.has(id)) return cache.get(id);
+    const job = byId.get(id);
+    if (!job || visiting.has(id)) throw new Error(`Missing or cyclic dependency: ${id}`);
+    visiting.add(id);
+    const tests = [];
+    const guard = jobCondition(job.text, id);
+    for (const dependency of [declarations[id].needs ?? []].flat()) {
+      const required = visit(dependency);
+      if (required && !acceptsSkip(guard, dependency)) tests.push(required);
+    }
+    let test;
+    const names = gatingFilters(job.text, id, filters, declarations, condition => {
+      test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {});
+    });
+    if (test) tests.push(match => test(match) ? null : { id, names });
+    visiting.delete(id);
+    const blocker = tests.length ? match => {
+      for (const check of tests) {
+        const reason = check(match);
+        if (reason) return reason;
+      }
+      return null;
+    } : null;
+    cache.set(id, blocker);
+    return blocker;
+  }
+  return visit;
 }

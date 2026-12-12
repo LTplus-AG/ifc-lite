@@ -9,12 +9,12 @@
  * through the same filter parser check-ci-path-coverage uses, so this cannot
  * drift from what CI decides.
  */
-import { jobDeclarations, pathPredicate } from './workflow-job-condition.mjs';
+import { jobBlockers, jobDeclarations } from './workflow-job-condition.mjs';
 import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './ci-path-coverage.mjs';
 
 /**
  * Why CI's `jobId` would NOT run for these changed paths, or null when it
- * would. A job with no path filter in its `if:` always runs.
+ * would. Include implicit skips through the full prerequisite chain.
  */
 export function ciJobSkipReason(workflowText, jobId, paths) {
   const jobs = splitJobs(workflowText);
@@ -22,12 +22,11 @@ export function ciJobSkipReason(workflowText, jobId, paths) {
   if (!job) throw new Error(`test.yml has no ${jobId} job; update scripts/lib/pre-handoff-ci-mirror.mjs`);
   const globs = parseFilterBlock(workflowText);
   const declarations = jobDeclarations(jobs, jobId);
-  let test;
-  const filters = gatingFilters(job.text, jobId, globs, declarations, condition => {
-    test = pathPredicate(condition, globs, declarations.changes?.outputs ?? {});
-  });
-  if (!filters || !test || test(name => paths.some(path => matchesAny(path, globs.get(name))))) return null;
-  return `CI's ${jobId} job would not run: no changed path matches its ${filters.join('/')} filter`;
+  const blocked = jobBlockers(jobs, declarations, globs, gatingFilters)(jobId);
+  const reason = blocked?.(name => paths.some(path => matchesAny(path, globs.get(name))));
+  if (!reason) return null;
+  const detail = reason.names?.length ? `no changed path matches its ${reason.names.join('/')} filter` : 'condition is false on this PR';
+  return `CI's ${jobId} job would not run: ${reason.id} — ${detail}`;
 }
 
 /** test.yml node-guards' drift ratchet; it needs no diff, so it runs even when the oracle row cannot be built. */

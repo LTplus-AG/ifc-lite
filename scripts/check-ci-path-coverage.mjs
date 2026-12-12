@@ -74,7 +74,7 @@ import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { acceptsSkip, pathPredicate } from './lib/workflow-job-condition.mjs';
+import { jobBlockers } from './lib/workflow-job-condition.mjs';
 import { createSpelledExactly } from './lib/exact-case-path.mjs';
 import {
   parseFilterBlock,
@@ -187,31 +187,6 @@ function recordGate(gate, reaches, site) {
   prev.reaches = prior && reaches ? path => prior(path) || reaches(path) : null;
 }
 
-// Alternatives across sites, intersection across prerequisites at one site.
-function compileJobs(jobs, declarations) {
-  const byId = new Map(jobs.map(job => [job.id, job]));
-  const visiting = new Set();
-  function visit(id) {
-    const job = byId.get(id);
-    if (!job || visiting.has(id)) throw new Error(`Missing or cyclic dependency: ${id}`);
-    if (job.reaches !== undefined) return job.reaches;
-    visiting.add(id);
-    const tests = [];
-    for (const dependency of [declarations[id].needs ?? []].flat()) {
-      const required = visit(dependency);
-      if (required && !acceptsSkip(String(declarations[id].if ?? ''), dependency)) tests.push(required);
-    }
-    gatingFilters(job.text, id, filters, declarations, condition => {
-      const test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {});
-      if (test) tests.push(path => test(name => matchesAny(path, filters.get(name))));
-    });
-    visiting.delete(id);
-    job.reaches = tests.length ? path => tests.every(test => test(path)) : null;
-    return job.reaches;
-  }
-  for (const job of jobs) visit(job.id);
-}
-
 for (const file of workflowFiles) {
   const rel = `${WORKFLOW_DIR}/${file}`;
   let text;
@@ -228,7 +203,13 @@ for (const file of workflowFiles) {
     if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
     if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
     jobs = splitJobs(text);
-    if (rel === FILTER_WORKFLOW) compileJobs(jobs, parse(text).jobs);
+    if (rel === FILTER_WORKFLOW) {
+      const blockers = jobBlockers(jobs, parse(text).jobs, filters, gatingFilters);
+      for (const job of jobs) {
+        const blocked = blockers(job.id);
+        if (blocked) job.reaches = path => !blocked(name => matchesAny(path, filters.get(name)));
+      }
+    }
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
     process.exit(1);

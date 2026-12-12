@@ -1116,3 +1116,48 @@ test('#13321 a literal true output cannot skip docs in the CI mirror', async () 
   assert.match(ciJobSkipReason(live, 'gated', ['docs/a.md']), /no changed path/);
   for (const workflow of [base, live]) assert.equal(ciJobSkipReason(workflow, 'gated', ['src/covered/thing.ts']), null);
 });
+
+function gatedBuild(guard, target = "needs.changes.outputs.frontend == 'true'") {
+  return WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace('    needs: changes', '    needs: [changes, build]')
+    .replace("needs.changes.outputs.frontend == 'true'", target)
+    .replace('  gated:', `  build:\n    needs: changes\n    if: ${guard}\n    runs-on: ubuntu-latest\n  gated:`);
+}
+
+test('#13321 mirror evaluates prerequisite paths on the whole diff', async () => {
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const direct = gatedBuild("needs.changes.outputs.rust == 'true'");
+  const indirect = direct.replace('  gated:', '  intermediate:\n    needs: build\n    runs-on: ubuntu-latest\n  gated:')
+    .replace('[changes, build]', '[changes, intermediate]');
+  for (const workflow of [direct, indirect]) {
+    assert.match(ciJobSkipReason(workflow, 'gated', ['src/x.ts']), /build/);
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts', 'rust/a.rs']), null);
+    assert.match(ciJobSkipReason(workflow, 'gated', ['rust/a.rs']), /frontend/);
+  }
+});
+
+test('#13321 wrapped skip exceptions apply to both CI consumers', async () => {
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const guard = "always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && needs.changes.outputs.frontend == 'true'";
+  for (const term of [guard, guard.replace('always() && ', '')]) {
+    const workflow = gatedBuild("needs.changes.outputs.rust == 'true'", '${{ ' + term + ' }}');
+    const allowed = term === guard;
+    withTree({ workflow }, root => {
+      const result = run(root);
+      assert.equal(result.status, allowed ? 0 : 1, result.out);
+    });
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']) === null, allowed);
+  }
+});
+
+test('#13321 a PR merge ref cannot satisfy a branch-only prerequisite', async () => {
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  for (const op of ['==', '!=']) {
+    const workflow = gatedBuild(`needs.changes.outputs.frontend == 'true' && github.ref ${op} 'refs/heads/main'`);
+    withTree({ workflow }, root => {
+      const result = run(root);
+      assert.equal(result.status, op === '!=' ? 0 : 1, result.out);
+    });
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']) === null, op === '!=');
+  }
+});

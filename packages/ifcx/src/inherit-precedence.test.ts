@@ -174,6 +174,11 @@ it('#13344 bounds inherited alias enumeration but still resolves uncached paths'
     assert.equal(pathIndex.resolvePath('n0' + ('/' + name).repeat(15)), 'n15');
   }
   assert.equal(pathIndex.resolvePath('n0/b/missing'), null);
+  // Every level has two roots (the node and its template), each doubling
+  // the number of paths to the leaf. The public list must include them all.
+  const aliases = pathIndex.getEntry('n15')!.hierarchicalPaths;
+  assert.equal(new Set(aliases).size, 2 * (2 ** 16 - 2));
+  assert.ok(aliases.includes('n0' + '/b'.repeat(15)));
   pathIndex.clear();
   assert.equal(pathIndex.getStats().hierarchicalTruncated, undefined);
 });
@@ -233,4 +238,18 @@ it('#13344 excessive template fan-out still reports the path work limit', () => 
   stack.addLayer(input, new ArrayBuffer(0), 'fan-out');
   assert.throws(() => composeIfcx(input), /IFCX path resolution work limit/);
   assert.throws(() => composeFederated(stack), /IFCX path resolution work limit/);
+});
+
+it('#13344 oversized public alias lists fail explicitly without disabling direct lookup', () => {
+  const nodes: IfcxNode[] = [];
+  for (let i = 0; i < 24; i++) {
+    nodes.push({ path: 'n' + i, children: { a: 'n' + (i + 1), b: 'n' + (i + 1) } });
+  }
+  nodes.push({ path: 'n24' }, { path: 'tail', children: { single: 'leaf' } }, { path: 'leaf' });
+  const stack = createLayerStack();
+  stack.addLayer(makeFile(nodes), new ArrayBuffer(0), 'large');
+  const { pathIndex } = composeFederated(stack);
+  assert.deepEqual(pathIndex.getEntry('leaf')?.hierarchicalPaths, ['tail/single']);
+  assert.throws(() => pathIndex.getEntry('n24')?.hierarchicalPaths, /IFCX alias enumeration limit/);
+  assert.equal(pathIndex.resolvePath('n0' + '/b'.repeat(24)), 'n24');
 });

@@ -15,7 +15,7 @@ interface Opinions {
   inherits: Record<string, string>;
 }
 const own = new WeakMap<object, Opinions>();
-const inheritedRenderMasks = new WeakSet<ComposedNode>();
+const renderMasks = new WeakMap<ComposedNode, Set<string>>();
 const maskedInputs = new WeakMap<ComposedNode, Set<string>>();
 export function rememberOwn(node: object, pre: {
   attributes: Record<string, unknown>;
@@ -33,14 +33,14 @@ export function transferOwn(source: object, target: ComposedNode, removed?: Set<
     const masks = [...removed].filter(key => resolved.test(key));
     if (masks.length) maskedInputs.set(target, new Set(masks));
   }
-  const opinions = own.get(source);
-  if (opinions) {
-    own.set(target, opinions);
-    // A template can remove a previously inherited placement or style.
-    // Its null opinion no longer appears in the composed attribute map.
-    if (removed && renderedAttributes.some(key => removed.has(key) && !opinions.keys.has(key)))
-      inheritedRenderMasks.add(target);
+  // Keep masks even on leaf templates. A depth-limited child may not have
+  // received them, and the composed template no longer has the null values.
+  if (removed) {
+    const presentation = [...removed].filter(key => key.startsWith('usd::') || renderedAttributes.some(attr => attr === key));
+    if (presentation.length) renderMasks.set(target, new Set(presentation));
   }
+  const opinions = own.get(source);
+  if (opinions) own.set(target, opinions);
 }
 
 const MAX_CARRIER_WORK = 65_536;
@@ -252,6 +252,10 @@ function completeBakeTemplates(child: ComposedNode, scene: ReadonlyMap<string, C
       // A depth-limited composer can omit a presentation opinion that is
       // visible on a later-completed ancestor. A local mask still wins.
       if (renderedAttributes.some(key => !keys?.has(key) && parent.attributes.has(key))) return false;
+      for (const key of renderMasks.get(parent) ?? []) {
+        if (--remaining < 0) return false;
+        if (!keys?.has(key)) return false;
+      }
       stack.push({ node: parent, leaving: false });
     }
   }
@@ -300,7 +304,7 @@ export function bakeVerifier(scene: ReadonlyMap<string, ComposedNode>) {
       // A template path does not pin the values it contributes to extraction.
       // Check all digests before reporting incomplete verification.
       const keys = own.get(child)?.keys;
-      if (!identity.templatesComplete || inheritedRenderMasks.has(child)
+      if (!identity.templatesComplete
           || (child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key)))) {
         inheritedOutput = true;
       }

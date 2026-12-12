@@ -405,9 +405,11 @@ than guessing which one to load.
 
 The federated path index caches hierarchical aliases across all roots up to
 65,536 child edge attempts or 4,194,304 UTF-16 code units of path text.
-When `pathIndex.getStats().hierarchicalTruncated` is true, the cached
-`hierarchicalPaths` lists are incomplete. Use `pathIndex.resolvePath(path)`
-to look up any alias directly, including those outside the cache.
+When `pathIndex.getStats().hierarchicalTruncated` is true, reading an entry’s
+`hierarchicalPaths` computes its complete alias list on demand. To bound
+expansion, a request exceeding 262,144 reverse edge attempts or 16,777,216
+UTF-16 code units raises a `RangeError` instead of returning a partial list.
+Direct lookup with `pathIndex.resolvePath(path)` remains available.
 
 Composition follows explicit child names iteratively, bounded by the number
 of segments in the input. Repeated inherited steps reuse the resolved child.
@@ -490,7 +492,8 @@ attribute map. If the template
 supplies or masks the mesh, transform, visibility, diffuse color or opacity, the digest
 cannot verify those inherited values. The reader reports pending with
 code `unverified` and keeps the stored geometry without evaluation.
-The same applies to missing or cyclic baked templates, even when the child
+The same applies to inherited USD removal masks and missing or cyclic
+baked templates, even when the child
 owns its mesh. The missing information could affect placement or visibility.
 A child IfcProduct owns its own geometry. A representation entity remains
 part of its owner's geometry. Stamps without a language still undergo output

@@ -31,7 +31,7 @@ export interface ParsedPath {
 export interface PathEntry {
   /** Canonical UUID for this path */
   uuid: string;
-  /** Cached paths. Check getStats().hierarchicalTruncated before assuming completeness. */
+  /** All aliases, computed on demand if the eager cache filled. Throws RangeError on excessive expansion. */
   hierarchicalPaths: string[];
   /** Layer IDs where this path is defined */
   definedInLayers: string[];
@@ -96,6 +96,7 @@ export class PathIndex {
 
     // Second pass: build hierarchical path index
     this.buildHierarchicalIndex();
+    if (this.hierarchicalTruncated) this.deferAliasLists();
   }
 
   private hierarchicalTruncated = false;
@@ -139,6 +140,27 @@ export class PathIndex {
           stack.push({ uuid, path, edges: next.entries() });
         }
       }
+    }
+  }
+
+  // A full forward cache is optional, but PathEntry promises a complete
+  // list. Index the original edges once and expand only the requested leaf.
+  private deferAliasLists(): void {
+    const parents = new Map<string, ParentEdge[]>();
+    for (const [parent, children] of this.childNameIndex) {
+      for (const [name, child] of children) {
+        let edges = parents.get(child);
+        if (!edges) parents.set(child, edges = []);
+        edges.push({ parent, name });
+      }
+    }
+    for (const [uuid, entry] of this.byUuid) {
+      let paths: string[] | undefined;
+      Object.defineProperty(entry, 'hierarchicalPaths', {
+        enumerable: true, configurable: true,
+        get: () => paths ??= enumerateAliases(parents, uuid),
+        set: (value: string[]) => { paths = value; },
+      });
     }
   }
 
@@ -289,4 +311,34 @@ export function composedPathIndex(layers: IfcxLayer[], composed: ReadonlyMap<str
     return { ...layer, nodesByPath };
   }));
   return index;
+}
+
+interface ParentEdge { parent: string; name: string }
+
+// Walk backwards so unrelated branches cannot exhaust a small entry's
+// budget. Path-scoped membership retains diamonds and cuts only cycles.
+function enumerateAliases(parents: ReadonlyMap<string, ParentEdge[]>, uuid: string): string[] {
+  const paths: string[] = [];
+  const active = new Set([uuid]);
+  const stack = [{ id: uuid, suffix: '', index: 0 }];
+  let attempts = 262_144;
+  let characters = 16_777_216;
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    const edge = parents.get(frame.id)?.[frame.index++];
+    if (!edge) {
+      active.delete(frame.id);
+      stack.pop();
+      continue;
+    }
+    if (--attempts < 0) throw new RangeError('IFCX alias enumeration limit exceeded');
+    if (active.has(edge.parent)) continue;
+    characters -= edge.parent.length + 1 + edge.name.length + frame.suffix.length;
+    if (characters < 0) throw new RangeError('IFCX alias enumeration limit exceeded');
+    const suffix = '/' + edge.name + frame.suffix;
+    paths.push(edge.parent + suffix);
+    active.add(edge.parent);
+    stack.push({ id: edge.parent, suffix, index: 0 });
+  }
+  return paths;
 }

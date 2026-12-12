@@ -1160,7 +1160,7 @@ it('#13344 follows long child aliases without dropping the stored Body', async (
 });
 
 it('#13344 unresolved baked placement keeps the owned mesh without dispatch', async () => {
-  for (const mode of ['missing', 'indirect', 'cycle', 'truncated', 'resolved']) {
+  for (const mode of ['missing', 'indirect', 'cycle', 'truncated', 'usd::usdgeom::visibility', 'usd::visibility', 'resolved']) {
     const s = sample();
     const inherits = { placement: 'template' };
     const payload = { 'usd::usdgeom::mesh': { faceVertexIndices: mesh.faceVertexIndices, points: mesh.points } };
@@ -1174,6 +1174,7 @@ it('#13344 unresolved baked placement keeps the owned mesh without dispatch', as
     if (mode !== 'missing') s.nodes.push({ path: 'template', inherits: { next: 'ancestor' } });
     if (mode === 'cycle') s.nodes.push({ path: 'ancestor', inherits: { back: 'template' } });
     if (mode === 'resolved') s.nodes.push({ path: 'ancestor' });
+    if (mode.startsWith('usd::')) s.nodes.push({ path: 'ancestor', attributes: { [mode]: null } });
     if (mode === 'truncated') {
       s.nodes.push({ path: 'ancestor', inherits: { next: 'level0' } });
       for (let i = 0; i < 12; i++)
@@ -1182,7 +1183,7 @@ it('#13344 unresolved baked placement keeps the owned mesh without dispatch', as
     }
     const buffer = file(s.nodes);
     for (const model of [await parseIfcx(buffer, s.options),
-      await parseFederatedIfcx([{ name: 'placement.ifcx', buffer }], s.options)]) {
+      await parseFederatedIfcx([{ name: 'placement.ifcx', buffer }], { ...s.options, maxInheritDepth: 0 })]) {
       assert.deepEqual(model.meshes.map(m => Math.max(...m.positions)), [1], mode);
     }
     assert.equal(s.calls(), mode === 'resolved' ? 2 : 0, mode);

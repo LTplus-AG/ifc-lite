@@ -169,7 +169,7 @@ export function checkedCondition(condition, id, filters, jobs) {
   const cond = condition.replace(
     /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
     (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
-  );
+  ).replace(OUTPUT_REFERENCE, 'needs.changes.outputs.$1');
   // Bracket access can hide a filter from the dotted-name scan below.
   const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
   if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
@@ -183,12 +183,25 @@ export function checkedCondition(condition, id, filters, jobs) {
         throw new PathConditionError(`${id} requires a direct dependency on ${dependency} and a matching job`);
       }
     }
-    for (const [, name] of cond.matchAll(OUTPUT_REFERENCE)) {
+    for (const reference of cond.matchAll(OUTPUT_REFERENCE)) {
+      const name = reference[1];
       if (isPathFilterOutput(name, filters) && !filters.has(name)) {
         throw new PathConditionError(`${id} reads unknown filter ${name}, which changes does not define`);
       }
       if (!Object.hasOwn(outputs, name)) {
         throw new PathConditionError(`${id} reads undeclared changes output ${name}. Export it in changes.outputs.`);
+      }
+      // A declared constant can make the guard impossible even when its
+      // filter covers every path. Dynamic step outputs are evaluated by CI.
+      const value = String(outputs[name] ?? '');
+      if (value.includes('${{')) continue;
+      const suffix = cond.slice(reference.index + reference[0].length);
+      const comparison = suffix.match(/^\s*(==|!=)\s*'([^']*)'/);
+      if (comparison) {
+        const equal = value.toLowerCase() === comparison[2].toLowerCase();
+        if (equal !== (comparison[1] === '==')) {
+          throw new PathConditionError(`${id} cannot satisfy ${comparison[0].trim()} for constant output ${name}. Export the live value or change the condition.`);
+        }
       }
     }
   }

@@ -65,7 +65,7 @@ ${trigger}
 
 jobs:
   changes:
-    outputs: {sdk_canary: 'true', other: 'false', noop: 'false', replay: 'false', replay_run: '', replay_queue: 'false', batch: 'false', queue_push: 'false'}
+    outputs: {sdk_canary: 'true', other: '\${{ steps.filter.outputs.other }}', noop: 'false', replay: 'false', replay_run: '', replay_queue: 'false', batch: 'false', queue_push: 'false'}
     runs-on: ubuntu-latest
     steps:
       - uses: dorny/paths-filter@v4
@@ -305,7 +305,7 @@ test('a filter that matches the package directory but no file in it fails (packa
 test('a lane gated only on a negated filter fails closed', () => {
   withTree((root) => {
     writePkg(root, 'cli');
-    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary != 'true'"));
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("sdk_canary: 'true'", "sdk_canary: 'false'").replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary != 'true'"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
     assert.match(out, /must be a flat && chain/);
@@ -525,7 +525,7 @@ test('a filter term placed under || or compared to false through parens fails cl
 test('#13321 a defined filter takes precedence over batch metadata', () => {
   withTree(root => {
     writePkg(root, 'cli');
-    writeWorkflow(root, WORKFLOW(['docs/**']).replace("sdk_canary: 'true', ", '').replaceAll('sdk_canary', 'batch'));
+    writeWorkflow(root, WORKFLOW(['docs/**']).replace("batch: 'false', ", '').replaceAll('sdk_canary', 'batch'));
     const result = run(root);
     assert.equal(result.status, 1, result.out);
     assert.match(result.out, /@t\/cli .* can break/);
@@ -624,5 +624,23 @@ test('#13321 a filter definition does not export a changes job output', () => {
     writeWorkflow(root, valid);
     const exported = run(root);
     assert.equal(exported.status, 0, exported.out);
+  });
+});
+
+test('#13321 SDK coverage rejects impossible literal guards and accepts spaced mixed-case contexts', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const valid = WORKFLOW(['packages/**']).replace('outputs: {', 'outputs: {lane: full, ');
+    const lane = value => valid.replace("needs.changes.outputs.sdk_canary == 'true'", `needs.changes.outputs.lane == '${value}'`);
+    for (const [workflow, expected] of [
+      [lane('push'), 1], [lane('FULL'), 0],
+      [valid.replace("sdk_canary: 'true'", "sdk_canary: 'false'"), 1],
+      [valid.replace('needs.changes.outputs.', 'Needs.Changes.Outputs .'), 0],
+    ]) {
+      writeWorkflow(root, workflow);
+      const result = run(root);
+      assert.equal(result.status, expected, result.out);
+      if (expected) assert.match(result.out, /constant output/);
+    }
   });
 });

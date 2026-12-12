@@ -994,3 +994,19 @@ test('#13321 the mirror and stale-base audit require exported outputs and direct
     assert.deepEqual(readFilterGlobs(workflow).perfGlobs, ['rust/**']);
   }
 });
+
+test('#13321 CI distinguishes literal output guards and normalizes context access', () => {
+  const valid = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS).replace('outputs: {', 'outputs: {lane: full, ');
+  const lane = value => valid.replace("needs.changes.outputs.frontend == 'true'", `needs.changes.outputs.lane == '${value}'`);
+  for (const [workflow, expected] of [
+    [lane('push'), 1], [lane('FULL'), 0],
+    [valid.replace("frontend: 'true'", "frontend: 'false'"), 1],
+    [valid.replace('needs.changes.outputs.', 'Needs.Changes.Outputs .'), 0],
+  ]) {
+    withTree({ workflow }, root => {
+      const result = run(root);
+      assert.equal(result.status, expected, result.out);
+      if (expected) assert.match(result.out, /constant output/);
+    });
+  }
+});

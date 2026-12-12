@@ -100,7 +100,8 @@ export function jobDeclarations(jobs, jobId) {
     declarations.changes.outputs = Object.fromEntries(jobField(changes.text, 'outputs').map(field => {
       const key = field.match(/^([\w-]+):\s+\S/);
       if (!key) throw new Error(`Unsupported changes output: ${field}`);
-      return [key[1], true];
+      const value = field.slice(field.indexOf(':') + 1).trim();
+      return [key[1], value.replace(/^(['"])(.*)\1$/, '$2')];
     }));
   }
   const target = jobs.find(job => job.id === jobId);

@@ -180,9 +180,8 @@ pub(super) fn parse_ref_list_at(body: &[u8], slot: usize, out: &mut Vec<u32>) ->
 
 /// Extract an unquoted ASCII slice at `slot` without allocating or STEP-decoding.
 #[inline(never)]
-pub(super) fn unquoted_attr_slice(body: &[u8], slot: usize) -> Option<&[u8]> {
-    let tok = top_level_attr(body, slot)?;
-    tok.strip_prefix(b"'")?.strip_suffix(b"'")
+pub(super) fn decoded_attr(body: &[u8], slot: usize) -> std::borrow::Cow<'_, str> {
+    top_level_attr(body, slot).and_then(decode_step_literal).unwrap_or_default()
 }
 
 fn hex_nibble(b: u8) -> Option<u32> {
@@ -359,7 +358,9 @@ pub(super) fn classify_type(ty: &IfcType) -> u8 {
 #[inline(never)]
 pub(super) fn body_cap_for_kind(k: u8) -> usize {
     match k {
-        REL_PROPS..=REL_CONTAINED | K_POINT | K_DIR => 128,
+        // Only the opening parenthesis and the first quoted literal are kept.
+        REL_PROPS..=REL_CONTAINED => super::core::MAX_REC_STRING_BYTES + 3,
+        K_POINT | K_DIR => 128,
         REL_VOIDS..=REL_INDEXED_TEXTURE_MAP => 4096,
         K_SKIP_BODY => 0,
         _ => 16_384,

@@ -70,6 +70,77 @@ fn escaped_global_ids_hash_the_decoded_value() {
     }
 }
 
+// #13169 r4897731776: a fully escaped GlobalId exceeds the old 128-byte
+// prefix. A clipped spelling must not hash even a plausible decoded prefix.
+#[test]
+fn streamed_guid_capture_is_bounded_to_the_first_literal() {
+    let guid = "0123456789abcdefghijkl";
+    let units = guid.bytes().map(|b| format!("{b:08X}")).collect::<String>();
+    let escaped = format!("\\X4\\{units}\\X0\\");
+    assert_eq!(escaped.len(), 184);
+    let exact = format!("{}{escaped}", r"\PA\".repeat(466));
+    assert_eq!(exact.len(), 2048);
+    let hash = ifc_lite_core::hash::fnv1a64(guid.as_bytes());
+    for (spelling, clipped) in [(guid.to_owned(), false), (escaped, false), (exact.clone(), false),
+                                (format!("{exact}A"), true)] {
+        let src = format!(
+            "#1=IFCRELDEFINESBYPROPERTIES(/*lead*/'{spelling}',$,'{}',$,(#30,#31),#32);",
+            "x".repeat(2100)
+        );
+        for width in [1, src.len()] {
+            let mut scanner = UnboundedStreamScanner::new(true);
+            let mut pieces = src.as_bytes().chunks(width).enumerate().peekable();
+            while let Some((i, piece)) = pieces.next() {
+                let out = scanner.process_chunk_internal(piece, (i * width) as u64, false);
+                assert!(scanner.inner.rec_body.len() <= 2051);
+                if pieces.peek().is_some() {
+                    assert_eq!(out.truncated_record_count, 0);
+                    continue;
+                }
+                assert_eq!(out.col(COL_PROP_KEYS), &[30, 31]);
+                assert_eq!(out.col(COL_PROP_VALS), &[32, 32]);
+                assert_eq!(out.truncated_record_count, u32::from(clipped));
+                if clipped {
+                    assert!(out.col(COL_GUID_IDS).is_empty());
+                } else {
+                    assert_eq!(out.col(COL_GUID_IDS), &[1]);
+                    assert_eq!(out.col(COL_GUID_HASH_LO), &[hash as u32]);
+                    assert_eq!(out.col(COL_GUID_HASH_LO + 1), &[(hash >> 32) as u32]);
+                }
+            }
+        }
+    }
+}
+
+// #13169 r4897731789: tier decisions use decoded RepresentationIdentifier
+// and RepresentationType, including when the fallback comes first.
+#[test]
+fn escaped_representation_attributes_select_the_same_body() {
+    for (identifier, ty) in [
+        ("Body", "MappedRepresentation"),
+        (r"B\X\6Fdy", "MappedRepresentation"),
+        ("Body", r"MappedRepresentati\X\6Fn"),
+        (r"B\X\6Fdy", r"MappedRepresentati\X\6Fn"),
+    ] {
+        let src = format!(
+            "#40=IFCMAPPEDITEM(#500,#2);#41=IFCMAPPEDITEM(#600,#2);\
+             #100=IFCSHAPEREPRESENTATION($,'Body-FallBack','MappedRepresentation',(#40));\
+             #101=IFCSHAPEREPRESENTATION($,'{identifier}','{ty}',(#41));\
+             #200=IFCPRODUCTDEFINITIONSHAPE($,$,(#100,#101));#300=IFCWALL($,$,$,$,$,$,#200,$);"
+        );
+        for width in [1, src.len()] {
+            let mut scanner = UnboundedStreamScanner::new(true);
+            let mut maps = Vec::new();
+            for (i, piece) in src.as_bytes().chunks(width).enumerate() {
+                let out = scanner.process_chunk_internal(piece, (i * width) as u64, false);
+                maps.extend_from_slice(out.col(COL_PROD_REP_MAP_IDS));
+                assert_eq!(out.truncated_record_count, 0);
+            }
+            assert_eq!(maps, [600], "{identifier} / {ty}");
+        }
+    }
+}
+
 // #13169 r4897731780: refused members make the list incomplete, independently
 // of a later product that consumes it. Leading zeros do not imply overflow.
 #[test]

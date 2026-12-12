@@ -229,6 +229,15 @@ impl UnboundedStreamScannerCore {
                             self.rec_body.truncate(self.rec_body_cap);
                         }
                         self.append_body_byte(b'\'');
+                        if self.rec_stream_rel != 0 && self.rec_body_cap != 0 {
+                            // Never hash a clipped prefix, even if it happens to
+                            // decode to 22 characters. Later slots stream directly.
+                            if self.rec_str_truncated {
+                                self.rel_truncated = true;
+                                self.rec_body.clear();
+                            }
+                            self.rec_body_cap = 0;
+                        }
                     }
                     self.in_quote = false;
                     self.rec_str_truncated = false;
@@ -342,6 +351,10 @@ impl UnboundedStreamScannerCore {
         // attribute without stripping anything inside the quoted GlobalId.
         if self.rec_stream_rel != 0 && self.rec_body == b"(" {
             while s.first().is_some_and(|&b| is_step_space(b)) { s = &s[1..]; }
+            if !s.is_empty() && s[0] != b'\'' {
+                self.rec_body_cap = 0;
+                return;
+            }
         }
         let rem = self.rec_body_cap.saturating_sub(self.rec_body.len());
         let take = rem.min(s.len());

@@ -9,8 +9,8 @@ use super::core::{
     UnboundedStreamScannerCore, MAX_PLACEMENT_HOPS, MAX_SHARED_PLACEMENTS, PROD_STRIDE,
 };
 use super::parse::{
-    parse_opt_ref, parse_opt_ref_at, parse_vec3_body, top_level_attr, trim_step_trivia,
-    unquoted_attr_slice, RefAttr, IDENTITY_AFFINE,
+    decoded_attr, parse_opt_ref, parse_opt_ref_at, parse_vec3_body, top_level_attr,
+    RefAttr, IDENTITY_AFFINE,
 };
 use super::wire::*;
 use ifc_lite_core::{slot::IfcRepresentation, IfcType};
@@ -52,10 +52,10 @@ fn eq_ascii_lower(a: &[u8], lower: &[u8]) -> bool {
 /// `3` = `Body-FallBack` or legacy body representation.
 #[inline(never)]
 pub(super) fn body_shape_rep_tier(body: &[u8]) -> u32 {
-    let id = unquoted_attr_slice(body, IfcRepresentation::REPRESENTATION_IDENTIFIER.index())
-        .map(trim_step_trivia).unwrap_or(b"");
-    let raw_ty = unquoted_attr_slice(body, IfcRepresentation::REPRESENTATION_TYPE.index())
-        .map(trim_step_trivia).unwrap_or(b"");
+    let identifier = decoded_attr(body, IfcRepresentation::REPRESENTATION_IDENTIFIER.index());
+    let rep_type = decoded_attr(body, IfcRepresentation::REPRESENTATION_TYPE.index());
+    let id = identifier.trim().as_bytes();
+    let raw_ty = rep_type.trim().as_bytes();
     let eff_ty = if !raw_ty.is_empty() {
         raw_ty
     } else if eq_ascii_lower(id, b"body") || eq_ascii_lower(id, b"body-fallback") {

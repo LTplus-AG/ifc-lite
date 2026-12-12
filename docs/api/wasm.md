@@ -510,6 +510,9 @@ If the exclusive end (`offset + BigInt(bytes.length)`) exceeds `2^64 - 1`,
 `pushChunk` throws before consuming any bytes or changing scanner state.
 A chunk ending exactly at that limit is valid. The scanner hashes the
 STEP-decoded `GlobalId` so equivalent spellings produce the same hash.
+Streamed relationships capture up to 2,048 raw bytes of that literal.
+If it exceeds the limit, the scanner omits the hash and reports truncation
+while still streaming the relationship edges.
 
 Consume each result before reading more data, including the final blocks
 returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`

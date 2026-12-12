@@ -74,8 +74,8 @@ function sweep(events: Endpoint[], pair: (a: Edge, b: Edge) => void, open: Uint8
 }
 
 /**
- * Direct matches take linear work. When a residual edge lacks a partner,
- * sweep all residuals, including exact pairs a third edge could overlap.
+ * Sweep all residuals by supporting line. Even if every edge has an exact
+ * opposite twin, two such pairs can overlap on a positive-length span.
  * O(R log R) time and O(R) space for R residuals. No mesh is retessellated.
  */
 export function matchSeams(boundaries: Map<string, number>[]) {
@@ -106,13 +106,7 @@ export function matchSeams(boundaries: Map<string, number>[]) {
   }
 
   const lines = new Map<string, Endpoint[]>();
-  const needsSweep = Array.from(owners.values()).some(edges => edges.length !== 2 ||
-    Math.abs(edges[0].direction) !== 1 || edges[0].direction !== -edges[1].direction);
   for (const [key, edges] of owners) {
-    if (!needsSweep) {
-      pair(edges[0], edges[1]);
-      continue;
-    }
     const { line, sign, lo, hi } = segment(key);
     let events = lines.get(line);
     if (!events) {

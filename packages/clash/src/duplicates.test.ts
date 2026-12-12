@@ -1266,6 +1266,33 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     expect(findDuplicates([...b, ...a]).clashes).toMatchObject([{ id: hits[0].id, severity }]);
   }
 
+  it('rejects overlapping seam pairs even when every edge has an exact twin (#13322)', () => {
+    // Detach each tetrahedron's base at z=1. Its edge on y=0 has an
+    // opposite twin on the sides. A second pair covering any of that
+    // span makes the join ambiguous, so retain separate input magnitudes.
+    const compare = (spans: [number, number][], severity: 'major' | 'minor') => {
+      const ref = nextRef++;
+      const copy = nextRef++;
+      const whole = spans.map(([a, b]) => {
+        const mid = (a + b) / 2;
+        return packedBoxes('whole', ref, [{
+          positions: Float32Array.of(a, 0, 1, b, 0, 1, mid, 1, 1, mid, 0.5, 2),
+          indices: Uint32Array.of(0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3),
+        }]);
+      });
+      const parts = whole.flatMap(({ indices, positions }) => [
+        packedBoxes('copy', copy, [{ positions: positions.slice(0, 9), indices: indices.slice(0, 3) }]),
+        packedBoxes('copy', copy, [{ positions, indices: indices.slice(3) }]),
+      ]);
+      checkOrders(whole, parts, severity);
+    };
+    compare([[0, 2], [0, 1], [1, 2]], 'minor');
+    compare([[0, 4], [1, 2]], 'minor');
+    compare([[0, 2], [1, 3]], 'minor');
+    compare([[0, 1], [1, 2]], 'major');
+    compare([[0, 1], [2, 3]], 'major');
+  });
+
   it.each([0, 10, 9.5])('joins subdivided seams inside packed mixed-winding solids at x=%s (#13322)', base => {
     // The oblique edge crosses x=10, where lexical and geometric ordering differ.
     const oblique = base === 9.5;

@@ -271,6 +271,17 @@ test('a paths-ignore inside a closure package (src only) fails closed', () => {
   });
 });
 
+test('#13321 quantified ignores distinguish matching package paths from siblings', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const [pattern, expected] of [['clxi?', 0], ['clx?i', 1], ['cl+i', 1], ['clii+', 0]]) {
+      writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', `    paths-ignore:\n      - 'packages/${pattern}/**'`));
+      const { status, out } = run(root);
+      assert.equal(status, expected, `${pattern}: ${out}`);
+    }
+  });
+});
+
 test('a paths-ignore on a sibling directory with a shared name prefix passes', () => {
   withTree((root) => {
     writePkg(root, 'cli');
@@ -384,6 +395,13 @@ for (const scope of ['lane', 'pull_request']) {
       writePkg(root, 'cli');
       for (const [paths, expected] of [
         [['packages/cl?/**'], scope === 'lane' ? 0 : 1],
+        [['packages/cl?i/**'], scope === 'lane' ? 1 : 0],
+        ...(scope === 'pull_request' ? [
+          [['packages/cl+i/**'], 0],
+          [['packages/clii?/**'], 0],
+          [['packages/clii+/**'], 1],
+          [['packages/cx+i/**'], 1],
+        ] : []),
         [['packages/cli/*', 'packages/cli/*/**'], 0],
         [['packages/**/*'], 0],
         [['packages/cli/**/*'], 0],

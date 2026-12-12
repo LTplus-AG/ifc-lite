@@ -46,7 +46,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { gatingFilters, globToRegExp, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, globToRegExp, parseFilterBlock, splitJobs, workflowPathRegExp } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
@@ -69,6 +69,17 @@ const abs = (p) => join(ROOT, p);
  * Over-reporting is the safe side: a src-only PR that never starts Test is a hole.
  */
 function ignoreReaches(glob, rel) {
+  // Quantified segments can match a differently spelled package directory.
+  if (/[?+]/.test(glob)) {
+    const segments = glob.split('/');
+    for (const part of rel.split('/')) {
+      const segment = segments.shift();
+      if (!segment) return false;
+      if (segment.includes('**')) return true;
+      if (!workflowPathRegExp(segment).test(part)) return false;
+    }
+    return segments.length > 0;
+  }
   const literal = glob.split(/[*?[{]/)[0];
   return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
 }
@@ -76,7 +87,7 @@ function ignoreReaches(glob, rel) {
 // A suffix of whole wildcard segments covers either one file depth or every
 // depth from a minimum onward. Prove the finite gap before the recursive tail
 // is covered too, without probing synthetic filenames (#13321).
-function coversSubtree(rel, globs) {
+function coversSubtree(rel, globs, compile = globToRegExp) {
   const parts = rel.split('/');
   const depths = new Set();
   let recursiveFrom = Infinity;
@@ -91,7 +102,7 @@ function coversSubtree(rel, globs) {
       else required++;
     }
     if (!required) continue;
-    const prefix = segments.length ? globToRegExp(segments.join('/')) : null;
+    const prefix = segments.length ? compile(segments.join('/')) : null;
     for (let i = 0; i <= parts.length; i++) {
       if (prefix ? !prefix.test(parts.slice(0, i).join('/')) : i !== 0) continue;
       const depth = required - (parts.length - i);
@@ -167,7 +178,7 @@ function main() {
   }
   if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
   const blocked = members.filter(
-    ({ rel }) => (trigger.paths && !coversSubtree(rel, trigger.paths.filter(glob => !/[?+]/.test(glob)))) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
+    ({ rel }) => (trigger.paths && !coversSubtree(rel, trigger.paths, workflowPathRegExp)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
   );
   if (blocked.length > 0) {
     fail(

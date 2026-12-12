@@ -152,17 +152,32 @@ try {
       page.evaluate(async (both) => {
         const api = await import('/src/services/coordination-loader.ts');
         const real = api.coordinationComposition();
-        window.detachFault = api.attachCoordinationComposition({
+        // #13347 Clearing the scene can mount a different composition host.
+        // Fail the restore's base-file read regardless of which host owns it.
+        const original = Object.getOwnPropertyDescriptor(File.prototype, 'arrayBuffer');
+        const read = File.prototype.arrayBuffer;
+        window.failedRestoreReads = 0;
+        const detach = api.attachCoordinationComposition({
           ...real,
           addIfcxOverlays: (_, options) => {
             options.beforePrimaryReset();
             window.productStore.setState({ models: new Map(), ifcDataStore: null, selectedEntityId: null });
-            if (both) throw new Error('Injected interruption');
+            if (both) {
+              File.prototype.arrayBuffer = function () {
+                if (this.name !== 'silencers.ifcx') return read.call(this);
+                window.failedRestoreReads++;
+                return Promise.reject(new Error('Injected recovery read failure'));
+              };
+              throw new Error('Injected interruption');
+            }
             return Promise.resolve('failed');
           },
-          loadFederatedIfcx: (...args) =>
-            both ? Promise.resolve('failed') : real.loadFederatedIfcx(...args),
         });
+        window.detachFault = () => {
+          if (both && original) Object.defineProperty(File.prototype, 'arrayBuffer', original);
+          else if (both) delete File.prototype.arrayBuffer;
+          detach();
+        };
       }, both);
     const buffers = () =>
       page.evaluate(() =>
@@ -251,8 +266,12 @@ try {
     await inject(true);
     await panel.getByText('Apply', { exact: true }).click();
     const recovery = page.getByText('Download previous product file');
-    await recovery.waitFor();
-    await page.evaluate(() => window.detachFault());
+    try {
+      await recovery.waitFor();
+      assert.equal(await page.evaluate(() => window.failedRestoreReads), 1);
+    } finally {
+      await page.evaluate(() => window.detachFault());
+    }
     await page.locator('#file-input-open').setInputFiles(resolve(dir, 'five-four.ifcx'));
     await page.waitForFunction(() => {
       const s = window.productStore.getState();

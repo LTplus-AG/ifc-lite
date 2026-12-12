@@ -154,6 +154,10 @@ export function splitJobs(text) {
 // Not path filters: `noop` (the no-op `edited` probe, scripts/ci-verdict-replay.mjs), `replay`/`replay_run`/`replay_queue` (the push replay, scripts/ci-push-replay.mjs) and `batch`/`queue_push` (the run's event) say nothing about paths, so a job gated on them alone still reads as "every path".
 const NON_FILTER_OUTPUTS = new Set(['noop', 'replay', 'replay_run', 'replay_queue', 'batch', 'queue_push']);
 
+export function isPathFilterOutput(name) {
+  return !NON_FILTER_OUTPUTS.has(name);
+}
+
 /**
  * The filter outputs that must be `true` for a job to run, read off its `if:`.
  *
@@ -165,9 +169,8 @@ const NON_FILTER_OUTPUTS = new Set(['noop', 'replay', 'replay_run', 'replay_queu
 export function gatingFilters(jobText, jobId) {
   const expr = jobCondition(jobText, jobId);
   if (expr === null) return null;
-  const isFilter = (n) => !NON_FILTER_OUTPUTS.has(n);
-  const positives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*==\s*'true'/g)].map((m) => m[1]).filter(isFilter);
-  const negatives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*!=\s*'true'/g)].map((m) => m[1]).filter(isFilter);
+  const positives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*==\s*'true'/g)].map((m) => m[1]).filter(isPathFilterOutput);
+  const negatives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*!=\s*'true'/g)].map((m) => m[1]).filter(isPathFilterOutput);
   if (positives.length === 0) {
     // An `if:` that never mentions a filter output (e.g. `always()`, or an
     // event-name guard) does not path-gate the job.

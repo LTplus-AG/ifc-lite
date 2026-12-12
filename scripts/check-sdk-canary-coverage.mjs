@@ -46,7 +46,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { gatingFilters, globToRegExp, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { globToRegExp, isPathFilterOutput, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
@@ -73,17 +73,37 @@ function ignoreReaches(glob, rel) {
   return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
 }
 
-// Only a recursive suffix rooted at the package or an ancestor guarantees
-// coverage at arbitrary depth. A finite list of file patterns cannot prove it.
+// A suffix of whole wildcard segments covers either one file depth or every
+// depth from a minimum onward. Prove the finite gap before the recursive tail
+// is covered too, without probing synthetic filenames (#13321).
 function coversSubtree(rel, globs) {
   const parts = rel.split('/');
-  const ancestors = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
-  return globs.some((glob) => {
-    if (glob === '**') return true;
-    if (!glob.endsWith('/**')) return false;
-    const prefix = globToRegExp(glob.slice(0, -3));
-    return ancestors.some((dir) => prefix.test(dir));
-  });
+  const depths = new Set();
+  let recursiveFrom = Infinity;
+  for (const glob of globs) {
+    const segments = glob.split('/');
+    const recursive = segments.at(-1) === '**';
+    // A trailing /** needs a descendant file. In **/* the final * is the file.
+    let required = recursive ? 1 : 0;
+    let unbounded = false;
+    while (segments.at(-1) === '*' || segments.at(-1) === '**') {
+      if (segments.pop() === '**') unbounded = true;
+      else required++;
+    }
+    if (!required) continue;
+    const prefix = segments.length ? globToRegExp(segments.join('/')) : null;
+    for (let i = 0; i <= parts.length; i++) {
+      if (prefix ? !prefix.test(parts.slice(0, i).join('/')) : i !== 0) continue;
+      const depth = required - (parts.length - i);
+      if (unbounded) recursiveFrom = Math.min(recursiveFrom, Math.max(1, depth));
+      else if (depth > 0) depths.add(depth);
+    }
+  }
+  if (!Number.isFinite(recursiveFrom)) return false;
+  for (let depth = 1; depth < recursiveFrom; depth++) {
+    if (!depths.has(depth)) return false;
+  }
+  return true;
 }
 
 class CheckFailure extends Error {}
@@ -168,21 +188,25 @@ function main() {
   } catch (err) {
     fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
-  // A positive term on a filter the changes job does not define: name it.
-  for (const name of gatingFilters(job.text, JOB) ?? []) {
-    if (!filters.has(name)) fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`);
-  }
   // The lane's if: must be a flat `&&` chain of `<context> ==|!= '<literal>'`
   // comparisons with exactly one filter term, `needs.changes.outputs.<f> == 'true'`.
   // Allowlisted by construction: a negation, `||`, parens, fromJSON(...), a
   // second filter or a negated filter all fail, rather than one regex each.
-  const cond = jobCondition(job.text, JOB) ?? '';
+  // Literal access to unrelated jobs is equivalent to a dotted dependency.
+  const cond = (jobCondition(job.text, JOB) ?? '').replace(
+    /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
+    (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
+  );
   // Bracket access can hide a filter from the dotted-name scan below.
   const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
   if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
     fail(`${WORKFLOW}:${JOB}'s if: must use dotted access to changes outputs; got: ${cond}`);
   }
-  const mentioned = [...cond.matchAll(/needs\.changes\.outputs\.([\w-]+)/g)].filter((m) => filters.has(m[1]));
+  const mentioned = [...cond.matchAll(/\bneeds\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/gi)]
+    .map((m) => m[1]).filter(isPathFilterOutput);
+  for (const name of mentioned) {
+    if (!filters.has(name)) fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`);
+  }
   if (mentioned.length === 0) {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;

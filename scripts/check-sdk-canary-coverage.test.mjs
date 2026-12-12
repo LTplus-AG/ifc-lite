@@ -378,6 +378,59 @@ test('#13321 a package wildcard followed by a recursive glob covers every descen
   });
 });
 
+for (const scope of ['lane', 'pull_request']) {
+  test(`#13321 ${scope} coverage combines complete depths with a recursive tail`, () => {
+    withTree((root) => {
+      writePkg(root, 'cli');
+      for (const [paths, expected] of [
+        [['packages/cli/*', 'packages/cli/*/**'], 0],
+        [['packages/**/*'], 0],
+        [['packages/cli/**/*'], 0],
+        [['packages/cli/**/*.ts'], 1],
+        [['packages/cli/*/*/**', 'packages/cli/*', 'packages/cli/*/*'], 0],
+        [['packages/cli/*', 'packages/cli/src/**'], 1],
+        [['packages/cli/*', 'packages/cli/*/*/**'], 1],
+        [['packages/cli/*/**'], 1],
+      ]) {
+        const trigger = '    paths:\n' + paths.map((path) => `      - '${path}'`).join('\n');
+        writeWorkflow(root, scope === 'lane' ? WORKFLOW(paths) : WORKFLOW(['packages/**'], 'sdk_canary', trigger));
+        const { status, out } = run(root);
+        assert.equal(status, expected, `${paths}: ${out}`);
+        if (expected) assert.match(out, /@t\/cli/);
+      }
+    });
+  });
+}
+
+test('#13321 unknown outputs fail before an unfiltered verdict, including bare and negative gates', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const gate of [
+      'needs.changes.outputs.sdk_canary-typo',
+      "needs.changes.outputs.sdk_canary-typo != 'true'",
+      "needs.changes.outputs.sdk_canary-typo == 'false'",
+      "needs.changes.OUTPUTS.sdk_canary-typo == 'true'",
+    ]) {
+      writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", gate));
+      const { status, out } = run(root);
+      assert.equal(status, 1, out);
+      assert.match(out, /sdk_canary-typo.*does not define/);
+    }
+  });
+});
+
+test('#13321 event and replay controls alone do not restrict paths', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const controls = ['noop', 'replay', 'replay_run', 'replay_queue', 'batch', 'queue_push']
+      .map(name => `needs.changes.outputs.${name} != 'true'`).join(' && ');
+    writeWorkflow(root, WORKFLOW(['docs/**']).replace("needs.changes.outputs.sdk_canary == 'true'", controls));
+    const { status, out } = run(root);
+    assert.equal(status, 0, out);
+    assert.match(out, /not path-filtered/);
+  });
+});
+
 test('#13321 hyphenated output names must refer to a defined filter', () => {
   withTree((root) => {
     writePkg(root, 'cli');
@@ -390,6 +443,20 @@ test('#13321 hyphenated output names must refer to a defined filter', () => {
     const valid = run(root);
     assert.equal(valid.status, 0, valid.out);
     assert.match(valid.out, /filters .*sdk-canary-paths.* cover all/);
+  });
+});
+
+test('#13321 literal bracket access to another dependency does not filter paths', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['docs/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs['build'].result == 'success'"));
+    const { status, out } = run(root);
+    assert.equal(status, 0, out);
+    assert.match(out, /not path-filtered/);
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace("github.event_name == 'pull_request'", "needs['build'].result == 'success'"));
+    const gated = run(root);
+    assert.equal(gated.status, 0, gated.out);
+    assert.match(gated.out, /cover all/);
   });
 });
 

@@ -364,6 +364,21 @@ test('#13321 an earlier filter block cannot hide the exported every predicate', 
   });
 });
 
+test('#13321 a lane or job output named filters is not another step input', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const workflow = quantifiedWorkflow(['packages/cli/**'], 'every');
+    for (const control of [
+      workflow.replace('            other:', '            filters:'),
+      workflow.replace('    outputs:', "    outputs:\n      filters: 'docs'"),
+    ]) {
+      writeWorkflow(root, control);
+      const { status, out } = run(root);
+      assert.equal(status, 0, out);
+    }
+  });
+});
+
 test('#13321 only the predicate beside the active filters applies, in either key order', () => {
   withTree((root) => {
     writePkg(root, 'cli');

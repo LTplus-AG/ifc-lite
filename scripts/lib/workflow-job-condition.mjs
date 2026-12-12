@@ -98,7 +98,7 @@ export function jobDeclarations(jobs, jobId) {
   const changes = jobs.find(job => job.id === 'changes');
   if (changes) {
     for (const block of changes.text.split(/^      - /m).slice(1)) {
-      const id = block.match(/^(?:        )?id: (all|filter|lane)\s*$/m)?.[1];
+      const id = block.match(/^(?:        )?id: (all|filter|lane|noop|release)\s*$/m)?.[1];
       if (!id) continue;
       const run = block.match(/^(?:        )?run: (.+)$/m)?.[1];
       const uses = block.match(/^(?:        )?uses:\s*(\S+)/m)?.[1];
@@ -170,19 +170,27 @@ export function ungroup(raw) {
 
 const push = "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))";
 const head = "(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))";
+function uniqueStep(steps, id) {
+  const matches = steps.filter(step => step.id === id);
+  return matches.length === 1 ? matches[0] : undefined;
+}
 function decidesLane(steps = []) {
-  const lanes = steps.filter(step => step.id === 'lane');
-  return lanes.length === 1 && lanes[0].if === undefined && lanes[0].run?.trim() === 'node scripts/ci-pr-lane.mjs --decide';
+  const lane = uniqueStep(steps, 'lane');
+  return lane?.run?.trim() === 'node scripts/ci-pr-lane.mjs --decide' && lane.if === undefined;
 }
 
-function activeFilter(steps) {
-  const matches = steps?.filter(step => step.id === 'filter') ?? [];
-  if (matches.length !== 1) return false;
-  const step = matches[0];
-  if (!step.uses?.startsWith('dorny/paths-filter@')) return false;
+function activeFilter(steps = []) {
+  const step = uniqueStep(steps, 'filter');
+  if (!step?.uses?.startsWith('dorny/paths-filter@')) return false;
   if (step.if === undefined) return true;
-  const guard = String(step.if).replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
-  return booleanOnPR(guard) === true || decidesLane(steps) && guard ===
+  const guard = unwrap(String(step.if));
+  if (booleanOnPR(guard) === true) return true;
+  for (const producer of steps) {
+    if (producer.id === 'release' && producer.run?.trim() !== 'node scripts/ci-release-lane.mjs --decide') return false;
+    if (producer.id === 'noop' && (producer.run?.trim() !== 'node scripts/ci-verdict-replay.mjs --probe' ||
+      producer.if !== "github.event_name == 'pull_request' && github.event.action == 'edited'")) return false;
+  }
+  return decidesLane(steps) && guard ===
     `github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || (${head} || ${push})) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'`;
 }
 
@@ -195,12 +203,11 @@ export function directFilterExport(value, name, steps) {
   if (arms.length === 1) return true;
   if (arms.length !== 2 || arms[0] !== `steps.all.outputs.${name}`) return false;
   // A string "false" is truthy and would shadow the paths-filter result.
-  const producers = (steps ?? []).filter(step => step.id === 'all');
-  if (producers.length !== 1) return false;
-  const guard = unwrap(String(producers[0].if ?? ''));
+  const producer = uniqueStep(steps, 'all');
+  const guard = unwrap(String(producer?.if ?? ''));
   if (guard !== "github.event_name == 'merge_group'" && (!decidesLane(steps) || guard !==
     `(github.event_name == 'merge_group' || (steps.lane.outputs.batch == 'true' || (${head} || ${push}))) && steps.noop.outputs.noop != 'true'`)) return false;
-  const loop = producers[0].run?.trim().match(/^for k in ([\w -]+); do echo "\$k=true" >> "\$GITHUB_OUTPUT"; done$/);
+  const loop = producer.run?.trim().match(/^for k in ([\w -]+); do echo "\$k=true" >> "\$GITHUB_OUTPUT"; done$/);
   return loop?.[1].split(/ +/).includes(name) ?? false;
 }
 
@@ -248,7 +255,6 @@ function armValue(arm, outputs) {
 // an impossible expression intact so the caller can name the failing guard.
 export function pruneConstantAlternatives(condition, outputs) {
   if (!condition.includes('||')) return condition;
-  const body = condition.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
   function simplify(raw) {
     const text = ungroup(raw);
     const arms = splitOperator(text, '||');
@@ -266,7 +272,7 @@ export function pruneConstantAlternatives(condition, outputs) {
     }
     return armValue(text, outputs) ?? text;
   }
-  const result = simplify(body);
+  const result = simplify(unwrap(condition));
   return result === false ? condition : String(result);
 }
 
@@ -299,8 +305,7 @@ export function ordinaryPrControl(name, value, steps = []) {
   return Object.hasOwn(controls, name) && controls[name] === expression;
 }
 
-// Path coverage assumes the repository's normal full, same-repo review lane
-// and the opt-in labels for dedicated checks. Never credit arbitrary contexts.
+// Assume normal same-repo review and opt-in labels for dedicated checks.
 const laneControls = new Set([
   'always()', 'success()', '!cancelled()', "!contains(needs.*.result, 'cancelled')",
   'github.event.pull_request.draft != true', 'github.event.pull_request.draft == false',
@@ -319,7 +324,6 @@ const laneControls = new Set([
 // Compile once per job. CI coverage supplies one input at a time, whereas
 // the local mirror tests the entire diff against each named filter.
 export function pathPredicate(expression, filters, outputs, exclusions, steps) {
-  const implicitSuccess = !/\b(?:always|success|failure|cancelled)\s*\(/i.test(expression.replace(/'(?:[^']|'')*'/g, ''));
   function compile(raw) {
     const text = ungroup(raw);
     for (const operator of ['||', '&&']) {
@@ -331,8 +335,9 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps) {
         : match => tests.every(test => test(match));
     }
     const result = text.match(/^needs\s*\.\s*[\w-]+\s*\.\s*result\s*(==|!=)\s*'([^']+)'$/i);
-    if (laneControls.has(text) || (result && !implicitSuccess)) return () => true;
-    if (implicitSuccess && result) return () => (result[2].toLowerCase() === 'success') === (result[1] === '==');
+    if (laneControls.has(text)) return () => true;
+    // Coverage must hold when prerequisites succeed, even under always().
+    if (result) return () => (result[2].toLowerCase() === 'success') === (result[1] === '==');
     const constant = armValue(text, outputs) ?? booleanOnPR(text);
     if (constant !== undefined) return () => constant;
     if (/^needs\.changes\.outputs\.lane (?:==|!=) 'fast'$/.test(text)) {
@@ -363,8 +368,7 @@ function acceptsSkip(condition, id) {
     splitOperator(term, '||').some(arm => ungroup(arm) === `needs.${id}.result == 'skipped'`));
 }
 
-// A null predicate means no path restriction. A compiled predicate returns
-// the first blocking job for this diff, or null when all requirements pass.
+// Return the first blocker on the diff, or null for unrestricted jobs.
 export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusions) {
   const byId = new Map(jobs.map(job => [job.id, job]));
   const cache = new Map();
@@ -386,13 +390,7 @@ export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusio
     });
     if (test) tests.push(match => test(match) ? null : { id, names });
     visiting.delete(id);
-    const blocker = tests.length ? match => {
-      for (const check of tests) {
-        const reason = check(match);
-        if (reason) return reason;
-      }
-      return null;
-    } : null;
+    const blocker = tests.length ? match => tests.reduce((reason, check) => reason ?? check(match), null) : null;
     cache.set(id, blocker);
     return blocker;
   }

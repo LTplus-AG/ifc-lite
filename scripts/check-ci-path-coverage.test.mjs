@@ -1060,18 +1060,18 @@ test('#13321 rejects outer comparisons and empty bare metadata', () => {
   }
 });
 
-for (const key of ['lane', 'batch']) test(`#13321 ${key} guard requires the lane decision step`, () => {
+for (const key of ['lane', 'batch', 'noop', 'release']) test(`#13321 ${key} guard requires the lane decision step`, () => {
   const base = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS);
   const lane = command => base.replace('      - uses:', `      - id: lane\n        run: ${command}\n      - uses:`);
   const guard = "github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')))) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'";
   const decide = 'node scripts/ci-pr-lane.mjs --decide';
-  const fake = key === 'lane' ? 'lane=full' : 'batch=true';
-  for (const [command, status] of [[decide, 0], [`echo "${fake}" >> "$GITHUB_OUTPUT"`, 1]]) {
-    const workflow = key === 'batch' ? lane(command).replace('id: filter', 'id: filter\n        if: ' + guard)
-      : lane(command).replace('outputs: {', `outputs: {lane: "\${{ steps.lane.outputs.lane || 'full' }}", `)
-        .replace('if: needs.', "if: needs.changes.outputs.lane == 'fast' && needs.");
-    checkWorkflow(workflow, status);
-  }
+  const fake = { lane: 'lane=full', batch: 'batch=true', noop: 'noop=true', release: 'lane=lean' }[key];
+  const writer = `echo "${fake}" >> "$GITHUB_OUTPUT"`;
+  const valid = key === 'lane' ? lane(decide).replace('outputs: {', `outputs: {lane: "\${{ steps.lane.outputs.lane || 'full' }}", `)
+    .replace('if: needs.', "if: needs.changes.outputs.lane == 'fast' && needs.") : lane(decide).replace('id: filter', 'id: filter\n        if: ' + guard);
+  checkWorkflow(valid, 0);
+  checkWorkflow(['lane', 'batch'].includes(key) ? valid.replace(decide, writer)
+    : valid.replace('      - uses:', `      - id: ${key}\n        run: ${writer}\n      - uses:`), 1);
 });
 
 test('#13321 paths must reach prerequisites and survive negative filters', () => {
@@ -1171,14 +1171,14 @@ test('#13321 a PR merge ref cannot satisfy a branch-only prerequisite', () => {
   }
 });
 
-test('#13321 implicit success rules out a failed prerequisite', () => {
+test('#13321 failure-only guards cannot cover successful PRs', () => {
   const front = "needs.changes.outputs.frontend == 'true'";
   for (const [condition, expected] of [
     ["needs.build.result == 'failure'", 1], ["needs.build.result == 'success'", 0],
-    ["always() && needs.build.result == 'failure'", 0],
+    ["always() && needs.build.result == 'failure'", 1], ["always() && needs.build.result == 'success'", 0],
   ]) {
     const workflow = gatedBuild(front, condition + ' && ' + front);
-    withTree({ workflow }, root => assert.equal(run(root).status, expected));
+    checkWorkflow(workflow, expected);
     assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']) === null, expected === 0);
   }
 });

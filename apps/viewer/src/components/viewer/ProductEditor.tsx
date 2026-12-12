@@ -5,7 +5,7 @@ import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId.js';
 import { coordinationComposition } from '@/services/coordination-loader.js';
 import { paths, type Side } from '@/lib/product/pair.js';
-import { installProductLayers } from '@/lib/product/install.js';
+import { installProductLayers, productRecovery } from '@/lib/product/install.js';
 import { files, PreviewClient, readProduct, sameStack, type Preview } from '@/lib/product/session.js';
 import { Button } from '../ui/button.js';
 import { Input } from '../ui/input.js';
@@ -156,9 +156,12 @@ export function ProductEditor() {
       if (!revert) undoFor.set(owner, { owner, before: layers, after: target, side });
       restoreView(owner, revert && undo ? undo.side : side);
     } catch (error) {
-      const state = useViewerStore.getState();
+      const action = productRecovery(
+        entered && transaction === token,
+        active() === store && sameStack(readProduct(store), layers),
+      );
       const retain = () => setCopies((all) => all.includes(base.committed) ? all : [...all, base.committed]);
-      if (entered && transaction === token && !state.loading && !state.models.size && !state.ifcDataStore) {
+      if (action === 'restore') {
         try {
           const outcome = await coordinationComposition().loadFederatedIfcx(
             files(layers),
@@ -178,7 +181,7 @@ export function ProductEditor() {
           console.warn('Product restore failed', restoreError);
           retain();
         }
-      } else if (entered && (active() !== store || !sameStack(readProduct(store), layers))) retain();
+      } else if (action === 'retain') retain();
       toast.error('Product edit refused: ' + message(error));
       setProblem(message(error));
     } finally {

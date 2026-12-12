@@ -26,7 +26,7 @@ import { editAtPreflightRead, failPreflightRead, onPreflightRead } from '@/test/
 import { dataMutationPermission, type MutationDenialReason } from '@/store/mutation-permission';
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
-import { installProductLayers } from '../product/install.js';
+import { installProductLayers, productRecovery } from '../product/install.js';
 import { pendingCompositionMutations } from './pending.js';
 import { publishLocalLayerDraft } from './draft-workflow.js';
 
@@ -279,4 +279,33 @@ it('#13347 product Apply and Undo can replace a clean composition', async () => 
     assert.ok(checked);
     assert.notEqual(useViewerStore.getState().ifcDataStore, previous);
   }
+});
+
+it('#13347 rejects an over-limit Apply before replacing a readable model', async () => {
+  await composeWall(false);
+  const owner = useViewerStore.getState().ifcDataStore;
+  const layer = await ifcxFile('delta.ifcx').text();
+  const guard = () => assert.fail('over-limit replacement reached the loader');
+  await act(async () => assert.rejects(
+    installProductLayers(hookApi!, Array(33).fill(layer), false, guard), /stack full/,
+  ));
+  assert.equal(useViewerStore.getState().ifcDataStore, owner);
+  assert.equal(await act(async () => installProductLayers(hookApi!, Array(32).fill(layer), false, () => {})), 'loaded');
+});
+
+it('#13347 interrupted Undo retains a snapshot while a competing load still exposes the old store', async () => {
+  await composeWall(false);
+  const owner = useViewerStore.getState().ifcDataStore;
+  const unchanged = () => useViewerStore.getState().ifcDataStore === owner;
+  assert.equal(productRecovery(true, unchanged()), 'none');
+  await act(async () => {
+    useViewerStore.getState().setLoading(true);
+    try {
+      assert.ok(unchanged());
+      assert.equal(productRecovery(true, unchanged()), 'retain');
+      assert.equal(productRecovery(false, unchanged()), 'retain');
+    } finally {
+      useViewerStore.getState().setLoading(false);
+    }
+  });
 });

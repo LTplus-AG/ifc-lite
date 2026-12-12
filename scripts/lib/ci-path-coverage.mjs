@@ -196,7 +196,7 @@ export function checkedCondition(condition, id, filters, jobs) {
       }
       const raw = outputs[name];
       const source = String(raw).match(/\bsteps\s*\.\s*filter\s*\.\s*outputs\s*\.\s*([\w-]+)/i)?.[1];
-      if (filters.has(name) && directFilterExport(raw, name)) continue;
+      if (filters.has(name) && directFilterExport(raw, name, jobs.changes.steps)) continue;
       if (source || (filters.has(name) && prOutput(raw) === undefined)) {
         throw new PathConditionError(`${id} reads ${name} wired to ${source ?? 'an unknown producer'}. Export the matching filter directly without transforming it.`);
       }
@@ -208,6 +208,7 @@ export function checkedCondition(condition, id, filters, jobs) {
       if (value === undefined) continue;
       const suffix = cond.slice(reference.index + reference[0].length);
       const comparison = suffix.match(/^\s*(==|!=)\s*'([^']*)'/);
+      if (!comparison && value === '') throw new PathConditionError(`${id} cannot run with empty bare output ${name}`);
       if (comparison) {
         const equal = value.toLowerCase() === comparison[2].toLowerCase();
         if (equal !== (comparison[1] === '==')) {
@@ -248,7 +249,7 @@ export function gatingFilters(jobText, jobId, filters, jobs) {
       throw new PathConditionError(`job ${jobId} uses a negated filter ${name}. Use a positive comparison for coverage.`);
     }
     const suffix = expr.slice(reference.index + reference[0].length);
-    const comparison = suffix.match(/^\s*(==|!=)\s*'true'(?=\s*(?:$|&&|\|\||\)|\}\}))/i);
+    const comparison = suffix.match(/^\s*(==|!=)\s*'true'(?=\s*(?:\)\s*)*(?:$|&&|\|\||\}\}))/i);
     if (!comparison) {
       throw new PathConditionError(`job ${jobId} cannot classify filter ${name}. Use needs.changes.outputs.${name} == 'true' or != 'true'.`);
     }

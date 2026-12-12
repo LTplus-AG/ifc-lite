@@ -761,3 +761,22 @@ for (const name of ['sdk_canary', 'batch']) {
     });
   });
 }
+
+test('#13321 the all step must only write true and literal whitespace matters', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    const all = value => base.replace("sdk_canary: 'true'", `sdk_canary: '\${{ steps.all.outputs.sdk_canary || steps.filter.outputs.sdk_canary }}'`)
+      .replace('      - uses:', `      - id: all
+        run: for k in sdk_canary; do echo "$k=${value}" >> "$GITHUB_OUTPUT"; done
+      - uses:`);
+    for (const [workflow, expected] of [
+      [all('false'), 1], [all('true'), 0],
+      [base.replace("sdk_canary: 'true'", "sdk_canary: ' true '"), 1],
+    ]) {
+      writeWorkflow(root, workflow);
+      const result = run(root);
+      assert.equal(result.status, expected, result.out);
+    }
+  });
+});

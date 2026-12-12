@@ -1067,3 +1067,20 @@ test('#13321 a negated path comparison cannot supply positive CI coverage', () =
   }
   assert.deepEqual(gatingFilters(`    if: \${{ !cancelled() && needs.changes.outputs.frontend == 'true' }}`), ['frontend']);
 });
+
+test('#13321 rejects outer comparisons and empty bare metadata', () => {
+  const base = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS);
+  for (const [guard, lane, expected] of [
+    ["(needs.changes.outputs.frontend == 'true') == false", 'full', 1],
+    ["(needs.changes.outputs.frontend == 'true')", 'full', 0],
+    ['needs.changes.outputs.lane', '', 1],
+    ['needs.changes.outputs.lane', 'full', 0],
+  ]) {
+    const workflow = base.replace('outputs: {', `outputs: {lane: '${lane}', `)
+      .replace("needs.changes.outputs.frontend == 'true'", guard);
+    withTree({ workflow }, root => {
+      const result = run(root);
+      assert.equal(result.status, expected, result.out);
+    });
+  }
+});

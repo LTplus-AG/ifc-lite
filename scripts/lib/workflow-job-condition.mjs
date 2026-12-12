@@ -97,6 +97,9 @@ export function jobDeclarations(jobs, jobId) {
   const declarations = Object.fromEntries(jobs.map(({ id }) => [id, {}]));
   const changes = jobs.find(job => job.id === 'changes');
   if (changes) {
+    // The no-install consumers only need the simple, single-line all step.
+    const all = changes.text.match(/^      (?:- )? *id: all\n        run: ([^\n]+)$/m);
+    if (all) declarations.changes.steps = [{ id: 'all', run: all[1] }];
     declarations.changes.outputs = Object.fromEntries(jobField(changes.text, 'outputs').map(field => {
       const key = field.match(/^([\w-]+):\s+\S/);
       if (!key) throw new Error(`Unsupported changes output: ${field}`);
@@ -134,12 +137,18 @@ export function splitOperator(text, operator) {
   return [...parts, text.slice(start)];
 }
 
-export function directFilterExport(value, name) {
+export function directFilterExport(value, name, steps) {
   const expr = String(value).trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
   if (!expr) return false;
   const arms = splitOperator(expr, '||').map(a => a.replace(/\s*\.\s*/g, '.').trim());
-  return arms.at(-1) === `steps.filter.outputs.${name}` &&
-    (arms.length === 1 || (arms.length === 2 && arms[0] === `steps.all.outputs.${name}`));
+  if (arms.at(-1) !== `steps.filter.outputs.${name}`) return false;
+  if (arms.length === 1) return true;
+  if (arms.length !== 2 || arms[0] !== `steps.all.outputs.${name}`) return false;
+  // A string "false" is truthy and would shadow the paths-filter result.
+  const producers = (steps ?? []).filter(step => step.id === 'all');
+  if (producers.length !== 1) return false;
+  const loop = producers[0].run?.trim().match(/^for k in ([\w -]+); do echo "\$k=true" >> "\$GITHUB_OUTPUT"; done$/);
+  return loop?.[1].split(/ +/).includes(name) ?? false;
 }
 
 function booleanOnPR(term) {
@@ -156,7 +165,7 @@ function prEvent(op, literal) {
 }
 
 export function prOutput(raw) {
-  const value = String(raw ?? '').trim();
+  const value = String(raw ?? '');
   if (!value.includes('${{')) return value.toLowerCase();
   const expression = value.match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
   if (!expression) return undefined;

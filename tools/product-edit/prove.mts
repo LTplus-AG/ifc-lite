@@ -173,7 +173,29 @@ for (const scene of [layered, standalone]) {
   for (const side of ['A', 'B'] as const) {
     const mesh = scene.meshes.find((m) => m.expressId === scene.pathToId.get(paths[side]));
     assert.ok(mesh);
+    // #13346: both readers can agree on an empty or collapsed mesh. Check each
+    // against the stored triangles that section.py measures independently.
+    const stored = next.results[side].body.attributes['usd::usdgeom::mesh'] as {
+      points: number[][];
+      faceVertexIndices: number[];
+    };
+    const { positions, indices } = mesh;
+    assert.ok(positions.length >= 9 && indices.length >= 3, side + ' has no parsed triangles');
+    assert.equal(positions.length, stored.points.length * 3);
+    assert.equal(indices.length, stored.faceVertexIndices.length);
+    assert.equal(indices.length % 3, 0);
+    assert.ok(positions.every(Number.isFinite));
+    assert.ok(indices.every(i => Number.isInteger(i) && i >= 0 && i < positions.length / 3));
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+      const edge = (v: number) => [0, 1, 2].map(k => positions[v + k] - positions[a + k]);
+      const [x, y, z] = edge(b);
+      const [u, v, w] = edge(c);
+      assert.ok(Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u) > 0,
+        side + ' has a degenerate parsed triangle at index ' + i);
+    }
     const ref = standalone.meshes.find((m) => m.expressId === standalone.pathToId.get(paths[side]));
+    assert.ok(ref);
     assert.deepEqual(mesh.positions, ref.positions);
     assert.deepEqual(mesh.indices, ref.indices);
   }

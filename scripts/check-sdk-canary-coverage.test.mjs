@@ -524,8 +524,9 @@ test('#13321 a defined filter takes precedence over batch metadata', () => {
 test('#13321 every declared prerequisite must cover the canary closure', () => {
   withTree(root => {
     writePkg(root, 'cli');
-    const workflow = (condition, result = '', needs = '[changes, build]') =>
-      WORKFLOW(['packages/**']).replace('  sdk-canary:', `  build:
+    const base = WORKFLOW(['packages/**']);
+    const workflow = (condition, result = '', needs = '[changes, build]', source = base) =>
+      source.replace('  sdk-canary:', `  build:
     needs: changes
     if: ${condition}
     runs-on: ubuntu-latest
@@ -552,8 +553,21 @@ test('#13321 every declared prerequisite must cover the canary closure', () => {
     writeWorkflow(root, workflow(`(${docs} || ${broad}) && needs.changes.outputs.replay != 'true'`));
     const covered = run(root);
     assert.equal(covered.status, 0, covered.out);
-    writeWorkflow(root, workflow(`${docs} && ${broad}`, '', 'build'));
-    assert.equal(run(root).status, 1);
+    // A scalar needs: build gives the canary no direct access to changes.
+    // Remove only its own comparison before adding the build job.
+    const scalar = condition => workflow(condition, '', 'build', base.replace(` && ${broad}`, ''));
+    writeWorkflow(root, scalar(broad));
+    const allowed = run(root);
+    assert.equal(allowed.status, 0, allowed.out);
+    writeWorkflow(root, scalar(`${docs} && ${broad}`));
+    const narrow = run(root);
+    assert.equal(narrow.status, 1, narrow.out);
+    assert.match(narrow.out, /prerequisite build can skip changes to @t\/cli/);
+    assert.match(narrow.out, /widen.*build.*filter.*relax.*if/i);
+    writeWorkflow(root, scalar("needs.changes.outputs.other != 'true'"));
+    const unsupported = run(root);
+    assert.equal(unsupported.status, 1, unsupported.out);
+    assert.match(unsupported.out, /prerequisite build.*needs\.changes\.outputs\.<filter> == 'true'.*&&.*\|\|/);
   });
 });
 

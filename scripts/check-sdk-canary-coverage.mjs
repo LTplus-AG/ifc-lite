@@ -128,7 +128,10 @@ function checkPrerequisites(jobs, filters, members) {
     const cond = checkedCondition(expression, id, filters, jobs);
     const names = referencedFilters(cond, filters);
     if (!names.length) continue;
-    const unsupported = () => fail(`Cannot prove path coverage of prerequisite ${id}: ${cond}`);
+    const unsupported = () => fail(
+      `Cannot prove path coverage of prerequisite ${id}: ${cond}. ` +
+      "Use positive comparisons like needs.changes.outputs.<filter> == 'true', join clauses with && and group || alternatives in parentheses.",
+    );
     for (const clause of cond.split('&&').map(s => s.trim())) {
       if (!referencedFilters(clause, filters).length) continue;
       const wrapped = clause.startsWith('(') && clause.endsWith(')');
@@ -139,7 +142,10 @@ function checkPrerequisites(jobs, filters, members) {
         return filters.get(name);
       });
       for (const { rel, name } of members) {
-        if (!coversSubtree(rel, paths)) fail(`${JOB} prerequisite ${id} can skip changes to ${name} (${rel}/**).`);
+        if (!coversSubtree(rel, paths)) {
+          fail(`${JOB} prerequisite ${id} can skip changes to ${name} (${rel}/**). ` +
+            `Widen the ${id} job's path filter to cover ${rel}/** or relax its if condition.`);
+        }
       }
     }
   }

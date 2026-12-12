@@ -530,6 +530,8 @@ refused point or direction retries the placements waiting on that input.
 If eviction discards a known axis, point or direction required by a pending
 placement, `truncatedRecordCount` reports the lost promotion. If body clipping
 already counted that placement, a failed promotion adds no further loss.
+Retries of the same omitted placement share that loss. A new STEP definition
+for the same ID gets its own loss count if promotion fails again.
 Spatial nodes omitted after the summary cap do not reserve placement slots.
 Always call `scanner.free()` in a `finally` block.
 
@@ -547,7 +549,10 @@ unchanged.
 
 Each qualifying record emits one row in the chunk that completes it.
 The scanner resolves `prodRepMapIds` using definitions available at the
-end of that chunk.
+end of that chunk. A shape with both `RepresentationIdentifier` and
+`RepresentationType` absent or blank remains eligible as a legacy shape.
+A primary `Body` takes precedence over it. An unsupported effective type
+remains excluded.
 A known direct body can legitimately have a zero hint. If a
 missing shape, representation or item could change the selection, the
 scanner emits zero and counts that product in `truncatedRecordCount`.

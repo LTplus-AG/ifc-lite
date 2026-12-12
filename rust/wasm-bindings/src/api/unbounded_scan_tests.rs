@@ -2022,13 +2022,65 @@ fn spatial_name_budget_reports_dropped_names() {
     assert_eq!(out_names.truncated_record_count, 1, "spatial node whose name exceeds 512 KiB budget must report truncation");
 }
 
+fn scanner_with_full_shared_table() -> UnboundedStreamScanner {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let ids: Vec<u32> = (1..=65_536).collect();
+    scanner.seed_shared_placements(&ids, &vec![0; ids.len()], &vec![0.; ids.len() * 12]);
+    scanner
+}
+
+// #13169 r4898786846: a new definition can lose a promotion of its own.
+// The previous omission must still schedule a non-root replacement for retry.
+#[test]
+fn replacement_placement_reports_its_own_omission() {
+    let mut scanner = scanner_with_full_shared_table();
+    let clipped = format!(
+        "#71001=IFCCARTESIANPOINT((1.,2.,3.));#71002=IFCAXIS2PLACEMENT3D(#71001,$,$);\
+         #71003=IFCLOCALPLACEMENT($,#71002){};", " ".repeat(17_000)
+    );
+    let mut offset = 0;
+    for definition in [
+        clipped.as_str(),
+        "#71003=IFCLOCALPLACEMENT($,#71002);",
+        "#71003=IFCLOCALPLACEMENT(#1,#71002);",
+    ] {
+        let out = scanner.process_chunk_internal(definition.as_bytes(), offset, false);
+        assert_eq!(out.truncated_record_count, 1, "definition at {offset}");
+        assert!(out.col(COL_SHARED_PLACE_IDS).is_empty());
+        offset += definition.len() as u64;
+    }
+    assert_eq!(scanner.process_chunk_internal(&[], offset, true).truncated_record_count, 0);
+}
+
+// #13169 r4898786846: discovering a second child or a spatial reference
+// retries the original definition without resetting its omission history.
+#[test]
+fn unchanged_placement_retries_do_not_repeat_an_omission() {
+    let mut scanner = scanner_with_full_shared_table();
+    let root = b"#71001=IFCCARTESIANPOINT((1.,2.,3.));#71002=IFCAXIS2PLACEMENT3D(#71001,$,$);\
+                 #71003=IFCLOCALPLACEMENT($,#71002);";
+    let first = scanner.process_chunk_internal(root, 0, false);
+    assert_eq!(first.truncated_record_count, 1);
+    let mut offset = root.len() as u64;
+    for (refs, visits) in [
+        ("#71004=IFCLOCALPLACEMENT(#71003,#71002);#71005=IFCLOCALPLACEMENT(#71003,#71002);", 3),
+        ("#71006=IFCBUILDINGSTOREY($,$,'Level',$,$,#71003,$,$,.ELEMENT.,0.);", 1),
+    ] {
+        let before = scanner.inner.promotion_visits;
+        let out = scanner.process_chunk_internal(refs.as_bytes(), offset, false);
+        assert_eq!(scanner.inner.promotion_visits - before, visits);
+        assert_eq!(out.truncated_record_count, 0);
+        assert!(out.col(COL_SHARED_PLACE_IDS).is_empty());
+        offset += refs.len() as u64;
+    }
+    assert_eq!(scanner.process_chunk_internal(&[], offset, true).truncated_record_count, 0);
+}
+
 // #13169 r4898530937: the capture loss belongs to this placement definition.
 // Preserve it across a forward retry and clear it on a clean replacement.
 #[test]
 fn clipped_placement_counts_once_when_promotion_is_refused() {
-    let mut scanner = UnboundedStreamScanner::new(true);
-    let ids: Vec<u32> = (1..=65_536).collect();
-    scanner.seed_shared_placements(&ids, &vec![0; ids.len()], &vec![0.; ids.len() * 12]);
+    let mut scanner = scanner_with_full_shared_table();
     let padding = " ".repeat(17_000);
     let first = format!(
         "#71001=IFCCARTESIANPOINT((1.,2.,3.));#71002=IFCAXIS2PLACEMENT3D(#71001,$,$);\
@@ -2312,6 +2364,58 @@ fn coordinate_reader_distinguishes_large_integers_from_reals() {
     assert_eq!(o_num.col(COL_PROD_IDS), &[4, 8]);
     assert_eq!(o_num.col(COL_PROD_UNRESOLVED_PARENT), &[3, 0], "out-of-i64 integer refused; finite STEP real 1e19 admitted");
     assert_eq!(o_num.prod_world_xyz[3], 1e19f32);
+}
+
+// #13169 r4898786845: an unnamed shape in a 3D context can carry a
+// mapped item. A primary Body still wins, in either document order.
+#[test]
+fn unlabeled_3d_shape_keeps_its_map_unless_a_body_wins() {
+    let defs = b"#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);\
+                 #3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);\
+                 #4=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);\
+                 #5=IFCBLOCK(#2,1.,1.,1.);#6=IFCSHAPEREPRESENTATION(#3,'Body','CSG',(#5));\
+                 #600=IFCREPRESENTATIONMAP(#2,#6);#40=IFCMAPPEDITEM(#600,#4);\
+                 #500=IFCREPRESENTATIONMAP(#2,#6);#41=IFCMAPPEDITEM(#500,#4);\
+                 #100=IFCSHAPEREPRESENTATION(#3,$,$,(#40));\
+                 #101=IFCSHAPEREPRESENTATION(#3,'Body','MappedRepresentation',(#41));\
+                 #102=IFCSHAPEREPRESENTATION(#3,'  ','',(#40));\
+                 #200=IFCPRODUCTDEFINITIONSHAPE($,$,(#100));\
+                 #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#100,#101));\
+                 #202=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#100));\
+                 #203=IFCPRODUCTDEFINITIONSHAPE($,$,(#102));\
+                 #204=IFCPRODUCTDEFINITIONSHAPE($,$,(#100,#6));";
+    let walls = b"#300=IFCWALL($,$,$,$,$,$,#200,$);#301=IFCWALL($,$,$,$,$,$,#201,$);\
+                  #302=IFCWALL($,$,$,$,$,$,#202,$);#303=IFCWALL($,$,$,$,$,$,#203,$);\
+                  #304=IFCWALL($,$,$,$,$,$,#204,$);";
+    for width in [1, defs.len()] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        for (i, piece) in defs.chunks(width).enumerate() {
+            let out = scanner.process_chunk_internal(piece, (i * width) as u64, false);
+            assert_eq!(out.truncated_record_count, 0);
+        }
+        let out = scanner.process_chunk_internal(walls, defs.len() as u64, true);
+        assert_eq!(out.col(COL_PROD_IDS), &[300, 301, 302, 303, 304]);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[600, 500, 500, 600, 0]);
+        assert_eq!(out.truncated_record_count, 0);
+    }
+}
+
+// #13169 r4898786845: unsupported and clipped labels are not absent labels.
+#[test]
+fn excluded_and_clipped_labels_do_not_become_legacy_maps() {
+    let clipped = format!("$,'{}Curve2D'", " ".repeat(2049));
+    for (labels, loss) in [("$,'Curve2D'", 0), ("'Axis','MappedRepresentation'", 0), (clipped.as_str(), 1)] {
+        let defs = format!(
+            "#40=IFCMAPPEDITEM(#600,#4);#100=IFCSHAPEREPRESENTATION(#3,{labels},(#40));\
+             #200=IFCPRODUCTDEFINITIONSHAPE($,$,(#100));"
+        );
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let first = scanner.process_chunk_internal(defs.as_bytes(), 0, false);
+        assert_eq!(first.truncated_record_count, loss);
+        let out = scanner.process_chunk_internal(b"#300=IFCWALL($,$,$,$,$,$,#200,$);", defs.len() as u64, true);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
+        assert_eq!(out.truncated_record_count, loss);
+    }
 }
 
 #[test]

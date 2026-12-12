@@ -79,7 +79,9 @@ fn body_tier(id: &[u8], ty: Option<&[u8]>) -> u32 {
     } else {
         id
     };
-    if eff_ty.is_empty() || !in_pipe_list(BODY_REP_PIPE, eff_ty) { return 0; }
+    // Select::Meshed admits an absent effective type as a legacy shape.
+    if eff_ty.is_empty() { return 3; }
+    if !in_pipe_list(BODY_REP_PIPE, eff_ty) { return 0; }
     if eq_ascii_lower(id, b"body") {
         return if eff_ty == b"MappedRepresentation" { 2 } else { 1 };
     }
@@ -187,7 +189,7 @@ impl UnboundedStreamScannerCore {
         2
     }
 
-    /// Record a unique omitted shared placement once across chunks; returns `true` on first omission.
+    /// Deduplicate omissions across retries of the same placement definition.
     #[inline(never)]
     pub(super) fn record_omitted_shared_placement(&mut self, pid: u32) -> bool {
         if self.m_get(M_OMITTED_SHARED, pid).is_some() { return false; }
@@ -247,11 +249,10 @@ impl UnboundedStreamScannerCore {
             self.m_put(M_SHARED_PLACE, id, slot | STALE_SLOT);
         }
         self.store_placement(id, parent, axis, counted);
-        // A previously missing placement or a replacement definition is ready
-        // for another attempt, even when it is not itself a root.
-        if pending || shared.is_some() || self.m_get(M_OMITTED_SHARED, id).is_some()
-            || (parent == 0 && axis != 0)
-        {
+        // Only a new STEP definition resets the previous omission here.
+        // Its presence still requests a retry, even for a non-root replacement.
+        let omitted = self.maps[M_OMITTED_SHARED].remove(&id).is_some();
+        if pending || shared.is_some() || omitted || (parent == 0 && axis != 0) {
             self.queue_placement(id, 0, out, counted);
         }
     }

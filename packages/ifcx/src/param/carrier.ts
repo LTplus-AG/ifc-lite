@@ -116,11 +116,11 @@ export function bakeVerifier() {
       if (identity.digest !== expected || identity.path !== child.path)
         throw new CarrierError('outputDigest', name);
     }
-    if (!dependencies) return 'unverified';
-    if (dependencies.definition !== pin) return 'dependencies';
+    if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin) return 'dependencies';
     const names = new Set(Object.keys(outputs).map((name) => name.split('.')[0]));
     if (profile.some((name) => !names.has(name)) || [...names].some((name) => !profile.includes(name)))
       return 'profile';
+    if (!dependencies?.definition) return 'unverified';
     if (!paramRecord(dependencies.uses) || !paramRecord(dependencies.packages)) return 'unverified';
     for (const [key, value] of Object.entries(dependencies)) {
       if (key === 'definition') continue;

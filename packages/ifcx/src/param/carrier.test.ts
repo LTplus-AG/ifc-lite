@@ -257,3 +257,34 @@ it('#13344 resolves shared project profiles independently of project order and p
     }
   }
 });
+
+it('#13344 missing dependency metadata cannot suppress a changed effective profile', async () => {
+  const s = sample();
+  Reflect.deleteProperty(s.stamp, 'dependencies');
+  s.profile.representations.push('Clearance');
+  await parseIfcx(file(s.nodes), { onParamDiagnostic: s.options.onParamDiagnostic });
+  assert.deepEqual(s.diagnostics.map(d => d.code), ['profile']);
+  const profiles: string[][] = [];
+  await parseIfcx(file(s.nodes), {
+    evaluator: { evaluate: async request => {
+      profiles.push([...request.profile]);
+      return { status: 'pending', message: 'refresh requested' };
+    } },
+  });
+  assert.deepEqual(profiles, [['Body', 'Clearance']]);
+});
+
+it('#13344 missing inputsHash does not hide invalid inputs or altered geometry', async () => {
+  for (const code of ['typeOverride', 'outputDigest', 'unverified']) {
+    const s = sample();
+    Reflect.deleteProperty(s.stamp, 'inputsHash');
+    if (code === 'typeOverride') s.occurrence.attributes![key] = 4;
+    if (code === 'outputDigest') s.body.attributes['usd::usdgeom::mesh'].points[0][0] = 0.1;
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, s.options);
+    await parseFederatedIfcx([{ name: 'missing-hash.ifcx', buffer }], s.options);
+    const status = code === 'unverified' ? 'pending' : 'invalid';
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [[status, code], [status, code]]);
+    assert.equal(s.calls(), 0);
+  }
+});

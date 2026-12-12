@@ -91,10 +91,7 @@ function* staleOccurrences(
   for (const node of composed.values()) {
     const expressId = pathToId.get(node.path);
     const stamp = paramRecord(node.attributes.get(DERIVED));
-    if (expressId !== undefined && node.attributes.has(PARAM_REF) && stamp && typeof stamp.inputsHash !== 'string') {
-      onParamDiagnostic?.({ path: node.path, status: 'pending', code: 'unverified', message: 'Missing input hash' });
-    }
-    if (expressId !== undefined && typeof stamp?.inputsHash === 'string') {
+    if (expressId !== undefined && stamp && (node.attributes.has(PARAM_REF) || typeof stamp.inputsHash === 'string')) {
       stamped.push({ node, expressId, stamp });
     }
   }
@@ -156,6 +153,12 @@ function* staleOccurrences(
       }
       if (reason === 'dependencies' || (profileChanged && !evaluator)) {
         onParamDiagnostic?.({ path, status: 'stale', code: reason, message: 'Stored bake no longer matches ' + reason });
+        continue;
+      }
+      // Missing freshness evidence cannot excuse a malformed carrier or bake.
+      // A known profile change still requires a refresh, independent of the hash.
+      if (!profileChanged && typeof stamp.inputsHash !== 'string') {
+        onParamDiagnostic?.({ path, status: 'pending', code: 'unverified', message: 'Missing input hash' });
         continue;
       }
       if (reason === 'unverified' && (projection.inputsHash === stamp.inputsHash || stamp.language === 'ifcx-param/1.0')) {

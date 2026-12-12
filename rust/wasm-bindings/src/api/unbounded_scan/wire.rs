@@ -54,6 +54,9 @@ pub const M_CONTAIN: usize = 8;
 pub const M_OMITTED_SHARED: usize = 9;
 pub const M_PENDING_PLACE: usize = 10;
 pub const M_NON_DRAWABLE: usize = 11;
+// Values in M_NON_DRAWABLE, separate from the full u32 map ID space.
+pub const UNSUPPORTED_ITEM: u32 = 1;
+pub const MEMBER_FACE: u32 = 2;
 pub const M_EVICTED_NON_DRAWABLE: usize = 12;
 pub const MAP_COUNT: usize = 13;
 
@@ -67,6 +70,9 @@ pub const V_PROD_SHAPE_PAIRS: usize = 6;
 pub const V_SHAPE_REP_ITEMS: usize = 7;
 pub const V_SHAPE_REP_PAIRS: usize = 8;
 pub const V_PRODUCTS: usize = 9;
+// Flags in the final word of each pending product, never exported.
+pub const PRODUCT_COUNTED: u32 = 1;
+pub const PRODUCT_MEMBER: u32 = 2;
 pub const V_SCRATCH_REFS: usize = 10;
 pub const V_REL_TARGETS: usize = 11;
 pub const V_REL_RELATING: usize = 12;

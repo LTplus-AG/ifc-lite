@@ -555,7 +555,10 @@ The scanner resolves `prodRepMapIds` using definitions available at the
 end of that chunk. A shape with omitted `ContextOfItems` remains eligible.
 The scanner excludes geometric contexts with `ContextType` equal to `Plan`
 (ignoring case and surrounding whitespace) or `CoordinateSpaceDimension`
-equal to 2. It also excludes subcontexts of such parents. The scanner
+equal to 2. It also excludes subcontexts of such parents. A clipped
+subcontext `ContextType` counts once on the definition. A planar parent
+still excludes that shape without a product loss. A missing or 3D parent
+leaves the clipped label uncertain. The scanner
 retains up to 16,384 context definitions and checks at most one parent.
 At capacity, replacements still take effect and each omitted definition
 counts once. An unresolved context or parent that could change the hint
@@ -576,6 +579,12 @@ mapped shapes. If it precedes a mapped `Body-FallBack`, its zero hint wins.
 In reverse order, the map ID wins. Giving that legacy solid the
 `RepresentationType` `SweptSolid` makes its zero hint win in both orders.
 
+The scanner checks drawability for each product sharing a shape. A bare
+`IfcFace` can draw for an `IfcStructuralMember` subtype. For an `IfcWall`
+it leaves a mapped fallback eligible. `IfcFaceOuterBound`, `IfcFaceBound`,
+`IfcClosedShell` and `IfcOpenShell` cannot draw on their own.
+`IfcFaceSurface` and `IfcAdvancedFace` can draw for either product.
+
 If a missing shape, representation or item could change the selection, the
 scanner emits zero and counts that product in `truncatedRecordCount`.
 This includes an unknown earlier item in the same tier or a later clipped
@@ -588,8 +597,9 @@ Later chunks do not replay the row. The count is an aggregate for the
 chunk and does not identify individual rows. Treat zero hints in a chunk
 with a nonzero count as inconclusive.
 
-The scanner reports an omitted non-drawable classification at the item
-limit. It retains up to 65,536 point, direction and axis IDs independently
+The scanner stores up to 16,384 classifications for non-drawable items and
+member-only faces, counting each omitted record once. It retains up to
+65,536 point, direction and axis IDs independently
 of their placement data. If a classification is no longer available, a
 product that depends on it can also count as incomplete.
 

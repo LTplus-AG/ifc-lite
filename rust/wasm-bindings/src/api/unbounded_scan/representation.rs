@@ -32,8 +32,14 @@ const CONDITIONAL: u32 = 1 << 6;
 pub(super) enum Context {
     Model,
     Planar,
-    Parent(u32),
+    Parent { id: u32, clipped: bool },
     Unknown,
+}
+
+impl Context {
+    fn uncertain(&self) -> bool {
+        matches!(self, Self::Unknown | Self::Parent { clipped: true, .. })
+    }
 }
 
 struct Shape<'a> {
@@ -100,7 +106,7 @@ fn body_role(id: &[u8], ty: Option<&[u8]>) -> Option<u32> {
     Some(role | kind)
 }
 
-/// Whether `ty` is drawable under `tiers::Tiers::predict` (`IfcMappedItem`, builtin processor, or member face).
+/// Items drawable for every product. A bare IfcFace requires a member check.
 #[inline(never)]
 pub(super) fn is_drawable_rep_item(ty: &IfcType) -> bool {
     matches!(
@@ -119,8 +125,6 @@ pub(super) fn is_drawable_rep_item(ty: &IfcType) -> bool {
             | IfcType::IfcAlignment | IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge
             | IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace | IfcType::IfcSurfaceOfLinearExtrusion
             | IfcType::IfcCurveBoundedPlane | IfcType::IfcRectangularTrimmedSurface | IfcType::IfcCurveBoundedSurface
-            | IfcType::IfcFace | IfcType::IfcFaceOuterBound | IfcType::IfcFaceBound
-            | IfcType::IfcClosedShell | IfcType::IfcOpenShell
     )
 }
 
@@ -139,7 +143,7 @@ impl UnboundedStreamScannerCore {
             return;
         }
         let context = self.read_context(counted);
-        if matches!(context, Context::Unknown) && !counted { out.truncated_record_count += 1; }
+        if context.uncertain() && !counted { out.truncated_record_count += 1; }
         self.contexts.insert(id, context);
     }
 
@@ -157,9 +161,10 @@ impl UnboundedStreamScannerCore {
             return Context::Model;
         }
         let slot = IfcGeometricRepresentationSubContext::PARENT_CONTEXT.index();
-        if kind.is_none() || (truncated && top_level_attr(body, slot).is_none()) { return Context::Unknown; }
+        if truncated && top_level_attr(body, slot).is_none() { return Context::Unknown; }
         match parse_opt_ref_at(body, slot) {
-            RefAttr::Valid(parent) => Context::Parent(parent),
+            RefAttr::Valid(id) => Context::Parent { id, clipped: kind.is_none() },
+            RefAttr::Absent if kind.is_none() => Context::Unknown,
             RefAttr::Absent => Context::Model,
             RefAttr::Refused => Context::Unknown,
         }
@@ -167,15 +172,14 @@ impl UnboundedStreamScannerCore {
 
     fn context_is_3d(&self, id: u32) -> Option<bool> {
         // ParentNoSub limits the canonical check to one parent, even on cycles.
-        let local = match self.contexts.get(&id)? {
-            Context::Parent(parent) => self.contexts.get(parent)?,
-            other => other,
-        };
-        match local {
-            Context::Unknown => None,
-            Context::Planar => Some(false),
-            _ => Some(true),
+        let local = self.contexts.get(&id)?;
+        if let Context::Parent { id, .. } = local {
+            let parent = self.contexts.get(id)?;
+            // A planar parent rules out even a clipped local ContextType.
+            if matches!(parent, Context::Planar) { return Some(false); }
+            if parent.uncertain() { return None; }
         }
+        (!local.uncertain()).then_some(!matches!(local, Context::Planar))
     }
 
     #[inline(never)]
@@ -214,11 +218,10 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    fn is_known_non_drawable(&self, id: u32) -> bool {
+    fn is_placement_item(&self, id: u32) -> bool {
         self.m_get(M_POINT_SPANS, id).is_some()
             || self.m_get(M_DIR_SPANS, id).is_some()
             || self.m_get(M_AXES, id).is_some()
-            || self.m_get(M_NON_DRAWABLE, id).is_some()
             || self.m_get(M_EVICTED_NON_DRAWABLE, id).is_some()
     }
 
@@ -249,7 +252,7 @@ impl UnboundedStreamScannerCore {
     /// Some(0) is a known direct body or no eligible representation. None
     /// means a missing dependency could change which representation wins.
     #[inline(never)]
-    pub(super) fn resolve_rep_map_id(&self, prod_rep_id: u32) -> Option<u32> {
+    pub(super) fn resolve_rep_map_id(&self, prod_rep_id: u32, member: bool) -> Option<u32> {
         let (count, start) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id)?;
         if count == INCOMPLETE_LIST { return None; }
         let reps = self.v(V_PROD_SHAPE_REPS).get(start as usize..)?.get(..count as usize)?;
@@ -269,15 +272,15 @@ impl UnboundedStreamScannerCore {
                 _ => primary = true,
             }
         }
-        if primary { return self.select_hint(shapes, true, fallback); }
-        let hint = self.select_hint(shapes.clone(), false, legacy | fallback)?;
+        if primary { return self.select_hint(shapes, true, fallback, member); }
+        let hint = self.select_hint(shapes.clone(), false, legacy | fallback, member)?;
         // Even a point-only primary can suppress a legacy winner. Compare
         // both admissions only if a context could change that decision.
-        if possible_primary && self.select_hint(shapes, true, fallback)? != hint { return None; }
+        if possible_primary && self.select_hint(shapes, true, fallback, member)? != hint { return None; }
         Some(hint)
     }
 
-    fn select_hint<'a>(&self, shapes: impl Iterator<Item = Shape<'a>>, primary: bool, types: u32) -> Option<u32> {
+    fn select_hint<'a>(&self, shapes: impl Iterator<Item = Shape<'a>>, primary: bool, types: u32, member: bool) -> Option<u32> {
         // The tier locks the first drawable item, even for a zero map ID.
         let (mut best_tier, mut best_map) = (4u32, 0u32);
         let mut unknown_tier = u32::MAX;
@@ -296,17 +299,22 @@ impl UnboundedStreamScannerCore {
                 continue;
             };
             for &item in items {
-                if let Some(map) = self.m_get(M_DRAWABLE_ITEMS, item) {
-                    // Even a later clipped type could filter a mapped winner.
-                    if class & CONDITIONAL != 0 || (mapped && types & UNKNOWN_TYPE != 0) {
-                        unknown_tier = unknown_tier.min(tier);
-                    }
-                    best_tier = tier;
-                    best_map = map;
-                    break;
-                } else if !self.is_known_non_drawable(item) {
+                let map = if let Some(map) = self.m_get(M_DRAWABLE_ITEMS, item) {
+                    map
+                } else if let Some(kind) = self.m_get(M_NON_DRAWABLE, item) {
+                    if kind != MEMBER_FACE || !member { continue; }
+                    0
+                } else {
+                    if !self.is_placement_item(item) { unknown_tier = unknown_tier.min(tier); }
+                    continue;
+                };
+                // Even a later clipped type could filter a mapped winner.
+                if class & CONDITIONAL != 0 || (mapped && types & UNKNOWN_TYPE != 0) {
                     unknown_tier = unknown_tier.min(tier);
                 }
+                best_tier = tier;
+                best_map = map;
+                break;
             }
         }
         (unknown_tier > best_tier).then_some(best_map)

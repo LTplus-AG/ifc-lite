@@ -211,7 +211,7 @@ impl UnboundedStreamScannerCore {
         self.promote_shared_placements(out);
         let mut mat = [0.0f64; 12];
         for p in self.v(V_PRODUCTS).chunks_exact(PROD_STRIDE) {
-            let &[pid, rgba, place, rep, s_lo, s_hi, rlen, refused, counted] = p else { continue; };
+            let &[pid, rgba, place, rep, s_lo, s_hi, rlen, refused, flags] = p else { continue; };
             let (mut cur, mut acc, mut unresolved) = (place, IDENTITY_AFFINE, if refused != 0 { pid } else { 0u32 });
             if unresolved == 0 {
                 for _ in 0..MAX_PLACEMENT_HOPS {
@@ -222,8 +222,8 @@ impl UnboundedStreamScannerCore {
                 }
                 if unresolved == 0 && cur != 0 { unresolved = cur; }
             }
-            let rep_map_id = self.resolve_rep_map_id(rep).unwrap_or_else(|| {
-                if counted == 0 { out.truncated_record_count += 1; }
+            let rep_map_id = self.resolve_rep_map_id(rep, flags & PRODUCT_MEMBER != 0).unwrap_or_else(|| {
+                if flags & PRODUCT_COUNTED == 0 { out.truncated_record_count += 1; }
                 0
             });
             let (mut fx, mut fy, mut fz) = (acc[3] as f32, acc[7] as f32, acc[11] as f32);

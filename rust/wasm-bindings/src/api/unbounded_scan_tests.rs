@@ -1196,6 +1196,83 @@ fn skipped_body_items_still_select_drawable_representations() {
     }
 }
 
+// #13169 r4899710544: both products share the exact same shape and item.
+// Splitting the input must not bake the first product's decision into #90.
+const FACE_SHAPES: &str = "#40=IFCMAPPEDITEM(#500,#2);\
+    #100=IFCSHAPEREPRESENTATION($,'Body-FallBack','MappedRepresentation',(#40));\
+    #101=IFCSHAPEREPRESENTATION($,'Body','SurfaceModel',(#90));\
+    #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#100));";
+const FACE_PRODUCTS: &str = "#301=IFCWALL($,$,$,$,$,$,#201,$);\
+    #302=IFCSTRUCTURALSURFACEMEMBER($,$,$,$,$,$,#201,.SHELL.,$);\
+    #303=IFCWALL($,$,$,$,$,$,#201,$);";
+
+fn check_face_hints(item: &str, expected: &[u32]) {
+    let src = format!("#90={item};{FACE_SHAPES}{FACE_PRODUCTS}");
+    for width in [1, 17, src.len()] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let mut products = Vec::new();
+        let mut hints = Vec::new();
+        for (i, chunk) in src.as_bytes().chunks(width).enumerate() {
+            let offset = i * width;
+            let out = scanner.process_chunk_internal(chunk, offset as u64, offset + chunk.len() == src.len());
+            products.extend_from_slice(out.col(COL_PROD_IDS));
+            hints.extend_from_slice(out.col(COL_PROD_REP_MAP_IDS));
+            assert_eq!(out.truncated_record_count, 0, "{item} width {width}");
+        }
+        assert_eq!(products, [301, 302, 303]);
+        assert_eq!(hints, expected, "{item} width {width}");
+    }
+}
+
+#[test]
+fn shared_face_draws_only_for_a_structural_member() {
+    check_face_hints("IFCFACE((#70))", &[500, 0, 500]);
+}
+
+#[test]
+fn standalone_bounds_and_shells_leave_the_mapped_fallback() {
+    for item in ["IFCFACEOUTERBOUND(#70,.T.)", "IFCFACEBOUND(#70,.T.)",
+                 "IFCCLOSEDSHELL((#70))", "IFCOPENSHELL((#70))"] {
+        check_face_hints(item, &[500, 500, 500]);
+    }
+}
+
+#[test]
+fn builtin_face_processors_draw_for_both_products() {
+    for item in ["IFCFACESURFACE((#70),#71,.T.)", "IFCADVANCEDFACE((#70),#71,.T.)"] {
+        check_face_hints(item, &[0, 0, 0]);
+    }
+}
+
+// #13169 r4899710544: a member-only item tag cannot reserve any map ID
+// or reuse the flag that deduplicates a product's earlier loss.
+#[test]
+fn member_flag_preserves_all_map_bits_and_product_loss() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let src = format!("#90=IFCMAPPEDITEM(#4294967295,#2);{FACE_SHAPES}{FACE_PRODUCTS}\
+        #304=IFCSTRUCTURALSURFACEMEMBER($,$,$,$,$,$,#999,.SHELL.,$);");
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[u32::MAX, u32::MAX, u32::MAX, 0]);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
+// #13169 r4899710544: retain the existing classification cap. At capacity
+// a replacement still updates drawability, while a new omission is reported.
+#[test]
+fn member_faces_share_the_classification_budget() {
+    let mut src = format!("#90=IFCFACE((#70));{FACE_SHAPES}");
+    for id in 1000..17_383 {
+        src.push_str(&format!("#{id}=IFCPOLYLINE((#1,#2));"));
+    }
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = scanner.process_chunk_internal(src.as_bytes(), 0, false);
+    assert_eq!(first.truncated_record_count, 0);
+    let next = format!("#91=IFCFACE((#70));#90=IFCOPENSHELL((#70));{FACE_PRODUCTS}");
+    let out = scanner.process_chunk_internal(next.as_bytes(), src.len() as u64, true);
+    assert_eq!(out.truncated_record_count, 1);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[500, 500, 500]);
+}
+
 // #13169: count omitted items separately from later affected products.
 #[test]
 fn non_drawable_cap_reports_only_new_omissions_once() {
@@ -2564,6 +2641,58 @@ fn forward_contexts_resolve_without_replaying_products() {
     let end = scanner.process_chunk_internal(&[], offset, true);
     assert!(end.col(COL_PROD_IDS).is_empty());
     assert_eq!(end.truncated_record_count, 0);
+}
+
+// #13169 review 6314386532: a clipped local label is uncertain, but a
+// known planar parent independently excludes the primary map.
+#[test]
+fn clipped_subcontext_retains_its_parent_across_replacements() {
+    let defs = format!("{BODY_ROLES}{CONTEXT_BODY}\
+        #10=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','{}Model',*,*,*,*,#11,$,.MODEL_VIEW.,$);",
+        " ".repeat(2048));
+    for width in [1, defs.len()] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let mut losses = 0;
+        for (i, chunk) in defs.as_bytes().chunks(width).enumerate() {
+            let out = scanner.process_chunk_internal(chunk, (i * width) as u64, false);
+            losses += out.truncated_record_count;
+        }
+        assert_eq!(losses, 1, "the subcontext definition is clipped once");
+        let mut offset = defs.len() as u64;
+        for (i, (parent, map, loss)) in [
+            ("", 0, 1),
+            ("#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',3,$,#2,$);", 600, 0),
+            ("#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,$,#2,$);", 0, 1),
+            ("#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',2,$,#2,$);", 600, 0),
+        ].into_iter().enumerate() {
+            let update = scanner.process_chunk_internal(parent.as_bytes(), offset, false);
+            assert!(update.col(COL_PROD_IDS).is_empty());
+            assert_eq!(update.truncated_record_count, 0);
+            offset += parent.len() as u64;
+            let id = 300 + i as u32;
+            let wall = format!("#{id}=IFCWALL($,$,$,$,$,$,#200,$);");
+            let out = scanner.process_chunk_internal(wall.as_bytes(), offset, false);
+            assert_eq!(out.col(COL_PROD_IDS), &[id]);
+            assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{parent}");
+            assert_eq!(out.truncated_record_count, loss, "{parent}");
+            offset += wall.len() as u64;
+        }
+    }
+}
+
+// #13169 review 6314386532: even malformed nested subcontexts stop at
+// their immediate parent's local classification (ParentNoSub).
+#[test]
+fn subcontext_lookup_does_not_follow_a_grandparent() {
+    let src = format!("{BODY_ROLES}{CONTEXT_BODY}\
+        #10=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#11,$,.MODEL_VIEW.,$);\
+        #11=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#12,$,.MODEL_VIEW.,$);\
+        #12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,$,#2,$);\
+        #300=IFCWALL($,$,$,$,$,$,#200,$);");
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[500]);
+    assert_eq!(out.truncated_record_count, 0);
 }
 
 // #13169 r4899453378: even an undrawable primary can exclude legacy

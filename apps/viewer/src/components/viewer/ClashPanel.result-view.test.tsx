@@ -106,6 +106,26 @@ describe('Clash panel empty result states (U02, #6925)', () => {
 });
 
 describe('Clash panel selection (U02, #6925)', () => {
+  it('intersects stale issue groups with current and filtered pairs (#13286)', async () => {
+    const [wall, beam, stale] = THREE;
+    const ui = await mount(result([wall, beam]), new Map([[clashReviewKey(beam), { status: 'resolved' }]]));
+    const group = (id: string, members: Clash[]) => ({
+      id, title: id, members, bounds: wall.bounds, representativePoint: wall.point, severity: wall.severity,
+    });
+    await act(async () => { useViewerStore.getState().setClashGroups([
+      group('Mixed', [wall, stale]), group('Current', [beam]), group('Obsolete', [clash('old', 'IfcDoor', 'minor')]),
+    ]); });
+    const rows = () => [...ui.querySelectorAll('input[aria-label^="Select clash "]')].map((row) => row.getAttribute('aria-label'));
+    assert.match(text(ui), /2 clashes · 2 issues/);
+    click(button(ui, /^Issues$/)!);
+    assert.match(text(ui), /2 issues · 2 pairs/);
+    assert.doesNotMatch(text(ui), /Obsolete/);
+    assert.deepEqual(rows(), ['Select clash c1-a and c1-b', 'Select clash c2-a and c2-b']);
+    await act(async () => { useViewerStore.getState().toggleClashStatusFilter('resolved'); });
+    assert.match(text(ui), /1 issue · 2 pairs/);
+    assert.deepEqual(rows(), ['Select clash c1-a and c1-b']);
+  });
+
   it('select all selects exactly the filtered findings; a filter change drops it', async () => {
     const reviews = new Map([[clashReviewKey(THREE[2]), { status: 'resolved' as const }]]);
     const ui = await mount(result(THREE), reviews);

@@ -4,6 +4,8 @@
 
 //! Streaming 64-bit STEP lexer and index extractor for multi-100 GiB IFC files.
 
+#![cfg(any(feature = "core", not(feature = "extras")))]
+
 mod core;
 mod parse;
 mod placement;

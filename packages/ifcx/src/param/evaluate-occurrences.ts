@@ -18,9 +18,17 @@ const DEFAULT_PROFILE = ['Body'];
 const DOCUMENT_NAME = /^definition:([0-9a-f]{64})$/;
 const DIGEST = /^sha256-[0-9a-f]{64}$/;
 
+type Profile = 'Body' | 'Clearance' | 'invalid';
+function projectProfile(value: unknown): Profile {
+  if (value === undefined) return 'Body';
+  const names = paramRecord(value)?.representations;
+  if (!Array.isArray(names) || !names.every(name => name === 'Body' || name === 'Clearance')) return 'invalid';
+  return names.includes('Clearance') ? 'Clearance' : 'Body';
+}
+
 function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
   const documents = new Map<string, string>();
-  const profiles = new Map<ComposedNode, unknown>();
+  const profiles = new Map<ComposedNode, Set<Profile>>();
   const projects: ComposedNode[] = [];
   for (const node of composed.values()) {
     if (paramRecord(node.attributes.get(ATTR.CLASS))?.code !== 'IfcProject') continue;
@@ -36,27 +44,23 @@ function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
       }
     }
   }
-  // Visit each composed node once, including across cyclic and shared edges.
-  // A project is seeded before any descendants, so nested projects own their profile.
-  const queue = [...projects];
-  for (const project of projects) profiles.set(project, project.attributes.get(PROFILE));
-  for (const node of queue) {
+  // Propagate each distinct request at most once per node, even across cycles.
+  // A nested project begins a new profile scope.
+  const roots = new Set(projects);
+  const queue: [ComposedNode, Profile][] = [];
+  function add(node: ComposedNode, profile: Profile) {
+    const seen = profiles.get(node) ?? new Set<Profile>();
+    if (seen.has(profile)) return;
+    profiles.set(node, seen.add(profile));
+    queue.push([node, profile]);
+  }
+  for (const project of projects) add(project, projectProfile(project.attributes.get(PROFILE)));
+  for (const [node, profile] of queue) {
     for (const child of node.children.values()) {
-      if (profiles.has(child)) continue;
-      profiles.set(child, profiles.get(node));
-      queue.push(child);
+      if (!roots.has(child)) add(child, profile);
     }
   }
   return { documents, profiles };
-}
-
-function representations(value: unknown): readonly string[] {
-  if (value === undefined) return DEFAULT_PROFILE;
-  const names = paramRecord(value)?.representations;
-  if (!Array.isArray(names) || !names.every((name: unknown) => name === 'Body' || name === 'Clearance')) {
-    throw new Error('Invalid ifcx-param 1.0 bake profile');
-  }
-  return names;
 }
 
 function readDefinition(json: string) {
@@ -126,6 +130,7 @@ function* staleOccurrences(
 
     let projection: ReturnType<typeof hashInputs>;
     let profileChanged = false;
+    let profile = DEFAULT_PROFILE;
     try {
       let definition = definitions.get(pin.digest);
       if (!definition) {
@@ -137,8 +142,13 @@ function* staleOccurrences(
       }
       projection = hashInputs(projected.attributes, definition, projected.typedOwn);
       // A project's requested Clearance does not require an envelope on a handle.
-      const requested = representations(profiles.get(node));
-      const effective = definition.clearance && requested.includes('Clearance') ? ['Body', 'Clearance'] : DEFAULT_PROFILE;
+      const requested = profiles.get(node);
+      if (requested?.has('invalid')) throw new Error('Invalid ifcx-param 1.0 bake profile');
+      if (definition.clearance && requested?.has('Body') && requested.has('Clearance')) {
+        throw new CarrierError('profileConflict', path);
+      }
+      if (requested?.size === 1 && requested.has('Clearance')) profile = ['Body', 'Clearance'];
+      const effective = definition.clearance ? profile : DEFAULT_PROFILE;
       const reason = verify(node, stamp, pin.digest, effective);
       profileChanged = reason === 'profile';
       if (projected.unsupported && (projection.inputsHash !== stamp.inputsHash || profileChanged)) {
@@ -158,7 +168,7 @@ function* staleOccurrences(
     if (profileChanged || projection.inputsHash !== stamp.inputsHash) {
       yield {
         node, expressId, stamp, definitionJson, profileChanged, definitionDigest: pin.digest,
-        values: projection.values, profile: profiles.get(node),
+        values: projection.values, profile,
       };
     }
   }
@@ -185,7 +195,7 @@ async function evaluateStale(
         definitionJson,
         definitionDigest,
         valuesJson: jcsCanonicalString(values),
-        profile: representations(profile),
+        profile,
         occurrence: { expressId, node, scene: composed },
       }));
       if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {

@@ -148,7 +148,7 @@ export async function renderPage(session: RenderRecord[], index: number, favorit
   });
 }
 
-export function branchIds(rows: Pick<RenderRecord, 'id' | 'parentId'>[], root: string): Set<string> {
+function childIndex(rows: Pick<RenderRecord, 'id' | 'parentId'>[]) {
   const children = new Map<string, string[]>();
   for (const { id, parentId } of rows) {
     if (!parentId) continue;
@@ -156,6 +156,11 @@ export function branchIds(rows: Pick<RenderRecord, 'id' | 'parentId'>[], root: s
     siblings.push(id);
     children.set(parentId, siblings);
   }
+  return children;
+}
+
+export function branchIds(rows: Pick<RenderRecord, 'id' | 'parentId'>[], root: string): Set<string> {
+  const children = childIndex(rows);
   // Set iteration includes additions and visits each version at most once.
   const branch = new Set([root]);
   for (const id of branch) {
@@ -168,12 +173,35 @@ export type Removal = 'version' | 'branch' | 'all';
 
 // A saved parent can be absent from this tab. Return its link with the committed
 // deletion so the tab applies the same reparenting as the IndexedDB transaction.
-export type RemovalResult = { ids: string[]; parentId?: string };
+export type RemovalResult = { ids: string[]; parentId?: string; clearedParents?: ReadonlyMap<string, string> };
 
-export function afterRemoval(session: RenderRecord[], { ids, parentId }: RemovalResult): RenderRecord[] {
+function clearSaved(session: RenderRecord[], saved: Entry[]): RemovalResult {
+  const deleted = new Set(saved.map(row => row.id));
+  const children = childIndex(saved);
+  const clearedParents = new Map<string, string>();
+  // Start at each surviving version and follow only saved children. Each path
+  // stops at the next survivor, which starts its own path. Disconnected cycles
+  // and missing parents have no surviving ancestor.
+  for (const row of session) {
+    if (deleted.has(row.id)) continue;
+    for (const child of children.get(row.id) ?? []) clearedParents.set(child, row.id);
+  }
+  // Map iteration includes additions. Visit each removed version at most once.
+  for (const [id, ancestor] of clearedParents) {
+    for (const child of children.get(id) ?? []) {
+      if (!clearedParents.has(child)) clearedParents.set(child, ancestor);
+    }
+  }
+  return { ids: [...deleted], clearedParents };
+}
+
+export function afterRemoval(session: RenderRecord[], { ids, parentId, clearedParents }: RemovalResult): RenderRecord[] {
   const deleted = new Set(ids);
-  return session.filter(row => !deleted.has(row.id)).map(row =>
-    row.parentId && deleted.has(row.parentId) ? { ...row, parentId } : row);
+  return session.filter(row => !deleted.has(row.id)).map(row => {
+    if (!row.parentId || !deleted.has(row.parentId)) return row;
+    const ancestor = clearedParents?.get(row.parentId) ?? parentId;
+    return { ...row, parentId: ancestor === row.id ? undefined : ancestor };
+  });
 }
 
 /** Clear removes saved copies and their session entries. Unsaved work survives. */
@@ -183,7 +211,7 @@ export async function removeRenders(session: RenderRecord[], root: string, scope
     const saved: Entry[] = await request(entries.getAll());
     if (scope === 'all') {
       for (const name of stores) tx.objectStore(name).clear();
-      return { ids: saved.map(row => row.id) };
+      return clearSaved(session, saved);
     }
     const rows = combined(session, saved);
     const ids = scope === 'branch' ? branchIds(rows, root) : new Set([root]);

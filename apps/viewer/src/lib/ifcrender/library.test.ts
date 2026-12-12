@@ -65,6 +65,27 @@ it('reparents a session-only child when its saved parent was opened from history
   assert.equal(await readRender('D'), undefined);
 });
 
+it('clearing saved images preserves the nearest unsaved ancestor in each branch (#13352)', async () => {
+  const saved = [render('B', 'A'), render('D', 'B'), render('F', 'C'), render('Y', 'X')];
+  for (const row of saved) await saveRender(row);
+  // B is also in the tab, while D, F and Y exist only in IndexedDB.
+  const session = [render('A'), saved[0], render('C', 'B'), render('E', 'D'), render('G', 'F'), render('X'), render('Z', 'Y')];
+  const remaining = afterRemoval(session, await removeRenders(session, '', 'all'));
+  assert.deepEqual(remaining.map(row => [row.id, row.parentId]), [
+    ['A', undefined], ['C', 'A'], ['E', 'A'], ['G', 'C'], ['X', undefined], ['Z', 'X'],
+  ]);
+  assert.equal((await renderPage([], 0, false)).items.length, 0);
+  const branch = await removeRenders(remaining, 'A', 'branch');
+  assert.deepEqual(afterRemoval(remaining, branch).map(row => row.id), ['X', 'Z']);
+});
+
+it('clearing a saved cycle or a missing ancestor never invents a session parent (#13352)', async () => {
+  for (const row of [render('A', 'B'), render('B', 'A'), render('D', 'absent')]) await saveRender(row);
+  const session = [render('C', 'B'), render('E', 'D')];
+  const remaining = afterRemoval(session, await removeRenders(session, '', 'all'));
+  assert.deepEqual(remaining.map(row => row.parentId), [undefined, undefined]);
+});
+
 it('retains branch reachability across a deleted intermediate version and bounds cycles', async () => {
   for (const row of [render('A'), render('B', 'A'), render('C', 'B')]) await saveRender(row);
   await removeRenders([], 'B', 'version');

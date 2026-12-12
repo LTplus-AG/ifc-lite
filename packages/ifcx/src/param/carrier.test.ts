@@ -1150,3 +1150,49 @@ it('#13344 follows long child aliases without dropping the stored Body', async (
   assert.deepEqual(s.diagnostics, []);
   assert.equal(s.calls(), 0);
 });
+
+it('#13344 unresolved baked placement keeps the owned mesh without dispatch', async () => {
+  for (const mode of ['missing', 'indirect', 'cycle', 'truncated', 'resolved']) {
+    const s = sample();
+    const inherits = { placement: 'template' };
+    const payload = { 'usd::usdgeom::mesh': { faceVertexIndices: mesh.faceVertexIndices, points: mesh.points } };
+    const digest = hash(JSON.stringify({ attributes: payload, inherits }));
+    const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + digest);
+    Object.assign(s.body, { path: id, inherits });
+    s.body.attributes['ifcxparam::baked'].outputDigest = digest;
+    s.occurrence.children = { Body: id };
+    s.stamp.outputDigest.Body = digest;
+    s.nodes[2].attributes![key] = 5;
+    if (mode !== 'missing') s.nodes.push({ path: 'template', inherits: { next: 'ancestor' } });
+    if (mode === 'cycle') s.nodes.push({ path: 'ancestor', inherits: { back: 'template' } });
+    if (mode === 'resolved') s.nodes.push({ path: 'ancestor' });
+    if (mode === 'truncated') {
+      s.nodes.push({ path: 'ancestor', inherits: { next: 'level0' } });
+      for (let i = 0; i < 12; i++)
+        s.nodes.push({ path: 'level' + i, inherits: { next: 'level' + (i + 1) } });
+      s.nodes.push({ path: 'level12', attributes: { 'bsi::ifc::presentation::opacity': 0.5 } });
+    }
+    const buffer = file(s.nodes);
+    for (const model of [await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'placement.ifcx', buffer }], s.options)]) {
+      assert.deepEqual(model.meshes.map(m => Math.max(...m.positions)), [1], mode);
+    }
+    assert.equal(s.calls(), mode === 'resolved' ? 2 : 0, mode);
+    if (mode !== 'resolved') assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]),
+      Array(2).fill(['pending', 'unverified']), mode);
+  }
+});
+
+it('#13344 explicit path segments do not consume the template expansion budget', async () => {
+  const s = sample();
+  s.occurrence.children = { Body: 'loop' + '/next'.repeat(65_537) + '/body' };
+  s.nodes.push({ path: 'loop', children: { next: 'loop', body: path } });
+  const buffer = file(s.nodes);
+  for (const model of [await parseIfcx(buffer, s.options),
+    await parseFederatedIfcx([{ name: 'direct.ifcx', buffer }], s.options)]) {
+    const item = model.meshes.filter(m => m.expressId === model.pathToId.get('item'));
+    assert.deepEqual(item.map(m => Math.max(...m.positions)), [1]);
+  }
+  assert.deepEqual(s.diagnostics, []);
+  assert.equal(s.calls(), 0);
+});

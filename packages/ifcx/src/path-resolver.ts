@@ -266,7 +266,8 @@ function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: stri
       const candidates = [parent];
       let next: string | null = null;
       while (candidates.length) {
-        charge();
+        // The first lookup is bounded by the authored segment count.
+        // Additional candidates were charged when their edges were read.
         const current = yield candidates.pop()!;
         if (!current || seen.has(current)) continue;
         seen.add(current);
@@ -310,6 +311,7 @@ function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: stri
       result = null;
     } else if (cache.has(ref)) result = cache.get(ref)!;
     else {
+      charge();
       active.add(ref);
       frames.push({ path: ref, walk: resolve(ref) });
     }

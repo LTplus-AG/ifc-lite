@@ -409,8 +409,9 @@ When `pathIndex.getStats().hierarchicalTruncated` is true, the cached
 `hierarchicalPaths` lists are incomplete. Use `pathIndex.resolvePath(path)`
 to look up any alias directly, including those outside the cache.
 
-Composition resolves nested aliases iteratively. Each uncached target allows
-65,536 candidate visits and template edge inspections combined. Exceeding
+Composition follows explicit child names iteratively, bounded by the number
+of segments in the input. Each uncached target separately allows 65,536
+template edge inspections and nested alias expansions combined. Exceeding
 that budget raises a `RangeError` with `IFCX path resolution work limit exceeded`
 so callers can distinguish exhaustion from an explicit child removal.
 
@@ -485,6 +486,8 @@ attribute map. If the template
 supplies or masks the mesh, transform, visibility, diffuse color or opacity, the digest
 cannot verify those inherited values. The reader reports pending with
 code `unverified` and keeps the stored geometry without evaluation.
+The same applies to missing or cyclic baked templates, even when the child
+owns its mesh. The missing information could affect placement or visibility.
 A child IfcProduct owns its own geometry. A representation entity remains
 part of its owner's geometry. Stamps without a language still undergo output
 and profile checks. They may also have separate unmarked, unclassified leaf

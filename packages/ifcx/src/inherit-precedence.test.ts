@@ -193,7 +193,8 @@ it('#13344 long names exhaust the path text budget before the edge limit', () =>
 
 it('#13344 exhaustion reports the alias work limit instead of silently masking a child', () => {
   const input = makeFile([{ path: 'item', children: { Body: 'loop' + '/next'.repeat(65_537) } },
-    { path: 'loop', children: { next: 'loop' } }]);
+    { path: 'loop', inherits: { source: 'template' } },
+    { path: 'template', children: { next: 'loop' } }]);
   const stack = createLayerStack();
   stack.addLayer(input, new ArrayBuffer(0), 'limit');
   assert.throws(() => composeIfcx(input), /IFCX path resolution work limit/);

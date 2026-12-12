@@ -214,8 +214,44 @@ function storedTopology(value: unknown): 'empty' | 'faces' | 'invalid' {
 
 const renderedAttributes = [ATTR.MESH, ...PRESENTATION];
 
-export function bakeVerifier() {
-  const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity> & { topology: ReturnType<typeof storedTopology> }>();
+// An absent template can hide placement or visibility even if the mesh is
+// local. Standalone composition creates stubs, federation omits missing nodes.
+function completeBakeTemplates(child: ComposedNode, scene: ReadonlyMap<string, ComposedNode>) {
+  if (!child.inherits) return true;
+  const keys = own.get(child)?.keys;
+  const active = new Set<ComposedNode>();
+  const complete = new Set<ComposedNode>();
+  const stack = [{ node: child, leaving: false }];
+  let remaining = MAX_CARRIER_WORK;
+  while (stack.length) {
+    const { node, leaving } = stack.pop()!;
+    if (leaving) {
+      active.delete(node);
+      complete.add(node);
+      continue;
+    }
+    if (complete.has(node)) continue;
+    if (active.has(node)) return false;
+    active.add(node);
+    stack.push({ node, leaving: true });
+    for (const path of Object.values(node.inherits ?? {})) {
+      if (--remaining < 0) return false;
+      const parent = scene.get(path);
+      if (!parent || missingReferences.has(parent)) return false;
+      // A depth-limited composer can omit a presentation opinion that is
+      // visible on a later-completed ancestor. A local mask still wins.
+      if (renderedAttributes.some(key => !keys?.has(key) && parent.attributes.has(key))) return false;
+      stack.push({ node: parent, leaving: false });
+    }
+  }
+  return true;
+}
+
+export function bakeVerifier(scene: ReadonlyMap<string, ComposedNode>) {
+  const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity> & {
+    topology: ReturnType<typeof storedTopology>;
+    templatesComplete: boolean;
+  }>();
   return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: BakeProfile): BakeCheck => {
     const dependencies = paramRecord(stamp.dependencies);
     // Legacy stamps omitted the language. An explicit unknown version cannot
@@ -246,13 +282,14 @@ export function bakeVerifier() {
         identity = {
           ...bakedIdentity({ attributes, inherits: opinions?.inherits ?? {} }),
           topology: storedTopology(child.attributes.get(ATTR.MESH)),
+          templatesComplete: completeBakeTemplates(child, scene),
         };
         cache.set(child, identity);
       }
       // A template path does not pin the values it contributes to extraction.
       // Check all digests before reporting incomplete verification.
       const keys = own.get(child)?.keys;
-      if (inheritedRenderMasks.has(child)
+      if (!identity.templatesComplete || inheritedRenderMasks.has(child)
           || (child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key)))) {
         inheritedOutput = true;
       }

@@ -224,8 +224,63 @@ export class PathIndex {
   }
 }
 
+interface ChildSource {
+  children: Record<string, string | null>;
+  inherits: Record<string, string | null>;
+}
+
+// Resolve before composition mutates the merged nodes. A local child (including
+// a null mask) wins, then the last-listed template with an opinion on the name.
+export function resolveInheritedPaths(nodes: ReadonlyMap<string, ChildSource>) {
+  const cache = new Map<string, string | null>();
+  const updates: Array<[ChildSource, string, string]> = [];
+  for (const node of nodes.values()) {
+    for (const [edge, target] of Object.entries(node.inherits)) {
+      if (typeof target !== 'string' || !target.includes('/') || nodes.has(target)) continue;
+      if (!cache.has(target)) cache.set(target, inheritedTarget(nodes, target));
+      const id = cache.get(target);
+      if (id) updates.push([node, edge, id]);
+    }
+  }
+  for (const [node, edge, id] of updates) node.inherits[edge] = id;
+}
+
+function inheritedTarget(nodes: ReadonlyMap<string, ChildSource>, target: string) {
+  let remaining = 65_536;
+  function resolve(path: string, depth: number): string | null {
+    if (nodes.has(path) || !path.includes('/')) return path;
+    // Only nested hierarchical references recurse. Bound those separately
+    // from the iterative template walk and fail closed on exhaustion.
+    if (depth > 64) {
+      remaining = -1;
+      return null;
+    }
+    return walkChildPath(path, (parent, name) => {
+      const seen = new Set<string>();
+      const stack = [parent];
+      while (stack.length && --remaining >= 0) {
+        const current = stack.pop()!;
+        if (seen.has(current)) continue;
+        seen.add(current);
+        const source = nodes.get(current);
+        if (!source) continue;
+        if (Object.hasOwn(source.children, name)) return source.children[name];
+        for (const ref of Object.values(source.inherits)) {
+          if (--remaining < 0) return null;
+          if (typeof ref !== 'string') continue;
+          const id = resolve(ref, depth + 1);
+          if (id) stack.push(id);
+        }
+      }
+      return null;
+    });
+  }
+  const id = resolve(target, 0);
+  return remaining < 0 ? null : id;
+}
+
 // Follow only the authored segments. This bounds the walk even for cyclic child graphs.
-export function walkChildPath(path: string, child: (parent: string, name: string) => string | null | undefined) {
+function walkChildPath(path: string, child: (parent: string, name: string) => string | null | undefined) {
   const { root, segments } = parsePath(path);
   if (!segments.length) return null;
   let current = root;

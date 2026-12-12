@@ -9,8 +9,8 @@
 
 import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
-import { rememberOwn, missingReferences } from './param/carrier.js';
-import { walkChildPath } from './path-resolver.js';
+import { rememberOwn, transferOwn, missingReferences } from './param/carrier.js';
+import { resolveInheritedPaths } from './path-resolver.js';
 import { inheritsField } from './definitions.js';
 
 interface PreComposedNode {
@@ -43,8 +43,12 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
   // Phase 2: Flatten to pre-composition nodes
   const preComposed = new Map<string, PreComposedNode>();
   for (const [path, nodes] of nodesByPath) {
-    preComposed.set(path, flattenNodes(path, nodes));
+    const pre = flattenNodes(path, nodes);
+    rememberOwn(pre, pre);
+    preComposed.set(path, pre);
   }
+
+  resolveInheritedPaths(preComposed);
 
   // Phase 3: Resolve inherits and build tree
   const composed = new Map<string, ComposedNode>();
@@ -139,14 +143,7 @@ function composeNode(
     return node;
   }
 
-  // Resolve traversal targets while keeping the authored edges for the bake digest.
-  const links = inheritsField(pre.inherits, target => {
-    if (typeof target !== 'string' || preComposed.has(target) || !target.includes('/')) return target;
-    return walkChildPath(target, (parent, name) => {
-      const children = preComposed.get(parent)?.children;
-      return children && Object.hasOwn(children, name) ? children[name] : undefined;
-    });
-  });
+  const links = inheritsField(pre.inherits);
   for (const inheritPath of Object.values(links.inherits ?? {})) {
     if (inheritPath) {
       const inherited = composeNode(inheritPath, preComposed, composed, new Set(visited));
@@ -183,7 +180,7 @@ function composeNode(
     }
   }
 
-  rememberOwn(node, pre);
+  transferOwn(pre, node);
   Object.assign(node, links);
 
   composed.set(path, node);

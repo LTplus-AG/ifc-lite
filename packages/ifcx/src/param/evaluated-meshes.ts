@@ -55,9 +55,9 @@ function isMesh(value: unknown): value is EvaluationMesh {
   if (!(positions instanceof Float64Array)) return false;
   const vertexCount = positions.length / 3;
   return typeof mesh?.name === 'string' && mesh.name.length > 0 && !mesh.name.includes('/')
-    && positions.length % 3 === 0
+    && vertexCount >= 3 && positions.length % 3 === 0
     && positions.every(Number.isFinite)
-    && indices instanceof Uint32Array && indices.length % 3 === 0
+    && indices instanceof Uint32Array && indices.length >= 3 && indices.length % 3 === 0
     && indices.every(index => index < vertexCount)
     && (mesh.invisible === undefined || typeof mesh.invisible === 'boolean');
 }

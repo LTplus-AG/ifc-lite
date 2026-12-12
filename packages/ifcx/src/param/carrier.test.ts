@@ -819,3 +819,52 @@ it('#13344 a Body-only refresh without records may omit conditional but not requ
     assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), conditional ? [] : Array(2).fill(['failed', 'profile']));
   }
 });
+
+it('#13344 an empty named envelope cannot replace the stored Body during profile refresh', async () => {
+  for (const noPoints of [true, false]) {
+    const s = sample();
+    s.profile.representations.push('Clearance');
+    const positions = new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]);
+    s.options.evaluator = { evaluate: async () => ({
+      status: 'ok', sourceHash: hash('changed'), records: {},
+      meshes: [
+        { name: 'Body', positions, indices: new Uint32Array([0, 1, 2]) },
+        { name: 'Clearance.service', positions: noPoints ? new Float64Array(0) : positions, indices: new Uint32Array(0) },
+      ],
+    }) };
+    const buffer = file(s.nodes);
+    for (const model of [await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'empty.ifcx', buffer }], s.options)]) {
+      assert.equal(model.meshes.length, 1);
+      assert.equal(Math.max(...model.meshes[0].positions), 1);
+    }
+    assert.deepEqual(s.diagnostics.map(d => d.status), ['failed', 'failed']);
+  }
+});
+
+it('#13344 hierarchical type paths follow inherited children and respect stronger opinions', async () => {
+  for (const mode of ['inherited', 'masked', 'own']) {
+    const s = sample();
+    s.nodes[2].attributes![key] = 5;
+    s.occurrence.inherits = { blockType: 'root/t' };
+    s.nodes.push(
+      { path: 'root', inherits: { first: 'weak', last: 'group/template' },
+        children: mode === 'inherited' ? {} : { t: mode === 'masked' ? null : 'other' } },
+      { path: 'weak', children: { t: 'other' } },
+      { path: 'group', children: { template: 'template' } },
+      { path: 'template', inherits: { parent: 'strong', loop: 'template' } },
+      { path: 'strong', children: { t: 'type' } },
+      { path: 'other', attributes: { [ref]: pin, [key]: 6 } },
+    );
+    const requests: string[] = [];
+    s.options.evaluator = { evaluate: async request => {
+      requests.push(request.valuesJson);
+      return { status: 'pending', message: 'requested' };
+    } };
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, s.options);
+    await parseFederatedIfcx([{ name: 'template.ifcx', buffer }], s.options);
+    assert.deepEqual(requests, mode === 'masked' ? [] : Array(2).fill(mode === 'own' ? '{"n":6}' : '{"n":5}'));
+    if (mode === 'masked') assert.deepEqual(s.diagnostics.map(d => d.code), ['invalidTypeEdge', 'invalidTypeEdge']);
+  }
+});

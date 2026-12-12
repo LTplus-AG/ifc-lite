@@ -151,8 +151,7 @@ export function typeAssociations(composed: ReadonlyMap<string, ComposedNode>): {
  */
 export function inheritsField(
   refs: Readonly<Record<string, string | null>> | undefined,
-  resolve: (path: string) => string | null | undefined,
 ): { inherits?: Record<string, string> } {
   const entries = Object.entries(refs ?? {}).filter((entry): entry is [string, string] => !!entry[1]);
-  return entries.length === 0 ? {} : { inherits: Object.fromEntries(entries.map(([edge, path]) => [edge, resolve(path) ?? path])) };
+  return entries.length === 0 ? {} : { inherits: Object.fromEntries(entries) };
 }

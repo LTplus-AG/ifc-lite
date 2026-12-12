@@ -991,7 +991,7 @@ test('#13321 the mirror and stale-base audit require exported outputs and direct
   }
   for (const workflow of [base, mixed.replace('    outputs:', "    outputs:\n      lane: 'true'")]) {
     assert.equal(mirror(workflow), null);
-    assert.deepEqual(readFilterGlobs(workflow).perfGlobs, ['rust/**']);
+    assert.deepEqual(readFilterGlobs(workflow).perfGlobs, ['**']);
   }
 });
 
@@ -1160,4 +1160,49 @@ test('#13321 a PR merge ref cannot satisfy a branch-only prerequisite', async ()
     });
     assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']) === null, op === '!=');
   }
+});
+
+test('#13321 implicit success rules out a failed prerequisite', async () => {
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const front = "needs.changes.outputs.frontend == 'true'";
+  for (const [condition, expected] of [
+    ["needs.build.result == 'failure'", 1], ["needs.build.result == 'success'", 0],
+    ["always() && needs.build.result == 'failure'", 0],
+  ]) {
+    const workflow = gatedBuild(front, condition + ' && ' + front);
+    withTree({ workflow }, root => assert.equal(run(root).status, expected));
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']) === null, expected === 0);
+  }
+});
+
+test('#13321 other PR workflows must run their prerequisites', () => {
+  for (const enabled of [true, false]) withTree({ steps: DEFAULT_STEPS.split('\n')[1] }, root => {
+    writeFileSync(join(root, '.github/workflows/other.yml'), `on:
+  pull_request:
+    branches: [main]
+jobs:
+  build:
+    if: ${enabled}
+    runs-on: ubuntu-latest
+  gate:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: node scripts/gate.mjs
+`);
+    const result = run(root);
+    assert.equal(result.status, enabled ? 0 : 1, result.out);
+    if (!enabled) assert.match(result.out, /scripts\/gate.mjs/);
+  });
+});
+
+test('#13321 stale-base treats an always-enabled measurement as relevant to docs', async () => {
+  const { readFilterGlobs } = await import('./ci-base-stale.mjs');
+  const { prRelevance } = await import('./lib/base-stale.mjs');
+  const live = WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace('  gated:', '  perf-ratchet:')
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  const fixed = live.replace(/frontend: [^,]+,/, "frontend: 'true',");
+  assert.equal(prRelevance(['docs/a.md'], readFilterGlobs(live)).perf, false);
+  assert.equal(prRelevance(['docs/a.md'], readFilterGlobs(fixed)).perf, true);
 });

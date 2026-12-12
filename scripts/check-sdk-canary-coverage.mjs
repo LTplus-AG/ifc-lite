@@ -269,7 +269,7 @@ function main() {
     fail(`${WORKFLOW}:${JOB}'s if: must be a flat && chain of simple comparisons with exactly one filter term, \`needs.changes.outputs.<filter> == 'true'\`; got: ${cond}`);
   }
   const gating = [gate[1].slice('needs.changes.outputs.'.length)];
-  const paths = filters.get(gating[0]);
+  const paths = prOutput(jobs.changes.outputs[gating[0]]) === 'true' ? ['**'] : filters.get(gating[0]);
 
   // The mechanical diff: the filter must match files in every closure package.
   const violations = members.filter(({ rel }) => !coversSubtree(rel, paths));

@@ -31,8 +31,8 @@
  * WHAT THIS DOES. For every workflow under `.github/workflows`, it derives
  *   (a) which `node scripts/...` gates each job runs,
  *   (b) the globs that can trigger that job -- the workflow's own
- *       `on.pull_request.paths`, or, for `test.yml`, the union of the
- *       `changes` filters its `if:` names, and
+ *       `on.pull_request.paths`, or, for `test.yml`, the conditions on `changes` outputs,
+ *       subject to required upstream jobs in every workflow, and
  *   (c) the repo paths each gate script READS, read out of the gate's own
  *       source (path literals and `join(ROOT, ...)` chains that resolve to
  *       something real).
@@ -203,12 +203,11 @@ for (const file of workflowFiles) {
     if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
     if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
     jobs = splitJobs(text);
-    if (rel === FILTER_WORKFLOW) {
-      const blockers = jobBlockers(jobs, parse(text).jobs, filters, gatingFilters);
-      for (const job of jobs) {
-        const blocked = blockers(job.id);
-        if (blocked) job.reaches = path => !blocked(name => matchesAny(path, filters.get(name)));
-      }
+    const localFilters = rel === FILTER_WORKFLOW ? filters : new Map();
+    const blockers = jobBlockers(jobs, parse(text).jobs, localFilters, gatingFilters);
+    for (const job of jobs) {
+      const blocked = blockers(job.id);
+      if (blocked) job.reaches = path => !blocked(name => matchesAny(path, localFilters.get(name)));
     }
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
@@ -222,11 +221,8 @@ for (const file of workflowFiles) {
   jobCount += jobs.length;
 
   for (const job of jobs) {
-    if (job.reaches && prPaths !== null) {
-      console.error(`❌ check-ci-path-coverage: ${rel} has BOTH on.pull_request.paths and a changes-filter job gate; this check cannot intersect them safely.`);
-      process.exit(1);
-    }
-    const reaches = job.reaches ?? (prPaths === null ? null : path => matchesAny(path, prPaths));
+    const reaches = prPaths === null ? job.reaches ?? null
+      : path => matchesAny(path, prPaths) && (!job.reaches || job.reaches(path));
 
     // Only this literal printf/sort wrapper preserves its arguments as filenames (a shard runner picks a subset).
     const commands = job.text.replace(/\\\r?\n/g, ' ').replace(

@@ -293,7 +293,8 @@ export function ordinaryPrControl(name, value) {
 
 // Compile once per job. CI coverage supplies one input at a time, whereas
 // the local mirror tests the entire diff against each named filter.
-function pathPredicate(expression, filters, outputs) {
+export function pathPredicate(expression, filters, outputs) {
+  const implicitSuccess = !/\b(?:always|success|failure|cancelled)\s*\(/i.test(expression.replace(/'(?:[^']|'')*'/g, ''));
   function compile(raw) {
     const text = ungroup(raw);
     for (const operator of ['||', '&&']) {
@@ -305,6 +306,8 @@ function pathPredicate(expression, filters, outputs) {
         ? match => tests.some(test => test(match))
         : match => tests.every(test => test(match));
     }
+    const result = text.match(/^needs\s*\.\s*[\w-]+\s*\.\s*result\s*(==|!=)\s*'([^']+)'$/i);
+    if (implicitSuccess && result) return () => (result[2].toLowerCase() === 'success') === (result[1] === '==');
     const constant = armValue(text, outputs) ?? booleanOnPR(text);
     if (constant !== undefined) return () => constant;
     const term = text.match(/^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'true'$/i);

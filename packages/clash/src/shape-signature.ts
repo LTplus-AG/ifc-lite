@@ -10,7 +10,8 @@
  * ~400-line module limit; not part of the public package surface.
  */
 
-import { enclosedVolume, type MatchedShell } from './shell-volumes.js';
+import { matchSeams } from './shell-seams.js';
+import { enclosedVolume, planarSheetTerm, type MatchedShell } from './shell-volumes.js';
 import type { ClashElement } from './types.js';
 
 /**
@@ -36,12 +37,16 @@ const SHAPE_REL_TOL = 0.05;
 export interface ShapeSignature {
   area: number;
   volume: number;
+  /** Independent input magnitudes for unresolved boundaries. */
+  openTerm?: number;
+  /** Present even for a doubled sheet through the origin. */
+  sheetTerm?: number;
 }
 
 /**
  * Fingerprint an occurrence using world-space surface integrals. Replacing
  * a planar face with finer triangles preserves both integrals. Multipart
- * joins require matching edges across the seam, even after subdivision.
+ * joins require exactly matching spans, including collinear subdivisions.
  *
  * Volume uses the signed integral Σ v0 · (v1 × v2) / 6. Its magnitude
  * measures enclosed volume for a closed, consistently wound surface. For
@@ -49,7 +54,7 @@ export interface ShapeSignature {
  * change the result. Two single meshes keep their whole-surface integrals.
  * If either side has multiple inputs, both sides resolve connected shells.
  *
- * Linear except for containment among matched shells (see `enclosedVolume`).
+ * Linear except for residual seam sorting and shell containment.
  * Only measured at the exact-duplicate gate, at most once per occurrence
  * and mode per scan (see `shapesMatch` in `duplicates.ts`).
  */
@@ -74,7 +79,7 @@ export function shapeSignature(
     // is known, since it may enclose or form a cavity in another group.
     pieces.push({ part, boundary, signed: measured.signed });
   }
-  return { area, volume: joinedVolume(pieces) };
+  return { area, ...joinedVolume(pieces) };
 }
 
 interface BoundaryPiece {
@@ -83,23 +88,14 @@ interface BoundaryPiece {
   signed: number;
 }
 
-// Combine signed contributions only when a connected set of inputs closes
-// edge for edge. Unrelated sheets and unmatched subdivisions (T-junctions)
-// retain per-input magnitudes. This first walk uses each residual edge once
-// to identify candidates for the more precise triangle connectivity check.
-function joinedVolume(pieces: BoundaryPiece[]): number {
-  const owners = new Map<string, number[]>();
-  for (const [i, piece] of pieces.entries()) {
-    for (const edge of piece.boundary.keys()) {
-      const list = owners.get(edge);
-      if (list) list.push(i);
-      else owners.set(edge, [i]);
-    }
-  }
-
-  let volume = 0;
+// Preflight the residual seams before the exact triangle pass. A valid
+// subdivision can connect triangles within one input or across inputs.
+function joinedVolume(pieces: BoundaryPiece[]) {
+  const { adjacent, open, subdivisions } = matchSeams(pieces.map(piece => piece.boundary));
+  let openTerm = 0;
   const shells: MatchedShell[] = [];
-  let sheets = 0n;
+  let sheets: bigint | undefined;
+  let unresolved = 0n;
   const seen = new Uint8Array(pieces.length);
   for (let start = 0; start < pieces.length; start++) {
     if (seen[start]) continue;
@@ -113,44 +109,42 @@ function joinedVolume(pieces: BoundaryPiece[]): number {
       const piece = pieces[i];
       group.push(piece);
       separate += Math.abs(piece.signed);
-      for (const [edge, direction] of piece.boundary) {
-        const adjacent = owners.get(edge)!;
-        if (adjacent.length !== 2 || Math.abs(direction) !== 1) {
-          closed = false;
-          continue;
-        }
-        const other = adjacent[0] === i ? adjacent[1] : adjacent[0];
-        if (pieces[other].boundary.get(edge) !== -direction) {
-          closed = false;
-          continue;
-        }
+      if (open[i]) closed = false;
+      for (const other of adjacent[i]) {
         if (!seen[other]) {
           seen[other] = 1;
           stack.push(other);
         }
       }
     }
-    const joined = closed ? matchedShells(group) : null;
-    if (joined === 'invalid') return Number.NaN;
-    if (!joined) volume += separate;
+    const joined = closed ? matchedShells(group, subdivisions) : null;
+    if (joined === 'invalid') return { volume: Number.NaN };
+    if (!joined) openTerm += separate;
     else {
-      sheets += joined.sheets;
+      unresolved += joined.unresolved;
+      if (joined.sheets !== undefined) sheets = (sheets ?? 0n) + joined.sheets;
       for (const shell of joined.shells) shells.push(shell);
     }
   }
-  return volume + Number(sheets + enclosedVolume(shells)) / (6 * 2 ** (3 * 149));
+  const scale = 6 * 2 ** (3 * 149);
+  return {
+    volume: Number(enclosedVolume(shells)) / scale,
+    openTerm: openTerm + Number(unresolved) / scale,
+    sheetTerm: sheets === undefined ? undefined : Number(sheets) / scale,
+  };
 }
 
 // An input can supply faces to multiple disjoint shells. Only shared edges
 // connect triangles. Pair interior edges within their own input so coincident
 // sheets can have the same triangulation without sharing interior edges.
-function matchedShells(group: BoundaryPiece[]) {
+function matchedShells(group: BoundaryPiece[], subdivisions: Map<string, string[]>) {
   const count = group.reduce((n, { part }) => n + Math.floor(part.indices.length / 3), 0);
   const neighbours = new Int32Array(3 * count).fill(-1);
   const inputs = new Uint32Array(count);
   const positions = new Float32Array(9 * count);
   const terms: bigint[] = [];
   const seams = new Map<string, number>();
+  const overfull = new Map<number, number[]>();
   const v = new Array<number>(9);
   const vertices = new Array<string>(3);
   const coords = new Array<bigint>(9);
@@ -173,9 +167,17 @@ function matchedShells(group: BoundaryPiece[]) {
         if (other === undefined) {
           edges.set(key, slot);
         } else {
-          if (neighbours[other] !== -1) return null; // ambiguous edge
-          neighbours[other] = triangle;
-          neighbours[slot] = Math.floor(other / 3);
+          const first = Math.floor(other / 3);
+          if (neighbours[other] === -1) neighbours[other] = triangle;
+          else {
+            // Four incidences on a packed doubled sheet's interior diagonal.
+            // Link to one representative, then require a planar zero component.
+            if (edges === seams) return null;
+            const extra = overfull.get(first);
+            if (extra) extra.push(triangle);
+            else overfull.set(first, [triangle]);
+          }
+          neighbours[slot] = first;
         }
       }
       // Every finite f32 world coordinate is an integer multiple of 2^-149.
@@ -185,44 +187,77 @@ function matchedShells(group: BoundaryPiece[]) {
     }
   }
 
-  return collectShells(neighbours, inputs, terms, positions);
+  // A long edge can border many short edges. Keep every neighbour for
+  // those slots, leaving the ordinary one-to-one adjacency array compact.
+  const splitSlots = new Map<number, number[]>();
+  for (const [key, slot] of seams) {
+    const peers = subdivisions.get(key);
+    if (!peers) continue;
+    if (neighbours[slot] !== -1) return null;
+    const triangles: number[] = [];
+    for (const peer of peers) {
+      const other = seams.get(peer);
+      if (other === undefined) return null;
+      triangles.push(Math.floor(other / 3));
+    }
+    splitSlots.set(slot, triangles);
+  }
+  return collectShells(neighbours, splitSlots, overfull, inputs, terms, positions);
 }
 
 // Keep winding until we know which components enclose other components.
-function collectShells(neighbours: Int32Array, inputs: Uint32Array, terms: bigint[], positions: Float32Array) {
+function collectShells(
+  neighbours: Int32Array, splitSlots: Map<number, number[]>, overfull: Map<number, number[]>,
+  inputs: Uint32Array, terms: bigint[], positions: Float32Array,
+) {
   const shells: MatchedShell[] = [];
-  let sheets = 0n;
+  let sheets: bigint | undefined;
+  let unresolved = 0n;
   const seen = new Uint8Array(terms.length);
   for (let start = 0; start < terms.length; start++) {
     if (seen[start]) continue;
     const stack = [start];
     seen[start] = 1;
+    const visit = (other: number) => {
+      if (seen[other]) return;
+      seen[other] = 1;
+      stack.push(other);
+    };
     const triangles: number[] = [];
+    let ambiguous = false;
     let sum = 0n;
     const byInput = new Map<number, bigint>();
     while (stack.length) {
       const t = stack.pop()!;
       triangles.push(t);
+      const extra = overfull.get(t);
+      if (extra) {
+        ambiguous = true;
+        for (const peer of extra) visit(peer);
+      }
       sum += terms[t];
       byInput.set(inputs[t], (byInput.get(inputs[t]) ?? 0n) + terms[t]);
       for (let side = 0; side < 3; side++) {
-        const other = neighbours[3 * t + side];
-        if (other === -1) return null;
-        if (!seen[other]) {
-          seen[other] = 1;
-          stack.push(other);
+        const slot = 3 * t + side;
+        const other = neighbours[slot];
+        if (other !== -1) visit(other);
+        else {
+          const peers = splitSlots.get(slot);
+          if (!peers) return null;
+          for (const peer of peers) visit(peer);
         }
       }
     }
-    // Doubled sheets cancel exactly. Keep their independent magnitudes
-    // without imposing a minimum volume on even the thinnest solid.
-    if (sum === 0n) {
-      for (const value of byInput.values()) sheets += value < 0n ? -value : value;
+    const sheet = sum === 0n ? planarSheetTerm(positions, terms, triangles) : null;
+    if (sheet !== null) sheets = (sheets ?? 0n) + sheet;
+    else if (ambiguous) return null;
+    else if (sum === 0n) {
+      for (const value of byInput.values()) unresolved += value < 0n ? -value : value;
     } else {
       shells.push({ signed: sum, positions, triangles });
     }
   }
-  return { sheets, shells };
+  return { sheets, shells, unresolved };
 }
 
 function vertexKey(v: number[], offset: number): string {
@@ -322,6 +357,13 @@ function relClose(x: number, y: number): boolean {
  *  surface (no triangles, or geometry the caller did not supply) carries no
  *  evidence either way, so it is never promoted to "exact". */
 export function sameShape(a: ShapeSignature, b: ShapeSignature): boolean {
-  if (a.area <= 0 || b.area <= 0) return false;
-  return relClose(a.area, b.area) && relClose(a.volume, b.volume);
+  if (a.area <= 0 || b.area <= 0 || !relClose(a.area, b.area)) return false;
+  const x = a.openTerm ?? 0;
+  const y = b.openTerm ?? 0;
+  if (a.sheetTerm === undefined && b.sheetTerm === undefined) return relClose(a.volume + x, b.volume + y);
+  // Only a comparison with unresolved inputs needs a sheet's world-frame
+  // term. Two confirmed sheets agree on zero enclosed volume at any origin.
+  if (!relClose(a.volume, b.volume)) return false;
+  if (a.sheetTerm !== undefined && b.sheetTerm !== undefined) return relClose(x, y);
+  return relClose(x + (a.sheetTerm ?? 0), y + (b.sheetTerm ?? 0));
 }

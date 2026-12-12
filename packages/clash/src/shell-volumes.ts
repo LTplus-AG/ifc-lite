@@ -21,6 +21,35 @@ function magnitude(value: bigint): bigint {
   return value < 0n ? -value : value;
 }
 
+// Only called for an edge-balanced component whose exact determinant sum
+// is zero. Test its plane on the same f32 integer lattice. For a doubled
+// planar sheet, the absolute terms are additive across retriangulation.
+// This is an origin-dependent comparison with open sheets, never solid volume.
+export function planarSheetTerm(positions: Float32Array, terms: bigint[], triangles: number[]): bigint | null {
+  const coord = (i: number) => BigInt(positions[i] * 2 ** 149);
+  const first = triangles[0];
+  const a = first * 9;
+  const ux = coord(a + 3) - coord(a);
+  const uy = coord(a + 4) - coord(a + 1);
+  const uz = coord(a + 5) - coord(a + 2);
+  const vx = coord(a + 6) - coord(a);
+  const vy = coord(a + 7) - coord(a + 1);
+  const vz = coord(a + 8) - coord(a + 2);
+  const nx = uy * vz - uz * vy;
+  const ny = uz * vx - ux * vz;
+  const nz = ux * vy - uy * vx;
+  if (nx === 0n && ny === 0n && nz === 0n) return null;
+
+  let term = 0n;
+  for (const t of triangles) {
+    for (let i = t * 9; i < t * 9 + 9; i += 3) {
+      if (nx * coord(i) + ny * coord(i + 1) + nz * coord(i + 2) !== terms[first]) return null;
+    }
+    term += magnitude(terms[t]);
+  }
+  return term;
+}
+
 // Choose the same two surface probes regardless of part or triangle order.
 function precedes(a: Vec3, b: Vec3): boolean {
   return a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && a[2] < b[2])));

@@ -1233,17 +1233,119 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     expect(findDuplicates([malformed, whole]).clashes).toMatchObject(expected);
   });
 
+  // Split the top face's front edge only. Its neighbour still spans the full edge.
+  function subdivideTop(mesh: Geom, n: number): Geom {
+    const [a, b, c] = mesh.indices.slice(-6);
+    const positions = Array.from(mesh.positions);
+    const indices = Array.from(mesh.indices.slice(0, -6));
+    let last = a;
+    for (let i = 1; i < n; i++) {
+      const next = positions.length / 3;
+      for (let k = 0; k < 3; k++) {
+        const start = positions[3 * a + k];
+        positions.push(start + (positions[3 * b + k] - start) * i / n);
+      }
+      indices.push(last, next, c);
+      last = next;
+    }
+    indices.push(last, b, c, ...mesh.indices.slice(-3));
+    return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
+  }
+
   it('keeps disjoint cubes with a T-junction independent when one is reversed (#13322)', () => {
     const cube = (x: number) => {
       const mesh = box('original', [x + 0.5, 0.5, 0.5], 0.5, 12);
-      // Split the top face's front edge only. Its neighbour still spans the full edge.
-      const [a, b, c] = mesh.indices.slice(-6);
-      const mid = mesh.positions.length / 3;
-      mesh.positions = Float32Array.of(...mesh.positions, x + 0.5, 0, 1);
-      mesh.indices = Uint32Array.of(...mesh.indices.slice(0, -6), a, mid, c, mid, b, c, ...mesh.indices.slice(-3));
-      return mesh;
+      return { ...mesh, ...subdivideTop(mesh, 2) };
     };
     expectIndependentWinding(cube(10), cube(13));
+  });
+
+  function checkOrders(a: ClashElement[], b: ClashElement[], severity: 'major' | 'minor') {
+    const hits = findDuplicates([...a, ...b]).clashes;
+    expect(hits).toMatchObject([{ severity }]);
+    expect(findDuplicates([...b, ...a]).clashes).toMatchObject([{ id: hits[0].id, severity }]);
+  }
+
+  it.each([0, 10, 9.5])('joins subdivided seams inside packed mixed-winding solids at x=%s (#13322)', base => {
+    // The oblique edge crosses x=10, where lexical and geometric ordering differ.
+    const oblique = base === 9.5;
+    const make = (mask: number, split = -1, damage = false) => {
+      const cubes = [0, 3, 6, 9].map((dx, i) => {
+        const x = base + dx;
+        let g = boxMesh([x, 0, 0], [x + 1, 1, 1]);
+        if (i === split) {
+          const top = g.indices.length - 6;
+          g = subdivideTop(g, oblique ? 4 : 2);
+          if (damage) g.indices.subarray(top).reverse();
+        }
+        if (oblique) {
+          for (let j = 2; j < g.positions.length; j += 3) g.positions[j] += g.positions[j - 2] / 4;
+        }
+        if (mask & (1 << i)) g.indices.reverse();
+        return g;
+      });
+      const ref = nextRef++;
+      return [cubes.slice(0, 3), cubes.slice(3)].map(parts => packedBoxes(String(ref), ref, parts));
+    };
+    for (let mask = 0; mask < 8; mask++) {
+      const original = make(mask);
+      for (let split = 0; split < 3; split++) checkOrders(original, make(mask, split), 'major');
+    }
+    checkOrders(make(0), make(0, 0, true), 'minor');
+  });
+
+  it('retains cavity winding through a subdivided seam (#13322)', () => {
+    const outer = boxMesh([-1, -1, -1], [1, 1, 1]);
+    const inner = boxMesh([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]);
+    const split = subdivideTop(inner, 4);
+    inner.indices.reverse();
+    const whole = packedBoxes('whole', nextRef++, [outer, inner]);
+    const ref = nextRef++;
+    const parts = [outer, split].map(g => packedBoxes('copy', ref, [g]));
+    checkOrders([whole], parts, 'minor');
+    parts[1].indices.reverse();
+    checkOrders([whole], parts, 'major');
+  });
+
+  it.each([0, 1, -2])('matches packed and separate doubled sheets at z=%i (#13322)', z => {
+    const positions = Float32Array.of(0, 0, z, 1, 0, z, 1, 1, z, 0, 1, z, 0.125, 0.25, z);
+    const triangle = { positions: positions.slice(0, 9), indices: Uint32Array.of(0, 1, 2) };
+    const square = { positions: positions.slice(0, 12), indices: Uint32Array.of(0, 1, 2, 0, 2, 3) };
+    const fan = { positions, indices: Uint32Array.of(0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4) };
+    const reverse = (g: Geom) => ({ ...g, indices: g.indices.slice().reverse() });
+    const compare = (a: Geom, b: Geom, extra: Geom[] = []) => {
+      const packed = packedBoxes('whole', nextRef++, [a, reverse(a), ...extra]);
+      const ref = nextRef++;
+      const parts = [[b, ...extra], [reverse(b)]].map(group => packedBoxes('copy', ref, group));
+      checkOrders([packed], parts, 'major');
+    };
+    for (const sheet of [triangle, square, fan]) compare(sheet, sheet);
+    compare(triangle, triangle, [boxMesh([4, 0, 0], [5, 1, 1])]);
+    for (const g of [square, fan]) {
+      for (let i = 2; i < g.positions.length; i += 3) g.positions[i] += g.positions[i - 2];
+    }
+    compare(square, fan);
+  });
+
+  it.each([0, 1])('compares confirmed sheets independently of the origin at z=x+%i (#13322)', z => {
+    const parts = (offset: number) => {
+      const ref = nextRef++;
+      const positions = Float32Array.of(0, 0, offset, 1, 0, offset + 1, 0, 1, offset);
+      return [[0, 1, 2], [2, 1, 0]].map(face =>
+        packedBoxes(String(ref), ref, [{ positions, indices: Uint32Array.from(face) }]));
+    };
+    checkOrders(parts(z), parts(z + 2 ** -12), 'major');
+  });
+
+  it('keeps doubled midplanes separate from enclosed volume (#13322)', () => {
+    const mid = midPlanesMesh([0, 0, 0], [1, 1, 1]);
+    const ref = nextRef++;
+    const sides = [0, 1].map(side => packedBoxes('sides', ref, [{
+      ...mid, indices: mid.indices.filter((_, i) => Math.floor(i / 6) % 2 === side),
+    }]));
+    // Area 6 and absolute determinant terms 1, but no enclosed solid.
+    checkOrders([packedBoxes('cube', nextRef++, [boxMesh([0, 0, 0], [1, 1, 1])])], sides, 'minor');
+    checkOrders([packedBoxes('packed', nextRef++, [mid])], sides, 'major');
   });
 
   it('labels an exact duplicate major even when a mismatched submesh pair is swept first', () => {

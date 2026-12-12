@@ -19,16 +19,16 @@ const DOCUMENT_NAME = /^definition:([0-9a-f]{64})$/;
 const DIGEST = /^sha256-[0-9a-f]{64}$/;
 
 type Profile = 'Body' | 'Clearance' | 'invalid';
-function projectProfile(value: unknown): Profile {
-  if (value === undefined) return 'Body';
-  const names = paramRecord(value)?.representations;
-  if (!Array.isArray(names) || !names.every(name => name === 'Body' || name === 'Clearance')) return 'invalid';
-  return names.includes('Clearance') ? 'Clearance' : 'Body';
+const WITH_CLEARANCE = ['Body', 'Clearance'];
+function projectProfile(value: unknown): [Profile, string[]] {
+  const names = value === undefined ? DEFAULT_PROFILE : paramRecord(value)?.representations;
+  if (!Array.isArray(names) || !names.every(name => name === 'Body' || name === 'Clearance')) return ['invalid', []];
+  return [names.includes('Clearance') ? 'Clearance' : 'Body', names];
 }
 
 function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
   const documents = new Map<string, string>();
-  const profiles = new Map<ComposedNode, Set<Profile>>();
+  const profiles = new Map<ComposedNode, Map<Profile, string[] | null>>();
   const projects: ComposedNode[] = [];
   for (const node of composed.values()) {
     if (paramRecord(node.attributes.get(ATTR.CLASS))?.code !== 'IfcProject') continue;
@@ -44,20 +44,29 @@ function projectContext(composed: ReadonlyMap<string, ComposedNode>) {
       }
     }
   }
-  // Propagate each distinct request at most once per node, even across cycles.
-  // A nested project begins a new profile scope.
+  // Keep the authored request for dispatch. When projects share a node,
+  // propagate at most one original and one merged request per profile kind.
   const roots = new Set(projects);
-  const queue: [ComposedNode, Profile][] = [];
-  function add(node: ComposedNode, profile: Profile) {
-    const seen = profiles.get(node) ?? new Set<Profile>();
-    if (seen.has(profile)) return;
-    profiles.set(node, seen.add(profile));
-    queue.push([node, profile]);
+  const queue: [ComposedNode, Profile, string[] | null][] = [];
+  function add(node: ComposedNode, kind: Profile, names: string[] | null) {
+    const seen = profiles.get(node) ?? new Map<Profile, string[] | null>();
+    const prior = seen.get(kind);
+    if (prior === null || prior === names) return;
+    const next = prior === undefined ? names : null;
+    profiles.set(node, seen.set(kind, next));
+    queue.push([node, kind, next]);
   }
-  for (const project of projects) add(project, projectProfile(project.attributes.get(PROFILE)));
-  for (const [node, profile] of queue) {
+  const requests = new Map<string, string[]>();
+  for (const project of projects) {
+    const [kind, names] = projectProfile(project.attributes.get(PROFILE));
+    const key = JSON.stringify(names);
+    const request = requests.get(key) ?? names;
+    requests.set(key, request);
+    add(project, kind, request);
+  }
+  for (const [node, kind, names] of queue) {
     for (const child of node.children.values()) {
-      if (!roots.has(child)) add(child, profile);
+      if (!roots.has(child)) add(child, kind, names);
     }
   }
   return { documents, profiles };
@@ -145,8 +154,11 @@ function* staleOccurrences(
       if (definition.clearance && requested?.has('Body') && requested.has('Clearance')) {
         throw new CarrierError('profileConflict', path);
       }
-      if (requested?.size === 1 && requested.has('Clearance')) profile = ['Body', 'Clearance'];
-      const effective = definition.clearance ? profile : DEFAULT_PROFILE;
+      const clearance = requested?.size === 1 && requested.has('Clearance');
+      const effective = clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE;
+      // The kernel always adds Body to the effective set. Its caller still
+      // receives the original list, including order, duplicates and omissions.
+      profile = requested?.size === 1 ? requested.get(clearance ? 'Clearance' : 'Body') ?? effective : effective;
       const reason = verify(node, stamp, pin.digest, effective);
       profileChanged = reason === 'profile';
       if (projected.unsupported && (projection.inputsHash !== stamp.inputsHash || profileChanged)) {
@@ -199,7 +211,7 @@ async function evaluateStale(
         definitionJson,
         definitionDigest,
         valuesJson: jcsCanonicalString(values),
-        profile,
+        profile: [...profile],
         occurrence: { expressId, node, scene: composed },
       }));
       if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {

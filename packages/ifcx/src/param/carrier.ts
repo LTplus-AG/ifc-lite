@@ -88,6 +88,7 @@ export function bakedIdentity(payload: {
 // Output digests cover the listed node, never its children. Walk all geometry
 // owned by this occurrence, stopping at entities with their own express id.
 function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, ids: ReadonlyMap<string, number>) {
+  if (node.attributes.has(ATTR.MESH)) throw new CarrierError('outputDigest', node.path);
   const visited = new Set([node]);
   const queue = [node];
   let work = 0;
@@ -95,12 +96,13 @@ function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, 
     for (const [name, child] of parent.children) {
       if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
       const listed = parent === node && Object.hasOwn(outputs, name);
+      if (!listed && ids.has(child.path) && !child.attributes.has(PARAM_BAKED)) continue;
       // Check each edge before deduplicating shared subtrees. A second edge
       // to a verified mesh cannot borrow the first edge's digest.
       if (!listed && (child.attributes.has(PARAM_BAKED) || child.attributes.has(ATTR.MESH))) {
         throw new CarrierError('outputDigest', name);
       }
-      if (visited.has(child) || (!listed && ids.has(child.path))) continue;
+      if (visited.has(child)) continue;
       visited.add(child);
       queue.push(child);
     }

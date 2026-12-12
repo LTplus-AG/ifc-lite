@@ -330,3 +330,48 @@ it('#13344 checks nested output geometry while keeping separate product children
     assert.equal(s.calls(), 0);
   }
 });
+
+it('#13344 separates occurrence-local meshes from a child product’s own mesh', async () => {
+  for (const child of [false, true]) {
+    const s = sample();
+    s.nodes[2].attributes![key] = 5;
+    if (child) {
+      s.occurrence.children!.wall = 'wall';
+      s.nodes.push({ path: 'wall', attributes: {
+        'bsi::ifc::class': { code: 'IfcWall' }, 'usd::usdgeom::mesh': mesh,
+      } });
+    } else {
+      s.occurrence.attributes!['usd::usdgeom::mesh'] = mesh;
+    }
+    const buffer = file(s.nodes);
+    const models = [
+      await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'direct.ifcx', buffer }], s.options),
+    ];
+    for (const model of models) assert.equal(model.meshes.length, 2);
+    assert.equal(s.calls(), child ? 2 : 0);
+    if (!child) assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest', 'outputDigest']);
+  }
+});
+
+it('#13344 passes authored profiles through while verifying the effective representation set', async () => {
+  for (const names of [[], ['Clearance'], ['Clearance', 'Body'], ['Body', 'Body']]) {
+    const s = sample();
+    s.profile.representations = names;
+    const requests: string[][] = [];
+    s.options.evaluator = { evaluate: async request => {
+      requests.push([...request.profile]);
+      return { status: 'pending', message: 'requested' };
+    } };
+    await parseIfcx(file(s.nodes), s.options);
+    assert.deepEqual(requests.splice(0), names.includes('Clearance') ? [names] : []);
+    s.nodes[2].attributes![key] = 5;
+    await parseIfcx(file(s.nodes), s.options);
+    assert.deepEqual(requests, [names]);
+    s.nodes.push({ path: 'second-project', children: { shared: 'item' }, attributes: {
+      'bsi::ifc::class': { code: 'IfcProject' }, 'ifcxparam::bakeProfile': { representations: names },
+    } });
+    await parseIfcx(file(s.nodes), s.options);
+    assert.deepEqual(requests, [names, names]);
+  }
+});

@@ -454,9 +454,11 @@ failed worker start, or a definition whose evaluation killed the worker, fails
 at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 
 For typed parametric occurrences, the reader checks authored input ownership
-before comparing input hashes. A malformed derived stamp reports
-`invalidStamp` after the ownership checks. An inheritance cycle or a truncated
-inherited input reports pending with code `unverified` and keeps the stored geometry without dispatching an evaluator.
+before comparing input hashes. After those checks, a derived stamp that is
+present but is not a JSON object reports `invalidStamp`. With a valid pin,
+an empty object (`{}`) reports `outputDigest` because the digest map is missing.
+An inheritance cycle or a truncated inherited input reports pending with code
+`unverified` and keeps the stored geometry without dispatching an evaluator.
 A forbidden type override or conflicting inherited
 input produces an invalid diagnostic and keeps the stored geometry. The reader
 also checks v1 output markers, content digests and node paths. Unlisted meshes in the
@@ -492,12 +494,15 @@ hash, evaluators may omit both fields and return an empty mesh list for either
 v1 or unversioned stamps. Required envelopes still apply. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
 evaluation. A stale template-only value reports pending instead of dispatching
-an incomplete request. A matching input hash with
-incomplete verification reports pending with code `unverified`, even when a
-profile change triggers a successful refresh. An explicitly unsupported stamp
-language also reports `unverified` and prevents evaluation. Stored geometry
-remains displayable in these cases. Diagnostic silence alone cannot authorize
-a write or certify all transitive dependencies.
+an incomplete request. An explicitly unsupported stamp language reports
+`unverified` and prevents evaluation. In both cases the reader keeps the
+stored geometry.
+
+When the input hash matches but the reader cannot fully verify the stored
+bake, it reports pending with code `unverified`. If a profile change triggers
+a successful refresh, the reader uses the refreshed meshes for extraction.
+The diagnostic still refers to the stored bake. Diagnostic silence alone
+cannot authorize a write or certify all transitive dependencies.
 
 ### IFC5 Features
 

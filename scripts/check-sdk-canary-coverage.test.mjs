@@ -65,7 +65,7 @@ ${trigger}
 
 jobs:
   changes:
-    outputs: {noop: 'false', replay: 'false', replay_run: '', replay_queue: 'false', batch: 'false', queue_push: 'false'}
+    outputs: {sdk_canary: 'true', other: 'false', noop: 'false', replay: 'false', replay_run: '', replay_queue: 'false', batch: 'false', queue_push: 'false'}
     runs-on: ubuntu-latest
     steps:
       - uses: dorny/paths-filter@v4
@@ -450,11 +450,22 @@ test('#13321 hyphenated output names must refer to a defined filter', () => {
 test('#13321 literal bracket access to another dependency does not filter paths', () => {
   withTree((root) => {
     writePkg(root, 'cli');
-    writeWorkflow(root, WORKFLOW(['docs/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs['build'].result == 'success'"));
+    const withBuild = paths => WORKFLOW(paths)
+      .replace('  sdk-canary:', '  build:\n    runs-on: ubuntu-latest\n  sdk-canary:')
+      .replace('[changes]', '[changes, build]');
+    const result = "needs['build'].result == 'success'";
+    const valid = withBuild(['docs/**']).replace("needs.changes.outputs.sdk_canary == 'true'", result);
+    for (const invalid of [valid.replace('[changes, build]', '[changes]'), valid.replace('  build:', '  unrelated:')]) {
+      writeWorkflow(root, invalid);
+      const missing = run(root);
+      assert.equal(missing.status, 1, missing.out);
+      assert.match(missing.out, /build/);
+    }
+    writeWorkflow(root, valid);
     const { status, out } = run(root);
     assert.equal(status, 0, out);
     assert.match(out, /not path-filtered/);
-    writeWorkflow(root, WORKFLOW(['packages/**']).replace("github.event_name == 'pull_request'", "needs['build'].result == 'success'"));
+    writeWorkflow(root, withBuild(['packages/**']).replace("github.event_name == 'pull_request'", result));
     const gated = run(root);
     assert.equal(gated.status, 0, gated.out);
     assert.match(gated.out, /cover all/);
@@ -514,7 +525,7 @@ test('a filter term placed under || or compared to false through parens fails cl
 test('#13321 a defined filter takes precedence over batch metadata', () => {
   withTree(root => {
     writePkg(root, 'cli');
-    writeWorkflow(root, WORKFLOW(['docs/**']).replaceAll('sdk_canary', 'batch'));
+    writeWorkflow(root, WORKFLOW(['docs/**']).replace("sdk_canary: 'true', ", '').replaceAll('sdk_canary', 'batch'));
     const result = run(root);
     assert.equal(result.status, 1, result.out);
     assert.match(result.out, /@t\/cli .* can break/);
@@ -584,6 +595,8 @@ test('#13321 absent metadata, disabled prerequisites and indirect output reads f
       [base.replace("needs.changes.outputs.sdk_canary == 'true'", 'needs.changes.outputs.lane'), /lane/],
       [workflow(`\${{ false }}`), /build/],
       [workflow('false'), /build/],
+      [workflow(`\${{ false && true }}`), /build/],
+      [workflow("false && needs.changes.outputs.sdk_canary == 'true'"), /build/],
       [workflow('true', '[build]'), /direct.*changes/],
     ]) {
       writeWorkflow(root, text);
@@ -596,5 +609,19 @@ test('#13321 absent metadata, disabled prerequisites and indirect output reads f
       const result = run(root);
       assert.equal(result.status, 0, result.out);
     }
+  });
+});
+
+test('#13321 a filter definition does not export a changes job output', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const valid = WORKFLOW(['packages/**']);
+    writeWorkflow(root, valid.replace("sdk_canary: 'true', ", ''));
+    const missing = run(root);
+    assert.equal(missing.status, 1, missing.out);
+    assert.match(missing.out, /sdk_canary/);
+    writeWorkflow(root, valid);
+    const exported = run(root);
+    assert.equal(exported.status, 0, exported.out);
   });
 });

@@ -12,36 +12,16 @@
 import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './ci-path-coverage.mjs';
 
 /**
- * A job's `if:` as one line; test.yml writes long ones as `>-` block scalars.
- * gatingFilters reads only the first line. Teaching it to unfold makes
- * check-ci-path-coverage newly (and correctly) flag revert-oracle inputs, a
- * test.yml filter change tracked separately.
- */
-function jobCondition(jobText) {
-  const lines = jobText.split('\n');
-  const at = lines.findIndex((line) => /^ {4}if:/.test(line));
-  if (at === -1) return '';
-  const head = lines[at].replace(/^ {4}if:\s*/, '');
-  if (!/^[>|][-+]?$/.test(head)) return head;
-  const body = [];
-  for (const line of lines.slice(at + 1)) {
-    if (!/^ {6,}\S/.test(line)) break;
-    body.push(line.trim());
-  }
-  return body.join(' ');
-}
-
-/**
  * Why CI's `jobId` would NOT run for these changed paths, or null when it
  * would. A job with no path filter in its `if:` always runs.
  */
 export function ciJobSkipReason(workflowText, jobId, paths) {
   const job = splitJobs(workflowText).find((entry) => entry.id === jobId);
   if (!job) throw new Error(`test.yml has no ${jobId} job; update scripts/lib/pre-handoff-ci-mirror.mjs`);
-  const filters = gatingFilters(`    if: ${jobCondition(job.text)}`);
+  const globs = parseFilterBlock(workflowText);
+  const filters = gatingFilters(job.text, jobId, globs);
   // Only positive filter terms gate a job; with none, it runs on any path.
   if (!filters?.length) return null;
-  const globs = parseFilterBlock(workflowText);
   if (filters.some((name) => paths.some((path) => matchesAny(path, globs.get(name) ?? [])))) return null;
   return `CI's ${jobId} job would not run: no changed path matches its ${filters.join('/')} filter`;
 }

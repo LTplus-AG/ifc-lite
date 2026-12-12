@@ -132,7 +132,7 @@ export function readFilterGlobs(workflowText) {
   const jobGlobs = (id) => {
     const job = jobs.find((j) => j.id === id);
     if (!job) throw new Error(`test.yml has no ${id} job`);
-    const gating = gatingFilters(job.text, id);
+    const gating = gatingFilters(job.text, id, filters);
     if (!gating?.length) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);
     return gating.flatMap((name) => {
       const globs = filters.get(name);

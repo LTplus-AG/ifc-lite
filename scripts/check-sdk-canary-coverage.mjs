@@ -126,14 +126,25 @@ function checkPrerequisites(jobs, filters, members) {
     if (/^(?:false|0|null|''|!\s*true)$/i.test(expression)) fail(`Job ${id} is disabled`);
     if (id === JOB) continue;
     const cond = checkedCondition(expression, id, filters, jobs);
-    const names = referencedFilters(cond, filters);
-    if (!names.length) continue;
     const unsupported = () => fail(
       `Cannot prove path coverage of prerequisite ${id}: ${cond}. ` +
       "Use positive comparisons like needs.changes.outputs.<filter> == 'true', join clauses with && and group || alternatives in parentheses.",
     );
     for (const clause of cond.split('&&').map(s => s.trim())) {
-      if (!referencedFilters(clause, filters).length) continue;
+      // Only credit an unfiltered clause when it is true for an ordinary PR.
+      // The changes job's push-only restrictions are behind a positive PR arm.
+      if (!referencedFilters(clause, filters).length) {
+        const guaranteed = clause.split('||').some(part => {
+          const term = part.trim();
+          if (term === 'true' || term === 'success()' || term === 'always()') return true;
+          const event = term.match(/^github\.event_name\s*(==|!=)\s*'([^']+)'$/);
+          if (event) return (event[1] === '==') === (event[2] === 'pull_request');
+          return /^needs\.changes\.outputs\.(?:batch|replay|noop|queue_push)\s*!=\s*'true'$/.test(term)
+            || /^needs\.[\w-]+\.result\s*==\s*'success'$/.test(term);
+        });
+        if (!guaranteed) unsupported();
+        continue;
+      }
       const wrapped = clause.startsWith('(') && clause.endsWith(')');
       if (clause.includes('||') && !wrapped && cond.includes('&&')) unsupported();
       const paths = (wrapped ? clause.slice(1, -1) : clause).split('||').flatMap(term => {
@@ -241,9 +252,6 @@ function main() {
   const cond = checkedCondition(jobCondition(job.text, JOB) ?? '', JOB, filters, jobs);
   checkPrerequisites(jobs, filters, members);
   const mentioned = referencedFilters(cond, filters);
-  for (const name of mentioned) {
-    if (!filters.has(name)) fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`);
-  }
   if (mentioned.length === 0) {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;

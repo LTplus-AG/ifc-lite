@@ -178,12 +178,17 @@ export function checkedCondition(condition, id, filters, jobs) {
   if (jobs) {
     const outputs = jobs.changes?.outputs ?? {};
     const needs = [jobs[id]?.needs ?? []].flat();
-    for (const [, name] of cond.matchAll(OUTPUT_REFERENCE)) {
-      if (!needs.includes('changes')) {
-        throw new PathConditionError(`${id} reads changes outputs without a direct dependency on changes`);
+    for (const [, dependency] of cond.matchAll(/\bneeds\s*\.\s*([\w-]+)/gi)) {
+      if (!needs.includes(dependency) || !Object.hasOwn(jobs, dependency)) {
+        throw new PathConditionError(`${id} requires a direct dependency on ${dependency} and a matching job`);
       }
-      if (!isPathFilterOutput(name, filters) && !Object.hasOwn(outputs, name)) {
-        throw new PathConditionError(`${id} reads undeclared changes output ${name}`);
+    }
+    for (const [, name] of cond.matchAll(OUTPUT_REFERENCE)) {
+      if (isPathFilterOutput(name, filters) && !filters.has(name)) {
+        throw new PathConditionError(`${id} reads unknown filter ${name}, which changes does not define`);
+      }
+      if (!Object.hasOwn(outputs, name)) {
+        throw new PathConditionError(`${id} reads undeclared changes output ${name}. Export it in changes.outputs.`);
       }
     }
   }

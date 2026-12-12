@@ -74,6 +74,7 @@ on:
 jobs:
   changes:
     name: Detect changes
+    outputs: {frontend: 'true', rust: 'true'}
     runs-on: ubuntu-latest
     steps:
       - uses: dorny/paths-filter@v4
@@ -895,7 +896,7 @@ test('#13321 metadata must be declared by changes before it can be ignored', () 
     assert.equal(result.status, 1, result.out);
     assert.match(result.out, /lane/);
   });
-  withTree({ workflow: workflow.replace('  changes:', '  changes:\n    outputs: {lane: full}') }, root => {
+  withTree({ workflow: workflow.replace('outputs: {', 'outputs: {lane: full, ') }, root => {
     const result = run(root);
     assert.equal(result.status, 0, result.out);
   });
@@ -905,8 +906,8 @@ test('#13321 CI mirror and stale-base audit cannot drop bracket filters from an 
   const { readFilterGlobs } = await import('./ci-base-stale.mjs');
   const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
   const workflow = condition => WORKFLOW("            frontend:\n              - 'packages/**'\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
-    .replace('  gated:', '  perf-ratchet:').replace("needs.changes.outputs.frontend == 'true'", condition)
-    + "  native-instructions:\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+    .replace('  gated:', '  build:\n    runs-on: ubuntu-latest\n  perf-ratchet:').replace('needs: changes', 'needs: [changes, build]').replace("needs.changes.outputs.frontend == 'true'", condition)
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
   for (const suffix of ['', " || needs.changes.outputs.rust == 'true'"]) {
     const hidden = workflow("needs.changes.outputs['frontend'] == 'true'" + suffix);
     assert.throws(() => readFilterGlobs(hidden), /dotted access/);
@@ -916,4 +917,24 @@ test('#13321 CI mirror and stale-base audit cannot drop bracket filters from an 
     assert.equal(ciJobSkipReason(dotted, 'perf-ratchet', ['packages/a']), null);
     assert.match(ciJobSkipReason(dotted, 'perf-ratchet', ['docs/x']), /no changed path/);
   }
+});
+
+test('#13321 a declared batch filter gates both the mirror and stale-base audit', async () => {
+  const { readFilterGlobs } = await import('./ci-base-stale.mjs');
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const workflow = WORKFLOW("            batch:\n              - 'packages/**'\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replaceAll('frontend', 'batch').replace('  gated:', '  perf-ratchet:')
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  assert.match(ciJobSkipReason(workflow, 'perf-ratchet', ['docs/x']), /batch/);
+  assert.equal(ciJobSkipReason(workflow, 'perf-ratchet', ['packages/x']), null);
+  assert.deepEqual(readFilterGlobs(workflow).perfGlobs, ['packages/**']);
+});
+
+test('#13321 a declared path filter must also be exported by changes', () => {
+  const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS).replace("frontend: 'true', ", '');
+  withTree({ workflow }, root => {
+    const result = run(root);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /undeclared changes output frontend/);
+  });
 });

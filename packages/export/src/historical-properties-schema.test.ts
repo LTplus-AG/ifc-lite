@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { Ifc5Exporter } from './ifc5-exporter.js';
+import { analyzeConversionLoss } from './schema-conversion-loss-report.js';
 import { MergedExporter } from './merged-exporter.js';
 import { inverseRules } from './merged-inverse-claims.js';
 import { DELETED_SUBTYPES } from './schema-converter-attr-maps.js';
@@ -55,6 +57,66 @@ function toBuffer(text: string): ArrayBuffer {
 }
 
 describe('historical regression properties (@ifc-lite/export — schema conversion and multi-model merge)', () => {
+  // #10717: an unread grouping anywhere prevents safe SharedPlacement reconstruction.
+  it('reports SharedPlacement loss if any grouping has an unread member', async () => {
+    const parser = new IfcParser();
+    const rng = createRng(BASE_SEED ^ 0x10717);
+    for (let i = 0; i < DEFAULT_CASES; i++) {
+      const groups = [['#20'], ['#21']];
+      const broken = i % 2 === 1;
+      const group = groups[rng.int(0, 1)]!;
+      if (broken) group.splice(rng.int(0, 1), 0, rng.pick(['$', '42', "'unknown'"]));
+      const step = makeStep('IFC4', [
+        "#5=IFCPROJECT('0000000000000000000005',$,'P',$,$,$,$,$,$);",
+        '#7=IFCCARTESIANPOINT((0.,0.,0.));',
+        '#8=IFCAXIS2PLACEMENT3D(#7,$,$);',
+        '#9=IFCLOCALPLACEMENT($,#8);',
+        "#20=IFCSTRUCTURALCURVEMEMBER('0XciGbSFPUkgAKmWK4M6tc',$,'M',$,$,#9,$,.RIGID_JOINED_MEMBER.,$);",
+        "#21=IFCSTRUCTURALPOINTCONNECTION('1IIB7Cy$HI3REa9CT8boqX',$,'N',$,$,#9,$,$,$);",
+        "#30=IFCSTRUCTURALANALYSISMODEL('3rBQGmCZHSd9Yn0gS5NyiS',$,'Model',$,$,.LOADING_3D.,$,$,$,#9);",
+        ...groups.map((ids, j) =>
+          `#${31 + j}=IFCRELASSIGNSTOGROUP('${j}rjQw6HYfMHPFWRTOSlRaA',$,$,$,(${ids.join(',')}),$,#30);`),
+      ].join('\n'));
+      const store = await parser.parseColumnar(toBuffer(step));
+      const report = analyzeConversionLoss(store, 'IFC4', 'IFC2X3');
+      const losses = report.entries.filter(e => e.expressIds.includes(30)).flatMap(e => e.droppedAttributes);
+      expect(losses.includes('SharedPlacement')).toBe(broken);
+    }
+  });
+
+  // #7804: composing a viewer shift with the WASM rebase must restore IFC world coordinates once.
+  it('exports the same IFCX triangle after splitting its world offset between render frames', async () => {
+    const step = makeStep('IFC4', [
+      "#5=IFCPROJECT('0000000000000000000005',$,'P',$,$,$,$,$,$);",
+      "#1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,.STANDARD.);",
+    ].join('\n'));
+    const store = await new IfcParser().parseColumnar(toBuffer(step));
+    const rng = createRng(BASE_SEED ^ 0x7804);
+    const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } };
+    for (let i = 0; i < DEFAULT_CASES; i++) {
+      const x = rng.int(-5000000, 5000000) + 0.25;
+      const y = rng.int(-5000000, 5000000) + 0.5;
+      const z = rng.int(-100, 100);
+      const shift = { x: rng.int(-100, 100), y: rng.int(-100, 100), z: rng.int(-100, 100) };
+      const exporter = new Ifc5Exporter(store, {
+        meshes: [{
+          expressId: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+          normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]),
+          color: [1, 1, 1, 1],
+        }],
+        totalVertices: 3, totalTriangles: 1,
+        coordinateInfo: {
+          originShift: shift, wasmRtcOffset: { x: x - shift.x, y: y + shift.z, z: z - shift.y },
+          hasLargeCoordinates: true, originalBounds: bounds, shiftedBounds: bounds,
+        },
+      });
+      const file: { data: { attributes?: { 'usd::usdgeom::mesh'?: { points: number[][] } } }[] } =
+        JSON.parse(exporter.export({ onlyTreeEntities: false }).content);
+      const points = file.data.flatMap(n => n.attributes?.['usd::usdgeom::mesh']?.points ?? []);
+      expect(points).toEqual([[x, y, z], [x + 1, y, z], [x, y, z + 1]]);
+    }
+  });
+
   // #5118: IFC4 IfcMaterialProfileSet family converts cleanly to IFC2X3 without throwing.
   it('downgrades IFC4 IfcMaterialProfileSet associations cleanly to IFC2X3', async () => {
     const rng = createRng(BASE_SEED ^ 0x5118);

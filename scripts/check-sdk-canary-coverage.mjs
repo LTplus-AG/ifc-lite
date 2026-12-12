@@ -49,7 +49,7 @@ import { parseArgs } from 'node:util';
 import { parse } from 'yaml';
 import { checkedCondition, PathConditionError, globToRegExp, referencedFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
-import { jobCondition, ordinaryPrControl, prOutput, splitOperator } from './lib/workflow-job-condition.mjs';
+import { jobCondition, ordinaryPrControl, prOutput, splitOperator, ungroup } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
@@ -130,15 +130,15 @@ function checkPrerequisites(jobs, filters, members) {
       `Cannot prove path coverage of prerequisite ${id}: ${cond}. ` +
       "Use positive comparisons like needs.changes.outputs.<filter> == 'true', join clauses with && and group || alternatives in parentheses.",
     );
-    const clauses = splitOperator(cond, '&&');
-    for (const clause of clauses.map(s => s.trim())) {
+    const clauses = splitOperator(ungroup(cond), '&&');
+    for (const clause of clauses.map(ungroup)) {
       // The canary's own filter shape and package coverage are checked below.
       if (id === JOB && referencedFilters(clause, filters).length) continue;
       // Only credit an unfiltered clause when it is true for an ordinary PR.
       // The changes job's push-only restrictions are behind a positive PR arm.
       if (!referencedFilters(clause, filters).length) {
         const guaranteed = splitOperator(clause, '||').some(part => {
-          const term = part.trim();
+          const term = ungroup(part);
           if (term === 'true' || term === 'success()' || term === 'always()') return true;
           if (id === JOB && term === "github.event.pull_request.head.ref != 'changeset-release/main'") return true;
           const literal = term.match(/^needs\.changes\.outputs\.([\w-]+)\s*(?:==|!=)\s*'[^']*'$/);
@@ -153,9 +153,7 @@ function checkPrerequisites(jobs, filters, members) {
         if (!guaranteed) unsupported();
         continue;
       }
-      const wrapped = clause.startsWith('(') && clause.endsWith(')');
-      if (splitOperator(clause, '||').length > 1 && !wrapped && clauses.length > 1) unsupported();
-      const paths = splitOperator(wrapped ? clause.slice(1, -1) : clause, '||').flatMap(term => {
+      const paths = splitOperator(clause, '||').flatMap(term => {
         const name = term.trim().match(/^needs\.changes\.outputs\.([\w-]+)\s*==\s*'true'$/)?.[1];
         if (!filters.has(name)) unsupported();
         return filters.get(name);
@@ -257,7 +255,7 @@ function main() {
   // Allowlisted by construction: a negation, `||`, parens, fromJSON(...), a
   // second filter or a negated filter all fail, rather than one regex each.
   const jobs = parse(text).jobs;
-  const cond = checkedCondition(jobCondition(job.text, JOB) ?? '', JOB, filters, jobs);
+  const cond = checkedCondition(jobCondition(job.text, JOB) ?? '', JOB, filters, jobs, false);
   checkPrerequisites(jobs, filters, members);
   const mentioned = referencedFilters(cond, filters);
   if (mentioned.length === 0) {

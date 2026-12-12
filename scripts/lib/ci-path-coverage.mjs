@@ -164,7 +164,7 @@ const OUTPUT_REFERENCE = /\bneeds\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/
 
 export class PathConditionError extends Error {}
 
-export function checkedCondition(condition, id, filters, jobs) {
+export function checkedCondition(condition, id, filters, jobs, simplify = true) {
   // Literal access to unrelated jobs is equivalent to a dotted dependency.
   let cond = condition.replace(
     /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
@@ -201,7 +201,7 @@ export function checkedCondition(condition, id, filters, jobs) {
         throw new PathConditionError(`${id} reads ${name} wired to ${source ?? 'an unknown producer'}. Export the matching filter directly without transforming it.`);
       }
     }
-    cond = pruneConstantAlternatives(cond, outputs);
+    if (simplify) cond = pruneConstantAlternatives(cond, outputs);
     for (const reference of cond.matchAll(OUTPUT_REFERENCE)) {
       const name = reference[1];
       const value = prOutput(outputs[name]);
@@ -226,14 +226,12 @@ export function referencedFilters(condition, filters) {
 }
 
 /**
- * The filter outputs that must be `true` for a job to run, read off its `if:`.
- *
  * POSITIVE terms only: `needs.changes.outputs.docs == 'true'` gates the job on
  * `docs`, while the `frontend != 'true'` in the same expression only makes the
  * job run LESS often and so cannot add coverage. Returns `null` for a job with
  * no filter reference at all -- that job always runs, which is full coverage.
  */
-export function gatingFilters(jobText, jobId, filters, jobs) {
+export function gatingFilters(jobText, jobId, filters, jobs, onCondition) {
   const raw = jobCondition(jobText, jobId);
   if (raw === null) return null;
   const expr = checkedCondition(raw, jobId, filters, jobs);
@@ -256,6 +254,7 @@ export function gatingFilters(jobText, jobId, filters, jobs) {
     gated = true;
     if (comparison[1] === '==') positives.push(name);
   }
+  onCondition?.(expr);
   return gated ? positives : null;
 }
 

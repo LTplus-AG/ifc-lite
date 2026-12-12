@@ -74,6 +74,7 @@ import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { acceptsSkip, pathPredicate } from './lib/workflow-job-condition.mjs';
 import { createSpelledExactly } from './lib/exact-case-path.mjs';
 import {
   parseFilterBlock,
@@ -175,17 +176,40 @@ if (workflowFiles.length === 0) {
   process.exit(1);
 }
 
-/** gate script -> { globs: string[] | null, sites: string[] } */
 const gates = new Map();
 let jobCount = 0;
 
-function recordGate(gate, globs, site) {
+function recordGate(gate, reaches, site) {
   const prev = gates.get(gate);
-  if (!prev) return void gates.set(gate, { globs, sites: [site] });
+  if (!prev) return void gates.set(gate, { reaches, sites: [site] });
   prev.sites.push(site);
-  // A gate reachable from ANY job with no path filter is fully reachable.
-  if (prev.globs === null || globs === null) prev.globs = null;
-  else prev.globs = [...new Set([...prev.globs, ...globs])];
+  const prior = prev.reaches;
+  prev.reaches = prior && reaches ? path => prior(path) || reaches(path) : null;
+}
+
+// Alternatives across sites, intersection across prerequisites at one site.
+function compileJobs(jobs, declarations) {
+  const byId = new Map(jobs.map(job => [job.id, job]));
+  const visiting = new Set();
+  function visit(id) {
+    const job = byId.get(id);
+    if (!job || visiting.has(id)) throw new Error(`Missing or cyclic dependency: ${id}`);
+    if (job.reaches !== undefined) return job.reaches;
+    visiting.add(id);
+    const tests = [];
+    for (const dependency of [declarations[id].needs ?? []].flat()) {
+      const required = visit(dependency);
+      if (required && !acceptsSkip(String(declarations[id].if ?? ''), dependency)) tests.push(required);
+    }
+    gatingFilters(job.text, id, filters, declarations, condition => {
+      const test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {});
+      if (test) tests.push(path => test(name => matchesAny(path, filters.get(name))));
+    });
+    visiting.delete(id);
+    job.reaches = tests.length ? path => tests.every(test => test(path)) : null;
+    return job.reaches;
+  }
+  for (const job of jobs) visit(job.id);
 }
 
 for (const file of workflowFiles) {
@@ -198,19 +222,13 @@ for (const file of workflowFiles) {
     process.exit(1);
   }
 
-  // Named, with the workflow that caused it. These parsers throw on a shape
-  // they cannot read rather than returning a wider answer, so the throw IS the
-  // check firing -- reporting it as an uncaught stack trace would leave the
-  // reader to work out which of 26 workflows it came from.
-  let triggersOnPr, pathsIgnore;
-  let prPaths;
-  let jobs;
+  let triggersOnPr, pathsIgnore, prPaths, jobs;
   try {
     ({ triggersOnPr, paths: prPaths, pathsIgnore } = parseWorkflowPrPaths(text));
     if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
     if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
-    const declarations = rel === FILTER_WORKFLOW ? parse(text).jobs : null;
-    jobs = splitJobs(text).map((job) => ({ ...job, named: rel === FILTER_WORKFLOW ? gatingFilters(job.text, job.id, filters, declarations) : null }));
+    jobs = splitJobs(text);
+    if (rel === FILTER_WORKFLOW) compileJobs(jobs, parse(text).jobs);
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
     process.exit(1);
@@ -223,30 +241,18 @@ for (const file of workflowFiles) {
   jobCount += jobs.length;
 
   for (const job of jobs) {
-    let globs;
-    if (rel === FILTER_WORKFLOW) {
-      if (job.named === null) {
-        globs = prPaths; // may itself be null = everything
-      } else {
-        globs = job.named.flatMap((n) => filters.get(n));
-        if (prPaths !== null) {
-          console.error(
-            `❌ check-ci-path-coverage: ${rel} has BOTH on.pull_request.paths and ` +
-              `a changes-filter job gate; this check cannot intersect them safely.`,
-          );
-          process.exit(1);
-        }
-      }
-    } else {
-      globs = prPaths;
+    if (job.reaches && prPaths !== null) {
+      console.error(`❌ check-ci-path-coverage: ${rel} has BOTH on.pull_request.paths and a changes-filter job gate; this check cannot intersect them safely.`);
+      process.exit(1);
     }
+    const reaches = job.reaches ?? (prPaths === null ? null : path => matchesAny(path, prPaths));
 
     // Only this literal printf/sort wrapper preserves its arguments as filenames (a shard runner picks a subset).
     const commands = job.text.replace(/\\\r?\n/g, ' ').replace(
       /\bnode[ \t]+(?:--test[ \t]+(?:--test-reporter[\w-]*=\S+[ \t]+)*|scripts\/ci-scripts-test-shards\.mjs[ \t]+(?:--(?:test-reporter(?:-destination)?|shard|of)=\S+[ \t]+)*)\$\([ \t]*printf[ \t]+'%s\\n'[ \t]+((?:scripts\/[\w./*-]+\.test\.mjs[ \t]+)+)\|[ \t]*(?:LC_ALL=C[ \t]+)?sort[ \t]+-u[ \t]*\)/g, (_, args) => `node --test ${args}`);
     for (const m of commands.matchAll(/\bnode\s+(?:--test\s+(?:--test-reporter[\w-]*=\S+\s+)*)?((?:scripts\/[\w./-]+\.mjs\s*)+)/g)) {
       for (const script of m[1].trim().split(/\s+/)) {
-        recordGate(script, globs, `${rel}:${job.id}`);
+        recordGate(script, reaches, `${rel}:${job.id}`);
       }
     }
   }
@@ -287,7 +293,7 @@ for (const [gate, info] of gates) {
   // A gate's own source file is trivially an input; keep it, it is the
   // self-coverage case and it must hold for every gate, not just this one.
   const inputs = [...new Set([gate, ...derived])].sort();
-  gateInputs.set(gate, { inputs, globs: info.globs, sites: info.sites });
+  gateInputs.set(gate, { inputs, reaches: info.reaches, sites: info.sites });
   totalInputs += inputs.length;
 }
 
@@ -326,7 +332,7 @@ for (const [n, raw] of readFileSync(abs(ALLOWLIST), 'utf8').split('\n').entries(
 // 5. The mechanical diff.
 // ---------------------------------------------------------------------------
 
-/** Files under a repo-relative path. Only walked when no glob covers the subtree. */
+/** Files under a repo-relative path. Check descendants too because exclusions can be narrower than the positive filter. */
 const walkCache = new Map();
 function filesUnder(rel) {
   const hit = walkCache.get(rel);
@@ -377,16 +383,15 @@ function walkUncached(rel) {
  * one line worth reading (`apps/landing`) is buried among the favicons. It is
  * also the granularity an exemption should be written at.
  */
-function uncoveredNodes(rel, globs) {
-  if (matchesAny(rel, globs)) return [];
+function uncoveredNodes(rel, reaches) {
   const files = filesUnder(rel);
   if (files.length === 0) return [];
-  if (files.length === 1 && files[0] === rel) return [rel];
-  if (files.every((f) => !matchesAny(f, globs))) return [rel];
+  if (files.length === 1 && files[0] === rel) return reaches(rel) ? [] : [rel];
+  if (files.every((f) => !reaches(f))) return [rel];
 
   const byChild = new Map();
   for (const f of files) {
-    if (matchesAny(f, globs)) continue;
+    if (reaches(f)) continue;
     const slash = f.indexOf('/', rel.length + 1);
     // No further separator: `f` is a FILE directly in `rel`, so it is its own
     // node. Slicing at -1 here silently truncated the last character and
@@ -400,7 +405,7 @@ function uncoveredNodes(rel, globs) {
     if (child === rel) continue;
     const all = filesUnder(child);
     if (all.length === uncovered.length) out.push(child);
-    else out.push(...uncoveredNodes(child, globs));
+    else out.push(...uncoveredNodes(child, reaches));
   }
   return out;
 }
@@ -408,9 +413,9 @@ function uncoveredNodes(rel, globs) {
 const violations = [];
 
 for (const [gate, info] of gateInputs) {
-  if (info.globs === null) continue; // job has no path filter: everything reaches it
+  if (info.reaches === null) continue; // job has no path filter: everything reaches it
   for (const input of info.inputs) {
-    for (const node of uncoveredNodes(input, info.globs)) {
+    for (const node of uncoveredNodes(input, info.reaches)) {
       const hit = allow.find((a) => a.gate === gate && matchesAny(node, [a.glob]));
       if (hit) {
         hit.used = true;
@@ -450,8 +455,8 @@ for (const [gate, file] of REQUIRED_COVERAGE) {
     fail(`REQUIRED_COVERAGE names ${file}, which is not in the tree.`);
     continue;
   }
-  if (info.globs === null) continue;
-  if (!matchesAny(file, info.globs)) {
+  if (info.reaches === null) continue;
+  if (!info.reaches(file)) {
     fail(
       `${file} cannot trigger ${gate}. The gate runs in ${info.sites.join(', ')}, ` +
         'and no glob in that job’s filters matches this file.',
@@ -465,9 +470,9 @@ function assertSelfCoverage() {
     fail(`${SELF} is not run by any workflow job -- this check cannot check itself.`);
     return;
   }
-  if (info.globs === null) return;
+  if (info.reaches === null) return;
   for (const own of [SELF, ALLOWLIST, 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs']) {
-    if (!matchesAny(own, info.globs)) {
+    if (!info.reaches(own)) {
       fail(
         `${own} is this check’s own config and cannot trigger it -- the exact defect ` +
           'this check detects. Add it to a filter that reaches ' +

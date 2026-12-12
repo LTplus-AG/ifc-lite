@@ -100,6 +100,12 @@ export function jobDeclarations(jobs, jobId) {
     // The no-install consumers only need the simple, single-line all step.
     const all = changes.text.match(/^      (?:- )? *id: all\n        run: ([^\n]+)$/m);
     if (all) declarations.changes.steps = [{ id: 'all', run: all[1] }];
+    for (const block of changes.text.split(/^      - /m).slice(1)) {
+      if (!/^(?:        )?id: filter\s*$/m.test(block)) continue;
+      const uses = block.match(/^(?:        )?uses:\s*(\S+)/m)?.[1];
+      const guard = block.match(/^(?:        )?if: *(.*)$/m)?.[1];
+      (declarations.changes.steps ??= []).push({ id: 'filter', uses, if: guard });
+    }
     declarations.changes.outputs = Object.fromEntries(jobField(changes.text, 'outputs').map(field => {
       const key = field.match(/^([\w-]+):\s+\S/);
       if (!key) throw new Error(`Unsupported changes output: ${field}`);
@@ -120,6 +126,7 @@ export function jobDeclarations(jobs, jobId) {
 // Actions uses doubled single quotes for an apostrophe inside a literal.
 // Split only at real operators. Leave grouping to the caller's grammar.
 export function splitOperator(text, operator) {
+  let depth = 0;
   const parts = [];
   let start = 0;
   let quoted = false;
@@ -127,17 +134,50 @@ export function splitOperator(text, operator) {
     if (text[i] === "'") {
       if (quoted && text[i + 1] === "'") i++;
       else quoted = !quoted;
-    } else if (!quoted && text.startsWith(operator, i)) {
+    } else if (!quoted && text[i] === '(') depth++;
+    else if (!quoted && text[i] === ')') {
+      if (--depth < 0) throw new Error('Unbalanced workflow condition');
+    } else if (!quoted && depth === 0 && text.startsWith(operator, i)) {
       parts.push(text.slice(start, i));
       start = i + operator.length;
       i = start - 1;
     }
   }
+  if (depth) throw new Error('Unbalanced workflow condition');
   if (quoted) throw new Error('Unterminated string in workflow condition');
   return [...parts, text.slice(start)];
 }
 
+// Strip a pair only if it encloses the entire expression.
+export function ungroup(raw) {
+  let text = raw.trim();
+  while (text.startsWith('(') && text.endsWith(')')) {
+    let depth = 0;
+    for (const m of text.matchAll(/'(?:[^']|'')*'|[()]/g)) {
+      if (m[0] === '(') depth++;
+      if (m[0] === ')' && --depth === 0 && m.index !== text.length - 1) return text;
+    }
+    if (depth) throw new Error('Unbalanced workflow condition');
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+function activeFilter(steps) {
+  const matches = steps?.filter(step => step.id === 'filter') ?? [];
+  if (matches.length !== 1) return false;
+  const step = matches[0];
+  if (!step.uses?.startsWith('dorny/paths-filter@')) return false;
+  if (step.if === undefined) return true;
+  const guard = String(step.if).replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
+  const push = "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))";
+  const head = "(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))";
+  return booleanOnPR(guard) === true || guard ===
+    `github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || (${head} || ${push})) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'`;
+}
+
 export function directFilterExport(value, name, steps) {
+  if (!activeFilter(steps)) return false;
   const expr = String(value).trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
   if (!expr) return false;
   const arms = splitOperator(expr, '||').map(a => a.replace(/\s*\.\s*/g, '.').trim());
@@ -187,26 +227,30 @@ function armValue(arm, outputs) {
   return (value === output[3].toLowerCase()) === (output[2] === '==');
 }
 
-// Fold complete flat disjunctions only. A true arm removes the path constraint;
-// a false arm contributes no paths. Preserve an impossible clause for diagnosis.
+// OR binds less tightly than AND. Fold complete alternatives only, keeping
+// an impossible expression intact so the caller can name the failing guard.
 export function pruneConstantAlternatives(condition, outputs) {
   if (!condition.includes('||')) return condition;
-  return condition.replace(/^(\s*\$\{\{)?([\s\S]*?)(\}\}\s*)?$/, (_, start, body, end) => {
-    const terms = splitOperator(body, '&&');
-    const clauses = terms.map(clause => {
-      const text = clause.trim();
-      const grouped = text.startsWith('(') && text.endsWith(')');
-      const arms = splitOperator(grouped ? text.slice(1, -1) : text, '||').map(s => s.trim());
-      if (arms.length < 2 || (!grouped && terms.length > 1)) return clause;
-      if (!arms.every(a => /^(?:github\.event_name|needs\.changes\.outputs\.[\w-]+)\s*(?:==|!=)\s*'[^']*'$/i.test(a))) return clause;
-      const values = arms.map(arm => armValue(arm, outputs));
-      if (values.includes(true)) return 'true';
-      const viable = arms.filter((arm, i) => values[i] !== false);
-      if (!viable.length || viable.length === arms.length) return clause;
-      return viable.length === 1 ? viable[0] : '(' + viable.join(' || ') + ')';
-    });
-    return (start ?? '') + clauses.join('&&') + (end ?? '');
-  });
+  const body = condition.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
+  function simplify(raw) {
+    const text = ungroup(raw);
+    const arms = splitOperator(text, '||');
+    if (arms.length > 1) {
+      const values = arms.map(simplify);
+      if (values.includes(true)) return true;
+      const remaining = values.filter(v => v !== false);
+      return !remaining.length ? false : remaining.length === 1 ? remaining[0] : '(' + remaining.join(' || ') + ')';
+    }
+    const terms = splitOperator(text, '&&');
+    if (terms.length > 1) {
+      const values = terms.map(simplify);
+      if (values.includes(false)) return false;
+      return values.filter(v => v !== true).join(' && ') || true;
+    }
+    return armValue(text, outputs) ?? text;
+  }
+  const result = simplify(body);
+  return result === false ? condition : String(result);
 }
 
 // Find negation of the comparison itself or any enclosing group, ignoring
@@ -236,4 +280,38 @@ export function ordinaryPrControl(name, value) {
     queue_push: `${push} && 'true' || 'false'`,
   };
   return Object.hasOwn(controls, name) && controls[name] === expression;
+}
+
+// Compile once per job. CI coverage supplies one input at a time, whereas
+// the local mirror tests the entire diff against each named filter.
+export function pathPredicate(expression, filters, outputs) {
+  function compile(raw) {
+    const text = ungroup(raw);
+    for (const operator of ['||', '&&']) {
+      const parts = splitOperator(text, operator);
+      if (parts.length < 2) continue;
+      const tests = parts.map(compile).filter(Boolean);
+      if (!tests.length) return null;
+      return operator === '||'
+        ? match => tests.some(test => test(match))
+        : match => tests.every(test => test(match));
+    }
+    const constant = armValue(text, outputs) ?? booleanOnPR(text);
+    if (constant !== undefined) return () => constant;
+    const term = text.match(/^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'true'$/i);
+    if (!term || !filters.has(term[1])) return null;
+    return match => match(term[1]) === (term[2] === '==');
+  }
+  return compile(expression.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1'));
+}
+
+// Without a status function Actions adds success() implicitly, so an
+// upstream skip still suppresses the job even with a result comparison.
+export function acceptsSkip(condition, id) {
+  if (!condition) return false;
+  const terms = splitOperator(ungroup(condition), '&&').map(ungroup);
+  if (!terms.some(term => /^(?:!cancelled|always)\(\)$/.test(term))) return false;
+  const statuses = terms.filter(term => term.includes(`needs.${id}.result`));
+  return statuses.length > 0 && statuses.every(term =>
+    splitOperator(term, '||').some(arm => ungroup(arm) === `needs.${id}.result == 'skipped'`));
 }

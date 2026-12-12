@@ -780,3 +780,23 @@ test('#13321 the all step must only write true and literal whitespace matters', 
     }
   });
 });
+
+test('#13321 rejects disabled filter producers and respects grouped OR prerequisites', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']).replace("sdk_canary: 'true'", `sdk_canary: '\${{ steps.filter.outputs.sdk_canary }}'`);
+    const build = guard => base.replace('  sdk-canary:', `  build:\n    needs: changes\n    if: ${guard}\n    runs-on: ubuntu-latest\n  sdk-canary:`)
+      .replace('needs: [changes]', 'needs: [changes, build]');
+    const positive = "needs.changes.result == 'success' || github.event_name == 'pull_request'";
+    for (const [workflow, status] of [
+      [base.replace('        id: filter', '        id: filter\n        if: false'), 1],
+      [build(positive), 0], [build('((' + positive + '))'), 0],
+      [build("(needs.changes.result == 'failure' || github.event_name == 'push')"), 1],
+      [build('(' + positive + ') && false'), 1],
+    ]) {
+      writeWorkflow(root, workflow);
+      const result = run(root);
+      assert.equal(result.status, status, result.out);
+    }
+  });
+});

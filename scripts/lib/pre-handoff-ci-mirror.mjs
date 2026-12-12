@@ -9,7 +9,7 @@
  * through the same filter parser check-ci-path-coverage uses, so this cannot
  * drift from what CI decides.
  */
-import { jobDeclarations } from './workflow-job-condition.mjs';
+import { jobDeclarations, pathPredicate } from './workflow-job-condition.mjs';
 import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './ci-path-coverage.mjs';
 
 /**
@@ -21,10 +21,12 @@ export function ciJobSkipReason(workflowText, jobId, paths) {
   const job = jobs.find((entry) => entry.id === jobId);
   if (!job) throw new Error(`test.yml has no ${jobId} job; update scripts/lib/pre-handoff-ci-mirror.mjs`);
   const globs = parseFilterBlock(workflowText);
-  const filters = gatingFilters(job.text, jobId, globs, jobDeclarations(jobs, jobId));
-  // Only positive filter terms gate a job; with none, it runs on any path.
-  if (!filters?.length) return null;
-  if (filters.some((name) => paths.some((path) => matchesAny(path, globs.get(name) ?? [])))) return null;
+  const declarations = jobDeclarations(jobs, jobId);
+  let test;
+  const filters = gatingFilters(job.text, jobId, globs, declarations, condition => {
+    test = pathPredicate(condition, globs, declarations.changes?.outputs ?? {});
+  });
+  if (!filters || !test || test(name => paths.some(path => matchesAny(path, globs.get(name))))) return null;
   return `CI's ${jobId} job would not run: no changed path matches its ${filters.join('/')} filter`;
 }
 

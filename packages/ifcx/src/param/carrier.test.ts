@@ -401,10 +401,11 @@ it('#13344 a successful profile refresh still reports unverifiable stored depend
     onParamDiagnostic: s.options.onParamDiagnostic,
     evaluator: { evaluate: async () => ({
       status: 'ok', sourceHash: s.stamp.sourceHash, records: {},
-      meshes: [{
-        name: 'Body', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+      meshes: ['Body', 'Clearance.service'].map(name => ({
+        name, invisible: name !== 'Body',
+        positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
         indices: new Uint32Array([0, 1, 2]),
-      }],
+      })),
     }) },
   });
   assert.equal(Math.max(...result.meshes[0].positions), 2);
@@ -491,4 +492,45 @@ it('#13344 a shared ancestor in two completed inheritance branches still permits
   await parseIfcx(buffer, s.options);
   await parseFederatedIfcx([{ name: 'diamond.ifcx', buffer }], s.options);
   assert.equal(s.calls(), 2);
+});
+
+it('#13344 an incomplete profile refresh preserves the original bake', async () => {
+  for (const names of [['Body'], ['Clearance.service'], [], ['Body', 'Clearance.service', 'Other']]) {
+    const s = sample();
+    s.profile.representations.push('Clearance');
+    s.options.evaluator = { evaluate: async () => ({
+      status: 'ok', sourceHash: s.stamp.sourceHash, records: {},
+      meshes: names.map(name => ({
+        name, positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+      })),
+    }) };
+    const buffer = file(s.nodes);
+    const models = [
+      await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'incomplete.ifcx', buffer }], s.options),
+    ];
+    for (const model of models) {
+      assert.equal(model.meshes.length, 1);
+      assert.equal(Math.max(...model.meshes[0].positions), 1);
+    }
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['failed', 'profile']));
+  }
+});
+
+it('#13344 checks ownership before rejecting a malformed derived stamp', async () => {
+  for (const illegal of [true, false]) {
+    const s = sample();
+    s.occurrence.attributes!['ifcxparam::derived'] = 'invalid';
+    if (illegal) s.occurrence.attributes![key] = 4;
+    const buffer = file(s.nodes);
+    const models = [
+      await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'malformed.ifcx', buffer }], s.options),
+    ];
+    for (const model of models) assert.equal(model.meshes.length, 1);
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]),
+      Array(2).fill(['invalid', illegal ? 'typeOverride' : 'invalidStamp']));
+  }
 });

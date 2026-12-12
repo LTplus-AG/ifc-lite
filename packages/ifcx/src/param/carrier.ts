@@ -144,6 +144,11 @@ function verifiedDependencies(dependencies: Record<string, unknown> | undefined)
   return true;
 }
 
+export function matchesProfile(outputs: readonly string[], profile: readonly string[]) {
+  const names = new Set(outputs.map(name => name.split('.')[0]));
+  return names.size === profile.length && profile.every(name => names.has(name));
+}
+
 interface BakeCheck {
   stale?: 'dependencies' | 'profile';
   unverified: boolean;
@@ -181,8 +186,7 @@ export function bakeVerifier() {
     }
     if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
       return { stale: 'dependencies', unverified: false };
-    const names = new Set(Object.keys(outputs).map((name) => name.split('.')[0]));
-    const changed = profile.some(name => !names.has(name)) || [...names].some(name => !profile.includes(name));
+    const changed = !matchesProfile(Object.keys(outputs), profile);
     return { stale: changed ? 'profile' : undefined, unverified: legacy || !verifiedDependencies(dependencies) };
   };
 }

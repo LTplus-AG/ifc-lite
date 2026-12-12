@@ -6,7 +6,7 @@ import type { IfcxParseOptions } from '../parse-result.js';
 import { ATTR, type ComposedNode } from '../types.js';
 import type { EvaluatedScene, EvaluationResult, Evaluator } from './evaluator.js';
 import { generatedUseMembers } from './generated-use.js';
-import { bakeVerifier, carrier } from './carrier.js';
+import { bakeVerifier, carrier, matchesProfile } from './carrier.js';
 import { CarrierError, hashInputs, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 import { applyEvaluatedMeshes, readEvaluationResult } from './evaluated-meshes.js';
@@ -101,7 +101,7 @@ function* staleOccurrences(
     const expressId = pathToId.get(node.path);
     const stamp = paramRecord(node.attributes.get(DERIVED));
     // A null opinion can remove the inherited pin. Validate ownership even if the stamp also lacks a hash.
-    if (expressId !== undefined && stamp) {
+    if (expressId !== undefined && node.attributes.has(DERIVED)) {
       stamped.push({ node, expressId, stamp });
     }
   }
@@ -136,6 +136,7 @@ function* staleOccurrences(
     }
 
     let projection: ReturnType<typeof hashInputs>;
+    let effective = DEFAULT_PROFILE;
     let profileChanged = false;
     let profile = DEFAULT_PROFILE;
     try {
@@ -148,6 +149,7 @@ function* staleOccurrences(
         throw new Error('Embedded parametric definition does not match the pinned id and version');
       }
       projection = hashInputs(projected.attributes, definition, projected.typedOwn);
+      if (!stamp) throw new CarrierError('invalidStamp', path);
       // A project's requested Clearance does not require an envelope on a handle.
       const requested = profiles.get(node);
       if (requested?.has('invalid')) throw new Error('Invalid ifcx-param 1.0 bake profile');
@@ -155,7 +157,7 @@ function* staleOccurrences(
         throw new CarrierError('profileConflict', path);
       }
       const clearance = requested?.size === 1 && requested.has('Clearance');
-      const effective = clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE;
+      effective = clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE;
       const authored = requested?.get(clearance ? 'Clearance' : 'Body');
       const ambiguous = requested && (requested.size > 1 || authored === null);
       profile = authored ?? DEFAULT_PROFILE;
@@ -187,7 +189,7 @@ function* staleOccurrences(
     if (profileChanged || projection.inputsHash !== stamp.inputsHash) {
       yield {
         node, expressId, stamp, definitionJson, profileChanged, definitionDigest: pin.digest,
-        values: projection.values, profile,
+        values: projection.values, profile, effective,
       };
     }
   }
@@ -201,7 +203,7 @@ async function evaluateStale(
 ) {
   const scene: EvaluatedScene = { edges: new Map(), meshes: new Map() };
   let generated: Set<string> | undefined;
-  for (const { node, expressId, stamp, definitionJson, definitionDigest, values, profile, profileChanged } of stale) {
+  for (const { node, expressId, stamp, definitionJson, definitionDigest, values, profile, effective, profileChanged } of stale) {
     const path = node.path;
     generated ??= generatedUseMembers(composed);
     if (generated.has(path)) {
@@ -217,6 +219,11 @@ async function evaluateStale(
         profile: [...profile],
         occurrence: { expressId, node, scene: composed },
       }));
+      // A profile refresh must satisfy the same representation check as a
+      // stored bake before any replacement edges are installed.
+      if (result.status === 'ok' && profileChanged && !matchesProfile(result.meshes.map(m => m.name), effective)) {
+        result = { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };
+      }
       if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
         // Storing an explicit default can change inputsHash while leaving the source unchanged.
         applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);

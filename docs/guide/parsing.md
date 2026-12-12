@@ -454,7 +454,8 @@ failed worker start, or a definition whose evaluation killed the worker, fails
 at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 
 For typed parametric occurrences, the reader checks authored input ownership
-before comparing input hashes. An inheritance cycle reports pending with code
+before comparing input hashes. A malformed derived stamp reports
+`invalidStamp` after the ownership checks. An inheritance cycle reports pending with code
 `unverified` and keeps the stored geometry without dispatching an evaluator.
 A forbidden type override or conflicting inherited
 input produces an invalid diagnostic and keeps the stored geometry. The reader
@@ -472,7 +473,9 @@ and retains its stored geometry without evaluation. The same applies when
 a refresh requires choosing between distinct authored lists, even if both
 resolve to the same effective profile. A changed definition
 dependency reports stale. A changed effective profile triggers evaluation
-when an evaluator is available and reports stale otherwise. Non-type edges
+when an evaluator is available and reports stale otherwise. If the refresh
+returns a different set of representation identifiers, the reader reports
+`failed` with code `profile` and keeps the stored meshes. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
 evaluation. A stale template-only value reports pending instead of dispatching
 an incomplete request. A matching input hash with

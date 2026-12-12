@@ -646,9 +646,7 @@ it('#13344 distinguishes a conditional Body from an unrecorded extra envelope', 
   }
 });
 
-it('#13344 an inactive conditional envelope does not force a refresh of a matching Body', async () => {
-  const s = sample();
-  const json = doc.replace('"service":{}', '"service":{"when":"= false"}');
+function setClearanceDefinition(s: ReturnType<typeof sample>, json: string) {
   const definition = hash(json);
   s.nodes[0].children = { item: 'item', ['definition:' + definition.slice(7)]: 'doc' };
   s.nodes[1].attributes!['ifcxparam::definition'] = json;
@@ -657,8 +655,77 @@ it('#13344 an inactive conditional envelope does not force a refresh of a matchi
   s.stamp.dependencies.definition = definition;
   s.stamp.inputsHash = hash(JSON.stringify({ attributes: { [ref]: updated, [key]: 4 }, v: 'ifcx-param-inputs/1' }));
   s.profile.representations.push('Clearance');
+}
+
+it('#13344 an inactive conditional envelope does not force a refresh of a matching Body', async () => {
+  const s = sample();
+  const json = doc.replace('"service":{}', '"service":{"when":"= false"}');
+  setClearanceDefinition(s, json);
   const result = await parseIfcx(file(s.nodes), s.options);
   assert.equal(result.meshes.length, 1);
   assert.equal(s.calls(), 0);
   assert.deepEqual(s.diagnostics, []);
+});
+
+it('#13344 a legacy input refresh can clear the stored Body without representation records', async () => {
+  const s = sample();
+  Reflect.deleteProperty(s.stamp, 'language');
+  s.nodes[2].attributes![key] = 5;
+  s.options.evaluator = { evaluate: async () => ({
+    status: 'ok', sourceHash: hash('changed'), records: {}, meshes: [],
+  }) };
+  const model = await parseIfcx(file(s.nodes), s.options);
+  assert.equal(model.meshes.length, 0);
+  assert.deepEqual(s.diagnostics, []);
+});
+
+it('#13344 explicit empty envelopes cannot clear a Body-only bake', async () => {
+  const s = sample();
+  s.nodes[2].attributes![key] = 5;
+  s.options.evaluator = { evaluate: async () => ({
+    status: 'ok', sourceHash: hash('changed'), records: { representations: {}, envelopes: {} }, meshes: [],
+  }) };
+  const model = await parseIfcx(file(s.nodes), s.options);
+  assert.equal(model.meshes.length, 1);
+  assert.equal(Math.max(...model.meshes[0].positions), 1);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['failed', 'profile']]);
+});
+
+it('#13344 unversioned target-view meshes still require a digest', async () => {
+  for (const name of ['Body@extra', 'Clearance@extra']) {
+    const s = sample();
+    Reflect.deleteProperty(s.stamp, 'language');
+    s.nodes[2].attributes![key] = 5;
+    s.nodes.push({ path: 'extra', attributes: { 'usd::usdgeom::mesh': mesh } });
+    s.occurrence.children![name] = 'extra';
+    const result = await parseIfcx(file(s.nodes), s.options);
+    assert.equal(result.meshes.length, 2);
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest']);
+  }
+});
+
+it('#13344 one stored clearance cannot satisfy two unconditional envelopes', async () => {
+  const s = sample();
+  const json = doc.replace('"service":{}', '"access":{},"service":{}');
+  setClearanceDefinition(s, json);
+  s.occurrence.children!['Clearance.service'] = path;
+  Object.assign(s.stamp.outputDigest, { 'Clearance.service': outputDigest });
+  const requests: string[][] = [];
+  s.options.evaluator = { evaluate: async request => {
+    requests.push([...request.profile]);
+    return { status: 'ok', sourceHash: hash('new'), records: {}, meshes: ['Body', 'Clearance.service'].map(name => ({
+      name, positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]),
+    })) };
+  } };
+  const result = await parseIfcx(file(s.nodes), s.options);
+  assert.deepEqual(requests, [['Body', 'Clearance']]);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['failed', 'profile']]);
+  assert.equal(Math.max(...result.meshes[0].positions), 1);
+
+  s.occurrence.children!['Clearance.access'] = path;
+  Object.assign(s.stamp.outputDigest, { 'Clearance.access': outputDigest });
+  await parseIfcx(file(s.nodes), s.options);
+  assert.equal(requests.length, 1, 'the complete stored bake needs no second refresh');
+  assert.equal(s.diagnostics.length, 1);
 });

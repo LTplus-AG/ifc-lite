@@ -45,7 +45,8 @@ export type EvaluationResult =
       status: 'ok';
       sourceHash: string;
       records: Readonly<Record<string, unknown>>;
-      /** An empty set can replace the bake when records contain an empty representations object and no envelopes. */
+      /** An empty set can replace the bake with empty representations and no envelopes.
+       * Unversioned input-only refreshes may omit both fields. */
       meshes: readonly EvaluationMesh[];
     }
   | { status: 'failed' | 'pending'; message: string; code?: string };

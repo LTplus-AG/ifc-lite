@@ -15,7 +15,9 @@ export function matchesRecordedOutputs(names: readonly string[], records: Readon
   if (records.envelopes !== undefined) {
     const envelopes = paramRecord(records.envelopes);
     if (!envelopes) return false;
-    for (const id of Object.keys(envelopes)) {
+    const ids = Object.keys(envelopes);
+    if (!ids.length) return false;
+    for (const id of ids) {
       if (!remaining.delete('Clearance.' + id)) return false;
     }
   }

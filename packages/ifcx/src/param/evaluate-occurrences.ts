@@ -81,12 +81,16 @@ function readDefinition(json: string) {
     throw new Error('Invalid embedded parametric definition');
   }
   const envelopes = paramRecord(doc.interface)?.envelopes;
-  const volumes = Array.isArray(envelopes) ? envelopes : Object.values(paramRecord(envelopes) ?? {});
+  const named = paramRecord(envelopes) ?? {};
+  const volumes = Array.isArray(envelopes) ? envelopes : Object.values(named);
+  const requiredEnvelopes = Object.entries(named)
+    .filter(([, volume]) => paramRecord(volume)?.when === undefined)
+    .map(([id]) => 'Clearance.' + id);
   const entries = Array.isArray(doc.representations)
     ? doc.representations.filter(r => paramRecord(r)?.identifier === 'Clearance') : [];
   const clearance = volumes.length > 0 || entries.length > 0;
   const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
-  return { id: doc.id, version: doc.version, inputs, clearance, requiresClearance };
+  return { id: doc.id, version: doc.version, inputs, clearance, requiresClearance, requiredEnvelopes };
 }
 
 function errorMessage(error: unknown): string {
@@ -164,6 +168,7 @@ function* staleOccurrences(
       effective = {
         allowed: clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE,
         required: clearance && definition.requiresClearance ? ['Clearance'] : [],
+        requiredEnvelopes: clearance ? definition.requiredEnvelopes : [],
       };
       const authored = requested?.get(clearance ? 'Clearance' : 'Body');
       const ambiguous = requested && (requested.size > 1 || authored === null);
@@ -228,10 +233,12 @@ async function evaluateStale(
       }));
       // An explicit default can change inputsHash without changing sourceHash.
       if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
-        // Without a representation record set there is no evidence that
-        // missing geometry was deliberately omitted.
-        const expected = result.records.representations === undefined
-          ? { allowed: effective.allowed, required: effective.allowed } : effective;
+        // Unversioned input-only refreshes predate representation records.
+        // Preserve their empty-set contract without relaxing v1 profile checks.
+        const legacyEmpty = stamp.language === undefined && !profileChanged && result.meshes.length === 0
+          && result.records.representations === undefined && result.records.envelopes === undefined;
+        const expected = result.records.representations === undefined && !legacyEmpty
+          ? { ...effective, required: effective.allowed } : effective;
         const names = result.meshes.map(m => m.name);
         if (matchesProfile(names, expected) && matchesRecordedOutputs(names, result.records)) {
           applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);

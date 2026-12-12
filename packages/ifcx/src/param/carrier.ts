@@ -100,6 +100,10 @@ export function bakedIdentity(payload: {
   return { digest, path: uuidV5(IDENTITY_NAMESPACE, 'baked/' + digest) };
 }
 
+function representationName(output: string) {
+  return output.split(/[.@]/, 1)[0];
+}
+
 let products: ReadonlySet<string> | undefined;
 function isProduct(node: ComposedNode) {
   const code = paramRecord(node.attributes.get(ATTR.CLASS))?.code;
@@ -123,7 +127,7 @@ function checkOutputEdges(node: ComposedNode, outputs: Record<string, unknown>, 
       // Unversioned carriers can include independent authored detail alongside
       // the baked edges. Only their marked and listed outputs belong to the bake.
       if (legacy && parent === node && !listed && !child.attributes.has(PARAM_BAKED)
-          && !child.attributes.has(ATTR.CLASS) && !child.children.size && !/^(Body|Clearance)(\.|$)/.test(name)) continue;
+          && !child.attributes.has(ATTR.CLASS) && !child.children.size && !['Body', 'Clearance'].includes(representationName(name))) continue;
       // Check each edge before deduplicating shared subtrees. A second edge
       // to a verified mesh cannot borrow the first edge's digest.
       if (!listed && (child.attributes.has(PARAM_BAKED) || child.attributes.has(ATTR.MESH))) {
@@ -150,12 +154,16 @@ function verifiedDependencies(dependencies: Record<string, unknown> | undefined)
 export interface BakeProfile {
   allowed: readonly string[];
   required: readonly string[];
+  requiredEnvelopes: readonly string[];
 }
 
 export function matchesProfile(outputs: readonly string[], profile: BakeProfile) {
-  const names = new Set(outputs.map(name => name.split(/[.@]/, 1)[0]));
-  return [...names].every(name => profile.allowed.includes(name))
-    && profile.required.every(name => names.has(name));
+  const names = new Set(outputs.map(representationName));
+  if (![...names].every(name => profile.allowed.includes(name))
+      || !profile.required.every(name => names.has(name))) return false;
+  if (!profile.requiredEnvelopes.length) return true;
+  const children = new Set(outputs);
+  return profile.requiredEnvelopes.every(name => children.has(name));
 }
 
 interface BakeCheck {

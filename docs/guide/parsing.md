@@ -470,7 +470,7 @@ authored representation list. The effective profile includes Body even when
 omitted and includes requested Clearance only when declared. A stored bake
 can omit Body or a conditional envelope that emitted no geometry. The stamp
 lists emitted children only, so their absence alone cannot establish a
-profile change. Missing unconditional Clearance still triggers a refresh.
+profile change. Each requested unconditional envelope needs its own named mesh.
 If two projects request different effective profiles for a shared occurrence,
 the reader reports `profileConflict`
 and retains its stored geometry without evaluation. The same applies when
@@ -486,7 +486,10 @@ An envelope list excludes extra clearance meshes even when representation
 records are unavailable. A mismatch reports `failed` with code `profile`
 and keeps the stored meshes. An empty
 mesh list can clear the bake when the evaluator explicitly returns an empty
-`records.representations` object and omits `records.envelopes`. Non-type edges
+`records.representations` object and omits `records.envelopes`. An explicit
+empty envelope map is invalid. For compatibility, an input-only refresh of
+an unversioned stamp can also clear the bake when both fields are absent.
+Non-type edges
 contribute to the stored input hash but cannot supply typed values for
 evaluation. A stale template-only value reports pending instead of dispatching
 an incomplete request. A matching input hash with

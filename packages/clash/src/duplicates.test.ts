@@ -929,6 +929,33 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
     expect(baseline).toMatchObject([{ severity: 'major' }]);
     expect(findDuplicates([whole, a, b]).clashes).toEqual(baseline);
     expect(findDuplicates([whole, b, a]).clashes).toEqual(baseline);
+
+    // The same occurrence can also carry an independently closed solid.
+    const extra = { ...box(whole.key, [13.5, 0.5, 0.5], 0.5, 12), ref: whole.ref };
+    const reversed = { ...extra, key: copy.key, ref: copy.ref, indices: extra.indices.slice().reverse() };
+    expect(findDuplicates([whole, extra, a, reversed, b]).clashes).toEqual(baseline);
+  });
+
+  it('keeps independently closed parts exact across winding and vertex seams (#13322)', () => {
+    // boxMesh emits separate vertices for each face, even at shared corners.
+    const left = box('original', [10.5, 0.5, 0.5], 0.5, 12);
+    const right = { ...box('original', [13.5, 0.5, 0.5], 0.5, 12), ref: left.ref };
+    const copy = { ...left, key: 'copy', ref: nextRef++ };
+    const other = { ...right, key: copy.key, ref: copy.ref };
+    const scan = (a: ClashElement, b: ClashElement) =>
+      findDuplicates([left, right, a, b]).clashes.map(({ id, severity }) => ({ id, severity }));
+    const baseline = scan(copy, other);
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+
+    const reversed = { ...other, indices: other.indices.slice().reverse() };
+    expect(scan(copy, reversed)).toEqual(baseline);
+    expect(scan(reversed, copy)).toEqual(baseline);
+    expect(scan({ ...copy, indices: copy.indices.slice().reverse() }, reversed)).toEqual(baseline);
+
+    // Equal area alone cannot rescue a single face flipped inside a part.
+    const damaged = { ...other, indices: other.indices.slice() };
+    damaged.indices.subarray(-6).reverse();
+    expect(scan(copy, damaged)).toEqual([{ id: baseline[0].id, severity: 'minor' }]);
   });
 
   it('labels an exact duplicate major even when a mismatched submesh pair is swept first', () => {

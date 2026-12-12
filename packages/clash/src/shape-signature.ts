@@ -60,22 +60,42 @@ export interface ShapeSignature {
  * gate — so a model with no coincident pairs pays nothing for it.
  */
 export function shapeSignature(parts: readonly ClashElement[]): ShapeSignature {
-  // Open parts can contribute opposite signs in the common world frame.
-  // Take the magnitude only after integrating the whole occurrence (#13322).
-  const sum = { area: 0, volume: 0 };
-  for (const part of parts) accumulatePart(part, sum);
-  sum.volume = Math.abs(sum.volume);
-  return sum;
+  let area = 0;
+  let closedVolume = 0;
+  let openVolume = 0;
+  for (const part of parts) {
+    const measured = measurePart(part, parts.length > 1);
+    area += measured.area;
+    // Independently closed solids may have opposite winding. Open pieces
+    // still need one signed integral in the common world frame (#13322).
+    if (measured.closed) closedVolume += Math.abs(measured.volume);
+    else openVolume += measured.volume;
+  }
+  return { area, volume: closedVolume + Math.abs(openVolume) };
 }
 
-function accumulatePart(el: ClashElement, sum: ShapeSignature): void {
+// A consistently oriented closed surface has no unmatched directed edges.
+// Cancel by exact world position so duplicated vertices at face seams join.
+// Keep multiplicities: repeated edges in the same direction do not cancel.
+function addEdge(boundary: Map<string, number>, a: string, b: string): void {
+  const forward = a < b;
+  const key = forward ? `${a}|${b}` : `${b}|${a}`;
+  const balance = (boundary.get(key) ?? 0) + (forward ? 1 : -1);
+  if (balance === 0) boundary.delete(key);
+  else boundary.set(key, balance);
+}
+
+function measurePart(el: ClashElement, checkClosure: boolean) {
+  // The usual single-mesh occurrence needs only the magnitude of its integral.
+  const boundary = checkClosure ? new Map<string, number>() : null;
   const { positions, indices } = el;
   const m = el.transform;
   const vertexCount = Math.floor(positions.length / 3);
   const triangles = Math.floor(indices.length / 3);
-  // Three world-space vertices, held flat to keep the loop allocation-free.
+  // Reuse three world-space vertices across triangles.
   const v = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-  let { area, volume } = sum;
+  let area = 0;
+  let volume = 0;
   for (let t = 0; t < triangles; t += 1) {
     let ok = true;
     for (let k = 0; k < 3; k += 1) {
@@ -113,13 +133,21 @@ function accumulatePart(el: ClashElement, sum: ShapeSignature): void {
     const nx = e1y * e2z - e1z * e2y;
     const ny = e1z * e2x - e1x * e2z;
     const nz = e1x * e2y - e1y * e2x;
-    area += Math.sqrt(nx * nx + ny * ny + nz * nz) / 2;
+    const triangleArea = Math.sqrt(nx * nx + ny * ny + nz * nz) / 2;
+    area += triangleArea;
+    if (boundary && triangleArea > 0) {
+      const a = `${v[0]},${v[1]},${v[2]}`;
+      const b = `${v[3]},${v[4]},${v[5]}`;
+      const c = `${v[6]},${v[7]},${v[8]}`;
+      addEdge(boundary, a, b);
+      addEdge(boundary, b, c);
+      addEdge(boundary, c, a);
+    }
     volume += (v[0] * (v[4] * v[8] - v[5] * v[7])
       - v[1] * (v[3] * v[8] - v[5] * v[6])
       + v[2] * (v[3] * v[7] - v[4] * v[6])) / 6;
   }
-  sum.area = area;
-  sum.volume = volume;
+  return { area, volume, closed: boundary?.size === 0 };
 }
 
 /** Relative agreement, with 0 vs 0 counting as agreement (a flat sheet has no

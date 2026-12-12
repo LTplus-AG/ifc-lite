@@ -6,7 +6,7 @@ import type { IfcxParseOptions } from '../parse-result.js';
 import { ATTR, type ComposedNode } from '../types.js';
 import type { EvaluatedScene, EvaluationResult, Evaluator } from './evaluator.js';
 import { generatedUseMembers } from './generated-use.js';
-import { bakeVerifier, carrier, matchesProfile } from './carrier.js';
+import { bakeVerifier, carrier, matchesProfile, type BakeProfile } from './carrier.js';
 import { CarrierError, hashInputs, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 import { applyEvaluatedMeshes, matchesRecordedOutputs, readEvaluationResult } from './evaluated-meshes.js';
@@ -81,10 +81,12 @@ function readDefinition(json: string) {
     throw new Error('Invalid embedded parametric definition');
   }
   const envelopes = paramRecord(doc.interface)?.envelopes;
-  const clearance = Object.keys(paramRecord(envelopes) ?? {}).length > 0
-    || (Array.isArray(envelopes) && envelopes.length > 0)
-    || (Array.isArray(doc.representations) && doc.representations.some(r => paramRecord(r)?.identifier === 'Clearance'));
-  return { id: doc.id, version: doc.version, inputs, clearance };
+  const volumes = Array.isArray(envelopes) ? envelopes : Object.values(paramRecord(envelopes) ?? {});
+  const entries = Array.isArray(doc.representations)
+    ? doc.representations.filter(r => paramRecord(r)?.identifier === 'Clearance') : [];
+  const clearance = volumes.length > 0 || entries.length > 0;
+  const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
+  return { id: doc.id, version: doc.version, inputs, clearance, requiresClearance };
 }
 
 function errorMessage(error: unknown): string {
@@ -136,7 +138,7 @@ function* staleOccurrences(
     }
 
     let projection: ReturnType<typeof hashInputs>;
-    let effective = DEFAULT_PROFILE;
+    let effective: BakeProfile;
     let profileChanged = false;
     let profile = DEFAULT_PROFILE;
     try {
@@ -157,7 +159,12 @@ function* staleOccurrences(
         throw new CarrierError('profileConflict', path);
       }
       const clearance = requested?.size === 1 && requested.has('Clearance');
-      effective = clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE;
+      // A profile requests evaluation. Conditional geometry can emit no
+      // records, so the stored child names need not cover every identifier.
+      effective = {
+        allowed: clearance && definition.clearance ? WITH_CLEARANCE : DEFAULT_PROFILE,
+        required: clearance && definition.requiresClearance ? ['Clearance'] : [],
+      };
       const authored = requested?.get(clearance ? 'Clearance' : 'Body');
       const ambiguous = requested && (requested.size > 1 || authored === null);
       profile = authored ?? DEFAULT_PROFILE;
@@ -221,13 +228,12 @@ async function evaluateStale(
       }));
       // An explicit default can change inputsHash without changing sourceHash.
       if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
-        // The record set always contains representations, even if all ops were
-        // conditional and emitted nothing. Missing records cannot prove emptiness.
-        const representations = paramRecord(result.records.representations);
-        const empty = result.meshes.length === 0 && representations !== undefined
-          && Object.keys(representations).length === 0 && result.records.envelopes === undefined;
+        // Without a representation record set there is no evidence that
+        // missing geometry was deliberately omitted.
+        const expected = result.records.representations === undefined
+          ? { allowed: effective.allowed, required: effective.allowed } : effective;
         const names = result.meshes.map(m => m.name);
-        if (empty || (matchesProfile(names, effective) && matchesRecordedOutputs(names, result.records))) {
+        if (matchesProfile(names, expected) && matchesRecordedOutputs(names, result.records)) {
           applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);
         } else {
           result = { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };

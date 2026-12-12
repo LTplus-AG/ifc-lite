@@ -147,9 +147,15 @@ function verifiedDependencies(dependencies: Record<string, unknown> | undefined)
   return true;
 }
 
-export function matchesProfile(outputs: readonly string[], profile: readonly string[]) {
+export interface BakeProfile {
+  allowed: readonly string[];
+  required: readonly string[];
+}
+
+export function matchesProfile(outputs: readonly string[], profile: BakeProfile) {
   const names = new Set(outputs.map(name => name.split(/[.@]/, 1)[0]));
-  return names.size === profile.length && profile.every(name => names.has(name));
+  return [...names].every(name => profile.allowed.includes(name))
+    && profile.required.every(name => names.has(name));
 }
 
 interface BakeCheck {
@@ -159,7 +165,7 @@ interface BakeCheck {
 
 export function bakeVerifier() {
   const cache = new WeakMap<ComposedNode, ReturnType<typeof bakedIdentity>>();
-  return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: readonly string[]): BakeCheck => {
+  return (node: ComposedNode, stamp: Record<string, unknown>, pin: string, profile: BakeProfile): BakeCheck => {
     const dependencies = paramRecord(stamp.dependencies);
     // Legacy stamps omitted the language. An explicit unknown version cannot
     // be interpreted or refreshed by the v1 evaluator.

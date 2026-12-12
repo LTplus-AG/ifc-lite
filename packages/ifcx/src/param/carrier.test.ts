@@ -608,3 +608,57 @@ it('#13344 each emitted envelope and material part needs its own replacement mes
     assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), omit === 'none' ? [] : [['failed', 'profile']]);
   }
 });
+
+it('#13344 a stored conditional bake need not have a Body child', async () => {
+  for (const envelope of [false, true]) {
+    const s = sample();
+    if (envelope) s.profile.representations.push('Clearance');
+    else s.nodes.pop(); // no orphan mesh in the empty file
+    s.occurrence.children = envelope ? { 'Clearance.service': path } : {};
+    Reflect.deleteProperty(s.stamp.outputDigest, 'Body');
+    if (envelope) Object.assign(s.stamp.outputDigest, { 'Clearance.service': outputDigest });
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, s.options);
+    await parseFederatedIfcx([{ name: 'conditional.ifcx', buffer }], { onParamDiagnostic: s.options.onParamDiagnostic });
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(s.diagnostics, []);
+  }
+});
+
+it('#13344 distinguishes a conditional Body from an unrecorded extra envelope', async () => {
+  for (const mode of ['extra', 'legacy', 'conditional']) {
+    const s = sample();
+    s.profile.representations.push('Clearance');
+    const names = ['Clearance.service'];
+    if (mode !== 'conditional') names.push('Body');
+    if (mode === 'extra') names.push('Clearance.extra');
+    s.options.evaluator = { evaluate: async () => ({
+      status: 'ok', sourceHash: hash('conditional'),
+      records: { envelopes: { service: {} }, ...(mode === 'conditional' ? { representations: {} } : {}) },
+      meshes: names.map(name => ({
+        name, positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+      })),
+    }) };
+    const result = await parseIfcx(file(s.nodes), s.options);
+    assert.equal(Math.max(...result.meshes[0].positions), mode === 'extra' ? 1 : 2, mode);
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), mode === 'extra' ? [['failed', 'profile']] : []);
+  }
+});
+
+it('#13344 an inactive conditional envelope does not force a refresh of a matching Body', async () => {
+  const s = sample();
+  const json = doc.replace('"service":{}', '"service":{"when":"= false"}');
+  const definition = hash(json);
+  s.nodes[0].children = { item: 'item', ['definition:' + definition.slice(7)]: 'doc' };
+  s.nodes[1].attributes!['ifcxparam::definition'] = json;
+  const updated = { ...pin, digest: definition };
+  s.nodes[2].attributes![ref] = updated;
+  s.stamp.dependencies.definition = definition;
+  s.stamp.inputsHash = hash(JSON.stringify({ attributes: { [ref]: updated, [key]: 4 }, v: 'ifcx-param-inputs/1' }));
+  s.profile.representations.push('Clearance');
+  const result = await parseIfcx(file(s.nodes), s.options);
+  assert.equal(result.meshes.length, 1);
+  assert.equal(s.calls(), 0);
+  assert.deepEqual(s.diagnostics, []);
+});

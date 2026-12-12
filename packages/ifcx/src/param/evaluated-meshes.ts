@@ -20,7 +20,10 @@ export function matchesRecordedOutputs(names: readonly string[], records: Readon
     }
   }
   // Older adapters can supply presentation metadata without a record set.
-  if (records.representations === undefined) return true;
+  if (records.representations === undefined) {
+    // An envelope list is still authoritative when Body records are absent.
+    return records.envelopes === undefined || [...remaining].every(name => !/^Clearance(?:[.@]|$)/.test(name));
+  }
   const representations = paramRecord(records.representations);
   if (!representations) return false;
   for (const [key, list] of Object.entries(representations)) {

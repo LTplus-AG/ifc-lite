@@ -466,19 +466,25 @@ A child IfcProduct owns its own geometry. A representation entity remains
 part of its owner's geometry. Stamps without a language still undergo output
 and profile checks. They may also have separate unmarked, unclassified leaf
 details outside Body and Clearance. The evaluator receives the
-authored representation list. Verification includes Body even when omitted
-and includes requested Clearance only when declared. If two projects request different
-effective profiles for a shared occurrence, the reader reports `profileConflict`
+authored representation list. The effective profile includes Body even when
+omitted and includes requested Clearance only when declared. A stored bake
+can omit Body or a conditional envelope that emitted no geometry. The stamp
+lists emitted children only, so their absence alone cannot establish a
+profile change. Missing unconditional Clearance still triggers a refresh.
+If two projects request different effective profiles for a shared occurrence,
+the reader reports `profileConflict`
 and retains its stored geometry without evaluation. The same applies when
 a refresh requires choosing between distinct authored lists, even if both
 resolve to the same effective profile. A changed definition
-dependency reports stale. A changed effective profile triggers evaluation
+dependency reports stale. A detected profile change triggers evaluation
 when an evaluator is available and reports stale otherwise. Before replacing
 geometry for either an input or a profile change, the reader compares the
 returned representation identifiers with the effective profile. When the
 evaluator supplies records, the reader also checks each named envelope and
-each representation’s material partition against the returned meshes. A mismatch
-reports `failed` with code `profile` and keeps the stored meshes. An empty
+each representation’s material partition against the returned meshes.
+An envelope list excludes extra clearance meshes even when representation
+records are unavailable. A mismatch reports `failed` with code `profile`
+and keeps the stored meshes. An empty
 mesh list can clear the bake when the evaluator explicitly returns an empty
 `records.representations` object and omits `records.envelopes`. Non-type edges
 contribute to the stored input hash but cannot supply typed values for

@@ -2193,7 +2193,7 @@ export interface InitOutput {
     readonly symbolictext_y: (a: number) => number;
     readonly unboundedstreamscanner_finish: (a: number) => any;
     readonly unboundedstreamscanner_new: (a: number) => number;
-    readonly unboundedstreamscanner_pushChunk: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly unboundedstreamscanner_pushChunk: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly unboundedstreamscanner_seedSharedPlacements: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly version: (a: number) => void;
     readonly __wbindgen_export: (a: number, b: number) => number;

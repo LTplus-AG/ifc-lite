@@ -501,7 +501,7 @@ may follow that marker. A second terminator also sets `truncatedEof`.
 Pass `true` only for a fragment
 starting at a record boundary inside a data section. Fragments need no
 file terminator, but unfinished records, strings and comments still set
-`truncatedEof`.
+`truncatedEof`. This includes a trailing `/` that could begin a comment.
 
 Feed consecutive byte slices to `pushChunk(bytes, offsetLo, offsetHi)`. For
 an absolute byte offset `offset` of type `bigint`, pass
@@ -510,6 +510,8 @@ If the exclusive end (`offset + BigInt(bytes.length)`) exceeds `2^64 - 1`,
 `pushChunk` throws before consuming any bytes or changing scanner state.
 A chunk ending exactly at that limit is valid. The scanner hashes the
 STEP-decoded `GlobalId` so equivalent spellings produce the same hash.
+The literal must end at a comma or closing parenthesis, allowing intervening
+whitespace and comments. Any other suffix prevents a hash from being emitted.
 The scanner captures up to 2,048 raw bytes of the `GlobalId` literal.
 If it exceeds the limit, the scanner omits the hash and reports truncation
 while still reading later attributes and relationship edges. If the scanner
@@ -523,11 +525,13 @@ Consume each result before reading more data, including the final blocks
 returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`
 on each result and `truncatedEof` at the end before treating the index as
 complete. The scanner keeps up to 16,384 pending shared placements across
-chunks, including defined placements awaiting their axes. If eviction
-discards a known axis, point or direction required by a pending placement,
-`truncatedRecordCount` reports the lost promotion. Spatial nodes omitted
-after the summary cap do not reserve placement slots. Always call
-`scanner.free()` in a `finally` block.
+chunks, including defined placements awaiting their axes. Correcting a
+refused point or direction retries the placements waiting on that input.
+If eviction discards a known axis, point or direction required by a pending
+placement, `truncatedRecordCount` reports the lost promotion. If body clipping
+already counted that placement, a failed promotion adds no further loss.
+Spatial nodes omitted after the summary cap do not reserve placement slots.
+Always call `scanner.free()` in a `finally` block.
 
 A successful `seedSharedPlacements()` call overrides a previously scanned
 placement with the same ID for subsequent lookups. A later STEP definition
@@ -557,8 +561,9 @@ product that depends on it can also count as incomplete.
 
 Spatial names use `Name`, falling back to `LongName` when needed. Each
 selected name is limited to 2,048 bytes of raw string content and 256
-UTF-8 bytes after STEP decoding. Shortened
-names end at a character boundary. Shortening a name or dropping it at
+UTF-8 bytes after STEP decoding. Shortened names retain only the prefix
+up to a character boundary. A dropped name leaves an empty row with no
+string allocation. Shortening a name or dropping it at
 the 512 KiB total name limit counts the record once, even when the same
 record also exceeds another limit.
 

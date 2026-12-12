@@ -7,7 +7,7 @@
 use super::core::UnboundedStreamScannerCore;
 use super::placement::STALE_SLOT;
 use super::wire::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 
 const MAX_PENDING: usize = 16_384;
@@ -16,6 +16,9 @@ const MAX_PENDING: usize = 16_384;
 pub(super) struct Promotions {
     // Child counts follow the lifetime of the local placement table.
     children: FxHashMap<u32, u32>,
+    // A clipped definition already charged its loss. These IDs follow the
+    // local pairs through retries and compaction, including non-root parents.
+    pub(super) counted: FxHashSet<u32>,
     // Keep this allowance until compaction, even when a shared axis wakes
     // the entire pending set and the next chunk still needs a recent child.
     pub(super) peak_pending: usize,
@@ -61,7 +64,7 @@ impl UnboundedStreamScannerCore {
             if self.m_get(M_PENDING_PLACE, pid).is_some() && self.m_get(M_PLACEMENTS, pid).is_none() {
                 // The matrix can outlive the local pair. Restore only the
                 // affected pair if it has room in the bounded retry queue.
-                self.store_placement(pid, parent, axis);
+                self.store_placement(pid, parent, axis, false);
             }
         }
     }
@@ -108,11 +111,17 @@ impl UnboundedStreamScannerCore {
         self.m_clear(M_PLACEMENTS);
         self.v_clear(V_PLACE_PAIRS);
         self.promotions.children.clear();
+        self.promotions.counted.clear();
     }
 
-    pub(super) fn store_placement(&mut self, id: u32, parent: u32, axis: u32) {
+    pub(super) fn store_placement(&mut self, id: u32, parent: u32, axis: u32, counted: bool) {
         #[cfg(test)]
         { self.promotion_visits += 1; }
+        if counted {
+            self.promotions.counted.insert(id);
+        } else {
+            self.promotions.counted.remove(&id);
+        }
         let old = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, id).map_or(0, |p| p.0);
         self.put_pair(M_PLACEMENTS, V_PLACE_PAIRS, id, parent, axis);
         if old == parent { return; }
@@ -134,17 +143,6 @@ impl UnboundedStreamScannerCore {
         }
     }
 
-    fn missing_dependency(&self, axis: u32) -> u32 {
-        let Some(slot) = self.m_get(M_AXES, axis) else { return axis; };
-        let start = slot as usize * 4;
-        let quad = &self.v(V_AXIS_QUADS)[start..start + 4];
-        if quad[0] != 0 && self.m_get(M_POINT_SPANS, quad[0]).is_none() { return quad[0]; }
-        for &dir in &quad[1..3] {
-            if dir != 0 && self.m_get(M_DIR_SPANS, dir).is_none() { return dir; }
-        }
-        axis
-    }
-
     pub(super) fn promote_shared_placements(&mut self, out: &mut ChunkOutput) {
         let mut mat = [0.0f64; 12];
         while let Some(&(0, pid)) = self.promotions.work.first() {
@@ -157,9 +155,9 @@ impl UnboundedStreamScannerCore {
                 self.queue_placement(pid, pid, out, false);
                 continue;
             };
-            if !self.local_affine_for_axis(axis, &mut mat) {
-                let dep = if axis == 0 { pid } else { self.missing_dependency(axis) };
-                self.queue_placement(pid, dep, out, false);
+            let counted = self.promotions.counted.contains(&pid);
+            if let Err(input) = self.local_affine_for_axis(axis, &mut mat) {
+                self.queue_placement(pid, if input == 0 { pid } else { input }, out, counted);
                 continue;
             }
             let res = self.insert_shared_placement(pid, parent, &mat);
@@ -168,7 +166,7 @@ impl UnboundedStreamScannerCore {
                 self.remember_shared_inputs(pid, axis);
                 out.push_cols(COL_SHARED_PLACE_IDS, &[pid, parent]);
                 extend_f64(&mut out.shared_place_mats, &mat);
-            } else if res == 0 && self.record_omitted_shared_placement(pid) {
+            } else if res == 0 && self.record_omitted_shared_placement(pid) && !counted {
                 out.truncated_record_count += 1;
             }
         }

@@ -8,6 +8,33 @@ use super::core::UnboundedStreamScannerCore;
 use super::wire::*;
 
 impl UnboundedStreamScannerCore {
+    #[inline(never)]
+    fn maybe_clear_table(&mut self, m: usize, v1: usize, v2: usize) {
+        let over = self.m(m).len() > 16_384
+            || (v1 != usize::MAX && self.v(v1).len() > 65_536)
+            || (v2 != usize::MAX && self.v(v2).len() > 65_536);
+        if over {
+            self.m_clear(m);
+            if v1 != usize::MAX { self.v_clear(v1); }
+            if v2 != usize::MAX { self.v_clear(v2); }
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn clear_chunk_scratch(&mut self, out: &mut ChunkOutput) {
+        self.m_clear(M_CONTAIN);
+        self.v_clear(V_PRODUCTS);
+        self.v_clear(V_CONTAIN_IDS);
+        self.evict_placement_scratch(out);
+        for (m, v1, v2) in [
+            (M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS),
+            (M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS),
+            (M_DRAWABLE_ITEMS, usize::MAX, usize::MAX),
+        ] {
+            self.maybe_clear_table(m, v1, v2);
+        }
+    }
+
     // The transform slabs can go away before a later Body references their
     // items. Keep only IDs, with a separate bound. Older batches that no
     // longer fit become unknown and are reported at product resolution.
@@ -25,7 +52,7 @@ impl UnboundedStreamScannerCore {
         ids.clear();
     }
 
-    pub(super) fn evict_placement_scratch(&mut self, out: &mut ChunkOutput) {
+    fn evict_placement_scratch(&mut self, out: &mut ChunkOutput) {
         let points = self.point_slab.len() > 2 * 1024 * 1024
             || self.m(M_POINT_SPANS).len() > 32_768 || self.v(V_POINT_PAIRS).len() > 65_536;
         let dirs = self.dir_slab.len() > 256 * 1024
@@ -57,17 +84,19 @@ impl UnboundedStreamScannerCore {
                     continue;
                 }
             }
-            if places { keep.push((id, parent, axis)); }
+            if places { keep.push((id, parent, axis, self.promotions.counted.contains(&id))); }
         }
         for id in lost {
             self.forget_pending(id);
-            if self.record_omitted_shared_placement(id) { out.truncated_record_count += 1; }
+            if self.record_omitted_shared_placement(id) && !self.promotions.counted.contains(&id) {
+                out.truncated_record_count += 1;
+            }
         }
         if places {
             self.clear_local_placements();
             self.promotions.peak_pending = keep.len();
-            for (id, parent, axis) in keep {
-                self.store_placement(id, parent, axis);
+            for (id, parent, axis, counted) in keep {
+                self.store_placement(id, parent, axis, counted);
             }
         }
         if axes {

@@ -165,7 +165,7 @@ impl UnboundedStreamScannerCore {
         }
         let body = self.rec_body.as_slice();
         if self.rec_ifc_type.is_subtype_of(IfcType::IfcRoot) {
-            if let Some(h) = extract_guid_hash64(body) {
+            if let Some(h) = extract_guid_hash64(body, self.rel_guid_boundary) {
                 out.push_cols(COL_GUID_HASH_LO, &[h as u32, (h >> 32) as u32, id]);
             }
         }
@@ -272,7 +272,7 @@ impl UnboundedStreamScannerCore {
             .unwrap_or_default();
         let name_dropped = self.spatial_name_bytes_emitted.saturating_add(name.len()) > MAX_SPATIAL_NAME_BYTES;
         if name_dropped {
-            name.clear();
+            name = String::new();
         } else {
             self.spatial_name_bytes_emitted += name.len();
         }

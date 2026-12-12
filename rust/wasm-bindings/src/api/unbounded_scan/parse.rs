@@ -68,9 +68,11 @@ pub(super) fn guid_literal_start(body: &[u8]) -> Option<usize> {
 
 /// Extract FNV-1a 64-bit hash of attribute 0 if it is a valid 22-char IFC GlobalId string.
 #[inline(never)]
-pub(super) fn extract_guid_hash64(body: &[u8]) -> Option<u64> {
+pub(super) fn extract_guid_hash64(body: &[u8], streamed_boundary: Option<u8>) -> Option<u64> {
     let i = guid_literal_start(body)?;
     let end = step_string_literal_end(body, i)?;
+    let boundary = streamed_boundary.or_else(|| body.get(skip_trivia(body, end)?).copied())?;
+    if !matches!(boundary, b',' | b')') { return None; }
     let decoded = decode_step_literal(&body[i..end])?;
     let guid = decoded.as_bytes();
     (guid.len() == 22 && guid.iter().copied().all(is_guid_char)).then(|| fnv1a64(guid))
@@ -269,12 +271,12 @@ pub(super) fn close_truncated_step_string(body: &mut Vec<u8>, str_start: usize) 
 #[inline(never)]
 pub(super) fn parse_step_string_at(body: &[u8], slot: usize, clipped: &[u32]) -> Option<(String, bool)> {
     let literal = top_level_attr(body, slot)?;
-    let mut decoded = decode_step_literal(literal)?.into_owned();
+    let decoded = decode_step_literal(literal)?;
     let mut end = decoded.len().min(256);
     while end > 0 && !decoded.is_char_boundary(end) { end -= 1; }
     let lost = end < decoded.len() || literal_clipped(body, literal, clipped);
-    decoded.truncate(end);
-    Some((decoded, lost))
+    // Copy just the retained prefix so the output never owns the full raw allocation.
+    Some((decoded[..end].to_owned(), lost))
 }
 
 #[inline(never)]

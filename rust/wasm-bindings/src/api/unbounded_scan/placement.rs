@@ -246,7 +246,7 @@ impl UnboundedStreamScannerCore {
             self.forget_shared_inputs(id);
             self.m_put(M_SHARED_PLACE, id, slot | STALE_SLOT);
         }
-        self.store_placement(id, parent, axis);
+        self.store_placement(id, parent, axis, counted);
         // A previously missing placement or a replacement definition is ready
         // for another attempt, even when it is not itself a root.
         if pending || shared.is_some() || self.m_get(M_OMITTED_SHARED, id).is_some()
@@ -267,25 +267,26 @@ impl UnboundedStreamScannerCore {
         parse_vec3_body(slab.get(s as usize..e as usize)?)
     }
 
+    /// Return the input to retry, including present but refused coordinate leaves.
     #[inline(never)]
-    pub(super) fn local_affine_for_axis(&self, axis_id: u32, out: &mut [f64; 12]) -> bool {
-        if axis_id == 0 { return false; }
-        let Some(slot) = self.m_get(M_AXES, axis_id) else { return false; };
+    pub(super) fn local_affine_for_axis(&self, axis_id: u32, out: &mut [f64; 12]) -> Result<(), u32> {
+        if axis_id == 0 { return Err(axis_id); }
+        let slot = self.m_get(M_AXES, axis_id).ok_or(axis_id)?;
         let base = (slot as usize) * 4;
-        let Some(&[pt_id, ax_id, rd_id, flags]) = self.v(V_AXIS_QUADS).get(base..base + 4) else { return false; };
-        if (flags & AXIS_FLAG_REFUSED) != 0 || pt_id == 0 { return false; }
-        let Some(origin) = self.parse_slab_vec3(false, pt_id) else { return false; };
+        let Some(&[pt_id, ax_id, rd_id, flags]) = self.v(V_AXIS_QUADS).get(base..base + 4) else {
+            return Err(axis_id);
+        };
+        if (flags & AXIS_FLAG_REFUSED) != 0 || pt_id == 0 { return Err(axis_id); }
+        let origin = self.parse_slab_vec3(false, pt_id).ok_or(pt_id)?;
         let planar = (flags & AXIS_FLAG_PLANAR) != 0;
         let axis = if planar || ax_id == 0 { None } else {
-            let Some(a) = self.parse_slab_vec3(true, ax_id) else { return false; };
-            Some(a)
+            Some(self.parse_slab_vec3(true, ax_id).ok_or(ax_id)?)
         };
         let ref_dir = if rd_id == 0 { None } else {
-            let Some(r) = self.parse_slab_vec3(true, rd_id) else { return false; };
-            Some(r)
+            Some(self.parse_slab_vec3(true, rd_id).ok_or(rd_id)?)
         };
         *out = build_axis2_affine(origin, axis, ref_dir, planar);
-        out.iter().all(|v| v.is_finite())
+        if out.iter().all(|v| v.is_finite()) { Ok(()) } else { Err(axis_id) }
     }
 
     #[inline(never)]
@@ -343,7 +344,7 @@ impl UnboundedStreamScannerCore {
     #[inline(never)]
     fn step_placement(&self, cur: u32, out: &mut [f64; 12]) -> Option<u32> {
         if let Some((parent, axis_id)) = self.get_pair(M_PLACEMENTS, V_PLACE_PAIRS, cur) {
-            if parent != cur && self.local_affine_for_axis(axis_id, out) { return Some(parent); }
+            if parent != cur && self.local_affine_for_axis(axis_id, out).is_ok() { return Some(parent); }
         }
         self.get_shared_placement(cur, out).filter(|&p| p != cur)
     }

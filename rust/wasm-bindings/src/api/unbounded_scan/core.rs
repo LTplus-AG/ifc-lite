@@ -57,6 +57,7 @@ pub(super) struct UnboundedStreamScannerCore {
     pub rec_str_start: usize,
     pub rec_str_truncated: bool,
     pub rec_stream_rel: u8,
+    pub rel_guid_boundary: Option<u8>,
     pub rel_depth: u32,
     pub rel_slot: u8,
     pub rel_in_ref: bool,
@@ -98,7 +99,7 @@ impl UnboundedStreamScannerCore {
             rec_type_len: 0, rec_ifc_type: IfcType::IfcCartesianPoint, rec_kind: 0,
             rec_body: Vec::new(), rec_body_cap: 0, rec_body_truncated: false,
             rec_str_len: 0, rec_str_start: 0, rec_str_truncated: false, rec_stream_rel: 0,
-            rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0,
+            rel_guid_boundary: None, rel_depth: 0, rel_slot: 0, rel_in_ref: false, rel_cur_id: 0,
             rel_elem_count: 0, rel_single_id: 0, rel_truncated: false,
             promotions: Default::default(),
             #[cfg(test)]
@@ -170,7 +171,7 @@ impl UnboundedStreamScannerCore {
                 // Axis 0 cannot resolve, so lookups use the seeded matrix.
                 // Reuse the slot and detach the old parent's child count
                 // through the same path as a subsequent STEP redefinition.
-                self.store_placement(id, 0, 0);
+                self.store_placement(id, 0, 0, false);
             }
         }
     }
@@ -274,7 +275,7 @@ impl UnboundedStreamScannerCore {
                     self.rec_type_len = 0; self.rec_kind = 0; self.rec_body.clear(); self.rec_body_cap = 0;
                     self.v_clear(V_CLIPPED_STRINGS);
                     self.rec_body_truncated = false; self.rec_stream_rel = 0;
-                    self.rel_truncated = false; self.section.reset();
+                    self.rel_truncated = false; self.rel_guid_boundary = None; self.section.reset();
                 } else { self.section.feed_byte(b, &mut self.in_data); }
                 i += 1; continue;
             }
@@ -287,7 +288,8 @@ impl UnboundedStreamScannerCore {
             out.truncated_eof = self.rec_active
                 || self.in_quote
                 || self.in_comment
-                || (!self.started_in_data && (self.pending_slash || !self.section.file_complete));
+                || self.pending_slash
+                || (!self.started_in_data && !self.section.file_complete);
             self.flush_cur_block(&mut out);
         }
         Ok(out)
@@ -346,7 +348,15 @@ impl UnboundedStreamScannerCore {
 
     #[inline(never)]
     fn append_body_slice(&mut self, mut s: &[u8]) {
-        if self.rec_body_cap == 0 || s.is_empty() { return; }
+        if self.rec_body_cap == 0 {
+            // Streamed relationships stop capture at the closing quote. Keep
+            // only the first non-trivia byte after it, even across pushes.
+            if self.rec_stream_rel != 0 && self.rel_guid_boundary.is_none() {
+                self.rel_guid_boundary = s.iter().copied().find(|&b| !is_step_space(b));
+            }
+            return;
+        }
+        if s.is_empty() { return; }
         // Comments arrive as spaces. Reserve the streamed prefix for the first
         // attribute without stripping anything inside the quoted GlobalId.
         if self.rec_stream_rel != 0 && self.rec_body == b"(" {
@@ -368,32 +378,5 @@ impl UnboundedStreamScannerCore {
         let take = MAX_REC_STRING_BYTES.saturating_sub(self.rec_str_len).min(s.len());
         if take > 0 { self.append_body_slice(&s[..take]); self.rec_str_len += take; }
         if take < s.len() { self.rec_str_truncated = true; }
-    }
-
-    #[inline(never)]
-    fn maybe_clear_table(&mut self, m: usize, v1: usize, v2: usize) {
-        let over = self.m(m).len() > 16_384
-            || (v1 != usize::MAX && self.v(v1).len() > 65_536)
-            || (v2 != usize::MAX && self.v(v2).len() > 65_536);
-        if over {
-            self.m_clear(m);
-            if v1 != usize::MAX { self.v_clear(v1); }
-            if v2 != usize::MAX { self.v_clear(v2); }
-        }
-    }
-
-    #[inline(never)]
-    fn clear_chunk_scratch(&mut self, out: &mut ChunkOutput) {
-        self.m_clear(M_CONTAIN);
-        self.v_clear(V_PRODUCTS);
-        self.v_clear(V_CONTAIN_IDS);
-        self.evict_placement_scratch(out);
-        for (m, v1, v2) in [
-            (M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS),
-            (M_SHAPE_REPS, V_SHAPE_REP_PAIRS, V_SHAPE_REP_ITEMS),
-            (M_DRAWABLE_ITEMS, usize::MAX, usize::MAX),
-        ] {
-            self.maybe_clear_table(m, v1, v2);
-        }
     }
 }

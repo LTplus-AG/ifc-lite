@@ -154,8 +154,15 @@ export function splitJobs(text) {
 // Not path filters: `noop` (the no-op `edited` probe, scripts/ci-verdict-replay.mjs), `replay`/`replay_run`/`replay_queue` (the push replay, scripts/ci-push-replay.mjs) and `batch`/`queue_push` (the run's event) say nothing about paths, so a job gated on them alone still reads as "every path".
 const NON_FILTER_OUTPUTS = new Set(['noop', 'replay', 'replay_run', 'replay_queue', 'batch', 'queue_push']);
 
-export function isPathFilterOutput(name) {
-  return !NON_FILTER_OUTPUTS.has(name);
+// Other outputs describe lane selection and native build status, not path globs.
+const JOB_METADATA = new Set(['lane', 'release_lane', 'native_adapter', 'native_inputs', 'wasm_prebuilt']);
+function isPathFilterOutput(name, filters) {
+  return filters?.has(name) || (!NON_FILTER_OUTPUTS.has(name) && (!filters || !JOB_METADATA.has(name)));
+}
+
+export function referencedFilters(condition, filters) {
+  const names = [...condition.matchAll(/\bneeds\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/gi)].map(m => m[1]);
+  return names.filter(name => isPathFilterOutput(name, filters));
 }
 
 /**
@@ -166,11 +173,16 @@ export function isPathFilterOutput(name) {
  * job run LESS often and so cannot add coverage. Returns `null` for a job with
  * no filter reference at all -- that job always runs, which is full coverage.
  */
-export function gatingFilters(jobText, jobId) {
+export function gatingFilters(jobText, jobId, filters) {
   const expr = jobCondition(jobText, jobId);
   if (expr === null) return null;
-  const positives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*==\s*'true'/g)].map((m) => m[1]).filter(isPathFilterOutput);
-  const negatives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*!=\s*'true'/g)].map((m) => m[1]).filter(isPathFilterOutput);
+  if (filters) {
+    const unknown = referencedFilters(expr, filters).filter(name => !filters.has(name));
+    if (unknown.length) throw new Error(`job ${jobId} gates on unknown filter(s) ${unknown.join(', ')}`);
+  }
+  const isFilter = name => isPathFilterOutput(name, filters);
+  const positives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*==\s*'true'/g)].map((m) => m[1]).filter(isFilter);
+  const negatives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_-]+)\s*!=\s*'true'/g)].map((m) => m[1]).filter(isFilter);
   if (positives.length === 0) {
     // An `if:` that never mentions a filter output (e.g. `always()`, or an
     // event-name guard) does not path-gate the job.

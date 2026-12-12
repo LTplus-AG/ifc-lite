@@ -46,7 +46,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { globToRegExp, isPathFilterOutput, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { parse } from 'yaml';
+import { globToRegExp, referencedFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
@@ -104,6 +105,56 @@ function coversSubtree(rel, globs) {
     if (!depths.has(depth)) return false;
   }
   return true;
+}
+
+function checkedCondition(condition, id) {
+  // Literal access to unrelated jobs is equivalent to a dotted dependency.
+  const cond = condition.replace(
+    /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
+    (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
+  );
+  // Bracket access can hide a filter from the dotted-name scan below.
+  const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
+  if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
+    fail(`${WORKFLOW}:${id}'s if: must use dotted access to changes outputs; got: ${cond}`);
+  }
+  return cond;
+}
+
+// Dependencies must run on the same package edits, even when the canary
+// never reads their result. Each AND clause must cover every package; a
+// parenthesized OR of positive path filters may cover them together.
+function checkPrerequisites(text, filters, members) {
+  const jobs = parse(text).jobs;
+  const seen = new Set();
+  const pending = [JOB];
+  while (pending.length) {
+    const id = pending.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const job = jobs[id];
+    if (!job) fail(`${JOB} requires missing job ${id}`);
+    const needs = job.needs ?? [];
+    pending.push(...(Array.isArray(needs) ? needs : [needs]));
+    if (id === JOB || job.if === undefined) continue;
+    const cond = checkedCondition(String(job.if), id);
+    const names = referencedFilters(cond, filters);
+    if (!names.length) continue;
+    const unsupported = () => fail(`Cannot prove path coverage of prerequisite ${id}: ${cond}`);
+    for (const clause of cond.split('&&').map(s => s.trim())) {
+      if (!referencedFilters(clause, filters).length) continue;
+      const wrapped = clause.startsWith('(') && clause.endsWith(')');
+      if (clause.includes('||') && !wrapped && cond.includes('&&')) unsupported();
+      const paths = (wrapped ? clause.slice(1, -1) : clause).split('||').flatMap(term => {
+        const name = term.trim().match(/^needs\.changes\.outputs\.([\w-]+)\s*==\s*'true'$/)?.[1];
+        if (!filters.has(name)) unsupported();
+        return filters.get(name);
+      });
+      for (const { rel, name } of members) {
+        if (!coversSubtree(rel, paths)) fail(`${JOB} prerequisite ${id} can skip changes to ${name} (${rel}/**).`);
+      }
+    }
+  }
 }
 
 class CheckFailure extends Error {}
@@ -192,18 +243,9 @@ function main() {
   // comparisons with exactly one filter term, `needs.changes.outputs.<f> == 'true'`.
   // Allowlisted by construction: a negation, `||`, parens, fromJSON(...), a
   // second filter or a negated filter all fail, rather than one regex each.
-  // Literal access to unrelated jobs is equivalent to a dotted dependency.
-  const cond = (jobCondition(job.text, JOB) ?? '').replace(
-    /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
-    (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
-  );
-  // Bracket access can hide a filter from the dotted-name scan below.
-  const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
-  if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
-    fail(`${WORKFLOW}:${JOB}'s if: must use dotted access to changes outputs; got: ${cond}`);
-  }
-  const mentioned = [...cond.matchAll(/\bneeds\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/gi)]
-    .map((m) => m[1]).filter(isPathFilterOutput);
+  const cond = checkedCondition(jobCondition(job.text, JOB) ?? '', JOB);
+  checkPrerequisites(text, filters, members);
+  const mentioned = referencedFilters(cond, filters);
   for (const name of mentioned) {
     if (!filters.has(name)) fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`);
   }

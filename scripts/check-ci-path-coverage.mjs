@@ -208,7 +208,7 @@ for (const file of workflowFiles) {
     ({ triggersOnPr, paths: prPaths, pathsIgnore } = parseWorkflowPrPaths(text));
     if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
     if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
-    jobs = splitJobs(text).map((job) => ({ ...job, named: rel === FILTER_WORKFLOW ? gatingFilters(job.text, job.id) : null }));
+    jobs = splitJobs(text).map((job) => ({ ...job, named: rel === FILTER_WORKFLOW ? gatingFilters(job.text, job.id, filters) : null }));
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
     process.exit(1);
@@ -226,14 +226,6 @@ for (const file of workflowFiles) {
       if (job.named === null) {
         globs = prPaths; // may itself be null = everything
       } else {
-        const unknown = job.named.filter((n) => !filters.has(n));
-        if (unknown.length > 0) {
-          console.error(
-            `❌ check-ci-path-coverage: job ${job.id} gates on unknown filter(s) ` +
-              `${unknown.join(', ')} -- the filter block and the job wiring disagree.`,
-          );
-          process.exit(1);
-        }
         globs = job.named.flatMap((n) => filters.get(n));
         if (prPaths !== null) {
           console.error(

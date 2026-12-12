@@ -509,3 +509,49 @@ test('a filter term placed under || or compared to false through parens fails cl
     }
   });
 });
+
+test('#13321 a defined filter takes precedence over batch metadata', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['docs/**']).replaceAll('sdk_canary', 'batch'));
+    const result = run(root);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /@t\/cli .* can break/);
+  });
+});
+
+test('#13321 every declared prerequisite must cover the canary closure', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const workflow = (condition, result = '', needs = '[changes, build]') =>
+      WORKFLOW(['packages/**']).replace('  sdk-canary:', `  build:
+    needs: changes
+    if: ${condition}
+    runs-on: ubuntu-latest
+  sdk-canary:`).replace('needs: [changes]', 'needs: ' + needs)
+        .replace('if: github.event_name', 'if: ' + result + 'github.event_name');
+    const docs = "needs.changes.outputs.other == 'true'";
+    const broad = "needs.changes.outputs.sdk_canary == 'true'";
+    for (const prefix of ['', "needs.build.result == 'success' && ", "needs['build'].result == 'success' && "]) {
+      writeWorkflow(root, workflow(docs, prefix));
+      const blocked = run(root);
+      assert.equal(blocked.status, 1, blocked.out);
+      assert.match(blocked.out, /build.*@t\/cli/);
+    }
+    writeWorkflow(root, workflow("needs.changes.outputs['other'] == 'true'"));
+    const bracket = run(root);
+    assert.equal(bracket.status, 1, bracket.out);
+    assert.match(bracket.out, /build.*dotted access/);
+    writeWorkflow(root, workflow(docs).replace(
+      '  sdk-canary:', '  bridge:\n    needs: build\n    runs-on: ubuntu-latest\n  sdk-canary:',
+    ).replace('[changes, build]', '[changes, bridge]'));
+    const transitive = run(root);
+    assert.equal(transitive.status, 1, transitive.out);
+    assert.match(transitive.out, /build.*@t\/cli/);
+    writeWorkflow(root, workflow(`(${docs} || ${broad}) && needs.changes.outputs.replay != 'true'`));
+    const covered = run(root);
+    assert.equal(covered.status, 0, covered.out);
+    writeWorkflow(root, workflow(`${docs} && ${broad}`, '', 'build'));
+    assert.equal(run(root).status, 1);
+  });
+});

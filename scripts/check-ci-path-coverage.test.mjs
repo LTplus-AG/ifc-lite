@@ -870,3 +870,13 @@ test('a pull_request paths-ignore fails closed instead of reading as "every path
   assert.match(r.out, /zz-paths-ignore\.yml -- on\.pull_request\.paths-ignore is not supported by this audit/);
   rmSync(root, { recursive: true, force: true });
 });
+
+test('#13321 a bare missing output cannot grant unconditional coverage', () => {
+  const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS)
+    .replace("needs.changes.outputs.frontend == 'true'", 'needs.changes.outputs.sdk_canary-typo');
+  withTree({ workflow }, root => {
+    const result = run(root);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /unknown filter.*sdk_canary-typo/);
+  });
+});

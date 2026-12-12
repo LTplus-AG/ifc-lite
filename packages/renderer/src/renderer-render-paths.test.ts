@@ -450,6 +450,40 @@ function seedBatches(h: Harness): { grey: BatchedMesh; red: BatchedMesh } {
     return { grey, red };
 }
 
+it('resolves reflections before TAA and discards reflected history on disable (#13207)', async () => {
+    for (const samples of [1, 4]) {
+        const h = makeHarness(true, samples);
+        h.renderer['pipeline'] = null;
+        h.renderer['device'].init = async () => { /* device stub already initialized */ };
+        h.renderer['overlays'].init = () => { /* no browser text atlas */ };
+        try {
+            h.renderer.setRasterResolveOptions({ reflections: true, temporalAA: true });
+            await h.renderer.init();
+            assert.ok(h.renderer.loadGeometry([triangle(1, GREY)]).ok);
+            h.render();
+            const find = (label: string) => h.stats.renderPasses.find(p => p.descriptor.label === label);
+            const reflected = find('Raster reflections');
+            const temporal = find('Raster temporal AA');
+            assert.ok(reflected && temporal);
+            const [output] = reflected.descriptor.colorAttachments;
+            assert.ok(output);
+            assert.equal(Array.from(temporal.groups.get(0)!.entries)[0].resource, output.view);
+            h.renderer.setRasterResolveOptions({ exposureEv: 1 });
+            h.render();
+            assert.equal(h.stats.textures.filter(t => t.label === 'Raster reflections').length, 1);
+            h.renderer.setRasterResolveOptions({ reflections: false });
+            assert.ok(h.stats.destroyedTextures.includes('Raster reflections'));
+            assert.equal(h.stats.destroyedTextures.filter(t => t === 'Raster temporal color').length, 2);
+            h.stats.renderPasses.length = 0;
+            h.render();
+            assert.ok(find('Raster temporal AA'));
+            assert.equal(find('Raster reflections'), undefined);
+        } finally {
+            h.renderer.destroy();
+        }
+    }
+});
+
 it('#12435 allocates and resolves floating-point scene colour only when enabled', async () => {
     for (const [rasterHdr, sampleCount] of [[false, 1], [false, 4], [true, 1], [true, 4]] as const) {
         const h = makeHarness(rasterHdr, sampleCount);

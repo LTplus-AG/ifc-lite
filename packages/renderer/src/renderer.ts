@@ -1492,9 +1492,9 @@ export class Renderer {
      */
     getFrameStats(): FrameStats | null { return this._lastFrameStats; }
     setRasterResolveOptions(options: RasterResolveOptions): void {
+        for (const key of ['temporalAA', 'reflections'] as const) if (options[key] !== undefined) this.rasterResolveOptions[key] = options[key];
         if (options.toneMapping !== undefined) this.rasterResolveOptions.toneMapping = options.toneMapping;
         if (options.exposureEv !== undefined) this.rasterResolveOptions.exposureEv = options.exposureEv;
-        if (options.temporalAA !== undefined) this.rasterResolveOptions.temporalAA = options.temporalAA;
         this.rasterResolve?.setOptions(options);
         if (this.rasterResolve) this.requestRender();
     }

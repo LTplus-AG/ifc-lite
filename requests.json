@@ -1,5 +1,5 @@
 {
-  "commit": "ae2840e07ca98391e7e478437fadb50e46b4faca",
+  "commit": "bc49d998305895376df234977edea419dfb54b26",
   "samples": [
     {
       "name": "desktop-light",
@@ -22,14 +22,9 @@
           "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
           "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
           "type": "media"
-        },
-        {
-          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
-          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
-          "type": "media"
         }
       ],
-      "beforeTotal": 4143,
+      "beforeTotal": 4174,
       "errors": [],
       "gpu": true,
       "trigger": {
@@ -49,8 +44,44 @@
         "preload": "none"
       },
       "cuesVerified": 33,
+      "layout": {
+        "dialog": {
+          "x": 288,
+          "y": 163.5625,
+          "width": 1024,
+          "height": 672.875
+        },
+        "video": {
+          "x": 289,
+          "y": 212.5625,
+          "width": 1022,
+          "height": 574.875
+        },
+        "link": {
+          "x": 1164,
+          "y": 799.4375,
+          "width": 131,
+          "height": 24
+        },
+        "label": "Watch in 4K (550 MB)",
+        "scroll": 0,
+        "innerWidth": 1600,
+        "innerHeight": 1000
+      },
       "focusTrap": true,
-      "focusRestored": true
+      "afterClose": [],
+      "focusRestored": true,
+      "observedAfterCloseMs": 2000,
+      "teardown": {
+        "connected": false,
+        "paused": true,
+        "src": null,
+        "sourceCount": 0,
+        "currentSrc": "https://mk4ubrbsy6myymvq.public.blob.vercel-storage.com/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+        "networkLoading": false,
+        "bufferedRanges": 0,
+        "readyState": 0
+      }
     },
     {
       "name": "desktop-dark",
@@ -96,6 +127,11 @@
           "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
           "path": "/year-one/ifclite-year-one-v2-web-720p-8dZL9fAaoxlMNTgECRDyK1NnqoE19c.mp4",
           "type": "media"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-720p-8dZL9fAaoxlMNTgECRDyK1NnqoE19c.mp4",
+          "type": "media"
         }
       ],
       "beforeTotal": 4168,
@@ -118,7 +154,43 @@
         "preload": "none"
       },
       "cuesVerified": 33,
-      "focusRestored": true
+      "layout": {
+        "dialog": {
+          "x": 16,
+          "y": 213.6875,
+          "width": 668,
+          "height": 472.625
+        },
+        "video": {
+          "x": 17,
+          "y": 262.6875,
+          "width": 666,
+          "height": 374.625
+        },
+        "link": {
+          "x": 536,
+          "y": 649.3125,
+          "width": 131,
+          "height": 24
+        },
+        "label": "Watch in 4K (550 MB)",
+        "scroll": 0,
+        "innerWidth": 700,
+        "innerHeight": 900
+      },
+      "afterClose": [],
+      "focusRestored": true,
+      "observedAfterCloseMs": 2000,
+      "teardown": {
+        "connected": false,
+        "paused": true,
+        "src": null,
+        "sourceCount": 0,
+        "currentSrc": "https://mk4ubrbsy6myymvq.public.blob.vercel-storage.com/year-one/ifclite-year-one-v2-web-720p-8dZL9fAaoxlMNTgECRDyK1NnqoE19c.mp4",
+        "networkLoading": false,
+        "bufferedRanges": 0,
+        "readyState": 0
+      }
     },
     {
       "name": "phone",
@@ -168,8 +240,311 @@
         "preload": "none"
       },
       "cuesVerified": 33,
+      "layout": {
+        "dialog": {
+          "x": 16,
+          "y": 259.625,
+          "width": 358,
+          "height": 324.75
+        },
+        "video": {
+          "x": 17,
+          "y": 315.125,
+          "width": 356,
+          "height": 200.25
+        },
+        "link": {
+          "x": 33,
+          "y": 547.375,
+          "width": 131,
+          "height": 24
+        },
+        "label": "Watch in 4K (550 MB)",
+        "scroll": 0,
+        "innerWidth": 390,
+        "innerHeight": 844
+      },
+      "afterClose": [],
       "focusRestored": true,
+      "observedAfterCloseMs": 2000,
+      "teardown": {
+        "connected": false,
+        "paused": true,
+        "src": null,
+        "sourceCount": 0,
+        "currentSrc": "https://mk4ubrbsy6myymvq.public.blob.vercel-storage.com/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+        "networkLoading": false,
+        "bufferedRanges": 0,
+        "readyState": 0
+      },
       "dismissedOnReload": true
+    },
+    {
+      "name": "landscape-640",
+      "width": 640,
+      "height": 360,
+      "theme": "light",
+      "beforeClick": [],
+      "afterClick": [
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        },
+        {
+          "host": "127.0.0.1",
+          "path": "/year-one.en.vtt",
+          "type": "texttrack"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        }
+      ],
+      "beforeTotal": 4168,
+      "errors": [],
+      "gpu": true,
+      "trigger": {
+        "x": 52.5,
+        "y": 601.5,
+        "width": 128,
+        "height": 36
+      },
+      "mediaNodes": 0,
+      "playback": {
+        "width": 1920,
+        "height": 1080,
+        "muted": false,
+        "controls": true,
+        "mode": "disabled",
+        "src": "ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+        "preload": "none"
+      },
+      "cuesVerified": 33,
+      "layout": {
+        "dialog": {
+          "x": 59,
+          "y": 16,
+          "width": 522,
+          "height": 328
+        },
+        "video": {
+          "x": 60,
+          "y": 77,
+          "width": 520,
+          "height": 218
+        },
+        "link": {
+          "x": 433,
+          "y": 307,
+          "width": 131,
+          "height": 24
+        },
+        "label": "Watch in 4K (550 MB)",
+        "scroll": 0,
+        "innerWidth": 640,
+        "innerHeight": 360
+      },
+      "afterClose": [],
+      "focusRestored": true,
+      "observedAfterCloseMs": 2000,
+      "teardown": {
+        "connected": false,
+        "paused": true,
+        "src": null,
+        "sourceCount": 0,
+        "currentSrc": "https://mk4ubrbsy6myymvq.public.blob.vercel-storage.com/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+        "networkLoading": false,
+        "bufferedRanges": 0,
+        "readyState": 0
+      }
+    },
+    {
+      "name": "landscape-844",
+      "width": 844,
+      "height": 390,
+      "theme": "dark",
+      "beforeClick": [],
+      "afterClick": [
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        },
+        {
+          "host": "127.0.0.1",
+          "path": "/year-one.en.vtt",
+          "type": "texttrack"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        },
+        {
+          "host": "mk4ubrbsy6myymvq.public.blob.vercel-storage.com",
+          "path": "/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+          "type": "media"
+        }
+      ],
+      "beforeTotal": 4182,
+      "errors": [],
+      "gpu": true,
+      "trigger": {
+        "x": 585.5,
+        "y": 389.40625,
+        "width": 128,
+        "height": 36
+      },
+      "mediaNodes": 0,
+      "playback": {
+        "width": 1920,
+        "height": 1080,
+        "muted": false,
+        "controls": true,
+        "mode": "disabled",
+        "src": "ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+        "preload": "none"
+      },
+      "cuesVerified": 33,
+      "layout": {
+        "dialog": {
+          "x": 139.25,
+          "y": 16,
+          "width": 565.5,
+          "height": 358
+        },
+        "video": {
+          "x": 140.25,
+          "y": 65,
+          "width": 563.5,
+          "height": 260
+        },
+        "link": {
+          "x": 556.75,
+          "y": 337,
+          "width": 131,
+          "height": 24
+        },
+        "label": "Watch in 4K (550 MB)",
+        "scroll": 0,
+        "innerWidth": 844,
+        "innerHeight": 390
+      },
+      "afterClose": [],
+      "focusRestored": true,
+      "observedAfterCloseMs": 2000,
+      "teardown": {
+        "connected": false,
+        "paused": true,
+        "src": null,
+        "sourceCount": 0,
+        "currentSrc": "https://mk4ubrbsy6myymvq.public.blob.vercel-storage.com/year-one/ifclite-year-one-v2-web-1080p-av1-I9ThfGN7sharlpInUpdEQ2CEDxZzNG.mp4",
+        "networkLoading": false,
+        "bufferedRanges": 0,
+        "readyState": 0
+      }
+    },
+    {
+      "name": "short-phone",
+      "width": 360,
+      "height": 640,
+      "theme": "light",
+      "beforeClick": [],
+      "afterClick": [],
+      "beforeTotal": 8336,
+      "errors": [],
+      "gpu": true,
+      "trigger": {
+        "x": 21,
+        "y": 671.5,
+        "width": 128,
+        "height": 36
+      },
+      "mediaNodes": 0,
+      "offered": {
+        "viewport": 640,
+        "scrollY": 0,
+        "film": {
+          "x": 21,
+          "y": 671.5,
+          "width": 128,
+          "height": 36
+        },
+        "footer": {
+          "x": 16,
+          "y": 756.5,
+          "width": 328,
+          "height": 48
+        },
+        "tour": null,
+        "discover": {
+          "x": 82,
+          "y": 756.5,
+          "width": 67,
+          "height": 16
+        },
+        "mcp": {
+          "x": 16,
+          "y": 780.5,
+          "width": 121,
+          "height": 24
+        },
+        "mark": {
+          "x": 16,
+          "y": 64,
+          "width": 328,
+          "height": 48
+        },
+        "demo": {
+          "x": 16,
+          "y": 561.5,
+          "width": 328,
+          "height": 33
+        }
+      },
+      "dismissed": {
+        "viewport": 640,
+        "scrollY": 0,
+        "film": null,
+        "footer": {
+          "x": 16,
+          "y": 698.5,
+          "width": 328,
+          "height": 48
+        },
+        "tour": null,
+        "discover": {
+          "x": 82,
+          "y": 698.5,
+          "width": 67,
+          "height": 16
+        },
+        "mcp": {
+          "x": 16,
+          "y": 722.5,
+          "width": 121,
+          "height": 24
+        },
+        "mark": {
+          "x": 16,
+          "y": 64,
+          "width": 328,
+          "height": 48
+        },
+        "demo": {
+          "x": 16,
+          "y": 561.5,
+          "width": 328,
+          "height": 33
+        }
+      }
     }
   ],
   "chromium": "159.0.8154.6"

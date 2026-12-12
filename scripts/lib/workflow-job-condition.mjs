@@ -98,7 +98,7 @@ export function jobDeclarations(jobs, jobId) {
   const changes = jobs.find(job => job.id === 'changes');
   if (changes) {
     for (const block of changes.text.split(/^      - /m).slice(1)) {
-      const id = block.match(/^(?:        )?id: (all|filter)\s*$/m)?.[1];
+      const id = block.match(/^(?:        )?id: (all|filter|lane)\s*$/m)?.[1];
       if (!id) continue;
       const run = block.match(/^(?:        )?run: (.+)$/m)?.[1];
       const uses = block.match(/^(?:        )?uses:\s*(\S+)/m)?.[1];
@@ -170,6 +170,11 @@ export function ungroup(raw) {
 
 const push = "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))";
 const head = "(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))";
+function decidesLane(steps = []) {
+  const lanes = steps.filter(step => step.id === 'lane');
+  return lanes.length === 1 && lanes[0].if === undefined && lanes[0].run?.trim() === 'node scripts/ci-pr-lane.mjs --decide';
+}
+
 function activeFilter(steps) {
   const matches = steps?.filter(step => step.id === 'filter') ?? [];
   if (matches.length !== 1) return false;
@@ -177,7 +182,7 @@ function activeFilter(steps) {
   if (!step.uses?.startsWith('dorny/paths-filter@')) return false;
   if (step.if === undefined) return true;
   const guard = String(step.if).replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
-  return booleanOnPR(guard) === true || guard ===
+  return booleanOnPR(guard) === true || decidesLane(steps) && guard ===
     `github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || (${head} || ${push})) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'`;
 }
 
@@ -193,8 +198,8 @@ export function directFilterExport(value, name, steps) {
   const producers = (steps ?? []).filter(step => step.id === 'all');
   if (producers.length !== 1) return false;
   const guard = unwrap(String(producers[0].if ?? ''));
-  if (guard !== "github.event_name == 'merge_group'" && guard !==
-    `(github.event_name == 'merge_group' || (steps.lane.outputs.batch == 'true' || (${head} || ${push}))) && steps.noop.outputs.noop != 'true'`) return false;
+  if (guard !== "github.event_name == 'merge_group'" && (!decidesLane(steps) || guard !==
+    `(github.event_name == 'merge_group' || (steps.lane.outputs.batch == 'true' || (${head} || ${push}))) && steps.noop.outputs.noop != 'true'`)) return false;
   const loop = producers[0].run?.trim().match(/^for k in ([\w -]+); do echo "\$k=true" >> "\$GITHUB_OUTPUT"; done$/);
   return loop?.[1].split(/ +/).includes(name) ?? false;
 }
@@ -283,11 +288,9 @@ export function negatedReference(prefix) {
 export function ordinaryPrControl(name, value, steps = []) {
   const expression = String(value).trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
   if (!expression) return false;
-  if (name === 'batch') {
-    const lanes = steps.filter(step => step.id === 'lane');
-    if (lanes.length !== 1 || lanes[0].run?.trim() !== 'node scripts/ci-pr-lane.mjs --decide') return false;
-  }
+  if ((name === 'batch' || name === 'lane') && !decidesLane(steps)) return false;
   const controls = {
+    lane: "steps.lane.outputs.lane || 'full'",
     noop: "steps.noop.outputs.noop || 'false'",
     replay: "steps.pushreplay.outputs.replay || 'false'",
     batch: `steps.lane.outputs.batch || ((${head} || ${push}) && 'true' || 'false')`,
@@ -303,12 +306,12 @@ const laneControls = new Set([
   'github.event.pull_request.draft != true', 'github.event.pull_request.draft == false',
   'github.event.pull_request.head.repo.full_name == github.repository', "vars.CLAUDE_REVIEW_ENABLED == 'true'",
   "github.event.action != 'labeled'", "github.event.label.name == 'ci:native-adapter'",
-  "github.event.pull_request.head.ref != 'changeset-release/main'", "needs.changes.outputs.lane != 'fast'",
+  "github.event.pull_request.head.ref != 'changeset-release/main'",
   "!inputs.bisect_sha", 'inputs.diagnostic_6516 != true',
   "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')",
   "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')",
   "!contains(github.event.pull_request.labels.*.name, 'revert-oracle-exempt')",
-  "vars.CI_PR_VIEWER_SELECT == 'shadow'", "vars.CI_PR_E2E_SELECT == 'shadow'", "needs.changes.outputs.lane == 'fast'",
+  "vars.CI_PR_VIEWER_SELECT == 'shadow'", "vars.CI_PR_E2E_SELECT == 'shadow'",
   "!" + head.replaceAll('github.head_ref', 'github.event.pull_request.head.ref'),
   `!(${head} && github.event.pull_request.user.login == 'mergify[bot]')`,
 ]);
@@ -332,6 +335,9 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps) {
     if (implicitSuccess && result) return () => (result[2].toLowerCase() === 'success') === (result[1] === '==');
     const constant = armValue(text, outputs) ?? booleanOnPR(text);
     if (constant !== undefined) return () => constant;
+    if (/^needs\.changes\.outputs\.lane (?:==|!=) 'fast'$/.test(text)) {
+      return () => !exclusions || ordinaryPrControl('lane', outputs.lane, steps);
+    }
     const term = text.match(/^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'true'$/i);
     if (term && !filters.has(term[1]) && term[2] === '!=' && ordinaryPrControl(term[1], outputs[term[1]], steps)) return () => true;
     // Unknowns cannot prove coverage, or prove that a local check can be skipped.

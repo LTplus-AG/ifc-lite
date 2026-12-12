@@ -177,6 +177,8 @@ if (workflowFiles.length === 0) {
 }
 
 const gates = new Map();
+// Identical glob sets always fire together, even under different output names.
+const keys = new Map([...filters].map(([name, globs]) => [name, JSON.stringify([...new Set(globs)].sort())]));
 const exclusions = new Set();
 let jobCount = 0;
 
@@ -215,7 +217,7 @@ for (const file of workflowFiles) {
     const blockers = jobBlockers(jobs, parse(text).jobs, localFilters, gatingFilters, exclusions);
     for (const job of jobs) {
       const blocked = blockers(job.id);
-      if (blocked) job.reaches = (path, extra) => !blocked(name => extra.has(name) || matches(path, name));
+      if (blocked) job.reaches = (path, extra) => !blocked(name => extra.has(keys.get(name)) || matches(path, name));
     }
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
@@ -265,9 +267,10 @@ let totalInputs = 0;
 
 // Extra files can turn any exclusion on. Union alternative sites BEFORE
 // checking each combination so complementary jobs can cover a mixed PR.
-if (exclusions.size > 8) throw new Error('Too many negative path filters to prove mixed PR coverage');
+const groups = new Set([...exclusions].map(name => keys.get(name)));
+if (groups.size > 8) throw new Error('Too many negative path filters to prove mixed PR coverage');
 const variants = [new Set()];
-for (const name of exclusions) variants.push(...variants.map(set => new Set([...set, name])));
+for (const key of groups) variants.push(...variants.map(set => new Set([...set, key])));
 
 for (const [gate, info] of gates) {
   if (!exists(gate)) {

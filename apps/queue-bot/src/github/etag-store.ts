@@ -12,6 +12,8 @@ export interface EtagEntry {
   etag: string;
   status: number;
   data: unknown;
+  /** The 200's `Link` header, restored on a 304 that omits it so pagination is not lost (#13196). */
+  link?: string;
 }
 
 export interface EtagStore {

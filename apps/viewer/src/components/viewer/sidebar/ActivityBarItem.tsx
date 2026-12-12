@@ -36,30 +36,44 @@ export interface ActivityBarItemProps {
   badge?: number;
   dragging: boolean;
   dropTarget: boolean;
-  onActivate: () => void;
-  onDragStart: () => void;
+  onActivate: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onDragStart: (event: React.DragEvent) => void;
   onDragEnd: () => void;
   onDragOver: (event: React.DragEvent) => void;
   onDrop: () => void;
+  customizeAction?: 'unpin' | 'hide';
 }
 
 export function ActivityBarItem({
   id, location, open, active, quiet, customizing, altKey, badge, dragging, dropTarget,
-  onActivate, onDragStart, onDragEnd, onDragOver, onDrop,
+  onActivate, onDragStart, onDragEnd, onDragOver, onDrop, customizeAction = 'hide',
 }: ActivityBarItemProps) {
   const { t } = useTranslation();
   const def = getPanelDef(id);
   if (!def) return null;
   const title = t(def.titleKey);
   const Icon = def.Icon;
+  const locked = id === 'properties';
   const showActive = active && !customizing;
   const showOpen = !showActive && location === 'docked' && !customizing;
 
   // Accessible name: the Radix tooltip is NOT the button's name, and
   // tooltips don't fire on touch / for many SR users, so set it explicitly.
-  // In customize mode the action is "hide" (only shown panels render, #1263).
+  // In customize mode the action is "hide" or "unpin" (Properties stays locked).
   const ariaLabel = customizing
-    ? t('shellChrome.activityBar.iconAriaLabelHide', { title })
+    ? locked
+      ? t(
+        customizeAction === 'unpin'
+          ? 'shellChrome.customizeSidebar.alwaysPinnedAriaLabel'
+          : 'shellChrome.customizeSidebar.alwaysShownAriaLabel',
+        { title },
+      )
+      : t(
+        customizeAction === 'unpin'
+          ? 'shellChrome.activityBar.iconAriaLabelUnpin'
+          : 'shellChrome.activityBar.iconAriaLabelHide',
+        { title },
+      )
     : location === 'floating'
       ? t('shellChrome.activityBar.iconAriaLabelFloating', { title })
       : location === 'popped'
@@ -73,10 +87,10 @@ export function ActivityBarItem({
           type="button"
           {...tourAnchor(activityAnchor(id))}
           aria-label={ariaLabel}
-          aria-pressed={location === 'docked'}
+          aria-pressed={customizing ? undefined : location === 'docked'}
           aria-current={showActive ? 'page' : undefined}
           data-rail-state={showActive ? 'active' : showOpen ? 'open' : quiet ? 'quiet' : 'rest'}
-          draggable={customizing && id !== 'properties'}
+          draggable={customizing}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
           onDragOver={onDragOver}
@@ -129,7 +143,9 @@ export function ActivityBarItem({
         {title}
         <span className="text-muted-foreground">
           {customizing ? (
-            ` · ${t('shellChrome.activityBar.clickToHideHint')}`
+            locked
+              ? ` · ${t(customizeAction === 'unpin' ? 'shellChrome.customizeSidebar.alwaysPinnedTitle' : 'shellChrome.customizeSidebar.alwaysShownTitle')}`
+              : ` · ${t(customizeAction === 'unpin' ? 'shellChrome.activityBar.clickToUnpinHint' : 'shellChrome.activityBar.clickToHideHint')}`
           ) : (
             <>
               {altKey ? ` · ${t('shellChrome.activityBar.altShortcutHint', { key: altKey })}` : ''}

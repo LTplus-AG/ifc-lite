@@ -61,9 +61,16 @@ function setDockedVisible(id: AnalysisPanelId, visible: boolean): void {
     case 'clash': s.setClashPanelVisible(visible); break;
     case 'extensions': s.setExtensionsPanelVisible(visible); break;
     case 'sources': s.setSourcesPanelVisible(visible); break;
+    case 'collab':
+      s.setCollabPanelVisible(visible);
+      if (!visible && s.sidebarActivePanel === 'collab') s.setSidebarActivePanel('properties');
+      break;
     // Bottom-strip panels: one row of the table each (`BOTTOM_PANEL_SETTER`).
     case 'script': case 'gantt': case 'lists': case 'charts': case 'document': case 'flow': case 'drawing': case 'presentation': s[BOTTOM_PANEL_SETTER[id]](visible); break;
     case 'layers': s.setLayersPanelVisible(visible); break;
+    default:
+      if (!visible && s.sidebarActivePanel === id) s.setSidebarActivePanel('properties');
+      break;
   }
 }
 

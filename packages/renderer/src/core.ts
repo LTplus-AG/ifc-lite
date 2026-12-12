@@ -15,5 +15,15 @@
  */
 
 export * from './renderer.js';
+export { projectRasterDiffuseIrradiance, type RasterDiffuseIrradiance } from './raster-irradiance.js';
 export { isRenderablePointCloud } from './renderable-coordinates.js';
 export { loadCompactPages } from './compact-page-deps.js';
+export type {
+  ExternalPickRectPrePass,
+  ExternalPickRectReadback,
+  ExternalTileClipState,
+  ExternalTileEncodeInput,
+  ExternalTileLayer,
+  ExternalTilePickInput,
+  ExternalTilePickRectInput,
+} from './external-tile-layer.js';

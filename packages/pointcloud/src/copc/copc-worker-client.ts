@@ -168,7 +168,7 @@ export async function openCopcWorkerReader(options: OpenCopcOptions): Promise<Co
             if (pageLoads.get(id) === load) pageLoads.delete(id);
           });
         // Waiters observe the outcome; this keeps an all-abandoned load quiet.
-        load.promise.catch(() => undefined);
+        load.promise.catch(() => { /* swallow-ok: waiters observe outcome; prevents unhandled rejection if all abort */ });
         pageLoads.set(id, load);
         shared = load;
       }

@@ -218,6 +218,7 @@ function artifactTool(name: keyof typeof artifactFormats, description: string): 
         const processor = new GeometryProcessor();
         try {
           await processor.init();
+          await processor.ensureExtras?.();
           const target = isolated
             ? `the matched ${typeof input.type === 'string' ? `${input.type} ` : ''}entities have`
             : 'the model has';
@@ -271,6 +272,7 @@ const exportIfcx: Tool = {
       const gp = new GeometryProcessor();
       try {
         await gp.init();
+        await gp.ensureExtras?.();
         const ifcx = gp.exportIfcx(bytes, input.all_properties !== true, true);
         if (ifcx == null) {
           throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: 'IFCX export produced no output.' });
@@ -304,6 +306,7 @@ const exportUsd: Tool = {
       const gp = new GeometryProcessor();
       try {
         await gp.init();
+        await gp.ensureExtras?.();
         const usd = await refusingEmpty(
           () => gp.exportUsd(bytes),
           countUsdMeshes,

@@ -3,17 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '@/store';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
+import { translatedMesh } from '@/lib/model-placement/placed-geometry';
 import type { ClashFederationIdentity } from './federation-identity';
 
 /** Canonical live geometry collection shared by panel orchestration and agent analysis. */
-export function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): {
+export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): Promise<{
   elements: ClashElement[]; exclusions: ExclusionSet; federationIdentity: ClashFederationIdentity;
-} {
+}> {
     const state = useViewerStore.getState();
     const elements: ClashElement[] = [];
     const exclusions: ExclusionSet = new Set<string>();
@@ -25,6 +27,33 @@ export function gatherClashElements(modelIds?: ReadonlySet<string>, context?: Re
       const store = model.ifcDataStore;
       const geometryResult = model.geometryResult;
       if (!store || !geometryResult) continue;
+      const backing = getOpfsAnalysisBacking(store);
+      const flat = backing ? await backing.readMeshes() : null;
+      const current = useViewerStore.getState();
+      const live = current.models.get(modelId);
+      if (live?.geometryResult !== geometryResult || live.ifcDataStore !== store
+        || current.modelPlacement.revision !== state.modelPlacement.revision || current.mutationVersion !== state.mutationVersion) {
+        throw new Error('Model geometry or placement changed while preparing clash detection.');
+      }
+      const pending = current.pendingMeshTranslations;
+      const resident = pending?.size ? geometryResult.meshes.map(mesh => {
+        const delta = pending.get(mesh.expressId);
+        return delta ? translatedMesh(mesh, delta) : mesh;
+      }) : geometryResult.meshes;
+      let flatMeshes = resident;
+      if (flat) {
+        // Remesh publishes all replacement pieces for an entity in one update.
+        // Resident geometry supersedes that entity's cached pieces as a group.
+        const edited = new Set(resident.map(mesh => mesh.expressId));
+        const edits = state.getMutationView(modelId);
+        flatMeshes = [];
+        for (const mesh of flat) {
+          const globalId = state.toGlobalId(modelId, mesh.expressId);
+          if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
+          flatMeshes.push(mesh.expressId === globalId ? mesh : { ...mesh, expressId: globalId });
+        }
+        for (const mesh of resident) flatMeshes.push(mesh);
+      }
       // Every entity whose geometry went fully GPU-instanced (8+ repeats,
       // `INSTANCE_MIN_OCCURRENCES` in the wasm mesher) is ABSENT from
       // `geometryResult.meshes` — doors, windows, columns, sprinklers, the
@@ -46,7 +75,8 @@ export function gatherClashElements(modelIds?: ReadonlySet<string>, context?: Re
       // when there is nothing to add (no renderer mounted, or nothing
       // instanced for this model), so this is a no-op for every case this bug
       // did not touch.
-      const meshes = withInstancedMeshes(geometryResult, {
+      const geometry = flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes };
+      const meshes = withInstancedMeshes(geometry, {
         modelId: model.id, idOffset: model.idOffset ?? 0,
         maxExpressId: model.maxExpressId ?? 0,
       }, context).meshes;

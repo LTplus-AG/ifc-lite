@@ -21,6 +21,8 @@ export interface SavedConversation {
   messages: AssistantMessage[];
   /** Optional (#6926): conversations saved before it follow the current UI locale. */
   language?: ConversationLanguage;
+  /** True only when the user explicitly chose a generation language for this conversation. */
+  languageExplicit?: boolean;
 }
 const string = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -61,10 +63,13 @@ export function decodeConversation(value: unknown): SavedConversation | null {
   if (JSON.stringify(messages).length + e.payload.length > 150_000) return null;
   const language = decodeConversationLanguage(item.language);
   if (item.language !== undefined && !language) return null;
+  if (item.languageExplicit !== undefined && typeof item.languageExplicit !== 'boolean') return null;
+  if (item.languageExplicit && !language) return null;
   return { version: 1, id: item.id, name: item.name, model: item.model, savedAt: item.savedAt,
     evidence: { source: e.source as AssistantSource, capturedAt: e.capturedAt, payload: e.payload,
       totalRows: e.totalRows, includedRows: e.includedRows, projectionTruncated: e.projectionTruncated }, messages,
-    ...(language ? { language } : {}) };
+    ...(language ? { language } : {}),
+    ...(typeof item.languageExplicit === 'boolean' ? { languageExplicit: item.languageExplicit } : {}) };
 }
 export const assistantContent: ContentDefinition<SavedConversation> = {
   kind: 'assistant', legacyKey: 'ifc-lite-assistant-conversations-v1', decode: decodeConversation,

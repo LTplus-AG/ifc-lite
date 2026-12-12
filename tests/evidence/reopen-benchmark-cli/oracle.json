@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Ignore --offline flag in parseArgs so offline benchmark runs silently test online mode instead.",
+  "key": "scripts/perf/reopen-benchmark.mjs",
+  "mutation": "tests/evidence/reopen-benchmark-cli/behaviour.oracle.patch",
+  "test": "scripts/perf/reopen-benchmark.test.mjs"
+}

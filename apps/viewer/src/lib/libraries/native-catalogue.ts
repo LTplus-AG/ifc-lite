@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Flavor } from '@ifc-lite/extensions';
 import type { ViewerState } from '@/store';
-import { definitionTitle } from '../validation/definition-library';
+import { definitionTitle } from '../validation/definition-library-core';
 import type { ContentStatus } from '../storage/content-library';
 
 /** Existing native libraries, not another persisted copy of their artifacts (#7235). */
@@ -41,7 +41,7 @@ export function nativeLibraryCatalogue(state: ViewerState, profiles: ProfileLibr
   const reportsPhase = reports.some(source => source.phase === 'unavailable') ? 'unavailable'
     : reports.some(source => source.phase === 'loading') ? 'loading' : 'ready';
   return [
-    { family: 'checks', phase: state.validationDefinitionsError ? 'unavailable' : 'ready',
+    { family: 'checks', phase: state.validationDefinitionsHydrating ? 'loading' : state.validationDefinitionsError ? 'unavailable' : 'ready',
       warning: state.validationDefinitionsError ?? undefined,
       rows: state.validationDefinitions.entries.map(entry => row('check', 'checks', entry.id, definitionTitle(entry), 'validation', entry)) },
     { family: 'reports', phase: reportsPhase, rows: [

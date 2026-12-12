@@ -41,6 +41,8 @@ pub(super) const INSTANCED_VERSION_FINISH: u32 = 3;
 /// on such a record (fields are append-only), so its `item_id` is written too.
 pub(super) const INSTANCE_FINISH_OFFSET: usize = INSTANCE_RECORD_ITEM_ID_BYTES;
 const INSTANCE_RECORD_FINISH_BYTES: usize = INSTANCE_FINISH_OFFSET + 8;
+const INSTANCE_RECORD_STYLE_BYTES: usize = INSTANCE_RECORD_FINISH_BYTES + 4;
+const INSTANCED_VERSION_STYLE: u32 = 4;
 /// Bytes a template record occupies (6× u32 + 3× f64).
 pub(super) const TEMPLATE_RECORD_BYTES: usize = 48;
 /// Bytes the fixed header occupies (8× u32).
@@ -98,24 +100,63 @@ pub fn encode_refs(meshes: &[InstanceMeshRef], collated: &Collated) -> Vec<u8> {
 /// is byte-identical to [`encode_refs`]'s, so a model without finishes pays
 /// nothing. Read back with [`super::decode_instance_finishes`].
 pub fn encode_refs_with_finishes(meshes: &[InstanceMeshRef], collated: &Collated, finishes: &[[f32; 2]]) -> Vec<u8> {
-    // (template mesh index, [(occurrence mesh index, rel transform)]).
-    struct TSpec {
-        mesh_idx: usize,
-        instances: Vec<(usize, [f32; 16])>,
-    }
-    let mut tspecs: Vec<TSpec> = Vec::with_capacity(collated.templates.len() + collated.flat_indices.len());
+    encode_refs_with_styles(meshes, collated, finishes, &[])
+}
+
+struct TemplateRecord {
+    mesh_idx: usize,
+    instances: Vec<(usize, [f32; 16])>,
+}
+
+fn template_records(collated: &Collated) -> Vec<TemplateRecord> {
+    let mut tspecs: Vec<TemplateRecord> = Vec::with_capacity(collated.templates.len() + collated.flat_indices.len());
     for t in &collated.templates {
-        tspecs.push(TSpec {
+        tspecs.push(TemplateRecord {
             mesh_idx: t.template_index,
             instances: t.occurrences.iter().map(|o| (o.mesh_index, o.transform)).collect(),
         });
     }
     for &f in &collated.flat_indices {
-        tspecs.push(TSpec {
+        tspecs.push(TemplateRecord {
             mesh_idx: f,
             instances: vec![(f, INST_IDENTITY_F32)],
         });
     }
+    tspecs
+}
+
+/// Only occurrences that survive collation contribute to the declared stride.
+/// Each appended field follows the previous ones, so the longest record wins.
+fn instance_layout(
+    templates: &[TemplateRecord],
+    meshes: &[InstanceMeshRef],
+    finishes: &[[f32; 2]],
+    styles: &[u32],
+) -> (u32, usize) {
+    let mut layout = (INSTANCED_VERSION_BASE_RECORD, INSTANCE_RECORD_BASE_BYTES);
+    for &(index, _) in templates.iter().flat_map(|t| &t.instances) {
+        if styles.get(index).copied().unwrap_or(0) != 0 {
+            return (INSTANCED_VERSION_STYLE, INSTANCE_RECORD_STYLE_BYTES);
+        }
+        if layout.0 != INSTANCED_VERSION_FINISH && finishes.get(index).is_some_and(|f| f.iter().any(|v| v.is_finite())) {
+            layout = (INSTANCED_VERSION_FINISH, INSTANCE_RECORD_FINISH_BYTES);
+        } else if layout.0 == INSTANCED_VERSION_BASE_RECORD && meshes[index].item_id.is_some() {
+            layout = (INSTANCED_VERSION, INSTANCE_RECORD_ITEM_ID_BYTES);
+        }
+    }
+    layout
+}
+
+/// Append the winning styled representation item to occurrences. Zero or
+/// absent entries mean the occurrence has no authored optics to look up.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub fn encode_refs_with_styles(
+    meshes: &[InstanceMeshRef],
+    collated: &Collated,
+    finishes: &[[f32; 2]],
+    styles: &[u32],
+) -> Vec<u8> {
+    let tspecs = template_records(collated);
 
     let template_count = tspecs.len();
     let instance_count: usize = tspecs.iter().map(|t| t.instances.len()).sum();
@@ -137,39 +178,13 @@ pub fn encode_refs_with_finishes(meshes: &[InstanceMeshRef], collated: &Collated
         "instanced shard exceeds u32 wire limits (pos={positions_len} idx={indices_len}); chunk it"
     );
 
-    // The stride is derived from the DATA, not fixed at compile time. A model
-    // whose producer named no representation item writes 88-byte records instead
-    // of paying 4 bytes of zeros on every occurrence — roughly 800 KB on a 200k-
-    // occurrence model, written, cached to IndexedDB verbatim, and re-read on
-    // every load. It also closes a hole: `InstanceMeshRef::from_mesh` leaves
-    // `item_id: None`, so a caller going through it can no longer produce a
-    // shard that DECLARES the field and fills every record with 0 —
-    // indistinguishable from "this model has no representation items".
-    // Over the occurrence indices the instance loop below actually WALKS, not
-    // over `meshes`: `collate_refs` drops members (an empty non-instanceable
-    // mesh, an all-empty rep group), so a batch whose only id-bearing entry is
-    // a dropped one would declare 92 and write 0 into every record — the exact
-    // hole this predicate exists to close.
+    let (version, instance_stride) = instance_layout(&tspecs, meshes, finishes, styles);
+    let carries_style = instance_stride >= INSTANCE_RECORD_STYLE_BYTES;
+    let carries_finish = instance_stride >= INSTANCE_RECORD_FINISH_BYTES;
+    let carries_item_id = instance_stride >= INSTANCE_RECORD_ITEM_ID_BYTES;
+    let stride_word = if carries_item_id { instance_stride as u32 } else { 0 };
     let finish_of = |i: usize| finishes.get(i).copied().unwrap_or([f32::NAN; 2]);
-    let carries_finish = tspecs
-        .iter()
-        .flat_map(|t| t.instances.iter())
-        .any(|(occ_idx, _)| finish_of(*occ_idx).iter().any(|v| v.is_finite()));
-    // Field 2 sits after field 1, so carrying it carries field 1 as well.
-    let carries_item_id = carries_finish
-        || tspecs
-            .iter()
-            .flat_map(|t| t.instances.iter())
-            .any(|(occ_idx, _)| meshes[*occ_idx].item_id.is_some());
-    // A base-record shard is declared v1, word 7 at the literal `0` v1 wrote
-    // there: byte-identical to a pre-#2985 shard. Only a widened record is v2.
-    let (version, instance_stride, stride_word) = if carries_finish {
-        (INSTANCED_VERSION_FINISH, INSTANCE_RECORD_FINISH_BYTES, INSTANCE_RECORD_FINISH_BYTES as u32)
-    } else if carries_item_id {
-        (INSTANCED_VERSION, INSTANCE_RECORD_ITEM_ID_BYTES, INSTANCE_RECORD_ITEM_ID_BYTES as u32)
-    } else {
-        (INSTANCED_VERSION_BASE_RECORD, INSTANCE_RECORD_BASE_BYTES, 0u32)
-    };
+    let style_of = |i: usize| styles.get(i).copied().unwrap_or(0);
 
     let mut buf: Vec<u8> = Vec::with_capacity(
         HEADER_BYTES
@@ -241,6 +256,9 @@ pub fn encode_refs_with_finishes(meshes: &[InstanceMeshRef], collated: &Collated
                 for v in finish_of(*occ_idx) {
                     pf32(&mut buf, if v.is_finite() { v } else { f32::NAN });
                 }
+            }
+            if carries_style {
+                pu32(&mut buf, style_of(*occ_idx));
             }
         }
     }

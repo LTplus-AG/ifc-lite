@@ -876,8 +876,8 @@
     "reason": "Preserved technical syntax/identifier or proper name: InfluxDB 2. Required for exact control, schema, format, shortcut or product recognition."
   },
   "keyboardShortcuts.about.appName": {
-    "value": "ifc-lite",
-    "reason": "Preserved technical syntax/identifier or proper name: ifc-lite. Required for exact control, schema, format, shortcut or product recognition."
+    "value": "IFClite",
+    "reason": "Preserved technical syntax/identifier or proper name: IFClite. Required for exact control, schema, format, shortcut or product recognition."
   },
   "keyboardShortcuts.about.githubLink": {
     "value": "GitHub",
@@ -1052,8 +1052,8 @@
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
   },
   "mcp.mcpLanding.brand": {
-    "value": "ifc-lite",
-    "reason": "Preserved technical syntax/identifier or proper name: ifc-lite. Required for exact control, schema, format, shortcut or product recognition."
+    "value": "IFClite",
+    "reason": "Preserved technical syntax/identifier or proper name: IFClite. Required for exact control, schema, format, shortcut or product recognition."
   },
   "mcp.mcpLanding.bsddWallBadge": {
     "value": "bSDD · IfcWall",
@@ -1727,10 +1727,6 @@
     "value": "Alt+{key}",
     "reason": "Preserved technical syntax/identifier or proper name: Alt+{key}. Required for exact control, schema, format, shortcut or product recognition."
   },
-  "shellChrome.layout.panelsLabel": {
-    "value": "Panels",
-    "reason": "Same-spelling German label or established UI term (Panels); placeholders retain runtime content."
-  },
   "shellChrome.statusBar.appVersion": {
     "value": "v{version}",
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."
@@ -2002,5 +1998,9 @@
   "geometryExport.renderStill.size.4k": {
     "value": "4K (3840 × 2160)",
     "reason": "geometryExport.renderStill.size.4k: German uses the same video resolution name and pixel dimensions."
+  },
+  "ribbon.elements.transparent": {
+    "value": "Transparent",
+    "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
   }
 }

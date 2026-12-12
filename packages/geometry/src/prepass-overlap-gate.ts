@@ -43,7 +43,8 @@ export const PREPASS_OVERLAP_GATE_MIN_BYTES = 512 * 1024 * 1024;
  * including an explicit `?geomWorkers` override) holds the pool until the
  * pre-pass ends.
  */
-export function holdsPoolUntilPrepassEnds(sourceBytes: number, plannedWorkers: number): boolean {
+export function holdsPoolUntilPrepassEnds(sourceBytes: number, plannedWorkers: number, outOfCore = false): boolean {
+  if (outOfCore) return false;
   return sourceBytes >= PREPASS_OVERLAP_GATE_MIN_BYTES && plannedWorkers === 1;
 }
 
@@ -85,6 +86,14 @@ export class PoolSetupBroadcast {
     for (const worker of this.workers) setup(worker);
   }
 
+  /**
+   * Start holding mid-load: an out-of-core load that falls back to the whole-file pre-pass (#13010) needs the
+   * gate it skipped. Setups already posted stay posted; later ones wait for `release`, in order.
+   */
+  hold(): void {
+    this.held ??= [];
+  }
+
   release(): void {
     const held = this.held;
     if (!held) return;
@@ -104,4 +113,25 @@ export class PoolSetupBroadcast {
   clear(): void {
     this.log.length = 0;
   }
+}
+
+/**
+ * Ready an out-of-core pool for the whole-file setup a sparse refusal falls back to (#13010). The pool was planned
+ * for sparse workers, each holding a bounded arena; a whole-file worker copies the whole source instead, so the
+ * idle tail of the pool beyond `wholeFileWorkers` (the memory-budgeted whole-file plan) is terminated, and the
+ * overlap gate the sparse plan skipped holds the remaining pool. Both happen before the fallback's index broadcast
+ * reaches a worker; no worker has a jobs chunk yet. Returns the number of workers terminated.
+ */
+export function prepareWholeFileFallback(
+  workers: Worker[],
+  setups: PoolSetupBroadcast,
+  sourceBytes: number,
+  wholeFileWorkers: number,
+  terminate: (worker: Worker) => void,
+): number {
+  const trimmed = workers.splice(Math.max(1, wholeFileWorkers));
+  for (const worker of trimmed) terminate(worker);
+  if (trimmed.length > 0) console.log(`[stream][ooc] whole-file fallback: pool trimmed to ${workers.length} workers`);
+  if (holdsPoolUntilPrepassEnds(sourceBytes, workers.length)) setups.hold();
+  return trimmed.length;
 }

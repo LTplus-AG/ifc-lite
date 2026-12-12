@@ -56,22 +56,16 @@
    524 apps/viewer-embed/src/bridge/handler.ts
    664 apps/viewer/src/components/mcp/data.ts
   1317 apps/viewer/src/components/mcp/McpLanding.tsx
-   525 apps/viewer/src/components/mcp/McpPlayground.tsx
-  1543 apps/viewer/src/components/mcp/playground-dispatcher.ts
-   715 apps/viewer/src/components/mcp/PlaygroundChat.tsx
    453 apps/viewer/src/components/viewer/BCFPanel.tsx
    604 apps/viewer/src/components/viewer/BulkPropertyEditor.tsx
    485 apps/viewer/src/components/viewer/CesiumOverlay.tsx
-  1428 apps/viewer/src/components/viewer/ChatPanel.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
-  1578 apps/viewer/src/components/viewer/Drawing2DCanvas.tsx
    535 apps/viewer/src/components/viewer/DrawingSettingsPanel.tsx
    618 apps/viewer/src/components/viewer/ExportDialog.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
    711 apps/viewer/src/components/viewer/HierarchyPanel.tsx
    529 apps/viewer/src/components/viewer/layers/LayerMergeSection.tsx
-   563 apps/viewer/src/components/viewer/LensPanel.tsx
    908 apps/viewer/src/components/viewer/lists/ListBuilder.tsx
    467 apps/viewer/src/components/viewer/lists/ListResultsTable.tsx
    522 apps/viewer/src/components/viewer/properties/BsddCard.tsx
@@ -79,7 +73,6 @@
    777 apps/viewer/src/components/viewer/properties/LocationMap.tsx
    417 apps/viewer/src/components/viewer/properties/MaterialTotalsPanel.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
-   577 apps/viewer/src/components/viewer/PropertyEditor.tsx
    533 apps/viewer/src/components/viewer/schedule/AnimationSettingsPopover.tsx
    648 apps/viewer/src/components/viewer/schedule/generate-schedule.ts
    427 apps/viewer/src/components/viewer/schedule/import/csv.ts
@@ -128,7 +121,6 @@
    793 apps/viewer/src/store/slices/measurementSlice.ts
    630 apps/viewer/src/store/slices/modelSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
-  1317 apps/viewer/src/store/slices/scheduleSlice.ts
    531 apps/viewer/src/store/slices/scriptSlice.ts
    498 apps/viewer/src/store/slices/sectionSlice.ts
    571 apps/viewer/src/store/slices/sheetSlice.ts
@@ -142,11 +134,9 @@
    748 packages/bcf/src/writer.ts
    439 packages/clash/src/bcf-bridge.ts
    433 packages/clash/src/duplicates.ts
-   547 packages/cli/src/commands/ask.ts
-   499 packages/cli/src/commands/create.ts
+   507 packages/cli/src/commands/ask.ts
    501 packages/cli/src/commands/query.ts
-   482 packages/codegen/src/rust-generator.ts
-   640 packages/codegen/src/typescript-generator.ts
+   573 packages/codegen/src/typescript-generator.ts
    805 packages/collab-server/src/layer-registry-route.ts
    691 packages/collab-server/src/room-manager.ts
    499 packages/collab-server/src/room-token.ts
@@ -155,7 +145,6 @@
    591 packages/create-ifc-lite/src/templates/react.ts
    428 packages/create-ifc-lite/src/templates/server-native.ts
    538 packages/create-ifc-lite/src/templates/server.ts
-  2804 packages/create/src/ifc-creator.ts
    535 packages/create/src/in-store/auto-space-detect.ts
    878 packages/create/src/in-store/extract-walls.ts
    819 packages/create/src/types.ts
@@ -181,16 +170,15 @@
    805 packages/drawing-2d/src/types.ts
    592 packages/export/src/effective-index.ts
    680 packages/export/src/ifc5-exporter.ts
-  1527 packages/export/src/merged-exporter.ts
    616 packages/export/src/parquet-exporter.ts
    999 packages/export/src/reference-collector.ts
    468 packages/export/src/schema-converter.ts
    437 packages/extensions/src/testing/runner.ts
    638 packages/geometry/src/coordinate-handler.ts
   1542 packages/geometry/src/geometry-parallel.ts
-  1770 packages/geometry/src/geometry.worker.ts
+  1312 packages/geometry/src/geometry.worker.ts
    898 packages/geometry/src/ifc-lite-bridge.ts
-  1531 packages/geometry/src/index.ts
+  1318 packages/geometry/src/index.ts
    625 packages/geometry/src/native-bridge.ts
    904 packages/ids/src/audit/ifc-schema/index.ts
    411 packages/ids/src/audit/structural/index.ts
@@ -208,7 +196,6 @@
    465 packages/merge/src/component-state.ts
    530 packages/merge/src/three-way.ts
    558 packages/mutations/src/csv-connector.ts
-  1879 packages/mutations/src/mutable-property-view.ts
    422 packages/oauth-pkce/src/token-manager.ts
    856 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts
@@ -226,23 +213,21 @@
   1032 packages/provenance/src/merge-model.ts
    609 packages/provenance/src/node-hash.ts
    529 packages/query/src/duckdb-integration.ts
-   410 packages/renderer/src/camera-animation.ts
-   583 packages/renderer/src/camera-controls.ts
-   684 packages/renderer/src/camera.ts
+   662 packages/renderer/src/camera.ts
    652 packages/renderer/src/picker.ts
    951 packages/renderer/src/pipeline.ts
    465 packages/renderer/src/pointcloud/point-cloud-renderer.ts
    758 packages/renderer/src/pointcloud/point-cloud-spatial-index.ts
   3589 packages/renderer/src/renderer.ts
    462 packages/renderer/src/scene-raycaster.ts
-  3980 packages/renderer/src/scene.ts
+  3818 packages/renderer/src/scene.ts
    589 packages/renderer/src/section-2d-overlay.ts
    553 packages/renderer/src/shaders/main.wgsl.ts
    427 packages/renderer/src/shadow-pass.ts
    768 packages/renderer/src/snap-detector.ts
    587 packages/renderer/src/symbolic-overlay-pipelines.ts
    572 packages/rules/src/filter/filter-evaluate.ts
-   587 packages/sandbox/src/bridge-create.ts
+   586 packages/sandbox/src/bridge-create.ts
    421 packages/sandbox/src/bridge-query.ts
    649 packages/sandbox/src/sandbox.ts
    458 packages/sdk/src/namespaces/bsdd.ts
@@ -252,7 +237,6 @@
    595 packages/server-client/src/types.ts
    406 packages/source-dalux/src/provider.ts
    405 packages/viewer/src/server.ts
-  1485 packages/viewer/src/viewer-html.ts
    500 scripts/check-agents-md-size.mjs
    680 scripts/check-changeset-bump.mjs
    526 scripts/check-ci-path-coverage.mjs
@@ -286,5 +270,4 @@
    531 scripts/review/run-reviewer.mjs
    688 scripts/source-text-assertion-detect.mjs
    504 scripts/test-geometry-regression.mjs
-  2070 scripts/test-wasm-contract.mjs
    678 scripts/typecheck-tests.mjs

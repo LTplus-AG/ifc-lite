@@ -10,6 +10,7 @@ import { defaultSidebarLayout } from '@/lib/panels/layout-migration';
 
 const layoutKey = 'ifc-lite:sidebar-layout-v1';
 const backupKey = 'ifc-lite:sidebar-layout-backup-v1';
+const compatKey = 'ifc-lite:sidebar-layout-placements-v2';
 afterEach(() => localStorage.clear());
 
 test('#7054 importing a legacy profile backs up the customized v2 layout before its review notice', () => {
@@ -240,4 +241,57 @@ test('#7054 unavailable browser storage refuses a complete-panel import before c
     assert.ok(warnings.length > 0);
   } finally { Object.defineProperty(window, 'localStorage', descriptor); console.warn = warn; }
   assert.equal(createStore(createSidebarSlice).getState().sidebarWidthPct, 41);
+});
+
+test('applySidebarLayout flags non-object snapshots as unreadable instead of emitting 36 added panels', () => {
+  const store = createStore(createSidebarSlice);
+  const nullChanges = store.getState().applySidebarLayout(null);
+  assert.deepEqual(nullChanges, [{ kind: 'unreadable' }]);
+  const arrayChanges = store.getState().applySidebarLayout(['invalid']);
+  assert.deepEqual(arrayChanges, [{ kind: 'unreadable' }]);
+});
+
+test('pinnedIds roundtrip through serializeSidebarLayout/applySidebarLayout and resetSidebarLayout restores curated 6', () => {
+  const store = createStore(createSidebarSlice);
+  const baseline = store.getState().serializeSidebarLayout();
+  assert.deepEqual(baseline.pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
+  store.getState().applySidebarLayout({ ...baseline, pinnedIds: ['hierarchy', 'clash', 'properties'] });
+  assert.deepEqual(store.getState().serializeSidebarLayout().pinnedIds, ['hierarchy', 'clash', 'properties']);
+  store.getState().resetSidebarLayout();
+  assert.deepEqual(store.getState().serializeSidebarLayout().pinnedIds, ['hierarchy', 'properties', 'review', 'bcf', 'lists', 'measurements']);
+});
+
+test('explicit uncurated pinnedIds: null survives an older four-field save via rollback recovery', () => {
+  const store = createStore(createSidebarSlice);
+  const fullRail = { ...store.getState().serializeSidebarLayout(), pinnedIds: null };
+  store.getState().applySidebarLayout(fullRail);
+  assert.equal(JSON.parse(localStorage.getItem(compatKey)!).pinnedIds, null);
+  localStorage.setItem(layoutKey, JSON.stringify({ mode: fullRail.mode, widthPct: 28, order: fullRail.order, hiddenIds: fullRail.hiddenIds }));
+  const rebooted = createStore(createSidebarSlice);
+  assert.equal(rebooted.getState().sidebarPinnedIds, null);
+  assert.equal(rebooted.getState().sidebarWidthPct, 28);
+
+  // Pre-pin v2 build overwrites both SIDEBAR_LAYOUT_KEY and v2 compat key with version: 2 and no pinnedIds.
+  const customPins = ['hierarchy', 'clash', 'properties'];
+  createStore(createSidebarSlice).getState().applySidebarLayout({
+    ...fullRail, pinnedIds: customPins,
+    preserved: [{ id: 'futurePinned', after: 'properties', hidden: false, pinned: true, pinnedAfter: 'properties' }],
+  });
+  const prePinV2 = JSON.stringify({
+    version: 2, mode: fullRail.mode, widthPct: 31, order: fullRail.order, hiddenIds: fullRail.hiddenIds,
+    preserved: [{ id: 'futurePinned', after: 'properties', hidden: false }],
+  });
+  localStorage.setItem(layoutKey, prePinV2);
+  localStorage.setItem(compatKey, prePinV2);
+  const upgradedPins = createStore(createSidebarSlice).getState();
+  assert.deepEqual(upgradedPins.sidebarPinnedIds, customPins);
+  assert.equal(upgradedPins.sidebarPreserved.find(p => p.id === 'futurePinned')?.pinned, true);
+
+  // Moving bcf before properties during a pre-pin rollback reconciles recovered pins to the older writer's order.
+  createStore(createSidebarSlice).getState().applySidebarLayout({ ...fullRail, pinnedIds: ['hierarchy', 'properties', 'review', 'bcf'] });
+  const movedOrder = ['hierarchy', 'bcf', ...fullRail.order.filter(id => id !== 'hierarchy' && id !== 'bcf')];
+  const movedPrePinV2 = JSON.stringify({ version: 2, mode: fullRail.mode, widthPct: 31, order: movedOrder, hiddenIds: fullRail.hiddenIds });
+  localStorage.setItem(layoutKey, movedPrePinV2);
+  localStorage.setItem(compatKey, movedPrePinV2);
+  assert.deepEqual(createStore(createSidebarSlice).getState().sidebarPinnedIds, ['hierarchy', 'bcf', 'properties', 'review']);
 });

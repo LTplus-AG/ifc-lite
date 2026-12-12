@@ -61,6 +61,7 @@ import { clashReviewKey, type ClashRule } from '@ifc-lite/clash';
 import { applyClashExclusions, elementPairExclusion } from '@/lib/clash/exclusions.js';
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { useViewerStore, type FederatedModel } from '@/store';
+import { clashElementCache } from '@/lib/clash/element-cache';
 import { useClash } from './useClash.js';
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
@@ -398,7 +399,11 @@ describe('useClash gathers a federated model past the first with the offset the 
     const clash = useViewerStore.getState().clashResult!.clashes.find((c) => c.a.model !== c.b.model);
     assert.ok(clash, 'setup sanity: the two model walls overlap');
 
-    await act(async () => { api!.focusClash(clash!, 'highlight'); });
+    clashElementCache.current.clear(); // #13286: worker results resolve both operands on demand.
+    await act(async () => {
+      api!.focusClash(clash!, 'highlight');
+      assert.equal(useViewerStore.getState().clashSolidStatus, 'computing');
+    });
     const s = useViewerStore.getState();
     const a = s.resolveGlobalIdInModel(clash!.a.model, clash!.a.ref);
     const b = s.resolveGlobalIdInModel(clash!.b.model, clash!.b.ref);
@@ -410,6 +415,15 @@ describe('useClash gathers a federated model past the first with the offset the 
     assert.equal(s.selectedEntityId, clash!.a.ref, 'the global primary is the same element A');
     assert.deepEqual([...s.clashHighlightColors!.keys()].sort(), [clash!.a.ref, clash!.b.ref].sort());
     assert.deepEqual(s.pendingColorUpdates, s.clashHighlightColors);
+    // Replace B's entity table while retaining the same numeric mesh ID.
+    const ifcDataStore = await parse(b.modelId === 'B' ? FEDERATED_BODY : HOST_BODY);
+    await act(async () => {
+      s.updateModel(b.modelId, { ifcDataStore });
+      api!.focusClash(clash, 'highlight');
+      assert.equal(useViewerStore.getState().clashSolidReason, 'empty-operand');
+      assert.equal(useViewerStore.getState().clashContactLines, null);
+      assert.deepEqual([...useViewerStore.getState().selectedEntityIds], [clash.a.ref]);
+    });
   });
 });
 

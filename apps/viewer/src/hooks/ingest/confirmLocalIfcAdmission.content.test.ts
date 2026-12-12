@@ -51,6 +51,18 @@ it('#9523 still admits STEP (also behind leading whitespace) and ZIP sources', a
   }
 });
 
+it('#12980 snapshot replacement and fallback share one preflight read', async t => {
+  const file = new File([step], 'replacement.ifc');
+  const readHead = t.mock.method(file, 'slice');
+  const admission = createLocalIfcLoadAdmission(file, { isCurrent: () => true,
+    signal: new AbortController().signal, onCancel: () => assert.fail('unexpected cancellation'),
+    onFailure: error => assert.fail(String(error)), finish: () => assert.fail('unexpected refusal') });
+  const first = await admission.preflight();
+  assert.ok(first);
+  assert.equal(await admission.preflight(), first);
+  assert.equal(readHead.mock.callCount(), 1);
+});
+
 it('#9523 refuses a large XML error response in preflight and admits a LandXML root', async () => {
   const padding = ' '.repeat(70 * 1024);
   const error = await preflight(new File([`<Error>${padding}</Error>`], 'terrain.xml'));

@@ -59,8 +59,11 @@ export class HostClashRuleRefusal extends Error {
  * elements (a typo, a model that failed to load or has no geometry): their side would be
  * empty and the rule would read as a clean pass. A side without slots stays empty on purpose.
  */
-export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements: readonly ClashElement[]): ClashRule[] {
-  const byModel = new Map<string, ClashElement[]>();
+export function hostClashRulesToEngine(
+  rules: readonly HostClashRule[],
+  elements: readonly Pick<ClashElement, 'model' | 'tag' | 'ref'>[],
+): ClashRule[] {
+  const byModel = new Map<string, Pick<ClashElement, 'model' | 'tag' | 'ref'>[]>();
   for (const element of elements) {
     const list = byModel.get(element.model);
     if (list) list.push(element);

@@ -101,6 +101,21 @@ await init({ module_or_path: '/path/to/ifc-lite_bg.wasm' });
 const api = new IfcAPI();
 ```
 
+## IFCX parametric slice evaluation
+
+In a worker, initialize the evaluator from `@ifc-lite/wasm/ifcx-param` and call
+`evaluateIfcxParamSlice(definitionJson, valuesJson, profile)`. The evaluator uses
+ifcx-param 0.3.0. Pass stored input values as a JSON object with quantities in
+SI units. The profile is an array of representation names. The evaluator
+includes `Body` automatically.
+
+An `ok` result includes the source hash, evaluation records and baked children.
+Each child has a name, node path, output digest, flat `Float64Array` positions
+in the occurrence frame, and flat `Uint32Array` triangle indices. The two mesh
+buffers can be transferred to the host with `postMessage`. Other outcomes are
+`load-error`, `evaluation-error` and `pending`, with a diagnostic message and
+the upstream error code and field path when available.
+
 ## IfcAPI Class
 
 Main entry point for WASM functionality.
@@ -249,7 +264,7 @@ instance for another model. JavaScript input arrays remain usable after
 
 #### Export
 
-Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`.
+Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`. Exporters live in the lazy `@ifc-lite/wasm/extras` bundle. Call `await initExtras()` once before invoking them. On Node.js 20.19+/22.12+ synchronous initialization on first use also works when `require(esm)` is enabled and the package files are installed on disk.
 
 ```typescript
 exportGlb(content, includeMetadata, hidden, isolated, hiddenTypesCsv, lit?, emissive?): Uint8Array;
@@ -273,6 +288,10 @@ exportDfjson(content, name): string;  // Dragonfly DFJSON text, not bytes
 
 **Example:**
 ```typescript
+import { initExtras } from '@ifc-lite/wasm';
+
+await initExtras();
+
 // isolated = undefined: no isolation filter. An empty Uint32Array exports nothing.
 const obj = api.exportObj(ifcContent, true, new Uint32Array(), undefined);
 const hbjson = api.exportHbjson(ifcContent, 'my_model');
@@ -466,9 +485,62 @@ readonly is_ready: boolean; // true once the API is initialized
 
 ### Other Exported Classes
 
-Beyond `IfcAPI` and the mesh types below, the module exports `ClashSession` / `ClashRunResult` (native clash detection over ingested mesh buffers), `GridAxisCollection` / `GridAxisJs` (parsed grid axes), `ProfileCollection` / `ProfileEntryJs`, `PartitionedBatch`, `MeshOutlineJs`, `SpacePlateHandle` (interactive room-layout topology), `Contours2D` and `ScanOutlineJs` (see below), `CompactBatch` (from `MeshCollection.encodeCompact`), `SimplifiedMeshes`, `LandXmlTinStreamSession` and `AlignmentAxisJs`, and the `Symbolic*` classes (`SymbolicRepresentationCollection`, `SymbolicPolyline`, `SymbolicCircle`, `SymbolicText`, `SymbolicFillArea`). See `packages/wasm/pkg/ifc-lite.d.ts` for their full definitions.
+Beyond `IfcAPI` and the mesh types below, the module exports `ClashSession` / `ClashRunResult` (native clash detection over ingested mesh buffers), `ClashChunkWorker` (paged broad-phase and bounded chunk narrow-phase worker, see below), `GridAxisCollection` / `GridAxisJs` (parsed grid axes), `ProfileCollection` / `ProfileEntryJs`, `PartitionedBatch`, `MeshOutlineJs`, `SpacePlateHandle` (interactive room-layout topology), `Contours2D` and `ScanOutlineJs` (see below), `CompactBatch` (from `MeshCollection.encodeCompact`), `SimplifiedMeshes`, `LandXmlTinStreamSession` and `AlignmentAxisJs`, and the `Symbolic*` classes (`SymbolicRepresentationCollection`, `SymbolicPolyline`, `SymbolicCircle`, `SymbolicText`, `SymbolicFillArea`). See `packages/wasm/pkg/ifc-lite.d.ts` for their full definitions.
 
 Free functions beside the 2D operations below: `clashIntersectionSolid(positionsA, indicesA, positionsB, indicesB)` (returns `ClashIntersectionSolidJs`), `splitMeshByZones(positions, indices, zones, footprints?, footprintCounts?)` (returns `ZoneSplitJs` with `ZonePieceJs` parts, or `undefined`), `setGeometryProgressCallback(callback?)`, and `get_memory()`.
+
+### UnboundedStreamScanner
+
+Use `new UnboundedStreamScanner(false)` from `@ifc-lite/wasm` to index a STEP
+file without decoding the entire file into a string. It runs in the core
+bundle without `initExtras()`. Pass `true` only when starting inside a
+`DATA;` section at a record boundary.
+
+Feed consecutive byte slices to `pushChunk(bytes, offsetLo, offsetHi)`. For
+an absolute byte offset `offset` of type `bigint`, pass
+`Number(offset & 0xffffffffn)` and `Number(offset >> 32n)`, in that order.
+Consume each result before reading more data, including the final blocks
+returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`
+on each result and `truncatedEof` at the end before treating the index as
+complete. Always call `scanner.free()` in a `finally` block.
+
+### ClashChunkWorker
+
+`ClashChunkWorker` executes paged `f64` broad-phase sweeps and bounded narrow-phase chunks with shared instanced prototypes and Belady + soft-budget LRU BVH eviction. Always call `worker.free()` in a `finally` block when done.
+
+- `new ClashChunkWorker(maxBvhBytes)`: creates a worker with soft per-chunk BVH LRU budget `maxBvhBytes` (active pair remains pinned while non-active entries evict).
+- `registerPrototypes(positions: Float32Array, indices: Uint32Array, ranges: Uint32Array)`: registers shared instanced prototypes (`ranges = [count, ...posRanges(2*count), ...idxRanges(2*count)]` as `[offset, len]` pairs; empty buffers clear prototypes and release scratch). Throws on truncated or out-of-bounds ranges.
+- `broadInit(aabbsF64: Float64Array, packed: Uint32Array, margin: number)`: initializes a resumable broad-phase cursor over 6-float `f64` AABBs. `packed = [objLen, aLen, bLen, hasGroupB, maxPairs, ...objIds, ...groupA, ...groupB]` (`maxPairs = 0xffffffff` for uncapped; `[0, 0, 0, 0, 0]` clears the cursor). Throws on truncated headers/bodies, non-6-aligned `aabbsF64`, or short non-empty `objIds`.
+- `broadNextPage(pageLimit: number): Uint32Array`: returns `[startOrdinal, accepted, dropped, doneU32, a0, b0, ...]` (`doneU32 === 1` when exhausted, after which the cursor clears automatically).
+- `runChunk(flatPositions: Float32Array, flatIndices: Uint32Array, packed: Uint32Array, instMat3: Float32Array, instOrigins: Float64Array, tolerance: number, clearance: number): Uint32Array`: evaluates one bounded chunk.
+  - `packed = [posRLen, idxRLen, instLen, elemLen, pairLen, flags, ...posR, ...idxR, ...instProtoIds, ...elemSlots, ...pairA, ...pairB, ...origPairIdx]`.
+  - `flags`: bit 0 = `isSelfRule`, bit 1 = `mode` (`0` hard, `1` clearance), bit 2 = `reportTouch`.
+  - `elemSlots`: bit 31 (`0x80000000`) marks an instanced slot; low 31 bits index either flat `(posR, idxR)` or `(instProtoIds, instMat3, instOrigins)`.
+  - Return metadata: `[activePairs, invalidElements, hitCount, origIdx0, statusAndKind0, ...]` where `statusAndKind = status | (distanceKind << 8)`.
+- `takeChunkFloats(): Float64Array`: consumes and clears the companion float payload staged by the preceding `runChunk` call (**single-consumption**: each hit occupies 11 doubles `[distance, depthFloorOrNaN, px, py, pz, minX, minY, minZ, maxX, maxY, maxZ]`; calling a second time before the next `runChunk` returns an empty `Float64Array`).
+
+```typescript
+import init, { ClashChunkWorker, initExtras } from '@ifc-lite/wasm';
+
+await init();
+await initExtras();
+const worker = new ClashChunkWorker(24 * 1024 * 1024);
+try {
+  const pos = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]);
+  const idx = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]);
+  worker.registerPrototypes(pos, idx, new Uint32Array([1, 0, pos.length, 0, idx.length]));
+  worker.broadInit(new Float64Array([0, 0, 0, 1, 1, 1, 0.5, 0, 0, 1.5, 1, 1]), new Uint32Array([0, 2, 0, 0, 0xffffffff, 0, 1]), 0.002);
+  const page = worker.broadNextPage(1024);
+  if (page[1] > 0) {
+    const packed = new Uint32Array([2, 2, 1, 2, 1, 1, 0, pos.length, 0, idx.length, 0, 0, 0x80000000, 0, 1, 0]);
+    const meta = worker.runChunk(pos, idx, packed, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), new Float64Array([0.5, 0, 0]), 0.002, 0);
+    const floats = worker.takeChunkFloats(); // 11 doubles per hit (meta[2]); second call returns []
+    console.log({ hits: meta[2], distance: floats[0], depthFloor: floats[1] });
+  }
+} finally {
+  worker.free();
+}
+```
 
 `SymbolicFillArea.geometryItemId` optionally identifies an unambiguous direct
 fill item in a single flat representation. Match it together with the owning
@@ -741,7 +813,10 @@ The auxiliary events (`entity-index`, `styles`, `prepass-columns`, `global-key-p
 WASM functions surface failures as standard JavaScript `Error` objects (a Rust `Result::Err` is mapped across the boundary). Wrap calls that can fail:
 
 ```typescript
+import { initExtras } from '@ifc-lite/wasm';
+
 try {
+  await initExtras();
   const glb = api.exportGlb(content, true, new Uint32Array(), undefined, '');
 } catch (error) {
   if (error instanceof Error) {
@@ -835,6 +910,7 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 | Rhino scene (`@ifc-lite/wasm/rhino`) | `packages/wasm/pkg-rhino/` | Always (separate crate `rust/rhino-wasm`) |
 | GeoParquet (`@ifc-lite/wasm/geoparquet`) | `packages/wasm/pkg-geoparquet/` | Always (separate crate `rust/geoparquet-wasm`) |
 | Semantic rules (`@ifc-lite/wasm/semantic`) | `packages/wasm/pkg-semantic/` | Always (separate crate `rust/semantic-wasm`, fuel-metered & memory-capped) |
+| IFCX parameter slice (`@ifc-lite/wasm/ifcx-param`) | `packages/wasm/pkg-ifcx-param/` | Always (`rust/wasm-bindings` with `--no-default-features --features ifcx-param-slice`) |
 
 The published `@ifc-lite/wasm/retained` subpath ships only the loader
 (`retained.js`) and its types, not the engine. Build `pkg-retained` with

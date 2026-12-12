@@ -30,6 +30,9 @@ use wasm_bindgen::prelude::*;
 /// `default_agrees_with_new_on_the_fields_new_does_not_take` covers that.
 /// Never spread `Default` into `new` -- `new` is the only place a field's
 /// initial value is decided, so a field defaulted there is inert everywhere.
+#[path = "mesh_provenance.rs"]
+mod provenance;
+
 #[wasm_bindgen]
 #[derive(Clone)]
 pub struct MeshDataJs {
@@ -79,6 +82,7 @@ pub struct MeshDataJs {
     /// for what each means and when each is absent (#3199).
     geometry_item_id: Option<u32>,
     material_id: Option<u32>,
+    pub(crate) appearance_style_id: u32,
     /// Per-element local-frame origin (f64), in the SAME (WebGL Y-up) frame as
     /// `positions`: world position of vertex i = `origin + positions[3i..]`.
     /// Default `[0,0,0]` means positions are absolute (legacy). Carries the
@@ -123,6 +127,7 @@ impl Default for MeshDataJs {
             texture_url: None,
             geometry_class: 0,
             geometry_item_id: None,
+            appearance_style_id: 0,
             material_id: None,
             origin: [0.0; 3],
             local_bounds: None,
@@ -251,27 +256,6 @@ impl MeshDataJs {
         self.texture_url.clone()
     }
 
-    /// Geometry provenance for the viewer's Model/Types switch (#957 follow-up):
-    /// 0 = occurrence, 1 = orphan type geometry (no occurrence), 2 = instanced
-    /// type geometry (hidden in Model mode, shown in Types mode).
-    #[wasm_bindgen(getter, js_name = geometryClass)]
-    pub fn geometry_class(&self) -> u8 {
-        self.geometry_class
-    }
-
-    /// Source `IfcRepresentationItem`, or `undefined` where identity is merged
-    /// away. Never set alongside `materialId` (#3199).
-    #[wasm_bindgen(getter, js_name = geometryItemId)]
-    pub fn geometry_item_id(&self) -> Option<u32> {
-        self.geometry_item_id
-    }
-
-    /// `IfcMaterial` layer sliced, or `undefined` (#3199).
-    #[wasm_bindgen(getter, js_name = materialId)]
-    pub fn material_id(&self) -> Option<u32> {
-        self.material_id
-    }
-
     /// Per-element local-frame origin (Float64Array[3], WebGL Y-up, metres):
     /// world position of vertex i = `origin + positions[3i..3i+3]`. Returns
     /// [0,0,0] when positions are absolute (legacy / local frame off).
@@ -344,28 +328,12 @@ impl MeshDataJs {
             texture_url: None,
             geometry_class: 0,
             geometry_item_id: None,
+            appearance_style_id: 0,
             material_id: None,
             origin,
             local_bounds,
             local_to_world,
         }
-    }
-
-    /// Tag this mesh's geometry provenance for the Model/Types view switch
-    /// (0 = occurrence, 1 = orphan type, 2 = instanced type). Call after `new`.
-    pub fn set_geometry_class(&mut self, class: u8) {
-        self.geometry_class = class;
-    }
-
-    /// Both DISJOINT ids at once, so a caller cannot set one without
-    /// considering the other (#3199).
-    pub fn set_source_ids(&mut self, geometry_item_id: Option<u32>, material_id: Option<u32>) {
-        debug_assert!(
-            geometry_item_id.is_none() || material_id.is_none(),
-            "disjoint; never both"
-        );
-        self.geometry_item_id = geometry_item_id;
-        self.material_id = material_id;
     }
 
     /// Attach an optional SurfaceColour for the GLB exporter's "Shading"
@@ -609,7 +577,7 @@ impl MeshCollection {
     #[wasm_bindgen(getter, js_name = diagnostics)]
     pub fn diagnostics(&self) -> JsValue {
         match self.diagnostics.as_ref() {
-            Some(d) => serde_wasm_bindgen::to_value(d).unwrap_or(JsValue::UNDEFINED),
+            Some(d) => crate::js_serialize::geometry_diagnostics_to_js(d),
             None => JsValue::UNDEFINED,
         }
     }

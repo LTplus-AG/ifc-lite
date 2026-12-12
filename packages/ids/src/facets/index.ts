@@ -8,12 +8,6 @@
 
 import type {
   IDSFacet,
-  IDSEntityFacet,
-  IDSAttributeFacet,
-  IDSPropertyFacet,
-  IDSClassificationFacet,
-  IDSMaterialFacet,
-  IDSPartOfFacet,
   IFCDataAccessor,
   IDSFailureDetail,
 } from '../types.js';

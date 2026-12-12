@@ -17,7 +17,8 @@ export interface CsvExportOptions {
 }
 
 /** The slice of `GeometryProcessor` this helper drives — a test seam (see csv.test.ts). */
-export type CsvProcessor = Pick<GeometryProcessor, 'init' | 'exportCsv' | 'dispose'>;
+export type CsvProcessor = Pick<GeometryProcessor, 'init' | 'exportCsv' | 'dispose'>
+  & Partial<Pick<GeometryProcessor, 'ensureExtras'>>;
 
 /**
  * Export a CSV view from raw IFC bytes via the Rust pipeline.
@@ -33,6 +34,7 @@ export async function exportCsvFromBytes(
   const gp = createProcessor();
   try {
     await gp.init();
+    await gp.ensureExtras?.();
     const csv = gp.exportCsv(bytes, mode, opts.delimiter ?? ',', opts.includeProperties ?? false);
     if (csv == null) throw new Error('CSV export returned no data');
     // Viewer CSV exports are UI-sized; decode to keep the string contract.

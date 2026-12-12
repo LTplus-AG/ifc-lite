@@ -34,6 +34,13 @@ export class ImportWriter {
   optionalString(value: string | undefined): this { this.u32(value === undefined ? 0 : 1); if (value !== undefined) this.string(value); return this; }
   values(values: ArrayLike<number>): this { this.u32(values.length); for (let i = 0; i < values.length; i++) this.f64(values[i]); return this; }
   rows(rows: readonly (readonly number[])[]): this { this.u32(rows.length); for (const row of rows) this.values(row); return this; }
+  triples(values: Float64Array): this {
+    this.u32(values.length / 3);
+    for (let offset = 0; offset < values.length; offset += 3) {
+      this.u32(3).f64(values[offset]).f64(values[offset + 1]).f64(values[offset + 2]);
+    }
+    return this;
+  }
   matrix(rows: readonly (readonly number[])[]): this {
     this.u32(4);
     for (let row = 0; row < 4; row++) {

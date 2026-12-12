@@ -11,7 +11,7 @@ import type { ViewerCameraSnapshot } from './photoreal-camera.js';
 import type { PhotorealExportSize } from './photoreal-export-size.js';
 import { photorealBackdrop } from './photoreal-overlay.js';
 import type { PhotorealSettings } from './photoreal-settings.js';
-import type { PhotorealExportRequest } from './photoreal-worker-protocol.js';
+import type { PhotorealAnimation, PhotorealExportRequest } from './photoreal-worker-protocol.js';
 
 export interface PhotorealExportInput {
   camera: ViewerCameraSnapshot;
@@ -22,14 +22,17 @@ export interface PhotorealExportInput {
   alpha: boolean;
   /** The viewer's clear colour, which the viewport shows behind the image. */
   clearColor: readonly number[] | undefined;
+  /** A video's frames; a video is never transparent. */
+  animation?: PhotorealAnimation;
 }
 
-export function photorealExportRequest({ camera, sun, settings, size, alpha, clearColor }: PhotorealExportInput): Omit<PhotorealExportRequest, 'id'> {
+export function photorealExportRequest({ camera, sun, settings, size, alpha, clearColor, animation }: PhotorealExportInput): Omit<PhotorealExportRequest, 'id'> {
   // Without alpha the still is opaque: over the viewer colour at full opacity,
   // even when the viewport clears transparent (a world overlay) or has no colour.
   const opaque = [...(clearColor?.slice(0, 3) ?? [1, 1, 1]), 1];
-  const backdrop = alpha || settings.background === 'sky' ? null : photorealBackdrop('viewer', opaque);
-  return { view: { camera, sun, settings, ...size }, backdrop };
+  const frameSettings = animation?.background ? { ...settings, background: animation.background } : settings;
+  const backdrop = (alpha && !animation) || frameSettings.background === 'sky' ? null : photorealBackdrop('viewer', opaque);
+  return { view: { camera, sun, settings: frameSettings, ...size }, backdrop, ...(animation && { animation }) };
 }
 
 /** Resolves once `busy` reports false, polling every 50 ms. */

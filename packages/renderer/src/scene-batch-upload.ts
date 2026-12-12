@@ -46,7 +46,7 @@ export function createSceneBatch(
     /** See `BatchQuantization`; derived batches pass their source's decision (#4832). */
     quantized: BatchQuantization;
     lod: boolean;
-    /** Handed the exact arrays this batch uploads (scene-snapshot-batches.ts). */
+    /** Receives the CPU batch for reopen, before any GPU transport compression. */
     onMerged?: (bytes: MergedBatchBytes) => void;
     /** Encode against this shared lattice origin when it fits (a streamed bucket's fragments). */
     lattice?: LatticeFrame;

@@ -9,7 +9,7 @@ import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/li
  * 3D viewport component
  */
 
-import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, useMemo } from 'react';
 import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer/core';
 import type { MeshData, CoordinateInfo, PointCloudAsset } from '@ifc-lite/geometry';
 import { applyViewpointToCamera } from '@/lib/presentation/apply-viewpoint';
@@ -38,7 +38,7 @@ import { useModelSelection } from '../../hooks/useModelSelection.js';
 import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { useHoverOutline } from './useHoverOutline.js';
 import { frameSelectionBounds } from '@/lib/clash/capture-framing';
-import { fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
+import { combineEntityBounds, fitAllBounds, hiddenModelIds, instancedPassDrawn, noModelShown } from '@/lib/visibility/visible-bounds';
 import { gaussianFitBox } from '@/hooks/ingest/gaussianAssets';
 import { typeNameOfGlobalId } from '@/store/globalId';
 import { projectToCssScreen } from '../../utils/projectScreen.js';
@@ -48,7 +48,8 @@ import { getLodScreenPx } from '../../utils/lodConfig.js';
 import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { configureDrawStream } from '../../utils/drawStreamConfig.js';
 import { configureGpuInstancing, configureKeyedInstancing } from '../../utils/gpuInstancingConfig.js';
-import { forgetAppliedRenderPaths, recordAppliedRendererOptions, viewportRendererOptions } from '../../utils/hugeGeometryConfig.js';
+import { forgetAppliedRenderPaths } from '../../utils/hugeGeometryConfig.js';
+import { isGpuTessellationEnabled } from '../../utils/gpuTessellationConfig.js';
 import { unionEntityBounds, getThemeClearColor, hasPendingMeasurementState, type BoundingBox3D } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
 import { markGlobalRendererConfigured, setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '@/lib/renderer-ref';
@@ -63,7 +64,7 @@ import { RectSelectionOverlay, type RectSelectionRect } from './RectSelectionOve
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene/SceneOverlayRoot';
 import { useTouchControls, type TouchState } from './useTouchControls.js';
 import { useKeyboardControls } from './useKeyboardControls.js';
-import { useSpaceMouseControls } from './useSpaceMouseControls.js';
+import { SpaceMouseControlsHost } from './SpaceMouseControlsHost.js';
 import { useAnimationLoop, type SunShadowSettings } from './useAnimationLoop.js';
 import { visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
@@ -104,6 +105,8 @@ interface ViewportProps {
   modelIdToIndex?: Map<string, number>;
   /** When true, the WebGPU canvas clears transparent so the CesiumJS globe behind it is visible. */
   cesiumActive?: boolean;
+  prewarming?: boolean;
+  onRendererHealthChange?: (status: 'ready' | 'prewarm-failed' | 'active-failed') => void;
   releaseGeometryAfterStream?: boolean;
   onGeometryReleased?: () => void;
 }
@@ -115,7 +118,7 @@ export function Viewport({
   coordinateInfo, sectionCoordinateInfo,
   computedIsolatedIds,
   modelIdToIndex,
-  cesiumActive,
+  cesiumActive, prewarming = false, onRendererHealthChange,
   releaseGeometryAfterStream = false, onGeometryReleased,
 }: ViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -586,6 +589,14 @@ export function Viewport({
   // Helper: check if there are pending measurements
   const hasPendingMeasurements = () => hasPendingMeasurementState(useViewerStore.getState());
 
+  // Capture whether this initialization was speculative, even if the file
+  // opens before the asynchronous device initialization fails.
+  const captureRendererFailure = useEffectEvent(() => {
+    const status = prewarming ? 'prewarm-failed' : 'active-failed';
+    return () => onRendererHealthChange?.(status);
+  });
+  const reportRendererReady = useEffectEvent(() => onRendererHealthChange?.('ready'));
+
   // ===== Renderer initialization =====
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -593,6 +604,7 @@ export function Viewport({
 
     setIsInitialized(false);
     setInitError(null);
+    const rendererFailed = captureRendererFailure();
 
     let aborted = false;
     let resizeObserver: ResizeObserver | null = null;
@@ -600,8 +612,7 @@ export function Viewport({
 
     // The renderer owns the drawing-buffer size: `init()` and every frame size
     // it to the element's device pixels (#5383), so nothing here sizes it.
-    const rendererOptions = viewportRendererOptions();
-    const renderer = new Renderer(canvas, rendererOptions);
+    const renderer = new Renderer(canvas, { gpuTessellation: isGpuTessellationEnabled() });
     rendererRef.current = renderer;
 
     // Register refs for BCF hook access (snapshot capture, camera control)
@@ -611,7 +622,6 @@ export function Viewport({
 
     renderer.init().then(() => {
       if (aborted) return;
-      recordAppliedRendererOptions(rendererOptions); // the HDR arm counts only once init has succeeded
       configureDrawStream(renderer); // draw stream tuning (m6.* debug params, perf.huge); the stream itself is always on
       configureGpuInstancing(renderer); configureKeyedInstancing(renderer.getScene()); // GPU-driven instancing OFF by default; keyed joins ON
       // Spatial chunk bucketing (issue #1682 phase 2) — must be configured
@@ -654,6 +664,7 @@ export function Viewport({
       // Read-only debug/e2e hooks, cleared on viewport teardown below.
       installViewportDebugHooks(renderer, () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }), () => annotationLineVertexCountRef.current);
       setIsInitialized(true);
+      reportRendererReady();
 
       const camera = renderer.getCamera();
       const renderCurrent = () => {
@@ -722,7 +733,12 @@ export function Viewport({
         return (id: number): BoundingBox3D | null => {
           const hit = cache.get(id);
           if (hit !== undefined) return hit;
-          const b = (typeHiddenRef.current?.ids.has(id) ? null : meshBounds(id)) ?? scene?.getInstancedEntityBounds(id) ?? null; // type-hidden reads as absent
+          const hidden = typeHiddenRef.current?.ids.has(id);
+          const b = combineEntityBounds(
+            hidden ? null : meshBounds(id),
+            scene?.getInstancedEntityBounds(id),
+            hidden ? null : scene?.getGpuTessellatedEntityBounds?.(id),
+          ); // type-hidden reads as absent
           cache.set(id, b);
           return b;
         };
@@ -771,6 +787,7 @@ export function Viewport({
         return fitAllBounds({ directSnapshotBounds: elementVisibility ? directFit?.fitBounds : directFit?.sceneBounds, meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
           typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
           instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
+          gpuEntityIds: rendererRef.current?.getScene().getGpuTessellatedEntityIds?.() ?? [],
           boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
           captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null),
           inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility, noModelShown: noModelShown(useViewerStore.getState().models.values()) });
@@ -932,33 +949,43 @@ export function Viewport({
           // Frame the building shell: bounds of all rendered geometry EXCEPT
           // IfcSite/terrain and IfcSpace, so a georeferenced model frames the
           // building rather than the much larger site extent. Combines flat
-          // meshes with instanced occurrences; falls back to the full extent
-          // when nothing else is available.
+          // meshes with instanced and GPU-tessellated occurrences, filtering
+          // hidden models consistently across all three passes (#13182).
+          const state = useViewerStore.getState();
+          if (noModelShown(state.models.values())) return;
+          const inHiddenModel = hiddenModelIds(state.models.values());
           const geom = geometryRef.current;
           const scene = rendererRef.current?.getScene();
           const EXCLUDE = new Set(['IfcSite', 'IfcSpace']);
-          let bounds = geom ? placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids) : null;
-          // Merge in instanced occurrences (not present in flat meshes), skipping
-          // excluded types via each id's OWN model store — instanced ids are
-          // federated global ids, so resolve them through the registry instead
-          // of assuming the active model (fromGlobalId is null pre-federation,
-          // where global === express and the active store is the right one).
+          let bounds = placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids, inHiddenModel);
+          // Merge in instanced and GPU-tessellated occurrences (not present in flat meshes), skipping
+          // excluded types via each id's own model store.
           if (scene) {
-            const state = useViewerStore.getState();
-            for (const id of scene.getInstancedEntityIds()) {
-              const type = typeNameOfGlobalId(state, id, ifcDataStoreRef.current);
-              if (type && EXCLUDE.has(type)) continue;
-              const b = scene.getInstancedEntityBounds(id);
-              if (!b) continue;
-              if (!bounds) {
-                bounds = { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
-              } else {
-                bounds.min.x = Math.min(bounds.min.x, b.min.x); bounds.min.y = Math.min(bounds.min.y, b.min.y); bounds.min.z = Math.min(bounds.min.z, b.min.z);
-                bounds.max.x = Math.max(bounds.max.x, b.max.x); bounds.max.y = Math.max(bounds.max.y, b.max.y); bounds.max.z = Math.max(bounds.max.z, b.max.z);
+            const mergeEntityBounds = (ids: Iterable<number>, getBox: (id: number) => BoundingBox3D | null | undefined) => {
+              for (const id of ids) {
+                if (inHiddenModel?.(id)) continue;
+                const type = typeNameOfGlobalId(state, id, ifcDataStoreRef.current);
+                if (type && EXCLUDE.has(type)) continue;
+                const b = getBox(id);
+                if (!b) continue;
+                if (!bounds) {
+                  bounds = { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
+                } else {
+                  bounds.min.x = Math.min(bounds.min.x, b.min.x); bounds.min.y = Math.min(bounds.min.y, b.min.y); bounds.min.z = Math.min(bounds.min.z, b.min.z);
+                  bounds.max.x = Math.max(bounds.max.x, b.max.x); bounds.max.y = Math.max(bounds.max.y, b.max.y); bounds.max.z = Math.max(bounds.max.z, b.max.z);
+                }
+              }
+            };
+            if (instancedPassDrawn(state)) {
+              mergeEntityBounds(scene.getInstancedEntityIds(), (id) => scene.getInstancedEntityBounds(id));
+              if (scene.getGpuTessellatedEntityIds && scene.getGpuTessellatedEntityBounds) {
+                mergeEntityBounds(scene.getGpuTessellatedEntityIds(), (id) => scene.getGpuTessellatedEntityBounds!(id));
               }
             }
           }
-          const target = bounds ?? rendererRef.current?.getModelBounds() ?? geometryBoundsRef.current;
+          // When any model is hidden, never fall back to unfiltered whole-scene/GPU bounds; use shown-only `sceneFit(false)` (#13182).
+          const target = bounds ?? (inHiddenModel ? sceneFit(false) : (rendererRef.current?.getModelBounds() ?? geometryBoundsRef.current));
+          if (!target) return;
           // Same sanity gate `frameEntities` applies: a degenerate or corrupted
           // bound here would fling the camera off-model with no way back. The
           // instanced-occurrence merge above unions bounds from the scene, so a
@@ -1061,8 +1088,10 @@ export function Viewport({
       // that silently stopped, and reach us not at all. This is the subscriber:
       // one toast, one tagged capture, per failure.
       unsubscribeViewportHealth = subscribeViewportHealth(renderer, undefined, () => {
-        if (!aborted) setGpuRecoveryEpoch((epoch) => epoch + 1);
-      });
+        if (aborted) return;
+        reportRendererReady();
+        setGpuRecoveryEpoch((epoch) => epoch + 1);
+      }, () => aborted ? undefined : captureRendererFailure());
 
       // Re-render on resize; a resize also ends Point mode's Live (#8886).
       resizeObserver = observeViewportCanvas(canvas, lastCameraStateRef, () => {
@@ -1076,6 +1105,7 @@ export function Viewport({
       const message = err instanceof Error ? err.message : 'Failed to initialize 3D renderer';
       console.error('[Viewport] Renderer init failed:', message);
       setInitError(message);
+      rendererFailed();
     });
 
     return () => {
@@ -1218,7 +1248,7 @@ export function Viewport({
 
   useKeyboardControls({
     rendererRef,
-    isInitialized,
+    isInitialized: isInitialized && !prewarming,
     keyboardHandlersRef,
     firstPersonModeRef,
     geometryBoundsRef,
@@ -1235,8 +1265,6 @@ export function Viewport({
     updateCameraRotationRealtime,
     calculateScale,
   });
-
-  useSpaceMouseControls({ rendererRef, isInitialized, geometryRef, selectedEntityIdRef, calculateScale, getPickOptions });
 
   useAnimationLoop({
     canvasRef,
@@ -1410,6 +1438,14 @@ export function Viewport({
         rendererRef={rendererRef}
         isInitialized={isInitialized}
         recoveryEpoch={gpuRecoveryEpoch}
+      />
+      <SpaceMouseControlsHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        geometryRef={geometryRef}
+        selectedEntityIdRef={selectedEntityIdRef}
+        calculateScale={calculateScale}
+        getPickOptions={getPickOptions}
       />
     </div>
   );

@@ -20,6 +20,7 @@ export async function normalizeMapGeometry(pass: ExportPass, reserveId: (id: num
   let plan: NormalizationPlan;
   try {
     await processor.init();
+    await processor.ensureExtras();
     const content = assembleStepBytes(pass.buildHeader(0), pass.entities);
     plan = readPlan(processor.planMapConversionNormalization(content));
   } finally {

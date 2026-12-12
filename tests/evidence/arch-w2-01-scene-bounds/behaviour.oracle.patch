@@ -1,0 +1,8 @@
+--- a/packages/renderer/src/scene-entity-bounds.ts
++++ b/packages/renderer/src/scene-entity-bounds.ts
+@@ -43,5 +43,4 @@
+       if (lb.max[1] > maxY) maxY = lb.max[1];
+       if (lb.max[2] > maxZ) maxZ = lb.max[2];
+-      break;
+     }
+     return found ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } : null;

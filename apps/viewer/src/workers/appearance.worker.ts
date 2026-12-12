@@ -6,16 +6,19 @@ import type { PdfVectorPage, PreparedPdfVectorPage } from '../lib/appearance/pdf
 import type { ScanRegistrationRequest, ScanRegistrationReport } from '../lib/appearance/scan/types';
 
 import type { MeshTransferRequest, MeshTransferPlan, TransferPointPayload } from '../lib/appearance/scan/transfer-types';
-import init, { IfcAPI } from '@ifc-lite/wasm';
+import init, * as wasmNs from '@ifc-lite/wasm';
+import { ensureWasmExtras } from '@ifc-lite/geometry';
+type IfcAPI = InstanceType<typeof wasmNs.IfcAPI>;
 import { decodePagePlan, decodeAtlasOutput } from '../lib/appearance/page-plan-output.js';
 import type { CapturedMeshPlan, CapturedMeshRequest, AnnotationPlanePlan, AnnotationPlaneRequest, PageAppearancePlan, PageAppearanceRequest, AppearanceCatalog, AppearanceCatalogRequest, AppearancePlan, AppearanceRequest, AppearanceWorkerRequest, AppearanceWorkerResponse } from '../lib/appearance/planner-types.js';
+import { isDedicatedWorkerScope, postWorkerMessage } from './workerScope.js';
 
 /** Canonical Rust does graph eligibility, projection and IFC authoring. Exported
  * within the viewer for real-WASM contract tests; production calls only in this
  * worker. One job per worker bounds retained WebAssembly.Memory to that job. */
 async function runAppearanceJob<T>(invoke: (api: IfcAPI) => Uint8Array, decode: (bytes: Uint8Array) => T = bytes => JSON.parse(new TextDecoder().decode(bytes)) as T): Promise<T> {
-  await init();
-  const api = new IfcAPI();
+  await Promise.all([init(), ensureWasmExtras()]);
+  const api = new wasmNs.IfcAPI();
   try { return decode(invoke(api)); }
   finally { api.free(); }
 }
@@ -53,10 +56,7 @@ export function runAnnotationPlanePlanning(source: Uint8Array, request: Annotati
   return runAppearanceJob(api => api.planAnnotationPlane(source, JSON.stringify(request)));
 }
 
-const isWorkerScope = typeof self !== 'undefined' &&
-  typeof (globalThis as { window?: unknown }).window === 'undefined' &&
-  typeof (self as unknown as Worker).postMessage === 'function';
-if (isWorkerScope) {
+if (isDedicatedWorkerScope()) {
   self.onmessage = async (event: MessageEvent<AppearanceWorkerRequest>) => {
     const job = event.data;
     if (!job || (job.type !== 'pdf-fidelity' && job.type !== 'pdf-fill-plan' && job.type !== 'mesh-transfer' && job.type !== 'point-transfer' && job.type !== 'scan-registration' && job.type !== 'plan' && job.type !== 'catalog' && job.type !== 'page-plan' && job.type !== 'annotation-plan' && job.type !== 'captured-mesh-plan')) return;
@@ -80,9 +80,9 @@ if (isWorkerScope) {
           : job.type === 'annotation-plan'
             ? { type: 'annotation-complete', id: job.id, result: await runAnnotationPlanePlanning(job.source, job.request) }
             : { type: 'page-complete', id: job.id, result: await runPageAppearancePlanning(job.source, job.request, job.rgba) };
-      (self as unknown as Worker).postMessage(response);
+      postWorkerMessage(response);
     } catch (error) {
-      (self as unknown as Worker).postMessage({ type: 'error', id: job.id,
+      postWorkerMessage({ type: 'error', id: job.id,
         message: error instanceof Error ? error.message : String(error) } satisfies AppearanceWorkerResponse);
     }
   };

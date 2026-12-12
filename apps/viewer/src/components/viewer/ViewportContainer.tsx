@@ -23,6 +23,7 @@ import { ViewportLoadErrorCard } from './ViewportLoadErrorCard';
 import { useTranslation } from '@/i18n';
 import { MergeLayersBanner } from './MergeLayersBanner';
 import { GeometryModeBanner } from './GeometryModeBanner';
+import { UnboundedStreamingBanner } from './UnboundedStreamingBanner';
 import { retainedKernel } from '@ifc-lite/viewer-retained';
 import { LandXmlAssumptionRefusalPromptSlot } from './LandXmlGeorefAssumptionsLazy';
 import { HudChip } from '@/components/viewport-ui/hud/HudChip';
@@ -66,7 +67,7 @@ import {
   type SourceDownloadEvent,
   type SourceDownloadItem,
 } from '@/services/sources/source-host';
-import { useOptionalSourceHost } from '@/services/sources/SourceHostProvider';
+import { ensureBuiltInSourceProviders, useOptionalSourceHost } from '@/services/sources/source-host-context';
 import { recordDownloadedSourceFile } from '@/lib/sources/persistence';
 import { sanitizeModelFilename } from '@/lib/export/download';
 import { enqueueSourceLoad } from '@/lib/sources/loadQueue';
@@ -136,6 +137,12 @@ function ViewportContainerLive() {
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
+  const [prewarmFailed, setPrewarmFailed] = useState(false);
+  const [activeRendererFailed, setActiveRendererFailed] = useState(false);
+  const onRendererHealthChange = useCallback((status: 'ready' | 'prewarm-failed' | 'active-failed') => {
+    if (status === 'prewarm-failed') setPrewarmFailed(true);
+    setActiveRendererFailed(status === 'active-failed');
+  }, []);
   const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(getRecentFiles); // seeded: a fresh visit lists past opens
   const { webgpu, guard: guardWebGpu } = useWebGpuOpenGuard();
   // `webGpuBannerBlurb` is a plain function, not a component — pass this
@@ -397,6 +404,11 @@ function ViewportContainerLive() {
             clearAllModels();
           }
 
+          if (sourceHost) {
+            await ensureBuiltInSourceProviders(sourceHost).catch((error: unknown) => {
+              console.warn('[sources] Failed to load built-in cloud providers for download batch:', error);
+            });
+          }
           for (let i = 0; i < batch.length; i++) {
             const item = batch[i];
             if (!item) continue;
@@ -593,14 +605,74 @@ function ViewportContainerLive() {
   }), [storeModels, geometryResult, sceneGeometry, geometryVersion, mergedPointClouds,
     computedIsolatedIds, hiddenEntities, typeHidden, structuralViewMode, mutationVersion]);
 
-  // Empty state when no file is loaded at all (show starting UI)
-  // But NOT when models are loaded but just hidden - in that case show empty 3D canvas
-  if (!hasLoadedModels && !loading) {
-    return (
-      <div
-        className="relative h-full w-full bg-zinc-50 dark:bg-[#111219] text-zinc-900 dark:text-zinc-50 overflow-hidden"
-        data-viewport
-      >
+  const showEmptyState = !hasLoadedModels && !loading;
+  // Pre-warm WebGPU device, quantized pipelines, and LanePickPass behind the welcome
+  // overlay on confirmed WebGPU browsers so reopening a model never stalls on init.
+  const prewarmViewport = typeof GPUDevice === 'function' && webgpu.supported;
+
+  return (
+    <div
+      className={showEmptyState
+        ? 'relative h-full w-full bg-zinc-50 dark:bg-[#111219] text-zinc-900 dark:text-zinc-50 overflow-hidden'
+        : 'relative h-full w-full bg-zinc-50 overflow-hidden'}
+      data-viewport
+    >
+      {/* Cesium 3D world context overlay — rendered behind the WebGPU canvas (web only) */}
+      {!showEmptyState && cesiumEnabled && georef && (
+        <Suspense fallback={
+          <HudItem region="top-left" order={2}>
+            <HudChip icon={<Spinner size="sm" className="text-muted-foreground" />}>
+              <output>{t('cesiumGeo.overlay.loadingLabel')}</output>
+            </HudChip>
+          </HudItem>
+        }>
+          <CesiumOverlay
+            mapConversion={georef.mapConversion}
+            cameraMapConversion={georef.baseMapConversion}
+            projectedCRS={georef.projectedCRS}
+            coordinateInfo={georef.coordinateInfo}
+            geometryResult={cesiumGeometryResult}
+            computedIsolatedIds={computedIsolatedIds}
+            lengthUnitScale={georef.lengthUnitScale}
+            storeyElevations={georef.storeyElevations}
+          />
+        </Suspense>
+      )}
+      {!showEmptyState && georef?.mapConversion && georef.baseMapConversion && (
+        <CesiumPlacementGizmoHost
+          modelId={georef.sourceModelId}
+          mapConversion={georef.mapConversion}
+          baseMapConversion={georef.baseMapConversion}
+          projectedCRS={georef.projectedCRS}
+          coordinateInfo={georef.coordinateInfo}
+          lengthUnitScale={georef.lengthUnitScale}
+          storeyElevations={georef.storeyElevations}
+        />
+      )}
+      {(!showEmptyState || (prewarmViewport && !prewarmFailed && !activeRendererFailed)) && (
+        <div className={showEmptyState ? 'absolute inset-0 invisible pointer-events-none' : 'h-full w-full'}>
+          <Viewport
+            key={prewarmFailed ? 'retry-after-prewarm' : 'viewport'}
+            prewarming={showEmptyState}
+            onRendererHealthChange={onRendererHealthChange}
+            geometry={sceneGeometry}
+            typeHidden={typeHidden}
+            geometryVersion={geometryVersion}
+            geometryReplacementVersion={geometryReplacementVersion}
+            geometryContentVersion={geometryContentVersion}
+            pointClouds={mergedPointClouds}
+            coordinateInfo={mergedGeometryResult?.coordinateInfo}
+            sectionCoordinateInfo={placedCoordinateInfo}
+            computedIsolatedIds={computedIsolatedIds}
+            modelIdToIndex={modelIdToIndex}
+            cesiumActive={cesiumEnabled && georef !== null}
+            releaseGeometryAfterStream={false}
+            onGeometryReleased={releaseGeometryMemory}
+          />
+        </div>
+      )}
+      {showEmptyState ? (
+        <>
 
         {isFeatureEnabled('files.local') && <input
           ref={fileInputRef}
@@ -710,16 +782,9 @@ function ViewportContainerLive() {
 
           </div>
         </div>
-        <Toaster variant="absolute" />
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className="relative h-full w-full bg-zinc-50 overflow-hidden"
-      data-viewport
-    >
+        </>
+      ) : (
+        <>
       {scanRunActive && <Suspense fallback={null}><ScanDetectionOverlay /></Suspense>}
       {/* Drop overlay for a loaded file - "Add Model"; `status-ok` (tokens, #5504) sets it apart from the plain overlay above. */}
       {isDragging && createPortal(
@@ -737,53 +802,6 @@ function ViewportContainerLive() {
         document.body,
       )}
 
-      {/* Cesium 3D world context overlay — rendered behind the WebGPU canvas (web only) */}
-      {cesiumEnabled && georef && (
-        <Suspense fallback={
-          <HudItem region="top-left" order={2}>
-            <HudChip icon={<Spinner size="sm" className="text-muted-foreground" />}>
-              <output>{t('cesiumGeo.overlay.loadingLabel')}</output>
-            </HudChip>
-          </HudItem>
-        }>
-          <CesiumOverlay
-            mapConversion={georef.mapConversion}
-            cameraMapConversion={georef.baseMapConversion}
-            projectedCRS={georef.projectedCRS}
-            coordinateInfo={georef.coordinateInfo}
-            geometryResult={cesiumGeometryResult}
-            computedIsolatedIds={computedIsolatedIds}
-            lengthUnitScale={georef.lengthUnitScale}
-            storeyElevations={georef.storeyElevations}
-          />
-        </Suspense>
-      )}
-      {georef?.mapConversion && georef.baseMapConversion && (
-        <CesiumPlacementGizmoHost
-          modelId={georef.sourceModelId}
-          mapConversion={georef.mapConversion}
-          baseMapConversion={georef.baseMapConversion}
-          projectedCRS={georef.projectedCRS}
-          coordinateInfo={georef.coordinateInfo}
-          lengthUnitScale={georef.lengthUnitScale}
-          storeyElevations={georef.storeyElevations}
-        />
-      )}
-      <Viewport
-        geometry={sceneGeometry}
-        typeHidden={typeHidden}
-        geometryVersion={geometryVersion}
-        geometryReplacementVersion={geometryReplacementVersion}
-        geometryContentVersion={geometryContentVersion}
-        pointClouds={mergedPointClouds}
-        coordinateInfo={mergedGeometryResult?.coordinateInfo}
-        sectionCoordinateInfo={placedCoordinateInfo}
-        computedIsolatedIds={computedIsolatedIds}
-        modelIdToIndex={modelIdToIndex}
-        cesiumActive={cesiumEnabled && georef !== null}
-        releaseGeometryAfterStream={false}
-        onGeometryReleased={releaseGeometryMemory}
-      />
       {/* ONE scene-overlay kernel per viewport (#5486, #5511, #5512, was
           two roots until `ToolOverlays` (#5502) consolidated here). */}
       <SceneOverlayRoot>
@@ -803,6 +821,7 @@ function ViewportContainerLive() {
           model in place (full page reload would drop it — no boot auto-restore). */}
       <MergeLayersBanner onReload={handleGeometrySettingsReload} />
       <GeometryModeBanner onReload={handleGeometrySettingsReload} />
+      <UnboundedStreamingBanner />
       {/* #7955 M2: the retained chip + panel; `null` (nothing) in a default build. */}
       {retainedKernel && <retainedKernel.Chip reload={loadFile} />}
       {/* #5175: offers a retry with a user-chosen linear unit when a LandXML
@@ -815,6 +834,8 @@ function ViewportContainerLive() {
       <ZoneAssignmentSyncHost />
       <DrawingRuntimeHost mergedGeometry={mergedGeometryResult} computedIsolatedIds={computedIsolatedIds} />
       <SolarStudyHost georef={georef} />
+        </>
+      )}
       <Toaster variant="absolute" />
     </div>
   );

@@ -23,14 +23,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of the single <script type=\"module\" src> chunk of apps/viewer/dist/index.html",
-      "ceiling": 1977046,
+      "ceiling": 91,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "99cbab139d5bcc14c9f38fdce63bc53b25e6295f",
-        "measuredAt": "2026-12-08T13:57:35.430Z"
+        "commit": "0687fbf6ef6539b14749fad903d96f2db33a866c",
+        "measuredAt": "2026-12-11T18:57:45.751Z"
       }
     },
     {
@@ -38,14 +38,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "summed raw size of every JS file dist/index.html loads eagerly: the module <script src> plus <link rel=modulepreload>",
-      "ceiling": 12673031,
+      "ceiling": 6490090,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "77a23bcafbfaccbd73b1cc5dd9d35af34cbebc32",
-        "measuredAt": "2026-12-09T15:42:23.883Z"
+        "commit": "0687fbf6ef6539b14749fad903d96f2db33a866c",
+        "measuredAt": "2026-12-11T18:57:45.751Z"
       }
     },
     {

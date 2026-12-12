@@ -225,9 +225,9 @@ export function presetViewTarget(
  *
  * The building rotation turns the horizontal part exactly as the named
  * horizontal presets do. Unlike `top`/`bottom` there is no pole to dodge: a
- * diagonal always keeps a horizontal component, so `up` stays world Y and the
- * view basis is well defined. Returns `null` for a zero or non-finite
- * direction, which has no heading to look from.
+ * diagonal always keeps a horizontal component, so `viewBasis` builds a well-
+ * defined orthonormal `up` from world Y. Returns `null` for a zero or
+ * non-finite direction, which has no heading to look from.
  *
  * @param bounds Must already have passed {@link resolvePresetBounds}.
  */
@@ -263,6 +263,6 @@ export function presetDirectionTarget(
       z: center.z - basis.forward.z * distance,
     },
     target: center,
-    up: upVector,
+    up: basis.up,
   };
 }

@@ -98,8 +98,6 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     'Build checks (conformance, ratchets, bundle)',
     'Changed tests observe production',
     'Typecheck',
-    // The TypeScript 7 shadow of Typecheck: report only, not in the aggregate.
-    'Typecheck (TS7 shadow)',
     'Lint',
     // Package suites in four shards, so the 19.5 min single lane stops being
     // the frontend PR's critical path. Each shard publishes its own check run.
@@ -124,8 +122,8 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     'Rust tests (retained cli)',
     'Rust tests (retained rust)',
     'Rust crate semver',
-    // #7655: eight unchanged-budget smoke shards each publish a distinct check run.
-    ...Array.from({ length: 8 }, (_, index) => `Viewer E2E smoke (${index + 1}/8)`),
+    // #7655, re-split after b-0745..b-0747: twelve smoke shards each publish a distinct check run.
+    ...Array.from({ length: 12 }, (_, index) => `Viewer E2E smoke (${index + 1}/12)`),
     // #7360: every expanded context remains required for the viewer matrix.
     ...Array.from({ length: 20 }, (_, index) => `Viewer tests (shard ${index})`),
     'Docs checks (docs-only PRs)',
@@ -170,7 +168,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
   ]) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 73);
+  assert.equal(names.length, 76);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

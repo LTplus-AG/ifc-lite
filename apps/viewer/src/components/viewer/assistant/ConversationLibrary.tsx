@@ -7,6 +7,7 @@ import { Suspense, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { isFeatureEnabled } from '@/lib/features';
 import { Button } from '@/components/ui/button';
 import { useAssistant } from '@/lib/assistant/conversation';
 import { assistantLibrary, openConversation, useAssistantLibrary } from '@/lib/assistant/library';
@@ -19,6 +20,7 @@ const WorkflowFlowSave = lazyChunk(() => import('./WorkflowFlowSave').then(modul
 
 export function ConversationLibrary() {
   const { t } = useTranslation();
+  const flowsEnabled = isFeatureEnabled('automate.flows');
   const { confirmDialog } = useDialogs();
   const { entries, status } = useAssistantLibrary();
   const state = useAssistant();
@@ -35,7 +37,7 @@ export function ConversationLibrary() {
       model: state.archived?.model ?? model,
       evidence: { source: evidence.source, capturedAt: evidence.capturedAt, payload: evidence.payload,
         totalRows: evidence.totalRows, includedRows: evidence.includedRows, projectionTruncated: evidence.projectionTruncated },
-      messages: state.messages, language: state.language });
+      messages: state.messages, language: state.language, languageExplicit: state.languageExplicit });
     if (!entry) { setInvalid(true); return; }
     setInvalid(false); setBusy(true);
     try { await assistantLibrary.put(entry.id, entry); }
@@ -55,9 +57,13 @@ export function ConversationLibrary() {
           maxLength={200} placeholder={t('assistant.conversationName')} onChange={event => setName(event.target.value)} />
         <Button size="sm" variant="outline" className="h-7 shrink-0" disabled={busy || state.status === 'streaming' || (!state.snapshot && !state.archived)} onClick={() => void save()}>{t('assistant.saveConversation')}</Button>
       </div>
-      <Button size="sm" variant="outline" disabled={state.status === 'streaming' || !state.messages.length || state.messages.at(-1)?.role !== 'assistant'}
-        aria-expanded={workflowOpen} onClick={() => setWorkflowOpen(open => !open)}>{t('workflowFlow.title')}</Button>
-      {workflowOpen && <Suspense fallback={null}><WorkflowFlowSave name={name.trim() || state.archived?.name || ''} /></Suspense>}
+      {flowsEnabled && (
+        <>
+          <Button size="sm" variant="outline" disabled={state.status === 'streaming' || !state.messages.length || state.messages.at(-1)?.role !== 'assistant'}
+            aria-expanded={workflowOpen} onClick={() => setWorkflowOpen(open => !open)}>{t('workflowFlow.title')}</Button>
+          {workflowOpen && <Suspense fallback={null}><WorkflowFlowSave name={name.trim() || state.archived?.name || ''} /></Suspense>}
+        </>
+      )}
       {invalid && <p role="alert">{t('assistant.invalidConversation')}</p>}
       {entries.map(entry => <div key={entry.id} className="flex items-center gap-1">
         <Button size="sm" variant="ghost" className="min-w-0 flex-1 justify-start truncate" disabled={busy || state.status === 'streaming'} onClick={() => void (async () => {

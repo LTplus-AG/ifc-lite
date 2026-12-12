@@ -14,6 +14,8 @@ import { accountWorkerMessages } from '@ifc-lite/load-trace';
 import { installEarlyGeometryScout } from '@/hooks/ingest/earlyGeometryScout';
 import { hasSpareParserWorker, isSpareParserWorkerWarming, prepareSpareParser, releaseSpareParserWorker } from '@ifc-lite/parser/browser';
 import { useViewerStore } from '@/store';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { isGpuTessellationEnabled } from '@/utils/gpuTessellationConfig';
 import { getGeomWorkerOverride, resolveLoadTessellationTier } from '@/store/constants';
 import { onPendingProcessedModelChange, processedModelRequested } from '@/lib/processed-model';
 import { serverUploadsEnabled } from '@/lib/processing-server';
@@ -36,7 +38,7 @@ async function fetchWarmSamples(): Promise<Uint8Array[]> {
     try {
       const response = await fetch(`${base}${path}`);
       if (response.ok) out.push(new Uint8Array(await response.arrayBuffer()));
-    } catch { /* a missing sample only means a colder first parse */ }
+    } catch { /* swallow-ok: missing warmup sample only means a colder first parse */ }
   }
   return out;
 }
@@ -176,6 +178,7 @@ export function startFastPath(): boolean {
         skipSmallCuts: geometryMode === 'fast',
         skipVoids: false,
         geometryHashTolerance: DEFAULT_GEOM_HASH_TOLERANCE,
+        gpuParametric: isGpuTessellationEnabled() && getGlobalRenderer()?.isGpuTessellationEnabled() !== false,
       };
     },
     workerCountOverride: getGeomWorkerOverride,

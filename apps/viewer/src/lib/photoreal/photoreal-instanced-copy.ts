@@ -7,7 +7,7 @@ import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 /** Transform template-local positions and normals directly into a merged group buffer (#12881). */
 export function* copyInstancedPiece(
   md: SceneInstancedPiece,
-  positions: Float32Array,
+  positions: Float32Array | Float64Array,
   normals: Float32Array,
   vOffset: number,
   dx: number,

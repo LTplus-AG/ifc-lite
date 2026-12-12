@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { JSONSchemaType } from 'ajv';
+import { coordinationSources } from '@/services/coordination-hosts';
+import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 import { coordinationOutputSchema } from './coordination-outputs';
 import { operation, viewerOperation, type Effect, type OperationContext, type ViewerOperationContext } from './contract';
 function metadata(id: string, description: string, effects: readonly Effect[]) {
@@ -10,6 +12,12 @@ function metadata(id: string, description: string, effects: readonly Effect[]) {
 }
 export function coordination<T>(id: string, description: string, effects: readonly Effect[], schema: JSONSchemaType<T>, handler: (input: T, context: ViewerOperationContext) => unknown | Promise<unknown>) {
   return viewerOperation(metadata(id, description, effects), schema, handler);
+}
+export function sourceCoordination<T>(id: string, description: string, effects: readonly Effect[], schema: JSONSchemaType<T>, handler: (input: T, context: ViewerOperationContext) => unknown | Promise<unknown>) {
+  return viewerOperation({
+    ...metadata(id, description, effects),
+    async load() { await ensureBuiltInSourceProviders(coordinationSources()); },
+  }, schema, handler);
 }
 export function modelCoordination<T>(id: string, description: string, effects: readonly Effect[], schema: JSONSchemaType<T>, handler: (input: T, context: OperationContext) => unknown | Promise<unknown>) {
   return operation(metadata(id, description, effects), schema, handler);

@@ -54,3 +54,25 @@ it('merges a dropped scene delta into the later scene that retains its groups (#
   assert.ok(merged.type === 'scene');
   assert.deepEqual(merged.scene.groups, [fresh('a'), fresh('b'), kept('held')], 'a stays fresh, the worker-held group stays retained');
 });
+
+it('a video is opaque even where a still would keep alpha (#12438)', () => {
+  const animation = { cameras: [], fps: 30 };
+  const request = photorealExportRequest({ ...base, alpha: true, clearColor: [0, 0, 0, 0], animation });
+  assert.equal(request.backdrop, 'rgba(0,0,0,1)');
+  assert.equal(request.animation, animation);
+  assert.ok(!('animation' in photorealExportRequest({ ...base, alpha: false, clearColor: undefined })), 'a still carries no animation');
+});
+
+it('MP4 background overrides only the backdrop, preserving HDRI lighting and the live view (#12438)', () => {
+  for (const background of ['sky', 'viewer'] as const) {
+    const live = background === 'sky' ? 'viewer' : 'sky';
+    const settings = { ...base.settings, environment: 'hdri' as const, background: live } satisfies typeof base.settings;
+    const request = photorealExportRequest({
+      ...base, settings, alpha: false, clearColor: [0.2, 0.4, 0.6, 1],
+      animation: { cameras: [base.camera], fps: 30, background },
+    });
+    assert.equal(request.backdrop, background === 'sky' ? null : 'rgba(51,102,153,1)');
+    assert.deepEqual(request.view.settings, { ...settings, background });
+    assert.equal(settings.background, live);
+  }
+});

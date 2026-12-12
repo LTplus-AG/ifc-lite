@@ -17,7 +17,7 @@
  * the wasm module is initialised, with the same latest-wins rule.
  */
 
-import { ensureWasm } from '@/lib/wasm/ensure-wasm';
+import { ensureViewerWasmExtras } from '@/lib/wasm/ensure-wasm';
 import type { ScanOutlineWorkerRequest, ScanOutlineWorkerResponse, ScanOutlineSourceRef } from '@/workers/scanOutline.worker';
 import { runScanOutlineJob, type ScanOutlineJob, type ScanOutlineSource } from './scan-outline-job';
 import type { ScanOutlineLayer } from './scan-outline';
@@ -49,7 +49,7 @@ function inProcessTracer(): ScanOutlineTracer {
     async trace(job) {
       const id = ++latest;
       try {
-        await ensureWasm();
+        await ensureViewerWasmExtras();
         if (disposed || id !== latest) return { status: 'superseded' };
         return { status: 'done', layer: runScanOutlineJob(job) };
       } catch (error) {
@@ -98,6 +98,8 @@ function workerTracer(): ScanOutlineTracer {
     w.onmessage = (event: MessageEvent<ScanOutlineWorkerResponse>) => {
       const message = event.data;
       if (!running || message?.id !== running.id) return;
+      // A failed trace may have stopped before caching the supplied points.
+      if (message.type === 'error') sentKeys.clear();
       finish(message.type === 'complete'
         ? { status: 'done', layer: message.layer }
         : { status: 'failed', message: message.message });
@@ -113,6 +115,7 @@ function workerTracer(): ScanOutlineTracer {
     try {
       worker ??= spawn();
       const id = ++nextId;
+      const nextSentKeys = new Set<number>();
       const refs: ScanOutlineSourceRef[] = job.sources.map((source: ScanOutlineSource) => {
         let entry = keys.get(source.positions);
         if (entry === undefined || entry.revision !== source.revision) {
@@ -120,8 +123,8 @@ function workerTracer(): ScanOutlineTracer {
           keys.set(source.positions, entry);
         }
         const key = entry.key;
-        const fresh = !sentKeys.has(key);
-        sentKeys.add(key);
+        const fresh = !sentKeys.has(key) && !nextSentKeys.has(key);
+        nextSentKeys.add(key);
         // Only what the band test reads: no colours across the boundary. The
         // count and transform go every time: alignment and placement change
         // them without touching the points.
@@ -139,6 +142,8 @@ function workerTracer(): ScanOutlineTracer {
         finish({ status: 'failed', message: 'the scan outline worker stopped responding' });
       }, SCAN_OUTLINE_TIMEOUT_MS);
       running = { id, resolve, timer };
+      // The worker evicts point buffers absent from the latest request.
+      sentKeys = nextSentKeys;
       // No transfer list: the points belong to the scan cache and the canvas.
       worker.postMessage({ type: 'trace', id, sources: refs, job: rest } satisfies ScanOutlineWorkerRequest);
     } catch (error) {

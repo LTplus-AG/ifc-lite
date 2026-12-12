@@ -82,6 +82,15 @@ assert.throws(() => restore(fixture(evaluate), [next.file, JSON.stringify(omitte
 
 // Exercise both replay and chained edits without changing the native comparison count.
 const wasmMake = fixture(evaluate);
+// #13346: changing the caller's inputs cannot change the other side of a later edit.
+const supplied: { A?: number } = {};
+const captured = wasmMake.build(supplied);
+supplied.A = 5;
+const editB = edit(wasmMake, captured, 'B', 5);
+assert.deepEqual(editB.next.results.A, base.results.A);
+assert.equal(restore(wasmMake, [captured.file, editB.delta]).file, editB.next.file);
+assert.ok(Object.isFrozen(captured.counts));
+
 const layers = [base.file];
 let cursor = base;
 for (let i = 1; i < 32; i++) {

@@ -24,7 +24,7 @@ import { createClashFocus } from './clash-native-focus';
 import { findDuplicateCandidatesF64 } from './clash-dup-sweep';
 import { buildClashCatalog } from './clash-catalog';
 import { decodeCatalogElementGeometry } from './clash-catalog-geom';
-import { prepareDuplicateSweep, refineDuplicateCandidates, computeMeshSignature, sameShape } from './clash-duplicates-worker';
+import { runDuplicatesWithWorkers, prepareDuplicateSweep, refineDuplicateCandidates, computeMeshSignature, sameShape } from './clash-duplicates-worker';
 import { clashElementCache } from './element-cache';
 import { resolveClashElementOnDemand } from './clash-focus-resolve';
 import { mergeSortAsync, prepareClashPublishAsync } from './clash-publish-prep';
@@ -45,10 +45,6 @@ function makeClash(i: number, kind = i): Clash {
   };
 }
 
-function boxPositions(min: [number, number, number], max: [number, number, number]): Float32Array {
-  return new Float32Array([min[0], min[1], min[2], max[0], max[1], max[2], max[0], min[1], min[2]]);
-}
-
 describe('clash worker duplicates, publish and highlightAll (#13286)', () => {
   beforeEach(() => {
     useViewerStore.getState().clearClash(); useViewerStore.getState().clearEntitySelection();
@@ -65,10 +61,10 @@ describe('clash worker duplicates, publish and highlightAll (#13286)', () => {
       { min: [Infinity, 0, 0], max: [1, 1, 1], ref: 15 },    // Infinity -> abstains cleanly
       { min: [5, 5, 5], max: [6, 6, 6], ref: 14 },           // disjoint
     ];
-    const elements: ClashElement[] = boxes.map((b, i) => ({
+    const elements: ClashElement[] = boxes.map(b => ({
       model: 'm1', key: `K-${b.ref}`, ref: b.ref, tag: 'IfcWall',
-      positions: boxPositions(b.min, b.max), indices: new Uint32Array([0, 1, 2]),
-      bounds: i === 4 ? { min: [NaN, 0, 0], max: [1, 1, 1] } : { min: b.min, max: b.max },
+      positions: new Float32Array([...b.min, ...b.max, b.max[0], b.min[1], b.min[2]]), indices: new Uint32Array([0, 1, 2]),
+      bounds: { min: b.min, max: b.max },
     }));
     const expected = findDuplicates(elements, { positionTolerance: 0.01, exactTolerance: 0.001 });
     const aabbs = new Float64Array(boxes.length * 6), objIds = new Uint32Array(boxes.length);
@@ -93,8 +89,7 @@ describe('clash worker duplicates, publish and highlightAll (#13286)', () => {
     assert.equal(sameShape({ area: 1e-8, volume: 0 }, { area: 1e-8, volume: 0 }), true);
     assert.equal(sameShape({ area: 1e-3, volume: 5e-7 }, { area: 1e-3, volume: 0 }), false);
     const sig = await computeMeshSignature(new Float32Array([NaN, NaN, NaN, 0, 0, 0, 2, 0, 0, 0, 2, 0]), new Uint32Array([1, 2, 3]));
-    assert.equal(sig.area, 2);
-    assert.equal(sig.volume, 0);
+    assert.deepEqual(sig, { area: 2, volume: 0 });
   });
 
   it('prepareClashPublishAsync matches deriveGroups & sortClashes bit-for-bit and honors stale-rule guards', async () => {
@@ -173,7 +168,7 @@ describe('clash worker duplicates, publish and highlightAll (#13286)', () => {
     assert.ok(reads < 400, 'cancel before visiting every point a second time');
   });
 
-  it('highlights loaded compact walls without hydration and excludes released rows from duplicate coverage', async t => {
+  it('highlights compact walls without hydration and refuses incomplete duplicate scans', async t => {
     await loadCompactGeometry();
     await seedCoincidentWalls(1, 4);
     const { models, lensAppliedColors } = useViewerStore.getState(), meshes = models.get('A')!.geometryResult!.meshes;
@@ -200,22 +195,25 @@ describe('clash worker duplicates, publish and highlightAll (#13286)', () => {
       assert.deepEqual(resolveClashSelectionForFrame(base, colors, pending!, null), kept);
       assert.deepEqual(resolveClashSelectionForFrame(base, colors, pending!, new Map()), base);
     }
+    meshes.splice(2); // Leave exactly one coincident pair for the release cases.
     const catalog = await buildClashCatalog();
-    releaseCpuMeshBuffers([meshes[1]]);
     const sweep = await prepareDuplicateSweep(catalog);
     assert.ok(sweep);
-    assert.equal(sweep.coverage.matchedA, 3);
-    assert.deepEqual(sweep.coverage.matchedElements?.map(e => e.ref), [1, 3, 4]);
+    assert.equal(sweep.coverage.matchedA, 2);
+    assert.deepEqual(sweep.coverage.matchedElements?.map(e => e.ref), [1, 2]);
     const packed = findDuplicateCandidatesF64(sweep.exactAabbs, catalog.objectIds, 0.01, 0.001, false, 0.9, 0.99);
-    assert.deepEqual([...packed], [0, 2, 1, 0, 3, 1, 2, 3, 1]);
-    releaseCpuMeshBuffers(meshes);
+    assert.deepEqual([...packed], [0, 1, 1]);
+    assert.equal((await refineDuplicateCandidates(catalog, sweep.exactAabbs, packed))?.[0].severity, 'major');
+    const pendingScan = runDuplicatesWithWorkers({ positionTolerance: 0.01 });
+    releaseCpuMeshBuffers([meshes[1]]);
+    assert.equal(await pendingScan, null);
+    assert.equal(await prepareDuplicateSweep(catalog), null);
     assert.equal(await refineDuplicateCandidates(catalog, sweep.exactAabbs, packed), null);
+    releaseCpuMeshBuffers([meshes[0]]);
     assert.equal(await prepareDuplicateSweep(catalog), null);
   });
 
   it('resolves placed and federated meshes by published ID', () => {
-    // On-demand focus: engineering Z-up -> render Y-up placement, instanced miss stays null (no flat fallback),
-    // and overlapping local/global ranges resolve by published mesh ID (#13286).
     const prevPlacement = useViewerStore.getState().modelPlacement;
     const tri = (expressId: number, x0: number): import('@ifc-lite/geometry').MeshData => ({
       expressId, positions: new Float32Array([x0, 2, 3, x0 + 1, 2, 3, x0, 3, 3]),
@@ -287,6 +285,11 @@ describe('clash worker duplicates, publish and highlightAll (#13286)', () => {
     const pending = refineDuplicateCandidates(catalog, aabbs, triples, scan.signal);
     scan.abort();
     await assert.rejects(pending, { name: 'AbortError' });
+    t.mock.method(catalog.exclusions, 'isExcluded').mock.mockImplementationOnce(() => {
+      releaseCpuMeshBuffers([meshes[1]]); // Second pair, after the shared multipart row was signed.
+      return false;
+    }, 1);
+    assert.equal(await refineDuplicateCandidates(catalog, aabbs, packed), null);
   });
 
   it('falls back to main-thread detection when Worker creation is CSP-blocked and clearClash empties clashElementCache', async () => {

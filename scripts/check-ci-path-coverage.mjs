@@ -70,12 +70,12 @@
  * `check-ci-path-coverage.test.mjs` proves it fires.
  */
 
+import { unionFilters } from './lib/changes-filters.mjs';
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSpelledExactly } from './lib/exact-case-path.mjs';
 import {
-  parseFilterBlock,
   splitJobs,
   gatingFilters,
   deriveInputs,
@@ -149,7 +149,7 @@ if (!exists(FILTER_WORKFLOW)) {
 
 let filters;
 try {
-  filters = parseFilterBlock(readFileSync(abs(FILTER_WORKFLOW), 'utf8'));
+  filters = unionFilters(readFileSync(abs(FILTER_WORKFLOW), 'utf8'));
 } catch (err) {
   console.error(`❌ check-ci-path-coverage: cannot parse the path filters -- ${err.message}`);
   process.exit(1);
@@ -472,7 +472,7 @@ function assertSelfCoverage() {
     return;
   }
   if (info.globs === null) return;
-  for (const own of [SELF, ALLOWLIST, 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs']) {
+  for (const own of [SELF, ALLOWLIST, 'scripts/lib/changes-filters.mjs', 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs']) {
     if (!matchesAny(own, info.globs)) {
       fail(
         `${own} is this check’s own config and cannot trigger it -- the exact defect ` +

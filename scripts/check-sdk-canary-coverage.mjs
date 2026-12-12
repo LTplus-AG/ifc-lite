@@ -46,7 +46,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, globToRegExp, splitJobs, workflowPathRegExp } from './lib/ci-path-coverage.mjs';
+import { changesFilters } from './lib/changes-filters.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
@@ -69,18 +70,70 @@ const abs = (p) => join(ROOT, p);
  * Over-reporting is the safe side: a src-only PR that never starts Test is a hole.
  */
 function ignoreReaches(glob, rel) {
+  // Quantified segments can match a differently spelled package directory.
+  if (/[?+]/.test(glob)) {
+    const segments = glob.split('/');
+    for (const part of rel.split('/')) {
+      const segment = segments.shift();
+      if (!segment) return false;
+      if (segment.includes('**')) return true;
+      if (!workflowPathRegExp(segment).test(part)) return false;
+    }
+    return segments.length > 0;
+  }
   const literal = glob.split(/[*?[{]/)[0];
   return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
 }
 
-/**
- * Globs match FILE paths, and any file in a package can break the canary. Probe
- * synthetic paths no filter would list by name, at depths 1, 2 and 4: only a
- * glob set covering the whole subtree (`packages/**`, `packages/<pkg>/**`)
- * matches all three. `packages/*`, named files or a fixed-depth `*` chain do not.
- */
-const PROBES = ['probe.__any__', '__p__/probe.__any__', '__p__/a/b/probe.__any__'];
-const coversSubtree = (rel, globs) => PROBES.every((probe) => matchesAny(`${rel}/${probe}`, globs));
+// A suffix of whole wildcard segments covers either one file depth or every
+// depth from a minimum onward. Prove the finite gap before the recursive tail
+// is covered too, without probing synthetic filenames (#13321).
+function coversSubtree(rel, globs, compile = globToRegExp) {
+  const workflow = compile === workflowPathRegExp;
+  // A lane ? consumes one character. With a star it covers any nonempty name.
+  const wholeName = (segment) => segment === '*' || (!workflow && (segment === '?*' || segment === '*?'));
+  const parts = rel.split('/');
+  const depths = new Set();
+  let recursiveFrom = Infinity;
+  for (const glob of globs) {
+    const segments = glob.split('/');
+    // Only GitHub lets a globstar attached to a name absorb the following slash.
+    // Matching the directory boundary proves that every suffix can be appended.
+    if (workflow && glob.endsWith('**') && !glob.endsWith('/**') && compile(glob).test(`${rel}/`)) return true;
+    const recursive = segments.at(-1) === '**';
+    // A trailing /** needs a descendant file. In **/* the final * is the file.
+    let required = recursive ? 1 : 0;
+    let unbounded = false;
+    while (wholeName(segments.at(-1)) || segments.at(-1) === '**') {
+      if (segments.pop() === '**') unbounded = true;
+      else required++;
+    }
+    if (!required) continue;
+    const prefix = segments.length ? compile(segments.join('/')) : null;
+    for (let i = 0; i <= parts.length; i++) {
+      if (prefix ? !prefix.test(parts.slice(0, i).join('/')) : i !== 0) continue;
+      const depth = required - (parts.length - i);
+      if (unbounded) recursiveFrom = Math.min(recursiveFrom, Math.max(1, depth));
+      else if (depth > 0) depths.add(depth);
+    }
+  }
+  if (!Number.isFinite(recursiveFrom)) return false;
+  for (let depth = 1; depth < recursiveFrom; depth++) {
+    if (!depths.has(depth)) return false;
+  }
+  return true;
+}
+
+function workflowPatternRemedy(pattern, error) {
+  const group = pattern.match(/\[[^\]]+\]/)?.[0];
+  const reason = group ? `Unsupported character class ${group}.` : error.message;
+  // Only a singleton literal can lose its brackets without changing the match.
+  if (/^[\w./*-]*\[[A-Za-z0-9]\][+?]?[\w./*-]*$/.test(pattern)) {
+    const equivalent = pattern.replace(group, group[1]);
+    return `${reason} Use ${JSON.stringify(equivalent)} to match the same paths.`;
+  }
+  return `${reason} Rewrite with supported patterns that match exactly the same paths.`;
+}
 
 class CheckFailure extends Error {}
 function fail(message) {
@@ -106,7 +159,7 @@ function main() {
     if (typeof name !== 'string' || name === '') {
       fail(`${pkg.dir}/package.json has no string "name" -- cannot key the dependency graph.`);
     }
-    const deps = { ...(pkg.pkgJson.dependencies || {}), ...(pkg.pkgJson.devDependencies || {}) };
+    const deps = { ...pkg.pkgJson.dependencies, ...pkg.pkgJson.devDependencies };
     const workspaceDeps = Object.entries(deps)
       .filter(([, spec]) => typeof spec === 'string' && spec.startsWith('workspace:'))
       .map(([dep]) => dep);
@@ -142,8 +195,17 @@ function main() {
     fail(`cannot read the pull_request trigger of ${WORKFLOW}: ${err.message}`);
   }
   if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
+  for (const [field, patterns] of [['paths', trigger.paths], ['paths-ignore', trigger.pathsIgnore]]) {
+    for (const pattern of patterns ?? []) {
+      try {
+        workflowPathRegExp(pattern);
+      } catch (err) {
+        fail(`${WORKFLOW} on.pull_request.${field} cannot check ${JSON.stringify(pattern)}. ${workflowPatternRemedy(pattern, err)}`);
+      }
+    }
+  }
   const blocked = members.filter(
-    ({ rel }) => (trigger.paths && !coversSubtree(rel, trigger.paths)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
+    ({ rel }) => (trigger.paths && !coversSubtree(rel, trigger.paths, workflowPathRegExp)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
   );
   if (blocked.length > 0) {
     fail(
@@ -156,11 +218,12 @@ function main() {
   // The lane: the union of the `changes` filters the lane's `if:` names.
   //    A lane with no filter in its `if:` runs on every path, so nothing can be
   //    uncovered -- the same convention check-ci-path-coverage uses.
-  const job = splitJobs(text).find((j) => j.id === JOB);
+  const jobs = splitJobs(text);
+  const job = jobs.find((j) => j.id === JOB);
   if (!job) fail(`${WORKFLOW} has no \`${JOB}\` job. This gate reads that job by name; if it moved, move it here too.`);
-  let filters;
+  let filters, every;
   try {
-    filters = parseFilterBlock(text);
+    ({ filters, every } = changesFilters(text));
   } catch (err) {
     fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
@@ -187,8 +250,17 @@ function main() {
   const gating = [gate[1].slice('needs.changes.outputs.'.length)];
   const paths = filters.get(gating[0]);
 
-  // The mechanical diff: the filter must match files in every closure package.
-  const violations = members.filter(({ rel }) => !coversSubtree(rel, paths));
+  // Even a file-specific exclusion can remove a required input under every.
+  for (const path of paths) {
+    try {
+      globToRegExp(path);
+    } catch (err) {
+      fail(`${WORKFLOW} filter ${gating[0]} cannot check ${JSON.stringify(path)}. ${err.message} Use supported positive patterns covering the entire package.`);
+    }
+  }
+  const violations = members.filter(({ rel }) => every
+    ? !paths.every((path) => coversSubtree(rel, [path]))
+    : !coversSubtree(rel, paths));
 
   if (violations.length > 0) {
     console.error(
@@ -199,7 +271,8 @@ function main() {
     for (const v of violations) {
       console.error(`  • ${v.name} (${v.rel}/**) can break the canary without triggering it.`);
     }
-    console.error(`\nAdd each missing directory to a filter that gates ${WORKFLOW}:${JOB}.\n`);
+    if (every) console.error('With predicate-quantifier: every, each pattern must cover every listed package. Widen each restrictive pattern.');
+    else console.error(`\nAdd each missing directory to a filter that gates ${WORKFLOW}:${JOB}.\n`);
     process.exitCode = 1;
     return;
   }

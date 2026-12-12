@@ -963,3 +963,57 @@ it('#13344 the authored bake digest cannot verify a mesh supplied by a mutable t
   assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['pending', 'unverified']));
   assert.equal(s.calls(), 0);
 });
+
+it('#13344 a stronger type value restores a masked template input without hiding other masks', async () => {
+  for (const mode of ['restored', 'missing', 'second-mask']) {
+    const s = sample();
+    const type = s.nodes[2];
+    type.inherits = { template: 'weak' };
+    if (mode === 'missing') delete type.attributes![key];
+    else type.attributes![key] = 5;
+    const masks: Record<string, null> = { [key]: null };
+    if (mode === 'second-mask') masks['ifcxparam::value::org.example::block::other'] = null;
+    s.nodes.push({ path: 'weak', inherits: { template: 'original' }, attributes: masks },
+      { path: 'original', attributes: { [key]: 3 } });
+    const requests: string[] = [];
+    s.options.evaluator = { evaluate: async request => {
+      requests.push(request.valuesJson);
+      return { status: 'pending', message: 'requested' };
+    } };
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, s.options);
+    await parseFederatedIfcx([{ name: 'masks.ifcx', buffer }], s.options);
+    assert.deepEqual(requests, mode === 'restored' ? Array(2).fill('{"n":5}') : [], mode);
+    if (mode !== 'restored') assert.deepEqual(s.diagnostics.map(d => d.code), ['nullValue', 'nullValue']);
+  }
+});
+
+it('#13344 an empty Body buffer pair still clears the prior bake on an input change', async () => {
+  const s = sample();
+  s.nodes[2].attributes![key] = 5;
+  s.options.evaluator = { evaluate: async () => ({
+    status: 'ok', sourceHash: hash('empty'), records: {},
+    meshes: [{ name: 'Body', positions: new Float64Array(0), indices: new Uint32Array(0) }],
+  }) };
+  const buffer = file(s.nodes);
+  for (const model of [await parseIfcx(buffer, s.options),
+    await parseFederatedIfcx([{ name: 'empty-body.ifcx', buffer }], s.options)]) {
+    assert.deepEqual(model.meshes.map(m => [m.positions.length, m.indices.length]), [[0, 0]]);
+  }
+  assert.deepEqual(s.diagnostics, []);
+});
+
+it('#13344 a missing output map differs from a valid empty conditional bake', async () => {
+  for (const missing of [true, false]) {
+    const s = sample();
+    s.nodes.pop();
+    s.occurrence.children = {};
+    if (missing) Reflect.deleteProperty(s.stamp, 'outputDigest');
+    else Reflect.deleteProperty(s.stamp.outputDigest, 'Body');
+    const buffer = file(s.nodes);
+    await parseIfcx(buffer, s.options);
+    await parseFederatedIfcx([{ name: 'stamp.ifcx', buffer }], s.options);
+    assert.equal(s.calls(), 0);
+    assert.deepEqual(s.diagnostics.map(d => d.code), missing ? ['outputDigest', 'outputDigest'] : []);
+  }
+});

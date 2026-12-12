@@ -118,3 +118,19 @@ it('#13344 a later template child mask differs from no opinion for both direct a
     }
   }
 });
+
+it('#13344 a cyclic template reference cannot erase a valid sibling child', () => {
+  for (const cyclicFirst of [true, false]) {
+    const nodes: IfcxNode[] = [
+      { path: 'lookup', children: { result: 'root/t' } },
+      { path: 'root', inherits: cyclicFirst ? { first: 'bad/x', last: 'good' } : { first: 'good', last: 'bad/x' } },
+      { path: 'bad', children: { x: 'bad/x' } },
+      { path: 'good', children: { t: 'type' } },
+      { path: 'type' },
+    ];
+    for (const composed of [composeIfcx(makeFile(nodes)), composeWithFederated(nodes)]) {
+      assert.strictEqual(composed.get('root')!.children.get('t')?.path, 'type');
+      assert.strictEqual(composed.get('lookup')!.children.get('result')?.path, 'type');
+    }
+  }
+});

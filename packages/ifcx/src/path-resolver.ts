@@ -254,7 +254,9 @@ function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: stri
     if (nodes.has(path) || !path.includes('/')) return path;
     // Only nested hierarchical references recurse. Bound those separately
     // from the iterative template walk and fail closed on exhaustion.
-    if (depth > 64 || active.has(path)) {
+    // A back edge invalidates only this candidate. Siblings remain eligible.
+    if (active.has(path)) return null;
+    if (depth > 64) {
       remaining = -1;
       return null;
     }
@@ -263,8 +265,10 @@ function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: stri
       const seen = new Set<string>();
       const stack = [parent];
       while (stack.length && --remaining >= 0) {
-        const current = stack.pop()!;
-        if (seen.has(current)) continue;
+        // Resolve on pop so a weaker template cannot consume the budget
+        // before the last-listed template gets to supply its own child.
+        const current = resolve(stack.pop()!, depth + 1);
+        if (!current || seen.has(current)) continue;
         seen.add(current);
         const source = nodes.get(current);
         if (!source) continue;
@@ -275,8 +279,7 @@ function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: stri
         for (const ref of Object.values(source.inherits)) {
           if (--remaining < 0) return null;
           if (typeof ref !== 'string') continue;
-          const id = resolve(ref, depth + 1);
-          if (id) stack.push(id);
+          stack.push(ref);
         }
       }
       return null;

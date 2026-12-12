@@ -12,7 +12,7 @@ export const missingReferences = new WeakSet<ComposedNode>();
 interface Opinions {
   keys: Set<string>;
   inherits: Record<string, string>;
-  masked?: string;
+  masked?: Set<string>;
 }
 const own = new WeakMap<object, Opinions>();
 export function rememberOwn(node: object, pre: {
@@ -20,9 +20,13 @@ export function rememberOwn(node: object, pre: {
   inherits: Record<string, string | null>;
 }) {
   const edges = Object.entries(pre.inherits).filter((e): e is [string, string] => !!e[1]);
-  const masked = Object.keys(pre.attributes).find(key => resolved.test(key) && pre.attributes[key] === null);
-  if (!edges.length && !masked) return;
-  own.set(node, { keys: new Set(Object.keys(pre.attributes)), inherits: Object.fromEntries(edges), masked });
+  const masks = Object.keys(pre.attributes).filter(key => resolved.test(key) && pre.attributes[key] === null);
+  if (!edges.length && !masks.length) return;
+  own.set(node, {
+    keys: new Set(Object.keys(pre.attributes)),
+    inherits: Object.fromEntries(edges),
+    masked: masks.length ? new Set(masks) : undefined,
+  });
 }
 export function transferOwn(source: object, target: ComposedNode) {
   const opinions = own.get(source);
@@ -33,7 +37,7 @@ const MAX_CARRIER_WORK = 65_536;
 const resolved = /^ifcxparam::(?:ref$|row$|catalog$|(?:value|slot|bind)::)/;
 export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedNode>) {
   const keys = own.get(node)?.keys;
-  const masked = own.get(node)?.masked;
+  const masked = own.get(node)?.masked?.values().next().value;
   if (masked) throw new CarrierError('nullValue', masked);
   if (!node.inherits) return { attributes: node.attributes };
   let type: ComposedNode | undefined;
@@ -63,15 +67,21 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
         type = parent;
       }
       if (!parent || missingReferences.has(parent)) throw new CarrierError('unverified', path);
-      const invalid = own.get(parent)?.masked;
-      if (invalid) throw new CarrierError('nullValue', invalid);
+      // A stronger authored value can restore an input removed by a template.
+      for (const key of own.get(parent)?.masked ?? []) {
+        if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
+        if (!node.attributes.has(key)) throw new CarrierError('nullValue', key);
+      }
       stack.push({ current: parent, leaving: false });
       for (const key of parent.attributes.keys()) {
         if (++work > MAX_CARRIER_WORK) throw new CarrierError('unverified', node.path);
         if (!resolved.test(key)) continue;
         // Federated composition may stop at its depth limit, then finish
         // the parent in a later pass without updating its earlier consumer.
-        if (!current.attributes.has(key)) throw new CarrierError('unverified', current.path);
+        if (!current.attributes.has(key)) {
+          if (own.get(current)?.masked?.has(key)) continue;
+          throw new CarrierError('unverified', current.path);
+        }
         if (supplied.has(key)) throw new CarrierError('inheritsConflict', key);
         supplied.add(key);
       }

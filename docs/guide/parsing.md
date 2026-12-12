@@ -456,7 +456,9 @@ at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 For typed parametric occurrences, the reader checks authored input ownership
 before comparing input hashes. After those checks, a derived stamp that is
 present but is not a JSON object reports `invalidStamp`. With a valid pin,
-an empty object (`{}`) reports `outputDigest` because the digest map is missing.
+an empty stamp (`ifcxparam::derived` set to `{}`) reports `outputDigest` because
+the digest map is missing. A valid stamp with `outputDigest: {}` can describe
+a conditional bake that emitted no children. Required envelopes still apply.
 An inheritance cycle or a truncated inherited input reports pending with code
 `unverified` and keeps the stored geometry without dispatching an evaluator.
 A forbidden type override or conflicting inherited
@@ -494,7 +496,9 @@ mesh list can clear the bake when the evaluator explicitly returns an empty
 `records.representations` object and omits `records.envelopes`. An explicit
 empty envelope map is invalid. For input-only refreshes with a changed source
 hash, evaluators may omit both fields and return an empty mesh list for either
-v1 or unversioned stamps. Required envelopes still apply. Non-type edges
+v1 or unversioned stamps. Evaluators can also express an empty Body with
+zero-length position and index arrays. An empty mesh cannot satisfy a
+required clearance envelope. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
 evaluation. A stale template-only value reports pending instead of dispatching
 an incomplete request. An explicitly unsupported stamp language reports

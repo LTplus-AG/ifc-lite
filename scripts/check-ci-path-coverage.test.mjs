@@ -1055,3 +1055,15 @@ test('#13321 splitting operators preserves Actions strings and doubled apostroph
     assert.throws(() => splitOperator(left.slice(0, -1), op), /Unterminated/);
   }
 });
+
+test('#13321 a negated path comparison cannot supply positive CI coverage', () => {
+  for (const term of ["!(needs.changes.outputs.frontend == 'true')", "! (true && (needs.changes.outputs.frontend == 'true'))"]) {
+    const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS).replace("needs.changes.outputs.frontend == 'true'", '${{ ' + term + ' }}');
+    withTree({ workflow }, root => {
+      const result = run(root);
+      assert.equal(result.status, 1, result.out);
+      assert.match(result.out, /negated/);
+    });
+  }
+  assert.deepEqual(gatingFilters(`    if: \${{ !cancelled() && needs.changes.outputs.frontend == 'true' }}`), ['frontend']);
+});

@@ -9,7 +9,7 @@
  * against hand-written fixtures without a checkout of the real workflows.
  */
 
-import { directFilterExport, jobCondition, prOutput, pruneConstantAlternatives } from './workflow-job-condition.mjs';
+import { directFilterExport, jobCondition, negatedReference, prOutput, pruneConstantAlternatives } from './workflow-job-condition.mjs';
 
 /**
  * Translate one `dorny/paths-filter` glob into a RegExp over repo-relative
@@ -194,10 +194,11 @@ export function checkedCondition(condition, id, filters, jobs) {
       if (/\bsteps(?:\s*\.\s*filter(?:\s*\.\s*outputs)?)?\s*\[/i.test(String(outputs[name]))) {
         throw new PathConditionError(`${id} needs dotted access in the export of ${name}. Use steps.filter.outputs.<filter>.`);
       }
-      const sources = String(outputs[name]).matchAll(/\bsteps\s*\.\s*filter\s*\.\s*outputs\s*\.\s*([\w-]+)/gi);
-      for (const [, source] of sources) {
-        if (source === name && filters.has(name) && directFilterExport(outputs[name], name)) continue;
-        throw new PathConditionError(`${id} reads ${name} wired to filter ${source}. Export the matching filter directly without transforming it.`);
+      const raw = outputs[name];
+      const source = String(raw).match(/\bsteps\s*\.\s*filter\s*\.\s*outputs\s*\.\s*([\w-]+)/i)?.[1];
+      if (filters.has(name) && directFilterExport(raw, name)) continue;
+      if (source || (filters.has(name) && prOutput(raw) === undefined)) {
+        throw new PathConditionError(`${id} reads ${name} wired to ${source ?? 'an unknown producer'}. Export the matching filter directly without transforming it.`);
       }
     }
     cond = pruneConstantAlternatives(cond, outputs);
@@ -243,6 +244,9 @@ export function gatingFilters(jobText, jobId, filters, jobs) {
     const name = reference[1];
     if (!isPathFilterOutput(name, filters)) continue;
     if (filters && !filters.has(name)) throw new PathConditionError(`job ${jobId} gates on unknown filter ${name}`);
+    if (negatedReference(expr.slice(0, reference.index))) {
+      throw new PathConditionError(`job ${jobId} uses a negated filter ${name}. Use a positive comparison for coverage.`);
+    }
     const suffix = expr.slice(reference.index + reference[0].length);
     const comparison = suffix.match(/^\s*(==|!=)\s*'true'(?=\s*(?:$|&&|\|\||\)|\}\}))/i);
     if (!comparison) {

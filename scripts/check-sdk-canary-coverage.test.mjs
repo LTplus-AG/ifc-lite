@@ -740,3 +740,24 @@ test('#13321 checks the canary event and rejects transformed filter exports', ()
     }
   });
 });
+
+for (const name of ['sdk_canary', 'batch']) {
+  test(`#13321 cannot credit unknown producer of ${name}`, () => {
+    withTree(root => {
+      writePkg(root, 'cli');
+      const base = WORKFLOW(['packages/**']).replace('  sdk-canary:', `  build:
+    needs: changes
+    if: needs.changes.outputs.batch != 'true'
+    runs-on: ubuntu-latest
+  sdk-canary:`).replace('needs: [changes]', 'needs: [changes, build]');
+      const workflow = base.replace(new RegExp(name + ": '(true|false)'"), name + `: '\${{ steps.other.outputs.flag }}'`)
+        .replace('      - uses:', `      - id: other
+        run: echo "flag=${name === 'batch'}" >> "$GITHUB_OUTPUT"
+      - uses:`);
+      writeWorkflow(root, workflow);
+      const result = run(root);
+      assert.equal(result.status, 1, result.out);
+      assert.match(result.out, /producer|wired to|cannot prove/i);
+    });
+  });
+}

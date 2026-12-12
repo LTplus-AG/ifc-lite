@@ -49,7 +49,7 @@ import { parseArgs } from 'node:util';
 import { parse } from 'yaml';
 import { checkedCondition, PathConditionError, globToRegExp, referencedFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
-import { jobCondition, splitOperator } from './lib/workflow-job-condition.mjs';
+import { jobCondition, ordinaryPrControl, prOutput, splitOperator } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
@@ -143,11 +143,12 @@ function checkPrerequisites(jobs, filters, members) {
           if (id === JOB && term === "github.event.pull_request.head.ref != 'changeset-release/main'") return true;
           const literal = term.match(/^needs\.changes\.outputs\.([\w-]+)\s*(?:==|!=)\s*'[^']*'$/);
           // checkedCondition already verified the polarity of literal outputs.
-          if (literal && !String(jobs.changes.outputs[literal[1]]).includes('${{')) return true;
+          if (literal && prOutput(jobs.changes.outputs[literal[1]]) !== undefined) return true;
           const event = term.match(/^github\.event_name\s*(==|!=)\s*'([^']+)'$/);
           if (event) return (event[1] === '==') === (event[2].toLowerCase() === 'pull_request');
-          return /^needs\.changes\.outputs\.(?:batch|replay|noop|queue_push)\s*!=\s*'true'$/.test(term)
-            || /^needs\.[\w-]+\.result\s*==\s*'success'$/.test(term);
+          const control = term.match(/^needs\.changes\.outputs\.([\w-]+)\s*!=\s*'true'$/);
+          if (control) return ordinaryPrControl(control[1], jobs.changes.outputs[control[1]]);
+          return /^needs\.[\w-]+\.result\s*==\s*'success'$/.test(term);
         });
         if (!guaranteed) unsupported();
         continue;

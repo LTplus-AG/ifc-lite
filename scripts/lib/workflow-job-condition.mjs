@@ -199,3 +199,32 @@ export function pruneConstantAlternatives(condition, outputs) {
     return (start ?? '') + clauses.join('&&') + (end ?? '');
   });
 }
+
+// Find negation of the comparison itself or any enclosing group, ignoring
+// operators inside Actions strings and groups that have already closed.
+export function negatedReference(prefix) {
+  const groups = [];
+  let negated = false;
+  for (const [token] of prefix.matchAll(/'(?:[^']|'')*'|!=|\S/g)) {
+    if (token === '(') groups.push(negated);
+    if (token === ')') groups.pop();
+    negated = token === '!';
+  }
+  return negated || groups.includes(true);
+}
+
+// Only credit the known controls for ordinary PRs. A similarly named output
+// from an arbitrary step can suppress every canary run.
+export function ordinaryPrControl(name, value) {
+  const expression = String(value).trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
+  if (!expression) return false;
+  const push = "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))";
+  const head = "(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))";
+  const controls = {
+    noop: "steps.noop.outputs.noop || 'false'",
+    replay: "steps.pushreplay.outputs.replay || 'false'",
+    batch: `steps.lane.outputs.batch || ((${head} || ${push}) && 'true' || 'false')`,
+    queue_push: `${push} && 'true' || 'false'`,
+  };
+  return Object.hasOwn(controls, name) && controls[name] === expression;
+}

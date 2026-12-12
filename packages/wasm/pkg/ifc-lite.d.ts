@@ -1905,6 +1905,10 @@ export class UnboundedStreamScanner {
     finish(): UnboundedScanChunk;
     constructor(start_in_data: boolean);
     pushChunk(chunk: Uint8Array | number[], offset_lo: number, offset_hi: number): UnboundedScanChunk;
+    /**
+     * A successful seed overrides any previously scanned placement with the
+     * same ID until a later STEP definition or successful seed replaces it.
+     */
     seedSharedPlacements(ids: Uint32Array | number[], parents: Uint32Array | number[], mats: Float64Array | number[]): void;
 }
 

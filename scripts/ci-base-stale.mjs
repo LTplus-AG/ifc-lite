@@ -48,6 +48,7 @@
  */
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { jobDeclarations } from './lib/workflow-job-condition.mjs';
 import { gatingFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { readInRunMeasurement } from './lib/base-stale-artifacts.mjs';
 import { QUEUE_LABELS, STATUS_CONTEXT, rollbackStatus, summaryLine } from './lib/base-stale.mjs';
@@ -132,7 +133,7 @@ export function readFilterGlobs(workflowText) {
   const jobGlobs = (id) => {
     const job = jobs.find((j) => j.id === id);
     if (!job) throw new Error(`test.yml has no ${id} job`);
-    const gating = gatingFilters(job.text, id, filters);
+    const gating = gatingFilters(job.text, id, filters, jobDeclarations(jobs, id));
     if (!gating?.length) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);
     return gating.flatMap((name) => {
       const globs = filters.get(name);

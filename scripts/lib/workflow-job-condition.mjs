@@ -62,3 +62,47 @@ export function jobCondition(jobText, jobId = '(unnamed)') {
   if (/:\s|:$/.test(plain)) throw unreadable('`: ` in a plain scalar is a mapping');
   return plain;
 }
+
+// The base-stale workflow checks out main without installing dependencies.
+// Read only direct job needs and changes output names from splitJobs slabs.
+// Unsupported syntax must never silently grant access to a dependency.
+function jobField(text, key) {
+  const lines = text.split('\n');
+  const index = lines.findIndex(line => line.startsWith(`    ${key}:`));
+  if (index < 0) return [];
+  const value = lines[index].slice(5 + key.length).replace(/\s+#.*$/, '').trim();
+  if (value) {
+    if (key === 'needs' && /^[\w-]+$/.test(value)) return [value];
+    const flow = key === 'needs' ? /^\[(.*)\]$/ : /^\{(.*)\}$/;
+    const match = value.match(flow);
+    if (!match) throw new Error(`Unsupported ${key} declaration: ${value}`);
+    return match[1].trim() ? match[1].split(',').map(field => field.trim()) : [];
+  }
+  const fields = [];
+  for (const line of lines.slice(index + 1)) {
+    if (!line.trim()) continue;
+    if (!line.startsWith('      ')) break;
+    fields.push(line.trim().replace(/\s+#.*$/, ''));
+  }
+  return fields;
+}
+
+export function jobDeclarations(jobs, jobId) {
+  const declarations = Object.fromEntries(jobs.map(({ id }) => [id, {}]));
+  const changes = jobs.find(job => job.id === 'changes');
+  if (changes) {
+    declarations.changes.outputs = Object.fromEntries(jobField(changes.text, 'outputs').map(field => {
+      const key = field.match(/^([\w-]+):\s+\S/);
+      if (!key) throw new Error(`Unsupported changes output: ${field}`);
+      return [key[1], true];
+    }));
+  }
+  const target = jobs.find(job => job.id === jobId);
+  if (!target) throw new Error(`Missing job ${jobId}`);
+  declarations[jobId].needs = jobField(target.text, 'needs').map(field => {
+    const name = field.match(/^(?:-\s+)?([\w-]+)$/);
+    if (!name) throw new Error(`Unsupported needs entry for ${jobId}: ${field}`);
+    return name[1];
+  });
+  return declarations;
+}

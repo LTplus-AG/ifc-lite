@@ -968,3 +968,28 @@ test('#13321 noncanonical filter expressions cannot hide an uncovered source tre
     });
   }
 });
+
+test('#13321 the mirror and stale-base audit require exported outputs and direct needs', async () => {
+  const { readFilterGlobs } = await import('./ci-base-stale.mjs');
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const base = WORKFLOW("            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace("outputs: {frontend: 'true', rust: 'true'}", "outputs:\n      rust: 'true'")
+    .replace('  gated:', '  perf-ratchet:').replace('outputs.frontend', 'outputs.rust')
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  const mirror = workflow => ciJobSkipReason(workflow, 'perf-ratchet', ['rust/a.rs']);
+  const lane = "needs.changes.outputs.lane == 'true'";
+  const mixed = base.replace('if: needs', `if: ${lane} && needs`);
+  for (const [workflow, reason] of [
+    [mixed, /undeclared changes output lane/],
+    [base.replace("needs.changes.outputs.rust == 'true'", lane), /undeclared changes output lane/],
+    [base.replace('    needs: changes', ''), /direct dependency on changes/],
+    [base.replace("      rust: 'true'", "      other: 'true'"), /undeclared changes output rust/],
+  ]) {
+    assert.throws(() => mirror(workflow), reason);
+    assert.throws(() => readFilterGlobs(workflow), reason);
+  }
+  for (const workflow of [base, mixed.replace('    outputs:', "    outputs:\n      lane: 'true'")]) {
+    assert.equal(mirror(workflow), null);
+    assert.deepEqual(readFilterGlobs(workflow).perfGlobs, ['rust/**']);
+  }
+});

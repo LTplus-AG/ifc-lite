@@ -147,7 +147,7 @@ function checkPrerequisites(jobs, filters, members) {
           const event = term.match(/^github\.event_name\s*(==|!=)\s*'([^']+)'$/);
           if (event) return (event[1] === '==') === (event[2].toLowerCase() === 'pull_request');
           const control = term.match(/^needs\.changes\.outputs\.([\w-]+)\s*!=\s*'true'$/);
-          if (control) return ordinaryPrControl(control[1], jobs.changes.outputs[control[1]]);
+          if (control) return ordinaryPrControl(control[1], jobs.changes.outputs[control[1]], jobs.changes.steps);
           return /^needs\.[\w-]+\.result\s*==\s*'success'$/.test(term);
         });
         if (!guaranteed) unsupported();
@@ -156,7 +156,7 @@ function checkPrerequisites(jobs, filters, members) {
       const paths = splitOperator(clause, '||').flatMap(term => {
         const name = term.trim().match(/^needs\.changes\.outputs\.([\w-]+)\s*==\s*'true'$/)?.[1];
         if (!filters.has(name)) unsupported();
-        return filters.get(name);
+        return prOutput(jobs.changes.outputs[name]) === 'true' ? ['**'] : filters.get(name);
       });
       for (const { rel, name } of members) {
         if (!coversSubtree(rel, paths)) {

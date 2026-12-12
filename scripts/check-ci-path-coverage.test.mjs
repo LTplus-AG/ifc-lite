@@ -1100,6 +1100,8 @@ test('#13321 paths must reach prerequisites and survive negative filters', async
   const src = ['src/covered/thing.ts'];
   assert.equal(ciJobSkipReason(excluded, 'gated', src), null);
   assert.ok(ciJobSkipReason(excluded, 'gated', [...src, 'docs/x.md']));
+  const repo = base.replace(front, front + " || github.repository == 'LTplus-AG/ifc-lite'");
+  assert.equal(ciJobSkipReason(repo, 'gated', ['docs/x.md']), null);
   const complementary = excluded + `  backup:
     needs: changes
     if: ${other}
@@ -1111,6 +1113,7 @@ ${DEFAULT_STEPS}
     .replace('      - uses:', '      - id: all\n        run: for k in rust; do echo "$k=true" >> "$GITHUB_OUTPUT"; done\n      - uses:');
   assert.throws(() => ciJobSkipReason(shadow, 'gated', src), /wired to/);
   for (const [workflow, status] of [
+    [base.replace(front, front + " && github.repository == 'other/repo'"), 1], [repo, 0],
     [excluded, 1], [shadow, 1], [complementary, 0],
     [base.replace(front, front + " && github.actor == 'alice'"), 1],
     [base.replace(front, front + " || github.actor == 'alice'"), 0],

@@ -125,3 +125,6 @@ scripts/smlib-browser-worker-probe.mjs tests/** # a subdirectory the probe creat
 scripts/ci-prepare-wheel-matrix.mjs scripts/ci-prepare-wheel-matrix.mjs # python-wheels publish runs only for ifclite-geom-v tags, after the cross build.
 scripts/retained-compare/browser.mjs scripts/retained-compare/browser.mjs # The report-only browser corpus requires native-corpus-result, restricted to schedule or manual corpus runs.
 scripts/retained-compare/browser.mjs tests/fixtures/cli-retained # Only that scheduled or manually requested browser comparison reads the retained fixtures here.
+scripts/retained-compare/corpus-shards.mjs scripts/retained-compare/corpus-shards.mjs # Native corpus shards require a schedule, manual corpus request or bisect inputs.
+scripts/check-retained-corpus-summary.mjs scripts/check-retained-corpus-summary.mjs # Only native corpus jobs consume this summary, outside PRs.
+scripts/ci-assert-runnable-cargo-tests.mjs scripts/ci-assert-runnable-cargo-tests.mjs # Geometry census runs on batches and main, not ordinary PRs.

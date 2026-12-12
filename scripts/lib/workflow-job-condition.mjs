@@ -231,10 +231,11 @@ export function prOutput(raw) {
 function armValue(arm, outputs) {
   const event = arm.match(/^github\.event_name\s*(==|!=)\s*'([^']*)'$/i);
   if (event) return prEvent(event[1], event[2]);
-  const output = arm.match(/^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'([^']*)'$/);
+  const output = arm.match(/^needs\.changes\.outputs\.([\w-]+)(?:\s*(==|!=)\s*'([^']*)')?$/);
   if (!output) return undefined;
   const value = prOutput(outputs[output[1]]);
   if (value === undefined) return undefined;
+  if (!output[2]) return value !== '';
   return (value === output[3].toLowerCase()) === (output[2] === '==');
 }
 
@@ -279,9 +280,13 @@ export function negatedReference(prefix) {
 
 // Only credit the known controls for ordinary PRs. A similarly named output
 // from an arbitrary step can suppress every canary run.
-export function ordinaryPrControl(name, value) {
+export function ordinaryPrControl(name, value, steps = []) {
   const expression = String(value).trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
   if (!expression) return false;
+  if (name === 'batch') {
+    const lanes = steps.filter(step => step.id === 'lane');
+    if (lanes.length !== 1 || lanes[0].run?.trim() !== 'node scripts/ci-pr-lane.mjs --decide') return false;
+  }
   const controls = {
     noop: "steps.noop.outputs.noop || 'false'",
     replay: "steps.pushreplay.outputs.replay || 'false'",
@@ -291,28 +296,46 @@ export function ordinaryPrControl(name, value) {
   return Object.hasOwn(controls, name) && controls[name] === expression;
 }
 
+// Path coverage assumes the repository's normal full, same-repo review lane
+// and the opt-in labels for dedicated checks. Never credit arbitrary contexts.
+const laneControls = new Set([
+  'always()', 'success()', '!cancelled()', "!contains(needs.*.result, 'cancelled')",
+  'github.event.pull_request.draft != true', 'github.event.pull_request.draft == false',
+  'github.event.pull_request.head.repo.full_name == github.repository', "vars.CLAUDE_REVIEW_ENABLED == 'true'",
+  "github.event.action != 'labeled'", "github.event.label.name == 'ci:native-adapter'",
+  "github.event.pull_request.head.ref != 'changeset-release/main'", "needs.changes.outputs.lane != 'fast'",
+  "!inputs.bisect_sha", 'inputs.diagnostic_6516 != true',
+  "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')",
+  "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')",
+  "!contains(github.event.pull_request.labels.*.name, 'revert-oracle-exempt')",
+  "vars.CI_PR_VIEWER_SELECT == 'shadow'", "vars.CI_PR_E2E_SELECT == 'shadow'", "needs.changes.outputs.lane == 'fast'",
+  "!" + head.replaceAll('github.head_ref', 'github.event.pull_request.head.ref'),
+  `!(${head} && github.event.pull_request.user.login == 'mergify[bot]')`,
+]);
+
 // Compile once per job. CI coverage supplies one input at a time, whereas
 // the local mirror tests the entire diff against each named filter.
-export function pathPredicate(expression, filters, outputs, exclusions) {
+export function pathPredicate(expression, filters, outputs, exclusions, steps) {
   const implicitSuccess = !/\b(?:always|success|failure|cancelled)\s*\(/i.test(expression.replace(/'(?:[^']|'')*'/g, ''));
   function compile(raw) {
     const text = ungroup(raw);
     for (const operator of ['||', '&&']) {
       const parts = splitOperator(text, operator);
       if (parts.length < 2) continue;
-      const tests = parts.map(compile).filter(Boolean);
-      if (!tests.length) return null;
+      const tests = parts.map(compile);
       return operator === '||'
         ? match => tests.some(test => test(match))
         : match => tests.every(test => test(match));
     }
-    if (exclusions && /\bgithub\s*\.\s*(?:triggering_)?actor\b/i.test(text)) return () => false;
     const result = text.match(/^needs\s*\.\s*[\w-]+\s*\.\s*result\s*(==|!=)\s*'([^']+)'$/i);
+    if (laneControls.has(text) || (result && !implicitSuccess)) return () => true;
     if (implicitSuccess && result) return () => (result[2].toLowerCase() === 'success') === (result[1] === '==');
     const constant = armValue(text, outputs) ?? booleanOnPR(text);
     if (constant !== undefined) return () => constant;
     const term = text.match(/^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'true'$/i);
-    if (!term || !filters.has(term[1])) return null;
+    if (term && !filters.has(term[1]) && term[2] === '!=' && ordinaryPrControl(term[1], outputs[term[1]], steps)) return () => true;
+    // Unknowns cannot prove coverage, or prove that a local check can be skipped.
+    if (!term || !filters.has(term[1])) return () => !exclusions;
     if (term[2] === '!=') exclusions?.add(term[1]);
     return match => match(term[1]) === (term[2] === '==');
   }
@@ -353,7 +376,7 @@ export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusio
     }
     let test;
     const names = gatingFilters(job.text, id, filters, declarations, condition => {
-      test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {}, exclusions);
+      test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {}, exclusions, declarations.changes?.steps);
     });
     if (test) tests.push(match => test(match) ? null : { id, names });
     visiting.delete(id);

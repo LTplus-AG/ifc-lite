@@ -104,6 +104,8 @@ export function useIfcFederation(
   // call and offers no Retry; `settle` reports it once loadFile returns. `committed` says the scene was
   // replaced, so a Retry no longer needs the caller's guard.
   const commitGuard = (guard?: () => void) => {
+    // Check before loadFile claims primary admission. At commit, loading belongs to us.
+    if (guard && useViewerStore.getState().loading) throw new Error('Another load in progress');
     const seen: { refusal?: { error: unknown }; committed: boolean } = { committed: false };
     const check = () => { try { assertWorkflowOwner(); guard?.(); seen.committed = true; } catch (error) { seen.refusal = { error }; throw error; } };
     const settle = () => { if (seen.refusal) { useViewerStore.getState().setLastLoadRetry(null); throw seen.refusal.error; } };
@@ -396,7 +398,7 @@ export function useIfcFederation(
       if (index > 0) overlays.push({ buffer, name: file.name });
     }
 
-    refuseWhileWorkflowRuns(beforePrimaryReset ? null : () => loadFederatedIfcx(files)); // a guarded caller decides again, as on a guard refusal
+    refuseWhileWorkflowRuns(offerRetry && !beforePrimaryReset ? () => loadFederatedIfcx(files) : null); // a guarded caller decides again, as on a guard refusal
     // A guard refusal stays refused, so it offers no Retry; an earlier failure's Retry would replace the
     // scene the guard protects. The guard runs again at loadFile's commit, so it must be a pure check.
     try { beforePrimaryReset?.(); } catch (error) { useViewerStore.getState().setLastLoadRetry(null); throw error; }

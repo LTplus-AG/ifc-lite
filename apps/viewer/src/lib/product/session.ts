@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { IfcxDataStore } from '../../hooks/ingest/federatedIfcxComposition.js';
-import type { Result, Side } from './pair.js';
+import { maxLayers, type Result, type Side } from './pair.js';
 
 export interface Preview {
   committed: string;
@@ -11,7 +11,7 @@ export interface Preview {
 }
 export function readProduct(store: IfcxDataStore): string[] | undefined {
   const buffers = store._federatedBuffers;
-  if (buffers && (buffers.length > 32 || buffers.some((b) => b.buffer.byteLength > 262144))) return;
+  if (buffers && (buffers.length > maxLayers || buffers.some((b) => b.buffer.byteLength > 262144))) return;
   if (!buffers && (!store.source || store.source.byteLength > 262144)) return;
   const decoder = new TextDecoder();
   const layers = buffers?.map((b) => decoder.decode(b.buffer)) ?? [

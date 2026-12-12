@@ -205,3 +205,43 @@ it('#12340 a draft whose recomposition fails releases the edit gate and keeps it
   assert.notEqual(denial, 'layer-publishing', 'a mounted edit control is told the publish ended');
   assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the pending edit survives');
 });
+
+// #13347: the displayed model still owns the selection during another load's admission.
+it('guarded Apply and Undo cannot supersede a primary load during the layer read', async () => {
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+  const owner = useViewerStore.getState().ifcDataStore;
+  assert.ok(owner);
+  for (const overlay of [true, false]) {
+    const file = ifcxFile('edit.ifcx');
+    const read = file.arrayBuffer.bind(file);
+    file.arrayBuffer = async () => {
+      const bytes = await read();
+      useViewerStore.getState().setLoading(true);
+      return bytes;
+    };
+    const guard = () => assert.equal(useViewerStore.getState().ifcDataStore, owner);
+    await act(async () => {
+      try {
+        await assert.rejects(overlay
+          ? hookApi!.addIfcxOverlays([file], { beforePrimaryReset: guard, offerRetry: false })
+          : hookApi!.loadFederatedIfcx([file], guard, undefined, false), /load in progress/);
+        assert.equal(useViewerStore.getState().ifcDataStore, owner);
+        assert.equal(useViewerStore.getState().loading, true);
+      } finally {
+        useViewerStore.getState().setLoading(false);
+      }
+    });
+  }
+});
+
+it('#13347 workflow refusal respects offerRetry even without a guard', async () => {
+  const run = startWorkflowRun();
+  cleanups.push(() => run.release());
+  for (const retry of [true, false]) {
+    await act(async () => assert.rejects(
+      hookApi!.loadFederatedIfcx([ifcxFile('valid.ifcx')], undefined, undefined, retry),
+      /workflow is running/,
+    ));
+    assert.equal(Boolean(useViewerStore.getState().lastLoadRetry), retry);
+  }
+});

@@ -9,7 +9,7 @@
  * against hand-written fixtures without a checkout of the real workflows.
  */
 
-import { jobCondition } from './workflow-job-condition.mjs';
+import { jobCondition, pruneConstantAlternatives } from './workflow-job-condition.mjs';
 
 /**
  * Translate one `dorny/paths-filter` glob into a RegExp over repo-relative
@@ -166,7 +166,7 @@ export class PathConditionError extends Error {}
 
 export function checkedCondition(condition, id, filters, jobs) {
   // Literal access to unrelated jobs is equivalent to a dotted dependency.
-  const cond = condition.replace(
+  let cond = condition.replace(
     /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
     (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
   ).replace(OUTPUT_REFERENCE, 'needs.changes.outputs.$1');
@@ -191,8 +191,15 @@ export function checkedCondition(condition, id, filters, jobs) {
       if (!Object.hasOwn(outputs, name)) {
         throw new PathConditionError(`${id} reads undeclared changes output ${name}. Export it in changes.outputs.`);
       }
-      // A declared constant can make the guard impossible even when its
-      // filter covers every path. Dynamic step outputs are evaluated by CI.
+      const sources = String(outputs[name]).matchAll(/\bsteps\s*\.\s*filter\s*\.\s*outputs\s*\.\s*([\w-]+)/gi);
+      for (const [, source] of sources) {
+        if (source === name && filters.has(name)) continue;
+        throw new PathConditionError(`${id} reads ${name} wired to filter ${source}. Export the matching filter or use a separate metadata output.`);
+      }
+    }
+    cond = pruneConstantAlternatives(cond, outputs);
+    for (const reference of cond.matchAll(OUTPUT_REFERENCE)) {
+      const name = reference[1];
       const value = String(outputs[name] ?? '');
       if (value.includes('${{')) continue;
       const suffix = cond.slice(reference.index + reference[0].length);

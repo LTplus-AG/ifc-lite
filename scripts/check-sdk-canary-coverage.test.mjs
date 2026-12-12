@@ -644,3 +644,23 @@ test('#13321 SDK coverage rejects impossible literal guards and accepts spaced m
     }
   });
 });
+
+for (const key of ['batch', 'sdk_canary']) {
+  test(`#13321 rejects ${key} wired to a different path filter`, () => {
+    withTree(root => {
+      writePkg(root, 'cli');
+      const control = WORKFLOW(['packages/**']).replace('  sdk-canary:', `  build:
+    needs: changes
+    if: needs.changes.outputs.batch != 'true'
+    runs-on: ubuntu-latest
+  sdk-canary:`).replace('needs: [changes]', 'needs: [changes, build]');
+      writeWorkflow(root, control);
+      assert.equal(run(root).status, 0);
+      const source = key === 'batch' ? 'sdk_canary' : 'other';
+      writeWorkflow(root, control.replace(new RegExp(key + ": '(true|false)'"), key + ": '${{ steps.filter.outputs." + source + " }}'"));
+      const result = run(root);
+      assert.equal(result.status, 1, result.out);
+      assert.match(result.out, /wired to/);
+    });
+  });
+}

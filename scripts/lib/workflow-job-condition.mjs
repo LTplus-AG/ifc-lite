@@ -113,3 +113,26 @@ export function jobDeclarations(jobs, jobId) {
   });
   return declarations;
 }
+
+// Remove only impossible alternatives in a flat disjunction of comparisons.
+// Leave other expressions for the caller's strict condition validation.
+export function pruneConstantAlternatives(condition, outputs) {
+  if (!condition.includes('||')) return condition;
+  const comparison = /^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'([^']*)'$/;
+  return condition.replace(/^(\s*\$\{\{)?([\s\S]*?)(\}\}\s*)?$/, (_, start, body, end) => {
+    const clauses = body.split('&&').map(clause => {
+      const text = clause.trim();
+      const grouped = text.startsWith('(') && text.endsWith(')');
+      const arms = (grouped ? text.slice(1, -1) : text).split('||').map(s => s.trim());
+      if (arms.length < 2 || (!grouped && body.includes('&&')) || !arms.every(a => comparison.test(a))) return clause;
+      const viable = arms.filter(arm => {
+        const [, name, op, literal] = arm.match(comparison);
+        const value = String(outputs[name] ?? '');
+        return value.includes('${{') || (value.toLowerCase() === literal.toLowerCase()) === (op === '==');
+      });
+      if (!viable.length || viable.length === arms.length) return clause;
+      return viable.length === 1 ? viable[0] : '(' + viable.join(' || ') + ')';
+    });
+    return (start ?? '') + clauses.join('&&') + (end ?? '');
+  });
+}

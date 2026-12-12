@@ -1010,3 +1010,15 @@ test('#13321 CI distinguishes literal output guards and normalizes context acces
     });
   }
 });
+
+test('#13321 an impossible OR arm does not mask a viable path filter', async () => {
+  const { readFilterGlobs } = await import('./ci-base-stale.mjs');
+  const { ciJobSkipReason } = await import('./lib/pre-handoff-ci-mirror.mjs');
+  const base = WORKFLOW("            rust:\n              - 'rust/**'\n            frontend:\n              - 'src/**'", DEFAULT_STEPS)
+    .replace("frontend: 'true'", "frontend: 'false'")
+    .replace('  gated:', '  perf-ratchet:').replace('if: needs', "if: needs.changes.outputs.rust == 'true' || needs")
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  assert.equal(ciJobSkipReason(base, 'perf-ratchet', ['rust/a.rs']), null);
+  assert.deepEqual(readFilterGlobs(base).perfGlobs, ['rust/**']);
+  assert.throws(() => readFilterGlobs(base.replace("rust: 'true'", "rust: 'false'")), /constant output/);
+});

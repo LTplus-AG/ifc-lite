@@ -21,8 +21,14 @@ const AXIS_FLAG_REFUSED: u32 = 2;
 // A replacement keeps its slot reserved while its new dependencies are
 // unresolved. Slots are bounded by MAX_SHARED_PLACEMENTS (65,536).
 pub(super) const STALE_SLOT: u32 = 1 << 31;
-pub(super) const REP_TIER_SHIFT: u32 = 30;
-const REP_OFFSET_MASK: u32 = (1 << REP_TIER_SHIFT) - 1;
+// Keep all 30 item-offset bits. A zero tag marks a legacy list.
+// Excluded shapes use (0, 0), which has no items and cannot win.
+pub(super) const REP_ROLE_SHIFT: u32 = 30;
+const REP_OFFSET_MASK: u32 = (1 << REP_ROLE_SHIFT) - 1;
+const LEGACY: u32 = 0;
+const DIRECT: u32 = 1;
+const MAPPED: u32 = 2;
+const FALLBACK: u32 = 3;
 
 const BODY_REP_PIPE: &[u8] = b"|Body|SweptSolid|Brep|CSG|Clipping|Tessellation|MappedRepresentation|SolidModel|Surface|SurfaceModel|SurfaceOrSolidModel|Surface3D|AdvancedSurface|SectionedSurface|AdvancedSweptSolid|AdvancedBrep|";
 
@@ -38,60 +44,48 @@ fn in_pipe_list(haystack: &[u8], needle: &[u8]) -> bool {
     false
 }
 
-#[inline(never)]
-fn eq_ascii_lower(a: &[u8], lower: &[u8]) -> bool {
-    if a.len() != lower.len() { return false; }
-    for (&x, &y) in a.iter().zip(lower.iter()) {
-        if x.to_ascii_lowercase() != y { return false; }
-    }
-    true
-}
-
-/// On clipping, return the strongest tier still possible from the other
+/// On clipping, preserve the strongest role still possible from the other
 /// label. Never use a partial spelling to admit or exclude a representation.
-pub(super) fn body_shape_rep_tier(body: &[u8], clipped: &[u32]) -> (u32, bool) {
-    let identifier = decoded_attr(body, IfcRepresentation::REPRESENTATION_IDENTIFIER.index(), clipped);
-    let rep_type = decoded_attr(body, IfcRepresentation::REPRESENTATION_TYPE.index(), clipped);
-    // An unknown identifier could be Body. A known type still limits
-    // which tiers it could occupy, including a definitely excluded type.
+pub(super) fn body_shape_rep_role(body: &[u8], clipped: &[u32], truncated: bool) -> (Option<u32>, bool) {
+    // A cut before the identifier can conceal a primary. A complete $
+    // establishes that this representation is not a primary Body.
+    let label = |slot| {
+        if truncated && top_level_attr(body, slot).is_none() { None }
+        else { decoded_attr(body, slot, clipped) }
+    };
+    let identifier = label(IfcRepresentation::REPRESENTATION_IDENTIFIER.index());
+    let rep_type = label(IfcRepresentation::REPRESENTATION_TYPE.index());
     let id = identifier.as_deref().unwrap_or("Body").trim().as_bytes();
     let ty = rep_type.as_deref().map(|v| v.trim().as_bytes());
-    (body_tier(id, ty), identifier.is_none() || rep_type.is_none())
+    (body_role(id, ty), identifier.is_none() || rep_type.is_none())
 }
 
-/// Body representation tier matching `Select::Meshed`:
-/// `0` = non-body, `1` = primary direct `Body`, `2` = primary `Body` `MappedRepresentation`,
-/// `3` = `Body-FallBack` or legacy body representation.
+/// Classify the labels before assigning a tier, as in Select::Meshed.
 #[inline(never)]
-fn body_tier(id: &[u8], ty: Option<&[u8]>) -> u32 {
-    if eq_ascii_lower(id, b"clearance") || eq_ascii_lower(id, b"box") || eq_ascii_lower(id, b"reference") {
-        return 0;
-    }
-    let Some(raw_ty) = ty else {
-        return if eq_ascii_lower(id, b"body") { 1 } else { 3 };
-    };
+fn body_role(id: &[u8], ty: Option<&[u8]>) -> Option<u32> {
+    let named = |name: &[u8]| id.eq_ignore_ascii_case(name);
+    if named(b"Clearance") || named(b"Box") || named(b"Reference") { return None; }
+    let primary = named(b"Body");
+    let fallback = named(b"Body-FallBack");
+    let role = if primary { DIRECT } else if fallback { FALLBACK } else { LEGACY };
+    let Some(raw_ty) = ty else { return Some(role); };
     let eff_ty = if !raw_ty.is_empty() {
         raw_ty
-    } else if eq_ascii_lower(id, b"body") || eq_ascii_lower(id, b"body-fallback") {
+    } else if primary || fallback {
         b"Body"
-    } else if eq_ascii_lower(id, b"surface") {
+    } else if named(b"Surface") {
         b"Surface"
     } else {
         id
     };
-    // Select::Meshed admits an absent effective type as a legacy shape.
-    if eff_ty.is_empty() { return 3; }
-    if !in_pipe_list(BODY_REP_PIPE, eff_ty) { return 0; }
-    if eq_ascii_lower(id, b"body") {
-        return if eff_ty == b"MappedRepresentation" { 2 } else { 1 };
-    }
-    if eq_ascii_lower(id, b"body-fallback") { return 3; }
-    if eq_ascii_lower(id, b"axis") || eq_ascii_lower(id, b"footprint") || eq_ascii_lower(id, b"lighting")
-        || eq_ascii_lower(id, b"annotation") || eq_ascii_lower(id, b"profile") || eq_ascii_lower(id, b"cog")
+    if !eff_ty.is_empty() && !in_pipe_list(BODY_REP_PIPE, eff_ty) { return None; }
+    if primary && eff_ty == b"MappedRepresentation" { return Some(MAPPED); }
+    if named(b"Axis") || named(b"FootPrint") || named(b"Lighting")
+        || named(b"Annotation") || named(b"Profile") || named(b"CoG")
     {
-        return if !raw_ty.is_empty() && raw_ty != b"MappedRepresentation" && in_pipe_list(BODY_REP_PIPE, raw_ty) { 3 } else { 0 };
+        return (!raw_ty.is_empty() && raw_ty != b"MappedRepresentation").then_some(LEGACY);
     }
-    3
+    Some(role)
 }
 
 /// Whether `ty` is drawable under `tiers::Tiers::predict` (`IfcMappedItem`, builtin processor, or member face).
@@ -306,17 +300,27 @@ impl UnboundedStreamScannerCore {
         let (rs, re) = self.get_pair(M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, prod_rep_id)?;
         if re == INCOMPLETE_LIST { return None; }
         let reps = self.v(V_PROD_SHAPE_REPS).get(rs as usize..re as usize)?;
+        // At most 32 representations. Admission precedes drawability, so a
+        // later point-only Body must also exclude an earlier legacy map.
+        let has_primary = reps.iter().any(|&sr| {
+            self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr)
+                .is_some_and(|(start, _)| matches!(start >> REP_ROLE_SHIFT, DIRECT | MAPPED))
+        });
         let (mut best_tier, mut best_map) = (4u32, 0u32);
         let mut unknown_tier = u32::MAX;
         for &sr in reps {
-            if best_tier == 1 && best_map != 0 { break; }
+            if best_tier == DIRECT && best_map != 0 { break; }
             let Some((raw_s, ie)) = self.get_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, sr) else {
                 // Even an already known fallback could be superseded by a Body.
-                unknown_tier = 1;
+                unknown_tier = DIRECT;
                 continue;
             };
-            let tier = raw_s >> REP_TIER_SHIFT;
-            if tier == 0 || tier > best_tier || (tier == best_tier && best_map != 0) { continue; }
+            let tier = match raw_s >> REP_ROLE_SHIFT {
+                LEGACY if has_primary || ie == 0 => continue,
+                LEGACY => FALLBACK, // No primary: both compete in document order.
+                role => role,
+            };
+            if tier > best_tier || (tier == best_tier && best_map != 0) { continue; }
             if ie == INCOMPLETE_LIST {
                 unknown_tier = unknown_tier.min(tier);
                 continue;

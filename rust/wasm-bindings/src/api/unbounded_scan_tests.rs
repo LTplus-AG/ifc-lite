@@ -670,6 +670,49 @@ fn split_valid_and_absent_product_representations_are_lossless() {
     assert_eq!(out.oversized_id_count, 0);
 }
 
+// #13169 r4899171371: a leading $ alone cannot decide whether a storey's
+// Representation is absent. The following chunk may complete a refused token.
+#[test]
+fn malformed_spatial_representation_preserves_the_node_and_reports_loss() {
+    let prefix = b"#31=IFCBUILDINGSTOREY($,$,'Level',$,$,$,$";
+    let suffix = b"X,$,.ELEMENT.,2.);";
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = scanner.process_chunk_internal(prefix, 0, false);
+    assert_eq!(first.entity_count, 0);
+    assert_eq!(first.truncated_record_count, 0);
+    assert!(first.col(COL_SPATIAL_NODE_IDS).is_empty());
+    let out = scanner.process_chunk_internal(suffix, prefix.len() as u64, true);
+    assert_eq!(out.entity_count, 1);
+    assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[31]);
+    assert_eq!(out.spatial_node_names, ["Level"]);
+    assert_eq!(out.spatial_node_elevations, [2.]);
+    assert!(out.col(COL_PROD_IDS).is_empty());
+    assert_eq!(out.oversized_id_count, 0);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
+// #13169 r4899171371: only an eligible product can have a Representation.
+// A clipped spatial name and refused reference share one record loss.
+#[test]
+fn spatial_representation_controls_preserve_rows_and_prior_losses() {
+    let src = format!(
+        "{DIRECT_SHAPE}#30=IFCBUILDINGSTOREY($,$,'Absent',$,$,$,$,$,.ELEMENT.,1.);\
+         #31=IFCBUILDINGSTOREY($,$,'Valid',$,$,$,#99,$,.ELEMENT.,2.);\
+         #32=IFCBUILDINGSTOREY($,$,'{}',$,$,$,$X,$,.ELEMENT.,3.);\
+         #33=IFCOWNERHISTORY(#1,#2,$,.ADDED.,$,$,#99,0);\
+         #34=IFCOWNERHISTORY(#1,#2,$,.ADDED.,$,$,$X,0);",
+        "N".repeat(257)
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[30, 31, 32]);
+    assert_eq!(out.spatial_node_names[2], "N".repeat(256));
+    assert_eq!(out.col(COL_PROD_IDS), &[31]);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
+    assert_eq!(out.oversized_id_count, 0);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
 // #13169 r4898758930: clipping or spatial metadata can already have
 // charged this record before the Representation slot is examined.
 #[test]
@@ -2364,6 +2407,80 @@ fn coordinate_reader_distinguishes_large_integers_from_reals() {
     assert_eq!(o_num.col(COL_PROD_IDS), &[4, 8]);
     assert_eq!(o_num.col(COL_PROD_UNRESOLVED_PARENT), &[3, 0], "out-of-i64 integer refused; finite STEP real 1e19 admitted");
     assert_eq!(o_num.prod_world_xyz[3], 1e19f32);
+}
+
+// #13169 r4899171364: the point-only Body is admitted but cannot draw.
+// Store legacy items at offset zero to exercise the zero role tag too.
+const BODY_ROLES: &str = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);\
+    #3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);\
+    #4=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);\
+    #40=IFCMAPPEDITEM(#600,#4);#41=IFCMAPPEDITEM(#500,#4);\
+    #101=IFCSHAPEREPRESENTATION(#3,$,$,(#40));\
+    #102=IFCSHAPEREPRESENTATION(#3,'Body-FallBack','MappedRepresentation',(#41));\
+    #100=IFCSHAPEREPRESENTATION(#3,'Body','Body',(#1));\
+    #103=IFCSHAPEREPRESENTATION(#3,'Body','Point',(#1));";
+
+#[test]
+fn admitted_primary_suppresses_legacy_before_testing_drawability() {
+    for (shapes, expected) in [
+        ("#100,#101,#102", 500), ("#101,#102,#100", 500),
+        ("#102,#101,#100", 500), ("#100,#102,#101", 500),
+        ("#101,#100", 0),
+    ] {
+        let src = format!("{BODY_ROLES}#200=IFCPRODUCTDEFINITIONSHAPE($,$,({shapes}));");
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let first = scanner.process_chunk_internal(src.as_bytes(), 0, false);
+        assert_eq!(first.truncated_record_count, 0);
+        let out = scanner.process_chunk_internal(b"#300=IFCWALL($,$,$,$,$,$,#200,$);", src.len() as u64, true);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[expected], "{shapes}");
+        assert_eq!(out.truncated_record_count, 0);
+    }
+}
+
+// #13169 r4899171364: an excluded Body does not suppress a legacy shape.
+// Without an admitted primary the first eligible map still wins.
+#[test]
+fn legacy_and_fallback_share_document_order_without_a_primary() {
+    let src = format!(
+        "{BODY_ROLES}#200=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#102));\
+         #201=IFCPRODUCTDEFINITIONSHAPE($,$,(#102,#101));\
+         #202=IFCPRODUCTDEFINITIONSHAPE($,$,(#101,#103,#102));\
+         #300=IFCWALL($,$,$,$,$,$,#200,$);#301=IFCWALL($,$,$,$,$,$,#201,$);\
+         #302=IFCWALL($,$,$,$,$,$,#202,$);"
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[600, 500, 600]);
+    assert_eq!(out.truncated_record_count, 0);
+}
+
+// #13169 r4899171364: a missing shape or clipped identifier can conceal
+// a primary. A known legacy shape with unknown items cannot displace it.
+#[test]
+fn primary_admission_preserves_only_relevant_map_uncertainty() {
+    let defs = format!(
+        "{BODY_ROLES}#104=IFCSHAPEREPRESENTATION(#3,'{}Body','MappedRepresentation',(#40));\
+         #105=IFCSHAPEREPRESENTATION(#3,$,$,(#999));\
+         #106=IFCSHAPEREPRESENTATION(#3,{}'Body','Body',(#1));\
+         #107=IFCSHAPEREPRESENTATION(#3,$,'{}MappedRepresentation',(#40));",
+        " ".repeat(2048), " ".repeat(17_000), " ".repeat(2048)
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = scanner.process_chunk_internal(defs.as_bytes(), 0, false);
+    assert_eq!(first.truncated_record_count, 3);
+    let mut offset = defs.len() as u64;
+    for (shapes, map, loss) in [
+        ("#101,#102,#999", 0, 1), ("#101,#102,#104", 0, 1),
+        ("#100,#102,#106", 0, 1), ("#105,#102", 0, 1),
+        ("#105,#102,#100", 500, 0), ("#107,#102", 0, 1),
+        ("#107,#102,#100", 500, 0),
+    ] {
+        let src = format!("#200=IFCPRODUCTDEFINITIONSHAPE($,$,({shapes}));#300=IFCWALL($,$,$,$,$,$,#200,$);");
+        let out = scanner.process_chunk_internal(src.as_bytes(), offset, false);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[map], "{shapes}");
+        assert_eq!(out.truncated_record_count, loss, "{shapes}");
+        offset += src.len() as u64;
+    }
 }
 
 // #13169 r4898786845: an unnamed shape in a 3D context can carry a

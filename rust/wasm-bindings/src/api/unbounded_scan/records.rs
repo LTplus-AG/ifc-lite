@@ -17,9 +17,9 @@ use super::parse::{
     REL_INDEXED_TEXTURE_MAP, REL_MATERIALS, REL_PROPS, REL_STYLED_ITEM, REL_TYPES, REL_VOIDS,
     SPATIAL_PROJECT, SPATIAL_STOREY,
 };
-use super::placement::{body_shape_rep_tier, is_drawable_rep_item, REP_TIER_SHIFT};
+use super::placement::{body_shape_rep_role, is_drawable_rep_item, REP_ROLE_SHIFT};
 use super::wire::*;
-use ifc_lite_core::{is_geometry_job, slot, IfcType};
+use ifc_lite_core::{geometry_flags_by_name, slot, IfcType};
 
 enum RepresentationList {
     Shapes,
@@ -182,14 +182,13 @@ impl UnboundedStreamScannerCore {
                 return;
             }
             K_SHAPE_REP => {
-                let (tier, clipped) = body_shape_rep_tier(body, self.v(V_CLIPPED_STRINGS));
+                let (role, clipped) = body_shape_rep_role(body, self.v(V_CLIPPED_STRINGS), record_truncated);
                 if clipped && !record_truncated { out.truncated_record_count += 1; }
-                let incomplete = record_truncated || clipped;
-                if tier == 0 && !record_truncated {
+                if let Some(role) = role {
+                    self.capture_ref_list(id, RepresentationList::Items(role), record_truncated || clipped, out);
+                } else {
                     // An excluded representation is known, unlike a forward reference.
                     self.put_pair(M_SHAPE_REPS, V_SHAPE_REP_PAIRS, id, 0, 0);
-                } else {
-                    self.capture_ref_list(id, RepresentationList::Items(tier.max(1)), incomplete, out);
                 }
                 return;
             }
@@ -221,7 +220,8 @@ impl UnboundedStreamScannerCore {
             }
         }
         let body = self.rec_body.as_slice();
-        if !is_geometry_job(self.rec_type_str(), body) { return; }
+        let (geometric, spatial) = geometry_flags_by_name(self.rec_type_str());
+        if !geometric && !spatial { return; }
         let counted = out.truncated_record_count != before;
         match parse_opt_ref_at(body, slot::IfcProduct::REPRESENTATION.index()) {
             RefAttr::Valid(rep_id) => {
@@ -297,9 +297,9 @@ impl UnboundedStreamScannerCore {
         let (slot, limit, map, pairs, items, tag) = match list {
             RepresentationList::Shapes => (slot::IfcProductDefinitionShape::REPRESENTATIONS.index(),
                 32, M_PROD_SHAPES, V_PROD_SHAPE_PAIRS, V_PROD_SHAPE_REPS, 0),
-            RepresentationList::Items(tier) => (slot::IfcRepresentation::ITEMS.index(),
+            RepresentationList::Items(role) => (slot::IfcRepresentation::ITEMS.index(),
                 64, M_SHAPE_REPS, V_SHAPE_REP_PAIRS,
-                V_SHAPE_REP_ITEMS, tier << REP_TIER_SHIFT),
+                V_SHAPE_REP_ITEMS, role << REP_ROLE_SHIFT),
         };
         let mut refs = std::mem::take(self.vm(V_SCRATCH_REFS));
         // DecodedEntity's shallow ID iterators skip refused members. The
@@ -307,7 +307,7 @@ impl UnboundedStreamScannerCore {
         let refused = parse_ref_list_at(&self.rec_body, slot, &mut refs);
         if counted || refused || refs.len() > limit {
             if !counted { out.truncated_record_count += 1; }
-            // Preserve the tier but never let a later product use a partial list.
+            // Preserve the role but never let a later product use a partial list.
             self.put_pair(map, pairs, id, tag, INCOMPLETE_LIST);
         } else {
             let s = (self.v(items).len() as u32) | tag;

@@ -545,14 +545,19 @@ reference. An `IfcWall` with `$` for `Representation` contributes to
 A malformed or out-of-range reference such as `#4294967296` also emits no
 product row, but counts the record once in `truncatedRecordCount`, even if
 another limit already affected that record. It leaves `oversizedIdCount`
-unchanged.
+unchanged. The same rules apply to spatial products. For example, an
+`IfcBuildingStorey` with `$X` keeps its spatial node and reports one loss.
+A literal `$` keeps the node without a loss, and a valid reference also
+produces a product row.
 
 Each qualifying record emits one row in the chunk that completes it.
 The scanner resolves `prodRepMapIds` using definitions available at the
 end of that chunk. A shape with both `RepresentationIdentifier` and
-`RepresentationType` absent or blank remains eligible as a legacy shape.
-A primary `Body` takes precedence over it. An unsupported effective type
-remains excluded.
+`RepresentationType` absent or blank is a legacy shape. An admitted primary
+`Body` excludes all legacy shapes, regardless of order or whether the primary
+has drawable items. If the primary cannot draw, `Body-FallBack` remains
+eligible. Without an admitted primary, legacy and `Body-FallBack` shapes
+compete in document order. An unsupported effective type remains excluded.
 A known direct body can legitimately have a zero hint. If a
 missing shape, representation or item could change the selection, the
 scanner emits zero and counts that product in `truncatedRecordCount`.

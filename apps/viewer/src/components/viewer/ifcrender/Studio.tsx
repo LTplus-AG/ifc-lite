@@ -9,12 +9,12 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useViewerStore } from '@/store';
 import { captureShot, restoreShotCamera, shotStatus, type Shot } from '@/lib/ifcrender/capture';
-import { useRenderDialog } from '@/lib/ifcrender/launch';
+import { takeOpeningAction, useRenderDialog } from '@/lib/ifcrender/launch';
 import { compose, initialBrief, type Source } from '@/lib/ifcrender/brief';
 import { prepareImage, type PreparedImage } from '@/lib/ifcrender/images';
 import { isIfcRenderApiEnabled } from '@/lib/ifcrender/availability';
 import { renderBatch, type Request } from '@/lib/ifcrender/job';
-import type { RenderRecord } from '@/lib/ifcrender/library';
+import { afterRemoval, type RenderRecord } from '@/lib/ifcrender/library';
 import { Choice, KeyField, ManualHandoff, Review } from './Controls';
 import { Compose, type Options } from './Compose';
 import { Gallery } from './Gallery';
@@ -43,7 +43,7 @@ function Session({ results, setResults }: {
   setResults: React.Dispatch<React.SetStateAction<RenderRecord[]>>;
 }) {
   const { t } = useTranslation();
-  const { open, traceRequest } = useRenderDialog();
+  const open = useRenderDialog(s => s.open);
   const [step, setStep] = useState<Step>('compose');
   const [source, setSource] = useState<Source>();
   const [options, setOptions] = useState(standard);
@@ -58,18 +58,20 @@ function Session({ results, setResults }: {
   const [manual, setManual] = useState(true);
   const [busy, setBusy] = useState<Task>();
   const [notice, setNotice] = useState('');
+  const [saveFailed, setSaveFailed] = useState(false);
   const [state, setState] = useState<ReturnType<typeof shotStatus>>('ready');
   const [keep, setKeep] = useState(false);
   const world = useViewerStore(s => s.cesiumEnabled);
   const [returnWorld, setReturnWorld] = useState(false);
   const runner = useRef<AbortController | null>(null);
-  const opened = useRef(-1);
+  const opened = useRef(false);
 
   const run = useCallback(async (kind: Task, work: (controller: AbortController) => Promise<void>) => {
     if (runner.current) return;
     const controller = new AbortController();
     runner.current = controller;
     setNotice('');
+    setSaveFailed(false);
     setBusy(kind);
     try { await work(controller); }
     catch (err) {
@@ -101,17 +103,18 @@ function Session({ results, setResults }: {
   // Capture once on the first open, or explicitly from the local Render panel.
   // Reopening an active batch must never replace its results with a new shot.
   function onOpen() {
-    if (opened.current === traceRequest) {
+    const action = takeOpeningAction(opened.current);
+    if (action === 'resume') {
       if (step === 'review' && source) {
         setState(shotStatus(source.shot));
         setKeep(false);
       }
       return;
     }
-    opened.current = traceRequest;
+    opened.current = true;
     queueMicrotask(() => {
       if (useRenderDialog.getState().open && !runner.current) {
-        capture({ ...standard, trace: traceRequest > 0 });
+        capture({ ...standard, trace: action === 'trace' });
       }
     });
   }
@@ -160,18 +163,13 @@ function Session({ results, setResults }: {
       return;
     }
     void run('send', async controller => {
-      let failed = false;
-      try {
-        await renderBatch({
-          count: Number(count), allowChanged: keep, input: { ...prepared, model, resolution }, shot: source.shot, parentId: parent?.id, save,
-        }, key, controller, (result, storageFailed) => {
-          failed ||= storageFailed;
-          setResults(old => [result, ...old]);
-          setStep('gallery');
-        });
-      } finally {
-        if (failed) setNotice(t('ifcrender.localSaveFailedDownloadThe'));
-      }
+      await renderBatch({
+        count: Number(count), allowChanged: keep, input: { ...prepared, model, resolution }, shot: source.shot, parentId: parent?.id, save,
+      }, key, controller, (result, storageFailed) => {
+        if (storageFailed) setSaveFailed(true);
+        setResults(old => [result, ...old]);
+        setStep('gallery');
+      });
     });
   }
   function reuse(record: RenderRecord, refine: boolean) {
@@ -179,7 +177,7 @@ function Session({ results, setResults }: {
       const { shot } = record;
       const frame = await prepareImage(shot.image, 'source');
       const guide = shot.guide && await prepareImage(shot.guide, 'guide');
-      const previous = refine ? { id: record.id, image: await prepareImage(record.image, 'reference') } : undefined;
+      const previous = refine ? { id: record.id, image: await prepareImage(record.image, 'refinement') } : undefined;
       signal.throwIfAborted();
       setParent(previous);
       setOptions({ ...standard, trace: shot.trace, selection: !!guide });
@@ -204,7 +202,10 @@ function Session({ results, setResults }: {
         </Button>
       </div>
       <DialogDescription>{t('ifcrender.aiConceptImagesCanChange')}</DialogDescription>
-      {notice && <p role="alert" className="text-sm font-medium text-destructive">{notice}</p>}
+      {(notice || saveFailed) && <div role="alert" className="text-sm font-medium text-destructive">
+        {saveFailed && <p>{t('ifcrender.localSaveFailedDownloadThe')}</p>}
+        {notice && <p>{notice}</p>}
+      </div>}
       {busy && <output className="flex items-center gap-3">{status}
         <Button size="sm" variant="outline" onClick={() => runner.current?.abort()}>{t('ifcrender.cancel')}</Button>
       </output>}
@@ -269,11 +270,9 @@ function Session({ results, setResults }: {
             </>}
           </>}
           {step === 'gallery' && <Gallery results={results} onRefine={record => reuse(record, true)} onReuse={record => reuse(record, false)}
-            onDiscard={ids => {
-              const deleted = new Set(ids);
-              if (parent && deleted.has(parent.id)) setParent(undefined);
-              setResults(old => old.filter(r => !deleted.has(r.id)).map(r => r.parentId && deleted.has(r.parentId)
-                ? { ...r, parentId: old.find(row => row.id === r.parentId)?.parentId } : r));
+            onDiscard={removal => {
+              if (parent && removal.ids.includes(parent.id)) setParent(undefined);
+              setResults(old => afterRemoval(old, removal));
             }}
             onRestore={record => {
               if (restoreShotCamera(record.shot)) close();

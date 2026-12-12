@@ -132,8 +132,20 @@ test('IFCRender keeps the IFC local, sends the reviewed frame once and refines f
   await chooseApi();
   await studio.getByRole('combobox', { name: 'Images' }).click();
   await page.getByRole('option', { name: '3', exact: true }).click();
+  // Simulate a full local store for the first result, followed by the provider 429.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.transaction.db.name === 'ifc-lite-ifcrender' && this.name === 'outputs') {
+        throw new DOMException('Storage full', 'QuotaExceededError');
+      }
+      return put.apply(this, args);
+    };
+  });
   await button('Generate · 3 paid requests').click();
   await expect(studio.getByRole('alert')).toContainText('quota');
+  await expect(studio.getByRole('alert')).toContainText('Local save failed');
+  await expect(button('Save locally')).toBeVisible();
   expect(requests).toHaveLength(4);
   await expect(studio.getByRole('button', { name: /^AI concept [0-9]/ })).toHaveCount(3);
   await expect(studio).not.toContainText('Untrusted provider text');

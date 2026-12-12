@@ -5,10 +5,17 @@
 import { create } from 'zustand';
 import { isIfcRenderEnabled } from './availability';
 
-export const useRenderDialog = create<{ open: boolean; traceRequest: number }>(() => ({ open: false, traceRequest: 0 }));
+export const useRenderDialog = create(() => ({ open: false, traceRequested: false }));
 
 export function openIfcRender(trace = false): void {
-  if (isIfcRenderEnabled()) useRenderDialog.setState(({ traceRequest }) => ({
-    open: true, traceRequest: trace ? traceRequest + 1 : traceRequest,
-  }));
+  if (isIfcRenderEnabled()) useRenderDialog.setState({ open: true, traceRequested: trace });
+}
+
+/** A Render-panel request belongs to one opening, never to a later model session. */
+export function takeOpeningAction(hasDraft: boolean): 'trace' | 'viewport' | 'resume' {
+  if (useRenderDialog.getState().traceRequested) {
+    useRenderDialog.setState({ traceRequested: false });
+    return 'trace';
+  }
+  return hasDraft ? 'resume' : 'viewport';
 }

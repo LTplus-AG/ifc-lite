@@ -9,7 +9,7 @@ import { DISCLOSURE_GROUP, DisclosureSummary } from '@/components/ui/disclosure'
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import {
   readRender, removeRenders, renderPage, saveRender, sessionPage, setFavorite,
-  type Removal, type RenderPreview, type RenderRecord,
+  type Removal, type RemovalResult, type RenderPreview, type RenderRecord,
 } from '@/lib/ifcrender/library';
 import { Picture } from './Controls';
 import { GalleryCompare } from './GalleryCompare';
@@ -19,7 +19,7 @@ interface GalleryProps {
   onRefine: (record: RenderRecord) => void;
   onReuse: (record: RenderRecord) => void;
   onRestore: (record: RenderRecord) => void;
-  onDiscard: (ids: string[]) => void;
+  onDiscard: (removal: RemovalResult) => void;
 }
 
 // A read belongs to one page or one result. Start IndexedDB work only when
@@ -94,7 +94,7 @@ export function Gallery({ results, onRefine, onReuse, onRestore, onDiscard }: Ga
       all: t('ifcrender.clearAllSavedIfcrenderImages'),
     }[scope];
     if (!await confirmDialog({ description, destructive: true, confirmLabel: t('ifcrender.delete') })) return;
-    if (storageFailed && scope === 'version') onDiscard([id]);
+    if (storageFailed && scope === 'version') onDiscard({ ids: [id], parentId: active.parentId });
     else onDiscard(await removeRenders(results, id, scope));
     setSelected(undefined);
   });

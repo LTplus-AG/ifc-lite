@@ -17,6 +17,7 @@
 import { type IfcxLayer, LayerStack } from './layer-stack.js';
 import { PathIndex, composedPathIndex } from './path-resolver.js';
 import { resolveCompositionPaths } from './composition-paths.js';
+import { composeInheritance } from './federated-inheritance.js';
 import { applyTombstones } from './tombstones.js';
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
@@ -87,25 +88,14 @@ export function composeFederated(
   onProgress?.('merging', 100);
   onProgress?.('inheritance', 0);
 
-  // Phase 2: Resolve inheritance
-  // The last visited template contributes its own fields at the depth limit.
-  resolveCompositionPaths(preComposed, 'inherits', maxInheritDepth + 1);
-  let inheritanceResolutions = 0;
-  let crossLayerReferences = 0;
-  const visited = new Set<string>();
-
-  for (const [path, pre] of preComposed) {
-    const result = resolveInheritance(
-      path,
-      pre,
-      preComposed,
-      visited,
-      new Set(),
-      maxInheritDepth
-    );
-    inheritanceResolutions += result.resolutions;
-    crossLayerReferences += result.crossLayer;
-  }
+  // Phase 2: Resolve inheritance, retaining the authored carrier edges on rebuild.
+  const { inheritanceResolutions, crossLayerReferences } = composeInheritance(
+    preComposed, maxInheritDepth, path => {
+      const pre = mergeNodesForPath(path, layers, retainOpinions);
+      rememberOwn(pre, pre);
+      return pre;
+    },
+  );
 
   // Resolve child aliases from the actual merged fields, including masks.
   // Walking raw templates again would bypass maxInheritDepth.
@@ -211,111 +201,6 @@ function mergeNodesForPath(path: string, layers: IfcxLayer[], retainOpinions: bo
   }
 
   return result;
-}
-
-/**
- * Resolve inheritance for a pre-composed node.
- */
-function resolveInheritance(
-  path: string,
-  pre: PreComposedNode,
-  allNodes: Map<string, PreComposedNode>,
-  resolved: Set<string>,
-  visiting: Set<string>,
-  maxDepth: number,
-  depth = 0
-): { resolutions: number; crossLayer: number } {
-  if (resolved.has(path)) {
-    return { resolutions: 0, crossLayer: 0 };
-  }
-
-  if (visiting.has(path)) {
-    // Circular inheritance - skip
-    console.warn(`Circular inheritance detected at path: ${path}`);
-    return { resolutions: 0, crossLayer: 0 };
-  }
-
-  if (depth > maxDepth) {
-    console.warn(`Max inheritance depth exceeded at path: ${path}`);
-    return { resolutions: 0, crossLayer: 0 };
-  }
-
-  visiting.add(path);
-
-  let resolutions = 0;
-  let crossLayer = 0;
-
-  // Own (occurrence-level) attributes/children always outrank anything
-  // inherited, regardless of inherit order. Snapshot the keys that were
-  // present *before* any inherit is resolved so the loop below can tell
-  // "own opinion" apart from "value left behind by an earlier inherit in
-  // this same loop" -- see the last-listed-wins note below.
-  const ownAttributeKeys = new Set(Object.keys(pre.attributes));
-  const ownChildKeys = new Set(Object.keys(pre.children));
-
-  // Resolve each inherit reference. Composition is USD-style: when a node
-  // has multiple simultaneous `inherits` keys with a conflicting attribute,
-  // the LAST-listed inherit wins (matches composition.ts's composeNode and
-  // the buildingSMART reference composer, AddDataFromPreComposition in
-  // IFC5-development/src/ifcx-core/composition/compose.ts, which applies
-  // `Object.values(input.inherits).forEach(...)` with plain `Map.set`
-  // overwrites). Own attributes/children (captured above) still always
-  // beat any inherited value.
-  for (const [, inheritPath] of Object.entries(pre.inherits)) {
-    if (!inheritPath) continue;
-
-    const inherited = allNodes.get(inheritPath);
-    if (!inherited) continue;
-
-    // Check if cross-layer reference
-    const inheritedLayers = inherited.definedInLayers;
-    const hasCommonLayer = [...pre.definedInLayers].some((l) =>
-      inheritedLayers.has(l)
-    );
-    if (!hasCommonLayer) {
-      crossLayer++;
-    }
-
-    // Recursively resolve inheritance of the inherited node first
-    const subResult = resolveInheritance(
-      inheritPath,
-      inherited,
-      allNodes,
-      resolved,
-      visiting,
-      maxDepth,
-      depth + 1
-    );
-    resolutions += subResult.resolutions;
-    crossLayer += subResult.crossLayer;
-
-    // Merge inherited data. Own opinions always win; among conflicting
-    // inherits, later-listed overwrites earlier-listed (see comment above
-    // the loop).
-    for (const [key, value] of Object.entries(inherited.attributes)) {
-      if (!ownAttributeKeys.has(key)) {
-        pre.attributes[key] = value;
-        // Track source from inherited node
-        const inheritedSource = inherited.attributeSources.get(key);
-        if (inheritedSource) {
-          pre.attributeSources.set(key, inheritedSource);
-        }
-      }
-    }
-
-    for (const [key, value] of Object.entries(inherited.children)) {
-      if (!ownChildKeys.has(key)) {
-        pre.children[key] = value;
-      }
-    }
-
-    resolutions++;
-  }
-
-  visiting.delete(path);
-  resolved.add(path);
-
-  return { resolutions, crossLayer };
 }
 
 /**

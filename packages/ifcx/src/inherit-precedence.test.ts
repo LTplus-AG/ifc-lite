@@ -258,3 +258,61 @@ it('#13344 oversized public alias lists fail explicitly without disabling direct
   assert.throws(() => pathIndex.getEntry('n24')?.hierarchicalPaths, /IFCX alias enumeration limit/);
   assert.equal(pathIndex.resolvePath('n0' + '/b'.repeat(24)), 'n24');
 });
+
+it('#13344 inherited type aliases agree with the final path index in both template orders', () => {
+  const root = { path: 'root', inherits: { first: 'intermediate' } };
+  const intermediate = { path: 'intermediate', inherits: { second: 'source' } };
+  const source = { path: 'source', children: { T: 'type' } };
+  for (const rootFirst of [true, false]) {
+    const stack = createLayerStack();
+    stack.addLayer(makeFile([
+      ...(rootFirst ? [root, intermediate, source] : [intermediate, source, root]),
+      { path: 'type', attributes: { 'test::value': 42 } },
+      { path: 'item', inherits: { blockType: 'root/T' } },
+      { path: 'consumer', inherits: { via: 'item' } },
+    ]), new ArrayBuffer(0), 'type alias');
+    for (const maxInheritDepth of [0, 1]) {
+      const { composed, pathIndex } = composeFederated(stack, { maxInheritDepth });
+      const target = pathIndex.resolvePath('root/T');
+      assert.equal(target, rootFirst && maxInheritDepth === 0 ? null : 'type');
+      const item = composed.get('item')!;
+      assert.equal(item.inherits?.blockType, target ?? 'root/T');
+      assert.equal(item.attributes.get('test::value'), target ? 42 : undefined);
+      assert.equal(composed.get('consumer')?.attributes.get('test::value'), target ? 42 : undefined);
+    }
+  }
+});
+
+it('#13344 oscillating inherited aliases stop with an explicit diagnostic', () => {
+  const stack = createLayerStack();
+  stack.addLayer(makeFile([
+    { path: 'root', inherits: { base: 'base', alias: 'root/T' } },
+    { path: 'base', children: { T: 'a' } },
+    { path: 'a', children: { T: 'b' } },
+    { path: 'b', children: { T: 'a' } },
+  ]), new ArrayBuffer(0), 'oscillating');
+  assert.throws(() => composeFederated(stack), /inheritance alias reconciliation limit/);
+});
+
+it('#13344 rechecking an alias drops the superseded type and its inherited fields', () => {
+  const stack = createLayerStack();
+  stack.addLayer(makeFile([
+    { path: 'intermediate', inherits: { source: 'source' } },
+    { path: 'source', children: { T: 'strong' } },
+    { path: 'root', inherits: { base: 'base', override: 'intermediate' } },
+    { path: 'base', children: { T: 'weak' } },
+    { path: 'weak', attributes: { obsolete: true }, children: { stale: 'detail' } },
+    { path: 'detail' },
+    { path: 'strong', attributes: { current: true } },
+    { path: 'item', inherits: { blockType: 'root/T' } },
+  ]), new ArrayBuffer(0), 'retarget');
+  const { composed, pathIndex, stats } = composeFederated(stack, { maxInheritDepth: 0 });
+  const item = composed.get('item')!;
+  assert.equal(pathIndex.resolvePath('root/T'), 'strong');
+  assert.equal(item.inherits?.blockType, 'strong');
+  assert.equal(item.attributes.get('current'), true);
+  assert.equal(item.attributes.has('obsolete'), false);
+  assert.equal(item.attributeSources.has('obsolete'), false);
+  assert.equal(item.children.has('stale'), false);
+  assert.equal(stats.inheritanceResolutions, 4);
+});

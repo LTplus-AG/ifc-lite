@@ -1,5 +1,28 @@
 # @ifc-lite/georef-check
 
+## 0.4.0
+
+### Minor Changes
+
+- [#12592](https://github.com/LTplus-AG/ifc-lite/pull/12592) [`ced5aa8`](https://github.com/LTplus-AG/ifc-lite/commit/ced5aa8e690343194a68f43ced842bf352452813) Thanks [@petruconduraru](https://github.com/petruconduraru)! - A plan on a drawing sheet now prints its north arrow turned to the model's IfcGeometricRepresentationContext TrueNorth, in the on-screen preview and in the exported SVG/PDF alike (AC20-FZK-Haus, TrueNorth (0.766, 0.643), prints 50 degrees clockwise instead of 0). A model without TrueNorth still prints 0, sections and elevations keep the stored arrow, and manual rotations are kept. To set an explicit zero with `drawing.replaceSheet`, set `rotationManual: true`. The automatic arrow uses the heading captured when the plan was generated. `northArrowRotationFromTrueNorth` and `resolveNorthArrow` are new in `@ifc-lite/drawing-2d`, `readModelTrueNorth` in `@ifc-lite/georef-check`, and `NorthArrowConfig` gains an optional `rotationManual`.
+  
+  The sheet's title block now states the project, the date and the drawing without the user typing them ([#12572](https://github.com/LTplus-AG/ifc-lite/issues/12572)): Project is the IfcProject name (else LongName), Date is today, and Drawing Title names the storey of a plan (Erdgeschoss; "Floor Plan" when no storey is found) and reads "Section" on any other cut. The preview, editor and exported SVG/PDF use the same Project, Date and Drawing Title values. An empty project name prints as blank. `TitleBlockField` gains an optional `manual` flag to preserve edits to auto-filled fields. Existing text in an auto-filled field also counts as typed. When the drawing is clamped to fit, the preview and export show the placed scale ratio while the editor can still show the entered scale. Auto values follow the drawing, so switching from a plan to a section re-titles an auto Drawing Title. A saved sheet whose Drawing Title still holds the old untouched default "Section" is upgraded to the auto title when restored; any other text in that field is kept. A plan is titled from the visible models' storeys only.
+  
+  Restoring an older sheet preserves blank editable auto-filled fields because the saved data cannot tell whether they were deliberately cleared. New sheets still fill Project and Date automatically.
+
+### Patch Changes
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+
+- [#13009](https://github.com/LTplus-AG/ifc-lite/pull/13009) [`91f2417`](https://github.com/LTplus-AG/ifc-lite/commit/91f2417a3776dd8efc4b2341c818a9b28b3837c9) Thanks [@louistrue](https://github.com/louistrue)! - Export tree-shakeable `forEachTypeId` and `sampleTypeIds` helpers from `@ifc-lite/parser`, and use them with `CompactEntityIndex.getByteRange` when reading authored coordinates for georeference checks without materializing multi-million-entry buckets.
+- Updated dependencies [[`1d9dc10`](https://github.com/LTplus-AG/ifc-lite/commit/1d9dc10fef74039f2b496a920b94f45868e4799f), [`c217db8`](https://github.com/LTplus-AG/ifc-lite/commit/c217db88fc8b04ec8626b96fe2e7e462d371d434), [`72ee082`](https://github.com/LTplus-AG/ifc-lite/commit/72ee0821d9909fa3f9bbe601bb714674601de0cd), [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1), [`64e223b`](https://github.com/LTplus-AG/ifc-lite/commit/64e223b12ee4742c770c2db24cd2e9223f4868a8), [`91f2417`](https://github.com/LTplus-AG/ifc-lite/commit/91f2417a3776dd8efc4b2341c818a9b28b3837c9), [`0604175`](https://github.com/LTplus-AG/ifc-lite/commit/0604175a04ff712ec7382f8475ee85083c11764b), [`3a012c8`](https://github.com/LTplus-AG/ifc-lite/commit/3a012c88221ae6c47c01845aaa51bd0cfd60f432), [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7), [`a44716c`](https://github.com/LTplus-AG/ifc-lite/commit/a44716c3ec0aed90b2dec4f60728578a865add10), [`2a19b85`](https://github.com/LTplus-AG/ifc-lite/commit/2a19b85b871efddf36aace666d41e2a5af37477d), [`934389b`](https://github.com/LTplus-AG/ifc-lite/commit/934389b13777ada41bd2a980d5991c710dd88ac8)]:
+  - @ifc-lite/parser@11.5.0
+
 ## 0.3.1
 
 ### Patch Changes

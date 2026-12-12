@@ -1,5 +1,56 @@
 # @ifc-lite/mutations
 
+## 5.0.0
+
+### Major Changes
+
+- [#12518](https://github.com/LTplus-AG/ifc-lite/pull/12518) [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4) Thanks [@petruconduraru](https://github.com/petruconduraru)! - A door or window type's `IfcDoorLiningProperties`, `IfcDoorPanelProperties`,
+  `IfcWindowLiningProperties` and `IfcWindowPanelProperties` now read as property
+  sets in the property readers (`extractTypePropertiesOnDemand`,
+  `extractTypeEntityOwnProperties`), named by their `Name`, as the IDS bridge
+  already read them. The new `readPredefinedPropertySet` export is the one reader
+  both use. Such a set carries `predefined: true` and is read-only: the viewer
+  shows it without an editor, and `MutablePropertyView` (so the SDK's
+  `mutate.setProperty` / `deleteProperty` too) refuses an edit, delete or
+  re-creation of it with an error, because the export would otherwise write the
+  edit as a second `IfcPropertySet` of the same name beside the unchanged record.
+  Only sets on types are read; an occurrence's own lining set, assigned through
+  `IfcRelDefinesByProperties`, is not.
+  
+  A named predefined record whose every attribute is unset reads as no set, like
+  an empty `IfcPropertySet`, yet it is refused the same way: the new
+  `extractPredefinedPropertySetNames` in `@ifc-lite/parser` names it for
+  `MutablePropertyView.setPredefinedSetNames`, which the SDK and the viewer wire
+  up.
+  
+  Breaking (`@ifc-lite/mutations`, `@ifc-lite/sdk`): `setProperty`,
+  `deleteProperty`, `deletePropertySet` and `createPropertySet` (and the SDK's
+  `mutate.setProperty` / `deleteProperty`) now throw on predefined lining and
+  panel sets where they used to record an edit that exported as a second,
+  same-named `IfcPropertySet`.
+
+### Minor Changes
+
+- [#12585](https://github.com/LTplus-AG/ifc-lite/pull/12585) [`64e223b`](https://github.com/LTplus-AG/ifc-lite/commit/64e223b12ee4742c770c2db24cd2e9223f4868a8) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Keep an edited `IfcPropertyEnumeratedValue` an enumerated value on export, with its `EnumerationReference`, when its source enumeration holds string members and the new value is one of the enumeration's values (or joins several unambiguously), in both the TypeScript exporter and the Rust mutation-log writer. A non-string enumeration or a value outside the enumeration is still written as a single value. Only the enumeration as the source wrote it is trusted: when the same session edited that enumeration's `EnumerationValues` (or retyped or deleted it), the value is written as a single value. A member the session retyped or deleted itself is likewise written as a single value, and a value longer than 4096 characters is written as a single value rather than split. An enumeration of `IfcDescriptiveMeasure`, `IfcDate`, `IfcDateTime`, `IfcTime` or `IfcDuration` members is carried like one of labels. A string two members spell with different wrappers (`IfcLabel('ON')` and `IfcText('ON')`) is written as a single value, and a value naming any other member of that enumeration still keeps it. `MutablePropertyView.createPropertySet`, `setProperty`, and `applyMutationsBatch` now preserve optional `dataType` declarations on `CREATE_PROPERTY`, `UPDATE_PROPERTY`, and `CREATE_PROPERTY_SET` mutations so both writers agree on explicit `dataType` overrides. A property member the session renamed (its `Name`, by name or by position) is exported under its new name: an edit under its old name is a separate property and no longer replaces it, and an edit under its new name keeps its enumeration. When a renamed member and an edited property share a name, each keeps its own source unit. A regenerated set lists its rows by member, each read as the export writes it: a member the session deleted leaves it, one it named or renamed keeps its row under its new name, one it attached through `HasProperties` (an existing or a created property) stays in it, and an edited member keeps its edited class, value type and unit. A member left with no Name is no property and leaves the set. A renamed member with another edit the writer cannot spell keeps its new name in the set, so the export fails where it writes that member instead of silently leaving it out. The Rust writer now refuses an unwritable edit of a regenerated set's membership, as the TypeScript exporter does. `@ifc-lite/parser` now exports `extractPsetMemberRows`, which reads the rows of property records the caller already holds, and `ComplexPropertyBudget` so callers rebuilding property-set rows across multiple edited hosts can share one model-scoped budget. An `UPDATE_PROPERTY` mutation now records `oldDataType`, so undoing an edit restores the explicit `dataType` it replaced, in the viewer and in MCP `mutation_undo`. `MutablePropertyView.getBasePropertiesForEntity` is now public.
+
+- [#12931](https://github.com/LTplus-AG/ifc-lite/pull/12931) [`3d09589`](https://github.com/LTplus-AG/ifc-lite/commit/3d09589346142e95cd25ae8d6a4e25188602c858) Thanks [@louistrue](https://github.com/louistrue)! - Add `preserveSource` (`boolean | 'prefer'`) to STEP export options. Whole-file saves to the loaded schema keep the original STEP bytes when there are no edits. A single edit to a privately owned `IfcPropertySingleValue` can keep the original property, set and relationship IDs and change only the `FILE_NAME` timestamp and `NominalValue`. The CLI uses this behavior for unfiltered IFC export, same-schema conversion and eligible property edits. In the viewer, whole-model STEP exports to the source schema use `preserveSource: 'prefer'` (keeping source bytes when eligible and preserving fallback `description`/`application` headers on any regular-writer fallback) and skip schedule splicing when `applyMutations` is `false`.
+
+### Patch Changes
+
+- [#13237](https://github.com/LTplus-AG/ifc-lite/pull/13237) [`1634098`](https://github.com/LTplus-AG/ifc-lite/commit/1634098595b550d37751a0a7f3c4395edc444f28) Thanks [@louistrue](https://github.com/louistrue)! - Extract property and quantity overlay read/write helpers from `MutablePropertyView` into dedicated `property-overlay-ops` and `quantity-overlay-ops` modules with no public API change.
+
+- [#13240](https://github.com/LTplus-AG/ifc-lite/pull/13240) [`3443736`](https://github.com/LTplus-AG/ifc-lite/commit/3443736ac53f3d8210c0368a3396d1202f06f035) Thanks [@louistrue](https://github.com/louistrue)! - Extract entity-level overlay lifecycle helpers from `MutablePropertyView` into `entity-overlay-ops`, bringing `mutable-property-view.ts` under the 400-line module limit with no public API change.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+- Updated dependencies [[`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1), [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7), [`a44716c`](https://github.com/LTplus-AG/ifc-lite/commit/a44716c3ec0aed90b2dec4f60728578a865add10)]:
+  - @ifc-lite/data@7.2.1
+  - @ifc-lite/regex-guard@0.3.1
+
 ## 4.2.3
 
 ### Patch Changes

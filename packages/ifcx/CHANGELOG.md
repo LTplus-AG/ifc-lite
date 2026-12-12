@@ -1,5 +1,22 @@
 # @ifc-lite/ifcx
 
+## 4.9.0
+
+### Minor Changes
+
+- [#13219](https://github.com/LTplus-AG/ifc-lite/pull/13219) [`5d0dac3`](https://github.com/LTplus-AG/ifc-lite/commit/5d0dac3c6fb74b97c873fe82a1ef522e1c61d040) Thanks [@louistrue](https://github.com/louistrue)! - Allow IFCX parsing and overlay composition to evaluate stale parametric geometry through an injected evaluator. Add a browser worker adapter for the IFCX parameter slice.
+
+### Patch Changes
+
+- [#13269](https://github.com/LTplus-AG/ifc-lite/pull/13269) [`1d9dc10`](https://github.com/LTplus-AG/ifc-lite/commit/1d9dc10fef74039f2b496a920b94f45868e4799f) Thanks [@louistrue](https://github.com/louistrue)! - Replace untyped `any` annotations with structural and ambient types across `server-client`, `export`, and `parser`, document an intentional catch swallow in `sdk`, and remove unused imports/locals across the touched packages.
+
+- [#13188](https://github.com/LTplus-AG/ifc-lite/pull/13188) [`08ca21d`](https://github.com/LTplus-AG/ifc-lite/commit/08ca21d119cb93d26516d854367f03f339f8ce04) Thanks [@louistrue](https://github.com/louistrue)! - Prepare the internal IFCX evaluator seam and detect stale parametric bake stamps using the composed inputs hash.
+- Updated dependencies [[`1634098`](https://github.com/LTplus-AG/ifc-lite/commit/1634098595b550d37751a0a7f3c4395edc444f28), [`3443736`](https://github.com/LTplus-AG/ifc-lite/commit/3443736ac53f3d8210c0368a3396d1202f06f035), [`f15d032`](https://github.com/LTplus-AG/ifc-lite/commit/f15d032ac96f06992497f6b361284d901415804b), [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4), [`6471664`](https://github.com/LTplus-AG/ifc-lite/commit/6471664175db76e0f006123be8a2f660d28cd2aa), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1), [`64e223b`](https://github.com/LTplus-AG/ifc-lite/commit/64e223b12ee4742c770c2db24cd2e9223f4868a8), [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7), [`a44716c`](https://github.com/LTplus-AG/ifc-lite/commit/a44716c3ec0aed90b2dec4f60728578a865add10), [`3d09589`](https://github.com/LTplus-AG/ifc-lite/commit/3d09589346142e95cd25ae8d6a4e25188602c858)]:
+  - @ifc-lite/mutations@5.0.0
+  - @ifc-lite/pointcloud@0.16.1
+  - @ifc-lite/data@7.2.1
+  - @ifc-lite/encoding@2.5.1
+
 ## 4.8.1
 
 ### Patch Changes

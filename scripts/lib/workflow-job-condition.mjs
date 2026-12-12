@@ -309,23 +309,22 @@ export function ordinaryPrControl(name, value, steps = []) {
   return Object.hasOwn(controls, name) && controls[name] === expression;
 }
 
-// Assume normal same-repo review and opt-in labels for dedicated checks.
+// Assume normal same-repo review. Opt-in terms belong to individual jobs.
 const laneControls = new Set([
   'always()', 'success()', '!cancelled()', "!contains(needs.*.result, 'cancelled')",
   'github.event.pull_request.draft != true', 'github.event.pull_request.draft == false',
-  'github.event.pull_request.head.repo.full_name == github.repository', "vars.CLAUDE_REVIEW_ENABLED == 'true'",
+  'github.event.pull_request.head.repo.full_name == github.repository',
   "github.event.action != 'labeled'",
   "github.event.pull_request.head.ref != 'changeset-release/main'",
   "!inputs.bisect_sha", 'inputs.diagnostic_6516 != true',
   "!contains(github.event.pull_request.labels.*.name, 'revert-oracle-exempt')",
-  "vars.CI_PR_VIEWER_SELECT == 'shadow'", "vars.CI_PR_E2E_SELECT == 'shadow'",
   "!" + head.replaceAll('github.head_ref', 'github.event.pull_request.head.ref'),
   `!(${head} && github.event.pull_request.user.login == 'mergify[bot]')`,
 ]);
 
 // Compile once per job. CI coverage supplies one input at a time, whereas
 // the local mirror tests the entire diff against each named filter.
-export function pathPredicate(expression, filters, outputs, exclusions, steps, label) {
+export function pathPredicate(expression, filters, outputs, exclusions, steps, optIn) {
   function compile(raw) {
     const text = ungroup(raw);
     for (const operator of ['||', '&&']) {
@@ -337,7 +336,7 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps, l
         : match => tests.every(test => test(match));
     }
     const result = text.match(/^needs\s*\.\s*[\w-]+\s*\.\s*result\s*(==|!=)\s*'([^']+)'$/i);
-    if (laneControls.has(text) || (label && text === `contains(github.event.pull_request.labels.*.name, '${label}')`)) return () => true;
+    if (laneControls.has(text) || text === optIn) return () => true;
     // Coverage must hold when prerequisites succeed, even under always().
     if (result) return () => (result[2].toLowerCase() === 'success') === (result[1] === '==');
     const constant = armValue(text, outputs) ?? booleanOnPR(text);

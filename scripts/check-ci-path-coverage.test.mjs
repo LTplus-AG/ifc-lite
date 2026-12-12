@@ -1086,11 +1086,14 @@ test('#13321 paths must reach prerequisites and survive negative filters', () =>
   const src = ['src/covered/thing.ts'];
   assert.equal(ciJobSkipReason(excluded, 'gated', src), null);
   assert.ok(ciJobSkipReason(excluded, 'gated', [...src, 'docs/x.md']));
-  for (const name of ['ci:benchmark', 'ci:native-adapter']) {
-    const label = `contains(github.event.pull_request.labels.*.name, '${name}')`;
-    checkWorkflow(base.replace(front, label), 1);
-    checkWorkflow(base.replace(front, front + ' && ' + label), 1);
-    checkWorkflow(base.replace(front, front + ' || ' + label), 0);
+  for (const control of [
+    "vars.CLAUDE_REVIEW_ENABLED == 'true'", "vars.CI_PR_VIEWER_SELECT == 'shadow'", "vars.CI_PR_E2E_SELECT == 'shadow'",
+    "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')",
+    "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')",
+  ]) {
+    checkWorkflow(base.replace(front, control), 1);
+    checkWorkflow(base.replace(front, front + ' && ' + control), 1);
+    checkWorkflow(base.replace(front, front + ' || ' + control), 0);
   }
   const noop = base.replace("noop: 'false'", `noop: "\${{ steps.noop.outputs.noop || 'false' }}"`)
     .replace(front, front + " && needs.changes.outputs.noop != 'true'");

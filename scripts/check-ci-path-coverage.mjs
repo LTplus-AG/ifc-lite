@@ -157,10 +157,13 @@ try {
   process.exit(1);
 }
 
-// Only these dedicated jobs audit paths under an explicit label.
+// Check dedicated jobs in their enabled configuration. Ordinary jobs get no opt-in assumptions.
 function optIn(site) {
-  if (['benchmark.yml:benchmark', 'xmatch-fixture.yml:content-matching-fixture'].includes(site)) return 'ci:benchmark';
-  if (/^geometry-platform\.yml:na-(native|emscripten|wasm|viewer|browser|cli-parity)$/.test(site)) return 'ci:native-adapter';
+  if (site === 'claude-review.yml:review') return "vars.CLAUDE_REVIEW_ENABLED == 'true'";
+  if (site === 'test.yml:viewer-tests-selected') return "vars.CI_PR_VIEWER_SELECT == 'shadow'";
+  if (site === 'test.yml:viewer-e2e-selected') return "vars.CI_PR_E2E_SELECT == 'shadow'";
+  if (['benchmark.yml:benchmark', 'xmatch-fixture.yml:content-matching-fixture'].includes(site)) return "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')";
+  if (/^geometry-platform\.yml:na-(native|emscripten|wasm|viewer|browser|cli-parity)$/.test(site)) return "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')";
 }
 
 let workflowFiles;
@@ -204,8 +207,7 @@ for (const file of workflowFiles) {
     ({ triggersOnPr, paths: prPaths, pathsIgnore } = parseWorkflowPrPaths(text));
     if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
     if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
-    jobs = splitJobs(text);
-    for (const job of jobs) job.optIn = optIn(`${file}:${job.id}`);
+    jobs = splitJobs(text).map(job => ({ ...job, optIn: optIn(`${file}:${job.id}`) }));
     const localFilters = rel === FILTER_WORKFLOW ? filters : new Map();
     const hits = new Map();
     const matches = (path, name) => {
@@ -520,5 +522,5 @@ if (failures.length > 0) {
 console.log(
   `✅ check-ci-path-coverage: ${gates.size} gate(s) across ${jobCount} PR-triggered job(s); ` +
     `${totalInputs} derived input path(s), all inside their own trigger ` +
-    `(${allow.length} reasoned exemption(s), dedicated benchmark and native jobs checked with their opt-in labels).`,
+    `(${allow.length} reasoned exemption(s), dedicated benchmark, native, review and selection jobs checked when enabled).`,
 );

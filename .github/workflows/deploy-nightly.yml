@@ -78,8 +78,15 @@ jobs:
       # the real hazard: a truncated history makes `--is-ancestor` return a
       # WRONG answer rather than an error, and at ~41 commits/day the depth
       # you would need is unbounded.
+      # Reserve three minutes for diagnostics and the scheduled issue report.
+      # Each step has a new shell, so share an absolute deadline (#13326).
+      - name: Set deployment deadline
+        id: budget
+        run: echo "DEPLOY_DEADLINE=$(( $(date +%s) + 27 * 60 ))" >> "$GITHUB_ENV"
+
       - name: Advance production
         id: advance
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           # Contents + Workflows write, scoped to this repository. GITHUB_TOKEN
@@ -422,11 +429,12 @@ jobs:
           declare -A missing_polls=()
           declare -A triggered=()
           trigger_production_build() {
-            local project="$1" body resp code
+            local project="$1" body resp code timeout
             body="$(jq -cn --arg p "$project" --arg sha "$SHA" --argjson repo "${REPO_ID:-0}" \
               '{name: $p, project: $p, target: "production",
                 gitSource: {type: "github", repoId: $repo, ref: "production", sha: $sha}}')"
-            resp="$(curl -sS --max-time 20 -w '\n%{http_code}' -X POST \
+            timeout="$(request_budget 20)" || return 0
+            resp="$(curl -sS --max-time "$timeout" -w '\n%{http_code}' -X POST \
               -H "Authorization: Bearer $VERCEL_TOKEN" -H 'Content-Type: application/json' \
               "https://api.vercel.com/v13/deployments?teamId=$TEAM_ID&forceNew=1&skipAutoDetectionConfirmation=1" \
               -d "$body" 2>/dev/null || true)"
@@ -437,19 +445,27 @@ jobs:
               echo "::warning::$project: Vercel created no production deployment for $SHA and creating one via the API failed (HTTP ${code:-000}): $(printf '%s' "$resp" | sed '$d' | jq -r '.error.message // .' 2>/dev/null | head -c 300)"
             fi
           }
-          # Bounded by WALL CLOCK, not only by polls (#4917 review): three
-          # serial API calls per poll can each take up to --max-time, so a poll
-          # count alone could outrun the 30-min job timeout and lose the final
-          # diagnostic. Leave five minutes for other steps and final API calls.
-          deadline=$((SECONDS + 25 * 60))
-          while (( SECONDS < deadline )); do
+          # A slow advance shortens verification. Even the last poll can make
+          # three serial GETs and three recovery POSTs, so cap each separately.
+          deadline=$(( $(date +%s) + 25 * 60 ))
+          if (( DEPLOY_DEADLINE < deadline )); then deadline=$DEPLOY_DEADLINE; fi
+          request_budget() {
+            local remaining=$((deadline - $(date +%s)))
+            (( remaining > 0 )) || return 1  # curl --max-time 0 is unlimited
+            echo "$((remaining < $1 ? remaining : $1))"
+          }
+          while (( $(date +%s) < deadline )); do
             still=""
             api_errors=""
             for project in $pending; do
               # `|| true` and `--max-time`: a DNS blip or a 502 HTML body must
               # retry, not abort the step under `set -e`. The single condition
               # this loop exists to absorb is the one it must survive.
-              resp="$(curl -sS --max-time 15 -w '\n%{http_code}' \
+              if ! timeout="$(request_budget 15)"; then
+                still="$still $project"
+                continue
+              fi
+              resp="$(curl -sS --max-time "$timeout" -w '\n%{http_code}' \
                 -H "Authorization: Bearer $VERCEL_TOKEN" \
                 "https://api.vercel.com/v6/deployments?app=$project&teamId=$TEAM_ID&sha=$SHA&target=production&limit=100" \
                 2>/dev/null || true)"
@@ -515,7 +531,7 @@ jobs:
             done
             pending="$(echo "$still" | xargs || true)"
             [ -z "$pending" ] && break
-            remaining=$((deadline - SECONDS))
+            remaining=$((deadline - $(date +%s)))
             (( remaining > 0 )) || break
             sleep "$((remaining < 20 ? remaining : 20))"
           done
@@ -525,7 +541,7 @@ jobs:
               echo "::error::Vercel API did not answer for:$api_errors"
               echo "::error::That is an API/token problem, not necessarily a deploy-config one."
             fi
-            echo "::error::Could not confirm READY within 25 minutes for $SHA on:$pending"
+            echo "::error::Verification deadline reached before confirming READY for $SHA on:$pending"
             echo "::error::Check the latest production builds on Vercel. Queued or running builds may still finish."
             echo "::error::If no build exists, check the API response above, Git integration, Production Branch,"
             echo "::error::Ignored Build Step and vercel.json git.deploymentEnabled."
@@ -551,7 +567,7 @@ jobs:
             printf 'The nightly workflow could not confirm all three production deployments at %s (job status: %s).\n\nRun: %s/%s/actions/runs/%s\n\n' \
               "$(date -u +%FT%TZ)" "${{ job.status }}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             cat <<'MESSAGE'
-          Check the failed step and the current `production` SHA first. The branch may already have advanced. Verification waits up to 25 minutes for all three Vercel projects to reach READY. Queued or running builds can finish later. Check each production deployment for that SHA before retrying.
+          Check the failed step and the current `production` SHA first. The branch may already have advanced. Verification waits up to 25 minutes for all three Vercel projects to reach READY. A slow branch update shortens that window. Queued or running builds can finish later. Check each production deployment for that SHA before retrying.
 
           Other possible causes:
 

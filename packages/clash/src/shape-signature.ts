@@ -55,19 +55,27 @@ export interface ShapeSignature {
  * invariant regardless of winding, so the pair of numbers degrades to an
  * area-only comparison rather than to noise.
  *
- * O(triangles), and computed at most once per element (see `signatureOf` in
+ * O(triangles), and computed at most once per occurrence (see `signatureOf` in
  * `duplicates.ts`), only for elements that already reached the exact-duplicate
  * gate — so a model with no coincident pairs pays nothing for it.
  */
-export function shapeSignature(el: ClashElement): ShapeSignature {
+export function shapeSignature(parts: readonly ClashElement[]): ShapeSignature {
+  // Open parts can contribute opposite signs in the common world frame.
+  // Take the magnitude only after integrating the whole occurrence (#13322).
+  const sum = { area: 0, volume: 0 };
+  for (const part of parts) accumulatePart(part, sum);
+  sum.volume = Math.abs(sum.volume);
+  return sum;
+}
+
+function accumulatePart(el: ClashElement, sum: ShapeSignature): void {
   const { positions, indices } = el;
   const m = el.transform;
   const vertexCount = Math.floor(positions.length / 3);
   const triangles = Math.floor(indices.length / 3);
   // Three world-space vertices, held flat to keep the loop allocation-free.
   const v = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-  let area = 0;
-  let volume = 0;
+  let { area, volume } = sum;
   for (let t = 0; t < triangles; t += 1) {
     let ok = true;
     for (let k = 0; k < 3; k += 1) {
@@ -110,7 +118,8 @@ export function shapeSignature(el: ClashElement): ShapeSignature {
       - v[1] * (v[3] * v[8] - v[5] * v[6])
       + v[2] * (v[3] * v[7] - v[4] * v[6])) / 6;
   }
-  return { area, volume: Math.abs(volume) };
+  sum.area = area;
+  sum.volume = volume;
 }
 
 /** Relative agreement, with 0 vs 0 counting as agreement (a flat sheet has no

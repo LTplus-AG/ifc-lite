@@ -133,7 +133,6 @@
    532 packages/bcf/src/viewpoint.ts
    748 packages/bcf/src/writer.ts
    439 packages/clash/src/bcf-bridge.ts
-   433 packages/clash/src/duplicates.ts
    507 packages/cli/src/commands/ask.ts
    501 packages/cli/src/commands/query.ts
    573 packages/codegen/src/typescript-generator.ts

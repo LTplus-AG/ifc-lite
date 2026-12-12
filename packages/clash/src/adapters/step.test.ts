@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSyntheticDataStore, IfcParser } from '@ifc-lite/parser';
 import type { MeshData } from '@ifc-lite/geometry';
+import { findDuplicates } from '../duplicates.js';
 import { createClashEngine } from '../engine.js';
 import { clashReviewKey } from '../review.js';
 import { elementsFromStep } from './step.js';
@@ -815,6 +816,29 @@ describe('elementsFromStep - coalesces multiple meshes per entity (parity with e
  * occurrence to clash against its own host as a false positive.
  */
 describe('elementsFromStep - GPU-instanced occurrences of one expressId (#2865)', () => {
+  it('measures each placement independently in the duplicate fallback (#13322)', async () => {
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(STOREY_WITH_GEOMETRY_IFC).buffer);
+    const slab = solidBoxMesh(2, 10);
+    const exact = solidBoxMesh(3, 10, '3:inst:0:0');
+    const distant = solidBoxMesh(3, 30, '3:inst:0:64');
+    const partial = solidBoxMesh(3, 10, '3:inst:1:0');
+    partial.indices = partial.indices.slice(0, 12); // top and bottom retain the same bounds
+    const scan = (...meshes: MeshData[]) => {
+      const { elements, exclusions } = elementsFromStep({ store, meshes: [slab, ...meshes], modelId: 'm' });
+      return findDuplicates(elements, { exclusions }).clashes.map(({ id, severity }) => ({ id, severity }));
+    };
+
+    const baseline = scan(exact);
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+    expect(scan(exact, distant)).toEqual(baseline);
+    const incomplete = scan(partial);
+    expect(incomplete).toMatchObject([{ severity: 'minor' }]);
+    // Neither cache order may change a severity or emit a sibling self-pair.
+    const expected = [...baseline, ...incomplete];
+    expect(scan(exact, partial)).toEqual(expected);
+    expect(scan(partial, exact)).toEqual(expected);
+  });
+
   it('mints a DIFFERENT key per occurrence, so review status cannot collapse across them', async () => {
     const store = await new IfcParser().parseColumnar(
       new TextEncoder().encode(FEDERATED_IFC).buffer as ArrayBuffer,

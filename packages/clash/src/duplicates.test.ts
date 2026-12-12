@@ -912,6 +912,25 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
   const filler = (): ClashElement[] =>
     Array.from({ length: 20 }, (_, i) => boxOf(`f${i}`, [i + 20, 0, 0], [0.1, 0.1, 0.1], 6));
 
+  it('integrates signed volume across translated three-face parts before taking its magnitude (#13322)', () => {
+    const whole = box('whole', [10.5, 0.5, 0.5], 0.5, 12);
+    const copy = box('split', [10.5, 0.5, 0.5], 0.5, 12);
+    // +X, -Y and -Z contribute 11/3. The remaining faces contribute -8/3.
+    // Store the second part in its own local frame, as a package caller can.
+    const first = (i: number) => [1, 2, 4].includes(Math.floor(i / 6));
+    const a = { ...copy, indices: copy.indices.filter((_, i) => first(i)) };
+    const b = {
+      ...copy,
+      positions: copy.positions.map((v, i) => i % 3 === 0 ? v - 10 : v),
+      transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1],
+      indices: copy.indices.filter((_, i) => !first(i)),
+    };
+    const baseline = findDuplicates([whole, copy]).clashes;
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+    expect(findDuplicates([whole, a, b]).clashes).toEqual(baseline);
+    expect(findDuplicates([whole, b, a]).clashes).toEqual(baseline);
+  });
+
   it('labels an exact duplicate major even when a mismatched submesh pair is swept first', () => {
     // Element A = a box part + a cylinder part in the same bounds (areas differ
     // by 22%); A' is an exact copy. The array interleaves the copies so the

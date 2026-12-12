@@ -193,42 +193,25 @@ export function findDuplicates(elements: ClashElement[], options: DuplicateOptio
   /** clash id → index into `clashes`, for the cross-part dedup + upgrade below. */
   const seen = new Map<string, number>();
 
-  // Shape signatures are only needed for pairs that already coincide within
-  // `exactTolerance`, and each element's is O(its triangles). Compute them
-  // lazily and keep them, so a model with no coincident pairs never touches a
-  // vertex and a duplicated element is measured once however many partners it
-  // has.
-  //
-  // The signature is aggregated over ALL the meshes one element emitted (one
-  // per material / CSG part, sharing `(model, ref)`): area and volume both sum
-  // over parts. The exact-duplicate label is a statement about the ELEMENT
-  // pair, and the several cross-part pairs of one element pair collapse to a
-  // single clash id below — so comparing per-part signatures would let
-  // whichever part pairing the sweep reached first decide the label. Summing
-  // per-part |volume|s counts any overlap between parts twice, but it does so
-  // identically on both copies, so the comparison is unaffected.
-  const partsOf = new Map<string, number[]>();
-  for (let i = 0; i < elements.length; i += 1) {
-    const k = `${elements[i].model} ${elements[i].ref}`;
-    const list = partsOf.get(k);
-    if (list) list.push(i);
-    else partsOf.set(k, [i]);
-  }
-  const signatures = new Map<string, ShapeSignature>();
-  const signatureOf = (i: number): ShapeSignature => {
-    const k = `${elements[i].model} ${elements[i].ref}`;
-    const cached = signatures.get(k);
-    if (cached) return cached;
-    let area = 0;
-    let volume = 0;
-    for (const part of partsOf.get(k) ?? [i]) {
-      const s = shapeSignature(elements[part]);
-      area += s.area;
-      volume += s.volume;
+  // A placement can have several material/CSG parts. Sibling placements
+  // share a selection ref but have distinct keys, so each needs its own
+  // signature. Keep self-exclusion at object granularity below (#13322).
+  type Occurrence = { parts: ClashElement[]; signature?: ShapeSignature };
+  const byOccurrence = new Map<string, Occurrence>();
+  const occurrences = elements.map(element => {
+    const key = JSON.stringify([element.model, element.ref, element.key]);
+    let occurrence = byOccurrence.get(key);
+    if (!occurrence) {
+      occurrence = { parts: [] };
+      byOccurrence.set(key, occurrence);
     }
-    const computed: ShapeSignature = { area, volume };
-    signatures.set(k, computed);
-    return computed;
+    occurrence.parts.push(element);
+    return occurrence;
+  });
+  // Only measure occurrences that reach the exact gate, once per scan.
+  const signatureOf = (i: number): ShapeSignature => {
+    const occurrence = occurrences[i];
+    return occurrence.signature ??= shapeSignature(occurrence.parts);
   };
 
   // A key repeated inside one model across *different* elements is a defect in
@@ -295,7 +278,7 @@ export function findDuplicates(elements: ClashElement[], options: DuplicateOptio
       // this id, and which pair arrives first is an artefact of the sweep
       // order. The label must not be: if a later pair shows the copies
       // actually coincide within `exactTolerance` (the shape term is already
-      // per-element), upgrade the recorded finding — and carry this pair's
+      // per-occurrence), upgrade the recorded finding — and carry this pair's
       // geometry, so the record describes the coincident parts rather than
       // the loose cross pairing that happened to be swept first.
       if (severity === 'major' && clashes[existing].severity === 'minor') {

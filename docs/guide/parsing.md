@@ -456,7 +456,10 @@ at once for `retryAfterMs` (default 30 seconds) and is retried after that.
 For typed parametric occurrences, the reader checks authored input ownership
 before comparing input hashes. A forbidden type override or conflicting inherited
 input produces an invalid diagnostic and keeps the stored geometry. The reader
-also checks v1 output markers, content digests and node paths. A changed definition
+also checks v1 output markers, content digests and node paths. Unlisted mesh
+children produce an `outputDigest` diagnostic. If two projects request different
+effective profiles for a shared occurrence, the reader reports `profileConflict`
+and retains its stored geometry without evaluation. A changed definition
 dependency reports stale. A changed effective profile triggers evaluation
 when an evaluator is available and reports stale otherwise. Non-type edges
 contribute to the stored input hash but cannot supply typed values for

@@ -14,15 +14,16 @@ const key = 'ifcxparam::value::org.example::block::n';
 const ref = 'ifcxparam::ref';
 const inputsHash = hash(JSON.stringify({ attributes: { [ref]: pin, [key]: 4 }, v: 'ifcx-param-inputs/1' }));
 const mesh = {
-  faceVertexIndices: [0, 1, 2],
   points: [
     [0, 0, 0],
     [1, 0, 0],
     [0, 1, 0],
   ],
+  faceVertexIndices: [0, 1, 2],
 };
 const attributes = { 'usd::usdgeom::mesh': mesh };
-const outputDigest = hash(JSON.stringify({ attributes, inherits: {} }));
+// Independent SHA-256 of canonical bytes. The mesh above deliberately puts points first.
+const outputDigest = 'sha256-d231d88fc35d459d520bd6ca7bf8dc6b748354b401038ff0759b367194ba084a';
 const path = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + outputDigest);
 const file = (data: IfcxNode[]) =>
   new TextEncoder().encode(
@@ -204,7 +205,7 @@ it('#13344 hashes composed template values without sending a partial evaluation'
 it('#13344 hashes the authored baked inheritance path even after federation resolves it', async () => {
   const s = sample();
   const inherits = { material: 'root/steel' };
-  const digest = hash(JSON.stringify({ attributes, inherits }));
+  const digest = hash(JSON.stringify({ attributes: { 'usd::usdgeom::mesh': { faceVertexIndices: mesh.faceVertexIndices, points: mesh.points } }, inherits }));
   const id = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + digest);
   Object.assign(s.body, { path: id, inherits });
   s.body.attributes['ifcxparam::baked'].outputDigest = digest;
@@ -216,4 +217,43 @@ it('#13344 hashes the authored baked inheritance path even after federation reso
   const result = await parseFederatedIfcx([{ name: 'base.ifcx', buffer }], s.options);
   assert.equal(result.meshes.length, 1);
   assert.deepEqual(s.diagnostics, []);
+});
+
+it('#13344 rejects unlisted baked and unmarked mesh edges without dropping readable geometry', async () => {
+  for (const marked of [false, true]) {
+    const s = sample();
+    const extra = structuredClone(s.body);
+    extra.path = 'extra';
+    extra.attributes['usd::usdgeom::mesh'].points[0][0] = 0.25;
+    if (!marked) Reflect.deleteProperty(extra.attributes, 'ifcxparam::baked');
+    s.nodes.push(extra);
+    s.occurrence.children = { Body: path, 'Body.extra': extra.path };
+    const result = await parseIfcx(file(s.nodes), s.options);
+    assert.equal(result.meshes.length, 2);
+    assert.deepEqual(s.diagnostics.map(d => d.code), ['outputDigest']);
+    assert.equal(s.calls(), 0);
+  }
+});
+
+it('#13344 resolves shared project profiles independently of project order and path depth', async () => {
+  for (const first of [true, false]) {
+    for (const clearance of [true, false]) {
+      const s = sample();
+      const other = {
+        path: 'other', children: { branch: 'branch' },
+        attributes: {
+          'bsi::ifc::class': { code: 'IfcProject' },
+          'ifcxparam::bakeProfile': { representations: clearance ? ['Body', 'Clearance'] : ['Body'] },
+        },
+      };
+      s.nodes.push({ path: 'branch', children: { shared: 'item' } });
+      if (first) s.nodes.unshift(other);
+      else s.nodes.push(other);
+      const buffer = file(s.nodes);
+      await parseIfcx(buffer, s.options);
+      await parseFederatedIfcx([{ name: 'shared.ifcx', buffer }], s.options);
+      assert.deepEqual(s.diagnostics.map(d => d.code), clearance ? ['profileConflict', 'profileConflict'] : []);
+      assert.equal(s.calls(), 0);
+    }
+  }
 });

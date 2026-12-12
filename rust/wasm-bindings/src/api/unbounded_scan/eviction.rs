@@ -14,7 +14,13 @@ impl UnboundedStreamScannerCore {
         let dirs = self.dir_slab.len() > 256 * 1024
             || self.m(M_DIR_SPANS).len() > 8_192 || self.v(V_DIR_PAIRS).len() > 16_384;
         let axes = self.m(M_AXES).len() > 16_384 || self.v(V_AXIS_QUADS).len() > 65_536;
-        let places = self.m(M_PLACEMENTS).len() > 16_384 || self.v(V_PLACE_PAIRS).len() > 65_536;
+        // A full pending set can retain 16,384 pairs at compaction. Allow
+        // another 16,384 fresh slots before rebuilding those pairs again.
+        // put_pair reuses duplicate IDs, so each slot costs exactly two u32s.
+        let pending = self.m(M_PENDING_PLACE).len();
+        self.promotions.peak_pending = self.promotions.peak_pending.max(pending);
+        let places = self.m(M_PLACEMENTS).len() > 16_384 + self.promotions.peak_pending
+            || self.v(V_PLACE_PAIRS).len() > 65_536;
         if !(points || dirs || axes || places) { return; }
 
         // Both lists are bounded by the 16,384 pending IDs. A forward reference
@@ -42,6 +48,7 @@ impl UnboundedStreamScannerCore {
         }
         if places {
             self.clear_local_placements();
+            self.promotions.peak_pending = keep.len();
             for (id, parent, axis) in keep {
                 self.store_placement(id, parent, axis);
             }

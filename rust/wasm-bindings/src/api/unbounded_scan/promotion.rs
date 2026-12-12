@@ -15,6 +15,9 @@ const MAX_PENDING: usize = 16_384;
 pub(super) struct Promotions {
     // Child counts follow the lifetime of the local placement table.
     children: FxHashMap<u32, u32>,
+    // Keep this allowance until compaction, even when a shared axis wakes
+    // the entire pending set and the next chunk still needs a recent child.
+    pub(super) peak_pending: usize,
     // (missing STEP id, placement id). Zero sorts ready work first, in ID
     // order. Each pending placement waits on just one dependency at a time.
     work: BTreeSet<(u32, u32)>,

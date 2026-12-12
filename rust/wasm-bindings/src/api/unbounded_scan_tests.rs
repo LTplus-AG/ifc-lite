@@ -42,6 +42,52 @@ fn one_root_per_push_only_visits_new_placements() {
     assert!((count as usize..=2 * count as usize).contains(&visits), "{visits} promotion visits");
 }
 
+// #13169: pending roots must leave space for new children, even after compaction.
+#[test]
+fn full_pending_table_does_not_rebuild_for_each_child() {
+    for force_eviction in [false, true] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let mut first = String::new();
+        let roots = 10u32..10 + 16_384;
+        for id in roots.clone() {
+            first.push_str(&format!("#{id}=IFCLOCALPLACEMENT($,#2);"));
+        }
+        if force_eviction {
+            for id in 30_000..30_000 + 16_385 {
+                first.push_str(&format!("#{id}=IFCLOCALPLACEMENT(#10,#2);"));
+            }
+        }
+        let pending = scanner.process_chunk_internal(first.as_bytes(), 0, false);
+        assert!(pending.col(COL_SHARED_PLACE_IDS).is_empty());
+        assert_eq!(pending.truncated_record_count, 0);
+        let mut offset = first.len() as u64;
+        // Trigger any eviction due to the first chunk before measuring new work.
+        let boundary = scanner.process_chunk_internal(b"", offset, false);
+        assert_eq!(boundary.truncated_record_count, 0);
+        assert_eq!(scanner.scratch_slot_counts().1, 16_384);
+        let initial = scanner.inner.promotion_visits;
+        for id in 20_000..20_032 {
+            let child = format!("#{id}=IFCLOCALPLACEMENT(#10,#2);");
+            let out = scanner.process_chunk_internal(child.as_bytes(), offset, false);
+            assert_eq!(out.truncated_record_count, 0);
+            assert!(out.col(COL_SHARED_PLACE_IDS).is_empty());
+            offset += child.len() as u64;
+        }
+        let visits = scanner.inner.promotion_visits - initial;
+        assert!(visits <= 64, "{visits} placement visits for 32 children");
+        let axis = b"#1=IFCCARTESIANPOINT((1.,2.,3.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);";
+        let ready = scanner.process_chunk_internal(axis, offset, false);
+        assert_eq!(ready.col(COL_SHARED_PLACE_IDS), roots.collect::<Vec<_>>());
+        assert_eq!(ready.truncated_record_count, 0);
+        // Resolving the roots must not immediately discard the most recent child.
+        let wall = b"#50000=IFCWALL('0123456789abcdefghijkl',$,'W',$,$,#20031,#99,$);";
+        let out = scanner.process_chunk_internal(wall, offset + axis.len() as u64, true);
+        assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[0]);
+        assert_eq!(out.prod_world_xyz, [2., 4., 6.]);
+        assert_eq!(out.truncated_record_count, 0);
+    }
+}
+
 #[test]
 fn pending_roots_only_retry_on_their_own_dependency() {
     let mut scanner = UnboundedStreamScanner::new(true);

@@ -157,12 +157,19 @@ impl UnboundedStreamScannerCore {
                 self.pending_truncated_count += 1;
                 continue;
             };
+            // Remove retry keys while the old axis is still available.
             self.forget_pending(id);
             self.forget_shared_inputs(id);
-            if self.insert_shared_placement(id, parent, mat) == 0
-                && self.record_omitted_shared_placement(id)
-            {
-                self.pending_truncated_count += 1;
+            if self.insert_shared_placement(id, parent, mat) == 0 {
+                if self.record_omitted_shared_placement(id) { self.pending_truncated_count += 1; }
+                continue;
+            }
+            self.maps[M_OMITTED_SHARED].remove(&id);
+            if self.m_get(M_PLACEMENTS, id).is_some() {
+                // Axis 0 cannot resolve, so lookups use the seeded matrix.
+                // Reuse the slot and detach the old parent's child count
+                // through the same path as a subsequent STEP redefinition.
+                self.store_placement(id, 0, 0);
             }
         }
     }

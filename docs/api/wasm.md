@@ -516,9 +516,12 @@ discards a known axis, point or direction required by a pending placement,
 after the summary cap do not reserve placement slots. Always call
 `scanner.free()` in a `finally` block.
 
-Each product appears once, in the chunk that completes its record. The
-scanner resolves `prodRepMapIds` using definitions available at the end of
-that chunk. A known direct body can legitimately have a zero hint. If a
+The `prodIds` column lists geometry jobs with a valid `Representation`
+reference. For example, an `IfcWall` with `$` for `Representation` still
+contributes to `entityCount` but has no product row. Each qualifying record
+emits one row in the chunk that completes it. The scanner resolves
+`prodRepMapIds` using definitions available at the end of that chunk.
+A known direct body can legitimately have a zero hint. If a
 missing shape, representation or item could change the selection, the
 scanner emits zero and counts that product in `truncatedRecordCount`.
 Later chunks do not replay the row. The count is an aggregate for the

@@ -16,6 +16,69 @@ const DIRECT_SHAPE: &str = "#97=IFCFACETEDBREP(#96);\
     #98=IFCSHAPEREPRESENTATION($,'Body','Brep',(#97));\
     #99=IFCPRODUCTDEFINITIONSHAPE($,$,(#98));";
 
+// #13169 r4897708230: the most recent definition wins in both directions.
+#[test]
+fn seed_supersedes_parsed_root_until_next_definition() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = format!(
+        "{DIRECT_SHAPE}#1=IFCCARTESIANPOINT((1.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);\
+         #10=IFCLOCALPLACEMENT($,#2);#30=IFCWALL($,$,$,$,$,#10,#99,$);"
+    );
+    let parsed = scanner.process_chunk_internal(first.as_bytes(), 0, false);
+    assert_eq!(parsed.prod_world_xyz, [1., 0., 0.]);
+    assert_eq!(parsed.col(COL_SHARED_PLACE_IDS), &[10]);
+
+    scanner.seed_shared_placements(&[10], &[0], &[1., 0., 0., 10., 0., 1., 0., 0., 0., 0., 1., 0.]);
+    let second = b"#31=IFCWALL($,$,$,$,$,#10,#99,$);";
+    let seeded = scanner.process_chunk_internal(second, first.len() as u64, false);
+    assert_eq!(seeded.prod_world_xyz, [10., 0., 0.]);
+    assert_eq!(seeded.col(COL_PROD_UNRESOLVED_PARENT), &[0]);
+    assert!(seeded.col(COL_SHARED_PLACE_IDS).is_empty());
+    assert_eq!(seeded.truncated_record_count, 0);
+
+    let third = b"#3=IFCCARTESIANPOINT((7.,0.,0.));#4=IFCAXIS2PLACEMENT3D(#3,$,$);\
+                  #10=IFCLOCALPLACEMENT($,#4);#32=IFCWALL($,$,$,$,$,#10,#99,$);";
+    let updated = scanner.process_chunk_internal(third, (first.len() + second.len()) as u64, true);
+    assert_eq!(updated.prod_world_xyz, [7., 0., 0.]);
+    assert_eq!(updated.col(COL_SHARED_PLACE_IDS), &[10]);
+    assert_eq!(updated.shared_place_mats[3], 7.);
+    assert_eq!(scanner.scratch_slot_counts().1, 1);
+}
+
+// #13169 r4897708230: a seeded root no longer contributes to its old
+// parent's two-child promotion threshold.
+#[test]
+fn seeding_a_parsed_child_detaches_it_from_its_old_parent() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let first = b"#1=IFCCARTESIANPOINT((1.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);\
+                  #10=IFCLOCALPLACEMENT(#9,#2);#11=IFCLOCALPLACEMENT(#10,#2);";
+    let parsed = scanner.process_chunk_internal(first, 0, false);
+    assert!(parsed.col(COL_SHARED_PLACE_IDS).is_empty());
+    scanner.seed_shared_placements(&[11], &[0], &[1., 0., 0., 10., 0., 1., 0., 0., 0., 0., 1., 0.]);
+    let next = b"#12=IFCLOCALPLACEMENT(#10,#2);";
+    let one = scanner.process_chunk_internal(next, first.len() as u64, false);
+    assert!(one.col(COL_SHARED_PLACE_IDS).is_empty());
+    let last = b"#13=IFCLOCALPLACEMENT(#10,#2);";
+    let two = scanner.process_chunk_internal(last, (first.len() + next.len()) as u64, true);
+    assert_eq!(two.col(COL_SHARED_PLACE_IDS), &[10]);
+}
+
+// #13169 r4897708319: both walls count as entities, but only a geometry
+// job with a valid Representation reference has a product row.
+#[test]
+fn product_rows_require_a_representation_reference() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    scanner.process_chunk_internal(DIRECT_SHAPE.as_bytes(), 0, false);
+    let walls = b"#30=IFCWALL('0123456789abcdefghijkl',$,$,$,$,$,$,$,$);\
+                  #31=IFCWALL('1123456789abcdefghijkl',$,$,$,$,$,#99,$,$);";
+    let out = scanner.process_chunk_internal(walls, DIRECT_SHAPE.len() as u64, true);
+    assert_eq!(out.entity_count, 2);
+    assert_eq!(out.col(COL_GUID_IDS), &[30, 31]);
+    assert_eq!(out.col(COL_PROD_IDS), &[31]);
+    assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
+    assert_eq!(out.truncated_record_count, 0);
+}
+
 // #13169: malformed headers cannot inherit IfcRoot membership across records.
 #[test]
 fn malformed_header_does_not_inherit_guid_eligibility() {

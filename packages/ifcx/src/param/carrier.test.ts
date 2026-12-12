@@ -393,7 +393,7 @@ it('#13344 never dispatches an explicitly unsupported stamp language', async () 
   }
 });
 
-it('#13344 a successful profile refresh still reports unverifiable stored dependencies', async () => {
+it('#13344 a successful profile refresh hides the new envelope and reports unverifiable stored dependencies', async () => {
   const s = sample();
   s.dependencies.packages = { table: hash('unresolved') };
   s.profile.representations.push('Clearance');
@@ -408,6 +408,8 @@ it('#13344 a successful profile refresh still reports unverifiable stored depend
       })),
     }) },
   });
+  // #13035: the newly evaluated envelope has no previous edge to copy visibility from.
+  assert.equal(result.meshes.length, 1);
   assert.equal(Math.max(...result.meshes[0].positions), 2);
   assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['pending', 'unverified']]);
 });
@@ -532,5 +534,32 @@ it('#13344 checks ownership before rejecting a malformed derived stamp', async (
     assert.equal(s.calls(), 0);
     assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]),
       Array(2).fill(['invalid', illegal ? 'typeOverride' : 'invalidStamp']));
+  }
+});
+
+it('#13344 input-only replacement requires the effective outputs or an explicit empty record set', async () => {
+  for (const mode of ['missing', 'wrong', 'empty', 'hasRecords']) {
+    const s = sample();
+    s.nodes[2].attributes![key] = 5;
+    const records = mode === 'empty' ? { representations: {} }
+      : mode === 'hasRecords' ? { representations: { Body: [{ record: 'block' }] } } : {};
+    s.options.evaluator = { evaluate: async () => ({
+      status: 'ok', sourceHash: hash('new source'), records,
+      meshes: mode === 'wrong' ? [{
+        name: 'Clearance.service', positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+      }] : [],
+    }) };
+    const buffer = file(s.nodes);
+    const models = [
+      await parseIfcx(buffer, s.options),
+      await parseFederatedIfcx([{ name: 'input-only.ifcx', buffer }], s.options),
+    ];
+    for (const model of models) {
+      assert.equal(model.meshes.length, mode === 'empty' ? 0 : 1, mode);
+      if (mode !== 'empty') assert.equal(Math.max(...model.meshes[0].positions), 1);
+    }
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]),
+      mode === 'empty' ? [] : Array(2).fill(['failed', 'profile']));
   }
 });

@@ -473,9 +473,12 @@ and retains its stored geometry without evaluation. The same applies when
 a refresh requires choosing between distinct authored lists, even if both
 resolve to the same effective profile. A changed definition
 dependency reports stale. A changed effective profile triggers evaluation
-when an evaluator is available and reports stale otherwise. If the refresh
-returns a different set of representation identifiers, the reader reports
-`failed` with code `profile` and keeps the stored meshes. Non-type edges
+when an evaluator is available and reports stale otherwise. Before replacing
+geometry for either an input or a profile change, the reader compares the
+returned representation identifiers with the effective profile. A mismatch
+reports `failed` with code `profile` and keeps the stored meshes. An empty
+mesh list can clear the bake when the evaluator explicitly returns an empty
+`records.representations` object and omits `records.envelopes`. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
 evaluation. A stale template-only value reports pending instead of dispatching
 an incomplete request. A matching input hash with

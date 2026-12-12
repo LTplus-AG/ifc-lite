@@ -219,14 +219,18 @@ async function evaluateStale(
         profile: [...profile],
         occurrence: { expressId, node, scene: composed },
       }));
-      // A profile refresh must satisfy the same representation check as a
-      // stored bake before any replacement edges are installed.
-      if (result.status === 'ok' && profileChanged && !matchesProfile(result.meshes.map(m => m.name), effective)) {
-        result = { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };
-      }
+      // An explicit default can change inputsHash without changing sourceHash.
       if (result.status === 'ok' && (profileChanged || result.sourceHash !== stamp.sourceHash)) {
-        // Storing an explicit default can change inputsHash while leaving the source unchanged.
-        applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);
+        // The record set always contains representations, even if all ops were
+        // conditional and emitted nothing. Missing records cannot prove emptiness.
+        const representations = paramRecord(result.records.representations);
+        const empty = result.meshes.length === 0 && representations !== undefined
+          && Object.keys(representations).length === 0 && result.records.envelopes === undefined;
+        if (empty || matchesProfile(result.meshes.map(m => m.name), effective)) {
+          applyEvaluatedMeshes(scene, composed, node, stamp.outputDigest, result.meshes);
+        } else {
+          result = { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };
+        }
       }
     } catch (error) {
       result = { status: 'failed', message: errorMessage(error) };

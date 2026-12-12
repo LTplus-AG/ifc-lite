@@ -46,9 +46,10 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { parse } from 'yaml';
+import { checkedCondition, PathConditionError, globToRegExp, referencedFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
-import { jobCondition } from './lib/workflow-job-condition.mjs';
+import { jobCondition, ordinaryPrControl, prOutput, splitOperator, ungroup } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
@@ -73,14 +74,99 @@ function ignoreReaches(glob, rel) {
   return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
 }
 
-/**
- * Globs match FILE paths, and any file in a package can break the canary. Probe
- * synthetic paths no filter would list by name, at depths 1, 2 and 4: only a
- * glob set covering the whole subtree (`packages/**`, `packages/<pkg>/**`)
- * matches all three. `packages/*`, named files or a fixed-depth `*` chain do not.
- */
-const PROBES = ['probe.__any__', '__p__/probe.__any__', '__p__/a/b/probe.__any__'];
-const coversSubtree = (rel, globs) => PROBES.every((probe) => matchesAny(`${rel}/${probe}`, globs));
+// A suffix of whole wildcard segments covers either one file depth or every
+// depth from a minimum onward. Prove the finite gap before the recursive tail
+// is covered too, without probing synthetic filenames (#13321).
+function coversSubtree(rel, globs) {
+  const parts = rel.split('/');
+  const depths = new Set();
+  let recursiveFrom = Infinity;
+  for (const glob of globs) {
+    const segments = glob.split('/');
+    const recursive = segments.at(-1) === '**';
+    // A trailing /** needs a descendant file. In **/* the final * is the file.
+    let required = recursive ? 1 : 0;
+    let unbounded = false;
+    while (segments.at(-1) === '*' || segments.at(-1) === '**') {
+      if (segments.pop() === '**') unbounded = true;
+      else required++;
+    }
+    if (!required) continue;
+    const prefix = segments.length ? globToRegExp(segments.join('/')) : null;
+    for (let i = 0; i <= parts.length; i++) {
+      if (prefix ? !prefix.test(parts.slice(0, i).join('/')) : i !== 0) continue;
+      const depth = required - (parts.length - i);
+      if (unbounded) recursiveFrom = Math.min(recursiveFrom, Math.max(1, depth));
+      else if (depth > 0) depths.add(depth);
+    }
+  }
+  if (!Number.isFinite(recursiveFrom)) return false;
+  for (let depth = 1; depth < recursiveFrom; depth++) {
+    if (!depths.has(depth)) return false;
+  }
+  return true;
+}
+
+// Dependencies must run on the same package edits, even when the canary
+// never reads their result. Each AND clause must cover every package; a
+// parenthesized OR of positive path filters may cover them together.
+function checkPrerequisites(jobs, filters, members) {
+  const seen = new Set();
+  const pending = [JOB];
+  while (pending.length) {
+    const id = pending.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const job = jobs[id];
+    if (!job) fail(`${JOB} requires missing job ${id}`);
+    const needs = [job.needs ?? []].flat();
+    pending.push(...needs);
+    if (job.if === undefined) continue;
+    const expression = String(job.if).trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
+    if (/^(?:false|0|null|''|!\s*true)$/i.test(expression)) fail(`Job ${id} is disabled`);
+
+    const cond = checkedCondition(expression, id, filters, jobs);
+    const unsupported = () => fail(
+      `Cannot prove path coverage of prerequisite ${id}: ${cond}. ` +
+      "Use positive comparisons like needs.changes.outputs.<filter> == 'true', join clauses with && and group || alternatives in parentheses.",
+    );
+    const clauses = splitOperator(ungroup(cond), '&&');
+    for (const clause of clauses.map(ungroup)) {
+      // The canary's own filter shape and package coverage are checked below.
+      if (id === JOB && referencedFilters(clause, filters).length) continue;
+      // Only credit an unfiltered clause when it is true for an ordinary PR.
+      // The changes job's push-only restrictions are behind a positive PR arm.
+      if (!referencedFilters(clause, filters).length) {
+        const guaranteed = splitOperator(clause, '||').some(part => {
+          const term = ungroup(part);
+          if (term === 'true' || term === 'success()' || term === 'always()') return true;
+          if (id === JOB && term === "github.event.pull_request.head.ref != 'changeset-release/main'") return true;
+          const literal = term.match(/^needs\.changes\.outputs\.([\w-]+)\s*(?:==|!=)\s*'[^']*'$/);
+          // checkedCondition already verified the polarity of literal outputs.
+          if (literal && prOutput(jobs.changes.outputs[literal[1]]) !== undefined) return true;
+          const event = term.match(/^github\.event_name\s*(==|!=)\s*'([^']+)'$/);
+          if (event) return (event[1] === '==') === (event[2].toLowerCase() === 'pull_request');
+          const control = term.match(/^needs\.changes\.outputs\.([\w-]+)\s*!=\s*'true'$/);
+          if (control) return ordinaryPrControl(control[1], jobs.changes.outputs[control[1]], jobs.changes.steps);
+          return /^needs\.[\w-]+\.result\s*==\s*'success'$/.test(term);
+        });
+        if (!guaranteed) unsupported();
+        continue;
+      }
+      const paths = splitOperator(clause, '||').flatMap(term => {
+        const name = term.trim().match(/^needs\.changes\.outputs\.([\w-]+)\s*==\s*'true'$/)?.[1];
+        if (!filters.has(name)) unsupported();
+        return prOutput(jobs.changes.outputs[name]) === 'true' ? ['**'] : filters.get(name);
+      });
+      for (const { rel, name } of members) {
+        if (!coversSubtree(rel, paths)) {
+          fail(`${JOB} prerequisite ${id} can skip changes to ${name} (${rel}/**). ` +
+            `Widen the ${id} job's path filter to cover ${rel}/** or relax its if condition.`);
+        }
+      }
+    }
+  }
+}
 
 class CheckFailure extends Error {}
 function fail(message) {
@@ -106,7 +192,7 @@ function main() {
     if (typeof name !== 'string' || name === '') {
       fail(`${pkg.dir}/package.json has no string "name" -- cannot key the dependency graph.`);
     }
-    const deps = { ...(pkg.pkgJson.dependencies || {}), ...(pkg.pkgJson.devDependencies || {}) };
+    const deps = { ...pkg.pkgJson.dependencies, ...pkg.pkgJson.devDependencies };
     const workspaceDeps = Object.entries(deps)
       .filter(([, spec]) => typeof spec === 'string' && spec.startsWith('workspace:'))
       .map(([dep]) => dep);
@@ -164,28 +250,26 @@ function main() {
   } catch (err) {
     fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
-  // A positive term on a filter the changes job does not define: name it.
-  for (const name of gatingFilters(job.text, JOB) ?? []) {
-    if (!filters.has(name)) fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`);
-  }
   // The lane's if: must be a flat `&&` chain of `<context> ==|!= '<literal>'`
   // comparisons with exactly one filter term, `needs.changes.outputs.<f> == 'true'`.
   // Allowlisted by construction: a negation, `||`, parens, fromJSON(...), a
   // second filter or a negated filter all fail, rather than one regex each.
-  const cond = jobCondition(job.text, JOB) ?? '';
-  const mentioned = [...cond.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)/g)].filter((m) => filters.has(m[1]));
+  const jobs = parse(text).jobs;
+  const cond = checkedCondition(jobCondition(job.text, JOB) ?? '', JOB, filters, jobs, false);
+  checkPrerequisites(jobs, filters, members);
+  const mentioned = referencedFilters(cond, filters);
   if (mentioned.length === 0) {
     console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
     return;
   }
-  const atoms = cond.split('&&').map((c) => c.trim().match(/^([A-Za-z_][\w.-]*)\s*(==|!=)\s*'([^']*)'$/));
+  const atoms = splitOperator(cond, '&&').map((c) => c.trim().match(/^([A-Za-z_][\w.-]*)\s*(==|!=)\s*'([^']*)'$/));
   const filterAtoms = atoms.filter((a) => a && a[1].startsWith('needs.changes.outputs.') && filters.has(a[1].slice('needs.changes.outputs.'.length)));
   const gate = filterAtoms[0];
   if (atoms.some((a) => !a) || filterAtoms.length !== 1 || filterAtoms.length !== mentioned.length || gate[2] !== '==' || gate[3] !== 'true') {
     fail(`${WORKFLOW}:${JOB}'s if: must be a flat && chain of simple comparisons with exactly one filter term, \`needs.changes.outputs.<filter> == 'true'\`; got: ${cond}`);
   }
   const gating = [gate[1].slice('needs.changes.outputs.'.length)];
-  const paths = filters.get(gating[0]);
+  const paths = prOutput(jobs.changes.outputs[gating[0]]) === 'true' ? ['**'] : filters.get(gating[0]);
 
   // The mechanical diff: the filter must match files in every closure package.
   const violations = members.filter(({ rel }) => !coversSubtree(rel, paths));
@@ -213,7 +297,7 @@ function main() {
 try {
   main();
 } catch (err) {
-  if (err instanceof CheckFailure) {
+  if (err instanceof CheckFailure || err instanceof PathConditionError) {
     console.error(`❌ check-sdk-canary-coverage: ${err.message}`);
     process.exit(1);
   }

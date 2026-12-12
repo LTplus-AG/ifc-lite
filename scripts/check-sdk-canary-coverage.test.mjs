@@ -56,6 +56,7 @@ function writePkg(root, name, deps = {}, devDeps = {}) {
 }
 
 /** A test.yml with a `changes` filter block and the `sdk-canary` lane; `paths: null` leaves the lane unfiltered. */
+const LIVE = `sdk_canary: '\${{ steps.filter.outputs.sdk_canary }}'`;
 const WORKFLOW = (paths, filter = 'sdk_canary', trigger = '') => `name: Test
 
 on:
@@ -65,6 +66,7 @@ ${trigger}
 
 jobs:
   changes:
+    outputs: {${LIVE}, other: '\${{ steps.filter.outputs.other }}', noop: 'false', replay: 'false', replay_run: '', replay_queue: 'false', batch: 'false', queue_push: 'false'}
     runs-on: ubuntu-latest
     steps:
       - uses: dorny/paths-filter@v4
@@ -304,7 +306,7 @@ test('a filter that matches the package directory but no file in it fails (packa
 test('a lane gated only on a negated filter fails closed', () => {
   withTree((root) => {
     writePkg(root, 'cli');
-    writeWorkflow(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary != 'true'"));
+    writeWorkflow(root, WORKFLOW(['packages/**']).replace(LIVE, "sdk_canary: 'false'").replace("needs.changes.outputs.sdk_canary == 'true'", "needs.changes.outputs.sdk_canary != 'true'"));
     const { status, out } = run(root);
     assert.equal(status, 1, out);
     assert.match(out, /must be a flat && chain/);
@@ -352,6 +354,127 @@ test('a fixed-depth * chain that matches a deep path but not package.json fails'
   });
 });
 
+test('#13321 fixed-depth globs cannot cover a package at the lane or PR trigger', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const paths = [1, 2, 3, 4].map((depth) => 'packages/cli' + '/*'.repeat(depth));
+    writeWorkflow(root, WORKFLOW(paths));
+    const lane = run(root);
+    assert.equal(lane.status, 1, lane.out);
+    assert.match(lane.out, /@t\/cli .* can break the canary/);
+
+    const trigger = '    paths:\n' + paths.map((path) => `      - '${path}'`).join('\n');
+    writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', trigger));
+    const pr = run(root);
+    assert.equal(pr.status, 1, pr.out);
+    assert.match(pr.out, /keep Test from starting/);
+  });
+});
+
+test('#13321 a package wildcard followed by a recursive glob covers every descendant', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['packages/*/**']));
+    const { status, out } = run(root);
+    assert.equal(status, 0, out);
+  });
+});
+
+for (const scope of ['lane', 'pull_request']) {
+  test(`#13321 ${scope} coverage combines complete depths with a recursive tail`, () => {
+    withTree((root) => {
+      writePkg(root, 'cli');
+      for (const [paths, expected] of [
+        [['packages/cli/*', 'packages/cli/*/**'], 0],
+        [['packages/**/*'], 0],
+        [['packages/cli/**/*'], 0],
+        [['packages/cli/**/*.ts'], 1],
+        [['packages/cli/*/*/**', 'packages/cli/*', 'packages/cli/*/*'], 0],
+        [['packages/cli/*', 'packages/cli/src/**'], 1],
+        [['packages/cli/*', 'packages/cli/*/*/**'], 1],
+        [['packages/cli/*/**'], 1],
+      ]) {
+        const trigger = '    paths:\n' + paths.map((path) => `      - '${path}'`).join('\n');
+        writeWorkflow(root, scope === 'lane' ? WORKFLOW(paths) : WORKFLOW(['packages/**'], 'sdk_canary', trigger));
+        const { status, out } = run(root);
+        assert.equal(status, expected, `${paths}: ${out}`);
+        if (expected) assert.match(out, /@t\/cli/);
+      }
+    });
+  });
+}
+
+test('#13321 unknown outputs fail before an unfiltered verdict, including bare and negative gates', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const gate of [
+      'needs.changes.outputs.sdk_canary-typo',
+      "needs.changes.outputs.sdk_canary-typo != 'true'",
+      "needs.changes.outputs.sdk_canary-typo == 'false'",
+      "needs.changes.OUTPUTS.sdk_canary-typo == 'true'",
+    ]) {
+      const { out } = check(root, WORKFLOW(['packages/**']).replace("needs.changes.outputs.sdk_canary == 'true'", gate), 1);
+      assert.match(out, /sdk_canary-typo.*does not define/);
+    }
+  });
+});
+
+test('#13321 event and replay controls alone do not restrict paths', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const controls = ['noop', 'replay', 'replay_run', 'replay_queue', 'batch', 'queue_push']
+      .map(name => `needs.changes.outputs.${name} != 'true'`).join(' && ');
+    const { out } = check(root, WORKFLOW(['docs/**']).replace("needs.changes.outputs.sdk_canary == 'true'", controls), 0);
+    assert.match(out, /not path-filtered/);
+  });
+});
+
+test('#13321 hyphenated output names must refer to a defined filter', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const typo = check(root, WORKFLOW(['packages/**'], 'sdk_canary-typo'), 1);
+    assert.match(typo.out, /sdk_canary-typo.*does not define/);
+
+    const valid = check(root, WORKFLOW(['packages/**']).replaceAll('sdk_canary', 'sdk-canary-paths'), 0);
+    assert.match(valid.out, /filters .*sdk-canary-paths.* cover all/);
+  });
+});
+
+test('#13321 literal bracket access to another dependency does not filter paths', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const withBuild = paths => WORKFLOW(paths)
+      .replace('  sdk-canary:', '  build:\n    runs-on: ubuntu-latest\n  sdk-canary:')
+      .replace('[changes]', '[changes, build]');
+    const result = "needs['build'].result == 'success'";
+    const valid = withBuild(['docs/**']).replace("needs.changes.outputs.sdk_canary == 'true'", result);
+    for (const invalid of [valid.replace('[changes, build]', '[changes]'), valid.replace('  build:', '  unrelated:')]) {
+      const missing = check(root, invalid, 1);
+      assert.match(missing.out, /build/);
+    }
+    const { out } = check(root, valid, 0);
+    assert.match(out, /not path-filtered/);
+    const gated = check(root, withBuild(['packages/**']).replace("github.event_name == 'pull_request'", result), 0);
+    assert.match(gated.out, /cover all/);
+  });
+});
+
+test('#13321 bracket access to changes outputs fails closed', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const access of [
+      "needs.changes.outputs['sdk_canary']",
+      "needs.changes.outputs [ 'sdk_canary' ]",
+      "needs.changes['outputs'].sdk_canary",
+      "needs['changes'].outputs.sdk_canary",
+      "needs . changes . outputs['sdk_canary']",
+    ]) {
+      const { out } = check(root, WORKFLOW(['docs/**']).replace('needs.changes.outputs.sdk_canary', access), 1);
+      assert.match(out, /dotted/);
+    }
+  });
+});
+
 test('a positive filter ANDed with a negated filter term fails closed', () => {
   withTree((root) => {
     writePkg(root, 'cli');
@@ -381,5 +504,259 @@ test('a filter term placed under || or compared to false through parens fails cl
       assert.equal(status, 1, `${form}: ${out}`);
       assert.match(out, /must be a flat && chain/);
     }
+  });
+});
+
+test('#13321 a defined filter takes precedence over batch metadata', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    writeWorkflow(root, WORKFLOW(['docs/**']).replace("batch: 'false', ", '').replaceAll('sdk_canary', 'batch'));
+    const result = run(root);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /@t\/cli .* can break/);
+  });
+});
+
+function check(root, workflow, expected) {
+  writeWorkflow(root, workflow);
+  const result = run(root);
+  assert.equal(result.status, expected, result.out);
+  return result;
+}
+
+const build = guard => WORKFLOW(['packages/**']).replace('  sdk-canary:', `  build:\n    needs: changes\n    if: ${guard}\n    runs-on: ubuntu-latest\n  sdk-canary:`)
+  .replace('needs: [changes]', 'needs: [changes, build]');
+
+test('#13321 every declared prerequisite must cover the canary closure', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    const workflow = (condition, result = '', needs = '[changes, build]', source = base) =>
+      source.replace('  sdk-canary:', `  build:
+    needs: changes
+    if: ${condition}
+    runs-on: ubuntu-latest
+  sdk-canary:`).replace('needs: [changes]', 'needs: ' + needs)
+        .replace('if: github.event_name', 'if: ' + result + 'github.event_name');
+    const noop = workflow("needs.changes.outputs.noop != 'true'").replace("noop: 'false'", `noop: "\${{ steps.noop.outputs.noop || 'false' }}"`);
+    check(root, noop.replace('      - uses:', '      - id: noop\n        run: echo "noop=true" >> "$GITHUB_OUTPUT"\n      - uses:'), 1);
+    const docs = "needs.changes.outputs.other == 'true'";
+    const broad = "needs.changes.outputs.sdk_canary == 'true'";
+    const batch = `\${{ steps.lane.outputs.batch || (((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))) && 'true' || 'false') }}`;
+    const lane = command => workflow("needs.changes.outputs.batch != 'true'").replace("batch: 'false'", 'batch: "' + batch + '"')
+      .replace('      - uses:', `      - id: lane\n        run: ${command}\n      - uses:`);
+    for (const [input, expected] of [
+      [lane('echo "batch=true" >> "$GITHUB_OUTPUT"'), 1], [lane('node scripts/ci-pr-lane.mjs --decide'), 0],
+      [workflow(docs).replace(/other: '[^']+'/, "other: 'true'"), 0],
+    ]) {
+      check(root, input, expected);
+    }
+    for (const prefix of ['', "needs.build.result == 'success' && ", "needs['build'].result == 'success' && "]) {
+      const blocked = check(root, workflow(docs, prefix), 1);
+      assert.match(blocked.out, /build.*@t\/cli/);
+    }
+    const bracket = check(root, workflow("needs.changes.outputs['other'] == 'true'"), 1);
+    assert.match(bracket.out, /build.*dotted access/);
+    writeWorkflow(root, workflow(docs).replace(
+      '  sdk-canary:', '  bridge:\n    needs: build\n    runs-on: ubuntu-latest\n  sdk-canary:',
+    ).replace('[changes, build]', '[changes, bridge]'));
+    const transitive = run(root);
+    assert.equal(transitive.status, 1, transitive.out);
+    assert.match(transitive.out, /build.*@t\/cli/);
+    check(root, workflow(`(${docs} || ${broad}) && needs.changes.outputs.replay != 'true'`), 0);
+    // A scalar needs: build gives the canary no direct access to changes.
+    // Remove only its own comparison before adding the build job.
+    const scalar = condition => workflow(condition, '', 'build', base.replace(` && ${broad}`, ''));
+    check(root, scalar(broad), 0);
+    const narrow = check(root, scalar(`${docs} && ${broad}`), 1);
+    assert.match(narrow.out, /prerequisite build can skip changes to @t\/cli/);
+    assert.match(narrow.out, /widen.*build.*filter.*relax.*if/i);
+    const unsupported = check(root, scalar("needs.changes.outputs.other != 'true'"), 1);
+    assert.match(unsupported.out, /prerequisite build.*needs\.changes\.outputs\.<filter> == 'true'.*&&.*\|\|/);
+  });
+});
+
+test('#13321 absent metadata, disabled prerequisites and indirect output reads fail closed', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    const workflow = (condition, needs = '[changes, build]') => base.replace('  sdk-canary:', `  build:
+    needs: changes
+    if: ${condition}
+    runs-on: ubuntu-latest
+  sdk-canary:`).replace('needs: [changes]', 'needs: ' + needs);
+    for (const [text, reason] of [
+      [base.replace("needs.changes.outputs.sdk_canary == 'true'", 'needs.changes.outputs.lane'), /lane/],
+      [workflow(`\${{ false }}`), /build/],
+      [workflow('false'), /build/],
+      [workflow(`\${{ false && true }}`), /build/],
+      [workflow("github.event_name != 'PULL_REQUEST' && needs.changes.outputs.sdk_canary == 'true'"), /build/],
+      [workflow("false && needs.changes.outputs.sdk_canary == 'true'"), /build/],
+      [workflow('true', '[build]'), /direct.*changes/],
+    ]) {
+      const result = check(root, text, 1);
+      assert.match(result.out, reason);
+    }
+    for (const cond of ['true', "github.event_name == 'PULL_REQUEST'", `\${{ true }}`]) {
+      check(root, workflow(cond), 0);
+    }
+  });
+});
+
+test('#13321 a filter definition does not export a changes job output', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const valid = WORKFLOW(['packages/**']);
+    const missing = check(root, valid.replace(LIVE + ", ", ''), 1);
+    assert.match(missing.out, /sdk_canary/);
+    check(root, valid, 0);
+  });
+});
+
+test('#13321 SDK coverage rejects impossible literal guards and accepts spaced mixed-case contexts', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const valid = WORKFLOW(['packages/**']).replace('outputs: {', 'outputs: {lane: full, ');
+    const lane = value => valid.replace("needs.changes.outputs.sdk_canary == 'true'", `needs.changes.outputs.lane == '${value}'`);
+    for (const [workflow, expected] of [
+      [lane('push'), 1], [lane('FULL'), 0],
+      [valid.replace(LIVE, "sdk_canary: 'false'"), 1],
+      [valid.replace('needs.changes.outputs.', 'Needs.Changes.Outputs .'), 0],
+    ]) {
+      const result = check(root, workflow, expected);
+      if (expected) assert.match(result.out, /constant output/);
+    }
+  });
+});
+
+for (const key of ['batch', 'sdk_canary']) {
+  test(`#13321 rejects ${key} wired to a different path filter`, () => {
+    withTree(root => {
+      writePkg(root, 'cli');
+      const control = build("needs.changes.outputs.batch != 'true'");
+      writeWorkflow(root, control);
+      assert.equal(run(root).status, 0);
+      const source = key === 'batch' ? 'sdk_canary' : 'other';
+      const result = check(root, control.replace(key === 'batch' ? "batch: 'false'" : LIVE, key + ": '${{ steps.filter.outputs." + source + " }}'"), 1);
+      assert.match(result.out, /wired to/);
+    });
+  });
+}
+
+test('#13321 bracketed step outputs cannot hide a mismatched filter', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    for (const source of ["steps.filter.outputs['other']", "steps['filter'].outputs.other"]) {
+      const result = check(root, WORKFLOW(['packages/**']).replace(LIVE, 'sdk_canary: "${{ ' + source + ' }}"'), 1);
+      assert.match(result.out, /dotted access/);
+    }
+  });
+});
+
+for (const [label, value, guard, expected] of [
+  ['compound PR batch', `"\${{ github.event_name == 'pull_request' && true }}"`, "batch != 'true'", 1],
+  ['compound push batch', `"\${{ github.event_name == 'push' && true }}"`, "batch != 'true'", 0],
+  ['PR-valued batch', `"\${{ github.event_name == 'pull_request' }}"`, "batch != 'true'", 1],
+  ['viable event alternative', "'false'", "batch == 'true' || github.event_name == 'pull_request'", 0],
+  ['impossible event alternative', "'false'", "batch == 'true' || github.event_name == 'push'", 1],
+  ['push-valued batch', `"\${{ github.event_name == 'push' }}"`, "batch != 'true'", 0],
+]) {
+  test('#13321 checks prerequisite with ' + label, () => {
+    withTree(root => {
+      writePkg(root, 'cli');
+      const workflow = build('needs.changes.outputs.' + guard).replace("batch: 'false'", 'batch: ' + value);
+      const result = check(root, workflow, expected);
+      if (expected) assert.match(result.out, /constant output|cannot prove/i);
+    });
+  });
+}
+
+test('#13321 quoted operators cannot enable a prerequisite', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    for (const [guard, status] of [
+      ["github.event_name == 'push || true || schedule'", 1],
+      ["github.event_name == 'push'' || true || schedule'", 1],
+      ["github.event_name != 'push && schedule'", 0],
+      ["github.event_name == 'push' || true", 0],
+      ["github.event_name == 'pull_request' && false", 1],
+      ["github.event_name == 'push || schedule' || github.event_name == 'pull_request'", 0],
+    ]) {
+      check(root, build(guard), status);
+    }
+  });
+});
+
+test('#13321 checks the canary event and rejects transformed filter exports', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    for (const [workflow, expected] of [
+      [base.replace("'pull_request'", "'push'"), 1],
+      [WORKFLOW(null).replace("'pull_request'", "'push'"), 1],
+      [base.replace(LIVE, `sdk_canary: "\${{ steps.filter.outputs.sdk_canary != 'true' }}"`), 1],
+      [base.replace(LIVE, `sdk_canary: "\${{ steps.filter.outputs.sdk_canary }}"`), 0],
+    ]) {
+      check(root, workflow, expected);
+    }
+  });
+});
+
+for (const name of ['sdk_canary', 'batch']) {
+  test(`#13321 cannot credit unknown producer of ${name}`, () => {
+    withTree(root => {
+      writePkg(root, 'cli');
+      const base = build("needs.changes.outputs.batch != 'true'");
+      const workflow = base.replace(name === 'batch' ? "batch: 'false'" : LIVE, name + `: '\${{ steps.other.outputs.flag }}'`)
+        .replace('      - uses:', `      - id: other
+        run: echo "flag=${name === 'batch'}" >> "$GITHUB_OUTPUT"
+      - uses:`);
+      const result = check(root, workflow, 1);
+      assert.match(result.out, /producer|wired to|cannot prove/i);
+    });
+  });
+}
+
+test('#13321 the all step must only write true and literal whitespace matters', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    const all = value => base.replace(LIVE, `sdk_canary: '\${{ steps.all.outputs.sdk_canary || steps.filter.outputs.sdk_canary }}'`)
+      .replace('      - uses:', `      - if: github.event_name == 'merge_group'
+        id: all
+        run: for k in sdk_canary; do echo "$k=${value}" >> "$GITHUB_OUTPUT"; done
+      - uses:`);
+    for (const [workflow, expected] of [
+      [all('false'), 1], [all('true'), 0],
+      [base.replace(LIVE, "sdk_canary: ' true '"), 1],
+    ]) {
+      check(root, workflow, expected);
+    }
+  });
+});
+
+test('#13321 rejects disabled filter producers and respects grouped OR prerequisites', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    const positive = "needs.changes.result == 'success' || github.event_name == 'pull_request'";
+    for (const [workflow, status] of [
+      [base.replace('        id: filter', '        id: filter\n        if: false'), 1],
+      [build(positive), 0], [build('((' + positive + '))'), 0],
+      [build("(needs.changes.result == 'failure' || github.event_name == 'push')"), 1],
+      [build('(' + positive + ') && false'), 1],
+    ]) {
+      check(root, workflow, status);
+    }
+  });
+});
+
+test('#13321 a constant true canary runs even when the unused filter is narrow', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const narrow = WORKFLOW(['docs/**']);
+    check(root, narrow.replace(/sdk_canary: [^,]+,/, "sdk_canary: 'true',"), 0);
+    writeWorkflow(root, narrow);
+    assert.equal(run(root).status, 1);
   });
 });

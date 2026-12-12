@@ -17,6 +17,8 @@
  * file, not just that the exit code moved.
  */
 
+import { ciJobSkipReason } from './lib/pre-handoff-ci-mirror.mjs';
+import { readFilterGlobs } from './ci-base-stale.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -74,6 +76,7 @@ on:
 jobs:
   changes:
     name: Detect changes
+    outputs: {frontend: '\${{ steps.filter.outputs.frontend }}', rust: '\${{ steps.filter.outputs.rust }}'}
     runs-on: ubuntu-latest
     steps:
       - uses: dorny/paths-filter@v4
@@ -869,4 +872,356 @@ test('a pull_request paths-ignore fails closed instead of reading as "every path
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /zz-paths-ignore\.yml -- on\.pull_request\.paths-ignore is not supported by this audit/);
   rmSync(root, { recursive: true, force: true });
+});
+
+function checkWorkflow(workflow, expected, diagnostic) {
+  withTree({ workflow }, root => {
+    if (workflow.includes('node scripts/ci-pr-lane.mjs')) writeFileSync(join(root, 'scripts/ci-pr-lane.mjs'), '');
+    const result = run(root);
+    assert.equal(result.status, expected, result.out);
+    if (diagnostic) assert.match(result.out, diagnostic);
+  });
+}
+
+test('#13321 a bare missing output cannot grant unconditional coverage', () => {
+  const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS)
+    .replace("needs.changes.outputs.frontend == 'true'", 'needs.changes.outputs.sdk_canary-typo');
+  checkWorkflow(workflow, 1, /unknown filter.*sdk_canary-typo/);
+});
+
+test('#13321 the shared audit rejects hidden changes outputs but allows unrelated jobs', () => {
+  const filters = new Map([['batch', ['docs/**']]]);
+  assert.throws(() => gatingFilters("    if: needs.changes.outputs['typo']", 'example', filters), /dotted access/);
+  assert.equal(gatingFilters("    if: needs['build'].result == 'success'", 'example', filters), null);
+});
+
+test('#13321 metadata must be declared by changes before it can be ignored', () => {
+  const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS)
+    .replace("needs.changes.outputs.frontend == 'true'", 'needs.changes.outputs.lane');
+  checkWorkflow(workflow, 1, /lane/);
+  checkWorkflow(workflow.replace('outputs: {', 'outputs: {lane: full, '), 0);
+});
+
+test('#13321 CI mirror and stale-base audit cannot drop bracket filters from an OR', () => {
+  const workflow = condition => WORKFLOW("            frontend:\n              - 'packages/**'\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace('  gated:', '  build:\n    runs-on: ubuntu-latest\n  perf-ratchet:').replace('needs: changes', 'needs: [changes, build]').replace("needs.changes.outputs.frontend == 'true'", condition)
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  for (const suffix of ['', " || needs.changes.outputs.rust == 'true'"]) {
+    const hidden = workflow("needs.changes.outputs['frontend'] == 'true'" + suffix);
+    assert.throws(() => readFilterGlobs(hidden), /dotted access/);
+    assert.throws(() => ciJobSkipReason(hidden, 'perf-ratchet', ['docs/x']), /dotted access/);
+    const dotted = workflow("needs['build'].result == 'success' && needs.changes.outputs.frontend == 'true'" + suffix);
+    assert.ok(readFilterGlobs(dotted).perfGlobs.includes('packages/**'));
+    assert.equal(ciJobSkipReason(dotted, 'perf-ratchet', ['packages/a']), null);
+    assert.match(ciJobSkipReason(dotted, 'perf-ratchet', ['docs/x']), /no changed path/);
+  }
+});
+
+test('#13321 a declared batch filter gates both the mirror and stale-base audit', () => {
+  const workflow = WORKFLOW("            batch:\n              - 'packages/**'\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replaceAll('frontend', 'batch').replace('  gated:', '  perf-ratchet:')
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  assert.match(ciJobSkipReason(workflow, 'perf-ratchet', ['docs/x']), /batch/);
+  assert.equal(ciJobSkipReason(workflow, 'perf-ratchet', ['packages/x']), null);
+  assert.deepEqual(readFilterGlobs(workflow).perfGlobs, ['packages/**']);
+});
+
+test('#13321 a declared path filter must also be exported by changes', () => {
+  const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS).replace(/frontend: [^,]+, /, '');
+  checkWorkflow(workflow, 1, /undeclared changes output frontend/);
+});
+
+test('#13321 every path output occurrence must be a recognized filter comparison', () => {
+  const filters = new Map([['docs', ['docs/**']]]);
+  const gate = expression => gatingFilters(`    if: "${expression}"`, 'example', filters);
+  assert.deepEqual(gate("needs . changes.outputs.docs == 'true'"), ['docs']);
+  assert.deepEqual(gate("Needs.Changes.Outputs.docs != 'true'"), []);
+  for (const expression of [
+    "'true' == needs.changes.outputs.docs",
+    "needs.changes.outputs.docs == 'true' || needs.changes.outputs.docs",
+    "needs.changes.outputs.docs == 'false'",
+  ]) {
+    assert.throws(() => gate(expression), /example.*docs.*== 'true'/);
+  }
+});
+
+test('#13321 noncanonical filter expressions cannot hide an uncovered source tree', () => {
+  const base = WORKFLOW(DEFAULT_FILTERS.replace("              - 'src/**'\n", ''), DEFAULT_STEPS);
+  for (const [condition, reason] of [
+    ["needs . changes.outputs.frontend == 'true'", /cannot trigger it/],
+    ["Needs.changes.Outputs.frontend == 'true'", /cannot trigger it/],
+    [`\${{ 'true' == needs.changes.outputs.frontend }}`, /cannot classify filter frontend/],
+  ]) {
+    const workflow = base.replace("needs.changes.outputs.frontend == 'true'", condition);
+    withTree({ workflow, gate: "const scan = 'src';\n" }, root => {
+      const result = run(root);
+      assert.equal(result.status, 1, result.out);
+      assert.match(result.out, reason);
+    });
+  }
+});
+
+test('#13321 the mirror and stale-base audit require exported outputs and direct needs', () => {
+  const base = WORKFLOW("            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace(/outputs: .*/, "outputs:\n      rust: 'true'")
+    .replace('  gated:', '  perf-ratchet:').replace('outputs.frontend', 'outputs.rust')
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  const mirror = workflow => ciJobSkipReason(workflow, 'perf-ratchet', ['rust/a.rs']);
+  const lane = "needs.changes.outputs.lane == 'true'";
+  const mixed = base.replace('if: needs', `if: ${lane} && needs`);
+  for (const [workflow, reason] of [
+    [mixed, /undeclared changes output lane/],
+    [mixed.replace("outputs:\n      rust: 'true'", "outputs: {rust: 'true, lane: true'}"), /Unsupported outputs/],
+    [base.replace("needs.changes.outputs.rust == 'true'", lane), /undeclared changes output lane/],
+    [base.replace('    needs: changes', ''), /direct dependency on changes/],
+    [base.replace("      rust: 'true'", "      other: 'true'"), /undeclared changes output rust/],
+  ]) {
+    assert.throws(() => mirror(workflow), reason);
+    assert.throws(() => readFilterGlobs(workflow), reason);
+  }
+  for (const workflow of [base, mixed.replace('    outputs:', "    outputs:\n      lane: 'true'")]) {
+    assert.equal(mirror(workflow), null);
+    assert.deepEqual(readFilterGlobs(workflow).perfGlobs, ['**']);
+  }
+});
+
+test('#13321 CI distinguishes literal output guards and normalizes context access', () => {
+  const valid = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS).replace('outputs: {', 'outputs: {lane: full, ');
+  const lane = value => valid.replace("needs.changes.outputs.frontend == 'true'", `needs.changes.outputs.lane == '${value}'`);
+  for (const [workflow, expected] of [
+    [lane('push'), 1], [lane('FULL'), 0],
+    [valid.replace(/frontend: [^,]+,/, "frontend: 'false',"), 1],
+    [valid.replace('needs.changes.outputs.', 'Needs.Changes.Outputs .'), 0],
+  ]) checkWorkflow(workflow, expected, expected && /constant output/);
+});
+
+test('#13321 an impossible OR arm does not mask a viable path filter', () => {
+  const live = `rust: '\${{ steps.filter.outputs.rust }}'`;
+  const base = WORKFLOW("            rust:\n              - 'rust/**'\n            frontend:\n              - 'src/**'", DEFAULT_STEPS)
+    .replace(/frontend: [^,]+,/, "frontend: 'false',").replace(/rust: '[^']*'/, live)
+    .replace('  gated:', '  perf-ratchet:').replace('if: needs', "if: needs.changes.outputs.rust == 'true' || needs")
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  assert.equal(ciJobSkipReason(base, 'perf-ratchet', ['rust/a.rs']), null);
+  assert.match(ciJobSkipReason(base, 'perf-ratchet', ['docs/a.md']), /no changed path/);
+  assert.deepEqual(readFilterGlobs(base).perfGlobs, ['rust/**']);
+  assert.throws(() => readFilterGlobs(base.replace(live, "rust: 'false'")), /constant output/);
+});
+
+test('#13321 a constant true OR arm runs the mirror even for docs', () => {
+  const workflow = WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace(/    outputs: .*/, "    outputs: {frontend: 'false', rust: 'true'}")
+    .replace('if: needs', "if: needs.changes.outputs.rust == 'true' || needs");
+  for (const path of ['docs/a.md', 'rust/lib.rs']) {
+    assert.equal(ciJobSkipReason(workflow, 'gated', [path]), null);
+  }
+});
+
+test('#13321 shared CI guards distinguish literal operators from real ones', () => {
+  const base = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS)
+    .replace(/    outputs: .*/, `    outputs: {lane: full, frontend: '\${{ steps.filter.outputs.frontend }}'}`);
+  const mirror = cond => ciJobSkipReason(base.replace("needs.changes.outputs.frontend == 'true'", cond), 'gated', ['docs/a.md']);
+  const lane = "needs.changes.outputs.lane == 'push'";
+  assert.equal(mirror(lane + " || github.event_name == 'pull_request'"), null);
+  assert.equal(mirror(lane + " || github.actor == 'alice'"), null);
+  assert.equal(mirror("github.actor == 'alice' || " + lane), null);
+  assert.throws(() => mirror(lane), /constant output/);
+  assert.match(mirror("needs.changes.outputs.frontend == 'true'"), /no changed path/);
+  assert.throws(() => ciJobSkipReason(base.replace(`'\${{ steps.filter.outputs.frontend }}'`, `"\${{ steps.filter.outputs['rust'] }}"`), 'gated', ['docs/a.md']), /dotted/);
+});
+
+test('#13321 splitting operators preserves Actions strings and doubled apostrophes', async () => {
+  const { splitOperator } = await import('./lib/workflow-job-condition.mjs');
+  for (const op of ['&&', '||']) {
+    const left = `github.event_name == 'a'' ${op} b'`;
+    assert.deepEqual(splitOperator(left + op + 'true', op), [left, 'true']);
+    assert.throws(() => splitOperator(left.slice(0, -1), op), /Unterminated/);
+  }
+});
+
+test('#13321 a negated path comparison cannot supply positive CI coverage', () => {
+  for (const term of ["!(needs.changes.outputs.frontend == 'true')", "! (true && (needs.changes.outputs.frontend == 'true'))"]) {
+    const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS).replace("needs.changes.outputs.frontend == 'true'", '${{ ' + term + ' }}');
+    checkWorkflow(workflow, 1, /negated/);
+  }
+  assert.deepEqual(gatingFilters(`    if: \${{ !cancelled() && needs.changes.outputs.frontend == 'true' }}`), ['frontend']);
+});
+
+test('#13321 rejects outer comparisons and empty bare metadata', () => {
+  const base = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS);
+  for (const [guard, lane, expected] of [
+    ["(needs.changes.outputs.frontend == 'true') == false", 'full', 1],
+    ["(needs.changes.outputs.frontend == 'true')", 'full', 0],
+    ['needs.changes.outputs.lane', '', 1],
+    ['needs.changes.outputs.lane', 'full', 0],
+  ]) {
+    const workflow = base.replace('outputs: {', `outputs: {lane: '${lane}', `)
+      .replace("needs.changes.outputs.frontend == 'true'", guard);
+    checkWorkflow(workflow, expected);
+  }
+});
+
+for (const key of ['lane', 'batch', 'noop', 'release']) test(`#13321 ${key} guard requires the lane decision step`, () => {
+  const base = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS);
+  const lane = command => base.replace('      - uses:', `      - id: lane\n        run: ${command}\n      - uses:`);
+  const guard = "github.event_name != 'merge_group' && !(steps.lane.outputs.batch == 'true' || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')))) && steps.noop.outputs.noop != 'true' && steps.release.outputs.lane != 'lean'";
+  const decide = 'node scripts/ci-pr-lane.mjs --decide';
+  const fake = { lane: 'lane=full', batch: 'batch=true', noop: 'noop=true', release: 'lane=lean' }[key];
+  const writer = `echo "${fake}" >> "$GITHUB_OUTPUT"`;
+  const valid = key === 'lane' ? lane(decide).replace('outputs: {', `outputs: {lane: "\${{ steps.lane.outputs.lane || 'full' }}", `)
+    .replace('if: needs.', "if: needs.changes.outputs.lane == 'fast' && needs.") : lane(decide).replace('id: filter', 'id: filter\n        if: ' + guard);
+  checkWorkflow(valid, 0);
+  checkWorkflow(['lane', 'batch'].includes(key) ? valid.replace(decide, writer)
+    : valid.replace('      - uses:', `      - id: ${key}\n        run: ${writer}\n      - uses:`), 1);
+});
+
+test('#13321 paths must reach prerequisites and survive negative filters', () => {
+  const front = "needs.changes.outputs.frontend == 'true'";
+  const other = "needs.changes.outputs.rust == 'true'";
+  const base = WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'docs/**'", DEFAULT_STEPS)
+    .replace(/    outputs: .*/, `    outputs: {lane: full, noop: 'false', frontend: '\${{ steps.filter.outputs.frontend }}', rust: '\${{ steps.filter.outputs.rust }}'}`);
+  const build = condition => base.replace('    needs: changes', '    needs: [changes, build]')
+    .replace('  gated:', `  build:\n    needs: changes\n    if: ${condition}\n    runs-on: ubuntu-latest\n  gated:`);
+  const optional = build(other).replace(front, "always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && " + front);
+  const excluded = base.replace(front, front + " && needs.changes.outputs.rust != 'true'");
+  const src = ['src/covered/thing.ts'];
+  assert.equal(ciJobSkipReason(excluded, 'gated', src), null);
+  assert.ok(ciJobSkipReason(excluded, 'gated', [...src, 'docs/x.md']));
+  for (const control of [
+    "vars.CLAUDE_REVIEW_ENABLED == 'true'", "vars.CI_PR_VIEWER_SELECT == 'shadow'", "vars.CI_PR_E2E_SELECT == 'shadow'",
+    "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')",
+    "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')",
+  ]) {
+    checkWorkflow(base.replace(front, control), 1);
+    checkWorkflow(base.replace(front, front + ' && ' + control), 1);
+    checkWorkflow(base.replace(front, front + ' || ' + control), 0);
+  }
+  const noop = base.replace("noop: 'false'", `noop: "\${{ steps.noop.outputs.noop || 'false' }}"`)
+    .replace(front, front + " && needs.changes.outputs.noop != 'true'");
+  checkWorkflow(noop.replace('      - uses:', '      - id: noop\n        run: echo "noop=true" >> "$GITHUB_OUTPUT"\n      - uses:'), 1);
+  const repo = base.replace(front, front + " || github.repository == 'LTplus-AG/ifc-lite'");
+  assert.equal(ciJobSkipReason(repo, 'gated', ['docs/x.md']), null);
+  const complementary = excluded + `  backup:
+    needs: changes
+    if: ${other}
+    runs-on: ubuntu-latest
+    steps:
+${DEFAULT_STEPS}
+`;
+  const backup = complementary.replace('if: ' + other, 'if: ' + front + " && needs.changes.outputs.docs == 'true'")
+    .replace('outputs: {', `outputs: {docs: '\${{ steps.filter.outputs.docs }}', `)
+    .replace('            rust:', "            docs:\n              - 'docs/**'\n            rust:");
+  checkWorkflow(backup, 0);
+  const narrow = backup.replace("rust:\n              - 'docs/**'", "rust:\n              - 'docs/sub/**'");
+  const swapped = backup.replace('docs/**', 'docs/sub/**');
+  checkWorkflow(narrow, 0);
+  checkWorkflow(swapped, 1);
+  checkWorkflow(narrow.replace('docs/sub/**', "docs/sub/**'\n              - 'docs-other/**"), 1);
+  for (const [workflow, path, runs] of [
+    [narrow, 'docs/sub/a.md', [false, true]],
+    [narrow, 'docs/a.md', [true, true]],
+    [swapped, 'docs/a.md', [false, false]],
+  ]) {
+    assert.deepEqual(['gated', 'backup'].map(id => ciJobSkipReason(workflow, id, [...src, path]) === null), runs);
+  }
+  const shadow = excluded.replace('steps.filter.outputs.rust', 'steps.all.outputs.rust || steps.filter.outputs.rust')
+    .replace('      - uses:', '      - id: all\n        run: for k in rust; do echo "$k=true" >> "$GITHUB_OUTPUT"; done\n      - uses:');
+  assert.throws(() => ciJobSkipReason(shadow, 'gated', src), /wired to/);
+  for (const [workflow, status] of [
+    [base.replace(front, front + " && github.repository == 'other/repo'"), 1], [repo, 0],
+    [excluded, 1], [shadow, 1], [complementary, 0],
+    [base.replace(front, front + " && github.actor == 'alice'"), 1],
+    [base.replace(front, front + " || github.actor == 'alice'"), 0],
+    [excluded.replace('docs/**', 'src/covered/thing.ts'), 1],
+    [optional, 0], [optional.replace('always() && ', ''), 1],
+    [build(other), 1], [build(front), 0], [excluded.replace('docs/**', 'src/**'), 1],
+    [base.replace(front, "needs.changes.outputs.lane == 'push' || " + front + " && needs.changes.outputs.noop != 'true'"), 0],
+    [base.replace('        id: filter', '        id: filter\n        if: false'), 1],
+  ]) checkWorkflow(workflow, status);
+});
+
+test('#13321 a literal true output cannot skip docs in the CI mirror', () => {
+  const base = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS).replace(/    outputs: .*/, "    outputs: {frontend: 'true'}");
+  const live = base.replace("frontend: 'true'", `frontend: '\${{ steps.filter.outputs.frontend }}'`);
+  assert.equal(ciJobSkipReason(base, 'gated', ['docs/a.md']), null);
+  assert.match(ciJobSkipReason(live, 'gated', ['docs/a.md']), /no changed path/);
+  for (const workflow of [base, live]) assert.equal(ciJobSkipReason(workflow, 'gated', ['src/covered/thing.ts']), null);
+});
+
+function gatedBuild(guard, target = "needs.changes.outputs.frontend == 'true'") {
+  return WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace('    needs: changes', '    needs: [changes, build]')
+    .replace("needs.changes.outputs.frontend == 'true'", target)
+    .replace('  gated:', `  build:\n    needs: changes\n    if: ${guard}\n    runs-on: ubuntu-latest\n  gated:`);
+}
+
+test('#13321 mirror evaluates prerequisite paths on the whole diff', () => {
+  const direct = gatedBuild("needs.changes.outputs.rust == 'true'");
+  const indirect = direct.replace('  gated:', '  intermediate:\n    needs: build\n    runs-on: ubuntu-latest\n  gated:')
+    .replace('[changes, build]', '[changes, intermediate]');
+  for (const workflow of [direct, indirect]) {
+    assert.match(ciJobSkipReason(workflow, 'gated', ['src/x.ts']), /build/);
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts', 'rust/a.rs']), null);
+    assert.match(ciJobSkipReason(workflow, 'gated', ['rust/a.rs']), /frontend/);
+  }
+});
+
+test('#13321 wrapped skip exceptions apply to both CI consumers', () => {
+  const guard = "always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && needs.changes.outputs.frontend == 'true'";
+  for (const term of [guard, guard.replace('always() && ', '')]) {
+    const workflow = gatedBuild("needs.changes.outputs.rust == 'true'", '${{ ' + term + ' }}');
+    const allowed = term === guard;
+    checkWorkflow(workflow, allowed ? 0 : 1);
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']) === null, allowed);
+  }
+});
+
+test('#13321 a PR merge ref cannot satisfy a branch-only prerequisite', () => {
+  for (const op of ['==', '!=']) {
+    const workflow = gatedBuild(`needs.changes.outputs.frontend == 'true' && github.ref ${op} 'refs/heads/main'`);
+    checkWorkflow(workflow, op === '!=' ? 0 : 1);
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']) === null, op === '!=');
+  }
+});
+
+test('#13321 failure-only guards cannot cover successful PRs', () => {
+  const front = "needs.changes.outputs.frontend == 'true'";
+  for (const [condition, expected] of [
+    ["needs.build.result == 'failure'", 1], ["needs.build.result == 'success'", 0],
+    ["always() && needs.build.result == 'failure'", 1], ["always() && needs.build.result == 'success'", 0],
+  ]) {
+    const workflow = gatedBuild(front, condition + ' && ' + front);
+    checkWorkflow(workflow, expected);
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']) === null, expected === 0);
+  }
+});
+
+test('#13321 other PR workflows must run their prerequisites', () => {
+  for (const enabled of [true, false]) withTree({ steps: DEFAULT_STEPS.split('\n')[1] }, root => {
+    writeFileSync(join(root, '.github/workflows/other.yml'), `on:
+  pull_request:
+    branches: [main]
+jobs:
+  build:
+    if: ${enabled}
+    runs-on: ubuntu-latest
+  gate:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: node scripts/gate.mjs
+`);
+    const result = run(root);
+    assert.equal(result.status, enabled ? 0 : 1, result.out);
+    if (!enabled) assert.match(result.out, /scripts\/gate.mjs/);
+  });
+});
+
+test('#13321 stale-base treats an always-enabled measurement as relevant to docs', async () => {
+  const { prRelevance } = await import('./lib/base-stale.mjs');
+  const live = WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'rust/**'", DEFAULT_STEPS)
+    .replace('  gated:', '  perf-ratchet:')
+    + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
+  const fixed = live.replace(/frontend: [^,]+,/, "frontend: 'true',");
+  assert.equal(prRelevance(['docs/a.md'], readFilterGlobs(live)).perf, false);
+  assert.equal(prRelevance(['docs/a.md'], readFilterGlobs(fixed)).perf, true);
 });

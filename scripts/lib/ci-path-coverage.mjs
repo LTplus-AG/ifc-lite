@@ -9,7 +9,7 @@
  * against hand-written fixtures without a checkout of the real workflows.
  */
 
-import { jobCondition } from './workflow-job-condition.mjs';
+import { directFilterExport, jobCondition, negatedReference, prOutput, pruneConstantAlternatives } from './workflow-job-condition.mjs';
 
 /**
  * Translate one `dorny/paths-filter` glob into a RegExp over repo-relative
@@ -154,26 +154,108 @@ export function splitJobs(text) {
 // Not path filters: `noop` (the no-op `edited` probe, scripts/ci-verdict-replay.mjs), `replay`/`replay_run`/`replay_queue` (the push replay, scripts/ci-push-replay.mjs) and `batch`/`queue_push` (the run's event) say nothing about paths, so a job gated on them alone still reads as "every path".
 const NON_FILTER_OUTPUTS = new Set(['noop', 'replay', 'replay_run', 'replay_queue', 'batch', 'queue_push']);
 
+// Other outputs describe lane selection and native build status, not path globs.
+const JOB_METADATA = new Set(['lane', 'release_lane', 'native_adapter', 'native_inputs', 'wasm_prebuilt']);
+function isPathFilterOutput(name, filters) {
+  return filters?.has(name) || (!NON_FILTER_OUTPUTS.has(name) && (!filters || !JOB_METADATA.has(name)));
+}
+
+const OUTPUT_REFERENCE = /\bneeds\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/gi;
+
+export class PathConditionError extends Error {}
+
+export function checkedCondition(condition, id, filters, jobs, simplify = true) {
+  // Literal access to unrelated jobs is equivalent to a dotted dependency.
+  let cond = condition.replace(
+    /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
+    (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
+  ).replace(OUTPUT_REFERENCE, 'needs.changes.outputs.$1');
+  // Bracket access can hide a filter from the dotted-name scan below.
+  const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
+  if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
+    throw new PathConditionError(`${id}'s if: must use dotted access to changes outputs; got: ${cond}`);
+  }
+  if (jobs) {
+    const outputs = jobs.changes?.outputs ?? {};
+    const needs = [jobs[id]?.needs ?? []].flat();
+    for (const [, dependency] of cond.matchAll(/\bneeds\s*\.\s*([\w-]+)/gi)) {
+      if (!needs.includes(dependency) || !Object.hasOwn(jobs, dependency)) {
+        throw new PathConditionError(`${id} requires a direct dependency on ${dependency} and a matching job`);
+      }
+    }
+    for (const reference of cond.matchAll(OUTPUT_REFERENCE)) {
+      const name = reference[1];
+      if (isPathFilterOutput(name, filters) && !filters.has(name)) {
+        throw new PathConditionError(`${id} reads unknown filter ${name}, which changes does not define`);
+      }
+      if (!Object.hasOwn(outputs, name)) {
+        throw new PathConditionError(`${id} reads undeclared changes output ${name}. Export it in changes.outputs.`);
+      }
+      if (/\bsteps(?:\s*\.\s*filter(?:\s*\.\s*outputs)?)?\s*\[/i.test(String(outputs[name]))) {
+        throw new PathConditionError(`${id} needs dotted access in the export of ${name}. Use steps.filter.outputs.<filter>.`);
+      }
+      const raw = outputs[name];
+      const source = String(raw).match(/\bsteps\s*\.\s*filter\s*\.\s*outputs\s*\.\s*([\w-]+)/i)?.[1];
+      if (filters.has(name) && directFilterExport(raw, name, jobs.changes.steps)) continue;
+      if (source || (filters.has(name) && prOutput(raw) === undefined)) {
+        throw new PathConditionError(`${id} reads ${name} wired to ${source ?? 'an unknown producer'}. Export the matching filter directly without transforming it.`);
+      }
+    }
+    if (simplify) cond = pruneConstantAlternatives(cond, outputs);
+    for (const reference of cond.matchAll(OUTPUT_REFERENCE)) {
+      const name = reference[1];
+      const value = prOutput(outputs[name]);
+      if (value === undefined) continue;
+      const suffix = cond.slice(reference.index + reference[0].length);
+      const comparison = suffix.match(/^\s*(==|!=)\s*'([^']*)'/);
+      if (!comparison && value === '') throw new PathConditionError(`${id} cannot run with empty bare output ${name}`);
+      if (comparison) {
+        const equal = value.toLowerCase() === comparison[2].toLowerCase();
+        if (equal !== (comparison[1] === '==')) {
+          throw new PathConditionError(`${id} cannot satisfy ${comparison[0].trim()} for constant output ${name}. Export the live value or change the condition.`);
+        }
+      }
+    }
+  }
+  return cond;
+}
+
+export function referencedFilters(condition, filters) {
+  const names = [...condition.matchAll(OUTPUT_REFERENCE)].map(m => m[1]);
+  return names.filter(name => isPathFilterOutput(name, filters));
+}
+
 /**
- * The filter outputs that must be `true` for a job to run, read off its `if:`.
- *
  * POSITIVE terms only: `needs.changes.outputs.docs == 'true'` gates the job on
  * `docs`, while the `frontend != 'true'` in the same expression only makes the
  * job run LESS often and so cannot add coverage. Returns `null` for a job with
  * no filter reference at all -- that job always runs, which is full coverage.
  */
-export function gatingFilters(jobText, jobId) {
-  const expr = jobCondition(jobText, jobId);
-  if (expr === null) return null;
-  const isFilter = (n) => !NON_FILTER_OUTPUTS.has(n);
-  const positives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)\s*==\s*'true'/g)].map((m) => m[1]).filter(isFilter);
-  const negatives = [...expr.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)\s*!=\s*'true'/g)].map((m) => m[1]).filter(isFilter);
-  if (positives.length === 0) {
-    // An `if:` that never mentions a filter output (e.g. `always()`, or an
-    // event-name guard) does not path-gate the job.
-    return negatives.length === 0 ? null : [];
+export function gatingFilters(jobText, jobId, filters, jobs, onCondition) {
+  const raw = jobCondition(jobText, jobId);
+  if (raw === null) return null;
+  const expr = checkedCondition(raw, jobId, filters, jobs);
+  const positives = [];
+  let gated = false;
+  // Classify each occurrence, even repeated mentions of the same name.
+  // Otherwise a partially parsed OR can silently drop an entire set of paths.
+  for (const reference of expr.matchAll(OUTPUT_REFERENCE)) {
+    const name = reference[1];
+    if (!isPathFilterOutput(name, filters)) continue;
+    if (filters && !filters.has(name)) throw new PathConditionError(`job ${jobId} gates on unknown filter ${name}`);
+    if (negatedReference(expr.slice(0, reference.index))) {
+      throw new PathConditionError(`job ${jobId} uses a negated filter ${name}. Use a positive comparison for coverage.`);
+    }
+    const suffix = expr.slice(reference.index + reference[0].length);
+    const comparison = suffix.match(/^\s*(==|!=)\s*'true'(?=\s*(?:\)\s*)*(?:$|&&|\|\||\}\}))/i);
+    if (!comparison) {
+      throw new PathConditionError(`job ${jobId} cannot classify filter ${name}. Use needs.changes.outputs.${name} == 'true' or != 'true'.`);
+    }
+    gated = true;
+    if (comparison[1] === '==') positives.push(name);
   }
-  return positives;
+  onCondition?.(expr);
+  return gated ? positives : null;
 }
 
 /**

@@ -2041,6 +2041,62 @@ fn clipped_x4_name_preserves_decoded_prefix() {
     }
 }
 
+// #13169 r4900752607: a known direct shape isolates the placement loss.
+// Split inside each token so even a valid prefix cannot decide the result.
+#[test]
+fn refused_wall_placement_with_known_shape_reports_one_loss() {
+    for (left, right) in [("#429496729", "6"), ("$", "X"), ("#10", "X"), ("#", "0")] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let prefix = format!("{DIRECT_SHAPE}#31=IFCWALL($,$,$,$,$,{left}");
+        let first = scanner.process_chunk_internal(prefix.as_bytes(), 0, false);
+        assert!(first.col(COL_PROD_IDS).is_empty());
+        assert_eq!(first.truncated_record_count, 0);
+        let suffix = format!("{right},#99,$);");
+        let out = scanner.process_chunk_internal(suffix.as_bytes(), prefix.len() as u64, true);
+        assert_eq!(out.col(COL_PROD_IDS), &[31]);
+        assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[31]);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0]);
+        assert_eq!(out.oversized_id_count, 0);
+        assert_eq!(out.truncated_record_count, 1, "{left}{right}");
+    }
+}
+
+// #13169 r4900752607: loss before placement parsing and uncertainty
+// during deferred shape resolution must each share the wall's charge.
+#[test]
+fn refused_wall_placement_shares_prior_and_deferred_losses() {
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let wall = b"#31=IFCWALL($,$,$,$,$,$X,#99,$);";
+    let first = scanner.process_chunk_internal(wall, 0, false);
+    assert_eq!(first.col(COL_PROD_IDS), &[31]);
+    assert_eq!(first.col(COL_PROD_UNRESOLVED_PARENT), &[31]);
+    assert_eq!(first.truncated_record_count, 1);
+    let next = format!("{DIRECT_SHAPE}#32=IFCWALL($,$,$,$,$,#4294967296,#99,$){};", " ".repeat(17_000));
+    let out = scanner.process_chunk_internal(next.as_bytes(), wall.len() as u64, true);
+    assert_eq!(out.col(COL_PROD_IDS), &[32]);
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[32]);
+    assert_eq!(out.oversized_id_count, 0);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
+// #13169 r4900752607: absent, resolved and forward placement references
+// remain distinct from refused tokens.
+#[test]
+fn valid_and_absent_wall_placements_add_no_loss() {
+    let src = format!(
+        "{DIRECT_SHAPE}#1=IFCCARTESIANPOINT((1.,2.,3.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);\
+         #10=IFCLOCALPLACEMENT($,#2);#30=IFCWALL($,$,$,$,$,$,#99,$);\
+         #31=IFCWALL($,$,$,$,$,#10,#99,$);#32=IFCWALL($,$,$,$,$,#42,#99,$);"
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_PROD_IDS), &[30, 31, 32]);
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[0, 0, 42]);
+    assert_eq!(&out.prod_world_xyz[3..6], &[1., 2., 3.]);
+    assert_eq!(out.oversized_id_count, 0);
+    assert_eq!(out.truncated_record_count, 0);
+}
+
 #[test]
 fn refused_placement_references_remain_unresolved() {
     // (#13169) Refused placement references (#4294967296) on LocalPlacement parent, Axis direction, and Product placement must stay unresolved.

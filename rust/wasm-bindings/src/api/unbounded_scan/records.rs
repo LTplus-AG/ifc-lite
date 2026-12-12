@@ -229,7 +229,11 @@ impl UnboundedStreamScannerCore {
                 let (place_id, refused) = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
                     RefAttr::Valid(p) => (p, 0u32),
                     RefAttr::Absent => (0u32, 0u32),
-                    RefAttr::Refused => (0u32, 1u32),
+                    RefAttr::Refused => {
+                        if !counted { out.truncated_record_count += 1; }
+                        counted = true;
+                        (0u32, 1u32)
+                    }
                 };
                 let ty = std::mem::replace(&mut self.rec_ifc_type, IfcType::IfcCartesianPoint);
                 let mut flags = if counted { PRODUCT_COUNTED } else { 0 };

@@ -644,9 +644,15 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
 #39=IFCRELDEFINESBYPROPERTIES('c',$,$,$,(#31),#37);`);
         // The columnar index deduplicates today, but transported maps can list an id per relationship.
         store.onDemandQuantityMap?.set(31, [32, 32, 37]);
-        for (const view of [null, new MutablePropertyView(null, 'm')]) {
-            expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(extractMaterialVolumes(store, 10).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 32)).toHaveLength(1);
+        } finally {
+            decode.mockRestore();
         }
+        const current = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+        expect(current.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
     });
 
     // #13363 PRRT_kwDOQ3UF-87Dc3vn

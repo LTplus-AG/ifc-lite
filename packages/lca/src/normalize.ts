@@ -217,6 +217,9 @@ export const negated = (name: string): Negated => toNegated(readAlone(name));
  *   Bewehrung`, also when no part was kept); unclear when that is the part
  *   cleaning kept, when it excludes nothing (`ohne:200`, `ohne:;Putz`), or
  *   when no part follows (`Beton ohne:#`).
+ *
+ * A part that affirms a negated word makes the name unclear, a dropped
+ * wrapper label too: `Steel Frame:Beton ohne Steel` is listed, not assigned.
  */
 export const nameNegations = (name: string): Negated => toNegated(readParts(name));
 

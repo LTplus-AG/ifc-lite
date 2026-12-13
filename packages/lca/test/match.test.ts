@@ -422,8 +422,8 @@ describe('matchMaterials', () => {
     expect(nameNegations('Stahlbeton without steel').excluded).toContain('stahl');
     expect(nameNegations('Stahlbeton ohne Bewehrung').excluded).toContain('armierungsstahl');
     expect(await assignedTo('Stahlbeton ohne Bewehrung')).toEqual({ code: '01.002' });
-    // Any part that affirms the negated word makes the name unclear.
-    expect(nameNegations('Beton ohne Stahl:Stahl').unclear).toBe(true);
+    // Any part that affirms the negated word makes the name unclear, a dropped wrapper label too.
+    for (const name of ['Beton ohne Stahl:Stahl', 'Steel Frame:Beton ohne Steel']) expect(nameNegations(name).unclear, name).toBe(true);
     // An inflected compound head spares too (/code-review on e7a31f998b).
     expect(nameNegations('Kunststoffdichtungsbahnen ohne EPDM').excluded).not.toContain('dichtungsbahn');
     const compound = { ...material(ds, '10.001'), code: '09.901', name: { de: 'Kunststoffdichtungsbahn', fr: 'Kunststoffdichtungsbahn' } };

@@ -442,6 +442,33 @@ ${sets}`);
         expect(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'))).toMatchObject({ elementVolume: null, complete: false });
     });
 
+    // #13363 review thread PRRT_kwDOQ3UF-87Dc04W: a quantity set the view attaches is not in the
+    // saved occurrence inventory, so a missing volume is reported rather than read as absence.
+    it('flags an occurrence whose current quantity set is attached by a view relationship', async () => {
+        const store = await parse(layers);
+        const view = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: null, complete: true });
+        const volume = view.createEntity('IFCQUANTITYVOLUME', ['NetVolume', null, null, 8, null]).expressId;
+        const set = view.createEntity('IFCELEMENTQUANTITY', ['qv', null, 'Qto_WallBaseQuantities', null, null, [volume]]).expressId;
+        view.createEntity('IFCRELDEFINESBYPROPERTIES', ['rv', null, null, null, [10], set]);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ complete: false });
+    });
+
+    // #13363 review thread PRRT_kwDOQ3UF-87Dc059: an explicitly empty name still pairs its width slots.
+    it('pairs widths for explicitly empty constituent names', async () => {
+        const store = await parse(`#40=IFCMATERIALCONSTITUENT('',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,1.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,3.,$);
+${quantities('#22,#60,#61')}`);
+        expect(extractMaterialVolumes(store, 10).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+    });
+
     it('flags a material-only view that cannot establish current quantity metadata', async () => {
         const store = await parse(`${layers}
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
@@ -570,6 +597,19 @@ ${filler}`);
             const result = extractMaterialVolumes(store, 10, current);
             expect(result.elementVolume).toBe(8);
             expect(result.associations[0].shares.map(s => s.width)).toEqual([undefined, undefined]);
+        }
+    });
+
+    // #13363 review thread PRRT_kwDOQ3UF-87Dc05d: a complex-only own set yields no flat set, so the
+    // flat merge accepts a same-identity related set, and its widths count too.
+    it('takes widths from a related set behind a complex-only own set of the same identity', async () => {
+        const store = await parse(`${model.replace('(#33,#60,#61)', '(#60)')}
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#61));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`);
+        for (const current of [null, new MutablePropertyView(null, 'm')]) {
+            const { shares } = extractMaterialVolumes(store, 10, current).associations[0];
+            expect(shares.map(s => s.width)).toEqual([0.125, 0.375]);
+            expect(shares.map(s => s.volume)).toEqual([2, 6]);
         }
     });
 

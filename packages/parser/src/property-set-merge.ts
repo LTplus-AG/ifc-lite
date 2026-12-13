@@ -234,7 +234,9 @@ export function secondSourceGroups(visit: ComplexVisitor, firstSourceKeys: Reado
         return true;
     };
     return {
-        first: (name, children, source) => { claim(source); visit(name, children, source); },
+        // First-source sets are never deduplicated, and only their flat sets enter
+        // firstSourceKeys, so their groups claim nothing either.
+        first: visit,
         second: (name, children, source) => {
             if ((source.name || source.globalId) && firstSourceKeys.has(setIdentityKey(source))) return;
             if (claim(source)) visit(name, children, source);

@@ -96,6 +96,22 @@ export function hasCurrentType(store: IfcDataStore, entityId: number, view: Meta
     }
 }
 
+/** Whether the current view attaches a quantity set to the entity that `listed` (the saved
+ * occurrence inventory) lacks, such as one a view-created relationship adds. A refused
+ * relationship read counts as unlisted, since the current sets cannot be established. */
+export function hasUnlistedQuantitySets(store: IfcDataStore, entityId: number, view: MetadataReadView, listed: readonly number[]): boolean {
+    let current: readonly number[];
+    try {
+        current = inventory(store, view).relationships.definitionsOf(entityId);
+    } catch (error) {
+        if (error instanceof CurrentQuantityRefusal) return true;
+        throw error;
+    }
+    const known = new Set(listed);
+    return current.some(id => !known.has(id) && !view.isDeleted(id)
+        && effectiveMetadataRecord(store, id, view)?.type.toUpperCase() === 'IFCELEMENTQUANTITY');
+}
+
 /** Status is unavailable if either the flat or the complex read was refused.
  * The value still carries a flat read that stood on its own. */
 export function readCurrentTypeQuantitiesVisiting(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex: ComplexVisitor): CurrentTypeQuantityResult {

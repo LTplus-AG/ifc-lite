@@ -205,7 +205,7 @@ export function weightMaterialMembers(
             row.fraction = raw.fraction ?? 0;
             if (raw.fraction !== undefined) row.fractionSource = 'fraction';
             // Explicit fractions still consume their same-name width slot.
-            if (positions && memberName) {
+            if (positions && memberName !== undefined) {
                 const key = memberKey(memberName);
                 const position = positions.get(key) ?? 0;
                 positions.set(key, position + 1);

@@ -39,7 +39,7 @@ import { directCurrentTypeRelationships } from './direct-type-relationships.js';
 import { binarySearchU32, iterateEffectiveEntities, RelationshipType, type RelationshipEdges } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { getReference } from './attribute-helpers.js';
+import { strictRef } from './attribute-helpers.js';
 import { effectiveMetadataRecord, hasDefinitionTargetEdit, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionsInModel } from './property-definition-members.js';
 import { propertyDefinitionRefsOfValue, readSourcePropertyDefinitionValue } from './property-definition-refs.js';
@@ -66,17 +66,6 @@ export const MAX_RELATION_REFERENCES = 262_144;
 const LOADING_ROW_LIMIT = 65_536;
 
 export class CurrentQuantityRefusal extends Error {}
-
-/**
- * A STEP reference as a positive safe integer, or null. Only schema reference lists
- * admit public StoreEditor '#id' tokens; partial tokens are rejected before the
- * shared reference decoder is called.
- */
-export function strictRef(value: unknown, allowTokens = true): number | null {
-    const id = typeof value === 'number' ? value
-        : allowTokens && typeof value === 'string' && /^#\d+$/.test(value) ? getReference(value) : undefined;
-    return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
-}
 
 export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required = false, onInvalid?: () => void, allowTokens = true): number[] {
     if (value === null || (Array.isArray(value) && value.length === 0)) {

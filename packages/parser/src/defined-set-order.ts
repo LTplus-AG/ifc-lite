@@ -5,7 +5,7 @@
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { strictRef } from './current-type-relationships.js';
+import { strictRef } from './attribute-helpers.js';
 import { effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';

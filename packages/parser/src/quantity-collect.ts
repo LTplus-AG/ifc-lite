@@ -15,7 +15,7 @@ import { QuantityType } from '@ifc-lite/data';
 import type { EntityRef } from './types.js';
 import type { EntityExtractor } from './entity-extractor.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
-import { getReference, isUnrepresentableNumericValue } from './attribute-helpers.js';
+import { isUnrepresentableNumericValue, strictRef } from './attribute-helpers.js';
 import { resolveUnitByRef } from './project-units.js';
 
 export { quantitySiScale } from './quantity-scale.js';
@@ -54,7 +54,7 @@ export function sourceQuantityRead(onMissingMember?: (id?: number) => void): Qua
             if (remaining < 0) throw new MissingQuantityChild('Source complex quantity references exceed the read limit');
             const ids: number[] = [];
             for (const ref of refs) {
-                const id = childRefId(ref, false);
+                const id = strictRef(ref, false);
                 if (id === null) throw new MissingQuantityChild('Source quantity child is unavailable');
                 ids.push(id);
             }
@@ -327,12 +327,6 @@ export function readQuantitySet(
     return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex, context);
 }
 
-function childRefId(value: unknown, allowTokens: boolean): number | null {
-    const id = typeof value === 'number' ? value
-        : allowTokens && typeof value === 'string' && /^#\d+$/.test(value) ? getReference(value) : undefined;
-    return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
-}
-
 function checkSourceChildren(
     store: QuantityLookupStore,
     extractor: EntityExtractor,
@@ -340,7 +334,7 @@ function checkSourceChildren(
     context?: QuantityReadContext,
 ): void {
     for (const ref of refs) {
-        const id = childRefId(ref, false);
+        const id = strictRef(ref, false);
         if (id === null) throw new MissingQuantityChild('Source quantity child is unavailable');
         let readable = context?.sourceReadable?.get(id);
         if (readable === undefined) {

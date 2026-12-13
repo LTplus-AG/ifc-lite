@@ -223,7 +223,10 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
         ['IfcWall', 'Pset_Acme.3DModelRef', 'Uniclass', 'B'],
       ],
     });
-    expect(facets(out).map((f) => f.type)).toEqual(['property', 'classification']);
+    expect(facets(out)).toMatchObject([
+      { type: 'property', propertySet: { value: 'Uniclass' }, baseName: { value: 'Pr' } },
+      { type: 'classification', system: { value: 'Uniclass' }, value: { value: 'B' } },
+    ]);
   });
 
   it('leaves out a prohibited row whose value misses the type the schema tables give', () => {

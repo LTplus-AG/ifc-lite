@@ -37,11 +37,12 @@ IDS Studio also opens two formats that are not IDS:
   a name shared by several entities or predefined types gives one
   specification each. A
   specification takes the first IFC version its rows give, IFC4 when none.
-  A `Property` cell may hold `Set.Name`. It is split on a `property` row, or
-  on a row with no `Facet` cell; there, beside a system, only when both parts
-  start with a letter, so a code like `C02.01` stays whole. With no `Facet`
-  cell, a row with a property set (written or split) is a property, else one
-  with a system a classification, else an attribute.
+  With no `PropertySet` cell, a `Property` cell may hold `Set.Name`. It is
+  split on a `property` row, or on a row with no `Facet` cell; there, beside a
+  system, only when both parts start with a letter, so a code like `C02.01`
+  stays whole. With no `Facet` cell, or a word it does not know (which splits
+  nothing), a row with a property set is a property, else one with a system a
+  classification, else an attribute.
   Rows that name the same requirement merge (prohibited rows apart from the
   others, required and optional ones as required), and their values decide its constraint (one value, a range, a list
   or a pattern), read under the data type. List several values in one cell

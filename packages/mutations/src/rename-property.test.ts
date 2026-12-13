@@ -584,3 +584,20 @@ it.each(['rename', 'delete', 'add'])('restores an explicitly null property after
   expect.soft(update.type).toBe('UPDATE_PROPERTY');
   expect(view.getForEntity(1)).toEqual(before);
 });
+
+it.each([null, 'new'])('undo restores a vacated set after recreating its member with %s (#13362)', value => {
+  const view = singleMember();
+  view.renameProperty([1], member('A', 'X'), member('B', 'Y'));
+  const before = snapshot(view);
+  view.setProperty(1, 'A', 'X', value);
+  undoProperty(view);
+  expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+  expect(snapshot(view)).toEqual(before);
+});
+
+it('undo removes a null addition to an existing set (#13362)', () => {
+  const view = singleMember();
+  view.setProperty(1, 'A', 'Extra', null);
+  undoProperty(view);
+  expect(view.propertyPathStatus(1, member('A', 'Extra'))).toBe('missing-property');
+});

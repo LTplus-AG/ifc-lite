@@ -222,14 +222,12 @@ export function removePropertyOverlay(
 ): Mutation | null {
   ctx.refusePredefinedSet(entityId, psetName, 'delete from', propName);
   const key = propertyKey(entityId, psetName, propName);
-  const oldValue = readPropertyValue(ctx, entityId, psetName, propName) ?? null;
+  const oldValue = readPropertyValue(ctx, entityId, psetName, propName);
+  if (oldValue === undefined) return null;
   const row = skipHistory
     ? undefined
     : editableOwner(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName)
       ?.properties.find(prop => prop.name === propName);
-
-  const inNewPset = !!ctx.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName);
-  if (oldValue === null && !inNewPset && !row) return null;
 
   const basePsets = ctx.getBasePropertiesForEntity(entityId);
   const baseMember: (Property & { expressId?: number }) | undefined = editableOwner(

@@ -34,7 +34,11 @@ export function recordCompoundMutation<T>(view: MutablePropertyView, edit: (draf
 export function recordIfRenamed<T>(
   view: MutablePropertyView, id: number, set: string, name: string, skipHistory: boolean, edit: (draft: MutablePropertyView) => T,
 ): T {
-  return !skipHistory && view.getPropertyMutation(id, set, name)?.renamedFrom ? recordCompoundMutation(view, edit) : edit(view);
+  if (skipHistory) return edit(view);
+  // Recreating the source also replaces state a raw deletion cannot
+  // recover, including the marker that keeps a vacated set absent.
+  const prior = view.getPropertyMutation(id, set, name);
+  return prior?.renamedFrom || prior?.renameRemoval ? recordCompoundMutation(view, edit) : edit(view);
 }
 
 /** Keep compound undo records written in a draft after it is published. */

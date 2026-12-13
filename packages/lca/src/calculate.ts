@@ -126,8 +126,8 @@ export function toDeclaredUnit(
   const mass = massValue(material, options);
   if (mass === null) return 'unit-mismatch';
   const source = forward ?? backward ?? 0;
-  // Zero is zero for every density in a range.
-  if (source === 0) return 0;
+  // Zero is zero for every density in a range; an invalid quantity is the caller's to report.
+  if (source === 0 || !nonNegative(source)) return source;
   if (mass === 'range') return 'mass-range';
   const value = forward !== undefined ? source * mass : source / mass;
   // A valid quantity that converts to a non-finite one overflowed; an invalid one is the caller's to report.

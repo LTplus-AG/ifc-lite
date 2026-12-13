@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName } from '../src/clean.js';
-import { groupHintsFor, nameNegations, negated, numbers, synonymTokensFor, tokens, valueGroups } from '../src/normalize.js';
+import { groupHintsFor, nameNegations, negated, synonymTokensFor, tokens } from '../src/normalize.js';
+import { numbers, valueGroups } from '../src/numbers.js';
 import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -229,7 +230,7 @@ describe('lexicalMatch', () => {
   it('scores stay in 0..1 and come sorted', () => {
     const c = lexicalMatch({ name: 'Beton Betonfertigteil Werk Normalbeton' }, ds, 16);
     expect(c.every((x) => x.score > 0 && x.score <= 1)).toBe(true);
-    expect(c.map((x) => x.score)).toEqual([...c.map((x) => x.score)].sort((a, b) => b - a));
+    expect(c.map((x) => x.score)).toEqual(c.map((x) => x.score).sort((a, b) => b - a));
   });
 });
 
@@ -268,6 +269,26 @@ describe('matchMaterials', () => {
     expect(await assigned('Beton ohne 2,5% Bewehrung')).toBe('01.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
+  });
+
+  it('excludes only what the name lacks, in every spelling (Neon r3 on #13361)', async () => {
+    // A negated synonym never drops what the rest of the name affirms.
+    expect((await matched('Dichtungsbahn ohne EPDM')).listed).toContain('09.003');
+    expect(nameNegations('Mauerwerk ohne Brick').excluded).toEqual(['brick', 'backstein']);
+    // Synonyms come from the negated word, not from the words it may have swallowed.
+    expect(nameNegations('Mauerwerk ohne Putz / Concrete').excluded).toEqual(['putz']);
+    // A line break reads like a space, also inside `:` parts.
+    expect(negated('Beton ohne\nBewehrung').excluded).toContain('bewehrung');
+    expect(await assigned('Wall:Waermedaemmung ohne Kaschierung\nund EPS')).toBeUndefined();
+    // A negated `:` part is never kept as the material.
+    expect((await matched('Wall:Polystyrol:ohne Glaswolle')).listed.length).toBeGreaterThan(0);
+    expect((await matched('Mauerwerk ohne: Beton')).listed).not.toContain('01.002');
+    // More German and French forms.
+    expect(await assigned('Beton mit keiner Bewehrung')).toBe('01.002');
+    expect((await matched('Polystyrène (pas de XPS)')).listed).not.toContain('10.004');
+    expect(await assigned("Béton pas d'armature")).toBe('01.002');
+    // An excluded word also drops the compounds that contain it.
+    expect((await matched('Beton ohne Stahl')).listed).not.toContain('01.050');
   });
 
   it('drops what a negation excludes and leaves an unclear one unresolved (Astra round 2 on #13361)', async () => {
@@ -312,9 +333,9 @@ describe('matchMaterials', () => {
     expect((await matched('Wall:Beton ohne Bewehrung:Exterior')).code).toBe('01.002');
     // one that runs into the matched part does not (/code-review on af419870df),
     expect((await matched('Kalksandstein ohne Putz: Beton')).code).toBeUndefined();
-    // and a keyword right before `:` excludes what follows, unless that is the matched part (/code-review on 240a34cea8).
+    // and a keyword right before `:` excludes what follows (/code-review on 240a34cea8); cleaning never keeps that part (Neon r3 on #13361).
     expect(nameNegations('Beton ohne: Bewehrung').excluded).toContain('bewehrung');
-    expect(nameNegations('Mauerwerk ohne: Beton')).toMatchObject({ excluded: [], unclear: true });
+    expect(nameNegations('Mauerwerk ohne: Beton')).toMatchObject({ excluded: ['beton'], unclear: false });
     // Synonyms stay within their part; another part's words are not excluded.
     expect(nameNegations('Mauerwerk ohne Putz: Stahlbeton').excluded).toEqual(['putz']);
     expect(nameNegations('Holz ohne Putz:Glass').excluded).toEqual(['putz']);

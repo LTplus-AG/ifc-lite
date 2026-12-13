@@ -8,14 +8,13 @@
  * category hints. Ported from the llm-lca-material-match preprocessing.
  */
 
-import { cleaning, fold, trimEndWhile } from './clean.js';
+import { cleaning, fold, KEYWORDS, PAS, trimEndWhile } from './clean.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** A part with a word or a `;` counts when a negation runs across `:`; marks alone (`#`) do not. */
 const COUNTS = /[\p{L}\p{N};]/u;
-/** Length units and their size in mm. */
-const MM_PER: Record<string, number> = { mm: 1, cm: 10, dm: 100, m: 1000 };
-const UNITS = 'mm|cm|dm|m';
+/** Length units, read as numbers in numbers.ts. */
+export const UNITS = 'mm|cm|dm|m';
 const UNIT_SUFFIX = new RegExp(`(?:${UNITS})$`);
 const nonWord = (ch: string) => !WORD_CHAR.test(ch);
 /** `text` without trailing marks and a length unit after a number: `10 mm.` gives `10`. */
@@ -49,18 +48,17 @@ const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: ['polyst
  */
 const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
 const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
-const KEYWORDS = 'ohne|without|senza|kein|keine|keinen';
 /** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} only calls it unclear. */
-const FRENCH = String.raw`sans|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
-const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'g');
+const FRENCH = String.raw`sans|${PAS}|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
+const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'gs');
 /**
  * Splits a negation into items, keeping the separator: a repeated negation
  * (`und ohne`, French `ni`) starts a sure item, a plain conjunction an
  * unclear one.
  */
-const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${KEYWORDS}|sans|ni|nor|noch|und|oder|and|or|et|ou)(?![a-z])`);
-const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|nor|noch)$`);
-const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 'sans' : SURE_BREAK.test(sep));
+const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${KEYWORDS}|sans|${PAS}|ni|nor|noch|und|oder|and|or|et|ou)(?![a-z])`);
+const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|pas|nor|noch)$`);
+const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 'sans' || opener === 'pas' : SURE_BREAK.test(sep));
 
 /**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
@@ -70,7 +68,7 @@ const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 's
  * purpose: stripping too much loses precision, too little matches what the
  * material lacks.
  */
-function affirmed(text: string): string {
+export function affirmed(text: string): string {
   return fold(text).replace(NEGATION, ' ');
 }
 
@@ -101,6 +99,7 @@ function read(text: string): Reading {
   let unclear = false;
   let open = false;
   let dangling = false;
+  let implied: Set<string> | undefined;
   for (const match of folded.matchAll(NEGATION)) {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = match[0].split(ITEM_BREAK);
@@ -130,7 +129,11 @@ function read(text: string): Reading {
       const shortFirst = first !== head && first?.length === 2 && !GENERIC.has(first);
       if (rest.length > 0 || shortFirst || !sureBreak(parts[i], opener)) unclear = true;
       if (sansless) continue;
-      for (const t of [head, ...(SPELLED_OUT[head] ?? []), ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
+      for (const t of [head, ...(SPELLED_OUT[head] ?? [])]) excluded.add(t);
+      // Synonyms of the negated word, not of words it swallowed, and never one the part affirms (`Dichtungsbahn ohne EPDM`).
+      implied ??= new Set([...tokens(text), ...synonymTokensFor(text)]);
+      const ofRest = new Set(synonymTokensFor(rest.join(' ')));
+      for (const t of synonymTokensFor(parts[i + 1])) if (!implied.has(t) && !ofRest.has(t)) excluded.add(t);
     }
   }
   return { excluded: [...excluded], swallowed, unclear, open, dangling };
@@ -190,85 +193,6 @@ export function tokens(text: string): string[] {
   return affirmed(text)
     .split(/[^a-z]+/)
     .filter((t) => t.length >= 3 && !GENERIC.has(t));
-}
-
-export interface NameNumber {
-  /** Canonical decimal: `12,5` and `12.50` give `12.5`. A percentage keeps its sign (`30 %` gives `30%`), so it never pairs with a bare number. */
-  value: string;
-  /** The same length in mm when a length unit follows (`25cm` gives `250`). */
-  mm?: string;
-}
-
-const NUMBER = new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(?:(${UNITS})(?![a-z0-9²³])|(%)))?`, 'g');
-/** Area and volume units, and CO2: their digit is no number. */
-const NOT_LENGTH = new RegExp(String.raw`(?<![a-z])(?:(?:${UNITS})[23]|co2)(?![0-9])`, 'g');
-const canonical = (n: number): string => String(Number(n.toFixed(6)));
-
-/** Number matches in a name, with the text they were read from (negations and area units gone). */
-function scan(text: string): { read: string; found: RegExpExecArray[] } {
-  const read = affirmed(text).replace(NOT_LENGTH, ' ');
-  return { read, found: [...read.matchAll(NUMBER)] };
-}
-
-function nameNumber([, raw, unit, percent]: RegExpExecArray): NameNumber {
-  const n = Number(raw.replace(',', '.'));
-  const value = canonical(n);
-  return unit ? { value, mm: canonical(n * MM_PER[unit]) } : { value: percent ? `${value}%` : value };
-}
-
-/**
- * Numbers in a name. Spacing does not matter (`EPS200` and `EPS 200` give
- * `200`); `m2`, `cm3`, `co2` and the like are units, not numbers, and an area or
- * volume unit (`cm²`, `m³`) is no length.
- */
-export function numbers(text: string): NameNumber[] {
-  return scan(text).found.map(nameNumber);
-}
-
-/** A grade opens on a concrete class (`C30`, `LC 25`, `C-30`, SIA `B 35/25`); `EPS200`, `18mm 60` and `2x60` open none. */
-const GRADE_START = /(?:^|[^a-z0-9])(?:l?c|b)[\s-]{0,2}$/;
-/** The characters GRADE_START can span: one before the class, `lc`, and the gap. */
-const GRADE_START_SPAN = 5;
-/** What may join the two numbers of a grade: a slash with an optional `E` class kept in the key (`C25/E30`), or a bare dash. */
-const GRADE_JOIN = /^(?:\s*\/\s*(?:e\s*)?|[-–—])$/;
-
-/**
- * Keys for the numbers of a name, compared whole: a grade's two numbers are
- * one key (`30/37`; `25/e30` for `C25/E30`), so `C30/37` shares nothing with
- * `C25/30`, and `EPS 200/2`, `60/120` and `C30/XC4` stay apart. Every other
- * number, a percentage included, is a key of its own. Lengths count only
- * with `lengths` (for entries, so `900 mm` answers a bare `900`).
- */
-export function valueGroups(text: string, lengths = false): string[] {
-  const { read, found } = scan(text);
-  const keys = new Set<string>();
-  let current: string[] = [];
-  const close = () => current.length > 0 && keys.add(current.join('/'));
-  let grade = false;
-  let end = 0;
-  for (const match of found) {
-    const [, , unit, percent] = match;
-    const { value } = nameNumber(match);
-    const bare = !unit && !percent;
-    const gap = read.slice(end, match.index);
-    const dash = /^[-–—]$/.test(gap);
-    if (bare && grade && current.length === 1 && GRADE_JOIN.test(gap)) {
-      current.push(gap.includes('e') ? `e${value}` : value);
-      grade = dash; // once joined: whether a third dashed number makes a run of dimensions
-    } else if (bare && grade && current.length === 2 && dash) {
-      for (const v of current) keys.add(v); // `140-100-70` is no grade
-      current = [value];
-      grade = false;
-    } else {
-      close();
-      current = bare ? [value] : [];
-      grade = GRADE_START.test(read.slice(Math.max(0, match.index - GRADE_START_SPAN), match.index));
-      if (percent || (unit && lengths)) keys.add(value);
-    }
-    end = match.index + match[0].length;
-  }
-  close();
-  return [...keys];
 }
 
 /** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */

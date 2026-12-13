@@ -42,6 +42,8 @@ describe('toDeclaredUnit', () => {
     // Zero is zero for every density in the range, both ways (#13361 review).
     expect(toDeclaredUnit({ m3: 0 }, brick)).toBe(0);
     expect(toDeclaredUnit({ kg: 0 }, { ...brick, unit: 'm3' as const })).toBe(0);
+    // A negative quantity stays invalid rather than a range (Neon r3 on #13361).
+    expect(toDeclaredUnit({ m3: -5 }, brick)).toBe(-5);
   });
   it('reads a range midpoint and a forward overflow without losing the quantity (Astra round 2 on #13361)', () => {
     if (!brick.massPer || 'value' in brick.massPer) throw new Error('fixture brick has a mass range');

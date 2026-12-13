@@ -12,7 +12,8 @@
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
-import { groupHintsFor, nameNegations, numbers, synonymTokensFor, tokens, valueGroups, type NameNumber } from './normalize.js';
+import { groupHintsFor, nameNegations, synonymTokensFor, tokens } from './normalize.js';
+import { numbers, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
   name: string;

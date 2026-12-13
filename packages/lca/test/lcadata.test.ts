@@ -22,7 +22,7 @@ describe('lcadataSource', () => {
     const ds = await source.load();
     expect(ds.version).toBe('synthetic-test-1');
     expect(seen[0].url).toBe('https://proxy.test/api/v1/datasets/kbob/synthetic-test-1');
-    expect((seen[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer k');
+    expect((seen[0].init?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer k');
   });
 
   it('refuses an edition other than the one pinned', async () => {

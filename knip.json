@@ -14,22 +14,17 @@
     "apps/landing/app.jsx",
     "apps/viewer-embed/public/**"
   ],
-  "ignoreBinaries": ["wasm-pack", "cargo", "rustup", "serve"],
+  "ignoreBinaries": ["wasm-pack", "rustup"],
   "ignoreWorkspaces": ["examples/*"],
   "workspaces": {
     ".": {
       "entry": [
         "api/*.ts",
-        "scripts/dev-chat-api.ts",
-        "scripts/add-license-headers.mjs"
-      ],
-      "ignoreUnresolved": ["^/__perf/frames\\.js$"]
-    },
-    "packages/ids": {
-      "ignoreDependencies": ["@xmldom/xmldom"]
+        "scripts/dev-chat-api.ts"
+      ]
     },
     "packages/server-bin": {
-      "entry": ["src/index.ts", "src/postinstall.ts"]
+      "entry": ["src/postinstall.ts"]
     },
     "apps/viewer-embed": {
       "ignoreDependencies": ["@ifc-lite/.+", "zustand"]

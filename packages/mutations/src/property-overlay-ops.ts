@@ -60,7 +60,8 @@ export function readPropertiesForEntity(
     ? baseProvider(ctx.resolveBaseEntityId(entityId))
     : ctx.getBasePropertiesForEntity(entityId);
 
-  const claims = computeSetClaims(basePsets, pset => pset.properties, pset => !pset.predefined);
+  const claims = computeSetClaims(basePsets, pset => pset.properties,
+    pset => !pset.predefined && !ctx.deletedPsets.has(`${entityId}:${pset.name}`));
 
   for (const pset of basePsets) {
     if (ctx.deletedPsets.has(`${entityId}:${pset.name}`)) continue;
@@ -99,6 +100,16 @@ export function readPropertiesForEntity(
   return result;
 }
 
+/** A key reused after whole-set deletion belongs only to its current path. */
+export function readPropertyMutation(
+  mutations: PropertyOverlayContext['propertyMutations'], targets: PropertyOverlayContext['propertyTargets'],
+  entityId: number, psetName: string, propName: string,
+) {
+  const key = propertyKey(entityId, psetName, propName);
+  const target = targets.get(key);
+  return target && target[0] !== psetName ? undefined : mutations.get(key);
+}
+
 /** Read a single effective property value (overlay override -> newPsets -> base). */
 export function readPropertyValue(
   ctx: PropertyOverlayContext,
@@ -106,8 +117,7 @@ export function readPropertyValue(
   psetName: string,
   propName: string,
 ): PropertyValue | null {
-  const key = propertyKey(entityId, psetName, propName);
-  const mutation = ctx.propertyMutations.get(key);
+  const mutation = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
   if (mutation) {
     return mutation.operation === 'DELETE' ? null : (mutation.value ?? null);
   }

@@ -359,4 +359,21 @@ describe('property paths on the effective overlay', () => {
     expect(replayed.getMutations().filter(m => !m.renamedPath).map(m => m.entityId)).toEqual([3, 2]);
     expect(replayed.getPropertyValue(2, 'Dimensions', 'Width')).toBe(42);
   });
+
+  // #13362 code review G. A whole-set mask survives reuse of a member key.
+  it('reuses keys from a deleted whole set without reviving it', () => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'deleted' }] },
+      { name: 'A', properties: [{ name: 'Existing', type: PropertyValueType.String, value: 'kept' }] },
+      { name: 'X', properties: [{ name: 'Q', type: PropertyValueType.String, value: 'q' }] },
+    ]);
+    view.deletePropertySet(1, 'A:B');
+    view.renameProperty([1], member('X', 'Q'), member('A', 'B:C'));
+    expect(view.getForEntity(1).map(s => s.name)).toEqual(['A']);
+    expect(view.getForEntity(1)[0].properties.map(p => p.name)).toEqual(['Existing', 'B:C']);
+    expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('q');
+    expect(view.getPropertyMutation(1, 'A:B', 'C')).toBeUndefined();
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
+  });
 });

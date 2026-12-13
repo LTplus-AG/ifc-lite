@@ -53,7 +53,10 @@ export function renamePropertyOverlay(
   if ([to.psetName, ...names].some(name => name.includes(':'))) {
     const destinations = new Map(names.map(name => [propertyKey(id, to.psetName, name), name]));
     // A tombstone still owns its key. Overwriting it would resurrect a deleted base member.
-    for (const set of [...base, ...sets]) {
+    // Whole-set masks suppress the base independently of member keys.
+    // A replacement set in the effective rows still owns its live keys.
+    const unmasked = base.filter(set => !ctx.deletedPsets.has(`${id}:${set.name}`));
+    for (const set of [...unmasked, ...sets]) {
       for (const member of set.properties) {
         const name = destinations.get(propertyKey(id, set.name, member.name));
         if (name !== undefined && (set.name !== to.psetName || member.name !== name)) {

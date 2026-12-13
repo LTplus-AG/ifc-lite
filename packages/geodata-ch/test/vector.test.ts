@@ -294,6 +294,54 @@ describe('geometryIntersectsPolygon', () => {
     expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.1 + 0.2, y + 0.45] }, rect)).toBe(true);
     expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.15, y + 0.4 - 0.1] }, rect)).toBe(true);
     expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.3 + 1e-5, y + 0.45] }, rect)).toBe(false);
+    // The left and top sides of the padding (#13372).
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x - 5e-7, y + 0.45] }, rect)).toBe(true);
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.15, y + 0.6 + 5e-7] }, rect)).toBe(true);
+  });
+
+  it('counts a query vertex on a feature edge as touching, as it does a feature vertex on a query edge (#13372)', () => {
+    const [x, y] = [2_681_000, 1_253_000];
+    // [x + .15, y + .2] lies on the feature line; its exact orientation does not round to 0.
+    const tri = { type: 'Polygon' as const, coordinates: [[[x + 0.15, y + 0.2], [x, y], [x, y + 0.3], [x + 0.15, y + 0.2]]] };
+    const line = [[x + 0.1, y + 0.1], [x + 0.2, y + 0.3]];
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: line }, tri)).toBe(true);
+    // The same edge as a polygon's: a quad east of the line, with the touching query vertex not first in its ring.
+    const quad = [[x + 0.1, y + 0.1], [x + 0.3, y + 0.1], [x + 0.3, y + 0.3], [x + 0.2, y + 0.3], [x + 0.1, y + 0.1]];
+    const triLater = { type: 'Polygon' as const, coordinates: [[[x, y], [x, y + 0.3], [x + 0.15, y + 0.2], [x, y]]] };
+    expect(geometryIntersectsPolygon({ type: 'Polygon', coordinates: [quad] }, triLater)).toBe(true);
+    // Swapped roles already counted: a feature vertex on a query edge.
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.15, y + 0.2] }, { type: 'Polygon', coordinates: [[...line, [x + 0.3, y + 0.1], line[0]]] })).toBe(true);
+    // 1 mm away is apart.
+    const shifted = line.map(([px, py]) => [px + 1e-3, py]);
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: shifted }, tri)).toBe(false);
+  });
+
+  it('wraps unclosed polygon rings in pathCrossesRings while leaving LineString unclosed (#13372)', () => {
+    const featureRing = [[0, 0], [10, 0], [10, 10], [0, 10]];
+    const queryTouchClosing = { type: 'Polygon' as const, coordinates: [[[-2, 4], [-2, 6], [-5e-7, 5], [-2, 4]]] };
+    expect(geometryIntersectsPolygon({ type: 'Polygon', coordinates: [featureRing] }, queryTouchClosing)).toBe(true);
+    // An unclosed LineString with the same vertices has no closing segment along x = 0.
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: featureRing }, queryTouchClosing)).toBe(false);
+    // Unclosed outer ring: [[-1, 5], [5, 5]] stays outside on the left and inside the hole on the right, crossing only the outer closing edge.
+    const unclosedWithHole = {
+      type: 'Polygon' as const,
+      coordinates: [
+        [[0, 0], [10, 0], [10, 10], [0, 10]],
+        [[2, 2], [8, 2], [8, 8], [2, 8]],
+      ],
+    };
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: [[-1, 5], [5, 5]] }, unclosedWithHole)).toBe(true);
+    // Unclosed hole rings: [[4, 5], [16, 5]] has both endpoints inside holes and crosses only the holes' closing edges (x = 6, x = 14).
+    const unclosedHoles = {
+      type: 'Polygon' as const,
+      coordinates: [
+        [[0, 0], [20, 0], [20, 10], [0, 10], [0, 0]],
+        [[6, 8], [2, 8], [2, 2], [6, 2]],
+        [[14, 2], [18, 2], [18, 8], [14, 8]],
+      ],
+    };
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: [[4, 5], [16, 5]] }, unclosedHoles)).toBe(true);
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: [[3, 5], [5, 5]] }, unclosedHoles)).toBe(false);
   });
 
   const sq = { type: 'Polygon' as const, coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] };

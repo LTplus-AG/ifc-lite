@@ -81,8 +81,12 @@ export class SkippedRenames {
     }
   }
 
-  overlaps(id: number, { psetName, propName }: PropertyPath): boolean {
+  /** A set-level path overlaps any skipped member unless `wholeSetOnly`: a
+   * set deletion still applies when only a member move into it was skipped. */
+  overlaps(id: number, { psetName, propName }: PropertyPath, wholeSetOnly = false): boolean {
     const members = this.paths.get(id)?.get(psetName);
-    return !!members && (propName === undefined || members.has(undefined) || members.has(propName));
+    if (!members) return false;
+    if (propName === undefined) return !wholeSetOnly || members.has(undefined);
+    return members.has(undefined) || members.has(propName);
   }
 }

@@ -254,6 +254,34 @@ describe('property paths on the effective overlay', () => {
     expect(snapshot(replayed)).toEqual(before);
   });
 
+  it('rolls back edits replayed before a conflicting rename', () => {
+    const view = fixture();
+    view.setProperty(1, 'Other', 'Code', 'x');
+    view.renameProperty([1, 2], member('Common', 'Width'), member('Other', 'Size'));
+    const replayed = fixture('Size');
+    const before = snapshot(replayed);
+    expect(() => replayed.importMutations(view.exportMutations())).toThrow(/already exists/);
+    expect(snapshot(replayed)).toEqual(before);
+  });
+
+  it('replays a set deletion after a skipped member move into that set', () => {
+    const view = new MutablePropertyView(null, 'model');
+    const sets = [
+      { name: 'A', properties: [{ name: 'x', type: PropertyValueType.Real, value: 1 }] },
+      { name: 'B', properties: [{ name: 'kept', type: PropertyValueType.Real, value: 2 }] },
+    ];
+    view.setOnDemandExtractor(() => sets);
+    view.renameProperty([1], member('A', 'x'), member('B', 'y'));
+    view.deletePropertySet(1, 'B');
+    const replayed = new MutablePropertyView(null, 'model');
+    replayed.setOnDemandExtractor(() => [sets[1]]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      replayed.importMutations(view.exportMutations());
+    } finally { warn.mockRestore(); }
+    expect(replayed.propertyPathStatus(1, set('B'))).toBe('missing-property-set');
+  });
+
   // #13362: owners can be serialized separately even for a shared operation.
   it('orders edits on both sides of a grouped rename in owner-major history', () => {
     const view = fixture();

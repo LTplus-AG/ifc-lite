@@ -29,6 +29,23 @@ export function recordCompoundMutation<T>(view: MutablePropertyView, edit: (draf
   return result;
 }
 
+/** Record an edit of a moved property as a compound: a raw inverse cannot
+ * restore the source record and its edit flags. */
+export function recordIfRenamed<T>(
+  view: MutablePropertyView, id: number, set: string, name: string, skipHistory: boolean, edit: (draft: MutablePropertyView) => T,
+): T {
+  return !skipHistory && view.getPropertyMutation(id, set, name)?.renamedFrom ? recordCompoundMutation(view, edit) : edit(view);
+}
+
+/** Keep compound undo records written in a draft after it is published. */
+export function adoptCompoundRecords(draft: MutablePropertyView, view: MutablePropertyView): void {
+  const adopted = records.get(draft);
+  if (!adopted) return;
+  let map = records.get(view);
+  if (!map) records.set(view, map = new Map());
+  for (const [id, record] of adopted) map.set(id, record);
+}
+
 /** Undo the last N operations atomically. A recorded compound restores the
  * entire earlier graph and journal, including forgotten overlay records.
  * Other journal entries use the caller's inverse dispatcher. Returns the

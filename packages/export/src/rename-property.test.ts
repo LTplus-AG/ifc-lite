@@ -269,3 +269,13 @@ it('refuses an unwritable edited member moved between sets (#13362)', async () =
   view.renameProperty([1], path('A', 'Status'), path('B', 'State'));
   expect(write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
 });
+
+it('undoes a deletion without flattening a moved list (#13362)', async () => {
+  const { view, write } = await setup('', fixture.replace(/#4=.+;/, "#4=IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('A'),IFCLABEL('B')),$);"));
+  view.renameProperty([1], path('A', 'List'), path('B', 'List'));
+  view.deleteProperty(1, 'B', 'List');
+  undoRecordedMutationOperations(view, 1, (draft, m) => {
+    draft.setProperty(1, 'B', 'List', m.oldValue!, m.valueType, undefined, true, m.oldDataType);
+  });
+  expect(write()).toContain("IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('A'),IFCLABEL('B')),$)");
+});

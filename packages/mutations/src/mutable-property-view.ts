@@ -6,7 +6,7 @@
 
 import { registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
-import { recordCompoundMutation } from './compound-recording.js';
+import { recordCompoundMutation, recordIfRenamed } from './compound-recording.js';
 import { renamePropertyOverlay, resolvePropertyPath } from './rename-property.js';
 import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
@@ -189,13 +189,13 @@ export class MutablePropertyView extends MutableOverlayState {
     entityId: number, psetName: string, propName: string, value: PropertyValue,
     valueType: PropertyValueType = PropertyValueType.String, unit?: string, skipHistory: boolean = false, dataType?: string,
   ): Mutation {
-    const write = (view: MutablePropertyView) => writePropertyOverlay(
-      view.overlayContext(), entityId, psetName, propName, value, valueType, unit, skipHistory, dataType);
-    // A raw value inverse cannot restore the source record and its edit flags.
-    return !skipHistory && this.getPropertyMutation(entityId, psetName, propName)?.renamedFrom
-      ? recordCompoundMutation(this, write) : write(this);
+    return recordIfRenamed(this, entityId, psetName, propName, skipHistory, view => writePropertyOverlay(
+      view.overlayContext(), entityId, psetName, propName, value, valueType, unit, skipHistory, dataType));
   }
-  deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null { return removePropertyOverlay(this.overlayContext(), entityId, psetName, propName, skipHistory); }
+  deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null {
+    return recordIfRenamed(this, entityId, psetName, propName, skipHistory, view => removePropertyOverlay(
+      view.overlayContext(), entityId, psetName, propName, skipHistory));
+  }
   createPropertySet(
     entityId: number, psetName: string,
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
@@ -339,19 +339,19 @@ export class MutablePropertyView extends MutableOverlayState {
     });
   }
   clear(): void { clearAllOverlayState(this.overlayContext()); }
-
   applyMutations(mutations: Mutation[]): void {
-    for (const mutation of mutations) this.markOverlayChanged(mutation.entityId);
-    applyMutationsBatch(
-      this, mutations,
-      entityId => this.newEntities.has(entityId),
-      (entityId, qsetName) => this.deletedQsets.add(`${entityId}:${qsetName}`),
-      (id, set, name, removal) => removePropertyOverlay(this.overlayContext(), id, set, name, false, removal),
-      (mutation, qsetName, quantName, retainHistory) => {
-        this.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
-        if (retainHistory) this.mutationHistory.push(mutation);
-      },
-    );
+    this.runAtomic(draft => { // A rejected rename leaves no earlier record applied.
+      for (const mutation of mutations) draft.markOverlayChanged(mutation.entityId);
+      applyMutationsBatch(draft, mutations,
+        entityId => draft.newEntities.has(entityId),
+        (entityId, qsetName) => draft.deletedQsets.add(`${entityId}:${qsetName}`),
+        (id, set, name, removal) => removePropertyOverlay(draft.overlayContext(), id, set, name, false, removal),
+        (mutation, qsetName, quantName, retainHistory) => {
+          draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
+          if (retainHistory) draft.mutationHistory.push(mutation);
+        },
+      );
+    });
   }
   exportMutations(): string {
     return JSON.stringify({ modelId: this.modelId, mutations: this.mutationHistory, exportedAt: Date.now() }, encodeNonFiniteNumbers, 2);

@@ -12,7 +12,7 @@ import {
     extractTypeEntityOwnQuantities, extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore,
     OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
-import { readCurrentTypeQuantitiesVisiting } from '../src/current-type-quantities.js';
+import { quantitySetInventoryDiffers, readCurrentTypeQuantitiesVisiting } from '../src/current-type-quantities.js';
 import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
 import type { MetadataReadView } from '../src/effective-metadata-record.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
@@ -1983,6 +1983,75 @@ ${quantities('#22,#23')}`);
 #75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#10),#32);`);
         for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
             expect(hasDanglingDefinedTarget(occurrenceComment, 10, view)).toBe(false);
+        }
+    });
+
+    // #13363 code review round 8 finding 2: undecodable IFCPROPERTYSET definitions do not break quantity reads.
+    it('#13363 code review round 8 finding 2 ignores undecodable IFCPROPERTYSET definitions during quantity reads', async () => {
+        const corruptEntity = (store: IfcDataStore, entityId: number): IfcDataStore => {
+            const ref = store.entityIndex.byId.get(entityId);
+            if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
+            const byId = new Map(store.entityIndex.byId);
+            byId.set(entityId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
+            return {
+                ...store,
+                getEntity: id => id === entityId ? null : store.getEntity(id),
+                entityIndex: { ...store.entityIndex, byId },
+            };
+        };
+
+        const typeBase = `#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#40=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());`;
+
+        const typeSetStore = corruptEntity(await parse(`${typeBase}
+#75=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),(#40,#32));`), 40);
+        const typeView = new MutablePropertyView(null, 'm');
+        expect(readCurrentTypeQuantities(typeSetStore, 10, typeView)).toMatchObject({
+            status: 'available',
+            reason: null,
+            value: {
+                typeId: 30,
+                quantities: [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'NetVolume', value: 8 }] }],
+            },
+        });
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(typeSetStore, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+        }
+
+        const occBase = `#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#40=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());`;
+
+        const occSetStore = corruptEntity(await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),(#40,#32));`), 40);
+        expect(quantitySetInventoryDiffers(occSetStore, [10], new MutablePropertyView(null, 'm'), [32])).toBe(false);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(occSetStore, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+        }
+
+        const occSeparateStore = corruptEntity(await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('ro1',$,$,$,(#10),#40);
+#76=IFCRELDEFINESBYPROPERTIES('ro2',$,$,$,(#10),#32);`), 40);
+        expect(quantitySetInventoryDiffers(occSeparateStore, [10], new MutablePropertyView(null, 'm'), [32])).toBe(false);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(occSeparateStore, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
         }
     });
 

@@ -6,6 +6,7 @@ import { liveProjectIds } from './current-project-units.js';
 import { QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget } from './defined-set-order.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
@@ -107,7 +108,9 @@ export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly n
     const isQuantityOrUnreadable = (id: number) => {
         if (view.isDeleted(id)) return false;
         const record = effectiveMetadataRecord(store, id, view);
-        return !record || record.type.toUpperCase() === 'IFCELEMENTQUANTITY';
+        if (record) return record.type.toUpperCase() === 'IFCELEMENTQUANTITY';
+        const ref = getEntityRefFromStore(store, id);
+        return !ref || ref.type.toUpperCase() === 'IFCELEMENTQUANTITY';
     };
     return current.some(id => !saved.has(id) && isQuantityOrUnreadable(id))
         || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(id));

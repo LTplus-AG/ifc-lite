@@ -1471,7 +1471,7 @@ function makeParsedTask5Schedule(): ScheduleExtraction {
   };
 }
 
-test('stripScheduleEntities refuses any malformed apostrophe record when schedule is edited and leaves non-edited exports unchanged', () => {
+test('stripScheduleEntities refuses any malformed apostrophe record when schedule is edited and leaves non-edited exports unchanged (#13370)', () => {
   const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
   const cases = [
     {
@@ -1621,7 +1621,7 @@ test('stripScheduleEntities refuses any malformed apostrophe record when schedul
   }
 });
 
-test('stripScheduleEntities handles well-formed files with STEP comments around =, comments inside records, and escaped apostrophes', () => {
+test('stripScheduleEntities handles well-formed files with STEP comments around =, comments inside records, and escaped apostrophes (#13370)', () => {
   const stepWithCommentsAndEscapes = SAMPLE_STEP.replace(
     '#12=IFCWALL',
     [

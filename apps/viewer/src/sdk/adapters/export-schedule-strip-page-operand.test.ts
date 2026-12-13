@@ -71,7 +71,7 @@ test('a comma inside a comment is not an attribute boundary: the nest keeps its 
   assert.doesNotMatch(out, /#22/);
 });
 
-test('any malformed apostrophe record refuses edited stripping while comments and escaped apostrophes in well-formed records still work', () => {
+test('any malformed apostrophe record refuses edited stripping while comments and escaped apostrophes in well-formed records still work (#13370)', () => {
   const refusalFor = (id: number) => new RegExp(
     `Cannot rewrite the schedule: record #${id} \\(IFCRELSEQUENCE\\) has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
   );

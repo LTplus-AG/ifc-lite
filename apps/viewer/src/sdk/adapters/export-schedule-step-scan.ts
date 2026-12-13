@@ -21,6 +21,8 @@ export interface StepEntityStatement {
   attrStart: number;
   /** One past the closing parenthesis, or -1 for an incomplete record. */
   attrEnd: number;
+  /** True when the statement was delimited by resync after an unclean apostrophe. */
+  resynced: boolean;
 }
 
 /** Reserve all declared ids, including complex instances. Only read owners at statement boundaries. */
@@ -61,7 +63,7 @@ function maxReservedIdFrom(text: string, from: number, lastCloser: number): numb
 
 const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x39;
 
-const isStepSpaceCode = (code: number): boolean => code === 0x20 || (code >= 0x09 && code <= 0x0d);
+export const isStepSpaceCode = (code: number): boolean => code === 0x20 || (code >= 0x09 && code <= 0x0d);
 
 function isTypeLeadCode(code: number): boolean {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
@@ -231,7 +233,15 @@ export function* stepDeclarations(text: string): Generator<StepEntityStatement, 
     const id = Number(match[2]);
     if (Number.isFinite(id)) {
       const declStart = start + match[1].length;
-      yield { start: declStart, end: resyncEnd ?? i, id, typeUpper: match[3].toUpperCase(), attrStart, attrEnd };
+      yield {
+        start: declStart,
+        end: resyncEnd ?? i,
+        id,
+        typeUpper: match[3].toUpperCase(),
+        attrStart,
+        attrEnd,
+        resynced: resyncEnd !== undefined && hasArgs,
+      };
     }
   }
 }

@@ -12,7 +12,8 @@
  */
 
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { scheduleSourceIds, stepDeclarations, type StepEntityStatement } from './export-schedule-step-scan.js';
+import { skipStepTrivia, stepRecordFrame } from '@ifc-lite/export';
+import { isStepSpaceCode, scheduleSourceIds, stepDeclarations, type StepEntityStatement } from './export-schedule-step-scan.js';
 
 export { scheduleSourceIds };
 
@@ -66,12 +67,18 @@ export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<number>();
   for (const stmt of stepDeclarations(stepContent)) {
-    if (stmt.attrEnd < 0 || !stmt.typeUpper) continue;
+    if (!stmt.typeUpper) continue;
+    if (stmt.attrEnd < 0 && !stmt.resynced) continue;
     const always = ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper);
     if (always) scheduleIds.add(stmt.id);
     // Only these types can be dropped or rewritten in pass 2.
     if (always || SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper) || PRUNED_RELATION_LAYOUTS.has(stmt.typeUpper)) {
-      statements.push(stmt);
+      if (stmt.attrEnd < 0) {
+        const splitEnd = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
+        statements.push(splitEnd === undefined ? stmt : { ...stmt, end: splitEnd });
+      } else {
+        statements.push(stmt);
+      }
     }
   }
 
@@ -86,7 +93,8 @@ export function stripScheduleEntities(stepContent: string): string {
   const edits: Array<{ start: number; end: number; replacement: string }> = [];
   let cursor = 0;
   for (const stmt of statements) {
-    const action = classifyScheduleStatement(stmt, stepContent.slice(stmt.attrStart, stmt.attrEnd), scheduleIds);
+    const attrSliceEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
+    const action = classifyScheduleStatement(stmt, stepContent.slice(stmt.attrStart, attrSliceEnd), scheduleIds);
     if (action === 'drop') {
       let end = stmt.end;
       // Also consume a trailing newline so we don't leave blank lines
@@ -94,7 +102,7 @@ export function stripScheduleEntities(stepContent: string): string {
       if (stepContent[end] === '\r') end++;
       if (stepContent[end] === '\n') end++;
       edits.push({ start: stmt.start, end, replacement: '' });
-    } else if (action !== 'keep') {
+    } else if (action !== 'keep' && stmt.attrEnd >= 0) {
       edits.push({ start: stmt.attrStart, end: stmt.attrEnd, replacement: action.attributesText });
     }
   }
@@ -124,8 +132,55 @@ function classifyScheduleStatement(
     return referencesAnyId(attributesText, scheduleIds) ? 'drop' : 'keep';
   }
   const layout = PRUNED_RELATION_LAYOUTS.get(stmt.typeUpper);
-  if (layout) return classifyPrunedRelation(attributesText, scheduleIds, layout);
+  if (layout) {
+    if (stmt.attrEnd < 0) return referencesAnyId(attributesText, scheduleIds) ? 'drop' : 'keep';
+    return classifyPrunedRelation(attributesText, scheduleIds, layout);
+  }
   return 'keep';
+}
+
+/**
+ * When a resynced span was rejected by `stepRecordFrame` because it swallows
+ * trailing records (for example `#5=IFCTASK('it's,');#2=IFCWALL(',',1);`), find
+ * the semicolon that closes the first valid record and leaves a clean sequence
+ * of complete declarations behind.
+ */
+function findSplitBeforeTrailingRecords(text: string, start: number, end: number): number | undefined {
+  const span = text.slice(start, end);
+  for (let semi = span.indexOf(';'); semi !== -1 && semi + 1 < span.length; semi = span.indexOf(';', semi + 1)) {
+    let prev = semi - 1;
+    while (prev >= 0 && isStepSpaceCode(span.charCodeAt(prev))) prev--;
+    if (prev < 0 || (span.charCodeAt(prev) !== 0x29 /* ) */ && span.charCodeAt(prev) !== 0x2f /* / */)) {
+      continue;
+    }
+    const afterSemi = skipStepTrivia(span, semi + 1);
+    if (afterSemi < 0 || afterSemi >= span.length || span.charCodeAt(afterSemi) !== 0x23 /* # */) {
+      continue;
+    }
+    if (stepRecordFrame(span.slice(0, semi + 1)) === null) continue;
+    if (isCompleteDeclarationsSpan(span.slice(semi + 1))) return start + semi + 1;
+  }
+  return undefined;
+}
+
+function isCompleteDeclarationsSpan(rem: string): boolean {
+  const decls = stepDeclarations(rem);
+  let cursor = 0;
+  let count = 0;
+  for (;;) {
+    const next = decls.next();
+    if (next.done) {
+      if (next.value !== undefined) return false;
+      break;
+    }
+    const stmt = next.value;
+    const expectedStart = skipStepTrivia(rem, cursor);
+    if (expectedStart < 0 || stmt.start !== expectedStart) return false;
+    if (stmt.attrEnd < 0 && stmt.typeUpper) return false;
+    cursor = stmt.end;
+    count++;
+  }
+  return count > 0 && skipStepTrivia(rem, cursor) === rem.length;
 }
 
 /** Attribute positions of a relation whose RelatedObjects may mix schedule and non-schedule ids. */

@@ -92,6 +92,8 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     expect(inferValue(['0.0000001', '0.0000002'], 'xs:decimal', true)).toEqual({ value: { kind: 'oneOf', values: ['0.0000001', '0.0000002'], base: 'xs:decimal' } });
     // Not listed, ends a number cannot print exactly make no range.
     expect(inferValue(['9007199254740993', '9007199254740995'], 'xs:integer')).toEqual({ value: { kind: 'oneOf', values: ['9007199254740993', '9007199254740995'], base: 'xs:integer' } });
+    expect(inferValue(['0.10000000000000000001', '0.3'], 'xs:double')).toEqual({ value: { kind: 'oneOf', values: ['0.10000000000000000001', '0.3'], base: 'xs:double' } });
+    expect(inferValue(['1.50', '+2', '007'], 'xs:double')).toEqual({ value: { kind: 'range', min: 1.5, max: 7, base: 'xs:double' } });
     expect(inferValue(['1,0'], 'xs:integer')).toEqual({ reason: '"1,0" is not a number, as the data type needs', bad: true });
   });
 

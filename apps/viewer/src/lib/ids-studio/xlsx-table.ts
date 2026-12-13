@@ -16,10 +16,34 @@ export const MAX_XLSX_INFLATED = 32 * 1024 * 1024;
 export const MAX_XLSX_ENTRIES = 1000;
 /** Cells the table may hold, counting the blanks before each row's last cell. */
 export const MAX_XLSX_CELLS = 2_000_000;
-/** Characters of cell text the table may hold: one shared string may fill many cells. */
+/**
+ * Characters of cell text the table may hold: one shared string may fill many cells. It bounds the table built,
+ * not exceljs's load, which the inflate budget bounds.
+ */
 export const MAX_XLSX_TEXT = 8 * 1024 * 1024;
 /** Compressed bytes fed to the inflater at a time; deflate gives at most ~1032× that per slice. */
 const INFLATE_SLICE = 4096;
+
+const tooBig = (): Error => new Error(`the xlsx file unpacks to more than ${MAX_XLSX_INFLATED / (1024 * 1024)} MB`);
+
+/** Deflated `data` inflated a slice at a time; throws once the output passes `budget` bytes. */
+function inflateBounded(Inflate: typeof import('fflate').Inflate, data: Uint8Array, budget: number): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const inflate = new Inflate((chunk) => {
+    size += chunk.length;
+    if (size <= budget) chunks.push(chunk);
+  });
+  for (let p = 0; p < data.length && size <= budget; p += INFLATE_SLICE) inflate.push(data.subarray(p, p + INFLATE_SLICE), p + INFLATE_SLICE >= data.length);
+  if (size > budget) throw tooBig();
+  const out = new Uint8Array(size);
+  let n = 0;
+  for (const c of chunks) {
+    out.set(c, n);
+    n += c.length;
+  }
+  return out;
+}
 
 const u16 = (b: Uint8Array, at: number): number => b[at] | (b[at + 1] << 8);
 const u32 = (b: Uint8Array, at: number): number => (u16(b, at) | (u16(b, at + 2) << 16)) >>> 0;
@@ -32,7 +56,6 @@ const u32 = (b: Uint8Array, at: number): number => (u16(b, at) | (u16(b, at + 2)
 async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const { Inflate, zipSync } = await import('fflate');
   const broken = (): Error => new Error('the xlsx file is not a zip it can read');
-  const tooBig = (): Error => new Error(`the xlsx file unpacks to more than ${MAX_XLSX_INFLATED / (1024 * 1024)} MB`);
   // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes.
   let eocd = -1;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff); at--) {
@@ -44,6 +67,7 @@ async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   if (count === 0xffff || u32(bytes, eocd + 16) === 0xffffffff) throw broken();
   if (count > MAX_XLSX_ENTRIES) throw new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
   const parts: Record<string, Uint8Array> = {};
+  const decoder = new TextDecoder();
   let total = 0;
   let at = u32(bytes, eocd + 16);
   for (let i = 0; i < count; i++) {
@@ -53,7 +77,7 @@ async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const size = u32(bytes, at + 20);
     const nameLength = u16(bytes, at + 28);
     const local = u32(bytes, at + 42);
-    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
     at += 46 + nameLength + u16(bytes, at + 30) + u16(bytes, at + 32);
     // Encrypted, or a method other than stored (0) or deflate (8): not an xlsx exceljs reads.
     if (flags & 1 || (method !== 0 && method !== 8)) throw broken();
@@ -61,23 +85,9 @@ async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const from = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
     if (from + size > bytes.length) throw broken();
     const data = bytes.subarray(from, from + size);
-    if (method === 0) {
-      total += size;
-      if (total > MAX_XLSX_INFLATED) throw tooBig();
-      parts[name] = data;
-      continue;
-    }
-    const chunks: Uint8Array[] = [];
-    let over = false;
-    const inflate = new Inflate((chunk) => {
-      total += chunk.length;
-      if (total > MAX_XLSX_INFLATED) over = true;
-      else chunks.push(chunk);
-    });
-    for (let p = 0; p < size && !over; p += INFLATE_SLICE) inflate.push(data.subarray(p, p + INFLATE_SLICE), p + INFLATE_SLICE >= size);
-    if (over) throw tooBig();
-    const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-    chunks.reduce((n, c) => (out.set(c, n), n + c.length), 0);
+    const out = method === 0 ? data : inflateBounded(Inflate, data, MAX_XLSX_INFLATED - total);
+    total += out.length;
+    if (total > MAX_XLSX_INFLATED) throw tooBig();
     parts[name] = out;
   }
   return zipSync(parts, { level: 0 });
@@ -117,7 +127,8 @@ export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = impo
   const bounded = await boundedXlsx(new Uint8Array(bytes));
   const ExcelJS = (await exceljs).default;
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(bounded.buffer.slice(bounded.byteOffset, bounded.byteOffset + bounded.byteLength) as ArrayBuffer);
+  // zipSync returns an array filling its own buffer, so the buffer is the zip.
+  await wb.xlsx.load(bounded.buffer as ArrayBuffer);
   const ws = wb.worksheets[0];
   if (!ws) throw new Error('the workbook has no worksheet');
   const grid: string[][] = [];

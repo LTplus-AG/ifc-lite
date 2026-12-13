@@ -51,11 +51,10 @@ function dataTypeName(raw: string, gate: GateContext | undefined, versions: read
   const word = lookup(IFC_TYPE, raw.toLowerCase().replace(/\s+/g, ''));
   if (word) return word;
   const upper = raw.toUpperCase().replace(/\s+/g, '');
-  const explicit = upper.startsWith('IFC');
-  // `MEASURE` is added only where the tables know the result: the measure map takes any name ending in it.
-  const candidates = explicit ? [upper] : gate ? [`IFC${upper}`, `IFC${upper}MEASURE`] : [`IFC${upper}`];
   const known = (t: string): boolean => (gate ? versions.some((v) => gate.tables[v].dataTypes.has(t)) : IFC_TYPE_NAME.test(t) && ifcMeasureToXsdTypes(t, versions[0]).length > 0);
-  return candidates.find(known);
+  if (upper.startsWith('IFC')) return known(upper) ? upper : undefined;
+  // `MEASURE` is added only where the tables know the result: the measure map takes any name ending in it.
+  return [`IFC${upper}`, ...(gate ? [`IFC${upper}MEASURE`] : [])].find(known);
 }
 
 const ENTITY_ALIAS: Record<string, string> = { ROOM: 'IFCSPACE', STOREY: 'IFCBUILDINGSTOREY', FLOOR: 'IFCBUILDINGSTOREY', STAIRS: 'IFCSTAIR' };
@@ -86,6 +85,9 @@ const DEFAULT_VERSIONS: IFCVersion[] = ['IFC4'];
 
 interface Row { n: number; cell: (f: SheetField) => string }
 
+/** Fields where a placeholder (`-`, `n/a`, `TBD`) reads as blank; names and values are kept as written. */
+const SAID_FIELDS = new Set<SheetField>(['facet', 'system', 'cardinality', 'dataType', 'uri']);
+
 /** What a specification name gives every specification under it (one per entity). */
 interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; specs: number; noted: Set<string>; unread?: ImportNote }
 
@@ -95,8 +97,8 @@ interface RequirementGroup { facet: SheetFacet; pset: string; name: string; syst
 const URI_SCHEMES = new Set(['http:', 'https:', 'ftp:', 'urn:']);
 
 /**
- * Whether `text` is an absolute URI IDS can carry: it parses, uses a safe scheme, and holds what xs:anyURI and the
- * gate accept (no whitespace or control character, every `%` an escape, at most one `#`).
+ * Whether `text` is an absolute URI a sheet may give: it parses, uses a safe scheme, and holds no whitespace or
+ * control character, stray `%` or second `#` (xs:anyURI refuses the last two). Stricter than the gate, for imports.
  */
 function isUri(text: string): boolean {
   if (/[\s\p{Cc}]/u.test(text) || /%(?![0-9A-Fa-f]{2})/.test(text) || text.indexOf('#') !== text.lastIndexOf('#')) return false;
@@ -110,7 +112,7 @@ function isUri(text: string): boolean {
 /** A row's stated cardinality, by word or mark; undefined for a blank or placeholder cell. */
 function statedOptionality(r: Row, marks: MarkReading, ref: string, notes: ImportNote[]): RequirementOptionality | undefined {
   const card = r.cell('cardinality');
-  if (!card || isPlaceholder(card)) return undefined;
+  if (!card) return undefined;
   const mark = markOf(card);
   const read = mark ? marks[mark] : optionalityOf(card);
   if (!read) notes.push({ ref, message: `cardinality "${card}" not recognised; read as required` });
@@ -130,7 +132,7 @@ function groupWritable(g: RequirementGroup, ref: string, notes: ImportNote[]): b
   if ((g.facet === 'material' || g.facet === 'classification') && (g.pset || g.name)) {
     notes.push({ ref, message: `a ${g.facet} names no property; the property columns are ignored` });
   }
-  if ((g.facet === 'property' || g.facet === 'attribute') && g.rows.some((r) => r.cell('system') && !isPlaceholder(r.cell('system')))) {
+  if ((g.facet === 'property' || g.facet === 'attribute') && g.rows.some((r) => r.cell('system'))) {
     notes.push({ ref, message: `a ${g.facet} has no system; the system column is ignored` });
   }
   return true;
@@ -138,14 +140,14 @@ function groupWritable(g: RequirementGroup, ref: string, notes: ImportNote[]): b
 
 /** One requirement from rows of one cardinality; undefined, with a note, when its values cannot be written. */
 function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[]): ImportFacet | undefined {
-  const first = (f: SheetField, skip: (v: string) => boolean = () => false): string => g.rows.map((r) => r.cell(f)).find((v) => v !== '' && !skip(v)) ?? '';
+  const first = (f: SheetField): string => g.rows.map((r) => r.cell(f)).find((v) => v !== '') ?? '';
   let typeWritten = false;
   let named: string | undefined;
   let base: string | undefined;
   if (g.facet === 'property') {
     // Spellings of one type (`Label`, `IfcLabel`) are one type; a cell naming no IFC type is noted and passed over.
     const types = new Map<string, string>();
-    for (const cell of new Set(g.rows.map((r) => r.cell('dataType')).filter((v) => v !== '' && !isPlaceholder(v)))) {
+    for (const cell of new Set(g.rows.map((r) => r.cell('dataType')).filter((v) => v !== ''))) {
       const name = dataTypeName(cell, gate, versions);
       if (!name) notes.push({ ref, message: `data type "${cell}" is not a known IFC data type; ignored` });
       else if (!types.has(name)) types.set(name, cell);
@@ -157,7 +159,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
     named ??= gate ? standardDataType(g.pset, g.name, gate, versions) : undefined;
     base = named ? typeBase(named, gate, versions) : undefined;
   }
-  const writtenUri = first('uri', isPlaceholder);
+  const writtenUri = first('uri');
   const uri = writtenUri && isUri(writtenUri) ? writtenUri : '';
   if (writtenUri && !uri) notes.push({ ref, message: `"${writtenUri}" is not an http, https, ftp or urn URI; dropped` });
   const instructions = first('instructions');
@@ -228,7 +230,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const n = rowOf(i);
     const cell = (f: SheetField): string => {
       const c = columns[f];
-      return c === undefined ? '' : (cells[c] ?? '').trim();
+      const text = c === undefined ? '' : (cells[c] ?? '').trim();
+      return SAID_FIELDS.has(f) && isPlaceholder(text) ? '' : text;
     };
     if (cells.every((c) => c.trim() === '')) return;
     const rawEntity = cell('entity');
@@ -278,10 +281,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const description = cell('description');
     if (description && !h.description) h.description = description;
     else if (description && description !== h.description) differs('description', description, h.description);
-    // A placeholder (`-`, `n/a`, `TBD`) in the System or Facet cell is no value.
-    const said = (f: SheetField): string => (isPlaceholder(cell(f)) ? '' : cell(f));
-    const system = said('system');
-    const rawFacet = said('facet').toLowerCase();
+    const system = cell('system');
+    const rawFacet = cell('facet').toLowerCase();
     const word = facetWord(rawFacet);
     let pset = cell('propertySet');
     let name = cell('property');
@@ -299,7 +300,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const card = cell('cardinality');
     const mark = markOf(card);
     if (mark) seen[mark] = true;
-    else if (card && !isPlaceholder(card)) seen.word = true;
+    else if (card) seen.word = true;
     if (mark === 'cross') firstCross ??= n;
     // IDS names match case-sensitively, so `Code` and `code` are two requirements.
     // A property or attribute has no system, so the column does not split it.

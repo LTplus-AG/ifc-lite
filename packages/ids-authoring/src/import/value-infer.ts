@@ -24,6 +24,15 @@ const MAX_ENUM = 10;
 
 /** A finite xs:double (`1e400`, `INF` are not). */
 const isNumber = (v: string): boolean => XSD_DOUBLE.test(v) && Number.isFinite(Number(v));
+/**
+ * Whether a number literal reads back from its number unchanged, up to a sign, leading and trailing zeros
+ * (`1.50` does; `1e21`, `0.10000000000000000001` and integers past 2^53 do not).
+ */
+function printsBack(v: string): boolean {
+  const canon = v.replace(/^\+/, '').replace(/^(-?)0+(?=\d)/, '$1').replace(/^(-?)\./, '$10.').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  return canon === String(Number(v));
+}
+
 /** A number as a person writes a quantity: no leading zero before another digit. */
 const isPlainNumber = (v: string): boolean => isNumber(v) && !/^[+-]?0\d/.test(v);
 
@@ -90,15 +99,15 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
   }
   if ((numeric || base === undefined) && unique.every((v) => isNumber(v) && (numeric || isPlainNumber(v)))) {
     const nums = unique.map(Number);
-    // A number written as a number must print back exactly: no exponent, no rounding past 2^53.
-    const exact = (n: number): boolean => !/e/i.test(String(n)) && (!Number.isInteger(n) || Number.isSafeInteger(n));
     // Under a written type listed numbers keep their literals (`Number` would write `1e+21`, which xs:integer and
     // xs:decimal refuse); without one they are numbers, read as xs:double, unless that would change them.
-    if (listed && unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: typed || !nums.every(exact) ? unique : nums, ...withBase } };
+    if (listed && unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: typed || !unique.every(printsBack) ? unique : nums, ...withBase } };
     // A loop, not Math.min(...nums): a spread of very many numbers overflows the call stack.
     const min = nums.reduce((a, b) => Math.min(a, b));
     const max = nums.reduce((a, b) => Math.max(a, b));
-    if (exact(min) && exact(max)) return { value: { kind: 'range', min, max, ...withBase } };
+    // A range writes its ends as numbers, so only ends whose literals a number prints back.
+    const literal = (n: number): string => unique[nums.indexOf(n)];
+    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'range', min, max, ...withBase } };
   }
   if (unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
   const shapes = distinct(unique.map(shape));

@@ -994,6 +994,16 @@ END-ISO-10303-21;`;
     expect(shading.attributes[7]).toBeNull();
   });
 
+  it('#13360 mutant M5a drops an IfcColourRgb reference in SpecularHighlight slot 7', async () => {
+    const { editor, store, save } = await glassFixture('IFC4');
+    editor.setPositionalAttribute(46, 7, '#30');
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    const reopened = (await open(save())).store;
+    const { shading } = appearance(reopened, 40);
+    expect(shading.attributes[6]).toBe(30);
+    expect(shading.attributes[7]).toBeNull();
+  });
+
   it('#13360 code review round 6 finding 3 refuses an unwritable created rendering instead of losing SELECT factors', async () => {
     const { editor, store, view } = await glassFixture('IFC4');
     const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;

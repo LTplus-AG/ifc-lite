@@ -66,6 +66,30 @@ export function createStyleEntityReader(
     : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';
   const snapshot = createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(version));
   const extractor = store.source.byteLength > 0 ? new EntityExtractor(store.source) : null;
+  let cacheRevision = view.getMutationRevision();
+  const sourceRecords = new Map<number, ReturnType<typeof effectiveSourceRecord>>();
+  const readSourceRecord = (
+    id: number,
+    ref: { byteOffset: number; byteLength: number; type: string },
+  ) => {
+    const revision = view.getMutationRevision();
+    if (revision !== cacheRevision) {
+      sourceRecords.clear();
+      cacheRevision = revision;
+    }
+    let cached = sourceRecords.get(id);
+    if (!cached) {
+      cached = effectiveSourceRecord(
+        view,
+        id,
+        store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength),
+        ref.type,
+        version,
+      );
+      sourceRecords.set(id, cached);
+    }
+    return cached;
+  };
   return (id) => {
     if (!editor.hasEntity(id)) return null;
     const created = view.readNewEntity?.(id) ?? view.getNewEntity(id);
@@ -87,13 +111,7 @@ export function createStyleEntityReader(
     if (rendering || transparency || hasPendingSourceEdit) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
-        const sourceRecord = effectiveSourceRecord(
-          view,
-          id,
-          store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength),
-          ref.type,
-          version,
-        );
+        const sourceRecord = readSourceRecord(id, ref);
         if (sourceRecord.unreadable) return extractor ? extractor.extractEntity(ref) : null;
         record = sourceRecord;
       } else {

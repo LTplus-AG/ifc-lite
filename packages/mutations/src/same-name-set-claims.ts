@@ -114,16 +114,21 @@ export function setPropertyMutations<Mut>(
   return rows;
 }
 
+/** Native member ids explicitly removed by any `renameRemoval` mutation in `rows`. */
+export function renameRemovedIds(
+  rows: Iterable<readonly [string, RemovedIds & { readonly renameRemoval?: string }]>,
+): Set<number> | undefined {
+  let ids: Set<number> | undefined;
+  for (const [, mut] of rows) if (mut.renameRemoval) for (const id of removedMemberIds(mut) ?? []) (ids ??= new Set()).add(id);
+  return ids;
+}
+
 /** Native member ids removed by any `renameRemoval` mutation targeting `setName` on `entityId`. */
 export function removedIdsForSet(
   entityId: number, setName: string, keysByEntity: ReadonlyMap<number, ReadonlySet<string>>,
   mutations: ReadonlyMap<string, RemovedIds & { readonly renameRemoval?: string }>, targets: ReadonlyMap<string, readonly [string, string]>,
 ): Set<number> | undefined {
-  let ids: Set<number> | undefined;
-  for (const [, mut] of setPropertyMutations(entityId, setName, keysByEntity, mutations, targets)) {
-    if (mut.renameRemoval) for (const id of removedMemberIds(mut) ?? []) (ids ??= new Set()).add(id);
-  }
-  return ids;
+  return renameRemovedIds(setPropertyMutations(entityId, setName, keysByEntity, mutations, targets));
 }
 
 type RemovedIds = { readonly operation?: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] };
@@ -138,16 +143,11 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
 
 /** True when `mutation` hides `expressId` across every same-named instance: `deleteAll` on a SET or DELETE row hides every base member at that pset/property key (including members natively renamed into the key later) except a same-set SET row restoring `expressId`, and explicit removed ids hide those ids. `survivingBaseMember` filters with this predicate and additionally applies the DELETE claiming-instance rule via `deleteSurvivesOnInstance`. */
 export function memberHiddenByRemoval(
-  mutation: DeleteIdentity | undefined,
-  expressId: number | undefined,
-  setName: string,
-  setRemovedIds?: ReadonlySet<number>,
+  mutation: DeleteIdentity | undefined, expressId: number | undefined, setName: string, setRemovedIds?: ReadonlySet<number>,
 ): boolean {
   if (expressId !== undefined && setRemovedIds?.has(expressId)) return true;
   if (mutation?.deleteAll) {
-    return !(mutation.operation === 'SET' && expressId !== undefined
-      && mutation.renamedFrom?.sourceId === expressId
-      && mutation.renamedFrom.psetName === setName);
+    return !(mutation.operation === 'SET' && expressId !== undefined && mutation.renamedFrom?.sourceId === expressId && mutation.renamedFrom.psetName === setName);
   }
   const removed = removedMemberIds(mutation);
   return removed !== undefined && expressId !== undefined && removed.includes(expressId);

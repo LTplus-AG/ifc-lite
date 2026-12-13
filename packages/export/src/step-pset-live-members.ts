@@ -16,7 +16,7 @@
  * member it came from. Twin of `rust/export/src/step_log/live_members.rs`.
  */
 
-import { deletePassesThroughMember, memberHiddenByRemoval, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { deletePassesThroughMember, memberHiddenByRemoval, renameRemovedIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { Property, PropertySet } from '@ifc-lite/data';
 import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
@@ -137,17 +137,6 @@ export function refuseUnwritableMembers(
       throw error;
     }
   }
-}
-
-/** Native member ids explicitly removed by any `renameRemoval` mutation in a set. */
-function renameRemovedIds(
-  rows: ReturnType<MutablePropertyView['getPropertyMutationsForSet']>,
-): Set<number> | undefined {
-  let ids: Set<number> | undefined;
-  for (const [, mut] of rows) {
-    if (mut.renameRemoval) for (const id of removedMemberIds(mut) ?? []) (ids ??= new Set()).add(id);
-  }
-  return ids;
 }
 
 /**

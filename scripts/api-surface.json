@@ -8708,6 +8708,7 @@
     "recordCompoundMutation: function",
     "recordSessionMutation: function",
     "removedMemberIds: function",
+    "renameRemovedIds: function",
     "replayQuantityMutation: function",
     "restoreOverlay: function",
     "setEntityTypeNormalizer: function",

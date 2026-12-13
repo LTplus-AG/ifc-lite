@@ -24,6 +24,7 @@ import { exportIds } from '@/lib/ids-studio/export';
 import { encodeIdsStudioDraft } from '@/lib/ids-studio/draft-codec';
 import { idsStudioDraftLibrary } from '@/lib/ids-studio/draft-library';
 import { wallFixture } from '@/test/ids-studio-fixture';
+import { getToasts } from '@/components/ui/toast-store';
 import { IdsStudioPanel } from './IdsStudioPanel';
 
 const doc = () => useViewerStore.getState().idsStudioState?.doc;
@@ -204,6 +205,38 @@ describe('IdsStudioPanel (IDS-030 … IDS-032)', () => {
     await advance(0);
     assert.equal(useViewerStore.getState().idsStudioDraftId, encoded.draft.id);
     assert.deepEqual(doc(), restored);
+  });
+
+  it('opens an IDS-Light file with its history entry, and saves its notes when the clipboard refuses (#13369)', async () => {
+    clearDownloads();
+    const ui = render(<IdsStudioPanel />);
+    const drop = (file: File) => {
+      const event = new window.Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
+      (ui.querySelector('[data-tour="ids-studio-panel"] > div') as HTMLElement).dispatchEvent(event);
+    };
+    // No title: the import names the document after the file, with a note.
+    drop(new File(['ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n'], 'doors.yaml'));
+    await waitFor(() => doc() !== undefined, 'the dropped file opens');
+    const past = useViewerStore.getState().idsStudioState?.history.past ?? [];
+    assert.deepEqual(past.map((entry) => entry.source), [{ by: 'import', format: 'yaml', ref: 'doors.yaml' }], 'the import is the one history entry');
+    const notes = getToasts().find((item) => item.message.includes('Imported with notes'));
+    const action = notes && (Array.isArray(notes.action) ? notes.action[0] : notes.action);
+    assert.ok(action, 'the notes toast offers to copy them');
+    const clipboard = Object.getOwnPropertyDescriptor(window.navigator, 'clipboard');
+    try {
+      // No clipboard at all, then one that refuses: either way the notes are saved as a file.
+      Object.defineProperty(window.navigator, 'clipboard', { value: undefined, configurable: true });
+      action.onClick();
+      await waitFor(() => downloadedNames().length === 1, 'the notes download without a clipboard');
+      Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true });
+      action.onClick();
+      await waitFor(() => downloadedNames().length === 2, 'the notes download when the clipboard refuses');
+      assert.deepEqual(downloadedNames(), ['doors-import-notes.txt', 'doors-import-notes.txt']);
+    } finally {
+      if (clipboard) Object.defineProperty(window.navigator, 'clipboard', clipboard);
+      else delete (window.navigator as { clipboard?: unknown }).clipboard;
+    }
   });
 
   it('opens an IDS file dropped on the empty state (IDS-040)', async () => {

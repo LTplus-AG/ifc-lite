@@ -18,6 +18,7 @@ export const pack23Ru = {
   "idsStudio.empty.openFileHint": "Файл IDS 1.0 (.ids, .xml), пакет Studio (.idsz) или файл IDS-Light (.yaml, .yml, .json).",
   "idsStudio.empty.importNotes": "Импортировано с замечаниями ({count}). Первое: {first}",
   "idsStudio.empty.copyNotes": "Скопировать замечания",
+  "idsStudio.empty.notesSaved": "Буфер обмена недоступен; замечания сохранены в файл {file}",
   "idsStudio.empty.openFailed": "Не удалось открыть файл: {reason}",
   "idsStudio.header.undo": "Отменить действие (Ctrl+Z)",
   "idsStudio.header.redo": "Повторить действие (Ctrl+Shift+Z)",

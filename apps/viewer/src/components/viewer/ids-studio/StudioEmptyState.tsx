@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { downloadFile } from '@/lib/export/download';
 import { importStudioFile } from '@/lib/ids-studio/import';
 import { cn } from '@/lib/utils';
 import { StudioDrafts } from './StudioDrafts';
@@ -37,8 +38,21 @@ export function StudioEmptyState() {
     // An IDS-Light import reports what it changed or left out.
     const notes = result.notes ?? [];
     if (notes.length > 0) {
-      toast.info(t('idsStudio.empty.importNotes', { count: notes.length, first: notes[0] }),
-        { label: t('idsStudio.empty.copyNotes'), onClick: () => { void navigator.clipboard?.writeText(notes.join('\n')).catch((error: unknown) => console.warn('[ids-studio] copying import notes failed', error)); } });
+      const text = notes.join('\n');
+      // Without clipboard access the notes are saved as a file, so none is lost behind the first.
+      const save = (error: unknown) => {
+        console.warn('[ids-studio] copying import notes failed; saving them as a file', error);
+        const name = `${file.name.replace(/\.[^.]+$/, '')}-import-notes.txt`;
+        downloadFile(text, name, 'text/plain;charset=utf-8');
+        toast.info(t('idsStudio.empty.notesSaved', { file: name }));
+      };
+      toast.info(t('idsStudio.empty.importNotes', { count: notes.length, first: notes[0] }), {
+        label: t('idsStudio.empty.copyNotes'),
+        onClick: () => {
+          if (!navigator.clipboard) save(new Error('no clipboard'));
+          else void navigator.clipboard.writeText(text).catch(save);
+        },
+      });
     }
   };
   const [dragging, setDragging] = useState(false);

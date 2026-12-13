@@ -168,6 +168,7 @@ export const pack22De = {
   'idsStudio.empty.openFileHint': 'Eine IDS-1.0-Datei (.ids, .xml), ein Studio-Paket (.idsz) oder eine IDS-Light-Datei (.yaml, .yml, .json).',
   'idsStudio.empty.importNotes': 'Importiert mit Hinweisen ({count}). Erster: {first}',
   'idsStudio.empty.copyNotes': 'Hinweise kopieren',
+  'idsStudio.empty.notesSaved': 'Die Zwischenablage ist nicht verfügbar; die Hinweise wurden als {file} gespeichert',
   'idsStudio.empty.openFailed': 'Die Datei konnte nicht geöffnet werden: {reason}',
   'idsStudio.header.undo': 'Rückgängig (Strg+Z)',
   'idsStudio.header.redo': 'Wiederholen (Strg+Umschalt+Z)',

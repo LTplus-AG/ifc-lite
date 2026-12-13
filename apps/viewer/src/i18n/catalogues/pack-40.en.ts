@@ -18,6 +18,7 @@ export const pack40En = {
   'idsStudio.empty.openFileHint': 'An IDS 1.0 file (.ids, .xml), a Studio bundle (.idsz) or an IDS-Light file (.yaml, .yml, .json).',
   'idsStudio.empty.importNotes': 'Imported with notes ({count}). First: {first}',
   'idsStudio.empty.copyNotes': 'Copy notes',
+  'idsStudio.empty.notesSaved': 'The clipboard is not available; the notes were saved as {file}',
   'idsStudio.empty.openFailed': 'Could not open the file: {reason}',
   'idsStudio.header.undo': 'Undo (Ctrl+Z)',
   'idsStudio.header.redo': 'Redo (Ctrl+Shift+Z)',

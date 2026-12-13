@@ -184,6 +184,7 @@ export const pack25It = {
   'idsStudio.empty.openFileHint': 'Un file IDS 1.0 (.ids, .xml), un pacchetto di Studio (.idsz) o un file IDS-Light (.yaml, .yml, .json).',
   'idsStudio.empty.importNotes': 'Importato con note ({count}). Prima: {first}',
   'idsStudio.empty.copyNotes': 'Copia le note',
+  'idsStudio.empty.notesSaved': 'Gli appunti non sono disponibili; le note sono state salvate in {file}',
   'idsStudio.empty.openFailed': 'Impossibile aprire il file: {reason}',
   'idsStudio.header.undo': 'Annulla (Ctrl+Z)',
   'idsStudio.header.redo': 'Ripeti (Ctrl+Maiusc+Z)',

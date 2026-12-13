@@ -172,6 +172,7 @@ export const pack20Fr = {
   'idsStudio.empty.openFileHint': 'Un fichier IDS 1.0 (.ids, .xml), un paquet Studio (.idsz) ou un fichier IDS-Light (.yaml, .yml, .json).',
   'idsStudio.empty.importNotes': 'Importé avec des remarques ({count}). Première : {first}',
   'idsStudio.empty.copyNotes': 'Copier les remarques',
+  'idsStudio.empty.notesSaved': 'Le presse-papiers n’est pas disponible ; les remarques ont été enregistrées dans {file}',
   'idsStudio.empty.openFailed': 'Impossible d’ouvrir le fichier : {reason}',
   'idsStudio.header.undo': 'Annuler (Ctrl+Z)',
   'idsStudio.header.redo': 'Rétablir (Ctrl+Maj+Z)',

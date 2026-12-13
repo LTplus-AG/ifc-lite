@@ -14,7 +14,6 @@ import type { DocumentRule, Finding, SpecRule, SpecView } from '../types.js';
 import { allFacets, at, where } from '../walk.js';
 import { applicabilityEntityNames, entityNameSites, gated, isSubtypeOf, literals, namedRelation, single, tables } from './util.js';
 
-
 /** An unambiguous date in another notation, as xs:date. */
 export function toXsDate(raw: string): string | undefined {
   const v = raw.trim();

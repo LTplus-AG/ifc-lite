@@ -232,11 +232,5 @@ export function planIdsLight(light: IdsLight): ImportPlan {
 export function importIdsLight(text: string, options: Omit<BuildImportOptions, 'format'> = {}): ImportOutcome {
   const parsed = parseIdsLight(text);
   if (!parsed.ok) return parsed;
-  const plan = planIdsLight(parsed.value);
-  if (!plan.info.title) {
-    // IDS needs a title: the file name stands in.
-    plan.info.title = options.ref?.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') || 'IDS-Light';
-    plan.notes.push({ ref: 'ids.title', message: `no title; using "${plan.info.title}"` });
-  }
-  return buildImport(plan, { ...options, format: 'yaml' });
+  return buildImport(planIdsLight(parsed.value), { ...options, format: 'yaml' });
 }

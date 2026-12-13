@@ -283,7 +283,7 @@ describe('importIdsLight', () => {
     const out = importIdsLight('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n', { ref: 'specs/walls.yaml' });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
     expect(out.state.doc.ids.info.title).toBe('walls');
-    expect(out.notes).toEqual([{ ref: 'ids.title', message: 'no title; using "walls"' }]);
+    expect(out.notes).toEqual([{ ref: 'title', message: 'no title; using "walls"' }]);
   });
 
   it('refuses input that is not IDS-Light, naming the place', () => {
@@ -319,7 +319,7 @@ describe('buildImport', () => {
   });
 
   it('fails when no specification applies', () => {
-    const out = buildImport({ info: {}, specs: [spec('bad', { type: 'entity', name: { kind: 'any' } })], notes: [] }, { format: 'csv' });
+    const out = buildImport({ info: { title: 'T' }, specs: [spec('bad', { type: 'entity', name: { kind: 'any' } })], notes: [] }, { format: 'csv' });
     expect(out).toMatchObject({ ok: false, errors: [{ ref: 'bad' }] });
   });
 });

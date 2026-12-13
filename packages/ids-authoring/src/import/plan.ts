@@ -118,7 +118,13 @@ function specOps(s: ImportSpec, newId: () => Uuid): PrimitiveOp[] {
 export function buildImport(plan: ImportPlan, options: BuildImportOptions): ImportOutcome {
   const newId = options.newId ?? uuidv7;
   const notes = [...plan.notes];
-  const base = createStudioDocument({ newId, title: plan.info.title ?? '' });
+  let title = plan.info.title;
+  if (!title) {
+    // IDS needs a title: the file name stands in.
+    title = options.ref?.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') || 'Untitled';
+    notes.push({ ref: 'title', message: `no title; using "${title}"` });
+  }
+  const base = createStudioDocument({ newId, title });
   const ops: PrimitiveOp[] = [];
   for (const [field, value] of Object.entries(plan.info) as [InfoField, string][]) {
     if (field !== 'title') ops.push({ kind: 'doc.setInfo', opId: newId(), payload: { field, value } });

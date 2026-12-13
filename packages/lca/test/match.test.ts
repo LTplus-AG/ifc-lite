@@ -448,7 +448,7 @@ describe('matchMaterials', () => {
     // A denial or a fibre before the word cancels it.
     for (const name of ['Beton nicht bewehrt', 'Non-reinforced concrete', 'Fibre-reinforced concrete', 'Textile-reinforced concrete', 'Fiberglass reinforced concrete', 'Glasfaser bewehrter Beton', 'Beton Glasvlies-armiert', 'Beton Gewebe-armiert', 'Stahlfaser bewehrter Beton', 'Glasfasern-bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // Only across spaces or a hyphen: a comma, a number or a negated span ends the reach (Neon r10 on #13361).
-    for (const name of ['Beton nicht-bewehrt', 'Beton Glasfaser-bewehrt', 'Non–reinforced concrete', 'GFK‑bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
+    for (const name of ['Beton nicht-bewehrt', 'Beton Glasfaser-bewehrt', 'Non–reinforced concrete', 'GFK‑bewehrter Beton', 'Beton nicht−bewehrt']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     for (const name of ['Beton nicht, bewehrt', 'Beton sichtbar: nicht, bewehrt', 'Beton nicht; bewehrt', 'Beton (nicht), bewehrt', 'Beton nicht 200 bewehrt', 'Beton nicht ohne Putz, bewehrt', 'Beton nicht ohne:Putz, bewehrt', 'Beton nicht ohne Putz - bewehrt']) {
       expect(await assignedTo(name), name).toBeUndefined();
     }
@@ -519,7 +519,7 @@ describe('matchMaterials', () => {
     // Either language's name counts (01.974, 01.975).
     for (const code of ['01.970', '01.971', '01.974', '01.975']) expect(await offered(code), code).toBeUndefined();
     // A wrapper label states nothing for the material part (`Family:Type`).
-    for (const authored of ['Stahlbetonwand:Beton ohne Bewehrung', 'Stahlbetonwand ohne Putz:Beton ohne Bewehrung']) {
+    for (const authored of ['Stahlbetonwand:Beton ohne Bewehrung', 'Stahlbetonwand ohne Putz:Beton ohne Bewehrung', 'Stahlbetonwand ohne Bewehrungsmatten:Beton ohne Bewehrung']) {
       for (const code of ['01.970', '01.971']) expect(await offered(code, authored), `${authored} ${code}`).toBeUndefined();
     }
     // A word inside the implied one excludes too, as it does inside a name's own words.

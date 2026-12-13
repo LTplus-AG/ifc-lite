@@ -97,7 +97,7 @@ interface Reading extends Negated {
 function impliedIn(t: string, keys: readonly (typeof SYNONYM_KEYS)[number][]): string[] {
   // Words at even indices, separators between them; a negation becomes a boundary.
   const pieces = fold(t).replace(NEGATION, ',').split(/([^a-z]+)/);
-  const cancelled = (i: number) => i >= 2 && /^[\s\-\u2010-\u2015]+$/u.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
+  const cancelled = (i: number) => i >= 2 && /^[\s\-\u00ad\u2010-\u2015\u2212]+$/u.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
   return [...pieces.flatMap((w, i) => (i % 2 === 0 && !cancelled(i) ? IMPLIED_BY_WORD.get(w) ?? [] : [])), ...keys.flatMap((k) => k.implies)];
 }
 
@@ -260,18 +260,22 @@ export function nameImplies(name: string): string[] {
 }
 
 /**
- * Whether one part of a name both excludes `word` and implies `implied`,
+ * Whether every part of a name that excludes `word` also implies `implied`,
  * negated or not: `Stahlbeton ohne Bewehrungsmatten` excludes and states
- * rebar, `Stahlbetonwand ohne Putz:Beton ohne Bewehrung` states it in one
+ * rebar; `Stahlbetonwand ohne Putz:Beton ohne Bewehrung` states it in one
  * part and excludes it in another. Parts are read as the reader joins them,
- * so a dangling `Stahlbeton ohne:Bewehrungsmatten` is one.
+ * so a dangling `Stahlbeton ohne:Bewehrungsmatten` is one. Read on first use.
  */
 export function statesBeside(name: string): (word: string, implied: string) => boolean {
-  const parts = readParts(name).texts.map((t) => {
+  let parts: { excludes: Set<string>; implies: Set<string> }[] | undefined;
+  const reading = () => (parts ??= readParts(name).texts.map((t) => {
     const r = read(t);
     return { excludes: new Set([...r.excluded, ...r.synonyms].flatMap((x) => x.split(' '))), implies: new Set(impliedBy(t)) };
-  });
-  return (word, implied) => parts.some((p) => p.excludes.has(word) && p.implies.has(implied));
+  }));
+  return (word, implied) => {
+    const excluding = reading().filter((p) => p.excludes.has(word));
+    return excluding.length > 0 && excluding.every((p) => p.implies.has(implied));
+  };
 }
 
 function readParts(name: string): PartsReading {

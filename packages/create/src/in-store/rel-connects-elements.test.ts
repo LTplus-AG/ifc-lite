@@ -84,8 +84,10 @@ describe('addRelConnectsElementsToStore', () => {
       const Name = schema === 'IFC2X3' ? long : limit;
       const id = connect(100, 102, { Name, Description: long });
       const { store } = await setup(schema, ownerHistoryId, schema, exported());
-      const entity = new EntityExtractor(store.source).extractEntity(store.entityIndex.byId.get(id)!);
-      expect(entity?.attributes[2]).toBe(Name);
+      const ref = store.entityIndex.byId.get(id);
+      expect(ref).toBeDefined();
+      const entity = new EntityExtractor(store.source).extractEntity(ref!);
+      expect(entity?.attributes.slice(2, 4)).toEqual([Name, long]);
     });
 
     it('writes a connection that the next export carries', async () => {

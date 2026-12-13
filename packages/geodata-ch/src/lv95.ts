@@ -273,7 +273,7 @@ function pathCrossesRings(path: Position[], rings: Position[][]): boolean {
 export function geometryIntersectsPolygon(g: Geometry, poly: PolygonGeometry): boolean {
   const gb = geometryBBox(g);
   const pb = geometryBBox(poly);
-  // Padded by ON_EDGE, so a point the edge test below would count is not rejected here first.
+  // Padded by ON_EDGE, so a point or vertex within ON_EDGE of an edge reaches the tolerant test below.
   if (gb.maxX < pb.minX - ON_EDGE || gb.minX > pb.maxX + ON_EDGE || gb.maxY < pb.minY - ON_EDGE || gb.minY > pb.maxY + ON_EDGE) return false;
   const rings = poly.coordinates;
   const pointIn = (p: Position): boolean => pointInArea(p[0], p[1], poly);

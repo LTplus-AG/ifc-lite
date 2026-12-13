@@ -65,37 +65,8 @@ impl RecordFrame {
     }
 }
 
-/// `#digits TRIVIA =`: the line declares an entity instance, whatever follows
-/// the `=`. Core's scanner indexes records [`record_head`] does not read (a
-/// complex instance `#N=(IFCA(..)IFCB(..));`, a non-ASCII byte after the `=`
-/// or before the `(`), so a line that opens like this and has no frame is an
-/// UNREADABLE record, never "no record": an edit queued for it is reported,
-/// not passed over (#7682 review). Trivia, comments included, sits before the
-/// `=` exactly as the scanner reads it: `#48/* c */=(IFCA(..)IFCB(..));` is a
-/// record.
-pub(crate) fn opens_record(text: &str) -> bool {
-    let b = text.as_bytes();
-    let Some(mut i) = skip_step_trivia(b, 0) else { return false };
-    if b.get(i) != Some(&b'#') {
-        return false;
-    }
-    i += 1;
-    let digits = i;
-    while b.get(i).is_some_and(u8::is_ascii_digit) {
-        i += 1;
-    }
-    i > digits && skip_step_trivia(b, i).is_some_and(|eq| b.get(eq) == Some(&b'='))
-}
-
-fn is_keyword_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// The record's head, or `None` when `text` does not open as
-/// `#digits = KEYWORD (`, trivia allowed around the `=` and before the `(`.
-pub(crate) fn record_head(text: &str) -> Option<RecordHead> {
-    let b = text.as_bytes();
-    let mut i = skip_step_trivia(b, 0)?;
+fn record_eq_from(b: &[u8], from: usize) -> Option<usize> {
+    let mut i = skip_step_trivia(b, from)?;
     if b.get(i) != Some(&b'#') {
         return None;
     }
@@ -108,9 +79,36 @@ pub(crate) fn record_head(text: &str) -> Option<RecordHead> {
         return None;
     }
     let eq = skip_step_trivia(b, i)?;
-    if b.get(eq) != Some(&b'=') {
-        return None;
-    }
+    (b.get(eq) == Some(&b'=')).then_some(eq)
+}
+
+fn has_embedded_record_boundary(body: &[u8]) -> bool {
+    body.iter()
+        .enumerate()
+        .any(|(i, &c)| c == b';' && record_eq_from(body, i + 1).is_some())
+}
+
+/// `#digits TRIVIA =`: the line declares an entity instance, whatever follows
+/// the `=`. Core's scanner indexes records [`record_head`] does not read (a
+/// complex instance `#N=(IFCA(..)IFCB(..));`, a non-ASCII byte after the `=`
+/// or before the `(`), so a line that opens like this and has no frame is an
+/// UNREADABLE record, never "no record": an edit queued for it is reported,
+/// not passed over (#7682 review). Trivia, comments included, sits before the
+/// `=` exactly as the scanner reads it: `#48/* c */=(IFCA(..)IFCB(..));` is a
+/// record.
+pub(crate) fn opens_record(text: &str) -> bool {
+    record_eq_from(text.as_bytes(), 0).is_some()
+}
+
+fn is_keyword_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// The record's head, or `None` when `text` does not open as
+/// `#digits = KEYWORD (`, trivia allowed around the `=` and before the `(`.
+pub(crate) fn record_head(text: &str) -> Option<RecordHead> {
+    let b = text.as_bytes();
+    let eq = record_eq_from(b, 0)?;
     let type_start = skip_step_trivia(b, eq + 1)?;
     let mut type_end = type_start;
     while b.get(type_end).is_some_and(|&c| is_keyword_byte(c)) {
@@ -185,7 +183,10 @@ fn frame_with(b: &[u8], head: RecordHead, opener: Opener) -> Option<RecordFrame>
         return None;
     }
     let verified = skip_step_trivia(b, close + 1) == Some(semi) && skip_step_trivia(b, semi + 1) == Some(b.len());
-    verified.then_some(RecordFrame { head, close, semi })
+    if !verified || has_embedded_record_boundary(&b[head.open + 1..close]) {
+        return None;
+    }
+    Some(RecordFrame { head, close, semi })
 }
 
 /// The frame anchored from the end of `b`, for a string literal that cannot be

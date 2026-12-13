@@ -89,7 +89,9 @@
   "#5=IFCWALL;",
   "#5=IFCWALL($)\u00a0;",
   "#1=IFCWALL('a');#2=IFCWALL('b');",
-  "#1=IFCWALL('a' /* unterminated ) ;"
+  "#1=IFCWALL('a' /* unterminated ) ;",
+  "#1=IFCWALL('it's');#2=IFCWALL(1);",
+  "#1=IFCWALL('it's'); /* c */ #2 /* d */ = IFCWALL(1);"
  ],
  "unframed": [
   "#2=(IFCA('x')IFCB(1));",

@@ -59,9 +59,9 @@ export function opensStepRecord(text: string): boolean {
   return recordEq(text) !== -1;
 }
 
-/** The `=` of a `#digits TRIVIA =` opening, or -1. */
-function recordEq(text: string): number {
-  let i = skipStepTrivia(text, 0);
+/** The `=` of a `#digits TRIVIA =` opening at `from`, or -1. */
+function recordEq(text: string, from = 0): number {
+  let i = skipStepTrivia(text, from);
   if (i === -1 || text[i] !== '#') return -1;
   i++;
   const digits = i;
@@ -69,6 +69,14 @@ function recordEq(text: string): number {
   if (i === digits) return -1;
   const eq = skipStepTrivia(text, i);
   return eq !== -1 && text[eq] === '=' ? eq : -1;
+}
+
+/** Whether `body` contains `;` + trivia + `#digits` + trivia + `=`, indicating another record. */
+function hasEmbeddedRecordBoundary(body: string): boolean {
+  for (let i = body.indexOf(';'); i !== -1; i = body.indexOf(';', i + 1)) {
+    if (recordEq(body, i + 1) !== -1) return true;
+  }
+  return false;
 }
 
 function isKeywordChar(c: string | undefined): boolean {
@@ -174,7 +182,8 @@ function frameBack(text: string, head: StepRecordHead, opener: Opener, allowMiss
   if (close <= head.open || text[close] !== ')') return null;
   const verified = skipStepTrivia(text, close + 1) === semi
     && (semi === text.length || skipStepTrivia(text, semi + 1) === text.length);
-  return verified ? { head, close, semi } : null;
+  if (!verified || hasEmbeddedRecordBoundary(text.slice(head.open + 1, close))) return null;
+  return { head, close, semi };
 }
 
 /**

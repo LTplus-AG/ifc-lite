@@ -6,7 +6,7 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, viewKnowsEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
     MAX_QUANTITY_REFERENCES, sourceQuantityRead,
@@ -191,7 +191,7 @@ export function readOccurrenceQuantities(
     const onMissingMember = (id?: number) => {
         if (id === undefined || !view?.isDeleted(id)) refuseSet?.();
     };
-    const hasChild = view && ((childId: number) => view.isDeleted(childId) || Boolean(view.readNewEntity ? view.readNewEntity(childId) : view.getNewEntity(childId)));
+    const hasChild = view && ((childId: number) => viewKnowsEntity(view, childId));
     const onComplexSet = !onComplex && checkComplex ? () => {} : undefined;
     const context = native ? { childRefs: native.childRefs, hasChild, onMissingMember, onComplexSet } : { ...sourceQuantityRead(onMissingMember), onComplexSet };
     const readSet = native?.readEntity ?? ((id: number) => {

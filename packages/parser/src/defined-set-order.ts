@@ -6,7 +6,7 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { strictRef } from './current-type-relationships.js';
-import { effectiveMetadataRecord, entityTypeMutation, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, entityTypeMutation, hasDefinitionTargetEdit, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { legacyMissingRelationships } from './selection-relationship-ids.js';
@@ -38,10 +38,6 @@ function isRelationEdited(view: MetadataReadView, relId: number, retypes?: TypeM
   return Boolean(entityTypeMutation(view, relId, retypes) !== undefined
     || view.getPositionalMutationsForEntity(relId) !== null
     || view.getAttributeMutationsForEntity(relId).length > 0);
-}
-
-function viewNewEntity(view: MetadataReadView, id: number) {
-  return view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity(id);
 }
 
 function sourcePropertyDefinitionValue(store: IfcDataStore, relId: number) {
@@ -121,22 +117,6 @@ function hasInvalidDefinedTarget(store: IfcDataStore, value: unknown, view: Meta
   return false;
 }
 
-function isViewCreatedEntity(view: MetadataReadView, id: number): boolean {
-  return Boolean(viewNewEntity(view, id));
-}
-
-function hasTargetEdit(
-  store: IfcDataStore,
-  relId: number,
-  view: MetadataReadView,
-  retypes?: TypeMutationMap,
-): boolean {
-  if (isViewCreatedEntity(view, relId) || !getEntityRefFromStore(store, relId)) return true;
-  if (entityTypeMutation(view, relId, retypes) !== undefined) return true;
-  if (view.getPositionalMutationsForEntity(relId)?.has(5)) return true;
-  return view.getAttributeMutationsForEntity(relId).some(edit => edit.name === 'RelatingPropertyDefinition');
-}
-
 function effectiveRelationHasInvalidTarget(
   store: IfcDataStore,
   relId: number,
@@ -144,7 +124,7 @@ function effectiveRelationHasInvalidTarget(
   view: MetadataReadView,
   retypes?: TypeMutationMap,
 ): boolean {
-  if (hasTargetEdit(store, relId, view, retypes)) return hasInvalidDefinedTarget(store, targetValue, view);
+  if (hasDefinitionTargetEdit(store, relId, view, retypes)) return hasInvalidDefinedTarget(store, targetValue, view);
   return sourceRelationHasDanglingTarget(store, relId, view);
 }
 

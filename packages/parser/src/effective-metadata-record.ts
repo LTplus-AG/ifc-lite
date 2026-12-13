@@ -51,6 +51,29 @@ export function entityTypeMutation(
     : (retypes ?? view.getTypeMutations?.())?.get(expressId)?.newType;
 }
 
+/** Read-only borrow of an entity created in the view, if any. */
+export function viewNewEntity(view: MetadataReadView, expressId: number) {
+  return view.readNewEntity ? view.readNewEntity(expressId) : view.getNewEntity(expressId);
+}
+
+/** True when `expressId` is still addressable through the view: deleted rows count as answered. */
+export function viewKnowsEntity(view: MetadataReadView, expressId: number): boolean {
+  return view.isDeleted(expressId) || Boolean(viewNewEntity(view, expressId));
+}
+
+/** True when an edit replaces the `RelatingPropertyDefinition` of a defines-by-properties relationship. */
+export function hasDefinitionTargetEdit(
+  store: IfcDataStore,
+  relId: number,
+  view: MetadataReadView,
+  retypes?: ReadonlyMap<number, { readonly newType: string }>,
+): boolean {
+  if (viewNewEntity(view, relId) || !getEntityRefFromStore(store, relId)) return true;
+  if (entityTypeMutation(view, relId, retypes) !== undefined) return true;
+  if (view.getPositionalMutationsForEntity(relId)?.has(5)) return true;
+  return view.getAttributeMutationsForEntity(relId).some(edit => edit.name === 'RelatingPropertyDefinition');
+}
+
 /** Current IFC type of a source entity: a pending retype wins over the indexed type. */
 export function retypedSourceType(store: IfcDataStore, expressId: number, view: MetadataReadView): string | undefined {
   const ref = getEntityRefFromStore(store, expressId);
@@ -68,7 +91,7 @@ export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, 
   let memo = view ? modelRecords.get(view) : undefined;
   if (view && (!memo || memo.revision !== revision || memo.source !== store.source)) { memo = { revision: revision!, source: store.source, rows: new Map(), names: schemaNames(store.schemaVersion) }; modelRecords.set(view, memo); }
   if (memo?.rows.has(expressId)) return memo.rows.get(expressId) ?? null;
-  const created = view?.readNewEntity ? view.readNewEntity(expressId) : view?.getNewEntity(expressId);
+  const created = view && viewNewEntity(view, expressId);
   // Source-empty stores cannot reveal source attributes through a stale accessor closure.
   // Named/positional edits may still supply a known field on an otherwise unreadable row.
   const base = created ? { ...created, attributes: created.attributes.map(positionalMetadataValue) } : (sourceRecord ?? (store.source?.length ? store.getEntity(expressId) : {

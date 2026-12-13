@@ -40,7 +40,7 @@ import { binarySearchU32, iterateEffectiveEntities, RelationshipType, type Relat
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getReference } from './attribute-helpers.js';
-import { effectiveMetadataRecord, entityTypeMutation, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, hasDefinitionTargetEdit, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionsInModel } from './property-definition-members.js';
 import { propertyDefinitionRefsOfValue, readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
@@ -101,14 +101,6 @@ export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required =
 /** One relationship as this reader needs it: null when it holds nothing usable. */
 export type RelationRead = { byType: boolean; members: number[]; targets: number[] } | null;
 
-function hasTargetOverride(store: IfcDataStore, relId: number, view: MetadataReadView): boolean {
-    const created = view.readNewEntity ? view.readNewEntity(relId) : view.getNewEntity(relId);
-    if (created || !getEntityRefFromStore(store, relId)) return true;
-    if (entityTypeMutation(view, relId) !== undefined) return true;
-    if (view.getPositionalMutationsForEntity(relId)?.has(5)) return true;
-    return view.getAttributeMutationsForEntity(relId).some(edit => edit.name === 'RelatingPropertyDefinition');
-}
-
 function appendUnreadableDefinitions(
     store: IfcDataStore,
     relId: number,
@@ -122,7 +114,7 @@ function appendUnreadableDefinitions(
     let sourceRefs: Set<number> | null | undefined;
     const isSourceRef = (id: number): boolean => {
         if (sourceRefs === undefined) {
-            if (!store.source?.length || hasTargetOverride(store, relId, view)) {
+            if (!store.source?.length || hasDefinitionTargetEdit(store, relId, view)) {
                 sourceRefs = null;
             } else {
                 const ref = getEntityRefFromStore(store, relId);

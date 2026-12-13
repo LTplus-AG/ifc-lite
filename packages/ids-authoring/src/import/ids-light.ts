@@ -122,7 +122,8 @@ function requirementFacet(draft: FacetDraft, r: { presence?: IdsLightPresence; i
 
 /** A type for a property without a datatype, as the editor guesses it from the name. */
 function typeByName(base: string, quantity: boolean): IdsLightDatatype | undefined {
-  if (base.toLowerCase().includes('thermaltransmittance')) return 'thermaltransmittance';
+  // As for quantities, only the name's end decides: `ThermalTransmittanceSource` is not a measure.
+  if (words(base).slice(-2).join('') === 'thermaltransmittance') return 'thermaltransmittance';
   return quantity ? guessQuantity(base) : undefined;
 }
 

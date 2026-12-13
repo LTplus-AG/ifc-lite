@@ -247,9 +247,13 @@ describe('importIdsLight', () => {
         - name: Pset_X.ThermalTransmittanceSource
           datatype: string
           allowed_values: [measured, calculated]
+        - name: Pset_X.ThermalTransmittanceNote
+          allowed_values: [measured]
 `);
     expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([{ ref: 'ids.date', message: '"15.01.2024" is not an xs:date (a real day, YYYY-MM-DD), which IDS requires; left out' }]);
-    const [u, power, source] = state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    const [u, power, source, note] = state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    // Only a name that ends in ThermalTransmittance is guessed to be one (CodeRabbit on #13369).
+    expect((note as IDSPropertyFacet).dataType).toBeUndefined();
     // A datatype the author wrote wins over the name.
     expect(source).toMatchObject({ dataType: { value: 'IFCLABEL' } });
     expect(u).toMatchObject({ dataType: { value: 'IFCTHERMALTRANSMITTANCEMEASURE' }, value: { type: 'enumeration', base: 'xs:double' } });

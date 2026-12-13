@@ -2,12 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import { getAttributeNamesAcrossSchemas, getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import { type MutablePropertyView } from '@ifc-lite/mutations';
+import { getRealTypedSlots } from './attribute-real-slots.js';
 import { collectRefsInByteRange } from './reference-collector.js';
 import { authoredEntityRefs } from './effective-index.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
+import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 
 /** The parsed source/index are immutable. Build their reverse references once
  * per loaded model; slot edits and indexed created-reference candidates are read per edit. */
@@ -55,8 +58,10 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
     // Newly allocated ids can only be referenced by creations or slot edits.
     const sourceParents = view.hasNewEntity(id) ? undefined : (baseline ??= sourceInverse(store)).get(id);
     const parents: number[] = [], original = new Set(sourceParents);
+    const overrideCandidates = view.getAttributeOverrideReferenceCandidates?.(id);
+    const overrideSet = overrideCandidates ? new Set(overrideCandidates) : undefined;
     const candidates = new Set([
-      ...original, ...(view.getAttributeOverrideReferenceCandidates?.(id)
+      ...original, ...(overrideCandidates
         ?? (legacyEdited ??= view.getEffectiveChanges().map(change => change.entityId))),
       ...Array.from(view.getNewEntitiesReferencing?.(id)
         ?? (legacyCreated ??= view.readNewEntities?.() ?? view.getNewEntities()), entity => entity.expressId),
@@ -70,9 +75,10 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
       try {
         created = effectiveCreatedRecord(view, expressId, store.schemaVersion);
       } catch {
-        // swallow-ok: an unwritable created record cannot be scanned; fall back to its authored attribute references
-        const row = view.readNewEntity?.(expressId) ?? view.getNewEntity(expressId);
-        if (row && authoredEntityRefs(row.attributes).includes(id)) parents.push(expressId);
+        // swallow-ok: an unwritable created record cannot be scanned; inspect authored attributes and overrides directly
+        if (fallbackCreatedReferences(view, expressId, id, store.schemaVersion, overrideSet?.has(expressId) ?? false, encoder)) {
+          parents.push(expressId);
+        }
         continue;
       }
       let text: string;
@@ -93,6 +99,58 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
     cached.set(id, parents);
     return parents;
   };
+}
+
+function fallbackCreatedReferences(
+  view: MutablePropertyView,
+  expressId: number,
+  id: number,
+  schemaVersion: string | undefined,
+  fromOverrideIndex: boolean,
+  encoder: TextEncoder,
+): boolean {
+  const row = view.readNewEntity?.(expressId) ?? view.getNewEntity(expressId);
+  if (!row) return fromOverrideIndex;
+  if (authoredEntityRefs(row.attributes).includes(id)) return true;
+  const hasPositional = typeof view.getPositionalMutationsForEntity === 'function';
+  const hasNamed = typeof view.getAttributeMutationsForEntity === 'function';
+  const positional = hasPositional ? view.getPositionalMutationsForEntity(expressId) : null;
+  const named = hasNamed ? view.getAttributeMutationsForEntity(expressId) : null;
+  let undecided = !hasPositional || !hasNamed;
+  const schema = (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
+  const effectiveType = view.getEntityTypeMutation?.(expressId)?.newType ?? row.type;
+  const realSlots = getRealTypedSlots(effectiveType, schema);
+  if (positional) {
+    for (const [index, value] of positional) {
+      if (index < 0) continue;
+      try {
+        const bytes = encoder.encode(serializePositionalOverride(effectiveType, index, value, '$', realSlots, schema));
+        if (collectRefsInByteRange(bytes, 0, bytes.length).includes(id)) return true;
+      } catch {
+        // swallow-ok: an unwritable positional override leaves reference membership undecided
+        if (authoredEntityRefs(value).includes(id)) return true;
+        undecided = true;
+      }
+    }
+  }
+  if (named && named.length > 0) {
+    const attrNames = getAttributeNamesAcrossSchemas(effectiveType);
+    for (const { name, value } of named) {
+      const index = attrNames.indexOf(name);
+      if (index < 0 || positional?.has(index)) continue;
+      try {
+        const token = serializeNamedAttribute(effectiveType, index, value, '$', realSlots);
+        if (token === null) continue;
+        const bytes = encoder.encode(token);
+        if (collectRefsInByteRange(bytes, 0, bytes.length).includes(id)) return true;
+      } catch {
+        // swallow-ok: an unwritable named override leaves reference membership undecided
+        if (authoredEntityRefs(value).includes(id)) return true;
+        undecided = true;
+      }
+    }
+  }
+  return undecided && fromOverrideIndex;
 }
 
 /** In-place writes may only affect the requested products. A shared geometry

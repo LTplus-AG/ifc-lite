@@ -202,3 +202,46 @@ it('#13360 review round 4 finding 3 aligns effectiveCreatedRecord with StepExpor
   expect(() => effectiveReferencers(store, view)(other)).not.toThrow();
   expect(effectiveReferencers(store, view)(other)).not.toContain(broken);
 });
+
+it('#13360 code review round 6 finding 1 scans positional and named overrides on unwritable created records', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const colour = editor.addEntity('IfcColourRgb', [null, 1, 0, 0]).expressId;
+  const posTarget = editor.addEntity('IfcSurfaceStyle', ['Pos', '.BOTH.', [`#${colour}`]]).expressId;
+  const namedTarget = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
+  const labelTarget = editor.addEntity('IfcColourRgb', [null, 0, 0, 1]).expressId;
+  const unrelated = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
+
+  const brokenPos = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(brokenPos, 1, [`#${posTarget}`]);
+  expect(() => effectiveCreatedRecord(view, brokenPos, store.schemaVersion)).toThrow();
+  expect(view.getAttributeOverrideReferenceCandidates(posTarget)).toContain(brokenPos);
+  expect(effectiveReferencers(store, view)(posTarget)).toContain(brokenPos);
+  expect(effectiveReferencers(store, view)(unrelated)).not.toContain(brokenPos);
+
+  const brokenNamed = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setAttribute(brokenNamed, 'Item', `#${namedTarget}`);
+  editor.setAttribute(brokenNamed, 'Name', `#${labelTarget}`);
+  expect(() => effectiveCreatedRecord(view, brokenNamed, store.schemaVersion)).toThrow();
+  expect(view.getAttributeOverrideReferenceCandidates(namedTarget)).toContain(brokenNamed);
+  expect(effectiveReferencers(store, view)(namedTarget)).toContain(brokenNamed);
+  expect(effectiveReferencers(store, view)(labelTarget)).not.toContain(brokenNamed);
+
+  const brokenUndecided = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(brokenUndecided, 0, [Number.NaN]);
+  editor.setAttribute(brokenUndecided, 'Name', `#${unrelated}`);
+  expect(() => effectiveCreatedRecord(view, brokenUndecided, store.schemaVersion)).toThrow();
+  expect(view.getAttributeOverrideReferenceCandidates(unrelated)).toContain(brokenUndecided);
+  expect(effectiveReferencers(store, view)(unrelated)).toContain(brokenUndecided);
+
+  const brokenPartial = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(brokenPartial, 1, [`#${posTarget}`]);
+  editor.setAttribute(brokenPartial, 'Name', 'kept');
+  const partialView = Object.assign(Object.create(Object.getPrototypeOf(view)), view, {
+    getPositionalMutationsForEntity: undefined,
+  }) as MutablePropertyView;
+  expect(effectiveReferencers(store, partialView)(posTarget)).toContain(brokenPartial);
+  expect(effectiveReferencers(store, partialView)(unrelated)).not.toContain(brokenPartial);
+});

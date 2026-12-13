@@ -1163,12 +1163,17 @@ ${quantities('#22')}`);
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
     });
 
-    // #13363 review 4904767737: duplicate member names inside one set match by identity/order, not first-name lookup.
+    // #13363 review round 4 finding 1 (4904767737): duplicate member names inside one set match by identity/order, not first-name lookup.
     it('#13363 matches duplicate NetVolume members in one set without shadowing a measured second member', async () => {
-        for (const [firstUnit, secondUnit] of [['#6', '#4'], ['$', '$']] as const) {
+        for (const [firstUnit, firstValue, secondUnit, secondValue] of [
+            ['#4', '$', '#4', '8.'],
+            ['#6', '$', '#4', '8.'],
+            ['$', '$', '$', '8.'],
+            ['#6', '8000000000.', '#4', '8.'],
+        ] as const) {
             const store = await parse(`${layers}
-#22=IFCQUANTITYVOLUME('NetVolume',$,${firstUnit},$,$);
-#23=IFCQUANTITYVOLUME('NetVolume',$,${secondUnit},8.,$);
+#22=IFCQUANTITYVOLUME('NetVolume',$,${firstUnit},${firstValue},$);
+#23=IFCQUANTITYVOLUME('NetVolume',$,${secondUnit},${secondValue},$);
 #24=IFCQUANTITYLENGTH('Width',$,$,10.,$);
 ${quantities('#24,#22,#23')}`);
             const expected = { elementVolume: 8, volumeSource: 'NetVolume' as const, complete: true };

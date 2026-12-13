@@ -12,20 +12,15 @@
 
 export const DATASET_SCHEMA = 'lcadata/dataset@1';
 
-export type IndicatorKey = 'gwp' | 'ubp21' | 'pe' | 'peRenewable' | 'peNonRenewable';
+export const INDICATOR_KEYS = ['gwp', 'ubp21', 'pe', 'peRenewable', 'peNonRenewable'] as const;
+export type IndicatorKey = (typeof INDICATOR_KEYS)[number];
 
-export const INDICATOR_KEYS: readonly IndicatorKey[] = ['gwp', 'ubp21', 'pe', 'peRenewable', 'peNonRenewable'];
+const UNITS = ['kg', 'm3', 'm2', 'm', 'pcs'] as const;
+export type DeclaredUnit = (typeof UNITS)[number];
 
-/** Display units per indicator. The dataset carries none: they are fixed by the contract. */
-export const INDICATOR_UNITS: Readonly<Record<IndicatorKey, string>> = {
-  gwp: 'kg CO2-eq',
-  ubp21: 'UBP',
-  pe: 'kWh oil-eq',
-  peRenewable: 'kWh oil-eq',
-  peNonRenewable: 'kWh oil-eq',
-};
-
-export type DeclaredUnit = 'kg' | 'm3' | 'm2' | 'm' | 'pcs';
+/** The geometric unit each mass basis converts from. */
+export const GEOMETRIC_UNIT = { 'kg/m3': 'm3', 'kg/m2': 'm2', 'kg/m': 'm' } as const satisfies Record<string, DeclaredUnit>;
+type MassUnit = keyof typeof GEOMETRIC_UNIT;
 
 export interface Label {
   de: string;
@@ -33,7 +28,7 @@ export interface Label {
 }
 
 /** Mass per volume, area or length. A range needs an explicit choice before it converts. */
-export type MassPer = { unit: 'kg/m3' | 'kg/m2' | 'kg/m' } & ({ value: number } | { min: number; max: number });
+export type MassPer = { unit: MassUnit } & ({ value: number } | { min: number; max: number });
 
 /** Factors per declared unit. `disposal` is already part of `total`; never add it again. */
 export interface Factors {
@@ -77,9 +72,6 @@ export class DatasetError extends Error {
   }
 }
 
-const UNITS: readonly DeclaredUnit[] = ['kg', 'm3', 'm2', 'm', 'pcs'];
-const MASS_UNITS = ['kg/m3', 'kg/m2', 'kg/m'] as const;
-
 type Json = Record<string, unknown>;
 
 function isObject(value: unknown): value is Json {
@@ -107,24 +99,24 @@ function label(obj: Json, key: string, where: string): Label {
 function massPer(value: unknown, where: string): MassPer | undefined {
   if (value === undefined) return undefined;
   if (!isObject(value)) throw new DatasetError(`${where} must be an object`);
-  const unit = value.unit;
-  if (!MASS_UNITS.includes(unit as (typeof MASS_UNITS)[number])) throw new DatasetError(`${where}.unit is not a mass unit`);
-  const u = unit as MassPer['unit'];
+  const u = value.unit;
+  if (typeof u !== 'string' || !Object.hasOwn(GEOMETRIC_UNIT, u)) throw new DatasetError(`${where}.unit is not a mass unit`);
+  const unit = u as MassUnit;
   if ('value' in value) {
     const v = num(value, 'value', where);
     if (v <= 0) throw new DatasetError(`${where}.value must be positive`);
-    return { unit: u, value: v };
+    return { unit, value: v };
   }
   const min = num(value, 'min', where);
   const max = num(value, 'max', where);
   if (min <= 0 || max < min) throw new DatasetError(`${where} must be a positive ordered range`);
-  return { unit: u, min, max };
+  return { unit, min, max };
 }
 
 function material(value: unknown, where: string): LcaMaterial {
   if (!isObject(value)) throw new DatasetError(`${where} must be an object`);
   const unit = value.unit;
-  if (!UNITS.includes(unit as DeclaredUnit)) throw new DatasetError(`${where}.unit '${String(unit)}' is not supported`);
+  if (!(UNITS as readonly unknown[]).includes(unit)) throw new DatasetError(`${where}.unit '${String(unit)}' is not supported`);
   const rawImpacts = value.impacts;
   if (!isObject(rawImpacts)) throw new DatasetError(`${where}.impacts must be an object`);
   const impacts = {} as Record<IndicatorKey, Factors>;
@@ -134,7 +126,8 @@ function material(value: unknown, where: string): LcaMaterial {
     if (!isObject(f)) throw new DatasetError(`${at} is missing`);
     impacts[key] = { total: num(f, 'total', at), production: num(f, 'production', at), disposal: num(f, 'disposal', at) };
   }
-  const parsed: LcaMaterial = {
+  const mp = massPer(value.massPer, `${where}.massPer`);
+  return {
     code: str(value, 'code', where),
     uuid: str(value, 'uuid', where).toLowerCase(),
     group: label(value, 'group', where),
@@ -142,10 +135,8 @@ function material(value: unknown, where: string): LcaMaterial {
     unit: unit as DeclaredUnit,
     impacts,
     biogenicCarbon: num(value, 'biogenicCarbon', where),
+    ...(mp && { massPer: mp }),
   };
-  const mp = massPer(value.massPer, `${where}.massPer`);
-  if (mp) parsed.massPer = mp;
-  return parsed;
 }
 
 /**

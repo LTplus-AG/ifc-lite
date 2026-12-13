@@ -11,7 +11,7 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName, fold, groupHintsFor, synonymsFor } from './normalize.js';
+import { cleanMaterialName, fold, groupHintsFor, synonymTokensFor, tokens } from './normalize.js';
 
 export interface MatchQuery {
   name: string;
@@ -28,27 +28,46 @@ export interface Matcher {
   match(query: MatchQuery, dataset: LcaDataset, topK: number): Promise<readonly MatchCandidate[]>;
 }
 
-const MIN_TOKEN = 3;
+/**
+ * Lexical scoring weights. They are tuned together with `minScore` in
+ * {@link matchMaterials}; change them as a set and re-run the benchmark.
+ */
+const WEIGHTS = {
+  /** One token contains the other (German compounds: `hochbaubeton` / `beton`). */
+  contained: 0.85,
+  /** Coverage blend: mean best match per query token vs the single best. */
+  mean: 0.6,
+  best: 0.4,
+  /** Synonym-expanded tokens count slightly less than the authored ones. */
+  synonym: 0.9,
+  /** Bonus for matching the material group heading. */
+  group: 0.1,
+} as const;
 
-function tokens(text: string): string[] {
-  return fold(text)
-    .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= MIN_TOKEN && !/^\d+$/.test(t));
-}
+/** Containment needs at least this many characters on the shorter side. */
+const MIN_CONTAINED = 4;
 
-/** 1 for equal tokens, 0.85 when one contains the other (German compounds), else 0. */
 function tokenSimilarity(q: string, c: string): number {
   if (q === c) return 1;
-  if (Math.min(q.length, c.length) >= 4 && (c.includes(q) || q.includes(c))) return 0.85;
+  if (Math.min(q.length, c.length) >= MIN_CONTAINED && (c.includes(q) || q.includes(c))) return WEIGHTS.contained;
   return 0;
 }
 
-/** Coverage of query tokens by candidate tokens: 60% mean best match, 40% single best. */
+/** How well candidate tokens cover the query tokens, 0..1. */
 function coverage(query: readonly string[], candidate: readonly string[]): number {
   if (query.length === 0 || candidate.length === 0) return 0;
-  const best = query.map((q) => Math.max(...candidate.map((c) => tokenSimilarity(q, c))));
-  const mean = best.reduce((a, b) => a + b, 0) / best.length;
-  return 0.6 * mean + 0.4 * Math.max(...best);
+  let sum = 0;
+  let max = 0;
+  for (const q of query) {
+    let best = 0;
+    for (const c of candidate) {
+      best = Math.max(best, tokenSimilarity(q, c));
+      if (best === 1) break;
+    }
+    sum += best;
+    max = Math.max(max, best);
+  }
+  return WEIGHTS.mean * (sum / query.length) + WEIGHTS.best * max;
 }
 
 interface Indexed {
@@ -79,7 +98,7 @@ const MIN_HINTED = 10;
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
   const cleaned = cleanMaterialName(query.name);
   const direct = tokens(cleaned);
-  const expanded = synonymsFor(fold(cleaned)).flatMap(tokens);
+  const expanded = synonymTokensFor(fold(cleaned));
   if (direct.length === 0 && expanded.length === 0) return [];
 
   let pool = indexed(dataset);
@@ -90,14 +109,13 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   }
 
   const scored = pool.map((e) => {
-    const name = Math.max(coverage(direct, e.nameTokens), 0.9 * coverage(expanded, e.nameTokens));
-    const group = coverage(direct, e.groupTokens);
-    return { e, score: Math.min(1, name + 0.1 * group) };
+    const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
+    return { e, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) };
   });
   return scored
     .filter((s) => s.score > 0)
     // Ties go to the shorter, more generic name: "Hochbaubeton (ohne Bewehrung)" over a niche variant.
-    .sort((a, b) => b.score - a.score || a.e.nameTokens.length - b.e.nameTokens.length || a.e.material.code.localeCompare(b.e.material.code))
+    .sort((a, b) => b.score - a.score || a.e.nameTokens.length - b.e.nameTokens.length || (a.e.material.code < b.e.material.code ? -1 : 1))
     .slice(0, topK)
     .map((s) => ({ code: s.e.material.code, score: s.score }));
 }
@@ -117,35 +135,55 @@ export interface MatchOptions {
   topK?: number;
   /** Candidates below this score are not auto-assigned (still listed). Default 0.5. */
   minScore?: number;
+  /** Names matched at once. Keep low for rate-limited model matchers. Default 4. */
+  concurrency?: number;
+}
+
+function mostFrequent(counts: ReadonlyMap<string, number>): string | undefined {
+  let best: string | undefined;
+  let bestCount = 0;
+  for (const [type, n] of counts) {
+    if (n > bestCount) {
+      best = type;
+      bestCount = n;
+    }
+  }
+  return best;
 }
 
 /**
  * Match each distinct material name once, using the most frequent element
  * type among its shares as the hint, and auto-assign the best candidate when
- * it clears `minScore`.
+ * it clears `minScore`. Results keep first-seen name order.
  */
 export async function matchMaterials(
   shares: readonly MaterialQuantity[],
   dataset: LcaDataset,
   options: MatchOptions = {},
 ): Promise<{ matches: MaterialMatch[]; assignments: Map<string, Assignment> }> {
-  const { matcher = lexicalMatcher, topK = 5, minScore = 0.5 } = options;
+  const { matcher = lexicalMatcher, topK = 5, minScore = 0.5, concurrency = 4 } = options;
   const typeCounts = new Map<string, Map<string, number>>();
   for (const s of shares) {
     const key = materialKey(s.materialName);
     if (!key) continue;
-    const counts = typeCounts.get(key) ?? new Map<string, number>();
+    let counts = typeCounts.get(key);
+    if (!counts) typeCounts.set(key, (counts = new Map()));
     if (s.ifcType) counts.set(s.ifcType, (counts.get(s.ifcType) ?? 0) + 1);
-    typeCounts.set(key, counts);
   }
-  const matches: MaterialMatch[] = [];
+  const queries = [...typeCounts].map(([name, counts]) => ({ name, ifcType: mostFrequent(counts) }));
+  const matches: MaterialMatch[] = new Array(queries.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < queries.length) {
+      const i = next++;
+      matches[i] = { materialName: queries[i].name, candidates: await matcher.match(queries[i], dataset, topK) };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, queries.length)) }, worker));
   const assignments = new Map<string, Assignment>();
-  for (const [name, counts] of typeCounts) {
-    const ifcType = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
-    const candidates = await matcher.match({ name, ifcType }, dataset, topK);
-    matches.push({ materialName: name, candidates });
-    const best = candidates[0];
-    if (best && best.score >= minScore) assignments.set(name, { code: best.code });
+  for (const m of matches) {
+    const best = m.candidates[0];
+    if (best && best.score >= minScore) assignments.set(m.materialName, { code: best.code });
   }
   return { matches, assignments };
 }

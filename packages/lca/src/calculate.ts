@@ -8,7 +8,7 @@
  * expressed in the declared unit is reported, never counted as zero.
  */
 
-import { INDICATOR_KEYS, type DeclaredUnit, type Factors, type IndicatorKey, type LcaDataset, type LcaMaterial } from './dataset.js';
+import { GEOMETRIC_UNIT, INDICATOR_KEYS, type DeclaredUnit, type Factors, type IndicatorKey, type LcaDataset, type LcaMaterial } from './dataset.js';
 
 /** One material share of one element, in SI units (m3, m2, m, kg, pcs). */
 export interface MaterialQuantity {
@@ -75,7 +75,7 @@ export interface CalculateOptions {
   massRange?: 'min' | 'mean' | 'max';
 }
 
-const MASS_BASIS: Partial<Record<DeclaredUnit, 'kg/m3' | 'kg/m2' | 'kg/m'>> = { m3: 'kg/m3', m2: 'kg/m2', m: 'kg/m' };
+type Impacts = Record<IndicatorKey, Factors>;
 
 function massValue(material: LcaMaterial, options: CalculateOptions): number | 'range' | null {
   const mp = material.massPer;
@@ -97,30 +97,25 @@ export function toDeclaredUnit(
 ): number | 'unit-mismatch' | 'mass-range' {
   const direct = quantities[material.unit];
   if (direct !== undefined) return direct;
-  const basis = material.massPer?.unit;
-  if (!basis) return 'unit-mismatch';
-  const geometric = (Object.keys(MASS_BASIS) as DeclaredUnit[]).find((u) => MASS_BASIS[u] === basis);
-  if (!geometric) return 'unit-mismatch';
-  if (material.unit === 'kg' && quantities[geometric] !== undefined) {
-    const mass = massValue(material, options);
-    if (mass === 'range') return 'mass-range';
-    return mass === null ? 'unit-mismatch' : quantities[geometric] * mass;
-  }
-  if (material.unit === geometric && quantities.kg !== undefined) {
-    const mass = massValue(material, options);
-    if (mass === 'range') return 'mass-range';
-    return mass === null ? 'unit-mismatch' : quantities.kg / mass;
-  }
-  return 'unit-mismatch';
+  if (!material.massPer) return 'unit-mismatch';
+  const geometric = GEOMETRIC_UNIT[material.massPer.unit];
+  // kg from a geometric quantity multiplies by the mass basis; the reverse divides.
+  const forward = material.unit === 'kg' ? quantities[geometric] : undefined;
+  const backward = material.unit === geometric ? quantities.kg : undefined;
+  if (forward === undefined && backward === undefined) return 'unit-mismatch';
+  const mass = massValue(material, options);
+  if (mass === 'range') return 'mass-range';
+  if (mass === null) return 'unit-mismatch';
+  return forward !== undefined ? forward * mass : (backward ?? 0) / mass;
 }
 
-function zeroImpacts(): Record<IndicatorKey, Factors> {
-  const out = {} as Record<IndicatorKey, Factors>;
-  for (const key of INDICATOR_KEYS) out[key] = { total: 0, production: 0, disposal: 0 };
+function mapImpacts(fn: (key: IndicatorKey) => Factors): Impacts {
+  const out = {} as Impacts;
+  for (const key of INDICATOR_KEYS) out[key] = fn(key);
   return out;
 }
 
-function addInto(target: Record<IndicatorKey, Factors>, add: Record<IndicatorKey, Factors>): void {
+function addInto(target: Impacts, add: Impacts): void {
   for (const key of INDICATOR_KEYS) {
     target[key].total += add[key].total;
     target[key].production += add[key].production;
@@ -128,13 +123,16 @@ function addInto(target: Record<IndicatorKey, Factors>, add: Record<IndicatorKey
   }
 }
 
-function scaled(material: LcaMaterial, quantity: number): Record<IndicatorKey, Factors> {
-  const out = {} as Record<IndicatorKey, Factors>;
-  for (const key of INDICATOR_KEYS) {
-    const f = material.impacts[key];
-    out[key] = { total: f.total * quantity, production: f.production * quantity, disposal: f.disposal * quantity };
-  }
-  return out;
+function issueOr(
+  share: MaterialQuantity,
+  assignment: Assignment | undefined,
+  material: LcaMaterial | undefined,
+  options: CalculateOptions,
+): RowIssue | number {
+  if (share.unquantified) return share.unquantified;
+  if (!assignment) return 'unassigned';
+  if (!material) return 'unknown-code';
+  return toDeclaredUnit(share.quantities, material, options);
 }
 
 function row(
@@ -143,16 +141,23 @@ function row(
   byCode: ReadonlyMap<string, LcaMaterial>,
   options: CalculateOptions,
 ): LcaRow {
-  const base = { elementId: share.elementId, materialName: share.materialName, code: assignment?.code ?? null, quantity: null, impacts: null };
-  if (share.unquantified) return { ...base, issue: share.unquantified };
-  if (!assignment) return { ...base, issue: 'unassigned' };
-  const material = byCode.get(assignment.code);
-  if (!material) return { ...base, issue: 'unknown-code' };
-  const converted = toDeclaredUnit(share.quantities, material, options);
-  if (typeof converted !== 'number') return { ...base, issue: converted };
-  const value = converted * (assignment.quantityFactor ?? 1);
-  return { ...base, quantity: { value, unit: material.unit }, impacts: scaled(material, value) };
+  const out: LcaRow = { elementId: share.elementId, materialName: share.materialName, code: assignment?.code ?? null, quantity: null, impacts: null };
+  const material = assignment ? byCode.get(assignment.code) : undefined;
+  const converted = issueOr(share, assignment, material, options);
+  if (typeof converted !== 'number' || !material) {
+    if (typeof converted !== 'number') out.issue = converted;
+    return out;
+  }
+  const value = converted * (assignment?.quantityFactor ?? 1);
+  out.quantity = { value, unit: material.unit };
+  out.impacts = mapImpacts((key) => {
+    const f = material.impacts[key];
+    return { total: f.total * value, production: f.production * value, disposal: f.disposal * value };
+  });
+  return out;
 }
+
+const zero = (): Impacts => mapImpacts(() => ({ total: 0, production: 0, disposal: 0 }));
 
 /**
  * Calculate impacts for every share. `assignments` is keyed by material name
@@ -165,38 +170,38 @@ export function calculate(
   options: CalculateOptions = {},
 ): LcaResult {
   const byCode = new Map(dataset.materials.map((m) => [m.code, m]));
-  const rows = shares.map((s) => row(s, assignments.get(materialKey(s.materialName)), byCode, options));
-  const totals = zeroImpacts();
-  const groups = new Map<string, MaterialTotal>();
-  const groupElements = new Map<string, Set<number>>();
+  const rows: LcaRow[] = [];
+  const totals = zero();
+  const groups = new Map<string, { total: MaterialTotal; seen: Set<number> }>();
   let incompleteRows = 0;
-  for (const r of rows) {
-    const key = materialKey(r.materialName);
+  for (const share of shares) {
+    const key = materialKey(share.materialName);
+    const r = row(share, assignments.get(key), byCode, options);
+    rows.push(r);
     let group = groups.get(key);
     if (!group) {
-      group = { materialName: r.materialName, code: r.code, elementIds: [], quantity: null, impacts: zeroImpacts(), issueCount: 0 };
+      group = { total: { materialName: r.materialName, code: r.code, elementIds: [], quantity: null, impacts: zero(), issueCount: 0 }, seen: new Set() };
       groups.set(key, group);
-      groupElements.set(key, new Set());
     }
-    const seen = groupElements.get(key)!;
-    if (!seen.has(r.elementId)) {
-      seen.add(r.elementId);
-      group.elementIds.push(r.elementId);
+    if (!group.seen.has(r.elementId)) {
+      group.seen.add(r.elementId);
+      group.total.elementIds.push(r.elementId);
     }
     if (!r.impacts || !r.quantity) {
-      group.issueCount += 1;
+      group.total.issueCount += 1;
       incompleteRows += 1;
       continue;
     }
-    addInto(group.impacts, r.impacts);
+    addInto(group.total.impacts, r.impacts);
     addInto(totals, r.impacts);
-    group.quantity = { value: (group.quantity?.value ?? 0) + r.quantity.value, unit: r.quantity.unit };
+    if (group.total.quantity) group.total.quantity.value += r.quantity.value;
+    else group.total.quantity = { ...r.quantity };
   }
-  const byMaterial = [...groups.values()].sort((a, b) => b.impacts.gwp.total - a.impacts.gwp.total);
+  const byMaterial = [...groups.values()].map((g) => g.total).sort((a, b) => b.impacts.gwp.total - a.impacts.gwp.total);
   return { datasetVersion: dataset.version, rows, byMaterial, totals, incompleteRows };
 }
 
 /** The key assignments and overrides use for a material name. */
 export function materialKey(name: string | null): string {
-  return name === null ? '' : name.trim();
+  return name?.trim() ?? '';
 }

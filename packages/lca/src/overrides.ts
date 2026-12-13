@@ -25,7 +25,7 @@ export function applyOverrides(
     if (o.quantityFactor !== undefined && !(Number.isFinite(o.quantityFactor) && o.quantityFactor >= 0)) {
       throw new RangeError(`quantityFactor for '${o.materialName}' must be a finite number >= 0`);
     }
-    out.set(materialKey(o.materialName), o.quantityFactor === undefined ? { code: o.code } : { code: o.code, quantityFactor: o.quantityFactor });
+    out.set(materialKey(o.materialName), { code: o.code, quantityFactor: o.quantityFactor });
   }
   return out;
 }

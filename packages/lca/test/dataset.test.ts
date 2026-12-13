@@ -12,6 +12,13 @@ function doc(): Doc {
   return syntheticJson() as Doc;
 }
 
+/** The synthetic document with its first material patched. */
+function withFirst(patch: (m: Record<string, unknown>) => Record<string, unknown>): Doc {
+  const d = doc();
+  d.materials[0] = patch(d.materials[0]);
+  return d;
+}
+
 describe('parseDataset', () => {
   it('accepts the contract, ignores unknown fields and lowercases UUIDs', () => {
     const d = parseDataset(doc());
@@ -32,18 +39,18 @@ describe('parseDataset', () => {
   });
 
   it('rejects unsupported units and non-finite or missing factors', () => {
-    const unit = doc();
-    unit.materials[0] = { ...unit.materials[0], unit: 'l' };
-    expect(() => parseDataset(unit)).toThrow(/unit 'l'/);
+    expect(() => parseDataset(withFirst((m) => ({ ...m, unit: 'l' })))).toThrow(/unit 'l'/);
 
-    const nan = doc();
-    const impacts = nan.materials[0].impacts as Record<string, Record<string, unknown>>;
-    nan.materials[0] = { ...nan.materials[0], impacts: { ...impacts, gwp: { ...impacts.gwp, total: Number.NaN } } };
+    const nan = withFirst((m) => {
+      const impacts = m.impacts as Record<string, Record<string, unknown>>;
+      return { ...m, impacts: { ...impacts, gwp: { ...impacts.gwp, total: Number.NaN } } };
+    });
     expect(() => parseDataset(nan)).toThrow(/impacts\.gwp\.total must be a finite number/);
 
-    const missing = doc();
-    const { pe: _drop, ...rest } = missing.materials[0].impacts as Record<string, unknown>;
-    missing.materials[0] = { ...missing.materials[0], impacts: rest };
+    const missing = withFirst((m) => {
+      const { pe: _drop, ...rest } = m.impacts as Record<string, unknown>;
+      return { ...m, impacts: rest };
+    });
     expect(() => parseDataset(missing)).toThrow(/impacts\.pe is missing/);
   });
 
@@ -51,19 +58,13 @@ describe('parseDataset', () => {
     const ok = parseDataset(doc()).materials.find((m) => m.code === '02.001');
     expect(ok?.massPer).toEqual({ unit: 'kg/m3', min: 1100, max: 1400 });
 
-    const reversed = doc();
-    reversed.materials[0] = { ...reversed.materials[0], massPer: { unit: 'kg/m3', min: 2400, max: 2300 } };
-    expect(() => parseDataset(reversed)).toThrow(/positive ordered range/);
-
-    const zero = doc();
-    zero.materials[0] = { ...zero.materials[0], massPer: { unit: 'kg/m3', value: 0 } };
-    expect(() => parseDataset(zero)).toThrow(/must be positive/);
+    expect(() => parseDataset(withFirst((m) => ({ ...m, massPer: { unit: 'kg/m3', min: 2400, max: 2300 } })))).toThrow(/positive ordered range/);
+    expect(() => parseDataset(withFirst((m) => ({ ...m, massPer: { unit: 'kg/m3', value: 0 } })))).toThrow(/must be positive/);
+    expect(() => parseDataset(withFirst((m) => ({ ...m, massPer: { unit: 'toString', value: 1 } })))).toThrow(/not a mass unit/);
   });
 
   it('keeps zeros and negative factors as published', () => {
-    const d = doc();
-    d.materials[0] = { ...d.materials[0], biogenicCarbon: -0.5 };
-    expect(parseDataset(d).materials[0].biogenicCarbon).toBe(-0.5);
+    expect(parseDataset(withFirst((m) => ({ ...m, biogenicCarbon: -0.5 }))).materials[0].biogenicCarbon).toBe(-0.5);
   });
 
   it('staticSource validates once and serves the same dataset', async () => {

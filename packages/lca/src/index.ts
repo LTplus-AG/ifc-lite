@@ -3,9 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export {
-  DATASET_SCHEMA,
   INDICATOR_KEYS,
-  INDICATOR_UNITS,
   DatasetError,
   parseDataset,
   staticSource,
@@ -21,7 +19,6 @@ export {
 export {
   calculate,
   materialKey,
-  toDeclaredUnit,
   type Assignment,
   type CalculateOptions,
   type LcaResult,
@@ -32,7 +29,6 @@ export {
   type UnquantifiedReason,
 } from './calculate.js';
 export {
-  lexicalMatch,
   lexicalMatcher,
   matchMaterials,
   type MatchCandidate,
@@ -43,5 +39,5 @@ export {
 } from './match.js';
 export { cleanMaterialName } from './normalize.js';
 export { applyOverrides, type Override } from './overrides.js';
-export { LCADATA_BASE_URL, lcadataSource, type LcadataOptions } from './lcadata.js';
+export { lcadataSource, type LcadataOptions } from './lcadata.js';
 export { sharesFromVolumes, type ElementVolumesInput, type VolumeShareInput } from './volumes.js';

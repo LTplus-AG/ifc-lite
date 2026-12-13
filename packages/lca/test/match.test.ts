@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { cleanMaterialName, lexicalMatch, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
+import { cleanMaterialName, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
+import { lexicalMatch } from '../src/match.js';
 import { synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -84,5 +85,25 @@ describe('matchMaterials', () => {
     const { matches, assignments } = await matchMaterials(shares, ds, { matcher });
     expect(matches[0].candidates).toHaveLength(1);
     expect(assignments.size).toBe(0);
+  });
+
+  it('keeps first-seen order and never runs more than `concurrency` matches at once', async () => {
+    const names = ['A', 'B', 'C', 'D', 'E'];
+    const many: MaterialQuantity[] = names.map((n, i) => ({ elementId: i, materialName: n, quantities: { m3: 1 } }));
+    let running = 0;
+    let peak = 0;
+    const matcher: Matcher = {
+      match: async (q) => {
+        running += 1;
+        peak = Math.max(peak, running);
+        // Later names finish first, so completion order differs from input order.
+        await new Promise((r) => setTimeout(r, (names.length - names.indexOf(q.name)) * 3));
+        running -= 1;
+        return [{ code: '07.003', score: 0.9 }];
+      },
+    };
+    const { matches } = await matchMaterials(many, ds, { matcher, concurrency: 2 });
+    expect(matches.map((m) => m.materialName)).toEqual(names);
+    expect(peak).toBe(2);
   });
 });

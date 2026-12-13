@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { applyOverrides, calculate, toDeclaredUnit, type Assignment, type MaterialQuantity } from '../src/index.js';
+import { applyOverrides, calculate, type Assignment, type MaterialQuantity } from '../src/index.js';
+import { toDeclaredUnit } from '../src/calculate.js';
 import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -103,8 +104,7 @@ describe('what-if overrides', () => {
     expect(r.code).toBe('99.999');
   });
 
-  it('rejects a negative or non-finite factor', () => {
-    expect(() => applyOverrides(assignments, [{ materialName: 'Beton', code: '01.002', quantityFactor: -1 }])).toThrow(RangeError);
-    expect(() => applyOverrides(assignments, [{ materialName: 'Beton', code: '01.002', quantityFactor: Number.NaN }])).toThrow(RangeError);
+  it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])('rejects quantityFactor %s', (quantityFactor) => {
+    expect(() => applyOverrides(assignments, [{ materialName: 'Beton', code: '01.002', quantityFactor }])).toThrow(RangeError);
   });
 });

@@ -20,6 +20,15 @@ export function fold(text: string): string {
     .replace(/[̀-ͯ]/g, '');
 }
 
+const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
+
+/** Folded word tokens of 3+ characters, numbers dropped. */
+export function tokens(text: string): string[] {
+  return fold(text)
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !/^\d+$/.test(t));
+}
+
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
  * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+
@@ -33,14 +42,15 @@ export function cleanMaterialName(name: string): string {
   q = q.replace(/\b\d{1,3}-\d{1,3}-\d{1,3}\b/g, '');
   q = q.replace(/_/g, ' ');
   if (q.includes(':')) {
-    const part = q.split(':').find((p) => MATERIAL_STEMS.some((s) => fold(p).includes(s)));
+    const part = q.split(':').find((p) => {
+      const folded = fold(p);
+      return MATERIAL_STEMS.some((s) => folded.includes(s));
+    });
     if (part) q = part;
   }
   q = q.replace(/\s+/g, ' ').trim().replace(/\s+\d+$/, '').trim();
   return q || name;
 }
-
-const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 
 /** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */
 const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
@@ -114,16 +124,16 @@ const WHOLE_WORD_MAX = 4;
 // Longest key first. Separators collapse to one space on both sides, so
 // `Dämmung - weich` meets the `daemmung weich` key; longer keys also match
 // inside compounds (`stahlbeton` in `Leichtstahlbeton`).
-const SYNONYM_KEYS = Object.keys(SYNONYMS)
-  .sort((a, b) => b.length - a.length)
-  .map((key) => [key, key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key)] as const);
+const SYNONYM_KEYS = Object.entries(SYNONYMS)
+  .sort(([a], [b]) => b.length - a.length)
+  .map(([key, terms]) => [key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms.flatMap(tokens)] as const);
 
-/** German KBOB terms implied by an already folded, cleaned name. */
-export function synonymsFor(folded: string): string[] {
+/** Tokens of the German KBOB terms implied by an already folded, cleaned name. */
+export function synonymTokensFor(folded: string): string[] {
   const text = ` ${spaced(folded)} `;
   const out = new Set<string>();
-  for (const [key, needle] of SYNONYM_KEYS) {
-    if (text.includes(needle)) for (const s of SYNONYMS[key]) out.add(s);
+  for (const [needle, terms] of SYNONYM_KEYS) {
+    if (text.includes(needle)) for (const t of terms) out.add(t);
   }
   return [...out];
 }
@@ -134,7 +144,6 @@ export function synonymsFor(folded: string): string[] {
  */
 const ELEMENT_TYPE_GROUPS: Readonly<Record<string, readonly string[]>> = {
   IfcWall: ['01', '02', '03', '04', '07', '10'],
-  IfcWallStandardCase: ['01', '02', '03', '04', '07', '10'],
   IfcSlab: ['01', '03', '04', '07', '09', '10', '11'],
   IfcBeam: ['01', '06', '07'],
   IfcColumn: ['01', '06', '07'],
@@ -147,12 +156,15 @@ const ELEMENT_TYPE_GROUPS: Readonly<Record<string, readonly string[]>> = {
   IfcCurtainWall: ['05', '06'],
   IfcCovering: ['03', '04', '07', '10', '11'],
   IfcStair: ['01', '03', '07'],
-  IfcStairFlight: ['01', '03', '07'],
   IfcRailing: ['06'],
   IfcMember: ['06', '07'],
   IfcPlate: ['03', '05', '06'],
 };
 
+/** Subtypes that share their supertype's hints, e.g. `IfcWallStandardCase` and `IfcStairFlight`. */
+const SUBTYPE_SUFFIX = /(StandardCase|ElementedCase|Flight)$/;
+
 export function groupHintsFor(ifcType: string | undefined): readonly string[] {
-  return (ifcType && ELEMENT_TYPE_GROUPS[ifcType]) || [];
+  if (!ifcType) return [];
+  return ELEMENT_TYPE_GROUPS[ifcType] ?? ELEMENT_TYPE_GROUPS[ifcType.replace(SUBTYPE_SUFFIX, '')] ?? [];
 }

@@ -15,7 +15,7 @@ export interface LcadataOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-export const LCADATA_BASE_URL = 'https://www.lcadata.ch';
+const LCADATA_BASE_URL = 'https://www.lcadata.ch';
 
 export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   const { version = 'latest', apiKey, baseUrl = LCADATA_BASE_URL, fetch = globalThis.fetch } = options;

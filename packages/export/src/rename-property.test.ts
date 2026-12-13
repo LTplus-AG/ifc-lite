@@ -261,3 +261,11 @@ it('undoes a value edit without flattening a moved list (#13362)', async () => {
   });
   expect(write()).toContain("IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('A'),IFCLABEL('B')),$)");
 });
+
+it('refuses an unwritable edited member moved between sets (#13362)', async () => {
+  const { view, write } = await setup();
+  view.setPositionalAttribute(6, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  view.setProperty(1, 'A', 'Status', 'EXISTING');
+  view.renameProperty([1], path('A', 'Status'), path('B', 'State'));
+  expect(write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});

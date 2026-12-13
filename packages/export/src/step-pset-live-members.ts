@@ -107,18 +107,25 @@ export function refuseUnwritableMembers(
   hostWillBeEmitted: boolean,
   deltaOnly: boolean,
   destination: (name: string) => string | undefined,
+  moved?: ReadonlyMap<number, string>,
 ): void {
   if (!hostWillBeEmitted || unwritable.size === 0) return;
+  const reused = new Map<string, Set<number>>();
   for (const [sourceName, entries] of unwritable) {
-    const setName = destination(sourceName);
-    if (!setName || !regeneratedPsetNames.has(setName)) continue;
-    const reused = deltaOnly ? new Set(
-      [...(sourceMembers.get(setName)?.values() ?? [])].flat().flatMap(member => member ? [member.id] : []),
-    ) : null;
     for (const { id, name, error } of entries) {
-      const mutation = name !== '' ? view.getPropertyMutation?.(entityId, setName, name) : undefined;
-      if (mutation?.operation === 'DELETE') continue;
-      if (reused?.has(id)) continue;
+      const movedTo = moved?.get(id);
+      const setName = movedTo ?? destination(sourceName);
+      if (!setName || !regeneratedPsetNames.has(setName)) continue;
+      // A moved member's source tombstone does not delete its live destination.
+      if (!movedTo && name && view.getPropertyMutation?.(entityId, setName, name)?.operation === 'DELETE') continue;
+      if (deltaOnly) {
+        let ids = reused.get(setName);
+        if (!ids) {
+          ids = new Set([...(sourceMembers.get(setName)?.values() ?? [])].flat().flatMap(member => member ? [member.id] : []));
+          reused.set(setName, ids);
+        }
+        if (ids.has(id)) continue;
+      }
       throw error;
     }
   }

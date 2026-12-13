@@ -16,6 +16,7 @@ export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
 ) {
   const renamedSets = new Map<string, string>();
+  const moved = new Map<number, string>();
   const reused = new Map<string, Map<string, Array<SourceMember | null>>>();
   const metadata = new Map<string, LiveMember[]>();
   const indexed = new Map<string, Map<string, LiveMember>>();
@@ -41,6 +42,7 @@ export function collectRenameSources(
         if (prop.structure) throw new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
         continue;
       }
+      moved.set(source.id, set.name);
       if (origin.edited) {
         // Read Unit and EnumerationReference on the source record, but look
         // up the effective value edit under the destination path.
@@ -60,7 +62,7 @@ export function collectRenameSources(
   // cannot supply B's identity, description, members or validation errors.
   const destinations = new Set(renamedSets.values());
   const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
-  return { destination, reused, metadata };
+  return { destination, moved, reused, metadata };
 }
 
 /** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim. */

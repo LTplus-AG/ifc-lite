@@ -215,7 +215,7 @@ export function collectPropertyAndQuantitySetMutations(
       sourceUnits.set(set.name, editedSourceMemberUnits(mutationView, entityId, set.name, members));
     }
     refuseUnwritableMembers(mutationView, entityId, regeneratedPsetNames, unwritable, sourceMembers,
-      pass.willBeEmitted(entityId), options.deltaOnly === true, destination);
+      pass.willBeEmitted(entityId), options.deltaOnly === true, destination, renames?.moved);
     if (relevantPsets.length > 0) {
       pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
     }

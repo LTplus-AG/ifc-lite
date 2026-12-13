@@ -127,9 +127,10 @@ function nextLayer(xml, from) {
 
 /** The last `<Layer>` start tag before `i`, or -1. */
 function prevLayer(xml, i) {
-  let last = -1;
-  for (const m of xml.slice(0, i).matchAll(/<Layer[\s>]/g)) last = m.index;
-  return last;
+  for (let j = xml.lastIndexOf('<Layer', i - 1); j >= 0; j = xml.lastIndexOf('<Layer', j - 1)) {
+    if (/[\s>]/.test(xml[j + 6])) return j;
+  }
+  return -1;
 }
 
 /** From a `<Layer` start to its first child `<Layer` or its `</Layer>`: what the layer itself states. */
@@ -146,12 +147,20 @@ function layerHead(xml, start) {
  * are not read, so a CRS stated only there makes this step fail rather than pass.
  */
 function capabilitiesBlock(xml, service, id) {
-  const i = xml.indexOf(service.type === 'WMTS' ? `<ows:Identifier>${id}</ows:Identifier>` : `<Name>${id}</Name>`);
-  if (i < 0) return { error: 'not in capabilities' };
-  const start = prevLayer(xml, i);
-  if (start < 0 || xml.lastIndexOf('</Layer>', i) > start) return { error: 'no <Layer> opens before its identifier' };
-  // A WMS layer's <Name> comes right after its start tag; anything else is some other element's name.
-  if (service.type === 'WMS' && xml.slice(xml.indexOf('>', start) + 1, i).trim() !== '') return { error: 'its <Name> is not a layer name' };
+  const needle = service.type === 'WMTS' ? `<ows:Identifier>${id}</ows:Identifier>` : `<Name>${id}</Name>`;
+  // The first occurrence inside an open <Layer>; for WMS also right after its start tag, since a style has a <Name> too.
+  let i = xml.indexOf(needle);
+  let start = -1;
+  let seen = false;
+  for (; i >= 0; i = xml.indexOf(needle, i + 1)) {
+    seen = true;
+    const s = prevLayer(xml, i);
+    if (s < 0 || xml.lastIndexOf('</Layer>', i) > s) continue;
+    if (service.type === 'WMS' && xml.slice(xml.indexOf('>', s) + 1, i).trim() !== '') continue;
+    start = s;
+    break;
+  }
+  if (start < 0) return { error: seen ? 'named in capabilities, but not as a layer' : 'not in capabilities' };
   const head = layerHead(xml, start);
   if (head === null) return { error: 'no </Layer> after its identifier; the document looks truncated' };
   if (service.type === 'WMTS') return { block: head };

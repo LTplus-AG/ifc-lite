@@ -4,7 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { capabilitiesLayers } from '../scripts/capabilities.mjs';
+import { capabilitiesLayers, serviceProblems } from '../scripts/capabilities.mjs';
+import type { MapServiceDescriptor } from '../src/contracts.js';
 
 const wmts = (contents: string) =>
   `<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1"><Contents>${contents}</Contents></Capabilities>`;
@@ -23,7 +24,7 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   });
 
   it('reads only service-namespace layers in the advertised hierarchy', () => {
-    // Astra review of #13359 at f4987fb164: inside ows:Metadata, or in another namespace, a layer is not served.
+    // Inside ows:Metadata, or in another namespace, a layer is not served.
     const inMetadata = `<Layer><ows:Identifier>a</ows:Identifier><ows:Metadata>${wmtsLayer('hail10')}</ows:Metadata></Layer>`;
     const foreign = wmtsLayer('hail10').replace('<Layer>', '<ext:Layer xmlns:ext="urn:example">').replace(/<\/Layer>$/, '</ext:Layer>');
     expect([...capabilitiesLayers(wmts(inMetadata + foreign), 'WMTS').keys()]).toEqual(['a']);
@@ -33,7 +34,7 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   });
 
   it('throws on a document that is not the expected capabilities', () => {
-    // Each root check on its own: the body is valid, so only the root's name or namespace is wrong (Astra review at f62960ed48).
+    // Each root check on its own: the body is valid, so only the root's name or namespace is wrong.
     const contents = `<Contents xmlns="http://www.opengis.net/wmts/1.0">${wmtsLayer('a')}</Contents>`;
     const ows = 'xmlns:ows="http://www.opengis.net/ows/1.1"';
     expect(() => capabilitiesLayers(`<Other xmlns="http://www.opengis.net/wmts/1.0" ${ows}>${contents}</Other>`, 'WMTS')).toThrow(/^not WMTS capabilities: the root is <Other>/);
@@ -60,7 +61,7 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
     const jpeg = tile('https://t/1.0.0/a/default/{Time}/2056/{TileMatrix}/{TileCol}/{TileRow}.jpeg', 'image/jpeg');
     const layers = capabilitiesLayers(wmts(wmtsLayer('a', inner + jpeg) + wmtsLayer('b', bare) + sets), 'WMTS');
     const a = layers.get('a')!;
-    // Each template keeps the format its ResourceURL names (Astra review of #13359 at f62960ed48).
+    // Each template keeps the format its ResourceURL names.
     expect([...a.tileTemplates]).toEqual([
       ['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png', 'image/png'],
       ['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.jpeg', 'image/jpeg'],
@@ -106,5 +107,43 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
     const full = wmts(wmtsLayer('a'));
     expect(() => capabilitiesLayers(full.slice(0, full.indexOf('</Layer>') - 5), 'WMTS')).toThrow(/capabilities XML: /);
     expect(() => capabilitiesLayers(full.slice(0, full.lastIndexOf('</Layer>') + 8), 'WMTS')).toThrow(/capabilities XML: /);
+  });
+
+  // geo.admin.ch lists the GetMap formats and URL once for the whole document (2026-12-13).
+  const wmsDoc = `<WMS_Capabilities xmlns="http://www.opengis.net/wms" xmlns:xlink="http://www.w3.org/1999/xlink"><Capability>
+    <Request><GetMap><Format>image/jpeg</Format><DCPType><HTTP><Get><OnlineResource xlink:href="https://w.example/de/?"/></Get>
+      <Post><OnlineResource xlink:href="https://post.example/"/></Post></HTTP></DCPType></GetMap>
+      <GetFeatureInfo><Format>image/png</Format></GetFeatureInfo></Request>
+    <Layer><Name>a</Name><CRS>EPSG:2056</CRS></Layer></Capability></WMS_Capabilities>`;
+
+  it('gives a WMS layer the GetMap formats and the GetMap HTTP GET URL', () => {
+    const a = capabilitiesLayers(wmsDoc, 'WMS').get('a')!;
+    expect([[...a.formats], a.getMapUrl]).toEqual([['image/jpeg'], 'https://w.example/de/?']);
+  });
+
+  it('checks a WMS descriptor\'s format, CRS and URL against the document', () => {
+    const found = capabilitiesLayers(wmsDoc, 'WMS').get('a');
+    const wms: MapServiceDescriptor = { type: 'WMS', url: 'https://w.example/', version: '1.3.0', layers: 'a', crs: ['EPSG:2056'], format: 'image/jpeg', capabilitiesUrl: 'https://w.example/caps' };
+    expect(serviceProblems('a', wms, found)).toEqual([]);
+    expect(serviceProblems('a', { ...wms, url: 'https://w.example/de/?' }, found)).toEqual([]);
+    expect(serviceProblems('a', { ...wms, format: 'image/png' }, found)).toEqual(['a: no WMS format image/png']);
+    expect(serviceProblems('a', { ...wms, crs: ['EPSG:2056', 'EPSG:3857'] }, found)).toEqual(['a: WMS lacks EPSG:3857']);
+    // Another host, the POST URL, or a prefix that is not a whole path segment.
+    for (const url of ['https://other.example/', 'https://post.example/', 'https://w.example/d']) {
+      expect(serviceProblems('a', { ...wms, url }, found)).toEqual([`a: WMS URL ${url} is not the GetMap online resource https://w.example/de/?`]);
+    }
+    expect(serviceProblems('b', wms, undefined)).toEqual(['WMS b: not in capabilities']);
+  });
+
+  it('checks a WMTS descriptor\'s format, tile matrix set, CRS and tile URL against the document', () => {
+    const inner = '<Format>image/png</Format><TileMatrixSetLink><TileMatrixSet>2056_26</TileMatrixSet></TileMatrixSetLink><ResourceURL format="image/png" resourceType="tile" template="https://t/a.png"/>';
+    const set = '<TileMatrixSet><ows:Identifier>2056_26</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG:2056</ows:SupportedCRS></TileMatrixSet>';
+    const found = capabilitiesLayers(wmts(wmtsLayer('a', inner) + set), 'WMTS').get('a');
+    const tiles: MapServiceDescriptor = { type: 'WMTS', urlTemplate: 'https://t/a.png', tileMatrixSet: '2056_26', crs: 'EPSG:2056', format: 'image/png', capabilitiesUrl: 'https://t/caps' };
+    expect(serviceProblems('a', tiles, found)).toEqual([]);
+    expect(serviceProblems('a', { ...tiles, format: 'image/jpeg' }, found)).toEqual(['a: no WMTS format image/jpeg', 'a: tile URL https://t/a.png serves image/png, not image/jpeg']);
+    expect(serviceProblems('a', { ...tiles, tileMatrixSet: '2056_27' }, found)).toEqual(['a: no tile matrix set 2056_27']);
+    expect(serviceProblems('a', { ...tiles, crs: 'EPSG:3857' }, found)).toEqual(['a: tile matrix set 2056_26 is not in EPSG:3857']);
+    expect(serviceProblems('a', { ...tiles, urlTemplate: 'https://t/b.png' }, found)).toEqual(['a: tile URL https://t/b.png is not one the document gives']);
   });
 });

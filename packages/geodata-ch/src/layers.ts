@@ -55,7 +55,10 @@ function layer(
   return { id, title, kind, services, attribution: attributionFor(dataset) };
 }
 
-/** Return periods of the MeteoSwiss hail hazard maps (LEHA-100 hailstone size on 100 m²). */
+/**
+ * Return periods of the MeteoSwiss hail hazard maps: LEHA-100, the largest hailstone expected on a
+ * 100 m² reference area (geocat 57bfd8dd-5385-4bab-956d-3757d53027f5 abstract, read 2026-12-13).
+ */
 const HAIL_RETURN_PERIODS = [10, 20, 50, 100] as const;
 
 export const MAP_LAYERS: readonly MapLayerDescriptor[] = [

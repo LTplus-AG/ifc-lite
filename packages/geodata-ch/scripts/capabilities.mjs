@@ -7,6 +7,7 @@ import { DOMParser } from '@xmldom/xmldom';
 const WMTS_NS = 'http://www.opengis.net/wmts/1.0';
 const WMS_NS = 'http://www.opengis.net/wms';
 const OWS_NS = 'http://www.opengis.net/ows/1.1';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
 
 const children = (el, ns, name) => Array.from(el?.childNodes ?? []).filter((n) => n.nodeType === 1 && n.namespaceURI === ns && n.localName === name);
 const texts = (el, ns, name) => children(el, ns, name).map((n) => n.textContent.trim());
@@ -17,8 +18,9 @@ const epsg = (name) => name.replace(/^urn:ogc:def:crs:EPSG:(?:[\d.]*:)?|^https?:
 /**
  * The layers of a WMS 1.3.0 or WMTS 1.0.0 capabilities document by id. Only the service's own
  * hierarchy counts: WMTS `Contents/Layer`, WMS `Capability/Layer` and its nested layers, in the
- * service namespace. Each layer has its formats, its tile matrix sets with the CRS each supports, its
- * tile URL templates (`{Time}` set to the layer's default), each with its format, and, for WMS, its CRSs: its own and its
+ * service namespace. Each layer has its formats (for WMS, the document's GetMap formats), its tile
+ * matrix sets with the CRS each supports, its tile URL templates (`{Time}` set to the layer's default),
+ * each with its format, and, for WMS, the GetMap online resource and its CRSs: its own and its
  * ancestors' (the ch.swisstopo.swissimage group lists none of its own; 2026-12-13). WMS lists some
  * ids twice, and the first copy wins. Throws on XML that does not parse, such as a cut-off document,
  * and on a document that is not the expected capabilities.
@@ -34,6 +36,10 @@ export function capabilitiesLayers(xml, type) {
   const holder = children(root, ns, holderName)[0];
   if (!holder) throw new Error(`not ${type} capabilities: no <${holderName}>`);
   const setCrs = new Map(children(holder, ns, 'TileMatrixSet').map((t) => [texts(t, OWS_NS, 'Identifier')[0], texts(t, OWS_NS, 'SupportedCRS').map(epsg)]));
+  // WMS formats and the GetMap URL are the document's, the same for every layer.
+  const getMap = children(children(holder, ns, 'Request')[0], ns, 'GetMap')[0];
+  const getMapFormats = texts(getMap, ns, 'Format');
+  const getMapUrl = ['DCPType', 'HTTP', 'Get', 'OnlineResource'].reduce((el, name) => children(el, ns, name)[0], getMap)?.getAttributeNS(XLINK_NS, 'href');
   const layers = new Map();
   const visit = (el, inherited) => {
     const crs = new Set([...inherited, ...texts(el, ns, 'CRS')]);
@@ -44,13 +50,14 @@ export function capabilitiesLayers(xml, type) {
       const timeDefault = time && texts(time, ns, 'Default')[0];
       const tiles = children(el, ns, 'ResourceURL').filter((r) => r.getAttribute('resourceType') === 'tile' && r.hasAttribute('template'));
       layers.set(id, {
-        formats: new Set(texts(el, ns, 'Format')),
+        formats: new Set(type === 'WMTS' ? texts(el, ns, 'Format') : getMapFormats),
         tileMatrixSets: new Map(sets.map((t) => [t, new Set(setCrs.get(t) ?? [])])),
         tileTemplates: new Map(tiles.map((r) => {
           const template = r.getAttribute('template');
           return [timeDefault ? template.replaceAll('{Time}', timeDefault) : template, r.getAttribute('format')];
         })),
         crs,
+        ...(type === 'WMS' && { getMapUrl: getMapUrl ?? null }),
       });
     }
     // WMTS layers do not nest; WMS layers do, and inherit CRSs.
@@ -58,4 +65,29 @@ export function capabilitiesLayers(xml, type) {
   };
   for (const el of children(holder, ns, 'Layer')) visit(el, new Set());
   return layers;
+}
+
+/**
+ * What a map layer descriptor's service gets wrong against the layer `found` in its capabilities
+ * document, as messages; empty when it matches. A WMS URL must be the GetMap online resource or a
+ * path prefix of it ending in `/`: geo.admin.ch answers with a language path (`/de/?`, 2026-12-13).
+ */
+export function serviceProblems(id, s, found) {
+  if (found === undefined) return [`${s.type} ${id}: not in capabilities`];
+  const problems = [];
+  if (!found.formats.has(s.format)) problems.push(`${id}: no ${s.type} format ${s.format}`);
+  if (s.type === 'WMTS') {
+    const setCrs = found.tileMatrixSets.get(s.tileMatrixSet);
+    if (!setCrs) problems.push(`${id}: no tile matrix set ${s.tileMatrixSet}`);
+    else if (!setCrs.has(s.crs)) problems.push(`${id}: tile matrix set ${s.tileMatrixSet} is not in ${s.crs}`);
+    const given = found.tileTemplates.get(s.urlTemplate);
+    if (given === undefined) problems.push(`${id}: tile URL ${s.urlTemplate} is not one the document gives`);
+    else if (given !== s.format) problems.push(`${id}: tile URL ${s.urlTemplate} serves ${given}, not ${s.format}`);
+  } else {
+    const missing = s.crs.filter((c) => !found.crs.has(c));
+    if (missing.length > 0) problems.push(`${id}: WMS lacks ${missing.join(', ')}`);
+    const url = found.getMapUrl;
+    if (!(url === s.url || (s.url.endsWith('/') && url?.startsWith(s.url)))) problems.push(`${id}: WMS URL ${s.url} is not the GetMap online resource ${found.getMapUrl}`);
+  }
+  return problems;
 }

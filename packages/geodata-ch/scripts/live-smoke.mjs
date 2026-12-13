@@ -14,7 +14,7 @@
  */
 
 import { createSwissGeodata, VECTOR_LAYERS } from '../dist/index.js';
-import { capabilitiesLayers } from './capabilities.mjs';
+import { capabilitiesLayers, serviceProblems } from './capabilities.mjs';
 
 const geo = createSwissGeodata();
 const results = [];
@@ -132,25 +132,7 @@ await step('map layer descriptors match the live capabilities', async () => {
       }),
     ),
   );
-  const problems = [];
-  for (const l of layers) {
-    for (const s of l.services) {
-      const found = docs.get(s.capabilitiesUrl).get(l.id);
-      if (found === undefined) problems.push(`${s.type} ${l.id}: not in capabilities`);
-      else if (s.type === 'WMTS') {
-        const setCrs = found.tileMatrixSets.get(s.tileMatrixSet);
-        if (!setCrs) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
-        else if (!setCrs.has(s.crs)) problems.push(`${l.id}: tile matrix set ${s.tileMatrixSet} is not in ${s.crs}`);
-        if (!found.formats.has(s.format)) problems.push(`${l.id}: no WMTS format ${s.format}`);
-        const given = found.tileTemplates.get(s.urlTemplate);
-        if (given === undefined) problems.push(`${l.id}: tile URL ${s.urlTemplate} is not one the document gives`);
-        else if (given !== s.format) problems.push(`${l.id}: tile URL ${s.urlTemplate} serves ${given}, not ${s.format}`);
-      } else {
-        const missing = s.crs.filter((c) => !found.crs.has(c));
-        if (missing.length > 0) problems.push(`${l.id}: WMS lacks ${missing.join(', ')}`);
-      }
-    }
-  }
+  const problems = layers.flatMap((l) => l.services.flatMap((s) => serviceProblems(l.id, s, docs.get(s.capabilitiesUrl).get(l.id))));
   expect(problems.length === 0, problems.join('; '));
   return `${layers.length} layers match (${docs.size} capabilities documents fetched outside the client)`;
 });

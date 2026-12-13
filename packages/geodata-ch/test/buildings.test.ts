@@ -94,7 +94,7 @@ describe('attribution and layer descriptors', () => {
   });
 
   it('gives each hail and flood-statistics layer a PNG WMTS on 2056_26, a PNG WMS and its own attribution', () => {
-    // Through the public client, field by field (Astra review of #13359 at f4987fb164).
+    // Through the public client, field by field.
     const m = mockFetch();
     const layers = createSwissGeodata({ fetch: m.fetch }).mapLayers();
     expect(m.calls).toHaveLength(0);

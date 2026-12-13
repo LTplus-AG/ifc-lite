@@ -121,13 +121,14 @@ await step('building register points in a polygon', async () => {
 /**
  * Every layer of a capabilities document by id, in one forward pass with a layer stack. A layer's head is its
  * text up to its first child `<Layer>` or its `</Layer>`; its id is the first `<Name>` (WMS) or
- * `<ows:Identifier>` (WMTS) there, which comes before any style's. For WMS the text checked is the head
+ * `<ows:Identifier>` (WMTS) there before any `<Style>`. An id listed twice resolves to its first copy in
+ * document order. For WMS the text checked is the head
  * joined with all its ancestors' heads, since WMS 1.3.0 layers inherit `<CRS>` from their parents
  * (geo.admin.ch groups such as ch.swisstopo.swissimage list none of their own; 2026-12-13).
  */
 function capabilitiesLayers(xml, type) {
   const idRe = type === 'WMTS' ? /<ows:Identifier>([^<]*)<\/ows:Identifier>/ : /<Name>([^<]*)<\/Name>/;
-  const layers = new Map();
+  const found = [];
   const stack = [];
   const head = (l, end) => (l.head ??= xml.slice(l.start, end));
   for (const m of xml.matchAll(/<\/?Layer\b[^>]*>/g)) {
@@ -140,9 +141,12 @@ function capabilitiesLayers(xml, type) {
     const l = stack.pop();
     if (!l) continue;
     const own = head(l, m.index);
-    const id = idRe.exec(own)?.[1];
-    if (id !== undefined && !layers.has(id)) layers.set(id, type === 'WMTS' ? own : [...stack.map((a) => a.head), own].join(''));
+    const style = own.indexOf('<Style');
+    const id = idRe.exec(style < 0 ? own : own.slice(0, style))?.[1];
+    if (id !== undefined) found.push([l.start, id, type === 'WMTS' ? own : [...stack.map((a) => a.head), own].join('')]);
   }
+  const layers = new Map();
+  for (const [, id, block] of found.sort((a, b) => a[0] - b[0])) if (!layers.has(id)) layers.set(id, block);
   return { layers, truncated: stack.length > 0 };
 }
 

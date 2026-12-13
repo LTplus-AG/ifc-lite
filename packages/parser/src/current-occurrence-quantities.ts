@@ -18,6 +18,7 @@ import { applyQuantityEdit, deletedQuantitySets, nativeChildRefs, type QuantityJ
 
 const MAX_SETS = 256;
 const MAX_UNIT_READS = 512;
+const MEMBER_READ_FAILURE = 'Native occurrence quantity members are unreadable or exceed the read limit';
 // Live sets share one reference budget. For a deleted name, tolerate up to
 // three full duplicate sets before the matching unit source, so a fourth
 // candidate can still supply the unit without an unbounded search.
@@ -141,14 +142,14 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
         // list can be isolated to its set without losing other flat quantities.
         const size = Array.isArray(refs) ? refs.length : 0;
         members += size;
-        if (members > MAX_QUANTITY_REFERENCES) throw new OccurrenceQuantityReadError('Native quantity references exceed the read limit');
+        if (members > MAX_QUANTITY_REFERENCES) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
         total += size;
-        if (total > MAX_CANDIDATE_MEMBERS) throw new OccurrenceQuantityReadError('Native quantity references exceed the read limit');
+        if (total > MAX_CANDIDATE_MEMBERS) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
         try {
             return read();
         } catch (error) {
             if (!(error instanceof CurrentQuantityRefusal)) throw error;
-            if (!refuseSet) throw new OccurrenceQuantityReadError(error.message);
+            if (!refuseSet) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
             refuseSet();
             return [];
         }

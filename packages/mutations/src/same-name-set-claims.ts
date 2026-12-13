@@ -82,9 +82,14 @@ export function mutatedMembersForInstance<
   applySet: (member: M, mutation: Mut) => Out,
   passthrough: (member: M) => Out,
   buildNew: (name: string, mutation: Mut) => Out,
+  targets?: ReadonlyMap<string, readonly [string, string]>,
 ): Out[] {
   const { claimingInstanceForMember, firstInstanceOfSetName } = claims;
 
+  const forSet = (key: string) => {
+    const target = targets?.get(key);
+    return target && target[0] !== set.name ? undefined : mutations.get(key);
+  };
   const mutatedMembers: Out[] = [];
   for (const member of members) {
     const isClaimingInstance = claimingInstanceForMember.get(`${set.name}:${member.name}`) === set;
@@ -94,7 +99,7 @@ export function mutatedMembersForInstance<
     }
 
     const key = memberKey(entityId, set.name, member.name);
-    const mutation = mutations.get(key);
+    const mutation = forSet(key);
     if (mutation) {
       if (mutation.operation === 'DELETE') continue;
       mutatedMembers.push(applySet(member, mutation));
@@ -111,7 +116,7 @@ export function mutatedMembersForInstance<
     const setPrefix = `${entityId}:${set.name}:`;
     for (const key of entityMemberKeys) {
       if (!key.startsWith(setPrefix)) continue;
-      const mutation = mutations.get(key);
+      const mutation = forSet(key);
       if (!mutation || mutation.operation !== 'SET') continue;
       const memberName = key.slice(setPrefix.length);
       if (claimingInstanceForMember.has(`${set.name}:${memberName}`)) continue; // owned by a sibling instance's own member

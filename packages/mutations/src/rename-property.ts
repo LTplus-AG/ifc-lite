@@ -4,7 +4,7 @@
 
 import type { Property } from '@ifc-lite/data';
 import {
-  createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
+  createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity, readPropertyMutation,
   removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
 import { propertyKey, type PropertyPath, type PropertyMutation } from './types.js';
@@ -70,7 +70,7 @@ export function renamePropertyOverlay(
   const baseSet = ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : base.find(set => set.name === source.name);
   const baseNames = new Set(baseSet?.properties.map(p => p.name));
   const origin = (property: Property): PropertyMutation['renamedFrom'] => {
-    const prior = ctx.propertyMutations.get(propertyKey(id, source.name, property.name));
+    const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, source.name, property.name);
     if (prior?.renamedFrom) return prior.renamedFrom;
     if (!baseNames.has(property.name)) return undefined;
     return prior ? { psetName: source.name, property, edited: true, unitChanged: prior.unit !== undefined }

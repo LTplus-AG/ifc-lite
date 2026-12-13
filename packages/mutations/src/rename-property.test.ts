@@ -377,3 +377,38 @@ describe('property paths on the effective overlay', () => {
     expect(view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
   });
 });
+
+// #13362 H/L. A colon in a name must not transfer mutations between distinct paths.
+describe('colliding property paths', () => {
+  function colliding() {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      { name: 'A', properties: [{ name: 'B:C', type: PropertyValueType.String, value: 'first' }] },
+      { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'second' }] },
+      { name: 'X', properties: [{ name: 'y', type: PropertyValueType.String, value: 'third' }] },
+    ]);
+    return view;
+  }
+
+  it('keeps a surviving member visible and unedited after deleting its namesake', () => {
+    const view = colliding();
+    view.deletePropertySet(1, 'A');
+    expect(view.getForEntity(1).find(s => s.name === 'A:B')?.properties).toMatchObject([{ value: 'second' }]);
+    view.renameProperty([1], member('A:B', 'C'), member('Dest', 'C'));
+    expect(view.getPropertyMutation(1, 'Dest', 'C')?.renamedFrom?.edited).toBeUndefined();
+  });
+
+  it('does not invent a new member from a longer set prefix', () => {
+    const view = fixture();
+    view.setProperty(1, 'Common:Extra', 'Code', 'value');
+    expect(view.getForEntity(1)[0].properties.map(p => p.name)).toEqual(['Width', 'Unset']);
+  });
+
+  it('does not inherit a different target’s rename on a later write', () => {
+    const view = colliding();
+    view.deletePropertySet(1, 'A:B');
+    view.deletePropertySet(1, 'A');
+    view.renameProperty([1], member('X', 'y'), member('A', 'B:C'));
+    expect(view.setProperty(1, 'A:B', 'C', 'new').propertyRename).toBeUndefined();
+  });
+});

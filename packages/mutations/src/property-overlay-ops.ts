@@ -78,6 +78,7 @@ export function readPropertiesForEntity(
       (prop, mutation) => overlayProperty(prop.name, mutation, prop),
       prop => prop,
       overlayProperty,
+      ctx.propertyTargets,
     );
 
     if (includeEmpty || mutatedProperties.length > 0) {
@@ -152,7 +153,7 @@ export function writePropertyOverlay(
   ctx.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
   const key = propertyKey(entityId, psetName, propName);
   const oldValue = readPropertyValue(ctx, entityId, psetName, propName);
-  const prior = ctx.propertyMutations.get(key);
+  const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
   const oldDataType = prior?.dataType;
 
   const basePsets = ctx.getBasePropertiesForEntity(entityId);

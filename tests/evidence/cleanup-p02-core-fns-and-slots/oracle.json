@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "EntityScanner::find_record_start in scanner_record_start.rs must skip STEP comment blocks before scanning for entity declarations.",
+  "key": "rust/core/src/parser/scanner_record_start.rs",
+  "mutation": "tests/evidence/cleanup-p02-core-fns-and-slots/scanner-skip-comment-block.oracle.patch",
+  "test": "rust/core/tests/issue_856_scanner_skips_comment_hashes.rs"
+}

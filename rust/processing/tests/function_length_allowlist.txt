@@ -17,8 +17,6 @@
    200 apps/server/src/services/parquet_mesh_tables.rs build_mesh_tables
    324 rust/clash/src/narrow.rs test_pair
    167 rust/clash/src/obb_detect.rs detect_obb
-   195 rust/core/src/parser/scanner.rs EntityScanner::next_entity
-   269 rust/core/src/project_units/measure.rs measure_unit
    184 rust/export/src/collada.rs try_export_collada_from_meshes
    186 rust/export/src/collada_document.rs write_dae
    190 rust/export/src/gltf.rs export_gltf_streaming_impl

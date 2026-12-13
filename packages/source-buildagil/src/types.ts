@@ -37,7 +37,7 @@ const count = (value: unknown): number | undefined =>
 /** The documents root every `folder_url` sits under. */
 export const DOCUMENTS_ROOT = '/documents';
 
-export function normalizeFolder(raw: string | undefined): string {
+function normalizeFolder(raw: string | undefined): string {
   const trimmed = (raw ?? '').replace(/\/+$/, '');
   if (trimmed === DOCUMENTS_ROOT || trimmed.startsWith(`${DOCUMENTS_ROOT}/`)) return trimmed;
   return DOCUMENTS_ROOT;

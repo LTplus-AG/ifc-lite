@@ -80,7 +80,7 @@ export function checkedPath(raw: string, expectedPath?: string): string {
 }
 export function enc(value: string): string { return encodeURIComponent(value); }
 
-export function storageParts(storageId: string): { bucket: string; object: string } {
+function storageParts(storageId: string): { bucket: string; object: string } {
   const match = /^urn:adsk\.objects:os\.object:([^/]+)\/(.+)$/.exec(storageId);
   if (!match) throw new AutodeskError('invalid-storage', 'The selected version has no supported storage reference.');
   return { bucket: match[1], object: match[2] };

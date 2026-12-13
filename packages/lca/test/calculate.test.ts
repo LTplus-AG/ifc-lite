@@ -89,7 +89,7 @@ describe('calculate', () => {
     expect(r.totals.gwp.total).toBeCloseTo(2300 * concrete.impacts.gwp.total);
     const inf = calculate([bad[2]], ds, new Map([['Beton', { code: '01.002', quantityFactor: Number.POSITIVE_INFINITY }]]));
     expect(inf.rows[0].issue).toBe('invalid-quantity');
-    // A 0 factor must not launder -1 into -0.
+    // A 0 factor must not launder -1 into -0 (#13356).
     const zeroed = calculate([bad[1]], ds, new Map([['Beton', { code: '01.002', quantityFactor: 0 }]]));
     expect(zeroed.rows[0].issue).toBe('invalid-quantity');
   });
@@ -111,7 +111,7 @@ describe('what-if overrides', () => {
     expect(assignments.get('Beton')).toEqual({ code: '01.002' });
   });
 
-  it("a swap drops the old material's supplied kg and keeps a measured one otherwise", () => {
+  it("a swap drops the old material's supplied kg and keeps a measured one otherwise (#13356)", () => {
     const matched = new Map([['Stahl', { code: '06.004' }]]);
     const steel = (quantities: MaterialQuantity['quantities']): MaterialQuantity[] => [{ elementId: 1, materialName: 'Stahl', quantities }];
     const swapped = applyOverrides(matched, [{ materialName: 'Stahl', code: '07.003', quantityFactor: 1.4 }]);
@@ -122,6 +122,12 @@ describe('what-if overrides', () => {
     const scaled = applyOverrides(matched, [{ materialName: 'Stahl', code: '06.004', quantityFactor: 2 }]);
     expect(scaled.get('Stahl')?.replaces).toBeUndefined();
     expect(calculate(steel({ m3: 1, kg: 7000 }), ds, scaled).rows[0].quantity?.value).toBe(14000);
+    // Layered calls keep the original match; returning to it clears `replaces`.
+    expect(applyOverrides(swapped, [{ materialName: 'Stahl', code: '07.003', quantityFactor: 2 }]).get('Stahl')?.replaces).toBe('06.004');
+    expect(applyOverrides(swapped, [{ materialName: 'Stahl', code: '06.004' }]).get('Stahl')?.replaces).toBeUndefined();
+    // A correction says the authored kg describes the new code.
+    const fixed = applyOverrides(matched, [{ materialName: 'Stahl', code: '07.003', correction: true }]);
+    expect(calculate(steel({ kg: 500 }), ds, fixed).rows[0].quantity?.value).toBe(500);
   });
 
   it('later overrides win and an unknown code is reported, not dropped', () => {

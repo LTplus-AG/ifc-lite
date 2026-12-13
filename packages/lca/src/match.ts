@@ -43,7 +43,7 @@ const WEIGHTS = {
   synonym: 0.9,
   /** Bonus for matching the material group heading. */
   group: 0.1,
-  /** Factor for entries outside the element type's plausible groups: a hint, not a filter. */
+  /** Factor for inexact entries outside the element type's plausible groups: a hint, not a filter. */
   offHint: 0.8,
 } as const;
 
@@ -105,7 +105,8 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
 
   const scored = indexed(dataset).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
-    const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
+    // An exact name beats the element-type hint; only weaker matches pay for being off-hint.
+    const hinted = name >= 1 || prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     return { e, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored
@@ -190,7 +191,8 @@ export async function matchMaterials(
   };
   const workers = Math.max(1, Math.min(Math.floor(concurrency) || 1, queries.length));
   await Promise.all(Array.from({ length: workers }, worker));
-  // A matcher that ignores the signal can still resolve after cancellation.
+  // A cancelled batch never returns assignments, also when a matcher ignored
+  // the signal or the abort landed after the last match resolved.
   signal.throwIfAborted();
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {

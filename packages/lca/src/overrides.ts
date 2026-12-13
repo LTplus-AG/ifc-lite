@@ -13,11 +13,18 @@ export interface Override {
   materialName: string;
   code: string;
   quantityFactor?: number;
+  /**
+   * The matched code was wrong and `code` is what the element is really made
+   * of, so a supplied `kg` still describes it. Default: a what-if swap, where
+   * that mass belongs to the old material and is ignored.
+   */
+  correction?: boolean;
 }
 
 /**
- * Layer overrides over the matched assignments. Later overrides win. An
- * override that changes the code records the matched one in `replaces`.
+ * Layer overrides over the matched assignments. Later overrides win. A
+ * what-if that changes the code records the originally matched one in
+ * `replaces`, also across repeated calls.
  */
 export function applyOverrides(
   base: ReadonlyMap<string, Assignment>,
@@ -29,9 +36,10 @@ export function applyOverrides(
       throw new RangeError(`quantityFactor for '${o.materialName}' must be a finite number >= 0`);
     }
     const key = materialKey(o.materialName);
-    const matched = base.get(key)?.code;
-    const replaces = matched !== undefined && matched !== o.code ? { replaces: matched } : {};
-    out.set(key, { code: o.code, quantityFactor: o.quantityFactor, ...replaces });
+    const prev = out.get(key);
+    const original = prev?.replaces ?? prev?.code;
+    const swap = !o.correction && original !== undefined && original !== o.code;
+    out.set(key, { code: o.code, quantityFactor: o.quantityFactor, ...(swap ? { replaces: original } : {}) });
   }
   return out;
 }

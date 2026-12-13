@@ -1,6 +1,7 @@
 {
   "name": "@ifc-lite/lca",
   "version": "0.1.0",
+  "private": true,
   "description": "Life cycle assessment for IFC models: material quantities matched to KBOB factors (via lcadata.ch) with what-if overrides",
   "type": "module",
   "sideEffects": false,
@@ -42,9 +43,6 @@
     "switzerland",
     "aec"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
   "files": [
     "dist",
     "README.md"

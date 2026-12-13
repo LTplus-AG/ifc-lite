@@ -35,7 +35,7 @@ export function directDefinedSetIds(store: IfcDataStore, expressId: number, targ
   const ids: number[] = [];
   for (let i = 0; i < targets.length; i++) {
     const id = targets[i];
-    if (byId.get(id)?.type.toUpperCase() === targetType && !ids.includes(id)) ids.push(id);
+    if ((byId.get(id) ?? store.deferredEntityIndex?.get(id))?.type.toUpperCase() === targetType && !ids.includes(id)) ids.push(id);
   }
   return orderByType(store, targetType, ids);
 }

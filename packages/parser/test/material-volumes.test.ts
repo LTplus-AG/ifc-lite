@@ -667,6 +667,20 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         expect(extractMaterialVolumes(restored, 10).elementVolume).toBe(8);
     });
 
+    it('W5 resolves deferred occurrence sets without an on-demand map', async () => {
+        const store = await parse(occurrenceModel);
+        const byId = new Map(store.entityIndex.byId);
+        const definition = byId.get(32);
+        if (!definition) throw new Error('Missing occurrence fixture set');
+        byId.delete(32);
+        const restored = {
+            ...store, onDemandQuantityMap: undefined,
+            entityIndex: { ...store.entityIndex, byId },
+            deferredEntityIndex: new Map([[32, definition]]),
+        };
+        expect(extractMaterialVolumes(restored, 10)).toMatchObject({ elementVolume: 8, complete: true });
+    });
+
     it('V5 keeps material assignments on minimal stores without a graph or quantity map', async () => {
         const store = await parse(layers);
         const minimal = { ...store, onDemandQuantityMap: undefined };

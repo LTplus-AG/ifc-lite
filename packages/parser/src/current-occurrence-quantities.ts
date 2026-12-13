@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { relatedQuantitySetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
@@ -54,7 +55,10 @@ export function readCurrentEntityQuantities(
         }
     }
     const groups: Parameters<ComplexVisitor>[] = [];
-    let refused = false;
+    // A dangling IfcRelDefinesByProperties target is absent from onDemandQuantityMap
+    // and directDefinedSetIds, but could have held an IfcElementQuantity.
+    let refused = !view && (store.relationships?.inverse?.getTargets(baseId, RelationshipType.DefinesByProperties) ?? [])
+        .some(target => !getEntityRefFromStore(store, target));
     // A read past its limits is reported, not thrown. With a visitor, the flat
     // members may still stand once the complex children are left out.
     const readOrRefuse = (visit?: ComplexVisitor) => {

@@ -127,10 +127,13 @@ export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly n
     }
     const saved = new Set(listed);
     const attached = new Set(current);
-    const isQuantitySet = (id: number) => !view.isDeleted(id)
-        && effectiveMetadataRecord(store, id, view)?.type.toUpperCase() === 'IFCELEMENTQUANTITY';
-    return current.some(id => !saved.has(id) && isQuantitySet(id))
-        || listed.some(id => !attached.has(id) && isQuantitySet(id));
+    const isQuantityOrUnreadable = (id: number) => {
+        if (view.isDeleted(id)) return false;
+        const record = effectiveMetadataRecord(store, id, view);
+        return !record || record.type.toUpperCase() === 'IFCELEMENTQUANTITY';
+    };
+    return current.some(id => !saved.has(id) && isQuantityOrUnreadable(id))
+        || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(id));
 }
 
 /** Status is unavailable if either the flat or the complex read was refused.

@@ -827,12 +827,10 @@ ${quantities('#70')}`);
         },
     );
 
-    // #13363 review 4904767794: an unreadable set id in onDemandQuantityMap could have held NetVolume.
+    // #13363 review round 4 finding 4 (4904767794): an unreadable set id in onDemandQuantityMap or a dangling DefinesByProperties could have held NetVolume.
     it('#13363 reports an unreadable occurrence quantity set id as incomplete alongside GrossVolume', async () => {
-        const store = await parse(`${layers}
-#22=IFCQUANTITYVOLUME('GrossVolume',$,$,8.,$);
-${quantities('#22')}`);
-        store.onDemandQuantityMap?.set(10, [20, 999]);
+        const store = await parse(occurrenceModel.replace('NetVolume', 'GrossVolume'));
+        store.onDemandQuantityMap?.set(10, [999, 32]);
         expect(extractMaterialVolumes(store, 10)).toMatchObject({
             elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
         });
@@ -844,6 +842,44 @@ ${quantities('#22')}`);
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
             elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
         });
+
+        const dangling = await parse(`${occurrenceModel.replace('NetVolume', 'GrossVolume')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),#999);`);
+        expect(extractMaterialVolumes(dangling, 10)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+        });
+        expect(extractMaterialVolumes({ ...dangling, onDemandQuantityMap: undefined }, 10)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+        });
+        const danglingView = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(dangling, 10, danglingView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+        });
+        danglingView.deleteEntity(999);
+        expect(extractMaterialVolumes(dangling, 10, danglingView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+        });
+        const detachedView = new MutablePropertyView(null, 'm');
+        detachedView.deleteEntity(70);
+        expect(extractMaterialVolumes(dangling, 10, detachedView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+        });
+
+        const withPset = await parse(`${occurrenceModel.replace('NetVolume', 'GrossVolume')}
+#70=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());
+#71=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),#70);`);
+        for (const current of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(withPset, 10, current)).toMatchObject({
+                elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+            });
+        }
+
+        const danglingType = await parse(`${model.replace('NetVolume', 'GrossVolume')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),#999);`);
+        expect(extractMaterialVolumes(danglingType, 10)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+        });
+        expect(extractMaterialVolumes(danglingType, 10, new MutablePropertyView(null, 'm')).complete).toBe(false);
     });
 
     // #13363 review round 4 finding 2 (4904788909): non-numeric member tokens in quantity lists still report incomplete on source and view.

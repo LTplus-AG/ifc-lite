@@ -33,7 +33,7 @@ export function extractQsetsFromIds(
 
     for (const qsetId of qsetIds) {
         const qsetRef = getEntityRefFromStore(store, qsetId);
-        if (!qsetRef) continue;
+        if (!qsetRef) { context?.onMissingMember?.(qsetId); continue; }
 
         // Only extract IFCELEMENTQUANTITY entities (skip property sets etc.)
         if (qsetRef.type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
@@ -143,6 +143,8 @@ function sourceTypeQuantities(
         }
     }
 
+    if ((store.relationships?.inverse?.getTargets(typeId, RelationshipType.DefinesByProperties) ?? [])
+        .some(target => !getEntityRefFromStore(store, target))) onMissingMember?.();
     const typeQsetIds = relatedQuantitySetIds(store, typeId);
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,

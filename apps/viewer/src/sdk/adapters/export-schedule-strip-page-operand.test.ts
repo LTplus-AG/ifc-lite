@@ -12,7 +12,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stripScheduleEntities } from './export-schedule-strip.js';
+import * as scheduleStrip from './export-schedule-strip.js';
+
+const { stripScheduleEntities } = scheduleStrip;
 
 const STEP = (header: string, data: string[]): string => [
   'ISO-10303-21;',
@@ -95,4 +97,20 @@ test('any malformed apostrophe record refuses edited stripping while comments an
   assert.doesNotMatch(out, /#23=/, 'workschedule #23 must be stripped');
   assert.match(out, /#35=/, 'sequence mentioning #22 only inside a closed comment must be kept');
   assert.match(out, /#36=/, 'sequence with escaped apostrophe and #22 inside string must be kept');
+});
+
+test('hasMalformedApostrophe and referencesAnyId fail closed on unclosed comments and unterminated literals (#13370 refusal review finding 5)', () => {
+  assert.equal(typeof scheduleStrip.hasMalformedApostrophe, 'function');
+  assert.equal(typeof scheduleStrip.referencesAnyId, 'function');
+
+  assert.equal(scheduleStrip.hasMalformedApostrophe("('a', /* unclosed", 0, 17), true);
+  assert.equal(scheduleStrip.hasMalformedApostrophe("('a', /* closed past end */)", 0, 18), true);
+  assert.equal(scheduleStrip.hasMalformedApostrophe('(1, /* unclosed', 0, 15), true);
+  assert.equal(scheduleStrip.hasMalformedApostrophe("('a', /* closed */)", 0, 19), false);
+
+  const ids = new Set(['22']);
+  assert.equal(scheduleStrip.referencesAnyId("('a', /* unclosed", ids), true);
+  assert.equal(scheduleStrip.referencesAnyId("('unterminated", ids), true);
+  assert.equal(scheduleStrip.referencesAnyId("('a', /* #22 */ 'b', #41)", ids), false);
+  assert.equal(scheduleStrip.referencesAnyId("('a', #22)", ids), true);
 });

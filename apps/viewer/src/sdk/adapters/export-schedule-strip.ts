@@ -155,9 +155,10 @@ function hasLiteralRecordBoundary(text: string, start: number, end: number): boo
  * True when `text[start..end)` contains an apostrophe outside a valid
  * literal-start position (after `(`, `,`, or a wrapped `''` continuation
  * across a line break, modulo STEP trivia), a literal that does not close
- * cleanly, or a literal spanning a `; #digits=` record boundary.
+ * cleanly, a literal spanning a `; #digits=` record boundary, or an unclosed
+ * block comment (fail closed).
  */
-function hasMalformedApostrophe(text: string, start: number, end: number): boolean {
+export function hasMalformedApostrophe(text: string, start: number, end: number): boolean {
   let i = start;
   let afterDelim = false;
   while (i < end) {
@@ -166,7 +167,7 @@ function hasMalformedApostrophe(text: string, start: number, end: number): boole
       i++;
     } else if (c === 0x2f /* / */ && i + 1 < end && text.charCodeAt(i + 1) === 0x2a /* * */) {
       const close = text.indexOf('*/', i + 2);
-      if (close < 0 || close + 2 > end) return false;
+      if (close < 0 || close + 2 > end) return true;
       i = close + 2;
     } else if (c === 0x27 /* ' */) {
       if (!afterDelim) return true;
@@ -349,19 +350,20 @@ function splitReferenceAggregate(value: string): Array<{ id: string; text: strin
 
 /**
  * True when any `#N` token in `rest` (outside string literals and closed
- * block comments) has N in `ids`.
+ * block comments) has N in `ids`, or when an unclosed comment or
+ * unterminated string literal prevents safe validation (fail closed).
  */
-function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
+export function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
   let i = 0;
   while (i < rest.length) {
     const c = rest.charCodeAt(i);
     if (c === 0x2f /* / */ && rest.charCodeAt(i + 1) === 0x2a /* * */) {
       const end = rest.indexOf('*/', i + 2);
-      if (end < 0) return false;
+      if (end < 0) return true;
       i = end + 2;
     } else if (c === 0x27 /* ' */) {
       const end = stepStringLiteralEnd(rest, i);
-      if (end < 0) return false;
+      if (end < 0) return true;
       i = end;
     } else if (c === 0x23 /* # */) {
       let d = i + 1;

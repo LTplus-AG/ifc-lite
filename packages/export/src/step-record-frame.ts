@@ -133,16 +133,15 @@ export function stepRecordType(text: string): string | null {
  * Whether a string literal closing at `end` is followed by a parameter
  * separator (`,` or `)` after trivia) or a wrapped doubled-quote continuation
  * per ISO 10303-21 clause 5.6. Returns -1 when trivia hits an unterminated
- * comment (not a stray apostrophe). `lastCloser` is the optional bound of
- * {@link skipStepTrivia}.
+ * comment (not a stray apostrophe).
  */
-export function literalClosedCleanly(text: string, end: number, lastCloser?: number): -1 | 0 | 1 {
+export function literalClosedCleanly(text: string, end: number): -1 | 0 | 1 {
   const after = text.charCodeAt(end);
   if (after === 0x2c || after === 0x29) return 1;
   let wrap = end;
   while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
   if (wrap > end && text.charCodeAt(wrap) === 0x27) return 1;
-  const next = skipStepTrivia(text, end, lastCloser);
+  const next = skipStepTrivia(text, end);
   if (next < 0) return -1;
   const code = text.charCodeAt(next);
   return code === 0x2c || code === 0x29 ? 1 : 0;

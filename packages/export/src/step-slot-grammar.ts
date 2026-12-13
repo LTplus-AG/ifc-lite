@@ -52,16 +52,13 @@ export function isStepBlank(text: string): boolean {
 
 /**
  * Index past the whitespace and `/* ... *\/` comments starting at `from`, or
- * -1 when a comment never closes (core's `skip_step_trivia`). A caller that
- * scans many positions of one text passes `lastCloser` (`text.lastIndexOf('*\/')`)
- * so an unclosed comment is refused without a fresh `indexOf` each time.
+ * -1 when a comment never closes (core's `skip_step_trivia`).
  */
-export function skipStepTrivia(text: string, from: number, lastCloser?: number): number {
+export function skipStepTrivia(text: string, from: number): number {
   let i = from;
   for (;;) {
     while (i < text.length && isStepSpaceCode(text.charCodeAt(i))) i++;
     if (text.charCodeAt(i) === 0x2f && text.charCodeAt(i + 1) === 0x2a) {
-      if (lastCloser !== undefined && lastCloser < i + 2) return -1;
       const end = text.indexOf('*/', i + 2);
       if (end === -1) return -1;
       i = end + 2;

@@ -227,6 +227,19 @@ function isKeywordCode(code: number): boolean {
   return isDigitCode(code) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f;
 }
 
+/** Skip STEP trivia without repeated `indexOf('*\/')` scans past `lastCloser`. */
+function skipTriviaBounded(text: string, from: number, lastCloser: number): number {
+  if (lastCloser >= from + 2) return skipStepTrivia(text, from);
+  let i = from;
+  while (i < text.length && isStepSpaceCode(text.charCodeAt(i))) i++;
+  return text.charCodeAt(i) === 0x2f && text.charCodeAt(i + 1) === 0x2a ? -1 : i;
+}
+
+function literalClosedCleanlyBounded(text: string, end: number, lastCloser: number): -1 | 0 | 1 {
+  if (lastCloser < end + 2 && skipTriviaBounded(text, end, lastCloser) < 0) return -1;
+  return literalClosedCleanly(text, end);
+}
+
 /** True when `quotePos` follows a `,` or `(` argument delimiter within the resync window. */
 function followsArgDelimiter(text: string, from: number, quotePos: number): boolean {
   let k = quotePos - 1;
@@ -243,19 +256,19 @@ function matchesResyncHead(text: string, q: number, lastCloser: number): boolean
     let d = q + 1;
     while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
     if (d === q + 1) return false;
-    const eq = skipStepTrivia(text, d, lastCloser);
+    const eq = skipTriviaBounded(text, d, lastCloser);
     if (eq < 0 || text.charCodeAt(eq) !== 0x3d /* = */) return false;
-    const afterEq = skipStepTrivia(text, eq + 1, lastCloser);
+    const afterEq = skipTriviaBounded(text, eq + 1, lastCloser);
     if (afterEq < 0) return false;
     if (text.charCodeAt(afterEq) === 0x28 /* ( */) return true;
     let kw = afterEq;
     while (kw < text.length && isKeywordCode(text.charCodeAt(kw))) kw++;
     if (kw === afterEq) return false;
-    const open = skipStepTrivia(text, kw, lastCloser);
+    const open = skipTriviaBounded(text, kw, lastCloser);
     return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */;
   }
   if ((c === 0x45 || c === 0x65) && text.slice(q, q + 6).toUpperCase() === 'ENDSEC') {
-    const semi = skipStepTrivia(text, q + 6, lastCloser);
+    const semi = skipTriviaBounded(text, q + 6, lastCloser);
     return semi >= 0 && text.charCodeAt(semi) === 0x3b /* ; */;
   }
   return false;
@@ -263,7 +276,7 @@ function matchesResyncHead(text: string, q: number, lastCloser: number): boolean
 
 /** Where a declaration or ENDSEC head starts after STEP trivia from `from`, or -1. */
 function resyncHeadAfterTrivia(text: string, from: number, lastCloser: number): number {
-  const q = skipStepTrivia(text, from, lastCloser);
+  const q = skipTriviaBounded(text, from, lastCloser);
   return q >= 0 && matchesResyncHead(text, q, lastCloser) ? q : -1;
 }
 
@@ -274,7 +287,7 @@ function resyncStatement(text: string, from: number, lastCloser: number): { end:
     const c = text.charCodeAt(p);
     if (c === 0x27 /* ' */ && followsArgDelimiter(text, from, p)) {
       const end = stepStringLiteralEnd(text, p);
-      if (end >= 0 && literalClosedCleanly(text, end, lastCloser) === 1) {
+      if (end >= 0 && literalClosedCleanlyBounded(text, end, lastCloser) === 1) {
         p = end;
         continue;
       }
@@ -328,14 +341,14 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
         // Includes doubled quotes and PAGE directive operands (#7589).
         const quoteStart = i - 1;
         const end = stepStringLiteralEnd(text, quoteStart);
-        const closed = end < 0 ? 0 : literalClosedCleanly(text, end, lastCloser);
+        const closed = end < 0 ? 0 : literalClosedCleanlyBounded(text, end, lastCloser);
         if (closed <= 0) {
           resyncFrom(quoteStart + 1);
           break;
         }
         i = end;
       } else if (c === '/' && text[i] === '*') {
-        const next = skipStepTrivia(text, i - 1, lastCloser);
+        const next = skipTriviaBounded(text, i - 1, lastCloser);
         if (next < 0) {
           resyncFrom(i + 1);
           break;

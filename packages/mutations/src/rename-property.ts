@@ -60,10 +60,8 @@ export function renamePropertyOverlay(
     if (reserve) keys.set(key, set);
   };
   if (from.propName === undefined || to.propName === undefined) {
-    for (const set of base) {
-      if (set.name === source.name) {
-        for (const member of set.properties) check(source.name, member.name, true);
-      }
+    for (const set of base.filter(s => s.name === source.name)) {
+      for (const member of set.properties) check(source.name, member.name, true);
     }
     for (const member of source.properties) {
       check(source.name, member.name, true);
@@ -91,7 +89,7 @@ export function renamePropertyOverlay(
     return prior ? { psetName: source.name, property, edited: true, unitChanged: prior.unit !== undefined }
       : { psetName: source.name, property };
   };
-  if (to.propName === undefined) {
+  if (from.propName === undefined || to.propName === undefined) {
     if (target) throw new Error(`Property set "${to.psetName}" already exists on #${id}`);
     const origins = new Map(source.properties.map(p => [p.name, origin(p)]));
     if (origins.size !== source.properties.length) throw new Error(`Duplicate property names in "${source.name}" on #${id}`);

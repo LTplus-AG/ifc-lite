@@ -128,19 +128,20 @@ export function negated(name: string): Negated {
  */
 export function nameNegations(name: string): Negated {
   const { text, parts, kept } = cleaning(name);
-  const clean = read(text);
-  const readings = parts.map(read);
-  const all = [clean, ...readings];
+  const readings = parts.length > 1 ? parts.map(read) : [];
+  // A kept part reads the same as the cleaned text; with none kept, the whole name reads across `:`.
+  const clean = kept === -1 ? read(text) : readings[kept];
+  const all = kept === -1 ? [clean, ...readings] : readings;
   const excluded = new Set(all.flatMap((r) => r.excluded));
   let unclear = all.some((r) => r.unclear);
-  readings.forEach((r, j) => {
-    if (!r.open || j + 1 === parts.length) return;
-    if (kept === undefined || kept === j + 1) unclear = true;
-    else if (r.dangling) {
+  for (let j = 0; j + 1 < readings.length; j++) {
+    if (!readings[j].open) continue;
+    if (kept === -1 || kept === j + 1) unclear = true;
+    else if (readings[j].dangling) {
       const [head] = tokens(parts[j + 1]);
       if (head) excluded.add(head);
     }
-  });
+  }
   return { excluded: [...excluded], swallowed: clean.swallowed, unclear };
 }
 
@@ -192,8 +193,8 @@ export function cleanMaterialName(name: string): string {
   return cleaning(name).text;
 }
 
-/** The cleaned name, the `:` parts it came from, and which of them it kept (none: all). */
-function cleaning(name: string): { text: string; parts: string[]; kept: number | undefined } {
+/** The cleaned name, the `:` parts it came from, and which of them it kept (-1: all). */
+function cleaning(name: string): { text: string; parts: string[]; kept: number } {
   let q = trimEnd(name.trim().replace(/^_+/, ''), '_').trim();
   q = q.replace(/[_ ]wg$/i, '');
   q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');
@@ -202,9 +203,11 @@ function cleaning(name: string): { text: string; parts: string[]; kept: number |
   q = q.replace(/\b\d{6,}\b/g, '');
   q = q.replace(/\b\d{1,3}-\d{1,3}-\d{1,3}\b/g, '');
   const parts = q.split(':');
-  const found = parts.length > 1 ? parts.findIndex((p) => MATERIAL_STEMS.some((s) => fold(p).includes(s))) : -1;
-  const kept = found === -1 ? undefined : found;
-  if (kept !== undefined) q = parts[kept];
+  const kept = parts.length > 1 ? parts.findIndex((p) => {
+    const folded = fold(p);
+    return MATERIAL_STEMS.some((s) => folded.includes(s));
+  }) : -1;
+  if (kept !== -1) q = parts[kept];
   q = q.replace(/\s+/g, ' ').trim();
   return { text: q || name, parts, kept };
 }

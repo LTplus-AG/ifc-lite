@@ -25,16 +25,19 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
 /** Words that name no material: matching on them would pair unrelated entries. */
 const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
 
-/** One negated noun phrase: optional articles and numbers, then one word. */
+/**
+ * One negated noun phrase: optional articles and numbers, then one word.
+ * Each number ends in a space or a letter, so a digit run cannot backtrack.
+ */
 const NEGATED_PHRASE =
-  "(?:(?:l|le|la|les|un|une|aucun|aucune|de|du|des|d|the|a|an|any|die|der|das|den|dem|ein|eine|einen|jede|jeder|jedes)[\\s']+)*(?:[\\d.,%]+\\s*)*[a-z]+";
-const NEGATION = new RegExp(`\\b(?:ohne|sans|without)[\\s']+${NEGATED_PHRASE}(?:\\s+(?:und|et|and|oder|or|ou)\\s+${NEGATED_PHRASE})*`, 'g');
+  "(?:(?:l|le|la|les|un|une|aucun|aucune|de|du|des|d|the|a|an|any|die|der|das|den|dem|ein|eine|einen|jede|jeder|jedes)[\\s']+)*(?:[\\d.,%]+(?:\\s+|(?=[a-z])))*[a-z]+";
+const NEGATION = new RegExp(`\\b(?:ohne|sans|without)\\s+${NEGATED_PHRASE}(?:\\s+(?:und|et|and|oder|or|ou)\\s+${NEGATED_PHRASE})*`, 'g');
 
 /**
  * Folded text with negated descriptors removed: `ohne Bewehrung`, `sans
  * aucune armature` and `without rebar` describe what a material lacks, so
  * they must not count as a match for it. A negation covers one noun phrase,
- * or several joined by und/et/and/oder: `ohne Kaschierung EPS 200` keeps
+ * or several joined by und/et/and/oder/or/ou: `ohne Kaschierung EPS 200` keeps
  * `EPS 200`.
  */
 function affirmed(text: string): string {
@@ -49,13 +52,14 @@ export function tokens(text: string): string[] {
 }
 
 export interface NameNumber {
-  /** As written, decimal comma read as a point: `12,5` gives `12.5`. */
+  /** Canonical decimal: `12,5` and `12.50` give `12.5`. */
   value: string;
   /** The same length in mm when a length unit follows (`25cm` gives `250`). */
   mm?: string;
 }
 
-const MM_PER = { mm: 1, cm: 10, m: 1000 } as const;
+const MM_PER: Record<string, number> = { mm: 1, cm: 10, m: 1000 };
+const canonical = (n: number): string => String(Number(n.toFixed(6)));
 
 /**
  * Numbers in a name. Spacing does not matter (`EPS200` and `EPS 200` give
@@ -63,11 +67,11 @@ const MM_PER = { mm: 1, cm: 10, m: 1000 } as const;
  */
 export function numbers(text: string): NameNumber[] {
   const found = affirmed(text)
-    .replace(/(?<![a-z])(m[23]|co2)(?![a-z0-9])/g, ' ')
+    .replace(/(?<![a-z])(?:m[23]|co2)(?![a-z0-9])/g, ' ')
     .matchAll(/(\d+(?:[.,]\d+)?)(?:\s*(mm|cm|m)\b)?/g);
   return [...found].map(([, raw, unit]) => {
-    const value = raw.replace(',', '.');
-    return unit ? { value, mm: String(Number((Number(value) * MM_PER[unit as keyof typeof MM_PER]).toFixed(6))) } : { value };
+    const n = Number(raw.replace(',', '.'));
+    return unit ? { value: canonical(n), mm: canonical(n * MM_PER[unit]) } : { value: canonical(n) };
   });
 }
 

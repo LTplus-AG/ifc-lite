@@ -92,7 +92,7 @@ interface Indexed {
  * `Bohrpfahl 900` finds `900 mm`.
  */
 const queryKey = (n: NameNumber): string => (n.mm === undefined ? n.value : `mm:${n.mm}`);
-const entryKeys = (n: NameNumber): string[] => (n.mm === undefined ? [n.value] : [n.value, `mm:${n.mm}`]);
+const entryKeys = (n: NameNumber): string[] => (n.mm === undefined ? [n.value] : [n.value, queryKey(n)]);
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
 

@@ -77,6 +77,13 @@ describe('lexicalMatch', () => {
     // A negation covers its phrase, not the words after it.
     expect(numbers('Daemmung ohne Kaschierung EPS 200')).toEqual([{ value: '200' }]);
     expect(numbers('Beton ohne Bewehrung C25/30')).toEqual([{ value: '25' }, { value: '30' }]);
+    expect(numbers('Gipsplatte 12.50')).toEqual([{ value: '12.5' }]);
+  });
+
+  it('reads a digit run after a negation in linear time (/simplify on #13361)', () => {
+    const started = performance.now();
+    expect(numbers(`Beton ohne ${'1.'.repeat(20)})`)).toHaveLength(10);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 
   it('breaks a word tie on the numbers in the name (#13361 review)', () => {

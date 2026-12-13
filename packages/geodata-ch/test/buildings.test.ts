@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DATASETS } from '../src/attribution.js';
 import { buildingTiles } from '../src/buildings.js';
-import { MAP_LAYERS } from '../src/layers.js';
+import { MAP_LAYERS, mapLayer } from '../src/layers.js';
 import { fixture, json, mockFetch, testClient } from './helpers/mock-fetch.js';
 
 const BOX = { minX: 2_600_300, minY: 1_199_400, maxX: 2_600_600, maxY: 1_199_700 };
@@ -78,6 +78,25 @@ describe('attribution and layer descriptors', () => {
         else expect(s.crs).toContain('EPSG:2056');
       }
     }
-    expect(MAP_LAYERS.find((l) => l.kind === 'hazard')?.id).toBe('ch.bafu.gefaehrdungskarte-oberflaechenabfluss');
+    expect(MAP_LAYERS.filter((l) => l.kind === 'hazard').map((l) => l.id)).toEqual([
+      'ch.bafu.gefaehrdungskarte-oberflaechenabfluss',
+      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_10_jahre',
+      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_20_jahre',
+      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_50_jahre',
+      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_100_jahre',
+      'ch.bafu.hydrologie-hochwasserstatistik',
+    ]);
+    expect(new Set(MAP_LAYERS.map((l) => l.id)).size).toBe(MAP_LAYERS.length);
+  });
+
+  it('puts each layer id in its own WMTS template and WMS layers parameter', () => {
+    for (const l of MAP_LAYERS) {
+      for (const s of l.services) {
+        if (s.type === 'WMTS') expect(s.urlTemplate).toContain(`/1.0.0/${l.id}/default/current/2056/`);
+        else expect(s.layers).toBe(l.id);
+      }
+    }
+    expect(mapLayer('ch.meteoschweiz.hagelgefaehrdung-korngroesse_50_jahre')?.attribution.text).toBe('© MeteoSwiss');
+    expect(mapLayer('ch.bafu.gefahren-basiskarte')).toBeUndefined();
   });
 });

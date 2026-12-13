@@ -117,5 +117,20 @@ await step('building register points in a polygon', async () => {
   return `${r.features.length} GWR entries in ${r.requests} queries`;
 });
 
+await step('map layer descriptors are in the live capabilities', async () => {
+  const docs = new Map();
+  const missing = [];
+  for (const l of geo.mapLayers()) {
+    for (const s of l.services) {
+      if (!docs.has(s.capabilitiesUrl)) docs.set(s.capabilitiesUrl, await (await fetch(s.capabilitiesUrl)).text());
+      const xml = docs.get(s.capabilitiesUrl);
+      const tag = s.type === 'WMTS' ? `<ows:Identifier>${l.id}</ows:Identifier>` : `<Name>${l.id}</Name>`;
+      if (!xml.includes(tag)) missing.push(`${s.type} ${l.id}`);
+    }
+  }
+  expect(missing.length === 0, `not in capabilities: ${missing.join(', ')}`);
+  return `${geo.mapLayers().length} layers found`;
+});
+
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed, ${geo.requestCount} network requests`);
 process.exit(results.every((r) => r.ok) ? 0 : 1);

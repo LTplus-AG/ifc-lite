@@ -99,6 +99,25 @@ export const DATASETS = {
     restrictions: [FSDI_FAIR_USE],
     termsVerifiedOn: VERIFIED,
   },
+  hailHazard: {
+    datasetId: 'hailHazard',
+    text: '© MeteoSwiss',
+    licence: 'Opendata OPEN: open use',
+    termsUrl: 'https://opendata.swiss/en/terms-of-use/#terms_open',
+    restrictions: [
+      FSDI_FAIR_USE,
+      'The map of hail zones in Annex G1 of SIA 261/1 (2020) remains the normative one; MeteoSwiss notes the standard is being revised',
+    ],
+    termsVerifiedOn: '2026-12-13',
+  },
+  floodStatistics: {
+    datasetId: 'floodStatistics',
+    text: '© FOEN',
+    licence: 'Opendata OPEN: open use',
+    termsUrl: 'https://opendata.swiss/en/terms-of-use/#terms_open',
+    restrictions: [FSDI_FAIR_USE],
+    termsVerifiedOn: '2026-12-13',
+  },
 } satisfies Record<string, Attribution>;
 
 export type DatasetId = keyof typeof DATASETS;

@@ -32,6 +32,11 @@ export interface EffectiveSourceRecord {
    * value as if no edit were pending.
    */
   notWritten: string[];
+  /**
+   * True when the source record had pending edits that the exporter dropped
+   * because the record's argument list does not scan.
+   */
+  unreadable: boolean;
 }
 
 export function effectiveSourceRecord(
@@ -54,7 +59,7 @@ export function effectiveSourceRecord(
     (name, value) => notWritten.push(`${name} = ${JSON.stringify(value)} is not a number and the slot is REAL-typed`),
   );
   if (result.unreadable) notWritten.push('the record\'s argument list does not scan, so no pending edit can be placed');
-  return { text: result.text, notWritten };
+  return { text: result.text, notWritten, unreadable: result.unreadable };
 }
 
 /**

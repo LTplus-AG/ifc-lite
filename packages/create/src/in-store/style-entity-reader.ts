@@ -37,8 +37,6 @@ function isOverlayScanError(error: unknown): boolean {
   return error instanceof Error && (error as { code?: unknown }).code === 'STEP_OVERLAY_INVALID_ARGS';
 }
 
-const UNREADABLE_SOURCE_RECORD_PREFIX = "the record's argument list does not scan";
-
 // Mirrors serializeNamedAttribute's REAL-slot check: only applies when the
 // effective type declares a REAL-typed Transparency attribute in this schema.
 function isRejectedTransparencyEdit(
@@ -89,11 +87,15 @@ export function createStyleEntityReader(
     if (rendering || transparency || hasPendingSourceEdit) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
-        record = effectiveSourceRecord(view, id,
-          store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength), ref.type, version);
-        if (record.notWritten.some(reason => reason.startsWith(UNREADABLE_SOURCE_RECORD_PREFIX))) {
-          return extractor ? extractor.extractEntity(ref) : null;
-        }
+        const sourceRecord = effectiveSourceRecord(
+          view,
+          id,
+          store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength),
+          ref.type,
+          version,
+        );
+        if (sourceRecord.unreadable) return extractor ? extractor.extractEntity(ref) : null;
+        record = sourceRecord;
       } else {
         try {
           record = effectiveCreatedRecord(view, id, version);

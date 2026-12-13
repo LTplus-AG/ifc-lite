@@ -986,3 +986,34 @@ for (const head of ['#77/**/=', '#77=/**/']) {
     assert.equal(injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }), SAMPLE_STEP);
   });
 }
+
+for (const scheduleIsEdited of [false, true]) {
+  test(`scheduleSourceIds resyncs past an undoubled apostrophe to reserve maxId and ownerHistoryId (#13370 code review 1, edited=${scheduleIsEdited})`, () => {
+    const cases = [
+      {
+        label: 'following records on new lines',
+        body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('it's',$);
+#6=IFCWALL('wall-A-gid',#900,'W',$,$,$,$,$,$);
+#900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+      },
+      {
+        label: 'commented owner head after stray apostrophe',
+        body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('it's',$);
+#6=IFCWALL('wall-A-gid',#900,'W',$,$,$,$,$,$);
+#900 /* id */=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+      },
+      {
+        label: 'following record on same line after semicolon',
+        body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('it's',$);#900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+      },
+    ];
+    for (const { label, body } of cases) {
+      const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
+      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+      assert.match(out, /#901=IFCWORKSCHEDULE\('[^']+',#900,/, label);
+    }
+  });
+}

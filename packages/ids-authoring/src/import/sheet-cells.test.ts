@@ -105,7 +105,7 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
       ['IfcWall', 'Acme_X.E', 'IfcLength', '1'],
     ];
     const gated = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows }, true);
-    expect(requirements(gated).map((r) => ('dataType' in r.facet ? r.facet.dataType?.value : undefined))).toEqual([undefined, undefined, undefined, 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE']);
+    expect(requirements(gated).map((r) => ('dataType' in r.facet && r.facet.dataType?.type === 'simpleValue' ? r.facet.dataType.value : undefined))).toEqual([undefined, undefined, undefined, 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE']);
     expect(gated.notes.map((n) => n.message).filter((m) => m.startsWith('data type'))).toEqual(['free text', 'none', 'IFCNONEXISTENTMEASURE'].map((t) => `data type "${t}" is not a known IFC data type; ignored`));
     expect(await auditErrors(gated)).toEqual([]);
     // Without the tables the IDS measure map decides: prose is no type, a measure it knows reads as xs:double.

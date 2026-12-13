@@ -689,6 +689,10 @@ The SDK and sandbox expose `bim.store.joinWalls(modelId, aExpressId, bExpressId,
 
 `recordCompoundMutation(view, draft => ...)` and `undoRecordedMutationOperations(view, count, revertRaw)` from `@ifc-lite/mutations` provide this shared compound history. Write through the supplied draft; the undo dispatcher handles unrecorded journal entries through `revertRaw`. Each compound is one operation, and a failed inverse publishes no partial undo. Retained inverses contain changed overlay entries and removed journal records, without a copy of each unchanged graph or journal prefix. Both callbacks must be synchronous. The journal and earlier overlay graph are restored together; allocated express IDs remain monotonic.
 
+#### Connecting two elements
+
+`addRelConnectsElementsToStore(editor, dataStore, anchor, { RelatingElement, RelatedElement, Name?, Description? })` writes a plain `IfcRelConnectsElements` between two live `IfcElement`s (a beam fixed to a column, a panel to its frame) and returns its express id. It refuses when any live `IfcRelConnectsElements` or subtype (path elements, realizing elements) already links the pair in either direction, including one authored earlier in the session; delete or edit that relationship instead. `anchor` is a `RelConnectsAnchor` (owner history, optional GUID source); the schema is the store's, and an anchor naming a different one is refused. IFC2X3 needs its mandatory owner history.
+
 #### Type objects and materials
 
 `addElementTypeToStore` writes any `IfcElementType` subtype (`IfcWallType`, `IfcSlabType`, `IfcDoorType`, `IfcWindowType`, ...). Its attribute layout comes from the model's schema: IFC2X3 has no `IfcDoorType`, and IFC4 adds `OperationType`, so the same call writes a valid record in each schema or refuses the class by name. Enumeration values are checked against the schema. `assignTypeInStore` links occurrences through `IfcRelDefinesByType`. It extends the type's existing relationship, and it moves an occurrence off any other type, because an occurrence has one type.

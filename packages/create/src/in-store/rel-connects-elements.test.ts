@@ -1,0 +1,126 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * `addRelConnectsElementsToStore` over a real parsed store, because the
+ * duplicate check reads source relationships through the effective
+ * reverse-reference index, which a synthetic store cannot serve.
+ *
+ * Invariant under test: after the op, at most one live
+ * `IfcRelConnectsElements` (or subtype) links any pair of elements.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { StepExporter } from '@ifc-lite/export';
+import { addRelConnectsElementsToStore } from './rel-connects-elements.js';
+
+type Schema = 'IFC2X3' | 'IFC4';
+
+function model(schema: Schema): string {
+  const tail = (predefined: string) => (schema === 'IFC4' ? `,.${predefined}.` : '');
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('t.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('${schema}'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);
+#2=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,0);
+#3=IFCPERSONANDORGANIZATION(#10,#11,$);
+#4=IFCAPPLICATION(#11,'1','App','App');
+#10=IFCPERSON($,$,'Tester',$,$,$,$,$);
+#11=IFCORGANIZATION($,'Org',$,$,$);
+#5=IFCCARTESIANPOINT((0.,0.,0.));
+#6=IFCAXIS2PLACEMENT3D(#5,$,$);
+#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);
+#9=IFCUNITASSIGNMENT((#91));
+#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#20=IFCLOCALPLACEMENT($,#6);
+#100=IFCCOLUMN('guidA0000000000000000A',$,'Column',$,$,#20,$,$${tail('COLUMN')});
+#101=IFCBEAM('guidB0000000000000000B',$,'Beam',$,$,#20,$,$${tail('BEAM')});
+#102=IFCBEAM('guidC0000000000000000C',$,'Beam 2',$,$,#20,$,$${tail('BEAM')});
+#103=IFCWALL('guidD0000000000000000D',$,'Wall',$,$,#20,$,$${tail('STANDARD')});
+#104=IFCWALL('guidE0000000000000000E',$,'Wall 2',$,$,#20,$,$${tail('STANDARD')});
+#200=IFCRELCONNECTSELEMENTS('0rel000000000000000000',$,'bolted',$,$,#100,#101);
+#201=IFCRELCONNECTSPATHELEMENTS('0rel000000000000000001',$,$,$,$,#103,#104,(),(),.ATSTART.,.ATEND.);
+ENDSEC;
+END-ISO-10303-21;`;
+}
+
+async function setup(schema: Schema = 'IFC4', ownerHistoryId: number | null = null, anchorSchema: Schema | undefined = schema) {
+  const store: IfcDataStore = await new IfcParser().parseColumnar(
+    new TextEncoder().encode(model(schema)).buffer as ArrayBuffer,
+    { disableWorkerScan: true },
+  );
+  const view = new MutablePropertyView(null, 'm1');
+  const editor = new StoreEditor(store, view);
+  const anchor = { ownerHistoryId, schema: anchorSchema };
+  const connect = (relating: number, related: number, Description?: string) =>
+    addRelConnectsElementsToStore(editor, store, anchor, { RelatingElement: relating, RelatedElement: related, Description });
+  const exported = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true }).content);
+  return { editor, connect, exported };
+}
+
+describe('addRelConnectsElementsToStore', () => {
+  it('writes a connection that the next export carries', async () => {
+    const { connect, exported } = await setup();
+    const relId = connect(100, 102, 'welded');
+    expect(exported()).toMatch(new RegExp(`^#${relId}=IFCRELCONNECTSELEMENTS\\('[^']{22}',\\$,\\$,'welded',\\$,#100,#102\\);$`, 'm'));
+  });
+
+  it('refuses a pair the source file already connects, in either direction', async () => {
+    const { connect } = await setup();
+    expect(() => connect(100, 101)).toThrow(/already connected by #200/);
+    expect(() => connect(101, 100)).toThrow(/already connected by #200/);
+  });
+
+  it('refuses a pair joined by a subtype (IfcRelConnectsPathElements)', async () => {
+    const { connect } = await setup();
+    expect(() => connect(104, 103)).toThrow(/already connected by #201/);
+  });
+
+  it('refuses a second connection authored in the same session', async () => {
+    const { connect } = await setup();
+    const first = connect(101, 102);
+    expect(() => connect(102, 101)).toThrow(new RegExp(`already connected by #${first}\\b`));
+  });
+
+  it('allows the pair again once the existing connection is deleted', async () => {
+    const { editor, connect, exported } = await setup();
+    editor.removeEntity(200);
+    const relId = connect(101, 100);
+    const text = exported();
+    expect(text).not.toMatch(/^#200=/m);
+    expect(text).toMatch(new RegExp(`^#${relId}=IFCRELCONNECTSELEMENTS\\(.*#101,#100\\);$`, 'm'));
+  });
+
+  it('refuses self-connections, non-elements and missing ids', async () => {
+    const { connect } = await setup();
+    expect(() => connect(100, 100)).toThrow(/cannot connect to itself/);
+    expect(() => connect(100, 1)).toThrow(/not an IfcElement/);
+    expect(() => connect(100, 9999)).toThrow(/not a live entity/);
+  });
+
+  it('checks duplicates and writes the same seven attributes in IFC2X3', async () => {
+    const { connect, exported } = await setup('IFC2X3', 2);
+    expect(() => connect(100, 101)).toThrow(/already connected/);
+    const relId = connect(100, 102);
+    expect(exported()).toMatch(new RegExp(`^#${relId}=IFCRELCONNECTSELEMENTS\\('[^']{22}',#2,\\$,\\$,\\$,#100,#102\\);$`, 'm'));
+  });
+
+  it('refuses an IFC2X3 connection without the mandatory OwnerHistory', async () => {
+    const { connect } = await setup('IFC2X3');
+    expect(() => connect(100, 102)).toThrow(/OwnerHistory is mandatory/);
+  });
+
+  it('takes the schema from the store when the anchor names none, and refuses a mismatch', async () => {
+    const unnamed = await setup('IFC2X3', null, undefined);
+    expect(() => unnamed.connect(100, 102)).toThrow(/OwnerHistory is mandatory/);
+    const mismatched = await setup('IFC2X3', 2, 'IFC4');
+    expect(() => mismatched.connect(100, 102)).toThrow(/anchor schema IFC4 does not match the IFC2X3 store/);
+  });
+});

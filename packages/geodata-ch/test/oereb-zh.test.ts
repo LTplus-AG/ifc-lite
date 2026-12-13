@@ -108,7 +108,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     const bad = [
       { properties: { typ_gde_abkuerzung: 'X' }, geometry: null },
       null,
-      // Empty or broken polygons cannot contain the point either; they are untested, not misses (#13358 review).
+      // Empty, broken, or flat-through-the-point polygons cannot be decided either; they are untested, not misses (#13358 review).
       { properties: { typ_gde_abkuerzung: 'E' }, geometry: { type: 'Polygon', coordinates: [] } },
       { properties: { typ_gde_abkuerzung: 'M' }, geometry: { type: 'MultiPolygon', coordinates: [] } },
       { properties: { typ_gde_abkuerzung: 'R' }, geometry: { type: 'Polygon', coordinates: [[[X, Y], [X + 1, Y]]] } },
@@ -126,18 +126,18 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   it('keeps a zone whose valid member holds the point even when another member is broken', async () => {
     const mixed = {
       properties: { typ_gde_abkuerzung: 'W4' },
-      geometry: { type: 'MultiPolygon', coordinates: [square(X, Y, 5).coordinates, [[[X + 20, Y], [X + 21, Y]]]] },
+      geometry: { type: 'MultiPolygon', coordinates: [square(X, Y, 5).coordinates, [[[X + 20, Y], [X + 21, NaN], [X + 20, Y + 1]]]] },
     };
     const elsewhere = {
       properties: { typ_gde_abkuerzung: 'Z' },
-      geometry: { type: 'MultiPolygon', coordinates: [square(X + 50, Y, 5).coordinates, [[[X, Y], [X + 1, Y]]]] },
+      geometry: { type: 'MultiPolygon', coordinates: [square(X + 50, Y, 5).coordinates, [[[X - 1, Y - 1], [X + 1, NaN], [X, Y + 1]]]] },
     };
     const m = mockFetch(wfs({ type: 'FeatureCollection', features: [mixed, elsewhere] }));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['W4']);
     // The zone carries only the member that could be read.
     expect(r.zones[0].geometry).toEqual({ type: 'MultiPolygon', coordinates: [square(X, Y, 5).coordinates] });
-    // The other zone misses on its valid member, but its broken one might have held the point.
+    // The other zone misses on its valid member, but its broken (non-finite) one might have held the point.
     expect(r.untestedFeatures.zones).toBe(1);
   });
 

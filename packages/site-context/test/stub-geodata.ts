@@ -144,7 +144,7 @@ export function stubGeodata(opts: StubOptions = {}): Stub {
       calls.push(`features ${layer} ${b.minX},${b.minY},${b.maxX},${b.maxY}`);
       if (opts.featuresFail) throw new Error('stub feature service unavailable');
       const truncated = opts.featuresTruncated === true;
-      const result: FeatureQueryResult = {
+      return {
         features: opts.features ?? [],
         requests: 1,
         networkRequests: 1,
@@ -156,8 +156,7 @@ export function stubGeodata(opts: StubOptions = {}): Stub {
         unverifiedFeatureIds: [],
         crs: 'EPSG:2056',
         attribution: [attributionFor('vector25')],
-      };
-      return result;
+      } satisfies FeatureQueryResult;
     },
   };
 }

@@ -19,7 +19,7 @@ import { buildingsLayer } from './buildings-layer.js';
 import { footprintCentroid, parcelLayer } from './parcel-layer.js';
 import { terrainLayer } from './terrain-layer.js';
 import { vegetationLayer } from './vegetation-layer.js';
-import type { BuildSiteContextOptions, SiteContextDocument, SiteContextLayer, SiteContextLayerKind, SiteContextOriginHeight } from './types.js';
+import type { BuildSiteContextOptions, SiteContextDocument, SiteContextIssue, SiteContextLayer, SiteContextLayerKind, SiteContextOriginHeight } from './types.js';
 
 const KINDS: readonly SiteContextLayerKind[] = ['terrain', 'parcel', 'buildings', 'vegetation'];
 
@@ -85,6 +85,7 @@ export async function buildSiteContext(options: BuildSiteContextOptions): Promis
             : 'no terrain was requested (only buildings), so no terrain height was read; H0 is 0 as a frame offset',
       };
   const h0 = terrainHeight ?? 0;
+  const gridFailed: SiteContextIssue | null = gridError === null ? null : { code: 'terrain-fetch-failed', severity: 'error', message: `elevation grid could not be read: ${gridError}` };
 
   const layers: SiteContextLayer[] = [];
   for (const kind of kinds) {
@@ -98,7 +99,7 @@ export async function buildSiteContext(options: BuildSiteContextOptions): Promis
             kind,
             features: [],
             attribution: [],
-            issues: [{ code: 'terrain-fetch-failed', severity: 'error', message: `elevation grid could not be read: ${gridError}` }],
+            issues: gridFailed ? [gridFailed] : [],
             complete: false,
           };
     } else if (kind === 'parcel') {
@@ -113,15 +114,11 @@ export async function buildSiteContext(options: BuildSiteContextOptions): Promis
         signal,
         onOereb: () => onProgress?.({ stage: 'oereb', message: 'looking up the ÖREB extract' }),
       });
-      if (!grid && gridError) {
-        layer.issues.push({ code: 'terrain-fetch-failed', severity: 'error', message: `elevation grid could not be read: ${gridError}` });
-      }
+      if (gridFailed) layer.issues.push(gridFailed);
     } else if (kind === 'vegetation') {
       onProgress?.({ stage: 'vegetation', message: 'reading hedges and tree rows' });
       layer = await vegetationLayer({ geodata, bbox, grid, h0, signal });
-      if (!grid && gridError) {
-        layer.issues.push({ code: 'terrain-fetch-failed', severity: 'error', message: `elevation grid could not be read: ${gridError}` });
-      }
+      if (gridFailed) layer.issues.push(gridFailed);
     } else {
       onProgress?.({ stage: 'buildings', message: 'reading neighbouring buildings' });
       layer = await buildingsLayer({ centre, radius, subject: options.subject, options: options.buildings, signal });

@@ -16,6 +16,7 @@ import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore, type FederatedModel } from '@/store';
+import type { SiteContextLayerKind } from '@ifc-lite/site-context';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
@@ -35,7 +36,7 @@ const CATEGORY_KEY = {
   parcel: 'siteContext.category.parcel',
   buildings: 'siteContext.category.buildings',
   vegetation: 'siteContext.category.vegetation',
-} as const;
+} as const satisfies Record<SiteContextLayerKind, string>;
 
 /** The model's own building found among the neighbours: hidden at load; show or hide it again. */
 function SubjectNotice({ modelId, subject }: { modelId: string; subject: NonNullable<SiteContextModelInfo['hiddenSubject']> }) {

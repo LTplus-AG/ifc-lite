@@ -9,6 +9,7 @@
  */
 
 import type { Attribution, OerebExtractRef, SwissParcel } from '@ifc-lite/geodata-ch';
+import { errorMessage as message, isAbort, termsIssues } from './layer-issues.js';
 import { buildParcelRibbon, parcelCentre } from './parcel-mesh.js';
 import type { TerrainGrid } from './terrain-mesh.js';
 import type { MapPoint, SiteContextFeature, SiteContextGeodata, SiteContextIssue, SiteContextLayer } from './types.js';
@@ -22,14 +23,6 @@ export interface ParcelLayerInput {
   h0: number;
   signal?: AbortSignal;
   onOereb?: () => void;
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function isAbort(err: unknown, signal?: AbortSignal): boolean {
-  return signal?.aborted === true || (err instanceof Error && err.name === 'AbortError');
 }
 
 /** Ring centroid by area; the vertex mean for a degenerate ring. */
@@ -155,14 +148,6 @@ export async function parcelLayer(input: ParcelLayerInput): Promise<SiteContextL
     }
     features.push(feature);
   }
-  for (const a of attribution) {
-    if (a.termsVerifiedOn === null) {
-      issues.push({
-        code: 'terms-unverified',
-        severity: 'warning',
-        message: `terms of use for "${a.text}" (${a.datasetId}) are not verified: ${a.restrictions.join('; ')}`,
-      });
-    }
-  }
+  issues.push(...termsIssues(attribution));
   return { kind: 'parcel', features, attribution, issues, complete };
 }

@@ -8,22 +8,23 @@
  *
  * VECTOR25 records each hedge or tree row as a line with a length and no
  * width, species or height, so the ribbon width is a display width
- * (`VEGETATION_RIBBON_WIDTH`) and nothing else is inferred. The lines were
- * extracted half-automatically from the 1:25 000 map (data status
- * 1998–2006), which the layer provenance states.
+ * (`RIBBON_WIDTH`) and nothing else is inferred. The lines were extracted
+ * half-automatically from the 1:25 000 map (data status 1998–2006), which
+ * the layer states.
  *
  * Lines are whole features, not clipped to the site: the parts outside the
- * site box have no terrain under them and are left out without an issue.
- * Vertices inside the box over missing terrain are counted as undraped.
+ * site box are left out without an issue. Vertices inside the box over
+ * missing terrain are counted as undraped.
  */
 
-import { VECTOR_LAYERS, type Attribution, type BBox, type Feature } from '@ifc-lite/geodata-ch';
+import { VECTOR_LAYERS, type BBox, type Feature } from '@ifc-lite/geodata-ch';
+import { errorMessage, isAbort, termsIssues } from './layer-issues.js';
+import { DENSIFY_STEP, DRAPE_OFFSET } from './parcel-mesh.js';
 import { sampleTerrain, type TerrainGrid } from './terrain-mesh.js';
 import type { SiteContextFeature, SiteContextGeodata, SiteContextIssue, SiteContextLayer, SiteContextMesh } from './types.js';
 
-export const VEGETATION_RIBBON_WIDTH = 1;
-const DENSIFY_STEP = 1;
-const DRAPE_OFFSET = 0.1;
+/** Display width of a hedge ribbon in metres; VECTOR25 records no width. */
+const RIBBON_WIDTH = 1;
 const DATA_STATUS = '1998-2006';
 
 type Pt = [number, number];
@@ -38,42 +39,47 @@ export interface VegetationLayerInput {
 
 function lines(f: Feature): number[][][] {
   const g = f.geometry;
-  if (!g) return [];
-  if (g.type === 'LineString') return [g.coordinates];
-  if (g.type === 'MultiLineString') return g.coordinates;
+  if (g?.type === 'LineString') return [g.coordinates];
+  if (g?.type === 'MultiLineString') return g.coordinates;
   return [];
-}
-
-function densify(line: number[][], step = DENSIFY_STEP): Pt[] {
-  const out: Pt[] = [];
-  for (let i = 0; i + 1 < line.length; i++) {
-    const [px, py] = line[i];
-    const [qx, qy] = line[i + 1];
-    const n = Math.max(1, Math.ceil(Math.hypot(qx - px, qy - py) / step - 1e-9));
-    for (let k = 0; k < n; k++) out.push([px + ((qx - px) * k) / n, py + ((qy - py) * k) / n]);
-  }
-  if (line.length > 0) out.push([line[line.length - 1][0], line[line.length - 1][1]]);
-  return out;
 }
 
 const inBox = (b: BBox, x: number, y: number) => x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
 
+/**
+ * The polyline densified to at most `DENSIFY_STEP` apart, as runs of
+ * consecutive points. A segment whose box (padded by `pad`) misses `bbox` is
+ * not densified and ends the run, so a long hedge costs only its part near
+ * the site.
+ */
+function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
+  const runs: Pt[][] = [];
+  let run: Pt[] = [];
+  for (let i = 0; i + 1 < line.length; i++) {
+    const [px, py] = line[i];
+    const [qx, qy] = line[i + 1];
+    const near = Math.max(px, qx) >= bbox.minX - pad && Math.min(px, qx) <= bbox.maxX + pad &&
+      Math.max(py, qy) >= bbox.minY - pad && Math.min(py, qy) <= bbox.maxY + pad;
+    if (!near) {
+      if (run.length > 0) runs.push(run);
+      run = [];
+      continue;
+    }
+    const n = Math.max(1, Math.ceil(Math.hypot(qx - px, qy - py) / DENSIFY_STEP - 1e-9));
+    for (let k = run.length > 0 ? 1 : 0; k <= n; k++) run.push([px + ((qx - px) * k) / n, py + ((qy - py) * k) / n]);
+  }
+  if (run.length > 0) runs.push(run);
+  return runs;
+}
+
 /** A ribbon along open polylines; vertices outside `bbox` are skipped, those over missing terrain counted. */
-export function buildLineRibbon(
-  paths: number[][][],
-  grid: TerrainGrid,
-  bbox: BBox,
-  origin: [number, number, number],
-  width = VEGETATION_RIBBON_WIDTH,
-): { mesh: SiteContextMesh | null; undraped: number } {
-  const half = width / 2;
+function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, origin: [number, number, number]) {
+  const half = RIBBON_WIDTH / 2;
   const pos: number[] = [];
   const idx: number[] = [];
   let undraped = 0;
-  for (const path of paths) {
-    const pts = densify(path);
+  for (const pts of paths.flatMap((path) => densifyNear(path, bbox, half))) {
     const n = pts.length;
-    if (n < 2) continue;
     let prev = -1;
     for (let i = 0; i < n; i++) {
       const p = pts[i];
@@ -109,7 +115,8 @@ export function buildLineRibbon(
   const positions = Float32Array.from(pos);
   const normals = new Float32Array(positions.length);
   for (let i = 2; i < normals.length; i += 3) normals[i] = 1;
-  return { mesh: { positions, normals, indices: Uint32Array.from(idx) }, undraped };
+  const mesh: SiteContextMesh = { positions, normals, indices: Uint32Array.from(idx) };
+  return { mesh, undraped };
 }
 
 function lineCentre(paths: number[][][]): Pt {
@@ -117,45 +124,35 @@ function lineCentre(paths: number[][][]): Pt {
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const p of paths.flat()) {
-    minX = Math.min(minX, p[0]);
-    maxX = Math.max(maxX, p[0]);
-    minY = Math.min(minY, p[1]);
-    maxY = Math.max(maxY, p[1]);
+  for (const path of paths) {
+    for (const [x, y] of path) {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
   }
   return [(minX + maxX) / 2, (minY + maxY) / 2];
 }
 
-function terms(attribution: Attribution[]): SiteContextIssue[] {
-  return attribution
-    .filter((a) => a.termsVerifiedOn === null)
-    .map((a) => ({ code: 'terms-unverified', severity: 'warning' as const, message: `terms of use for "${a.text}" (${a.datasetId}) are not verified: ${a.restrictions.join('; ')}` }));
-}
+const failed = (code: string, message: string): SiteContextLayer => ({
+  kind: 'vegetation',
+  features: [],
+  attribution: [],
+  issues: [{ code, severity: 'error', message }],
+  complete: false,
+});
 
 export async function vegetationLayer(input: VegetationLayerInput): Promise<SiteContextLayer> {
   const { geodata, bbox, grid, h0, signal } = input;
   const layer = VECTOR_LAYERS.hedgesAndTrees;
-  if (!geodata.features) {
-    return {
-      kind: 'vegetation',
-      features: [],
-      attribution: [],
-      issues: [{ code: 'vegetation-unavailable', severity: 'error', message: 'the geodata client given to the build has no features() lookup' }],
-      complete: false,
-    };
-  }
+  if (!geodata.features) return failed('vegetation-unavailable', 'the geodata client given to the build has no features() lookup');
   let result;
   try {
     result = await geodata.features(layer, bbox, { signal });
   } catch (err) {
-    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) throw err;
-    return {
-      kind: 'vegetation',
-      features: [],
-      attribution: [],
-      issues: [{ code: 'vegetation-fetch-failed', severity: 'error', message: `hedges and trees could not be read: ${err instanceof Error ? err.message : String(err)}` }],
-      complete: false,
-    };
+    if (isAbort(err, signal)) throw err;
+    return failed('vegetation-fetch-failed', `hedges and trees could not be read: ${errorMessage(err)}`);
   }
   const issues: SiteContextIssue[] = [];
   let complete = true;
@@ -179,8 +176,8 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     const [cx, cy] = lineCentre(paths);
     const origin: [number, number, number] = [Math.round(cx), Math.round(cy), h0];
     const ribbon = grid ? buildLineRibbon(paths, grid, bbox, origin) : null;
-    // A line that only touches the box from outside has nothing to show.
-    if (grid && !ribbon?.mesh && ribbon?.undraped === 0) continue;
+    // A line with no vertex inside the site has nothing to show.
+    if (ribbon && !ribbon.mesh && ribbon.undraped === 0) continue;
     undraped += ribbon?.undraped ?? 0;
     const length = typeof f.properties.length === 'number' ? f.properties.length : null;
     features.push({
@@ -189,7 +186,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
       name: `Hedge or tree row ${f.id}`,
       origin,
       mesh: ribbon?.mesh ?? null,
-      attributes: { sourceLayer: f.layer, featureId: f.id, length, lengthKind: 'whole line as recorded, also outside the site', ribbonWidth: VEGETATION_RIBBON_WIDTH, ribbonWidthKind: 'display width; VECTOR25 records no width' },
+      attributes: { sourceLayer: f.layer, featureId: f.id, length, lengthKind: 'whole line as recorded, also outside the site', ribbonWidth: RIBBON_WIDTH, ribbonWidthKind: 'display width; VECTOR25 records no width' },
       provenance: { dataset: 'vector25', sourceLayer: f.layer, dataStatus: DATA_STATUS },
     });
   }
@@ -202,7 +199,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     complete = false;
   }
   issues.push({ code: 'vegetation-data-status', severity: 'info', message: `VECTOR25 hedges and trees were extracted from the 1:25 000 national map; data status ${DATA_STATUS}` });
-  issues.push(...terms(result.attribution));
+  issues.push(...termsIssues(result.attribution));
   return {
     kind: 'vegetation',
     features,

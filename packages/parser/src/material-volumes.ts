@@ -4,7 +4,7 @@
 
 import { QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { hasCurrentType, hasUnlistedQuantitySets } from './current-type-quantities.js';
+import { hasCurrentType, quantitySetInventoryDiffers } from './current-type-quantities.js';
 import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './type-own-quantity-source.js';
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
 import { readCurrentProjectUnits } from './current-project-units.js';
@@ -145,9 +145,9 @@ export function extractMaterialVolumes(
     const collector = hasSource && definitions.some(def => def.needsWidths) ? widthCollector(units) : undefined;
     const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, metadata, collector?.visit) : null;
     let volume = occurrence ? volumeFrom(occurrence.sets, units) : null;
-    // The occurrence inventory is the saved one; a set the view attaches is not read.
+    // Occurrence reads use the saved inventory. Report both attached and detached sets.
     let refused = (occurrence?.refused ?? false) || (hasSource && metadata !== undefined
-        && hasUnlistedQuantitySets(store, entityId, metadata, store.onDemandQuantityMap?.get(baseId) ?? []));
+        && quantitySetInventoryDiffers(store, entityId, metadata, store.onDemandQuantityMap?.get(baseId) ?? []));
     // Width precedence is per constituent name: a name with any usable
     // occurrence width takes all its slots from the occurrence, and the
     // type supplies only names the occurrence lacks.

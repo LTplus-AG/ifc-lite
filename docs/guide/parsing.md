@@ -947,7 +947,8 @@ and sum to less than one, or if explicit fractions leave nothing for members
 with no fraction. A layer set with any unusable thickness is unresolved.
 If none are usable, its layers receive equal shares.
 
-`complete` is also false while relationships are still loading. The reader reports
+`complete` is also false while relationships are still loading or when the
+view attaches or detaches an occurrence quantity set. The reader reports
 the same gap for a refused type read, a complex width read over its limit,
 or an edited quantity whose unit cannot be converted.
 

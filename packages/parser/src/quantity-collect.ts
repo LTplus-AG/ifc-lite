@@ -267,14 +267,14 @@ export function readQuantitySetRecord(
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
     onComplex?: ComplexVisitor,
-    chargeChildren?: (refs: unknown[]) => void,
+    childRefs?: (refs: unknown[]) => number[],
 ): CollectedQuantitySet | null {
     const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
         const [name, , refs] = group.attributes;
         if (typeof name !== 'string' || !Array.isArray(refs)) return;
-        chargeChildren?.(refs);
+        const children = childRefs ? childRefs(refs) : refs;
         // Stop at direct children even if the model contains cyclic groups.
-        onComplex(name, collectQuantitiesFromRefs(store, extractor, refs, readEntity, resolveCurrentUnit),
+        onComplex(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit),
             { setId: qsetEntity.expressId, name: qsetName, globalId: qsetGlobalId });
     });
     const qsetAttrs = qsetEntity.attributes || [];

@@ -11,7 +11,7 @@ import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type C
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
 import { readQuantitySetRecord, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
-import { appendSetsFromSecondSource, claimingSecondSource, secondSourceGroups, setIdentityKey } from './property-set-merge.js';
+import { appendRelatedQuantitySets, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
 
@@ -96,10 +96,9 @@ export function hasCurrentType(store: IfcDataStore, entityId: number, view: Meta
     }
 }
 
-/** Whether the current view attaches a quantity set to the entity that `listed` (the saved
- * occurrence inventory) lacks, such as one a view-created relationship adds. A refused
- * relationship read counts as unlisted, since the current sets cannot be established. */
-export function hasUnlistedQuantitySets(store: IfcDataStore, entityId: number, view: MetadataReadView, listed: readonly number[]): boolean {
+/** The occurrence reader uses saved ids. A live quantity set on only one side
+ * of the current relationship inventory makes that answer incomplete. */
+export function quantitySetInventoryDiffers(store: IfcDataStore, entityId: number, view: MetadataReadView, listed: readonly number[]): boolean {
     let current: readonly number[];
     try {
         current = inventory(store, view).relationships.definitionsOf(entityId);
@@ -107,9 +106,12 @@ export function hasUnlistedQuantitySets(store: IfcDataStore, entityId: number, v
         if (error instanceof CurrentQuantityRefusal) return true;
         throw error;
     }
-    const known = new Set(listed);
-    return current.some(id => !known.has(id) && !view.isDeleted(id)
-        && effectiveMetadataRecord(store, id, view)?.type.toUpperCase() === 'IFCELEMENTQUANTITY');
+    const saved = new Set(listed);
+    const attached = new Set(current);
+    const isQuantitySet = (id: number) => !view.isDeleted(id)
+        && effectiveMetadataRecord(store, id, view)?.type.toUpperCase() === 'IFCELEMENTQUANTITY';
+    return current.some(id => !saved.has(id) && isQuantitySet(id))
+        || listed.some(id => !attached.has(id) && isQuantitySet(id));
 }
 
 /** Status is unavailable if either the flat or the complex read was refused.
@@ -167,6 +169,18 @@ export function deletedQuantitySets(
         .map(row => row.psetName as string));
 }
 
+// Only native reads have a revision-cached record lookup and tombstones.
+// A missing live child must refuse the visit so the caller can retry flat.
+export function nativeChildRefs(store: IfcDataStore, view: MetadataReadView, refs: unknown[], remaining: number): number[] {
+    const ids = refIds(refs, remaining);
+    for (const id of ids) {
+        if (!view.isDeleted(id) && !effectiveMetadataRecord(store, id, view)) {
+            throw new CurrentQuantityRefusal('Native complex quantity child is unreadable');
+        }
+    }
+    return ids;
+}
+
 /** admitComplex skips complex members instead of refusing them; the public flat read keeps the #7353 refusal. */
 function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView, current: CurrentInventory,
     onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined): CurrentTypeQuantityResult {
@@ -202,10 +216,10 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         quantityReferences += refs.length;
         if (quantityReferences > MAX_QUANTITY_REFERENCES) throw new CurrentQuantityRefusal('Native type quantity references exceed the read limit');
     };
-    // Complex children are not normalized like the set's own list; refuse rather than drop one.
-    const chargeChildren = (refs: unknown[]) => {
-        if (refs.some(ref => typeof ref !== 'number')) throw new CurrentQuantityRefusal('Native complex quantity members are unreadable');
-        charge(refs);
+    const childRefs = (refs: unknown[]) => {
+        const ids = nativeChildRefs(store, view, refs, MAX_QUANTITY_REFERENCES - quantityReferences);
+        charge(ids);
+        return ids;
     };
     const journal = view as QuantityJournalView;
     const rows = journalRows(journal, typeId);
@@ -218,7 +232,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     // A journal-deleted set keeps its native record; its complex groups must not reach the caller.
     const deletedSets = deletedQuantitySets(journal, typeId, rows);
     const keys = new Set<string>();
-    const groups = onComplex && secondSourceGroups(onComplex, keys);
+    const emptyRelated = new Map<string, { name: string; globalId: string; quantities: [] }>();
     const readSets = (ids: number[], visit = onComplex) => ids.flatMap(id => {
         if (view.isDeleted(id)) return [];
         const record = readEntity(id);
@@ -253,7 +267,13 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         attributes[5] = refs;
         const deleted = typeof record.attributes[2] === 'string' && deletedSets.has(record.attributes[2]);
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit,
-            deleted ? undefined : visit, chargeChildren);
+            deleted ? undefined : visit, childRefs);
+        // Keep native identities for the journal check only. A complex-only
+        // definition has no flat rows, but deleting it still edits the relationship source.
+        const [globalId, , name] = attributes;
+        if (!set && !ownSetIds.has(id) && typeof name === 'string' && names.has(name) && typeof globalId === 'string') {
+            emptyRelated.set(setIdentityKey({ name, globalId }), { name, globalId, quantities: [] });
+        }
         if (set) for (const ref of refs) {
             const quantity = readEntity(ref);
             if (!quantity || quantity.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY'
@@ -268,10 +288,12 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const ownQuantities = readSets([...ownSetIds]);
     const quantities = [...ownQuantities];
     for (const set of quantities) keys.add(setIdentityKey(set));
-    appendSetsFromSecondSource(quantities, ownSetIds, keys, relatedDefinitions, claimingSecondSource(groups, readSets));
+    appendRelatedQuantitySets(quantities, ownSetIds, keys, relatedDefinitions, readSets, onComplex);
     if (names.size && journal.getQuantitiesForEntity) {
         const base = quantities.map(set => ({ name: set.name, globalId: set.globalId,
             quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));
+        for (const set of base) emptyRelated.delete(setIdentityKey(set));
+        base.push(...emptyRelated.values());
         const projected = journal.getQuantitiesForEntity(typeId, () => base);
         const ownedKeys = new Set(ownQuantities.map(setIdentityKey));
         for (const set of base) {
@@ -287,7 +309,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         const identified = quantities.filter(set => set.globalId);
         const nativeByGuid = new Map(identified.map(set => [set.globalId, set]));
         if (nativeByGuid.size !== identified.length) throw new CurrentQuantityRefusal('Native quantity definition identities are ambiguous');
-        const updated = projected.filter(set => names.has(set.name)).map(set => {
+        const updated = projected.filter(set => names.has(set.name) && !emptyRelated.has(setIdentityKey(set))).map(set => {
             const native = set.globalId ? nativeByGuid.get(set.globalId) : undefined;
             if (set.globalId && !native) throw new CurrentQuantityRefusal('Current quantity definition identity is unavailable');
             return { name: set.name, globalId: set.globalId, quantities: set.quantities.map(q => {

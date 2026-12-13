@@ -14,7 +14,7 @@
  * resolves sets from more than one source needs the same answer.
  */
 
-import type { ComplexSource, ComplexVisitor } from './quantity-collect.js';
+import type { ComplexVisitor } from './quantity-collect.js';
 
 /**
  * Compose an occurrence's own named sets with those it inherits from its
@@ -201,7 +201,7 @@ export function appendSetsFromSecondSource<T extends { name: string; globalId?: 
     candidateIds: readonly number[],
     extract: (ids: number[]) => T[],
 ): void {
-    const fresh = candidateIds.filter((id) => !firstSourceIds.has(id));
+    const fresh = [...new Set(candidateIds)].filter((id) => !firstSourceIds.has(id));
     if (fresh.length === 0) return;
     const acceptedKeys = new Set<string>();
     for (const set of extract(fresh)) {
@@ -216,40 +216,38 @@ export function appendSetsFromSecondSource<T extends { name: string; globalId?: 
     }
 }
 
-/** Second-source complex groups follow the same identity rule as the flat sets in
- * {@link appendSetsFromSecondSource}: a set whose identity a first-source flat set, or
- * an earlier second-source set, already holds contributes nothing. First-source groups
- * are visited directly; that source is never deduplicated. Call `claim` for each
- * second-source set the flat merge reads, so a flat-only set owns its identity too. */
-export function secondSourceGroups(visit: ComplexVisitor, firstSourceKeys: ReadonlySet<string>): {
-    second: ComplexVisitor; claim: (source: ComplexSource) => void;
-} {
-    const owners = new Map<string, number>();
-    const claim = (source: ComplexSource) => {
-        if (!source.name && !source.globalId) return true;
-        const key = setIdentityKey(source);
-        const owner = owners.get(key);
-        if (owner !== undefined) return owner === source.setId;
-        owners.set(key, source.setId);
-        return true;
-    };
-    return {
-        second: (name, children, source) => {
-            if ((source.name || source.globalId) && firstSourceKeys.has(setIdentityKey(source))) return;
-            if (claim(source)) visit(name, children, source);
-        },
-        claim,
-    };
-}
-
-/** The second-source read for {@link appendSetsFromSecondSource}: each flat set it returns claims its identity. */
-export function claimingSecondSource<T extends { name: string; globalId?: string }>(
-    groups: ReturnType<typeof secondSourceGroups> | undefined,
+/**
+ * Buffer each related definition's groups until the flat merge has chosen
+ * its winners. A complex-only definition supplies widths only if neither
+ * source contributed a flat set with that identity. Replay in source order.
+ */
+export function appendRelatedQuantitySets<T extends { name: string; globalId?: string }>(
+    into: T[],
+    ownIds: ReadonlySet<number>,
+    ownKeys: ReadonlySet<string>,
+    candidateIds: readonly number[],
     read: (ids: number[], visit?: ComplexVisitor) => T[],
-): (ids: number[]) => T[] {
-    return ids => ids.flatMap(id => {
-        const sets = read([id], groups?.second);
-        for (const set of sets) groups?.claim({ setId: id, name: set.name, globalId: set.globalId });
+    visit?: ComplexVisitor,
+): void {
+    if (!visit) return appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, read);
+    const pending: { flat?: T; groups: Parameters<ComplexVisitor>[] }[] = [];
+    appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, ids => ids.flatMap(id => {
+        const groups: Parameters<ComplexVisitor>[] = [];
+        const sets = read([id], (...group) => groups.push(group));
+        if (groups.length) pending.push({ flat: sets[0], groups });
         return sets;
-    });
+    }));
+    if (!pending.length) return;
+    const accepted = new Set(into);
+    const claimed = new Set(into.map(setIdentityKey));
+    for (const { flat, groups } of pending) {
+        if (flat && !accepted.has(flat)) continue;
+        const source = groups[0][2];
+        if (!flat && (source.name || source.globalId)) {
+            const key = setIdentityKey(source);
+            if (claimed.has(key)) continue;
+            claimed.add(key);
+        }
+        for (const group of groups) visit(...group);
+    }
 }

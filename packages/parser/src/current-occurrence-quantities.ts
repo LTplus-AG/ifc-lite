@@ -11,7 +11,8 @@ import {
     readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
-import { deletedQuantitySets, type QuantityJournalView } from './current-type-quantities.js';
+import { CurrentQuantityRefusal } from './current-type-relationships.js';
+import { deletedQuantitySets, nativeChildRefs, type QuantityJournalView } from './current-type-quantities.js';
 
 const MAX_SETS = 256;
 const MAX_MEMBERS = 4_096;
@@ -100,12 +101,17 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
             throw new OccurrenceQuantityReadError('Native occurrence quantity members are unreadable or exceed the read limit');
         }
     };
-    // Complex children are optional width data; refuse rather than drop an unreadable one.
-    const chargeChildren = (refs: unknown[]) => {
-        if (refs.some(ref => typeof ref !== 'number')) throw new OccurrenceQuantityReadError('Native complex quantity members are unreadable');
-        charge(refs);
+    const childRefs = (refs: unknown[]) => {
+        try {
+            const ids = nativeChildRefs(store, view, refs, MAX_MEMBERS - members);
+            charge(ids);
+            return ids;
+        } catch (error) {
+            if (!(error instanceof CurrentQuantityRefusal)) throw error;
+            throw new OccurrenceQuantityReadError(error.message);
+        }
     };
-    return { readEntity, resolveUnit, charge, chargeChildren };
+    return { readEntity, resolveUnit, charge, childRefs };
 }
 
 export function readOccurrenceQuantities(
@@ -125,7 +131,7 @@ export function readOccurrenceQuantities(
         const record = readSet(id);
         if (!record || (native && record.type.toUpperCase() !== 'IFCELEMENTQUANTITY')) continue;
         native?.charge(record.attributes[5]);
-        const set = readQuantitySetRecord(store, extractor, record, native?.readEntity, native?.resolveUnit, onComplex, native?.chargeChildren);
+        const set = readQuantitySetRecord(store, extractor, record, native?.readEntity, native?.resolveUnit, onComplex, native?.childRefs);
         if (set) result.push(set);
     }
     return result;

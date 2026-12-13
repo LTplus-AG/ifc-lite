@@ -365,7 +365,8 @@ ${quantities('#22')}`);
         expect(extractMaterialVolumes({ ...store, relationshipsPending: true }, 10).complete).toBe(false);
     });
 
-    it('drops widths from an occurrence set the journal deletes and refuses unreadable child tokens', async () => {
+    // #13363 PRRT_kwDOQ3UF-87Dc3vW
+    it('reads edited complex child references and refuses malformed tokens', async () => {
         const store = await parse(`${constituents('$', '$')}
 #60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
 #61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
@@ -379,7 +380,10 @@ ${quantities('#60,#61,#64')}
         const widths = (view: MutablePropertyView) => extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.width);
         const tokens = new MutablePropertyView(null, 'm');
         expect(widths(tokens)).toEqual([0.125, 0.375]);
-        tokens.setPositionalAttribute(60, 2, ['#62']);
+        tokens.setPositionalAttribute(60, 2, ['#63']);
+        expect(widths(tokens)).toEqual([0.375, 0.375]);
+        expect(extractMaterialVolumes(store, 10, tokens).complete).toBe(true);
+        tokens.setPositionalAttribute(60, 2, ['#62x']);
         expect(extractMaterialVolumes(store, 10, tokens)).toMatchObject({ elementVolume: 8, complete: false });
         const deleted = viewWithQuantities(store);
         deleted.deleteQuantitySet(10, 'Qto_WallBaseQuantities');
@@ -489,6 +493,23 @@ ${sets}`);
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ complete: false });
     });
 
+    // #13363 PRRT_kwDOQ3UF-87Dc7cN
+    it('reports a saved occurrence quantity set detached by deletion or retargeting', async () => {
+        const store = await parse(`${layers}
+#13=IFCWALL('other',$,'Other',$,$,$,$,$,$);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const view = new MutablePropertyView(null, 'm');
+        const read = () => extractMaterialVolumes(store, 10, view);
+        expect(read()).toMatchObject({ elementVolume: 8, complete: true });
+        view.setPositionalAttribute(21, 4, [13]);
+        expect(read().complete).toBe(false);
+        view.setPositionalAttribute(21, 4, [10]);
+        expect(read().complete).toBe(true);
+        view.deleteEntity(21);
+        expect(read().complete).toBe(false);
+    });
+
     // #13363 review thread PRRT_kwDOQ3UF-87Dc059: an explicitly empty name still pairs its width slots.
     it('pairs widths for explicitly empty constituent names', async () => {
         const store = await parse(`#40=IFCMATERIALCONSTITUENT('',$,#11,$,$);
@@ -542,6 +563,65 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
 #61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`;
+
+    // #13363 PRRT_kwDOQ3UF-87Dc3v4
+    it('refuses missing native children but allows tombstones and keeps NetVolume', async () => {
+        const occurrence = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";
+        for (const body of [occurrence, model]) {
+            const store = await parse(body);
+            const view = new MutablePropertyView(null, 'm');
+            view.deleteEntity(62);
+            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
+            const broken = await parse(body.replace('(#62)', '(#999)'));
+            const result = extractMaterialVolumes(broken, 10, new MutablePropertyView(null, 'm'));
+            expect(result).toMatchObject({ elementVolume: 8, complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+        }
+    });
+
+    // #13363 PRRT_kwDOQ3UF-87Dc3va
+    it('refuses tracked deletion of a relationship-only type set even without flat rows', async () => {
+        for (const refs of ['(#33)', '(#60,#61)']) {
+            const store = await parse(`${model.replace('(#33,#60,#61)', refs)}
+#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#31),#32);`);
+            const view = new MutablePropertyView(null, 'm');
+            view.setQuantityExtractor(id => extractTypeEntityOwnQuantities(store, id, view));
+            view.deleteQuantitySet(31, 'Qto_WallBaseQuantities');
+            expect(view.isQuantitySetDeleted(31, 'Qto_WallBaseQuantities')).toBe(true);
+            // The journal still tracks the deletion after the type drops its direct link.
+            view.setPositionalAttribute(31, 5, null);
+            expect(extractMaterialVolumes(store, 10, view).complete, refs).toBe(false);
+            if (refs === '(#33)') expect(readCurrentTypeQuantities(store, 10, view).reason).toMatch(/Relationship-attached/);
+        }
+    });
+
+    // #13363 PRRT_kwDOQ3UF-87Dc3vr and PRRT_kwDOQ3UF-87Dc7co
+    it('takes the accepted mixed related set over a complex-only duplicate', async () => {
+        const store = await parse(`${model.replace('(#32)', '$').replace('(#33,#60,#61)', '(#61)')}
+#35=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#31),#32);
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60,#61));
+#37=IFCRELDEFINESBYPROPERTIES('b',$,$,$,(#31),#36);`);
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result.elementVolume).toBe(8);
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
+    // #13363 PRRT_kwDOQ3UF-87Dc3vv
+    it('visits one related width once across repeated relationship ids', async () => {
+        const store = await parse(`${model.replace('(#32)', '$').replace('(#33,#60,#61)', '(#33,#60)')}
+#35=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#31),#32);
+#36=IFCRELDEFINESBYPROPERTIES('b',$,$,$,(#31),#32);
+#37=IFCELEMENTQUANTITY('qt2',$,'Other',$,$,(#61,#38));
+#38=IFCQUANTITYCOUNT('Count',$,$,1.,$);
+#39=IFCRELDEFINESBYPROPERTIES('c',$,$,$,(#31),#37);`);
+        // The columnar index deduplicates today, but transported maps can list an id per relationship.
+        store.onDemandQuantityMap?.set(31, [32, 32, 37]);
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
 
     it('reads a refused native type once across occurrences and retries after a revision', async () => {
         const store = await parse(model.replace(',#4,8.', ',#999,8.'));

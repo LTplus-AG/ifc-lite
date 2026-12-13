@@ -8,7 +8,7 @@ import { effectiveMetadataRecord, type MetadataReadView } from './effective-meta
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
-import { appendSetsFromSecondSource, claimingSecondSource, secondSourceGroups, setIdentityKey } from './property-set-merge.js';
+import { appendRelatedQuantitySets, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
 import { resolveUnitByRef } from './project-units.js';
@@ -124,7 +124,6 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     const allQsets: Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> = [];
     const seenQsetKeys = new Set<string>();
     const ownSetIds = new Set<number>();
-    const groups = onComplex && secondSourceGroups(onComplex, seenQsetKeys);
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets
     // live alongside property sets in this IfcPropertySetDefinition list.
@@ -142,8 +141,8 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     // Source 2: onDemandQuantityMap for the type entity (IFC4 IfcRelDefinesByProperties).
     const typeQsetIds = store.onDemandQuantityMap?.get(typeId);
     if (typeQsetIds && typeQsetIds.length > 0) {
-        appendSetsFromSecondSource(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
-            claimingSecondSource(groups, (ids, visit) => extractQsetsFromIds(store, extractor, ids, visit)));
+        appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
+            (ids, visit) => extractQsetsFromIds(store, extractor, ids, visit), onComplex);
     }
 
     const typeName = typeof typeEntity?.attributes[2] === 'string' ? typeEntity.attributes[2] : typeRef.type;

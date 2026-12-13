@@ -1154,3 +1154,42 @@ it('does not reuse a removed source record or unit when natively renamed into a 
   ]);
   expect(sets.find(s => s.name === 'A')?.properties.map(p => p.name)).toEqual(['Status']);
 });
+
+it('retains a single Width matching the view when two removed members are natively named Width under deleteAll and SET (#13362 code review round 16 finding 3)', async () => {
+  const source = fixture.replace('(#4,#6)', '(#6,#9,#11,#4,#10)');
+  const { store, view, write } = await setup(
+    [
+      "#9=IFCPROPERTYSINGLEVALUE('Depth',$,IFCLABEL('d'),$);",
+      "#10=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('e'),$);",
+      "#11=IFCPROPERTYSINGLEVALUE('Mid',$,IFCLABEL('m'),$);",
+    ].join('\n'),
+    source,
+  );
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(4, 'Name', 'OrigWidth');
+  view.setAttribute(9, 'Name', 'Width');
+  view.setAttribute(10, 'Name', 'Width');
+  view.deleteProperty(1, 'A', 'Width');
+  view.setProperty(1, 'A', 'Width', 'fresh');
+
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties);
+  expect(viewA.map(p => ({ name: p.name, value: p.value }))).toEqual([
+    { name: 'Status', value: 'NEW' },
+    { name: 'Width', value: 'fresh' },
+    { name: 'Mid', value: 'm' },
+  ]);
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('fresh'),$)");
+  expect.soft(out.match(/IFCPROPERTYSINGLEVALUE\('Width',/g)).toHaveLength(2);
+
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect(sets.find(s => s.name === 'A')?.properties.map(p => ({ name: p.name, value: p.value }))).toEqual([
+    { name: 'Status', value: 'NEW' },
+    { name: 'Width', value: 'fresh' },
+    { name: 'Mid', value: 'm' },
+  ]);
+  expect(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});

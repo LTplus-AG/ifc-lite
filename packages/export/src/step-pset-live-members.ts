@@ -273,10 +273,11 @@ export function liveSetMembers(
       const extracted = matchedView?.properties ?? (present ? current[at].properties : undefined);
       let extractedById: Map<number, string> | undefined;
       const retainedProperties: Property[] = [];
+      const retainedRemovedNames = new Set<string>();
       members.forEach((member, i) => {
         if (member.removed) {
-          const mut = mutationsByName.get(member.name);
-          if (mut?.operation === 'SET' && memberHiddenByRemoval(mut, member.id, setName, setRemovedIds)) {
+          if (mutationsByName.get(member.name)?.operation === 'SET' && !retainedRemovedNames.has(member.name)) {
+            retainedRemovedNames.add(member.name);
             retainedProperties.push(properties[i]);
           }
           return;

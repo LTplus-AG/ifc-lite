@@ -367,9 +367,27 @@ ${layerSpec}`);
 #47=IFCPRESENTATIONLAYERASSIGNMENT('RepLayer2',$,(#44),$);`);
     setMaterialColorInStore(editor, store, 40, '#abc');
     const reopened = (await open(save())).store;
-    const [newRep] = appearance(reopened, 40).definition[2] as number[];
-    expect(reopened.getEntity(46)!.attributes[2]).toContain(newRep);
-    expect(reopened.getEntity(47)!.attributes[2]).toContain(newRep);
+    const repIds = appearance(reopened, 40).definition[2] as number[];
+    expect(repIds).toHaveLength(2);
+    expect(repIds[0]).not.toBe(repIds[1]);
+    expect(reopened.getEntity(46)!.attributes[2]).toEqual([repIds[0]]);
+    expect(reopened.getEntity(47)!.attributes[2]).toEqual([repIds[1]]);
+    expect(reopened.getEntity(46)!.attributes[2]).not.toContain(42);
+    expect(reopened.getEntity(47)!.attributes[2]).not.toContain(44);
+
+    const sharedRepLayers = await fixture(schema, `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#27),$);
+#46=IFCPRESENTATIONLAYERASSIGNMENT('RepLayer1',$,(#42),$);
+#47=IFCPRESENTATIONLAYERASSIGNMENT('RepLayer2',$,(#42),$);`);
+    setMaterialColorInStore(sharedRepLayers.editor, sharedRepLayers.store, 40, '#abc');
+    const reopenedShared = (await open(sharedRepLayers.save())).store;
+    const sharedRepIds = appearance(reopenedShared, 40).definition[2] as number[];
+    expect(sharedRepIds).toHaveLength(1);
+    expect(reopenedShared.getEntity(46)!.attributes[2]).toEqual(sharedRepIds);
+    expect(reopenedShared.getEntity(47)!.attributes[2]).toEqual(sharedRepIds);
 
     const ifc2x3 = await fixture('IFC2X3', `
 #40=IFCMATERIAL('Mat');
@@ -1070,6 +1088,110 @@ END-ISO-10303-21;`;
     expect(view.getMutationRevision()).toBe(revision);
     expect(view.getPositionalMutationsForEntity(41)).toBeNull();
     expect(view.getPositionalMutationsForEntity(45)).toBeNull();
+  });
+
+  it('#13360 review 4906208174, 4906226985 preserves surface styles across Body and Plan contexts', async () => {
+    const { editor, store, save } = await fixture('IFC4', `
+#8=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Plan','Model',*,*,*,*,#7,$,.PLAN_VIEW.,$);
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#44),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#27),$);
+#44=IFCSTYLEDREPRESENTATION(#8,'Style','Material',(#45));
+#45=IFCSTYLEDITEM($,(#27),$);
+#50=IFCMATERIAL('Other',$,$);
+#51=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#44),#50);`);
+    const first = setMaterialColorInStore(editor, store, 40, '#0f0');
+    const reopened = (await open(save())).store;
+    const mat40 = appearance(reopened, 40);
+    const repIds = mat40.definition[2] as number[];
+    expect(repIds).toHaveLength(2);
+    expect(mat40.reps.map(rep => rep[0])).toEqual([7, 8]);
+    expect(mat40.rgb).toEqual([0, 1, 0]);
+    for (const repId of repIds) {
+      const [itemId] = reopened.getEntity(repId)!.attributes[3] as number[];
+      expect(reopened.getEntity(itemId)!.attributes[1]).toEqual([first.surfaceStyleId]);
+    }
+    const mat50 = appearance(reopened, 50);
+    expect(mat50.definition[2]).toEqual([44]);
+    expect(mat50.rgb).toEqual([1, 0, 0]);
+
+    const second = setMaterialColorInStore(editor, store, 40, '#00f');
+    const reopened2 = (await open(save())).store;
+    const mat40Second = appearance(reopened2, 40);
+    const repIds2 = mat40Second.definition[2] as number[];
+    expect(repIds2).toHaveLength(2);
+    expect(mat40Second.reps.map(rep => rep[0])).toEqual([7, 8]);
+    expect(mat40Second.rgb).toEqual([0, 0, 1]);
+    for (const oldRep of repIds) expect(reopened2.getEntity(oldRep)).toBeNull();
+    for (const repId of repIds2) {
+      const [itemId] = reopened2.getEntity(repId)!.attributes[3] as number[];
+      expect(reopened2.getEntity(itemId)!.attributes[1]).toEqual([second.surfaceStyleId]);
+    }
+    expect(appearance(reopened2, 50).definition[2]).toEqual([44]);
+
+    const deletedContext = await fixture('IFC4', `
+#8=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Plan','Model',*,*,*,*,#7,$,.PLAN_VIEW.,$);
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#44),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#27),$);
+#44=IFCSTYLEDREPRESENTATION(#8,'Style','Material',(#45));
+#45=IFCSTYLEDITEM($,(#27),$);`);
+    deletedContext.editor.removeEntity(8);
+    setMaterialColorInStore(deletedContext.editor, deletedContext.store, 40, '#0f0');
+    const reopenedDeleted = (await open(deletedContext.save())).store;
+    const coalesced = appearance(reopenedDeleted, 40);
+    expect(coalesced.definition[2]).toHaveLength(1);
+    expect(coalesced.reps.map(rep => rep[0])).toEqual([7]);
+    expect(coalesced.rgb).toEqual([0, 1, 0]);
+  });
+
+  it('#13360 review 4906208174, 4906226985 emits one replacement representation per presentation-layer group', async () => {
+    const { editor, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#44),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#27),$);
+#44=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#45));
+#45=IFCSTYLEDITEM($,(#27),$);
+#46=IFCPRESENTATIONLAYERASSIGNMENT('RepLayer1',$,(#42),$);
+#47=IFCPRESENTATIONLAYERASSIGNMENT('RepLayer2',$,(#44),$);
+#48=IFCPRESENTATIONLAYERASSIGNMENT('ItemLayer1',$,(#43),$);
+#49=IFCPRESENTATIONLAYERASSIGNMENT('ItemLayer2',$,(#45),$);`);
+    setMaterialColorInStore(editor, store, 40, '#0f0');
+    const reopened = (await open(save())).store;
+    const mat = appearance(reopened, 40);
+    expect(mat.rgb).toEqual([0, 1, 0]);
+    const [rep1, rep2] = mat.definition[2] as number[];
+    expect(mat.definition[2]).toHaveLength(2);
+    expect(rep1).not.toBe(rep2);
+    const items1 = reopened.getEntity(rep1)!.attributes[3] as number[];
+    const items2 = reopened.getEntity(rep2)!.attributes[3] as number[];
+    expect(items1).toHaveLength(1);
+    expect(items2).toHaveLength(1);
+    expect(reopened.getEntity(46)!.attributes[2]).toEqual([rep1]);
+    expect(reopened.getEntity(47)!.attributes[2]).toEqual([rep2]);
+    expect(reopened.getEntity(48)!.attributes[2]).toEqual(items1);
+    expect(reopened.getEntity(49)!.attributes[2]).toEqual(items2);
+
+    setMaterialColorInStore(editor, store, 40, '#00f');
+    const reopened2 = (await open(save())).store;
+    const mat2 = appearance(reopened2, 40);
+    expect(mat2.rgb).toEqual([0, 0, 1]);
+    const [rep1b, rep2b] = mat2.definition[2] as number[];
+    expect(mat2.definition[2]).toHaveLength(2);
+    expect(rep1b).not.toBe(rep2b);
+    expect(reopened2.getEntity(rep1)).toBeNull();
+    expect(reopened2.getEntity(rep2)).toBeNull();
+    expect(reopened2.getEntity(items1[0])).toBeNull();
+    expect(reopened2.getEntity(items2[0])).toBeNull();
+    const items1b = reopened2.getEntity(rep1b)!.attributes[3] as number[];
+    const items2b = reopened2.getEntity(rep2b)!.attributes[3] as number[];
+    expect(reopened2.getEntity(46)!.attributes[2]).toEqual([rep1b]);
+    expect(reopened2.getEntity(47)!.attributes[2]).toEqual([rep2b]);
+    expect(reopened2.getEntity(48)!.attributes[2]).toEqual(items1b);
+    expect(reopened2.getEntity(49)!.attributes[2]).toEqual(items2b);
   });
 });
 

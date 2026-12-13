@@ -1,11 +1,11 @@
 --- a/packages/create/src/in-store/material-appearance.ts
 +++ b/packages/create/src/in-store/material-appearance.ts
-@@ -89,7 +89,7 @@
-   });
-   const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', items.map(ref)]);
-   representations.unshift(ref(representation.expressId));
+@@ -106,7 +106,7 @@
+     replacementRefs.push(ref(representation.expressId));
+   }
+   representations.unshift(...replacementRefs);
 -  if (existing && replace && false) {
 +  if (existing && replace) {
      editor.setPositionalAttribute(existing.id, 2, representations);
-     for (const id of replacedReps) copied(id, representation.expressId);
      const removedSourceLayerIds = reconcileLayerMembership(
+       editor, layers, detached, copies,

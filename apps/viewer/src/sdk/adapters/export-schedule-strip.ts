@@ -67,7 +67,7 @@ export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<number>();
   const collectStatement = (stmt: StepEntityStatement): void => {
-    if (!stmt.typeUpper) return;
+    if (!stmt.typeUpper || stmt.attrEnd < 0) return;
     const always = ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper);
     if (always) scheduleIds.add(stmt.id);
     // Only these types can be dropped or rewritten in pass 2.
@@ -81,7 +81,7 @@ export function stripScheduleEntities(stepContent: string): string {
       if (!stmt.resynced) continue;
       const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
       if (split === undefined) continue;
-      collectStatement({ ...stmt, end: split.splitEnd });
+      collectStatement({ ...stmt, end: split.prefixEnd, attrEnd: split.prefixAttrEnd });
       for (const trailingStmt of split.trailing) collectStatement(trailingStmt);
     } else {
       collectStatement(stmt);
@@ -99,8 +99,7 @@ export function stripScheduleEntities(stepContent: string): string {
   const edits: Array<{ start: number; end: number; replacement: string }> = [];
   let cursor = 0;
   for (const stmt of statements) {
-    const attrSliceEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
-    const action = classifyScheduleStatement(stmt, stepContent.slice(stmt.attrStart, attrSliceEnd), scheduleIds);
+    const action = classifyScheduleStatement(stmt, stepContent.slice(stmt.attrStart, stmt.attrEnd), scheduleIds);
     if (action === 'drop') {
       let end = stmt.end;
       // Also consume a trailing newline so we don't leave blank lines
@@ -133,12 +132,11 @@ function classifyScheduleStatement(
   scheduleIds: ReadonlySet<number>,
 ): StripAction {
   if (scheduleIds.has(stmt.id)) return 'drop'; // Always-schedule entity itself.
-  const layout = PRUNED_RELATION_LAYOUTS.get(stmt.typeUpper);
-  // An unframed record cannot be rewritten, so it is only kept or dropped whole.
-  if (SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper) || (layout && stmt.attrEnd < 0)) {
+  if (SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper)) {
     // Relationship entity; strip only if it references a schedule id.
     return referencesAnyId(attributesText, scheduleIds) ? 'drop' : 'keep';
   }
+  const layout = PRUNED_RELATION_LAYOUTS.get(stmt.typeUpper);
   return layout ? classifyPrunedRelation(attributesText, scheduleIds, layout) : 'keep';
 }
 
@@ -152,7 +150,7 @@ function findSplitBeforeTrailingRecords(
   text: string,
   start: number,
   end: number,
-): { splitEnd: number; trailing: StepEntityStatement[] } | undefined {
+): { prefixEnd: number; prefixAttrEnd: number; trailing: StepEntityStatement[] } | undefined {
   const span = text.slice(start, end);
   for (let semi = span.indexOf(';'); semi !== -1 && semi + 1 < span.length; semi = span.indexOf(';', semi + 1)) {
     let prev = semi - 1;
@@ -164,10 +162,13 @@ function findSplitBeforeTrailingRecords(
     if (afterSemi < 0 || afterSemi >= span.length || span.charCodeAt(afterSemi) !== 0x23 /* # */) {
       continue;
     }
-    if (stepRecordFrame(span.slice(0, semi + 1)) === null) continue;
+    const frame = stepRecordFrame(span.slice(0, semi + 1));
+    if (frame === null) continue;
     const offset = start + semi + 1;
     const trailing = collectCompleteDeclarations(span.slice(semi + 1), offset);
-    if (trailing !== undefined) return { splitEnd: offset, trailing };
+    if (trailing !== undefined) {
+      return { prefixEnd: offset, prefixAttrEnd: start + frame.close + 1, trailing };
+    }
   }
   return undefined;
 }

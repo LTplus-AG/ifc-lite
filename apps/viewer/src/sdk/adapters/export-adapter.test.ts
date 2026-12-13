@@ -1588,3 +1588,43 @@ test('stripScheduleEntities conservatively keeps unsplit unframed resync spans (
     'clean-split relation whose prefix does not reference #5 survives without wide-span match on swallowed wall',
   );
 });
+
+test('stripScheduleEntities frames clean-split prefixes so pruned relations prune and keeps unsplit relations whole (#13370 code review round 6 finding 4)', () => {
+  const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+
+  const splitAssignsSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    `${framedTask}\n#30=IFCRELASSIGNSTOPRODUCT('a'b'c,',#10,$,$,(#5,#41),$,#11);#2=IFCWALL(',',1);\n#12=IFCWALL`,
+  );
+  const splitAssignsOut = injectScheduleIntoStep(splitAssignsSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!splitAssignsOut.includes('#5=IFCTASK'), 'strips framed task #5');
+  assert.ok(
+    splitAssignsOut.includes("#30=IFCRELASSIGNSTOPRODUCT('a'b'c,',#10,$,$,(#41),$,#11);"),
+    'prunes #5 from clean-split IfcRelAssignsToProduct while preserving #41',
+  );
+  assert.ok(splitAssignsOut.includes("#2=IFCWALL(',',1);"), 'preserves swallowed #2=IFCWALL after pruning #30');
+
+  const splitNestsSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    `${framedTask}\n#31=IFCRELNESTS('a'b'c,',#10,$,$,#40,(#5,#41));#2=IFCWALL(',',1);\n#12=IFCWALL`,
+  );
+  const splitNestsOut = injectScheduleIntoStep(splitNestsSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!splitNestsOut.includes('#5=IFCTASK'), 'strips framed task #5 before nest');
+  assert.ok(
+    splitNestsOut.includes("#31=IFCRELNESTS('a'b'c,',#10,$,$,#40,(#41));"),
+    'prunes #5 from clean-split IfcRelNests while preserving #41',
+  );
+  assert.ok(splitNestsOut.includes("#2=IFCWALL(',',1);"), 'preserves swallowed #2=IFCWALL after pruning #31');
+
+  const unsplitAssignsLine = "#30=IFCRELASSIGNSTOPRODUCT('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,(#5,#41),$,#11);";
+  const unsplitAssignsSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    `${framedTask}\n${unsplitAssignsLine}\n#12=IFCWALL`,
+  );
+  const unsplitAssignsOut = injectScheduleIntoStep(unsplitAssignsSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!unsplitAssignsOut.includes('#5=IFCTASK'), 'strips framed task #5 even when #30 cannot split');
+  assert.ok(
+    unsplitAssignsOut.includes(unsplitAssignsLine),
+    'unsplit IfcRelAssignsToProduct is conservatively kept whole so #41 is never lost',
+  );
+});

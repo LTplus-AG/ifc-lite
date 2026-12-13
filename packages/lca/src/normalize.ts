@@ -61,8 +61,18 @@ const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 's
  * purpose: stripping too much loses precision, too little matches what the
  * material lacks.
  */
-/** Case joins split a word before folding: `XPSBox`, `PerimeterXPSPlatte`, `SwissporEPS`; `Biceps` stays one. */
-const unglued = (text: string) => text.replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(?=\p{Lu}\p{Ll})/gu, '$1 ');
+/**
+ * Case joins split a word before folding: a word of 3+ letters into a capital
+ * (`SwissporEPS`, `BetonBewehrt`, not `TiZn`), and a known abbreviation into
+ * a capitalised word (`XPSBox`, not `XPSplatte`, which glued() reads whole).
+ */
+function unglued(text: string): string {
+  return text.replace(/(?<=\p{L}\p{L}\p{Ll})(?=\p{Lu})/gu, ' ').replace(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, (_, at: number, s: string) => {
+    let from = at;
+    while (from > 0 && /\p{Lu}/u.test(s[from - 1])) from--;
+    return ABBREVIATIONS.has(s.slice(from, at).toLowerCase()) ? ' ' : '';
+  });
+}
 
 export function affirmed(text: string): string {
   return fold(unglued(text)).replace(NEGATION, ' ');
@@ -137,7 +147,7 @@ function headedBy(t: string, w: string): boolean {
 const INFLECTIONS = new Set(['', 'e', 'en', 'n', 's', 'es', 'er', 'ern']);
 
 function read(text: string): Reading {
-  const folded = fold(text);
+  const folded = fold(unglued(text));
   const excluded = new Set<string>();
   const synonyms: string[] = [];
   const swallowed: string[] = [];

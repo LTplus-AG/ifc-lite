@@ -603,6 +603,15 @@ describe('matchMaterials', () => {
     expect(listed('Glaswolle ohne EPS')).toContain('10.908');
     expect(listed('Glaswolle ohne EPS')).not.toContain('10.903');
     expect(tokens('XPSBox SwissporEPS PerimeterXPSPlatte Biceps')).toEqual(['xps', 'box', 'swisspor', 'eps', 'perimeter', 'xps', 'platte', 'biceps']);
+    // A caps run that is no known abbreviation, or one glued to lowercase, stays whole; so does a short word.
+    expect(tokens('XPSplatte EPSdaemmplatte BETONplatte TiZn')).toEqual(['xpsplatte', 'epsdaemmplatte', 'betonplatte', 'tizn']);
+    for (const code of ['10.910', '10.911']) {
+      const plates = { ...glues, materials: [...glues.materials, xps('10.910', 'Daemmung XPSplatte'), xps('10.911', 'Daemmung EPSdaemmplatte')] };
+      expect(lexicalMatch({ name: 'Daemmung ohne XPS ohne EPS' }, plates, 30).map((c) => c.code), code).not.toContain(code);
+    }
+    // The negation reader splits the same way.
+    expect(nameNegations('Daemmung ohne SwissporEPS').excluded).toContain('swisspor');
+    expect(nameNegations('StahlbetonOhneBewehrung').excluded).toContain('bewehrung');
     // Synonym keys and implied words read the same split.
     expect(synonymTokensFor('FassadeEPDM')).toEqual(synonymTokensFor('Fassade EPDM'));
     expect(synonymTokensFor('FassadeEPDM')).not.toEqual([]);

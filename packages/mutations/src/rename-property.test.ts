@@ -1591,7 +1591,15 @@ it('keeps id-less sibling members visible under concrete rename removals while h
     globalId: 'inst2',
     properties: [{ name: 'X', value: 'idless' }],
   });
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('idless');
   expect(view.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+
+  const del1 = view.deleteProperty(1, 'P', 'X');
+  expect(del1).toMatchObject({ type: 'DELETE_PROPERTY', oldValue: 'idless' });
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  undo(view);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('idless');
 
   // 2. Reversed order: id-less inst1 comes before inst2 with X(#10).
   let exposeFirst = false;
@@ -1622,12 +1630,37 @@ it('keeps id-less sibling members visible under concrete rename removals while h
     globalId: 'inst1',
     properties: [{ name: 'X', value: 'idless' }],
   });
+  expect(reversed.getPropertyValue(1, 'P', 'X')).toBe('idless');
+
+  const del2 = reversed.deleteProperty(1, 'P', 'X');
+  expect(del2).toMatchObject({ type: 'DELETE_PROPERTY', oldValue: 'idless' });
+  expect(reversed.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(reversed.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
 
   // 3. Single base set P with an id-less X on the sole claiming instance stays hidden.
   const fromTable = view.getForEntity(1, () => [
     { name: 'P', globalId: '', properties: [{ name: 'X', value: 'from-table', type: PropertyValueType.String }] },
   ]);
   expect(fromTable.filter(s => s.name === 'P')).toEqual([]);
+
+  let soleIdless = false;
+  const sole = new MutablePropertyView(null, 'model');
+  sole.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: '',
+      properties: [
+        soleIdless
+          ? { name: 'X', value: 'from-table', type: PropertyValueType.String }
+          : { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+  sole.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  soleIdless = true;
+  expect(sole.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(sole.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(sole.deleteProperty(1, 'P', 'X')).toBeNull();
 });
 
 it('hides every same-named base member when deleteAll is set (#13362 code review round 12 finding 2)', () => {

@@ -124,7 +124,7 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
   return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
 }
 
-/** True when `mutation` hides `expressId` across every same-named instance (exact `deleteAll` or explicit removed id). */
+/** True when `mutation` hides `expressId` across every same-named instance (exact `deleteAll` or explicit removed id; exact negation of `survivingBaseMember`, paired with `hiddenOnSibling` for id-less DELETEs). */
 export function memberHiddenByRemoval(
   mutation: DeleteIdentity | undefined,
   expressId: number | undefined,
@@ -139,6 +139,27 @@ export function deletePassesThroughMember(mutation: DeleteIdentity | undefined, 
   if (mutation?.operation !== 'DELETE' || mutation.deleteAll || expressId === undefined) return false;
   const ids = removedMemberIds(mutation);
   return ids !== undefined && !ids.includes(expressId);
+}
+
+/** True when a DELETE row leaves a member alive on its claiming instance (another concrete id, or an id-less member while a sibling holds a hidden id). */
+function deleteSurvivesOnInstance(
+  mutation: DeleteIdentity,
+  expressId: number | undefined,
+  hiddenOnSibling: boolean,
+): boolean {
+  return deletePassesThroughMember(mutation, expressId)
+    || (!mutation.deleteAll && expressId === undefined && hiddenOnSibling);
+}
+
+/** First non-predefined set instance carrying a `propName` member hidden by `mutation`. */
+function hiddenOwnerInSets(
+  sets: readonly PropertySet[],
+  propName: string,
+  mutation: DeleteIdentity | undefined,
+): PropertySet | undefined {
+  return sets.find(set => !set.predefined && set.properties.some(
+    p => p.name === propName && memberHiddenByRemoval(mutation, (p as Property & { expressId?: number }).expressId),
+  ));
 }
 
 /** Encode removed native member id(s) as `removedId` (single) or `removedIds` (multiple). */
@@ -170,7 +191,7 @@ export function preservedRenameRemoval(
   return { ...(prior?.renameRemoval && { renameRemoval: prior.renameRemoval }), ...identity };
 }
 
-/** Base member claimed for `propName` that survives foreign `removedId` exclusions, or undefined if hidden/absent. */
+/** Base member claimed for `propName` that survives `mutation` (exact negation of `memberHiddenByRemoval`, paired with `hiddenOnSibling` for id-less DELETEs to match `mutatedMembersForInstance`), or undefined if hidden/absent. */
 export function survivingBaseMember(
   sets: readonly PropertySet[],
   propName: string,
@@ -180,12 +201,15 @@ export function survivingBaseMember(
   const isDelete = mutation?.operation === 'DELETE';
   if (!removed) return isDelete ? undefined : editableMember(sets, propName);
   if (isDelete && mutation.deleteAll) return undefined;
+  const hiddenOwner = isDelete ? hiddenOwnerInSets(sets, propName, mutation) : undefined;
   for (const set of sets) {
     if (set.predefined) continue;
+    const hiddenOnSibling = hiddenOwner !== undefined && hiddenOwner !== set;
     const match = set.properties.find(p => {
       if (p.name !== propName) return false;
       const id = (p as Property & { expressId?: number }).expressId;
-      return id === undefined ? !isDelete : !removed.includes(id);
+      if (memberHiddenByRemoval(mutation, id)) return false;
+      return !isDelete || deleteSurvivesOnInstance(mutation, id, hiddenOnSibling);
     });
     if (match) return match as Property & { expressId?: number };
   }
@@ -284,8 +308,7 @@ export function mutatedMembersForInstance<
       if (mutation.operation === 'DELETE') {
         const hiddenOwner = hiddenOwners?.get(member.name);
         const hiddenOnSibling = hiddenOwner !== undefined && hiddenOwner !== set;
-        if (deletePassesThroughMember(mutation, member.expressId)
-          || (!mutation.deleteAll && member.expressId === undefined && hiddenOnSibling)) {
+        if (deleteSurvivesOnInstance(mutation, member.expressId, hiddenOnSibling)) {
           mutatedMembers.push(passthrough(member));
         }
         continue;

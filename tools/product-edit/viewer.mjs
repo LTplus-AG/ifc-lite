@@ -178,10 +178,20 @@ try {
     console.log('PASS explicit four and Undo to inherited four');
     await count.fill('5');
     await see('SPL80-05');
-    await panel.getByText('Apply', { exact: true }).click();
+    // #13347: a refused Apply must preserve both the dirty scene and the preview.
+    await page.evaluate(() => {
+      window.productStore.setState({ dirtyModels: new Set(window.productStore.getState().models.keys()) });
+    });
+    await apply.click();
+    await see('Save or undo pending viewer edits');
+    assert.equal(await count.inputValue(), '5');
+    assert.ok(await apply.isEnabled());
+    assert.equal(await page.evaluate(() => window.productStore.getState().dirtyModels.size), 1);
+    await page.evaluate(() => window.productStore.setState({ dirtyModels: new Set() }));
+    await apply.click();
     await see('Own value');
     await see('SPL80-05');
-    console.log('applied');
+    console.log('PASS refused Apply kept the same draft for retry');
     const inject = (both) =>
       page.evaluate(async (both) => {
         const api = await import('/src/services/coordination-loader.ts');

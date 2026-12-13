@@ -21,7 +21,7 @@ import { cantonOerebService, type CantonOerebService } from './oereb-cantons.js'
 import { assertLv95Point } from './lv95.js';
 import { isEgrid, parcelByEgrid } from './parcel.js';
 
-export const OEREB_REGISTER_LAYER = 'ch.swisstopo-vd.stand-oerebkataster';
+const OEREB_REGISTER_LAYER = 'ch.swisstopo-vd.stand-oerebkataster';
 
 export type OerebFormat = 'json' | 'xml' | 'pdf' | 'url';
 

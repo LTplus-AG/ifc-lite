@@ -17,7 +17,7 @@ import type { MultiPolygonGeometry, Parcel, PolygonGeometry } from './contracts.
 import type { HttpClient } from './http.js';
 import { assertLv95Point, LV95, polygonArea } from './lv95.js';
 
-export const PARCEL_LAYER = 'ch.kantone.cadastralwebmap-farbe';
+const PARCEL_LAYER = 'ch.kantone.cadastralwebmap-farbe';
 
 /** Swiss EGRID: `CH` followed by 12 digits/letters (eCH-0129). */
 const EGRID_RE = /^CH[0-9A-Z]{12}$/;

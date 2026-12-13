@@ -24,7 +24,7 @@ import { assertLv95BBox, bboxIntersects, LN02, LV95 } from './lv95.js';
 import { stacItems, type StacItem } from './stac.js';
 import { blit, createMosaic, gridShape, mosaicBBox, mosaicExtent, sampleGrid, tileWindow } from './terrain-mosaic.js';
 
-export const SWISSALTI3D_COLLECTION = 'ch.swisstopo.swissalti3d';
+const SWISSALTI3D_COLLECTION = 'ch.swisstopo.swissalti3d';
 export const SWISSALTI3D_VERTICAL_REFERENCE =
   'LN02 (Swiss levelling network 1902, EPSG:5728), as stated on swisstopo\'s swissALTI3D product page ("LV95 LN02")';
 

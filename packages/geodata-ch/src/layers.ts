@@ -18,9 +18,9 @@
 import { attributionFor, type DatasetId } from './attribution.js';
 import type { MapLayerDescriptor, MapServiceDescriptor } from './contracts.js';
 
-export const WMTS_CAPABILITIES_2056 = 'https://wmts.geo.admin.ch/EPSG/2056/1.0.0/WMTSCapabilities.xml';
-export const WMS_BASE = 'https://wms.geo.admin.ch/';
-export const WMS_CAPABILITIES = `${WMS_BASE}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities`;
+const WMTS_CAPABILITIES_2056 = 'https://wmts.geo.admin.ch/EPSG/2056/1.0.0/WMTSCapabilities.xml';
+const WMS_BASE = 'https://wms.geo.admin.ch/';
+const WMS_CAPABILITIES = `${WMS_BASE}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities`;
 
 /** Four of the CRSs every wms.geo.admin.ch layer advertised in the 2026-11-15 capabilities. */
 const WMS_CRS = ['EPSG:2056', 'EPSG:21781', 'EPSG:4326', 'EPSG:3857'];
@@ -81,7 +81,3 @@ export const MAP_LAYERS: readonly MapLayerDescriptor[] = [
   layer('ch.bafu.hydrologie-hochwasserstatistik', 'Flood statistics (gauging stations)', 'hazard', 'floodStatistics',
     png('ch.bafu.hydrologie-hochwasserstatistik', '2056_26')),
 ];
-
-export function mapLayer(id: string): MapLayerDescriptor | undefined {
-  return MAP_LAYERS.find((l) => l.id === id);
-}

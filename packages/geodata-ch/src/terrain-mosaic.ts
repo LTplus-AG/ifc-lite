@@ -71,7 +71,7 @@ export function mosaicBBox(m: Pick<Mosaic, 'g' | 'i0' | 'j0' | 'width' | 'height
 }
 
 /** Global pixel index of a coordinate that must sit on the grid. */
-export function gridIndex(v: number, g: number, what: string): number {
+function gridIndex(v: number, g: number, what: string): number {
   const k = v / g;
   const r = Math.round(k);
   if (Math.abs(k - r) > 1e-6) throw new Error(`${what} ${v} is not a multiple of pixel size ${g}`);
@@ -130,7 +130,7 @@ export function blit(
  * `m.centre` from each pixel's north-west corner. Any contributing `NaN`
  * neighbour yields `NaN`: missing data is reported, never filled.
  */
-export function sampleBilinear(m: Mosaic, x: number, y: number): number {
+function sampleBilinear(m: Mosaic, x: number, y: number): number {
   const fx = (x - m.centre) / m.g - m.i0;
   const fy = (-y - m.centre) / m.g - m.j0;
   const c = Math.floor(fx);

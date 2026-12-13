@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, QuantityType, relationshipTypeName } from '@ifc-lite/data';
+import { edgeSurvives, QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { REL_TYPE_MAP } from './columnar-parser-indexes.js';
 import { hasCurrentType, quantitySetInventoryDiffers } from './current-type-quantities.js';
 import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './type-own-quantity-source.js';
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
@@ -99,8 +100,9 @@ function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedL
         if (targets) targets.push(target); else edited.set(key, [target]);
     };
     for (const relation of overlay.relationships) {
-        // The parser files IfcRelNests under Aggregates (columnar-parser-indexes.ts); match it.
-        const type = relation.relationshipType.toUpperCase() === 'IFCRELNESTS' ? 'IFCRELAGGREGATES' : relation.relationshipType.toUpperCase();
+        // Key by the parser's own mapping, which files IfcRelNests under Aggregates.
+        const type = REL_TYPE_MAP[relation.relationshipType.toUpperCase()];
+        if (type === undefined) continue;
         for (const relating of relation.relating) for (const related of relation.related) {
             add(`${relating}|${type}|forward`, related);
             add(`${related}|${type}|inverse`, relating);
@@ -109,7 +111,7 @@ function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedL
     return { getRelated(id, type, direction) {
         const saved = store.relationships[direction].getEdges(id, type)
             .filter(edge => !isDeleted(edge.target) && edgeSurvives(edge, superseded)).map(edge => edge.target);
-        const current = edited.get(`${id}|${relationshipTypeName(type).toUpperCase()}|${direction}`) ?? [];
+        const current = edited.get(`${id}|${type}|${direction}`) ?? [];
         return saved.concat(current.filter(target => !isDeleted(target)));
     } };
 }

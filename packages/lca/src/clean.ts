@@ -19,20 +19,23 @@ function fold(text: string): string {
 }
 
 /**
- * Case joins split a word before folding: three lowercase letters into a capital
- * (`SwissporEPS`, `BetonBewehrt`, not `TiZn` or `TiZnCu`), and a known abbreviation into
- * a capitalised word (`XPSBox`, not `XPSplatte`, which glued() reads whole). */
-const CAPITAL = /\p{Lu}/u;
+ * Splits a known abbreviation off a case-joined word: `SwissporEPS`, `EcoXPS`,
+ * `XPSBox`, `PerimeterXPSPlatte`. `XPSplatte` stays whole (glued() reads it), and
+ * so does a German compound (`StahlBeton`), whose keys need it whole.
+ */
 function unglued(text: string): string {
-  // NFC first, so a decomposed accent before a capital still counts as a letter.
-  return text.normalize('NFC').replace(/(?<=\p{Ll}{3})(?=\p{Lu})/gu, ' ').replace(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, (_, at: number, s: string) => {
-    let from = at;
-    while (from > 0 && CAPITAL.test(s[from - 1])) from--;
-    return ABBREVIATIONS.has(s.slice(from, at).toLowerCase()) ? ' ' : '';
+  // NFC first, so a decomposed accent before the abbreviation still counts as a letter.
+  return text.normalize('NFC').replace(/\p{Lu}+/gu, (run: string, at: number, s: string) => {
+    const capitalised = LOWER.test(s[at + run.length] ?? '');
+    const abbreviation = capitalised ? run.slice(0, -1) : run;
+    if (!ABBREVIATIONS.has(abbreviation.toLowerCase())) return run;
+    return (at > 0 && LETTER.test(s[at - 1]) ? ' ' : '') + abbreviation + (capitalised ? ` ${run.slice(-1)}` : '');
   });
 }
+const LOWER = /\p{Ll}/u;
+const LETTER = /\p{L}/u;
 
-// Every reader folds after the case split, so they all see the same words.
+// Every reader folds after the abbreviation split, so they all see the same words.
 export const folded = (text: string) => fold(unglued(text));
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];

@@ -342,9 +342,8 @@ describe('matchMaterials', () => {
     // Cleaning and the reader agree on what dangles (/code-review on 35f6382667).
     expect(cleanMaterialName('Wall:Mauer ohne ø:Glaswolle')).toBe('Glaswolle');
     expect(cleanMaterialName('Wall:EPS200ohne:Glaswolle')).toBe('Glaswolle');
-    // Both split case joins the same way (/code-review on c7ff89b9a2).
-    expect(cleanMaterialName('Wall:PutzOhneBeton:Glaswolle')).toBe('Glaswolle');
-    expect(cleanMaterialName('Wall:MauerOhne:Glaswolle')).toBe('Wall:MauerOhne:Glaswolle');
+    // Both split an abbreviation off a case join the same way: `Beton` is negated here (/code-review on 96b9fe0691).
+    expect(cleanMaterialName('Wall:Mauer ohneXPSBeton:Glaswolle')).toBe('Glaswolle');
     // A part ending on a conjunction inside a negation carries it into the next part, so that part is never kept.
     for (const name of ['Wall:Polystyrol sans XPS ni:Glaswolle', 'Wall:Polystyrol ohne XPS noch:Glaswolle', 'Wall:Polystyrol ohne XPS und:Glaswolle']) {
       expect(cleanMaterialName(name), name).not.toBe('Glaswolle');
@@ -600,7 +599,7 @@ describe('matchMaterials', () => {
     // The French name lacks too.
     expect(await assignedTo('Béton avec armature')).toBeUndefined();
     expect(negated('Beton ohne Putz Wood').excluded).toEqual(['putz']);
-    // Glued at either end, from 4 letters past the abbreviation; a case join splits a word first (thread Dj1lp).
+    // Glued at either end, from 4 letters past the abbreviation; a known abbreviation splits off a case-joined word first (thread Dj1lp).
     const xps = (code: string, de: string) => ({ ...material(ds, '10.004'), code, name: { de, fr: de } });
     const glues = { ...ds, materials: [...ds.materials, xps('10.904', 'Polystyrol HartschaumXPS'), xps('10.906', 'Daemmung XPSBox'), xps('10.907', 'Daemmung XPSRoll'), xps('10.908', 'Glaswolle Biceps'), xps('10.909', 'Daemmung PerimeterXPSPlatte'), xps('10.903', 'Glaswolle Doorsteps')] };
     const listed = (name: string) => lexicalMatch({ name }, glues, 30).map((c) => c.code);
@@ -613,13 +612,13 @@ describe('matchMaterials', () => {
     expect(tokens('XPSBox SwissporEPS PerimeterXPSPlatte Biceps')).toEqual(['xps', 'box', 'swisspor', 'eps', 'perimeter', 'xps', 'platte', 'biceps']);
     // A caps run that is no known abbreviation, or one glued to lowercase, stays whole; so does a short word.
     expect(tokens('XPSplatte EPSdaemmplatte BETONplatte TiZn')).toEqual(['xpsplatte', 'epsdaemmplatte', 'betonplatte', 'tizn']);
-    expect(tokens('TiZnCu')).toEqual(['tizncu']);
-    // A split only adds words: the rejoined compound keeps its keys unless negated (/code-review on b5ddcd6a14).
+    expect(tokens('EcoXPS SwissporEPS200')).toEqual(['eco', 'xps', 'swisspor', 'eps']);
+    // Only an abbreviation splits: a case-joined compound stays whole and keeps its keys (/code-review on 96b9fe0691).
+    expect(tokens('StahlBeton HolzFaserplatte TiZnCu')).toEqual(['stahlbeton', 'holzfaserplatte', 'tizncu']);
     expect(nameImplies('StahlBeton')).toContain('armierungsstahl');
     expect(synonymTokensFor('WärmeDämmung')).toEqual(synonymTokensFor('Wärmedämmung'));
     expect(synonymTokensFor('Wa\u0308rmeDa\u0308mmung')).toEqual(synonymTokensFor('Wärmedämmung'));
     expect(nameImplies('Beton ohne StahlBeton')).not.toContain('armierungsstahl');
-    expect(nameAffirms('StahlbetonOhneBewehrung')).not.toContain('armierungsstahl');
     expect(nameNegations('Stahlbeton ohne Bewehrungsstähle').excluded).toContain('armierungsstahl');
     // Decomposed accents split like precomposed ones (/code-review on c7ff89b9a2).
     expect(tokens('Isole\u0301EPS')).toEqual(tokens('Isol\u00e9EPS'));
@@ -628,18 +627,12 @@ describe('matchMaterials', () => {
       const plates = { ...glues, materials: [...glues.materials, xps('10.910', 'Daemmung XPSplatte'), xps('10.911', 'Daemmung EPSdaemmplatte')] };
       expect(lexicalMatch({ name: 'Daemmung ohne XPS ohne EPS' }, plates, 30).map((c) => c.code), code).not.toContain(code);
     }
-    // The negation reader splits the same way.
-    expect(nameNegations('Daemmung ohne SwissporEPS').excluded).toContain('swisspor eps');
-    expect(nameNegations('Daemmung ohne SwissporEPS').swallowed).toEqual([]);
-    // A negated case-joined word is one head and keeps its keys (/code-review on 908f8392f4).
+    // The negation reader splits the same way, as if the name were spaced.
+    expect(nameNegations('Daemmung ohne SwissporEPS')).toEqual(nameNegations('Daemmung ohne Swisspor EPS'));
+    // A negated case-joined compound stays one head and keeps its keys (/code-review on 908f8392f4).
     expect(nameNegations('Holz ohne StahlBeton').excluded).toEqual(expect.arrayContaining(['stahlbeton', 'hochbaubeton']));
     expect(nameNegations('Holz ohne StahlBeton').excluded).not.toContain('stahl');
     expect(nameNegations('Beton ohne WärmeDämmung').excluded).toEqual(expect.arrayContaining(['glaswolle', 'steinwolle']));
-    expect(nameNegations('StahlbetonOhneBewehrung').excluded).toContain('bewehrung');
-    // Synonym keys and implied words read the same split.
-    expect(synonymTokensFor('FassadeEPDM')).toEqual(synonymTokensFor('Fassade EPDM'));
-    expect(synonymTokensFor('FassadeEPDM')).not.toEqual([]);
-    expect(await assignedTo('BetonBewehrt')).toBeUndefined();
   });
 
   it('drops what a negation excludes and leaves an unclear one unresolved (Astra round 2 on #13361)', async () => {

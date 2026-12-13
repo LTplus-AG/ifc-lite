@@ -35,9 +35,11 @@ export function resolveMaterial(
     // Filtering references before decoding would silently renumber the
     // readable members of an incomplete aggregate.
     let unresolved = false;
-    function* memberIds(slots: unknown) {
-        if (!Array.isArray(slots) || !slots.length) {
-            unresolved = true;
+    function* memberIds(slots: unknown, optional = false) {
+        // A missing required aggregate is unreadable. An empty one, or an authored `$` for
+        // an optional one, is a readable empty set, so the assignment stays visible (#3515).
+        if (!Array.isArray(slots)) {
+            if (!(optional && slots === null)) unresolved = true;
             return;
         }
         for (const [index, slot] of slots.entries()) {
@@ -70,7 +72,8 @@ export function resolveMaterial(
             const id = getReference(attrs[slot]);
             if (!id || read(id)?.type.toUpperCase() !== 'IFCMATERIALPROFILESET') { unresolved = true; continue; }
             const set = resolveMaterial(store, read, id, new Set(), originEntityId);
-            if (!set?.profiles || set.unresolved) unresolved = true;
+            // An endpoint without profiles is a gap, as the server counts it.
+            if (!set?.profiles?.length || set.unresolved) unresolved = true;
             for (const profile of set?.profiles ?? []) profiles.push({ ...profile, position, setName: set?.name });
         }
         return { type: 'MaterialProfileSet', profiles, ...(unresolved ? { unresolved: true } : {}) };
@@ -204,7 +207,7 @@ export function resolveMaterial(
             // IfcMaterialConstituentSet: [Name, Description, MaterialConstituents]
             const constituents: MaterialConstituentInfo[] = [];
 
-            for (const [index, constId] of memberIds(direct ? [materialId] : attrs[2])) {
+            for (const [index, constId] of memberIds(direct ? [materialId] : attrs[2], true)) {
                 // @raw-entity-enumeration-ok decode this constituent set's referenced constituent record
                 const constRef = read(constId);
                 if (!constRef || !isMaterialMemberOf(constRef.type.toUpperCase(), 'IFCMATERIALCONSTITUENT')) { unresolved = true; continue; }

@@ -453,6 +453,14 @@ END-ISO-10303-21;`;
     }
   });
 
+  it('adds no Unresolved component row for a readable empty set (#13351)', async () => {
+    for (const set of ["IFCMATERIALCONSTITUENTSET('Parts',$,())", "IFCMATERIALCONSTITUENTSET('Parts',$,$)", 'IFCMATERIALLIST(())']) {
+      const result = executeList(schedule('components'), await wall('', '#13', set));
+      assert.ok(!result.incompleteMaterials, set);
+      assert.equal(result.rows.filter(row => row.values[0] === 'Unresolved').length, 0, set);
+    }
+  });
+
   it('reports a layer set missing its entire member aggregate as incomplete', async () => {
     const result = executeList(schedule(true), await wall('', '#13', "IFCMATERIALLAYERSET($,'Stack',$)"));
     assert.equal(result.incompleteMaterials, true);

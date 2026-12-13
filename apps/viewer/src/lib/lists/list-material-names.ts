@@ -47,6 +47,7 @@ export function componentSets(info: MaterialInfo): ComponentSet[] {
   if (info.type === 'Material' && !info.unresolved) {
     sets.push({ kind: 'Material', members: [{ materialName: name, category: info.category }] });
   }
-  if (!sets.length || info.unresolved) sets.push({ kind: 'Unresolved', name, members: [{}] });
+  // A readable empty set adds no component rows; only an incomplete one is flagged.
+  if (info.unresolved) sets.push({ kind: 'Unresolved', name, members: [{}] });
   return sets;
 }

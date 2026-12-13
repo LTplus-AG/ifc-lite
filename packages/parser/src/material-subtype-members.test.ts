@@ -51,7 +51,7 @@ describe('material set members that are subtypes of the member entity', () => {
         expect(info.layers).toMatchObject([{ materialName: 'Gypsum' }, { materialName: 'Gypsum', sourceIndex: 5 }]);
     });
 
-    it('marks missing or empty member aggregates as unresolved without inventing members', async () => {
+    it('marks a missing required member aggregate unresolved; an empty one or a missing optional one stays a readable empty set (#3515)', async () => {
         for (const slots of ['$', '()']) {
             const store = await parse([...COMMON,
                 `#20=IFCMATERIALLAYERSET(${slots},'Stack',$);`,
@@ -60,11 +60,29 @@ describe('material set members that are subtypes of the member entity', () => {
                 `#23=IFCMATERIALLIST(${slots});`,
                 ...[20, 21, 22, 23].map(id => `#${id + 10}=IFCRELASSOCIATESMATERIAL('0Mat0000000000000000${id}',$,$,$,(#10),#${id});`),
             ]);
-            expect(extractAllMaterialsOnDemand(store, 10)).toMatchObject([
-                { unresolved: true, layers: [] }, { unresolved: true, profiles: [] },
-                { unresolved: true, constituents: [] }, { unresolved: true, materials: [] },
-            ]);
+            const all = extractAllMaterialsOnDemand(store, 10);
+            expect(all).toMatchObject([{ layers: [] }, { profiles: [] }, { constituents: [] }, { materials: [] }]);
+            // Only constituents are OPTIONAL in IFC4; the other three are LIST [1:?].
+            const missing = slots === '$' ? true : undefined;
+            expect(all.map(m => m.unresolved)).toEqual([missing, missing, undefined, missing]);
+            expect(extractMaterialsOnDemand(store, 10) ?? null).toEqual(slots === '$' ? null : expect.objectContaining({ layers: [] }));
         }
+    });
+
+    it('treats only an authored $ as an empty optional aggregate, not junk in the slot (#13351)', async () => {
+        const store = await parse([...COMMON,
+            "#22=IFCMATERIALCONSTITUENTSET('Parts',$,'junk');",
+            "#32=IFCRELASSOCIATESMATERIAL('0Mat000000000000000032',$,$,$,(#10),#22);",
+        ]);
+        expect(extractAllMaterialsOnDemand(store, 10)[0]).toMatchObject({ constituents: [], unresolved: true });
+    });
+
+    it('keeps an empty IfcMaterialList visible as the primary material (#3515)', async () => {
+        const store = await parse([...COMMON,
+            '#23=IFCMATERIALLIST(());',
+            "#33=IFCRELASSOCIATESMATERIAL('0Mat000000000000000033',$,$,$,(#10),#23);",
+        ]);
+        expect(extractMaterialsOnDemand(store, 10)).toEqual({ type: 'MaterialList', materials: [] });
     });
 
     it('IfcMaterialProfileWithOffsets members keep material and name', async () => {
@@ -100,20 +118,22 @@ describe('direct material definitions and profile usage endpoints', () => {
     });
 
     it('keeps both end sets of a taper and terminates on a malformed self-reference', async () => {
-        for (const end of [24, 25]) {
+        for (const end of [24, 25, 26]) {
             const store = await parse([...COMMON,
                 "#20=IFCRECTANGLEPROFILEDEF(.AREA.,'Box',$,1.,0.5);",
                 "#21=IFCMATERIALPROFILE('Main',$,#2,#20,$,$);",
                 "#22=IFCMATERIALPROFILE('End cap',$,#1,#20,$,$);",
                 "#23=IFCMATERIALPROFILESET('Start set',$,(#21),$);",
                 "#24=IFCMATERIALPROFILESET('End set',$,(#22),$);",
+                // An endpoint set with no profiles is a gap, matching the server (#13351).
+                "#26=IFCMATERIALPROFILESET('Empty end',$,(),$);",
                 `#25=IFCMATERIALPROFILESETUSAGETAPERING(#23,5,$,#${end},5);`,
                 "#30=IFCRELASSOCIATESMATERIAL('0Rel000000000000000030',$,$,$,(#11),#25);",
             ]);
             const [info] = extractAllMaterialsOnDemand(store, 11);
             const rows = info.profiles?.map(p => [p.position, p.setName, p.materialName]);
             expect(rows).toEqual([['Start', 'Start set', 'Steel'], ...end === 24 ? [['End', 'End set', 'Gypsum']] : []]);
-            expect(!!info.unresolved).toBe(end === 25);
+            expect(!!info.unresolved).toBe(end !== 24);
         }
     });
 });

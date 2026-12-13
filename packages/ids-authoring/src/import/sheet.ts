@@ -129,10 +129,13 @@ const CARDINALITY: Record<string, RequirementOptionality> = {
   1: 'required', 0: 'optional', nein: 'optional', non: 'optional',
 };
 
-/** A cell that says nothing (`-`, `---`, `...`, `?`, `n/a`, `tbd`): it reads as blank. */
-/** A value cell that marks no value: a dash, `n/a` or `tbd`. Narrower than a placeholder, since `NA` or `?` may be a code. */
-const isNoValue = (cell: string): boolean => /^([-–—]+|n\/a|tbd)$/i.test(cell);
+/**
+ * A value cell that marks no value (`-`, `...`, `_`, `n/a`, `n.a.`, `tbd`, `tbc`). Narrower than a
+ * placeholder: `NA`, `?` or `/` may be a code.
+ */
+const isNoValue = (cell: string): boolean => /^([-–—]+|[.…]+|_+|n\s*\/\s*a|n\.\s*a\.?|tb[dca])$/i.test(cell);
 
+/** A cell that says nothing (`-`, `---`, `...`, `?`, `n/a`, `tbd`): it reads as blank. */
 const isPlaceholder = (cell: string): boolean => /^([\s.\-–—_/?…]+|n\.?\s*[./]?\s*a\.?|tb[dca])$/i.test(cell);
 
 /** A cardinality word (`Required`, `must not`, `0`); marks are read by `markOf`. Hyphens go only between letters, so `-1` stays unrecognised. */
@@ -196,7 +199,9 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
   }
   // A cell may list several values, one per line or separated by semicolons; `-`, `n/a` or `tbd` is no value.
   const listed = g.rows.map((r) => r.cell('value').split(/[;\n]/).map((v) => v.trim()).filter((v) => v !== ''));
-  const blanks = [...new Set(listed.flat().filter(isNoValue))];
+  // One mention per mark, in its first spelling.
+  const seen = new Set<string>();
+  const blanks = listed.flat().filter((v) => isNoValue(v) && !seen.has(v.toLowerCase()) && !!seen.add(v.toLowerCase()));
   if (blanks.length > 0) notes.push({ ref, message: `${blanks.map((v) => `"${v}"`).join(', ')} read as no value` });
   const cells = listed.map((c) => c.filter((v) => !isNoValue(v)));
   const inferred = base === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), numeric, cells.some((c) => c.length > 1));
@@ -339,10 +344,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     if (mark) seen[mark] = true;
     else if (card && !isPlaceholder(card)) seen.word = true;
     if (mark === 'cross') firstCross ??= n;
-    // IDS names match case-sensitively, so `Code` and `code` are two requirements. A material or
-    // classification ignores the property columns, so they do not split it.
-    const named = facet === 'property' || facet === 'attribute';
-    const gkey = JSON.stringify(named ? [facet, pset, name, system] : [facet, system]);
+    // IDS names match case-sensitively, so `Code` and `code` are two requirements.
+    const gkey = JSON.stringify([facet, pset, name, system]);
     const group = spec.groups.get(gkey) ?? { facet, pset, name, system, rows: [] };
     group.rows.push({ n, cell });
     spec.groups.set(gkey, group);

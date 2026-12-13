@@ -346,7 +346,7 @@ describe('sheet layout', () => {
     expect(binary.notes).toEqual([]);
   });
 
-  it('leaves out what a dropped value would widen; placeholders are no value; names match by case', () => {
+  it('leaves out what a dropped value would widen; no-value marks are noted; names match by case', () => {
     const out = ok({
       headers: ['Entity', 'Facet', 'PropertySet', 'Property', 'DataType', 'Value', 'Required'],
       rows: [
@@ -379,20 +379,31 @@ describe('sheet layout', () => {
       'material',
     ]);
     expect(facets[0]).toMatchObject({ value: { type: 'enumeration', values: ['EI30', 'EI60'] } });
-    // `NA` may be a code, so it stays a value; material rows that differ only in the ignored columns merge.
+    // `NA` and `?` may be codes, so they stay values; `TBC`, `...` and `N/A` mark none, noted once per mark.
     const codes = ok({
       headers: ['Entity', 'Facet', 'Property', 'System', 'Value'],
       rows: [
         ['IfcWall', 'classification', '', 'Uniclass', 'NA'],
+        ['IfcWall', 'classification', '', 'Local', '?'],
+        ['IfcWall', 'property', 'Pset_X.Note', '', 'TBC;...;N/A;n/a'],
+        // Material rows naming different things stay two requirements.
         ['IfcWall', 'material', 'Concrete', '', 'C30'],
-        ['IfcWall', 'material', 'concrete', '', 'C30'],
+        ['IfcWall', 'material', 'Steel', '', 'S355'],
       ],
     });
     expect(reqs(codes).map((r) => r.facet)).toMatchObject([
       { type: 'classification', value: { type: 'simpleValue', value: 'NA' } },
+      { type: 'classification', value: { type: 'simpleValue', value: '?' } },
+      { type: 'property', baseName: { value: 'Note' } },
       { type: 'material', value: { type: 'simpleValue', value: 'C30' } },
+      { type: 'material', value: { type: 'simpleValue', value: 'S355' } },
     ]);
-    expect(codes.notes).toEqual([{ ref: 'row 3', message: 'a material names no property; the property columns are ignored' }]);
+    expect(reqs(codes)[2].facet).not.toHaveProperty('value');
+    expect(codes.notes).toEqual([
+      { ref: 'row 4', message: '"TBC", "...", "N/A" read as no value' },
+      { ref: 'row 5', message: 'a material names no property; the property columns are ignored' },
+      { ref: 'row 6', message: 'a material names no property; the property columns are ignored' },
+    ]);
   });
 
   it('lists numbers listed in one cell, and reads a decimal comma for a numeric type', () => {

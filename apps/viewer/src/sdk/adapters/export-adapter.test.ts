@@ -2302,3 +2302,40 @@ test('stripScheduleEntities refuses resynced spans containing any comment marker
     'resynced span with stray */ closer refuses when schedule entities exist',
   );
 });
+
+test('stripScheduleEntities gates resynced comment refusals on schedule entities or schedule heads (#13370 code review round 10 finding 3)', () => {
+  const wallPathLine = "#2=IFCWALL('Owner's wall,',#10,'C:/*tmp');#3=ÄWALL(',',1);";
+  const swallowPathLine = "#2=IFCWALL('Owner's wall,');#3=ÄWALL(',C:/*tmp',1);";
+  const closerPathLine = "#2=IFCWALL('Owner's wall,',#10,'a*/b');#3=ÄWALL(',',1);";
+
+  for (const [label, line] of [
+    ['path opener after apostrophe', wallPathLine],
+    ['unsplit swallow with path opener', swallowPathLine],
+    ['closer marker after apostrophe', closerPathLine],
+  ] as const) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
+    const generatedOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(generatedOut.includes(line), `${label}: schedule-free model exports with generated schedule`);
+    assert.match(generatedOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `${label}: emits generated schedule`);
+
+    const clearedOut = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+    assert.equal(clearedOut, source, `${label}: cleared edited export returns schedule-free model untouched`);
+  }
+
+  // Negative controls: when something schedule-related is at stake, resynced spans with comment markers refuse.
+  const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const withScheduleSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${wallPathLine}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(withScheduleSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('2', 'IFCWALL'),
+    'same #2 line with framed IFCTASK in file refuses',
+  );
+
+  const wallWithAlwaysHead = "#2=IFCWALL('Owner's wall,C:/*tmp',#10,$);#6=IFCTASK(',',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);#3=ÄWALL(',',1);";
+  const withAlwaysHeadSource = SAMPLE_STEP.replace('#12=IFCWALL', `${wallWithAlwaysHead}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(withAlwaysHeadSource, null, STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('2', 'IFCWALL'),
+    'resynced span with comment marker and swallowed always-schedule head refuses even with no other schedule entities',
+  );
+});

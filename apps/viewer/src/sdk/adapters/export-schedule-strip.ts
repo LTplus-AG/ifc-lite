@@ -15,7 +15,6 @@ import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly, skipStepTrivia, stepRecordFrame } from '@ifc-lite/export';
 import {
   hasRecordHeadOfType,
-  hasUnclosedBlockComment,
   isStepSpaceCode,
   normalizeExpressIdKey,
   scheduleSourceIds,
@@ -44,12 +43,14 @@ export { scheduleSourceIds };
  * serializer re-emits the task side of IfcRelAssignsToProduct (task
  * outputs, #6749), so leaving it would point at a deleted IfcTask.
  *
- * When a resynced span cannot be cleanly split, it is kept untouched only when
- * its raw text is provably schedule-free: no always-schedule head (anywhere in
- * the span), no `#id` reference to a collected schedule id, and no unclosed
- * block comment. Otherwise `stripScheduleEntities` refuses with an Error instead
- * of guessing (keeping it leaves stale relations or duplicate GlobalIds, while
- * dropping it could delete swallowed non-schedule records).
+ * When a resynced span contains block-comment markers anywhere in its raw
+ * text (including any trailing records a split would emit), or cannot be cleanly
+ * split, it is refused whenever something schedule-related is at stake:
+ * always if it has an always-schedule head anywhere in the span, and when
+ * `scheduleIds` is non-empty, if it has block-comment markers or references a
+ * collected schedule id. Otherwise `stripScheduleEntities` leaves it untouched
+ * (keeping a schedule-at-stake ambiguity leaves stale relations or duplicate
+ * GlobalIds, while dropping it could delete swallowed non-schedule records).
  */
 const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASK',
@@ -104,9 +105,9 @@ function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
 
 /**
  * Strip all schedule entities and schedule-only relations from STEP text,
- * refusing any unsplittable resynced span whose raw text contains an
- * always-schedule record head, an unclosed block comment, or a reference to
- * a collected schedule id rather than guessing.
+ * refusing any resynced span with an always-schedule head anywhere in its raw
+ * text or (when `scheduleIds` is non-empty) any unsplit or comment-marked
+ * resynced span that cannot be proven free of schedule references.
  */
 export function stripScheduleEntities(stepContent: string): string {
   // Keep complete entity statements for the second pass. A complex or
@@ -143,11 +144,7 @@ export function stripScheduleEntities(stepContent: string): string {
   }
 
   for (const { stmt, raw } of unsplitSpans) {
-    if (
-      ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper) ||
-      hasRecordHeadOfType(raw, ALWAYS_SCHEDULE_TYPES) ||
-      hasUnclosedBlockComment(raw)
-    ) {
+    if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper) || hasRecordHeadOfType(raw, ALWAYS_SCHEDULE_TYPES)) {
       throwUnsplitRefusal(stmt);
     }
   }

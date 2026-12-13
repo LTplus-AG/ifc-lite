@@ -198,17 +198,6 @@ function resyncHeadAfterTrivia(text: string, from: number, lastCloser: number): 
   return q >= 0 && matchesResyncHead(text, q, lastCloser) ? q : -1;
 }
 
-/** True when a block comment opened inside `raw` is not closed within `raw`. */
-export function hasUnclosedBlockComment(raw: string): boolean {
-  let i = raw.indexOf('/*');
-  while (i !== -1) {
-    const close = raw.indexOf('*/', i + 2);
-    if (close === -1) return true;
-    i = raw.indexOf('/*', close + 2);
-  }
-  return false;
-}
-
 function isAsciiIdentCode(code: number): boolean {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
     || isDigitCode(code) || code === 0x5f /* _ */;

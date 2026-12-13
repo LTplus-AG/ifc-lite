@@ -35,8 +35,6 @@
 # control flow with the declaration hunt) split out to scanner_record_end.rs
 # (113 lines, under budget, no row) so the quadratic-recovery fix and its
 # doc had room; 422 -> 361, under 400, so the exemption goes.
-# +3: Arc<Vec<AttributeValue>> so DecodedEntity clone is a refcount bump not a deep attribute-tree clone (perf/decode-churn).
-    553 rust/core/src/schema_gen.rs
 # schema_helpers.rs row removed: the merged upstream #1969 split its tests into
 # schema_helpers_tests.rs, dropping the file to 305 lines (under the 400 budget),
 # same as the tree main converged on independently.

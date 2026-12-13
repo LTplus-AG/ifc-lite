@@ -950,7 +950,8 @@ If none are usable, its layers receive equal shares.
 `complete` is also false while relationships are still loading or when the
 view attaches or detaches an occurrence quantity set. The reader reports
 the same gap for a refused type read, a complex width read over its limit,
-or an edited quantity whose unit cannot be converted.
+an edited quantity whose unit cannot be converted, or an unresolved
+explicit unit on a volume candidate or a required constituent width.
 
 A material-only view may combine edited materials with source quantities,
 so `complete` is false. Server-parsed stores without source bytes provide

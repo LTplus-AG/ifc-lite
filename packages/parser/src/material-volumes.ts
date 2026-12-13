@@ -156,13 +156,14 @@ function siValue(quantity: CollectedQuantity, units: ProjectUnits | null): numbe
     return scale > 0 && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null) {
+function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null, refuse: () => void) {
     for (const volumeSource of ['NetVolume', 'GrossVolume'] as const) {
         for (const set of sets) {
             for (const quantity of set.quantities) {
                 if (quantity.type !== QuantityType.Volume || quantity.name !== volumeSource) continue;
                 const elementVolume = siValue(quantity, units);
                 if (elementVolume !== undefined) return { elementVolume, volumeSource };
+                if (quantity.explicitUnitUnresolved) refuse();
             }
         }
     }
@@ -172,14 +173,16 @@ function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null) {
 
 function widthCollector(units: ProjectUnits | null) {
     const widths = new Map<string, (number | undefined)[]>();
+    const refusedNames = new Set<string>();
     const visit = (name: string, children: CollectedQuantity[]) => {
         const key = memberKey(name);
         const width = children.find(q => q.type === QuantityType.Length && memberKey(q.name) === 'width' && !missingMeasurements.has(q));
+        if (width?.explicitUnitUnresolved) refusedNames.add(key);
         const matches = widths.get(key) ?? [];
         matches.push(width && siValue(width, units));
         widths.set(key, matches);
     };
-    return { widths, visit };
+    return { widths, visit, refusedNames };
 }
 
 const hasWidth = (slots?: readonly (number | undefined)[]) => !!slots?.some(value => value !== undefined);
@@ -206,10 +209,11 @@ export function extractMaterialVolumes(
     });
     const collector = hasSource && definitions.some(def => def.needsWidths) ? widthCollector(units) : undefined;
     const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, metadata, collector?.visit) : null;
-    let volume = occurrence ? volumeFrom(occurrence.sets, units) : null;
     // Occurrence reads use the saved inventory. Report both attached and detached sets.
     let refused = unitsRefused || (occurrence?.refused ?? false) || (hasSource && metadata !== undefined
         && quantitySetInventoryDiffers(store, [entityId, baseId], metadata, occurrence?.ids ?? []));
+    const refuse = () => { refused = true; };
+    let volume = occurrence ? volumeFrom(occurrence.sets, units, refuse) : null;
     // Width precedence is per constituent name: a name with any usable
     // occurrence width takes all its slots from the occurrence, and the
     // type supplies only names the occurrence lacks.
@@ -226,15 +230,19 @@ export function extractMaterialVolumes(
             type = readTypeQuantitiesForElement(store, baseId, metadata, visit, cache.typeQuantities);
         }
         refused ||= type.refused;
-        volume ??= volumeFrom(type.quantities?.quantities ?? [], units);
+        volume ??= volumeFrom(type.quantities?.quantities ?? [], units, refuse);
         // Discard unmatched occurrence slots before pairing duplicate names from the type.
         if (collector && inherited) for (const [key, slots] of inherited.widths) {
-            if (!hasWidth(collector.widths.get(key))) collector.widths.set(key, slots);
+            if (hasWidth(collector.widths.get(key))) continue;
+            collector.widths.set(key, slots);
+            if (inherited.refusedNames.has(key)) collector.refusedNames.add(key);
         }
     }
     const elementVolume = volume?.elementVolume ?? null;
     const lengthScale = units?.unitForMeasure('IfcLengthMeasure')?.siScale;
     const associations = definitions.map((definition, index): MaterialVolumeAssociation => {
+        if (collector?.refusedNames.size && definition.needsWidths && definition.members.some(member =>
+            member.fraction === undefined && member.memberName !== undefined && collector.refusedNames.has(memberKey(member.memberName)))) refuse();
         const { members, unresolved } = weightMaterialMembers(definition, lengthScale, collector?.widths);
         const shares = members.map(member => ({
             ...member, volume: elementVolume === null ? null : elementVolume * member.fraction,

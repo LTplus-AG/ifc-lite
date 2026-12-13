@@ -244,7 +244,7 @@ ${quantities('#22')}`), 10);
         const store = await parse(`${layers}
 #22=IFCQUANTITYVOLUME('NetVolume',$,#5,5.,$);
 ${quantities('#22')}`);
-        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: null, volumeSource: null, complete: true });
+        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
         const server = extractMaterialVolumes({ ...store, source: EMPTY_SOURCE_BYTES }, 10);
         expect(server).toMatchObject({ complete: false, associations: [{ definitionId: 35, unresolved: true, shares: [] }] });
         const cycle = await parse(`#31=IFCMATERIALLAYERSETUSAGE(#31,.AXIS2.,.POSITIVE.,0.,$);
@@ -660,6 +660,17 @@ ${quantities('#22,#23')}`);
 
     // #13363 review regressions
     const occurrenceModel = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";
+
+    it.each(['Width', 'NetVolume'])('#13363 reports an unreadable explicit %s unit', async name => {
+        const broken = name === 'Width' ? occurrenceModel.replace('#5,0.375', '#999,0.375')
+            : occurrenceModel.replace('#4,8.', '#999,8.');
+        const store = await parse(broken);
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result).toMatchObject({ complete: false, elementVolume: name === 'Width' ? 8 : null });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual(name === 'Width' ? [4, 4] : [null, null]);
+        }
+    });
 
     it('#13363 reports refused project widths on fresh and cached reads', async () => {
         const store = await parse(occurrenceModel);

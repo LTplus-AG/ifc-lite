@@ -50,6 +50,12 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     ]);
     expect(out.notes).toContainEqual({ ref: 'row 2', message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' });
     expect(requirements(out)[2]).toMatchObject({ facet: { uri: 'https://example.org/required' }, instructions: 'Required note' });
+    // A value problem in an optional row before the required one is cited at that row, the part's first.
+    const cited = imported({
+      headers: ['Entity', 'Property', 'DataType', 'Value', 'Required'],
+      rows: [['IfcWall', 'Acme_X.P', 'IfcLengthMeasure', 'abc', 'optional'], ['IfcWall', 'Acme_X.P', 'IfcLengthMeasure', '5', 'required'], ['IfcWall', 'Acme_X.Q', '', 'x', 'required']],
+    });
+    expect(cited.notes).toContainEqual({ ref: 'row 2', message: 'left out: "abc" is not a number, as the data type needs' });
   });
 
   it('keeps only URIs xs:anyURI and the gate accept, with a safe scheme', async () => {
@@ -75,7 +81,7 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     ];
     const gated = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows }, true);
     expect(requirements(gated).map((r) => ('dataType' in r.facet ? r.facet.dataType?.value : undefined))).toEqual([undefined, undefined, undefined, 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE']);
-    expect(gated.notes.map((n) => n.message).filter((m) => m.startsWith('data type'))).toEqual(['free text', 'none', 'IFCNONEXISTENTMEASURE'].map((t) => `data type "${t}" is not an IFC type of IFC4; ignored`));
+    expect(gated.notes.map((n) => n.message).filter((m) => m.startsWith('data type'))).toEqual(['free text', 'none', 'IFCNONEXISTENTMEASURE'].map((t) => `data type "${t}" is not a known IFC data type; ignored`));
     expect(await auditErrors(gated)).toEqual([]);
     // Without the tables the IDS measure map decides: prose is no type, a measure it knows reads as xs:double.
     const plain = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows: [rows[0], ['IfcWall', 'Acme_X.P', 'IfcPressureMeasure', '100'], ['IfcWall', 'Acme_X.P', 'IfcPressureMeasure', '200']] });
@@ -86,7 +92,11 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     expect(requirements(plain)[0].facet).not.toHaveProperty('dataType');
     // IFC2X3 has no IfcTime: it is noted, not turned into IfcTimeMeasure (a number), and the times stay values.
     const time = imported({ headers: ['Entity', 'Property', 'DataType', 'Value', 'IFC Version'], rows: [['IfcWall', 'Acme_X.Start', 'IfcTime', '08:00:00;12:00:00', 'IFC2X3']] }, true);
-    expect(time.notes).toContainEqual({ ref: 'row 2', message: 'data type "IfcTime" is not an IFC type of IFC2X3; ignored' });
+    expect(time.notes).toContainEqual({ ref: 'row 2', message: 'data type "IfcTime" is not in IFC2X3; ignored' });
+    // The IDS-Light word for it reads the same.
+    const word = imported({ headers: ['Entity', 'Property', 'DataType', 'Value', 'IFC Version'], rows: [['IfcWall', 'Acme_X.Start', 'Time', '08:00:00', 'IFC2X3']] }, true);
+    expect(word.notes).toContainEqual({ ref: 'row 2', message: 'data type "Time" is not in IFC2X3; ignored' });
+    expect(requirements(word)[0].facet).not.toHaveProperty('dataType');
     expect(requirements(time)[0].facet).toMatchObject({ value: { type: 'enumeration', values: ['08:00:00', '12:00:00'] } });
   });
 

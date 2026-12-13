@@ -49,19 +49,21 @@ const IFC_TYPE_NAME = /^IFC[A-Z]+$/;
  * Without the tables the IDS measure map decides, approximately: `Label` is `IFCLABEL` and `free text` no type,
  * but any `Ifc…Measure` passes and types the map lacks do not.
  */
-function dataTypeName(raw: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): string | undefined {
-  const word = lookup(IFC_TYPE, raw.toLowerCase().replace(/\s+/g, ''));
-  if (word) return word;
-  const upper = raw.toUpperCase().replace(/\s+/g, '');
+function dataTypeName(raw: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): { name?: string; elsewhere?: true } {
   const known = (t: string): boolean => (gate ? versions.some((v) => gate.tables[v].dataTypes.has(t)) : IFC_TYPE_NAME.test(t) && ifcMeasureToXsdTypes(t, versions[0]).length > 0);
+  // A type some other schema has (`IfcTime`, or the word `Time`, under IFC2X3) is not rewritten: it is noted and ignored.
+  const elsewhere = (t: string): { elsewhere?: true } => (gate && Object.values(gate.tables).some((x) => x.dataTypes.has(t)) ? { elsewhere: true } : {});
+  const word = lookup(IFC_TYPE, raw.toLowerCase().replace(/\s+/g, ''));
+  if (word) return !gate || known(word) ? { name: word } : elsewhere(word);
+  const upper = raw.toUpperCase().replace(/\s+/g, '');
   if (upper.startsWith('IFC')) {
-    if (known(upper)) return upper;
-    // Where its version lacks it, `IfcTime` is not rewritten: it is noted and ignored.
-    const elsewhere = gate && Object.values(gate.tables).some((t) => t.dataTypes.has(upper));
-    return gate && !elsewhere && known(`${upper}MEASURE`) ? `${upper}MEASURE` : undefined;
+    if (known(upper)) return { name: upper };
+    const other = elsewhere(upper);
+    return !other.elsewhere && gate && known(`${upper}MEASURE`) ? { name: `${upper}MEASURE` } : other;
   }
   // `MEASURE` is added only where the tables know the result: the measure map takes any name ending in it.
-  return [`IFC${upper}`, ...(gate ? [`IFC${upper}MEASURE`] : [])].find(known);
+  const name = [`IFC${upper}`, ...(gate ? [`IFC${upper}MEASURE`] : [])].find(known);
+  return name ? { name } : elsewhere(`IFC${upper}`);
 }
 
 const ENTITY_ALIAS: Record<string, string> = { ROOM: 'IFCSPACE', STOREY: 'IFCBUILDINGSTOREY', FLOOR: 'IFCBUILDINGSTOREY', STAIRS: 'IFCSTAIR' };
@@ -156,8 +158,8 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
     // Spellings of one type (`Label`, `IfcLabel`) are one type; a cell naming no IFC type is noted and passed over.
     const types = new Map<string, string>();
     for (const cell of new Set(lead.map((r) => r.cell('dataType')).filter((v) => v !== ''))) {
-      const name = dataTypeName(cell, gate, versions);
-      if (!name) notes.push({ ref, message: `data type "${cell}" is not ${gate ? `an IFC type of ${versions.join(', ')}` : 'a known IFC data type'}; ignored` });
+      const { name, elsewhere } = dataTypeName(cell, gate, versions);
+      if (!name) notes.push({ ref, message: `data type "${cell}" ${elsewhere ? `is not in ${versions.join(', ')}` : 'is not a known IFC data type'}; ignored` });
       else if (!types.has(name)) types.set(name, cell);
     }
     const [firstType, ...others] = [...types];
@@ -356,9 +358,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       const parts: [RequirementOptionality, Row[]][] = [[allowedAs, allowed], ['prohibited', banned]];
       for (const [optionality, rows] of parts.filter(([, rows]) => rows.length > 0)) {
         asked++;
-        // The allowed part is cited at the row its data type, URI and instructions come from.
-        const from = rows === allowed ? lead : rows;
-        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, at(from[0].n), notes, from);
+        // Cited at the part's first row, where its values start; the required rows lead its data type, URI and instructions.
+        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, at(rows[0].n), notes, rows === allowed ? lead : rows);
         if (r) requirements.push(r);
       }
     }

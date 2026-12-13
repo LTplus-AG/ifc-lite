@@ -24,7 +24,7 @@ export const MAX_XLSX_TEXT = 8_000_000;
 /** Compressed bytes fed to the inflater at a time; deflate gives at most ~1032× that per slice. */
 const INFLATE_SLICE = 4096;
 
-const broken = (): Error => new Error('the xlsx file is not a zip it can read');
+const broken = (cause?: unknown): Error => new Error('the xlsx file is not a zip it can read', cause === undefined ? undefined : { cause });
 const tooBig = (): Error => new Error(`the xlsx file unpacks to more than ${MAX_XLSX_INFLATED / (1024 * 1024)} MB`);
 
 /** Deflated `data` inflated a slice at a time; throws once the output passes `budget` bytes. */
@@ -38,7 +38,7 @@ function inflateBounded(Inflate: typeof import('fflate').Inflate, data: Uint8Arr
   try {
     for (let p = 0; p < data.length && size <= budget; p += INFLATE_SLICE) inflate.push(data.subarray(p, p + INFLATE_SLICE), p + INFLATE_SLICE >= data.length);
   } catch (cause) {
-    throw Object.assign(broken(), { cause });
+    throw broken(cause);
   }
   if (size > budget) throw tooBig();
   const out = new Uint8Array(size);

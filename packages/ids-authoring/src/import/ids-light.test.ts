@@ -659,6 +659,8 @@ describe('buildImport', () => {
       quantities:
         - name: Qto_X.Weight
           allowed_values: [1, INF]
+        - name: Qto_X.Mass
+          allowed_values: [INF]
       attributes:
         - name: Name
           allowed_values: ["1", 1, 2]
@@ -666,9 +668,15 @@ describe('buildImport', () => {
           allowed_values: [1, "1", 2]
 `, { newId: counterIds(0xe4) });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
-    expect(out.notes).toEqual([{ ref: 'ids.rules[0].quantities[0]', message: '"INF" is not a valid xs:double literal, the type guessed for it; dropped' }]);
-    const [name, tag, weight] = out.state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    expect(out.notes).toEqual([
+      { ref: 'ids.rules[0].quantities[0]', message: '"INF" is not a valid xs:double literal, the type guessed for it; dropped' },
+      { ref: 'ids.rules[0].quantities[1]', message: '"INF" is not a valid xs:double literal, the type guessed for it; dropped' },
+    ]);
+    const [name, tag, weight, mass] = out.state.doc.ids.specifications[0].requirements.map((r) => r.facet);
     expect(weight).toMatchObject({ value: { type: 'simpleValue', value: '1' } });
+    // A lone INF misses the guessed type like any other value, as `NetSideArea: [big]` does.
+    expect(mass).toMatchObject({ baseName: { value: 'Mass' } });
+    expect(mass).not.toHaveProperty('value');
     // `"1"` and `1` are one value, read as a number however they are ordered.
     expect((name as IDSPropertyFacet).value).toEqual((tag as IDSPropertyFacet).value);
     expect(tag).toMatchObject({ value: { type: 'enumeration', values: ['1', '2'], base: 'xs:double' } });

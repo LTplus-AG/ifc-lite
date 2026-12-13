@@ -157,8 +157,10 @@ function typeByName(base: string, quantity: boolean): IdsLightDatatype | undefin
   return quantity ? guessQuantity(base) : undefined;
 }
 
-/** A number, or text the gate reads as an xs:double. */
-// A bare `INF` still reads as a number here, so the list is typed and that one literal dropped with a note.
+/**
+ * A number, or text that reads as one: an xs:double, or a bare `INF`, which the guessed type then drops
+ * with a note as it drops any value that misses it.
+ */
 const isNumber = (v: string | number | boolean): boolean => {
   if (typeof v !== 'string') return typeof v === 'number';
   const t = v.trim();

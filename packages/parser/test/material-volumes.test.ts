@@ -721,6 +721,15 @@ ${quantities('#22,#23')}
             expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 12, complete: !unit });
         }
     });
+
+    it('#13363 X4 clears a refused type unit only on explicit removal', async () => {
+        const store = await parse(model.replace('#4,8.', '#3,8.'));
+        const view = viewWithQuantities(store, [31]);
+        view.setQuantity(31, 'Qto_WallBaseQuantities', 'NetVolume', 9, QuantityType.Volume);
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeNull();
+        view.setQuantity(31, 'Qto_WallBaseQuantities', 'NetVolume', 9, QuantityType.Volume, null);
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(9);
+    });
     it('W3 recovers explicit units when recreation drops the native GlobalId', async () => {
         const store = await parse(occurrenceModel.replace('#4,8.', '#6,8000000000.'));
         const view = viewWithQuantities(store);

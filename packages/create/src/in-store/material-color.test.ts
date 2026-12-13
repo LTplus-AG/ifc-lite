@@ -1076,6 +1076,123 @@ END-ISO-10303-21;`;
     }
   });
 
+  it('#13360 review 4906664606 detects unreadable retyped source material definitions matching export', async () => {
+    // Unreadable MDR retyped away: export drops the retype and keeps #54 as MDR,
+    // so recolouring #53 must detect #54 and refuse before writing.
+    {
+      const { editor, store, view, save } = await fixture('IFC4', [
+        "#53=IFCMATERIAL('Other',$,$);",
+        '#54=IFCMATERIALDEFINITIONREPRESENTATION(.0.,$,(#55),#53);',
+        "#55=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#25));",
+      ].join('\n'));
+      editor.setEntityType(54, 'IfcProductDefinitionShape');
+      const state = () => [
+        view.getMutationRevision(),
+        view.peekNextExpressId(),
+        view.getMutationCount(),
+        view.getNewEntityCount(),
+      ];
+      const before = state();
+      expect(() => setMaterialColorInStore(editor, store, 53, '#0f0')).toThrow(/#54.*does not scan/);
+      expect(state()).toEqual(before);
+
+      // Export keeps a single MDR (#54) for #53; recolouring another material still works.
+      setMaterialColorInStore(editor, store, 20, '#0f0');
+      const reopened = (await open(save())).store;
+      const defsFor53 = [...iterateEffectiveEntityIds(reopened, null, ['IfcMaterialDefinitionRepresentation'])]
+        .filter(({ expressId }) => reopened.getEntity(expressId)?.attributes[3] === 53);
+      expect(defsFor53.map(d => d.expressId)).toEqual([54]);
+      expect(appearance(reopened, 20).rgb).toEqual([0, 1, 0]);
+    }
+
+    // Unreadable retyped-away MDR whose slot 2 is not a list still reports the scan error.
+    {
+      const { editor, store, view } = await fixture('IFC4', [
+        "#53=IFCMATERIAL('Other',$,$);",
+        '#54=IFCMATERIALDEFINITIONREPRESENTATION($,$,.0.,#53);',
+      ].join('\n'));
+      editor.setEntityType(54, 'IfcProductDefinitionShape');
+      const state = () => [
+        view.getMutationRevision(),
+        view.peekNextExpressId(),
+        view.getMutationCount(),
+        view.getNewEntityCount(),
+      ];
+      const before = state();
+      expect(() => setMaterialColorInStore(editor, store, 53, '#0f0')).toThrow(/#54.*does not scan/);
+      expect(state()).toEqual(before);
+    }
+
+    // Unreadable retyped-away MDR alongside another MDR triggers the multiple-definition error.
+    {
+      const { editor, store, view } = await fixture('IFC4', [
+        "#53=IFCMATERIAL('Other',$,$);",
+        '#54=IFCMATERIALDEFINITIONREPRESENTATION(.0.,$,(#55),#53);',
+        "#55=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#25));",
+      ].join('\n'));
+      editor.setEntityType(54, 'IfcProductDefinitionShape');
+      editor.addEntity('IfcMaterialDefinitionRepresentation', [null, null, ['#24'], '#53']);
+      const state = () => [
+        view.getMutationRevision(),
+        view.peekNextExpressId(),
+        view.getMutationCount(),
+        view.getNewEntityCount(),
+      ];
+      const before = state();
+      expect(() => setMaterialColorInStore(editor, store, 53, '#0f0')).toThrow(/multiple definition/);
+      expect(state()).toEqual(before);
+    }
+
+    // Deleting an unreadable retyped-away MDR allows recolouring cleanly.
+    {
+      const { editor, store, save } = await fixture('IFC4', [
+        "#53=IFCMATERIAL('Other',$,$);",
+        '#54=IFCMATERIALDEFINITIONREPRESENTATION(.0.,$,(#55),#53);',
+        "#55=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#25));",
+      ].join('\n'));
+      editor.setEntityType(54, 'IfcProductDefinitionShape');
+      editor.removeEntity(54);
+      const { definitionRepresentationId } = setMaterialColorInStore(editor, store, 53, '#0f0');
+      const reopened = (await open(save())).store;
+      expect(reopened.getEntity(54)).toBeNull();
+      expect(appearance(reopened, 53).rgb).toEqual([0, 1, 0]);
+      const defsFor53 = [...iterateEffectiveEntityIds(reopened, null, ['IfcMaterialDefinitionRepresentation'])]
+        .filter(({ expressId }) => reopened.getEntity(expressId)?.attributes[3] === 53);
+      expect(defsFor53.map(d => d.expressId)).toEqual([definitionRepresentationId]);
+    }
+
+    // Readable MDR retyped away IS exported as the new type, so recolouring succeeds with a new MDR.
+    {
+      const { editor, store, save } = await fixture('IFC4', [
+        "#53=IFCMATERIAL('Other',$,$);",
+        '#54=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#55),#53);',
+        "#55=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#25));",
+      ].join('\n'));
+      editor.setEntityType(54, 'IfcProductDefinitionShape');
+      const { definitionRepresentationId } = setMaterialColorInStore(editor, store, 53, '#0f0');
+      expect(definitionRepresentationId).not.toBe(54);
+      const reopened = (await open(save())).store;
+      expect(reopened.getEntity(54)?.type).toBe('IFCPRODUCTDEFINITIONSHAPE');
+      expect(appearance(reopened, 53).rgb).toEqual([0, 1, 0]);
+    }
+
+    // Unreadable non-MDR source record retyped INTO MDR has its retype dropped on export,
+    // so recolouring creates a new MDR and export keeps #54 as IfcProductDefinitionShape.
+    {
+      const { editor, store, save } = await fixture('IFC4', [
+        "#53=IFCMATERIAL('Other',$,$);",
+        '#54=IFCPRODUCTDEFINITIONSHAPE(.0.,$,(#55),#53);',
+        "#55=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#25));",
+      ].join('\n'));
+      editor.setEntityType(54, 'IfcMaterialDefinitionRepresentation');
+      const { definitionRepresentationId } = setMaterialColorInStore(editor, store, 53, '#0f0');
+      expect(definitionRepresentationId).not.toBe(54);
+      const reopened = (await open(save())).store;
+      expect(reopened.getEntity(54)?.type).toBe('IFCPRODUCTDEFINITIONSHAPE');
+      expect(appearance(reopened, 53).rgb).toEqual([0, 1, 0]);
+    }
+  });
+
   it('#13360 code review round 12 finding 1 checks layer writability before any write in emitMaterialAppearance', async () => {
     const { editor, store, view } = await fixture('IFC4', [
       "#40=IFCMATERIAL('Mat',$,$);",

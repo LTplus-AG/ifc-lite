@@ -281,7 +281,8 @@ export function emitSurfaceStyle(
   editor: StoreEditor,
   schemaVersion: string,
   color: SurfaceStyleColor,
-  name?: string,
+  /** Pass `stepString(label)` when the label is user text that may look like `#42`. */
+  name?: string | { literal: string },
   previous?: SurfaceAppearance,
 ): { surfaceStyleId: number; styleRefId: number; chainIds: number[] } {
   const red = clamp01(color.red);

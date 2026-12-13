@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { stepString } from '@ifc-lite/data';
 import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
 import { asRef, refList, type StyleEntity } from './style-entity-reader.js';
@@ -11,7 +12,9 @@ const HEX_COLOR = /^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 /** A hex string or channels, refused rather than baked into the file as black when malformed. */
 export function parseMaterialColor(color: SurfaceStyleColor | string, op: string): SurfaceStyleColor {
   if (typeof color !== 'string') {
-    if (!color || ![color.red, color.green, color.blue, color.alpha ?? 1].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) {
+    // Only an absent alpha means "keep the old transparency"; null is not a channel.
+    const alpha = color?.alpha === undefined ? 1 : color.alpha;
+    if (!color || ![color.red, color.green, color.blue, alpha].every(v => Number.isFinite(v) && v >= 0 && v <= 1)) {
       throw new Error(`${op}: Color channels must be numbers in 0..1`);
     }
     return color;
@@ -28,6 +31,11 @@ type ReadEntity = (id: number) => StyleEntity | null;
 export type Definition = { id: number; representations: number[] };
 const ref = (id: number) => `#${id}`;
 const label = (value: unknown) => typeof value === 'string' ? value : null;
+/** Copied IfcLabel text, kept as a literal so '#42' is never read as a reference. */
+const text = (value: unknown): IfcAttributeValue => {
+  if (typeof value === 'string') return stepString(value);
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? stepString(value.literal) : null;
+};
 
 /** A material has one definition. Keep unrelated representations and styles. */
 export function emitMaterialAppearance(
@@ -49,7 +57,9 @@ export function emitMaterialAppearance(
       if (retained !== null) representations.push(ref(retained));
     }
   }
-  const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name, previous);
+  // A material name such as '#42' must stay text, not become a reference.
+  const styleName = name === undefined ? undefined : stepString(name);
+  const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, styleName, previous);
   const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
   const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', [ref(item.expressId)]]);
   representations.unshift(ref(representation.expressId));
@@ -86,14 +96,14 @@ function withoutSurfaceStyles(
     }
     changed = true;
     if (others.length) {
-      const copy = editor.addEntity('IfcStyledItem', [null, others.map(ref), label(item.attributes[2])]);
+      const copy = editor.addEntity('IfcStyledItem', [null, others.map(ref), text(item.attributes[2])]);
       kept.push(ref(copy.expressId));
     }
   }
   if (!changed) return id;
   if (!kept.length) return null;
   return editor.addEntity('IfcStyledRepresentation', [
-    ref(asRef(context) ?? contextId), label(identifier), label(type), kept,
+    ref(asRef(context) ?? contextId), text(identifier), text(type), kept,
   ]).expressId;
 }
 

@@ -11,27 +11,42 @@ import { schemaRegistry } from './schema-attributes.js';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
 
 type ReadEntity = ReturnType<typeof createStyleEntityReader>;
-interface DefinitionIndex {
+interface SourceDefinitionIndex {
   store: IfcDataStore;
   revision: number;
-  // null means the material has competing definitions.
-  ids: Map<number, number | null>;
+  // material id -> source definition ids
+  ids: Map<number, number[]>;
 }
 
-const indexes = new WeakMap<MutablePropertyView, DefinitionIndex>();
+const MDR = 'IfcMaterialDefinitionRepresentation';
+const sourceIndexes = new WeakMap<MutablePropertyView, SourceDefinitionIndex>();
 
-function indexDefinitions(store: IfcDataStore, view: MutablePropertyView, read: ReadEntity): DefinitionIndex {
+/**
+ * Source definitions only change through overrides, which advance the
+ * revision, so their index is cached. Created definitions can be edited in
+ * place through an escaped attribute array without a revision bump, so they
+ * are read fresh on every call; a session creates few of them.
+ */
+function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: ReadEntity, materialId: number): number[] {
   const revision = view.getMutationRevision();
-  const cached = indexes.get(view);
-  if (cached?.store === store && cached.revision === revision) return cached;
-  const ids = new Map<number, number | null>();
-  for (const { expressId } of iterateEffectiveEntityIds(store, view, ['IfcMaterialDefinitionRepresentation'])) {
-    const materialId = asRef(read(expressId)?.attributes[3]);
-    if (materialId !== null) ids.set(materialId, ids.has(materialId) ? null : expressId);
+  let index = sourceIndexes.get(view);
+  if (index?.store !== store || index.revision !== revision) {
+    const ids = new Map<number, number[]>();
+    for (const { expressId } of iterateEffectiveEntityIds(store, view, [MDR])) {
+      if (view.hasNewEntity(expressId)) continue;
+      const target = asRef(read(expressId)?.attributes[3]);
+      if (target !== null) ids.set(target, [...(ids.get(target) ?? []), expressId]);
+    }
+    index = { store, revision, ids };
+    sourceIndexes.set(view, index);
   }
-  const index = { store, revision, ids };
-  indexes.set(view, index);
-  return index;
+  const found = [...(index.ids.get(materialId) ?? [])];
+  for (const row of view.readNewEntitiesOfType(MDR)) {
+    if (view.isDeleted(row.expressId)) continue;
+    const live = read(row.expressId);
+    if (live?.type.toUpperCase() === MDR.toUpperCase() && asRef(live.attributes[3]) === materialId) found.push(row.expressId);
+  }
+  return found;
 }
 
 /**
@@ -55,23 +70,25 @@ export function setMaterialColorInStore(
     throw new Error(`${op}: #${materialId} is not a live IfcMaterial`);
   }
   const view = editor.getMutationView();
-  const index = indexDefinitions(store, view, read);
-  const id = index.ids.get(materialId);
-  if (id === null) throw new Error(`${op}: IfcMaterial #${materialId} has multiple definition representations`);
+  const definitions = definitionsOf(store, view, read, materialId);
+  if (definitions.length > 1) throw new Error(`${op}: IfcMaterial #${materialId} has multiple definition representations`);
+  const id = definitions[0];
   const existing = id === undefined ? undefined : { id, representations: refList(read(id)?.attributes[2]) };
   const contextId = resolveBodyContextId(store, view);
   if (contextId === null) throw new Error(`${op}: Color needs a geometric representation context, and the model has none`);
-  const name = typeof material.attributes[0] === 'string' ? material.attributes[0] : undefined;
+  const rawName = material.attributes[0];
+  const name = typeof rawName === 'string' ? rawName
+    : rawName && typeof rawName === 'object' && 'literal' in rawName && typeof rawName.literal === 'string' ? rawName.literal : undefined;
   const result = editor.runAtomic(draft => {
     const live = createStyleEntityReader(store, draft);
     const appearance = emitMaterialAppearance(draft, store.schemaVersion, materialId, name, parsed, contextId, existing, live);
     if (existing) removeDetachedAppearance(draft, live, existing.representations);
     return appearance;
   });
-  // Only this material's definition could have changed. Carry the index across
-  // our own writes, and rebuild after any outside edit, deletion or undo.
-  index.ids.set(materialId, result.definitionRepresentationId);
-  index.revision = view.getMutationRevision();
+  // Our write never moves a source definition to another material, so the
+  // source index survives it; any outside edit, deletion or undo rebuilds it.
+  const index = sourceIndexes.get(view);
+  if (index) index.revision = view.getMutationRevision();
   return result;
 }
 

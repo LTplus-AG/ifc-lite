@@ -228,6 +228,43 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
     }
   });
 
+  // Review threads PRRT_kwDOQ3UF-87DbdD1 / PRRT_kwDOQ3UF-87Dbr-b: a created
+  // definition retargeted through its escaped attribute array advances no
+  // revision, so it must not hide behind a cached index.
+  it('sees a created definition retargeted in place, without a revision bump', async () => {
+    const { editor, store, view } = await fixture('IFC4', `
+#40=IFCMATERIAL('Other',$,$);`);
+    const { definitionRepresentationId: created } = setMaterialColorInStore(editor, store, 40, '#f00');
+    setMaterialColorInStore(editor, store, 20, '#0f0');
+    const revision = view.getMutationRevision();
+    view.getNewEntity(created)!.attributes[3] = '#20';
+    expect(view.getMutationRevision()).toBe(revision);
+    expect(() => setMaterialColorInStore(editor, store, 20, '#00f')).toThrow(/multiple definition/);
+  });
+
+  // Review threads PRRT_kwDOQ3UF-87DbdEd / PRRT_kwDOQ3UF-87Dbr-6: a label that
+  // looks like a reference stays text in the new style and in copied records.
+  it('writes reference-like material and styled-item names as labels', async () => {
+    const { editor, store, save } = await fixture('IFC4', `
+#50=IFCMATERIAL('#9',$,$);
+#51=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#52),#50);
+#52=IFCSTYLEDREPRESENTATION(#7,'#5','Material',(#53));
+#53=IFCSTYLEDITEM($,(#27,#28),'#7');`);
+    setMaterialColorInStore(editor, store, 50, '#00f');
+    const text = new TextDecoder().decode(save());
+    expect(text).toMatch(/IFCSURFACESTYLE\('#9',\.BOTH\./);
+    expect(text).toMatch(/IFCSTYLEDITEM\(\$,\(#\d+\),'#7'\)/);
+    expect(text).toMatch(/IFCSTYLEDREPRESENTATION\(#7,'#5','Material',/);
+  });
+
+  // Review thread PRRT_kwDOQ3UF-87DbdFI: only an absent alpha keeps the old transparency.
+  it('refuses a null alpha instead of treating it as opaque', async () => {
+    const { editor, store } = await fixture('IFC4');
+    const color = { red: 1, green: 0, blue: 0 };
+    Reflect.set(color, 'alpha', null); // what an untyped JavaScript caller can send
+    expect(() => setMaterialColorInStore(editor, store, 20, color)).toThrow(/Color channels/);
+  });
+
   it('rolls back the whole edit and allocator when writing the definition fails', async () => {
     const { editor, store, view } = await fixture('IFC4');
     const state = () => [view.getMutationRevision(), view.peekNextExpressId(), view.getMutationCount(), view.getNewEntityCount()];

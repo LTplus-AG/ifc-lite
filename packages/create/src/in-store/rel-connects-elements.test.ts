@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, restoreOverlay, snapshotOverlay, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { addRelConnectsElementsToStore } from './rel-connects-elements.js';
@@ -81,8 +81,11 @@ describe('addRelConnectsElementsToStore', () => {
       if (schema !== 'IFC2X3') {
         expect(() => connect(100, 102, { Name: long })).toThrow(/Name.*255/);
       }
-      const id = connect(100, 102, { Name: schema === 'IFC2X3' ? long : limit, Description: long });
-      expect(exported()).toContain(`#${id}=IFCRELCONNECTSELEMENTS(`);
+      const Name = schema === 'IFC2X3' ? long : limit;
+      const id = connect(100, 102, { Name, Description: long });
+      const { store } = await setup(schema, ownerHistoryId, schema, exported());
+      const entity = new EntityExtractor(store.source).extractEntity(store.entityIndex.byId.get(id)!);
+      expect(entity?.attributes[2]).toBe(Name);
     });
 
     it('writes a connection that the next export carries', async () => {

@@ -119,4 +119,5 @@ export const LAYER_MATERIALS: Record<SiteContextLayerKind, { name: string; color
   parcel: { name: 'site-context parcel', color: [0.85, 0.16, 0.1, 1], doubleSided: true },
   // Single-sided: the buildings layer makes winding consistent and outward.
   buildings: { name: 'site-context buildings', color: [0.8, 0.8, 0.8, 1], doubleSided: false },
+  vegetation: { name: 'site-context vegetation', color: [0.27, 0.5, 0.22, 1], doubleSided: true },
 };

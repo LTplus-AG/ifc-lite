@@ -61,6 +61,7 @@ export const FEATURE_GROUPS = [
   { id: 'export', label: 'Export' },
   { id: 'privacy', label: 'Telemetry and privacy' },
   { id: 'help', label: 'Help' },
+  { id: 'promo', label: 'Promotions' },
 ] as const satisfies readonly FeatureGroupDefinition[];
 
 export const FEATURE_CATALOGUE = [
@@ -168,6 +169,8 @@ export const FEATURE_CATALOGUE = [
     description: 'The interactive tours, their invitations and the learning hub.' },
   { id: 'help.product-links', group: 'help', audience: 'deployment', label: 'Product links',
     description: 'Links that lead out of the viewer to the ifc-lite website and its page for AI assistants, and the request to star the project on GitHub.' },
+  { id: 'promo.year-one-film', group: 'promo', audience: 'deployment', label: 'IFClite birthday film',
+    description: 'The temporary invitation to watch the first anniversary music video on the empty start screen.' },
 ] as const satisfies readonly FeatureDefinition[];
 
 export type FeatureId = (typeof FEATURE_CATALOGUE)[number]['id'];

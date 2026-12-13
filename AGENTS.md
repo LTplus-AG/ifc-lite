@@ -56,7 +56,7 @@ module, run `check-test-revert-oracle.mjs` with a surgical `--mutation <patch>`.
 **Push when ready.** Pushes run CI; verify first (local/fleet). Never unlabel, no admin merge.
 
 ## Merge queue (`apps/queue-bot`, `.github/queue-bot.yml`)
-- **Enqueue:** add `mergify-trial` (or `queue`). Check per-PR state on the `Queue` check or live worker state at `https://queue-bot-prod.louis-6c5.workers.dev/status`.
+- **Enqueue:** add `queue`. Check per-PR state on the `Queue` check or live worker state at `https://queue-bot-prod.louis-6c5.workers.dev/status`.
 - **Readiness:** non-draft, green `CLA` + `PR review signal`, 0 unresolved threads, `PR viewer selection` not failing/pending, no `queue:hold`. Edits under `.github/workflows/**` also wait for an unmarked maintainer `/queue approve-workflows` comment after the current head.
 - **Order & isolation:** `queue:hotfix` > release train (`changeset-release/*`, tested directly on `main`, never stacked) > `/queue priority high` > FIFO. Only queue-policy changes and release trains test alone.
 - **Commands (comment line starting with `/queue`):** PR: `hold [reason]`, `release`, `priority hotfix|high|normal`, `retry` (re-queues an ejected head), `approve-workflows` (maintainer). Anywhere: `status`. Control issue: `pause`, `resume`, `resume safety`. Full spec: `apps/queue-bot/README.md`.

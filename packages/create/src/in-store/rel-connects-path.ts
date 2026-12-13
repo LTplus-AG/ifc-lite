@@ -20,6 +20,7 @@
 
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
+import type { SchemaRegistry } from '@ifc-lite/parser';
 import type { SpatialAnchorSchema } from './anchor.js';
 import { ownerHistoryRef } from './_emit-helpers.js';
 import { conformsTo, schemaAttributes, schemaRegistry } from './schema-attributes.js';
@@ -58,6 +59,24 @@ export function addRelConnectsPathElementsToStore(
   return editor.addEntity('IfcRelConnectsPathElements', attributes as Parameters<StoreEditor['addEntity']>[1]).expressId;
 }
 
+/** Both ends must be distinct live `IfcElement`s. Shared by every `IfcRelConnects*Elements` writer. */
+export function assertConnectableElements(
+  editor: StoreEditor,
+  registry: SchemaRegistry,
+  relating: number,
+  related: number,
+  op: string,
+): void {
+  for (const id of [relating, related]) {
+    if (!Number.isInteger(id) || id <= 0 || !editor.hasEntity(id)) throw new Error(`${op}: #${id} is not a live entity`);
+    const type = editor.getEntityType(id);
+    if (!type || !conformsTo(registry, type, 'IfcElement')) {
+      throw new Error(`${op}: #${id} is ${type ?? 'unknown'}, not an IfcElement`);
+    }
+  }
+  if (relating === related) throw new Error(`${op}: an element cannot connect to itself`);
+}
+
 /** Validate `params` and lay out the relationship's attributes, without writing anything. */
 export function relConnectsPathElementsAttributes(
   editor: StoreEditor,
@@ -67,14 +86,7 @@ export function relConnectsPathElementsAttributes(
 ): unknown[] {
   const registry = schemaRegistry(anchor.schema, op);
   const { RelatingElement: relating, RelatedElement: related } = params;
-  for (const id of [relating, related]) {
-    if (!Number.isInteger(id) || id <= 0 || !editor.hasEntity(id)) throw new Error(`${op}: #${id} is not a live entity`);
-    const type = editor.getEntityType(id);
-    if (!type || !conformsTo(registry, type, 'IfcElement')) {
-      throw new Error(`${op}: #${id} is ${type ?? 'unknown'}, not an IfcElement`);
-    }
-  }
-  if (relating === related) throw new Error(`${op}: an element cannot connect to itself`);
+  assertConnectableElements(editor, registry, relating, related, op);
   for (const value of [params.RelatingConnectionType, params.RelatedConnectionType]) {
     if (!CONNECTION_TYPES.includes(value)) throw new Error(`${op}: connection type must be ATSTART, ATEND or ATPATH; got ${String(value)}`);
   }

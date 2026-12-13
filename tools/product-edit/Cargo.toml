@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MPL-2.0
+[workspace]
+[package]
+name = "product-edit"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib","rlib"]
+
+[dependencies]
+ifc-lite-ifcx-kernel = { path = "../../rust/ifcx-kernel" }
+ifcx-param = "=0.3.0"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+wasm-bindgen = "=0.2.129"
+
+# The released 0.3.0 lacks the occurrence API. Keep the adapter and kernel
+# on one copy of the types, isolated from the repository's Cargo workspace.
+[patch.crates-io]
+ifcx-param = { git = "https://github.com/LTplus-AG/ifcx-param.git", rev = "ecbb2f3b5c5f7cbc4f889dd7ea3382d9ffa5c822" }

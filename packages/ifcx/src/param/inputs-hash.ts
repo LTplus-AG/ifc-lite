@@ -6,6 +6,12 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { jcsCanonicalBytes } from './jcs.js';
 
+export class CarrierError extends Error {
+  constructor(readonly code: string, key: string) {
+    super(`${code} on ${key}`);
+  }
+}
+
 export const PARAM_REF = 'ifcxparam::ref';
 export const PARAM_BAKED = 'ifcxparam::baked';
 
@@ -24,6 +30,7 @@ export function sha256Digest(bytes: Uint8Array): string {
 export function hashInputs(
   attributes: ReadonlyMap<string, unknown>,
   definition: { id: string; inputs: Readonly<Record<string, unknown>> },
+  typedOwn?: ReadonlySet<string>,
 ): { inputsHash: string; values: Record<string, unknown> } {
   const [domain, ...path] = definition.id.split('/');
   const definitionKey = `${domain.split('.').reverse().join('.')}::${path.join('.')}`;
@@ -43,6 +50,9 @@ export function hashInputs(
       const id = declared.get(key);
       if (id === undefined) throw new Error(`Undeclared parametric input key ${key}`);
       stored[key] = value;
+      if (typedOwn?.has(key) && paramRecord(definition.inputs[id])?.scope !== 'instance') {
+        throw new CarrierError('typeOverride', key);
+      }
       values[id] = value;
     }
   }

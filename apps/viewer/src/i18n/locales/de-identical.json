@@ -1,4 +1,8 @@
 {
+  "ribbon.view.ifcrender": {
+    "value": "IFCRender",
+    "reason": "IFCRender is the product name in all locales."
+  },
   "renderPanel.scene.background.transparent": {
     "value": "Transparent",
     "reason": "renderPanel.scene.background.transparent: „Transparent“ is the German adjective for a see-through background, spelled the same as in English."
@@ -2006,5 +2010,9 @@
   "ribbon.elements.transparent": {
     "value": "Transparent",
     "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
+  },
+  "siteContext.category.vegetation": {
+    "value": "Vegetation",
+    "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
   }
 }

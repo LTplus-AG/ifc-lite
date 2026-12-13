@@ -14,10 +14,16 @@
 import type { Attribution } from './contracts.js';
 
 const VERIFIED = '2026-11-15';
+const VERIFIED_HAIL_FLOOD = '2026-12-13';
 
 const SWISSTOPO_OGD = {
   licence: 'swisstopo OGD: open use, commercial use allowed, source reference mandatory',
   termsUrl: 'https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices',
+};
+
+const OPENDATA_OPEN = {
+  licence: 'Opendata OPEN: open use',
+  termsUrl: 'https://opendata.swiss/en/terms-of-use/#terms_open',
 };
 
 const SWISSIMAGE_PRODUCT_PAGE = 'https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10';
@@ -47,6 +53,9 @@ export const DATASETS = {
     'swissBUILDINGS3D 3.0 is published as "Beta" in the STAC catalogue',
   ]),
   swisstlm3d: swisstopo('swisstlm3d'),
+  vector25: swisstopo('vector25', [
+    'VECTOR25 objects were extracted half-automatically from the 1:25 000 national map; data status 1998-2006 (api3 legend, read 2026-12-13; the swisstopo OGD terms date applies to the licence)',
+  ]),
   swissimage: {
     datasetId: 'swissimage',
     // The layer-level text from the api3 layer configuration, which the map viewer shows.
@@ -94,10 +103,27 @@ export const DATASETS = {
   surfaceRunoff: {
     datasetId: 'surfaceRunoff',
     text: '© FOEN',
-    licence: 'Opendata OPEN: open use',
-    termsUrl: 'https://opendata.swiss/en/terms-of-use/#terms_open',
+    ...OPENDATA_OPEN,
     restrictions: [FSDI_FAIR_USE],
     termsVerifiedOn: VERIFIED,
+  },
+  hailHazard: {
+    datasetId: 'hailHazard',
+    text: '© MeteoSwiss',
+    ...OPENDATA_OPEN,
+    restrictions: [
+      FSDI_FAIR_USE,
+      // Both statements are from the MeteoSwiss geocat record's abstract (57bfd8dd-5385-4bab-956d-3757d53027f5, read 2026-12-13).
+      'The map of hail zones in Annex G1 of SIA 261/1 (2020) remains valid; MeteoSwiss notes the hail chapter of SIA 261/1 is being revised (2026)',
+    ],
+    termsVerifiedOn: VERIFIED_HAIL_FLOOD,
+  },
+  floodStatistics: {
+    datasetId: 'floodStatistics',
+    text: '© FOEN',
+    ...OPENDATA_OPEN,
+    restrictions: [FSDI_FAIR_USE],
+    termsVerifiedOn: VERIFIED_HAIL_FLOOD,
   },
 } satisfies Record<string, Attribution>;
 

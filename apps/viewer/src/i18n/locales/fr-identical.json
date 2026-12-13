@@ -1,4 +1,20 @@
 {
+  "ifcrender.perspective": {
+    "value": "Perspective",
+    "reason": "“Perspective” is the French projection mode paired with Orthographique."
+  },
+  "ifcrender.image": {
+    "value": "Image ",
+    "reason": "French uses “Image” before the preview number, with a trailing space for the number."
+  },
+  "ifcrender.images": {
+    "value": "Images",
+    "reason": "“Images” is the French plural for the number of images to generate."
+  },
+  "ribbon.view.ifcrender": {
+    "value": "IFCRender",
+    "reason": "IFCRender is the product name in all locales."
+  },
   "renderPanel.quality.standard": {
     "value": "Standard",
     "reason": "renderPanel.quality.standard: “Standard” is the usual French label for the middle quality preset, between Brouillon and Élevée."

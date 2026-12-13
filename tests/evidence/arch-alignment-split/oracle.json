@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Reverse the turn of a circular horizontal segment so the alignment arc endpoint test fails.",
+  "key": "rust/geometry/src/alignment/segments.rs",
+  "mutation": "tests/evidence/arch-alignment-split/arc-turn.oracle.patch",
+  "test": "rust/geometry/src/alignment_tests.rs"
+}

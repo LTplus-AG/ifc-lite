@@ -113,6 +113,14 @@ describe('featuresInArea', () => {
     expect([q.get('sr'), q.get('tolerance'), q.get('mapExtent')]).toEqual(['2056', '0', null]);
   });
 
+  it('attributes VECTOR25 hedges and tree rows to vector25, with its data status', async () => {
+    // #13364: a wrong dataset in the layer mapping must fail a test.
+    const res = await featuresInArea(testClient(identifyServer([]).fetch), VECTOR_LAYERS.hedgesAndTrees, ROOT);
+    expect(res.attribution).toHaveLength(1);
+    expect(res.attribution[0]).toMatchObject({ datasetId: 'vector25', licence: 'swisstopo OGD: open use, commercial use allowed, source reference mandatory' });
+    expect(res.attribution[0].restrictions.some((r) => r.includes('data status 1998-2006'))).toBe(true);
+  });
+
   it('marks a layer whose terms were not recorded instead of attributing nothing', async () => {
     const server = identifyServer([]);
     const res = await featuresInArea(testClient(server.fetch), 'ch.example.unknown', ROOT);

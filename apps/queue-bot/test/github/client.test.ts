@@ -211,6 +211,19 @@ describe('conditional GETs', () => {
 });
 
 describe('rate limits', () => {
+  it('does not retry partial GraphQL mutations or treat REST response data as GraphQL errors (#13354)', async () => {
+    const { gh, client, sleeps } = harness();
+    const body = { data: { updated: true }, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }] };
+    gh.on('POST', '/graphql', { status: 200, body, headers: { 'x-ratelimit-remaining': '0' } });
+    gh.on('GET', '/meta', { status: 200, body });
+    expect((await client.get('/meta')).data).toEqual(body);
+    await expect(client.graphql('mutation { updated }')).rejects.toMatchObject({
+      name: RateLimitError.name, kind: 'primary', retryAfterMs: 60000,
+    });
+    expect(gh.calls('POST', '/graphql')).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
   it('waits out a secondary rate limit given by retry-after, then succeeds', async () => {
     const { gh, client, sleeps } = harness();
     gh.on('POST', '/repos/acme/widgets/git/refs',

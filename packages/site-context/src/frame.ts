@@ -11,6 +11,8 @@ import type { MapPoint } from './types.js';
 export const MAX_RADIUS = 5000;
 /** Largest terrain grid accepted, in nodes. 'auto' stays near 251 001. */
 export const MAX_TERRAIN_NODES = 4_000_000;
+/** Most triangles one mesh layer builds by default (buildings: `maxTriangles`). */
+export const MAX_LAYER_TRIANGLES = 2_000_000;
 
 /**
  * The swissALTI3D / cadastral provider's coverage, as an LV95 envelope of

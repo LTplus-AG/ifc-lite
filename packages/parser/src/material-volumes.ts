@@ -8,7 +8,7 @@ import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './ty
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
 import { readCurrentProjectUnits } from './current-project-units.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
-import { readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
+import { memberKey, readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
 import { materialAssignmentState, materialRecordReader, type MaterialReadView, type MaterialRecordReader } from './material-overlay.js';
 import { resolveOwningIfcProjectId } from './owning-project.js';
 import { extractProjectUnits, ProjectUnits } from './project-units.js';
@@ -107,13 +107,12 @@ function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null) {
     return null;
 }
 
-const widthKey = (name: string) => name.trim().toLowerCase();
 
 function widthCollector(units: ProjectUnits | null) {
     const widths = new Map<string, (number | undefined)[]>();
     const visit = (name: string, children: CollectedQuantity[]) => {
-        const key = widthKey(name);
-        const width = children.find(q => q.type === QuantityType.Length && widthKey(q.name) === 'width');
+        const key = memberKey(name);
+        const width = children.find(q => q.type === QuantityType.Length && memberKey(q.name) === 'width');
         const matches = widths.get(key) ?? [];
         matches.push(width && siValue(width, units));
         widths.set(key, matches);
@@ -150,7 +149,7 @@ export function extractMaterialVolumes(
     // occurrence width takes all its slots from the occurrence, and the
     // type supplies only names the occurrence lacks.
     const missingWidths = collector && definitions.some(def => def.needsWidths && def.members.some(member =>
-        member.kind === 'constituent' && member.memberName !== undefined && !hasWidth(collector.widths.get(widthKey(member.memberName)))));
+        member.kind === 'constituent' && member.memberName !== undefined && !hasWidth(collector.widths.get(memberKey(member.memberName)))));
     if (hasSource && (!volume || missingWidths)) {
         const inherited = missingWidths ? widthCollector(units) : undefined;
         // Always visit: a visiting read admits complex members, which the plain read refuses (#7353).

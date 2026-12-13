@@ -79,9 +79,8 @@ export function readCurrentTypeQuantities(store: IfcDataStore, entityId: number,
 
 function readCurrentSafely(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor) {
     try {
-        return readCurrent(store, entityId, view, onComplex);
+        return refusalOf(() => readCurrent(store, entityId, view, onComplex));
     } catch (error) {
-        if (error instanceof CurrentQuantityRefusal) return unavailable(error.message);
         console.warn('[type quantities] Native current quantity read failed', error);
         return unavailable('Native current type quantities are unreadable');
     }

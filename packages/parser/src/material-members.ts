@@ -54,6 +54,9 @@ const layouts: Record<string, Layout> = {
 
 type ConstituentWidths = ReadonlyMap<string, readonly (number | undefined)[]>;
 
+/** Constituent names match case- and whitespace-insensitively, in weighting and width lookups alike. */
+export const memberKey = (name: string) => name.trim().toLowerCase();
+
 function nonnegative(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
@@ -203,7 +206,7 @@ export function weightMaterialMembers(
             if (raw.fraction !== undefined) row.fractionSource = 'fraction';
             // Explicit fractions still consume their same-name width slot.
             if (positions && memberName) {
-                const key = memberName.trim().toLowerCase();
+                const key = memberKey(memberName);
                 const position = positions.get(key) ?? 0;
                 positions.set(key, position + 1);
                 row.width = widths?.get(key)?.[position];

@@ -45,11 +45,11 @@ export function readCurrentEntityQuantities(
         refused = true;
         sets = readEntityQuantities(store, baseId, view);
     }
-    const deleted = view ? deletedQuantitySets(view, entityId) : undefined;
+    const deleted = view && groups.length ? deletedQuantitySets(view, entityId) : undefined;
     for (const group of groups) if (!deleted?.has(group[2].name)) onComplex?.(...group);
     if (!view?.getQuantitiesForEntity) return { sets, refused };
-    const base = sets.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
-    const current = view.getQuantitiesForEntity(entityId, () => base).map(set => {
+    const base = () => sets.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
+    const current = view.getQuantitiesForEntity(entityId, base).map(set => {
         const native = sets.find(candidate => candidate.name === set.name && candidate.globalId === set.globalId);
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
             const original = native?.quantities.find(candidate => candidate.name === q.name);

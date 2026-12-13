@@ -288,15 +288,9 @@ function surfaceAppearance(read: ReadEntity, style: StyleEntity): SurfaceAppeara
     const transparency = typeof raw === 'object' && raw && 'real' in raw ? raw.real : raw;
     const appearance: SurfaceAppearance = { side, transparency: typeof transparency === 'number' ? transparency : null };
     if (type === 'IFCSURFACESTYLERENDERING') {
-      appearance.rendering = [
-        renderingSelect(read, attrs[2], true),
-        renderingSelect(read, attrs[3], true),
-        renderingSelect(read, attrs[4], true),
-        renderingSelect(read, attrs[5], true),
-        renderingSelect(read, attrs[6], true),
-        renderingSelect(read, attrs[7], false),
-        label(attrs[8]) ?? '.NOTDEFINED.',
-      ];
+      // Index explicitly: a truncated record must still yield all six slots.
+      appearance.rendering = Array.from({ length: 6 }, (_, i) => renderingSelect(read, attrs[i + 2], i < 5));
+      appearance.rendering.push(label(attrs[8]) ?? '.NOTDEFINED.');
     }
     return appearance;
   }

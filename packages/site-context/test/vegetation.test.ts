@@ -214,6 +214,29 @@ describe('vegetation layer', () => {
     expect(layer.issues.find((i) => i.code === 'vegetation-unsupported-geometry')?.count).toBe(1);
   });
 
+  it('joins a closed hedge at its start corner too, whichever vertex it starts at and either way round (#13364)', async () => {
+    const [x, y] = [CENTRE.x, CENTRE.y];
+    const corners = [[x - 5, y - 5], [x + 5, y - 5], [x + 5, y + 5], [x - 5, y + 5]];
+    // 20 cm outside a corner, on its diagonal: only a bend join covers it.
+    const outside = ([cx, cy]: number[]) => [cx + 0.2 * Math.sign(cx - x), cy + 0.2 * Math.sign(cy - y)];
+    for (const ring of [corners, [...corners].reverse()]) {
+      for (let r = 0; r < 4; r++) {
+        const open = [...ring.slice(r), ...ring.slice(0, r)];
+        const { layer } = await vegetation({ features: [hedge(40 + r, [...open, open[0]])] });
+        expect(layer.complete).toBe(true);
+        for (const c of corners) expect(heightsAt(layer.features[0], outside(c)), `start ${open[0]}, corner ${c}`).not.toHaveLength(0);
+        // The closing bend shares one centre vertex, as every other bend does.
+        expect(worldOf(layer.features[0]).filter(([px, py]) => Math.hypot(px - open[0][0], py - open[0][1]) < 1e-6)).toHaveLength(1);
+      }
+    }
+    // Clipped by the site: the start corner is inside, the far one is not, so the ring comes back in as a second run.
+    const far = [[x + 20, y + 20], [x + 40, y + 20], [x + 40, y + 40], [x + 20, y + 40]];
+    for (const ring of [far, [far[0], ...far.slice(1).reverse()]]) {
+      const { layer } = await vegetation({ features: [hedge(50, [...ring, ring[0]])] });
+      expect(heightsAt(layer.features[0], [x + 19.8, y + 19.8])).not.toHaveLength(0);
+    }
+  });
+
   it('keeps only the part of a crossing hedge inside the site, with no issue for the rest', async () => {
     const { layer } = await vegetation({ features: [hedge(8, [[CENTRE.x - 100, CENTRE.y + 5], [CENTRE.x + 100, CENTRE.y + 5]], 200)] });
     const xs = worldOf(layer.features[0]).map((p) => p[0]);

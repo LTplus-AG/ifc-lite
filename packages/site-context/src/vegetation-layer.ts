@@ -116,9 +116,16 @@ interface StepBudget {
  * before its point is made, and the line stops where the budget runs out.
  * Expects a line from `lines()`: no repeated vertices, and coordinates within
  * `MAX_COORDINATE`, so the segment length cannot overflow.
+ *
+ * A closed line drawn to its end without a break is one `closed` run. One
+ * broken by the box has its last run joined to the front of its first, so its
+ * start vertex becomes an ordinary bend.
  */
-function densifyNear(line: number[][], bbox: BBox, pad: number, budget: StepBudget): Pt[][] {
+function densifyNear(line: number[][], bbox: BBox, pad: number, budget: StepBudget): Array<{ pts: Pt[]; closed: boolean }> {
   const runs: Pt[][] = [];
+  // The first run starts at line[0], and the last segment was drawn to its end.
+  let fromStart = false;
+  let toEnd = false;
   let run: Pt[] = [];
   const flush = () => {
     if (run.length > 1) runs.push(run);
@@ -136,6 +143,7 @@ function densifyNear(line: number[][], bbox: BBox, pad: number, budget: StepBudg
     if (t[0] > 0 || run.length === 0) {
       flush();
       run.push(at(t[0]));
+      fromStart ||= i === 0 && t[0] === 0;
     }
     const n = Math.max(1, Math.ceil((Math.hypot(qx - px, qy - py) * (t[1] - t[0])) / DENSIFY_STEP - 1e-9));
     const take = Math.min(n, budget.steps);
@@ -145,10 +153,16 @@ function densifyNear(line: number[][], bbox: BBox, pad: number, budget: StepBudg
       budget.capped = true;
       break;
     }
+    toEnd = i + 2 === line.length && t[1] === 1;
     if (t[1] < 1) flush();
   }
   flush();
-  return runs;
+  const [first, last] = [line[0], line[line.length - 1]];
+  if (!(fromStart && toEnd && line.length > 3 && first[0] === last[0] && first[1] === last[1])) return runs.map((pts) => ({ pts, closed: false }));
+  if (runs.length === 1) return [{ pts: runs[0], closed: true }];
+  const tail = runs.pop()!;
+  runs[0] = [...tail, ...runs[0].slice(1)];
+  return runs.map((pts) => ({ pts, closed: false }));
 }
 
 /** Turns sharper than this (radians) get a join; a smaller gap is under a millimetre wide. */
@@ -162,7 +176,8 @@ const MIN_JOIN_ANGLE = 1e-3;
  * that tip is inside `bbox`. Both quads and the fan share the bend's centre
  * vertex, so a bend cannot crack on a slope. The inside of a bend overlaps a
  * little, but the width never changes and no triangle folds over, however
- * sharp the turn or short the segment. A segment with an edge point outside
+ * sharp the turn or short the segment. A closed run joins its last segment to
+ * its first the same way. A segment with an edge point outside
  * `bbox` is skipped; one over missing terrain is counted as undraped. Without
  * a grid the segments are only counted, so a line is kept or dropped the same
  * way.
@@ -174,13 +189,32 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
   let segments = 0;
   let undraped = 0;
   const push = ([x, y]: Pt, z: number) => pos.push(x - origin[0], y - origin[1], z + DRAPE_OFFSET - origin[2]) / 3 - 1;
-  for (const pts of paths.flatMap((path) => densifyNear(path, bbox, half, budget))) {
+  type End = { left: number; right: number; centre: number; n: Pt };
+  /** The join at bend point p between the drawn segment `last` and the next one, which starts at sl, sc, sr with normal n. */
+  const join = (last: End, n: Pt, sl: number, sc: number, sr: number, p: Pt, z: number) => {
+    const cross = last.n[0] * n[1] - last.n[1] * n[0];
+    if (Math.atan2(Math.abs(cross), last.n[0] * n[0] + last.n[1] * n[1]) <= MIN_JOIN_ANGLE) return;
+    // Outward along the difference of the two directions (d = (n.y, -n.x)): the bisector, or straight on at a hairpin.
+    const [bx, by] = [last.n[1] - n[1], n[0] - last.n[0]];
+    const len = Math.hypot(bx, by);
+    const tip: Pt = [p[0] + (bx / len) * half, p[1] + (by / len) * half];
+    if (!inBox(bbox, tip[0], tip[1])) return;
+    // A tip over missing terrain takes the bend's height, half a width away, rather than leave a notch.
+    const zt = sampleTerrain(grid!, tip[0], tip[1]);
+    const mid = push(tip, Number.isFinite(zt) ? zt : z);
+    // A left turn (cross >= 0, also a hairpin) opens on the right side, a right turn on the left.
+    const [from, to] = cross >= 0 ? [last.right, sr] : [sl, last.left];
+    idx.push(sc, from, mid, sc, mid, to);
+  };
+  for (const { pts, closed } of paths.flatMap((path) => densifyNear(path, bbox, half, budget))) {
     // The previous segment, when it was drawn: its end corners, its end centre (this segment's start) and its normal.
-    let prev: { left: number; right: number; centre: number; n: Pt } | null = null;
+    let prev: End | null = null;
+    // The first segment's start, when it was drawn, for the join that closes a closed run.
+    let head: { sl: number; sc: number; sr: number; n: Pt; z: number } | null = null;
     for (let i = 0; i + 1 < pts.length; i++) {
       const n = leftNormal(pts[i], pts[i + 1]);
       const corners = [pts[i], pts[i + 1]].flatMap(([x, y]): Pt[] => [[x + n[0] * half, y + n[1] * half], [x - n[0] * half, y - n[1] * half]]);
-      const last = prev;
+      const last: End | null = prev;
       prev = null;
       if (!corners.every(([x, y]) => inBox(bbox, x, y))) continue;
       segments++;
@@ -192,27 +226,16 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
         continue;
       }
       const [sl, sr, el, er] = corners.map((c, k) => push(c, heights[k]));
-      const sc = last ? last.centre : push(pts[i], heights[4]);
-      const ec = push(pts[i + 1], heights[5]);
+      const sc: number = last ? last.centre : push(pts[i], heights[4]);
+      // The segment that closes a run ends on the first one's start centre, so the closing bend shares it too.
+      const ec: number = closed && head && i + 2 === pts.length ? head.sc : push(pts[i + 1], heights[5]);
       // Counter-clockwise seen from above: the left half, then the right.
       idx.push(sc, ec, el, sc, el, sl, sr, er, ec, sr, ec, sc);
       prev = { left: el, right: er, centre: ec, n };
-      if (!last) continue;
-      const cross = last.n[0] * n[1] - last.n[1] * n[0];
-      if (Math.atan2(Math.abs(cross), last.n[0] * n[0] + last.n[1] * n[1]) <= MIN_JOIN_ANGLE) continue;
-      // Outward along the difference of the two directions (d = (n.y, -n.x)): the bisector, or straight on at a hairpin.
-      const [bx, by] = [last.n[1] - n[1], n[0] - last.n[0]];
-      const len = Math.hypot(bx, by);
-      const [px, py] = pts[i];
-      const tip: Pt = [px + (bx / len) * half, py + (by / len) * half];
-      if (!inBox(bbox, tip[0], tip[1])) continue;
-      // A tip over missing terrain takes the bend's height, half a width away, rather than leave a notch.
-      const zt = sampleTerrain(grid, tip[0], tip[1]);
-      const mid = push(tip, Number.isFinite(zt) ? zt : heights[4]);
-      // A left turn (cross >= 0, also a hairpin) opens on the right side, a right turn on the left.
-      const [from, to] = cross >= 0 ? [last.right, sr] : [sl, last.left];
-      idx.push(sc, from, mid, sc, mid, to);
+      if (i === 0) head = { sl, sc, sr, n, z: heights[4] };
+      if (last) join(last, n, sl, sc, sr, pts[i], heights[4]);
     }
+    if (closed && head && prev) join(prev, head.n, head.sl, head.sc, head.sr, pts[0], head.z);
   }
   return { mesh: withPlanArea(pos, idx), segments, undraped };
 }

@@ -465,6 +465,104 @@ ${quantities('#22')}`);
         });
     });
 
+    it('resolves a single zero-thickness layer to full share while refusing multiple zero-thickness layers (#13363 merge review finding 2)', async () => {
+        const directLayer = await parse(`#31=IFCMATERIALLAYER(#11,0.,$,'Membrane',$,$,$);
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#31);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        expect(extractMaterialVolumes(directLayer, 10)).toMatchObject({
+            elementVolume: 8,
+            complete: true,
+            associations: [{
+                definitionId: 31,
+                unresolved: false,
+                shares: [expect.objectContaining({
+                    kind: 'layer',
+                    memberName: 'Membrane',
+                    materialId: 11,
+                    fraction: 1,
+                    fractionSource: 'single',
+                    width: 0,
+                    volume: 8,
+                })],
+            }],
+        });
+
+        const directOffsets = await parse(`#32=IFCMATERIALLAYERWITHOFFSETS(#12,0.,$,'MembraneOffset',$,$,$,.AXIS2.,(0.,0.));
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#32);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        expect(extractMaterialVolumes(directOffsets, 10)).toMatchObject({
+            elementVolume: 8,
+            complete: true,
+            associations: [{
+                definitionId: 32,
+                unresolved: false,
+                shares: [expect.objectContaining({
+                    kind: 'layer',
+                    memberName: 'MembraneOffset',
+                    materialId: 12,
+                    fraction: 1,
+                    fractionSource: 'single',
+                    width: 0,
+                    volume: 8,
+                })],
+            }],
+        });
+
+        const singleSet = await parse(`#31=IFCMATERIALLAYER(#11,0.,$,'Membrane',$,$,$);
+#33=IFCMATERIALLAYERSET((#31),'MembraneSet',$);
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#33);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        expect(extractMaterialVolumes(singleSet, 10)).toMatchObject({
+            elementVolume: 8,
+            complete: true,
+            associations: [{
+                definitionId: 33,
+                unresolved: false,
+                shares: [expect.objectContaining({
+                    kind: 'layer',
+                    memberName: 'Membrane',
+                    materialId: 11,
+                    fraction: 1,
+                    fractionSource: 'single',
+                    width: 0,
+                    volume: 8,
+                })],
+            }],
+        });
+
+        const multiZeroSet = await parse(`#31=IFCMATERIALLAYER(#11,0.,$,'MembraneA',$,$,$);
+#32=IFCMATERIALLAYER(#12,0.,$,'MembraneB',$,$,$);
+#33=IFCMATERIALLAYERSET((#31,#32),'MembraneSet',$);
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#33);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        expect(extractMaterialVolumes(multiZeroSet, 10)).toMatchObject({
+            elementVolume: 8,
+            complete: false,
+            associations: [{
+                definitionId: 33,
+                unresolved: true,
+                shares: [
+                    expect.objectContaining({ fraction: 0.5, fractionSource: 'equal', volume: 4 }),
+                    expect.objectContaining({ fraction: 0.5, fractionSource: 'equal', volume: 4 }),
+                ],
+            }],
+        });
+
+        const missingThickness = await parse(`#31=IFCMATERIALLAYER(#11,$,$,'Membrane',$,$,$);
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#31);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        expect(extractMaterialVolumes(missingThickness, 10)).toMatchObject({
+            elementVolume: 8,
+            complete: false,
+            associations: [{ definitionId: 31, unresolved: true }],
+        });
+    });
+
     it('skips a malformed HasQuantities without losing the volume or consuming a width slot', async () => {
         const store = await parse(`${constituents('$', '$')}
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,4.,$);

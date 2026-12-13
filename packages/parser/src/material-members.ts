@@ -251,11 +251,13 @@ export function weightMaterialMembers(
     const kind = members[0]?.kind;
     const noThickness = kind === 'layer' && !normalize(members, definition.mode);
     if (noThickness) {
+        const single = members.length === 1 && !definition.unresolved;
         for (const row of members) {
             row.fraction = 1 / members.length;
-            row.fractionSource = 'equal';
+            row.fractionSource = single ? 'single' : 'equal';
         }
     }
     const allocated = kind !== 'constituent' || splitConstituents(members, definition.mode);
-    return { members, widthRefused, unresolved: definition.unresolved || !allocated || (noThickness && definition.mode === 'strict') };
+    const ambiguousLayers = noThickness && members.length > 1 && definition.mode === 'strict';
+    return { members, widthRefused, unresolved: definition.unresolved || !allocated || ambiguousLayers };
 }

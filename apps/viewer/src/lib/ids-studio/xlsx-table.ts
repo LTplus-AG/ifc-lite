@@ -140,7 +140,7 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
   });
   // The part is written again as XML 1.0, where 1.1's control characters are not allowed.
   parser.on('xmldecl', (decl) => {
-    if (decl.version !== undefined && decl.version !== '1.0') throw (limit = new Error(`the xlsx file uses XML ${decl.version}, which it cannot read`));
+    if (decl.version !== undefined && decl.version !== '1.0') throw (limit = new Error('the xlsx file uses an XML version other than 1.0, which it cannot read'));
   });
   parser.on('closetag', (node) => {
     if (open.pop()) out.push(`</${node.name}>`);
@@ -168,7 +168,7 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const directoryEnd = (at: number): number | undefined => {
     const from = u32(bytes, at + 16);
     const end = from + u32(bytes, at + 12);
-    const zip64 = end + 76 === at && u32(bytes, end) === 0x06064b50 && u32(bytes, at - 20) === 0x07064b50 && u32(bytes, at - 12) === end;
+    const zip64 = end + 76 === at && u32(bytes, end) === 0x06064b50 && u32(bytes, at - 20) === 0x07064b50 && u32(bytes, at - 12) === end && u32(bytes, at - 8) === 0;
     return u16(bytes, at + 10) > 0 && (end === at || zip64) && u32(bytes, from) === 0x02014b50 ? end : undefined;
   };
   let eocd = -1;
@@ -178,6 +178,8 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   }
   if (eocd < 0 || dirEnd === undefined) throw broken();
   const count = u16(bytes, eocd + 10);
+  // One disk: its records are all the records.
+  if (u16(bytes, eocd + 8) !== count) throw broken();
   // Zip64 values (a count, size or offset of all ones) are never needed under the 1 MB import cap. A writer that
   // forces them into every entry is not read.
   if (count === 0xffff || u32(bytes, eocd + 12) === 0xffffffff || u32(bytes, eocd + 16) === 0xffffffff) throw broken();

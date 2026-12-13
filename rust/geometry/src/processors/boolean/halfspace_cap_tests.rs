@@ -282,6 +282,53 @@ fn cap_winding_faces_away_from_kept_material_on_both_complementary_pieces() {
     }
 }
 
+/// #13373: two smaller tubes run through the opening of a larger tube.
+/// The section has material at depths 0 and 2, and holes at depths 1 and 3.
+/// Each inner tube owns only its own bore, even though both bores have depth 3.
+#[test]
+fn cap_preserves_nested_tubes_and_their_individual_bores() {
+    use crate::extrusion::extrude_profile_watertight;
+    use crate::mesh_check::{is_watertight, signed_volume, surface_area};
+    use crate::profile::{rectangle_ring, Profile2D};
+
+    let tube = |x: f64, width: f64, bore: f64| {
+        let mut profile = Profile2D::new(rectangle_ring(width, width));
+        let mut hole = rectangle_ring(bore, bore);
+        hole.reverse();
+        profile.add_hole(hole);
+        let placement = nalgebra::Translation3::new(x, 0.0, 0.0).to_homogeneous();
+        extrude_profile_watertight(&profile, 4.0, Some(placement)).unwrap()
+    };
+    let outer = tube(0.0, 16.0, 12.0);
+    let left = tube(-3.0, 4.0, 2.0);
+    let right = tube(3.0, 4.0, 2.0);
+    let section_area = (16.0 * 16.0 - 12.0 * 12.0) + 2.0 * (4.0 * 4.0 - 2.0 * 2.0);
+    let point = Point3::new(0.0, 0.0, 1.0);
+
+    // The first loop encountered need not be the outermost one.
+    for tubes in [[&outer, &left, &right], [&right, &left, &outer]] {
+        let mut host = Mesh::new();
+        for part in tubes {
+            host.merge(part);
+        }
+        for (normal, height) in [(Vector3::z(), 3.0), (-Vector3::z(), 1.0)] {
+            let mut cut = ClippingProcessor::new()
+                .clip_mesh(&host, &Plane::new(point, normal))
+                .unwrap();
+            let before = surface_area(&cut).unwrap();
+            assert!(cap_half_space_clip(&mut cut, point, normal));
+            assert!(is_watertight(&cut), "unpaired tube wall for {normal:?}");
+            let added = surface_area(&cut).unwrap() - before;
+            assert!((added - section_area).abs() < 1.0e-6, "cap area {added}");
+            let volume = signed_volume(&cut);
+            assert!(
+                (volume - section_area * height).abs() < 1.0e-6,
+                "volume {volume}"
+            );
+        }
+    }
+}
+
 /// Kernel-review counterexample (PR #2260, louistrue): a unit box clipped at
 /// z=0.5 closes cleanly on its own, but if a SEPARATE dangling triangle with
 /// exactly one fully-on-plane edge (and a third vertex off-plane) is also

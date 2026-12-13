@@ -69,18 +69,17 @@ export function createConstituentWidthCollector(allowedKeys: ReadonlySet<string>
         discrimination: unknown,
         readWidth: () => number | 'none' | 'refused',
         groupId?: number,
-    ): boolean => {
-        if (groupId !== undefined && seenGroups.has(groupId)) return false;
+    ): void => {
+        if (groupId !== undefined && seenGroups.has(groupId)) return;
         const key = constituentWidthKey(label);
-        if (!key || !isConstituentWidthDiscrimination(discrimination) || !allowedKeys.has(key)) return false;
+        if (!key || !isConstituentWidthDiscrimination(discrimination) || !allowedKeys.has(key)) return;
         if (groupId !== undefined) seenGroups.add(groupId);
         if (entries.has(key)) {
             entries.set(key, 'refused');
-            return true;
+            return;
         }
         const resolved = readWidth();
         entries.set(key, resolved === 'none' ? 'no-width' : resolved);
-        return true;
     };
     return { entries, visitGroup };
 }

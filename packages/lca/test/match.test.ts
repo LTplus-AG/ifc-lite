@@ -100,6 +100,8 @@ describe('lexicalMatch', () => {
     // A class with one number keeps its slash; `RC` opens no class (Neon r9 on #13361).
     expect(valueGroups('Beton C25 XC4')).toEqual(['25/', '4']);
     expect(valueGroups('Recyclingbeton RC 25')).toEqual(['25']);
+    expect(valueGroups('Kalksandstein B 150')).toEqual(['150']);
+    expect(valueGroups('Leichtbeton LC 25')).toEqual(['25/']);
     expect(valueGroups('Kalksandstein B 140-100-70')).toEqual(['140', '100', '70']);
     // A run that ends in a length is still a run (#13361 Neon r4).
     expect(valueGroups('Kalksandstein B 140-100-70mm')).toEqual(['140', '100']);
@@ -433,10 +435,10 @@ describe('matchMaterials', () => {
     expect(nameNegations('Stahlbeton ohne Bewehrung').excluded).toContain('armierungsstahl');
     expect(await assignedTo('Stahlbeton ohne Bewehrung')).toEqual({ code: '01.002' });
     // A reinforced participle implies rebar as a whole word only (thread Divr0 on #13361).
-    for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete', 'Béton armé']) expect(await assignedTo(name), name).toBeUndefined();
-    for (const name of ['Unbewehrter Beton', 'Ortbeton - unbewehrt', 'Unreinforced concrete', 'Ortbeton - bewehrt ohne Bewehrung']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
+    for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete', 'Armierter Beton', 'Ortbeton armiert']) expect(await assignedTo(name), name).toBeUndefined();
+    for (const name of ['Unbewehrter Beton', 'Ortbeton - unbewehrt', 'Unreinforced concrete', 'Ortbeton unarmiert', 'Ortbeton - bewehrt ohne Bewehrung', 'Beton CO2-arme Rezeptur']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // A denial or a fibre before the word cancels it.
-    for (const name of ['Beton nicht bewehrt', 'Non-reinforced concrete', 'Béton non armé', 'Fibre-reinforced concrete', 'Glasfaser bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
+    for (const name of ['Beton nicht bewehrt', 'Non-reinforced concrete', 'Fibre-reinforced concrete', 'Textile-reinforced concrete', 'Glasfaser bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // Any part that affirms the negated word makes the name unclear, a dropped wrapper label too.
     for (const name of ['Beton ohne Stahl:Stahl', 'Steel Frame:Beton ohne Steel']) expect(nameNegations(name).unclear, name).toBe(true);
     // An inflected compound head spares too (/code-review on e7a31f998b).
@@ -508,6 +510,8 @@ describe('matchMaterials', () => {
     expect(await offered('EPS 10', ['01.960', 'EPS 100'])).toBeUndefined();
     // Ranking reads the same agreement: `C30` ranks `C30/37` over `C25/30`.
     expect(lexicalMatch({ name: 'Beton C30' }, concrete(['01.960', 'Beton C25/30'], ['01.961', 'Beton C30/37']), 1)[0]?.code).toBe('01.961');
+    expect(lexicalMatch({ name: 'Beton C30/37' }, concrete(['01.960', 'Beton C30'], ['01.961', 'Beton C30/37']), 1)[0]?.code).toBe('01.961');
+    expect(await offered('Kalksandstein B 150', ['01.960', 'Kalksandstein 120'])).toBeUndefined();
     // One agreeing value no longer clears the rest of its kind.
     expect(await offered('Beton C30 XC2', ['01.960', 'Beton C30/37 XC4'])).toBeUndefined();
     expect(await offered('Beton C30 100', ['01.960', 'Beton C30/37 200'])).toBeUndefined();

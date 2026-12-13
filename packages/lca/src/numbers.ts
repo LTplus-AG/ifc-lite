@@ -44,6 +44,8 @@ export function numbers(text: string): NameNumber[] {
 
 /** A grade opens on a concrete class (`C30`, `LC 25`, `C-30`, SIA `B 35/25`); `EPS200`, `18mm 60` and `2x60` open none. */
 const GRADE_START = /(?:^|[^a-z0-9])(?:l?c|b)[\s-]{0,2}$/;
+/** A concrete class that also stands with one number (`C30`, `LC 25`); SIA `B` always takes two. */
+const ONE_NUMBER_CLASS = /(?:^|[^a-z0-9])l?c[\s-]{0,2}$/;
 /** The characters GRADE_START can span: one before the class, `lc`, and the gap. */
 const GRADE_START_SPAN = 5;
 /** What may join the two numbers of a grade: a slash with an optional `E` class kept in the key (`C25/E30`), or a bare dash. */
@@ -61,8 +63,8 @@ export function valueGroups(text: string, lengths = false): string[] {
   const { read, found } = scan(text);
   const keys = new Set<string>();
   let current: string[] = [];
-  // `grade` still tells whether a one-number `current` opened on a concrete class.
-  const close = () => current.length > 0 && keys.add(grade && current.length === 1 ? `${current[0]}/` : current.join('/'));
+  let single = false; // whether `current` opened on a class that stands with one number
+  const close = () => current.length > 0 && keys.add(single && current.length === 1 ? `${current[0]}/` : current.join('/'));
   let grade = false;
   let end = 0;
   for (const match of found) {
@@ -81,7 +83,9 @@ export function valueGroups(text: string, lengths = false): string[] {
       }
       close();
       current = bare ? [value] : [];
-      grade = GRADE_START.test(read.slice(Math.max(0, match.index - GRADE_START_SPAN), match.index));
+      const before = read.slice(Math.max(0, match.index - GRADE_START_SPAN), match.index);
+      grade = GRADE_START.test(before);
+      single = ONE_NUMBER_CLASS.test(before);
       if (percent || (unit && lengths)) keys.add(value);
     }
     end = match.index + match[0].length;

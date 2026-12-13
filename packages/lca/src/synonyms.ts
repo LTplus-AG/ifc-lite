@@ -77,11 +77,11 @@ export const IMPLIES: Readonly<Record<string, readonly string[]>> = { stahlbeton
 
 /**
  * Whole words that imply as an {@link IMPLIES} key does: `Ortbeton - bewehrt`
- * and `Béton armé` have rebar. Only the word itself counts, so `unbewehrt`
- * and `unreinforced` imply nothing.
+ * and `Armierter Beton` have rebar. Only the word itself counts, so
+ * `unbewehrt`, `unarmiert` and `unreinforced` imply nothing.
  */
 export const IMPLIED_BY_WORD: ReadonlyMap<string, readonly string[]> = new Map(
-  ['bewehrt', 'bewehrte', 'bewehrter', 'bewehrtes', 'bewehrtem', 'bewehrten', 'reinforced', 'arme', 'armee', 'armes', 'armees'].map((w) => [w, ['armierungsstahl']]),
+  ['bewehrt', 'armiert'].flatMap((stem) => ['', 'e', 'er', 'es', 'em', 'en'].map((end) => stem + end)).concat('reinforced').map((w) => [w, ['armierungsstahl']]),
 );
 
 /**
@@ -90,4 +90,4 @@ export const IMPLIED_BY_WORD: ReadonlyMap<string, readonly string[]> = new Map(
  * `Glasfaser bewehrt`), which is no rebar.
  */
 export const cancelsImplied = (before: string | undefined): boolean =>
-  before !== undefined && (['nicht', 'non', 'not', 'no', 'fibre', 'fiber', 'glass', 'textil', 'carbon'].includes(before) || before.endsWith('faser'));
+  before !== undefined && (['nicht', 'non', 'not', 'fibre', 'fiber', 'fibres', 'fibers', 'glass', 'textil', 'textile', 'carbon'].includes(before) || before.endsWith('faser'));

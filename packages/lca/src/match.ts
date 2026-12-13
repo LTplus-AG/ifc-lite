@@ -185,7 +185,8 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
-    const sharedGroups = queryGroups.filter((k) => holdsSame(e.groupKeys, k)).length;
+    // An exact key counts double, so `C30/37` ranks `C30/37` over `C30`.
+    const sharedGroups = queryGroups.reduce((n, k) => n + (e.groupKeys.has(k) ? 2 : holdsSame(e.groupKeys, k) ? 1 : 0), 0);
     return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored

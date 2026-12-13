@@ -180,8 +180,8 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
     return tiff;
   };
 
-  // Restrict the mosaic to the sampled node span so an unused partial step or exact-sample edge
-  // cannot allocate a zero-weight neighbour column/row and open unneeded adjacent tiles.
+  // Restrict the mosaic to the sampled node span so an unused trailing partial step or exact-sample edge
+  // cannot allocate a zero-weight outer neighbour column/row and open unneeded adjacent tiles.
   const sampledBBox: BBox = {
     minX: bbox.minX,
     maxX: bbox.minX + (shape.width - 1) * resolution,
@@ -213,9 +213,10 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
       `reading ${mosaic.width}×${mosaic.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,
     );
   }
-  // The tiles are those under the mosaic, covering only pixels with non-zero bilinear weight for the
-  // sampled grid nodes. Its reach past `sampledBBox` — at most `2 * g - centre` (7 m at the 4 m
-  // overview) — stays inside the 50 m the STAC search pads by.
+  // Tiles are selected under the rectangular mosaic spanning the sampled nodes' bilinear support
+  // (tight at outer edges so no zero-weight outer column/row extends past `sampledBBox`; interior
+  // tiles between sparse nodes >1 km apart stay inside the contiguous rectangular mosaic). Its reach
+  // past `sampledBBox` — at most `2 * g - centre` (7 m at the 4 m overview) — stays inside the 50 m the STAC search pads by.
   const footprint = mosaicBBox(mosaic);
   const { tiles, missing } = selectTiles(items, footprint, options.year);
   const opened: Array<{ tile: Tile; url: string; tiff: GeoTIFF }> = [];

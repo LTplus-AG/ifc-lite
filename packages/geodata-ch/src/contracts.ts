@@ -139,7 +139,8 @@ export interface ParcelProvider {
  *
  * A box wholly outside the provider's coverage is not an error: the grid has
  * the requested shape, every value is `NaN`, `hasData` is `false` and
- * `missingTiles` lists what was absent. Check `hasData` before using it.
+ * `missingTiles` lists the absent tiles under the grid's sampled mosaic
+ * footprint. Check `hasData` before using it.
  */
 export interface ElevationGrid extends Sourced {
   /** The CRS of the heights, e.g. `EPSG:5728` (LN02). */
@@ -162,7 +163,7 @@ export interface ElevationGrid extends Sourced {
    * offers, so it states how much detail the values carry.
    */
   sources: Array<{ id: string; url: string; acquired: string | null; gsd: number }>;
-  /** Tiles the box needs that the provider does not have. */
+  /** Absent tiles under the grid's sampled mosaic footprint. */
   missingTiles: string[];
 }
 

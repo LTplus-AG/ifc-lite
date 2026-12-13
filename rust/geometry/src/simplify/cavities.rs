@@ -174,12 +174,16 @@ mod tests {
         let cube = |lo, hi| box_from_corners(&Mesh::new(), [lo; 3], [hi; 3]);
         let mut mesh = cube(1.0, 2.0);
         let inner_indices = mesh.indices.len();
+        let outer_vertex = (mesh.positions.len() / 3) as u32;
         let mut outer = cube(0.0, 10.0);
         outer.indices.extend_from_within(..3);
+        // Counting the collapsed edge would put 1 of 19 edges on the
+        // boundary, just over the 5% limit for accepting the outer shell.
+        outer.indices.extend_from_slice(&[0, 0, 1]);
         mesh.merge(&outer);
-        // A triangle with an invalid index must neither connect shells nor
-        // disappear when other components are filtered out.
-        mesh.indices.extend_from_slice(&[0, u32::MAX, 1]);
+        // The first edge bridges the cavity and the outer shell. The invalid
+        // third index must prevent that union while preserving the triangle.
+        mesh.indices.extend_from_slice(&[0, outer_vertex, u32::MAX]);
         let expected = mesh.indices[inner_indices..].to_vec();
         mesh.merge(&cube(7.0, 8.0));
         let positions = mesh.positions.clone();

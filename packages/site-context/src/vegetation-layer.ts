@@ -55,9 +55,11 @@ const MAX_COORDINATE = 1e7;
 function lines(f: Feature): number[][][] {
   const g = f.geometry;
   const raw = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
-  const usable = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_COORDINATE;
   // Shapes are checked too: a malformed vertex counts the feature as unsupported instead of failing the layer.
-  if (!Array.isArray(raw) || raw.some((path) => !Array.isArray(path) || path.some((p) => !Array.isArray(p) || !usable(p[0]) || !usable(p[1])))) return [];
+  const usable = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_COORDINATE;
+  const vertexOk = (p: unknown) => Array.isArray(p) && usable(p[0]) && usable(p[1]);
+  const pathOk = (path: unknown) => Array.isArray(path) && path.every(vertexOk);
+  if (!Array.isArray(raw) || !raw.every(pathOk)) return [];
   return raw
     .map((path) => path.reduce<number[][]>((kept, p) => {
       const q = kept[kept.length - 1];
@@ -67,9 +69,14 @@ function lines(f: Feature): number[][][] {
     .filter((path) => path.length > 1);
 }
 
+const roundInto = (v: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, v)));
+
 const inBox = (b: BBox, x: number, y: number) => x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
 
-/** The parameter range [t0, t1] of segment p→q inside `bbox` padded by `pad` (Liang–Barsky), or null. */
+/**
+ * The parameter range [t0, t1] of segment p→q inside `bbox` padded by `pad` (Liang–Barsky), or null when
+ * the segment misses the box or only touches it at one point.
+ */
 function clipSegment(px: number, py: number, qx: number, qy: number, b: BBox, pad: number): [number, number] | null {
   const dx = qx - px;
   const dy = qy - py;
@@ -83,7 +90,7 @@ function clipSegment(px: number, py: number, qx: number, qy: number, b: BBox, pa
     const r = q / p;
     if (p < 0) t0 = Math.max(t0, r);
     else t1 = Math.min(t1, r);
-    if (t0 > t1) return null;
+    if (t0 >= t1) return null;
   }
   return [t0, t1];
 }
@@ -107,8 +114,7 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
     const [px, py] = line[i];
     const [qx, qy] = line[i + 1];
     const t = clipSegment(px, py, qx, qy, bbox, pad);
-    // Missing the box, or only touching it at one point, leaves nothing to draw.
-    if (!t || t[1] <= t[0]) {
+    if (!t) {
       flush();
       continue;
     }
@@ -249,8 +255,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     // The line's centre, kept inside the site: only the part inside is drawn, and float32 positions
     // relative to a centre far outside would lose their precision.
     const [cx, cy] = lineCentre(paths);
-    const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, v)));
-    const origin: [number, number, number] = [clamp(cx, bbox.minX, bbox.maxX), clamp(cy, bbox.minY, bbox.maxY), h0];
+    const origin: [number, number, number] = [roundInto(cx, bbox.minX, bbox.maxX), roundInto(cy, bbox.minY, bbox.maxY), h0];
     const ribbon = buildLineRibbon(paths, grid, bbox, origin);
     // A line with no ribbon segment inside the site has nothing to show.
     if (ribbon.segments === 0) continue;
@@ -276,7 +281,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     complete = false;
   }
   if (unsupported > 0) {
-    issues.push({ code: 'vegetation-unsupported-geometry', severity: 'warning', message: `${unsupported} features were not lines of non-zero length with plausible LV95 coordinates and are left out whole`, count: unsupported });
+    issues.push({ code: 'vegetation-unsupported-geometry', severity: 'warning', message: `${unsupported} features were not lines of non-zero length with plausible coordinates and are left out whole`, count: unsupported });
     complete = false;
   }
   issues.push({ code: 'vegetation-data-status', severity: 'info', message: `VECTOR25 hedges and trees were extracted from the 1:25 000 national map; data status ${DATA_STATUS}` });

@@ -2006,6 +2006,71 @@ ${quantities('#22')}`);
         expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 4, complete: true });
     });
 
+    // #13363 review 4905226720: source IfcRelDefinesByType pointing to a missing or non-type target must refuse type coverage.
+    it('#13363 review 4905226720 reports missing or non-type DefinesByType targets on source and view', async () => {
+        const partialView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+        };
+
+        const missingType = await parse(`${constituents('$', '$')}
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+${quantities('#22')}
+#34=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#999);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm'), partialView]) {
+            const result = extractMaterialVolumes(missingType, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(result.associations[0].shares.map(s => [s.fractionSource, s.volume])).toEqual([['equal', 4], ['equal', 4]]);
+            expect(readTypeQuantitiesForElement(missingType, 10, view)).toEqual({ quantities: null, refused: true });
+        }
+        expect(extractTypeQuantitiesOnDemand(missingType, 10)).toBeNull();
+        expect(extractTypeEntityOwnQuantities(missingType, 999)).toEqual([]);
+
+        const deletedRelView = new MutablePropertyView(null, 'm');
+        deletedRelView.deleteEntity(34);
+        const deletedRelResult = extractMaterialVolumes(missingType, 10, deletedRelView);
+        expect(deletedRelResult).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+        expect(deletedRelResult.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+
+        const createdTypeView = new MutablePropertyView(null, 'm');
+        createdTypeView.setExpressIdWatermark(998);
+        createdTypeView.createEntity('IFCWALLTYPE', ['t', null, 'Type', null, null, null, null, null, null, '.STANDARD.']);
+        expect(extractMaterialVolumes(missingType, 10, createdTypeView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: true,
+        });
+
+        const nonType = await parse(`${constituents('$', '$')}
+#13=IFCWALL('w2',$,'Other',$,$,$,$,$,$);
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+${quantities('#22')}
+#34=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#13);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm'), partialView]) {
+            expect(extractMaterialVolumes(nonType, 10, view)).toMatchObject({
+                elementVolume: 8, volumeSource: 'NetVolume', complete: false,
+            });
+            expect(readTypeQuantitiesForElement(nonType, 10, view)).toEqual({ quantities: null, refused: true });
+        }
+
+        const missingTypeNoVolume = await parse(`${layers}
+#37=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#999);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(missingTypeNoVolume, 10, view)).toMatchObject({
+                elementVolume: null, volumeSource: null, complete: false,
+            });
+        }
+
+        const validTypeStore = await parse(occurrenceModel.replace('#33,#60,#61', '#33'));
+        const deletedTypeView = new MutablePropertyView(null, 'm');
+        deletedTypeView.deleteEntity(31);
+        expect(extractMaterialVolumes(validTypeStore, 10, deletedTypeView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: false,
+        });
+    });
+
     it('keeps a flat type read when only its complex children exceed the read limit', async () => {
         // 4,095 flat references fit the type limit; the two nested widths push it over.
         const filler = Array.from({ length: 4_092 }, (_, i) => `#${1000 + i}=IFCQUANTITYCOUNT('C${i}',$,$,1.,$);`).join('\n');

@@ -121,7 +121,10 @@ function sourceTypeQuantities(
     store: IfcDataStore, typeId: number, onComplex?: ComplexVisitor, onMissingMember?: () => void,
 ): TypeQuantityInfo | null {
     const typeRef = getEntityRefFromStore(store, typeId);
-    if (!typeRef || !store.source?.length || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) return null;
+    if (!typeRef || !store.source?.length || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) {
+        onMissingMember?.();
+        return null;
+    }
     const extractor = new EntityExtractor(store.source);
     const typeEntity = extractor.extractEntity(typeRef);
     const allQsets: Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> = [];

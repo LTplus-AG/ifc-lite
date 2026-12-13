@@ -117,7 +117,8 @@ function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?:
   for (const [relId, knownSubject] of candidates) {
     if (seen.has(relId)) continue;
     seen.add(relId);
-    if (getEntityRefFromStore(store, relId)?.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
+    const ref = getEntityRefFromStore(store, relId);
+    if (!ref || (retypes?.get(relId)?.newType ?? ref.type).toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
     if (unindexedRowDangles(store, relId, ownerId, knownSubject, view, retypes, listEdits)) return true;
   }
   return false;

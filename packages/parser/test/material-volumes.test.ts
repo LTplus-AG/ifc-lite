@@ -2413,6 +2413,63 @@ ${complexLine}
         }
     });
 
+    // #13363 code review round 10 finding 4: respect view retypes on unindexed relationship rows in hasUnindexedDanglingTarget.
+    it('#13363 code review round 10 finding 4 respects view retypes on unindexed relationship rows', async () => {
+        const retypedInBase = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYTYPE('rx',$,$,$,(#10),#999);`);
+        const retypedInStore: IfcDataStore = {
+            ...retypedInBase,
+            selectionRelationshipIndex: {
+                ...retypedInBase.selectionRelationshipIndex!,
+                retryTypeRows: [75],
+            },
+        };
+        const mutView = new MutablePropertyView(null, 'm');
+        mutView.setEntityType(75, 'IfcRelDefinesByProperties', null, 'IfcRelDefinesByType');
+        const partialInView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getTypeMutations: () => new Map([[75, { newType: 'IfcRelDefinesByProperties' }]]),
+        };
+        for (const view of [mutView, partialInView]) {
+            expect(hasDanglingDefinedTarget(retypedInStore, 10, view)).toBe(true);
+            expect(extractMaterialVolumes(retypedInStore, 10, view).complete).toBe(false);
+        }
+
+        const retypedOutBase = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),(#999,'bad'));`, '#3,#4', 'IFC4X3');
+        const retypedOutStore: IfcDataStore = {
+            ...retypedOutBase,
+            selectionRelationshipIndex: {
+                ...retypedOutBase.selectionRelationshipIndex!,
+                retryTypeRows: [75],
+            },
+            getEntity: id => {
+                if (id === 75) throw new Error('corrupt retry row');
+                return retypedOutBase.getEntity(id);
+            },
+        };
+        const partialOutView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getTypeMutations: () => new Map([[75, { newType: 'IfcWall' }]]),
+        };
+        expect(hasDanglingDefinedTarget(retypedOutStore, 10, partialOutView)).toBe(false);
+        expect(extractMaterialVolumes(retypedOutStore, 10, partialOutView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
+    });
+
     // #13363 code review round 8 finding 5: reuse legacyMissingRelationships and return early when source bytes are absent.
     it('#13363 code review round 8 finding 5 returns early without decoding candidates when source bytes are absent', async () => {
         const base = await parse(`${occurrenceModel}

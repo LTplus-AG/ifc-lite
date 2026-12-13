@@ -2339,3 +2339,43 @@ test('stripScheduleEntities gates resynced comment refusals on schedule entities
     'resynced span with comment marker and swallowed always-schedule head refuses even with no other schedule entities',
   );
 });
+
+test('stripScheduleEntities ignores schedule ids inside clean leading strings of unsplit spans (#13370 code review round 10 finding 4)', () => {
+  const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const cleanLeadSwallowed =
+    "#30=IFCRELSEQUENCE('Follows #5',#10,'Owner's x,',$,#20,#21,$,$,.FINISH_START.);#2=ÄWALL(',',1);";
+  const cleanLeadEmbedded =
+    "#30=IFCRELSEQUENCE('Follows #5',#10,'Owner's x,','see;#9999=IFCWALL(1)',#20,#21,$,$,.FINISH_START.);";
+
+  for (const [caseLabel, line] of [
+    ['swallowed non-ASCII wall', cleanLeadSwallowed],
+    ['embedded record boundary', cleanLeadEmbedded],
+  ] as const) {
+    const src = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${line}\n#12=IFCWALL`);
+    for (const [label, schedule] of [
+      ['cleared schedule', null],
+      ['edited generated schedule', makeGeneratedSchedule()],
+    ] as const) {
+      const out = injectScheduleIntoStep(src, schedule, STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(!out.includes('#5=IFCTASK'), `${caseLabel} (${label}): strips framed #5`);
+      assert.ok(out.includes(line), `${caseLabel} (${label}): keeps #30 untouched`);
+    }
+  }
+
+  // Negative controls: after the first unclean apostrophe, referencesAnyId switches to raw scan and still refuses.
+  const refAfterUnclean =
+    "#30=IFCRELSEQUENCE('Follows #5',#10,'Owner's x,',$,#5,#21,$,$,.FINISH_START.);#2=ÄWALL(',',1);";
+  const refInsideUnclean =
+    "#30=IFCRELSEQUENCE('Owner's #5',#10,'see;#9999=IFCWALL(1)',$,#20,#21,$,$,.FINISH_START.);";
+  for (const [label, line] of [
+    ['real #5 after unclean apostrophe', refAfterUnclean],
+    ['#5 inside unclean string', refInsideUnclean],
+  ] as const) {
+    const src = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${line}\n#12=IFCWALL`);
+    assert.throws(
+      () => injectScheduleIntoStep(src, null, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('30', 'IFCRELSEQUENCE'),
+      `${label} still refuses on #30`,
+    );
+  }
+});

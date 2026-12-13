@@ -45,12 +45,15 @@ export { scheduleSourceIds };
  *
  * When a resynced span contains block-comment markers anywhere in its raw
  * text (including any trailing records a split would emit), or cannot be cleanly
- * split, it is refused whenever something schedule-related is at stake:
- * always if it has an always-schedule head anywhere in the span, and when
- * `scheduleIds` is non-empty, if it has block-comment markers or references a
- * collected schedule id. Otherwise `stripScheduleEntities` leaves it untouched
- * (keeping a schedule-at-stake ambiguity leaves stale relations or duplicate
- * GlobalIds, while dropping it could delete swallowed non-schedule records).
+ * split, it is kept untouched only when nothing schedule-related is at stake:
+ * no always-schedule head (anywhere in the span), and when `scheduleIds` is
+ * non-empty, no block-comment markers and no `#id` reference to a collected
+ * schedule id (clean leading strings are skipped before falling back to a raw
+ * scan past the first unclean apostrophe). Otherwise `stripScheduleEntities`
+ * refuses with an Error instead of guessing (keeping a schedule-at-stake
+ * ambiguity leaves stale relations or duplicate GlobalIds, while dropping it
+ * could delete swallowed non-schedule records). Unsplit non-schedule relations
+ * with no schedule references stay untouched.
  */
 const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASK',
@@ -94,14 +97,6 @@ function throwUnsplitRefusal(stmt: StepEntityStatement): never {
 }
 
 const hasCommentMarker = (raw: string): boolean => raw.includes('/*') || raw.includes('*/');
-
-/** Raw `#N` token scan for unsplit spans, ignoring quote/comment state so inverted parity cannot hide a reference. */
-function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
-  for (const m of raw.matchAll(/#(\d+)/g)) {
-    if (ids.has(normalizeExpressIdKey(m[1]))) return true;
-  }
-  return false;
-}
 
 /**
  * Strip all schedule entities and schedule-only relations from STEP text,
@@ -156,7 +151,7 @@ export function stripScheduleEntities(stepContent: string): string {
   }
 
   for (const { stmt, raw, hasComment } of unsplitSpans) {
-    if (hasComment || rawReferencesAnyId(raw, scheduleIds)) {
+    if (hasComment || referencesAnyId(raw, scheduleIds)) {
       throwUnsplitRefusal(stmt);
     }
   }

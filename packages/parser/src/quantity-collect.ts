@@ -231,6 +231,9 @@ export function collectQuantitiesFromRefs(
                 `has a value outside the IEEE-754 double range (${String(rawValue)}); ` +
                 `dropping the quantity rather than reporting it as 0.`,
             );
+            // Keep a NaN sentinel for direct complex children so width visitors
+            // see the declared slot and refuse instead of falling back to type widths.
+            if (directChild) quantities.push({ name: qtyName, type: qtyType, value: Number.NaN });
             continue;
         }
 

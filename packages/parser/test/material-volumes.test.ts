@@ -1821,6 +1821,64 @@ ${quantities('#70')}`);
         }
     });
 
+    // #13363 review 6321237019: an unrepresentable complex Width blocks type fallback while non-Width children still allow fallback and the flat API drops it.
+    it('#13363 review 6321237019 refuses an unrepresentable complex Width instead of falling back to type widths', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const unrepresentableWidth = await parse(`${model}
+#70=IFCELEMENTQUANTITY('occ',$,'OccWidths',$,$,(#71));
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Part',$,$);
+#72=IFCQUANTITYLENGTH('Width',$,$,1.E500,$);
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#70);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const result = extractMaterialVolumes(unrepresentableWidth, 10, view);
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+                expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+            }
+
+            const widthPair = await parse(`${model}
+#70=IFCELEMENTQUANTITY('occ',$,'OccWidths',$,$,(#71));
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72,#73),'Part',$,$);
+#72=IFCQUANTITYLENGTH('Width',$,$,1.E500,$);
+#73=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#70);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const result = extractMaterialVolumes(widthPair, 10, view);
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+                expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+            }
+
+            const flatStore = await parse(`${layers}
+#22=IFCQUANTITYLENGTH('Width',$,$,1.E500,$);
+#23=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+${quantities('#22,#23')}`);
+            expect(extractQuantitiesOnDemand(flatStore, 10)).toEqual([{
+                name: 'Qto_WallBaseQuantities',
+                globalId: 'q',
+                quantities: [{
+                    name: 'NetVolume',
+                    type: QuantityType.Volume,
+                    value: 8,
+                    explicitUnit: 'm³',
+                    explicitUnitSiScale: 1,
+                }],
+            }]);
+
+            const nonWidthGroup = await parse(`${model}
+#70=IFCELEMENTQUANTITY('occ',$,'OccWidths',$,$,(#71));
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Part',$,$);
+#72=IFCQUANTITYCOUNT('Count',$,$,1.E500,$);
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#70);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const result = extractMaterialVolumes(nonWidthGroup, 10, view);
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            }
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

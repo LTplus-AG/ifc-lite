@@ -144,8 +144,11 @@ function removedIdentity(
 /** Carry prior rename-removal metadata onto a SET row so removed native ids stay hidden. */
 export function preservedRenameRemoval(
   prior: Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined,
-  restoredId?: number,
+  /** The row's new origin; when it renames back into `psetName`, its source id is no longer removed. */
+  renamedFrom?: PropertyMutation['renamedFrom'],
+  psetName?: string,
 ): Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined {
+  const restoredId = renamedFrom?.psetName === psetName ? renamedFrom?.sourceId : undefined;
   const existing = removedMemberIds(prior);
   const remaining = restoredId !== undefined && existing
     ? existing.filter(id => id !== restoredId)

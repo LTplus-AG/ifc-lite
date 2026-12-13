@@ -75,30 +75,33 @@ describe('lexicalMatch', () => {
     expect(numbers('EPS200')).toEqual(numbers('EPS 200'));
     expect(numbers('Recyclingbeton 30 %')).toEqual([{ value: '30%' }]);
     // A grade is one group; a length after a slash, a word index or a repeat is not part of it.
-    expect(valueGroups('Beton C25/E30')).toEqual([['25', '30']]);
-    expect(valueGroups('EPS 200/100mm')).toEqual([['200']]);
-    expect(valueGroups('EPS 200/Lage2')).toEqual([['200'], ['2']]);
-    expect(valueGroups('Beton 30/40%')).toEqual([['30'], ['40%']]);
-    expect(valueGroups('C30/37 Platte 30')).toEqual([['30', '37'], ['30']]);
-    expect(valueGroups('C30/37 C30/37 EPS 200')).toEqual([['30', '37'], ['200']]);
-    expect(valueGroups('Beton C30/37/XC4')).toEqual([['30', '37'], ['4']]);
-    expect(valueGroups('EPS 200 / 2 Lagen')).toEqual([['200'], ['2']]);
-    expect(valueGroups('Holz 60/120')).toEqual([['60'], ['120']]);
+    expect(valueGroups('Beton C25/E30')).toEqual(['25/e30']);
+    expect(valueGroups('EPS 200/100mm')).toEqual(['200']);
+    expect(valueGroups('EPS 200/Lage2')).toEqual(['200', '2']);
+    expect(valueGroups('Beton 30/40%')).toEqual(['30', '40%']);
+    expect(valueGroups('C30/37 Platte 30')).toEqual(['30/37', '30']);
+    expect(valueGroups('C30/37 C30/37 EPS 200')).toEqual(['30/37', '200']);
+    expect(valueGroups('Beton C30/37/XC4')).toEqual(['30/37', '4']);
+    expect(valueGroups('EPS 200 / 2 Lagen')).toEqual(['200', '2']);
+    expect(valueGroups('Holz 60/120')).toEqual(['60', '120']);
     // Spacing does not decide a grade; only a concrete class opens one.
-    expect(valueGroups('EPS200/2 Lagen')).toEqual([['200'], ['2']]);
-    expect(valueGroups('BSH60/120')).toEqual([['60'], ['120']]);
-    expect(valueGroups('Beton C 30/37')).toEqual([['30', '37']]);
-    expect(valueGroups('LC25/28')).toEqual([['25', '28']]);
-    expect(valueGroups('Beton C-30/37')).toEqual([['30', '37']]);
-    expect(valueGroups('Beton B 35/25')).toEqual([['35', '25']]);
-    expect(valueGroups('Holz 18mm 60/120')).toEqual([['60'], ['120']]);
-    expect(valueGroups('Holz 40 mm 60/120')).toEqual([['60'], ['120']]);
-    expect(valueGroups('Kantholz 2x60/120')).toEqual([['2'], ['60'], ['120']]);
-    expect(valueGroups('Holz ca 60/120')).toEqual([['60'], ['120']]);
-    expect(valueGroups('Beton C25 / E 30')).toEqual([['25', '30']]);
+    expect(valueGroups('EPS200/2 Lagen')).toEqual(['200', '2']);
+    expect(valueGroups('BSH60/120')).toEqual(['60', '120']);
+    expect(valueGroups('Beton C 30/37')).toEqual(['30/37']);
+    expect(valueGroups('LC25/28')).toEqual(['25/28']);
+    expect(valueGroups('Beton C-30/37')).toEqual(['30/37']);
+    expect(valueGroups('Beton B 35/25')).toEqual(['35/25']);
+    expect(valueGroups('Holz 18mm 60/120')).toEqual(['60', '120']);
+    expect(valueGroups('Holz 40 mm 60/120')).toEqual(['60', '120']);
+    expect(valueGroups('Kantholz 2x60/120')).toEqual(['2', '60', '120']);
+    expect(valueGroups('Holz ca 60/120')).toEqual(['60', '120']);
+    expect(valueGroups('Beton C25 / E 30')).toEqual(['25/e30']);
     // An exposure class or a second steel grade is no part of the grade.
-    expect(valueGroups('Beton C30/XC4')).toEqual([['30'], ['4']]);
-    expect(valueGroups('S235/S355')).toEqual([['235'], ['355']]);
+    expect(valueGroups('Beton C30/XC4')).toEqual(['30', '4']);
+    expect(valueGroups('S235/S355')).toEqual(['235', '355']);
+    // An entry's lengths count by value, so `900 mm` answers a bare `900`.
+    expect(valueGroups('Ortbetonbohrpfahl, 900 mm', true)).toEqual(['900']);
+    expect(valueGroups('Ortbetonbohrpfahl, 900 mm')).toEqual([]);
     for (const name of ['Platte 50m²', 'Platte 50 cm²', 'Platte 50 dm³', 'Daemmung 50 m²K/W', 'Platte 50cm2', 'Platte 50 dm3', 'Daemmung 50 m2K/W']) {
       expect(numbers(name), name).toEqual([{ value: '50' }]);
     }
@@ -162,6 +165,11 @@ describe('lexicalMatch', () => {
     expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), { ...variant('10.004', '10.902', 'EPS 200'), name: { de: 'EPS 200', fr: 'EPS 200 panneau' } })).toBe('10.902');
     // A grade counts only as a whole: `C30/37` shares nothing with a `C25/E30` mix (#13368 review).
     expect(top1('Hochbaubeton C30/37', 'IfcSlab', variant('01.002', '01.940', 'Hochbaubeton NovoCon C25/E30'))).toBe('01.002');
+    // Entries are grouped too: neither a lone 30 nor C25/30 is the E30 of that mix (KBOB 9.0 01.002.08).
+    for (const name of ['Concrete C30', 'Beton C30-37', 'Hochbaubeton C25/30']) {
+      expect(top1(name, 'IfcSlab', variant('01.002', '01.940', 'Hochbaubeton NovoCon Light C25/E30')), name).toBe('01.002');
+    }
+    expect(top1('Hochbaubeton C25/E30', 'IfcSlab', variant('01.002', '01.940', 'Hochbaubeton NovoCon Light C25/E30'))).toBe('01.940');
     // A stray index does not cancel the fit: `Lage 2`, `Bodenplatte 2`.
     expect(top1('EPS 200 Lage 2', 'IfcSlab', ...eps)).toBe('10.902');
     for (const name of ['EPS 200/100mm', 'EPS 200/Lage2']) expect(top1(name, 'IfcSlab', ...eps), name).toBe('10.902');

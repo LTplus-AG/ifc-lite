@@ -84,8 +84,10 @@ interface Indexed {
   material: LcaMaterial;
   nameTokens: string[];
   groupTokens: string[];
-  /** Keys a query number can match: each value, plus `mm:` keys for lengths. */
-  numberKeys: ReadonlySet<string>;
+  /** The lengths in the name, in mm. */
+  lengths: ReadonlySet<string>;
+  /** {@link valueGroups} keys of the name, lengths included. */
+  groupKeys: ReadonlySet<string>;
   numberCount: number;
 }
 
@@ -95,8 +97,7 @@ interface Indexed {
  * `Bohrpfahl 900` finds `900 mm`. Length matches rank first: in `Beton
  * C25/30 20 cm` the 20 cm decides, not the grade's 25.
  */
-const queryKey = (n: NameNumber): string => (n.mm === undefined ? n.value : `mm:${n.mm}`);
-const entryKeys = (n: NameNumber): string[] => (n.mm === undefined ? [n.value] : [n.value, queryKey(n)]);
+const lengthsIn = (found: NameNumber[]): string[] => found.flatMap((n) => (n.mm === undefined ? [] : [n.mm]));
 
 /** Whether no word of the entry, alone or in a compound, is excluded. */
 function admitted(e: Indexed, excluded: readonly string[]): boolean {
@@ -115,7 +116,8 @@ function indexed(dataset: LcaDataset): Indexed[] {
         material,
         nameTokens,
         groupTokens: tokens(material.group.de),
-        numberKeys: new Set(nameNumbers.flatMap(entryKeys)),
+        lengths: new Set(lengthsIn(nameNumbers)),
+        groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),
         numberCount: new Set(nameNumbers.map((n) => n.value)).size,
       };
     });
@@ -133,14 +135,14 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  const queryLengths = [...new Set(numbers(cleaned).map(queryKey))].filter((k) => k.startsWith('mm:'));
+  const queryLengths = [...new Set(lengthsIn(numbers(cleaned)))];
   const queryGroups = valueGroups(cleaned);
 
   const scored = indexed(dataset).filter((e) => admitted(e, excluded)).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
-    const sharedLengths = queryLengths.filter((k) => e.numberKeys.has(k)).length;
-    const sharedGroups = queryGroups.filter((g) => g.every((v) => e.numberKeys.has(v))).length;
+    const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
+    const sharedGroups = queryGroups.filter((k) => e.groupKeys.has(k)).length;
     return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored

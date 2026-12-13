@@ -229,37 +229,39 @@ export function numbers(text: string): NameNumber[] {
 const GRADE_START = /(?:^|[^a-z0-9])(?:l?c|b)[\s-]{0,2}$/;
 /** The characters GRADE_START can span: one before the class, `lc`, and the gap. */
 const GRADE_START_SPAN = 5;
-/** What may join the two numbers of a grade: a slash, and an `E` class (`C25/E30`). */
+/** What may join the two numbers of a grade: a slash, and an `E` class kept in the key (`C25/E30`). */
 const GRADE_JOIN = /^\s*\/\s*(?:e\s*)?$/;
 
 /**
- * The non-length numbers of a query, grouped: a grade's two numbers form one
- * group (in a query, `C30/37` shares nothing with `C25/E30`), so `EPS 200/2`,
- * `60/120` and `C30/XC4` stay apart. Every other number, a percentage
- * included, is a group of its own.
+ * Keys for the numbers of a name, compared whole: a grade's two numbers are
+ * one key (`30/37`; `25/e30` for `C25/E30`), so `C30/37` shares nothing with
+ * `C25/30`, and `EPS 200/2`, `60/120` and `C30/XC4` stay apart. Every other
+ * number, a percentage included, is a key of its own. Lengths count only
+ * with `lengths` (for entries, so `900 mm` answers a bare `900`).
  */
-export function valueGroups(text: string): string[][] {
+export function valueGroups(text: string, lengths = false): string[] {
   const { read, found } = scan(text);
-  const groups = new Map<string, string[]>();
-  const add = (g: string[]) => g.length > 0 && groups.set(g.join('/'), g);
+  const keys = new Set<string>();
   let current: string[] = [];
+  const close = () => current.length > 0 && keys.add(current.join('/'));
   let grade = false;
   let end = 0;
   for (const match of found) {
     const [, , unit, percent] = match;
     const { value } = nameNumber(match);
     const bare = !unit && !percent;
-    if (bare && grade && current.length === 1 && GRADE_JOIN.test(read.slice(end, match.index))) current.push(value);
+    const gap = read.slice(end, match.index);
+    if (bare && grade && current.length === 1 && GRADE_JOIN.test(gap)) current.push(gap.includes('e') ? `e${value}` : value);
     else {
-      add(current);
+      close();
       current = bare ? [value] : [];
       grade = GRADE_START.test(read.slice(Math.max(0, match.index - GRADE_START_SPAN), match.index));
-      if (percent) add([value]);
+      if (percent || (unit && lengths)) keys.add(value);
     }
     end = match.index + match[0].length;
   }
-  add(current);
-  return [...groups.values()];
+  close();
+  return [...keys];
 }
 
 /** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */

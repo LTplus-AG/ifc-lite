@@ -78,24 +78,21 @@ export function writePositionalAttributeOverlay(
   ctx.indexAttributeOverride(entityId);
   ctx.markOverlayChanged(entityId);
 
-  const mutation: Mutation = {
-    id: generateMutationId(),
+  const id = generateMutationId();
+  const timestamp = Date.now();
+  // Each caller gets its own snapshots so the returned mutation and the journal entry never alias.
+  const record = (): Mutation => ({
+    id,
     type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-    timestamp: Date.now(),
+    timestamp,
     modelId: ctx.modelId,
     entityId,
     attributeName: `@${index}`,
     oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
-  };
-  if (!skipHistory) {
-    ctx.mutationHistory.push({
-      ...mutation,
-      oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
-      newValue: snapshotAttributeValue(stored) as PropertyValue,
-    });
-  }
-  return mutation;
+  });
+  if (!skipHistory) ctx.mutationHistory.push(record());
+  return record();
 }
 
 /** Validate and record an in-place IFC class retype mutation for an entity. */

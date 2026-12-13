@@ -56,7 +56,7 @@ export function scanCompletenessWarnings(store: IfcDataStore): readonly string[]
 }
 
 /** Bytes {@link parseIfcBytes} refused: empty, not STEP, truncated, with no DATA section, or with no readable entity. */
-export class IfcBytesRejectedError extends Error {
+class IfcBytesRejectedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'IfcBytesRejectedError';

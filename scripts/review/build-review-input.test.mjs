@@ -3,12 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `addedLineRanges` is the one function here whose correctness is load-bearing
- * downstream: validate-findings.mjs refuses any finding whose line falls outside
- * a range this produces, so a bug here either silently drops real findings or
- * lets hallucinated line numbers through. It is tested against hand-checked
- * hunks rather than a fixture, because a fixture generated from this function
- * would agree with it whatever it does.
+ * `addedLineRanges` (lib/patch-lines.mjs) is the one function tested here whose
+ * correctness is load-bearing downstream: validate-findings.mjs refuses any
+ * finding whose line falls outside a range this produces, so a bug here either
+ * silently drops real findings or lets hallucinated line numbers through. It is
+ * tested against hand-checked hunks rather than a fixture, because a fixture
+ * generated from this function would agree with it whatever it does.
  */
 
 import { test } from 'node:test';
@@ -18,7 +18,8 @@ import { mkdtempSync, writeFileSync, readFileSync , readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addedLineRanges, newFileLines, buildInput, isExcluded, MAX_PATCH_BYTES, OMITTED_FOR_PROMPT_REASON, fitFilesToPrompt } from './build-review-input.mjs';
+import { buildInput, isExcluded, MAX_PATCH_BYTES, OMITTED_FOR_PROMPT_REASON, fitFilesToPrompt } from './build-review-input.mjs';
+import { addedLineRanges, newFileLines } from './lib/patch-lines.mjs';
 import { buildPack, MAX_PROMPT_BYTES } from './build-context-pack.mjs';
 import { buildPrompt } from './run-reviewer.mjs';
 import { excludedSection, EXCLUDED_SECTION_MAX_BYTES } from './prompt-paths.mjs';

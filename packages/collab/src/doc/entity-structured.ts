@@ -1,0 +1,298 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import * as Y from 'yjs';
+import {
+  ENTITY_KEY,
+  type ClassificationRef,
+  type GeometryRefRecord,
+  type MaterialAssignment,
+  type PropertyValue,
+} from './schema.js';
+import { assertStructuredName, getEntity } from './entity-core.js';
+
+/* ------------------------------------------------------------------ */
+/* Attributes                                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Set a flat namespaced attribute (e.g. `bsi::ifc::class` or
+ * `usd::xformOp::translate`). Mirrors IFCX's wire shape.
+ */
+export function setAttribute(doc: Y.Doc, path: string, name: string, value: unknown): void {
+  const entity = getEntity(doc, path);
+  if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
+  const attrs = entity.get(ENTITY_KEY.ATTRIBUTES) as Y.Map<unknown> | undefined;
+  if (!attrs) throw new Error(`@ifc-lite/collab: entity "${path}" missing attributes map`);
+  attrs.set(name, value);
+}
+
+export function deleteAttribute(doc: Y.Doc, path: string, name: string): boolean {
+  const entity = getEntity(doc, path);
+  if (!entity) return false;
+  const attrs = entity.get(ENTITY_KEY.ATTRIBUTES) as Y.Map<unknown> | undefined;
+  if (!attrs || !attrs.has(name)) return false;
+  attrs.delete(name);
+  return true;
+}
+
+export function getAttribute(doc: Y.Doc, path: string, name: string): unknown {
+  return (getEntity(doc, path)?.get(ENTITY_KEY.ATTRIBUTES) as Y.Map<unknown> | undefined)?.get(name);
+}
+
+/* ------------------------------------------------------------------ */
+/* Children / hierarchy                                                */
+/* ------------------------------------------------------------------ */
+
+/** Set or update a `role → child path` entry on an entity. */
+export function setChild(doc: Y.Doc, path: string, role: string, childPath: string): void {
+  const entity = getEntity(doc, path);
+  if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
+  const children = entity.get(ENTITY_KEY.CHILDREN) as Y.Map<string> | undefined;
+  if (!children) throw new Error(`@ifc-lite/collab: entity "${path}" missing children map`);
+  children.set(role, childPath);
+}
+
+export function removeChild(doc: Y.Doc, path: string, role: string): boolean {
+  const entity = getEntity(doc, path);
+  if (!entity) return false;
+  const children = entity.get(ENTITY_KEY.CHILDREN) as Y.Map<string> | undefined;
+  if (!children || !children.has(role)) return false;
+  children.delete(role);
+  return true;
+}
+
+/** Set or update a `role → inherited path` entry on an entity. */
+export function setInherit(doc: Y.Doc, path: string, role: string, targetPath: string): void {
+  const entity = getEntity(doc, path);
+  if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
+  const inherits = entity.get(ENTITY_KEY.INHERITS) as Y.Map<string> | undefined;
+  if (!inherits) throw new Error(`@ifc-lite/collab: entity "${path}" missing inherits map`);
+  inherits.set(role, targetPath);
+}
+
+export function removeInherit(doc: Y.Doc, path: string, role: string): boolean {
+  const entity = getEntity(doc, path);
+  if (!entity) return false;
+  const inherits = entity.get(ENTITY_KEY.INHERITS) as Y.Map<string> | undefined;
+  if (!inherits || !inherits.has(role)) return false;
+  inherits.delete(role);
+  return true;
+}
+
+/** Move an entity's containment by updating both endpoints atomically. */
+export function moveEntity(
+  doc: Y.Doc,
+  childPath: string,
+  fromParentPath: string,
+  toParentPath: string,
+  role: string,
+): void {
+  doc.transact(() => {
+    removeChild(doc, fromParentPath, role);
+    setChild(doc, toParentPath, role, childPath);
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Property sets                                                        */
+/* ------------------------------------------------------------------ */
+
+/** Set a property within a Pset; creates the Pset map if missing. */
+export function setPropertyValue(
+  doc: Y.Doc,
+  path: string,
+  psetName: string,
+  propName: string,
+  value: PropertyValue,
+): void {
+  assertStructuredName('pset name', psetName);
+  assertStructuredName('property name', propName);
+  const entity = getEntity(doc, path);
+  if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
+  const psets = entity.get(ENTITY_KEY.PSETS) as Y.Map<Y.Map<PropertyValue>> | undefined;
+  if (!psets) throw new Error(`@ifc-lite/collab: entity "${path}" missing psets map`);
+
+  let pset = psets.get(psetName);
+  if (!pset) {
+    pset = new Y.Map<PropertyValue>();
+    psets.set(psetName, pset);
+  }
+  pset.set(propName, value);
+}
+
+export function deletePropertyValue(
+  doc: Y.Doc,
+  path: string,
+  psetName: string,
+  propName: string,
+): boolean {
+  const psets = getEntity(doc, path)?.get(ENTITY_KEY.PSETS) as
+    | Y.Map<Y.Map<PropertyValue>>
+    | undefined;
+  const pset = psets?.get(psetName);
+  if (!pset || !pset.has(propName)) return false;
+  pset.delete(propName);
+  // Clean up empty psets.
+  if (pset.size === 0) psets!.delete(psetName);
+  return true;
+}
+
+export function getPropertyValue(
+  doc: Y.Doc,
+  path: string,
+  psetName: string,
+  propName: string,
+): PropertyValue | undefined {
+  const psets = getEntity(doc, path)?.get(ENTITY_KEY.PSETS) as
+    | Y.Map<Y.Map<PropertyValue>>
+    | undefined;
+  return psets?.get(psetName)?.get(propName);
+}
+
+/* ------------------------------------------------------------------ */
+/* Quantities                                                           */
+/* ------------------------------------------------------------------ */
+
+export function setQuantityValue(
+  doc: Y.Doc,
+  path: string,
+  qsetName: string,
+  qtyName: string,
+  value: number,
+): void {
+  assertStructuredName('quantity set name', qsetName);
+  assertStructuredName('quantity name', qtyName);
+  const entity = getEntity(doc, path);
+  if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
+  const qsets = entity.get(ENTITY_KEY.QUANTITIES) as Y.Map<Y.Map<number>> | undefined;
+  if (!qsets) throw new Error(`@ifc-lite/collab: entity "${path}" missing quantities map`);
+  let qset = qsets.get(qsetName);
+  if (!qset) {
+    qset = new Y.Map<number>();
+    qsets.set(qsetName, qset);
+  }
+  qset.set(qtyName, value);
+}
+
+export function deleteQuantityValue(
+  doc: Y.Doc,
+  path: string,
+  qsetName: string,
+  qtyName: string,
+): boolean {
+  const qsets = getEntity(doc, path)?.get(ENTITY_KEY.QUANTITIES) as
+    | Y.Map<Y.Map<number>>
+    | undefined;
+  const qset = qsets?.get(qsetName);
+  if (!qset || !qset.has(qtyName)) return false;
+  qset.delete(qtyName);
+  // Clean up empty qsets, mirroring deletePropertyValue.
+  if (qset.size === 0) qsets!.delete(qsetName);
+  return true;
+}
+
+export function getQuantityValue(
+  doc: Y.Doc,
+  path: string,
+  qsetName: string,
+  qtyName: string,
+): number | undefined {
+  const qsets = getEntity(doc, path)?.get(ENTITY_KEY.QUANTITIES) as
+    | Y.Map<Y.Map<number>>
+    | undefined;
+  return qsets?.get(qsetName)?.get(qtyName);
+}
+
+/* ------------------------------------------------------------------ */
+/* Classifications & materials                                          */
+/* ------------------------------------------------------------------ */
+
+export function addClassification(doc: Y.Doc, path: string, ref: ClassificationRef): number {
+  const entity = getEntity(doc, path);
+  if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
+  const arr = entity.get(ENTITY_KEY.CLASSIFICATIONS) as Y.Array<ClassificationRef> | undefined;
+  if (!arr) throw new Error(`@ifc-lite/collab: entity "${path}" missing classifications`);
+  arr.push([ref]);
+  return arr.length - 1;
+}
+
+export function removeClassification(doc: Y.Doc, path: string, index: number): boolean {
+  const arr = getEntity(doc, path)?.get(ENTITY_KEY.CLASSIFICATIONS) as
+    | Y.Array<ClassificationRef>
+    | undefined;
+  if (!arr || index < 0 || index >= arr.length) return false;
+  arr.delete(index, 1);
+  return true;
+}
+
+export function addMaterial(doc: Y.Doc, path: string, assignment: MaterialAssignment): number {
+  const entity = getEntity(doc, path);
+  if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
+  const arr = entity.get(ENTITY_KEY.MATERIALS) as Y.Array<MaterialAssignment> | undefined;
+  if (!arr) throw new Error(`@ifc-lite/collab: entity "${path}" missing materials`);
+  arr.push([assignment]);
+  return arr.length - 1;
+}
+
+export function removeMaterial(doc: Y.Doc, path: string, index: number): boolean {
+  const arr = getEntity(doc, path)?.get(ENTITY_KEY.MATERIALS) as
+    | Y.Array<MaterialAssignment>
+    | undefined;
+  if (!arr || index < 0 || index >= arr.length) return false;
+  arr.delete(index, 1);
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Geometry reference                                                   */
+/* ------------------------------------------------------------------ */
+
+/** Read the geomIds list off a geometryRef map (legacy single `geomId` wraps to one element). */
+function readGeomIds(refMap: Y.Map<unknown> | undefined): string[] {
+  if (!refMap) return [];
+  const ids = refMap.get('geomIds');
+  if (Array.isArray(ids)) return ids.filter((v): v is string => typeof v === 'string');
+  const legacy = refMap.get('geomId');
+  return typeof legacy === 'string' ? [legacy] : [];
+}
+
+/** Point an entity at one or more entries in the top-level geometry map (replaces any existing refs). */
+export function setGeometryRef(doc: Y.Doc, path: string, ref: GeometryRefRecord): void {
+  const entity = getEntity(doc, path);
+  if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
+  const refMap = entity.get(ENTITY_KEY.GEOMETRY_REF) as Y.Map<unknown> | undefined;
+  if (!refMap) throw new Error(`@ifc-lite/collab: entity "${path}" missing geometryRef`);
+  refMap.set('geomIds', [...ref.geomIds]);
+}
+
+/** Append a geomId to an entity's geometry refs (idempotent — no duplicates). */
+export function addGeometryRef(doc: Y.Doc, path: string, geomId: string): void {
+  const entity = getEntity(doc, path);
+  if (!entity) throw new Error(`@ifc-lite/collab: entity "${path}" not found`);
+  const refMap = entity.get(ENTITY_KEY.GEOMETRY_REF) as Y.Map<unknown> | undefined;
+  if (!refMap) throw new Error(`@ifc-lite/collab: entity "${path}" missing geometryRef`);
+  const ids = readGeomIds(refMap);
+  if (ids.includes(geomId)) return;
+  refMap.set('geomIds', [...ids, geomId]);
+}
+
+export function clearGeometryRef(doc: Y.Doc, path: string): boolean {
+  const refMap = getEntity(doc, path)?.get(ENTITY_KEY.GEOMETRY_REF) as
+    | Y.Map<unknown>
+    | undefined;
+  if (!refMap || (!refMap.has('geomIds') && !refMap.has('geomId'))) return false;
+  if (refMap.has('geomIds')) refMap.delete('geomIds');
+  // Legacy single-id docs store `geomId`; clear both spellings.
+  if (refMap.has('geomId')) refMap.delete('geomId');
+  return true;
+}
+
+export function getGeometryRef(doc: Y.Doc, path: string): GeometryRefRecord | undefined {
+  const refMap = getEntity(doc, path)?.get(ENTITY_KEY.GEOMETRY_REF) as
+    | Y.Map<unknown>
+    | undefined;
+  const geomIds = readGeomIds(refMap);
+  return geomIds.length > 0 ? { geomIds } : undefined;
+}

@@ -17,7 +17,7 @@ import { PointCloudSpatialIndex } from './point-cloud-spatial-index.js';
 import { disposeKeyedIndexes, keyedSpatialIndex } from './point-cloud-keyed-chunks.js';
 import { isUsableModelMatrix } from './point-cloud-model-matrix.js';
 
-export interface PointCloudGpuChunk {
+interface PointCloudGpuChunk {
   vertexBuffer: GPUBuffer;
   /**
    * Per-point signed-distance buffer. Always allocated alongside the
@@ -84,9 +84,6 @@ export interface PointCloudNode {
    */
   placement?: Float64Array;
 }
-
-// Single-sourced in point-cloud-model-matrix.ts; re-exported for existing importers.
-export { isUsableModelMatrix };
 
 /**
  * Transform an AABB through a column-major 4x4 model matrix and return

@@ -132,7 +132,7 @@ function getRteComputeState(device: GPUDevice): RteComputeState {
 }
 
 /** True when `device` and `dstBuffer` support GPU-side RTE delta computation. */
-export function canComputeRteDeltasOnGpu(device: GPUDevice, dstBuffer: GPUBuffer): boolean {
+function canComputeRteDeltasOnGpu(device: GPUDevice, dstBuffer: GPUBuffer): boolean {
   if (!hasGpuCompute(device)) return false;
   const usage = dstBuffer.usage;
   if (typeof usage !== 'number' || (usage & GPUBufferUsage.STORAGE) === 0) return false;
@@ -153,7 +153,7 @@ export function destroyGpuRteStreamCache(cache: GpuRteStreamCache | undefined): 
  * is true and the buffer carries `STORAGE`; otherwise uploads static packed
  * anchors (12B/occ when exact f32, or 24B/occ split hi+lo for georeferenced models).
  */
-export function createGpuRteStreamCache(
+function createGpuRteStreamCache(
   device: GPUDevice,
   canonicalAnchors: Float64Array,
   count: number,
@@ -243,7 +243,7 @@ export function createGpuRteStreamCache(
 }
 
 /** Append `[first, first + appended)` anchors into a capacity-sized GPU cache in O(appended). */
-export function extendGpuRteStreamCache(
+function extendGpuRteStreamCache(
   device: GPUDevice,
   cache: GpuRteStreamCache,
   canonicalAnchors: Float64Array,
@@ -278,7 +278,7 @@ export function extendGpuRteStreamCache(
  * Compute camera-relative RTE deltas on the GPU for all dirty `caches` in ONE
  * command encoder submission and ONE 32-byte camera uniform write.
  */
-export function dispatchGpuRteDeltas(
+function dispatchGpuRteDeltas(
   device: GPUDevice,
   camera: WorldPoint,
   caches: readonly GpuRteStreamCache[],

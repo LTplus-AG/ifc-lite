@@ -152,7 +152,7 @@ type HighlightScene = Pick<Scene, 'getMeshes' | 'getMeshDataPieces' | 'getMeshDa
   | 'removeMeshesWhere' | 'disposeHydratedMeshesExcept' | 'setInstancedSelection' | 'getBatchedMeshes' | 'requestBatchResidency' | 'getTexturedMeshes'>;
 
 /** The shared highlight table (`section-exclusions.ts`) as the selection writes it. */
-export interface HighlightTable {
+interface HighlightTable {
   writeHighlight(image: Uint32Array): boolean;
   readonly highlightPending: Promise<boolean> | null;
 }

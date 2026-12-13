@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { PluginContext } from './types.js';
+import type { PluginContext } from './source-model-types.js';
 
 // ---------------------------------------------------------------------------
 // Interactive authentication

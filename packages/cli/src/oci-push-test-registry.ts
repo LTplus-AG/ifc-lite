@@ -12,13 +12,13 @@
 import * as http from 'node:http';
 import { sha256 } from './oci-test-helpers.js';
 
-export interface PushRecordedRequest {
+interface PushRecordedRequest {
   method: string;
   url: string;
   authorization?: string;
 }
 
-export interface StoredManifest {
+interface StoredManifest {
   mediaType: string;
   bytes: Uint8Array;
 }

@@ -32,14 +32,14 @@ export const POOL_STATE_PALETTE_SHIFT = 16;
 export const POOL_PALETTE_MAX = 0xffff;
 
 const RECORD_WORDS = INSTANCE_STRIDE_BYTES / 4; // 22
-export const CULL_FLOATS = 8;
+const CULL_FLOATS = 8;
 export const CULL_BYTES = CULL_FLOATS * 4;
 export const ARGS_WORDS = 5;
 export const PARAMS_BYTES = 192;
 export const WORKGROUP = 64;
 const MAX_WG_X = 65535;
 /** Finite stand-in for "never cull" (WGSL may assume no infinities). */
-export const UNBOUNDED_RADIUS = 3.0e38;
+const UNBOUNDED_RADIUS = 3.0e38;
 
 const PARAM_FLAG_FRUSTUM = 1;
 const PARAM_FLAG_CONTRIB = 2;
@@ -167,7 +167,7 @@ export function splitHiLo(value: number): [number, number] {
 
 
 /** The camera projection the contribution cull converts a sphere radius to screen px with. */
-export interface PoolCullProjection {
+interface PoolCullProjection {
   viewDir: { x: number; y: number; z: number };
   ortho: boolean;
   fovYRadians: number;

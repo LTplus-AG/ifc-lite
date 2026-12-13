@@ -200,6 +200,25 @@ pub(super) fn prepare<'a>(
         .router()
         .resolve_scaled_placement(&container, &mut source.decoder)
         .map_err(|e| e.to_string())?;
+    let (author, placement) = build_local_placement(r, f, &container, scale, transform)?;
+    Ok(Authoring {
+        author,
+        source,
+        placement,
+        context_id: contexts[0],
+        owner: project.get_ref(1).map_or(A::Null, A::EntityRef),
+        scale,
+        rtc_offset,
+    })
+}
+
+fn build_local_placement(
+    r: &Metadata<'_>,
+    f: &AnnotationPlaneFrame,
+    container: &DecodedEntity,
+    scale: f64,
+    transform: [f64; 16],
+) -> Result<(Author, u32), String> {
     let columns: [[f64; 3]; 3] =
         std::array::from_fn(|i| std::array::from_fn(|j| transform[i * 4 + j]));
     if transform.iter().any(|v| !v.is_finite())
@@ -249,13 +268,5 @@ pub(super) fn prepare<'a>(
             A::EntityRef(axes),
         ],
     );
-    Ok(Authoring {
-        author,
-        source,
-        placement,
-        context_id: contexts[0],
-        owner: project.get_ref(1).map_or(A::Null, A::EntityRef),
-        scale,
-        rtc_offset,
-    })
+    Ok((author, placement))
 }

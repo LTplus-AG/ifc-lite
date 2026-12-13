@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { SourceFileRef, SourceFile, SourceRevision } from './types.js';
+import type { SourceFileRef, SourceFile, SourceRevision } from './source-model-types.js';
 
 /** Where `uploadFile` puts the bytes. `mode` is checked against `capabilities.writeBack`. */
 export type UploadTarget =

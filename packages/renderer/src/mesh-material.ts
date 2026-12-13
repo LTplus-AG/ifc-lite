@@ -23,7 +23,7 @@ import { OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
 import type { Material } from './types.js';
 
 /** A dielectric: plaster, concrete, masonry, timber, paint. */
-export const DEFAULT_MATERIAL_METALLIC = 0;
+const DEFAULT_MATERIAL_METALLIC = 0;
 
 /**
  * Matte. Building finishes are mostly rough, and at this roughness the sun's
@@ -31,14 +31,14 @@ export const DEFAULT_MATERIAL_METALLIC = 0;
  * as it was (`mesh-material.test.ts` pins that). At the 0.6 this lane used to
  * hold, the highlight washed a whitish film over every sunlit coloured roof.
  */
-export const DEFAULT_MATERIAL_ROUGHNESS = 0.9;
+const DEFAULT_MATERIAL_ROUGHNESS = 0.9;
 
 /**
  * Glass. Architectural glass is optically smooth, so it mirrors the sky at
  * grazing angles and shows a tight sun glint; that reflection is what makes a
  * pane read as glass.
  */
-export const GLASS_ROUGHNESS = 0.05;
+const GLASS_ROUGHNESS = 0.05;
 
 /**
  * Write a draw's material into the mesh uniform's material row: metallic,

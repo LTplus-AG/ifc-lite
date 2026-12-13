@@ -10,13 +10,13 @@ import { dirname, join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 type Status = 'ok' | 'error';
-export interface PackageDiagnostic {
+interface PackageDiagnostic {
   name: string;
   version: string | null;
   status: Status;
   code?: string;
 }
-export interface BinaryDiagnostic {
+interface BinaryDiagnostic {
   status: Status;
   code: 'VALID_WASM_BINARY' | 'WASM_BINARY_INVALID' | 'WASM_BINARY_UNAVAILABLE' | 'WASM_VALIDATION_UNAVAILABLE';
   byteLength?: number;
@@ -76,7 +76,7 @@ function inspectPackage(name: string): { diagnostic: PackageDiagnostic; nodeRequ
 }
 
 /** Structural WASM validation only; no module initialization or geometry work. */
-export function inspectWasmBinary(path: string): BinaryDiagnostic {
+function inspectWasmBinary(path: string): BinaryDiagnostic {
   let bytes: Buffer;
   try { bytes = readFileSync(path); }
   catch { return { status: 'error', code: 'WASM_BINARY_UNAVAILABLE' }; }

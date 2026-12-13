@@ -136,7 +136,6 @@
    691 packages/collab-server/src/room-manager.ts
    499 packages/collab-server/src/room-token.ts
    618 packages/collab-server/src/server.ts
-   653 packages/collab/src/doc/entity.ts
    591 packages/create-ifc-lite/src/templates/react.ts
    428 packages/create-ifc-lite/src/templates/server-native.ts
    538 packages/create-ifc-lite/src/templates/server.ts
@@ -186,14 +185,12 @@
    648 packages/mcp/src/tools/query.ts
    694 packages/mcp/src/tools/viewer.ts
    558 packages/mutations/src/csv-connector.ts
-   422 packages/oauth-pkce/src/token-manager.ts
    844 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts
    530 packages/parser/src/data-store-transport.ts
    420 packages/parser/src/material-resolver.ts
    787 packages/parser/src/on-demand-extractors.ts
    494 packages/parser/src/source-bytes.ts
-   511 packages/plugin-api/src/types.ts
    423 packages/provenance/src/certificate.ts
    410 packages/provenance/src/commutation.ts
    429 packages/provenance/src/dag-engine.ts
@@ -223,11 +220,10 @@
    595 packages/server-client/src/types.ts
    406 packages/source-dalux/src/provider.ts
    500 scripts/check-agents-md-size.mjs
-   680 scripts/check-changeset-bump.mjs
+   591 scripts/check-changeset-bump.mjs
    526 scripts/check-ci-path-coverage.mjs
    572 scripts/check-collab-room-model-target.mjs
    535 scripts/check-generated.mjs
-   430 scripts/check-git-lfs.mjs
    560 scripts/check-isolate-expansion-routing.mjs
    957 scripts/check-issue-queue.mjs
    512 scripts/check-module-size.mjs
@@ -242,13 +238,12 @@
    503 scripts/generate-bim-globals.mjs
    506 scripts/generate-coverage-ledger.mjs
    460 scripts/lib/pr-green-sweep.mjs
-   776 scripts/lib/pr-review-signal.mjs
+   452 scripts/lib/pr-review-signal.mjs
    443 scripts/lib/prepass-class-boundary.mjs
-   522 scripts/lib/refwalk-classify.mjs
    515 scripts/lib/revert-oracle.mjs
    494 scripts/lib/rust-source-text-detect.mjs
    691 scripts/review/build-context-pack.mjs
-   677 scripts/review/build-review-input.mjs
+   554 scripts/review/build-review-input.mjs
    531 scripts/review/run-reviewer.mjs
    688 scripts/source-text-assertion-detect.mjs
    504 scripts/test-geometry-regression.mjs

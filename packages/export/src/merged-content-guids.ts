@@ -130,7 +130,7 @@ export function adoptRecordShape(kept: RecordOrigin, later: RecordOrigin, adoptP
  * record stays separate and is re-stamped. The emit pass and drop planner
  * share this verdict. Rust twin: `guid::unifies_by_content`.
  */
-export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
+function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
   if (isSharedContainerType(typeUpper)) return true;
   // `null` means the compound expansion budget was exceeded or normalisation failed, so unverified records stay separate.
   const earlierKey = cachedKey(earlier), laterKey = cachedKey(later);
@@ -150,7 +150,7 @@ export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later
  * is known to differ (#12661). An unverified key (`null`) is no evidence of a
  * difference, so it reports none. The Rust twin is `guid::content_differs`.
  */
-export function contentDiffers(earlier: RecordOrigin, later: RecordOrigin): boolean {
+function contentDiffers(earlier: RecordOrigin, later: RecordOrigin): boolean {
   const earlierKey = cachedKey(earlier), laterKey = cachedKey(later);
   return earlierKey !== null && laterKey !== null && earlierKey !== laterKey;
 }

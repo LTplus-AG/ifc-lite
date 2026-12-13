@@ -17,6 +17,7 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
+use ifc_lite_core::slot;
 use serde_json::Value;
 
 use super::extract::is_unrepresentable_numeric;
@@ -26,7 +27,7 @@ use super::property_value::parse_property_value;
 use super::source::Source;
 
 /// `IfcPropertySet.HasProperties`.
-pub(crate) const HAS_PROPERTIES_SLOT: usize = 4;
+pub(crate) const HAS_PROPERTIES_SLOT: usize = slot::IfcPropertySet::HAS_PROPERTIES.index();
 
 /// `PropertyValueType`.
 pub(crate) mod pvt {
@@ -113,8 +114,8 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         let mut qsets_of: HashMap<u32, Vec<u32>> = HashMap::new();
         for &rel in src.of_type("IFCRELDEFINESBYPROPERTIES") {
             let Some((_, attrs)) = src.entity(rel) else { continue };
-            let related = refs(attrs.get(4));
-            let defs = refs(attrs.get(5));
+            let related = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index()));
+            let defs = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()));
             if related.is_empty() || defs.is_empty() {
                 continue;
             }
@@ -175,7 +176,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         let mut all = Vec::new();
         let mut seen_keys: HashSet<(String, String)> = HashSet::new();
         let mut own: Vec<u32> = Vec::new();
-        if let Some(JsVal::Arr(items)) = attrs.get(5) {
+        if let Some(JsVal::Arr(items)) = attrs.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index()) {
             for item in items {
                 if let JsVal::Num(n) = item {
                     let pid = *n as u32;
@@ -215,7 +216,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 continue;
             }
             let global_id = attrs.first().and_then(JsVal::as_str).unwrap_or("").to_string();
-            let name = attrs.get(2).and_then(JsVal::as_str).unwrap_or("").to_string();
+            let name = attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str).unwrap_or("").to_string();
             let mut properties = Vec::new();
             if let Some(JsVal::Arr(items)) = attrs.get(HAS_PROPERTIES_SLOT) {
                 for (index, item) in items.iter().enumerate() {
@@ -273,7 +274,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     /// (`property-reference-value.ts`, #5475).
     fn property_value(&self, ty: &str, attrs: &[JsVal]) -> (u8, Value, Option<String>) {
         if ty == "IFCPROPERTYREFERENCEVALUE" {
-            if let Some(JsVal::Num(n)) = attrs.get(3) {
+            if let Some(JsVal::Num(n)) = attrs.get(slot::IfcPropertyReferenceValue::PROPERTY_REFERENCE.index()) {
                 if let Some(label) = self.referenced_label(*n as u32) {
                     return (pvt::STRING, Value::String(label), None);
                 }
@@ -294,9 +295,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     /// `readQuantitySet`, with `collectQuantitiesFromRefs`.
     fn read_qset(&self, qid: u32) -> Option<QSet> {
         let (_, attrs) = self.src.entity(qid)?;
-        let name = attrs.get(2).and_then(JsVal::as_str).unwrap_or("").to_string();
+        let name = attrs.get(slot::IfcElementQuantity::NAME.index()).and_then(JsVal::as_str).unwrap_or("").to_string();
         let mut quantities = Vec::new();
-        if let Some(JsVal::Arr(items)) = attrs.get(5) {
+        if let Some(JsVal::Arr(items)) = attrs.get(slot::IfcElementQuantity::QUANTITIES.index()) {
             for item in items {
                 let JsVal::Num(n) = item else { continue };
                 let Some((qty_type, qattrs)) = self.src.entity(*n as u32) else { continue };
@@ -312,7 +313,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 // text by the tokenizer, D13) rather than writing a fabricated
                 // `0.` (#7770). Anything else non-numeric, `$` included, reads
                 // as `0` there, so it does here.
-                let raw = qattrs.get(3);
+                let raw = qattrs.get(quantity_value_slot(&qty_type));
                 if raw.is_some_and(is_unrepresentable_numeric) {
                     continue;
                 }
@@ -321,6 +322,19 @@ impl<'s, 'a> BaseSets<'s, 'a> {
             }
         }
         (!quantities.is_empty()).then_some(QSet { name, quantities })
+    }
+}
+
+fn quantity_value_slot(upper: &str) -> usize {
+    match upper {
+        "IFCQUANTITYLENGTH" => slot::IfcQuantityLength::LENGTH_VALUE.index(),
+        "IFCQUANTITYAREA" => slot::IfcQuantityArea::AREA_VALUE.index(),
+        "IFCQUANTITYVOLUME" => slot::IfcQuantityVolume::VOLUME_VALUE.index(),
+        "IFCQUANTITYCOUNT" => slot::IfcQuantityCount::COUNT_VALUE.index(),
+        "IFCQUANTITYWEIGHT" => slot::IfcQuantityWeight::WEIGHT_VALUE.index(),
+        "IFCQUANTITYTIME" => slot::IfcQuantityTime::TIME_VALUE.index(),
+        "IFCQUANTITYNUMBER" => slot::IfcQuantityNumber::NUMBER_VALUE.index(),
+        _ => slot::IfcQuantityCount::COUNT_VALUE.index(),
     }
 }
 
@@ -363,14 +377,15 @@ pub(crate) fn refs(v: Option<&JsVal>) -> Vec<u32> {
 /// conversion-based ones report their name's symbol.
 fn explicit_unit(src: &Source<'_>, ty: &str, attrs: &[JsVal]) -> Option<String> {
     let slot = match ty {
-        "IFCPROPERTYBOUNDEDVALUE" => 4,
-        "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => 3,
+        "IFCPROPERTYBOUNDEDVALUE" => slot::IfcPropertyBoundedValue::UNIT.index(),
+        "IFCPROPERTYSINGLEVALUE" => slot::IfcPropertySingleValue::UNIT.index(),
+        "IFCPROPERTYLISTVALUE" => slot::IfcPropertyListValue::UNIT.index(),
         _ => return None,
     };
     let unit_ref = attrs.get(slot)?.as_num()? as u32;
     match src.entity(unit_ref) {
         Some((uty, uattrs)) if uty == "IFCCONVERSIONBASEDUNIT" => {
-            let name = uattrs.get(2).and_then(JsVal::as_str).unwrap_or("");
+            let name = uattrs.get(slot::IfcConversionBasedUnit::NAME.index()).and_then(JsVal::as_str).unwrap_or("");
             Some(super::units::conversion_unit_symbol(name))
         }
         _ => Some(format!("#{unit_ref}")),

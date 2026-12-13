@@ -8,8 +8,8 @@
  * stamping, and instanced template / record expansion).
  */
 
-export const CODEC_WORKGROUP_SIZE = 64;
-export const CODEC_MAX_WORKGROUPS_X = 65535;
+const CODEC_WORKGROUP_SIZE = 64;
+const CODEC_MAX_WORKGROUPS_X = 65535;
 
 /** Compute 2D dispatch dimensions `(wx, wy)` and linear X stride for `count` invocations. */
 export function computeDispatch2D(count: number): { wx: number; wy: number; strideX: number } {

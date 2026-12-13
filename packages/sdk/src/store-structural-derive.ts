@@ -20,7 +20,7 @@ import {
 import type { StructuralStoreModelResolver } from './store-structural-backend.js';
 import type { EntityRef } from './types.js';
 
-export interface StructuralDerivationResult {
+interface StructuralDerivationResult {
   /** The new IfcStructuralAnalysisModel. */
   analysisModel: EntityRef;
   report: StructuralDerivationReport;

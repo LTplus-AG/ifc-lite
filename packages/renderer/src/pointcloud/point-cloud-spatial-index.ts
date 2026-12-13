@@ -121,7 +121,7 @@ export const DEFAULT_MAX_INDEXED_CELLS = V8_MAP_MAX_ENTRIES - (1 << 20); // 15,7
  * cellSize` (2 m at the default 0.5 m cell size) instead of growing
  * unbounded with depth.
  */
-export const MAX_DILATION_RADIUS_CELLS = 4;
+const MAX_DILATION_RADIUS_CELLS = 4;
 
 /**
  * Cell coordinates are packed RELATIVE to the first indexed point's cell

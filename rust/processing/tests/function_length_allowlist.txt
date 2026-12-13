@@ -15,8 +15,6 @@
    329 apps/server/src/routes/parse/parquet_stream.rs parse_parquet_stream
    299 rust/processing/src/data_model/spatial.rs build_spatial_hierarchy
    200 apps/server/src/services/parquet_mesh_tables.rs build_mesh_tables
-   324 rust/clash/src/narrow.rs test_pair
-   167 rust/clash/src/obb_detect.rs detect_obb
    184 rust/export/src/collada.rs try_export_collada_from_meshes
    186 rust/export/src/collada_document.rs write_dae
    190 rust/export/src/gltf.rs export_gltf_streaming_impl
@@ -24,11 +22,6 @@
    158 rust/export/src/gltf.rs write_bounded_glb
    260 rust/export/src/merged/mod.rs export_merged_models
    259 rust/processing/src/data_model/rows/mod.rs stream_rows
-   269 rust/export/src/rebar_schedule_build.rs build_rebar_schedule_impl
-   230 rust/export/src/step.rs emit
-   178 rust/export/src/step_log/write.rs emit
-   155 rust/export/src/step_map_rigid_contexts.rs representation_contexts
-   186 rust/export/src/usd.rs export_usd
    231 rust/geometry/src/instancing/group.rs collate_refs_impl
    166 rust/geometry/src/instancing/wire.rs encode_refs_with_finishes
    185 rust/geometry/src/mesh_orient.rs orient_mesh_outward_verdict
@@ -44,12 +37,6 @@
    163 rust/geometry/src/router/voids/synthesis/membrane.rs GeometryRouter::remove_internal_membrane
    159 rust/geometry/src/space_dcel/arrangement.rs Arrangement::resolve
    331 rust/processing/src/analytic_export/walk.rs extract_with_source_cache
-   150 rust/processing/src/appearance/authored.rs prepare
-   159 rust/processing/src/appearance/evaluated.rs prepare
-   163 rust/processing/src/appearance/mapping.rs map_item
-   180 rust/processing/src/appearance/mod.rs plan_with_source
-   250 rust/processing/src/appearance/pdf_fill.rs plan_pdf_fill_annotation_with_clip
-   158 rust/processing/src/appearance/transfer_points.rs PointSurface::observe
    181 rust/processing/src/pdf_vector/interpret_ops.rs Interpreter::operation
    165 rust/processing/src/simplify_session.rs simplify_element
    296 rust/processing/src/symbolic/items.rs extract_symbolic_item_inner

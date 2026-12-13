@@ -6,7 +6,7 @@
 
 use crate::math::tol;
 use crate::{scale_segments, Point3, TessellationQuality};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 use super::conics::{read_axis2_placement_frame, sample_circle_edge_curve};
 use super::curves::{
@@ -80,26 +80,30 @@ fn sample_curve_polyline_guarded(
         return sample_bspline_curve_polyline(curve, decoder, quality);
     }
     if kind == "IFCLINE" {
-        // IfcLine: 0=Pnt, 1=Dir(IfcVector). Treat as segment [Pnt, Pnt+Dir·magnitude].
-        let [x, y, z] = decoder.point3_at(curve, 0).map_err(|_| Refused)?.ok_or(Refused)?;
+        let [x, y, z] = decoder
+            .point3_at(curve, slot::IfcLine::PNT.index())
+            .map_err(|_| Refused)?
+            .ok_or(Refused)?;
         let start = Point3::new(x, y, z);
-        let vector = resolve_present(curve.get(1), decoder)?.ok_or(Refused)?;
+        let vector = resolve_present(curve.attr(slot::IfcLine::DIR), decoder)?.ok_or(Refused)?;
         if !vector.ifc_type.as_str().eq_ignore_ascii_case("IFCVECTOR") {
             return Err(Refused);
         }
-        let [x, y, z] = decoder.direction3_at(&vector, 0).map_err(|_| Refused)?.ok_or(Refused)?;
+        let [x, y, z] = decoder
+            .direction3_at(&vector, slot::IfcVector::ORIENTATION.index())
+            .map_err(|_| Refused)?
+            .ok_or(Refused)?;
         let dir = nalgebra::Vector3::new(x, y, z)
             .try_normalize(tol::DIRECTION_MIN_LEN).ok_or(Refused)?;
-        // Keep the existing magnitude policy; this migration owns point/direction admission.
-        let mag = vector.get(1).and_then(|a| a.as_float()).unwrap_or(1.0);
+        let mag = vector.real_at(slot::IfcVector::MAGNITUDE).unwrap_or(1.0);
         return Ok(vec![start, start + dir * mag]);
     }
     if kind == "IFCCIRCLE" {
-        let radius = curve.get(1).and_then(|v| v.as_float()).unwrap_or(0.0);
+        let radius = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or(0.0);
         if radius <= 0.0 {
             return Ok(Vec::new());
         }
-        let Some(placement) = resolve_present(curve.get(0), decoder)? else {
+        let Some(placement) = resolve_present(curve.attr(slot::IfcCircle::POSITION), decoder)? else {
             return Ok(Vec::new());
         };
         let (center, axis_z, axis_x) = read_axis2_placement_frame(&placement, decoder)?;
@@ -113,21 +117,19 @@ fn sample_curve_polyline_guarded(
             .collect());
     }
     if kind == "IFCPOLYLINE" {
-        // IfcPolyline: 0=Points (list of IfcCartesianPoint)
-        let refs = match curve.get(0).and_then(|a| a.as_list()) {
+        let refs = match curve.attr(slot::IfcPolyline::POINTS).and_then(|a| a.as_list()) {
             Some(r) => r,
             None => return Ok(Vec::new()),
         };
         return polyline_points(refs, decoder);
     }
     if kind == "IFCELLIPSE" {
-        // IfcEllipse: 0=Position, 1=SemiAxis1, 2=SemiAxis2. Full ellipse.
-        let r1 = curve.get(1).and_then(|v| v.as_float()).unwrap_or(0.0);
-        let r2 = curve.get(2).and_then(|v| v.as_float()).unwrap_or(0.0);
+        let r1 = curve.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(0.0);
+        let r2 = curve.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(0.0);
         if r1 <= 0.0 || r2 <= 0.0 {
             return Ok(Vec::new());
         }
-        let Some(placement) = resolve_present(curve.get(0), decoder)? else {
+        let Some(placement) = resolve_present(curve.attr(slot::IfcEllipse::POSITION), decoder)? else {
             return Ok(Vec::new());
         };
         let (center, axis_z, axis_x) = read_axis2_placement_frame(&placement, decoder)?;
@@ -141,15 +143,14 @@ fn sample_curve_polyline_guarded(
             .collect());
     }
     if kind == "IFCTRIMMEDCURVE" {
-        // 0=BasisCurve, 1=Trim1, 2=Trim2, 3=Sense, 4=MasterRepresentation.
-        let Some(basis) = resolve_present(curve.get(0), decoder)? else {
+        let Some(basis) = resolve_present(curve.attr(slot::IfcTrimmedCurve::BASIS_CURVE), decoder)? else {
             return Ok(Vec::new());
         };
         let basis_kind = basis.ifc_type.as_str().to_uppercase();
-        let sense = curve.get_bool(3).unwrap_or(true);
+        let sense = curve.logical_at(slot::IfcTrimmedCurve::SENSE_AGREEMENT).unwrap_or(true);
 
-        let mut read_trim_point = |idx: usize| -> Result<Option<Point3<f64>>, Refused> {
-            let Some(list) = curve.get(idx).and_then(|a| a.as_list()) else {
+        let mut read_trim_point = |trim| -> Result<Option<Point3<f64>>, Refused> {
+            let Some(list) = curve.list_at(trim) else {
                 return Ok(None);
             };
             for value in list {
@@ -161,8 +162,8 @@ fn sample_curve_polyline_guarded(
             Ok(None)
         };
 
-        let p1 = read_trim_point(1)?;
-        let p2 = read_trim_point(2)?;
+        let p1 = read_trim_point(slot::IfcTrimmedCurve::TRIM1)?;
+        let p2 = read_trim_point(slot::IfcTrimmedCurve::TRIM2)?;
 
         if basis_kind == "IFCCIRCLE" {
             if let (Some(p_start), Some(p_end)) = (p1, p2) {

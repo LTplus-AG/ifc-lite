@@ -10,6 +10,10 @@
  * x ∈ [i·g, (i+1)·g] and y ∈ [−(j+1)·g, −j·g] (rows run north to south), so
  * every tile whose origin is a multiple of `g` lands on it exactly and a
  * node near a tile edge reads its neighbours from the adjacent tile.
+ *
+ * A pixel's value is the height at `centre` metres east and south of its
+ * north-west corner: g / 2 at full resolution, but less in a swissALTI3D
+ * overview, whose pixels hold their upper-left source pixel (#13371).
  */
 
 import type { BBox } from './contracts.js';
@@ -17,6 +21,8 @@ import type { BBox } from './contracts.js';
 export interface Mosaic {
   /** Pixel size in metres. */
   g: number;
+  /** Where a pixel's value was sampled: metres east and south of its north-west corner. */
+  centre: number;
   /** Global column / row of mosaic pixel (0, 0). */
   i0: number;
   j0: number;
@@ -35,19 +41,27 @@ export function gridShape(bbox: BBox, resolution: number): { width: number; heig
   };
 }
 
+/** Pixel-grid index bounds covering bilinear support for every node in `bbox`. */
+export function mosaicExtent(
+  bbox: BBox,
+  g: number,
+  centre: number,
+): { i0: number; j0: number; width: number; height: number } {
+  const i0 = Math.floor((bbox.minX - centre) / g);
+  const i1 = Math.ceil((bbox.maxX - centre) / g);
+  const j0 = Math.floor((-bbox.maxY - centre) / g);
+  const j1 = Math.ceil((-bbox.minY - centre) / g);
+  return { i0, j0, width: i1 - i0 + 1, height: j1 - j0 + 1 };
+}
+
 /** Allocate the smallest mosaic whose pixels cover bilinear support for every node in `bbox`. */
-export function createMosaic(bbox: BBox, g: number): Mosaic {
-  const i0 = Math.floor(bbox.minX / g - 0.5);
-  const i1 = Math.floor(bbox.maxX / g - 0.5) + 1;
-  const j0 = Math.floor(-bbox.maxY / g - 0.5);
-  const j1 = Math.floor(-bbox.minY / g - 0.5) + 1;
-  const width = i1 - i0 + 1;
-  const height = j1 - j0 + 1;
-  return { g, i0, j0, width, height, data: new Float32Array(width * height).fill(Number.NaN) };
+export function createMosaic(bbox: BBox, g: number, centre: number): Mosaic {
+  const { i0, j0, width, height } = mosaicExtent(bbox, g, centre);
+  return { g, centre, i0, j0, width, height, data: new Float32Array(width * height).fill(Number.NaN) };
 }
 
 /** The mosaic's footprint in metres. */
-export function mosaicBBox(m: Mosaic): BBox {
+export function mosaicBBox(m: Pick<Mosaic, 'g' | 'i0' | 'j0' | 'width' | 'height'>): BBox {
   return {
     minX: m.i0 * m.g,
     maxX: (m.i0 + m.width) * m.g,
@@ -112,13 +126,13 @@ export function blit(
 }
 
 /**
- * Bilinear sample at (x, y), treating pixel values as point samples at pixel
- * centres. Any contributing `NaN` neighbour yields `NaN`: missing data is
- * reported, never filled.
+ * Bilinear sample at (x, y), treating pixel values as point samples at
+ * `m.centre` from each pixel's north-west corner. Any contributing `NaN`
+ * neighbour yields `NaN`: missing data is reported, never filled.
  */
 export function sampleBilinear(m: Mosaic, x: number, y: number): number {
-  const fx = x / m.g - 0.5 - m.i0;
-  const fy = -y / m.g - 0.5 - m.j0;
+  const fx = (x - m.centre) / m.g - m.i0;
+  const fy = (-y - m.centre) / m.g - m.j0;
   const c = Math.floor(fx);
   const r = Math.floor(fy);
   const tx = fx - c;

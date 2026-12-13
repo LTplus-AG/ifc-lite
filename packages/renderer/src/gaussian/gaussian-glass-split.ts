@@ -31,7 +31,7 @@ export interface GlassDepthFrame {
 }
 
 /** The base fragment as a plain function, called by a colourless entry so its discards still apply. */
-export function glassDepthShader(source: string, entryPoint = 'fs_main'): string {
+function glassDepthShader(source: string, entryPoint = 'fs_main'): string {
   const entry = source.indexOf(`fn ${entryPoint}(input: VertexOutput)`);
   const attribute = source.lastIndexOf('@fragment', entry);
   if (entry < 0 || attribute < 0 || source.slice(attribute + '@fragment'.length, entry).trim() !== '') {

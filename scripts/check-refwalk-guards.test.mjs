@@ -385,6 +385,7 @@ function copyGateInto(scriptsDir) {
     'check-refwalk-guards.mjs',
     'refwalk-guard-allowlist.txt',
     'lib/refwalk-classify.mjs',
+    'lib/refwalk-chase-loop.mjs',
     'lib/refwalk-cycles.mjs',
     'lib/refwalk-rust-extract.mjs',
     'lib/is-main-entry.mjs',

@@ -334,7 +334,7 @@ export function runCheck(base, opts = {}) {
 
   if (candidates < candidateFloor) {
     errors.push(
-      `only ${candidates} candidate walks found, floor is ${candidateFloor}. Either the detector stopped working (check scripts/lib/refwalk-classify.mjs) or walks were genuinely removed — if removed, lower CANDIDATE_FLOOR in the same commit.`
+      `only ${candidates} candidate walks found, floor is ${candidateFloor}. Either the detector stopped working (check scripts/lib/refwalk-classify.mjs and scripts/lib/refwalk-chase-loop.mjs) or walks were genuinely removed — if removed, lower CANDIDATE_FLOOR in the same commit.`
     );
   }
   if (stale.size > 0) {

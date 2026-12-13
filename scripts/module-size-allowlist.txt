@@ -246,7 +246,6 @@
    460 scripts/lib/pr-green-sweep.mjs
    776 scripts/lib/pr-review-signal.mjs
    443 scripts/lib/prepass-class-boundary.mjs
-   522 scripts/lib/refwalk-classify.mjs
    515 scripts/lib/revert-oracle.mjs
    494 scripts/lib/rust-source-text-detect.mjs
    691 scripts/review/build-context-pack.mjs

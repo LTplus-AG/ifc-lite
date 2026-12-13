@@ -97,6 +97,11 @@ export function addMaterialToStore(
 ): { materialId: number; definitionRepresentationId?: number } {
   const op = 'addMaterialToStore';
   if (typeof params.Name !== 'string' || params.Name.length === 0) throw new Error(`${op}: Name is required`);
+  for (const field of ['Description', 'Category'] as const) {
+    if (params[field] != null && typeof params[field] !== 'string') {
+      throw new Error(`${op}: ${field} must be a string`);
+    }
+  }
   const registry = schemaRegistry(anchor.schema, op);
   const { Color, ...attributes } = params;
   const color = Color === undefined ? null : parseMaterialColor(Color, op);

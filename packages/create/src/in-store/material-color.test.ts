@@ -350,3 +350,11 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
     }
   });
 });
+
+it('#13360 Y2 rejects non-string material text before creating a row', async () => {
+  const { editor, view } = await fixture('IFC4');
+  const input = JSON.parse('{"Name":"Paint","Description":42}');
+  expect(() => addMaterialToStore(editor,
+    { schema: 'IFC4', ownerHistoryId: null, lengthUnitScale: 1 }, input)).toThrow(/Description must be a string/);
+  expect(view.getNewEntities()).toHaveLength(0);
+});

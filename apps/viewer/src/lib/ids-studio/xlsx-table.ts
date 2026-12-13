@@ -6,7 +6,9 @@
  * The first worksheet of an `.xlsx` as a requirement table. The file is
  * bounded before exceljs reads it: a 1 MB zip can inflate to gigabytes, one
  * far-right cell (`XFD1`) can make every row 16,384 cells wide, and one shared
- * string can fill thousands of cells.
+ * string can fill thousands of cells. exceljs expands ranges on load (merged
+ * cells, column spans, data validations, defined names), so it gets only the
+ * cells and merges the table needs.
  */
 
 import { sheetTableFromGrid, type SheetTable } from '@ifc-lite/ids-authoring';
@@ -14,12 +16,11 @@ import { sheetTableFromGrid, type SheetTable } from '@ifc-lite/ids-authoring';
 /** Bytes the zip may inflate to, summed over its entries. */
 export const MAX_XLSX_INFLATED = 32 * 1024 * 1024;
 export const MAX_XLSX_ENTRIES = 1000;
-/** Cells the table may hold, counting the blanks before each row's last cell. */
+/** Cells the table may hold, counting the blanks before each row's last cell, and cells merged ranges cover. */
 export const MAX_XLSX_CELLS = 2_000_000;
-/**
- * Characters of cell text the table may hold: one shared string may fill many cells. It bounds the table built;
- * exceljs's load is bounded by the inflate budget and by the merged cells counted before it.
- */
+/** Merged ranges: exceljs checks each against every earlier one, so 20,000 take 20 s. */
+export const MAX_XLSX_MERGES = 2000;
+/** Characters of cell text the table may hold: one shared string may fill many cells. */
 export const MAX_XLSX_TEXT = 8_000_000;
 /** Compressed bytes fed to the inflater at a time; deflate gives at most ~1032× that per slice. */
 const INFLATE_SLICE = 4096;
@@ -53,10 +54,37 @@ export function inflateBounded(Inflate: typeof import('fflate').Inflate, data: U
 const u16 = (b: Uint8Array, at: number): number => b[at] | (b[at + 1] << 8);
 const u32 = (b: Uint8Array, at: number): number => (u16(b, at) | (u16(b, at + 2) << 16)) >>> 0;
 
+/** The parts exceljs reads that the table needs: no drawing, table, comment, theme or document property. */
+const KEPT = /^(_rels\/\.rels|xl\/workbook\.xml|xl\/_rels\/workbook\.xml\.rels|xl\/sharedStrings\.xml|xl\/styles\.xml|xl\/worksheets\/sheet\d+\.xml)$/;
+
+/** The element `<tag>` of `xml`, whole (`<x:sheetData>…</x:sheetData>`, `<sheetData/>`), or '' if it has none. */
+function element(xml: string, tag: string): string {
+  const open = new RegExp(`<${tag}[\\s/>]`).exec(xml);
+  if (!open) return '';
+  const end = xml.indexOf('>', open.index);
+  if (xml[end - 1] === '/') return xml.slice(open.index, end + 1);
+  const close = xml.indexOf(`</${tag}>`, end);
+  return close < 0 ? '' : xml.slice(open.index, close + tag.length + 3);
+}
+
+/** A worksheet or workbook part cut to what the table reads: a sheet's cells and merges, a workbook without defined names. */
+function slimmed(xml: string): string {
+  const root = /<((?:[\w.-]+:)?)(worksheet|workbook)\b[^>]*>/.exec(xml);
+  if (!root || root[0].endsWith('/>')) return xml;
+  const [open, p, kind] = root;
+  if (kind === 'workbook') return xml.replace(element(xml, `${p}definedNames`), '');
+  const merges = element(xml, `${p}mergeCells`);
+  const ranges = [...merges.matchAll(/<(?:[\w.-]+:)?mergeCell\b[^>]*?\bref\s*=\s*["']([^"']*)["']/g)].map((m) => m[1]);
+  if (ranges.length > MAX_XLSX_MERGES) throw new Error(`the worksheet merges more than ${MAX_XLSX_MERGES.toLocaleString('en')} ranges`);
+  if (mergedCells(ranges) > MAX_XLSX_CELLS) throw new Error(`the worksheet merges more than ${MAX_XLSX_CELLS.toLocaleString('en')} cells`);
+  return `${open}${element(xml, `${p}sheetData`)}${merges}</${p}worksheet>`;
+}
+
 /**
  * The zip's parts, inflated from the central directory (the table JSZip, and so exceljs, reads) with a
  * running byte budget, re-zipped without compression. exceljs reads only that copy, so it sees nothing
- * this did not count: no local header or overlapping entry can hide bytes from the budget.
+ * this did not count: no local header or overlapping entry can hide bytes from the budget. Only the parts
+ * the table needs are kept, cut to the cells and merges (`slimmed`).
  */
 export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const { Inflate, zipSync } = await import('fflate');
@@ -74,7 +102,6 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const parts: Record<string, Uint8Array> = {};
   const decoder = new TextDecoder();
   let total = 0;
-  let merged = 0;
   let at = u32(bytes, eocd + 16);
   for (let i = 0; i < count; i++) {
     if (at + 46 > bytes.length || u32(bytes, at) !== 0x02014b50) throw broken();
@@ -88,9 +115,8 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     if (next > eocd) throw broken();
     const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
     at = next;
-    // Encrypted, or a method other than stored (0) or deflate (8): not an xlsx exceljs reads. A part named
-    // `__proto__` would become the prototype of zipSync's part maps, each byte a part: no xlsx has one.
-    if (flags & 1 || (method !== 0 && method !== 8) || name === '__proto__') throw broken();
+    // Encrypted, or a method other than stored (0) or deflate (8): not an xlsx exceljs reads.
+    if (flags & 1 || (method !== 0 && method !== 8)) throw broken();
     if (local + 30 > bytes.length || u32(bytes, local) !== 0x04034b50 || u16(bytes, local + 6) & 1) throw broken();
     const from = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
     if (from + size > bytes.length) throw broken();
@@ -98,10 +124,10 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const out = method === 0 ? data : inflateBounded(Inflate, data, MAX_XLSX_INFLATED - total);
     total += out.length;
     if (total > MAX_XLSX_INFLATED) throw tooBig();
-    parts[name] = out;
-    if (/^xl\/worksheets\/[^/]+\.xml$/i.test(name)) merged += mergedCells(decoder.decode(out));
-    // exceljs fills every cell of a merged range on load, before a row is read.
-    if (merged > MAX_XLSX_CELLS) throw new Error(`the worksheet merges more than ${MAX_XLSX_CELLS.toLocaleString('en')} cells`);
+    // exceljs strips a leading `/`. Only `KEPT` names reach zipSync, so no `__proto__` part can.
+    const kept = name.replace(/^\//, '');
+    if (!KEPT.test(kept)) continue;
+    parts[kept] = kept === 'xl/workbook.xml' || kept.startsWith('xl/worksheets/') ? new TextEncoder().encode(slimmed(decoder.decode(out))) : out;
   }
   return zipSync(parts, { level: 0 });
 }
@@ -114,10 +140,10 @@ function cellAt(ref: string): [number, number] | undefined {
   return [col, Number(m[2])];
 }
 
-/** Cells the `<mergeCell ref="A1:C2">` ranges of a worksheet's XML cover, summed. */
-export function mergedCells(xml: string): number {
+/** Cells merged ranges (`A1:C2`) cover, summed: exceljs fills every one on load. */
+function mergedCells(refs: string[]): number {
   let cells = 0;
-  for (const [, ref] of xml.matchAll(/<(?:\w+:)?mergeCell\b[^>]*?\bref\s*=\s*["']([^"']*)["']/g)) {
+  for (const ref of refs) {
     const [from, to = from] = ref.split(':').map(cellAt);
     if (from && to) cells += (Math.abs(to[0] - from[0]) + 1) * (Math.abs(to[1] - from[1]) + 1);
   }

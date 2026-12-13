@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { deflateSync, Inflate, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { importStudioFile } from './import';
-import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_CELLS, mergedCells, xlsxTable } from './xlsx-table';
+import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_CELLS, xlsxTable } from './xlsx-table';
 
 async function bytesOf(wb: ExcelJS.Workbook): Promise<ArrayBuffer> {
   const buf = await wb.xlsx.writeBuffer();
@@ -56,12 +56,12 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.ok(grown < 120 * 1024 * 1024, `grew ${Math.round(grown / 1048576)} MB`);
   });
 
-  it('refuses a part named __proto__, and reports a broken deflate stream as a broken zip', async () => {
+  it('drops a part named __proto__, and reports a broken deflate stream as a broken zip', async () => {
     // fflate cannot name a part `__proto__`: write `PROTO_XXX` and rename it in the local header and directory.
-    const named = zipSync({ PROTO_XXX: new Uint8Array(200_000), 'a.xml': new Uint8Array(1) }, { level: 0 });
+    const named = zipSync({ PROTO_XXX: new Uint8Array(200_000), 'xl/styles.xml': new Uint8Array(1) }, { level: 0 });
     const text = new TextDecoder('latin1').decode(named);
     for (let at = text.indexOf('PROTO_XXX'); at >= 0; at = text.indexOf('PROTO_XXX', at + 1)) named.set(new TextEncoder().encode('__proto__'), at);
-    await assert.rejects(boundedXlsx(named), /not a zip it can read/);
+    assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(named))), ['xl/styles.xml']);
     const zip = zipSync({ 'xl/worksheets/sheet1.xml': new Uint8Array(4096).fill(65) });
     zip[30 + 'xl/worksheets/sheet1.xml'.length] = 0b111; // the first deflate block: final, of the reserved type
     await assert.rejects(boundedXlsx(zip), /not a zip it can read/);
@@ -77,8 +77,9 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     class Counted extends Inflate {
       override push(chunk: Uint8Array, final?: boolean): void { pushes++; super.push(chunk, final); }
     }
-    const data = deflateSync(new Uint8Array(64 * 1024 * 1024));
-    assert.ok(data.length > 10 * 4096);
+    // Zeros: several slices, the first already past the budget.
+    const data = deflateSync(new Uint8Array(16 * 1024 * 1024));
+    assert.ok(data.length > 3 * 4096);
     assert.throws(() => inflateBounded(Counted, data, 1000), /unpacks to more than/);
     assert.equal(pushes, 1);
   });
@@ -110,27 +111,61 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     }
   });
 
-  it('refuses merged ranges past the cell limit before exceljs fills them', async () => {
-    assert.equal(mergedCells('<mergeCells count="2"><mergeCell ref="A1:B2"/><x:mergeCell ref=\'$C$3\'/></mergeCells>'), 5);
-    assert.equal(mergedCells('<mergeCell ref="A1:XFD500"/>'), 16384 * 500);
+  it('gives exceljs only cells and merges: ranges it would expand on load are dropped or bounded', async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Requirements');
     ws.addRow(['Entity', 'Property']);
-    ws.mergeCells('A2:B2');
+    ws.addRow(['IfcWall', 'Pset_WallCommon.FireRating']);
+    ws.mergeCells('C1:D1');
+    ws.getCell('B2').dataValidation = { type: 'list', allowBlank: true, formulae: ['"a,b"'] };
+    wb.definedNames.add('Requirements!$A$1:$B$2', 'Area');
     const parts = unzipSync(new Uint8Array(await bytesOf(wb)));
-    assert.ok(new TextDecoder().decode(parts['xl/worksheets/sheet1.xml']).includes('ref="A2:B2"'));
-    assert.equal((await xlsxTable(zipSync(parts).slice().buffer, 'merged')).headers[0], 'Entity');
-    const sheet = new TextDecoder().decode(parts['xl/worksheets/sheet1.xml']).replace('ref="A2:B2"', 'ref="A1:XFD500"');
-    parts['xl/worksheets/sheet1.xml'] = new TextEncoder().encode(sheet);
+    const xml = (name: string): string => new TextDecoder().decode(parts[name]);
+    const edit = (name: string, from: string | RegExp, to: string): void => {
+      assert.match(xml(name), from instanceof RegExp ? from : new RegExp(from.replace(/[$[\]]/g, '\\$&')));
+      parts[name] = new TextEncoder().encode(xml(name).replace(from, to));
+    };
+    // Each of these, left in, makes exceljs build one object per cell of a sheet-wide range.
+    edit('xl/worksheets/sheet1.xml', /sqref="B2"/, 'sqref="A1:XFD1048576"');
+    edit('xl/worksheets/sheet1.xml', '<sheetData', '<cols><col min="1" max="100000000" width="9" customWidth="1"/></cols><sheetData');
+    edit('xl/workbook.xml', 'Requirements!$A$1:$B$2', 'Requirements!$A$1:$XFD$1048576');
+    // exceljs matches part names anywhere in the path: a copy under another folder is dropped, not read.
+    parts['junk/xl/worksheets/sheet1.xml'] = parts['xl/worksheets/sheet1.xml'];
+    const bounded = unzipSync(await boundedXlsx(zipSync(parts)));
+    assert.deepEqual(Object.keys(bounded).sort(), ['_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml', 'xl/styles.xml', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml']);
+    const sheet = new TextDecoder().decode(bounded['xl/worksheets/sheet1.xml']);
+    assert.ok(!/dataValidation|<cols/.test(sheet) && sheet.includes('ref="C1:D1"'));
+    assert.ok(!new TextDecoder().decode(bounded['xl/workbook.xml']).includes('definedName'));
+    const table = await xlsxTable(zipSync(parts).slice().buffer, 'expanded');
+    assert.deepEqual([table.headers.slice(0, 2), table.rows[0].slice(0, 2)], [['Entity', 'Property'], ['IfcWall', 'Pset_WallCommon.FireRating']]);
+    // A merge covering the sheet, or more merges than exceljs checks quickly, is refused.
+    edit('xl/worksheets/sheet1.xml', 'ref="C1:D1"', 'ref="A1:XFD500"');
     assert.ok(16384 * 500 > MAX_XLSX_CELLS);
     await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'merged'), /merges more than 2,000,000 cells/);
+    const many = Array.from({ length: 2001 }, (_, i) => `<mergeCell ref="E${i + 1}:F${i + 1}"/>`).join('');
+    edit('xl/worksheets/sheet1.xml', /<mergeCells count="1">/, `<mergeCells count="2002">${many}`);
+    edit('xl/worksheets/sheet1.xml', 'ref="A1:XFD500"', 'ref="C1:D1"');
+    await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'merges'), /merges more than 2,000 ranges/);
   });
 
   it('stops reading a row once its text passes the limit, not after the row', async () => {
     let read = 0;
     const long = 'x'.repeat(200_000);
-    const cells = { eachCell: (_: unknown, cb: (cell: { value: unknown }, c: number) => void) => { for (let c = 1; c <= 2500; c++) { read++; cb({ value: { richText: [{ text: long }] } }, c); } }, number: 1 };
-    const fake = { default: { Workbook: class { xlsx = { load: async () => {} }; worksheets = [{ eachRow: (_: unknown, cb: (row: typeof cells) => void) => cb(cells) }]; } } };
+    // A fake exceljs: one row of 2,500 cells, each the same 200,000-character rich text.
+    const row = {
+      number: 1,
+      eachCell: (_: unknown, cb: (cell: { value: unknown }, c: number) => void) => {
+        for (let c = 1; c <= 2500; c++) {
+          read++;
+          cb({ value: { richText: [{ text: long }] } }, c);
+        }
+      },
+    };
+    class Workbook {
+      xlsx = { load: async () => {} };
+      worksheets = [{ eachRow: (_: unknown, cb: (r: typeof row) => void) => cb(row) }];
+    }
+    const fake = { default: { Workbook } };
     const zip = zipSync({ 'xl/worksheets/sheet1.xml': new Uint8Array(1) });
     await assert.rejects(xlsxTable(zip.slice().buffer, 'rich', Promise.resolve(fake) as never), /more than 8,000,000 characters of text \(row 1\)/);
     assert.equal(read, 41);

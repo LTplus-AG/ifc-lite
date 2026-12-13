@@ -114,7 +114,7 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
     const min = nums.reduce((a, b) => Math.min(a, b));
     const max = nums.reduce((a, b) => Math.max(a, b));
     // A range writes its ends as numbers, so every literal at an end (`1` and `1.00000000000000000001` both) must print back.
-    if (unique.every((v, i) => (nums[i] !== min && nums[i] !== max) || printsBack(v))) return { value: { kind: 'range', min, max, ...withBase } };
+    if (unique.filter((_, i) => nums[i] === min || nums[i] === max).every(printsBack)) return { value: { kind: 'range', min, max, ...withBase } };
   }
   if (exact || unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
   const shapes = distinct(unique.map(shape));

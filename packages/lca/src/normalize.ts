@@ -9,7 +9,7 @@
  */
 
 import { cleaning, COUNTS, fold, ITEM_WORDS, KEYWORDS, scope, trimEndWhile } from './clean.js';
-import { IMPLIED_BY_WORD, IMPLIES, SYNONYMS } from './synonyms.js';
+import { cancelsImplied, IMPLIED_BY_WORD, IMPLIES, SYNONYMS } from './synonyms.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
@@ -94,7 +94,7 @@ const affirmedBy = (texts: readonly string[], implied: (w: string) => boolean) =
   new Set(texts.flatMap((t) => {
     const words = tokens(t);
     const keys = keysIn(t);
-    const implies = [...words.flatMap((w) => IMPLIED_BY_WORD.get(w) ?? []), ...keys.flatMap((k) => k.implies)];
+    const implies = [...words.flatMap((w, i) => (cancelsImplied(words[i - 1]) ? [] : IMPLIED_BY_WORD.get(w) ?? [])), ...keys.flatMap((k) => k.implies)];
     return [...words, ...keys.flatMap((k) => k.terms), ...implies.filter(implied)];
   }));
 

@@ -433,8 +433,10 @@ describe('matchMaterials', () => {
     expect(nameNegations('Stahlbeton ohne Bewehrung').excluded).toContain('armierungsstahl');
     expect(await assignedTo('Stahlbeton ohne Bewehrung')).toEqual({ code: '01.002' });
     // A reinforced participle implies rebar as a whole word only (thread Divr0 on #13361).
-    for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete']) expect(await assignedTo(name), name).toBeUndefined();
+    for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete', 'Béton armé']) expect(await assignedTo(name), name).toBeUndefined();
     for (const name of ['Unbewehrter Beton', 'Ortbeton - unbewehrt', 'Unreinforced concrete', 'Ortbeton - bewehrt ohne Bewehrung']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
+    // A denial or a fibre before the word cancels it.
+    for (const name of ['Beton nicht bewehrt', 'Non-reinforced concrete', 'Béton non armé', 'Fibre-reinforced concrete', 'Glasfaser bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // Any part that affirms the negated word makes the name unclear, a dropped wrapper label too.
     for (const name of ['Beton ohne Stahl:Stahl', 'Steel Frame:Beton ohne Steel']) expect(nameNegations(name).unclear, name).toBe(true);
     // An inflected compound head spares too (/code-review on e7a31f998b).

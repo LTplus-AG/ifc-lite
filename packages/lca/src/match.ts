@@ -138,6 +138,12 @@ function conflicts(e: Indexed, groups: readonly string[]): boolean {
   });
 }
 
+/** Whether a set of keys holds one naming the same value as `key`. */
+function holdsSame(keys: ReadonlySet<string>, key: string): boolean {
+  for (const k of keys) if (sameValue(key, k)) return true;
+  return false;
+}
+
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
 function indexed(dataset: LcaDataset): Indexed[] {
@@ -179,7 +185,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
-    const sharedGroups = queryGroups.filter((k) => [...e.groupKeys].some((v) => sameValue(k, v))).length;
+    const sharedGroups = queryGroups.filter((k) => holdsSame(e.groupKeys, k)).length;
     return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored

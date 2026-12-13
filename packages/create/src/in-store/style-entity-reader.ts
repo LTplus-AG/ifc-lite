@@ -39,6 +39,18 @@ function isOverlayScanError(error: unknown): boolean {
 
 // Mirrors serializeNamedAttribute's REAL-slot check: only applies when the
 // effective type declares a REAL-typed attribute with this name in this schema.
+function isRealSlot(
+  type: string | undefined,
+  attrName: string,
+  version: 'IFC2X3' | 'IFC4' | 'IFC4X3',
+  snapshot: ReturnType<typeof createSchemaEntityNameSnapshot>,
+): boolean {
+  if (!type) return false;
+  if (getAttributeNamesForSchema(type, version, snapshot).indexOf(attrName) < 0) return false;
+  const xsd = getAttributeXsdTypes(version, type, attrName);
+  return Boolean(xsd?.includes('xs:double') && !xsd.includes('xs:integer'));
+}
+
 function isRejectedRealEdit(
   type: string | undefined,
   attrName: string,
@@ -46,10 +58,7 @@ function isRejectedRealEdit(
   version: 'IFC2X3' | 'IFC4' | 'IFC4X3',
   snapshot: ReturnType<typeof createSchemaEntityNameSnapshot>,
 ): boolean {
-  if (!type) return false;
-  if (getAttributeNamesForSchema(type, version, snapshot).indexOf(attrName) < 0) return false;
-  const xsd = getAttributeXsdTypes(version, type, attrName);
-  if (!xsd?.includes('xs:double') || xsd.includes('xs:integer')) return false;
+  if (!isRealSlot(type, attrName, version, snapshot)) return false;
   const trimmed = value.trim();
   return trimmed !== '' && !Number.isFinite(Number(trimmed));
 }
@@ -115,11 +124,13 @@ export function createStyleEntityReader(
     // A bare authored 1 can be a factor, while a parsed 1 can be a reference.
     // Let the writer qualify SELECTs before decoding the rendering for recolouring.
     const rendering = mode === 'exported' && type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
-    const hasCreatedNamedEdit = Boolean(created && named.length > 0);
+    const hasCreatedRealEdit = Boolean(
+      created && named.some(edit => isRealSlot(type, edit.name, version, snapshot)),
+    );
     const hasPendingSourceEdit = Boolean(
       ref && extractor && (retype !== undefined || named.length > 0 || (positional && positional.size > 0)),
     );
-    if (rendering || hasCreatedNamedEdit || hasPendingSourceEdit) {
+    if (rendering || hasCreatedRealEdit || hasPendingSourceEdit) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
         const sourceRecord = readSourceRecord(id, ref, !hasMutablePositionalValue(positional));

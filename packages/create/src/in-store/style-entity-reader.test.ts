@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { serializeEntityArgs } from '@ifc-lite/export';
+import * as stepRecords from '@ifc-lite/export/step-records';
 import { expect, it, vi } from 'vitest';
 import { fixture, glassFixture, open } from './material-color.oracle.js';
 import { asRef, createStyleEntityReader, indexExistingStyles } from './style-entity-reader.js';
@@ -77,9 +78,9 @@ it('#13360 code review round 6 finding 3 refuses unwritable renderings and non-s
   expect(authored(scanFailItem)?.attributes[0]).toBe('#10');
   expect(indexExistingStyles(store, editor, authored).get(10)).toBe(scanFailItem);
 
-  const badItem = editor.addEntity('IfcStyledItem', ['#10', ['#27'], [Number.NaN]]).expressId;
-  editor.setAttribute(badItem, 'Transparency', '0.5');
-  expect(() => authored(badItem)).toThrow(/Cannot write NaN/);
+  const badShading = editor.addEntity('IfcSurfaceStyleShading', ['#30', 0.7, [Number.NaN]]).expressId;
+  editor.setAttribute(badShading, 'Transparency', '0.5');
+  expect(() => authored(badShading)).toThrow(/Cannot write NaN/);
 });
 
 it('#13360 code review round 7 finding 3 keeps authored metadata fallback for unscannable renderings', async () => {
@@ -281,4 +282,34 @@ it('#13360 review 4906227004 filters declined named REAL edits on created entiti
   expect(() => readAuthored(unscannable)).toThrow(/invalid STEP argument list/);
   editor.setAttribute(unscannable, 'Red', '0.25');
   expect(readAuthored(unscannable)?.attributes.slice(1, 4)).toEqual([0.25, 0, 0]);
+});
+
+it('#13360 code review round 15 finding 2 skips effectiveCreatedRecord for created entities without schema REAL-slot named edits', async () => {
+  const { editor, store } = await fixture('IFC4');
+  const material = editor.addEntity('IfcMaterial', ['Old', null, null]).expressId;
+  editor.setAttribute(material, 'Name', 'Renamed');
+  const badNameItem = editor.addEntity('IfcStyledItem', ['#10', ['#27'], [Number.NaN]]).expressId;
+  editor.setAttribute(badNameItem, 'Name', 'Renamed');
+  const rgbNameOnly = editor.addEntity('IfcColourRgb', [null, 1, 0, 0, [Number.NaN]]).expressId;
+  editor.setAttribute(rgbNameOnly, 'Name', 'Tint');
+
+  const readAuthored = createStyleEntityReader(store, editor);
+  const readExported = createStyleEntityReader(store, editor, 'exported');
+  const serializer = vi.spyOn(stepRecords, 'effectiveCreatedRecord');
+  try {
+    expect(readAuthored(material)?.attributes[0]).toBe('Renamed');
+    expect(readExported(material)?.attributes[0]).toBe('Renamed');
+    expect(readAuthored(badNameItem)?.attributes[2]).toBe('Renamed');
+    expect(readExported(badNameItem)?.attributes[2]).toBe('Renamed');
+    expect(readAuthored(rgbNameOnly)?.attributes[0]).toBe('Tint');
+    expect(readExported(rgbNameOnly)?.attributes[0]).toBe('Tint');
+    expect(serializer).toHaveBeenCalledTimes(0);
+
+    const colour = editor.addEntity('IfcColourRgb', [null, 1, 0, 0]).expressId;
+    editor.setAttribute(colour, 'Red', 'n/a');
+    expect(readAuthored(colour)?.attributes[1]).toBe(1);
+    expect(serializer).toHaveBeenCalledTimes(1);
+  } finally {
+    serializer.mockRestore();
+  }
 });

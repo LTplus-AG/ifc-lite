@@ -57,13 +57,17 @@ export type ConstituentWidthEntry = number | 'no-width' | 'refused';
  */
 export function createConstituentWidthCollector(counts: ReadonlyMap<string, number>) {
     const entries = new Map<string, ConstituentWidthEntry>();
+    const seenGroups = new Set<number>();
     const visitGroup = (
         label: unknown,
         discrimination: unknown,
         readWidth: () => number | 'none' | 'refused',
+        groupId?: number,
     ): boolean => {
+        if (groupId !== undefined && seenGroups.has(groupId)) return false;
         const key = constituentWidthKey(label);
         if (!key || !isConstituentWidthDiscrimination(discrimination) || counts.get(key) !== 1) return false;
+        if (groupId !== undefined) seenGroups.add(groupId);
         if (entries.has(key)) {
             entries.set(key, 'refused');
             return true;
@@ -101,7 +105,7 @@ export function attachConstituentWidths(
     let projectScale: number | undefined;
     let unitReads = 0;
     const readUnit = (id: number) => ++unitReads > 512 ? null : read(id);
-    for (const id of ids) {
+    for (const id of new Set(ids)) {
         const set = read(id);
         if (set?.type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
         const refs = set.attributes[5];
@@ -137,7 +141,7 @@ export function attachConstituentWidths(
                         return scale > 0 && Number.isFinite(value * scale) ? value * scale : undefined;
                     },
                 );
-            });
+            }, ref);
             if (budgetExceeded) return;
         }
     }

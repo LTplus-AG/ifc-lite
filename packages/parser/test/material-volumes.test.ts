@@ -825,6 +825,96 @@ ${quantities('#22,#60,#61')}`);
         ]);
     });
 
+    it('dedupes repeated visits to the same Layer complex quantity entity across sets (#13363 merge review round 2 finding 2)', async () => {
+        const sharedComplex = `#40=IFCMATERIALCONSTITUENT('Brick',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Core',$,#12,$,$);
+#45=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#46=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#45);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#50=IFCPHYSICALCOMPLEXQUANTITY('Brick',$,(#52),'Layer',$,$);
+#51=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#53),'Layer',$,$);
+#52=IFCQUANTITYLENGTH('Width',$,#5,0.2,$);
+#53=IFCQUANTITYLENGTH('Width',$,#5,0.6,$);`;
+
+        const acrossSets = await parse(`${sharedComplex}
+#20=IFCELEMENTQUANTITY('q1',$,'Qto_One',$,$,(#22,#50));
+#21=IFCRELDEFINESBYPROPERTIES('r1',$,$,$,(#10),#20);
+#23=IFCELEMENTQUANTITY('q2',$,'Qto_Two',$,$,(#50,#51));
+#24=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),#23);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(acrossSets, 10, view);
+            expect(result.elementVolume).toBe(8);
+            expect(result.complete).toBe(true);
+            expect(result.associations).toHaveLength(1);
+            expect(result.associations[0].definitionId).toBe(45);
+            expect(result.associations[0].unresolved).toBe(false);
+            const shares = result.associations[0].shares;
+            expect(shares.map(s => s.fractionSource)).toEqual(['width-quantity', 'width-quantity']);
+            expect(shares[0].width).toBeCloseTo(0.2, 12);
+            expect(shares[1].width).toBeCloseTo(0.6, 12);
+            expect(shares[0].volume).toBeCloseTo(2, 12);
+            expect(shares[1].volume).toBeCloseTo(6, 12);
+            const panel = extractAllMaterialsOnDemand(acrossSets, 10, view)[0].constituents?.map(c => c.thickness);
+            expect(panel?.[0]).toBeCloseTo(0.2, 12);
+            expect(panel?.[1]).toBeCloseTo(0.6, 12);
+        }
+
+        const acrossTypeSets = await parse(`${sharedComplex}
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#20),$,$,$,.STANDARD.);
+#31=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#20=IFCELEMENTQUANTITY('q1',$,'Qto_One',$,$,(#22,#50));
+#23=IFCELEMENTQUANTITY('q2',$,'Qto_Two',$,$,(#50,#51));
+#24=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#30),#23);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(acrossTypeSets, 10, view);
+            expect(result.elementVolume).toBe(8);
+            expect(result.complete).toBe(true);
+            expect(result.associations[0].unresolved).toBe(false);
+            const shares = result.associations[0].shares;
+            expect(shares.map(s => s.fractionSource)).toEqual(['width-quantity', 'width-quantity']);
+            expect(shares[0].width).toBeCloseTo(0.2, 12);
+            expect(shares[1].width).toBeCloseTo(0.6, 12);
+            expect(shares[0].volume).toBeCloseTo(2, 12);
+            expect(shares[1].volume).toBeCloseTo(6, 12);
+        }
+
+        const repeatedInOneSet = await parse(`${sharedComplex}
+#20=IFCELEMENTQUANTITY('q1',$,'Qto_One',$,$,(#22,#50,#50,#51));
+#21=IFCRELDEFINESBYPROPERTIES('r1',$,$,$,(#10),#20);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(repeatedInOneSet, 10, view);
+            expect(result.complete).toBe(true);
+            const shares = result.associations[0].shares;
+            expect(shares.map(s => s.fractionSource)).toEqual(['width-quantity', 'width-quantity']);
+            expect(shares[0].width).toBeCloseTo(0.2, 12);
+            expect(shares[1].width).toBeCloseTo(0.6, 12);
+            expect(shares[0].volume).toBeCloseTo(2, 12);
+            expect(shares[1].volume).toBeCloseTo(6, 12);
+            const panel = extractAllMaterialsOnDemand(repeatedInOneSet, 10, view)[0].constituents?.map(c => c.thickness);
+            expect(panel?.[0]).toBeCloseTo(0.2, 12);
+            expect(panel?.[1]).toBeCloseTo(0.6, 12);
+        }
+
+        const distinctDuplicates = await parse(`${sharedComplex}
+#54=IFCPHYSICALCOMPLEXQUANTITY('Brick',$,(#55),'Layer',$,$);
+#55=IFCQUANTITYLENGTH('Width',$,#5,0.4,$);
+#20=IFCELEMENTQUANTITY('q1',$,'Qto_One',$,$,(#22,#50));
+#21=IFCRELDEFINESBYPROPERTIES('r1',$,$,$,(#10),#20);
+#23=IFCELEMENTQUANTITY('q2',$,'Qto_Two',$,$,(#54,#51));
+#24=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),#23);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(distinctDuplicates, 10, view);
+            expect(result.complete).toBe(false);
+            expect(result.associations[0].shares.map(s => [s.width, s.fractionSource, s.volume])).toEqual([
+                [undefined, 'equal', 4],
+                [0.6, 'equal', 4],
+            ]);
+            const panel = extractAllMaterialsOnDemand(distinctDuplicates, 10, view)[0].constituents?.map(c => c.thickness);
+            expect(panel?.[0]).toBeUndefined();
+            expect(panel?.[1]).toBeCloseTo(0.6, 12);
+        }
+    });
+
     it('skips a malformed HasQuantities without losing the volume or consuming a width slot', async () => {
         const store = await parse(`${constituents('$', '$')}
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,4.,$);

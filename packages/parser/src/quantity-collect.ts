@@ -30,7 +30,7 @@ export type QuantityUnitResolver = (expressId: number) => ReturnType<typeof reso
 /** The quantity set a complex group was read from, so callers can apply set-level edits and dedup. */
 export interface ComplexSource { setId: number; name: string; globalId?: string }
 /** Keep complex children out of the flat result and charge them to the same native read budget. */
-export type ComplexVisitor = (name: string, children: CollectedQuantity[], source: ComplexSource, discrimination?: unknown) => void;
+export type ComplexVisitor = (name: string, children: CollectedQuantity[], source: ComplexSource, discrimination?: unknown, groupId?: number) => void;
 // Related sets compete by identity before their children consume any read budget.
 export type GroupReader = (source: ComplexSource, publish: (visit?: ComplexVisitor) => void) => void;
 export class MissingQuantityChild extends Error {}
@@ -389,7 +389,7 @@ export function readQuantitySetRecord(
                 return;
             }
             // Stop at direct children even if the model contains cyclic groups.
-            visit(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source, discrimination);
+            visit(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source, discrimination, group.expressId);
         });
     });
     const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });

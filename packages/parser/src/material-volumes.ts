@@ -194,13 +194,13 @@ function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null, re
 
 function widthCollector(units: ProjectUnits | null, counts: ReadonlyMap<string, number>) {
     const collector = createConstituentWidthCollector(counts);
-    const visit: ComplexVisitor = (name, children, _source, discrimination) => {
+    const visit: ComplexVisitor = (name, children, _source, discrimination, groupId) => {
         collector.visitGroup(name, discrimination, () => selectSingleConstituentWidth(
             children,
             q => q.type === QuantityType.Length,
             q => q.name,
             q => siValue(q, units),
-        ));
+        ), groupId);
     };
     return { widths: collector.entries, visit };
 }

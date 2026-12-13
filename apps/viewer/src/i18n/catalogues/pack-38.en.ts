@@ -55,7 +55,7 @@ export const pack38En = {
   'viewportLighting.container.emptyState.loadDemo.failed': 'The demo project could not be loaded. Check your connection and try again.',
   'viewportLighting.container.emptyState.layersDemo': 'Layers demo',
   "yearOneFilm.title": "Year one",
-  "yearOneFilm.play": "Play Year one with sound · {duration}",
+  "yearOneFilm.soundHint": "Plays with sound.",
   "yearOneFilm.unavailable": "The film couldn’t load. Try again later.",
   "yearOneFilm.intro": "IFClite turns one. Nobody asked for a disco track. We made one anyway.",
   "yearOneFilm.dismiss": "Skip the disco. I have models to open.",

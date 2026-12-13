@@ -37,7 +37,9 @@ function welcome() {
     onStartBlank={() => {}} recentFiles={[]} loadFile={() => Promise.resolve()} />);
 }
 
-const trigger = () => document.querySelector<HTMLButtonElement>('button[aria-label^="Play Year one"]');
+const filmButtons = () => Array.from(document.querySelectorAll('button'))
+  .filter(button => button.textContent?.startsWith('Year one'));
+const trigger = () => filmButtons()[0] ?? null;
 const media = () => document.querySelector('video, source, track, [src*=".blob.vercel-storage.com"], a[href$=".mp4"]');
 
 function start() {
@@ -100,7 +102,15 @@ for (const wide of [true, false]) {
     if (wide) restoreLayout = installLayout();
     const root = welcome();
     assert.ok(root.querySelector(wide ? '[data-welcome-mark]' : '[data-welcome-flat-mark]'));
-    assert.equal(root.querySelectorAll('button[aria-label^="Play Year one"]').length, 1);
+    // #13336: both layouts must expose the visible title and duration as the button name.
+    const buttons = filmButtons();
+    assert.equal(buttons.length, 1);
+    const [button] = buttons;
+    assert.equal(button.textContent, 'Year one 2:59');
+    assert.equal(button.matches('[aria-label], [aria-labelledby]'), false);
+    const hint = button.getAttribute('aria-describedby');
+    assert.ok(hint);
+    assert.equal(document.getElementById(hint)?.textContent, 'Plays with sound.');
     assert.equal(media(), null);
     const { dialog, video, sources, assertReleased } = start();
     assert.equal(video.paused, false);

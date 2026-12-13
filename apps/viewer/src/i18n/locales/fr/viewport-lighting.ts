@@ -46,7 +46,7 @@ export const viewportLightingFr = {
   "viewportLighting.container.emptyState.loadDemo.failed": "Le projet de démonstration n'a pas pu être chargé. Vérifiez votre connexion et réessayez.",
   "viewportLighting.container.emptyState.layersDemo": "Démonstration des calques",
   "yearOneFilm.title": "Un an",
-  "yearOneFilm.play": "Lire le film Un an avec le son · {duration}",
+  "yearOneFilm.soundHint": "Lecture avec le son.",
   "yearOneFilm.unavailable": "Impossible de charger le film. Réessayer plus tard.",
   "yearOneFilm.intro": "IFClite fête son premier anniversaire. Personne n’a demandé de morceau disco. On en a fait un quand même.",
   "yearOneFilm.dismiss": "Pas de disco, j’ai des maquettes à ouvrir.",

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ArrowUpRight, Play, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -30,6 +30,7 @@ export function YearOneFilm(props: Props) {
 
 function FilmInvite({ wide, intentHoldMs }: Props) {
   const { t } = useTranslation();
+  const soundHintId = useId();
   const touring = useTourStore(state => state.status !== 'idle');
   const [hidden, setHidden] = useState(() => isNoticeDismissed(NOTICE) || msSinceLoadIntent() < intentHoldMs);
   const [now, setNow] = useState(Date.now);
@@ -47,7 +48,7 @@ function FilmInvite({ wide, intentHoldMs }: Props) {
   }, [hidden, intentHoldMs, now]);
 
   if (hidden || touring || now < FILM_START || now > FILM_END) return null;
-  const play = t('yearOneFilm.play', { duration: FILM.duration });
+  const soundHint = t('yearOneFilm.soundHint');
   const dismiss = t('yearOneFilm.dismiss');
 
   return (
@@ -62,12 +63,13 @@ function FilmInvite({ wide, intentHoldMs }: Props) {
               <circle cx="2" cy="2" r="2.5" fill="currentColor" />
             </svg>
           )}
-          <DialogTrigger aria-label={play} title={play}
+          <span id={soundHintId} hidden>{soundHint}</span>
+          <DialogTrigger aria-describedby={soundHintId} title={soundHint}
             className={`group flex min-h-9 items-center gap-2 px-2 font-medium ${FOCUS}`}>
             <span className="grid size-5 place-items-center rounded-full border border-current group-hover:bg-primary group-hover:text-primary-foreground">
               <Play className="ml-px size-2.5 fill-current" aria-hidden="true" />
             </span>
-            {t('yearOneFilm.title')}
+            {t('yearOneFilm.title')}{' '}
             <span className="font-mono text-muted-foreground">{FILM.duration}</span>
           </DialogTrigger>
           <IconButton size="icon-sm" label={dismiss}

@@ -46,7 +46,7 @@ export const viewportLightingRu = {
   "viewportLighting.container.emptyState.loadDemo.failed": "Демонстрационный проект не загрузился. Проверьте подключение к интернету и попробуйте снова.",
   "viewportLighting.container.emptyState.layersDemo": "Демо слоёв",
   "yearOneFilm.title": "Первый год",
-  "yearOneFilm.play": "Смотреть «Первый год» со звуком · {duration}",
+  "yearOneFilm.soundHint": "Воспроизведение со звуком.",
   "yearOneFilm.unavailable": "Не удалось загрузить фильм. Попробуйте позже.",
   "yearOneFilm.intro": "IFClite исполняется год. Никто не просил диско-хит. А мы всё равно его записали.",
   "yearOneFilm.dismiss": "Без диско, мне ещё модели открывать.",

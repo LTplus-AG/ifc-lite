@@ -46,7 +46,7 @@ export const viewportLightingDe = {
   "viewportLighting.container.emptyState.loadDemo.failed": "Das Demoprojekt konnte nicht geladen werden. Verbindung prüfen und erneut versuchen.",
   "viewportLighting.container.emptyState.layersDemo": "Ebenen-Demo",
   "yearOneFilm.title": "Jahr eins",
-  "yearOneFilm.play": "Jahr eins mit Ton abspielen · {duration}",
+  "yearOneFilm.soundHint": "Wiedergabe mit Ton.",
   "yearOneFilm.unavailable": "Der Film konnte nicht geladen werden. Später erneut versuchen.",
   "yearOneFilm.intro": "IFClite wird ein Jahr alt. Niemand wollte einen Discosong. Jetzt gibt’s trotzdem einen.",
   "yearOneFilm.dismiss": "Disco ausblenden. Die Modelle warten.",

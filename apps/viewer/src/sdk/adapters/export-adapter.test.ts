@@ -1926,3 +1926,70 @@ test('stripScheduleEntities skips unsplit relation refusal when file has no sche
     assert.match(spliced.content as string, /#41=IFCWORKSCHEDULE\('[^']+',#10,/, `${label}: spliceScheduleIntoExport emits schedule`);
   }
 });
+
+test('stripScheduleEntities keeps unsplit non-schedule relations untouched and refuses only schedule-referencing ones (#13370 code review round 8 finding 1)', () => {
+  const framedTask = "#5=IFCTASK('task-1',#10,'T1',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const nonScheduleRelations = [
+    "#40=IFCRELNESTS('Pump's ports',#10,/* c */'see;#9999=IFCWALL(1)',$,#20,(#21,#22));",
+    "#41=IFCRELASSIGNSTOCONTROL('Owner's ctrl',#10,/* c */'see;#9999=IFCWALL(1)',$,(#11),$,#20);",
+    "#42=IFCRELASSIGNSTOPROCESS('Proc's note',#10,/* c */'see;#9999=IFCWALL(1)',$,(#11),$,#20,$);",
+    "#43=IFCRELASSIGNSTOPRODUCT('Cost's prod',#10,/* c */'see;#9999=IFCWALL(1)',$,(#20,#21),$,#11);",
+    "#44=IFCRELSEQUENCE('Seq's note',#10,/* c */'see;#9999=IFCWALL(1)',$,#20,#21,$,$,.FINISH_START.);",
+    "#45=IFCRELNESTS('Pump's ports',#10,$,$,#20,(#21,#22));",
+  ];
+
+  // Put #40 before #5 to verify ordering does not falsely trigger refusal on an earlier unsplit non-schedule relation.
+  const caseASource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    `${nonScheduleRelations[0]}\n${framedTask}\n${nonScheduleRelations.slice(1).join('\n')}\n#12=IFCWALL`,
+  );
+
+  for (const [label, schedule] of [
+    ['edited parsed schedule', makeParsedTask5Schedule()],
+    ['edited generated schedule', makeGeneratedSchedule()],
+    ['cleared schedule', null],
+  ] as const) {
+    const out = injectScheduleIntoStep(caseASource, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(!out.includes('#5=IFCTASK'), `${label}: strips framed task #5`);
+    for (const relLine of nonScheduleRelations) {
+      assert.ok(out.includes(relLine), `${label}: keeps ${relLine.slice(0, 24)} byte-identical`);
+    }
+    assert.ok(!out.includes('#10000='), `${label}: fake #9999 inside unsplit relation never inflates next id`);
+    if (schedule !== null) {
+      assert.equal((out.match(/=IFCTASK\(/g) ?? []).length, 1, `${label}: re-emits task once`);
+      assert.ok(out.includes('#46=IFCTASK(') || out.includes('#46=IFCWORKSCHEDULE('), `${label}: allocates next id past #45`);
+    }
+  }
+
+  // Case B: forward-referencing unsplit relation placed before #5=IFCTASK must still refuse.
+  const forwardRefRel = "#31=IFCRELASSIGNSTOPROCESS('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,(#11),$,#5,$);";
+  const caseBSource = SAMPLE_STEP.replace('#12=IFCWALL', `${forwardRefRel}\n${framedTask}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(caseBSource, makeParsedTask5Schedule(), STUB_STORE, { scheduleIsEdited: true }),
+    /Cannot rewrite schedule safely.*#31.*unescaped apostrophe/i,
+    'forward-referencing unsplit relation #31 before #5 still refuses',
+  );
+
+  // Case C: unsplit relation referencing #5 with a trailing string literal (quote-parity inversion check).
+  const parityTrapRel = "#30=IFCRELSEQUENCE('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,#5,#11,$,.USERDEFINED.,'custom');";
+  const caseCSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${parityTrapRel}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(caseCSource, null, STUB_STORE, { scheduleIsEdited: true }),
+    /Cannot rewrite schedule safely.*#30.*unescaped apostrophe/i,
+    'unsplit relation #30 referencing #5 before trailing literal still refuses despite apostrophe parity',
+  );
+
+  // Case D: non-referencing unsplit #40 before unsplit always-schedule #5 refuses on #5, not #40.
+  const unsplitTask = "#5=IFCTASK('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const caseDSource = SAMPLE_STEP.replace('#12=IFCWALL', `${nonScheduleRelations[0]}\n${unsplitTask}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(caseDSource, null, STUB_STORE, { scheduleIsEdited: true }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /#5/);
+      assert.ok(!err.message.includes('#40'), `should refuse #5, not non-schedule #40: ${err.message}`);
+      return true;
+    },
+    'non-referencing unsplit #40 before unsplit #5 refuses on #5',
+  );
+});

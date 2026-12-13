@@ -12,7 +12,7 @@
  */
 
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { skipStepTrivia, stepRecordFrame } from '@ifc-lite/export';
+import { literalClosedCleanly, skipStepTrivia, stepRecordFrame } from '@ifc-lite/export';
 import { isStepSpaceCode, normalizeExpressIdKey, scheduleSourceIds, stepDeclarations, type StepEntityStatement } from './export-schedule-step-scan.js';
 
 export { scheduleSourceIds };
@@ -37,9 +37,11 @@ export { scheduleSourceIds };
  * outputs, #6749), so leaving it would point at a deleted IfcTask.
  *
  * When a resynced span cannot be cleanly split and its head type is an
- * always-schedule entity or a schedule relation, refuse with an Error instead
- * of guessing (keeping it leaves stale relations or duplicate GlobalIds, while
- * dropping it could delete swallowed non-schedule records).
+ * always-schedule entity, or it is a schedule relation that references any
+ * collected schedule id, refuse with an Error instead of guessing (keeping it
+ * leaves stale relations or duplicate GlobalIds, while dropping it could
+ * delete swallowed non-schedule records). Unsplit non-schedule relations with
+ * no schedule references stay untouched.
  */
 const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASK',
@@ -77,8 +79,8 @@ function isScheduleStripType(typeUpper: string): boolean {
 
 /**
  * Strip all schedule entities and schedule-only relations from STEP text,
- * refusing any unsplittable resynced span headed by a schedule entity or
- * schedule relation rather than guessing.
+ * refusing any unsplittable resynced span headed by an always-schedule entity
+ * or by a schedule relation that references a schedule id rather than guessing.
  */
 export function stripScheduleEntities(stepContent: string): string {
   // Keep complete entity statements for the second pass. A complex or
@@ -116,11 +118,15 @@ export function stripScheduleEntities(stepContent: string): string {
     return stepContent;
   }
 
-  if (unsplitCandidates.length > 0) {
-    const stmt = unsplitCandidates[0];
-    throw new Error(
-      `Cannot rewrite schedule safely because record #${stmt.idKey} has ambiguous text (an unescaped apostrophe hides a record boundary).`,
-    );
+  for (const stmt of unsplitCandidates) {
+    if (
+      ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper) ||
+      referencesAnyId(stepContent.slice(stmt.start, stmt.end), scheduleIds)
+    ) {
+      throw new Error(
+        `Cannot rewrite schedule safely because record #${stmt.idKey} has ambiguous text (an unescaped apostrophe hides a record boundary).`,
+      );
+    }
   }
 
   // Pass 2: collect statement edits. Most schedule records are deleted;
@@ -299,20 +305,29 @@ function splitReferenceAggregate(value: string): Array<{ id: string; text: strin
 function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
   const refRegex = /'|\/\*|#(\d+)/g;
   const lastCloser = rest.lastIndexOf('*/');
+  let raw = false;
   let m: RegExpExecArray | null;
   while ((m = refRegex.exec(rest)) !== null) {
-    if (m[0] === '/*') {
+    if (!raw && m[0] === '/*') {
       // Unclosed: keep scanning raw, matching unclosed strings.
       if (lastCloser >= refRegex.lastIndex) refRegex.lastIndex = rest.indexOf('*/', refRegex.lastIndex) + 2;
+      else raw = true;
       continue;
     }
-    if (m[1] === undefined) {
+    if (!raw && m[1] === undefined) {
       // A string literal: its `#9` text is not a reference (#7589).
       const end = stepStringLiteralEnd(rest, m.index);
-      if (end >= 0) refRegex.lastIndex = end; // unclosed: keep scanning raw, the safe side
+      const closed = end < 0 ? -1 : literalClosedCleanly(rest, end);
+      if (closed === 1 || (closed === 0 && skipStepTrivia(rest, end) === rest.length)) {
+        refRegex.lastIndex = end;
+      } else {
+        // Unclosed or unclean apostrophe: switch to raw scan so inverted
+        // quote parity cannot hide a real #id reference.
+        raw = true;
+      }
       continue;
     }
-    if (ids.has(normalizeExpressIdKey(m[1]))) return true;
+    if (m[1] !== undefined && ids.has(normalizeExpressIdKey(m[1]))) return true;
   }
   return false;
 }

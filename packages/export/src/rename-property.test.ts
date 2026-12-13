@@ -621,3 +621,33 @@ it('enumerates rename tombstones from the overlay index when restored snapshot j
   expect.soft(sets.find(s => s.name === 'A')?.properties).toMatchObject([{ name: 'Extra', value: 'kept' }]);
   expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 35 }]);
 });
+
+it('keeps renamed #4 removed in STEP when editing a passthrough #6 under the vacated key (#13362 code review round 10 finding 1)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  view.setProperty(1, 'A', 'Width', 'EXISTING');
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYENUMERATEDVALUE('Width',$,(IFCLABEL('EXISTING')),#5)");
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toMatch(/IFCPROPERTYSET\([^;]*'A',[^;]*\(#4/);
+
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')?.properties).toEqual([
+    expect.objectContaining({ name: 'Width', value: 'EXISTING', structure: 'enumerated' }),
+  ]);
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+
+  view.setAttribute(4, 'Name', 'Ghost');
+  const afterGhost = write();
+  expect.soft(afterGhost).not.toContain("'Ghost'");
+  const { store: parsed2 } = await setup('', afterGhost);
+  const sets2 = extractPropertiesOnDemand(parsed2, 1);
+  expect.soft(sets2.find(s => s.name === 'A')?.properties).toEqual([
+    expect.objectContaining({ name: 'Width', value: 'EXISTING', structure: 'enumerated' }),
+  ]);
+  expect.soft(sets2.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});

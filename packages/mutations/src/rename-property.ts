@@ -7,7 +7,7 @@ import {
   createPropertySetOverlay, deletePropertySetOverlay, hasForeignRenameRow, readPropertiesForEntity,
   readPropertyMutation, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
-import { targetedMutation } from './same-name-set-claims.js';
+import { survivingBaseMember, targetedMutation } from './same-name-set-claims.js';
 import { propertyKey, type PropertyPath, type PropertyMutation } from './types.js';
 
 /** Resolve the same effective source for selection and for the atomic edit. */
@@ -99,14 +99,13 @@ export function renamePropertyOverlay(
   const renamedPath = { from: { ...from }, to: { ...to }, operation };
   const target = find(to.psetName);
   const baseSet = ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : base.find(set => set.name === source.name);
-  const baseMembers = new Map<string, Property & { expressId?: number }>(baseSet?.properties.map(p => [p.name, p]));
   const origin = (property: Property): PropertyMutation['renamedFrom'] => {
     const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, source.name, property.name);
     if (prior?.renamedFrom) return prior.renamedFrom;
     const propId = (property as Property & { expressId?: number }).expressId;
     const member = ((propId !== undefined
       ? baseSet?.properties.find(p => (p as Property & { expressId?: number }).expressId === propId)
-      : undefined) ?? baseMembers.get(property.name)) as (Property & { expressId?: number }) | undefined;
+      : undefined) ?? (baseSet ? survivingBaseMember([baseSet], property.name, prior) : undefined)) as (Property & { expressId?: number }) | undefined;
     if (!member) return undefined;
     const edited = prior?.operation === 'SET';
     return {

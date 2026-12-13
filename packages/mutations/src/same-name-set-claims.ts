@@ -100,35 +100,68 @@ export function setPropertyMutations<Mut>(
   return rows;
 }
 
-type DeleteIdentity = { operation: 'SET' | 'DELETE'; removedId?: number; removedIds?: readonly number[] };
-
-/** Native member ids explicitly hidden by a rename DELETE row, or undefined when all members at the key are hidden. */
-export function removedMemberIds(mutation: DeleteIdentity | undefined): readonly number[] | undefined {
-  if (mutation?.operation !== 'DELETE') return undefined;
+/** Native member ids explicitly hidden by a rename removal (preserved across edits and deletes at the same key). */
+export function removedMemberIds(
+  mutation: { readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
+): readonly number[] | undefined {
+  if (!mutation) return undefined;
   if (mutation.removedIds?.length) return mutation.removedIds;
   return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
 }
 
 /** True when a DELETE row names specific other member id(s) and therefore leaves `expressId` alive. */
-export function deletePassesThroughMember(mutation: DeleteIdentity | undefined, expressId: number | undefined): boolean {
-  if (expressId === undefined) return false;
+export function deletePassesThroughMember(
+  mutation: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
+  expressId: number | undefined,
+): boolean {
+  if (mutation?.operation !== 'DELETE' || expressId === undefined) return false;
   const ids = removedMemberIds(mutation);
   return ids !== undefined && !ids.includes(expressId);
 }
 
-/** Base member claimed for `propName` that survives a foreign `removedId` tombstone, or undefined if hidden/absent. */
+/** Encode removed native member id(s) as `removedId` (single) or `removedIds` (multiple). */
+export function removedIdentity(
+  ids: readonly number[] | undefined,
+): Pick<PropertyMutation, 'removedId' | 'removedIds'> | undefined {
+  if (!ids?.length) return undefined;
+  return ids.length === 1 ? { removedId: ids[0] } : { removedIds: [...ids] };
+}
+
+/** Carry prior rename-removal metadata onto a SET row so removed native ids stay hidden. */
+export function preservedRenameRemoval(
+  prior: Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined,
+): Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined {
+  const identity = removedIdentity(removedMemberIds(prior));
+  if (!prior?.renameRemoval && !identity) return undefined;
+  return { ...(prior?.renameRemoval && { renameRemoval: prior.renameRemoval }), ...identity };
+}
+
+/** Base member claimed for `propName` that survives foreign `removedId` exclusions, or undefined if hidden/absent. */
 export function survivingBaseMember(
   sets: readonly PropertySet[],
   propName: string,
-  mutation: DeleteIdentity | undefined,
+  mutation: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
 ): (Property & { expressId?: number }) | undefined {
-  if (mutation?.operation !== 'DELETE') return editableMember(sets, propName);
-  if (!removedMemberIds(mutation)) return undefined;
+  const removed = removedMemberIds(mutation);
+  if (mutation?.operation === 'DELETE') {
+    if (!removed) return undefined;
+    for (const set of sets) {
+      if (set.predefined) continue;
+      const match = set.properties.find(
+        p => p.name === propName && deletePassesThroughMember(mutation, (p as Property & { expressId?: number }).expressId),
+      );
+      if (match) return match as Property & { expressId?: number };
+    }
+    return undefined;
+  }
+  if (!removed) return editableMember(sets, propName);
   for (const set of sets) {
     if (set.predefined) continue;
-    const match = set.properties.find(
-      p => p.name === propName && deletePassesThroughMember(mutation, (p as Property & { expressId?: number }).expressId),
-    );
+    const match = set.properties.find(p => {
+      if (p.name !== propName) return false;
+      const id = (p as Property & { expressId?: number }).expressId;
+      return id === undefined || !removed.includes(id);
+    });
     if (match) return match as Property & { expressId?: number };
   }
   return undefined;
@@ -136,14 +169,14 @@ export function survivingBaseMember(
 
 /** Record removed native member id(s) on a rename DELETE, preserving prior distinct ids at the same key. */
 export function nextRemovedIdentity(
-  prior: DeleteIdentity | undefined,
+  prior: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
   expressId: number | undefined,
 ): Pick<PropertyMutation, 'removedId' | 'removedIds'> | undefined {
   if (expressId === undefined) return undefined;
   const existing = removedMemberIds(prior);
   if (!existing) return { removedId: expressId };
   const ids = existing.includes(expressId) ? existing : [...existing, expressId];
-  return ids.length === 1 ? { removedId: ids[0] } : { removedIds: [...ids] };
+  return removedIdentity(ids);
 }
 
 /**
@@ -181,6 +214,7 @@ export function mutatedMembersForInstance<
   const owners = claimingInstanceForMember.get(set.name);
   const forSet = (key: string) => targetedMutation(mutations, targets, key, set.name);
   const mutatedMembers: Out[] = [];
+  const deferredSets = new Map<string, Mut>();
   for (const member of members) {
     const isClaimingInstance = owners?.get(member.name) === set;
     if (!isClaimingInstance) {
@@ -197,9 +231,19 @@ export function mutatedMembersForInstance<
         }
         continue;
       }
+      if (member.expressId !== undefined && removedMemberIds(mutation)?.includes(member.expressId)) {
+        deferredSets.set(member.name, mutation);
+        continue;
+      }
       mutatedMembers.push(applySet(member, mutation));
     } else {
       mutatedMembers.push(passthrough(member));
+    }
+  }
+
+  for (const [memberName, mutation] of deferredSets) {
+    if (!mutatedMembers.some(m => m.name === memberName)) {
+      mutatedMembers.push(buildNew(memberName, mutation));
     }
   }
 

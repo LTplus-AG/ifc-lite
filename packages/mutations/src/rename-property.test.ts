@@ -1125,3 +1125,74 @@ it('reads set property mutations from the overlay index after restoring a journa
     ['C', { operation: 'SET', value: 'edited', valueType: PropertyValueType.String }],
   ]);
 });
+
+it.each(['original-first', 'survivor-first'] as const)(
+  'preserves removed ids across setProperty on a passthrough member (%s, #13362 code review round 10 finding 1)',
+  order => {
+    let member11Name = 'Z';
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => {
+      const first = { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String };
+      const second = { expressId: 11, name: member11Name, value: 'from11', type: PropertyValueType.String };
+      return [{ name: 'P', properties: order === 'original-first' ? [first, second] : [second, first] }];
+    });
+    view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+    member11Name = 'X';
+
+    const beforeEdit = snapshot(view);
+    const beforeRow = structuredClone(view.getPropertyMutation(1, 'P', 'X'));
+
+    view.setProperty(1, 'P', 'X', 'v');
+    expect(view.getForEntity(1).find(s => s.name === 'P')?.properties).toEqual([
+      { name: 'X', type: PropertyValueType.String, value: 'v', dataType: undefined },
+    ]);
+    expect(view.getPropertyValue(1, 'P', 'X')).toBe('v');
+    expect(view.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+    expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+      operation: 'SET',
+      value: 'v',
+      renameRemoval: 'member',
+      removedId: 10,
+    });
+
+    view.setProperty(1, 'P', 'X', 'v2');
+    expect(view.getForEntity(1).find(s => s.name === 'P')?.properties).toHaveLength(1);
+    expect(view.getPropertyValue(1, 'P', 'X')).toBe('v2');
+
+    undo(view);
+    undo(view);
+    expect(view.getPropertyMutation(1, 'P', 'X')).toEqual(beforeRow);
+    expect(snapshot(view)).toEqual(beforeEdit);
+
+    // Renaming the edited surviving member resolves to #11 rather than #10.
+    view.setProperty(1, 'P', 'X', 'v');
+    view.renameProperty([1], member('P', 'X'), member('P', 'Y'));
+    expect(view.getForEntity(1).find(s => s.name === 'P')?.properties).toMatchObject([{ name: 'Y', value: 'v' }]);
+    expect(view.getForEntity(1).find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'X', value: 'from10' }]);
+    expect(view.getPropertyMutation(1, 'P', 'Y')?.renamedFrom?.sourceId).toBe(11);
+  },
+);
+
+it('preserves removed id and vacated marker across setProperty when recreating a renamed-away member (#13362 code review round 10 finding 1)', () => {
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }] },
+  ]);
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  const before = snapshot(view);
+
+  view.setProperty(1, 'P', 'X', 'recreated');
+  expect(view.getForEntity(1).find(s => s.name === 'P')?.properties).toEqual([
+    { name: 'X', type: PropertyValueType.String, value: 'recreated', dataType: undefined },
+  ]);
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'SET',
+    value: 'recreated',
+    renameRemoval: 'vacated',
+    removedId: 10,
+  });
+
+  undo(view);
+  expect(view.propertyPathStatus(1, set('P'))).toBe('missing-property-set');
+  expect(snapshot(view)).toEqual(before);
+});

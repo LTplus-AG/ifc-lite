@@ -8,7 +8,7 @@
 
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
-import { computeSetClaims, mutatedMembersForInstance, nextRemovedIdentity, survivingBaseMember, targetedMutation, targetsSet } from './same-name-set-claims.js';
+import { computeSetClaims, mutatedMembersForInstance, nextRemovedIdentity, preservedRenameRemoval, survivingBaseMember, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import {
   generateMutationId, propertyKey,
   type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
@@ -206,6 +206,7 @@ export function writePropertyOverlay(
 
   ctx.setPropertyMutation(entityId, key, {
     operation: 'SET',
+    ...preservedRenameRemoval(prior),
     ...(renamedFrom && { renamedFrom }),
     value,
     valueType,
@@ -328,9 +329,11 @@ export function createPropertySetOverlay(
 
   for (const prop of properties) {
     const key = propertyKey(entityId, psetName, prop.name);
+    const prior = rename?.maskBase ? undefined : readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, prop.name);
     const renamedFrom = rename?.origins.get(prop.name);
     ctx.setPropertyMutation(entityId, key, {
       operation: 'SET',
+      ...preservedRenameRemoval(prior),
       ...(renamedFrom && { renamedFrom }),
       value: prop.value,
       valueType: prop.type ?? PropertyValueType.String,

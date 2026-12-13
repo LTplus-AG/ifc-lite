@@ -188,9 +188,9 @@ export class SharedSetDetachments {
 export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
-/** Native member ids a rename DELETE row hides; undefined when it names none. */
+/** Native member ids explicitly hidden by a rename removal (preserved across edits and deletes at the same key). */
 export function removedIdsOf(m: { operation: string; removedId?: number; removedIds?: readonly number[] } | undefined): readonly number[] | undefined {
-  if (m?.operation !== 'DELETE') return undefined;
+  if (!m) return undefined;
   return m.removedIds?.length ? m.removedIds : (m.removedId !== undefined ? [m.removedId] : undefined);
 }
 
@@ -198,6 +198,7 @@ export function removedIdsOf(m: { operation: string; removedId?: number; removed
 export function removesOtherMember(
   mutation: { operation: string; removedId?: number; removedIds?: readonly number[] } | undefined, id: number,
 ): boolean {
+  if (mutation?.operation !== 'DELETE') return false;
   const ids = removedIdsOf(mutation);
   return ids !== undefined && !ids.includes(id);
 }
@@ -212,7 +213,7 @@ export function overlayMemberName(
   const curr = view.getPropertyMutation(entityId, setName, name);
   const origIds = removedIdsOf(orig);
   const currIds = removedIdsOf(curr);
-  const origApplies = !!orig?.renameRemoval && (origIds === undefined || origIds.includes(id));
+  const origApplies = orig?.operation === 'DELETE' && !!orig.renameRemoval && (origIds === undefined || origIds.includes(id));
   const currForeign = !!curr?.renameRemoval && !currIds?.includes(id);
   if (origApplies || currForeign) return sourceName;
   return name;

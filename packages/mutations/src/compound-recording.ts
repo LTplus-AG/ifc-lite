@@ -38,7 +38,9 @@ export function recordIfRenamed<T>(
   // Recreating the source also replaces state a raw deletion cannot
   // recover, including the marker that keeps a vacated set absent.
   const prior = view.getPropertyMutation(id, set, name);
-  return prior?.renamedFrom || prior?.renameRemoval ? recordCompoundMutation(view, edit) : edit(view);
+  return prior?.renamedFrom || prior?.renameRemoval || prior?.removedId !== undefined || !!prior?.removedIds?.length
+    ? recordCompoundMutation(view, edit)
+    : edit(view);
 }
 
 /** Keep compound undo records written in a draft after it is published. */

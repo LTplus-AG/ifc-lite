@@ -222,6 +222,22 @@ export function liveSetMembers(
       members.push({ id, name: read.name, sourceName, record: read.record });
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
+    const removedIds = new Set<number>();
+    const addRemoved = (mut: { operation: string; renameRemoval?: string; removedId?: number; removedIds?: readonly number[] } | undefined) => {
+      if (!mut?.renameRemoval) return;
+      for (const id of removedIdsOf(mut) ?? []) removedIds.add(id);
+    };
+    if (typeof view.getPropertyMutationsForSet === 'function') {
+      for (const [, mut] of view.getPropertyMutationsForSet(entityId, setName)) addRemoved(mut);
+    } else if (renamed && typeof view.getPropertyMutation === 'function') {
+      for (const m of members) {
+        addRemoved(view.getPropertyMutation(entityId, setName, m.name));
+        if (m.sourceName) addRemoved(view.getPropertyMutation(entityId, setName, m.sourceName));
+      }
+    }
+    for (let i = 0; i < members.length; i++) {
+      if (removedIds.has(members[i].id)) members[i] = { ...members[i], removed: true };
+    }
     if (touched) {
       const current = base ?? sourceBase ?? readBase?.();
       if (!current) continue;
@@ -248,29 +264,15 @@ export function liveSetMembers(
         : undefined);
       const extracted = matchedView?.properties ?? (present ? current[at].properties : undefined);
       let extractedById: Map<number, string> | undefined;
-      const removedIds = new Set<number>();
-      const addRemoved = (mut: { operation: string; renameRemoval?: string; removedId?: number; removedIds?: readonly number[] } | undefined) => {
-        if (!mut?.renameRemoval) return;
-        for (const id of removedIdsOf(mut) ?? []) removedIds.add(id);
-      };
-      if (typeof view.getPropertyMutationsForSet === 'function') {
-        for (const [, mut] of view.getPropertyMutationsForSet(entityId, setName)) addRemoved(mut);
-      } else if (renamed && typeof view.getPropertyMutation === 'function') {
-        for (const m of members) {
-          addRemoved(view.getPropertyMutation(entityId, setName, m.name));
-          if (m.sourceName) addRemoved(view.getPropertyMutation(entityId, setName, m.sourceName));
-        }
-      }
       const retainedProperties: Property[] = [];
       members.forEach((member, i) => {
-        if (removedIds.has(member.id)) {
-          members[i] = { ...member, removed: true };
-          return;
-        }
+        if (member.removed) return;
         const { name, sourceName } = member;
         if (sourceName) {
           const original = view.getPropertyMutation(entityId, setName, sourceName);
-          const originalForeign = !!original?.renameRemoval && removesOtherMember(original, member.id);
+          const originalRemoved = removedIdsOf(original);
+          const originalApplies = original?.operation === 'DELETE' && !!original.renameRemoval
+            && (originalRemoved === undefined || originalRemoved.includes(member.id));
           if (!extractedById) {
             extractedById = new Map();
             for (const row of extracted ?? []) {
@@ -279,7 +281,7 @@ export function liveSetMembers(
             }
           }
           // Match extracted rows by expressId rather than position so deleted or reordered entries never alias.
-          const useLive = extractedById.get(member.id) === name && (originalForeign || !original?.renameRemoval);
+          const useLive = extractedById.get(member.id) === name && !originalApplies;
           if (useLive) members[i] = { ...member, sourceName: undefined };
           else properties[i].name = overlayMemberName(view, entityId, setName, member);
         }

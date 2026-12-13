@@ -1766,3 +1766,62 @@ it('places a SET row on the hidden member instance when no survivor claims the n
   expect(afterUndo).toHaveLength(1);
   expect(afterUndo[0]).toMatchObject({ globalId: 'type-p', properties: [{ name: 'Keep', value: 'k' }] });
 });
+
+it('drops renameRemoval on round-trip rename of an id-less member (#13362 code review round 12 finding 4)', () => {
+  // 1. Round-trip rename of an id-less member clears renameRemoval and restores vacated DELETE on undo.
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    { name: 'A', properties: [{ name: 'x', value: 'v', type: PropertyValueType.String }] },
+  ]);
+  view.renameProperty([1], member('A', 'x'), member('B', 'x'));
+  view.renameProperty([1], member('B', 'x'), member('A', 'x'));
+
+  const restored = view.getPropertyMutation(1, 'A', 'x');
+  expect(restored?.operation).toBe('SET');
+  expect(restored?.renameRemoval).toBeUndefined();
+  expect(restored?.removedId).toBeUndefined();
+  expect(restored?.removedIds).toBeUndefined();
+
+  undo(view);
+  expect(view.getPropertyMutation(1, 'A', 'x')).toMatchObject({
+    operation: 'DELETE',
+    renameRemoval: 'vacated',
+  });
+  expect(view.getPropertyValue(1, 'B', 'x')).toBe('v');
+
+  // 2. Negative case: moving a different property name in the same set keeps renameRemoval.
+  const diffProp = new MutablePropertyView(null, 'model');
+  diffProp.setOnDemandExtractor(() => [
+    {
+      name: 'A',
+      properties: [
+        { name: 'x', value: 'vx', type: PropertyValueType.String },
+        { name: 'y', value: 'vy', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+  diffProp.renameProperty([1], member('A', 'x'), member('B', 'x'));
+  diffProp.renameProperty([1], member('A', 'y'), member('A', 'x'));
+  expect(diffProp.getPropertyMutation(1, 'A', 'x')?.renameRemoval).toBe('member');
+
+  // 3. Negative case: plain setProperty over a vacated id-less key keeps renameRemoval.
+  const plainSet = new MutablePropertyView(null, 'model');
+  plainSet.setOnDemandExtractor(() => [
+    { name: 'A', properties: [{ name: 'x', value: 'v', type: PropertyValueType.String }] },
+  ]);
+  plainSet.renameProperty([1], member('A', 'x'), member('B', 'x'));
+  plainSet.setProperty(1, 'A', 'x', 'fresh');
+  expect(plainSet.getPropertyMutation(1, 'A', 'x')?.renameRemoval).toBe('vacated');
+
+  // 4. createPropertySetOverlay path without maskBase clears renameRemoval on id-less round-trip.
+  const recreated = new MutablePropertyView(null, 'model');
+  recreated.setOnDemandExtractor(() => [
+    { name: 'A', properties: [{ name: 'x', value: 'v', type: PropertyValueType.String }] },
+    { name: 'Other', properties: [{ name: 'z', value: 'vz', type: PropertyValueType.String }] },
+  ]);
+  recreated.renameProperty([1], member('A', 'x'), member('B', 'x'));
+  recreated.renameProperty([1], set('Other'), set('A'));
+  recreated.renameProperty([1], member('A', 'z'), member('C', 'z'));
+  recreated.renameProperty([1], member('B', 'x'), member('A', 'x'));
+  expect(recreated.getPropertyMutation(1, 'A', 'x')?.renameRemoval).toBeUndefined();
+});

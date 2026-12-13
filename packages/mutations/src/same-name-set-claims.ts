@@ -124,7 +124,7 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
   return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
 }
 
-/** True when `mutation` hides `expressId` across every same-named instance (exact `deleteAll` or explicit removed id; exact negation of `survivingBaseMember`, paired with `hiddenOnSibling` for id-less DELETEs). */
+/** True when `mutation` hides `expressId` across every same-named instance (`deleteAll` on a SET/DELETE row, or an explicit removed id). `survivingBaseMember` filters with this predicate and additionally applies the DELETE claiming-instance rule via `deleteSurvivesOnInstance`. */
 export function memberHiddenByRemoval(
   mutation: DeleteIdentity | undefined,
   expressId: number | undefined,
@@ -226,7 +226,7 @@ export function preservedRenameRemoval(
   return { ...(prior?.renameRemoval && { renameRemoval: prior.renameRemoval }), ...identity };
 }
 
-/** Base member claimed for `propName` that survives `mutation` (exact negation of `memberHiddenByRemoval`, paired with `hiddenOnSibling` for id-less DELETEs to match `mutatedMembersForInstance`), or undefined if hidden/absent. */
+/** First non-predefined base member claimed for `propName` that survives `mutation`, or undefined if hidden or absent. Excludes members hidden by `memberHiddenByRemoval` and, for DELETE rows, additionally applies the claiming-instance rule via `deleteSurvivesOnInstance` to match `mutatedMembersForInstance`. */
 export function survivingBaseMember(
   sets: readonly PropertySet[],
   propName: string,

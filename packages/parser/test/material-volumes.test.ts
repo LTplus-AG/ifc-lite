@@ -1345,6 +1345,55 @@ ${quantities('#70')}`);
         }
     });
 
+    // #13363 review round 5 finding 3: duplicate type quantity names match by identity/order in journal projection.
+    it('#13363 review round 5 finding 3 matches duplicate type quantity names by identity and order during journal projection', async () => {
+        for (const [firstValue, expectedVolume] of [
+            ['8000000000.', 8],
+            ['9000000000.', 9],
+        ] as const) {
+            const store = await parse(`${model.replace('(#33,#60,#61)', '(#64,#65,#33)')}
+#64=IFCQUANTITYLENGTH('Width',$,$,10.,$);
+#65=IFCQUANTITYVOLUME('NetVolume',$,#6,${firstValue},$);`);
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({
+                elementVolume: expectedVolume,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+
+            const view = viewWithQuantities(store, [31]);
+            view.deleteQuantity(31, 'Qto_WallBaseQuantities', 'Width');
+            const current = readCurrentTypeQuantities(store, 10, view);
+            expect(current.reason).toBeNull();
+            expect(current.status).toBe('available');
+            expect(current.value?.quantities[0].quantities).toEqual([
+                { name: 'NetVolume', type: QuantityType.Volume, value: Number(firstValue), explicitUnit: 'mm³', explicitUnitSiScale: 1e-9 },
+                { name: 'NetVolume', type: QuantityType.Volume, value: 8, explicitUnit: 'm³', explicitUnitSiScale: 1 },
+            ]);
+            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
+                elementVolume: expectedVolume,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+
+            const clonedView = viewWithQuantities(store, [31]);
+            clonedView.deleteQuantity(31, 'Qto_WallBaseQuantities', 'Width');
+            const readQuantities = clonedView.getQuantitiesForEntity.bind(clonedView);
+            Object.defineProperty(clonedView, 'getQuantitiesForEntity', {
+                value: (id: number, baseProvider?: Parameters<typeof readQuantities>[1], includeEmpty?: boolean) =>
+                    readQuantities(id, baseProvider, includeEmpty).map(set => ({
+                        ...set,
+                        quantities: set.quantities.map(q => ({ ...q })),
+                    })),
+            });
+            expect(readCurrentTypeQuantities(store, 10, clonedView).status).toBe('available');
+            expect(extractMaterialVolumes(store, 10, clonedView)).toMatchObject({
+                elementVolume: expectedVolume,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+        }
+    });
+
     // #13363 code review round 5 finding 5: visiting type reads distinguish definition-level problems from missing complex children.
     it('#13363 uses definition-level refusal reasons instead of complex-child reasons on visiting type reads', async () => {
         const badHasPropertySets = await parse(model.replace('(#32)', '(#32,$)'));

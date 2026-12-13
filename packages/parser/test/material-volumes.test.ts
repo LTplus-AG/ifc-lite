@@ -2110,6 +2110,59 @@ ${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
         }
     });
 
+    // #13363 code review round 9 finding 1: complex-only sets still claim their identity when complex visits are skipped.
+    it('#13363 code review round 9 finding 1 keeps owned and related complex-only set identities ahead of broken duplicates without a visitor', async () => {
+        const ownedBody = `#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#60));
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#50=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,('bad'));
+#51=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#50);`;
+
+        const ownedStore = await parse(ownedBody);
+        const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            const sourceResult = extractMaterialVolumes(ownedStore, 10);
+            expect(sourceResult).toMatchObject({ elementVolume: null, volumeSource: null, complete: true });
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 60 || ref.expressId === 62)).toHaveLength(0);
+        } finally {
+            decode.mockRestore();
+        }
+        expect(extractMaterialVolumes(ownedStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+            elementVolume: null,
+            volumeSource: null,
+            complete: true,
+        });
+        expect(readCurrentTypeQuantities(ownedStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+            status: 'unavailable',
+            value: null,
+        });
+
+        const distinctStore = await parse(ownedBody.replace("#50=IFCELEMENTQUANTITY('g'", "#50=IFCELEMENTQUANTITY('g2'"));
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(distinctStore, 10, view).complete).toBe(false);
+        }
+
+        const relatedStore = await parse(`#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#60));
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#50=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,('bad'));
+#52=IFCRELDEFINESBYPROPERTIES('rp1',$,$,$,(#30),#32);
+#51=IFCRELDEFINESBYPROPERTIES('rp2',$,$,$,(#30),#50);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(relatedStore, 10, view)).toMatchObject({
+                elementVolume: null,
+                volumeSource: null,
+                complete: true,
+            });
+        }
+    });
+
     // #13363 code review round 8 finding 4: decode errors on retryTypeRows are caught and treated conservatively as dangling.
     it('#13363 code review round 8 finding 4 treats getEntity throws on retryTypeRows as conservatively dangling', async () => {
         const base = await parse(`${occurrenceModel}

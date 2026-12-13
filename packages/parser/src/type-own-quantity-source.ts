@@ -137,7 +137,7 @@ function sourceTypeQuantities(
     const typeEntity = extractor.extractEntity(typeRef);
     const allQsets: Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> = [];
     const seenQsetKeys = new Set<string>();
-    const { ownedGroups, visitOwn } = ownedGroupReader(onComplex);
+    const { ownedGroups, visitOwn, noteOwnedComplex } = ownedGroupReader(onComplex);
     const ownSetIds = new Set<number>();
     const context = sourceQuantityRead(onMissingMember);
 
@@ -152,7 +152,8 @@ function sourceTypeQuantities(
                 if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ownSetIds.add(id);
                 else onMissingMember?.();
             }
-            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
+            const ownContext = !onComplex && onMissingMember ? { ...context, onComplexSet: noteOwnedComplex } : context;
+            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, ownContext)) {
                 seenQsetKeys.add(setIdentityKey(qset));
                 allQsets.push(qset);
             }
@@ -165,7 +166,7 @@ function sourceTypeQuantities(
     const typeQsetIds = relatedQuantitySetIds(store, typeId);
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
-            (ids, visit, onIncompleteSet) => extractQsetsFromIds(store, extractor, ids, visit, { ...context, onIncompleteSet }),
+            (ids, visit, onIncompleteSet, onComplexSet) => extractQsetsFromIds(store, extractor, ids, visit, { ...context, onIncompleteSet, onComplexSet }),
             onComplex, ownedGroups, onMissingMember);
     }
 

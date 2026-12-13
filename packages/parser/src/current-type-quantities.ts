@@ -249,7 +249,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const deletedSets = deletedQuantitySets(journal, typeId, rows);
     const keys = new Set<string>();
     const emptyRelated = new Map<string, { name: string; globalId: string; quantities: [] }>();
-    const readSets = (ids: number[], visit?: GroupReader, onIncompleteSet?: (source: ComplexSource, reason?: string) => void) => ids.flatMap(id => {
+    const readSets = (ids: number[], visit?: GroupReader, onIncompleteSet?: (source: ComplexSource, reason?: string) => void, onComplexSet?: (source: ComplexSource) => void) => ids.flatMap(id => {
         if (view.isDeleted(id)) return [];
         const record = readEntity(id);
         if (!record) {
@@ -297,7 +297,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
             if (missingId === undefined || !view.isDeleted(missingId)) onMissingMember(reason);
         });
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit,
-            deleted ? undefined : visit, { childRefs, onMissingMember: onMissing, onIncompleteSet });
+            deleted ? undefined : visit, { childRefs, onMissingMember: onMissing, onIncompleteSet, onComplexSet: deleted ? undefined : onComplexSet });
         // Keep native identities for the journal check only. A complex-only
         // definition has no flat rows, but deleting it still edits the relationship source.
         const [globalId, , name] = attributes;
@@ -320,8 +320,8 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         // Physical consumers reject that member without erasing valid siblings (#7376).
         return set ? [set] : [];
     });
-    const { ownedGroups, visitOwn } = ownedGroupReader(onComplex);
-    const ownQuantities = readSets([...ownSetIds], visitOwn);
+    const { ownedGroups, visitOwn, noteOwnedComplex } = ownedGroupReader(onComplex);
+    const ownQuantities = readSets([...ownSetIds], visitOwn, undefined, !onComplex && onMissingMember ? noteOwnedComplex : undefined);
     const quantities = [...ownQuantities];
     for (const set of quantities) keys.add(setIdentityKey(set));
     appendRelatedQuantitySets(quantities, ownSetIds, keys, relatedDefinitions, readSets, onComplex, ownedGroups, onMissingMember);

@@ -223,7 +223,10 @@ export function ownedGroupReader(onComplex?: ComplexVisitor) {
         ownedGroups.add(setIdentityKey(source));
         publish(onComplex);
     });
-    return { ownedGroups, visitOwn };
+    const noteOwnedComplex = (source: ComplexSource) => {
+        ownedGroups.add(setIdentityKey(source));
+    };
+    return { ownedGroups, visitOwn, noteOwnedComplex };
 }
 
 /**
@@ -236,33 +239,34 @@ export function appendRelatedQuantitySets<T extends { name: string; globalId?: s
     ownIds: ReadonlySet<number>,
     ownKeys: ReadonlySet<string>,
     candidateIds: readonly number[],
-    read: (ids: number[], visit?: GroupReader, incomplete?: (source: ComplexSource, reason?: string) => void) => T[],
+    read: (ids: number[], visit?: GroupReader, incomplete?: (source: ComplexSource, reason?: string) => void, onComplexSet?: (source: ComplexSource) => void) => T[],
     visit?: ComplexVisitor,
     ownedGroups?: ReadonlySet<string>,
     onMissingMember?: (reason?: string) => void,
 ): void {
     if (!visit && !onMissingMember) return appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, read);
-    const pending: { flat?: T; groups: Parameters<GroupReader>[]; incomplete?: ComplexSource; reason?: string }[] = [];
+    const pending: { flat?: T; groups: Parameters<GroupReader>[]; complex?: ComplexSource; incomplete?: ComplexSource; reason?: string }[] = [];
     const empty: { source: ComplexSource; reason?: string }[] = [];
     appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, ids => ids.flatMap(id => {
         const groups: Parameters<GroupReader>[] = [];
+        let complex: ComplexSource | undefined;
         let incomplete: ComplexSource | undefined;
         let incompleteReason: string | undefined;
         const sets = read([id], visit && ((...group) => groups.push(group)), (source, reason) => {
             if (incomplete) return;
             incomplete = source;
             incompleteReason = reason;
-        });
-        if (groups.length || (sets.length && incomplete)) pending.push({ flat: sets[0], groups, incomplete, reason: incompleteReason });
+        }, !visit ? (source => { complex ??= source; }) : undefined);
+        if (groups.length || complex || (sets.length && incomplete)) pending.push({ flat: sets[0], groups, complex, incomplete, reason: incompleteReason });
         else if (incomplete) empty.push({ source: incomplete, reason: incompleteReason });
         return sets;
     }));
     if (!pending.length && !empty.length) return;
     const accepted = new Set(into);
     const claimed = new Set([...into.map(setIdentityKey), ...ownedGroups ?? []]);
-    for (const { flat, groups, incomplete, reason } of pending) {
+    for (const { flat, groups, complex, incomplete, reason } of pending) {
         if (flat && !accepted.has(flat)) continue;
-        const source = incomplete ?? groups[0][0];
+        const source = incomplete ?? complex ?? groups[0][0];
         if (!flat && (source.name || source.globalId)) {
             const key = setIdentityKey(source);
             if (claimed.has(key)) continue;

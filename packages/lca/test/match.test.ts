@@ -408,6 +408,7 @@ describe('matchMaterials', () => {
     expect(await assignedTo('Beton ohne:Putz ohne:Bewehrung')).toEqual({ code: '01.002' });
     // A carry that dangles on a conjunction keeps its object negated (/code-review on 9a52983495); a plain `und` list stays unclear, as in one part.
     expect(await assignedTo('Beton ohne:Putz ohne Farbe noch:Bewehrung')).toEqual({ code: '01.002' });
+    expect(await assignedTo('Beton ohne:Putz ohne Farbe und:Bewehrung')).toBeUndefined();
     // An affirmed Dichtungsbahn spares the synonym a negated EPDM implies.
     for (const name of ['Dichtungsbahn ohne:EPDM', 'Beton ohne:Putz ohne:EPDM, Dichtungsbahn']) expect(nameNegations(name).excluded, name).not.toContain('dichtungsbahn');
   });
@@ -421,8 +422,10 @@ describe('matchMaterials', () => {
     expect(nameNegations('Stahlbeton without steel').excluded).toContain('stahl');
     expect(nameNegations('Stahlbeton ohne Bewehrung').excluded).toContain('armierungsstahl');
     expect(await assignedTo('Stahlbeton ohne Bewehrung')).toEqual({ code: '01.002' });
-    // A dropped wrapper part does not make the name negate itself.
-    expect(nameNegations('Steel Frame:Beton ohne Steel').unclear).toBe(false);
+    // Any part that affirms the negated word makes the name unclear.
+    expect(nameNegations('Beton ohne Stahl:Stahl').unclear).toBe(true);
+    // An inflected compound head spares too (/code-review on e7a31f998b).
+    expect(nameNegations('Kunststoffdichtungsbahnen ohne EPDM').excluded).not.toContain('dichtungsbahn');
     const compound = { ...material(ds, '10.001'), code: '09.901', name: { de: 'Kunststoffdichtungsbahn', fr: 'Kunststoffdichtungsbahn' } };
     expect(lexicalMatch({ name: 'Kunststoffdichtungsbahn ohne EPDM' }, { ...ds, materials: [...ds.materials, compound] }, 20).map((c) => c.code)).toContain('09.901');
     // A name that negates a word it affirms spares nothing and never assigns.

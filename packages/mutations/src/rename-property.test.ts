@@ -389,6 +389,31 @@ describe('colliding property paths', () => {
     return view;
   }
 
+  it('allows a whole-set rename with an unedited colliding source key (#13362)', () => {
+    const view = colliding();
+    view.renameProperty([1], set('A'), set('Dest'));
+    expect(view.getPropertyValue(1, 'Dest', 'B:C')).toBe('first');
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('second');
+    expect(view.getForEntity(1).some(s => s.name === 'A')).toBe(false);
+  });
+
+  it('allows a member rename with an unedited colliding source key (#13362)', () => {
+    const view = colliding();
+    view.renameProperty([1], member('A:B', 'C'), member('Dest', 'C'));
+    expect(view.getPropertyValue(1, 'Dest', 'C')).toBe('second');
+    expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('first');
+    expect(view.getForEntity(1).some(s => s.name === 'A:B')).toBe(false);
+  });
+
+  it('refuses a member rename before overwriting another set’s edit (#13362)', () => {
+    const view = colliding();
+    view.setProperty(1, 'A', 'B:C', 'kept');
+    const before = snapshot(view);
+    expect(() => view.renameProperty([1], member('A:B', 'C'), member('Dest', 'C'))).toThrow(/share a storage key/);
+    expect(snapshot(view)).toEqual(before);
+    expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('kept');
+  });
+
   it('refuses a set rename before source tombstones overwrite another edit (#13362 finding 4)', () => {
     const view = colliding();
     view.setProperty(1, 'A:B', 'C', 'kept');

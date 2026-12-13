@@ -64,7 +64,7 @@ function runRaw(state, extra = []) {
  * Run the gate over a synthetic rollup.
  *
  * The part 3 inputs are defaulted HERE, in the harness, and NOT in the gate:
- * `main()` passes `state.reviews` and `state.headSha` straight through, so a
+ * `readStateFile` passes `state.reviews` and `state.headSha` straight through, so a
  * state file that omits them fails closed with NO_REVIEWS / NO_HEAD_SHA. That
  * refusal is asserted by `runRaw` below; defaulting inside the gate would have
  * made it print a part 3 success line over a question nobody answered.

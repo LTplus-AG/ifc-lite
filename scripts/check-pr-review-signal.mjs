@@ -11,7 +11,8 @@
  * the measured evidence behind each. This file is the I/O half: it reads its
  * inputs and prints the verdict. The GitHub reads are in
  * scripts/lib/review-signal-github.mjs, config validation in
- * scripts/lib/review-signal-config.mjs, the verdict in
+ * scripts/lib/review-signal-config.mjs, the offline --state-file input in
+ * scripts/lib/review-signal-state-file.mjs, the verdict in
  * scripts/lib/review-signal-evaluate.mjs.
  *
  *   PART 1 -- REQUIRED LANE PRESENCE, BY NAME.
@@ -181,6 +182,7 @@ import {
   fetchReviews,
   fetchStatusDescriptions,
 } from './lib/review-signal-github.mjs';
+import { readStateFile } from './lib/review-signal-state-file.mjs';
 
 export { evaluate };
 
@@ -257,61 +259,6 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/**
- * A `--state-file` fixture's own alias map, refused rather than coerced.
- *
- * `Object.entries` accepts a string, a number and an array without complaint and
- * yields keys no lane name can match, so a malformed value would quietly become
- * "no aliases" -- safe in direction, wrong in explanation, and three lines from
- * a comment saying `reviews` refuses a non-array loudly. Same doctrine here.
- *
- * @param {unknown} raw
- * @returns {Map<string, string>}
- */
-function fixtureAliases(raw) {
-  if (raw === undefined) return new Map();
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new ReviewSignalError(
-      'BAD_STATE_FILE',
-      `\`aliases\` in the state file must be an object mapping an expanded lane name to its ` +
-        `matrix template; got ${Array.isArray(raw) ? 'an array' : typeof raw}.`,
-    );
-  }
-  const out = new Map();
-  for (const [lane, template] of Object.entries(raw)) {
-    // A NON-STRING TEMPLATE IS THE SAME BUG ONE LEVEL IN. `{"Viewer tests (shard
-    // 0)": null}` survives `Object.entries`, `skipped.has(null)` is false, and
-    // the fixture then fails as MISSING_LANES -- a true verdict with a false
-    // explanation, which is exactly what refusing the malformed OUTER value was
-    // meant to prevent. Raised by CodeRabbit on PR #3584 and reproduced before
-    // fixing: the run printed MISSING_LANES, not BAD_STATE_FILE.
-    //
-    // The KEY is not checked: `Object.entries` only ever yields strings, so a
-    // `typeof lane !== 'string'` clause here would be dead code pretending to
-    // guard something. An empty key is reachable (`{"": "x"}` is valid JSON) and
-    // is rejected.
-    if (lane === '' || typeof template !== 'string' || template === '') {
-      // `typeof []` is 'object', which tells a fixture author nothing. Named the
-      // way the outer refusal names it, so the two messages read alike.
-      const what =
-        template === ''
-          ? 'an empty string'
-          : Array.isArray(template)
-            ? 'an array'
-            : template === null
-              ? 'null'
-              : typeof template;
-      throw new ReviewSignalError(
-        'BAD_STATE_FILE',
-        `\`aliases\` maps \`${lane}\` to ${what}; every lane name and every matrix ` +
-          'template must be a non-empty string.',
-      );
-    }
-    out.set(lane, template);
-  }
-  return out;
-}
-
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const cfg = readConfig(args.config);
@@ -327,33 +274,13 @@ function main() {
   const aliases = matrixSkipAliases(workflowText, { exclude: cfg.excludeJobKeys ?? [] });
 
   // Offline mode for the regression harness: a JSON blob standing in for the
-  // three API reads, driving the identical `evaluate`.
+  // GitHub reads, driving the identical `evaluate`.
   if (args.stateFile) {
-    const state = JSON.parse(readFileSync(args.stateFile, 'utf8'));
+    const fixture = readStateFile(args.stateFile, { required, aliases });
     const { ok, lines } = evaluate({
-      required: state.required ?? required,
-      // PAIRED WITH `required`, deliberately. A fixture that overrides the lane
-      // set but inherits the REAL alias map is a fixture whose two halves
-      // describe different workflows: a case asserting MISSING_LANES on a real
-      // viewer-shard name would pass for the wrong reason if its rollup carried
-      // the real template at `skipped`. Overriding one without the other is
-      // therefore possible but never silent -- `aliases` follows `required`.
-      aliases: state.required === undefined ? aliases : fixtureAliases(state.aliases),
-      lanes: state.lanes,
-      reviewChecks: state.reviewChecks ?? [],
-      // NOT `?? []`. A state file that omits `reviews` has told this gate
-      // nothing about staleness, and defaulting that to "no reviews" would
-      // print the part 3 success line over a question nobody answered — the
-      // exact vacuity the rest of the gate rejects. `staleReviews` refuses a
-      // non-array with `NO_REVIEWS`, and `headSha` likewise with `NO_HEAD_SHA`.
-      reviews: state.reviews,
-      headSha: state.headSha,
-      // NOT `?? <now>`, for the same reason as `reviews` above: `staleReviews`
-      // refuses an unreadable one, so a fixture that forgets the clock fails
-      // loudly rather than dropping half of every finding in silence (#3729).
-      headCommittedAt: state.headCommittedAt,
-      isFork: state.isFork === true,
-      baseRefName: typeof state.baseRefName === 'string' ? state.baseRefName : undefined,
+      required: fixture.required,
+      aliases: fixture.aliases,
+      ...fixture.evidence,
       cfg,
       timedOut: false,
     });

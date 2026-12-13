@@ -982,6 +982,21 @@ ${quantities('#70')}`);
         });
     });
 
+    // #13363 code review round 6 finding 2: edited relationships of other classes are not decoded.
+    it('#13363 skips edited non-property relationships before decoding them', async () => {
+        const store = await parse(`${occurrenceModel}
+#80=IFCRELAGGREGATES('ra',$,$,$,#10,(#13));`);
+        const view = new MutablePropertyView(null, 'm');
+        view.setPositionalAttribute(80, 2, 'Renamed');
+        const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(hasDanglingDefinedTarget(store, 10, view)).toBe(false);
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 80)).toHaveLength(0);
+        } finally {
+            decode.mockRestore();
+        }
+    });
+
     // #13363 code review round 5 finding 2: hasDanglingDefinedTarget checks source entity refs before effectiveMetadataRecord.
     it('#13363 avoids decoding present DefinesByProperties targets on view reads', async () => {
         const store = await parse(`${occurrenceModel}

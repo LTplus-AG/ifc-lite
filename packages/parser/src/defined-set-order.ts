@@ -68,6 +68,9 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
  * True when `ownerId` has a live inverse `DefinesByProperties` target with no
  * readable definition record (for example a dangling `#999` inside a set-valued
  * `RelatingPropertyDefinition` that `propertyDefinitionsInModel` drops).
+ * On an inverse graph without `getEdges` the relationship behind a source target
+ * is unknown, so a dangling source target stays true even after the view deletes
+ * or edits its relationship.
  */
 export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, view?: MetadataReadView): boolean {
   const inverse = store.relationships?.inverse;
@@ -77,8 +80,6 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
   }
   if (editedDanglingOwners(store, view).has(ownerId)) return true;
   if (typeof inverse?.getEdges !== 'function') {
-    // Without edges the relationship behind a target is unknown, so a dangling
-    // source target stays incomplete even if the view deleted or edited its relationship.
     return (inverse?.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
       .some(target => isDanglingTarget(store, target, view));
   }

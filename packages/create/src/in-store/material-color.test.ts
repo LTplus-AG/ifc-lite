@@ -1824,6 +1824,92 @@ END-ISO-10303-21;`;
     expect(styles[0].transparency).toBe(0);
     expect(styles[1].transparency).toBeNull();
   });
+
+  it('#13360 code review round 19 nit 1 copies a shared styled item once across replacement representations without duplicating layer membership', async () => {
+    const readItemAppearance = (reopened: Awaited<ReturnType<typeof open>>['store'], itemId: number) => {
+      const styleId = (reopened.getEntity(itemId)!.attributes[1] as number[])[0];
+      const style = reopened.getEntity(styleId)!;
+      const shading = reopened.getEntity((style.attributes[2] as number[])[0])!;
+      return { styleId, side: style.attributes[1], transparency: shading.attributes[1] };
+    };
+
+    // Subcase A: detached shared item (#43) in rep A (#42) and rep B (#46)
+    {
+      const { editor, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#46),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#44),$);
+#44=IFCSURFACESTYLE('X',.BOTH.,(#45));
+#45=IFCSURFACESTYLESHADING(#30,0.2);
+#46=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#47));
+#47=IFCSTYLEDITEM($,(#48),$);
+#48=IFCSURFACESTYLE('Y',.POSITIVE.,(#49));
+#49=IFCSURFACESTYLESHADING(#30,0.7);
+#50=IFCPRESENTATIONLAYERASSIGNMENT('SharedRepLayer',$,(#42,#46),$);
+#51=IFCPRESENTATIONLAYERASSIGNMENT('ItemLayer1',$,(#43),$);
+#52=IFCPRESENTATIONLAYERASSIGNMENT('ItemLayer2',$,(#47),$);`);
+      setMaterialColorInStore(editor, store, 40, '#0f0');
+      const reopened = (await open(save())).store;
+      const repIds = reopened.getEntity(41)!.attributes[2] as number[];
+      expect(repIds).toHaveLength(2);
+      const [repA, repB] = repIds;
+      const repAItems = reopened.getEntity(repA)!.attributes[3] as number[];
+      const repBItems = reopened.getEntity(repB)!.attributes[3] as number[];
+      expect(repAItems).toHaveLength(1);
+      expect(repBItems).toHaveLength(2);
+      const [c1] = repAItems;
+      const [c1b, c2] = repBItems;
+      expect(c1b).toBe(c1);
+      expect(reopened.getEntity(50)!.attributes[2]).toEqual([repA, repB]);
+      expect(reopened.getEntity(51)!.attributes[2]).toEqual([c1]);
+      expect(reopened.getEntity(52)!.attributes[2]).toEqual([c2]);
+      expect(readItemAppearance(reopened, c1)).toMatchObject({ side: '.BOTH.', transparency: 0.2 });
+      expect(readItemAppearance(reopened, c2)).toMatchObject({ side: '.POSITIVE.', transparency: 0.7 });
+
+      setMaterialColorInStore(editor, store, 40, '#00f');
+      const reopened2 = (await open(save())).store;
+      expect(reopened2.getEntity(repA)).toBeNull();
+      expect(reopened2.getEntity(repB)).toBeNull();
+      expect(reopened2.getEntity(c1)).toBeNull();
+      expect(reopened2.getEntity(c2)).toBeNull();
+      const repIds2 = reopened2.getEntity(41)!.attributes[2] as number[];
+      expect(repIds2).toHaveLength(2);
+      const repA2Items = reopened2.getEntity(repIds2[0])!.attributes[3] as number[];
+      const repB2Items = reopened2.getEntity(repIds2[1])!.attributes[3] as number[];
+      expect(repB2Items[0]).toBe(repA2Items[0]);
+      expect(reopened2.getEntity(51)!.attributes[2]).toEqual([repA2Items[0]]);
+    }
+
+    // Subcase B: shared item also retained by a second material (#60) so original #43 is not detached
+    {
+      const { editor, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#46),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#44),$);
+#44=IFCSURFACESTYLE('X',.BOTH.,(#45));
+#45=IFCSURFACESTYLESHADING(#30,0.2);
+#46=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#47));
+#47=IFCSTYLEDITEM($,(#48),$);
+#48=IFCSURFACESTYLE('Y',.POSITIVE.,(#49));
+#49=IFCSURFACESTYLESHADING(#30,0.7);
+#50=IFCPRESENTATIONLAYERASSIGNMENT('SharedRepLayer',$,(#42,#46),$);
+#51=IFCPRESENTATIONLAYERASSIGNMENT('ItemLayer1',$,(#43),$);
+#52=IFCPRESENTATIONLAYERASSIGNMENT('ItemLayer2',$,(#47),$);
+#60=IFCMATERIAL('Other',$,$);
+#61=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#62),#60);
+#62=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));`);
+      setMaterialColorInStore(editor, store, 40, '#0f0');
+      const reopened = (await open(save())).store;
+      const repIds = reopened.getEntity(41)!.attributes[2] as number[];
+      expect(repIds).toHaveLength(2);
+      const repAItems = reopened.getEntity(repIds[0])!.attributes[3] as number[];
+      const repBItems = reopened.getEntity(repIds[1])!.attributes[3] as number[];
+      expect(repBItems[0]).toBe(repAItems[0]);
+      expect(reopened.getEntity(51)!.attributes[2]).toEqual([43, repAItems[0]]);
+    }
+  });
 });
 
 it('#13360 passes through non-string Description and Category in addMaterialToStore while keeping STEP-like strings literal', async () => {

@@ -65,7 +65,8 @@ function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: Rea
  * and effective appearance. Each styled item keeps the side, rendering and,
  * unless the new colour sets alpha, transparency of its first style with
  * shading or rendering, or of its first side-only style when it has none.
- * Styled item groups with equal appearance share one surface style. With no
+ * Styled item groups with equal layer set and effective appearance share one
+ * IfcStyledItem, and groups with equal appearance share one surface style. With no
  * replaced representation, one new `.BOTH.` style goes on the body context.
  * `surfaceStyleId` is the first emitted style.
  *

@@ -67,8 +67,8 @@ export function emitMaterialAppearance(
   const copies = new Map<number, number[]>();
   const copied = (source: number, copy: number) => {
     const ids = copies.get(source);
-    if (ids) ids.push(copy);
-    else copies.set(source, [copy]);
+    if (!ids) copies.set(source, [copy]);
+    else if (!ids.includes(copy)) ids.push(copy);
   };
   const replacedReps: ReplacedRep[] = [];
   const retainedPlans: RetainedRep[] = [];
@@ -93,22 +93,29 @@ export function emitMaterialAppearance(
     ? repGroups
     : [{ context: contextId, reps: [], items: [] }];
   const emittedStyles = new Map<string, { styleRefId: number; surfaceStyleId: number }>();
+  const emittedItems = new Map<string, number>();
   let surfaceStyleId = 0;
   const replacementRefs: string[] = [];
   for (const group of replacementSpecs) {
     const itemGroups = groupReplacedItems(group.items, memberLayers, color);
-    const itemSpecs: ReplacedItemGroup[] = itemGroups.length ? itemGroups : [{ ids: [] }];
+    const itemSpecs: ReplacedItemGroup[] = itemGroups.length
+      ? itemGroups
+      : [{ key: `|${appearanceKey(undefined, color)}`, ids: [] }];
     const items = itemSpecs.map(itemGroup => {
-      const key = appearanceKey(itemGroup.appearance, color);
-      let emitted = emittedStyles.get(key);
-      if (!emitted) {
-        emitted = emitSurfaceStyle(editor, schema, color, styleName, itemGroup.appearance);
-        emittedStyles.set(key, emitted);
-        if (surfaceStyleId === 0) surfaceStyleId = emitted.surfaceStyleId;
+      let itemId = emittedItems.get(itemGroup.key);
+      if (itemId === undefined) {
+        const key = appearanceKey(itemGroup.appearance, color);
+        let emitted = emittedStyles.get(key);
+        if (!emitted) {
+          emitted = emitSurfaceStyle(editor, schema, color, styleName, itemGroup.appearance);
+          emittedStyles.set(key, emitted);
+          if (surfaceStyleId === 0) surfaceStyleId = emitted.surfaceStyleId;
+        }
+        itemId = editor.addEntity('IfcStyledItem', [null, [ref(emitted.styleRefId)], null]).expressId;
+        emittedItems.set(itemGroup.key, itemId);
       }
-      const item = editor.addEntity('IfcStyledItem', [null, [ref(emitted.styleRefId)], null]);
-      for (const id of itemGroup.ids) copied(id, item.expressId);
-      return item.expressId;
+      for (const id of itemGroup.ids) copied(id, itemId);
+      return itemId;
     });
     const representation = editor.addEntity('IfcStyledRepresentation', [ref(group.context), 'Style', 'Material', items.map(ref)]);
     for (const id of group.reps) copied(id, representation.expressId);

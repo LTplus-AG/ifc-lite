@@ -25,6 +25,7 @@ export interface ReplacedItem {
 }
 
 export interface ReplacedItemGroup {
+  key: string;
   ids: number[];
   appearance?: SurfaceAppearance;
 }
@@ -165,12 +166,12 @@ export function groupReplacedItems(
   color: SurfaceStyleColor,
 ): ReplacedItemGroup[] {
   if (!replacedItems.length) return [];
-  const groups = new Map<string, { ids: number[]; seen: Set<number>; appearance?: SurfaceAppearance }>();
+  const groups = new Map<string, { key: string; ids: number[]; seen: Set<number>; appearance?: SurfaceAppearance }>();
   for (const item of replacedItems) {
     const key = `${layerSetKey(memberLayers, item.id)}|${appearanceKey(item.appearance, color)}`;
     let group = groups.get(key);
     if (!group) {
-      group = { ids: [], seen: new Set<number>(), appearance: item.appearance };
+      group = { key, ids: [], seen: new Set<number>(), appearance: item.appearance };
       groups.set(key, group);
     } else {
       group.appearance = mergeSurfaceAppearance(group.appearance, item.appearance);
@@ -180,7 +181,8 @@ export function groupReplacedItems(
       group.ids.push(item.id);
     }
   }
-  return [...groups.values()].map(({ ids, appearance }) => ({
+  return [...groups.values()].map(({ key, ids, appearance }) => ({
+    key,
     ids,
     ...(appearance !== undefined && { appearance }),
   }));

@@ -848,9 +848,9 @@ ${quantities('#22,#23')}
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(9);
     });
 
-    it('#13363 X5 isolates malformed and oversized deleted unit sources from live reads', async () => {
-        for (const refs of ['$', Array(4097).fill('#23').join(',')]) {
-            const store = await parse(`${layers}
+    it.each([0, 4097, 16385])('#13363 X5 isolates rejected candidates with %i valid references', async count => {
+        const refs = count ? Array(count).fill('#23').join(',') : '$';
+        const store = await parse(`${layers}
 #22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
 #23=IFCQUANTITYLENGTH('Width',$,#3,10.,$);
 #24=IFCELEMENTQUANTITY('old',$,'Dimensions',$,$,(${refs}));
@@ -858,13 +858,12 @@ ${quantities('#22,#23')}
 #26=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),#24);
 #27=IFCRELDEFINESBYPROPERTIES('r3',$,$,$,(#10),#25);
 ${quantities('#22')}`);
-            const view = viewWithQuantities(store);
-            view.deleteQuantitySet(10, 'Dimensions');
-            view.createQuantitySet(10, 'Dimensions', [
-                { name: 'Width', value: 20, quantityType: QuantityType.Length, unit: 'mm' },
-            ]);
-            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
-        }
+        const view = viewWithQuantities(store);
+        view.deleteQuantitySet(10, 'Dimensions');
+        view.createQuantitySet(10, 'Dimensions', [
+            { name: 'Width', value: 20, quantityType: QuantityType.Length, unit: 'mm' },
+        ]);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
     });
 
     it('W3 recovers explicit units when recreation drops the native GlobalId', async () => {

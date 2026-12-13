@@ -396,3 +396,37 @@ it('keeps a moved list intact when a colliding path is written (#13362 review 49
   expect.soft(out).toContain("IFCPROPERTYLISTVALUE('B:C','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
   expect(out).not.toContain("'A:B'");
 });
+
+// #13362 review round 8 finding 2
+it('keeps untouched siblings on overlay-created owners across reversed native name swaps (#13362 review round 8 finding 2)', async () => {
+  const { store, view, write } = await setup();
+  new StoreEditor(store, view);
+  view.setOnDemandExtractor((id, current = view) => extractPropertiesOnDemand(store, id, current));
+  const wall2 = view.createEntity('IfcWall', ['1aaaaaaaaaaaaaaaaaaaaa', null, 'Wall2', null, null, null, null, null, '.NOTDEFINED.']).expressId;
+  view.createEntity('IfcRelDefinesByProperties', ['1bbbbbbbbbbbbbbbbbbbbb', null, null, null, [`#${wall2}`], '#7']);
+  view.setAttribute(4, 'Name', 'Breadth');
+  view.setAttribute(6, 'Name', 'Width');
+  view.renameProperty([wall2], path('A', 'Width'), path('A', 'Size'));
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Breadth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).toContain("IFCPROPERTYENUMERATEDVALUE('Size',$,(IFCLABEL('NEW')),#5)");
+  const { store: parsed } = await setup('', out);
+  expect(extractPropertiesOnDemand(parsed, wall2).find(s => s.name === 'A')?.properties)
+    .toMatchObject([{ name: 'Breadth', value: 35 }, { name: 'Size', value: 'NEW' }]);
+});
+
+it('uses readBase on aliased overlay-created owners when the file extractor omits ids (#13362 review round 8 finding 2)', async () => {
+  const { store, view, write } = await setup();
+  new StoreEditor(store, view);
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id).map(set => ({
+    ...set,
+    properties: set.properties.map(prop => ({ ...prop })),
+  })));
+  const wall2 = view.createEntity('IfcWall', ['1aaaaaaaaaaaaaaaaaaaaa', null, 'Wall2', null, null, null, null, null, '.NOTDEFINED.']).expressId;
+  view.setEntityAlias(wall2, 1);
+  view.createEntity('IfcRelDefinesByProperties', ['1bbbbbbbbbbbbbbbbbbbbb', null, null, null, [`#${wall2}`], '#7']);
+  view.deleteEntity(4);
+  view.setAttribute(6, 'Name', 'Width');
+  view.renameProperty([wall2], path('A'), path('B'));
+  expect(write()).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)");
+});

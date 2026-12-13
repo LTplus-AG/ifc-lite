@@ -23,6 +23,7 @@ import { type PropertySetContext, getPropertyIdsInSet } from './step-property-se
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { attributeEdit, overlayMemberName, type SourceMembers } from './step-pset-copy-on-write.js';
+import { asMetadataReadView } from './step-overlay-property-base.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
 const PROPERTY_NAME_SLOT = 0;
@@ -156,16 +157,7 @@ export function liveSetMembers(
   // A created member, or one the session retyped or edited by name or position. Probed: callers pass partial, duck-typed views.
   const edited = (id: number) => !!view.getNewEntity?.(id) || !!view.getEntityTypeMutation?.(id)
     || (view.getAttributeMutationsForEntity?.(id).length ?? 0) > 0 || (view.getPositionalMutationsForEntity?.(id)?.size ?? 0) > 0;
-  const metadataView: NonNullable<Parameters<typeof extractPsetMemberRows>[4]> | undefined = typeof view.getNewEntity === 'function'
-    && typeof view.getNewEntities === 'function'
-    && typeof view.getPositionalMutationsForEntity === 'function'
-    && typeof view.getAttributeMutationsForEntity === 'function'
-    && typeof view.getMutationRevision === 'function'
-    && typeof view.isDeleted === 'function'
-    && typeof view.getEntityTypeMutation === 'function'
-    && typeof view.getTypeMutations === 'function'
-    ? view
-    : undefined;
+  const metadataView = asMetadataReadView(view);
   let budget = complexBudget;
   const memberRows = (setId: number, members: readonly LiveMember[]) => {
     budget ??= ComplexPropertyBudget.forInput(ctx.dataStore.source?.length ?? 0);
@@ -240,9 +232,9 @@ export function liveSetMembers(
         && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
       )) continue;
       const properties = memberRows(setId, members);
-      const extracted = present
-        ? current[at].properties
-        : (sourceBase ? readBase?.().find((set) => !set.predefined && set.name === setName)?.properties : undefined);
+      const extracted = (sourceBase
+        ? readBase?.().find((set) => !set.predefined && set.name === setName)?.properties
+        : undefined) ?? (present ? current[at].properties : undefined);
       let liveNames: Set<string> | undefined;
       let extractedById: Map<number, string> | undefined;
       members.forEach((member, i) => {

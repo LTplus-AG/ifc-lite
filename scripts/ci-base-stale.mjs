@@ -47,8 +47,9 @@
  * harness fault (bad arguments, main unreadable). It never exits 1.
  */
 
+import { unionFilters } from './lib/changes-filters.mjs';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { gatingFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, splitJobs } from './lib/ci-path-coverage.mjs';
 import { readInRunMeasurement } from './lib/base-stale-artifacts.mjs';
 import { QUEUE_LABELS, STATUS_CONTEXT, rollbackStatus, summaryLine } from './lib/base-stale.mjs';
 import { evaluatePr } from './lib/base-stale-evaluate.mjs';
@@ -127,7 +128,7 @@ function rejectReplayMode({ mode, mainSha, prRun }) {
 
 /** Measurement job gating filters and the `rust` filter, read from test.yml. */
 export function readFilterGlobs(workflowText) {
-  const filters = parseFilterBlock(workflowText);
+  const filters = unionFilters(workflowText);
   const jobs = splitJobs(workflowText);
   const jobGlobs = (id) => {
     const job = jobs.find((j) => j.id === id);

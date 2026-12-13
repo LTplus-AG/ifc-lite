@@ -5,9 +5,11 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { act } from 'react';
 import { useViewerStore } from '@/store';
 import { captureLifecycle } from '@/test/capture-lifecycle';
+import { MODEL_ID, seedModelingSession } from '@/test/modeling-session-fixture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { DEFAULT_PHOTOREAL_SETTINGS } from '../photoreal/photoreal-settings';
 import { captureBlocker, captureShot, restoreShotCamera, shotStatus } from './capture';
@@ -75,6 +77,106 @@ it('a failed visibility pick is distinct from a successful empty pick (#13352)',
     fail = false;
     await assert.rejects(take(true), /Bring the selection into view/);
     assert.equal((await take(false)).materialPickFailed, false);
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('refuses subject bounds containing a fully transparent object even without a guide (#13352)', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    let boundsReads = 0;
+    act(() => useViewerStore.setState({
+      ...fixtureModels(fixtureModel('A')),
+      elementOpacity: new Map([[7, 0]]),
+      cameraCallbacks: { selectionBounds() {
+        boundsReads++;
+        return { min: { x: -1, y: -1, z: -1 }, max: { x: 1, y: 1, z: 1 } };
+      } },
+    }));
+    h.params.selectedEntityIdRef.current = 7;
+    h.step();
+    const take = async () => {
+      const pending = captureShot(new AbortController().signal, { ...options, framing: 'subject' });
+      await h.flush();
+      h.step();
+      return pending;
+    };
+    await assert.rejects(take(), /Select visible objects/);
+    h.params.selectedEntityIdsRef.current = new Set([7, 8]);
+    await assert.rejects(take(), /Select visible objects/);
+    assert.equal(boundsReads, 0);
+    act(() => useViewerStore.setState({ elementOpacity: new Map([[7, 0.5]]) }));
+    const shot = await take();
+    assert.equal(boundsReads, 1);
+    assert.equal(shotStatus(shot), 'ready');
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('blocks a stale guide when only a secondary selection changes in place (#13352)', async t => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    act(() => useViewerStore.setState(fixtureModels(fixtureModel('A'))));
+    const ids = new Set([7, 8]);
+    h.params.selectedEntityIdRef.current = 7;
+    h.params.selectedEntityIdsRef.current = ids;
+    t.mock.method(h.renderer, 'pickRect', async () => new Set([7, 8, 9]));
+    h.step();
+    const pending = captureShot(new AbortController().signal, { ...options, selection: true });
+    // Present the clean image and the highlighted guide on separate frames.
+    await h.flush();
+    h.step();
+    await setImmediate();
+    h.step();
+    const shot = await pending;
+    assert.ok(shot.guide);
+    assert.equal(shotStatus(shot), 'ready');
+    ids.delete(8);
+    ids.add(9);
+    assert.equal(shotStatus(shot), 'blocked');
+    h.params.selectedEntityIdsRef.current = new Set([8, 7]);
+    assert.equal(shotStatus(shot), 'ready');
+  } finally {
+    restore();
+    await h.dispose();
+  }
+});
+
+it('blocks reuse and camera restore after a same-ID model replacement (#13352)', async () => {
+  const h = await captureLifecycle(1);
+  const restore = installCopy();
+  try {
+    await act(async () => { await seedModelingSession(); });
+    const { models, updateModel } = useViewerStore.getState();
+    const original = models.get(MODEL_ID)!;
+    const geometry = original.geometryResult;
+    assert.ok(geometry);
+    const second = { ...fixtureModel('B'), loadedAt: 123 };
+    act(() => useViewerStore.setState({
+      ...fixtureModels(original, second),
+      cameraCallbacks: { applyViewpoint: () => assert.fail('camera applied to a replacement') },
+    }));
+    h.step();
+    const pending = captureShot(new AbortController().signal, options);
+    await h.flush();
+    h.step();
+    const shot = await pending;
+    act(() => updateModel('B', { name: 'Renamed' }));
+    assert.equal(shotStatus(shot), 'ready');
+    act(() => updateModel('B', { ifcDataStore: fixtureModel('B').ifcDataStore }));
+    assert.equal(shotStatus(shot), 'blocked');
+    assert.equal(restoreShotCamera(shot), false);
+    act(() => updateModel('B', { ifcDataStore: second.ifcDataStore }));
+    assert.equal(shotStatus(shot), 'ready');
+    act(() => updateModel(MODEL_ID, { geometryResult: { ...geometry } }));
+    assert.equal(shotStatus(shot), 'blocked');
+    assert.equal(restoreShotCamera(shot), false);
   } finally {
     restore();
     await h.dispose();

@@ -609,8 +609,9 @@ describe('a green batch is not discarded by batch_timeout_min', () => {
     expect(ofKind(actions, 'eject')).toEqual([]);
   });
 
-  it('keeps a passed batch held by a pending PR check inside the grace, then drops it', () => {
-    const p = pr(1, { checksIncomplete: true });
+  it.each([{ checksIncomplete: true }, { reviewThreadsIncomplete: true }])(
+    'holds a passed batch during the grace period for pending signals %j (#13354)', (pending) => {
+    const p = pr(1, pending);
     const b = batch('b-0001', p);
     const green = [greenRun(b.refSha ?? '')];
     const held = plan(aged(timeoutMs + 60_000, [p], [b], green));

@@ -86,6 +86,18 @@ it('clearing a saved cycle or a missing ancestor never invents a session parent 
   assert.deepEqual(remaining.map(row => row.parentId), [undefined, undefined]);
 });
 
+it('deleting a cyclic version leaves the same valid parents in the tab and in storage (#13352)', async () => {
+  for (const parentId of ['A', 'B']) {
+    const session = [render('A', parentId), render('B', 'A')];
+    for (const row of session) await saveRender(row);
+    const remaining = afterRemoval(session, await removeRenders(session, 'A', 'version'));
+    assert.deepEqual(remaining.map(row => [row.id, row.parentId]), [['B', undefined]]);
+    const saved = await readRender('B');
+    assert.ok(saved);
+    assert.equal(saved.parentId, remaining[0].parentId);
+  }
+});
+
 it('retains branch reachability across a deleted intermediate version and bounds cycles', async () => {
   for (const row of [render('A'), render('B', 'A'), render('C', 'B')]) await saveRender(row);
   await removeRenders([], 'B', 'version');

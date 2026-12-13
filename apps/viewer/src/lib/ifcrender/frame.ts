@@ -4,6 +4,7 @@
 
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
+import type { FederatedModel } from '@/store/types';
 import { objectIdentity } from '@/utils/objectIdentity';
 import { getGlobalRenderer } from '../renderer-ref';
 import { isGeometryHeld } from '../pick-gating';
@@ -13,6 +14,7 @@ import { readViewerCamera, type ViewerCameraSnapshot } from '../photoreal/photor
 import { getPhotorealHdri, getPhotorealSettings } from '../photoreal/photoreal-settings-store';
 import { photorealEditKey } from '../photoreal/photoreal-viewer-lookups';
 import { photorealContentKey } from '../photoreal/photoreal-watch';
+import { isVisibleInView } from './guide';
 
 export class CaptureError extends Error {}
 
@@ -44,9 +46,21 @@ export function captureBlocker(): string | null {
   return null;
 }
 
+// Saved shots outlive the page, but objectIdentity numbers restart on reload.
+const session = crypto.getRandomValues(new Uint32Array(4)).join('-');
+
+/** A reload can preserve the model ID and loadedAt. Track the loaded data,
+ * not the wrapper that also changes on rename, collapse or visibility edits. */
+export function modelSessionKeys(models: ReadonlyMap<string, FederatedModel>): string[] {
+  return Array.from(models, ([id, model]) => JSON.stringify([
+    session, id, model.loadedAt, objectIdentity(model.sourceFile),
+    objectIdentity(model.ifcDataStore), objectIdentity(model.geometryResult),
+  ]));
+}
+
 export function sameModels(models: readonly string[]): boolean {
-  const current = useViewerStore.getState().models;
-  return models.length > 0 && current.size === models.length && models.every(id => current.has(id));
+  const current = new Set(modelSessionKeys(useViewerStore.getState().models));
+  return models.length > 0 && current.size === models.length && models.every(key => current.has(key));
 }
 
 /** All metadata stays local. Capture checks never walk mesh arrays. */
@@ -64,16 +78,17 @@ export function readFrame(renderer: Renderer, trace: boolean, selection: boolean
     scene.getInstancedEntityRevision?.(), objectIdentity(options.ghostExceptIds), objectIdentity(state.elementOpacity),
     objectIdentity(state.appearanceAssignments), objectIdentity(state.appearanceDraft), state.typeVisibility,
     options.clearColor, options.visualEnhancement, options.environment, options.sunShadows, options.buildingRotation,
-    Array.from(state.models.values(), m => [m.visible, objectIdentity(m.geometryResult)]),
-    selection && [options.selectedId, objectIdentity(options.selectedIds), options.selectedModelIndex],
+    Array.from(state.models, ([id, model]) => [id, model.visible]),
+    // Guide pixels depend on membership, independent of Set identity or insertion order.
+    selection && [options.selectedId, [...(options.selectedIds ?? [])].sort((a, b) => a - b), options.selectedModelIndex],
     trace && [getPhotorealSettings(), objectIdentity(getPhotorealHdri())],
   ]);
-  return { camera: readViewerCamera(renderer), models: [...state.models.keys()], revision };
+  return { camera: readViewerCamera(renderer), models: modelSessionKeys(state.models), revision };
 }
 
 export function selectedIds(options: RenderOptions): number[] {
   const ids = options.selectedIds?.size ? [...options.selectedIds] : options.selectedId == null ? [] : [options.selectedId];
-  return ids.filter(id => !options.hiddenIds?.has(id) && (!options.isolatedIds || options.isolatedIds.has(id)));
+  return ids.filter(id => isVisibleInView(id, options));
 }
 
 /** Rendering can resize the drawing buffer and update the aspect. The pose and

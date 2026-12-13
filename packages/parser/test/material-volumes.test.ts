@@ -647,6 +647,18 @@ ${quantities('#22,#23')}`);
     // #13363 review regressions
     const occurrenceModel = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";
 
+    it('#13363 reports refused project widths on fresh and cached reads', async () => {
+        const store = await parse(occurrenceModel);
+        const view = new MutablePropertyView(null, 'm');
+        const read = () => extractMaterialVolumes(store, 10, view);
+        expect(read().associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        view.setPositionalAttribute(1, 8, null);
+        for (const result of [read(), read()]) {
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+            expect(result).toMatchObject({ elementVolume: 8, complete: false });
+        }
+    });
+
     it('V1 retains valid occurrence sets beside empty or malformed members', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Other',$,$,(#33));

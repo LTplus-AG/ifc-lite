@@ -52,7 +52,7 @@ function hasMetadata(view: MaterialReadView): view is MetadataReadView {
 interface VolumeCache {
     source: IfcDataStore['source'];
     revision: number | undefined;
-    units: Map<number | undefined, ProjectUnits | null>;
+    units: Map<number | undefined, { units: ProjectUnits | null; refused: boolean }>;
     ownership?: RelatedLookup;
     projects?: Map<string, number[]>;
     definitions: Map<number, MaterialDefinition>;
@@ -132,11 +132,12 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     // An unreachable owner in a multi-project model has no safe default scale.
     if (project === undefined && (index.byType.get('IFCPROJECT')?.length ?? 0) > 1) return { units: null, refused: true };
     const cached = cache.units.get(project);
-    if (cached !== undefined) return { units: cached, refused: false };
-    const units = view ? readSelectedProjectUnits(store, view, project, materialUnitTypes).value
-        : extractProjectUnits(store.source, store.entityIndex, project);
-    cache.units.set(project, units);
-    return { units, refused: false };
+    if (cached) return cached;
+    const current = view && readSelectedProjectUnits(store, view, project, materialUnitTypes);
+    const result = current ? { units: current.value, refused: current.status === 'unavailable' }
+        : { units: extractProjectUnits(store.source, store.entityIndex, project), refused: false };
+    cache.units.set(project, result);
+    return result;
 }
 
 const emptyUnits = ProjectUnits.empty();

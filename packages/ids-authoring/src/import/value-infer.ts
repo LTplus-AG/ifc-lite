@@ -13,6 +13,9 @@
  * - up to `MAX_ENUM` distinct texts: an enumeration;
  * - more texts sharing one shape of letter and digit runs (`EI30`, `EI120`, …): a pattern;
  * - otherwise none, with a note.
+ *
+ * Exact values (`listed`: every cell lists several, or the rows prohibit them) are an enumeration of just those,
+ * however many: a range or pattern would admit or ban others.
  */
 
 import { isValidLexicalForXsType } from '@ifc-lite/ids';

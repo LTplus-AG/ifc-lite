@@ -92,8 +92,12 @@ const DEFAULT_VERSIONS: IFCVersion[] = ['IFC4'];
 
 interface Row { n: number; cell: (f: SheetField) => string }
 
-/** Fields where a placeholder (`-`, `n/a`, `TBD`) reads as blank; a value cell reads its no-value marks per value. */
-const SAID_FIELDS = new Set<SheetField>(['entity', 'predefinedType', 'propertySet', 'property', 'facet', 'system', 'cardinality', 'dataType', 'uri']);
+/**
+ * Cells that read as blank: a placeholder (`-`, `?`, `n/a`, `TBD`) in a keyword cell, and only a no-value mark
+ * (`-`, `n/a`, `TBD`) in a name or text cell, where `NA` or `?` may be meant. A value cell reads its marks per value.
+ */
+const KEYWORD_FIELDS = new Set<SheetField>(['facet', 'system', 'cardinality', 'dataType', 'uri', 'ifcVersion']);
+const NAME_FIELDS = new Set<SheetField>(['entity', 'predefinedType', 'propertySet', 'property', 'specification', 'description', 'instructions']);
 
 /** What a specification name gives every specification under it (one per entity). */
 interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; specs: number; noted: Set<string>; unread?: ImportNote }
@@ -194,7 +198,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   const cells = listed.map((c) => c.filter((v) => !isNoValue(v)));
   // Attribute, classification and material values are names and codes: never a range.
   const read = g.facet === 'property' ? base : 'xs:string';
-  const inferred = read === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), read, prohibited || cells.some((c) => c.length > 1));
+  const inferred = read === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), read, prohibited || (cells.some((c) => c.length > 0) && cells.every((c) => c.length !== 1)));
   if (inferred.value === undefined && inferred.reason !== 'no values') {
     // As for IDS-Light: dropping the value of a prohibited facet, or a value a written type rejects,
     // changes what the requirement asks, so it is left out.
@@ -251,7 +255,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const cell = (f: SheetField): string => {
       const c = columns[f];
       const text = c === undefined ? '' : (cells[c] ?? '').trim();
-      return SAID_FIELDS.has(f) && isPlaceholder(text) ? '' : text;
+      return (KEYWORD_FIELDS.has(f) && isPlaceholder(text)) || (NAME_FIELDS.has(f) && isNoValue(text)) ? '' : text;
     };
     if (cells.every((c) => c.trim() === '')) return;
     const rawEntity = cell('entity');

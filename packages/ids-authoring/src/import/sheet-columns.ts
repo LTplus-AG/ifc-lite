@@ -93,7 +93,8 @@ const CARDINALITY: Record<string, RequirementOptionality> = {
   prohibited: 'prohibited', forbidden: 'prohibited', notallowed: 'prohibited', mustnot: 'prohibited',
   1: 'required', 0: 'optional', nein: 'optional', non: 'optional',
   // UML and IDS multiplicities.
-  '0..1': 'optional', '0..*': 'optional', '0..n': 'optional', '1..1': 'required', '1..*': 'required', '1..n': 'required', '0..0': 'prohibited',
+  '0..1': 'optional', '0..*': 'optional', '0..n': 'optional', '0..unbounded': 'optional', '*': 'optional',
+  '1..1': 'required', '1..*': 'required', '1..n': 'required', '1..unbounded': 'required', '0..0': 'prohibited',
 };
 
 /**

@@ -42,9 +42,11 @@ IDS Studio also opens two formats that are not IDS:
   system, only when both parts start with a letter, so a code like `C02.01`
   stays whole. With no `Facet` cell, or a word it does not know (which splits
   nothing), a row with a property set is a property, else one with a system a
-  classification, else an attribute. A placeholder (`-`, `n/a`, `TBD`) in a name,
-  `Facet`, `System`, cardinality, `DataType` or `URI` cell counts as blank.
-  Cardinality reads words, check marks and multiplicities (`0..1`, `1..*`). A `DataType` must name an IFC type
+  classification, else an attribute. A placeholder (`-`, `?`, `n/a`,
+  `TBD`) in the `Facet`, `System`, cardinality, `DataType`, `URI` or `IFC
+  Version` cell counts as blank; in the `Entity`, `PredefinedType`, name,
+  description and instructions cells only `-`, `n/a` or `TBD` do. Cardinality
+  reads words, check marks and multiplicities (`0..1`, `1..*`). A `DataType` must name an IFC type
   the schema knows (`Label`, `Length`, `IfcPositiveLengthMeasure`); any other
   is noted and ignored. A `URI` must be an `http`, `https`, `ftp` or `urn`
   URI.
@@ -52,8 +54,9 @@ IDS Studio also opens two formats that are not IDS:
   others, required and optional ones as required, keeping the required rows'
   data type, URI and instructions; a blank cardinality never reads as
   prohibited), and their values decide its constraint (one value, a range, a list
-  or a pattern), read under the data type. Values listed in one cell, or
-  prohibited, are taken as that list, never widened to a range or pattern. List several values in one cell
+  or a pattern), read under the data type. Prohibited values, or values
+  listed several to a cell in every row, are taken as that list, never
+  widened to a range or pattern. List several values in one cell
   with `;` or a line break; a comma stays part of the value, since numbers
   may use a decimal comma. A title or legend above the header row is skipped.
   An `.xlsx` that unpacks to more than 32 MB, holds more than 1,000 parts,

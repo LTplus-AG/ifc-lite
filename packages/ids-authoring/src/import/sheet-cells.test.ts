@@ -164,10 +164,13 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
         ['IfcWall', '-', 'Acme_X.Mark', '', 'y', '1..*'],
         // Placeholders in every other cell: the specification alone.
         ['IfcSlab', 'n/a', '-', '-', '-', '-'],
+        // `NA` may be a name: only no-value marks blank a name cell.
+        ['IfcPipeSegment', '', 'Acme_Pipe.NA', 'IfcLabel', '100', '0..unbounded'],
       ],
     });
+    expect(out.state.doc.ids.specifications[2].requirements[0]).toMatchObject({ optionality: 'optional', facet: { baseName: { value: 'NA' } } });
     const [wall, slab] = out.state.doc.ids.specifications;
-    expect(wall.applicability).not.toHaveProperty('0.predefinedType');
+    expect(wall.applicability.facets[0]).not.toHaveProperty('predefinedType');
     expect(wall.requirements.map((r) => [r.optionality, r.facet])).toMatchObject([
       ['prohibited', { value: { type: 'enumeration', values: ['1', '5'] } }],
       ['optional', {}],
@@ -175,6 +178,12 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     ]);
     expect(slab.requirements).toEqual([]);
     expect(out.notes.filter((n) => n.ref !== 'title' && !n.message.startsWith('a prohibited'))).toEqual([]);
+  });
+
+  it('reads examples as examples when only some cells list several values', () => {
+    const ratings = ['EI30', 'EI60', 'EI90', 'EI120', 'EI240', 'REI30', 'REI60', 'REI90', 'REI120', 'E30', 'E60'];
+    const out = imported({ headers: ['Entity', 'Property', 'Value'], rows: [...ratings.map((v) => ['IfcWall', 'Acme_X.Fire', v]), ['IfcWall', 'Acme_X.Fire', 'EI30;EI60']] });
+    expect(requirements(out)[0].facet).toMatchObject({ value: { type: 'pattern', pattern: '[A-Za-z]+[0-9]+' } });
   });
 
   it('reads a blank sheet name or file stem as none', () => {

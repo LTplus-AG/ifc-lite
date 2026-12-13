@@ -141,6 +141,11 @@ export function deletePassesThroughMember(mutation: DeleteIdentity | undefined, 
   return ids !== undefined && !ids.includes(expressId);
 }
 
+/** Native express id of a base property member, if it has one. */
+function memberId(p: Property): number | undefined {
+  return (p as Property & { expressId?: number }).expressId;
+}
+
 /** True when a DELETE row leaves a member alive on its claiming instance (another concrete id, or an id-less member while a sibling holds a hidden id). */
 function deleteSurvivesOnInstance(
   mutation: DeleteIdentity,
@@ -158,7 +163,7 @@ function hiddenOwnerInSets(
   mutation: DeleteIdentity | undefined,
 ): PropertySet | undefined {
   return sets.find(set => !set.predefined && set.properties.some(
-    p => p.name === propName && memberHiddenByRemoval(mutation, (p as Property & { expressId?: number }).expressId),
+    p => p.name === propName && memberHiddenByRemoval(mutation, memberId(p)),
   ));
 }
 
@@ -178,9 +183,9 @@ export function hasUnidentifiableHiddenSibling(
   for (const set of sets) {
     if (set.predefined) continue;
     const match = set.properties.find(
-      p => p.name === propName && !memberHiddenByRemoval(mutation, (p as Property & { expressId?: number }).expressId),
+      p => p.name === propName && !memberHiddenByRemoval(mutation, memberId(p)),
     );
-    if (match) return (match as Property & { expressId?: number }).expressId === undefined && set !== hiddenOwner;
+    if (match) return memberId(match) === undefined && set !== hiddenOwner;
   }
   return false;
 }
@@ -212,7 +217,7 @@ export function preservedRenameRemoval(
       if (set.predefined || set.name !== target.psetName) continue;
       for (const prop of set.properties) {
         if (prop.name !== target.propName) continue;
-        const id = (prop as Property & { expressId?: number }).expressId;
+        const id = memberId(prop);
         if (id === undefined) {
           throw new Error(`Cannot write "${target.psetName}.${target.propName}": a previously deleted base property has no expressId to keep it hidden`);
         }
@@ -247,7 +252,7 @@ export function survivingBaseMember(
     const hiddenOnSibling = hiddenOwner !== undefined && hiddenOwner !== set;
     const match = set.properties.find(p => {
       if (p.name !== propName) return false;
-      const id = (p as Property & { expressId?: number }).expressId;
+      const id = memberId(p);
       if (memberHiddenByRemoval(mutation, id)) return false;
       return !isDelete || deleteSurvivesOnInstance(mutation, id, hiddenOnSibling);
     });

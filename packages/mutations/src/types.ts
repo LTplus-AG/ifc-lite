@@ -42,8 +42,9 @@ export interface Mutation {
   // Property/Quantity specific fields
   /** Hint for exporters to consult the live overlay for renamed sets and members. */
   propertyRename?: boolean;
-  /** On the destination record of a rename: the paths it moved between, so a
-   * replay repeats the rename and keeps the source record's provenance. */
+  /** On both records of a rename, the source removal and the destination
+   * write: the paths it moved between, so a replay repeats the rename and
+   * keeps the source record's provenance. */
   renamedPath?: { from: PropertyPath; to: PropertyPath };
   /** Property set or quantity set name */
   psetName?: string;

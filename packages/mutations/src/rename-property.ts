@@ -40,12 +40,13 @@ export function renamePropertyOverlay(
   const { source, property, base, find } = resolved;
   // Overlay keys join names with ':', so "A:B"."C" and "A"."B:C" share one key.
   // Writing one and removing the other would delete both.
-  const keys = (path: PropertyPath, names: readonly string[]) => names.map(name => propertyKey(id, path.psetName, name));
-  const fromNames = to.propName === undefined ? source.properties.map(p => p.name) : property ? [property.name] : [];
-  const toNames = to.propName === undefined ? fromNames : [to.propName];
-  const fromKeys = new Set(keys(from, fromNames));
-  if (keys(to, toNames).some(key => fromKeys.has(key)) && (from.psetName !== to.psetName || from.propName !== to.propName)) {
-    throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
+  const names = to.propName === undefined ? source.properties.map(p => p.name) : [property.name];
+  if ([from.psetName, to.psetName, ...names, to.propName ?? ''].some(name => name.includes(':'))) {
+    const toNames = to.propName === undefined ? names : [to.propName];
+    const fromKeys = new Set(names.map(name => propertyKey(id, from.psetName, name)));
+    if (toNames.some(name => fromKeys.has(propertyKey(id, to.psetName, name)))) {
+      throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
+    }
   }
   const renamedPath = { from: { ...from }, to: { ...to } };
   const target = find(to.psetName);
@@ -62,7 +63,7 @@ export function renamePropertyOverlay(
     if (target) throw new Error(`Property set "${to.psetName}" already exists on #${id}`);
     const origins = new Map(source.properties.map(p => [p.name, origin(p)]));
     if (origins.size !== source.properties.length) throw new Error(`Duplicate property names in "${source.name}" on #${id}`);
-    deletePropertySetOverlay(ctx, id, source.name);
+    deletePropertySetOverlay(ctx, id, source.name).renamedPath = renamedPath;
     createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
       name: source.renamedFrom ?? baseSet?.name, origins,
     }).renamedPath = renamedPath;
@@ -82,5 +83,6 @@ export function renamePropertyOverlay(
     writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
       property.unit, false, property.dataType, original).renamedPath = renamedPath;
   }
-  removePropertyOverlay(ctx, id, source.name, property.name, false);
+  const removal = removePropertyOverlay(ctx, id, source.name, property.name, false);
+  if (removal) removal.renamedPath = renamedPath;
 }

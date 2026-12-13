@@ -68,20 +68,24 @@ export interface MutationApplyTarget {
   renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
 }
 
-/** A rename's history is a destination write and an adjacent source removal.
- * Replaying them separately would write a fresh member and lose the source
- * record's Unit, subtype and references. Pair them so the rename repeats. */
+/** A rename's history is a source removal and a destination write, both
+ * tagged with the same `renamedPath`. Replaying them separately would write a
+ * fresh member and lose the source record's Unit, subtype and references, so
+ * pair them by tag and repeat the rename. */
 function renamePairs(mutations: readonly Mutation[]): Map<Mutation, Mutation> {
+  // Exported history is JSON, so match on value; repeated identical renames pair in order.
+  const groups = new Map<string, { removals: Mutation[]; writes: Mutation[] }>();
+  for (const mutation of mutations) {
+    if (!mutation.renamedPath) continue;
+    const key = JSON.stringify([mutation.entityId, mutation.renamedPath]);
+    let group = groups.get(key);
+    if (!group) groups.set(key, group = { removals: [], writes: [] });
+    const removal = mutation.type === 'DELETE_PROPERTY' || mutation.type === 'DELETE_PROPERTY_SET';
+    (removal ? group.removals : group.writes).push(mutation);
+  }
   const pairs = new Map<Mutation, Mutation>();
-  for (const [index, mutation] of mutations.entries()) {
-    const from = mutation.renamedPath?.from;
-    if (!from) continue;
-    const set = from.propName === undefined;
-    const removal = mutations[set ? index - 1 : index + 1];
-    if (removal && removal.entityId === mutation.entityId && removal.psetName === from.psetName
-        && (set ? removal.type === 'DELETE_PROPERTY_SET' : removal.type === 'DELETE_PROPERTY' && removal.propName === from.propName)) {
-      pairs.set(mutation, removal);
-    }
+  for (const { removals, writes } of groups.values()) {
+    for (const [i, write] of writes.entries()) if (removals[i]) pairs.set(write, removals[i]);
   }
   return pairs;
 }

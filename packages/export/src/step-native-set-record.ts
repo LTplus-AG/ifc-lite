@@ -54,12 +54,13 @@ export function currentSetLineOrFallbackName(ctx: PropertySetContext, id: number
   }
 }
 
-/** The current raw set may have been authored or renamed during this session (#9352). */
+/** The current raw set may have been authored, renamed or retyped during this session (#9352). */
 export function currentSetLine(ctx: PropertySetContext, id: number): string | null {
   const view = ctx.mutationView;
+  const attributes = view?.getAttributeMutationsForEntity(id) ?? [];
   if (view?.getNewEntity(id) || view?.getPositionalMutationsForEntity(id)?.size
-    || view?.getAttributeMutationsForEntity(id).length) {
-    const named = new Map(view?.getAttributeMutationsForEntity(id).map(m => [m.name, m.value]));
+    || attributes.length || view?.getEntityTypeMutation?.(id)) {
+    const named = new Map(attributes.map(m => [m.name, m.value]));
     return nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, named);
   }
   return entityLineText(ctx, id);

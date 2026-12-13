@@ -223,6 +223,19 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
     }
     opened.push({ tile, url, tiff: await open(url) });
   }
+  if (!opened.some((o) => bboxIntersects(o.tile.bbox, bbox))) {
+    // When no tile intersecting `bbox` was opened (e.g. a box wholly outside coverage, even if
+    // a neighbouring tile outside `bbox` was opened for a seam node's bilinear support), include
+    // every absent tile intersecting the requested `bbox` so coarse spacings keep reporting
+    // every absent tile in the box as documented in ElevationGrid and README.
+    const boxCoverage = selectTiles(items, bbox, options.year);
+    const missingSet = new Set(missing);
+    for (const key of boxCoverage.missing) missingSet.add(key);
+    for (const tile of boxCoverage.tiles) {
+      if (!cogAsset(tile.item, gsd)) missingSet.add(tile.key);
+    }
+    missing.splice(0, missing.length, ...missingSet);
+  }
   const sources: ElevationGrid['sources'] = [];
 
   for (const { tile, url, tiff } of opened) {

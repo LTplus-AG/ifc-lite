@@ -262,6 +262,40 @@ describe('elevationGrid', () => {
     expect(grid.sources).toEqual([]);
   });
 
+  it('lists every absent tile in an uncovered box even at coarse spacing (#13371)', async () => {
+    const server = terrainServer({}, []);
+    const grid = await elevationGrid(
+      testClient(server.fetch),
+      { minX: 2_700_100, minY: 1_100_100, maxX: 2_702_100, maxY: 1_100_200 },
+      { resolution: 5000 },
+    );
+    expect(grid.width).toBe(1);
+    expect(grid.height).toBe(1);
+    expect(grid.missingTiles).toEqual(['2700-1100', '2701-1100', '2702-1100']);
+    expect(grid.noDataCount).toBe(1);
+    expect(grid.hasData).toBe(false);
+    expect(grid.sources).toEqual([]);
+  });
+
+  it('lists every absent tile in an uncovered coarse box bordering a covered outside tile or missing-gsd item (#13371)', async () => {
+    const onlyHalfMetre = item(2025, 2701, 1100);
+    delete onlyHalfMetre.assets['swissalti3d_2025_2701-1100_2_2056_5728.tif'];
+    const server = terrainServer(
+      { 'https://cog.test/swissalti3d_2025_2699-1100_2.tif': tile(2_699_000, 1_100_000, plane) },
+      [item(2025, 2699, 1100), onlyHalfMetre],
+    );
+    const grid = await elevationGrid(
+      testClient(server.fetch),
+      { minX: 2_700_000, minY: 1_100_100, maxX: 2_702_100, maxY: 1_100_200 },
+      { resolution: 5000 },
+    );
+    expect(grid.width).toBe(1);
+    expect(grid.height).toBe(1);
+    expect(grid.missingTiles).toEqual(['2700-1100', '2701-1100', '2702-1100']);
+    expect(grid.noDataCount).toBe(1);
+    expect(grid.hasData).toBe(false);
+  });
+
   it('turns NoData pixels into NaN only where they contribute', async () => {
     // Pixel (col 8, row 8) of tile 2600-1199 covers x 2600500–2600562.5, y 1199437.5–1199500.
     const server = terrainServer(

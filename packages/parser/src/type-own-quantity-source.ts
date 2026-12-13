@@ -8,7 +8,7 @@ import { effectiveMetadataRecord, type MetadataReadView } from './effective-meta
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
-import { appendRelatedQuantitySets, setIdentityKey } from './property-set-merge.js';
+import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
 import { resolveUnitByRef } from './project-units.js';
@@ -121,11 +121,7 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     const typeEntity = extractor.extractEntity(typeRef);
     const allQsets: Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> = [];
     const seenQsetKeys = new Set<string>();
-    const ownedGroups = new Set<string>();
-    const visitOwn: GroupReader | undefined = onComplex && ((source, publish) => {
-        ownedGroups.add(setIdentityKey(source));
-        publish(onComplex);
-    });
+    const { ownedGroups, visitOwn } = ownedGroupReader(onComplex);
     const ownSetIds = new Set<number>();
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets

@@ -11,7 +11,7 @@ import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type C
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
 import { readQuantitySetRecord, type ComplexVisitor, type GroupReader, type QuantityEntityReader } from './quantity-collect.js';
-import { appendRelatedQuantitySets, setIdentityKey } from './property-set-merge.js';
+import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
 
@@ -287,11 +287,8 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         // Physical consumers reject that member without erasing valid siblings (#7376).
         return set ? [set] : [];
     });
-    const ownedGroups = new Set<string>();
-    const ownQuantities = readSets([...ownSetIds], onComplex && ((source, publish) => {
-        ownedGroups.add(setIdentityKey(source));
-        publish(onComplex);
-    }));
+    const { ownedGroups, visitOwn } = ownedGroupReader(onComplex);
+    const ownQuantities = readSets([...ownSetIds], visitOwn);
     const quantities = [...ownQuantities];
     for (const set of quantities) keys.add(setIdentityKey(set));
     appendRelatedQuantitySets(quantities, ownSetIds, keys, relatedDefinitions, readSets, onComplex, ownedGroups);

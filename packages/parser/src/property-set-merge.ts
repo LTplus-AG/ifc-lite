@@ -216,6 +216,16 @@ export function appendSetsFromSecondSource<T extends { name: string; globalId?: 
     }
 }
 
+/** Track complex-only owned sets so related definitions cannot override them. */
+export function ownedGroupReader(onComplex?: ComplexVisitor) {
+    const ownedGroups = new Set<string>();
+    const visitOwn: GroupReader | undefined = onComplex && ((source, publish) => {
+        ownedGroups.add(setIdentityKey(source));
+        publish(onComplex);
+    });
+    return { ownedGroups, visitOwn };
+}
+
 /**
  * Buffer each related definition's groups until the flat merge has chosen
  * its winners. A complex-only definition supplies widths only if neither

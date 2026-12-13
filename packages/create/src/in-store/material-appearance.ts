@@ -8,7 +8,7 @@ import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
 import {
-  appearanceKey, assertWritableSourceRecord, groupReplacedItems, groupReplacedRepresentations, indexMemberLayers,
+  appearanceKey, groupReplacedItems, groupReplacedRepresentations, indexMemberLayers,
   mergeSurfaceAppearance, prepareLayerReconciliation, readPresentationLayers, reconcileLayerMembership,
   type ReadEntity, type ReplacedItem, type ReplacedItemGroup, type ReplacedRep, type ReplacedRepGroup, type RetainedItem, type RetainedRep,
 } from './material-appearance-layers.js';
@@ -51,7 +51,10 @@ export function materialText(value: unknown): IfcAttributeValue {
   return serializeStepValue(value).startsWith("'") ? value : stepString(value);
 }
 
-/** A material has one definition. Keep unrelated representations and styles. */
+/**
+ * A material has one definition. Keep unrelated representations and styles.
+ * Callers replacing an existing definition must verify its writability before calling.
+ */
 export function emitMaterialAppearance(
   editor: StoreEditor,
   schema: string,
@@ -63,7 +66,6 @@ export function emitMaterialAppearance(
 ) {
   const representations: string[] = [];
   const existing = replace?.existing;
-  if (existing && replace) assertWritableSourceRecord(replace.store, editor, existing.id, schema);
   const copies = new Map<number, number[]>();
   const copied = (source: number, copy: number) => {
     const ids = copies.get(source);

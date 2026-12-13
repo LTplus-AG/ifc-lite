@@ -91,6 +91,8 @@ export function setMaterialColorInStore(
   const definitions = definitionsOf(store, view, read, materialId);
   if (definitions.length > 1) throw new Error(`${op}: IfcMaterial #${materialId} has multiple definition representations`);
   const id = definitions[0];
+  // Check definition writability before reading slot 2 so an unreadable
+  // source record with a non-list slot 2 still reports the scan error.
   if (id !== undefined) assertWritableSourceRecord(store, editor, id, store.schemaVersion);
   const existing = id === undefined ? undefined : { id, representations: materialRefs(read(id)?.attributes[2]) };
   const contextId = resolveBodyContextId(store, view);

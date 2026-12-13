@@ -148,7 +148,7 @@ export function createStyleEntityReader(
         }
       }
       if (rendering || (ref && mode === 'exported')) {
-        if (!record) throw new Error(`Cannot read created IfcSurfaceStyleRendering #${id} as exported STEP`);
+        if (!record) throw new Error(`Cannot read ${ref ? 'source' : 'created'} ${type ?? 'entity'} #${id} as exported STEP`);
         const bytes = encoder.encode(record.text);
         return new EntityExtractor(bytes).extractEntity({
           expressId: id, type: type ?? '', byteOffset: 0, byteLength: bytes.byteLength, lineNumber: 0,

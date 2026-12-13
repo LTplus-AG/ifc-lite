@@ -3,10 +3,10 @@
 @@ -49,8 +49,7 @@
        continue;
      }
-     // No material at all: one unnamed share keeps the element visible as unassigned.
+     // No material, or an empty set: one unnamed share keeps the element visible as unassigned.
 -    if (!first) continue;
 -    const shares = first.shares;
-+    const shares = first ? first.shares : [{ volume: el.elementVolume }];
++    const shares = first?.shares.length ? first.shares : [{ volume: el.elementVolume }];
      for (const share of shares) {
        const materialName = share.materialName ?? null;
        out.push(

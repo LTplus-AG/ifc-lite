@@ -8225,7 +8225,6 @@
     "VolumeShareInput: interface",
     "applyOverrides: function",
     "calculate: function",
-    "cleanMaterialName: function",
     "lcadataSource: function",
     "lexicalMatcher: const",
     "matchMaterials: function",

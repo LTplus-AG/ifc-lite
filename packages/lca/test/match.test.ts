@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { cleanMaterialName, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
+import { matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
+import { cleanMaterialName, synonymTokensFor } from '../src/normalize.js';
 import { synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -17,6 +18,8 @@ describe('cleanMaterialName', () => {
     ['h2_staal_ S235', 'staal S235'],
     ['DD staal Jordahl', 'staal Jordahl'],
     ['Floor:STB 25cm, Beton C30/37 Bodenplatte 2:2515405', 'STB 25cm, Beton C30/37 Bodenplatte'],
+    ['Holz_140-100-70_Fichte', 'Holz Fichte'],
+    ['Beton_1234567_C25', 'Beton C25'],
     ['   ', '   '],
   ])('%s -> %s', (raw, cleaned) => {
     expect(cleanMaterialName(raw)).toBe(cleaned);
@@ -27,12 +30,22 @@ function top(name: string, ifcType?: string): string | undefined {
   return lexicalMatch({ name, ifcType }, ds, 3)[0]?.code;
 }
 
+describe('synonymTokensFor', () => {
+  it('lets a longer key consume the generic key inside it', () => {
+    expect(synonymTokensFor('semi-rigid insulation')).not.toContain('xps');
+    expect(synonymTokensFor('waermedaemmung weich')).not.toContain('eps');
+    expect(synonymTokensFor('waermedaemmung weich')).toContain('glaswolle');
+  });
+});
+
 describe('lexicalMatch', () => {
   it.each([
     ['Ortbeton - bewehrt', 'IfcSlab', '01.002'],
     ['Concrete - Cast In Situ', 'IfcSlab', '01.002'],
     ['Kalksandstein 268899148', 'IfcWallStandardCase', '02.002'],
     ['Dämmung - weich', 'IfcWall', '10.001'],
+    ['Wärmedämmung weich', 'IfcWall', '10.001'],
+    ['Insulation / Thermal Barriers - Semi-rigid insulation', 'IfcSlab', '10.001'],
     ['_Wärmedaemmung_druckfest_wg', 'IfcSlab', '10.004'],
     ['Steinwolle (Rockwool Fixrock033 VS)', 'IfcWall', '10.008'],
     ['h2_staal_ S235', 'IfcBeam', '06.004'],

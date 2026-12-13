@@ -34,6 +34,7 @@ describe('sharesFromVolumes', () => {
       { entityId: 3, elementVolume: null, complete: true, associations: [{ unresolved: false, shares: [{ materialName: 'Beton', volume: null }] }] },
       { entityId: 4, elementVolume: 2, complete: true, associations: [] },
       { entityId: 5, elementVolume: null, complete: true, associations: [] },
+      { entityId: 6, elementVolume: 1, complete: true, associations: [{ unresolved: false, shares: [] }] },
     ]);
     expect(shares.map((s) => [s.elementId, s.materialName, s.unquantified])).toEqual([
       [1, null, 'incomplete'],
@@ -41,11 +42,12 @@ describe('sharesFromVolumes', () => {
       [3, 'Beton', 'no-quantity'],
       [4, null, undefined],
       [5, null, 'no-quantity'],
+      [6, null, undefined],
     ]);
 
     const result = calculate(shares, synthetic(), new Map<string, Assignment>([['Beton', { code: '01.002' }]]));
-    expect(result.rows.map((r) => r.issue)).toEqual(['incomplete', 'unresolved', 'no-quantity', 'unassigned', 'no-quantity']);
-    expect(result.incompleteRows).toBe(5);
+    expect(result.rows.map((r) => r.issue)).toEqual(['incomplete', 'unresolved', 'no-quantity', 'unassigned', 'no-quantity', 'unassigned']);
+    expect(result.incompleteRows).toBe(6);
     expect(result.totals.gwp.total).toBe(0);
     expect(result.rows.every((r) => r.impacts === null)).toBe(true);
   });

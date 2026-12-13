@@ -38,9 +38,10 @@ export function cleanMaterialName(name: string): string {
   let q = name.trim().replace(/^_+|_+$/g, '').trim();
   q = q.replace(/[_ ]wg$/i, '');
   q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');
+  // Underscores first: `\b` does not separate `_` from a digit.
+  q = q.replace(/_/g, ' ');
   q = q.replace(/\b\d{6,}\b/g, '');
   q = q.replace(/\b\d{1,3}-\d{1,3}-\d{1,3}\b/g, '');
-  q = q.replace(/_/g, ' ');
   if (q.includes(':')) {
     const part = q.split(':').find((p) => {
       const folded = fold(p);
@@ -93,6 +94,8 @@ const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   verre: ['Glas'],
   // German generic to KBOB specific
   'waermedaemmung druckfest': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
+  'waermedaemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
+  'waermedaemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
   waermedaemmung: ['Glaswolle', 'Steinwolle', 'Polystyrol expandiert EPS'],
   'daemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
   'daemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
@@ -130,10 +133,14 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
 
 /** Tokens of the German KBOB terms implied by an already folded, cleaned name. */
 export function synonymTokensFor(folded: string): string[] {
-  const text = ` ${spaced(folded)} `;
+  let text = ` ${spaced(folded)} `;
   const out = new Set<string>();
   for (const [needle, terms] of SYNONYM_KEYS) {
-    if (text.includes(needle)) for (const t of terms) out.add(t);
+    if (!text.includes(needle)) continue;
+    for (const t of terms) out.add(t);
+    // A matched key consumes its text, so the generic `rigid insulation`
+    // inside `semi-rigid insulation` adds nothing of its own.
+    text = text.split(needle).join(' ');
   }
   return [...out];
 }

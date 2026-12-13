@@ -67,9 +67,9 @@ describe('parseDataset', () => {
     expect(parseDataset(withFirst((m) => ({ ...m, biogenicCarbon: -0.5 }))).materials[0].biogenicCarbon).toBe(-0.5);
   });
 
-  it('staticSource validates once and serves the same dataset', async () => {
+  it('staticSource validates on load, once, and rejects like any other source', async () => {
     const source = staticSource(doc());
     expect(await source.load()).toBe(await source.load());
-    expect(() => staticSource({})).toThrow(DatasetError);
+    await expect(staticSource({}).load()).rejects.toBeInstanceOf(DatasetError);
   });
 });

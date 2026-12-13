@@ -37,7 +37,6 @@ export {
   type MatchQuery,
   type MaterialMatch,
 } from './match.js';
-export { cleanMaterialName } from './normalize.js';
 export { applyOverrides, type Override } from './overrides.js';
 export { lcadataSource, type LcadataOptions } from './lcadata.js';
 export { sharesFromVolumes, type ElementVolumesInput, type VolumeShareInput } from './volumes.js';

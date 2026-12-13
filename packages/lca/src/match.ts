@@ -126,6 +126,7 @@ export const lexicalMatcher: Matcher = {
 };
 
 export interface MaterialMatch {
+  /** The trimmed material key (see `materialKey`), not the authored spelling. Join rows on `materialKey(row.materialName)`. */
   materialName: string;
   /** Best candidate first. Empty when nothing scored. */
   candidates: readonly MatchCandidate[];

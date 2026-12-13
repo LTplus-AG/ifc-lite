@@ -165,8 +165,8 @@ export function parseDataset(json: unknown): LcaDataset {
   };
 }
 
-/** A source over an already-parsed or bundled document, for tests and offline use. */
+/** A source over a bundled document, for tests and offline use. Validates on first load. */
 export function staticSource(json: unknown): LcaDataSource {
-  const dataset = parseDataset(json);
-  return { load: () => Promise.resolve(dataset) };
+  let dataset: Promise<LcaDataset> | undefined;
+  return { load: () => (dataset ??= new Promise((resolve) => resolve(parseDataset(json)))) };
 }

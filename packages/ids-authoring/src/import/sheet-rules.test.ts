@@ -179,7 +179,7 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     expect(facets(out)[2]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Width' } });
   });
 
-  it('splits Set.Name only on a property row: the property facet, or no facet word and no system', () => {
+  it('splits Set.Name only on a property row: the property facet, or no facet word and a letter-led set beside a system', () => {
     const out = imported({
       headers: ['Entity', 'Facet', 'Property', 'System', 'Value'],
       rows: [
@@ -187,10 +187,13 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
         // A property ignores the system, and rows differing only in it are one requirement.
         ['IfcWall', 'property', 'Pset_WallCommon.FireRating', 'Uniclass', 'EI30'],
         ['IfcWall', 'property', 'Pset_WallCommon.FireRating', '', 'EI60'],
-        // No facet word: a system makes it a classification, so `21.11` stays one code.
+        // No facet word: beside a system, `21.11` is not split and the row is a classification by its Value cell.
         ['IfcWall', '', '21.11', 'NL-SfB', 'x'],
-        // A word the sheet does not know splits nothing.
+        // A word the sheet does not know splits nothing, and is noted once.
         ['IfcWall', 'Eigenschaft', 'Pset_X.Depth', '', ''],
+        ['IfcWall', 'Eigenschaft', 'Pset_X.Width', '', ''],
+        // No facet word: a letter-led set splits beside a system too, and the property ignores it.
+        ['IfcWall', '', 'Pset_WallCommon.AcousticRating', 'Uniclass', 'A'],
       ],
     });
     expect(out.notes).toEqual([
@@ -198,8 +201,9 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
       { ref: 'row 2', message: 'a classification names no property; the property columns are ignored' },
       { ref: 'row 3', message: 'a property has no system; the system column is ignored' },
       { ref: 'row 5', message: 'a classification names no property; the property columns are ignored' },
+      { ref: 'row 8', message: 'a property has no system; the system column is ignored' },
     ]);
-    expect(facets(out).map((f) => f.type)).toEqual(['classification', 'property', 'classification', 'attribute']);
+    expect(facets(out).map((f) => f.type)).toEqual(['classification', 'property', 'classification', 'attribute', 'attribute', 'property']);
     expect(facets(out)[1]).toMatchObject({ value: { type: 'enumeration', values: ['EI30', 'EI60'] } });
   });
 

@@ -209,6 +209,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
   // Blank cardinality cells are optional in a column of check marks, and only then.
   const seen = { tick: false, unticked: false, cross: false, word: false };
   let firstCross: number | undefined;
+  const unknownFacets = new Set<string>();
   const heads = new Map<string, SpecHead>();
   const specs = new Map<string, { head: SpecHead; entity: string; predefinedType: string; ref: string; groups: Map<string, RequirementGroup> }>();
   table.rows.forEach((cells, i) => {
@@ -270,12 +271,16 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const word = facetWord(rawFacet);
     let pset = cell('propertySet');
     let name = cell('property');
-    // Only a property row names its set as `Set.Name`: the property facet, or no facet word and no system.
-    // `Concrete.C30` on a material row, or `21.11` beside a system, stays one name.
-    const split = !pset && (word === 'property' || (!rawFacet && !system)) ? splitPsetName(name) : undefined;
+    // Only a property row names its set as `Set.Name`: the property facet, or no facet word. Beside a system
+    // the set must start with a letter, as a property set does: `21.11` there is a classification code.
+    // `Concrete.C30` on a material row stays one name.
+    const split = !pset && (word === 'property' || (!rawFacet && (!system || /^\p{L}/u.test(name)))) ? splitPsetName(name) : undefined;
     if (split) [pset, name] = [split[0].trim(), split[1].trim()];
     const facet: SheetFacet = word ?? (pset ? 'property' : system ? 'classification' : 'attribute');
-    if (rawFacet && !word) notes.push({ ref: at(n), message: `facet "${cell('facet')}" not recognised; read as ${facet}` });
+    if (rawFacet && !word && !unknownFacets.has(rawFacet)) {
+      unknownFacets.add(rawFacet);
+      notes.push({ ref: at(n), message: `facet "${cell('facet')}" not recognised; read as ${facet}` });
+    }
     // A row naming only the entity adds the specification and no requirement.
     if (!rawFacet && !pset && !name && !system && !cell('value')) return;
     const card = cell('cardinality');

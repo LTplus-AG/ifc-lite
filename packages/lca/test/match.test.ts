@@ -96,6 +96,11 @@ describe('lexicalMatch', () => {
     // A spaced dash or a dimension run is no grade.
     expect(valueGroups('Beton C25 - 30')).toEqual(['25', '30']);
     expect(valueGroups('Kalksandstein B 140-100-70')).toEqual(['140', '100', '70']);
+    // A run that ends in a length is still a run (#13361 Neon r4).
+    expect(valueGroups('Kalksandstein B 140-100-70mm')).toEqual(['140', '100']);
+    expect(valueGroups('Kalksandstein B 140-100-70mm', true)).toEqual(['140', '100', '70']);
+    expect(valueGroups('B 100-200-300 mm')).toEqual(['100', '200']);
+    expect(valueGroups('Beton C25-30-40mm')).toEqual(['25', '30']);
     // A slashed grade stays whole before a dash (#13356).
     expect(valueGroups('Beton C25/E30-40')).toEqual(['25/e30', '40']);
     expect(valueGroups('Beton C25/30-40')).toEqual(['25/30', '40']);

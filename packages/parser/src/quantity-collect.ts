@@ -143,10 +143,9 @@ export function collectQuantitiesFromRefs(
     refs: unknown,
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
-    { visitComplex, onComplexMember, context, directChild = false }: {
+    { visitComplex, context, directChild = false }: {
         context?: QuantityReadContext;
         visitComplex?: (group: QuantityEntityRecord) => void;
-        onComplexMember?: () => void;
         directChild?: boolean;
     } = {},
 ): CollectedQuantity[] {
@@ -166,7 +165,7 @@ export function collectQuantitiesFromRefs(
         // each source group once, but still publish and charge every occurrence.
         // Flat reads (including retries) need only the indexed type.
         if (!readEntity && qtyEntityRef?.type.toUpperCase() === COMPLEX_QUANTITY_TYPE) {
-            if (!visitComplex) { onComplexMember?.(); continue; }
+            if (!visitComplex) continue;
             let group = context?.sourceGroups?.get(qtyRef);
             if (group === undefined) {
                 group = extractor.extractEntity(qtyEntityRef);
@@ -185,7 +184,7 @@ export function collectQuantitiesFromRefs(
 
         const qtyTypeUpper = qtyEntity.type.toUpperCase();
         if (qtyTypeUpper === COMPLEX_QUANTITY_TYPE) {
-            if (visitComplex) visitComplex(qtyEntity); else onComplexMember?.();
+            visitComplex?.(qtyEntity);
             continue;
         }
 
@@ -317,6 +316,11 @@ export function readQuantitySet(
     return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex, context);
 }
 
+function validComplexGroup(group: QuantityEntityRecord): { name: string; refs: unknown[] } | null {
+    const [name, , refs] = group.attributes;
+    return typeof name === 'string' && Array.isArray(refs) && refs.length > 0 ? { name, refs } : null;
+}
+
 /** Shared collection for one effective native quantity-set record (#7353). */
 export function readQuantitySetRecord(
     store: QuantityLookupStore,
@@ -338,20 +342,22 @@ export function readQuantitySetRecord(
     // Related sets report missing members only after the merge chooses that set.
     const report = context?.onIncompleteSet;
     const members = context && report ? { ...context, onMissingMember: (_id?: number, reason?: string) => report(source, reason) } : context;
-    const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
-        const [name, , refs] = group.attributes;
-        if (typeof name !== 'string') { members?.onMissingMember?.(); return; }
-        if (!Array.isArray(refs) || refs.length === 0) { members?.onMissingMember?.(); return; }
-        onComplex(source, visit => {
-            const children = context ? context.childRefs(refs) : refs;
-            // Stop at direct children even if the model contains cyclic groups.
-            visit(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source);
-        });
-    });
     const reportComplex = !onComplex ? context?.onComplexSet : undefined;
     // Receivers are idempotent per set, so repeated complex members need no guard.
-    const onComplexMember = reportComplex && (() => reportComplex(source));
-    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, onComplexMember, context: members });
+    const visitComplex = onComplex
+        ? (group: QuantityEntityRecord) => {
+            const valid = validComplexGroup(group);
+            if (!valid) { members?.onMissingMember?.(); return; }
+            onComplex(source, visit => {
+                const children = context ? context.childRefs(valid.refs) : valid.refs;
+                // Stop at direct children even if the model contains cyclic groups.
+                visit(valid.name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source);
+            });
+        }
+        : reportComplex && ((group: QuantityEntityRecord) => {
+            if (validComplexGroup(group)) reportComplex(source);
+        });
+    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });
 
     if (quantities.length === 0) return null;
     return { name: qsetName, globalId: qsetGlobalId, quantities };

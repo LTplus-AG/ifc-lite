@@ -2211,7 +2211,7 @@ ${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
         try {
             const sourceResult = extractMaterialVolumes(ownedStore, 10);
             expect(sourceResult).toMatchObject({ elementVolume: null, volumeSource: null, complete: true });
-            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 60 || ref.expressId === 62)).toHaveLength(0);
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 62)).toHaveLength(0);
         } finally {
             decode.mockRestore();
         }
@@ -2245,6 +2245,62 @@ ${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
                 volumeSource: null,
                 complete: true,
             });
+        }
+    });
+
+    // #13363 code review round 10 finding 1: require a valid complex group header before claiming set identity without a visitor.
+    it('#13363 code review round 10 finding 1 requires a valid complex group header before claiming set identity without a visitor', async () => {
+        const corruptEntity = (store: IfcDataStore, entityId: number): IfcDataStore => {
+            const ref = store.entityIndex.byId.get(entityId);
+            if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
+            const byId = new Map(store.entityIndex.byId);
+            byId.set(entityId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
+            return {
+                ...store,
+                getEntity: id => id === entityId ? null : store.getEntity(id),
+                entityIndex: { ...store.entityIndex, byId },
+            };
+        };
+
+        const makeBody = (complexLine: string, owned: boolean) => `#30=IFCWALLTYPE('t',$,'Type',$,$,${owned ? '(#32)' : '$'},$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#60));
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+${complexLine}
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#50=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,('bad'));${owned ? '' : "\n#52=IFCRELDEFINESBYPROPERTIES('rp1',$,$,$,(#30),#32);"}
+#51=IFCRELDEFINESBYPROPERTIES('rp2',$,$,$,(#30),#50);`;
+
+        for (const owned of [true, false]) {
+            const unnamedStore = await parse(makeBody("#60=IFCPHYSICALCOMPLEXQUANTITY($,$,(#62),'Part',$,$);", owned));
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(unnamedStore, 10, view)).toMatchObject({
+                    elementVolume: null,
+                    volumeSource: null,
+                    complete: false,
+                });
+            }
+
+            const emptyStore = await parse(makeBody("#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(),'Part',$,$);", owned));
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(emptyStore, 10, view)).toMatchObject({
+                    elementVolume: null,
+                    volumeSource: null,
+                    complete: false,
+                });
+            }
+
+            const corruptStore = corruptEntity(
+                await parse(makeBody("#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);", owned)),
+                60,
+            );
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(corruptStore, 10, view)).toMatchObject({
+                    elementVolume: null,
+                    volumeSource: null,
+                    complete: false,
+                });
+            }
         }
     });
 

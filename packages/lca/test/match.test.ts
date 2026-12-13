@@ -291,11 +291,12 @@ describe('matchMaterials', () => {
       expect(nameNegations(name), name).toMatchObject({ swallowed: [], unclear: false });
     }
     // Range ends may carry trailing marks, and either number a unit.
-    for (const name of ['Beton ohne Bewehrung 10 und 20.', 'Beton ohne Bewehrung 10 und 20 %', 'Beton ohne Bewehrung 10 mm und 20 mm', 'Beton ohne Bewehrung 10 und 20 dm']) {
+    for (const name of ['Beton ohne Bewehrung 10 und 20.', 'Beton ohne Bewehrung 10 und 20 %', 'Beton ohne Bewehrung 10 mm und 20 mm', 'Beton ohne Bewehrung 10 und 20 dm', 'Beton ohne Bewehrung 10 und 20cm']) {
       expect(negated(name).unclear, name).toBe(false);
     }
-    // A range end may carry a unit; a chain of carries is clear.
-    for (const name of ['Beton ohne Bewehrung 10 und 20 mm', 'Beton ohne Bewehrung 10 und 20cm']) expect(negated(name).unclear, name).toBe(false);
+    // One unit list for ranges and lengths.
+    expect(numbers('Platte 2 dm')).toEqual([{ value: '2', mm: '200' }]);
+    // A chain of carries is clear.
     const chain = nameNegations('Beton ohne:Putz ohne:Farbe');
     expect([...chain.excluded].sort()).toEqual(['farbe', 'putz']);
     expect(chain.unclear).toBe(false);

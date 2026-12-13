@@ -44,6 +44,7 @@ export function trimEnd(text: string, ch: string): string {
   return trimEndWhile(text, (c) => c === ch);
 }
 
+/** `text` without a trailing run of characters `drop` accepts. */
 export function trimEndWhile(text: string, drop: (ch: string) => boolean): string {
   let end = text.length;
   while (end > 0 && drop(text[end - 1])) end--;
@@ -59,8 +60,16 @@ export function cleanMaterialName(name: string): string {
   return cleaning(name).text;
 }
 
-/** The cleaned name, the `:` parts it came from, and which of them it kept (-1: all). */
-export function cleaning(name: string): { text: string; parts: string[]; kept: number } {
+export interface Cleaned {
+  /** The cleaned name. */
+  text: string;
+  /** The `:` parts it came from, before the wrapper was dropped. */
+  parts: string[];
+  /** Index of the part kept as the name, or -1 when it kept them all. */
+  kept: number;
+}
+
+export function cleaning(name: string): Cleaned {
   let q = trimEnd(name.trim().replace(/^_+/, ''), '_').trim();
   q = q.replace(/[_ ]wg$/i, '');
   q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');

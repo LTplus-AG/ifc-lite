@@ -4,8 +4,8 @@
 
 /**
  * Domain knowledge for matching authored material names to KBOB entries:
- * naming-noise cleanup, cross-lingual synonyms and element-type category
- * hints. Ported from the llm-lca-material-match preprocessing.
+ * negation reading, numbers, cross-lingual synonyms and element-type
+ * category hints. Ported from the llm-lca-material-match preprocessing.
  */
 
 import { cleaning, fold, trimEndWhile } from './clean.js';
@@ -13,10 +13,18 @@ import { cleaning, fold, trimEndWhile } from './clean.js';
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** A part with a word or a `;` counts when a negation runs across `:`; marks alone (`#`) do not. */
 const COUNTS = /[\p{L}\p{N};]/u;
-const UNIT_SUFFIX = /(?:mm|cm|dm|m)$/;
+/** Length units and their size in mm. */
+const MM_PER: Record<string, number> = { mm: 1, cm: 10, dm: 100, m: 1000 };
+const UNITS = 'mm|cm|dm|m';
+const UNIT_SUFFIX = new RegExp(`(?:${UNITS})$`);
 const nonWord = (ch: string) => !WORD_CHAR.test(ch);
-/** `text` without trailing marks and a length unit: `10 mm.` gives `10`. */
-const unitless = (text: string) => trimEndWhile(text, nonWord).replace(UNIT_SUFFIX, '').trim();
+/** `text` without trailing marks and a length unit after a number: `10 mm.` gives `10`. */
+function unitless(text: string): string {
+  const t = trimEndWhile(text, nonWord);
+  const unit = UNIT_SUFFIX.exec(t);
+  const rest = unit ? t.slice(0, unit.index).trimEnd() : t;
+  return (/\d$/.test(rest) ? rest : t).trim();
+}
 
 /**
  * Words that name no material (`ab Werk`, articles, units): matching on them
@@ -188,7 +196,6 @@ export interface NameNumber {
   mm?: string;
 }
 
-const MM_PER: Record<string, number> = { mm: 1, cm: 10, m: 1000 };
 const canonical = (n: number): string => String(Number(n.toFixed(6)));
 
 /**
@@ -198,7 +205,7 @@ const canonical = (n: number): string => String(Number(n.toFixed(6)));
 export function numbers(text: string): NameNumber[] {
   const found = affirmed(text)
     .replace(/(?<![a-z])(?:m[23]|co2)(?![a-z0-9])/g, ' ')
-    .matchAll(/(\d+(?:[.,]\d+)?)(?:\s*(mm|cm|m)\b)?/g);
+    .matchAll(new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(${UNITS})\b)?`, 'g'));
   return [...found].map(([, raw, unit]) => {
     const n = Number(raw.replace(',', '.'));
     const value = canonical(n);

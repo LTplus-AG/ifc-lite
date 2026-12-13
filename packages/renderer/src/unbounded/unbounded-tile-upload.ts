@@ -23,7 +23,6 @@ import type {
   UnboundedTilePayload,
 } from './unbounded-tile-types.js';
 
-
 export interface TileUploadContext {
   device: GPUDevice;
   tilePool: UnboundedGpuPagePool;

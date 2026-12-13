@@ -85,7 +85,6 @@ export interface PointCloudNode {
   placement?: Float64Array;
 }
 
-
 /**
  * Transform an AABB through a column-major 4x4 model matrix and return
  * the axis-aligned box of the result (standard 8-corner fold). Used so

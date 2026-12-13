@@ -24,7 +24,6 @@ import type { Vec3 } from './raycaster.js';
 import type { SnapEdge } from './snap-edge-runs.js';
 import { GeometryCacheBuild } from './snap-geometry-build.js';
 
-
 export interface MeshGeometryCache {
   vertices: Vec3[];
   edges: SnapEdge[];

@@ -17,7 +17,7 @@
  */
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
-import { isMap, isPair, isScalar, isSeq, parseDocument, visit, YAMLParseError } from 'yaml';
+import { isMap, isPair, isScalar, isSeq, parseDocument, visit, YAMLParseError, type Scalar as YamlScalar, type YAMLMap, type YAMLSeq } from 'yaml';
 import { AUTHOR, XS_DATE } from '../gate/structural.js';
 import { validateJson } from '../ops/json-schema-lite.js';
 import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
@@ -70,7 +70,7 @@ function guessQuantity(base: string): IdsLightDatatype {
   return 'number';
 }
 
-/** xs:boolean lexical forms. */
+/** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */
 const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'true', '0': 'false' };
 
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[]): ValueInput | undefined {
@@ -80,9 +80,9 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const typedBoolean = base === 'xs:boolean';
   // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
   const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).toLowerCase()] ?? v) : v));
-  const notBoolean = typedBoolean ? words?.find((v) => v !== 'true' && v !== 'false') : undefined;
-  if (notBoolean !== undefined) notes.push({ ref, message: `"${notBoolean}" is not a boolean; allowed_values dropped` });
-  const allowed = words && notBoolean === undefined ? [...new Set(words)] : undefined;
+  const notBoolean = typedBoolean ? (words?.filter((v) => v !== 'true' && v !== 'false') ?? []) : [];
+  if (notBoolean.length > 0) notes.push({ ref, message: `${notBoolean.map((v) => `"${v}"`).join(', ')} not a boolean; allowed_values dropped` });
+  const allowed = words && notBoolean.length === 0 ? [...new Set(words)] : undefined;
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
@@ -200,6 +200,15 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
     // Every field but `allowed_values` is text. An allowed value stays a number only when it reads back the same,
     // and a boolean only under a boolean or missing datatype: `True` is text for a string.
     visit(doc, {
+      // An aliased allowed value is decided by the rule that uses it, so it gets its own copy. One level: no bomb.
+      Alias(key, node, path) {
+        const parent = path[path.length - 1];
+        const pair = isSeq(parent) ? path[path.length - 2] : parent;
+        if (key === 'key' || !isPair(pair) || !isScalar(pair.key) || pair.key.value !== 'allowed_values') return;
+        const copy = node.resolve(doc)?.clone() as YamlScalar | YAMLMap | YAMLSeq | undefined;
+        if (copy) copy.anchor = undefined;
+        return copy;
+      },
       Scalar(key, node, path) {
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
         const pair = path[path.length - 2];

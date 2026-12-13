@@ -274,11 +274,19 @@ describe('importIdsLight', () => {
           allowed_values: ['0', '1', 'TRUE', True]
         - name: Pset_X.Bad
           datatype: boolean
-          allowed_values: [True, maybe]
+          allowed_values: [True, maybe, yes]
+        - name: Pset_X.Shared
+          allowed_values: &shared [&one True]
+        - name: Pset_X.SharedText
+          datatype: string
+          allowed_values: *shared
+        - name: Pset_X.SharedItem
+          datatype: string
+          allowed_values: [*one]
 `);
     const spec = state.doc.ids.specifications[0];
     expect(spec.name).toBe('IfcDoor');
-    const [eBKP, code, external, exit, rating, flag, status, open, lit, codes, bad] = spec.requirements.map((r) => r.facet);
+    const [eBKP, code, external, exit, rating, flag, status, open, lit, codes, bad, shared, sharedText, sharedItem] = spec.requirements.map((r) => r.facet);
     // No datatype: the values give the base.
     expect(rating).toMatchObject({ value: { type: 'enumeration', values: ['30', '60'] } });
     expect((rating as IDSPropertyFacet).value).not.toMatchObject({ base: 'xs:string' });
@@ -291,6 +299,10 @@ describe('importIdsLight', () => {
     // No datatype: quoted text stays text; only a YAML boolean becomes its word.
     expect(codes).toMatchObject({ value: { type: 'enumeration', values: ['0', '1', 'TRUE', 'true'] } });
     expect(bad).not.toHaveProperty('value');
+    // An alias is read under the datatype of the rule that uses it.
+    expect(shared).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
+    expect(sharedText).toMatchObject({ value: { type: 'simpleValue', value: 'True' } });
+    expect(sharedItem).toMatchObject({ value: { type: 'simpleValue', value: 'True' } });
     expect(eBKP).toMatchObject({ value: { type: 'simpleValue', value: '021' } });
     expect(code).toMatchObject({ value: { type: 'enumeration', values: ['007', '010', '1.50'] } });
     // No datatype: no data type demanded.
@@ -299,7 +311,7 @@ describe('importIdsLight', () => {
     expect(exit).not.toHaveProperty('value');
     expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([
       { ref: 'ids.rules[0].properties[2]', message: 'a boolean allows any of its values; allowed_values dropped' },
-      { ref: 'ids.rules[0].properties[9]', message: '"maybe" is not a boolean; allowed_values dropped' },
+      { ref: 'ids.rules[0].properties[9]', message: '"maybe", "yes" not a boolean; allowed_values dropped' },
     ]);
   });
 

@@ -2759,7 +2759,6 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
         const sourceDecode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
         try {
             expect(extractMaterialVolumes(sourceStore, 10)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
-            expect(sourceDecode.mock.calls.filter(([ref]) => ref.expressId >= 1000).length).toBeLessThanOrEqual(4_096);
             expect(sourceDecode.mock.calls.filter(([ref]) => ref.expressId >= 1000)).toHaveLength(3_600);
             expect(sourceDecode.mock.calls.filter(([ref]) => ref.expressId >= 300 && ref.expressId < 400).length).toBeLessThanOrEqual(7);
             expect(extractMaterialVolumes(sourceStore, 13)).toMatchObject({ complete: true });
@@ -2789,7 +2788,6 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
         const viewLookup = vi.spyOn(view, 'getPositionalMutationsForEntity');
         try {
             expect(extractMaterialVolumes(sourceStore, 10, view)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
-            expect(viewLookup.mock.calls.filter(([id]) => id >= 1000).length).toBeLessThanOrEqual(4_096);
             expect(viewLookup.mock.calls.filter(([id]) => id >= 1000)).toHaveLength(3_600);
             expect(extractMaterialVolumes(sourceStore, 13, view)).toMatchObject({ complete: true });
         } finally {

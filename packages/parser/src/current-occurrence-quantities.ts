@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { strictRef } from './attribute-helpers.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
@@ -10,7 +9,7 @@ import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
-    MAX_QUANTITY_REFERENCES, sourceQuantityRead,
+    MAX_QUANTITY_REFERENCES, SOURCE_CHILD_BUDGET_FAILURE, sourceChildIds, sourceQuantityRead,
     missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader, type QuantityReadContext, type GroupReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
@@ -231,9 +230,7 @@ export function readOccurrenceQuantities(
         complexRefused = true;
         if (refuseSet) refuseSet();
         else if (native) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
-        else throw new MissingQuantityChild(budget
-            ? 'Source complex quantity references exceed the read limit'
-            : 'Source quantity child is unavailable');
+        else throw new MissingQuantityChild(budget ? SOURCE_CHILD_BUDGET_FAILURE : 'Source quantity child is unavailable');
     };
     for (const id of new Set(qsetIds)) {
         const record = readSet(id);
@@ -276,17 +273,9 @@ export function readOccurrenceQuantities(
                                     budgetAborted = true;
                                     throw native
                                         ? new OccurrenceQuantityReadError(MEMBER_READ_FAILURE)
-                                        : new MissingQuantityChild('Source complex quantity references exceed the read limit');
+                                        : new MissingQuantityChild(SOURCE_CHILD_BUDGET_FAILURE);
                                 }
-                                if (!native) {
-                                    const ids: number[] = [];
-                                    for (const ref of refs) {
-                                        const childId = strictRef(ref, false);
-                                        if (childId === null) throw new MissingQuantityChild('Source quantity child is unavailable');
-                                        ids.push(childId);
-                                    }
-                                    return ids;
-                                }
+                                if (!native) return sourceChildIds(refs);
                                 return nativeChildRefs(store, view!, refs, remaining,
                                     groupId !== undefined && native.allowChildTokens(groupId));
                             },

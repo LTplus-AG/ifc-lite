@@ -45,20 +45,27 @@ export interface QuantityReadContext {
     onComplexInvalid?: () => void;
 }
 
+export const SOURCE_CHILD_BUDGET_FAILURE = 'Source complex quantity references exceed the read limit';
+
+/** Source complex child refs to ids; string `'#id'` tokens are never refs here. */
+export function sourceChildIds(refs: readonly unknown[]): number[] {
+    const ids: number[] = [];
+    for (const ref of refs) {
+        const id = strictRef(ref, false);
+        if (id === null) throw new MissingQuantityChild('Source quantity child is unavailable');
+        ids.push(id);
+    }
+    return ids;
+}
+
 export function sourceQuantityRead(onMissingMember?: (id?: number) => void): QuantityReadContext {
     let remaining = MAX_QUANTITY_REFERENCES;
     return {
         sourceGroups: new Map(), sourceReadable: new Map(), onMissingMember,
         childRefs(refs) {
             remaining -= refs.length;
-            if (remaining < 0) throw new MissingQuantityChild('Source complex quantity references exceed the read limit');
-            const ids: number[] = [];
-            for (const ref of refs) {
-                const id = strictRef(ref, false);
-                if (id === null) throw new MissingQuantityChild('Source quantity child is unavailable');
-                ids.push(id);
-            }
-            return ids;
+            if (remaining < 0) throw new MissingQuantityChild(SOURCE_CHILD_BUDGET_FAILURE);
+            return sourceChildIds(refs);
         },
     };
 }

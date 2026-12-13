@@ -377,13 +377,14 @@ ${layerSpec}`);
 #44=IFCSTYLEDITEM($,(#45),$);
 #45=IFCPRESENTATIONSTYLEASSIGNMENT((#27));
 #46=IFCPRESENTATIONLAYERASSIGNMENT('Layer1',$,(#43),$);
-#47=IFCPRESENTATIONLAYERASSIGNMENT('Layer2',$,(#43),$);`);
+#47=IFCPRESENTATIONLAYERASSIGNMENT('Layer2',$,(#44),$);`);
     setMaterialColorInStore(ifc2x3.editor, ifc2x3.store, 40, '#abc');
     const reopened2x3 = (await open(ifc2x3.save())).store;
     const [newRep2x3] = appearance(reopened2x3, 40).definition[2] as number[];
-    const [newItem2x3] = reopened2x3.getEntity(newRep2x3)!.attributes[3] as number[];
-    expect(reopened2x3.getEntity(46)!.attributes[2]).toContain(newItem2x3);
-    expect(reopened2x3.getEntity(47)!.attributes[2]).toContain(newItem2x3);
+    const newItems2x3 = reopened2x3.getEntity(newRep2x3)!.attributes[3] as number[];
+    expect(newItems2x3).toHaveLength(2);
+    expect(reopened2x3.getEntity(46)!.attributes[2]).toEqual([newItems2x3[0]]);
+    expect(reopened2x3.getEntity(47)!.attributes[2]).toEqual([newItems2x3[1]]);
   });
 
   it.each(['IFC4', 'IFC4X3'] as const)('#13360 code review round 6 finding 2 atomically refuses a replaced %s item in multiple layers', async schema => {

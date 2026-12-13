@@ -4,7 +4,7 @@
 
 import { runUnusedLocals } from './unused-locals-run.mjs';
 import { join } from 'node:path';
-import { writeTestProgram, GENERATED_CONFIG } from '../typecheck-tests.mjs';
+import { writeTestProgram, GENERATED_CONFIG } from './typecheck-test-program.mjs';
 import { classifyTscOutput, untrustworthyExitReason } from './unused-locals-classify.mjs';
 
 /**

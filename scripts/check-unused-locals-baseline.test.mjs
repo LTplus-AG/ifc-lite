@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { writeTestProgram, GENERATED_CONFIG } from './typecheck-tests.mjs';
+import { writeTestProgram, GENERATED_CONFIG } from './lib/typecheck-test-program.mjs';
 import { classifyTscOutput } from './lib/unused-locals-classify.mjs';
 import { assertCompleteTscRun, tscRunDetails, runUnusedLocals } from './lib/unused-locals-run.mjs';
 import { isCI } from './lib/host-preconditions.mjs';

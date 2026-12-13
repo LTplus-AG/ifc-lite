@@ -609,6 +609,9 @@ importers:
       rhino3dm:
         specifier: 8.35.0
         version: 8.35.0
+      saxes:
+        specifier: ^5.0.1
+        version: 5.0.1
       svg2pdf.js:
         specifier: ^2.9.0
         version: 2.9.0(jspdf@4.2.1)

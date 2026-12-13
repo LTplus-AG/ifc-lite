@@ -148,7 +148,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'merges'), /merges more than 2,000 ranges/);
   });
 
-  it('rebuilds sheets and the workbook from parsed parts: no comment hides markup, no reference escapes the count', async () => {
+  it('rebuilds sheets and the workbook from parsed parts: no comment or stray tag hides markup, no reference escapes the count', async () => {
     const wb = new ExcelJS.Workbook();
     wb.addWorksheet('Requirements').addRow(['Entity', 'Property']);
     wb.addWorksheet('Other').addRow(['x']);
@@ -161,13 +161,19 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     };
     const sheet = 'xl/worksheets/sheet1.xml';
     const merge = (refs: string[]) => (xml: string) => xml.replace('</sheetData>', `</sheetData><mergeCells count="${refs.length}">${refs.map((r) => `<mergeCell ref="${r}"/>`).join('')}</mergeCells>`);
-    // A comment read as markup would let a sheet pass as a workbook, or a commented tag stand for the real one.
-    await assert.rejects(boundedXlsx(withPart(sheet, (x) => x.replace('<worksheet', '<!--<workbook>--><worksheet'))), /not a zip it can read/);
-    await assert.rejects(boundedXlsx(withPart('xl/workbook.xml', (x) => x.replace('<sheets>', '<!--<definedNames/>--><sheets>'))), /not a zip it can read/);
+    // Comments, instructions, a decoy merge list and stray tags in the cells carry nothing through.
+    const tricked = unzipSync(await boundedXlsx(withPart(sheet, (x) => x
+      .replace('<worksheet', '<!--<workbook>--><?x <workbook>?><worksheet')
+      .replace('<sheetData>', '<mergeCells count="0"/><sheetData><x/><cols><col min="1" max="100000000"/></cols><mergeCells count="1"><mergeCell ref="A1:B2"/></mergeCells>'))));
+    const cut = text(tricked[sheet]);
+    assert.ok(cut.startsWith('<worksheet') && cut.includes('<sheetData>'), cut.slice(0, 200));
+    assert.ok(!/<!--|<\?|<x>|<cols|<col |A1:B2/.test(cut), cut);
     // References exceljs reads as huge ranges but that are not plainly cells are refused, not counted as none.
-    for (const ref of ['A1:XFD1048576$', 'A1:A99999999', 'a1:b2', 'A1:B2:C3', '&#65;1:B2']) {
+    for (const ref of ['A1:XFD1048576$', 'A1:A99999999', 'a1:b2', 'A1:B2:C3', '']) {
       await assert.rejects(boundedXlsx(withPart(sheet, merge([ref]))), /which is not a cell range/, ref);
     }
+    // An entity is read as exceljs reads it: `&#65;1` is A1.
+    await assert.rejects(boundedXlsx(withPart(sheet, merge(['&#65;1:XFD1048576']))), /merges more than 2,000,000 cells/);
     // The merge budget spans sheets.
     const many = (from: number) => Array.from({ length: 1200 }, (_, i) => `A${from + i}:B${from + i}`);
     const both = { ...base, [sheet]: new TextEncoder().encode(merge(many(1))(text(base[sheet]))), 'xl/worksheets/sheet2.xml': new TextEncoder().encode(merge(many(1))(text(base['xl/worksheets/sheet2.xml']))) };
@@ -176,7 +182,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const named = withPart('xl/workbook.xml', (x) => x.replace('<sheets>', '<definedNames><definedName name="A">Requirements!$A$1:$XFD$1048576</definedName></definedNames><sheets>').replace('</sheets>', '</sheets><definedNames><definedName name="B">Other!$A:$XFD</definedName></definedNames>'));
     assert.ok(!text(unzipSync(await boundedXlsx(named))['xl/workbook.xml']).includes('definedName'));
     const spaced = unzipSync(await boundedXlsx(withPart(sheet, (x) => merge(["A1:B1"])(x).replace('</sheetData>', '</sheetData >').replace("ref=\"A1:B1\"", "ref='A1:B1'"))));
-    assert.match(text(spaced[sheet]), /<sheetData>.*Entity|<c [^>]*>.*<\/sheetData *>.*<mergeCell ref="A1:B1"\/>/s);
+    assert.match(text(spaced[sheet]), /<\/sheetData><mergeCells><mergeCell ref="A1:B1"><\/mergeCell><\/mergeCells><\/worksheet>$/);
     assert.equal((await xlsxTable(zipSync(base).slice().buffer, 'two sheets')).headers[0], 'Entity');
   });
 

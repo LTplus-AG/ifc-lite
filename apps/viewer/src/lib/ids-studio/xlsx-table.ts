@@ -60,61 +60,107 @@ const u32 = (b: Uint8Array, at: number): number => (u16(b, at) | (u16(b, at + 2)
 /** The parts exceljs reads that the table needs: no drawing, table, comment, theme or document property. */
 const KEPT = /^(_rels\/\.rels|xl\/workbook\.xml|xl\/_rels\/workbook\.xml\.rels|xl\/sharedStrings\.xml|xl\/styles\.xml|xl\/worksheets\/sheet\d+\.xml)$/;
 
-/** The element `<tag>` of `xml`, whole (`<x:sheetData>…</x:sheetData>`, `<sheetData/>`), or '' if it has none. */
-function element(xml: string, tag: string): string {
-  // With no comment or CDATA (`slimmed` refuses them) and no `<` in an attribute, a `<` starts markup.
-  const open = new RegExp(`<${tag}(?=[\\s/>])[^<]*>`).exec(xml);
-  if (!open) return '';
-  if (open[0].endsWith('/>')) return open[0];
-  const close = new RegExp(`</${tag}\\s*>`).exec(xml.slice(open.index));
-  if (!close) throw broken();
-  return xml.slice(open.index, open.index + close.index + close[0].length);
-}
-
 /** Merged ranges and the cells they cover, counted over all sheets. */
 interface Merges { ranges: number; cells: number }
 
+/** An element kept: the elements kept under it and the attributes it keeps, by local name; whether it keeps its text. */
+interface Kept { kids?: string[]; attrs?: string[]; text?: boolean }
+
 /**
- * A worksheet or workbook part rebuilt from what the table reads: a sheet's cells and merges, a workbook's
- * date system and sheet list. exceljs expands every other range it reads (columns, validations, defined names).
+ * What exceljs reads that the table needs, from the root down. exceljs expands every other range it reads
+ * (columns, validations, defined names, hyperlinks), so nothing else reaches it.
  */
-function slimmed(xml: string, merges: Merges): string {
-  // No spreadsheet writer puts these in a part; each could hide markup from the searches below.
-  if (/<!/.test(xml)) throw broken();
-  const root = /<((?:[\w.-]+:)?)(worksheet|workbook)(?=[\s/>])[^<]*>/.exec(xml);
-  if (!root) throw broken();
-  const [open, p, kind] = root;
-  if (open.endsWith('/>')) return open;
-  if (kind === 'workbook') return `${open}${element(xml, `${p}workbookPr`)}${element(xml, `${p}sheets`)}</${p}workbook>`;
-  // The merges are written anew from the references read, so exceljs fills only what was counted.
-  const refs = [...element(xml, `${p}mergeCells`).matchAll(/<(?:[\w.-]+:)?mergeCell(?=[\s/>])[^<]*?\sref\s*=\s*(["'])(.*?)\1/g)].map((m) => m[2]);
-  for (const ref of refs) merges.cells += mergedCells(ref);
-  merges.ranges += refs.length;
-  if (merges.ranges > MAX_XLSX_MERGES) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGES.toLocaleString('en')} ranges`);
-  if (merges.cells > MAX_XLSX_CELLS) throw new Error(`the workbook merges more than ${MAX_XLSX_CELLS.toLocaleString('en')} cells`);
-  const written = refs.length ? `<${p}mergeCells count="${refs.length}">${refs.map((r) => `<${p}mergeCell ref="${r}"/>`).join('')}</${p}mergeCells>` : '';
-  return `${open}${element(xml, `${p}sheetData`)}${written}</${p}worksheet>`;
+const TREES: Record<'worksheet' | 'workbook', Record<string, Kept>> = {
+  worksheet: {
+    worksheet: { kids: ['sheetData', 'mergeCells'] },
+    sheetData: { kids: ['row'] },
+    row: { kids: ['c'], attrs: ['r'] },
+    c: { kids: ['f', 'v', 'is'], attrs: ['r', 's', 't'] },
+    f: { attrs: ['t', 'ref', 'si'], text: true },
+    v: { text: true },
+    is: { kids: ['t', 'r'] },
+    r: { kids: ['t'] },
+    t: { attrs: ['space'], text: true },
+    mergeCells: { kids: ['mergeCell'] },
+    mergeCell: { attrs: ['ref'] },
+  },
+  workbook: {
+    workbook: { kids: ['workbookPr', 'sheets'] },
+    workbookPr: { attrs: ['date1904'] },
+    sheets: { kids: ['sheet'] },
+    sheet: { attrs: ['name', 'sheetId', 'state', 'id'] },
+  },
+};
+
+const local = (name: string): string => name.slice(name.indexOf(':') + 1);
+const escaped = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/**
+ * A worksheet or workbook part parsed with the parser exceljs uses and written again with only the elements and
+ * attributes of its tree, so comments, entities or stray tags cannot carry anything else through. Merges are
+ * counted as they are read.
+ */
+function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: keyof typeof TREES, merges: Merges): string {
+  const tree = TREES[kind];
+  const out: string[] = [];
+  // The local name of each open element kept, or null under one dropped.
+  const open: (string | null)[] = [];
+  const parser = new Parser();
+  // A limit a handler throws passes through as it is; the parser's own errors mean a broken part.
+  let limit: unknown;
+  const counted = (ref: string): void => {
+    try {
+      merges.cells += mergedCells(ref);
+      if (++merges.ranges > MAX_XLSX_MERGES) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGES.toLocaleString('en')} ranges`);
+      if (merges.cells > MAX_XLSX_CELLS) throw new Error(`the workbook merges more than ${MAX_XLSX_CELLS.toLocaleString('en')} cells`);
+    } catch (error) {
+      throw (limit = error);
+    }
+  };
+  parser.on('opentag', (node) => {
+    const parent = open.at(-1);
+    const name = local(node.name);
+    const keep = parent === undefined ? name === kind : !!parent && !!tree[parent].kids?.includes(name);
+    open.push(keep ? name : null);
+    if (!keep) return;
+    if (name === 'mergeCell') counted(String(node.attributes.ref ?? ''));
+    // The root keeps its namespace declarations, which prefixed names (`r:id`) need.
+    const attrs = Object.entries(node.attributes as Record<string, string>).filter(([k]) =>
+      parent === undefined ? k === 'xmlns' || k.startsWith('xmlns:') : !!tree[name].attrs?.includes(local(k)));
+    out.push(`<${node.name}${attrs.map(([k, v]) => ` ${k}="${escaped(v)}"`).join('')}>`);
+  });
+  const text = (t: string): void => {
+    const at = open.at(-1);
+    if (at && tree[at].text) out.push(escaped(t));
+  };
+  parser.on('text', text);
+  parser.on('cdata', text);
+  parser.on('closetag', (node) => {
+    if (open.pop()) out.push(`</${node.name}>`);
+  });
+  try {
+    parser.write(xml).close();
+  } catch (cause) {
+    throw cause === limit ? cause : broken(cause);
+  }
+  if (out.length === 0) throw broken();
+  return out.join('');
 }
 
 /**
  * The zip's parts, inflated from the central directory (the table JSZip, and so exceljs, reads) with a
  * running byte budget, re-zipped without compression. exceljs reads only that copy, so it sees nothing
  * this did not count: no local header or overlapping entry can hide bytes from the budget. Only the parts
- * the table needs are kept, cut to the cells and merges (`slimmed`).
+ * the table needs are kept, sheets and the workbook rebuilt from what the table reads (`rebuilt`).
  */
 export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
-  const { Inflate, zipSync } = await import('fflate');
-  // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes. The one whose comment ends
-  // the file (a comment may itself hold the signature), else the last whose comment fits (bytes may follow it).
+  const [{ Inflate, zipSync }, { SaxesParser }] = await Promise.all([import('fflate'), import('saxes')]);
+  // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes, the last whose directory ends
+  // where it starts. A comment may hold the signature, and bytes may follow the record.
   let eocd = -1;
-  let fits = -1;
-  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff); at--) {
-    const end = at + 22 + u16(bytes, at + 20);
-    if (u32(bytes, at) !== 0x06054b50 || end > bytes.length) continue;
-    if (end === bytes.length) { eocd = at; break; }
-    if (fits < 0) fits = at;
+  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff) && eocd < 0; at--) {
+    if (u32(bytes, at) === 0x06054b50 && u32(bytes, at + 16) + u32(bytes, at + 12) === at) eocd = at;
   }
-  if (eocd < 0) eocd = fits;
   if (eocd < 0) throw broken();
   const count = u16(bytes, eocd + 10);
   // Zip64 (a count, size or offset of all ones) is never needed under the 1 MB import cap.
@@ -149,7 +195,8 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     // exceljs strips a leading `/`. Only `KEPT` names reach zipSync, so no `__proto__` part can.
     const kept = name.replace(/^\//, '');
     if (!KEPT.test(kept)) continue;
-    parts[kept] = kept === 'xl/workbook.xml' || kept.startsWith('xl/worksheets/') ? new TextEncoder().encode(slimmed(decoder.decode(out), merges)) : out;
+    const kind = kept === 'xl/workbook.xml' ? 'workbook' : kept.startsWith('xl/worksheets/') ? 'worksheet' : undefined;
+    parts[kept] = kind ? new TextEncoder().encode(rebuilt(SaxesParser, decoder.decode(out), kind, merges)) : out;
   }
   return zipSync(parts, { level: 0 });
 }

@@ -601,3 +601,15 @@ it('undo removes a null addition to an existing set (#13362)', () => {
   undoProperty(view);
   expect(view.propertyPathStatus(1, member('A', 'Extra'))).toBe('missing-property');
 });
+
+it('replays updates to a replacement after deleting a skipped move destination (#13362)', () => {
+  const view = singleMember();
+  view.renameProperty([1], member('A', 'X'), member('B', 'Y'));
+  view.deletePropertySet(1, 'B');
+  view.createPropertySet(1, 'B', [{ name: 'Y', value: 'replacement' }]);
+  view.setProperty(1, 'B', 'Y', 'final');
+  const replay = new MutablePropertyView(null, 'model');
+  replay.importMutations(view.exportMutations());
+  expect(replay.getPropertyValue(1, 'B', 'Y')).toBe('final');
+  expect(replay.getMutations().map(m => m.type)).toEqual(['DELETE_PROPERTY_SET', 'CREATE_PROPERTY_SET', 'UPDATE_PROPERTY']);
+});

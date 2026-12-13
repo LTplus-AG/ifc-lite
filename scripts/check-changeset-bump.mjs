@@ -32,34 +32,9 @@
  * wins, because AGENTS.md is what #3175 cited when it derived each of the
  * twelve corrections. This gate encodes AGENTS.md and nothing else.
  *
- * WHAT IT COMPARES, AND WHY NOT THE OBVIOUS THING
- *
- * The obvious reading of "compare the current surface against the recorded
- * baseline in scripts/api-surface.json" produces a gate that CANNOT FAIL.
- * `scripts/check-api-surface.mjs` extracts the live surface from the built
- * d.ts files and exits 1 unless it deep-equals the committed snapshot (see its
- * final `if (dirty)`), and CI runs it in the node-tests job. So on any tree
- * green enough to reach this gate, "current surface" and "the snapshot" are
- * THE SAME OBJECT, and diffing them is a measurement with a fixed point at
- * zero. Reusing that script's `extractSurface` would also drag in a full
- * `pnpm build`, since it reads each package's built `dist` declarations.
- *
- * So the two sides here are both snapshots, separated in TIME:
- *
- *   baseline = scripts/api-surface.json at the last `chore: version packages`
- *              commit — the release commit that DRAINED .changeset/ (the
- *              message is pinned in .github/workflows/release.yml:267).
- *   current  = scripts/api-surface.json in the working tree.
- *
- * That anchor is chosen because it makes the two populations line up exactly:
- * every changeset now sitting in .changeset/ was written after it, and every
- * byte of surface drift since it is unreleased. Anchoring on the merge base
- * with main instead would only ever see the CURRENT PR's own removal, which is
- * the wrong window for the #3175 failure — that was a BATCH of 90 pending
- * changesets accumulated from dozens of merged PRs, and the release was the
- * first moment anything looked at them together. Anchored at the release, this
- * gate is equally useful on a PR (your removal is in the accumulated drift) and
- * at release time (so is everyone else's).
+ * WHAT IT COMPARES: two snapshots separated in time, the one at the last
+ * release commit and the working tree's. lib/changeset-bump-baseline.mjs
+ * explains why, with the code that reads them.
  *
  * THE TEETH — three failure classes, three DIFFERENT remedies. They are spelled
  * out separately on purpose: this repo has a recorded lesson that a gate whose
@@ -157,19 +132,21 @@
  */
 
 import { readFileSync, readdirSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import parseChangeset from '@changesets/parse';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { existsOrThrow } from './lib/exists-or-throw.mjs';
 import { surfaceShrink } from './lib/changeset-bump-surface.mjs';
+import {
+  readSnapshotAtRef,
+  readSnapshotFile,
+  releaseAnchor,
+  RELEASE_SUBJECT,
+} from './lib/changeset-bump-baseline.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(SCRIPTS_DIR, '..');
-
-/** Commit subject the changesets action writes (.github/workflows/release.yml:267). */
-const RELEASE_SUBJECT = '^chore: version packages';
 
 /** AGENTS.md:68 admits exactly these three; `none` is a Changesets level too. */
 const RANK = { none: 0, patch: 1, minor: 2, major: 3 };
@@ -201,71 +178,6 @@ function refuse(what, why, remedy) {
       '   and stays quiet is indistinguishable from one that found nothing wrong.',
   );
   process.exit(1);
-}
-
-/**
- * The last release commit reachable from HEAD.
- *
- * Matched on BOTH the pinned subject and a touch of `.changeset/`, because
- * neither alone is safe: `git log --grep` is line-oriented over the whole
- * message, so a PR body quoting the release title matches it, and plenty of
- * ordinary commits delete a changeset (dc1c71632 removed one to unbreak the
- * Release workflow). The conjunction is what makes this an anchor.
- */
-function releaseAnchor() {
-  const res = spawnSync(
-    'git',
-    [
-      '-C',
-      ROOT,
-      'log',
-      '-1',
-      '--extended-regexp',
-      `--grep=${RELEASE_SUBJECT}`,
-      '--format=%H',
-      'HEAD',
-      '--',
-      '.changeset',
-    ],
-    { encoding: 'utf8' },
-  );
-  if (res.status !== 0) return { error: (res.stderr || '').trim() || `git exited ${res.status}` };
-  const sha = res.stdout.trim();
-  if (sha) return { sha };
-  // Empty output with a ZERO exit is the dangerous one, and it is the case CI
-  // hits by default: `actions/checkout` clones at fetch-depth 1, so HEAD has no
-  // ancestors, `git log --grep` succeeds and matches nothing, and "no anchor"
-  // is indistinguishable from "no drift" unless something asks. Ask.
-  const shallow = spawnSync('git', ['-C', ROOT, 'rev-parse', '--is-shallow-repository'], {
-    encoding: 'utf8',
-  });
-  return {
-    error: 'no commit in HEAD history matches the release anchor',
-    shallow: shallow.status === 0 && shallow.stdout.trim() === 'true',
-  };
-}
-
-function readSnapshotAtRef(ref) {
-  const res = spawnSync('git', ['-C', ROOT, 'show', `${ref}:scripts/api-surface.json`], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (res.status !== 0) {
-    return { error: (res.stderr || '').trim() || `git show exited ${res.status}` };
-  }
-  try {
-    return { snapshot: JSON.parse(res.stdout) };
-  } catch (err) {
-    return { error: `${ref}:scripts/api-surface.json is not valid JSON: ${err.message}` };
-  }
-}
-
-function readSnapshotFile(path) {
-  try {
-    return { snapshot: JSON.parse(readFileSync(path, 'utf8')) };
-  } catch (err) {
-    return { error: `${path}: ${err.message}` };
-  }
 }
 
 /**
@@ -405,7 +317,7 @@ if (baselineFile) {
 } else {
   let ref = baselineRef;
   if (!ref) {
-    const anchor = releaseAnchor();
+    const anchor = releaseAnchor(ROOT);
     if (anchor.error) {
       refuse(
         'no release anchor found in history',
@@ -424,7 +336,7 @@ if (baselineFile) {
     ref = anchor.sha;
     baselineIsDerivedAnchor = true;
   }
-  baselineRead = readSnapshotAtRef(ref);
+  baselineRead = readSnapshotAtRef(ROOT, ref);
   baselineLabel = `${ref.slice(0, 9)}:scripts/api-surface.json`;
 }
 if (baselineRead.error) {

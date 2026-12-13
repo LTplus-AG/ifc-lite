@@ -104,7 +104,7 @@ export function readCurrentEntityQuantities(
 }
 
 /** Native quantities and their nested members share one unit cache and read budget (#7379). */
-function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: MetadataReadView) {
+function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: MetadataReadView, budget: 'shared' | 'per-set' = 'shared') {
     const readEntity: QuantityEntityReader = id => {
         const record = effectiveMetadataRecord(store, id, view);
         return record ? { ...record, expressId: id } : null;
@@ -144,7 +144,10 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
     };
     return {
         readEntity, resolveUnit,
-        memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => refIds(refs, MAX_MEMBERS), refuseSet),
+        memberRefs: (refs: unknown, refuseSet?: () => void) => {
+            if (budget === 'per-set') members = 0;
+            return charge(refs, () => refIds(refs, MAX_MEMBERS), refuseSet);
+        },
         childRefs: (refs: unknown[]) => charge(refs, () => nativeChildRefs(store, view, refs, MAX_MEMBERS)),
     };
 }
@@ -158,9 +161,9 @@ export function readOccurrenceQuantities(
     }
     const extractor = new EntityExtractor(store.source);
     const native = view ? nativeReaders(store, extractor, view) : undefined;
-    // Deleted candidates are optional. Bound them together, independently
-    // of the live sets, including their unit dependency reads.
-    const sources = view && unitSources?.size ? nativeReaders(store, extractor, view) : undefined;
+    // Each deleted candidate can supply the replacement independently. They
+    // share a unit cache and dependency limit, separate from the live sets.
+    const sources = view && unitSources?.size ? nativeReaders(store, extractor, view, 'per-set') : undefined;
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;
@@ -175,7 +178,6 @@ export function readOccurrenceQuantities(
         const visit = removed ? undefined : onComplex;
         const attributes = [...record.attributes];
         const reader = removed ? sources : native;
-        if (removed && Array.isArray(attributes[5]) && attributes[5].length > MAX_MEMBERS) continue;
         try {
             if (reader) attributes[5] = reader.memberRefs(attributes[5], removed ? undefined : refuseSet);
             const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,

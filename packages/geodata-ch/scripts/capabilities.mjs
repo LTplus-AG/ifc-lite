@@ -69,8 +69,8 @@ export function capabilitiesLayers(xml, type) {
 
 /**
  * What a map layer descriptor's service gets wrong against the layer `found` in its capabilities
- * document, as messages; empty when it matches. A WMS URL must be the GetMap online resource or a
- * path prefix of it ending in `/`: geo.admin.ch answers with a language path (`/de/?`, 2026-12-13).
+ * document, as messages; empty when it matches. A WMS URL must be the GetMap online resource, or
+ * that resource without its language path: geo.admin.ch answers with `/de/?` (2026-12-13).
  */
 export function serviceProblems(id, s, found) {
   if (found === undefined) return [`${s.type} ${id}: not in capabilities`];
@@ -87,7 +87,10 @@ export function serviceProblems(id, s, found) {
     const missing = s.crs.filter((c) => !found.crs.has(c));
     if (missing.length > 0) problems.push(`${id}: WMS lacks ${missing.join(', ')}`);
     const url = found.getMapUrl;
-    if (!(url === s.url || (s.url.endsWith('/') && url?.startsWith(s.url)))) problems.push(`${id}: WMS URL ${s.url} is not the GetMap online resource ${url}`);
+    if (url === null) problems.push(`${id}: the document gives no GetMap HTTP GET online resource`);
+    else if (url !== s.url && !(s.url.endsWith('/') && url.startsWith(s.url) && /^[a-z]{2}\/\?$/.test(url.slice(s.url.length)))) {
+      problems.push(`${id}: WMS URL ${s.url} is not the GetMap online resource ${url}`);
+    }
   }
   return problems;
 }

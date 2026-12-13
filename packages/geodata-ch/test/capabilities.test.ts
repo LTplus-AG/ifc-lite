@@ -134,6 +134,11 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
     for (const url of ['https://other.example/', 'https://post.example/', 'https://w.example/d']) {
       expect(serviceProblems('a', { ...wms, url }, found)).toEqual([`a: WMS URL ${url} is not the GetMap online resource https://w.example/de/?`]);
     }
+    // A resource deeper than a language segment, or with a query of its own, is not the descriptor's.
+    const moved = capabilitiesLayers(wmsDoc.replace('https://w.example/de/?', 'https://w.example/v2/ows?map=x&'), 'WMS').get('a');
+    expect(serviceProblems('a', wms, moved)).toEqual(['a: WMS URL https://w.example/ is not the GetMap online resource https://w.example/v2/ows?map=x&']);
+    const noGet = capabilitiesLayers(wmsDoc.replace(/<Get>.*<\/Get>/, ''), 'WMS').get('a');
+    expect(serviceProblems('a', wms, noGet)).toEqual(['a: the document gives no GetMap HTTP GET online resource']);
     expect(serviceProblems('b', wms, undefined)).toEqual(['WMS b: not in capabilities']);
   });
 

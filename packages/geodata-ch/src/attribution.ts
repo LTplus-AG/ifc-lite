@@ -110,7 +110,7 @@ export const DATASETS = {
     ...OPENDATA_OPEN,
     restrictions: [
       FSDI_FAIR_USE,
-      // Both statements are from the MeteoSwiss geocat records' abstract (57bfd8dd-5385-4bab-956d-3757d53027f5, read 2026-12-13).
+      // Both statements are from the MeteoSwiss geocat record's abstract (57bfd8dd-5385-4bab-956d-3757d53027f5, read 2026-12-13).
       'The map of hail zones in Annex G1 of SIA 261/1 (2020) remains valid; MeteoSwiss notes the hail chapter of SIA 261/1 is being revised (2026)',
     ],
     termsVerifiedOn: VERIFIED_HAIL_FLOOD,

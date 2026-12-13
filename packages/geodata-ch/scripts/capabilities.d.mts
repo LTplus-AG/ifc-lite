@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 export interface CapabilitiesLayer {
-  formats: Set<string>;
+  /** WMTS: the layer's own formats. WMS: the document's GetMap formats, shared by every layer. */
+  formats: ReadonlySet<string>;
   /** Each linked tile matrix set with the CRSs it supports. */
   tileMatrixSets: Map<string, Set<string>>;
   /** Each tile URL template, with `{Time}` set to the layer's default when it has one, and the format it serves. */

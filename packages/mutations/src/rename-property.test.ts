@@ -412,3 +412,24 @@ describe('colliding property paths', () => {
     expect(view.setProperty(1, 'A:B', 'C', 'new').propertyRename).toBeUndefined();
   });
 });
+
+it('preserves set identity when reusing a vacated native name (#13362 I)', () => {
+  const view = fixture();
+  view.renameProperty([2], member('Other', 'Width'), member('Moved', 'Width'));
+  const before = snapshot(view);
+  view.renameProperty([2], set('Common'), set('Other'));
+  expect(view.getForEntity(2).find(s => s.name === 'Other')).toMatchObject({
+    renamedFrom: 'Common', properties: [{ name: 'Width', value: 35 }, { name: 'Unset' }],
+  });
+  undo(view);
+  expect(snapshot(view)).toEqual(before);
+});
+
+it('keeps a base set vacated when its last visible member was added in session (#13362 M)', () => {
+  const view = fixture();
+  view.deleteProperty(2, 'Other', 'Width');
+  view.setProperty(2, 'Other', 'Added', 'moved');
+  view.renameProperty([2], member('Other', 'Added'), member('Moved', 'Added'));
+  expect(view.propertyPathStatus(2, set('Other'))).toBe('missing-property-set');
+  expect(view.getPropertyValue(2, 'Moved', 'Added')).toBe('moved');
+});

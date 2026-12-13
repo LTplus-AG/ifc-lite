@@ -81,6 +81,8 @@ export function renamePropertyOverlay(
     const origins = new Map(source.properties.map(p => [p.name, origin(p)]));
     if (origins.size !== source.properties.length) throw new Error(`Duplicate property names in "${source.name}" on #${id}`);
     deletePropertySetOverlay(ctx, id, source.name).renamedPath = renamedPath;
+    // A vacated base row would otherwise shadow the replacement's identity.
+    if (base.some(set => set.name === to.psetName)) ctx.deletedPsets.add(`${id}:${to.psetName}`);
     createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
       name: source.renamedFrom ?? baseSet?.name, origins,
     }).renamedPath = renamedPath;

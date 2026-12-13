@@ -699,6 +699,14 @@ ${quantities('#22,#23')}`);
         }
     });
 
+    it('#13363 Z3 reads a changed missing value without a mutation lookup', async () => {
+        const store = await valueless(occurrenceModel);
+        const view = viewWithQuantities(store);
+        view.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 9, QuantityType.Volume);
+        Object.defineProperty(view, 'getQuantityMutation', { value: undefined });
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(9);
+    });
+
     it('#13363 X1 keeps a valueless occurrence NetVolume editable without measuring it as zero', async () => {
         const store = await valueless(occurrenceModel);
         expect(store.getQuantities(10)).toMatchObject([{ globalId: 'qt', quantities: [{ name: 'NetVolume', value: 0 }] }]);

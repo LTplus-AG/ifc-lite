@@ -87,7 +87,13 @@ export function readCurrentEntityQuantities(
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
             const original = (native ?? (q.unit !== undefined ? source : undefined))?.quantities.find(candidate => candidate.name === q.name);
             if (original) {
-                if (missingMeasurements.has(original) && !view.getQuantityMutation?.(entityId, set.name, q.name)) return [original];
+                if (missingMeasurements.has(original)) {
+                    // Without mutation history, an unchanged placeholder cannot prove a measured zero.
+                    const edited = view.getQuantityMutation
+                        ? view.getQuantityMutation(entityId, set.name, q.name)
+                        : q.value !== original.value;
+                    if (!edited) return [original];
+                }
                 if (original.type === q.type && original.explicitUnit === q.unit) return [applyQuantityEdit(original, q, view, entityId, set.name)];
             } else if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];
             refused = true;

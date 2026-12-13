@@ -184,7 +184,7 @@ test('injectScheduleIntoStep references the existing IfcOwnerHistory', () => {
 test('injectScheduleIntoStep reads commented record heads (#13370)', () => {
   const commented = SAMPLE_STEP
     .replace('#10=IFCOWNERHISTORY(', '#10 /* owner */=IFCOWNERHISTORY(')
-    .replace('#12=IFCWALL(', '#12=/* max */IFCWALL(');
+    .replace('#12=IFCWALL(', '#12 /* max */=IFCWALL(');
   const out = injectScheduleIntoStep(commented, makeGeneratedSchedule(), STUB_STORE);
   const ws = out.match(/(?<=\n)#(\d+)=IFCWORKSCHEDULE\('[^']+',#10/);
   assert.ok(ws);

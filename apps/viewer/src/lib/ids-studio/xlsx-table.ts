@@ -11,7 +11,7 @@
 import { sheetTableFromGrid, type SheetTable } from '@ifc-lite/ids-authoring';
 
 /** Bytes the zip may inflate to, summed over its entries. */
-export const MAX_XLSX_INFLATED = 16 * 1024 * 1024;
+export const MAX_XLSX_INFLATED = 32 * 1024 * 1024;
 const MAX_XLSX_ENTRIES = 1000;
 /** Cells the table may hold, counting the blanks before each row's last cell. */
 export const MAX_XLSX_CELLS = 2_000_000;

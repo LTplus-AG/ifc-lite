@@ -35,8 +35,10 @@ function typeBase(dataType: string, gate: GateContext | undefined, versions: rea
   if (tabled) return tabled;
   const word = WORD_BASE.get(dataType);
   if (word) return word;
-  const mapped = ifcMeasureToXsdTypes(dataType, versions[0]);
-  return mapped.length === 1 ? mapped[0] : undefined;
+  // `IfcTimeStamp` reads differently per version: a base only when every version gives the same one.
+  const mapped = new Set(versions.map((v) => ifcMeasureToXsdTypes(dataType, v)).map((t) => (t.length === 1 ? t[0] : '')));
+  const [only] = mapped;
+  return mapped.size === 1 && only ? only : undefined;
 }
 
 /** An IFC type name as IDS writes it: letters only after `IFC`. */
@@ -99,7 +101,11 @@ function statedOptionality(r: Row, marks: MarkReading, ref: string, notes: Impor
   return read ?? 'required';
 }
 
-function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[]): ImportFacet | undefined {
+/** What a requirement's rows say once, whatever cardinalities they split into. */
+interface GroupFacts { raw: string; named?: string; base?: string; uri: string; instructions: string }
+
+/** The checks and data type of a requirement; undefined, with a note, when it cannot be written. */
+function groupFacts(g: RequirementGroup, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[]): GroupFacts | undefined {
   const first = (f: SheetField, skip: (v: string) => boolean = () => false): string => g.rows.map((r) => r.cell(f)).find((v) => v !== '' && !skip(v)) ?? '';
   if (g.facet === 'property' && (!g.pset || !g.name)) {
     notes.push({ ref, message: 'a property needs a property set and a name; left out' });
@@ -121,18 +127,29 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   let named: string | undefined;
   let base: string | undefined;
   if (g.facet === 'property') {
-    const types = [...new Set(g.rows.map((r) => r.cell('dataType')).filter((v) => v !== '' && !isPlaceholder(v)))];
-    if (types.length > 1) notes.push({ ref, message: `data type "${types[1]}" differs from "${types[0]}"; the first is kept` });
-    const written = types[0] ? dataTypeName(types[0], gate, versions) : undefined;
-    if (written && !IFC_TYPE_NAME.test(written)) notes.push({ ref, message: `data type "${types[0]}" is not an IFC type name; ignored` });
-    else if (written) [raw, named] = [types[0], written];
+    // Spellings of one type (`Label`, `IfcLabel`) are one type.
+    const types = new Map<string, string>();
+    for (const cell of g.rows.map((r) => r.cell('dataType')).filter((v) => v !== '' && !isPlaceholder(v))) {
+      const name = dataTypeName(cell, gate, versions);
+      if (!types.has(name)) types.set(name, cell);
+    }
+    const [[written, cell] = [undefined, ''], second] = [...types];
+    if (second) notes.push({ ref, message: `data type "${second[1]}" differs from "${cell}"; the first is kept` });
+    if (written && !IFC_TYPE_NAME.test(written)) notes.push({ ref, message: `data type "${cell}" is not an IFC type name; ignored` });
+    else if (written) [raw, named] = [cell, written];
     named ??= gate ? standardDataType(g.pset, g.name, gate, versions) : undefined;
     base = named ? typeBase(named, gate, versions) : undefined;
   }
-  const prohibited = optionality === 'prohibited';
   const writtenUri = first('uri', isPlaceholder);
   const uri = writtenUri && isUri(writtenUri) ? writtenUri : '';
   if (writtenUri && !uri) notes.push({ ref, message: `"${writtenUri}" is not a URI; dropped` });
+  return { raw, named, base, uri, instructions: first('instructions') };
+}
+
+/** One requirement from rows of one cardinality; undefined, with a note, when its values cannot be written. */
+function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, facts: GroupFacts, ref: string, notes: ImportNote[]): ImportFacet | undefined {
+  const { raw, named, base, uri, instructions } = facts;
+  const prohibited = optionality === 'prohibited';
   // A cell may list several values, one per line or separated by semicolons; a mark `isNoValue` reads is no value.
   const listed = g.rows.map((r) => r.cell('value').split(/[;\n]/).map((v) => v.trim()).filter((v) => v !== ''));
   // One mention per mark, in its first spelling.
@@ -166,7 +183,6 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   } else {
     draft = { type: 'material', ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   }
-  const instructions = first('instructions');
   return { draft, ref, optionality, ...(instructions ? { instructions } : {}) };
 }
 
@@ -252,7 +268,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     let pset = cell('propertySet');
     let name = cell('property');
     // Only a property names its set as `Set.Name`: `Concrete.C30` on a material row stays one name.
-    const split = pset || (rawFacet && rawFacet !== 'property') ? undefined : splitPsetName(name);
+    const split = pset || (rawFacet !== 'property' && (FACETS as readonly string[]).includes(rawFacet)) ? undefined : splitPsetName(name);
     if (split) [pset, name] = [split[0].trim(), split[1].trim()];
     const facet: SheetFacet = (FACETS as readonly string[]).includes(rawFacet)
       ? (rawFacet as SheetFacet)
@@ -278,9 +294,9 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     blank: (seen.tick || seen.unticked || seen.cross) && !seen.word ? 'optional' : 'required',
   };
   if (seen.tick && firstCross !== undefined) notes.push({ ref: at(firstCross), message: 'crosses next to ticks read as optional' });
-  const titleNote = table.name ? notXmlAt(table.name) : undefined;
-  if (titleNote) return { errors: [{ ...titleNote, ref: 'sheet name' }] };
-  const plan: ImportPlan = { info: table.name ? { title: table.name } : {}, specs: [], notes };
+  // A name XML cannot carry is no title; the import then names the document as it would an untitled one.
+  const title = table.name && !notXmlAt(table.name) ? table.name : undefined;
+  const plan: ImportPlan = { info: title ? { title } : {}, specs: [], notes };
   for (const s of specs.values()) {
     const requirements: ImportFacet[] = [];
     const versions = s.head.version ? [s.head.version] : DEFAULT_VERSIONS;
@@ -291,19 +307,23 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     }
     let asked = 0;
     for (const g of s.groups.values()) {
-      // Rows of one requirement with different cardinalities stay apart: merged, a prohibited value would be allowed.
       // A blank cell takes the cardinality another row of the requirement states, else what blanks mean here.
       const stated = g.rows.map((r) => statedOptionality(r, marks, at(r.n), notes));
       const fallback = stated.find((o) => o !== undefined) ?? marks.blank;
-      const parts = new Map<RequirementOptionality, Row[]>();
-      g.rows.forEach((r, i) => {
-        const o = stated[i] ?? fallback;
-        parts.set(o, [...(parts.get(o) ?? []), r]);
-      });
-      if (parts.size > 1) notes.push({ ref: at(g.rows[0].n), message: `rows of one requirement differ in cardinality; one requirement each (${[...parts.keys()].join(', ')})` });
-      for (const [optionality, rows] of parts) {
+      const read = stated.map((o) => o ?? fallback);
+      // Prohibited rows stay apart: merged, their values would be allowed. Required and optional rows merge
+      // as required: apart, an optional facet with other values would fail every element the required one passes.
+      const banned = g.rows.filter((_, i) => read[i] === 'prohibited');
+      const allowed = g.rows.filter((_, i) => read[i] !== 'prohibited');
+      const allowedAs: RequirementOptionality = read.includes('required') ? 'required' : 'optional';
+      const ref = at(g.rows[0].n);
+      if (read.includes('required') && read.includes('optional')) notes.push({ ref, message: 'rows of one requirement say required and optional; read as required' });
+      if (banned.length > 0 && allowed.length > 0) notes.push({ ref, message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' });
+      const facts = groupFacts(g, versions, options.gate, ref, notes);
+      const parts: [RequirementOptionality, Row[]][] = [[allowedAs, allowed], ['prohibited', banned]];
+      for (const [optionality, rows] of parts.filter(([, rows]) => rows.length > 0)) {
         asked++;
-        const r = requirementOf({ ...g, rows }, optionality, versions, options.gate, at(rows[0].n), notes);
+        const r = facts && requirementOf({ ...g, rows }, optionality, facts, at(rows[0].n), notes);
         if (r) requirements.push(r);
       }
     }

@@ -18,9 +18,9 @@ async function bytesOf(wb: ExcelJS.Workbook): Promise<ArrayBuffer> {
 
 describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
   it('refuses an xlsx that unpacks past the limit before exceljs reads it', async () => {
-    const bomb = zipSync({ '[Content_Types].xml': new Uint8Array(1), 'xl/junk.xml': new Uint8Array(20 * 1024 * 1024) });
+    const bomb = zipSync({ '[Content_Types].xml': new Uint8Array(1), 'xl/junk.xml': new Uint8Array(40 * 1024 * 1024) });
     assert.ok(bomb.length < 1024 * 1024);
-    await assert.rejects(xlsxTable(bomb.slice().buffer, 'bomb'), /unpacks to more than 16 MB/);
+    await assert.rejects(xlsxTable(bomb.slice().buffer, 'bomb'), /unpacks to more than 32 MB/);
     const opened = await importStudioFile(new File([bomb.slice()], 'bomb.xlsx'));
     assert.equal(opened.ok, false);
   });

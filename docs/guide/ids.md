@@ -37,12 +37,12 @@ IDS Studio also opens two formats that are not IDS:
   a name shared by several entities or predefined types gives one
   specification each. A
   specification takes the first IFC version its rows give, IFC4 when none.
-  Rows that name the same requirement merge, unless their cardinalities
-  differ, and their values decide its constraint (one value, a range, a list
+  Rows that name the same requirement merge (prohibited rows apart from the
+  others, required and optional ones as required), and their values decide its constraint (one value, a range, a list
   or a pattern), read under the data type. List several values in one cell
   with `;` or a line break; a comma stays part of the value, since numbers
   may use a decimal comma. A title or legend above the header row is skipped.
-  An `.xlsx` that unpacks to more than 16 MB, or holds more than two million
+  An `.xlsx` that unpacks to more than 32 MB, or holds more than two million
   cells, is refused.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.

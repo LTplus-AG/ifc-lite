@@ -75,7 +75,7 @@ describe('sheet values under their data type (#13369 PR2)', () => {
 });
 
 describe('sheet rows that must not merge or pass as written (#13369 PR2)', () => {
-  it('keeps rows of different cardinalities apart, and notes a differing data type', () => {
+  it('keeps prohibited rows apart, merges required and optional as required, and notes a differing data type', () => {
     const out = imported({
       headers: ['Entity', 'Facet', 'Property', 'DataType', 'Value', 'Required'],
       rows: [
@@ -83,17 +83,23 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
         ['IfcWall', 'material', '', '', 'Asbestos', 'prohibited'],
         ['IfcWall', 'property', 'Pset_X.Mark', 'IfcLabel', 'A', 'required'],
         ['IfcWall', 'property', 'Pset_X.Mark', 'IfcText', 'B', ''],
+        // Apart, optional Fire = EI60 would fail every wall required Fire = EI30 passes.
+        ['IfcWall', 'property', 'Pset_X.Fire', 'Label', 'EI30', 'required'],
+        ['IfcWall', 'property', 'Pset_X.Fire', 'IfcLabel', 'EI60', 'optional'],
       ],
     });
     expect(out.notes).toEqual([
-      { ref: 'row 2', message: 'rows of one requirement differ in cardinality; one requirement each (required, prohibited)' },
+      { ref: 'row 2', message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' },
       { ref: 'row 4', message: 'data type "IfcText" differs from "IfcLabel"; the first is kept' },
+      { ref: 'row 6', message: 'rows of one requirement say required and optional; read as required' },
     ]);
     expect(out.state.doc.ids.specifications[0].requirements.map((r) => [r.facet.type, r.optionality])).toEqual([
       ['material', 'required'],
       ['material', 'prohibited'],
       ['property', 'required'],
+      ['property', 'required'],
     ]);
+    expect(facets(out)[3]).toMatchObject({ value: { type: 'enumeration', values: ['EI30', 'EI60'] } });
   });
 
   it('leaves out a classification with no system, and a specification left with no requirement', () => {
@@ -113,7 +119,7 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     expect(out.state.doc.ids.specifications.map((s) => s.name)).toEqual(['IFCDOOR', 'IFCSLAB']);
   });
 
-  it('drops a URI that does not parse, and refuses a sheet name XML cannot carry', () => {
+  it('drops a URI that does not parse, and a title XML cannot carry', () => {
     const out = imported({
       headers: ['Entity', 'Property', 'Value', 'URI'],
       rows: [
@@ -124,8 +130,10 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     });
     expect(out.notes).toEqual([{ ref: 'row 2', message: '"http://[bad" is not a URI; dropped' }]);
     expect(facets(out).map((f) => ('uri' in f ? f.uri : undefined))).toEqual([undefined, 'https://identifier.buildingsmart.org/uri/x', undefined]);
-    const bad = importSheet({ headers: ['Entity'], rows: [['IfcWall']], name: 'Walls\u0001Bad' }, { format: 'csv', newId: counterIds(0x5ef1) });
-    expect(bad.ok).toBe(false);
+    // A name XML cannot carry is no title: the document is named as an untitled one.
+    const bad = importSheet({ headers: ['Entity'], rows: [['IfcWall']], name: 'Walls\u0001Bad' }, { format: 'csv', ref: 'walls.csv', newId: counterIds(0x5ef1) });
+    if (!bad.ok) throw new Error(JSON.stringify(bad.errors));
+    expect(bad.state.doc.ids.info.title).toBe('walls');
     const named = importSheet({ headers: ['Entity'], rows: [['IfcWall']] }, { format: 'csv', ref: 'walls\u0001.csv', newId: counterIds(0x5ef2) });
     if (!named.ok) throw new Error(JSON.stringify(named.errors));
     expect(named.state.doc.ids.info.title).toBe('Untitled');
@@ -137,6 +145,8 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
       headers: ['Entity', 'Facet', 'Property', 'Value', 'Required'],
       rows: [
         ['IfcWall', 'material', 'Concrete.C30', 'C30', 'required'],
+        // A facet word the sheet does not know still lets `Set.Name` name a property.
+        ['IfcWall', 'Properties', 'Pset_X.Depth', '', 'required'],
         ['IfcWall', '', 'Pset_X . Width', '', 'required'],
         ['IfcWall', 'property', 'Pset_X.Code', many, 'prohibited'],
         // No-value marks that differ only in spaces and dots are one mark.
@@ -144,11 +154,13 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
       ],
     });
     expect(out.notes).toEqual([
+      { ref: 'row 3', message: 'facet "Properties" not recognised; read as property' },
       { ref: 'row 2', message: 'a material names no property; the property columns are ignored' },
-      { ref: 'row 4', message: 'left out: 11 distinct values with no common shape' },
-      { ref: 'row 5', message: '"n.a." read as no value' },
+      { ref: 'row 5', message: 'left out: 11 distinct values with no common shape' },
+      { ref: 'row 6', message: '"n.a." read as no value' },
     ]);
-    expect(facets(out)[1]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Width' } });
+    expect(facets(out)[1]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Depth' } });
+    expect(facets(out)[2]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Width' } });
   });
 
   it('leaves out a prohibited row whose value misses the type the schema tables give', () => {

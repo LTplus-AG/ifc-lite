@@ -486,3 +486,22 @@ fn straight_bspline_edge_keeps_its_grid() {
     let pts = sample_bspline_edge_curve(&curve, &start, true, &mut decoder, TessellationQuality::Medium).unwrap();
     assert_eq!(pts.len(), 8, "start + 7 interior samples of the 8-segment grid");
 }
+
+#[test]
+fn shifted_knots_keep_the_same_quadratic_and_reject_bad_members_13373() {
+    // A producer may insert a field before the knot data. The original
+    // float reader truncates a fractional degree to 2. An integer-only
+    // reader would default to 3 and reject this three-point curve.
+    let source = curve_content(2).replace("(2,(#1", "(2.5,(#1");
+    for prefix in ["", "$,"] {
+        let content = source.replace("(3,3)", &format!("{prefix}(3,3)"));
+        let mut decoder = EntityDecoder::new(&content);
+        let curve = decoder.decode_by_id(10).unwrap();
+        let parsed = parse_bspline_curve(&curve, &mut decoder).unwrap().unwrap();
+        assert_eq!(parsed.at(0.5), Point3::new(1., 0.5, 0.));
+        let broken = content.replace("(3,3)", "(3,$)");
+        let mut decoder = EntityDecoder::new(&broken);
+        let curve = decoder.decode_by_id(10).unwrap();
+        assert!(parse_bspline_curve(&curve, &mut decoder).is_err());
+    }
+}

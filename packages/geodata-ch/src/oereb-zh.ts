@@ -239,7 +239,8 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
     throw new Error(`${typeName}: the WFS declared a CRS other than ${LV95}: ${JSON.stringify(crs).slice(0, 200)} (${url})`);
   }
   const matched = num(body?.numberMatched);
-  if (matched !== undefined && matched > features.length) {
+  // Fewer features than matched is a cut-off answer; more is one that contradicts itself.
+  if (matched !== undefined && matched !== features.length) {
     throw new Error(`${typeName}: the WFS matched ${matched} features but returned ${features.length} (${url})`);
   }
   if (matched === undefined && features.length >= MAX_FEATURES) {

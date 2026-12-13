@@ -230,11 +230,11 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     expect(r.untestedFeatures).toEqual({ zones: 9, noiseSensitivity: 2 });
   });
 
-  it('throws when the WFS returned fewer features than it matched', async () => {
-    for (const numberMatched of [500, '500']) {
-      const more = (c: Collection) => ({ ...c, numberMatched });
-      for (const [layer, server, returned] of onEachLayer(more)) {
-        await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(new RegExp(`^${layer}: the WFS matched 500 features but returned ${returned} `));
+  it('throws when the WFS returned more or fewer features than it matched', async () => {
+    // Fewer is a cut-off answer; more is one that contradicts itself.
+    for (const numberMatched of [500, '500', 0, '0']) {
+      for (const [layer, server, returned] of onEachLayer((c) => ({ ...c, numberMatched }))) {
+        await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(new RegExp(`^${layer}: the WFS matched ${numberMatched} features but returned ${returned} `));
       }
     }
   });
@@ -246,9 +246,12 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   it('accepts a full page that numberMatched says is complete, on either layer', async () => {
-    const [[, zones], [, noise]] = onEachLayer((c) => ({ ...fullPage(c), numberMatched: 100 }));
-    expect((await zoningAt(mockFetch(zones).fetch, X, Y)).zones).toHaveLength(100);
-    expect((await zoningAt(mockFetch(noise).fetch, X, Y)).noiseSensitivity).toHaveLength(100);
+    for (const numberMatched of [100, '100']) {
+      for (const [layer, server] of onEachLayer((c) => ({ ...fullPage(c), numberMatched }))) {
+        const r = await zoningAt(mockFetch(server).fetch, X, Y);
+        expect((layer === 'ms:nutzungsplanung' ? r.zones : r.noiseSensitivity).length).toBe(100);
+      }
+    }
   });
 
   it('throws a descriptive error on a null body', async () => {

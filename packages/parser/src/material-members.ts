@@ -57,6 +57,8 @@ type ConstituentWidths = ReadonlyMap<string, readonly (number | undefined)[]>;
 /** Constituent names match case- and whitespace-insensitively, in weighting and width lookups alike. */
 export const memberKey = (name: string) => name.trim().toLowerCase();
 
+const FRACTION_EPSILON = 1e-9;
+
 function nonnegative(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
@@ -83,7 +85,9 @@ function splitConstituents(rows: MaterialMember[], mode: Mode): boolean {
     const missing = rows.filter(row => row.fractionSource !== 'fraction');
     let exhausted = false;
     if (missing.length) {
-        const remaining = Math.max(0, 1 - rows.reduce((sum, row) => sum + row.fraction, 0));
+        const total = rows.reduce((sum, row) => sum + row.fraction, 0);
+        // Fractions such as 0.7 + 0.2 + 0.1 sum to 1 only within rounding, in member order.
+        const remaining = total > 1 - FRACTION_EPSILON ? 0 : 1 - total;
         exhausted = mode === 'strict' && remaining === 0;
         const byWidth = missing.every(row => row.width !== undefined) && missing.some(row => row.width);
         if (byWidth) {
@@ -101,7 +105,7 @@ function splitConstituents(rows: MaterialMember[], mode: Mode): boolean {
         }
     }
     // An explicit shortfall has no implicit member to receive the remainder.
-    if (mode === 'strict' && !missing.length && rows.reduce((sum, row) => sum + row.fraction, 0) < 1) return false;
+    if (mode === 'strict' && !missing.length && rows.reduce((sum, row) => sum + row.fraction, 0) < 1 - FRACTION_EPSILON) return false;
     return normalize(rows, mode) && !exhausted;
 }
 

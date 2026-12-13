@@ -525,6 +525,32 @@ ${quantities('#22,#60,#61')}`);
         expect(extractMaterialVolumes(store, 10).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
     });
 
+    // #13363 code review: explicit fractions that sum to one within rounding are complete in any order.
+    it('treats explicit fractions summing to one within rounding as complete', async () => {
+        const store = await parse(`#40=IFCMATERIALCONSTITUENT('A',$,#11,0.7,$);
+#41=IFCMATERIALCONSTITUENT('B',$,#12,0.2,$);
+#42=IFCMATERIALCONSTITUENT('C',$,#11,0.1,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41,#42));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,10.,$);
+${quantities('#22')}`);
+        const result = extractMaterialVolumes(store, 10);
+        expect(result.complete).toBe(true);
+        expect(result.associations[0].unresolved).toBe(false);
+    });
+
+    // #13363 code review: an alias reads its base's saved sets, so those are not detached.
+    it('keeps an alias of an occurrence with saved quantity sets complete', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const view = new MutablePropertyView(null, 'm');
+        view.setExpressIdWatermark(1000);
+        const alias = view.createEntity('IFCWALL', ['w2', null, 'Wall', null, null, null, null, null, null]).expressId;
+        view.setEntityAlias(alias, 10);
+        expect(extractMaterialVolumes(store, alias, view)).toMatchObject({ elementVolume: 8, complete: true });
+    });
+
     it('flags a material-only view that cannot establish current quantity metadata', async () => {
         const store = await parse(`${layers}
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
@@ -648,6 +674,24 @@ ${quantities('#22')}
         expect(read().elementVolume).toBeCloseTo(8);
         expect(read().complete).toBe(true);
         expect(extractMaterialVolumes(store, 10).elementVolume).toBe(8e9);
+    });
+
+    // #13363 code review: an edited IfcRelNests hop counts, as the parser files it under Aggregates.
+    it('follows an edited nesting hop to the owning project', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8000000000.,$);
+${quantities('#22')}
+#80=IFCUNITASSIGNMENT((#5,#6));
+#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,#80);
+#82=IFCBUILDINGSTOREY('s1',$,'First',$,$,$,$,$,.ELEMENT.,$);
+#83=IFCBUILDINGSTOREY('s2',$,'Second',$,$,$,$,$,.ELEMENT.,$);
+#84=IFCRELAGGREGATES('a1',$,$,$,#1,(#82));
+#85=IFCRELAGGREGATES('a2',$,$,$,#81,(#83));
+#86=IFCRELNESTS('n',$,$,$,#82,(#10));`);
+        const view = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(8e9);
+        view.setPositionalAttribute(86, 4, '#83');
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeCloseTo(8);
     });
 
     it('reads a refused native type once across occurrences and retries after a revision', async () => {

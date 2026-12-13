@@ -97,11 +97,13 @@ export function hasCurrentType(store: IfcDataStore, entityId: number, view: Meta
 }
 
 /** The occurrence reader uses saved ids. A live quantity set on only one side
- * of the current relationship inventory makes that answer incomplete. */
-export function quantitySetInventoryDiffers(store: IfcDataStore, entityId: number, view: MetadataReadView, listed: readonly number[]): boolean {
+ * of the current relationship inventory makes that answer incomplete. `ids` are the
+ * entity and the saved base it reads through (the same id unless it is an alias). */
+export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly number[], view: MetadataReadView, listed: readonly number[]): boolean {
     let current: readonly number[];
     try {
-        current = inventory(store, view).relationships.definitionsOf(entityId);
+        const relationships = inventory(store, view).relationships;
+        current = [...new Set(ids.flatMap(id => relationships.definitionsOf(id)))];
     } catch (error) {
         if (error instanceof CurrentQuantityRefusal) return true;
         throw error;

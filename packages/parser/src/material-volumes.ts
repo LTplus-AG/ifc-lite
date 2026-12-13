@@ -82,7 +82,7 @@ function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedL
             const edits = selectionRelationshipEditIds(store, view);
             if (view.getAttributeOverrideEntityIds || view.getEffectiveChanges) return edits;
             // Partial views cannot list edits. Resolve all possible ownership rows once per revision.
-            const types = ['IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELAGGREGATES', 'IFCRELDEFINESBYTYPE'];
+            const types = ['IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELAGGREGATES', 'IFCRELNESTS', 'IFCRELDEFINESBYTYPE'];
             // @raw-entity-enumeration-ok source relationship candidates are resolved through the effective overlay
             return [...edits, ...types.flatMap(type => store.entityIndex.byType.get(type) ?? [])];
         },
@@ -99,7 +99,8 @@ function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedL
         if (targets) targets.push(target); else edited.set(key, [target]);
     };
     for (const relation of overlay.relationships) {
-        const type = relation.relationshipType.toUpperCase();
+        // The parser files IfcRelNests under Aggregates (columnar-parser-indexes.ts); match it.
+        const type = relation.relationshipType.toUpperCase() === 'IFCRELNESTS' ? 'IFCRELAGGREGATES' : relation.relationshipType.toUpperCase();
         for (const relating of relation.relating) for (const related of relation.related) {
             add(`${relating}|${type}|forward`, related);
             add(`${related}|${type}|inverse`, relating);
@@ -192,7 +193,7 @@ export function extractMaterialVolumes(
     let volume = occurrence ? volumeFrom(occurrence.sets, units) : null;
     // Occurrence reads use the saved inventory. Report both attached and detached sets.
     let refused = (occurrence?.refused ?? false) || (hasSource && metadata !== undefined
-        && quantitySetInventoryDiffers(store, entityId, metadata, store.onDemandQuantityMap?.get(baseId) ?? []));
+        && quantitySetInventoryDiffers(store, [entityId, baseId], metadata, store.onDemandQuantityMap?.get(baseId) ?? []));
     // Width precedence is per constituent name: a name with any usable
     // occurrence width takes all its slots from the occurrence, and the
     // type supplies only names the occurrence lacks.

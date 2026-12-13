@@ -118,18 +118,16 @@ await step('building register points in a polygon', async () => {
 });
 
 await step('map layer descriptors are in the live capabilities', async () => {
-  const docs = new Map();
-  const missing = [];
-  for (const l of geo.mapLayers()) {
-    for (const s of l.services) {
-      if (!docs.has(s.capabilitiesUrl)) docs.set(s.capabilitiesUrl, await (await fetch(s.capabilitiesUrl)).text());
-      const xml = docs.get(s.capabilitiesUrl);
-      const tag = s.type === 'WMTS' ? `<ows:Identifier>${l.id}</ows:Identifier>` : `<Name>${l.id}</Name>`;
-      if (!xml.includes(tag)) missing.push(`${s.type} ${l.id}`);
-    }
-  }
+  const layers = geo.mapLayers();
+  const urls = [...new Set(layers.flatMap((l) => l.services.map((s) => s.capabilitiesUrl)))];
+  const docs = new Map(await Promise.all(urls.map(async (u) => [u, await (await fetch(u)).text()])));
+  const missing = layers.flatMap((l) =>
+    l.services
+      .filter((s) => !docs.get(s.capabilitiesUrl).includes(s.type === 'WMTS' ? `<ows:Identifier>${l.id}</ows:Identifier>` : `<Name>${l.id}</Name>`))
+      .map((s) => `${s.type} ${l.id}`),
+  );
   expect(missing.length === 0, `not in capabilities: ${missing.join(', ')}`);
-  return `${geo.mapLayers().length} layers found`;
+  return `${layers.length} layers found`;
 });
 
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed, ${geo.requestCount} network requests`);

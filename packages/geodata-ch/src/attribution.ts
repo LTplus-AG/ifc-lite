@@ -14,10 +14,17 @@
 import type { Attribution } from './contracts.js';
 
 const VERIFIED = '2026-11-15';
+/** The hail and flood-statistics entries were read later. */
+const VERIFIED_HAZARDS = '2026-12-13';
 
 const SWISSTOPO_OGD = {
   licence: 'swisstopo OGD: open use, commercial use allowed, source reference mandatory',
   termsUrl: 'https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices',
+};
+
+const OPENDATA_OPEN = {
+  licence: 'Opendata OPEN: open use',
+  termsUrl: 'https://opendata.swiss/en/terms-of-use/#terms_open',
 };
 
 const SWISSIMAGE_PRODUCT_PAGE = 'https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10';
@@ -94,29 +101,26 @@ export const DATASETS = {
   surfaceRunoff: {
     datasetId: 'surfaceRunoff',
     text: '© FOEN',
-    licence: 'Opendata OPEN: open use',
-    termsUrl: 'https://opendata.swiss/en/terms-of-use/#terms_open',
+    ...OPENDATA_OPEN,
     restrictions: [FSDI_FAIR_USE],
     termsVerifiedOn: VERIFIED,
   },
   hailHazard: {
     datasetId: 'hailHazard',
     text: '© MeteoSwiss',
-    licence: 'Opendata OPEN: open use',
-    termsUrl: 'https://opendata.swiss/en/terms-of-use/#terms_open',
+    ...OPENDATA_OPEN,
     restrictions: [
       FSDI_FAIR_USE,
       'The map of hail zones in Annex G1 of SIA 261/1 (2020) remains the normative one; MeteoSwiss notes the standard is being revised',
     ],
-    termsVerifiedOn: '2026-12-13',
+    termsVerifiedOn: VERIFIED_HAZARDS,
   },
   floodStatistics: {
     datasetId: 'floodStatistics',
     text: '© FOEN',
-    licence: 'Opendata OPEN: open use',
-    termsUrl: 'https://opendata.swiss/en/terms-of-use/#terms_open',
+    ...OPENDATA_OPEN,
     restrictions: [FSDI_FAIR_USE],
-    termsVerifiedOn: '2026-12-13',
+    termsVerifiedOn: VERIFIED_HAZARDS,
   },
 } satisfies Record<string, Attribution>;
 

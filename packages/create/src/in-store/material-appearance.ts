@@ -27,8 +27,8 @@ export function parseMaterialColor(color: SurfaceStyleColor | string, op: string
   return { red: channel(0), green: channel(2), blue: channel(4), alpha: digits.length === 8 ? channel(6) : undefined };
 }
 
-type ReadEntity = (id: number) => StyleEntity | null;
-export type Definition = { id: number; representations: number[] };
+export type ReadEntity = (id: number) => StyleEntity | null;
+type Definition = { id: number; representations: number[] };
 const ref = (id: number) => `#${id}`;
 const label = (value: unknown) => typeof value === 'string' ? value : null;
 /** Copied IfcLabel text, kept as a literal so '#42' is never read as a reference. */
@@ -42,14 +42,15 @@ export function emitMaterialAppearance(
   name: string | undefined,
   color: SurfaceStyleColor,
   contextId: number,
-  existing?: Definition,
-  read?: ReadEntity,
+  replace?: { existing: Definition; read: ReadEntity },
 ) {
   let previous: SurfaceAppearance | undefined;
   const representations: string[] = [];
-  if (existing && read) {
+  const existing = replace?.existing;
+  if (replace) {
+    const { read } = replace;
     const remember = (style: StyleEntity) => { previous ??= surfaceAppearance(read, style); };
-    for (const id of existing.representations) {
+    for (const id of replace.existing.representations) {
       const retained = withoutSurfaceStyles(editor, read, id, contextId, remember);
       if (retained !== null) representations.push(ref(retained));
     }

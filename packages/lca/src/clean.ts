@@ -17,8 +17,9 @@ export function fold(text: string): string {
 }
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
-const ID = /\b\d{6,}\b|\b\d{1,3}-\d{1,3}-\d{1,3}\b/;
-const PAIRS: Readonly<Record<string, string>> = { '(': ')', '[': ']' };
+/** A run of element ids (6+ digits) and RGB triples. */
+const IDS = /(?:(?:\b\d{6,}\b|\b\d{1,3}-\d{1,3}-\d{1,3}\b)\s*)+/;
+const isSpace = (ch: string) => ch === ' ' || ch === '\t';
 
 /**
  * Without element ids (6+ digits) and RGB triples, and the bracket pairs
@@ -27,14 +28,24 @@ const PAIRS: Readonly<Record<string, string>> = { '(': ')', '[': ']' };
  * that also encloses other text stays: `(ohne Putz 1234567)` keeps both.
  */
 function dropIds(text: string): string {
-  const pieces = text.split(ID);
+  const pieces = text.split(IDS);
   for (let i = 0; i + 1 < pieces.length; i++) {
-    const before = pieces[i].trimEnd();
-    const after = pieces[i + 1].trimStart();
-    let k = 0;
-    while (k < before.length && k < after.length && PAIRS[before[before.length - 1 - k]] === after[k]) k++;
-    pieces[i] = before.slice(0, before.length - k);
-    pieces[i + 1] = after.slice(k);
+    const before = pieces[i];
+    const after = pieces[i + 1];
+    let end = before.length;
+    let start = 0;
+    // Peel bracket pairs outwards, over spaces: `( (1234567) )`.
+    for (;;) {
+      let e = end;
+      let s = start;
+      while (e > 0 && isSpace(before[e - 1])) e--;
+      while (s < after.length && isSpace(after[s])) s++;
+      if (e === 0 || s === after.length || !'(['.includes(before[e - 1]) || !')]'.includes(after[s])) break;
+      end = e - 1;
+      start = s + 1;
+    }
+    pieces[i] = before.slice(0, end);
+    pieces[i + 1] = after.slice(start);
   }
   return pieces.join(' ');
 }
@@ -60,7 +71,7 @@ export function cleanMaterialName(name: string): string {
   return cleaning(name).text;
 }
 
-export interface Cleaned {
+interface Cleaned {
   /** The cleaned name. */
   text: string;
   /** The `:` parts it came from, before the wrapper was dropped. */

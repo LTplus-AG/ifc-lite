@@ -286,6 +286,11 @@ describe('matchMaterials', () => {
       expect(nameNegations(name), name).toEqual(nameNegations(name.replace(/\s*[([]+\d+[)\]]+/, '')));
     }
     expect(cleanMaterialName('(1234567)')).toBe('(1234567)');
+    // Several ids, spaced or mismatched brackets go too (/code-review on 7c7c1347cb).
+    for (const name of ['Beton ohne (1234567 7654321) Bewehrung', 'Beton ohne (140-100-70 1234567) Bewehrung', 'Beton ohne ( (1234567) ) Bewehrung', 'Beton ohne [1234567) Bewehrung']) {
+      expect(nameNegations(name), name).toEqual(nameNegations('Beton ohne Bewehrung'));
+    }
+    expect(cleanMaterialName('(1234567 7654321)')).toBe('(1234567 7654321)');
     // A bracket that encloses more than the id stays (/code-review on bb3346b4ff).
     for (const name of ['Beton (ohne Putz 1234567) Kalksandstein', 'Beton ohne Putz (1234567 Kalksandstein)', 'Beton (ohne Putz (1234567)) Kalksandstein']) {
       expect(nameNegations(name), name).toMatchObject({ swallowed: [], unclear: false });

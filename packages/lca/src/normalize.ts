@@ -196,6 +196,7 @@ export interface NameNumber {
   mm?: string;
 }
 
+const NUMBER = new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(${UNITS})\b)?`, 'g');
 const canonical = (n: number): string => String(Number(n.toFixed(6)));
 
 /**
@@ -205,7 +206,7 @@ const canonical = (n: number): string => String(Number(n.toFixed(6)));
 export function numbers(text: string): NameNumber[] {
   const found = affirmed(text)
     .replace(/(?<![a-z])(?:m[23]|co2)(?![a-z0-9])/g, ' ')
-    .matchAll(new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(${UNITS})\b)?`, 'g'));
+    .matchAll(NUMBER);
   return [...found].map(([, raw, unit]) => {
     const n = Number(raw.replace(',', '.'));
     const value = canonical(n);

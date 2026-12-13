@@ -37,10 +37,14 @@ describe('setMaterialColorInStore', () => {
   });
 
   it('#13360 review 2 reuses a definition with a padded material reference', async () => {
-    const { editor, store, save } = await fixture('IFC4');
-    editor.setPositionalAttribute(22, 3, ' #20 ');
-    setMaterialColorInStore(editor, store, 20, '#0f0');
-    expect(appearance((await open(save())).store, 20).rgb).toEqual([0, 1, 0]);
+    const { editor, store, save } = await fixture('IFC4', "#40=IFCMATERIAL('Plaster',$,$);");
+    editor.setPositionalAttribute(22, 3, ' #40 ');
+    const { definitionRepresentationId } = setMaterialColorInStore(editor, store, 40, '#0f0');
+    expect(definitionRepresentationId).toBe(22);
+    const reopened = (await open(save())).store;
+    const mat = appearance(reopened, 40);
+    expect(mat.definition[0]).toBe('Keep');
+    expect(mat.rgb).toEqual([0, 1, 0]);
   });
 
   it('#13360 review 2 preserves a style shared through a padded override', async () => {

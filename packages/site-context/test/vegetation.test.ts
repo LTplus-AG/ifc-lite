@@ -7,7 +7,6 @@
 import type { Feature } from '@ifc-lite/geodata-ch';
 import { describe, expect, it } from 'vitest';
 import { buildSiteContext } from '../src/build.js';
-import { MAX_LAYER_TRIANGLES } from '../src/frame.js';
 import { DENSIFY_STEP } from '../src/parcel-mesh.js';
 import { decodeSiteContextGlb, encodeSiteContextGlb } from '../src/index.js';
 import { paraboloid, plane, stubGeodata, type StubOptions } from './stub-geodata.js';
@@ -153,19 +152,24 @@ describe('vegetation layer', () => {
     expect(empty.layers[0].issues.map((i) => i.code)).not.toContain('vegetation-not-draped');
   });
 
-  it('draws a bend join whose tip lies over missing terrain, at the bend height', async () => {
+  it('leaves out a bend join whose tip lies over missing terrain and says so, at an open bend or a closed ring\'s start (#13364)', async () => {
     const { x, y } = CENTRE;
-    // Bend off the 0.5 m grid so one missing node, (x + 1, y - 0.5), touches only the join tip's cell.
+    // Bends off the 0.5 m grid, so one missing node touches only the join tip's cell.
     const p = [x + 0.2, y + 0.2];
-    const tip = [p[0] + 0.5 * Math.SQRT1_2, p[1] - 0.5 * Math.SQRT1_2];
-    const { layer } = await vegetation({
-      noData: (nx, ny) => Math.hypot(nx - (x + 1), ny - (y - 0.5)) < 0.1,
-      features: [hedge(26, [[x - 10, p[1]], p, [p[0], y + 10]], 20)],
-    });
-    expect(layer.issues.map((i) => i.code)).not.toContain('vegetation-undraped-segments');
-    const tipVertex = worldOf(layer.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
-    expect(tipVertex?.[2]).toBeCloseTo(plane(p[0], p[1]) + 0.1, 3);
+    const cases = [
+      // Open, east then north: the tip is south-east of the bend; node (x + 1, y - 0.5).
+      { line: [[x - 10, p[1]], p, [p[0], y + 10]], tip: [p[0] + 0.5 * Math.SQRT1_2, p[1] - 0.5 * Math.SQRT1_2], node: [x + 1, y - 0.5] },
+      // Closed, starting at p, east first: the start corner's tip is south-west; node (x - 0.5, y - 0.5).
+      { line: [p, [p[0] + 10, p[1]], [p[0] + 10, p[1] + 10], [p[0], p[1] + 10], p], tip: [p[0] - 0.5 * Math.SQRT1_2, p[1] - 0.5 * Math.SQRT1_2], node: [x - 0.5, y - 0.5] },
+    ];
+    for (const { line, tip, node } of cases) {
+      const { layer } = await vegetation({ noData: (nx, ny) => Math.hypot(nx - node[0], ny - node[1]) < 0.1, features: [hedge(26, line, 20)] });
+      expect(worldOf(layer.features[0]).some((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3), `tip ${tip}`).toBe(false);
+      expect(layer.issues.find((i) => i.code === 'vegetation-undraped-segments')?.message).toMatch(/1 bend join/);
+      expect(layer.complete).toBe(false);
+    }
     // Over terrain the tip takes its own height on the slope, 1 cm off the bend's (#13364).
+    const tip = cases[0].tip;
     const { layer: draped } = await vegetation({ features: [hedge(26, [[x - 10, p[1]], p, [p[0], y + 10]], 20)] });
     const drapedTip = worldOf(draped.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
     expect(Math.abs(plane(tip[0], tip[1]) - plane(p[0], p[1]))).toBeGreaterThan(0.01);
@@ -315,7 +319,8 @@ describe('vegetation layer', () => {
     const doc = await buildSiteContext({ centre: CENTRE, radius: 5000, layers: ['vegetation'], resolution: 'auto', geodata: stubGeodata({ features: Array.from({ length: 12 }, (_, i) => zigzag(i)) }) });
     const layer = doc.layers[0];
     const triangles = layer.features.reduce((n, f) => n + (f.mesh ? f.mesh.indices.length / 3 : 0), 0);
-    expect(triangles).toBeLessThanOrEqual(MAX_LAYER_TRIANGLES);
+    // The documented cap, independent of the source constant.
+    expect(triangles).toBeLessThanOrEqual(2_000_000);
     expect(triangles).toBeGreaterThan(1_000_000);
     const cap = layer.issues.find((i) => i.code === 'vegetation-triangle-cap');
     expect(cap?.count).toBeGreaterThan(0);

@@ -715,6 +715,16 @@ ${quantities('#22')}
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeCloseTo(8);
     });
 
+    // #13363 PRRT_kwDOQ3UF-87DdMIh
+    it('refuses default units when a second project leaves ownership unresolved', async () => {
+        const store = await parse(spatial);
+        const view = new MutablePropertyView(null, 'm');
+        view.setExpressIdWatermark(1000);
+        view.createEntity('IFCPROJECT', ['p2', null, 'Other', null, null, null, null, null, 80]);
+        view.deleteEntity(82);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: null, complete: false });
+    });
+
     it('Fp8 prefers alias ownership and inherits the base project when unplaced', async () => {
         const store = await parse(spatial + "\n#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,#80);");
         const view = new MutablePropertyView(null, 'm');

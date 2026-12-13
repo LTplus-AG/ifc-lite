@@ -123,9 +123,16 @@ describe('what-if overrides', () => {
     const scaled = applyOverrides(matched, [{ materialName: 'Stahl', code: '06.004', quantityFactor: 2 }]);
     expect(replacesOf(scaled)).toBeUndefined();
     expect(calculate(steel({ m3: 1, kg: 7000 }), ds, scaled).rows[0].quantity?.value).toBe(14000);
-    // Fixing a wrong match edits the base map: the measured kg describes the new code.
-    const corrected = new Map([['Stahl', { code: '07.003' }]]);
+    // Fixing a wrong match edits the base map: the measured kg describes the new
+    // code, also with what-ifs layered on top that keep that code.
+    const corrected = applyOverrides(new Map([['Stahl', { code: '07.003' }]]), [{ materialName: 'Stahl', code: '07.003', quantityFactor: 1 }]);
+    expect(replacesOf(corrected)).toBeUndefined();
     expect(calculate(steel({ kg: 500 }), ds, corrected).rows[0].quantity?.value).toBe(500);
+    // A hand-edited entry whose stale `replaces` equals its code is no swap.
+    expect(calculate(steel({ kg: 7850 }), ds, new Map([['Stahl', { code: '06.004', replaces: '06.004' }]])).rows[0].quantity?.value).toBe(7850);
+    // An override on an unassigned material is its first assignment.
+    const first = applyOverrides(new Map(), [{ materialName: 'Stahl', code: '07.003' }]);
+    expect(replacesOf(first)).toBeUndefined();
   });
 
   it('layered overrides keep the original match; returning to it clears `replaces` (#13356)', () => {

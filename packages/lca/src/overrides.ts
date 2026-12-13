@@ -18,8 +18,9 @@ export interface Override {
 /**
  * Layer what-if overrides over the matched assignments. Later overrides win.
  * Changing the code records the originally matched one in `replaces`, also
- * across repeated calls. To fix a wrong match, edit the base assignments
- * instead: the authored quantities still describe that material.
+ * across repeated calls. An override on an unassigned material is its first
+ * assignment, so a supplied kg stays. To fix a wrong match, edit the base
+ * assignments instead: the authored quantities still describe that material.
  */
 export function applyOverrides(
   base: ReadonlyMap<string, Assignment>,
@@ -33,7 +34,8 @@ export function applyOverrides(
     const key = materialKey(o.materialName);
     const prev = out.get(key);
     const original = prev?.replaces ?? prev?.code;
-    out.set(key, { code: o.code, quantityFactor: o.quantityFactor, replaces: original === o.code ? undefined : original });
+    const swap = original !== undefined && original !== o.code;
+    out.set(key, { code: o.code, quantityFactor: o.quantityFactor, ...(swap ? { replaces: original } : {}) });
   }
   return out;
 }

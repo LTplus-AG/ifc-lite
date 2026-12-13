@@ -122,7 +122,8 @@ const nonNegative = (n: number): boolean => Number.isFinite(n) && n >= 0;
 
 /** A swapped-in material keeps the share's geometry but not the old material's mass. */
 function quantitiesFor(share: MaterialQuantity, assignment: Assignment): MaterialQuantity['quantities'] {
-  if (assignment.replaces === undefined || share.quantities.kg === undefined) return share.quantities;
+  const swapped = assignment.replaces !== undefined && assignment.replaces !== assignment.code;
+  if (!swapped || share.quantities.kg === undefined) return share.quantities;
   const geometryOnly = { ...share.quantities };
   delete geometryOnly.kg;
   return geometryOnly;

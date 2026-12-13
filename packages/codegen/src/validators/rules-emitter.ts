@@ -163,11 +163,13 @@ function compilePass(
     counts.global.compiled += supported.length;
   }
 
-  const constants = [...ctx.constants].map(([name, init]) => `const ${name} = ${init};`);
+  const ruleSources = [...entityRules, ...typeRules, ...derived, ...globalRules];
   const fnSources = reachableFunctionSources(
     index.schema.functions.map((f) => ({ name: f.name, source: functions.get(f.name.toUpperCase()) })),
-    [...entityRules, ...typeRules, ...derived, ...globalRules, ...constants],
+    ruleSources,
   );
+  // A pruned FUNCTION must not leave its enum literals behind as unused constants.
+  const constants = reachableConstants(ctx.constants, [...ruleSources, ...fnSources]);
   const source = `${header}
 import * as r from ${JSON.stringify(runtimeImport)};
 
@@ -216,6 +218,21 @@ function reachableFunctionSources(
     }
   }
   return compiled.filter((f) => kept.has(f.name)).map((f) => f.source);
+}
+
+/** The `const NAME = init;` lines whose NAME some emitted source (or another kept constant) mentions. */
+function reachableConstants(all: ReadonlyMap<string, string>, sources: readonly string[]): string[] {
+  const kept = new Set<string>();
+  const queue = [...sources];
+  while (queue.length) {
+    const text = queue.pop()!;
+    for (const [name, init] of all) {
+      if (kept.has(name) || !new RegExp(`\\b${name}\\b`).test(text)) continue;
+      kept.add(name);
+      queue.push(init);
+    }
+  }
+  return [...all].filter(([name]) => kept.has(name)).map(([name, init]) => `const ${name} = ${init};`);
 }
 
 function entityRuleSources(

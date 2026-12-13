@@ -70,7 +70,7 @@ export function checkOpPayload(op: PrimitiveOp): StructuralProblem[] {
       if (value === null) return [];
       if (field === 'title' && value.trim() === '') return [{ code: 'GATE-STR-007', message: 'title cannot be empty', at: '.payload.value' }];
       if (field === 'author' && !AUTHOR.test(value)) return [{ code: 'GATE-VAL-007', message: `author "${value}" is not an e-mail address`, at: '.payload.value' }];
-      if (field === 'date' && !isValidXsdDateTimeLiteral(value, 'xs:date')) return [{ code: 'GATE-VAL-007', message: `date "${value}" is not an xs:date (YYYY-MM-DD)`, at: '.payload.value' }];
+      if (field === 'date' && !isValidXsdDateTimeLiteral(value, 'xs:date')) return [{ code: 'GATE-VAL-007', message: `date "${value}" is not an xs:date (a real day, YYYY-MM-DD)`, at: '.payload.value' }];
       return [];
     }
     case 'spec.add':

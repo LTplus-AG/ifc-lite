@@ -248,7 +248,7 @@ describe('importIdsLight', () => {
           datatype: string
           allowed_values: [measured, calculated]
 `);
-    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([{ ref: 'ids.date', message: '"15.01.2024" is not a calendar date written YYYY-MM-DD, which IDS requires; left out' }]);
+    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([{ ref: 'ids.date', message: '"15.01.2024" is not an xs:date (a real day, YYYY-MM-DD), which IDS requires; left out' }]);
     const [u, power, source] = state.doc.ids.specifications[0].requirements.map((r) => r.facet);
     // A datatype the author wrote wins over the name.
     expect(source).toMatchObject({ dataType: { value: 'IFCLABEL' } });

@@ -266,7 +266,7 @@ function planIdsLight(light: IdsLight): ImportPlan {
   if (ids.description) info.description = ids.description;
   const date = ids.date?.trim();
   if (date && isValidXsdDateTimeLiteral(date, 'xs:date')) info.date = date;
-  else if (date) notes.push({ ref: 'ids.date', message: `"${ids.date}" is not a calendar date written YYYY-MM-DD, which IDS requires; left out` });
+  else if (date) notes.push({ ref: 'ids.date', message: `"${ids.date}" is not an xs:date (a real day, YYYY-MM-DD), which IDS requires; left out` });
   if (ids.author && AUTHOR.test(ids.author.trim())) info.author = ids.author.trim();
   else if (ids.author) notes.push({ ref: 'ids.author', message: `"${ids.author}" is not an e-mail address, which IDS requires; left out` });
   const versions: IFCVersion[] = [ids.ifcVersion === 'IFC4X3' ? 'IFC4X3_ADD2' : ids.ifcVersion];

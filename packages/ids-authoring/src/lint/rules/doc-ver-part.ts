@@ -48,7 +48,7 @@ export const DOC_001: DocumentRule = {
     if (info.date !== undefined && !isValidXsdDateTimeLiteral(info.date, 'xs:date')) {
       const fixed = toXsDate(info.date);
       const fix = fixed ? quickFix(`Use ${fixed}`, this.code, node, 'date', [{ kind: 'doc.setInfo', payload: { field: 'date', value: fixed } }]) : undefined;
-      out.push({ nodeId: node, message: `date "${info.date}" is not an xs:date (YYYY-MM-DD)`, fixes: gated(doc, ctx, [fix]) });
+      out.push({ nodeId: node, message: `date "${info.date}" is not an xs:date (a real day, YYYY-MM-DD)`, fixes: gated(doc, ctx, [fix]) });
     }
     return out;
   },

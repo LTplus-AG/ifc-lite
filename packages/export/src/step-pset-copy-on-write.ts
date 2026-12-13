@@ -188,6 +188,13 @@ export class SharedSetDetachments {
 export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
+/** A tombstone that names a different member's id leaves `id` alive (shared storage key). */
+export function removesOtherMember(
+  mutation: { operation: string; removedId?: number } | undefined, id: number,
+): boolean {
+  return mutation?.operation === 'DELETE' && mutation.removedId !== undefined && mutation.removedId !== id;
+}
+
 /** Apply a rename's removal to the extractor's row, even when another
  * member has since acquired that name. Unrelated edits keep their live keys. */
 export function overlayMemberName(
@@ -220,7 +227,7 @@ export function unmodifiedSourceMembers(
     const { id, reusable } = member;
     const name = overlayMemberName(view, entityId, setName, member);
     const mut = view.getPropertyMutation(entityId, setName, name);
-    if (mut !== undefined && !(mut.operation === 'DELETE' && mut.removedId !== undefined && mut.removedId !== id)) continue;
+    if (mut !== undefined && !removesOtherMember(mut, id)) continue;
     const entry = reusable === false ? null : { id, name };
     const rows = found.get(name);
     if (rows) rows.push(entry);

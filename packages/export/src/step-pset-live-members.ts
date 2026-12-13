@@ -22,7 +22,7 @@ import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPse
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { attributeEdit, overlayMemberName, type SourceMembers } from './step-pset-copy-on-write.js';
+import { attributeEdit, overlayMemberName, removesOtherMember, type SourceMembers } from './step-pset-copy-on-write.js';
 import { asMetadataReadView } from './step-overlay-property-base.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
@@ -120,7 +120,7 @@ export function refuseUnwritableMembers(
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
       // A moved member's source tombstone does not delete its live destination or another member sharing that path.
       const removal = name ? view.getPropertyMutation?.(entityId, setName, name) : undefined;
-      if (!movedTo && removal?.operation === 'DELETE' && (removal.removedId === undefined || removal.removedId === id)) continue;
+      if (!movedTo && removal?.operation === 'DELETE' && !removesOtherMember(removal, id)) continue;
       if (deltaOnly) {
         let ids = reused.get(setName);
         if (!ids) {
@@ -262,8 +262,7 @@ export function liveSetMembers(
         const { name, sourceName } = member;
         if (sourceName) {
           const original = view.getPropertyMutation(entityId, setName, sourceName);
-          const originalForeign = original?.operation === 'DELETE' && !!original.renameRemoval
-            && original.removedId !== undefined && original.removedId !== member.id;
+          const originalForeign = !!original?.renameRemoval && removesOtherMember(original, member.id);
           if (!extractedById) {
             extractedById = new Map();
             for (const row of extracted ?? []) {

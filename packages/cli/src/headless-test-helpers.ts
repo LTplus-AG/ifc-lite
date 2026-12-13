@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { createHeadlessContext } from './loader.js';
 
 /** Project, context, units — the prologue every fixture needs and none tests. */
-export const IFC_PREAMBLE = `#1= IFCPROJECT('PROJ00000000000000000X',$,'Proj',$,$,$,$,(#20),#30);
+const IFC_PREAMBLE = `#1= IFCPROJECT('PROJ00000000000000000X',$,'Proj',$,$,$,$,(#20),#30);
 #20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);
 #21= IFCAXIS2PLACEMENT3D(#22,$,$);
 #22= IFCCARTESIANPOINT((0.,0.,0.));

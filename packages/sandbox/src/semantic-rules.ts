@@ -144,7 +144,7 @@ export const SEMANTIC_RULE_DEFAULTS = /*#__PURE__*/ Object.freeze({
   maxTotalSelectBytes: 2 * 1024 * 1024,
 });
 
-export const SEMANTIC_RULE_CEILINGS = /*#__PURE__*/ Object.freeze({
+const SEMANTIC_RULE_CEILINGS = /*#__PURE__*/ Object.freeze({
   maxGraphTriples: 50_000,
   maxImportBytes: 5 * 1024 * 1024,
   maxOutputTriples: 5_000,

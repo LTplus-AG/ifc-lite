@@ -257,34 +257,6 @@ function translateData(d: ScheduleDataInput): Record<string, unknown> {
   };
 }
 
-// Exposed for tests — lets us assert TS return shape stays byte-identical
-// when we refactor the schema-to-type builder.
-export const __schedule_schema_testing = {
-  TASK_TIME_FIELDS,
-  TASK_FIELDS,
-  WORK_SCHEDULE_FIELDS,
-  SEQUENCE_FIELDS,
-  WORK_CALENDAR_FIELDS,
-  WORK_TIME_FIELDS,
-  RECURRENCE_PATTERN_FIELDS,
-  TASK_TIME_RETURN,
-  TASK_RETURN,
-  WORK_SCHEDULE_RETURN,
-  SEQUENCE_RETURN,
-  WORK_CALENDAR_RETURN,
-  WORK_TIME_RETURN,
-  RECURRENCE_PATTERN_RETURN,
-  DATA_RETURN,
-  translateTask,
-  translateTaskTime,
-  translateWorkSchedule,
-  translateSequence,
-  translateWorkCalendar,
-  translateWorkTime,
-  translateRecurrencePattern,
-  translateData,
-};
-
 export function buildScheduleNamespace(): NamespaceSchema {
   return {
     name: 'schedule',

@@ -276,11 +276,6 @@ function parseCommandBlock(help: string): Map<string, string[]> {
   return commands;
 }
 
-/** Every command name the help text documents. */
-export function helpCommandNames(version = '0.0.0'): string[] {
-  return [...parseCommandBlock(buildHelp(version)).keys()];
-}
-
 /**
  * Help for ONE command.
  *

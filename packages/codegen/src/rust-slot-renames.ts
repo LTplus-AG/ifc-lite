@@ -19,7 +19,7 @@ export interface AttributeRenameRow {
 }
 
 /** An older-release attribute that gets no slot (its name collides with the one it moved to). */
-export interface AttributeOmitRow {
+interface AttributeOmitRow {
   readonly entity: string;
   readonly attribute: string;
 }

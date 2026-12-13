@@ -55,7 +55,7 @@ export interface GLTFPrimitive {
   material?: number;
 }
 
-export interface GLTFMaterial {
+interface GLTFMaterial {
   pbrMetallicRoughness?: {
     baseColorTexture?: { index: number; texCoord?: number; extensions?: { KHR_texture_transform?: { offset?: number[]; scale?: number[]; rotation?: number; texCoord?: number } } };
     metallicRoughnessTexture?: unknown;
@@ -68,7 +68,7 @@ export interface GLTFMaterial {
   alphaMode?: 'OPAQUE' | 'MASK' | 'BLEND';
 }
 
-export interface GLTFAccessor {
+interface GLTFAccessor {
   sparse?: unknown;
   normalized?: boolean;
   bufferView: number;
@@ -80,7 +80,7 @@ export interface GLTFAccessor {
   max?: number[];
 }
 
-export interface GLTFBufferView {
+interface GLTFBufferView {
   buffer: number;
   byteOffset?: number;
   byteLength: number;
@@ -88,7 +88,7 @@ export interface GLTFBufferView {
   target?: number;
 }
 
-export interface GLTFBuffer {
+interface GLTFBuffer {
   byteLength: number;
   uri?: string;
 }

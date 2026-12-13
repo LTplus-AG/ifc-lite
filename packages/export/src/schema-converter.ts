@@ -34,7 +34,6 @@ import { carryUserDefinedLabel } from './schema-converter-userdefined-label.js';
 import { indexedCurveRecord } from './schema-converter-indexed-curves.js';
 import { attrMapFor, DELETED_SUBTYPES, remapByAttrMap, upgradeCountsSlots, upgradeRename } from './schema-converter-attr-maps.js';
 import { retypeInPlace } from './schema-converter-retyped.js';
-export { computeWithheldRefIds } from './schema-untranslatable.js';
 export type IfcSchemaVersion = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 // ─── IFC2X3 → IFC4 type renames ────────────────────────────────────────────
 const IFC2X3_TO_IFC4: Map<string, string> = new Map([

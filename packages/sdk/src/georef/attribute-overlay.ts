@@ -21,19 +21,19 @@ import { rotationOf, compact } from './read.js';
 import type { GeoreferencingState } from './types.js';
 
 /** `CRS_FIELDS` without `MapUnit` (a reference attribute); a literal so the module does no work at import. */
-export const CRS_TEXT_FIELDS: readonly string[] = Object.freeze(['Name', 'Description', 'GeodeticDatum', 'VerticalDatum', 'MapProjection', 'MapZone']);
+const CRS_TEXT_FIELDS: readonly string[] = Object.freeze(['Name', 'Description', 'GeodeticDatum', 'VerticalDatum', 'MapProjection', 'MapZone']);
 
 /** The three coordinates an IfcMapConversion cannot do without: an unset one reads back as 0. */
-export const MANDATORY_MC_FIELDS: readonly string[] = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight']);
+const MANDATORY_MC_FIELDS: readonly string[] = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight']);
 /** Attributes only IfcMapConversionScaled has; the exporter drops a named edit of them on a plain conversion. */
-export const SCALED_ONLY_MC_FIELDS: readonly string[] = Object.freeze(['FactorX', 'FactorY', 'FactorZ']);
+const SCALED_ONLY_MC_FIELDS: readonly string[] = Object.freeze(['FactorX', 'FactorY', 'FactorZ']);
 
 /**
  * The exporter's reading of a numeric edit of a REAL slot (`serializeNamedAttribute`): empty is unset (`$`), a
  * finite number is a number, and anything else (`$`, `Infinity`, an overflowing literal, text) is DECLINED: the
  * file keeps its own value and the exporter warns. `undefined` is that decline: this overlay cannot state it.
  */
-export function numberOf(raw: string): number | null | undefined {
+function numberOf(raw: string): number | null | undefined {
   const text = raw.trim();
   if (text === '') return null;
   const n = Number(text);

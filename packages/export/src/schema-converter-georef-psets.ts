@@ -26,10 +26,10 @@ const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'] as const;
 const ifc4Like = (s: string) => s === 'IFC4' || s === 'IFC4X3';
 
 /** Whether a conversion between the schemas can write the georeference as property sets. */
-export const georefPsetsApply = (from: string, to: string): boolean => to === 'IFC2X3' && ifc4Like(from);
+const georefPsetsApply = (from: string, to: string): boolean => to === 'IFC2X3' && ifc4Like(from);
 
 /** The source types this carries; the loss preview uses them to leave a carried record out. */
-export const GEOREF_PSET_SOURCE_TYPES: ReadonlySet<string> = new Set([CRS, ...CONVERSIONS]);
+const GEOREF_PSET_SOURCE_TYPES: ReadonlySet<string> = new Set([CRS, ...CONVERSIONS]);
 
 /** The lengths of an IfcMapConversion; every other number on it is an IfcReal. */
 const LENGTHS = new Set(['Eastings', 'Northings', 'OrthogonalHeight']);

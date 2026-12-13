@@ -24,7 +24,7 @@
 import type { Clash, ClashElementRef, ClashResult } from '@ifc-lite/clash';
 import type { EntityResult, SetResult, SpecificationResult, ValidationModelInfo, ValidationReport } from '@ifc-lite/ids';
 
-export type SavedTranslation = [number, number, number];
+type SavedTranslation = [number, number, number];
 
 /** One model the run drew from. `key` joins the rows of this payload; it is never a live model id. */
 export interface SavedRunModel {
@@ -43,11 +43,11 @@ export type SavedClashRef = Omit<ClashElementRef, 'ref'> & { expressId: number }
 /** A non-finite distance survives as its name: JSON would turn it into null. */
 export type SavedDistance = number | 'Infinity' | '-Infinity' | 'NaN';
 export type SavedRunClash = Omit<Clash, 'a' | 'b' | 'distance'> & { a: SavedClashRef; b: SavedClashRef; distance: SavedDistance };
-export type SavedRunClashResult = Omit<ClashResult, 'clashes'> & { clashes: SavedRunClash[] };
+type SavedRunClashResult = Omit<ClashResult, 'clashes'> & { clashes: SavedRunClash[] };
 
 export type SavedRunValidationReport = Omit<ValidationReport, 'timestamp'> & { timestamp: string };
 /** The rule content a rules report ran from (`ReportRuleSetContent`), as rule id/text pairs. */
-export interface SavedRuleSetContent { file: string; rules: Array<[string, string]> }
+interface SavedRuleSetContent { file: string; rules: Array<[string, string]> }
 
 interface SavedAnalysisRunBase {
   version: 1;
@@ -76,7 +76,7 @@ export type SavedAnalysisRun =
   | SavedAnalysisRunBase & { kind: 'clash'; result: SavedRunClashResult }
   | SavedAnalysisRunBase & { kind: 'validation'; report: SavedRunValidationReport; ruleSet: SavedRuleSetContent | null };
 
-export const SAVED_RUN_LIMITS = { models: 1_000, clashes: 200_000, rules: 2_000, specifications: 5_000, text: 2_000 } as const;
+const SAVED_RUN_LIMITS = { models: 1_000, clashes: 200_000, rules: 2_000, specifications: 5_000, text: 2_000 } as const;
 
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown, allowEmpty = false, max: number = SAVED_RUN_LIMITS.text): v is string =>

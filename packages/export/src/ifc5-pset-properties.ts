@@ -59,7 +59,7 @@ export interface PsetPropertySinks {
 }
 
 /** IFCX uses native JSON types rather than IFC wrapped types. */
-export function toIfcxValue(value: unknown, type: PropertyValueType): unknown {
+function toIfcxValue(value: unknown, type: PropertyValueType): unknown {
   if (value === null || value === undefined) return null;
   switch (type) {
     case PropertyValueType.Real:

@@ -38,7 +38,7 @@ export interface ManualReportItem {
   comment?: string;
 }
 
-export interface ManualReportGroup {
+interface ManualReportGroup {
   id: string;
   name: string;
   counts: ManualReportCounts;

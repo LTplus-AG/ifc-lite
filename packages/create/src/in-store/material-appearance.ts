@@ -59,12 +59,10 @@ export function emitMaterialAppearance(
   const representations: string[] = [];
   const existing = replace?.existing;
   const copies = new Map<number, number[]>();
-  const copiedItems = new Set<number>();
-  const copied = (source: number, copy: number, isItem = false) => {
+  const copied = (source: number, copy: number) => {
     const ids = copies.get(source);
     if (ids) ids.push(copy);
     else copies.set(source, [copy]);
-    if (isItem) copiedItems.add(copy);
   };
   const replacedReps: number[] = [];
   const replacedItems: number[] = [];
@@ -82,15 +80,20 @@ export function emitMaterialAppearance(
   }
   // A material name such as '#42' must stay text, not become a reference.
   const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
-  const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
-  const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', [ref(item.expressId)]]);
+  const layers = replace ? readPresentationLayers(replace.store, editor.getMutationView(), replace.read) : [];
+  const itemGroups = groupReplacedItemsByLayer(replacedItems, layers);
+  const items = (itemGroups.length ? itemGroups : [[]]).map(group => {
+    const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
+    for (const id of group) copied(id, item.expressId);
+    return item.expressId;
+  });
+  const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', items.map(ref)]);
   representations.unshift(ref(representation.expressId));
   if (existing && replace) {
     editor.setPositionalAttribute(existing.id, 2, representations);
     for (const id of replacedReps) copied(id, representation.expressId);
-    for (const id of replacedItems) copied(id, item.expressId, true);
     reconcileLayerMembership(
-      editor, schema, replace.store, replace.read, existing.representations, copies, copiedItems,
+      editor, replace.store, replace.read, layers, existing.representations, copies,
     );
     return { definitionRepresentationId: existing.id, surfaceStyleId };
   }
@@ -98,22 +101,58 @@ export function emitMaterialAppearance(
   return { definitionRepresentationId: definition.expressId, surfaceStyleId };
 }
 
-// Carry layer membership from replaced representations/items to their copies
-// and detach records that no non-layer entity references anymore.
-function reconcileLayerMembership(
-  editor: StoreEditor, schema: string, store: IfcDataStore, read: ReadEntity,
-  oldReps: readonly number[], copies: Map<number, number[]>, copiedItems: ReadonlySet<number>,
-): void {
-  const view = editor.getMutationView();
-  const layers: { expressId: number; assigned: number[] }[] = [];
-  const layerIds = new Set<number>();
+interface PresentationLayer {
+  expressId: number;
+  assigned: number[];
+}
+
+function readPresentationLayers(
+  store: IfcDataStore,
+  view: ReturnType<StoreEditor['getMutationView']>,
+  read: ReadEntity,
+): PresentationLayer[] {
+  const layers: PresentationLayer[] = [];
   for (const type of ['IfcPresentationLayerAssignment', 'IfcPresentationLayerWithStyle']) {
     for (const { expressId } of iterateEffectiveEntityIds(store, view, [type])) {
-      layerIds.add(expressId);
       layers.push({ expressId, assigned: refList(read(expressId)?.attributes[2]) });
     }
   }
+  return layers;
+}
+
+// Each layer group keeps its own IfcStyledItem so IFC4+ items stay in at most one layer.
+function groupReplacedItemsByLayer(
+  replacedItems: readonly number[],
+  layers: readonly PresentationLayer[],
+): number[][] {
+  if (!replacedItems.length) return [];
+  const itemLayers = new Map<number, number[]>();
+  for (const layer of layers) {
+    for (const id of layer.assigned) {
+      let list = itemLayers.get(id);
+      if (!list) itemLayers.set(id, list = []);
+      if (!list.includes(layer.expressId)) list.push(layer.expressId);
+    }
+  }
+  const groups = new Map<string, number[]>();
+  for (const itemId of replacedItems) {
+    const key = (itemLayers.get(itemId) ?? []).slice().sort((a, b) => a - b).join(',');
+    let group = groups.get(key);
+    if (!group) groups.set(key, group = []);
+    if (!group.includes(itemId)) group.push(itemId);
+  }
+  return [...groups.values()];
+}
+
+// Carry layer membership from replaced representations/items to their copies
+// and detach records that no non-layer entity references anymore.
+function reconcileLayerMembership(
+  editor: StoreEditor, store: IfcDataStore, read: ReadEntity,
+  layers: readonly PresentationLayer[], oldReps: readonly number[], copies: Map<number, number[]>,
+): void {
   if (!layers.length) return;
+  const view = editor.getMutationView();
+  const layerIds = new Set(layers.map(layer => layer.expressId));
   const candidates = new Set<number>(copies.keys());
   for (const repId of oldReps) {
     candidates.add(repId);
@@ -123,28 +162,6 @@ function reconcileLayerMembership(
     }
   }
   if (layers.every(layer => !layer.assigned.some(id => candidates.has(id)))) return;
-  if (schema.toUpperCase() !== 'IFC2X3') {
-    const itemLayers = new Map<number, Set<number>>();
-    for (const layer of layers) {
-      for (const id of layer.assigned) {
-        for (const copy of copies.get(id) ?? []) {
-          if (!copiedItems.has(copy)) continue;
-          let target = itemLayers.get(copy);
-          if (!target) itemLayers.set(copy, target = new Set());
-          target.add(layer.expressId);
-        }
-      }
-    }
-    for (const target of itemLayers.values()) {
-      if (target.size > 1) {
-        const ids = [...target].map(ref).join(', ');
-        throw new Error(
-          `setMaterialColorInStore: replaced styled items belong to multiple presentation layers (${ids}); `
-          + `IfcRepresentationItem permits at most one layer assignment in ${schema}`,
-        );
-      }
-    }
-  }
   const incoming = effectiveReferencers(store, view);
   const detachedReps = new Set<number>();
   const detached = new Set<number>();
@@ -231,7 +248,7 @@ function withoutSurfaceStyles(
     changed = true;
     if (others.length) {
       const copy = editor.addEntity('IfcStyledItem', [null, others.map(ref), materialText(item.attributes[2])]);
-      copied(itemId, copy.expressId, true);
+      copied(itemId, copy.expressId);
       kept.push(ref(copy.expressId));
     }
   }

@@ -68,7 +68,7 @@ export function appearance(store: IfcDataStore, materialId: number) {
       expect(store.getEntity(style)?.type).toBe('IFCPRESENTATIONSTYLEASSIGNMENT');
       return links(style, 0);
     });
-  const surfaces = styles.filter(id => store.getEntity(id)?.type === 'IFCSURFACESTYLE');
+  const surfaces = [...new Set(styles.filter(id => store.getEntity(id)?.type === 'IFCSURFACESTYLE'))];
   expect(surfaces).toHaveLength(1);
   const shading = store.getEntity(links(surfaces[0], 2)[0])!;
   const rgb = attrs(Number(shading.attributes[0])).slice(1);

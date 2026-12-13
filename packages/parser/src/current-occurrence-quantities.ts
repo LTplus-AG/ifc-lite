@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcDataStore } from './columnar-parser.js';
-import { directDefinedSetIds } from './defined-set-order.js';
+import { relatedQuantitySetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
@@ -40,8 +40,7 @@ export function readCurrentEntityQuantities(
 ): { sets: CollectedQuantitySet[]; refused: boolean; ids: readonly number[] } {
     // Table rows lose explicit units. Recover the source definitions from the graph
     // when a transported store omitted its on-demand index.
-    const ids = store.onDemandQuantityMap ? store.onDemandQuantityMap.get(baseId) ?? []
-        : directDefinedSetIds(store, baseId, 'IFCELEMENTQUANTITY') ?? [];
+    const ids = relatedQuantitySetIds(store, baseId);
     const deleted = view && deletedQuantitySets(view, entityId);
     // An empty base exposes journal-created sets. Only explicitly unit-bearing
     // replacements need the deleted source records, never their complex groups.

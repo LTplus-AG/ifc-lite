@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { relatedQuantitySetIds } from './defined-set-order.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
@@ -30,8 +32,7 @@ export function extractQsetsFromIds(
     const result: Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> = [];
 
     for (const qsetId of qsetIds) {
-        // @raw-entity-enumeration-ok one requested quantity-set id is decoded from its source STEP span
-        const qsetRef = store.entityIndex.byId.get(qsetId);
+        const qsetRef = getEntityRefFromStore(store, qsetId);
         if (!qsetRef) continue;
 
         // Only extract IFCELEMENTQUANTITY entities (skip property sets etc.)
@@ -115,8 +116,7 @@ export function extractTypeEntityOwnQuantities(
 }
 
 function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: ComplexVisitor): TypeQuantityInfo | null {
-    // @raw-entity-enumeration-ok point lookup for the caller's selected source type
-    const typeRef = store.entityIndex.byId.get(typeId);
+    const typeRef = getEntityRefFromStore(store, typeId);
     if (!typeRef || !store.source?.length || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) return null;
     const extractor = new EntityExtractor(store.source);
     const typeEntity = extractor.extractEntity(typeRef);
@@ -139,9 +139,8 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
         }
     }
 
-    // Source 2: onDemandQuantityMap for the type entity (IFC4 IfcRelDefinesByProperties).
-    const typeQsetIds = store.onDemandQuantityMap?.get(typeId);
-    if (typeQsetIds && typeQsetIds.length > 0) {
+    const typeQsetIds = relatedQuantitySetIds(store, typeId);
+    if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
             (ids, visit) => extractQsetsFromIds(store, extractor, ids, visit, childRefs), onComplex, ownedGroups);
     }

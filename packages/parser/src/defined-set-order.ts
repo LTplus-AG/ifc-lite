@@ -39,3 +39,8 @@ export function directDefinedSetIds(store: IfcDataStore, expressId: number, targ
   }
   return orderByType(store, targetType, ids);
 }
+
+export function relatedQuantitySetIds(store: IfcDataStore, id: number): readonly number[] {
+  return (store.onDemandQuantityMap ? store.onDemandQuantityMap.get(id)
+    : directDefinedSetIds(store, id, 'IFCELEMENTQUANTITY')) ?? [];
+}

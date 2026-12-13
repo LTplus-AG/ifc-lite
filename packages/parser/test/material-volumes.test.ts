@@ -683,6 +683,21 @@ ${quantities('#22,#23')}`);
         }
     });
 
+    it('#13363 preserves related type volumes without a quantity map', async () => {
+        const store = await parse(occurrenceModel.replace('(#10),#32', '(#31),#32').replace('#4,8.', '#6,8000000000.'));
+        const expected = extractMaterialVolumes(store, 10);
+        expect(expected.elementVolume).toBeCloseTo(8);
+        const byId = new Map(store.entityIndex.byId);
+        const definition = byId.get(32);
+        if (!definition) throw new Error('Missing type quantity set');
+        byId.delete(32);
+        const unmapped = { ...store, onDemandQuantityMap: undefined };
+        expect(extractMaterialVolumes(unmapped, 10)).toEqual(expected);
+        expect(extractMaterialVolumes({
+            ...unmapped, entityIndex: { ...store.entityIndex, byId }, deferredEntityIndex: new Map([[32, definition]]),
+        }, 10)).toEqual(expected);
+    });
+
     it('V1 retains valid occurrence sets beside empty or malformed members', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Other',$,$,(#33));

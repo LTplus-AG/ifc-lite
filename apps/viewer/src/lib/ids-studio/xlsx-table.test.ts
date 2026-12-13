@@ -110,10 +110,12 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     set16(fewer, eocd(fewer) + 8, 1);
     set16(fewer, eocd(fewer) + 10, 1);
     await assert.rejects(boundedXlsx(fewer), /not a zip it can read/);
-    // A disk count other than the total.
-    const disk = two();
-    set16(disk, eocd(disk) + 8, 5);
-    await assert.rejects(boundedXlsx(disk), /not a zip it can read/);
+    // A disk count other than the total, or a disk other than the first.
+    for (const field of [8, 4, 6]) {
+      const disk = two();
+      set16(disk, eocd(disk) + field, field === 8 ? 5 : 3);
+      await assert.rejects(boundedXlsx(disk), /not a zip it can read/, `field ${field}`);
+    }
     for (const forge of forged) {
       const z = zip();
       forge(z);
@@ -208,10 +210,11 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     zip64.set([0x50, 0x4b, 6, 6], end);
     zip64.set([0x50, 0x4b, 6, 7], end + 56);
     zip64.set([end & 0xff, (end >> 8) & 0xff, (end >> 16) & 0xff, end >>> 24], end + 64); // the locator points at the record
+    zip64[end + 72] = 1; // of one disk
     zip64.set(zip.subarray(end), end + 76);
     assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(zip64))), ['xl/styles.xml']);
     // Any other gap is not a directory the record names: no record, no locator, or a locator pointing elsewhere.
-    for (const [from, to, byte] of [[end, end + 4, 0], [end + 56, end + 60, 0], [end + 64, end + 68, 0], [end + 68, end + 69, 1], [end, end + 76, 0]]) {
+    for (const [from, to, byte] of [[end, end + 4, 0], [end + 56, end + 60, 0], [end + 64, end + 68, 0], [end + 68, end + 69, 1], [end + 60, end + 61, 1], [end + 72, end + 73, 2], [end, end + 76, 0]]) {
       const gap = zip64.slice();
       gap.fill(byte, from, to);
       await assert.rejects(boundedXlsx(gap), /not a zip it can read/, `${from - end}..${to - end}`);
@@ -233,7 +236,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const named = text(base['xl/workbook.xml']).replace(/name="Requirements"/, 'name="Re&#10;q&#9;s"');
     const book = text(unzipSync(await boundedXlsx(zipSync({ ...base, 'xl/workbook.xml': new TextEncoder().encode(named) })))['xl/workbook.xml']);
     assert.ok(book.includes('name="Re&#10;q&#9;s"'), book);
-    await assert.rejects(boundedXlsx(edited(`<?xml version="1.1"?>${text(base[sheet]).replace(/^<\?xml[^>]*\?>/, '')}`)), /an XML version other than 1.0/);
+    await assert.rejects(boundedXlsx(edited(`<?xml version="1.1"?>${text(base[sheet]).replace(/^<\?xml[^>]*\?>/, '')}`)), /an XML version other than 1\.0/);
   });
 
   it('stops reading a row once its text passes the limit, not after the row', async () => {

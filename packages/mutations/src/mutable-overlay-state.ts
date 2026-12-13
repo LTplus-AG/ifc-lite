@@ -262,15 +262,14 @@ export class MutableOverlayState {
     return removed;
   }
 
-  /**
-   * Capture every overlay row one set owns on one entity (#5965). Deep-copied,
-   * so later edits to the live maps cannot reach into a recorded snapshot.
-   */
+  /** Deep-copy only the rows owned by this set on this entity (#5965). */
   protected captureSetOverlay(kind: SetOverlaySnapshot['kind'], entityId: number, setName: string): SetOverlaySnapshot {
     const prefix = `${entityId}:${setName}:`;
     const maskKey = `${entityId}:${setName}`;
     const rowsUnder = <M>(keys: Set<string> | undefined, rows: Map<string, M>) =>
-      [...(keys ?? [])].filter((key) => key.startsWith(prefix)).map((key): [string, M] => [key, rows.get(key)!]);
+      [...(keys ?? [])]
+        .filter(key => kind === 'property' ? this.propertyTargets.get(key)?.[0] === setName : key.startsWith(prefix))
+        .map((key): [string, M] => [key, rows.get(key)!]);
     return structuredClone(kind === 'property'
       ? {
         kind, entityId, setName, masked: this.deletedPsets.has(maskKey),
@@ -307,7 +306,7 @@ export class MutableOverlayState {
     else sets.delete(entityId);
     if (copy.kind === 'property') {
       for (const key of this.propertyKeysByEntity.get(entityId) ?? []) {
-        if (key.startsWith(prefix)) this.deletePropertyMutation(entityId, key);
+        if (this.propertyTargets.get(key)?.[0] === setName) this.deletePropertyMutation(entityId, key);
       }
       for (const [key, row] of copy.entries) this.setPropertyMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
     } else {

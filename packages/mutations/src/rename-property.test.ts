@@ -407,6 +407,16 @@ describe('colliding property paths', () => {
     expect(snapshot(view)).toEqual(before);
   });
 
+  it('keeps edits under a longer set name through set undo and redo (#13362 R)', () => {
+    const view = colliding();
+    view.setProperty(1, 'A:B', 'C', 'x');
+    const change = view.createPropertySet(1, 'A', [{ name: 'Q', value: 'q' }]);
+    view.restoreSetOverlay(change.setOverlay!.before);
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('x');
+    view.restoreSetOverlay(change.setOverlay!.after);
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('x');
+  });
+
   it('keeps a surviving member visible and unedited after deleting its namesake', () => {
     const view = colliding();
     view.deletePropertySet(1, 'A');

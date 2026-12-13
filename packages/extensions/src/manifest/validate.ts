@@ -243,16 +243,16 @@ function validateEntry(
         `entry.${field} must be a map of id → relative path.`);
       continue;
     }
-    const validated: Record<string, string> = {};
+    const validEntries: Array<[string, string]> = [];
     for (const [k, v] of Object.entries(map)) {
       if (typeof v !== 'string') {
         ctx.add(`${path}.${field}.${k}`, 'type_mismatch',
           `entry.${field}.${k} must be a string.`);
       } else {
-        validated[k] = v;
+        validEntries.push([k, v]);
       }
     }
-    entry[field] = validated;
+    entry[field] = Object.fromEntries(validEntries);
   }
   return entry;
 }

@@ -47,12 +47,15 @@ describe('lcadataSource', () => {
     };
     // A locked stream rejects cancel(); a polyfill's cancel may throw synchronously.
     await expect(lcadataSource({ fetch: denied((body) => body.getReader()) }).load()).rejects.toThrow(/answered 403/);
+    let cancelled = false;
     const throwing = denied((body) => {
       body.cancel = () => {
+        cancelled = true;
         throw new Error('sync cancel');
       };
     });
     await expect(lcadataSource({ fetch: throwing }).load()).rejects.toThrow(/answered 403/);
+    expect(cancelled).toBe(true);
   });
 
   it('keeps an abort during the body download as the abort, not bad data', async () => {

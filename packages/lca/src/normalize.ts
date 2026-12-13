@@ -25,20 +25,15 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
 /** Words that name no material: matching on them would pair unrelated entries. */
 const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
 
-/**
- * One negated noun phrase: optional articles and numbers, then one word.
- * Each number ends in a space or a letter, so a digit run cannot backtrack.
- */
-const NEGATED_PHRASE =
-  "(?:(?:l|le|la|les|un|une|aucun|aucune|de|du|des|d|the|a|an|any|die|der|das|den|dem|ein|eine|einen|jede|jeder|jedes)[\\s']+)*(?:[\\d.,%]+(?:\\s+|(?=[a-z])))*[a-z]+";
-const NEGATION = new RegExp(`\\b(?:ohne|sans|without)\\s+${NEGATED_PHRASE}(?:\\s+(?:und|et|and|oder|or|ou)\\s+${NEGATED_PHRASE})*`, 'g');
+/** `ohne`/`sans`/`without` up to the next delimiter: `,;()/`, a spaced dash, or the end. */
+const NEGATION = /\b(?:ohne|sans|without)\b[^,;()/]*?(?=\s[-–]\s|[,;()/]|$)/g;
 
 /**
- * Folded text with negated descriptors removed: `ohne Bewehrung`, `sans
- * aucune armature` and `without rebar` describe what a material lacks, so
- * they must not count as a match for it. A negation covers one noun phrase,
- * or several joined by und/et/and/oder/or/ou: `ohne Kaschierung EPS 200` keeps
- * `EPS 200`.
+ * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
+ * `sans l'armature` and `without rebar` describe what a material lacks, so
+ * they must not count as a match for it. `ohne Kaschierung, EPS 200` keeps
+ * `EPS 200`; without the comma it goes too. Dropping too much loses
+ * precision, while dropping too little matches what the material lacks.
  */
 function affirmed(text: string): string {
   return fold(text).replace(NEGATION, ' ');

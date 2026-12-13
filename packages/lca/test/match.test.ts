@@ -75,15 +75,15 @@ describe('lexicalMatch', () => {
     expect(numbers('XPS 30 kg/m3, CO2-reduziert, Platte 120m2')).toEqual([{ value: '30' }, { value: '120' }]);
     expect(numbers('Gipsplatte 12,5 mm')).toEqual([{ value: '12.5', mm: '12.5' }]);
     // A negation covers its phrase, not the words after it.
-    expect(numbers('Daemmung ohne Kaschierung EPS 200')).toEqual([{ value: '200' }]);
-    expect(numbers('Beton ohne Bewehrung C25/30')).toEqual([{ value: '25' }, { value: '30' }]);
+    expect(numbers('Daemmung ohne Kaschierung, EPS 200')).toEqual([{ value: '200' }]);
+    expect(numbers('Beton C25/30 (ohne Bewehrung 10 cm)')).toEqual([{ value: '25' }, { value: '30' }]);
     expect(numbers('Gipsplatte 12.50')).toEqual([{ value: '12.5' }]);
   });
 
-  it('reads a digit run after a negation in linear time (/simplify on #13361)', () => {
+  it('strips a long negated phrase in linear time (/simplify on #13361)', () => {
     const started = performance.now();
-    expect(numbers(`Beton ohne ${'1.'.repeat(20)})`)).toHaveLength(10);
-    expect(performance.now() - started).toBeLessThan(100);
+    expect(numbers(`Beton ohne ${'1.'.repeat(2000)})`)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('breaks a word tie on the numbers in the name (#13361 review)', () => {
@@ -153,7 +153,12 @@ describe('matchMaterials', () => {
     expect(await assigned('Mauerwerk ohne Putz - Kalksandstein')).toBe('02.002');
     expect(await assigned('Beton ohne 2% Bewehrung')).toBe('01.002');
     expect(await assigned('Beton ohne Daemmung und Bewehrung')).toBe('01.002');
-    expect(await assigned('Daemmung ohne Kaschierung EPS')).toBe('10.005');
+    expect(await assigned('Daemmung ohne Kaschierung, EPS')).toBe('10.005');
+    // A negation runs to the next delimiter, whatever words it holds (/code-review on #13361).
+    expect(await assigned('Beton ohne 10 cm Bewehrung')).toBe('01.002');
+    expect(await assigned('Beton ohne zusaetzliche Bewehrung')).toBe('01.002');
+    expect(await assigned('Beton ohne-Bewehrung')).toBe('01.002');
+    expect(await assigned('Beton sans l’armature')).toBe('01.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
   });

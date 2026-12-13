@@ -118,9 +118,23 @@ await step('building register points in a polygon', async () => {
   return `${r.features.length} GWR entries in ${r.requests} queries`;
 });
 
+/** The first `<Layer>` start tag at or after `from` (not `<LayerLimit>`), or -1. */
+function nextLayer(xml, from) {
+  const re = /<Layer[\s>]/g;
+  re.lastIndex = from;
+  return re.exec(xml)?.index ?? -1;
+}
+
+/** The last `<Layer>` start tag before `i`, or -1. */
+function prevLayer(xml, i) {
+  let last = -1;
+  for (const m of xml.slice(0, i).matchAll(/<Layer[\s>]/g)) last = m.index;
+  return last;
+}
+
 /** From a `<Layer` start to its first child `<Layer` or its `</Layer>`: what the layer itself states. */
 function layerHead(xml, start) {
-  const child = xml.indexOf('<Layer', start + 1);
+  const child = nextLayer(xml, start + 1);
   const end = xml.indexOf('</Layer>', start);
   return end < 0 ? null : xml.slice(start, child >= 0 && child < end ? child : end);
 }
@@ -134,12 +148,14 @@ function layerHead(xml, start) {
 function capabilitiesBlock(xml, service, id) {
   const i = xml.indexOf(service.type === 'WMTS' ? `<ows:Identifier>${id}</ows:Identifier>` : `<Name>${id}</Name>`);
   if (i < 0) return { error: 'not in capabilities' };
-  const start = xml.lastIndexOf('<Layer', i);
+  const start = prevLayer(xml, i);
   if (start < 0 || xml.lastIndexOf('</Layer>', i) > start) return { error: 'no <Layer> opens before its identifier' };
+  // A WMS layer's <Name> comes right after its start tag; anything else is some other element's name.
+  if (service.type === 'WMS' && xml.slice(xml.indexOf('>', start) + 1, i).trim() !== '') return { error: 'its <Name> is not a layer name' };
   const head = layerHead(xml, start);
   if (head === null) return { error: 'no </Layer> after its identifier; the document looks truncated' };
   if (service.type === 'WMTS') return { block: head };
-  const root = layerHead(xml, xml.indexOf('<Layer'));
+  const root = layerHead(xml, nextLayer(xml, 0));
   return { block: root === null || root === head ? head : root + head };
 }
 
@@ -170,7 +186,7 @@ await step('map layer descriptors match the live capabilities', async () => {
     }
   }
   expect(problems.length === 0, problems.join('; '));
-  return `${layers.length} layers match (2 capabilities documents fetched outside the client)`;
+  return `${layers.length} layers match (${urls.length} capabilities documents fetched outside the client)`;
 });
 
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed, ${geo.requestCount} network requests`);

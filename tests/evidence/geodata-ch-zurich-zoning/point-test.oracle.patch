@@ -1,7 +1,7 @@
 --- a/packages/geodata-ch/src/oereb-zh.ts
 +++ b/packages/geodata-ch/src/oereb-zh.ts
-@@ -190,7 +190,7 @@
-     throw new Error(`${typeName}: the WFS matched ${matched} features but returned ${features.length} (${url})`);
+@@ -199,7 +199,7 @@
+     throw new Error(`${typeName}: the WFS returned ${features.length} features, the most asked for, without numberMatched; more may exist (${url})`);
    }
    const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: areaGeometry(f?.geometry) }));
 -  const hits = all.filter((f) => f.geometry !== null);

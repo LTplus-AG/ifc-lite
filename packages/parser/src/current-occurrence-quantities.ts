@@ -184,7 +184,7 @@ export function readOccurrenceQuantities(
                 visit && ((_source, publish) => publish(visit)), reader?.childRefs);
             if (set) result.push(set);
         } catch (error) {
-            // Missing unit evidence is reported only if no candidate fits the replacement.
+            // swallow-ok: an unreadable deleted candidate only matters if no replacement source matches.
             if (!removed || !(error instanceof OccurrenceQuantityReadError)) throw error;
         }
     }

@@ -74,6 +74,17 @@ describe('addRelConnectsElementsToStore', () => {
     const ownerHistoryId = schema === 'IFC2X3' ? 2 : null;
     const owner = ownerHistoryId ? '#2' : '\\$';
 
+    it('enforces the schema’s IfcLabel width in Unicode characters', async () => {
+      const { connect, exported } = await setup(schema, ownerHistoryId);
+      const limit = '😀'.repeat(255);
+      const long = limit + 'x';
+      if (schema !== 'IFC2X3') {
+        expect(() => connect(100, 102, { Name: long })).toThrow(/Name.*255/);
+      }
+      const id = connect(100, 102, { Name: schema === 'IFC2X3' ? long : limit, Description: long });
+      expect(exported()).toContain(`#${id}=IFCRELCONNECTSELEMENTS(`);
+    });
+
     it('writes a connection that the next export carries', async () => {
       const { connect, exported } = await setup(schema, ownerHistoryId);
       const relId = connect(100, 102, { Description: 'welded' });

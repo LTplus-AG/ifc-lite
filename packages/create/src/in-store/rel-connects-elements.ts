@@ -15,6 +15,7 @@ import { generateIfcGuid } from '@ifc-lite/encoding';
 import { effectiveReferencers, serializeStepValue } from '@ifc-lite/export';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore, SchemaRegistry } from '@ifc-lite/parser';
+import { conformsText } from '@ifc-lite/validate/runtime';
 import { ownerHistoryRef } from './_emit-helpers.js';
 import type { SpatialAnchorSchema } from './anchor.js';
 import { requireEntityType } from './cost-reference-validation.js';
@@ -52,6 +53,9 @@ export function addRelConnectsElementsToStore(
     throw new Error(`${OP}: anchor schema ${anchor.schema} does not match the ${storeSchema} store`);
   }
   const registry = schemaRegistry(storeSchema, OP);
+  if (storeSchema !== 'IFC2X3' && params.Name !== undefined && !conformsText('STRING', params.Name, 255)) {
+    throw new Error(`${OP}: Name must be an IfcLabel of at most 255 characters`);
+  }
   const ownerHistoryId = anchor.ownerHistoryId;
   if (ownerHistoryId != null) requireEntityType(editor, ownerHistoryId, 'IfcOwnerHistory', 'OwnerHistory', OP);
   const { RelatingElement: relating, RelatedElement: related } = params;

@@ -495,7 +495,7 @@ describe('BinaryCacheWriter and BinaryCacheReader', () => {
     const result = await reader.read(cacheBuffer);
 
     // Check entities
-    const { entities, strings } = result.dataStore;
+    const { entities } = result.dataStore;
     expect(entities.count).toBe(5);
 
     // Check that we can retrieve entity names

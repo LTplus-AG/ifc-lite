@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { StringTable, QuantityTableBuilder, quantityTableToColumns } from '@ifc-lite/data';
+import { StringTable, QuantityTableBuilder } from '@ifc-lite/data';
 import { QuantityType } from '@ifc-lite/data';
 import { BufferWriter, BufferReader } from '../utils/buffer-utils.js';
 import { writeQuantities, readQuantities } from './quantities.js';

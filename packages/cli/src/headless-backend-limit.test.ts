@@ -21,7 +21,7 @@
  * descriptor.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createHeadlessContext } from './loader.js';

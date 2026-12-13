@@ -21,7 +21,12 @@
 //! existing `IfcStyledItem` walk) and passed in as `orphan_styled_items`; this
 //! module walks the material `SELECT` graph and joins the two.
 
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+
+const _: () = assert!(
+    slot::IfcMaterialProfileSetUsage::FOR_PROFILE_SET.index()
+        == slot::IfcMaterialProfileSetUsageTapering::FOR_PROFILE_SET.index()
+);
 use rustc_hash::FxHashMap;
 
 use super::TRANSPARENCY_ALPHA_THRESHOLD;
@@ -199,7 +204,7 @@ pub fn build_material_style_index(
                 continue;
             };
             // IfcStyledRepresentation : IfcRepresentation — Items is attr 3.
-            for styled_item_id in styled_repr.get_refs(3).unwrap_or_default() {
+            for styled_item_id in styled_repr.get_refs(slot::IfcStyledRepresentation::ITEMS.index()).unwrap_or_default() {
                 if let Some(&color) = orphan_styled_items.get(&styled_item_id) {
                     material_styles.entry(material_id).or_default().push(color);
                 }
@@ -228,20 +233,35 @@ fn resolve_material_ids_inner(
     match entity.ifc_type {
         IfcType::IfcMaterial => vec![material_select_id],
         // IfcMaterialList.Materials (attr 0)
-        IfcType::IfcMaterialList => entity.get_refs(0).unwrap_or_default(),
+        IfcType::IfcMaterialList => entity.get_refs(slot::IfcMaterialList::MATERIALS.index()).unwrap_or_default(),
         // IfcMaterialLayerSetUsage.ForLayerSet (attr 0) → IfcMaterialLayerSet
         IfcType::IfcMaterialLayerSetUsage => entity
-            .get_ref(0)
+            .get_ref(slot::IfcMaterialLayerSetUsage::FOR_LAYER_SET.index())
             .map(|id| resolve_material_ids_inner(id, decoder, depth + 1))
             .unwrap_or_default(),
         // IfcMaterialLayerSet.MaterialLayers (attr 0) → IfcMaterialLayer.Material (attr 0)
-        IfcType::IfcMaterialLayerSet => extract_nested_material_ids(&entity, 0, 0, decoder),
+        IfcType::IfcMaterialLayerSet => extract_nested_material_ids(
+            &entity,
+            slot::IfcMaterialLayerSet::MATERIAL_LAYERS.index(),
+            slot::IfcMaterialLayer::MATERIAL.index(),
+            decoder,
+        ),
         // IfcMaterialConstituentSet.MaterialConstituents (attr 2) → .Material (attr 2)
-        IfcType::IfcMaterialConstituentSet => extract_nested_material_ids(&entity, 2, 2, decoder),
+        IfcType::IfcMaterialConstituentSet => extract_nested_material_ids(
+            &entity,
+            slot::IfcMaterialConstituentSet::MATERIAL_CONSTITUENTS.index(),
+            slot::IfcMaterialConstituent::MATERIAL.index(),
+            decoder,
+        ),
         // IfcMaterialProfileSet.MaterialProfiles (attr 2) → IfcMaterialProfile.Material (attr 2)
-        IfcType::IfcMaterialProfileSet => extract_nested_material_ids(&entity, 2, 2, decoder),
+        IfcType::IfcMaterialProfileSet => extract_nested_material_ids(
+            &entity,
+            slot::IfcMaterialProfileSet::MATERIAL_PROFILES.index(),
+            slot::IfcMaterialProfile::MATERIAL.index(),
+            decoder,
+        ),
         IfcType::IfcMaterialProfileSetUsage | IfcType::IfcMaterialProfileSetUsageTapering => entity
-            .get_ref(0)
+            .get_ref(slot::IfcMaterialProfileSetUsage::FOR_PROFILE_SET.index())
             .map(|id| resolve_material_ids_inner(id, decoder, depth + 1))
             .unwrap_or_default(),
         _ => vec![],

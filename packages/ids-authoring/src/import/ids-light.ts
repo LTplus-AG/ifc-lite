@@ -18,7 +18,7 @@
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
 import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
-import { tokens } from '../gate/rank.js';
+import { words } from '../gate/rank.js';
 import { AUTHOR, XS_DATE } from '../gate/structural.js';
 import { XSD_DOUBLE } from '../gate/values.js';
 import { validateJson } from '../ops/json-schema-lite.js';
@@ -64,22 +64,22 @@ const RELATION: Record<NonNullable<IdsLightPartOf['relation']>, PartOfRelation> 
   'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT': 'IfcRelVoidsElement IfcRelFillsElement',
 };
 
-/** Measured words, area and volume first: `OuterDiameterArea` is an area. */
-const MEASURED: [string[], IdsLightDatatype][] = [
-  [['area'], 'area'],
-  [['volume'], 'volume'],
-  [['width', 'thickness', 'length', 'height', 'depth', 'perimeter', 'diameter', 'radius'], 'length'],
-  [['count'], 'count'],
-];
+/** Measured words, as the last word of a quantity name. */
+const MEASURED = new Map<string, IdsLightDatatype>([
+  ['area', 'area'],
+  ['volume', 'volume'],
+  ...['width', 'thickness', 'length', 'height', 'depth', 'perimeter', 'diameter', 'radius'].map((w): [string, IdsLightDatatype] => [w, 'length']),
+  ['count', 'count'],
+]);
 
 /**
- * Quantities without a datatype: guessed from a measured word in the name (`NetFloorArea`, `Height_mm`).
- * The IDS-Light editor matches anywhere in the name; whole words keep `Discount` from being a count.
- * A name the guess does not know (a weight, a slope) demands no type, where the editor said IFCREAL.
+ * Quantities without a datatype: guessed from the word that ends the name (`NetFloorArea`), as base
+ * quantity names are built. The IDS-Light editor matched anywhere in the name; a wrong guess fails
+ * good models, so `Discount`, `VolumeFraction` and `Height_mm` demand no type, nor does a name the
+ * guess does not know (a weight, a slope), where the editor said IFCREAL.
  */
 function guessQuantity(base: string): IdsLightDatatype | undefined {
-  const words = tokens(base);
-  return MEASURED.find(([names]) => names.some((n) => words.has(n)))?.[1];
+  return MEASURED.get(words(base).at(-1) ?? '');
 }
 
 /** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */

@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
-import { MutablePropertyView, undoRecordedMutationOperations } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
 
@@ -326,4 +326,24 @@ it('undoes a replayed deletion without flattening a moved list (#13362)', async 
     draft.setProperty(1, 'B', 'List', m.oldValue!, m.valueType, undefined, true, m.oldDataType);
   });
   expect(writeView(replay)).toContain("IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('A'),IFCLABEL('B')),$)");
+});
+
+it('filters vacated moved members from rebuilt fallback base rows (#13362 code review 2)', async () => {
+  const { store, view, write } = await setup(`#9=IFCPROPERTYSINGLEVALUE('Code',$,IFCLABEL('x'),$);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'Other',$,(#9));`);
+  new StoreEditor(store, view);
+  view.setOnDemandExtractor((id, current = view) => extractPropertiesOnDemand(store, id, current));
+  const wall = view.createEntity('IfcWall', ['1aaaaaaaaaaaaaaaaaaaaa', null, 'NewWall', null, null, null, null, null, '.NOTDEFINED.']).expressId;
+  view.setProperty(wall, 'A', 'Extra', 'x');
+  const pset = view.createEntity('IfcPropertySet', ['1bbbbbbbbbbbbbbbbbbbbb', null, 'A', null, ['#4', '#6']]).expressId;
+  view.createEntity('IfcRelDefinesByProperties', ['1ccccccccccccccccccccc', null, null, null, [`#${wall}`], `#${pset}`]);
+  view.createEntity('IfcRelDefinesByProperties', ['1ddddddddddddddddddddd', null, null, null, [`#${wall}`], '#10']);
+  view.renameProperty([wall], path('A', 'Width'), path('B', 'Size'));
+  view.setAttribute(4, 'Name', 'Breadth');
+  const out = write();
+  expect(out).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, wall);
+  expect(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 35 }]);
+  expect(sets.find(s => s.name === 'A')?.properties.map(p => p.name)).toEqual(['Status', 'Extra']);
 });

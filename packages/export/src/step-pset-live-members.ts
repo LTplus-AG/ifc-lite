@@ -232,45 +232,44 @@ export function liveSetMembers(
       const current = base ?? sourceBase ?? readBase?.();
       if (!current) continue;
       const at = current.findIndex((set) => !set.predefined && set.name === setName);
-      if (at >= 0) {
-        if (current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
-        const properties = memberRows(setId, members);
-        // Both extractors list HasProperties in order. A live extractor
-        // owns a reused name only when it reports that name on the new id.
-        const extracted = current[at].properties;
-        let liveNames: Set<string> | undefined;
-        members.forEach((member, i) => {
-          const { name, sourceName } = member;
-          if (!sourceName) return;
-          const original = view.getPropertyMutation(entityId, setName, sourceName);
-          const currentId = view.getPropertyMutation(entityId, setName, name)?.removedId;
-          liveNames ??= new Set(members.map(m => m.name));
-          // Apply the tombstone to the original id, even if the live
-          // extractor now reports another member at its old path.
-          const useLive = currentId === member.id || (original?.removedId !== member.id && currentId === undefined
-            && extracted[i]?.name === name && (liveNames.has(sourceName) || !original?.renameRemoval));
-          if (useLive) members[i] = { ...member, sourceName: undefined };
-          else properties[i].name = overlayMemberName(view, entityId, setName, member);
-        });
-        base ??= [...current];
+      const present = at >= 0;
+      if (present && current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
+      if (!present && !(
+        members.length > 0
+        && typeof view.getForEntity === 'function'
+        && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
+      )) continue;
+      const properties = memberRows(setId, members);
+      const extracted = present
+        ? current[at].properties
+        : (sourceBase ? readBase?.().find((set) => !set.predefined && set.name === setName)?.properties : undefined);
+      let liveNames: Set<string> | undefined;
+      members.forEach((member, i) => {
+        const { name, sourceName } = member;
+        if (!sourceName) return;
+        const original = view.getPropertyMutation(entityId, setName, sourceName);
+        const currentId = view.getPropertyMutation(entityId, setName, name)?.removedId;
+        liveNames ??= new Set(members.map(m => m.name));
+        // Apply the tombstone to the original id, even if the live
+        // extractor now reports another member at its old path.
+        const useLive = currentId === member.id || (original?.removedId !== member.id && currentId === undefined
+          && extracted?.[i]?.name === name && (liveNames.has(sourceName) || !original?.renameRemoval));
+        if (useLive) members[i] = { ...member, sourceName: undefined };
+        else properties[i].name = overlayMemberName(view, entityId, setName, member);
+      });
+      base ??= [...current];
+      if (present) {
         base[at] = {
           ...base[at],
           properties,
         };
-      } else if (
-        members.length > 0
-        && typeof view.getForEntity === 'function'
-        && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
-      ) {
+      } else {
         // Source sets omitted from base extraction (e.g. only empty-named members before rename) still rebuild their full live base row (#12585).
-        base ??= [...current];
         base.push({
           name: setName,
           globalId: '',
-          properties: memberRows(setId, members),
+          properties,
         });
-      } else {
-        continue;
       }
     }
     // The Rust writer offers only source sets, so a created set keeps row-aligned positions while marking its created members non-reusable.

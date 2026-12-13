@@ -898,3 +898,38 @@ it('hides deleted single-set siblings on export when a SET row carries deleteAll
   expect(controlA[0].properties).toMatchObject([{ name: 'Width', value: 40 }]);
   expect(controlSets.find(s => s.name === 'Q')).toBeUndefined();
 });
+
+it('hides a member natively renamed into a deleteAll SET key in both view and export (#13362 code review round 15 finding 1)', async () => {
+  const source = fixture.replace('(#4,#6)', '(#4,#6,#9)');
+  const { store, view, write } = await setup(
+    "#9=IFCPROPERTYSINGLEVALUE('Depth',$,IFCLABEL('from9'),$);",
+    source,
+  );
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  view.deleteProperty(1, 'A', 'Width');
+  view.setProperty(1, 'A', 'Width', 'fresh');
+  view.setAttribute(9, 'Name', 'Width');
+
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A');
+  expect(viewA).toHaveLength(1);
+  expect(viewA[0].properties).toEqual([
+    expect.objectContaining({ name: 'Width', value: 'fresh' }),
+  ]);
+  expect(view.getPropertyValue(1, 'A', 'Width')).toBe('fresh');
+  expect(view.getPropertyValue(1, 'A', 'Depth')).toBeNull();
+
+  const out = write();
+  expect.soft(out).not.toContain("'from9'");
+  expect.soft(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Width'/);
+
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  const exportA = sets.filter(s => s.name === 'A');
+  expect(exportA).toHaveLength(1);
+  expect(exportA[0].properties).toEqual([
+    expect.objectContaining({ name: 'Width', value: 'fresh' }),
+  ]);
+  expect.soft(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});

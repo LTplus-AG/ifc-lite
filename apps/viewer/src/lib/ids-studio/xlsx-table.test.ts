@@ -199,6 +199,10 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     zip64.set([0x50, 0x4b, 6, 7], end + 56);
     zip64.set(zip.subarray(end), end + 76);
     assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(zip64))), ['xl/styles.xml']);
+    // Any other gap is not a directory the record names.
+    const gap = zip64.slice();
+    gap.fill(0, end, end + 76);
+    await assert.rejects(boundedXlsx(gap), /not a zip it can read/);
   });
 
   it('reads back the text it writes: line breaks in attributes, a CR in text; no CDATA, no XML 1.1', async () => {
@@ -216,7 +220,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const named = text(base['xl/workbook.xml']).replace(/name="Requirements"/, 'name="Re&#10;q&#9;s"');
     const book = text(unzipSync(await boundedXlsx(zipSync({ ...base, 'xl/workbook.xml': new TextEncoder().encode(named) })))['xl/workbook.xml']);
     assert.ok(book.includes('name="Re&#10;q&#9;s"'), book);
-    await assert.rejects(boundedXlsx(edited(`<?xml version="1.1"?>${text(base[sheet]).replace(/^<\?xml[^>]*\?>/, '')}`)), /not a zip it can read/);
+    await assert.rejects(boundedXlsx(edited(`<?xml version="1.1"?>${text(base[sheet]).replace(/^<\?xml[^>]*\?>/, '')}`)), /uses XML 1.1, which it cannot read/);
   });
 
   it('stops reading a row once its text passes the limit, not after the row', async () => {

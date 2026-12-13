@@ -140,7 +140,7 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
   });
   // The part is written again as XML 1.0, where 1.1's control characters are not allowed.
   parser.on('xmldecl', (decl) => {
-    if (decl.version !== undefined && decl.version !== '1.0') throw new Error(`XML ${decl.version}`);
+    if (decl.version !== undefined && decl.version !== '1.0') throw (limit = new Error(`the xlsx file uses XML ${decl.version.slice(0, 8)}, which it cannot read`));
   });
   parser.on('closetag', (node) => {
     if (open.pop()) out.push(`</${node.name}>`);
@@ -162,12 +162,14 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
  */
 export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const [{ Inflate, zipSync }, { SaxesParser }] = await Promise.all([import('fflate'), import('saxes')]);
-  // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes, the last that names a
-  // directory before it. A comment may hold the signature, bytes may follow the record, and zip64 records may
-  // stand between it and its directory.
+  // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes, the last whose directory
+  // ends where it starts, or where a zip64 end record does that a locator just before it follows. A comment may
+  // hold the signature, and bytes may follow the record.
   const names = (at: number): boolean => {
     const from = u32(bytes, at + 16);
-    return u16(bytes, at + 10) > 0 && from + u32(bytes, at + 12) <= at && u32(bytes, from) === 0x02014b50;
+    const end = from + u32(bytes, at + 12);
+    const zip64 = at >= 20 && u32(bytes, at - 20) === 0x07064b50 && u32(bytes, end) === 0x06064b50;
+    return u16(bytes, at + 10) > 0 && (end === at || zip64) && u32(bytes, from) === 0x02014b50;
   };
   let eocd = -1;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff) && eocd < 0; at--) {
@@ -175,7 +177,8 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   }
   if (eocd < 0) throw broken();
   const count = u16(bytes, eocd + 10);
-  // Zip64 (a count, size or offset of all ones) is never needed under the 1 MB import cap.
+  // Zip64 values (a count, size or offset of all ones) are never needed under the 1 MB import cap. A writer that
+  // forces them into every entry is not read.
   if (count === 0xffff || u32(bytes, eocd + 12) === 0xffffffff || u32(bytes, eocd + 16) === 0xffffffff) throw broken();
   if (count > MAX_XLSX_ENTRIES) throw new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
   const parts: Record<string, Uint8Array> = {};

@@ -92,6 +92,9 @@ describe('calculate', () => {
     // A 0 factor must not launder -1 into -0 (#13356).
     const zeroed = calculate([bad[1]], ds, new Map([['Beton', { code: '01.002', quantityFactor: 0 }]]));
     expect(zeroed.rows[0].issue).toBe('invalid-quantity');
+    // Nor a negative factor on a 0 quantity, from a map built without applyOverrides (#13356).
+    const none: MaterialQuantity = { elementId: 9, materialName: 'Beton', quantities: { m3: 0 } };
+    expect(calculate([none], ds, new Map([['Beton', { code: '01.002', quantityFactor: -1 }]])).rows[0].issue).toBe('invalid-quantity');
   });
 
   it('orders materials by GWP, largest first', () => {

@@ -156,9 +156,10 @@ function resolve(
   if (!material) return 'unknown-code';
   const converted = toDeclaredUnit(quantitiesFor(share, assignment), material, options);
   if (typeof converted !== 'number') return converted;
-  // Check the quantity itself too: a 0 factor would turn -1 into -0 and hide it.
-  if (!nonNegative(converted)) return 'invalid-quantity';
-  const value = converted * (assignment.quantityFactor ?? 1);
+  // Check both inputs, not only the product: -1 * 0 and 0 * -1 are -0, which passes `>= 0`.
+  const factor = assignment.quantityFactor ?? 1;
+  if (!nonNegative(converted) || !nonNegative(factor)) return 'invalid-quantity';
+  const value = converted * factor;
   return nonNegative(value) ? { value, material } : 'invalid-quantity';
 }
 

@@ -28,7 +28,7 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
  * negated word check in `read`, since tokens are 3+ letters.
  */
 const GENERIC = new Set([
-  'la', 'le', 'de', 'du', 'un', 'en', 'cm', 'mm', 'dm',
+  'la', 'le', 'de', 'du', 'un', 'en', 'au', 'il', 'lo', 'di', 'da', 'an', 'of', 'im', 'am', 'zu', 'cm', 'mm', 'dm',
   'material', 'materials', 'materiau', 'materiaux', 'werk', 'und', 'mit', 'fuer', 'pour', 'avec',
   'the', 'any', 'les', 'une', 'des', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'aucun', 'aucune', 'jede', 'jeder', 'jedes',
 ]);
@@ -86,6 +86,8 @@ interface Reading extends Negated {
   dangling: boolean;
   /** That negation's keyword. */
   opener: string;
+  /** The separator before its last item: the opener, or `und` in `ohne Putz und`. */
+  trailing: string;
 }
 
 function read(text: string): Reading {
@@ -96,6 +98,7 @@ function read(text: string): Reading {
   let open = false;
   let dangling = false;
   let opener = '';
+  let trailing = '';
   for (const match of folded.matchAll(NEGATION)) {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = match[0].split(ITEM_BREAK);
@@ -103,6 +106,7 @@ function read(text: string): Reading {
     dangling = open && !/[a-z0-9]/.test(parts[parts.length - 1]);
     // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
     opener = parts[1];
+    trailing = parts[parts.length - 2];
     const sansless = opener === 'ni';
     if (sansless) unclear = true;
     for (let i = 1; i < parts.length; i += 2) {
@@ -121,7 +125,7 @@ function read(text: string): Reading {
       for (const t of [head, ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
     }
   }
-  return { excluded: [...excluded], swallowed, unclear, open, dangling, opener };
+  return { excluded: [...excluded], swallowed, unclear, open, dangling, opener, trailing };
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
@@ -133,11 +137,13 @@ export function negated(name: string): Negated {
 /**
  * Negations of an authored name, read per `:` part, since cleaning may drop
  * a wrapper part (`Floor:Beton:ohne EPS`). A negation still open at the end
- * of a part continues into the next part with words (ids and colours leave
- * empty ones). It makes the name unclear when that part is the matched one
- * (`Kalksandstein ohne Putz: Beton`). Before a dropped part it counts only
- * when it ends on its keyword (`Beton ohne: Bewehrung`, not
- * `Wall:Beton ohne Bewehrung:Exterior`).
+ * of a part may continue into the next non-empty part (stripped ids and
+ * colours leave empty ones):
+ * - with its object already in the part, it is unclear when it runs into the
+ *   matched text (`Kalksandstein ohne Putz: Beton`), and ignored before a
+ *   dropped wrapper (`Wall:Beton ohne Bewehrung:Exterior`);
+ * - ending on its keyword, the next part is its object (`Beton ohne:
+ *   Bewehrung`), unless that is the matched part: then it is unclear.
  */
 export function nameNegations(name: string): Negated {
   const { text, parts, kept } = cleaning(name);
@@ -148,21 +154,28 @@ export function nameNegations(name: string): Negated {
   const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   let unclear = clean.unclear || readings.some((r) => r.unclear);
-  // Backwards, so `next` is the first part after j with words. Each keyword
+  // Backwards, so `next` is the first non-empty part after j. Each keyword
   // is carried into a part once: `ohne:ohne:ohne:Putz` reads `ohne Putz` once.
   const carried = new Set<string>();
   for (let j = parts.length - 1, next = parts.length; j >= 0; j--) {
     const r = readings[j];
     if (r.open && next < parts.length) {
-      if (kept === -1 || kept === next) unclear = true;
-      else if (r.dangling && !carried.has(`${r.opener} ${next}`)) {
-        carried.add(`${r.opener} ${next}`);
-        const c = read(`${r.opener} ${parts[next]}`);
-        for (const t of c.excluded) excluded.add(t);
-        if (c.unclear) unclear = true;
+      if (!r.dangling) {
+        if (kept === -1 || kept === next) unclear = true;
+      } else if (kept === next) {
+        unclear = true;
+      } else {
+        if (!sureBreak(r.trailing, r.opener)) unclear = true;
+        const key = `${r.opener} ${next}`;
+        if (!carried.has(key)) {
+          carried.add(key);
+          const c = read(`${r.opener} ${parts[next]}`);
+          for (const t of c.excluded) excluded.add(t);
+          if (c.unclear) unclear = true;
+        }
       }
     }
-    if (tokens(parts[j]).length > 0) next = j;
+    if (j === kept || /\S/.test(parts[j])) next = j;
   }
   return { excluded: [...excluded], swallowed: clean.swallowed, unclear };
 }

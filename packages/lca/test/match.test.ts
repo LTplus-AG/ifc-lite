@@ -242,6 +242,18 @@ describe('matchMaterials', () => {
     expect(nameNegations('Beton:Isolation ni EPS ni:XPS').excluded).toEqual([]);
     expect(negated('Beton ohne PU Schaum').unclear).toBe(true);
     expect(negated("Béton sans l'armature").unclear).toBe(false);
+    // A part is empty only when cleaning left nothing; the kept part always counts (/code-review on e95ddaf24d).
+    expect(nameNegations('Mauerwerk ohne:Putz').excluded).toEqual(['putz']);
+    for (const name of ['Beton ohne:PU:Putz', 'Beton ohne:200:Putz', 'Beton ohne:Material:Putz']) {
+      expect(nameNegations(name).excluded, name).not.toContain('putz');
+    }
+    expect(nameNegations('Beton ohne:PU:Putz').unclear).toBe(true);
+    expect(nameNegations('Beton ohne:ohne Putz:Farbe').excluded).toEqual(['putz']);
+    expect(nameNegations('Mauerwerk ohne Putz:keine Daemmung').unclear).toBe(true);
+    // A carried item after a plain conjunction is as unclear as in one part.
+    expect(nameNegations('Beton ohne Putz und:Farbe').unclear).toBe(true);
+    // Articles of every supported language may stand before the negated word.
+    for (const name of ['Beton senza il ferro', 'Concrete without an insulation']) expect(negated(name).unclear, name).toBe(false);
     // With no part kept, a negation's synonyms do not reach the next part.
     expect(nameNegations('Mauerwerk ohne Putz:Concrete').excluded).toEqual(['putz']);
     // An unclear negation in a dropped part still blocks.

@@ -16,9 +16,12 @@ import { sheetTableFromGrid, type SheetTable } from '@ifc-lite/ids-authoring';
 /** Bytes the zip may inflate to, summed over its entries. */
 export const MAX_XLSX_INFLATED = 32 * 1024 * 1024;
 export const MAX_XLSX_ENTRIES = 1000;
-/** Cells the table may hold, counting the blanks before each row's last cell, and cells merged ranges cover. */
+/**
+ * Cells the table may hold, counting the blanks before each row's last cell; and, a budget of its own, cells
+ * merged ranges cover over all sheets, which exceljs fills on load.
+ */
 export const MAX_XLSX_CELLS = 2_000_000;
-/** Merged ranges: exceljs checks each against every earlier one, so 20,000 take 20 s. */
+/** Merged ranges over all sheets: exceljs checks each against every earlier one, so 20,000 take 20 s. */
 export const MAX_XLSX_MERGES = 2000;
 /** Characters of cell text the table may hold: one shared string may fill many cells. */
 export const MAX_XLSX_TEXT = 8_000_000;
@@ -59,25 +62,38 @@ const KEPT = /^(_rels\/\.rels|xl\/workbook\.xml|xl\/_rels\/workbook\.xml\.rels|x
 
 /** The element `<tag>` of `xml`, whole (`<x:sheetData>…</x:sheetData>`, `<sheetData/>`), or '' if it has none. */
 function element(xml: string, tag: string): string {
-  const open = new RegExp(`<${tag}[\\s/>]`).exec(xml);
+  // With no comment or CDATA (`slimmed` refuses them) and no `<` in an attribute, a `<` starts markup.
+  const open = new RegExp(`<${tag}(?=[\\s/>])[^<]*>`).exec(xml);
   if (!open) return '';
-  const end = xml.indexOf('>', open.index);
-  if (xml[end - 1] === '/') return xml.slice(open.index, end + 1);
-  const close = xml.indexOf(`</${tag}>`, end);
-  return close < 0 ? '' : xml.slice(open.index, close + tag.length + 3);
+  if (open[0].endsWith('/>')) return open[0];
+  const close = new RegExp(`</${tag}\\s*>`).exec(xml.slice(open.index));
+  if (!close) throw broken();
+  return xml.slice(open.index, open.index + close.index + close[0].length);
 }
 
-/** A worksheet or workbook part cut to what the table reads: a sheet's cells and merges, a workbook without defined names. */
-function slimmed(xml: string): string {
-  const root = /<((?:[\w.-]+:)?)(worksheet|workbook)\b[^>]*>/.exec(xml);
-  if (!root || root[0].endsWith('/>')) return xml;
+/** Merged ranges and the cells they cover, counted over all sheets. */
+interface Merges { ranges: number; cells: number }
+
+/**
+ * A worksheet or workbook part rebuilt from what the table reads: a sheet's cells and merges, a workbook's
+ * date system and sheet list. exceljs expands every other range it reads (columns, validations, defined names).
+ */
+function slimmed(xml: string, merges: Merges): string {
+  // No spreadsheet writer puts these in a part; each could hide markup from the searches below.
+  if (/<!/.test(xml)) throw broken();
+  const root = /<((?:[\w.-]+:)?)(worksheet|workbook)(?=[\s/>])[^<]*>/.exec(xml);
+  if (!root) throw broken();
   const [open, p, kind] = root;
-  if (kind === 'workbook') return xml.replace(element(xml, `${p}definedNames`), '');
-  const merges = element(xml, `${p}mergeCells`);
-  const ranges = [...merges.matchAll(/<(?:[\w.-]+:)?mergeCell\b[^>]*?\bref\s*=\s*["']([^"']*)["']/g)].map((m) => m[1]);
-  if (ranges.length > MAX_XLSX_MERGES) throw new Error(`the worksheet merges more than ${MAX_XLSX_MERGES.toLocaleString('en')} ranges`);
-  if (mergedCells(ranges) > MAX_XLSX_CELLS) throw new Error(`the worksheet merges more than ${MAX_XLSX_CELLS.toLocaleString('en')} cells`);
-  return `${open}${element(xml, `${p}sheetData`)}${merges}</${p}worksheet>`;
+  if (open.endsWith('/>')) return open;
+  if (kind === 'workbook') return `${open}${element(xml, `${p}workbookPr`)}${element(xml, `${p}sheets`)}</${p}workbook>`;
+  // The merges are written anew from the references read, so exceljs fills only what was counted.
+  const refs = [...element(xml, `${p}mergeCells`).matchAll(/<(?:[\w.-]+:)?mergeCell(?=[\s/>])[^<]*?\sref\s*=\s*(["'])(.*?)\1/g)].map((m) => m[2]);
+  for (const ref of refs) merges.cells += mergedCells(ref);
+  merges.ranges += refs.length;
+  if (merges.ranges > MAX_XLSX_MERGES) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGES.toLocaleString('en')} ranges`);
+  if (merges.cells > MAX_XLSX_CELLS) throw new Error(`the workbook merges more than ${MAX_XLSX_CELLS.toLocaleString('en')} cells`);
+  const written = refs.length ? `<${p}mergeCells count="${refs.length}">${refs.map((r) => `<${p}mergeCell ref="${r}"/>`).join('')}</${p}mergeCells>` : '';
+  return `${open}${element(xml, `${p}sheetData`)}${written}</${p}worksheet>`;
 }
 
 /**
@@ -88,12 +104,17 @@ function slimmed(xml: string): string {
  */
 export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const { Inflate, zipSync } = await import('fflate');
-  // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes, its comment ending the file
-  // (a comment may itself hold the signature).
+  // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes. The one whose comment ends
+  // the file (a comment may itself hold the signature), else the last whose comment fits (bytes may follow it).
   let eocd = -1;
+  let fits = -1;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff); at--) {
-    if (u32(bytes, at) === 0x06054b50 && at + 22 + u16(bytes, at + 20) === bytes.length) { eocd = at; break; }
+    const end = at + 22 + u16(bytes, at + 20);
+    if (u32(bytes, at) !== 0x06054b50 || end > bytes.length) continue;
+    if (end === bytes.length) { eocd = at; break; }
+    if (fits < 0) fits = at;
   }
+  if (eocd < 0) eocd = fits;
   if (eocd < 0) throw broken();
   const count = u16(bytes, eocd + 10);
   // Zip64 (a count, size or offset of all ones) is never needed under the 1 MB import cap.
@@ -102,6 +123,7 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const parts: Record<string, Uint8Array> = {};
   const decoder = new TextDecoder();
   let total = 0;
+  const merges: Merges = { ranges: 0, cells: 0 };
   let at = u32(bytes, eocd + 16);
   for (let i = 0; i < count; i++) {
     if (at + 46 > bytes.length || u32(bytes, at) !== 0x02014b50) throw broken();
@@ -127,27 +149,28 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     // exceljs strips a leading `/`. Only `KEPT` names reach zipSync, so no `__proto__` part can.
     const kept = name.replace(/^\//, '');
     if (!KEPT.test(kept)) continue;
-    parts[kept] = kept === 'xl/workbook.xml' || kept.startsWith('xl/worksheets/') ? new TextEncoder().encode(slimmed(decoder.decode(out))) : out;
+    parts[kept] = kept === 'xl/workbook.xml' || kept.startsWith('xl/worksheets/') ? new TextEncoder().encode(slimmed(decoder.decode(out), merges)) : out;
   }
   return zipSync(parts, { level: 0 });
 }
 
-/** A cell reference's column and row, 1-based (`B3` is [2, 3]); undefined if it is not one. */
-function cellAt(ref: string): [number, number] | undefined {
-  const m = /^\$?([A-Za-z]{1,3})\$?(\d{1,7})$/.exec(ref.trim());
-  if (!m) return undefined;
-  const col = [...m[1].toUpperCase()].reduce((c, ch) => c * 26 + ch.charCodeAt(0) - 64, 0);
+// exceljs reads more forms (`A1$`, `&#49;` before the XML is decoded): any reference not plainly a cell is refused.
+const notRange = (ref: string): Error => new Error(`the worksheet merges "${ref.slice(0, 40)}", which is not a cell range`);
+
+/** A cell reference's column and row, 1-based (`B3` is [2, 3]), within Excel's 16,384 × 1,048,576 grid. */
+function cellAt(ref: string): [number, number] {
+  const m = /^\$?([A-Z]{1,3})\$?([1-9]\d{0,6})$/.exec(ref);
+  const col = m ? [...m[1]].reduce((c, ch) => c * 26 + ch.charCodeAt(0) - 64, 0) : 0;
+  if (!m || col > 16384 || Number(m[2]) > 1048576) throw notRange(ref);
   return [col, Number(m[2])];
 }
 
-/** Cells merged ranges (`A1:C2`) cover, summed: exceljs fills every one on load. */
-function mergedCells(refs: string[]): number {
-  let cells = 0;
-  for (const ref of refs) {
-    const [from, to = from] = ref.split(':').map(cellAt);
-    if (from && to) cells += (Math.abs(to[0] - from[0]) + 1) * (Math.abs(to[1] - from[1]) + 1);
-  }
-  return cells;
+/** Cells a merged range (`A1:C2`) covers. */
+function mergedCells(ref: string): number {
+  const ends = ref.split(':');
+  if (ends.length > 2) throw notRange(ref);
+  const [from, to = from] = ends.map(cellAt);
+  return (Math.abs(to[0] - from[0]) + 1) * (Math.abs(to[1] - from[1]) + 1);
 }
 
 /** A date as an ISO date, or date-time when it has a time; an invalid date is no value. */

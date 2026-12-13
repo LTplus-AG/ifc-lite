@@ -233,7 +233,12 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const readSets = (ids: number[], visit?: GroupReader, onIncompleteSet?: (source: ComplexSource, reason?: string) => void) => ids.flatMap(id => {
         if (view.isDeleted(id)) return [];
         const record = readEntity(id);
-        if (!record) throw new CurrentQuantityRefusal('Native type quantity definition is unreadable');
+        if (!record) {
+            if (!admitComplex) throw new CurrentQuantityRefusal('Native type quantity definition is unreadable');
+            if (onIncompleteSet) onIncompleteSet({ setId: id, name: '' }, 'Native type quantity definition is unreadable');
+            else onIncomplete?.('Native type quantity definition is unreadable');
+            return [];
+        }
         if (record.type.toUpperCase() !== 'IFCELEMENTQUANTITY') {
             if (getInheritanceChain(record.type).includes('IfcPropertySetDefinition')) return [];
             throw new CurrentQuantityRefusal('Native type quantity definition is unsupported');

@@ -995,6 +995,75 @@ ${quantities('#70')}`);
         });
     });
 
+    // #13363 review 4905356618: missing HasPropertySets member keeps readable sibling sets on visiting reads while flat read returns null.
+    it('#13363 review 4905356618 retains readable HasPropertySets sets on visiting reads while flat read returns null', async () => {
+        const store = await parse(model.replace('(#32)', '(#999,#32)'));
+        const expected = {
+            typeName: 'Type',
+            typeId: 31,
+            quantities: [{
+                name: 'Qto_WallBaseQuantities',
+                globalId: 'qt',
+                quantities: [{
+                    name: 'NetVolume',
+                    type: QuantityType.Volume,
+                    value: 8,
+                    explicitUnit: 'm³',
+                    explicitUnitSiScale: 1,
+                }],
+            }],
+        };
+
+        const sourceResult = extractMaterialVolumes(store, 10);
+        expect(sourceResult).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+        expect(sourceResult.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+
+        const view = new MutablePropertyView(null, 'm');
+        expect(readCurrentTypeQuantities(store, 10, view)).toEqual({
+            status: 'unavailable',
+            reason: 'Native type quantity definition is unreadable',
+            value: null,
+        });
+        expect(extractTypeQuantitiesOnDemand(store, 10, view)).toBeNull();
+        expect(readCurrentTypeQuantitiesVisiting(store, 10, view, () => {})).toEqual({
+            status: 'unavailable',
+            reason: 'Native type quantity definition is unreadable',
+            value: expected,
+        });
+        const viewResult = extractMaterialVolumes(store, 10, view);
+        expect(viewResult).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+        expect(viewResult.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+
+        const tombstoned = new MutablePropertyView(null, 'm');
+        tombstoned.deleteEntity(999);
+        expect(readCurrentTypeQuantitiesVisiting(store, 10, tombstoned, () => {})).toEqual({
+            status: 'available',
+            reason: null,
+            value: expected,
+        });
+        const recovered = extractMaterialVolumes(store, 10, tombstoned);
+        expect(recovered).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+        expect(recovered.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+
+        const flatStore = await parse(model.replace('(#32)', '(#999,#32)').replace('(#33,#60,#61)', '(#33)'));
+        expect(readCurrentTypeQuantities(flatStore, 10, view)).toEqual({
+            status: 'unavailable',
+            reason: 'Native type quantity definition is unreadable',
+            value: null,
+        });
+        expect(extractTypeQuantitiesOnDemand(flatStore, 10, view)).toBeNull();
+        expect(readCurrentTypeQuantitiesVisiting(flatStore, 10, view, () => {})).toEqual({
+            status: 'unavailable',
+            reason: 'Native type quantity definition is unreadable',
+            value: expected,
+        });
+        expect(readCurrentTypeQuantities(flatStore, 10, tombstoned)).toEqual({
+            status: 'available',
+            reason: null,
+            value: expected,
+        });
+    });
+
     // #13363 code review round 6 finding 2: edited relationships of other classes are not decoded.
     it('#13363 skips edited non-property relationships before decoding them', async () => {
         const store = await parse(`${occurrenceModel}

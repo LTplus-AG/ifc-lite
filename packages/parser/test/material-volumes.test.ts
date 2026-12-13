@@ -1582,6 +1582,64 @@ ${quantities('#70')}`);
         });
     });
 
+    // #13363 review round 5 finding 6a: view-created non-DefinesByProperties relationships are pre-filtered before decoding.
+    it('#13363 review round 5 finding 6a skips decoding view-created non-DefinesByProperties relationships with positional edits', async () => {
+        const store = await parse(occurrenceModel);
+        for (const useReadNewEntity of [true, false]) {
+            const view = new MutablePropertyView(null, 'm');
+            view.setExpressIdWatermark(1000);
+            const rel = view.createEntity('IFCRELAGGREGATES', ['agg-new', null, 'Agg', null, 1, [10]]);
+            view.setPositionalAttribute(rel.expressId, 2, 'Renamed');
+            if (!useReadNewEntity) Object.defineProperty(view, 'readNewEntity', { value: undefined });
+
+            const posSpy = vi.spyOn(view, 'getPositionalMutationsForEntity');
+            const attrSpy = vi.spyOn(view, 'getAttributeMutationsForEntity');
+            try {
+                expect(hasDanglingDefinedTarget(store, 10, view)).toBe(false);
+                expect(posSpy.mock.calls.filter(([id]) => id === rel.expressId)).toHaveLength(0);
+                expect(attrSpy.mock.calls.filter(([id]) => id === rel.expressId)).toHaveLength(0);
+                expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
+                    elementVolume: 8,
+                    volumeSource: 'NetVolume',
+                    complete: true,
+                });
+            } finally {
+                posSpy.mockRestore();
+                attrSpy.mockRestore();
+            }
+        }
+    });
+
+    // #13363 review round 5 finding 6b: empty IfcPhysicalComplexQuantity.HasQuantities = () reports incomplete.
+    it('#13363 review round 5 finding 6b reports empty IfcPhysicalComplexQuantity.HasQuantities as incomplete', async () => {
+        for (const owner of ['occurrence', 'type'] as const) {
+            const body = owner === 'type' ? model : occurrenceModel;
+            const emptyStore = await parse(body.replace('(#62)', '()'));
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const result = extractMaterialVolumes(emptyStore, 10, view);
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+                expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+            }
+
+            const liveStore = await parse(body);
+            const liveView = new MutablePropertyView(null, 'm');
+            liveView.setPositionalAttribute(60, 2, []);
+            const liveResult = extractMaterialVolumes(liveStore, 10, liveView);
+            expect(liveResult).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(liveResult.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+        }
+
+        const rejectedDuplicate = await parse(`${model}
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#38));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);
+#38=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(),'Part',$,$);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(rejectedDuplicate, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, complete: true });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

@@ -159,7 +159,9 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
   const candidates = new Set(selectionRelationshipEditIds(store, view));
   // Skip other edited relationship classes before decoding their records.
   for (const relId of candidates) {
-    const type = retypes?.get(relId)?.newType ?? getEntityRefFromStore(store, relId)?.type;
+    const type = retypes?.get(relId)?.newType
+      ?? (view.readNewEntity ? view.readNewEntity(relId) : view.getNewEntity(relId))?.type
+      ?? getEntityRefFromStore(store, relId)?.type;
     if (type && type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') candidates.delete(relId);
   }
   for (const row of view.getNewEntities?.() ?? []) {

@@ -46,7 +46,7 @@ export class EntityQuery {
   // FILTERING
   // ═══════════════════════════════════════════════════════════════
   
-  whereProperty(psetName: string, propName: string, operator: ComparisonOperator, value: PropertyValue): this {
+  whereProperty(psetName: string, propName: string, operator: ComparisonOperator, value: any): this {
     this.propertyFilters.push({ pset: psetName, prop: propName, op: operator, value });
     return this;
   }

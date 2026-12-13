@@ -149,7 +149,7 @@ export interface ZurichZoningAtPoint extends Sourced {
   /**
    * Per list, features that could not be tested against the point and are not in the list: no
    * Polygon/MultiPolygon geometry, or no member holds the point and one could not be decided (its shell is
-   * broken, or the point is inside its shell and a hole is broken).
+   * broken or flat, or the point is inside its shell and a hole is broken).
    */
   untestedFeatures: { zones: number; noiseSensitivity: number };
 }
@@ -192,12 +192,12 @@ type Holds = 'hit' | 'miss' | 'unknown';
 
 /**
  * Whether one polygon member holds the point, and the member as read: `unknown` (and unread) when its
- * shell is broken, or when a hole is broken and the point is inside the shell (outside it is a clear miss).
- * A flat shell holds nothing, a clear miss; holes with no area are left out.
+ * shell is broken or flat (corrupt either way), or when a hole is broken and the point is inside the shell
+ * (outside it is a clear miss). Holes with no area are left out.
  */
 function memberHolds(rings: unknown, x: number, y: number): { holds: Holds; read: Position[][] | null } {
   const shellState = Array.isArray(rings) && rings.length > 0 ? ringState(rings[0]) : 'broken';
-  if (shellState !== 'ok') return { holds: shellState === 'flat' ? 'miss' : 'unknown', read: null };
+  if (shellState !== 'ok') return { holds: 'unknown', read: null };
   const [shell, ...rest] = rings as Position[][];
   const holes = rest.map((h) => ({ h, state: ringState(h) }));
   const inShell = pointInArea(x, y, { type: 'Polygon', coordinates: [shell] });

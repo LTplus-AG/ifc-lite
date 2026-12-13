@@ -112,8 +112,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       { properties: { typ_gde_abkuerzung: 'E' }, geometry: { type: 'Polygon', coordinates: [] } },
       { properties: { typ_gde_abkuerzung: 'M' }, geometry: { type: 'MultiPolygon', coordinates: [] } },
       { properties: { typ_gde_abkuerzung: 'R' }, geometry: { type: 'Polygon', coordinates: [[[X, Y], [X + 1, Y]]] } },
-      // A non-finite position, and a valid shell with a broken hole around the point. (A closed ring with
-      // zero area, [A, B, A], holds nothing: a clear miss, not counted.)
+      // A closed ring with zero area, a non-finite position, and a valid shell with a broken hole.
       { properties: { typ_gde_abkuerzung: 'D' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y], [X + 1, Y], [X - 1, Y]]] } },
       { properties: { typ_gde_abkuerzung: 'N' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y - 1], [X + 1, NaN], [X, Y + 1], [X - 1, Y - 1]]] } },
       { properties: { typ_gde_abkuerzung: 'H' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], [[X, Y]]] } },
@@ -121,7 +120,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['W4']);
-    expect(r.untestedFeatures).toEqual({ zones: 7, noiseSensitivity: 0 });
+    expect(r.untestedFeatures).toEqual({ zones: 8, noiseSensitivity: 0 });
   });
 
   it('keeps a zone whose valid member holds the point even when another member is broken', async () => {
@@ -146,18 +145,19 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   it('ignores a hole with no area, and counts a miss outside a shell even when its hole is broken', async () => {
     const flatHole = { properties: { typ_gde_abkuerzung: 'F' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], [[X + 2, Y], [X + 3, Y], [X + 2, Y]]] } };
     const farBrokenHole = { properties: { typ_gde_abkuerzung: 'G' }, geometry: { type: 'Polygon', coordinates: [square(X + 50, Y, 5).coordinates[0], [[X + 50, Y]]] } };
-    // A collinear shell (zero area), with a repeated vertex so a position count alone would accept it: it
-    // holds nothing, a clear miss.
+    // A collinear shell (zero area), with a repeated vertex so a position count alone would accept it: untested.
     const flatShell = { properties: { typ_gde_abkuerzung: 'S' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y], [X - 1, Y], [X + 1, Y], [X - 1, Y]]] } };
     // Bowties with equal lobes have zero signed area but are not flat: as a hole, the point in a lobe is
     // excluded; as a shell, the point in a lobe is a hit.
     const bowtie = (cx: number, cy: number) => [[cx - 1, cy - 1], [cx + 1, cy + 1], [cx + 1, cy - 1], [cx - 1, cy + 1], [cx - 1, cy - 1]];
     const bowtieHole = { properties: { typ_gde_abkuerzung: 'B' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], bowtie(X - 0.8, Y)] } };
     const bowtieShell = { properties: { typ_gde_abkuerzung: 'T' }, geometry: { type: 'Polygon', coordinates: [bowtie(X - 0.8, Y)] } };
-    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [flatHole, farBrokenHole, flatShell, bowtieHole, bowtieShell] }));
+    // Off the point, 50 nm from collinear: under the 0.1 µm flatness tolerance, so flat and untested.
+    const sliver = { properties: { typ_gde_abkuerzung: 'V' }, geometry: { type: 'Polygon', coordinates: [[[X + 20, Y], [X + 30, Y + 5e-8], [X + 40, Y], [X + 20, Y]]] } };
+    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [flatHole, farBrokenHole, flatShell, bowtieHole, bowtieShell, sliver] }));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['F', 'T']);
-    expect(r.untestedFeatures.zones).toBe(0);
+    expect(r.untestedFeatures.zones).toBe(2);
   });
 
   it('throws when the WFS returned fewer features than it matched', async () => {

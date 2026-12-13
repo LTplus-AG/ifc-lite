@@ -175,8 +175,8 @@ municipality recorded (`vollgeschosse_max`, `ausnuetzungsziffer_max`, …). An
 empty field is absent. A recorded 0 is passed through, but the cadastre also
 stores 0 where a zone sets no value, so 0 means "0 or not set". There are no
 per-zone defaults. Features without usable area geometry (none, empty, or a
-broken ring where no valid part holds the point) cannot be tested against the
-point; they are counted per list in `untestedFeatures`. A point on a shared
+broken or zero-area ring where no valid part holds the point) cannot be tested
+against the point; they are counted per list in `untestedFeatures`. A point on a shared
 boundary (within 1 µm) belongs to both zones. A WFS answer with fewer features
 than its `numberMatched` throws, and so does a full page of 100 without
 `numberMatched`, which is how GIS-ZH answers a capped query. Outside the

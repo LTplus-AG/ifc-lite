@@ -17,7 +17,7 @@
  */
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
-import { isMap, isPair, isScalar, isSeq, parseDocument, visit, YAMLParseError, type Scalar as YamlScalar, type YAMLMap, type YAMLSeq } from 'yaml';
+import { isMap, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
 import { AUTHOR, XS_DATE } from '../gate/structural.js';
 import { validateJson } from '../ops/json-schema-lite.js';
 import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
@@ -81,7 +81,7 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
   const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).toLowerCase()] ?? v) : v));
   const notBoolean = typedBoolean ? (words?.filter((v) => v !== 'true' && v !== 'false') ?? []) : [];
-  if (notBoolean.length > 0) notes.push({ ref, message: `${notBoolean.map((v) => `"${v}"`).join(', ')} not a boolean; allowed_values dropped` });
+  if (notBoolean.length > 0) notes.push({ ref, message: `${notBoolean.map((v) => `"${v}"`).join(', ')} ${notBoolean.length === 1 ? 'is' : 'are'} not a boolean; allowed_values dropped` });
   const allowed = words && notBoolean.length === 0 ? [...new Set(words)] : undefined;
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
@@ -195,21 +195,21 @@ const isAllowedValues = (node: unknown): boolean => isPair(node) && isScalar(nod
 /** Parse YAML or JSON text (JSON is YAML) and check it against the IDS-Light schema. */
 export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { ok: false; errors: ImportNote[] } {
   let value: unknown;
+  const lines = new LineCounter();
+  let aliased: ImportNote | undefined;
   try {
-    const doc = parseDocument(text);
+    const doc = parseDocument(text, { lineCounter: lines });
     if (doc.errors[0]) throw doc.errors[0];
     // Values are kept as written: YAML reads `007` as 7, `1.50` as 1.5 and `value: 21` as a number.
     // Every field but `allowed_values` is text. An allowed value stays a number only when it reads back the same,
     // and a boolean only under a boolean or missing datatype: `True` is text for a string.
     visit(doc, {
-      // An aliased allowed value is decided by the rule that uses it, so it gets its own copy. One level: no bomb.
+      // An allowed value is read under its own rule's datatype, which an alias would share with the anchor's rule.
       Alias(key, node, path) {
         const parent = path[path.length - 1];
-        const pair = isSeq(parent) ? path[path.length - 2] : parent;
-        if (key === 'key' || !isAllowedValues(pair)) return;
-        const copy = node.resolve(doc)?.clone() as YamlScalar | YAMLMap | YAMLSeq | undefined;
-        if (copy) copy.anchor = undefined;
-        return copy;
+        if (key === 'key' || !isAllowedValues(isSeq(parent) ? path[path.length - 2] : parent)) return;
+        aliased = { ref: `line ${lines.linePos(node.range?.[0] ?? 0).line}`, message: `alias *${node.source} in allowed_values; write the values out` };
+        return visit.BREAK;
       },
       Scalar(key, node, path) {
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
@@ -220,6 +220,7 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
         if (!keep) node.value = node.source;
       },
     });
+    if (aliased) return { ok: false, errors: [aliased] };
     value = doc.toJS();
   } catch (err) {
     // Not only syntax: too many aliases (an alias bomb) is a plain ReferenceError.

@@ -96,14 +96,38 @@ describe('setMaterialColorInStore', () => {
     const reopened = (await open(save())).store;
     const layer = reopened.getEntity(43)!.attributes[2] as number[];
     const brick = appearance(reopened, 20);
-    const curveRep = (brick.definition[2] as number[])[1];
+    const [surfaceRep, curveRep] = brick.definition[2] as number[];
+    const [surfaceItem] = reopened.getEntity(surfaceRep)!.attributes[3] as number[];
     const [curveItem] = reopened.getEntity(curveRep)!.attributes[3] as number[];
     expect(brick.styles).toContain(28);
-    expect(layer).toEqual(expect.arrayContaining([curveRep, curveItem]));
+    expect(layer).toEqual(expect.arrayContaining([surfaceRep, surfaceItem, curveRep, curveItem]));
     if (shared) {
       expect(appearance(reopened, 21).definition[2]).toEqual([24]);
       expect(layer).toEqual(expect.arrayContaining([24, 25]));
     }
+  });
+
+  it('#13360 code review 1: surface-only IFC2X3 style carries layer membership to the new representation and item', async () => {
+    const { editor, store, save } = await fixture('IFC2X3', `
+#40=IFCMATERIAL('Mat');
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#44),$);
+#44=IFCPRESENTATIONSTYLEASSIGNMENT((#27));
+#45=IFCPRESENTATIONLAYERASSIGNMENT('Mat',$,(#42),$);
+#46=IFCPRESENTATIONLAYERASSIGNMENT('MatItem',$,(#43),$);
+#47=IFCPRESENTATIONLAYERASSIGNMENT('MatBoth',$,(#42,#43),$);`);
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    const reopened = (await open(save())).store;
+    const [newRep] = appearance(reopened, 40).definition[2] as number[];
+    const [newItem] = reopened.getEntity(newRep)!.attributes[3] as number[];
+    const repLayer = reopened.getEntity(45)!.attributes[2] as number[];
+    const itemLayer = reopened.getEntity(46)!.attributes[2] as number[];
+    const bothLayer = reopened.getEntity(47)!.attributes[2] as number[];
+    expect(repLayer).toContain(newRep);
+    expect(itemLayer).toContain(newItem);
+    expect(bothLayer).toEqual(expect.arrayContaining([newRep, newItem]));
+    expect(new Set(bothLayer).size).toBe(bothLayer.length);
   });
 
   it('#13360 round 2 finding 3 removes a detached style while keeping its id as a label', async () => {

@@ -58,25 +58,35 @@ export function emitMaterialAppearance(
   let previous: SurfaceAppearance | undefined;
   const representations: string[] = [];
   const existing = replace?.existing;
+  const copies = new Map<number, number[]>();
+  const copied = (source: number, copy: number) => {
+    const ids = copies.get(source);
+    if (ids) ids.push(copy);
+    else copies.set(source, [copy]);
+  };
+  const replacedReps: number[] = [];
+  const replacedItems: number[] = [];
   if (replace) {
     const { read } = replace;
-    const copies = new Map<number, number[]>();
-    const copied = (source: number, copy: number) => {
-      const ids = copies.get(source);
-      if (ids) ids.push(copy);
-      else copies.set(source, [copy]);
-    };
     const remember = (style: StyleEntity) => { previous ??= surfaceAppearance(read, style); };
     for (const id of replace.existing.representations) {
-      const retained = withoutSurfaceStyles(editor, read, id, contextId, remember, copied);
+      const retained = withoutSurfaceStyles(
+        editor, read, id, contextId, remember, copied,
+        repId => replacedReps.push(repId),
+        itemId => replacedItems.push(itemId),
+      );
       if (retained !== null) representations.push(ref(retained));
     }
-    if (copies.size) copyLayerMembership(editor, replace.store, read, copies);
   }
   // A material name such as '#42' must stay text, not become a reference.
   const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
   const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
   const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', [ref(item.expressId)]]);
+  if (replace) {
+    for (const id of replacedReps) copied(id, representation.expressId);
+    for (const id of replacedItems) copied(id, item.expressId);
+    if (copies.size) copyLayerMembership(editor, replace.store, replace.read, copies);
+  }
   representations.unshift(ref(representation.expressId));
   if (existing) {
     editor.setPositionalAttribute(existing.id, 2, representations);
@@ -94,7 +104,15 @@ function copyLayerMembership(
   for (const type of ['IfcPresentationLayerAssignment', 'IfcPresentationLayerWithStyle']) {
     for (const { expressId } of iterateEffectiveEntityIds(store, editor.getMutationView(), [type])) {
       const assigned = refList(read(expressId)?.attributes[2]);
-      const added = assigned.flatMap(id => copies.get(id) ?? []);
+      const seen = new Set(assigned);
+      const added: number[] = [];
+      for (const id of assigned) {
+        for (const copy of copies.get(id) ?? []) {
+          if (seen.has(copy)) continue;
+          seen.add(copy);
+          added.push(copy);
+        }
+      }
       if (added.length) editor.setPositionalAttribute(expressId, 2, [...assigned, ...added].map(ref));
     }
   }
@@ -104,6 +122,8 @@ function copyLayerMembership(
 function withoutSurfaceStyles(
   editor: StoreEditor, read: ReadEntity, id: number, contextId: number, remember: (style: StyleEntity) => void,
   copied: (source: number, copy: number) => void,
+  replacedRep: (source: number) => void,
+  replacedItem: (source: number) => void,
 ): number | null {
   const rep = read(id);
   if (!rep) return null;
@@ -114,6 +134,7 @@ function withoutSurfaceStyles(
   const liveContext = own !== null && read(own) ? own : null;
   const kept: string[] = [];
   let changed = liveContext === null;
+  let repHadSurface = false;
   for (const itemId of materialRefs(items)) {
     const item = read(itemId);
     if (!item) { changed = true; continue; }
@@ -122,7 +143,16 @@ function withoutSurfaceStyles(
       continue;
     }
     const styles = materialRefs(item.attributes[1]);
-    const others = styles.map(style => retainNonSurfaceStyle(editor, read, style, remember)).filter(style => style !== null);
+    let itemHadSurface = false;
+    const onSurface = (style: StyleEntity) => {
+      itemHadSurface = true;
+      remember(style);
+    };
+    const others = styles.map(style => retainNonSurfaceStyle(editor, read, style, onSurface)).filter(style => style !== null);
+    if (itemHadSurface) {
+      repHadSurface = true;
+      replacedItem(itemId);
+    }
     if (styles.length === others.length && styles.every((style, i) => style === others[i])) {
       kept.push(ref(itemId));
       continue;
@@ -134,6 +164,7 @@ function withoutSurfaceStyles(
       kept.push(ref(copy.expressId));
     }
   }
+  if (repHadSurface) replacedRep(id);
   if (!changed) return id;
   if (!kept.length) return null;
   const copy = editor.addEntity('IfcStyledRepresentation', [

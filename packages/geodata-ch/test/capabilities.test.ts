@@ -52,6 +52,8 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
       + '<ResourceURL format="image/png" resourceType="tile"/><ResourceURL format="application/xml" resourceType="FeatureInfo" template="https://t/info"/>';
     // No Time default: the template keeps its placeholder.
     const bare = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Value>current</Value></Dimension>' + links + tile('https://t/b/{Time}.png', 'image/jpeg');
+    // Every {Time} in a template gets the default.
+    const twice = inner.replace('{Time}/2056', '{Time}/{Time}');
     const sets = '<TileMatrixSet><ows:Identifier>2056_26</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG:2056</ows:SupportedCRS></TileMatrixSet>'
       + '<TileMatrixSet><ows:Identifier>3857_18</ows:Identifier><ows:SupportedCRS>http://www.opengis.net/def/crs/EPSG/0/3857</ows:SupportedCRS></TileMatrixSet>';
     const layers = capabilitiesLayers(wmts(wmtsLayer('a', inner) + wmtsLayer('b', bare) + sets), 'WMTS');
@@ -60,6 +62,7 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
     expect([...a.tileTemplates]).toEqual([['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png', 'image/png']]);
     expect([...a.tileMatrixSets].map(([t, c]) => [t, [...c]])).toEqual([['2056_26', ['EPSG:2056']], ['3857_18', ['EPSG:3857']]]);
     expect([...layers.get('b')!.tileTemplates]).toEqual([['https://t/b/{Time}.png', 'image/jpeg']]);
+    expect([...capabilitiesLayers(wmts(wmtsLayer('c', twice)), 'WMTS').get('c')!.tileTemplates.keys()]).toEqual(['https://t/1.0.0/a/default/current/current/{TileMatrix}/{TileCol}/{TileRow}.png']);
   });
 
   it('does not read a WMTS layer nested in another as served', () => {

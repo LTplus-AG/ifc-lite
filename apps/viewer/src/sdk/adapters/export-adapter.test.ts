@@ -2340,7 +2340,7 @@ test('stripScheduleEntities gates resynced comment refusals on schedule entities
   );
 });
 
-test('stripScheduleEntities ignores schedule ids inside clean leading strings of unsplit spans (#13370 code review round 10 finding 4)', () => {
+test('stripScheduleEntities scans unsplit spans raw for schedule ids even in leading strings while framed records still ignore quoted ids (#13370 code review round 10 finding 4, updated round 11 finding 1)', () => {
   const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
   const cleanLeadSwallowed =
     "#30=IFCRELSEQUENCE('Follows #5',#10,'Owner's x,',$,#20,#21,$,$,.FINISH_START.);#2=ÄWALL(',',1);";
@@ -2356,13 +2356,27 @@ test('stripScheduleEntities ignores schedule ids inside clean leading strings of
       ['cleared schedule', null],
       ['edited generated schedule', makeGeneratedSchedule()],
     ] as const) {
-      const out = injectScheduleIntoStep(src, schedule, STUB_STORE, { scheduleIsEdited: true });
-      assert.ok(!out.includes('#5=IFCTASK'), `${caseLabel} (${label}): strips framed #5`);
-      assert.ok(out.includes(line), `${caseLabel} (${label}): keeps #30 untouched`);
+      assert.throws(
+        () => injectScheduleIntoStep(src, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        unsplitRefusal('30', 'IFCRELSEQUENCE'),
+        `${caseLabel} (${label}): refuses on #30 when raw scan finds #5`,
+      );
     }
+    assert.equal(
+      injectScheduleIntoStep(src, null, STUB_STORE, { scheduleIsEdited: false }),
+      src,
+      `${caseLabel}: unedited export leaves #30 untouched`,
+    );
   }
 
-  // Negative controls: after the first unclean apostrophe, referencesAnyId switches to raw scan and still refuses.
+  // Clean framed records still ignore #5 inside quoted string literals.
+  const framedLead = "#30=IFCRELSEQUENCE('Follows #5',#10,'clean',$,#20,#21,$,$,.FINISH_START.);";
+  const framedSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${framedLead}\n#12=IFCWALL`);
+  const framedOut = injectScheduleIntoStep(framedSrc, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!framedOut.includes('#5=IFCTASK'), 'clean framed control strips #5');
+  assert.ok(framedOut.includes(framedLead), 'clean framed control keeps #30 untouched');
+
+  // Negative controls: after the first unclean apostrophe, raw scan still refuses.
   const refAfterUnclean =
     "#30=IFCRELSEQUENCE('Follows #5',#10,'Owner's x,',$,#5,#21,$,$,.FINISH_START.);#2=ÄWALL(',',1);";
   const refInsideUnclean =
@@ -2378,4 +2392,46 @@ test('stripScheduleEntities ignores schedule ids inside clean leading strings of
       `${label} still refuses on #30`,
     );
   }
+});
+
+test('stripScheduleEntities scans unsplit spans raw and rejects stray apostrophes outside literal positions so stray pairing cannot hide a schedule reference (#13370 code review round 11 finding 1)', () => {
+  const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const strayPairSeq = "#30=IFCRELSEQUENCE('g',#10,'Note', see',$,#5,#21,$,.USERDEFINED.,',x');";
+  const framedSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${strayPairSeq}\n#12=IFCWALL`);
+
+  // Exact example: backward-framed by stepRecordFrame, so #30 must be stripped with #5 rather than left dangling.
+  for (const [label, schedule] of [
+    ['cleared schedule', null],
+    ['edited generated schedule', makeGeneratedSchedule()],
+    ['edited parsed schedule', makeParsedTask5Schedule()],
+  ] as const) {
+    const out = injectScheduleIntoStep(framedSrc, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(!out.includes('#5=IFCTASK'), `framed stray apostrophe pairing (${label}): strips #5`);
+    assert.ok(!out.includes('#30=IFCRELSEQUENCE'), `framed stray apostrophe pairing (${label}): drops #30 instead of leaving dangling ref to #5`);
+  }
+  assert.equal(
+    injectScheduleIntoStep(framedSrc, null, STUB_STORE, { scheduleIsEdited: false }),
+    framedSrc,
+    'unedited export leaves framed stray-apostrophe-pairing source untouched',
+  );
+
+  // Unsplit variant: enters unsplitSpans, so raw scan must refuse #30 instead of skipping the paired quote range.
+  const unsplitStrayPairSeq = `${strayPairSeq}#2=ÄWALL(',',1);`;
+  const unsplitSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${unsplitStrayPairSeq}\n#12=IFCWALL`);
+  for (const [label, schedule] of [
+    ['cleared schedule', null],
+    ['edited generated schedule', makeGeneratedSchedule()],
+    ['edited parsed schedule', makeParsedTask5Schedule()],
+  ] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(unsplitSrc, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('30', 'IFCRELSEQUENCE'),
+      `unsplit stray apostrophe pairing hiding #5 (${label}) refuses on #30`,
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(unsplitSrc, null, STUB_STORE, { scheduleIsEdited: false }),
+    unsplitSrc,
+    'unedited export leaves unsplit stray-apostrophe-pairing source untouched',
+  );
 });

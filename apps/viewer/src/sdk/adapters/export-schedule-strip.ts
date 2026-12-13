@@ -47,9 +47,9 @@ export { scheduleSourceIds };
  * text (including any trailing records a split would emit), or cannot be cleanly
  * split, it is kept untouched only when nothing schedule-related is at stake:
  * no always-schedule head (anywhere in the span), and when `scheduleIds` is
- * non-empty, no block-comment markers and no `#id` reference to a collected
- * schedule id (clean leading strings are skipped before falling back to a raw
- * scan past the first unclean apostrophe). Otherwise `stripScheduleEntities`
+ * non-empty, no block-comment markers and no raw `#id` reference to a
+ * collected schedule id (quotes are ignored so stray-apostrophe pairing
+ * cannot hide a real reference). Otherwise `stripScheduleEntities`
  * refuses with an Error instead of guessing (keeping a schedule-at-stake
  * ambiguity leaves stale relations or duplicate GlobalIds, while dropping it
  * could delete swallowed non-schedule records). Unsplit non-schedule relations
@@ -97,6 +97,14 @@ function throwUnsplitRefusal(stmt: StepEntityStatement): never {
 }
 
 const hasCommentMarker = (raw: string): boolean => raw.includes('/*') || raw.includes('*/');
+
+/** Raw `#N` token scan for unsplit spans, ignoring quote/comment state so inverted parity cannot hide a reference. */
+function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
+  for (const m of raw.matchAll(/#(\d+)/g)) {
+    if (ids.has(normalizeExpressIdKey(m[1]))) return true;
+  }
+  return false;
+}
 
 /**
  * Strip all schedule entities and schedule-only relations from STEP text,
@@ -151,7 +159,7 @@ export function stripScheduleEntities(stepContent: string): string {
   }
 
   for (const { stmt, raw } of unsplitSpans) {
-    if (hasCommentMarker(raw) || referencesAnyId(raw, scheduleIds)) {
+    if (hasCommentMarker(raw) || rawReferencesAnyId(raw, scheduleIds)) {
       throwUnsplitRefusal(stmt);
     }
   }
@@ -330,37 +338,48 @@ function splitReferenceAggregate(value: string): Array<{ id: string; text: strin
 
 /**
  * True when any `#N` token in `rest` has N in `ids`. Clean string literals and
- * closed block comments are skipped until the first unclosed comment or
- * unclosed/unclean apostrophe; from that point onward the scan switches to raw
- * mode and errs toward a match so inverted quote parity cannot hide a real
- * reference.
+ * closed block comments are skipped until the first unclosed comment,
+ * unclosed/unclean apostrophe, or stray apostrophe outside a literal position;
+ * from that point onward the scan switches to raw mode so inverted quote parity
+ * cannot hide a real reference.
  */
 function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
-  const refRegex = /'|\/\*|#(\d+)/g;
   const lastCloser = rest.lastIndexOf('*/');
-  let raw = false;
-  let m: RegExpExecArray | null;
-  while ((m = refRegex.exec(rest)) !== null) {
-    if (!raw && m[0] === '/*') {
-      // Unclosed: keep scanning raw, matching unclosed strings.
-      if (lastCloser >= refRegex.lastIndex) refRegex.lastIndex = rest.indexOf('*/', refRegex.lastIndex) + 2;
-      else raw = true;
-      continue;
-    }
-    if (!raw && m[1] === undefined) {
-      // A string literal: its `#9` text is not a reference (#7589).
-      const end = stepStringLiteralEnd(rest, m.index);
-      const closed = end < 0 ? -1 : literalClosedCleanly(rest, end);
-      if (closed === 1 || (closed === 0 && skipStepTrivia(rest, end) === rest.length)) {
-        refRegex.lastIndex = end;
+  let i = 0;
+  let afterDelim = true;
+  while (i < rest.length) {
+    const c = rest.charCodeAt(i);
+    if (isStepSpaceCode(c)) {
+      i++;
+    } else if (c === 0x2f /* / */ && rest.charCodeAt(i + 1) === 0x2a /* * */) {
+      if (lastCloser >= i + 2) {
+        i = rest.indexOf('*/', i + 2) + 2;
       } else {
-        // Unclosed or unclean apostrophe: switch to raw scan so inverted
-        // quote parity cannot hide a real #id reference.
-        raw = true;
+        return rawReferencesAnyId(rest.slice(i), ids);
       }
-      continue;
+    } else if (c === 0x27 /* ' */) {
+      if (afterDelim) {
+        const end = stepStringLiteralEnd(rest, i);
+        const closed = end < 0 ? -1 : literalClosedCleanly(rest, end);
+        if (closed === 1 || (closed === 0 && skipStepTrivia(rest, end) === rest.length)) {
+          let wrap = end;
+          while (wrap < rest.length && (rest.charCodeAt(wrap) === 0x0a || rest.charCodeAt(wrap) === 0x0d)) wrap++;
+          afterDelim = wrap > end && rest.charCodeAt(wrap) === 0x27;
+          i = end;
+          continue;
+        }
+      }
+      return rawReferencesAnyId(rest.slice(i), ids);
+    } else if (c === 0x23 /* # */) {
+      let d = i + 1;
+      while (d < rest.length && rest.charCodeAt(d) >= 0x30 && rest.charCodeAt(d) <= 0x39) d++;
+      if (d > i + 1 && ids.has(normalizeExpressIdKey(rest.slice(i + 1, d)))) return true;
+      afterDelim = false;
+      i = d;
+    } else {
+      afterDelim = c === 0x2c /* , */ || c === 0x28 /* ( */;
+      i++;
     }
-    if (m[1] !== undefined && ids.has(normalizeExpressIdKey(m[1]))) return true;
   }
   return false;
 }

@@ -99,9 +99,11 @@ interface Indexed {
  */
 const lengthsIn = (found: NameNumber[]): string[] => found.flatMap((n) => (n.mm === undefined ? [] : [n.mm]));
 
+const termWords = (excluded: readonly string[]): string[][] => excluded.map((x) => x.split(' '));
+
 /** Whether no excluded term has all its words in the entry, alone or in a compound. */
-function admitted(e: Indexed, excluded: readonly string[]): boolean {
-  return !excluded.some((x) => x.split(' ').every((w) => e.nameTokens.some((t) => t === w || within(t, w))));
+function admitted(e: Indexed, excluded: readonly string[][]): boolean {
+  return !excluded.some((words) => words.every((w) => e.nameTokens.some((t) => t === w || within(t, w))));
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -138,7 +140,8 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const queryLengths = [...new Set(lengthsIn(numbers(cleaned)))];
   const queryGroups = valueGroups(cleaned);
 
-  const scored = indexed(dataset).filter((e) => admitted(e, excluded)).map((e) => {
+  const excludedWords = termWords(excluded);
+  const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
@@ -250,9 +253,10 @@ export async function matchMaterials(
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
     const { excluded, unclear } = nameNegations(m.materialName);
+    const excludedWords = termWords(excluded);
     m.candidates = m.candidates.filter((c) => {
       const e = byCode.get(c.code);
-      return e !== undefined && admitted(e, excluded);
+      return e !== undefined && admitted(e, excludedWords);
     });
     const best = m.candidates[0];
     if (best && best.score >= minScore && !unclear) assignments.set(m.materialName, { code: best.code });

@@ -149,7 +149,7 @@ export interface ZurichZoningAtPoint extends Sourced {
   /**
    * Per list, features that could not be tested against the point and are not in the list: no
    * Polygon/MultiPolygon geometry, or no member holds the point and one could not be decided (its shell is
-   * broken or flat, or the point is inside its shell and a hole is broken).
+   * broken, or flat with the point on it, or the point is inside its shell and a hole is broken).
    */
   untestedFeatures: { zones: number; noiseSensitivity: number };
 }
@@ -174,7 +174,10 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-/** A ring as usable data: `ok`, `flat` (finite, but every vertex on one line, so it holds nothing), or `broken`. */
+/**
+ * A ring as usable data: `ok`, `flat` (finite, but every vertex on one line, so no area: dropped as a hole,
+ * undecidable as a shell where the point lies on it), or `broken`.
+ */
 function ringState(r: unknown): 'ok' | 'flat' | 'broken' {
   if (!Array.isArray(r) || r.length < 3 || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return 'broken';
   // Collinearity relative to the first vertex, so LV95 magnitudes cancel before rounding. Unlike the
@@ -192,11 +195,14 @@ type Holds = 'hit' | 'miss' | 'unknown';
 
 /**
  * Whether one polygon member holds the point, and the member as read: `unknown` (and unread) when its
- * shell is broken or flat (corrupt either way), or when a hole is broken and the point is inside the shell
- * (outside it is a clear miss). Holes with no area are left out.
+ * shell is broken, or flat with the point on its line, or when a hole is broken and the point is inside
+ * the shell. Away from a flat shell, or outside a shell with a broken hole, it is a clear miss. Holes with
+ * no area are left out.
  */
 function memberHolds(rings: unknown, x: number, y: number): { holds: Holds; read: Position[][] | null } {
   const shellState = Array.isArray(rings) && rings.length > 0 ? ringState(rings[0]) : 'broken';
+  // A flat ring has no inside, so pointInArea is true only within the edge tolerance of its line.
+  if (shellState === 'flat') return { holds: pointInArea(x, y, { type: 'Polygon', coordinates: [(rings as Position[][])[0]] }) ? 'unknown' : 'miss', read: null };
   if (shellState !== 'ok') return { holds: 'unknown', read: null };
   const [shell, ...rest] = rings as Position[][];
   const holes = rest.map((h) => ({ h, state: ringState(h) }));

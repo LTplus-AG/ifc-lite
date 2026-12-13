@@ -142,19 +142,25 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   // Degenerate and self-crossing rings from the code reviews of #13358.
-  it('ignores a hole with no area, and counts a miss outside a shell even when its hole is broken', async () => {
+  it('ignores holes with no area; a miss outside a shell with a broken hole or away from a flat shell; untested on a flat one', async () => {
     const flatHole = { properties: { typ_gde_abkuerzung: 'F' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], [[X + 2, Y], [X + 3, Y], [X + 2, Y]]] } };
     const farBrokenHole = { properties: { typ_gde_abkuerzung: 'G' }, geometry: { type: 'Polygon', coordinates: [square(X + 50, Y, 5).coordinates[0], [[X + 50, Y]]] } };
-    // A collinear shell (zero area), with a repeated vertex so a position count alone would accept it: untested.
+    // A collinear shell through the point, with a repeated vertex so a position count alone would accept it: untested.
     const flatShell = { properties: { typ_gde_abkuerzung: 'S' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y], [X - 1, Y], [X + 1, Y], [X - 1, Y]]] } };
     // Bowties with equal lobes have zero signed area but are not flat: as a hole, the point in a lobe is
     // excluded; as a shell, the point in a lobe is a hit.
     const bowtie = (cx: number, cy: number) => [[cx - 1, cy - 1], [cx + 1, cy + 1], [cx + 1, cy - 1], [cx - 1, cy + 1], [cx - 1, cy - 1]];
     const bowtieHole = { properties: { typ_gde_abkuerzung: 'B' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], bowtie(X - 0.8, Y)] } };
     const bowtieShell = { properties: { typ_gde_abkuerzung: 'T' }, geometry: { type: 'Polygon', coordinates: [bowtie(X - 0.8, Y)] } };
-    // Off the point, 50 nm from collinear: under the 0.1 µm flatness tolerance, so flat and untested.
-    const sliver = { properties: { typ_gde_abkuerzung: 'V' }, geometry: { type: 'Polygon', coordinates: [[[X + 20, Y], [X + 30, Y + 5e-8], [X + 40, Y], [X + 20, Y]]] } };
-    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [flatHole, farBrokenHole, flatShell, bowtieHole, bowtieShell, sliver] }));
+    // Through the point, 50 nm from collinear: under the 0.1 µm flatness tolerance, so flat and untested,
+    // not a hit on its edge.
+    const sliver = { properties: { typ_gde_abkuerzung: 'V' }, geometry: { type: 'Polygon', coordinates: [[[X - 10, Y], [X, Y + 5e-8], [X + 10, Y], [X - 10, Y]]] } };
+    // A flat member away from the point next to a valid member that misses: a clear miss.
+    const farFlat = {
+      properties: { typ_gde_abkuerzung: 'Q' },
+      geometry: { type: 'MultiPolygon', coordinates: [square(X + 50, Y, 5).coordinates, [[[X + 20, Y], [X + 30, Y], [X + 20, Y]]]] },
+    };
+    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [flatHole, farBrokenHole, flatShell, bowtieHole, bowtieShell, sliver, farFlat] }));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['F', 'T']);
     expect(r.untestedFeatures.zones).toBe(2);

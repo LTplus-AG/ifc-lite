@@ -23,14 +23,14 @@ export function fold(text: string): string {
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 
 /** Words that name no material: matching on them would pair unrelated entries. */
-const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux', 'default', 'standard', 'generic', 'unknown', 'unbekannt']);
+const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
 
 /**
  * Folded text with negated descriptors removed: `ohne Bewehrung`, `sans
  * armature` and `without rebar` describe what a material lacks, so they must
  * not count as a match for it. A negation runs to the next delimiter.
  */
-export function affirmed(text: string): string {
+function affirmed(text: string): string {
   return fold(text).replace(/\b(ohne|sans|without)\b[^,;()/]*/g, ' ');
 }
 
@@ -43,7 +43,7 @@ export function tokens(text: string): string[] {
 
 /** Distinct numbers in a name (`EPS200` and `EPS 200` both give `200`; `12.5` and `12,5` give `12.5`). */
 export function numbers(text: string): string[] {
-  return [...new Set((text.match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => n.replace(',', '.')))];
+  return [...new Set((affirmed(text).match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => n.replace(',', '.')))];
 }
 
 /**
@@ -80,8 +80,6 @@ const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   gevel: ['Fassade'],
   ihwg: ['Hochbaubeton'],
   hout: ['Holz'],
-  // German
-  bewehrung: ['Armierungsstahl'],
   // English
   concrete: ['Beton', 'Hochbaubeton'],
   'cast in situ': ['Ortbeton', 'Hochbaubeton'],
@@ -112,6 +110,7 @@ const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   bois: ['Holz'],
   verre: ['Glas'],
   // German generic to KBOB specific
+  bewehrung: ['Armierungsstahl'],
   'waermedaemmung druckfest': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
   'waermedaemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
   'waermedaemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
@@ -151,8 +150,8 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .map(([key, terms]) => [key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms.flatMap(tokens)] as const);
 
 /** Tokens of the German KBOB terms implied by an already folded, cleaned name. */
-export function synonymTokensFor(folded: string): string[] {
-  let text = ` ${spaced(folded)} `;
+export function synonymTokensFor(name: string): string[] {
+  let text = ` ${spaced(affirmed(name))} `;
   const out = new Set<string>();
   for (const [needle, terms] of SYNONYM_KEYS) {
     if (!text.includes(needle)) continue;

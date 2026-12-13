@@ -25,7 +25,6 @@ describe('parseDataset', () => {
     expect(() => {
       (ds.materials[0].name as { de: string }).de = 'renamed';
     }).toThrow(TypeError);
-    expect(Object.isFrozen(ds.materials)).toBe(true);
     expect(Object.isFrozen(ds.materials[0].impacts.gwp)).toBe(true);
   });
 

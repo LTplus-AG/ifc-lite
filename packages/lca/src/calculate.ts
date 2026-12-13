@@ -140,14 +140,18 @@ function mapImpacts(fn: (key: IndicatorKey) => Factors): Impacts {
   return out;
 }
 
-/** `a + b`, or null when any sum is not finite: finite inputs can still overflow. */
-function added(a: Impacts, b: Impacts): Impacts | null {
-  const sum = mapImpacts((key) => ({
-    total: a[key].total + b[key].total,
-    production: a[key].production + b[key].production,
-    disposal: a[key].disposal + b[key].disposal,
-  }));
-  return INDICATOR_KEYS.every((k) => [sum[k].total, sum[k].production, sum[k].disposal].every(Number.isFinite)) ? sum : null;
+const PHASES = ['total', 'production', 'disposal'] as const;
+
+/** Running sums: written in place, so a large model allocates nothing per share. */
+type Sums = Record<IndicatorKey, Record<(typeof PHASES)[number], number>>;
+
+/** Whether every sum stays finite: finite inputs can still overflow. */
+function finiteAfter(sums: Sums | null, add: Impacts): boolean {
+  return INDICATOR_KEYS.every((k) => PHASES.every((p) => Number.isFinite((sums?.[k][p] ?? 0) + add[k][p])));
+}
+
+function addInto(sums: Sums, add: Impacts): void {
+  for (const k of INDICATOR_KEYS) for (const p of PHASES) sums[k][p] += add[k][p];
 }
 
 /** The share's quantity in its factor's declared unit, or why there is none. */
@@ -184,15 +188,21 @@ function row(
     return out;
   }
   const { value, material } = resolved;
-  out.quantity = { value, unit: material.unit };
-  out.impacts = mapImpacts((key) => {
+  const impacts = mapImpacts((key) => {
     const f = material.impacts[key];
     return { total: f.total * value, production: f.production * value, disposal: f.disposal * value };
   });
+  // Two large finite inputs can still overflow to Infinity.
+  if (!finiteAfter(null, impacts)) {
+    out.issue = 'invalid-quantity';
+    return out;
+  }
+  out.quantity = { value, unit: material.unit };
+  out.impacts = impacts;
   return out;
 }
 
-const zero = (): Impacts => mapImpacts(() => ({ total: 0, production: 0, disposal: 0 }));
+const zero = (): Sums => mapImpacts(() => ({ total: 0, production: 0, disposal: 0 }));
 
 /**
  * Calculate impacts for every share. `assignments` is keyed by material name
@@ -206,8 +216,8 @@ export function calculate(
 ): LcaResult {
   const byCode = new Map(dataset.materials.map((m) => [m.code, m]));
   const rows: LcaRow[] = [];
-  let totals = zero();
-  const groups = new Map<string, { total: MaterialTotal; seen: Set<number> }>();
+  const totals = zero();
+  const groups = new Map<string, { total: MaterialTotal; sums: Sums; seen: Set<number> }>();
   let incompleteRows = 0;
   for (const share of shares) {
     const key = materialKey(share.materialName);
@@ -215,7 +225,8 @@ export function calculate(
     rows.push(r);
     let group = groups.get(key);
     if (!group) {
-      group = { total: { materialName: key || null, code: r.code, elementIds: [], quantity: null, impacts: zero(), issueCount: 0 }, seen: new Set() };
+      const sums = zero();
+      group = { total: { materialName: key || null, code: r.code, elementIds: [], quantity: null, impacts: sums, issueCount: 0 }, sums, seen: new Set() };
       groups.set(key, group);
     }
     if (!group.seen.has(r.elementId)) {
@@ -223,16 +234,15 @@ export function calculate(
       group.total.elementIds.push(r.elementId);
     }
     if (r.impacts && r.quantity) {
-      const total = added(totals, r.impacts);
-      const groupImpacts = added(group.total.impacts, r.impacts);
       const quantity = (group.total.quantity?.value ?? 0) + r.quantity.value;
-      if (total && groupImpacts && Number.isFinite(quantity)) {
-        totals = total;
-        group.total.impacts = groupImpacts;
-        group.total.quantity = { value: quantity, unit: r.quantity.unit };
+      if (finiteAfter(totals, r.impacts) && finiteAfter(group.sums, r.impacts) && Number.isFinite(quantity)) {
+        addInto(totals, r.impacts);
+        addInto(group.sums, r.impacts);
+        if (group.total.quantity) group.total.quantity.value = quantity;
+        else group.total.quantity = { ...r.quantity };
         continue;
       }
-      // A product or a running sum overflowed: report it rather than total Infinity.
+      // The running sums would overflow: report the row rather than total Infinity.
       r.issue = 'invalid-quantity';
       r.quantity = null;
       r.impacts = null;

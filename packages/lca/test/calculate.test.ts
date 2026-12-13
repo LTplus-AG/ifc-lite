@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { applyOverrides, calculate, type Assignment, type MaterialQuantity } from '../src/index.js';
+import { applyOverrides, calculate, INDICATOR_KEYS, type Assignment, type Factors, type IndicatorKey, type MaterialQuantity } from '../src/index.js';
 import { toDeclaredUnit } from '../src/calculate.js';
 import { material, synthetic } from './helpers.js';
 
@@ -118,7 +118,7 @@ describe('calculate', () => {
 describe('calculate, every indicator and phase (Astra on #13361)', () => {
   // Hand-computed from the fixture factors: quantity x factor per indicator and phase.
   type Phases = [total: number, production: number, disposal: number];
-  type Expected = Record<'gwp' | 'ubp21' | 'pe' | 'peRenewable' | 'peNonRenewable', Phases>;
+  type Expected = Record<IndicatorKey, Phases>;
   const beton: Expected = { // 2 m3 x 2300 kg/m3 = 4600 kg
     gwp: [460, 368, 92], ubp21: [690_000, 483_000, 207_000], pe: [1840, 1656, 184], peRenewable: [184, 165.6, 18.4], peNonRenewable: [1656, 1490.4, 165.6],
   };
@@ -128,15 +128,17 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
   const bahn: Expected = { // 42 kg / 4.2 kg/m2 = 10 m2, converted backwards to a per-m2 factor
     gwp: [25, 20, 5], ubp21: [37_500, 26_250, 11_250], pe: [100, 90, 10], peRenewable: [10, 9, 1], peNonRenewable: [90, 81, 9],
   };
-  const expectImpacts = (actual: Record<string, { total: number; production: number; disposal: number }>, expected: Expected) => {
-    for (const [key, [total, production, disposal]] of Object.entries(expected)) {
+  const total: Expected = {
+    gwp: [696.5, 557.2, 139.3], ubp21: [1_044_750, 731_325, 313_425], pe: [2786, 2507.4, 278.6], peRenewable: [278.6, 250.74, 27.86], peNonRenewable: [2507.4, 2256.66, 250.74],
+  };
+  const expectImpacts = (actual: Readonly<Record<IndicatorKey, Factors>>, expected: Expected) => {
+    for (const key of INDICATOR_KEYS) {
+      const [total, production, disposal] = expected[key];
       expect(actual[key].total, `${key} total`).toBeCloseTo(total, 6);
       expect(actual[key].production, `${key} production`).toBeCloseTo(production, 6);
       expect(actual[key].disposal, `${key} disposal`).toBeCloseTo(disposal, 6);
     }
   };
-  const sum = (...all: Expected[]): Expected =>
-    Object.fromEntries(Object.keys(beton).map((k) => [k, [0, 1, 2].map((i) => all.reduce((acc, e) => acc + e[k as keyof Expected][i], 0))])) as Expected;
 
   const perM2 = { ...bitumen, code: '09.903', unit: 'm2' as const };
   const data = { ...ds, materials: [...ds.materials, perM2] };
@@ -162,18 +164,19 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
     expectImpacts(result.byMaterial[0].impacts, beton);
     expectImpacts(result.byMaterial[1].impacts, holz);
     expectImpacts(result.byMaterial[2].impacts, bahn);
-    expectImpacts(result.totals, sum(beton, holz, bahn));
+    expectImpacts(result.totals, total);
     expect(result.incompleteRows).toBe(1);
     expect(result.rows[4]).toMatchObject({ issue: 'no-quantity', quantity: null, impacts: null });
   });
 
   it('reports an overflowing product or running sum instead of totalling Infinity', () => {
     const huge = (elementId: number, kg: number): MaterialQuantity => ({ elementId, materialName: 'Beton', quantities: { kg } });
-    const product = calculate([huge(1, 1e308)], ds, new Map([['Beton', { code: concrete.code }]]));
+    const betonOnly = new Map([['Beton', { code: concrete.code }]]);
+    const product = calculate([huge(1, 1e308)], ds, betonOnly);
     expect(product.rows[0]).toMatchObject({ issue: 'invalid-quantity', impacts: null });
     expect(product.incompleteRows).toBe(1);
     // Each row is finite (1e306 x 150 UBP), the second one's sum is not.
-    const running = calculate([huge(1, 1e306), huge(2, 1e306)], ds, new Map([['Beton', { code: concrete.code }]]));
+    const running = calculate([huge(1, 1e306), huge(2, 1e306)], ds, betonOnly);
     expect(running.rows.map((r) => r.issue)).toEqual([undefined, 'invalid-quantity']);
     expect(Number.isFinite(running.totals.ubp21.total)).toBe(true);
   });

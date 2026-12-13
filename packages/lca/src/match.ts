@@ -11,7 +11,7 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { affirmed, cleanMaterialName, groupHintsFor, numbers, synonymTokensFor, tokens } from './normalize.js';
+import { cleanMaterialName, groupHintsFor, numbers, synonymTokensFor, tokens } from './normalize.js';
 
 export interface MatchQuery {
   name: string;
@@ -84,7 +84,6 @@ interface Indexed {
   numbers: ReadonlySet<string>;
 }
 
-/** Keyed by dataset identity; safe because a parsed dataset is frozen (see `LcaDataset`). */
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
 function indexed(dataset: LcaDataset): Indexed[] {
@@ -105,7 +104,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
   const cleaned = cleanMaterialName(query.name);
   const direct = tokens(cleaned);
-  const expanded = synonymTokensFor(affirmed(cleaned));
+  const expanded = synonymTokensFor(cleaned);
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);

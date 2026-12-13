@@ -450,6 +450,8 @@ describe('matchMaterials', () => {
       (await forced(code, materialName, dataset)).assignments.get(materialName);
     expect(await offered('EPS 200 Dämmplatte', '10.910')).toBeUndefined();
     expect(await offered('EPS 200 Dämmplatte', '10.911')).toEqual({ code: '10.911' });
+    // An entry's length is no class: `200 mm` does not answer the class of `EPS 200`.
+    expect(await offered('EPS 200 Dämmplatte', '10.912', { ...grades, materials: [...grades.materials, eps('10.912', 'EPS 100 Dämmplatte 200 mm')] })).toBeUndefined();
     // An entry without a grade or value never conflicts.
     expect(await offered('Beton C25/30', '01.002')).toEqual({ code: '01.002' });
     const slab = { ...material(ds, '01.002'), code: '01.925', name: { de: 'Beton 20 cm', fr: 'Béton 20 cm' } };
@@ -468,6 +470,12 @@ describe('matchMaterials', () => {
     const recycled = { ...ds, materials: [...ds.materials, { ...slab, code: '01.952', name: { de: 'Recyclingbeton 25 %', fr: 'Béton recyclé 25 %' } }] };
     expect(await offered('Recyclingbeton RC 25', '01.952', recycled)).toEqual({ code: '01.952' });
     expect(scoreOf('Recyclingbeton RC 25', recycled, '01.952')).toBe(scoreOf('Recyclingbeton', recycled, '01.952'));
+    // Only the same kind of number conflicts: a grade against a grade, a bare value against a bare value.
+    expect(await offered('Recyclingbeton C25/30', '01.952', recycled)).toEqual({ code: '01.952' });
+    const exposed = { ...ds, materials: [...ds.materials, { ...slab, code: '01.953', name: { de: 'Beton C30/37 XC4', fr: 'Béton C30/37 XC4' } }] };
+    expect(await offered('Beton C25/30 XC4', '01.953', exposed)).toBeUndefined();
+    expect(await offered('Beton C30', '01.953', exposed)).toEqual({ code: '01.953' });
+    expect(await offered('Beton C25/30 200', '01.950', graded)).toBeUndefined();
   });
 
   it('pins the lack and glue boundaries (Neon r6 on #13361)', async () => {

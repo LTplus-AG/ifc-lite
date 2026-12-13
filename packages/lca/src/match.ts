@@ -88,8 +88,8 @@ interface Indexed {
   lengths: ReadonlySet<string>;
   /** {@link valueGroups} keys of the name, lengths included, so `Bohrpfahl 900` finds `900 mm`. */
   groupKeys: ReadonlySet<string>;
-  /** Whether the name has a number that is no length: a grade, a class, a value. */
-  valued: boolean;
+  /** {@link valueGroups} keys of the name without lengths: its grades, classes and values. */
+  values: ReadonlySet<string>;
   numberCount: number;
 }
 
@@ -128,21 +128,25 @@ function numberKeys(cleaned: string): NumberKeys {
   return { groups: valueGroups(cleaned), lengths: [...new Set(lengthsIn(numbers(cleaned)))] };
 }
 
-/** `25` and `25%`: the same value whether or not the percent sign was written. */
-const unsigned = (k: string): string => (k.endsWith('%') ? k.slice(0, -1) : `${k}%`);
+/** What a number key measures: a grade (`25/30`), a percentage (`25%`) or a bare value (`200`). */
+const kindOf = (key: string): 'grade' | 'percent' | 'bare' => (key.includes('/') ? 'grade' : key.endsWith('%') ? 'percent' : 'bare');
 
 /**
- * How many of the name's number groups and lengths an entry shares. Both
- * naming a grade, class or value while sharing none is a conflict: `EPS 100`
- * for `EPS 200`, `C30/37` for `C25/30`, even at a shared length. Lengths never
- * conflict, since an authored length is the modelled thickness rather than a
- * product variant: `Beton 20 cm` stays open to `Beton C25/30` and `Beton 30 cm`.
- * A bare number agrees with its percentage (`RC 25` with `25 %`).
+ * How many of the name's number groups and lengths an entry shares. A
+ * conflict is a kind of number both name and entry state with no value in
+ * common: `EPS 100` for `EPS 200`, `C30/37` for `C25/30 XC4`, even at a shared
+ * length. Kinds apart never conflict (`RC 25` or `C25/30` for `25 %`, `C30`
+ * for `C30/37`), nor do lengths, since an authored length is the modelled
+ * thickness rather than a product variant (`Beton 20 cm` for `Beton 30 cm`).
  */
 function agreement(e: Indexed, keys: NumberKeys): { sharedGroups: number; sharedLengths: number; conflict: boolean } {
   const sharedGroups = keys.groups.filter((k) => e.groupKeys.has(k)).length;
   const sharedLengths = keys.lengths.filter((mm) => e.lengths.has(mm)).length;
-  const conflict = keys.groups.length > 0 && e.valued && sharedGroups === 0 && !keys.groups.some((k) => e.groupKeys.has(unsigned(k)));
+  const values = [...e.values];
+  const stated = new Set(values.map(kindOf));
+  // A one-number grade reads as bare: `C30` agrees with `30/37`.
+  const agrees = (q: string): boolean => e.values.has(q) || (kindOf(q) === 'bare' && values.some((v) => v.startsWith(`${q}/`)));
+  const conflict = keys.groups.some((k) => stated.has(kindOf(k)) && !keys.groups.some((q) => kindOf(q) === kindOf(k) && agrees(q)));
   return { sharedGroups, sharedLengths, conflict };
 }
 
@@ -161,7 +165,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),
-        valued: valueGroups(material.name.de).length + valueGroups(material.name.fr).length > 0,
+        values: new Set([...valueGroups(material.name.de), ...valueGroups(material.name.fr)]),
         numberCount: new Set(nameNumbers.map((n) => n.value)).size,
       };
     });

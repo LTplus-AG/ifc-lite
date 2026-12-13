@@ -18,6 +18,14 @@ export function materialNamesOf(info: MaterialInfo | null): string[] {
   return names;
 }
 
+// An unreadable definition has no known kind. Preserve the coverage gap
+// without inventing a layer or counting known non-layer sets as layers.
+export function layerSets({ type, name, layers, unresolved }: MaterialInfo) {
+  if (layers) return [{ name, layers, unresolved }];
+  if (unresolved && (type === 'Material' || type === 'MaterialLayerSet')) return [{ name, layers: [], unresolved }];
+  return [];
+}
+
 type ComponentSet = ReturnType<NonNullable<ListDataProvider['getMaterialComponentSets']>>[number];
 
 /** Keep source order and repeated members. No weights are inferred from

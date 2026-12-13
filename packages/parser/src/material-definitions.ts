@@ -80,17 +80,17 @@ export function resolveMaterial(
         case 'IFCMATERIALLAYERSET': {
             const direct = typeUpper !== 'IFCMATERIALLAYERSET';
             // IfcMaterialLayerSet: [MaterialLayers, LayerSetName, Description]
-            const layerIds = direct ? [materialId] : getReferences(attrs[0]) ?? [];
+            // Visit the original slots. Filtering references first would renumber later layers.
+            const slots: unknown[] = direct ? [materialId] : Array.isArray(attrs[0]) ? attrs[0] : [];
             const layers: MaterialLayerInfo[] = [];
 
-            for (const layerId of layerIds) {
+            for (const [index, slot] of slots.entries()) {
+                const layerId = getReference(slot);
+                if (layerId === undefined) { unresolved = true; continue; }
                 // @raw-entity-enumeration-ok decode this material set's referenced layer record
                 const layerRef = read(layerId);
                 if (!layerRef || !isMaterialMemberOf(layerRef.type.toUpperCase(), 'IFCMATERIALLAYER')) { unresolved = true; continue; }
-                const layerEntity = layerRef;
-                if (!layerEntity) continue;
-
-                const la = layerEntity.attributes || [];
+                const la = layerRef.attributes || [];
                 // IfcMaterialLayer: [Material, LayerThickness, IsVentilated, Name, Description, Category, Priority]
                 const matId = getReference(la[0]);
                 let materialName: string | undefined;
@@ -116,6 +116,7 @@ export function resolveMaterial(
                 const scale = originEntityId !== undefined ? resolveEntityLengthUnitScale(store.source, store.entityIndex, store.relationships, originEntityId) : (store.lengthUnitScale ?? 1);
                 const thickness = rawThickness !== undefined ? rawThickness * scale : undefined;
                 layers.push({
+                    ...(index !== layers.length && { sourceIndex: index + 1 }),
                     materialName,
                     thickness,
                     isVentilated: getBoolean(la[2]),

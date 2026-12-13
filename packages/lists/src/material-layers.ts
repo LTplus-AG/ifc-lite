@@ -9,6 +9,8 @@ export interface MaterialComponentSet {
   unresolved?: boolean;
   kind: 'Layer' | 'Profile' | 'Constituent' | 'List' | 'Material' | 'Unresolved';
   members: readonly {
+    /** Original one-based position if a preceding member could not be read. */
+    sourceIndex?: number;
     materialName?: string; name?: string; category?: string; materialCategory?: string;
     thickness?: number; fraction?: number; profileName?: string; profileType?: string;
     position?: 'Start' | 'End'; setName?: string;
@@ -39,6 +41,7 @@ export function expandMaterialLayers(
         throw new Error('Material layer list too large. Narrow the scope or select fewer columns.');
       }
       for (const [i, member] of set.members.entries()) {
+        const index = member.sourceIndex ?? i + 1;
         const cells = columns.map((column, j): CellValue => {
           if (column.source === 'material') {
             switch (column.propertyName) {
@@ -51,7 +54,7 @@ export function expandMaterialLayers(
               case 'ProfileType': return member.profileType ?? null;
               case 'ProfilePosition': return member.position ?? null;
               case 'Fraction': return Number.isFinite(member.fraction) ? member.fraction! : null;
-              case 'LayerIndex': return i + 1;
+              case 'LayerIndex': return index;
               case 'LayerName': return member.name ?? null;
               case 'LayerThickness': return Number.isFinite(member.thickness) ? member.thickness! : null;
               default: return member.materialName?.trim() || member.name?.trim() || null;
@@ -62,7 +65,7 @@ export function expandMaterialLayers(
             || typeof values[j] === 'number') return null;
           return values[j];
         });
-        rows.push({ entityId, modelId, layer: { set: s + 1, index: i + 1 }, values: cells });
+        rows.push({ entityId, modelId, layer: { set: s + 1, index }, values: cells });
       }
     }
   }

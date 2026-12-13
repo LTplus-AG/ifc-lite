@@ -389,3 +389,58 @@ END-ISO-10303-21;`;
   assert.deepEqual(categories(createListDataProvider(noCategory)), Array(9).fill(null));
   assert.equal(executeList({ ...def, materialLayers: true }, provider).rows.length, 1);
 });
+
+describe('source layer numbering and incomplete assignments', () => {
+  async function wall(members: string, target?: string) {
+    const relation = target ? `#14=IFCRELASSOCIATESMATERIAL('0Mat000000000000000014',$,$,$,(#10),${target});` : '';
+    const source = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,$);
+#10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
+#11=IFCMATERIAL('Board',$,$);
+#12=IFCMATERIALLAYER(#11,0.025,$,'Face',$,$,$);
+#13=IFCMATERIALLAYERSET((${members}),'Stack',$);
+${relation}
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
+    return createListDataProvider(store, 'test');
+  }
+
+  const schedule = (materialLayers: true | 'components') => definition({
+    materialLayers,
+    columns: ['MaterialKind', 'LayerIndex', 'LayerThickness'].map(propertyName => ({
+      id: propertyName, source: 'material', propertyName,
+    })),
+    grouping: { columnId: 'LayerIndex', sumColumnIds: ['LayerThickness'] },
+  });
+
+  it('retains original one-based positions in row identity, displayed numbers and group labels', async () => {
+    for (const [members, positions] of [
+      ['#999,#12', [2]], ['#12,#999,#12', [1, 3]], ['#12,#12', [1, 2]],
+    ] as const) {
+      const provider = await wall(members, '#13');
+      const partial = members.includes('#999');
+      for (const mode of [true, 'components'] as const) {
+        const result = executeList(schedule(mode), provider);
+        const layers = mode === true ? result.rows : result.rows.filter(row => row.values[0] === 'Layer');
+        assert.deepEqual(layers.map(row => [row.layer?.set, row.layer?.index, ...row.values]),
+          positions.map(i => [1, i, 'Layer', i, 0.025]), members);
+        assert.equal(!!result.incompleteMaterials, partial);
+        assert.equal(result.summary?.sums.LayerThickness, 0.025 * positions.length);
+        if (mode === true) assert.deepEqual(result.groups?.map(g => g.label), positions.map(String));
+        else assert.equal(result.rows.filter(row => row.values[0] === 'Unresolved').length, partial ? 1 : 0);
+      }
+    }
+  });
+
+  it('distinguishes a missing definition from a plain material or no assignment', async () => {
+    for (const target of ['#999', '#11', undefined]) {
+      const result = executeList(schedule(true), await wall('#12', target));
+      assert.equal(!!result.incompleteMaterials, target === '#999', String(target));
+      assert.equal(result.totalCount, 0);
+      assert.equal(result.summary?.sums.LayerThickness, 0);
+    }
+  });
+});

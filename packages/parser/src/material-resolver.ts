@@ -34,12 +34,14 @@ export interface MaterialInfo {
      * either, so callers must propagate both.
      */
     materials?: Array<{ name: string; category?: string }>;
-    /** The graph proves a material association, but this store has no source
-     *  bytes to read it (server-parsed, #5227). Every other field is unset. */
+    /** The association or some of its members could not be read. Any
+     *  readable members are retained even when the assignment is partial. */
     unresolved?: boolean;
 }
 
 export interface MaterialLayerInfo {
+    /** One-based source position when earlier unreadable entries were skipped. */
+    sourceIndex?: number;
     materialName?: string;
     thickness?: number;
     isVentilated?: boolean;

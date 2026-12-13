@@ -95,7 +95,8 @@ export interface ListDataProvider {
     /** Some references could not be read. Keep the remaining layers in order. */
     unresolved?: boolean;
     name?: string;
-    layers: readonly { materialName?: string; name?: string; thickness?: number }[];
+    /** sourceIndex preserves one-based layer positions across unreadable entries. */
+    layers: readonly { sourceIndex?: number; materialName?: string; name?: string; thickness?: number }[];
   }[];
   /** Material name(s) for the element — top-level material plus any
    *  layer / constituent / profile / list-member names. */

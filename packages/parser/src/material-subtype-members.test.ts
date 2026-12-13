@@ -40,6 +40,17 @@ describe('material set members that are subtypes of the member entity', () => {
         expect(info?.layers?.[0].materialCategory).toBe('Board');
     });
 
+    it('retains source positions past invalid, missing and wrong-kind references', async () => {
+        const store = await parse([...COMMON,
+            "#12=IFCMATERIALLAYER(#1,0.025,.F.,'Face',$,$,$);",
+            "#13=IFCMATERIALLAYERSET((#12,$,#999,#2,#12),'Stack',$);",
+            "#14=IFCRELASSOCIATESMATERIAL('0Mat000000000000000014',$,$,$,(#10),#13);",
+        ]);
+        const [info] = extractAllMaterialsOnDemand(store, 10);
+        expect(info.unresolved).toBe(true);
+        expect(info.layers).toMatchObject([{ materialName: 'Gypsum' }, { materialName: 'Gypsum', sourceIndex: 5 }]);
+    });
+
     it('IfcMaterialProfileWithOffsets members keep material and name', async () => {
         const store = await parse([
             ...COMMON,

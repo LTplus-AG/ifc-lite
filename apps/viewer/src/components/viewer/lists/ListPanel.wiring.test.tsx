@@ -283,7 +283,7 @@ DATA;
 #10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
 #11=IFCMATERIAL('Board',$,$);
 #12=IFCMATERIALLAYER(#11,0.025,$,'Face',$,$,$);
-#13=IFCMATERIALLAYERSET((#12,#999),'Stack',$);
+#13=IFCMATERIALLAYERSET((#999,#12),'Stack',$);
 #14=IFCRELASSOCIATESMATERIAL('0Mat000000000000000014',$,$,$,(#10),#13);
 ENDSEC;
 END-ISO-10303-21;`;
@@ -299,9 +299,14 @@ END-ISO-10303-21;`;
       ],
       grouping: { view: 'schedule', columnId: 'wall', sumColumnIds: ['t'] },
     }));
+    lists.push({
+      ...lists[0], id: 'Positions', name: 'Positions',
+      columns: [{ id: 'i', source: 'material', propertyName: 'LayerIndex', label: 'Layer #' }, ...lists[0].columns],
+      grouping: { view: 'schedule', columnId: 'i', sumColumnIds: ['t'] },
+    });
     seedStore(lists, store);
     const container = render(<ListPanel />);
-    for (const label of ['Export workbook', '–Layers', '–Components', 'Download XLSX (2)']) {
+    for (const label of ['Export workbook', '–Layers', '–Components', '–Positions', 'Download XLSX (3)']) {
       const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
       assert.ok(button, label);
       click(button);
@@ -310,10 +315,10 @@ END-ISO-10303-21;`;
     const ExcelJS = (await import('exceljs')).default;
     const book = new ExcelJS.Workbook();
     await book.xlsx.load(await blobs[0].arrayBuffer());
-    assert.deepEqual(book.worksheets.map(sheet => sheet.name), ['Layers', 'Components']);
+    assert.deepEqual(book.worksheets.map(sheet => sheet.name), ['Layers', 'Components', 'Positions']);
     for (const sheet of book.worksheets) {
-      assert.equal(sheet.getCell('A5').value, 'Panel');
-      assert.equal(sheet.getCell('B5').value, sheet.name === 'Layers' ? 1 : 2);
+      assert.equal(sheet.getCell('A5').value, sheet.name === 'Positions' ? 2 : 'Panel');
+      assert.equal(sheet.getCell('B5').value, sheet.name === 'Components' ? 2 : 1);
       assert.equal(sheet.getCell('C5').value, 0.025);
       assert.match(String(sheet.getCell('A2').value), /unresolved material/i);
     }

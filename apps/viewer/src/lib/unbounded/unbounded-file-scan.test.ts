@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { readStepPreamble } from './step-record-decode.js';
+import { findStepRecordInBlock, readStepPreamble, splitStepArgs } from './step-record-decode.js';
+import { detectUnitsFromHeadTail } from './step-unit-decode.js';
 import { scanTransfers } from './unbounded-scan-protocol.js';
 import { verifyFileStripeHashes } from './unbounded-stripe-hash.js';
 
@@ -35,6 +36,18 @@ describe('STEP window protocol (#13165)', () => {
   it('retains exact header bytes and ignores quoted or commented DATA markers', () => {
     assert.deepEqual(readStepPreamble(enc.encode(header + model)), enc.encode(header));
     assert.throws(() => readStepPreamble(enc.encode("HEADER;NAME('DATA;');ENDSEC;/* DATA; */")), /DATA/);
+  });
+
+  it('keeps PAGE apostrophes inside STEP literals through preamble, units and hydration', () => {
+    const preamble = "\uFEFFISO-10303-21;HEADER;FILE_DESCRIPTION(('A\\S\\';DATA;'),'2;1');" +
+      "FILE_SCHEMA(('IFC2X3'));ENDSEC;DATA('part',('IFC2X3'));";
+    const name = "'5\\S\\',;/*text*/'";
+    const bytes = enc.encode(preamble + "#1=IFCDOCUMENTREFERENCE($," + name + ",'5\\S\\'');" + end);
+    assert.deepEqual(readStepPreamble(bytes), enc.encode(preamble));
+    assert.equal(detectUnitsFromHeadTail(bytes, new Uint8Array()).schema, 'IFC2X3');
+    const record = findStepRecordInBlock(bytes, 1);
+    assert.ok(record);
+    assert.deepEqual(splitStepArgs(record.body), ['$', name, "'5\\S\\''"]);
   });
 
   it('transfers aliased columns exactly once without detaching unrelated buffers', () => {

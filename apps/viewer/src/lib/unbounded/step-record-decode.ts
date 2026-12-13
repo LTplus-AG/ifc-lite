@@ -19,7 +19,7 @@ import {
   IfcTypeEnumFromString,
   IfcTypeEnumToString,
 } from '@ifc-lite/data';
-import { decodeIfcString } from '@ifc-lite/encoding';
+import { decodeIfcString, isStepPageQuoteOperand } from '@ifc-lite/encoding';
 
 export interface DecodedStepRecord {
   expressId: number;
@@ -55,6 +55,12 @@ function skipStepTriviaBytes(bytes: Uint8Array, pos: number): number {
   return i;
 }
 
+// Byte equivalent of isStepPageQuoteOperand. PAGE consumes its operand before
+// doubled-quote handling, so the last apostrophe in '5\S\'' closes the string.
+function isPageOperand(bytes: Uint8Array, pos: number): boolean {
+  return pos >= 3 && bytes[pos - 3] === 92 && bytes[pos - 2] === 83 && bytes[pos - 1] === 92;
+}
+
 function findRecordTerminatorBytes(bytes: Uint8Array, start: number): number {
   let inQuote = false;
   let inComment = false;
@@ -66,7 +72,7 @@ function findRecordTerminatorBytes(bytes: Uint8Array, start: number): number {
       continue;
     }
     if (inQuote) {
-      if (ch === 39) {
+      if (ch === 39 && !isPageOperand(bytes, i)) {
         if (i + 1 < len && bytes[i + 1] === 39) { i++; continue; }
         inQuote = false;
       }
@@ -140,7 +146,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
       continue;
     }
     if (inQuote) {
-      if (ch === 39) {
+      if (ch === 39 && !isPageOperand(bytes, i)) {
         if (i + 1 < len && bytes[i + 1] === 39) { i += 2; continue; }
         inQuote = false;
       }
@@ -259,7 +265,7 @@ export function stripStepComments(raw: string): string {
       continue;
     }
     if (inQuote) {
-      if (ch === 39) {
+      if (ch === 39 && !isStepPageQuoteOperand(s, i)) {
         if (s.charCodeAt(i + 1) === 39) { i++; continue; }
         inQuote = false;
       }
@@ -293,7 +299,10 @@ export function splitStepArgs(body: string): string[] {
       continue;
     }
     if (inQuote) {
-      if (ch === 39) { if (body.charCodeAt(i + 1) === 39) { i++; continue; } inQuote = false; }
+      if (ch === 39 && !isStepPageQuoteOperand(body, i)) {
+        if (body.charCodeAt(i + 1) === 39) { i++; continue; }
+        inQuote = false;
+      }
       continue;
     }
     if (ch === 47 && body.charCodeAt(i + 1) === 42) { inComment = true; i++; continue; }

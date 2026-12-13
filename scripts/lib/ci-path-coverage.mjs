@@ -63,12 +63,11 @@ function compileGlob(glob, workflow = false) {
 }
 
 /** True when every glob in `source` is matched by `target` (identical or literal subtree). */
-export const implies = (source, target) => source.every((glob) => target.some((pattern) =>
-  glob === pattern || (/^[\w./-]+\/\*\*$/.test(pattern) && glob.startsWith(pattern.slice(0, -2)))));
+export { implies } from './workflow-pr-paths.mjs';
 
 /** True when `path` (repo-relative, POSIX) is matched by any glob in `globs`. */
-export function matchesAny(path, globs) {
-  return globs.some((g) => globToRegExp(g).test(path));
+export function matchesAny(path, globs, compile = globToRegExp) {
+  return globs.some((g) => compile(g).test(path));
 }
 
 /**

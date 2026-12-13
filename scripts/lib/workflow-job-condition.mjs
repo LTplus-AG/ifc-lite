@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { hasStatusCheck, satisfiable, splitOperator, ungroup } from './workflow-pr-paths.mjs';
+export { splitOperator, ungroup };
+
 // Read the entire job guard, including folded, continued and quoted scalars.
 // Only an absent guard returns null. Partial guards can falsely grant coverage.
 const BLOCK = /^[>|](?:[1-9]?[-+]?|[-+][1-9])(?:\s+#.*)?$/;
@@ -115,45 +118,7 @@ export function jobDeclarations(jobs, jobId) {
   return declarations;
 }
 
-// Actions uses doubled single quotes for an apostrophe inside a literal.
-// Split only at real operators. Leave grouping to the caller's grammar.
-export function splitOperator(text, operator) {
-  let depth = 0;
-  const parts = [];
-  let start = 0;
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "'") {
-      if (quoted && text[i + 1] === "'") i++;
-      else quoted = !quoted;
-    } else if (!quoted && text[i] === '(') depth++;
-    else if (!quoted && text[i] === ')') {
-      if (--depth < 0) throw new Error('Unbalanced workflow condition');
-    } else if (!quoted && depth === 0 && text.startsWith(operator, i)) {
-      parts.push(text.slice(start, i));
-      start = i + operator.length;
-      i = start - 1;
-    }
-  }
-  if (depth) throw new Error('Unbalanced workflow condition');
-  if (quoted) throw new Error('Unterminated string in workflow condition');
-  return [...parts, text.slice(start)];
-}
-
-// Strip a pair only if it encloses the entire expression.
-export function ungroup(raw) {
-  let text = raw.trim();
-  while (text.startsWith('(') && text.endsWith(')')) {
-    let depth = 0;
-    for (const m of text.matchAll(/'(?:[^']|'')*'|[()]/g)) {
-      if (m[0] === '(') depth++;
-      if (m[0] === ')' && --depth === 0 && m.index !== text.length - 1) return text;
-    }
-    if (depth) throw new Error('Unbalanced workflow condition');
-    text = text.slice(1, -1).trim();
-  }
-  return text;
-}
+// Actions helpers live in workflow-pr-paths.mjs to keep this module concise.
 
 const push = "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))";
 const head = "(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))";
@@ -297,7 +262,7 @@ export function ordinaryPrControl(name, value, steps = []) {
 }
 
 const laneControls = new Set([
-  'always()', 'success()', '!cancelled()', "!contains(needs.*.result, 'cancelled')",
+  'always()', '!cancelled()', "!contains(needs.*.result, 'cancelled')",
   'github.event.pull_request.draft != true', 'github.event.pull_request.draft == false',
   'github.event.pull_request.head.repo.full_name == github.repository',
   "github.event.action != 'labeled'",
@@ -319,6 +284,11 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps, o
         ? (match, skipped) => tests.some(test => test(match, skipped))
         : (match, skipped) => tests.every(test => test(match, skipped));
     }
+    if (/^success\s*\(\s*\)$/i.test(text)) return (_, skipped) => !skipped?.size;
+    if (/^!\s*success\s*\(\s*\)$/i.test(text)) return (_, skipped) => Boolean(skipped?.size);
+    if (/^(?:failure|cancelled)\s*\(\s*\)$/i.test(text)) return () => false;
+    if (/^!\s*(?:failure|cancelled)\s*\(\s*\)$/i.test(text)) return () => true;
+    if (/^always\s*\(\s*\)$/i.test(text)) return () => true;
     const result = text.match(/^needs\s*\.\s*([\w-]+)\s*\.\s*result\s*(==|!=)\s*'([^']+)'$/i);
     if (laneControls.has(text) || text === optIn) return () => true;
     if (result) return (_, skipped) => {
@@ -326,7 +296,12 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps, o
       return (result[3].toLowerCase() === status) === (result[2] === '==');
     };
     const constant = armValue(text, outputs) ?? booleanOnPR(text);
-    if (constant !== undefined) return () => constant;
+    if (constant !== undefined) {
+      if (!/^needs\s*\.\s*changes\s*\.\s*outputs\s*\./i.test(text)) return () => constant;
+      const name = text.match(/^needs\s*\.\s*changes\s*\.\s*outputs\s*\.\s*([\w-]+)/i)[1];
+      const off = armValue(text, { [name]: '' }) ?? false;
+      return (_, skipped) => (skipped?.has('changes') ? off : constant);
+    }
     if (/^needs\.changes\.outputs\.lane (?:==|!=) 'fast'$/.test(text)) {
       return () => !exclusions || (text.includes('==') === !!optIn?.startsWith('vars.CI_PR_') && ordinaryPrControl('lane', outputs.lane, steps));
     }
@@ -335,25 +310,12 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps, o
     // Unknowns cannot prove coverage, or prove that a local check can be skipped.
     if (!term || !filters.has(term[1])) return () => !exclusions;
     if (term[2] === '!=') exclusions?.add(term[1]);
-    return match => match(term[1]) === (term[2] === '==');
+    return (match, skipped) => (!skipped?.has('changes') && match(term[1])) === (term[2] === '==');
   }
   return compile(unwrap(expression));
 }
 function unwrap(expression) {
   return expression.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
-}
-
-// An explicit success() conjunct still blocks a skip under always().
-function conjuncts(raw) {
-  const text = ungroup(raw);
-  const parts = splitOperator(text, '&&');
-  return parts.length === 1 ? [text] : parts.flatMap(conjuncts);
-}
-function acceptsSkip(condition, id) {
-  if (!condition) return false;
-  const terms = conjuncts(unwrap(condition));
-  if (terms.some(term => /^success\s*\(\s*\)$/i.test(term)) || !terms.some(term => /^(?:!cancelled|always)\(\)$/.test(term))) return false;
-  return id !== 'changes' || !/needs\s*\.\s*changes\s*\.\s*outputs/i.test(condition);
 }
 
 // Each prerequisite inherits the opt-in context of the job running the gate.
@@ -370,29 +332,53 @@ export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusio
     const dependencies = [];
     const guard = jobCondition(job.text, id);
     for (const dependency of [declarations[id].needs ?? []].flat()) {
-      const check = visit(dependency, optIn);
-      if (check) dependencies.push({ dependency, check, optional: acceptsSkip(guard, dependency) });
+      const dep = visit(dependency, optIn);
+      if (dep.blocker) dependencies.push({ dependency, check: dep.blocker, canRun: dep.canRun });
     }
-    let test;
+    let test, expr = '';
     const names = gatingFilters(job.text, id, filters, declarations, condition => {
+      expr = condition;
       test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {}, exclusions, declarations.changes?.steps, optIn);
     });
     visiting.delete(id);
-    const blocker = !dependencies.length && !test ? null : match => {
-      let skipped, reason;
-      for (const { dependency, check, optional } of dependencies) {
-        const blocked = check(match);
+    const explicit = hasStatusCheck(guard);
+    const evalGuard = !test
+      ? (_, skipped) => !skipped?.size
+      : explicit
+        ? test
+        : (match, skipped) => !skipped?.size && test(match, skipped);
+    const alwaysSkipped = new Set(dependencies.filter(d => !d.canRun).map(d => d.dependency));
+    const varDeps = dependencies.filter(d => d.canRun).map(d => d.dependency);
+    const varFilters = [...new Set([...expr.matchAll(/\bneeds\.changes\.outputs\.([\w-]+)/gi)].map(m => m[1]).filter(n => filters.has(n)))];
+    const canRun = !explicit && alwaysSkipped.size ? false : satisfiable(evalGuard, alwaysSkipped, varDeps, varFilters);
+    const blocker = !dependencies.length && !test ? null : (match, audit = Boolean(exclusions)) => {
+      let reason;
+      const fixed = new Set();
+      const maybe = [];
+      for (const { dependency, check, canRun: depCanRun } of dependencies) {
+        const blocked = check(match, audit);
         if (!blocked) continue;
-        if (!optional) return blocked;
-        (skipped ??= new Set()).add(dependency);
         reason ??= blocked;
+        if (!depCanRun) fixed.add(dependency);
+        else maybe.push(dependency);
       }
-      // The audit must also cover mixed diffs where every prerequisite succeeds.
-      if (skipped && exclusions && !test(match)) return { id, names };
-      return test && !test(match, skipped) ? reason ?? { id, names } : null;
+      const allSkipped = fixed.size || maybe.length ? new Set([...fixed, ...maybe]) : undefined;
+      if (!evalGuard(match, allSkipped)) return allSkipped && evalGuard(match) ? reason : { id, names };
+      if (audit && maybe.length) {
+        if (maybe.length > 8) {
+          throw new Error(`Too many optional path-gated prerequisites on ${id} (${maybe.join(', ')}) to prove mixed-PR coverage.`);
+        }
+        for (let mask = 0; mask < (1 << maybe.length) - 1; mask++) {
+          const skipped = new Set(fixed);
+          for (let i = 0; i < maybe.length; i++) if (mask & (1 << i)) skipped.add(maybe[i]);
+          if (!evalGuard(match, skipped)) return { id, names: null };
+        }
+      }
+      return null;
     };
-    cache.set(key, blocker);
-    return blocker;
+    const entry = { blocker, canRun };
+    cache.set(key, entry);
+    return entry;
   }
-  return id => visit(id, byId.get(id)?.optIn);
+  return id => visit(id, byId.get(id)?.optIn).blocker;
 }

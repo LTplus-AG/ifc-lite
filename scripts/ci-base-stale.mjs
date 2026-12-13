@@ -49,7 +49,7 @@
 
 import { unionFilters } from './lib/changes-filters.mjs';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { jobDeclarations, pathPredicate } from './lib/workflow-job-condition.mjs';
+import { jobBlockers, jobDeclarations } from './lib/workflow-job-condition.mjs';
 import { gatingFilters, splitJobs } from './lib/ci-path-coverage.mjs';
 import { readInRunMeasurement } from './lib/base-stale-artifacts.mjs';
 import { QUEUE_LABELS, STATUS_CONTEXT, rollbackStatus, summaryLine } from './lib/base-stale.mjs';
@@ -135,11 +135,9 @@ export function readFilterGlobs(workflowText) {
     const job = jobs.find((j) => j.id === id);
     if (!job) throw new Error(`test.yml has no ${id} job`);
     const declarations = jobDeclarations(jobs, id);
-    let unconditional = true;
-    const gating = gatingFilters(job.text, id, filters, declarations, expression => {
-      unconditional = pathPredicate(expression, filters, declarations.changes.outputs)(() => false);
-    });
-    if (unconditional) return ['**'];
+    const blocker = jobBlockers(jobs, declarations, filters, gatingFilters)(id);
+    if (!blocker || !blocker(() => false)) return ['**'];
+    const gating = gatingFilters(job.text, id, filters, declarations);
     if (!gating?.length) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);
     return gating.flatMap((name) => {
       const globs = filters.get(name);

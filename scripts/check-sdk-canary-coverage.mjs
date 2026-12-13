@@ -175,14 +175,18 @@ function lanePaths(name, jobs, filters) {
 // parenthesized OR of positive path filters may cover them together.
 function checkPrerequisites(jobs, filters, members, every) {
   const seen = new Set();
-  const pending = [JOB];
+  const pending = [{ id: JOB, from: null }];
   while (pending.length) {
-    const id = pending.pop();
+    const { id, from } = pending.pop();
     if (seen.has(id)) continue;
     seen.add(id);
     const job = jobs[id];
-    if (!job) fail(`${JOB} requires missing job ${id}`);
-    pending.push(...[job.needs ?? []].flat());
+    if (!job) {
+      fail(from
+        ? `${from}'s needs references missing job ${id}. Correct ${from}'s needs entry or restore job ${id}.`
+        : `${WORKFLOW} has no ${id} job. Restore job ${id} or update check-sdk-canary-coverage.mjs.`);
+    }
+    pending.push(...[job.needs ?? []].flat().map((dep) => ({ id: dep, from: id })));
     if (job.if === undefined) continue;
     const expression = String(job.if).trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
     if (/^(?:false|0|null|''|!\s*true)$/i.test(expression)) fail(`Job ${id} is disabled. Remove its if or enable it on pull requests.`);

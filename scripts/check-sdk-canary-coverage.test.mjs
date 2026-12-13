@@ -955,3 +955,16 @@ test('#13321 every combines prerequisite OR alternatives without flattening mult
     assert.match(check(root, mk("needs.changes.outputs.both == 'true'"), 1).out, /prerequisite build can skip/);
   });
 });
+
+test('#13321 missing prerequisite error names the dependent job and remedy', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const missingDirect = WORKFLOW(['packages/**']).replace('needs: [changes]', 'needs: [changes, ghost]');
+    const directRes = check(root, missingDirect, 1);
+    assert.match(directRes.out, /sdk-canary's needs references missing job ghost\. Correct sdk-canary's needs entry or restore job ghost/);
+
+    const missingTransitive = build('true').replace('    needs: changes', '    needs: [changes, ghost]');
+    const transRes = check(root, missingTransitive, 1);
+    assert.match(transRes.out, /build's needs references missing job ghost\. Correct build's needs entry or restore job ghost/);
+  });
+});

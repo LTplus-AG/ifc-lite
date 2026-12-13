@@ -97,3 +97,116 @@ function inPrSeen(lines, onAt) {
   }
   return false;
 }
+
+// Actions uses doubled single quotes for an apostrophe inside a literal.
+// Split only at real operators. Leave grouping to the caller's grammar.
+export function splitOperator(text, operator) {
+  let depth = 0;
+  const parts = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "'") {
+      if (quoted && text[i + 1] === "'") i++;
+      else quoted = !quoted;
+    } else if (!quoted && text[i] === '(') depth++;
+    else if (!quoted && text[i] === ')') {
+      if (--depth < 0) throw new Error('Unbalanced workflow condition');
+    } else if (!quoted && depth === 0 && text.startsWith(operator, i)) {
+      parts.push(text.slice(start, i));
+      start = i + operator.length;
+      i = start - 1;
+    }
+  }
+  if (depth) throw new Error('Unbalanced workflow condition');
+  if (quoted) throw new Error('Unterminated string in workflow condition');
+  return [...parts, text.slice(start)];
+}
+
+// Strip a pair only if it encloses the entire expression.
+export function ungroup(raw) {
+  let text = raw.trim();
+  while (text.startsWith('(') && text.endsWith(')')) {
+    let depth = 0;
+    for (const m of text.matchAll(/'(?:[^']|'')*'|[()]/g)) {
+      if (m[0] === '(') depth++;
+      if (m[0] === ')' && --depth === 0 && m.index !== text.length - 1) return text;
+    }
+    if (depth) throw new Error('Unbalanced workflow condition');
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+export const hasStatusCheck = (condition) => Boolean(
+  condition && /\b(?:always|success|failure|cancelled)\s*\(\s*\)/i.test(condition.replace(/'(?:''|[^'])*'/g, '')),
+);
+
+export function satisfiable(evalGuard, alwaysSkipped, varDeps, varFilters) {
+  const total = varDeps.length + varFilters.length;
+  if (total > 8) return true;
+  for (let mask = 0; mask < (1 << total); mask++) {
+    const skipped = new Set(alwaysSkipped);
+    for (let i = 0; i < varDeps.length; i++) if (mask & (1 << i)) skipped.add(varDeps[i]);
+    const active = new Set();
+    for (let i = 0; i < varFilters.length; i++) if (mask & (1 << (varDeps.length + i))) active.add(varFilters[i]);
+    if (evalGuard((name) => active.has(name), skipped.size ? skipped : undefined)) return true;
+  }
+  return false;
+}
+
+/** True when every glob in `source` is matched by `target` (identical or literal subtree). */
+export const implies = (source, target) => source.every((glob) => target.some((pattern) =>
+  glob === pattern || (/^[\w./-]+\/\*\*$/.test(pattern) && glob.startsWith(pattern.slice(0, -2)))));
+
+// Lane globs (`dorny/paths-filter`) treat `?` as one character; GitHub `on.pull_request.paths`
+// treats `?` and `+` as quantifiers on the preceding character. Credit containment only when
+// both dialects agree.
+export const impliesWorkflow = (source, target, workflowPathRegExp) => source.every((glob) => target.some((pattern) =>
+  (!/[?+]/.test(pattern) && !/[?+]/.test(glob) && glob === pattern) ||
+  (!/[*?+]/.test(glob) && workflowPathRegExp(pattern).test(glob)) ||
+  (/^[\w./-]+\/\*\*$/.test(pattern) && glob.startsWith(pattern.slice(0, -2)) && !glob.split('/').includes('..'))));
+
+export function buildMixedVariants(exclusionEntries, allFilters, prTriggers, workflowPathRegExp) {
+  const groups = new Map();
+  const excludedSet = new Set(exclusionEntries.map(({ workflow, name }) => `${workflow}\0${name}`));
+  for (const { workflow, globs } of exclusionEntries) {
+    const wfFilters = allFilters.get(workflow);
+    const implied = [...wfFilters.keys()]
+      .filter((key) => implies(globs, wfFilters.get(key)))
+      .map((key) => `${workflow}\0${key}`);
+    const started = prTriggers.map((paths, i) => (impliesWorkflow(globs, paths, workflowPathRegExp) ? i : -1)).filter((i) => i >= 0);
+    groups.set(JSON.stringify([implied, started]), { implied, started });
+  }
+  if (groups.size > 8) {
+    const names = [...groups.values()].map((group) =>
+      group.implied.filter((key) => excludedSet.has(key)).map((key) => key.slice(key.indexOf('\0') + 1)).join('+'));
+    throw new Error(`Too many negative path filters to prove mixed PR coverage (${names.join(', ')}). Consolidate negative filters or use positive triggers.`);
+  }
+  const variants = [{ extra: new Set(), started: new Set(), excluded: new Set() }];
+  for (const { implied, started } of groups.values()) {
+    const excludedNames = implied.filter((key) => excludedSet.has(key)).map((key) => key.slice(key.indexOf('\0') + 1));
+    variants.push(...variants.map((v) => ({
+      extra: new Set([...v.extra, ...implied]),
+      started: new Set([...v.started, ...started]),
+      excluded: new Set([...v.excluded, ...excludedNames]),
+    })));
+  }
+  return variants;
+}
+
+export function blockedMessage(file, gate, sites, { site, id, names, excluded }) {
+  const base = `${file} cannot trigger ${gate}. The gate runs in ${sites.join(', ')}`;
+  const jobId = site.split(':')[1];
+  if (excluded?.length) {
+    return `${base}, but ${site} is blocked by exclusion (${excluded.join(', ')}). Narrow that exclusion or add a reachable invocation for that mixed PR.`;
+  }
+  if (!names?.length) {
+    const kind = id === jobId ? 'that job' : 'that prerequisite';
+    return `${base}, but ${site} is blocked by ${id}’s condition. Enable ${kind} or route ${file} to a reachable invocation.`;
+  }
+  if (id !== jobId) {
+    return `${base}, but ${site} is blocked by prerequisite ${id}’s filter (${names.join(', ')}). Widen that filter, enable the prerequisite, or route ${file} to a reachable invocation.`;
+  }
+  return `${base}, and no glob in that job’s filters matches this file.`;
+}

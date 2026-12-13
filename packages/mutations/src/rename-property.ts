@@ -90,13 +90,14 @@ export function renamePropertyOverlay(
   const renamedPath = { from: { ...from }, to: { ...to }, operation };
   const target = find(to.psetName);
   const baseSet = ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : base.find(set => set.name === source.name);
-  const baseNames = new Set(baseSet?.properties.map(p => p.name));
+  const baseMembers = new Map<string, Property & { expressId?: number }>(baseSet?.properties.map(p => [p.name, p]));
   const origin = (property: Property): PropertyMutation['renamedFrom'] => {
     const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, source.name, property.name);
     if (prior?.renamedFrom) return prior.renamedFrom;
-    if (!baseNames.has(property.name)) return undefined;
-    return prior ? { psetName: source.name, property, edited: true, unitChanged: prior.unit !== undefined }
-      : { psetName: source.name, property };
+    const member = baseMembers.get(property.name);
+    if (!member) return undefined;
+    return { psetName: source.name, property, sourceId: member.expressId,
+      ...(prior && { edited: true, unitChanged: prior.unit !== undefined }) };
   };
   if (from.propName === undefined || to.propName === undefined) {
     if (target) throw new Error(`Property set "${to.psetName}" already exists on #${id}`);

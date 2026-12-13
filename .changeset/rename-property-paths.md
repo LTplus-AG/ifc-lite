@@ -1,6 +1,7 @@
 ---
 "@ifc-lite/mutations": minor
 "@ifc-lite/export": patch
+"@ifc-lite/parser": patch
 "@ifc-lite/cli": minor
 ---
 

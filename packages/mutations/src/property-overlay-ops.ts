@@ -237,12 +237,13 @@ export function removePropertyOverlay(
   if (oldValue === null && !inNewPset && !row) return null;
 
   const basePsets = ctx.getBasePropertiesForEntity(entityId);
-  const propExistsInBase = basePsets.some(
-    p => !p.predefined && p.name === psetName && p.properties.some(prop => prop.name === propName),
-  );
+  const baseMember: (Property & { expressId?: number }) | undefined = editableOwner(
+    basePsets.filter(set => set.name === psetName && !set.predefined), propName,
+  )?.properties.find(prop => prop.name === propName);
   const removal = renameRemoval && { renameRemoval };
-  if (propExistsInBase || renameRemoval === 'vacated') {
-    ctx.setPropertyMutation(entityId, key, { operation: 'DELETE', ...removal }, [psetName, propName]);
+  if (baseMember || renameRemoval === 'vacated') {
+    const identity = renameRemoval && baseMember?.expressId !== undefined && { removedId: baseMember.expressId };
+    ctx.setPropertyMutation(entityId, key, { operation: 'DELETE', ...removal, ...identity }, [psetName, propName]);
   } else {
     ctx.deletePropertyMutation(entityId, key);
   }

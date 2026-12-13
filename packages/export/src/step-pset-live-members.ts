@@ -243,8 +243,13 @@ export function liveSetMembers(
           members = members.map((member, i) => {
             const { name, sourceName } = member;
             if (!sourceName) return member;
-            if (extracted[i]?.name === name && (liveNames.has(sourceName)
-              || !view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval)) {
+            const original = view.getPropertyMutation(entityId, setName, sourceName);
+            const currentId = view.getPropertyMutation(entityId, setName, name)?.removedId;
+            // Apply the tombstone to the original id, even if the live
+            // extractor now reports another member at its old path.
+            const useLive = currentId === member.id || (original?.removedId !== member.id && currentId === undefined
+              && extracted[i]?.name === name && (liveNames.has(sourceName) || !original?.renameRemoval));
+            if (useLive) {
               return { ...member, sourceName: undefined };
             }
             properties[i].name = overlayMemberName(view, entityId, setName, member);

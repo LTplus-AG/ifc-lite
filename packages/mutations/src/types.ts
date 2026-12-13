@@ -146,8 +146,10 @@ export interface ChangeSet {
 export interface PropertyMutation {
   /** A move masks only its member, even when it vacated the visible set. */
   renameRemoval?: 'member' | 'vacated';
+  /** Native member hidden by this removal, independent of subsequent Name edits. */
+  removedId?: number;
   /** Original path and effective row. Edited values reuse source metadata, never the old value. */
-  renamedFrom?: { psetName: string; property: Property; edited?: boolean; unitChanged?: boolean };
+  renamedFrom?: { psetName: string; sourceId?: number; property: Property; edited?: boolean; unitChanged?: boolean };
   /** Operation type */
   operation: 'SET' | 'DELETE';
   /** New value (for SET operations) */

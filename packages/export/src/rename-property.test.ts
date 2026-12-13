@@ -293,3 +293,25 @@ it('undoes a deletion without flattening a moved list (#13362)', async () => {
   });
   expect(write()).toContain("IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('A'),IFCLABEL('B')),$)");
 });
+
+// #13362 round 7. Reusing a source name must not redirect a move to another record.
+it.each(['move first', 'edits first', 'move first, live', 'edits first, live'])('moves the original native member (%s)', async order => {
+  const { store, view, write } = await setup();
+  const live = order.includes('live');
+  if (live) view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  const move = () => view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  if (order.startsWith('move')) move();
+  view.setAttribute(4, 'Name', 'Breadth');
+  view.setAttribute(6, 'Name', 'Width');
+  if (order.startsWith('edits')) move();
+  const out = write();
+  const { view: parsed } = await setup('', out);
+  if (live && order.startsWith('edits')) {
+    expect(parsed.getPropertyValue(1, 'B', 'Size')).toBe('NEW');
+    expect(parsed.getPropertyValue(1, 'A', 'Breadth')).toBe(35);
+  } else {
+    expect(parsed.getPropertyValue(1, 'B', 'Size')).toBe(35);
+    expect(out).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+    expect(parsed.getPropertyValue(1, 'A', 'Width')).toBe('NEW');
+  }
+});

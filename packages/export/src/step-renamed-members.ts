@@ -10,7 +10,7 @@ import { readStepSlots } from './step-argument-parser.js';
 import { currentSetLine } from './step-native-set-record.js';
 import { escapeStepString } from './step-serialization.js';
 
-/** Resolve original records by name only for owners with a rename in their journal.
+/** Resolve native members by id. Extractors without ids retain path-based lookup.
  * The effective overlay decides which origins still apply after later value edits. */
 export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
@@ -19,21 +19,25 @@ export function collectRenameSources(
   const moved = new Map<number, string>();
   const reused = new Map<string, Map<string, Array<SourceMember | null>>>();
   const metadata = new Map<string, LiveMember[]>();
-  const indexed = new Map<string, Map<string, LiveMember>>();
+  const indexed = new Map<string, Map<string | number, LiveMember>>();
   for (const set of sets) {
     if (set.renamedFrom) renamedSets.set(set.renamedFrom, set.name);
     const edits = new Map<string, LiveMember>();
     for (const prop of set.properties) {
       const origin = view.getPropertyMutation(entityId, set.name, prop.name)?.renamedFrom;
       if (!origin) continue;
-      let byName = indexed.get(origin.psetName);
-      if (!byName) {
+      let byIdentity = indexed.get(origin.psetName);
+      if (!byIdentity) {
         // Use the same name the extractor supplied to the rename operation.
         const members = live.get(origin.psetName) ?? [];
-        byName = new Map(members.map(member => [member.sourceName ?? member.name, member]));
-        indexed.set(origin.psetName, byName);
+        byIdentity = new Map();
+        for (const member of members) {
+          byIdentity.set(member.id, member);
+          byIdentity.set(member.sourceName ?? member.name, member);
+        }
+        indexed.set(origin.psetName, byIdentity);
       }
-      const source = byName.get(origin.property.name);
+      const source = byIdentity.get(origin.sourceId ?? origin.property.name);
       if (!source) {
         if (prop.structure) throw new Error(`Cannot recover source record for "${set.name}.${prop.name}"`);
         continue;

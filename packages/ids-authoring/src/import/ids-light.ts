@@ -87,7 +87,7 @@ function guessQuantity(base: string): IdsLightDatatype | undefined {
 const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'true', '0': 'false' };
 
 /**
- * `kept`: the facet keeps its data type (a property). An attribute keeps none, so its values are read
+ * `kept`: the facet keeps its data type. An attribute or a prohibited property keeps none, so its values are read
  * under the datatype but written with no xs:boolean base: both booleans still restrict it.
  */
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[], kept = true): ValueInput | undefined {
@@ -146,9 +146,9 @@ function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, n
   const typed = r.datatype ?? typeByName(base, quantity);
   // An unguessed quantity with numbers for values still compares them as numbers.
   const numeric = quantity && !typed && !!r.allowed_values?.every(isNumber);
-  const value = valueOf(r, typed ?? (numeric ? 'number' : undefined), ref, notes);
   // A prohibited property must not exist, so IDS gives it no data type.
   const prohibited = r.presence === 'prohibited';
+  const value = valueOf(r, typed ?? (numeric ? 'number' : undefined), ref, notes, !prohibited);
   if (prohibited && r.datatype) notes.push({ ref, message: 'a prohibited property has no datatype; dropped' });
   // No datatype, no guess: any data type passes, rather than demanding a label.
   return requirementFacet({

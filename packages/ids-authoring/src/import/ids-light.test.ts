@@ -397,9 +397,16 @@ describe('importIdsLight', () => {
   });
 
   it('keeps a boolean attribute\'s values, since an attribute keeps no data type (#13369)', () => {
-    const { state, notes } = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      attributes:\n        - name: Name\n          datatype: boolean\n          allowed_values: [true, false]\n        - name: Tag\n          datatype: boolean\n          allowed_values: [1]\n        - name: LongName\n          datatype: boolean\n          allowed_values: [yes]\n');
-    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([{ ref: 'ids.rules[0].attributes[2]', message: '"yes" is not a boolean; allowed_values dropped' }]);
-    const [both, one, bad] = state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    const { state, notes } = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      attributes:\n        - name: Name\n          datatype: boolean\n          allowed_values: [true, false]\n        - name: Tag\n          datatype: boolean\n          allowed_values: [1]\n        - name: LongName\n          datatype: boolean\n          allowed_values: [yes]\n        - name: Description\n          datatype: boolean\n          allowed_values: [true]\n          pattern: t.*\n      properties:\n        - name: Pset_X.Flag\n          datatype: boolean\n          presence: prohibited\n          allowed_values: [true, false]\n');
+    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([
+      { ref: 'ids.rules[0].attributes[2]', message: '"yes" is not a boolean; allowed_values dropped' },
+      { ref: 'ids.rules[0].properties[0]', message: 'a prohibited property has no datatype; dropped' },
+    ]);
+    const [both, one, bad, patterned, prohibited] = state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    // No base: the pattern sits beside the value, as XSD allows for text.
+    expect(patterned).toMatchObject({ value: { type: 'enumeration', values: ['true'], and: [{ type: 'pattern', pattern: 't.*' }] } });
+    // A prohibited property keeps no data type either, so both values still restrict it.
+    expect(prohibited).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
     expect(both).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
     expect(both).not.toMatchObject({ value: { base: 'xs:boolean' } });
     expect(one).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });

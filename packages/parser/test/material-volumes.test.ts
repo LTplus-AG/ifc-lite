@@ -60,6 +60,17 @@ function constituents(...fractions: string[]) {
 }
 
 describe('extractMaterialVolumes', () => {
+    it('#13363 never assumes cubic metres for a context-dependent project volume unit', async () => {
+        const store = await parse(`${layers}
+#7=IFCCONTEXTDEPENDENTUNIT(#8,.VOLUMEUNIT.,'local volume');
+#8=IFCDIMENSIONALEXPONENTS(3,0,0,0,0,0,0);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`, '#5,#7');
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: null, volumeSource: null });
+        }
+    });
+
     it('#13363 ignores a broken area conversion when resolving project volumes and widths', async () => {
         const store = await parse(`${constituents('$', '$')}
 #7=IFCCONVERSIONBASEDUNIT($,.AREAUNIT.,'square feet',#999);

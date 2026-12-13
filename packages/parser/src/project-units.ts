@@ -158,6 +158,9 @@ function resolveDeclaredUnit(
   if (!entity) return null;
   const attrs = entity.attributes ?? [];
   switch (entity.type.toUpperCase()) {
+    case 'IFCCONTEXTDEPENDENTUNIT':
+      // Declared without an SI conversion. An omitted unit alone can inherit the default.
+      return { unitType: cleanEnum(attrs[1]), resolved: null, monetary: false };
     case 'IFCSIUNIT': {
       // [1]=UnitType, [2]=Prefix, [3]=Name
       const unitType = cleanEnum(attrs[1]);

@@ -1304,7 +1304,7 @@ test('followsArgDelimiter skips nested-opener comments after unclean literals co
   }
 });
 
-test('resynced unframed schedule tasks and relations strip on clean splits and refuse unsplit spans (#13370 code review round 5 finding 1, updated round 7 finding 2)', () => {
+test('resynced unframed schedule tasks strip on clean splits while resynced schedule-referencing relations and unsplit spans refuse (#13370 code review round 5 finding 1, updated round 7 finding 2, round 12 finding 1)', () => {
   const unsplitTaskLine = "#5=IFCTASK('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
   const relProcLine = "#6=IFCRELASSIGNSTOPROCESS('rel-proc',#10,$,$,(#11),$,#5,$);";
   const unsplitSingleSource = SAMPLE_STEP.replace('#12=IFCWALL', `${unsplitTaskLine}\n${relProcLine}\n#12=IFCWALL`);
@@ -1424,11 +1424,18 @@ test('resynced unframed schedule tasks and relations strip on clean splits and r
     '#12=IFCWALL',
     "#5=IFCTASK('task-1',#10,'T1',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#6=IFCRELASSIGNSTOPROCESS('it's,',#10,$,$,(#11),$,#5,$);#2=IFCWALL(',',1);\n#12=IFCWALL",
   );
-  const cleanSplitRelStripped = injectScheduleIntoStep(cleanSplitRelSource, null, STUB_STORE, { scheduleIsEdited: true });
-  assert.ok(!cleanSplitRelStripped.includes('#5=IFCTASK'), 'strips framed task #5');
-  assert.ok(!cleanSplitRelStripped.includes('#6=IFCRELASSIGNSTOPROCESS'), 'drops clean-split relation #6 referencing #5');
-  assert.ok(cleanSplitRelStripped.includes("#2=IFCWALL(',',1);"), 'preserves swallowed #2=IFCWALL after dropping clean-split #6');
-  assert.ok(cleanSplitRelStripped.includes('#12=IFCWALL'), 'preserves #12 after dropping clean-split #6');
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(cleanSplitRelSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('6', 'IFCRELASSIGNSTOPROCESS'),
+      `refuses resynced clean-split relation #6 hitting #5 (schedule=${schedule === null ? 'null' : 'generated'})`,
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(cleanSplitRelSource, null, STUB_STORE, { scheduleIsEdited: false }),
+    cleanSplitRelSource,
+    'unedited export leaves clean-split resynced relation #6 untouched',
+  );
 });
 
 test('maxReservedIdFrom requires record-head context and shares safe-integer validity (#13370 code review round 5 finding 2)', () => {
@@ -1623,32 +1630,54 @@ test('stripScheduleEntities refuses unsplit resynced schedule spans while keepin
   );
 });
 
-test('stripScheduleEntities frames clean-split prefixes so pruned relations prune and refuses unsplit relations (#13370 code review round 6 finding 4, updated round 7 finding 1)', () => {
+test('stripScheduleEntities refuses resynced pruned relations hitting schedule ids while clean trailing pruned relations after a split still prune (#13370 code review round 6 finding 4, updated round 7 finding 1, round 12 finding 1)', () => {
   const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
 
   const splitAssignsSource = SAMPLE_STEP.replace(
     '#12=IFCWALL',
     `${framedTask}\n#30=IFCRELASSIGNSTOPRODUCT('a'b'c,',#10,$,$,(#5,#41),$,#11);#2=IFCWALL(',',1);\n#12=IFCWALL`,
   );
-  const splitAssignsOut = injectScheduleIntoStep(splitAssignsSource, null, STUB_STORE, { scheduleIsEdited: true });
-  assert.ok(!splitAssignsOut.includes('#5=IFCTASK'), 'strips framed task #5');
-  assert.ok(
-    splitAssignsOut.includes("#30=IFCRELASSIGNSTOPRODUCT('a'b'c,',#10,$,$,(#41),$,#11);"),
-    'prunes #5 from clean-split IfcRelAssignsToProduct while preserving #41',
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(splitAssignsSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('30', 'IFCRELASSIGNSTOPRODUCT'),
+      `resynced IfcRelAssignsToProduct #30 hitting #5 refuses (schedule=${schedule === null ? 'null' : 'generated'})`,
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(splitAssignsSource, null, STUB_STORE, { scheduleIsEdited: false }),
+    splitAssignsSource,
+    'unedited export leaves resynced IfcRelAssignsToProduct #30 untouched',
   );
-  assert.ok(splitAssignsOut.includes("#2=IFCWALL(',',1);"), 'preserves swallowed #2=IFCWALL after pruning #30');
 
   const splitNestsSource = SAMPLE_STEP.replace(
     '#12=IFCWALL',
     `${framedTask}\n#31=IFCRELNESTS('a'b'c,',#10,$,$,#40,(#5,#41));#2=IFCWALL(',',1);\n#12=IFCWALL`,
   );
-  const splitNestsOut = injectScheduleIntoStep(splitNestsSource, null, STUB_STORE, { scheduleIsEdited: true });
-  assert.ok(!splitNestsOut.includes('#5=IFCTASK'), 'strips framed task #5 before nest');
-  assert.ok(
-    splitNestsOut.includes("#31=IFCRELNESTS('a'b'c,',#10,$,$,#40,(#41));"),
-    'prunes #5 from clean-split IfcRelNests while preserving #41',
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(splitNestsSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('31', 'IFCRELNESTS'),
+      `resynced IfcRelNests #31 hitting #5 refuses (schedule=${schedule === null ? 'null' : 'generated'})`,
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(splitNestsSource, null, STUB_STORE, { scheduleIsEdited: false }),
+    splitNestsSource,
+    'unedited export leaves resynced IfcRelNests #31 untouched',
   );
-  assert.ok(splitNestsOut.includes("#2=IFCWALL(',',1);"), 'preserves swallowed #2=IFCWALL after pruning #31');
+
+  const cleanTrailingPrunedSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    `${framedTask}\n#2=IFCWALL('it's,');#30=IFCRELASSIGNSTOPRODUCT(',',#10,$,$,(#5,#41),$,#11);\n#12=IFCWALL`,
+  );
+  const cleanTrailingPrunedOut = injectScheduleIntoStep(cleanTrailingPrunedSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!cleanTrailingPrunedOut.includes('#5=IFCTASK'), 'strips framed task #5 before split');
+  assert.ok(cleanTrailingPrunedOut.includes("#2=IFCWALL('it's,');"), 'preserves clean-split non-schedule prefix #2=IFCWALL');
+  assert.ok(
+    cleanTrailingPrunedOut.includes("#30=IFCRELASSIGNSTOPRODUCT(',',#10,$,$,(#41),$,#11);"),
+    'prunes #5 from clean trailing IfcRelAssignsToProduct while preserving #41',
+  );
 
   const unsplitAssignsLine = "#30=IFCRELASSIGNSTOPRODUCT('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,(#5,#41),$,#11);";
   const unsplitAssignsSource = SAMPLE_STEP.replace(
@@ -2401,20 +2430,22 @@ test('stripScheduleEntities scans unsplit spans raw for schedule ids even in lea
   }
 });
 
-test('stripScheduleEntities scans unsplit spans raw and rejects stray apostrophes outside literal positions so stray pairing cannot hide a schedule reference (#13370 code review round 11 finding 1)', () => {
+test('stripScheduleEntities scans resynced records (framed and unsplit) raw and refuses when stray apostrophe pairing hits a schedule reference (#13370 code review round 11 finding 1, updated round 12 finding 1)', () => {
   const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
   const strayPairSeq = "#30=IFCRELSEQUENCE('g',#10,'Note', see',$,#5,#21,$,.USERDEFINED.,',x');";
   const framedSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${strayPairSeq}\n#12=IFCWALL`);
 
-  // Exact example: backward-framed by stepRecordFrame, so #30 must be stripped with #5 rather than left dangling.
+  // Exact example: backward-framed by stepRecordFrame, so stmt.resynced is true and raw scan must refuse #30 instead of dropping or leaving a dangling ref to #5.
   for (const [label, schedule] of [
     ['cleared schedule', null],
     ['edited generated schedule', makeGeneratedSchedule()],
     ['edited parsed schedule', makeParsedTask5Schedule()],
   ] as const) {
-    const out = injectScheduleIntoStep(framedSrc, schedule, STUB_STORE, { scheduleIsEdited: true });
-    assert.ok(!out.includes('#5=IFCTASK'), `framed stray apostrophe pairing (${label}): strips #5`);
-    assert.ok(!out.includes('#30=IFCRELSEQUENCE'), `framed stray apostrophe pairing (${label}): drops #30 instead of leaving dangling ref to #5`);
+    assert.throws(
+      () => injectScheduleIntoStep(framedSrc, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('30', 'IFCRELSEQUENCE'),
+      `framed stray apostrophe pairing (${label}): refuses #30 instead of letting stray pairing hide #5`,
+    );
   }
   assert.equal(
     injectScheduleIntoStep(framedSrc, null, STUB_STORE, { scheduleIsEdited: false }),
@@ -2484,4 +2515,47 @@ test('stripScheduleEntities reports comment-marker refusals separately from apos
       `apostrophe-only #${idKey} (${typeUpper}) keeps existing apostrophe refusal`,
     );
   }
+});
+
+test('stripScheduleEntities refuses any resynced non-always-schedule record whose raw scan hits a schedule id (#13370 code review round 12 finding 1)', () => {
+  const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const hiddenPairCases = [
+    ['30', 'IFCRELSEQUENCE', "#30=IFCRELSEQUENCE('g',#10,'Note', ',$,#5,#21,$,.USERDEFINED.,',x');"],
+    ['31', 'IFCRELNESTS', "#31=IFCRELNESTS('g',#10,'Note', ',$,#40,(#5,#41),',x');"],
+    ['32', 'IFCRELASSIGNSTOPRODUCT', "#32=IFCRELASSIGNSTOPRODUCT('g',#10,'Note', ',$,(#5,#41),$,#11,',x');"],
+  ] as const;
+
+  for (const [idKey, typeUpper, line] of hiddenPairCases) {
+    const src = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${line}\n#12=IFCWALL`);
+    for (const [label, schedule] of [
+      ['cleared schedule', null],
+      ['edited generated schedule', makeGeneratedSchedule()],
+      ['edited parsed schedule', makeParsedTask5Schedule()],
+    ] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(src, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        unsplitRefusal(idKey, typeUpper),
+        `framed resynced #${idKey} (${label}) refuses instead of letting stray pairing hide #5`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(src, null, STUB_STORE, { scheduleIsEdited: false }),
+      src,
+      `unedited export leaves framed resynced #${idKey} untouched`,
+    );
+  }
+
+  // Positive controls: clean non-resynced #30 still ignores #5 inside a string literal,
+  // and a resynced #30 with no schedule id in its raw scan still stays untouched.
+  const cleanQuotedSeq = "#30=IFCRELSEQUENCE('g',#10,'Note #5',$,#20,#21,$,.USERDEFINED.,'x');";
+  const cleanQuotedSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${cleanQuotedSeq}\n#12=IFCWALL`);
+  const cleanQuotedOut = injectScheduleIntoStep(cleanQuotedSrc, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!cleanQuotedOut.includes('#5=IFCTASK'), 'clean non-resynced control strips #5');
+  assert.ok(cleanQuotedOut.includes(cleanQuotedSeq), 'clean non-resynced #30 with #5 only in string survives');
+
+  const resyncedNoScheduleRef = "#30=IFCRELSEQUENCE('g',#10,'Note's x',$,#20,#21,$,$,.FINISH_START.);";
+  const resyncedNoRefSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${resyncedNoScheduleRef}\n#12=IFCWALL`);
+  const resyncedNoRefOut = injectScheduleIntoStep(resyncedNoRefSrc, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!resyncedNoRefOut.includes('#5=IFCTASK'), 'resynced no-ref control strips #5');
+  assert.ok(resyncedNoRefOut.includes(resyncedNoScheduleRef), 'resynced #30 with no schedule ref in raw text survives');
 });

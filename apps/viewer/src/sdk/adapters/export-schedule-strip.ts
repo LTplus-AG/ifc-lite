@@ -91,7 +91,7 @@ function isScheduleStripType(typeUpper: string): boolean {
   );
 }
 
-function throwUnsplitRefusal(stmt: StepEntityStatement, raw: string): never {
+function throwResyncRefusal(stmt: StepEntityStatement, raw: string): never {
   const typeLabel = stmt.typeUpper || 'complex instance';
   const reason = hasCommentMarker(raw)
     ? 'has a comment marker in an unescaped-apostrophe record'
@@ -122,8 +122,12 @@ export function stripScheduleEntities(stepContent: string): string {
   // unreadable declaration still reserves its id during injection.
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
-  const unsplitSpans: Array<{ stmt: StepEntityStatement; raw: string }> = [];
+  const resyncedSpans: Array<{ stmt: StepEntityStatement; raw: string }> = [];
   const collectStatement = (stmt: StepEntityStatement): void => {
+    if (stmt.resynced && !ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) {
+      resyncedSpans.push({ stmt, raw: stepContent.slice(stmt.start, stmt.end) });
+      return;
+    }
     if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
     statements.push(stmt);
@@ -132,13 +136,13 @@ export function stripScheduleEntities(stepContent: string): string {
     if (stmt.resynced) {
       const raw = stepContent.slice(stmt.start, stmt.end);
       if (hasCommentMarker(raw)) {
-        unsplitSpans.push({ stmt, raw });
+        resyncedSpans.push({ stmt, raw });
         continue;
       }
       if (stmt.attrEnd < 0) {
         const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
         if (split === undefined) {
-          unsplitSpans.push({ stmt, raw });
+          resyncedSpans.push({ stmt, raw });
           continue;
         }
         collectStatement({ ...stmt, end: split.prefixEnd, attrEnd: split.prefixAttrEnd });
@@ -151,9 +155,9 @@ export function stripScheduleEntities(stepContent: string): string {
     collectStatement(stmt);
   }
 
-  for (const { stmt, raw } of unsplitSpans) {
+  for (const { stmt, raw } of resyncedSpans) {
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper) || hasRecordHeadOfType(raw, ALWAYS_SCHEDULE_TYPES)) {
-      throwUnsplitRefusal(stmt, raw);
+      throwResyncRefusal(stmt, raw);
     }
   }
 
@@ -163,9 +167,9 @@ export function stripScheduleEntities(stepContent: string): string {
     return stepContent;
   }
 
-  for (const { stmt, raw } of unsplitSpans) {
+  for (const { stmt, raw } of resyncedSpans) {
     if (hasCommentMarker(raw) || rawReferencesAnyId(raw, scheduleIds)) {
-      throwUnsplitRefusal(stmt, raw);
+      throwResyncRefusal(stmt, raw);
     }
   }
 
@@ -349,42 +353,27 @@ function splitReferenceAggregate(value: string): Array<{ id: string; text: strin
  * cannot hide a real reference.
  */
 function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
+  const refRegex = /'|\/\*|#(\d+)/g;
   const lastCloser = rest.lastIndexOf('*/');
-  let i = 0;
-  let afterDelim = true;
-  while (i < rest.length) {
-    const c = rest.charCodeAt(i);
-    if (isStepSpaceCode(c)) {
-      i++;
-    } else if (c === 0x2f /* / */ && rest.charCodeAt(i + 1) === 0x2a /* * */) {
-      if (lastCloser >= i + 2) {
-        i = rest.indexOf('*/', i + 2) + 2;
-      } else {
-        return rawReferencesAnyId(rest.slice(i), ids);
-      }
-    } else if (c === 0x27 /* ' */) {
-      if (afterDelim) {
-        const end = stepStringLiteralEnd(rest, i);
-        const closed = end < 0 ? -1 : literalClosedCleanly(rest, end);
-        if (closed === 1 || (closed === 0 && skipStepTrivia(rest, end) === rest.length)) {
-          let wrap = end;
-          while (wrap < rest.length && (rest.charCodeAt(wrap) === 0x0a || rest.charCodeAt(wrap) === 0x0d)) wrap++;
-          afterDelim = wrap > end && rest.charCodeAt(wrap) === 0x27;
-          i = end;
-          continue;
-        }
-      }
-      return rawReferencesAnyId(rest.slice(i), ids);
-    } else if (c === 0x23 /* # */) {
-      let d = i + 1;
-      while (d < rest.length && rest.charCodeAt(d) >= 0x30 && rest.charCodeAt(d) <= 0x39) d++;
-      if (d > i + 1 && ids.has(normalizeExpressIdKey(rest.slice(i + 1, d)))) return true;
-      afterDelim = false;
-      i = d;
-    } else {
-      afterDelim = c === 0x2c /* , */ || c === 0x28 /* ( */;
-      i++;
+  let m: RegExpExecArray | null;
+  while ((m = refRegex.exec(rest)) !== null) {
+    if (m[0] === '/*') {
+      if (lastCloser >= refRegex.lastIndex) refRegex.lastIndex = rest.indexOf('*/', refRegex.lastIndex) + 2;
+      else return rawReferencesAnyId(rest.slice(m.index), ids);
+      continue;
     }
+    if (m[1] === undefined) {
+      // A string literal: its `#9` text is not a reference (#7589).
+      const end = stepStringLiteralEnd(rest, m.index);
+      const closed = end < 0 ? -1 : literalClosedCleanly(rest, end);
+      if (closed === 1 || (closed === 0 && skipStepTrivia(rest, end) === rest.length)) {
+        refRegex.lastIndex = end;
+      } else {
+        return rawReferencesAnyId(rest.slice(m.index), ids);
+      }
+      continue;
+    }
+    if (ids.has(normalizeExpressIdKey(m[1]))) return true;
   }
   return false;
 }

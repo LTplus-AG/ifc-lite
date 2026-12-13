@@ -69,7 +69,7 @@ test('a comma inside a comment is not an attribute boundary: the nest keeps its 
   assert.doesNotMatch(out, /#22/);
 });
 
-test('resynced spans with comment markers refuse when schedule entities exist while clean comments and comment-free resynced refs work (#13370 code review 5, updated round 10)', () => {
+test('resynced spans with comment markers or schedule references refuse when schedule entities exist while clean comments and non-referencing resynced records work (#13370 code review 5, updated round 10, round 12 finding 1)', () => {
   assert.throws(
     () => stripScheduleEntities(STEP(PLAIN_HEADER, [
       "#33=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#22,#42,$,$,.FINISH_START.);",
@@ -84,13 +84,19 @@ test('resynced spans with comment markers refuse when schedule entities exist wh
     /Cannot rewrite the schedule: record #34 \(IFCRELSEQUENCE\) has a comment marker in an unescaped-apostrophe record, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
     'resynced #34 with comment marker refuses when schedule entities exist',
   );
+  assert.throws(
+    () => stripScheduleEntities(STEP(PLAIN_HEADER, [
+      "#33=IFCRELSEQUENCE('r',#10,'Note's x',$,#22,#42,$,$,.FINISH_START.);",
+    ])),
+    /Cannot rewrite the schedule: record #33 \(IFCRELSEQUENCE\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
+    'resynced #33 referencing #22 refuses instead of dropping or dangling',
+  );
 
   const out = stripScheduleEntities(STEP(PLAIN_HEADER, [
-    "#33=IFCRELSEQUENCE('r',#10,'Note's x',$,#22,#42,$,$,.FINISH_START.);",
     "#34=IFCRELSEQUENCE('r',#10,'Note's x',$,#41,#42,$,$,.FINISH_START.);",
     "#35=IFCRELSEQUENCE('r',#10,/* #22 */'ok',$,#41,#42,$,$,.FINISH_START.);",
   ]));
-  assert.doesNotMatch(out, /#33=/, 'resynced sequence with #22 must be stripped');
+  assert.doesNotMatch(out, /#22=/, 'task #22 must be stripped');
   assert.match(out, /#34=/, 'resynced sequence with no schedule ref must be kept');
   assert.match(out, /#35=/, 'non-resynced sequence mentioning #22 only inside a closed comment must be kept');
 });

@@ -74,15 +74,20 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
   return runs;
 }
 
+/** Turns sharper than this (radians) get a join; a smaller gap is under a millimetre wide. */
+const MIN_JOIN_ANGLE = 1e-3;
+
 /**
  * A ribbon along open polylines: one quad per densified segment, offset by
- * that segment's own normal, and a bevel triangle on the outside of each
- * bend between two drawn quads. The inside of a bend overlaps a little, but
- * the width never changes and no triangle folds over, however sharp the
+ * that segment's own normal, and a two-triangle fan on the outside of each
+ * bend between two drawn quads, out to half the width along the bisector
+ * (at a hairpin, straight ahead). The inside of a bend overlaps a little,
+ * but the width never changes and no triangle folds over, however sharp the
  * turn or short the segment. A segment with an edge point outside `bbox` is
- * skipped; one over missing terrain is counted as undraped.
+ * skipped; one over missing terrain is counted as undraped. Without a grid
+ * the segments are only counted, so a line is kept or dropped the same way.
  */
-function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, origin: [number, number, number]) {
+function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BBox, origin: [number, number, number]) {
   const half = RIBBON_WIDTH / 2;
   const pos: number[] = [];
   const idx: number[] = [];
@@ -99,6 +104,7 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, ori
       prev = null;
       if (!corners.every(([x, y]) => inBox(bbox, x, y))) continue;
       segments++;
+      if (!grid) continue;
       const heights = corners.map(([x, y]) => sampleTerrain(grid, x, y));
       if (!heights.every(Number.isFinite)) {
         undraped++;
@@ -109,13 +115,25 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, ori
       // base: start left, +1 start right, +2 end left, +3 end right. Counter-clockwise seen from above.
       idx.push(base + 1, base + 3, base + 2, base + 1, base + 2, base);
       prev = { base, n };
-      // Bevel the outside of the bend at pts[i]: the right side on a left turn, the left side on a right turn.
-      const turn = last ? last.n[0] * n[1] - last.n[1] * n[0] : 0;
-      const z = last && Math.abs(turn) > 1e-9 ? sampleTerrain(grid, pts[i][0], pts[i][1]) : NaN;
-      if (last && Number.isFinite(z)) {
-        const apex = push(pts[i], z);
-        idx.push(...(turn > 0 ? [apex, last.base + 3, base + 1] : [apex, base, last.base + 2]));
-      }
+      if (!last) continue;
+      const cross = last.n[0] * n[1] - last.n[1] * n[0];
+      if (Math.atan2(Math.abs(cross), last.n[0] * n[0] + last.n[1] * n[1]) <= MIN_JOIN_ANGLE) continue;
+      // The outside of a left turn (cross >= 0, also a hairpin) is the right side, else the left.
+      const s = cross >= 0 ? -1 : 1;
+      const [bx, by] = [s * (last.n[0] + n[0]), s * (last.n[1] + n[1])];
+      const len = Math.hypot(bx, by);
+      const [ux, uy] = len > 1e-9 ? [bx / len, by / len] : [last.n[1], -last.n[0]];
+      const [px, py] = pts[i];
+      const tip: Pt = [px + ux * half, py + uy * half];
+      if (!inBox(bbox, tip[0], tip[1])) continue;
+      // Height at the bend: the terrain there, else the mean of the two start corners beside it.
+      const zp = sampleTerrain(grid, px, py);
+      const z = Number.isFinite(zp) ? zp : (heights[0] + heights[1]) / 2;
+      const zt = sampleTerrain(grid, tip[0], tip[1]);
+      const apex = push(pts[i], z);
+      const mid = push(tip, Number.isFinite(zt) ? zt : z);
+      const [from, to] = cross >= 0 ? [last.base + 3, base + 1] : [base, last.base + 2];
+      idx.push(apex, from, mid, apex, mid, to);
     }
   }
   if (idx.length === 0) return { mesh: null, segments, undraped };
@@ -184,18 +202,18 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     }
     const [cx, cy] = lineCentre(paths);
     const origin: [number, number, number] = [Math.round(cx), Math.round(cy), h0];
-    const ribbon = grid ? buildLineRibbon(paths, grid, bbox, origin) : null;
+    const ribbon = buildLineRibbon(paths, grid, bbox, origin);
     // A line with no ribbon segment inside the site has nothing to show.
-    if (ribbon ? ribbon.segments === 0 : !paths.some((path) => densifyNear(path, bbox, 0).length > 0)) continue;
-    segments += ribbon?.segments ?? 0;
-    undraped += ribbon?.undraped ?? 0;
+    if (ribbon.segments === 0) continue;
+    segments += ribbon.segments;
+    undraped += ribbon.undraped;
     const length = typeof f.properties.length === 'number' ? f.properties.length : null;
     features.push({
       id: `vegetation:${f.id}`,
       ifcType: 'IfcGeographicElement',
       name: `Hedge or tree row ${f.id}`,
       origin,
-      mesh: ribbon?.mesh ?? null,
+      mesh: ribbon.mesh,
       attributes: { sourceLayer: f.layer, featureId: f.id, length, lengthKind: 'whole line as recorded, also outside the site', ribbonWidth: RIBBON_WIDTH, ribbonWidthKind: 'display width; VECTOR25 records no width' },
       provenance: { dataset: 'vector25', sourceLayer: f.layer, dataStatus: DATA_STATUS },
     });

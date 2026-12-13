@@ -373,6 +373,9 @@ describe('matchMaterials', () => {
       (await matchMaterials([{ elementId: 1, materialName, quantities: { kg: 1 } }], { ...ds, materials: [...ds.materials, lacking(entry)] }, { matcher: { match: () => Promise.resolve([{ code: '02.905', score: 1 }]) } })).assignments.get(materialName);
     expect(await lackRun('Backstein (ohne Putz)', 'Backstein mit Kalkputz')).toBeUndefined();
     expect(await lackRun('Mauerwerk (ohne Waermedaemmung)', 'Mauerwerk Polystyrol extrudiert')).toEqual({ code: '02.905' });
+    // A negated word that names an Object.prototype key is a word like any other (/code-review on 00d04efedc).
+    expect(negated('Beton ohne constructor').excluded).toEqual(['constructor']);
+    expect(await lackRun('Backstein (ohne constructor)', 'Backstein')).toEqual({ code: '02.905' });
     // A synonym affirms too (/code-review on 8d4ac361f0).
     expect((await run('Concrete with rebar')).assignments.get('Concrete with rebar')).toBeUndefined();
     // A spelled-out lack needs all its words: `ohne XPS` lacks `polystyrol extrudiert`.

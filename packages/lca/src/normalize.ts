@@ -131,7 +131,7 @@ function read(text: string): Reading {
       const shortFirst = first !== head && first?.length === 2 && !GENERIC.has(first);
       if (rest.length > 0 || shortFirst || !sureBreak(parts[i], opener)) unclear = true;
       if (sansless) continue;
-      for (const t of [head, ...(SPELLED_OUT[head] ?? [])]) excluded.add(t);
+      for (const t of [head, ...(Object.hasOwn(SPELLED_OUT, head) ? SPELLED_OUT[head] : [])]) excluded.add(t);
       synonyms.push(...headSynonyms(parts[i + 1], head));
     }
   }
@@ -146,7 +146,7 @@ function read(text: string): Reading {
  */
 export function lackedTerms(name: string): string[] {
   const { excluded } = read(name);
-  return [...excluded, ...excluded.flatMap((w) => (SYNONYMS[w]?.length === 1 ? [tokens(SYNONYMS[w][0]).join(' ')] : []))];
+  return [...excluded, ...excluded.flatMap((w) => (Object.hasOwn(SYNONYMS, w) && SYNONYMS[w].length === 1 ? [tokens(SYNONYMS[w][0]).join(' ')] : []))];
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */

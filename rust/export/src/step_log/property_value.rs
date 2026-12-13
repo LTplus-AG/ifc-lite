@@ -5,6 +5,7 @@
 //! enumerated or list value joined into one string, a bounded value's display
 //! text) are ported as they are.
 
+use ifc_lite_core::slot;
 use serde_json::{Number, Value};
 
 use super::base::pvt;
@@ -50,14 +51,24 @@ pub(crate) fn parse_property_value(ty: &str, attrs: &[JsVal]) -> (u8, Value, Opt
         if text.is_empty() { Value::Null } else { Value::String(text) }
     };
     match ty {
-        "IFCPROPERTYENUMERATEDVALUE" | "IFCPROPERTYLISTVALUE" => match attrs.get(2) {
-            Some(JsVal::Arr(items)) => (pvt::STRING, joined(items), shared_member_type(items)),
-            _ => (pvt::STRING, Value::Null, None),
-        },
+        "IFCPROPERTYENUMERATEDVALUE" | "IFCPROPERTYLISTVALUE" => {
+            let values_slot = if ty == "IFCPROPERTYENUMERATEDVALUE" {
+                slot::IfcPropertyEnumeratedValue::ENUMERATION_VALUES.index()
+            } else {
+                slot::IfcPropertyListValue::LIST_VALUES.index()
+            };
+            match attrs.get(values_slot) {
+                Some(JsVal::Arr(items)) => (pvt::STRING, joined(items), shared_member_type(items)),
+                _ => (pvt::STRING, Value::Null, None),
+            }
+        }
         "IFCPROPERTYBOUNDEDVALUE" => {
-            let upper = extract_numeric(attrs.get(2));
-            let lower = extract_numeric(attrs.get(3));
-            let set_point = extract_numeric(attrs.get(5));
+            let upper_attr = attrs.get(slot::IfcPropertyBoundedValue::UPPER_BOUND_VALUE.index());
+            let lower_attr = attrs.get(slot::IfcPropertyBoundedValue::LOWER_BOUND_VALUE.index());
+            let set_point_attr = attrs.get(slot::IfcPropertyBoundedValue::SET_POINT_VALUE.index());
+            let upper = extract_numeric(upper_attr);
+            let lower = extract_numeric(lower_attr);
+            let set_point = extract_numeric(set_point_attr);
             let display_value = set_point.or(upper).or(lower);
             let mut display = display_value.map(js_number_to_string).unwrap_or_default();
             if let (Some(l), Some(u)) = (lower, upper) {
@@ -71,14 +82,14 @@ pub(crate) fn parse_property_value(ty: &str, attrs: &[JsVal]) -> (u8, Value, Opt
                 Some([t, _]) => Some(t.js_string().to_ascii_uppercase()),
                 _ => None,
             };
-            let data_type = infer(attrs.get(5)).or_else(|| infer(attrs.get(2))).or_else(|| infer(attrs.get(3)));
+            let data_type = infer(set_point_attr).or_else(|| infer(upper_attr)).or_else(|| infer(lower_attr));
             let ty = if display_value.is_some() { pvt::REAL } else { pvt::STRING };
             let value = if display.is_empty() { Value::Null } else { Value::String(display) };
             (ty, value, data_type)
         }
         "IFCPROPERTYTABLEVALUE" => {
-            let rows = attrs.get(2).and_then(JsVal::as_arr).map_or(0, <[JsVal]>::len);
-            let ok = rows > 0 && attrs.get(3).and_then(JsVal::as_arr).is_some();
+            let rows = attrs.get(slot::IfcPropertyTableValue::DEFINING_VALUES.index()).and_then(JsVal::as_arr).map_or(0, <[JsVal]>::len);
+            let ok = rows > 0 && attrs.get(slot::IfcPropertyTableValue::DEFINED_VALUES.index()).and_then(JsVal::as_arr).is_some();
             if ok {
                 (pvt::STRING, Value::String(format!("Table ({rows} rows)")), None)
             } else {
@@ -88,11 +99,11 @@ pub(crate) fn parse_property_value(ty: &str, attrs: &[JsVal]) -> (u8, Value, Opt
         // [Name, Description, UsageName, PropertyReference]: the reference
         // is slot 3. Without the source only its id is known;
         // `BaseSets::property_value` reads the referenced Name (#5475).
-        "IFCPROPERTYREFERENCEVALUE" => match attrs.get(3) {
+        "IFCPROPERTYREFERENCEVALUE" => match attrs.get(slot::IfcPropertyReferenceValue::PROPERTY_REFERENCE.index()) {
             Some(JsVal::Num(n)) => (pvt::STRING, Value::String(format!("#{}", js_number_to_string(*n))), None),
             _ => (pvt::STRING, Value::Null, None),
         },
-        _ => single_value(attrs.get(2)),
+        _ => single_value(attrs.get(slot::IfcPropertySingleValue::NOMINAL_VALUE.index())),
     }
 }
 

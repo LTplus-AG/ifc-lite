@@ -11,6 +11,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ifc_lite_core::slot;
+
 use super::ledger::{Delivery, Ledger, Nominees};
 use super::overlay::Overlay;
 use super::source::Source;
@@ -215,8 +217,9 @@ impl<'s, 'a> Pass<'s, 'a> {
             None => {
                 let found = match self.overlay.created(host) {
                     Some(created) => {
-                        let authored = created.attributes.get(1).cloned().unwrap_or(serde_json::Value::Null);
-                        let value = self.overlay_slot(host, 1, authored);
+                        let owner_history = slot::IfcRoot::OWNER_HISTORY.index();
+                        let authored = created.attributes.get(owner_history).cloned().unwrap_or(serde_json::Value::Null);
+                        let value = self.overlay_slot(host, owner_history, authored);
                         super::refs::authored_refs(&value).first().copied()
                     }
                     None => self.src.line(host).and_then(|l| super::readers::owner_history_ref(&l)),

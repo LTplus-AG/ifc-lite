@@ -252,7 +252,11 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const ownQuantities = readSets([...ownSetIds]);
     const quantities = [...ownQuantities];
     for (const set of quantities) keys.add(setIdentityKey(set));
-    appendSetsFromSecondSource(quantities, ownSetIds, keys, relatedDefinitions, ids => readSets(ids, groups?.second));
+    appendSetsFromSecondSource(quantities, ownSetIds, keys, relatedDefinitions, ids => ids.flatMap(id => {
+        const sets = readSets([id], groups?.second);
+        for (const set of sets) groups?.claim({ setId: id, name: set.name, globalId: set.globalId });
+        return sets;
+    }));
     if (names.size && journal.getQuantitiesForEntity) {
         const base = quantities.map(set => ({ name: set.name, globalId: set.globalId,
             quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));

@@ -143,7 +143,11 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     const typeQsetIds = store.onDemandQuantityMap?.get(typeId);
     if (typeQsetIds && typeQsetIds.length > 0) {
         appendSetsFromSecondSource(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
-            (ids) => extractQsetsFromIds(store, extractor, ids, groups?.second));
+            (ids) => ids.flatMap(id => {
+                const sets = extractQsetsFromIds(store, extractor, [id], groups?.second);
+                for (const set of sets) groups?.claim({ setId: id, name: set.name, globalId: set.globalId });
+                return sets;
+            }));
     }
 
     const typeName = typeof typeEntity?.attributes[2] === 'string' ? typeEntity.attributes[2] : typeRef.type;

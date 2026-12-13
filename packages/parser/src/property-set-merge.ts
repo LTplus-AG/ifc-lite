@@ -218,8 +218,12 @@ export function appendSetsFromSecondSource<T extends { name: string; globalId?: 
 
 /** Complex groups follow the same identity rule as the flat sets in
  * {@link appendSetsFromSecondSource}: a second-source set whose identity the
- * first source, or an earlier second-source set, already holds contributes nothing. */
-export function secondSourceGroups(visit: ComplexVisitor, firstSourceKeys: ReadonlySet<string>): { first: ComplexVisitor; second: ComplexVisitor } {
+ * first source, or an earlier second-source set, already holds contributes nothing.
+ * Call `claim` for each second-source set the flat merge reads, so a flat-only
+ * set owns its identity too. */
+export function secondSourceGroups(visit: ComplexVisitor, firstSourceKeys: ReadonlySet<string>): {
+    first: ComplexVisitor; second: ComplexVisitor; claim: (source: ComplexSource) => void;
+} {
     const owners = new Map<string, number>();
     const claim = (source: ComplexSource) => {
         if (!source.name && !source.globalId) return true;
@@ -235,5 +239,6 @@ export function secondSourceGroups(visit: ComplexVisitor, firstSourceKeys: Reado
             if ((source.name || source.globalId) && firstSourceKeys.has(setIdentityKey(source))) return;
             if (claim(source)) visit(name, children, source);
         },
+        claim: source => { claim(source); },
     };
 }

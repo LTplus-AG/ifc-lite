@@ -559,6 +559,20 @@ ${filler}`);
         }
     });
 
+    // #13363 review thread r4903672318: a flat-only related set owns its identity, so a
+    // later duplicate that the flat merge rejects contributes no widths.
+    it('does not take widths from a related duplicate behind a flat-only related set', async () => {
+        const store = await parse(`${model.replace("$,(#32),$,$,$,.STANDARD.", "$,$,$,$,$,.STANDARD.").replace('(#33,#60,#61)', '(#33)')}
+#38=IFCRELDEFINESBYPROPERTIES('ra',$,$,$,(#31),#32);
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#60,#61));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`);
+        for (const current of [null, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(store, 10, current);
+            expect(result.elementVolume).toBe(8);
+            expect(result.associations[0].shares.map(s => s.width)).toEqual([undefined, undefined]);
+        }
+    });
+
     it('reads the type an edited alias carries before its saved base', async () => {
         const store = await parse(`${model}
 #90=IFCWALLTYPE('t2',$,'Other',$,$,(#91),$,$,$,.STANDARD.);

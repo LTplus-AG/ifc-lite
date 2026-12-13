@@ -170,7 +170,7 @@ function compareInstants(a: Instant, b: Instant): -1 | 0 | 1 | undefined {
   if (a.inexact || b.inexact) {
     // Years more than one apart are ordered whatever the month, day and zone.
     const gap = BigInt(a.year) - BigInt(b.year);
-    return gap > BigInt(1) ? 1 : gap < BigInt(-1) ? -1 : undefined;
+    return gap > 1n ? 1 : gap < -1n ? -1 : undefined;
   }
   if (a.zoned === b.zoned) return compareAt(a.seconds, a.fraction, b.seconds, b.fraction);
   // One side has no zone, so it stands for every instant within ±14:00 of

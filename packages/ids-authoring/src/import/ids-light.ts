@@ -113,8 +113,10 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
     for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal; dropped` });
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (typed.length === 1) parts.push({ kind: 'equals', value: typed[0] });
-    else if (typed.length > 1 && base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
-    else if (typed.length > 1) parts.push({ kind: 'oneOf', values: typed, base });
+    else if (typed.length > 1) {
+      if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+      else parts.push({ kind: 'oneOf', values: typed, base });
+    }
   }
   if (r.pattern !== undefined) {
     // Beside an allowed value the pattern would make an enumeration, which xs:boolean does not allow.

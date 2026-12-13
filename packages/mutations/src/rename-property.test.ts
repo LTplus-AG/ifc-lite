@@ -402,7 +402,7 @@ describe('colliding property paths', () => {
     view.renameProperty([1], member('A:B', 'C'), member('Dest', 'C'));
     expect(view.getPropertyValue(1, 'Dest', 'C')).toBe('second');
     expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('first');
-    expect(view.getForEntity(1).some(s => s.name === 'A:B')).toBe(false);
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
   });
 
   it('refuses a member rename before overwriting another set’s edit (#13362)', () => {

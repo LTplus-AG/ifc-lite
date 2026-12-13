@@ -7,6 +7,7 @@ import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity, readPropertyMutation,
   removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
+import { targetedMutation } from './same-name-set-claims.js';
 import { propertyKey, type PropertyPath, type PropertyMutation } from './types.js';
 
 /** Resolve the same effective source for selection and for the atomic edit. */
@@ -47,35 +48,43 @@ export function renamePropertyOverlay(
   if (resolved.status === 'missing-property') throw new Error(`Property "${from.propName}" not found in "${from.psetName}" on #${id}`);
   const { source, property, base, find, sets } = resolved;
   // Overlay keys join names with ':', so "A:B"."C" and "A"."B:C" share one key.
-  // Set deletion writes tombstones even for hidden base members. Check those
-  // keys as well as the visible source and destination before either write.
-  const keys = new Map<string, string>();
-  const check = (set: string, name: string, reserve: boolean) => {
-    if (!set.includes(':') && !name.includes(':')) return;
-    const key = propertyKey(id, set, name);
-    const owner = keys.get(key);
-    if (owner !== undefined && owner !== set) {
-      throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
-    }
-    if (reserve) keys.set(key, set);
+  const conflict = () => {
+    throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
+  };
+  const checkSource = (name: string) => {
+    if (!source.name.includes(':') && !name.includes(':')) return;
+    const key = propertyKey(id, source.name, name);
+    const row = ctx.propertyMutations.get(key);
+    if (!row || targetedMutation(ctx.propertyMutations, ctx.propertyTargets, key, source.name)) return;
+    // A whole-set mask keeps the base hidden even if its tombstone is replaced.
+    const owner = ctx.propertyTargets.get(key)?.[0];
+    if (row.operation === 'DELETE' && ctx.deletedPsets.has(`${id}:${owner}`)) return;
+    conflict();
+  };
+  const destinations = new Set<string>();
+  const reserveDestination = (name: string) => {
+    if (to.psetName.includes(':') || name.includes(':')) destinations.add(propertyKey(id, to.psetName, name));
   };
   if (from.propName === undefined || to.propName === undefined) {
+    // Set deletion writes tombstones even for hidden base members.
     for (const set of base.filter(s => s.name === source.name)) {
-      for (const member of set.properties) check(source.name, member.name, true);
+      for (const member of set.properties) checkSource(member.name);
     }
     for (const member of source.properties) {
-      check(source.name, member.name, true);
-      check(to.psetName, member.name, true);
+      checkSource(member.name);
+      reserveDestination(member.name);
     }
   } else {
-    check(source.name, from.propName, true);
-    check(to.psetName, to.propName, true);
+    checkSource(from.propName);
+    reserveDestination(to.propName);
   }
-  if (keys.size) {
-    // Whole-set masks suppress the base independently of member keys.
+  if (destinations.size) {
     const unmasked = base.filter(set => !ctx.deletedPsets.has(`${id}:${set.name}`));
     for (const set of [...unmasked, ...sets]) {
-      for (const member of set.properties) check(set.name, member.name, false);
+      if (set.name === to.psetName) continue;
+      for (const member of set.properties) {
+        if (destinations.has(propertyKey(id, set.name, member.name))) conflict();
+      }
     }
   }
   const renamedPath = { from: { ...from }, to: { ...to }, operation };

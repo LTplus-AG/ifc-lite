@@ -51,6 +51,22 @@ describe('material set members that are subtypes of the member entity', () => {
         expect(info.layers).toMatchObject([{ materialName: 'Gypsum' }, { materialName: 'Gypsum', sourceIndex: 5 }]);
     });
 
+    it('marks missing or empty member aggregates as unresolved without inventing members', async () => {
+        for (const slots of ['$', '()']) {
+            const store = await parse([...COMMON,
+                `#20=IFCMATERIALLAYERSET(${slots},'Stack',$);`,
+                `#21=IFCMATERIALPROFILESET('Beam',$,${slots},$);`,
+                `#22=IFCMATERIALCONSTITUENTSET('Parts',$,${slots});`,
+                `#23=IFCMATERIALLIST(${slots});`,
+                ...[20, 21, 22, 23].map(id => `#${id + 10}=IFCRELASSOCIATESMATERIAL('0Mat0000000000000000${id}',$,$,$,(#10),#${id});`),
+            ]);
+            expect(extractAllMaterialsOnDemand(store, 10)).toMatchObject([
+                { unresolved: true, layers: [] }, { unresolved: true, profiles: [] },
+                { unresolved: true, constituents: [] }, { unresolved: true, materials: [] },
+            ]);
+        }
+    });
+
     it('IfcMaterialProfileWithOffsets members keep material and name', async () => {
         const store = await parse([
             ...COMMON,

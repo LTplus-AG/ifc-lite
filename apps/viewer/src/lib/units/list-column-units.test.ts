@@ -9,6 +9,7 @@ import { extractProjectUnits, type EntityIndex, type EntityRef, type ProjectUnit
 import { QuantityType } from '@ifc-lite/data';
 import type { ColumnDefinition } from '@ifc-lite/lists';
 import { resolveListColumnUnits } from './list-column-units.js';
+import { buildExportModel } from '../lists/export/model.js';
 import { zoneVolumeSiScale } from './zone-volume-scale.js';
 
 // Minimal IFC STEP fixtures — mirrors the `indexIfc` helper in display.test.ts
@@ -286,4 +287,16 @@ it('converts layer thickness from parser metres only once across a mixed federat
   assert.equal(resolver.convertCell(0, 0.025, 'mm'), 25);
   assert.equal(resolver.convertCell(0, 0.025, 'ft'), 25);
   assert.equal(resolver.convertCell(0, 0.025, 'missing'), 25);
+});
+
+it('exports layer thickness in declared millimetres or fallback metres with no display overrides', () => {
+  for (const [units, symbol, expected] of [[new Map([['m', MM_MODEL]]), 'mm', 25], [undefined, 'm', 0.025]] as const) {
+    const result = buildExportModel({
+      title: 'Layers', generatedAt: '', numericCols: [true], columnWidths: [], modelUnits: units,
+      columns: [{ id: 't', source: 'material', propertyName: 'LayerThickness' }],
+      rows: [{ entityId: 1, modelId: 'm', values: [0.025] }],
+    });
+    assert.equal(result.columns[0].unit, symbol);
+    assert.equal(result.rows[0][0], expected);
+  }
 });

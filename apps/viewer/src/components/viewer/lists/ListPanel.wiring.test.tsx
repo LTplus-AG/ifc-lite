@@ -357,7 +357,7 @@ END-ISO-10303-21;`;
       assert.equal(sheet.getCell('A5').value, sheet.name === 'Positions' ? 2 : 'Panel');
       assert.equal(sheet.getCell('B5').value, sheet.name === 'Components' ? 2 : 1);
       assert.equal(sheet.getCell('C5').value, 0.025);
-      assert.match(String(sheet.getCell('A2').value), /unresolved material/i);
+      assert.match(String(sheet.getCell('A2').value), /Some material assignments could not be read/);
     }
     const run = container.querySelector('button[aria-label="Run list Layers"]');
     assert.ok(run);

@@ -65,13 +65,20 @@ function appendSheet(wb: Workbook, model: ExportModel, name: string) {
   ws.addRow([clampXlsxCellText(neutralizeSpreadsheetFormula(model.title || 'List'))]);
   ws.mergeCells(1, 1, 1, ncol);
   ws.getCell(1, 1).font = { bold: true, size: 14 };
-  ws.addRow([clampXlsxCellText(exportMetadata(model))]);
+  const metadata = clampXlsxCellText(exportMetadata(model));
+  ws.addRow([metadata]);
   ws.mergeCells(2, 1, 2, ncol);
   ws.getCell(2, 1).font = { italic: true, size: 9, color: { argb: 'FF94A3B8' } };
+  let extra = 0;
   if (model.warning) {
     ws.getCell(2, 1).font = { bold: true, size: 10, color: { argb: 'FF92400E' } };
     ws.getCell(2, 1).alignment = { wrapText: true };
-    ws.getRow(2).height = 60;
+    // Excel does not auto-fit wrapped merged cells. Keep narrow sheets
+    // readable and reserve extra space for word breaks and wider glyphs.
+    const width = cols.reduce((sum, col) => sum + excelWidth(col.width), 0);
+    extra = Math.max(0, 48 - width);
+    const lines = Math.ceil(metadata.length / ((width + extra) * 0.75)) + 1;
+    ws.getRow(2).height = Math.min(409, lines * 15);
   }
   ws.addRow([]);
 
@@ -87,7 +94,7 @@ function appendSheet(wb: Workbook, model: ExportModel, name: string) {
   // Column widths + numeric formatting/alignment.
   cols.forEach((c, i) => {
     const col = ws.getColumn(i + 1);
-    col.width = excelWidth(c.width);
+    col.width = excelWidth(c.width) + (i === 0 ? extra : 0);
     if (c.numeric) { col.numFmt = NUM_FMT; col.alignment = { horizontal: 'right' }; }
   });
 

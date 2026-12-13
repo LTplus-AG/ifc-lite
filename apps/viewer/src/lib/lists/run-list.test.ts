@@ -391,7 +391,7 @@ END-ISO-10303-21;`;
 });
 
 describe('source layer numbering and incomplete assignments', () => {
-  async function wall(members: string, target?: string) {
+  async function wall(members: string, target?: string, set = `IFCMATERIALLAYERSET((${members}),'Stack',$)`) {
     const relation = target ? `#14=IFCRELASSOCIATESMATERIAL('0Mat000000000000000014',$,$,$,(#10),${target});` : '';
     const source = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
@@ -400,7 +400,10 @@ DATA;
 #10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
 #11=IFCMATERIAL('Board',$,$);
 #12=IFCMATERIALLAYER(#11,0.025,$,'Face',$,$,$);
-#13=IFCMATERIALLAYERSET((${members}),'Stack',$);
+#13=${set};
+#20=IFCRECTANGLEPROFILEDEF(.AREA.,'Box',$,0.1,0.2);
+#21=IFCMATERIALPROFILE('Web',$,#11,#20,$,$);
+#22=IFCMATERIALCONSTITUENT('Facing',$,#11,0.25,$);
 ${relation}
 ENDSEC;
 END-ISO-10303-21;`;
@@ -433,6 +436,27 @@ END-ISO-10303-21;`;
         else assert.equal(result.rows.filter(row => row.values[0] === 'Unresolved').length, partial ? 1 : 0);
       }
     }
+  });
+
+  it('keeps positions, counts and coverage across invalid profile, constituent and list slots', async () => {
+    for (const [kind, set] of [
+      ['Profile', "IFCMATERIALPROFILESET('Beam',$,($,#21),$)"],
+      ['Constituent', "IFCMATERIALCONSTITUENTSET('Parts',$,(#999,#22))"],
+      ['List', 'IFCMATERIALLIST(($,#11))'],
+    ]) {
+      const result = executeList(schedule('components'), await wall('', '#13', set));
+      assert.equal(result.incompleteMaterials, true, kind);
+      assert.deepEqual(result.rows.map(row => [row.layer?.index, ...row.values]), [
+        [2, kind, 2, null], [1, 'Unresolved', 1, null],
+      ], kind);
+      assert.equal(result.summary?.sums.LayerThickness, 0);
+    }
+  });
+
+  it('reports a layer set missing its entire member aggregate as incomplete', async () => {
+    const result = executeList(schedule(true), await wall('', '#13', "IFCMATERIALLAYERSET($,'Stack',$)"));
+    assert.equal(result.incompleteMaterials, true);
+    assert.equal(result.totalCount, 0);
   });
 
   it('distinguishes a missing definition from a plain material or no assignment', async () => {

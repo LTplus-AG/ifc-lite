@@ -29,7 +29,7 @@ it('signals unresolved materials in flat and grouped CSV without adding data row
       grouping: view ? { view, columnId: 'building', sumColumnIds: ['area'] } : undefined,
     });
     const lines = toCsv(model).split('\r\n');
-    assert.match(lines[0], /unresolved material/i);
+    assert.match(lines[0], /Some material assignments could not be read/);
     assert.match(lines[1], /,10$/);
   }
 });

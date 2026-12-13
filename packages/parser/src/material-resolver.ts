@@ -33,7 +33,7 @@ export interface MaterialInfo {
      * Name plus optional Category — IDS material checks match against
      * either, so callers must propagate both.
      */
-    materials?: Array<{ name: string; category?: string }>;
+    materials?: Array<{ name: string; category?: string; sourceIndex?: number }>;
     /** The association or some of its members could not be read. Any
      *  readable members are retained even when the assignment is partial. */
     unresolved?: boolean;
@@ -54,6 +54,8 @@ export interface MaterialLayerInfo {
 }
 
 export interface MaterialProfileInfo {
+    /** One-based source position when earlier unreadable entries were skipped. */
+    sourceIndex?: number;
     /** Referenced IfcProfileDef, independent of the IfcMaterialProfile label. */
     profileName?: string;
     profileType?: string;
@@ -69,6 +71,8 @@ export interface MaterialProfileInfo {
 }
 
 export interface MaterialConstituentInfo {
+    /** One-based source position when earlier unreadable entries were skipped. */
+    sourceIndex?: number;
     /** Explicit matching complex layer width in metres, never inferred from Fraction. */
     thickness?: number;
     materialName?: string;

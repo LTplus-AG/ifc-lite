@@ -148,6 +148,8 @@ In Archicad exports, a door can use a material list while a wall uses a layer se
 
 **Material category** comes from the referenced `IfcMaterial`. It stays blank if only the profile, layer or constituent has a category.
 
+Missing or empty member lists also mark the schedule as incomplete. Profiles, constituents and material lists preserve the original member numbers after a broken entry, just as layers do. Document tables show the warning even when no readable rows remain.
+
 Schedules follow IFC material relationships and their type fallback. They do not infer materials from visual styles, arbitrary property strings or solid geometry. A source without the underlying records may have less detail. Layer offsets do not change nominal thickness. No material volume is estimated.
 
 For `@ifc-lite/lists`, use `materialLayers: 'components'` with `getMaterialComponentSets(expressId)`. Each set supplies a `kind`, an optional `name` and its ordered `members`. Additional material column keys are `MaterialKind`, `MaterialCategory`, `Fraction`, `ProfileName`, `ProfileType` and `ProfilePosition`. The layer index and name columns identify the member of each assignment.

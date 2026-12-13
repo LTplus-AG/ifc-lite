@@ -5,6 +5,7 @@
 import type { ListDefinition } from '@ifc-lite/lists';
 import { useViewerStore } from '@/store';
 import { listRunModels } from '@/lib/lists/run-provenance';
+import { captureTranslation } from '@/i18n/registry';
 import { executeNativeList } from '@/lib/lists/execute-native-list';
 import { buildExportModel } from '@/lib/lists/export';
 import { downloadBlob } from '@/lib/export/download';
@@ -15,6 +16,7 @@ export async function downloadListWorkbook(
   lists: readonly ListDefinition[], pairs: ListProviders['pairs'], modelUnits: ListProviders['modelUnits'], changed: string,
 ) {
   const initial = useViewerStore.getState();
+  const translate = captureTranslation();
   const generatedAt = new Date().toLocaleString();
   const checkpoint = () => {
     const current = useViewerStore.getState();
@@ -38,7 +40,7 @@ export async function downloadListWorkbook(
         numericCols: detectNumericColumns(columns, rows),
         columnWidths: columns.map((col, i) => autoColumnWidth(col.label ?? col.propertyName, rows, i)),
         modelUnits, unitDisplayOverrides: initial.unitDisplayOverrides,
-      });
+      }, translate);
     }
   }
 

@@ -43,7 +43,7 @@ export function componentSets(info: MaterialInfo): ComponentSet[] {
     } else sets.push({ name, kind: 'Profile', members: profiles });
   }
   if (constituents?.length) sets.push({ name, kind: 'Constituent', members: constituents });
-  if (materials?.length) sets.push({ kind: 'List', members: materials.map(m => ({ materialName: m.name, category: m.category })) });
+  if (materials?.length) sets.push({ kind: 'List', members: materials.map(({ name: materialName, ...rest }) => ({ materialName, ...rest })) });
   if (info.type === 'Material' && !info.unresolved) {
     sets.push({ kind: 'Material', members: [{ materialName: name, category: info.category }] });
   }

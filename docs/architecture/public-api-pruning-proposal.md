@@ -53,7 +53,7 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/clash` | 3.2.4 | major | 160 | 1 | 0 | 16 | 0 | 37 | 8 | 0 |
 | `@ifc-lite/geometry` | 10.1.0 | major | 225 | 3 | 2 | 10 | 1 | 31 | 15 | 1 |
 | `@ifc-lite/flow` | 0.9.1 | minor | 135 | 2 | 0 | 9 | 3 | 21 | 3 | 1 |
-| `@ifc-lite/ifcx` | 4.8.1 | major | 115 | 3 | 0 | 11 | 0 | 18 | 9 | 0 |
+| `@ifc-lite/ifcx` | 4.8.1 | major | 115 | 2 | 0 | 12 | 0 | 18 | 9 | 0 |
 | `@ifc-lite/parser` | 11.4.3 | major | 1358 | 4 | 0 | 6 | 2 | 44 | 532 | 21 |
 | `@ifc-lite/pointcloud` | 0.16.0 | minor | 102 | 1 | 0 | 11 | 0 | 22 | 5 | 8 |
 | `@ifc-lite/a2ui` | 0.3.0 | minor | 77 | 2 | 0 | 8 | 0 | 8 | 3 | 0 |
@@ -99,9 +99,9 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/source-buildagil` | 0.2.2 | minor | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/spatial` | 1.16.2 | major | 11 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/wasm-lifecycle` | 0.3.0 | minor | 21 | 0 | 0 | 0 | 0 | 7 | 1 | 0 |
-| **All listed packages** | | | 7797 | 111 | 37 | 442 | 59 | 1603 | 1059 | 152 |
+| **All listed packages** | | | 7797 | 110 | 37 | 443 | 59 | 1603 | 1059 | 152 |
 
-Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 148 A + 2104 B + 1064 C + 152 M + 4437 used.
+Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 147 A + 2105 B + 1064 C + 152 M + 4437 used.
 
 Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for example `aggregateFrameTimings` in `@ifc-lite/renderer` is the only caller of `computeDurationStats`, `frameTotalMs` and `isNegativeDelta`); re-run the scan on the PR head and fold such helpers into the same PR.
 
@@ -475,13 +475,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 ### `@ifc-lite/ifcx` 4.8.1
 
-**Tier A: delete (3)**
+**Tier A: delete (2)**
 
-- `@ifc-lite/ifcx`: `BUILDING_ELEMENT_TYPES` (const), `getDescendants` (function, own tests), `walkComposedFrames` (function, own tests)
+- `@ifc-lite/ifcx`: `getDescendants` (function, own tests), `walkComposedFrames` (function, own tests)
 
-**Tier B: de-export functions and constants (11)**
+**Tier B: de-export functions and constants (12)**
 
-- `@ifc-lite/ifcx`: `PROVENANCE_VERSION`, `applyTombstones`, `buildReachableAttributeIndex`, `collectIncomingEdgeNames`, `findRoots`, `findTraversalRoots`, `findTraversalSeeds`, `getFrameLineage`, `getNodeLineage`, `isQuantityProperty`, `isTombstoned`
+- `@ifc-lite/ifcx`: `BUILDING_ELEMENT_TYPES`, `PROVENANCE_VERSION`, `applyTombstones`, `buildReachableAttributeIndex`, `collectIncomingEdgeNames`, `findRoots`, `findTraversalRoots`, `findTraversalSeeds`, `getFrameLineage`, `getNodeLineage`, `isQuantityProperty`, `isTombstoned`
 
 ### `@ifc-lite/parser` 11.4.3
 
@@ -713,9 +713,10 @@ def uses_in(text, name):
             continue
         decl = re.match(DECL % re.escape(name), line)
         if decl:
-            # `export const foo = 1, bar = foo;`: a later declarator of the same statement can use `foo`.
+            # The rest of a declaration line can use the name: `export const foo = 1, bar = foo;`, or a same-named local in
+            # another module that calls the export, `const foo = api.foo();`. Counting it only ever adds a use.
             rest = line[decl.end():]
-            if re.search(r',\s*[A-Za-z_$][\w$]*\s*[=:]', rest) and re.search(r'(?<![A-Za-z0-9_$])%s(?![A-Za-z0-9_$])' % re.escape(name), rest):
+            if re.search(r'(?<![A-Za-z0-9_$])%s(?![A-Za-z0-9_$])' % re.escape(name), rest):
                 uses += 1
             continue
         uses += 1

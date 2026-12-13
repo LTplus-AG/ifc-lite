@@ -49,6 +49,8 @@ import {
   type OpfsStorageHost,
   type UnboundedManifest,
 } from './opfs-storage-session.js';
+import type { ScanReply } from './unbounded-scan-protocol.js';
+import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { createSerializedOpfsDispatcher, type OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import {
@@ -514,6 +516,58 @@ function storageTransport(host: MemoryOpfsHost) {
 }
 
 describe('OpfsStorageClient (#13165)', () => {
+  it('invalidates a published manifest before cancellation shuts down storage (#13165 r4906046461)', async () => {
+    const host = new MemoryOpfsHost();
+    const controller = new AbortController();
+    const key = 'abort-at-publication';
+    const storage = storageTransport(host);
+    const opfs = new OpfsStorageClient(controller.signal, storage);
+    const deliver = storage.onmessage!;
+    storage.onmessage = event => {
+      // The real dispatcher has committed, but the driver has not received its ACK.
+      if (!controller.signal.aborted && host.dirs.get(key)?.has('manifest.json')) {
+        controller.abort();
+        return; // The driver must not depend on a late finalize reply for cleanup.
+      }
+      deliver(event);
+    };
+    const blocks = new EntityBlockIndex().finalize();
+    const empty = new Uint32Array();
+    const file = new File(['DATA;ENDSEC;END-ISO-10303-21;'], 'empty.ifc');
+    const worker: Parameters<typeof driveFullBackgroundScan>[0]['worker'] = {
+      onmessage: null, onmessageerror: null, onerror: null,
+      postMessage(msg) {
+        if (msg.kind !== 'scanFull') return;
+        this.onmessage?.(new MessageEvent<ScanReply>('message', { data: {
+          kind: 'scanBatch', batch: {}, bytesScanned: file.size, totalEntities: 0,
+        } }));
+        this.onmessage?.(new MessageEvent<ScanReply>('message', { data: {
+          kind: 'scanComplete', result: {
+            totalEntities: 0, totalProducts: 0, truncatedRecordCount: 0, oversizedIdCount: 0,
+            stripeHashes: ['0000000000000000'], knownRepMapIds: empty,
+            blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0],
+            spatialTree: { nodes: [], truncated: false },
+          },
+        } }));
+      },
+      terminate() { host.opLog.push('scanner terminated'); },
+    };
+    await assert.rejects(driveFullBackgroundScan({
+      file, worker, opfs, signal: controller.signal, fingerprint: key,
+      scout: {
+        schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
+        blocks, preamble: new TextEncoder().encode('DATA;'), firstProductIds: empty, repMapIds: empty,
+        voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty,
+        window0BoundsMin: [0, 0, 0], window0BoundsMax: [0, 0, 0],
+      },
+    }), { name: 'AbortError' });
+    assert.ok(host.opLog.includes('writeSmall:manifest.json'));
+    assert.equal(host.dirs.get(key)?.has('manifest.json'), false);
+    assert.ok(host.openHandles.every(handle => handle.closed));
+    assert.equal(host.opLog.filter(event => event === 'terminate').length, 1);
+    assert.ok(host.opLog.includes('scanner terminated'));
+  });
+
   it('round-trips transferred batches, GUIDs, relationships and tile data through a cold and warm session', async () => {
     const host = new MemoryOpfsHost();
     const client = new OpfsStorageClient(undefined, storageTransport(host));

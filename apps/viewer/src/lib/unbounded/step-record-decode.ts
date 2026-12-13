@@ -55,9 +55,19 @@ function skipStepTriviaBytes(bytes: Uint8Array, pos: number): number {
   return i;
 }
 
+// Copy at most three bytes so continuation state never pins a read window.
+function pageTail(bytes: Uint8Array, prior?: Uint8Array): Uint8Array {
+  if (!prior || bytes.length >= 3) return Uint8Array.from(bytes.subarray(-3));
+  return Uint8Array.of(...prior.subarray(bytes.length - 3), ...bytes);
+}
+
 // Byte equivalent of isStepPageQuoteOperand. PAGE consumes its operand before
 // doubled-quote handling, so the last apostrophe in '5\S\'' closes the string.
-function isPageOperand(bytes: Uint8Array, pos: number): boolean {
+function isPageOperand(bytes: Uint8Array, pos: number, prior?: Uint8Array): boolean {
+  if (pos < 3 && prior) {
+    bytes = pageTail(bytes.subarray(0, pos), prior);
+    pos = bytes.length;
+  }
   return pos >= 3 && bytes[pos - 3] === 92 && bytes[pos - 2] === 83 && bytes[pos - 1] === 92;
 }
 
@@ -114,6 +124,8 @@ export interface StepScanOptions {
   targetTypes?: ReadonlySet<string>;
   captureHeaderSchema?: boolean;
   initialInQuote?: boolean;
+  /** Last three bytes preceding this slice when resuming a literal. */
+  initialPagePrefix?: Uint8Array;
   initialInComment?: boolean;
   initialAtRecordBoundary?: boolean;
   onRecord: (rec: DecodedStepRecord) => boolean | void;
@@ -122,6 +134,7 @@ export interface StepScanOptions {
 export interface StepScanStateResult {
   schema: string | null;
   endedInQuote: boolean;
+  endedPagePrefix?: Uint8Array;
   endedInComment: boolean;
 }
 
@@ -135,6 +148,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
   const len = bytes.length;
   let i = 0;
   let inQuote = Boolean(opts.initialInQuote);
+  const prior = inQuote ? opts.initialPagePrefix : undefined;
   let inComment = Boolean(opts.initialInComment);
   let atRecordBoundary = opts.initialAtRecordBoundary ?? (!inQuote && !inComment);
 
@@ -146,7 +160,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
       continue;
     }
     if (inQuote) {
-      if (ch === 39 && !isPageOperand(bytes, i)) {
+      if (ch === 39 && !isPageOperand(bytes, i, prior)) {
         if (i + 1 < len && bytes[i + 1] === 39) { i += 2; continue; }
         inQuote = false;
       }
@@ -216,7 +230,10 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
     atRecordBoundary = false;
     i++;
   }
-  return { schema, endedInQuote: inQuote, endedInComment: inComment };
+  return {
+    schema, endedInQuote: inQuote, endedInComment: inComment,
+    endedPagePrefix: inQuote ? pageTail(bytes, prior) : undefined,
+  };
 }
 
 export function scanStepRecordsBytes(bytes: Uint8Array, opts: StepScanOptions): string | null {

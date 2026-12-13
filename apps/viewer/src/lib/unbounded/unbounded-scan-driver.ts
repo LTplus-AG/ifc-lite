@@ -9,6 +9,7 @@ import { serializeTilesMeta } from './tile-codec.js';
 import {
   SCAN_CREDITS, scanTransfers, type ScanCompletePayload, type ScanReply, type ScanRequest, type ScoutResult,
 } from './unbounded-scan-protocol.js';
+import { expectedStripeCount } from './unbounded-stripe-hash.js';
 import { serializeSpatialTree } from './unbounded-spatial-tree.js';
 
 export type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol.js';
@@ -26,7 +27,7 @@ interface ScanOptions {
   file: File;
   scout: ScoutResult;
   fingerprint: string;
-  opfs: Pick<OpfsStorageClient, 'beginCold' | 'appendScan' | 'writeCachedTile' | 'finalizeCold' | 'invalidate'>;
+  opfs: Pick<OpfsStorageClient, 'beginCold' | 'appendScan' | 'writeCachedTile' | 'finalizeCold' | 'invalidate' | 'deferAbortForRollback'>;
   signal: AbortSignal;
   takeWindow0Blob?: () => ArrayBuffer | null;
   onProgress?: (phase: string, percent: number) => void;
@@ -87,12 +88,24 @@ function collectScan(options: ScanOptions): Promise<ScanCompletePayload> {
   const { rtcZup, needsShift, lengthScale } = scout;
   const frame = { rtcZup, needsShift, lengthScale };
   let inFlight = 0;
+  let scanned = 0;
+  let entities = 0;
   let complete: ScanCompletePayload | undefined;
   let lastPercent = -1;
   return exchange(worker, { kind: 'scanFull', file, frame }, signal, (reply, resolve, fail) => {
     if (complete) throw new Error('Unexpected response after IFC scan completion');
     if (reply.kind === 'scanComplete') {
-      complete = reply.result;
+      const result = reply.result;
+      // Even a window containing no entities produces a batch. Empty STEP
+      // sections are valid, but a terminal message alone proves no coverage.
+      if (!scanned || scanned !== file.size || result.totalEntities !== entities ||
+          (entities > 0 && !result.blocks.count) ||
+          !Number.isSafeInteger(result.totalProducts) || result.totalProducts < 0 || result.totalProducts > entities ||
+          (result.totalProducts > 0 && !result.tiles.length) ||
+          result.stripeHashes.length !== expectedStripeCount(file.size)) {
+        throw new Error('Incomplete IFC scan');
+      }
+      complete = result;
       if (inFlight === 0) resolve(complete);
       return;
     }
@@ -100,6 +113,13 @@ function collectScan(options: ScanOptions): Promise<ScanCompletePayload> {
       throw new Error('Unexpected IFC scan batch');
     }
     const { batch, bytesScanned, totalEntities } = reply;
+    // finish() can emit a final batch at the same byte position.
+    if (!Number.isSafeInteger(bytesScanned) || bytesScanned <= 0 || bytesScanned > file.size ||
+        bytesScanned < scanned || !Number.isSafeInteger(totalEntities) || totalEntities < entities) {
+      throw new Error('Invalid IFC scan progress');
+    }
+    scanned = bytesScanned;
+    entities = totalEntities;
     const pct = Math.min(95, 5 + Math.floor(90 * bytesScanned / file.size));
     if (pct !== lastPercent) {
       lastPercent = pct;
@@ -150,10 +170,12 @@ function coldPayload({ file, fingerprint, scout }: ScanOptions, result: ScanComp
 export async function driveFullBackgroundScan(options: ScanOptions): Promise<ScanCompletePayload> {
   const { signal, opfs, fingerprint, worker } = options;
   let opened = false;
+  let releaseAbort: (() => void) | undefined;
   try {
     signal.throwIfAborted();
     await opfs.beginCold(fingerprint);
     opened = true;
+    releaseAbort = opfs.deferAbortForRollback(signal);
     const result = await collectScan(options);
     signal.throwIfAborted();
     options.onProgress?.('Merging external OPFS indices…', 96);
@@ -171,11 +193,12 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
       try {
         await opfs.invalidate(fingerprint);
       } catch (cleanupError) {
-        if (!signal.aborted) throw new AggregateError([error, cleanupError], 'IFC scan and invalidation failed');
+        throw new AggregateError([error, cleanupError], 'IFC scan and invalidation failed');
       }
     }
     throw error;
   } finally {
+    releaseAbort?.();
     worker.terminate();
   }
 }

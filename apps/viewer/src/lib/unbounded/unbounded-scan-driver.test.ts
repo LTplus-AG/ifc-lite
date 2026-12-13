@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import { EntityBlockIndex, deserializeBlocksFromBuffer } from './entity-block-index.js';
 import type { FinalizeColdPayload } from './opfs-storage-host.js';
 import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
-import { SCAN_CREDITS, type ScanReply } from './unbounded-scan-protocol.js';
+import { SCAN_CREDITS, type ScanCompletePayload, type ScanReply } from './unbounded-scan-protocol.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
 import { deserializeTilesMeta } from './tile-codec.js';
 
@@ -15,9 +15,11 @@ type Options = Parameters<typeof driveFullBackgroundScan>[0];
 
 // Supply events independently of OPFS acknowledgements so the two completion
 // orders and the failure after scanComplete are deterministic.
-async function startScan() {
+async function startScan(cleanupError?: Error) {
   const controller = new AbortController();
-  const blocks = new EntityBlockIndex().finalize();
+  const index = new EntityBlockIndex();
+  index.appendBatch(Uint32Array.of(1), Uint32Array.of(7), Uint32Array.of(0), Uint32Array.of(0), Uint32Array.of(4));
+  const blocks = index.finalize();
   const calls: string[] = [];
   const writes: Array<{ ack: () => void; reject: (err: Error) => void }> = [];
   const commits: FinalizeColdPayload[] = [];
@@ -29,6 +31,7 @@ async function startScan() {
     terminate() { calls.push('terminate'); },
   };
   const opfs: Options['opfs'] = {
+    deferAbortForRollback() { return undefined; },
     async beginCold(key) { calls.push('begin ' + key); return { quotaBytes: 500, usageBytes: 0 }; },
     appendScan(batch, transfer) {
       structuredClone(batch, { transfer });
@@ -39,7 +42,10 @@ async function startScan() {
       commits.push(structuredClone(payload, { transfer }));
       calls.push('commit');
     },
-    async invalidate(key) { calls.push('invalidate ' + key); },
+    async invalidate(key) {
+      calls.push('invalidate ' + key);
+      if (cleanupError) throw cleanupError;
+    },
   };
   const empty = new Uint32Array();
   const promise = driveFullBackgroundScan({
@@ -56,17 +62,18 @@ async function startScan() {
   function send(data: ScanReply) {
     worker.onmessage?.(new MessageEvent('message', { data }));
   }
-  function batch() {
+  function batch(bytesScanned = 4) {
     const keys = Uint32Array.of(31);
-    send({ kind: 'scanBatch', batch: { propKeys: keys, propVals: Uint32Array.of(52) }, bytesScanned: 4, totalEntities: 7 });
+    send({ kind: 'scanBatch', batch: { propKeys: keys, propVals: Uint32Array.of(52) }, bytesScanned, totalEntities: 7 });
     return keys.byteLength;
   }
-  function complete() {
+  function complete(overrides?: Partial<ScanCompletePayload>) {
     send({ kind: 'scanComplete', result: {
       totalEntities: 7, totalProducts: 0, truncatedRecordCount: 2, oversizedIdCount: 1,
       stripeHashes: ['0000000000000000'], knownRepMapIds: Uint32Array.of(500),
       blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0],
       spatialTree: { nodes: [], truncated: true },
+      ...overrides,
     } });
   }
   return { promise, writes, calls, commits, batch, complete, controller, worker };
@@ -97,6 +104,52 @@ describe('cold scan publication (#13165)', () => {
     assert.deepEqual(deserializeBlocksFromBuffer(saved.blocksBuf), result.blocks);
     assert.deepEqual(deserializeTilesMeta(saved.tilesMetaBuf), result.tiles);
     assert.deepEqual(deserializeSpatialTree(saved.spatialTreeBuf!), result.spatialTree);
+  });
+
+  it('rejects missing or partial input before any warm publication (#13165 r4906046522)', async () => {
+    for (const bytes of [0, 3]) {
+      const h = await startScan();
+      if (bytes) {
+        h.batch(bytes);
+        h.writes[0]!.ack();
+      }
+      h.complete(bytes ? {} : { totalEntities: 0, blocks: new EntityBlockIndex().finalize() });
+      await assert.rejects(h.promise, /Incomplete IFC scan/);
+      assert.equal(h.commits.length, 0);
+      assert.deepEqual(h.calls, ['begin test', 'scanFull', 'invalidate test', 'terminate']);
+    }
+  });
+
+  it('requires terminal totals and indexes to agree with accepted batches (#13165)', async () => {
+    for (const mismatch of [{ totalEntities: 6 }, { totalProducts: 1 },
+      { blocks: new EntityBlockIndex().finalize() }, { stripeHashes: [] }]) {
+      const h = await startScan();
+      h.batch();
+      h.writes[0]!.ack();
+      h.complete(mismatch);
+      await assert.rejects(h.promise, /Incomplete IFC scan/);
+      assert.equal(h.commits.length, 0);
+    }
+    for (const bytes of [1, 5, NaN]) {
+      const h = await startScan();
+      h.batch(2);
+      h.batch(bytes);
+      await assert.rejects(h.promise, /Invalid IFC scan progress/);
+      assert.equal(h.writes.length, 1);
+      h.writes[0]!.ack();
+    }
+  });
+
+  it('surfaces rollback failure together with cancellation (#13165 r4906046461)', async () => {
+    const locked = new Error('manifest locked');
+    const h = await startScan(locked);
+    h.controller.abort();
+    await assert.rejects(h.promise, (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.deepEqual(error.errors, [h.controller.signal.reason, locked]);
+      return true;
+    });
+    assert.equal(h.calls.at(-1), 'terminate');
   });
 
   it('invalidates on a late rejected append even after receiving scanComplete', async () => {

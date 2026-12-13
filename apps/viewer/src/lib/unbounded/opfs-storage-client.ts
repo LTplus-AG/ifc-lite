@@ -30,7 +30,7 @@ interface StorageWorker {
   onmessageerror: ((event: MessageEvent) => void) | null;
   terminate(): void;
 }
-type Pending = { resolve: (payload: object) => void; reject: (error: Error) => void };
+type Pending = { kind: Kind; resolve: (payload: object) => void; reject: (error: Error) => void };
 
 /** One dedicated worker per session. Pass the client directly to UnboundedDataStore. */
 export class OpfsStorageClient implements UnboundedOpfsLookup {
@@ -66,7 +66,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       // The dispatcher echoes only the id. Correlate the payload with the originating command here.
-      this.pending.set(id, { resolve: payload => resolve(payload as Reply<C['kind']>), reject });
+      this.pending.set(id, { kind: command.kind, resolve: payload => resolve(payload as Reply<C['kind']>), reject });
       try {
         this.worker.postMessage({ ...command, id }, transfers);
       } catch (error) {
@@ -74,6 +74,28 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
         reject(error);
       }
     });
+  }
+
+  /** A cold scan sharing our signal must roll back on this same serialized
+   * worker before cancellation can terminate it. Other users retain immediate abort. */
+  deferAbortForRollback(signal: AbortSignal): (() => void) | undefined {
+    if (signal !== this.signal || this.failure) return undefined;
+    // Stop waiting for ACKs immediately, including a lost finalize reply.
+    // The serialized worker still drains those commands before invalidate.
+    const cancel = () => {
+      for (const [id, request] of this.pending) {
+        if (request.kind === 'invalidate') continue;
+        this.pending.delete(id);
+        request.reject(signal.reason);
+      }
+    };
+    signal.removeEventListener('abort', this.abort);
+    signal.addEventListener('abort', cancel, { once: true });
+    return () => {
+      signal.removeEventListener('abort', cancel);
+      if (signal.aborted) this.dispose();
+      else if (!this.failure) signal.addEventListener('abort', this.abort, { once: true });
+    };
   }
 
   probeSyncAccessHandle() { return this.request({ kind: 'probeSyncAccessHandle' }); }

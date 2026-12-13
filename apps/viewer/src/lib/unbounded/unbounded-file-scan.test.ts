@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { findStepRecordInBlock, readStepPreamble, splitStepArgs } from './step-record-decode.js';
+import { findStepRecordInBlock, readStepPreamble, scanStepRecordsBytesWithState, splitStepArgs } from './step-record-decode.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
 import { scanTransfers } from './unbounded-scan-protocol.js';
 import { verifyFileStripeHashes } from './unbounded-stripe-hash.js';
@@ -48,6 +48,48 @@ describe('STEP window protocol (#13165)', () => {
     const record = findStepRecordInBlock(bytes, 1);
     assert.ok(record);
     assert.deepEqual(splitStepArgs(record.body), ['$', name, "'5\\S\\''"]);
+  });
+
+  it('carries a STEP PAGE operand across every split without inventing records (#13165 r4906046594)', () => {
+    const literal = "'x\\S\\';#42=IFCWALL();'";
+    const input = enc.encode(literal + ';#43=IFCWALL();');
+    for (const split of [5, 4, 3]) {
+      const seen: number[] = [];
+      const onRecord = ({ expressId }: { expressId: number }) => { seen.push(expressId); };
+      const prefix = scanStepRecordsBytesWithState(input.subarray(0, split), { onRecord });
+      assert.equal(prefix.endedInQuote, true);
+      const end = scanStepRecordsBytesWithState(input.subarray(split), {
+        initialInQuote: prefix.endedInQuote, initialPagePrefix: prefix.endedPagePrefix, onRecord,
+      });
+      assert.deepEqual(seen, [43], 'split at byte ' + split);
+      assert.equal(end.endedInQuote, false);
+    }
+    const seen: number[] = [];
+    scanStepRecordsBytesWithState(enc.encode("';#44=IFCWALL();"), {
+      initialInQuote: true, initialPagePrefix: new Uint8Array(),
+      onRecord: rec => { seen.push(rec.expressId); },
+    });
+    assert.deepEqual(seen, [44], 'an ordinary closing apostrophe still ends the string');
+  });
+
+  it('keeps bounded PAGE context over one-byte slices and ignores decoy units (#13165)', () => {
+    const start = enc.encode("'prefix\\S\\");
+    const seen: number[] = [];
+    const onRecord = ({ expressId }: { expressId: number }) => { seen.push(expressId); };
+    let state = scanStepRecordsBytesWithState(start.subarray(0, 7), { onRecord });
+    for (const byte of start.subarray(7)) {
+      state = scanStepRecordsBytesWithState(Uint8Array.of(byte), {
+        initialInQuote: state.endedInQuote, initialPagePrefix: state.endedPagePrefix, onRecord,
+      });
+      assert.ok(state.endedPagePrefix && state.endedPagePrefix.byteLength <= 3);
+    }
+    const tail = enc.encode("';#42=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.);');" +
+      "#43=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);");
+    scanStepRecordsBytesWithState(tail, {
+      initialInQuote: state.endedInQuote, initialPagePrefix: state.endedPagePrefix, onRecord,
+    });
+    assert.deepEqual(seen, [43]);
+    assert.equal(detectUnitsFromHeadTail(enc.encode(header), tail, start.subarray(-3)).lengthScale, 0.001);
   });
 
   it('transfers aliased columns exactly once without detaching unrelated buffers', () => {

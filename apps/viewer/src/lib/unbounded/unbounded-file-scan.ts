@@ -53,8 +53,10 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   const read = fileReader(file);
   const head = await read(0, Math.min(SCOUT_HEAD, file.size));
   const tailStart = Math.max(head.length, file.size - SCOUT_TAIL);
-  const tail = tailStart < file.size ? await read(tailStart, file.size) : new Uint8Array();
-  const units = detectUnitsFromHeadTail(head, tail);
+  // Include the three preceding bytes for a split \S\ directive without
+  // treating them as part of the independently scanned tail.
+  const tail = tailStart < file.size ? await read(tailStart - 3, file.size) : new Uint8Array();
+  const units = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
   const preamble = readStepPreamble(head);
   const index = new EntityBlockIndex(256);
   const maps = new Set<number>();

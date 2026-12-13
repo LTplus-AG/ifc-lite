@@ -6,7 +6,7 @@
  * Fluent query builder for entities
  */
 
-import type { IfcStoreBase as IfcDataStore, PropertySet, QuantitySet } from '@ifc-lite/data';
+import type { IfcStoreBase as IfcDataStore, PropertySet, PropertyValue, QuantitySet } from '@ifc-lite/data';
 import { IfcTypeEnum } from '@ifc-lite/data';
 import { QueryResultEntity } from './query-result-entity.js';
 import { matchesPsetFilter, matchesQsetFilter } from './property-filter.js';
@@ -19,7 +19,7 @@ export class EntityQuery {
   private typeFilter: IfcTypeEnum[] | null;
   private idFilter: number[] | null;
   private unmappedTypeNames: ReadonlySet<string>;
-  private propertyFilters: Array<{ pset: string; prop: string; op: ComparisonOperator; value: any }> = [];
+  private propertyFilters: Array<{ pset: string; prop: string; op: ComparisonOperator; value: PropertyValue }> = [];
   private limitCount: number | null = null;
   private offsetCount: number = 0;
   private includeFlags: { geometry?: boolean; properties?: boolean; quantities?: boolean } = {};

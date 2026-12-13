@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Replace in-range sentinel check in resolveDuckDBStringLiteral with always-true idx >= 0 so NULL string sentinels fail duckdb-string-literal.test.ts (#13375).",
+  "key": "packages/query/src/duckdb-tables.ts",
+  "mutation": "tests/evidence/query-duckdb-tables/break-null-sentinel.oracle.patch",
+  "test": "packages/query/src/duckdb-string-literal.test.ts"
+}

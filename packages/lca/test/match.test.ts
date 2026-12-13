@@ -74,7 +74,7 @@ describe('lexicalMatch', () => {
     expect(numbers('Beton C25/30')).toEqual([{ value: '25' }, { value: '30' }]);
     expect(numbers('EPS200')).toEqual(numbers('EPS 200'));
     expect(numbers('Recyclingbeton 30 %')).toEqual([{ value: '30%' }]);
-    expect(numbers('Platte 120m² 2 m³')).toEqual([{ value: '120' }, { value: '2' }]);
+    for (const name of ['Platte 50m²', 'Platte 50 cm²', 'Platte 50 dm³', 'Daemmung 50 m²K/W']) expect(numbers(name), name).toEqual([{ value: '50' }]);
     expect(numbers('XPS 30 kg/m3, CO2-reduziert, Platte 120m2')).toEqual([{ value: '30' }, { value: '120' }]);
     expect(numbers('Gipsplatte 12,5 mm')).toEqual([{ value: '12.5', mm: '12.5' }]);
     expect(numbers('Gipsplatte 12.50')).toEqual([{ value: '12.5' }]);

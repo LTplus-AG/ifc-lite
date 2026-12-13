@@ -196,16 +196,17 @@ export interface NameNumber {
   mm?: string;
 }
 
-const NUMBER = new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(?:(${UNITS})\b|(%)))?`, 'g');
+const NUMBER = new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(?:(${UNITS})(?![a-z0-9²³])|(%)))?`, 'g');
 const canonical = (n: number): string => String(Number(n.toFixed(6)));
 
 /**
  * Numbers in a name. Spacing does not matter (`EPS200` and `EPS 200` give
- * `200`); `m2`, `m3` and `co2` are units, not numbers.
+ * `200`); `m2`, `m3` and `co2` are units, not numbers, and an area or
+ * volume unit (`cm²`, `m³`) is no length.
  */
 export function numbers(text: string): NameNumber[] {
   const found = affirmed(text)
-    .replace(/(?<![a-z])(?:m[23²³]|co2)(?![a-z0-9])/g, ' ')
+    .replace(/(?<![a-z])(?:m[23]|co2)(?![a-z0-9])/g, ' ')
     .matchAll(NUMBER);
   return [...found].map(([, raw, unit, percent]) => {
     const n = Number(raw.replace(',', '.'));

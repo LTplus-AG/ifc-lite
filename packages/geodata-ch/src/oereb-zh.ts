@@ -29,6 +29,8 @@ const QUERY_HALF_SIDE = 0.5;
  * (checked 2026-12-13), so a full page without it is treated as possibly cut short.
  */
 const MAX_FEATURES = 100;
+/** How a GeoJSON `crs` may name EPSG:2056; GIS-ZH sends the URN (checked 2026-12-13). */
+const EPSG_2056_NAMES = new Set(['EPSG:2056', 'urn:ogc:def:crs:EPSG::2056']);
 
 type AreaGeometry = PolygonGeometry | MultiPolygonGeometry;
 
@@ -162,7 +164,7 @@ interface WfsFeature {
 interface WfsAnswer {
   features?: Array<WfsFeature | null>;
   numberMatched?: unknown;
-  crs?: { properties?: { name?: unknown } } | null;
+  crs?: { type?: unknown; properties?: { name?: unknown } } | null;
 }
 
 function text(v: unknown): string | null {
@@ -204,9 +206,11 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
   const body = await http.getJson<WfsAnswer | null>(url, { signal });
   const features = body?.features;
   if (!Array.isArray(features)) throw new Error(`${typeName}: the WFS answer has no "features" array (${url})`);
-  // GeoJSON names its CRS as `urn:ogc:def:crs:EPSG::2056`; a different one would make every point test wrong.
-  const crs = body?.crs?.properties?.name;
-  if (crs !== undefined && !/(?:^|\D)2056$/.test(String(crs))) throw new Error(`${typeName}: the WFS answered in ${String(crs)}, not ${LV95} (${url})`);
+  // Any declared CRS but EPSG:2056 (another name, or a linked one) would make every point test wrong.
+  const crs = body?.crs;
+  if (crs != null && !(crs.type === 'name' && EPSG_2056_NAMES.has(String(crs.properties?.name)))) {
+    throw new Error(`${typeName}: the WFS declared a CRS other than ${LV95}: ${JSON.stringify(crs)} (${url})`);
+  }
   const matched = num(body?.numberMatched);
   if (matched !== undefined && matched > features.length) {
     throw new Error(`${typeName}: the WFS matched ${matched} features but returned ${features.length} (${url})`);

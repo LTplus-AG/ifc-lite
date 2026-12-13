@@ -81,9 +81,24 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     });
   });
 
-  it('throws when the WFS answers in another CRS instead of testing its coordinates', async () => {
-    const m = mockFetch(wfs({ ...ZONES, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::21781' } } }));
-    await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/EPSG::21781, not EPSG:2056/);
+  it('throws when either layer declares any CRS but EPSG:2056, instead of testing its coordinates', async () => {
+    const named = (name: string) => ({ type: 'name', properties: { name } });
+    const declarations = [
+      named('urn:ogc:def:crs:EPSG::21781'),
+      named('urn:ogc:def:crs:EPSG::4326'),
+      // Ends in 2056 but is not an EPSG:2056 identifier.
+      named('urn:example:2056'),
+      // A linked CRS (GeoJSON 2008).
+      { type: 'link', properties: { href: 'http://spatialreference.org/ref/epsg/4326/proj4/', type: 'proj4' } },
+    ];
+    for (const crs of declarations) {
+      await expect(zoningAt(mockFetch(wfs({ ...ZONES, crs })).fetch, X, Y)).rejects.toThrow(/ms:nutzungsplanung: the WFS declared a CRS other than EPSG:2056/);
+      await expect(zoningAt(mockFetch(wfs(ZONES, { ...NOISE, crs })).fetch, X, Y)).rejects.toThrow(/ms:laermempfindlichkeitsstufen: the WFS declared a CRS other than EPSG:2056/);
+    }
+    // Both recognised forms of EPSG:2056 pass, as does no declaration.
+    for (const crs of [named('EPSG:2056'), named('urn:ogc:def:crs:EPSG::2056'), undefined]) {
+      expect((await zoningAt(mockFetch(wfs({ ...ZONES, crs }, { ...NOISE, crs })).fetch, X, Y)).zones.map((z) => z.code)).toEqual(['W4']);
+    }
   });
 
   it('sends nothing when the caller has already aborted', async () => {
@@ -120,12 +135,14 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   it('keeps both zones for a point on their shared boundary, and reads MultiPolygons', async () => {
-    // The hit is in the MultiPolygon's second member.
-    const west = { properties: { typ_gde_abkuerzung: 'A' }, geometry: { type: 'MultiPolygon', coordinates: [square(X - 50, Y, 5).coordinates, square(X - 5, Y, 5).coordinates] } };
-    const east = { properties: { typ_gde_abkuerzung: 'B' }, geometry: square(X + 5, Y, 5) };
-    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [west, east] }));
-    const r = await zoningAt(m.fetch, X, Y);
-    expect(r.zones.map((z) => z.code)).toEqual(['A', 'B']);
+    // The hit is in the MultiPolygon's second member, then in its first.
+    const members = [square(X - 50, Y, 5).coordinates, square(X - 5, Y, 5).coordinates];
+    for (const coordinates of [members, [...members].reverse()]) {
+      const west = { properties: { typ_gde_abkuerzung: 'A' }, geometry: { type: 'MultiPolygon', coordinates } };
+      const east = { properties: { typ_gde_abkuerzung: 'B' }, geometry: square(X + 5, Y, 5) };
+      const m = mockFetch(wfs({ type: 'FeatureCollection', features: [west, east] }));
+      expect((await zoningAt(m.fetch, X, Y)).zones.map((z) => z.code)).toEqual(['A', 'B']);
+    }
   });
 
   it('keeps both triangles when the point is on a shared edge between survey vertices', async () => {
@@ -166,10 +183,12 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       // One broken member makes the whole MultiPolygon untested, even next to a valid one.
       { properties: { typ_gde_abkuerzung: 'P' }, geometry: { type: 'MultiPolygon', coordinates: [square(X, Y, 5).coordinates, [[[X + 20, Y], [X + 21, NaN], [X + 20, Y + 1]]]] } },
     ];
-    const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }));
+    const badNoise = [{ properties: { typ_code: 'ES_III' }, geometry: { type: 'Polygon', coordinates: [] } }, null];
+    const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }, { ...NOISE, features: [...NOISE.features, ...badNoise] }));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['W4']);
-    expect(r.untestedFeatures).toEqual({ zones: 9, noiseSensitivity: 0 });
+    expect(r.noiseSensitivity.map((n) => n.level)).toEqual(['ES_II']);
+    expect(r.untestedFeatures).toEqual({ zones: 9, noiseSensitivity: 2 });
   });
 
   it('throws when the WFS returned fewer features than it matched', async () => {

@@ -183,10 +183,16 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
   it('keeps a dotted name whole beside a system, under an unknown facet word', () => {
     const out = imported({
       headers: ['Entity', 'Facet', 'Property', 'System', 'Value'],
-      rows: [['IfcWall', 'Classifications', 'Ss_25.10', 'Uniclass', 'Ss_25_10']],
+      rows: [
+        ['IfcWall', 'Classifications', 'Ss_25.10', 'Uniclass', 'Ss_25_10'],
+        // Under the property facet, or no facet word, a system does not stop the split.
+        ['IfcWall', 'property', 'Pset_WallCommon.FireRating', 'Uniclass', 'EI30'],
+        ['IfcWall', '', 'Pset_WallCommon.AcousticRating', 'Uniclass', 'A'],
+      ],
     });
+    expect(facets(out).map((f) => f.type)).toEqual(['classification', 'property', 'property']);
     expect(out.notes).toContainEqual({ ref: 'row 2', message: 'facet "Classifications" not recognised; read as classification' });
-    expect(facets(out)).toMatchObject([{ type: 'classification', system: { value: 'Uniclass' } }]);
+    expect(facets(out)[0]).toMatchObject({ type: 'classification', system: { value: 'Uniclass' } });
   });
 
   it('leaves out a prohibited row whose value misses the type the schema tables give', () => {

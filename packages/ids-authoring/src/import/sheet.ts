@@ -124,13 +124,13 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   if (g.facet === 'property') {
     // Spellings of one type (`Label`, `IfcLabel`) are one type; a cell naming no IFC type is noted and passed over.
     const types = new Map<string, string>();
-    for (const cell of g.rows.map((r) => r.cell('dataType')).filter((v) => v !== '' && !isPlaceholder(v))) {
+    for (const cell of new Set(g.rows.map((r) => r.cell('dataType')).filter((v) => v !== '' && !isPlaceholder(v)))) {
       const name = dataTypeName(cell, gate, versions);
       if (!IFC_TYPE_NAME.test(name)) notes.push({ ref, message: `data type "${cell}" is not an IFC type name; ignored` });
       else if (!types.has(name)) types.set(name, cell);
     }
-    const [firstType, second] = [...types];
-    if (second) notes.push({ ref, message: `data type "${second[1]}" differs from "${firstType[1]}"; the first is kept` });
+    const [firstType, ...others] = [...types];
+    for (const [, cell] of others) notes.push({ ref, message: `data type "${cell}" differs from "${firstType[1]}"; the first is kept` });
     if (firstType) [named, raw] = firstType;
     named ??= gate ? standardDataType(g.pset, g.name, gate, versions) : undefined;
     base = named ? typeBase(named, gate, versions) : undefined;
@@ -259,8 +259,10 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const rawFacet = cell('facet').toLowerCase();
     let pset = cell('propertySet');
     let name = cell('property');
-    // Only a property names its set as `Set.Name`: `Concrete.C30` on a material row, or `Ss_25.10` beside a system, stays one name.
-    const split = pset || system || (rawFacet !== 'property' && (FACETS as readonly string[]).includes(rawFacet)) ? undefined : splitPsetName(name);
+    // Only a property names its set as `Set.Name`: `Concrete.C30` on a material row, or `Ss_25.10` beside a system
+    // under another facet word, stays one name.
+    const otherFacet = rawFacet !== '' && rawFacet !== 'property' && (system !== '' || (FACETS as readonly string[]).includes(rawFacet));
+    const split = pset || otherFacet ? undefined : splitPsetName(name);
     if (split) [pset, name] = [split[0].trim(), split[1].trim()];
     const facet: SheetFacet = (FACETS as readonly string[]).includes(rawFacet)
       ? (rawFacet as SheetFacet)

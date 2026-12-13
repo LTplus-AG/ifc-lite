@@ -39,6 +39,19 @@ ENDSEC;
 END-ISO-10303-21;`).buffer);
 }
 
+/** Point an entity's index ref past the source so its bytes cannot be decoded. */
+function corruptEntity(store: IfcDataStore, entityId: number): IfcDataStore {
+    const ref = store.entityIndex.byId.get(entityId);
+    if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
+    const byId = new Map(store.entityIndex.byId);
+    byId.set(entityId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
+    return {
+        ...store,
+        getEntity: id => id === entityId ? null : store.getEntity(id),
+        entityIndex: { ...store.entityIndex, byId },
+    };
+}
+
 /** A view with a quantity base, as the app wires it, so whole-set deletions mask native sets. */
 function viewWithQuantities(store: IfcDataStore, typeIds: number[] = []) {
     const view = new MutablePropertyView(null, 'm');
@@ -1989,18 +2002,6 @@ ${quantities('#22,#23')}`);
 
     // #13363 code review round 8 finding 2: undecodable IFCPROPERTYSET definitions do not break quantity reads.
     it('#13363 code review round 8 finding 2 ignores undecodable IFCPROPERTYSET definitions during quantity reads', async () => {
-        const corruptEntity = (store: IfcDataStore, entityId: number): IfcDataStore => {
-            const ref = store.entityIndex.byId.get(entityId);
-            if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
-            const byId = new Map(store.entityIndex.byId);
-            byId.set(entityId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
-            return {
-                ...store,
-                getEntity: id => id === entityId ? null : store.getEntity(id),
-                entityIndex: { ...store.entityIndex, byId },
-            };
-        };
-
         const typeBase = `#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
 #31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
@@ -2058,18 +2059,6 @@ ${quantities('#22,#23')}`);
 
     // #13363 code review round 9 finding 2: view retypes decide whether an undecodable definition is a quantity set.
     it('#13363 code review round 9 finding 2 classifies unreadable definitions using view retypes', async () => {
-        const corruptEntity = (store: IfcDataStore, entityId: number): IfcDataStore => {
-            const ref = store.entityIndex.byId.get(entityId);
-            if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
-            const byId = new Map(store.entityIndex.byId);
-            byId.set(entityId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
-            return {
-                ...store,
-                getEntity: id => id === entityId ? null : store.getEntity(id),
-                entityIndex: { ...store.entityIndex, byId },
-            };
-        };
-
         const typeBase = `#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
 #31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
@@ -2250,18 +2239,6 @@ ${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
 
     // #13363 code review round 10 finding 1: require a valid complex group header before claiming set identity without a visitor.
     it('#13363 code review round 10 finding 1 requires a valid complex group header before claiming set identity without a visitor', async () => {
-        const corruptEntity = (store: IfcDataStore, entityId: number): IfcDataStore => {
-            const ref = store.entityIndex.byId.get(entityId);
-            if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
-            const byId = new Map(store.entityIndex.byId);
-            byId.set(entityId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
-            return {
-                ...store,
-                getEntity: id => id === entityId ? null : store.getEntity(id),
-                entityIndex: { ...store.entityIndex, byId },
-            };
-        };
-
         const makeBody = (complexLine: string, owned: boolean) => `#30=IFCWALLTYPE('t',$,'Type',$,$,${owned ? '(#32)' : '$'},$,$,$,.STANDARD.);
 #31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
 #32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#60));
@@ -2306,18 +2283,6 @@ ${complexLine}
 
     // #13363 code review round 10 finding 2: use point type-mutation lookup when available instead of copying the map.
     it('#13363 code review round 10 finding 2 uses point type mutation lookup when available', async () => {
-        const corruptEntity = (store: IfcDataStore, entityId: number): IfcDataStore => {
-            const ref = store.entityIndex.byId.get(entityId);
-            if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
-            const byId = new Map(store.entityIndex.byId);
-            byId.set(entityId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
-            return {
-                ...store,
-                getEntity: id => id === entityId ? null : store.getEntity(id),
-                entityIndex: { ...store.entityIndex, byId },
-            };
-        };
-
         const store = corruptEntity(await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
 #33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);

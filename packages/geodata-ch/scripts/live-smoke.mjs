@@ -118,54 +118,32 @@ await step('building register points in a polygon', async () => {
   return `${r.features.length} GWR entries in ${r.requests} queries`;
 });
 
-/** The first `<Layer>` start tag at or after `from` (not `<LayerLimit>`), or -1. */
-function nextLayer(xml, from) {
-  const re = /<Layer[\s>]/g;
-  re.lastIndex = from;
-  return re.exec(xml)?.index ?? -1;
-}
-
-/** The last `<Layer>` start tag before `i`, or -1. */
-function prevLayer(xml, i) {
-  for (let j = xml.lastIndexOf('<Layer', i - 1); j >= 0; j = j > 0 ? xml.lastIndexOf('<Layer', j - 1) : -1) {
-    if (/[\s>]/.test(xml[j + 6])) return j;
-  }
-  return -1;
-}
-
-/** From a `<Layer` start to its first child `<Layer` or its `</Layer>`: what the layer itself states. */
-function layerHead(xml, start) {
-  const child = nextLayer(xml, start + 1);
-  const end = xml.indexOf('</Layer>', start);
-  return end < 0 ? null : xml.slice(start, child >= 0 && child < end ? child : end);
-}
-
 /**
- * The capabilities text of one layer, or why there is none: the layer's own head and, for WMS, the root
- * layer's head, since WMS 1.3.0 layers inherit `<CRS>` from their parents (geo.admin.ch groups such as
- * ch.swisstopo.swissimage list none of their own; 2026-12-13). Ancestors between the root and the layer
- * are not read, so a CRS stated only there makes this step fail rather than pass.
+ * Every layer of a capabilities document by id, in one forward pass with a layer stack. A layer's head is its
+ * text up to its first child `<Layer>` or its `</Layer>`; its id is the first `<Name>` (WMS) or
+ * `<ows:Identifier>` (WMTS) there, which comes before any style's. For WMS the text checked is the head
+ * joined with all its ancestors' heads, since WMS 1.3.0 layers inherit `<CRS>` from their parents
+ * (geo.admin.ch groups such as ch.swisstopo.swissimage list none of their own; 2026-12-13).
  */
-function capabilitiesBlock(xml, service, id) {
-  const needle = service.type === 'WMTS' ? `<ows:Identifier>${id}</ows:Identifier>` : `<Name>${id}</Name>`;
-  // The first occurrence inside an open <Layer>; for WMS also right after its start tag, since a style has a <Name> too.
-  let i = xml.indexOf(needle);
-  let start = -1;
-  let seen = false;
-  for (; i >= 0; i = xml.indexOf(needle, i + 1)) {
-    seen = true;
-    const s = prevLayer(xml, i);
-    if (s < 0 || xml.lastIndexOf('</Layer>', i) > s) continue;
-    if (service.type === 'WMS' && xml.slice(xml.indexOf('>', s) + 1, i).trim() !== '') continue;
-    start = s;
-    break;
+function capabilitiesLayers(xml, type) {
+  const idRe = type === 'WMTS' ? /<ows:Identifier>([^<]*)<\/ows:Identifier>/ : /<Name>([^<]*)<\/Name>/;
+  const layers = new Map();
+  const stack = [];
+  const head = (l, end) => (l.head ??= xml.slice(l.start, end));
+  for (const m of xml.matchAll(/<\/?Layer\b[^>]*>/g)) {
+    const top = stack[stack.length - 1];
+    if (m[0][1] !== '/') {
+      if (top) head(top, m.index);
+      stack.push({ start: m.index + m[0].length, head: undefined });
+      if (!m[0].endsWith('/>')) continue;
+    }
+    const l = stack.pop();
+    if (!l) continue;
+    const own = head(l, m.index);
+    const id = idRe.exec(own)?.[1];
+    if (id !== undefined && !layers.has(id)) layers.set(id, type === 'WMTS' ? own : [...stack.map((a) => a.head), own].join(''));
   }
-  if (start < 0) return { error: seen ? 'named in capabilities, but not as a layer' : 'not in capabilities' };
-  const head = layerHead(xml, start);
-  if (head === null) return { error: 'no </Layer> after its identifier; the document looks truncated' };
-  if (service.type === 'WMTS') return { block: head };
-  const root = layerHead(xml, nextLayer(xml, 0));
-  return { block: root === null || root === head ? head : root + head };
+  return { layers, truncated: stack.length > 0 };
 }
 
 await step('map layer descriptors match the live capabilities', async () => {
@@ -180,11 +158,15 @@ await step('map layer descriptors match the live capabilities', async () => {
       }),
     ),
   );
+  const parsed = new Map();
   const problems = [];
   for (const l of layers) {
     for (const s of l.services) {
-      const { block, error } = capabilitiesBlock(docs.get(s.capabilitiesUrl), s, l.id);
-      if (error) problems.push(`${s.type} ${l.id}: ${error}`);
+      const key = `${s.type} ${s.capabilitiesUrl}`;
+      if (!parsed.has(key)) parsed.set(key, capabilitiesLayers(docs.get(s.capabilitiesUrl), s.type));
+      const { layers: found, truncated } = parsed.get(key);
+      const block = found.get(l.id);
+      if (block === undefined) problems.push(`${s.type} ${l.id}: not in capabilities${truncated ? '; the document looks truncated' : ''}`);
       else if (s.type === 'WMTS') {
         if (!block.includes(`<TileMatrixSet>${s.tileMatrixSet}</TileMatrixSet>`)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
         if (!block.includes(`<Format>${s.format}</Format>`)) problems.push(`${l.id}: no WMTS format ${s.format}`);

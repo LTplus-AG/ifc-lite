@@ -655,3 +655,27 @@ it('keeps restored order across multiple undos, anchor deletion, append and insp
   expect(order(view)).toEqual(expected);
   expect(order(view.snapshotForInspection())).toEqual(expected);
 });
+
+it('treats an existing property with undefined value as present (#13362 code review 1)', () => {
+  const makeView = () => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [{
+      name: 'A',
+      properties: [{ name: 'X', value: undefined, type: PropertyValueType.String }],
+    }]);
+    return view;
+  };
+
+  const delView = makeView();
+  const deletion = delView.deleteProperty(1, 'A', 'X');
+  expect(deletion).toMatchObject({ type: 'DELETE_PROPERTY', oldValue: null });
+  expect(delView.getForEntity(1)).toEqual([]);
+
+  const updateView = makeView();
+  const update = updateView.setProperty(1, 'A', 'X', 'filled');
+  expect(update.type).toBe('UPDATE_PROPERTY');
+  expect(update.oldValue).toBeNull();
+  undoProperty(updateView);
+  expect(updateView.propertyPathStatus(1, member('A', 'X'))).toBe('present');
+  expect(updateView.getPropertyValue(1, 'A', 'X')).toBeNull();
+});

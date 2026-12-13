@@ -124,11 +124,12 @@ export function readPropertyValue(
   const newPset = ctx.newPsets.get(entityId)?.get(psetName);
   if (newPset) {
     const prop = newPset.properties.find(p => p.name === propName);
-    if (prop) return prop.value;
+    if (prop) return prop.value ?? null;
   }
 
   if (ctx.deletedPsets.has(`${entityId}:${psetName}`)) return undefined;
-  return editableMember(ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName)?.value;
+  const prop = editableMember(ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName);
+  return prop ? (prop.value ?? null) : undefined;
 }
 
 /** Set or create a single property value in the overlay, returning the recorded Mutation. */

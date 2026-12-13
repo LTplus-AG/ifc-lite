@@ -127,7 +127,6 @@
    686 apps/viewer/src/store/types.ts
    422 apps/viewer/src/utils/spatialHierarchy.ts
    573 apps/viewer/src/utils/viewportUtils.ts
-   788 packages/bcf/src/ids-reporter.ts
    532 packages/bcf/src/viewpoint.ts
    439 packages/clash/src/bcf-bridge.ts
    507 packages/cli/src/commands/ask.ts

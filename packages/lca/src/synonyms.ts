@@ -1,0 +1,76 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */
+export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
+  // Dutch
+  staal: ['Stahl', 'Stahlprofil'],
+  prefab: ['Fertigteil', 'Betonfertigteil'],
+  prefabbeton: ['Betonfertigteil'],
+  isolatie: ['Daemmung', 'Waermedaemmung'],
+  gevel: ['Fassade'],
+  ihwg: ['Hochbaubeton'],
+  hout: ['Holz'],
+  // English
+  concrete: ['Beton', 'Hochbaubeton'],
+  'cast in situ': ['Ortbeton', 'Hochbaubeton'],
+  steel: ['Stahl', 'Stahlprofil'],
+  rebar: ['Armierungsstahl'],
+  insulation: ['Daemmung', 'Waermedaemmung'],
+  'rigid insulation': ['Polystyrol extrudiert', 'XPS', 'EPS'],
+  'semi-rigid insulation': ['Glaswolle', 'Steinwolle'],
+  'thermal barriers': ['Waermedaemmung'],
+  masonry: ['Mauerwerk'],
+  brick: ['Backstein', 'Mauerwerk'],
+  'concrete block': ['Zementstein', 'Betonstein'],
+  plasterboard: ['Gipskartonplatte'],
+  plywood: ['Sperrholzplatte'],
+  'dimensional lumber': ['Konstruktionsholz', 'Brettschichtholz'],
+  lumber: ['Konstruktionsholz'],
+  timber: ['Holz', 'Konstruktionsholz'],
+  wood: ['Holz'],
+  'wood flooring': ['Parkett'],
+  sheathing: ['Holzwerkstoff', 'Sperrholzplatte'],
+  epdm: ['Dichtungsbahn', 'EPDM'],
+  roofing: ['Dachdeckung', 'Dichtungsbahn'],
+  'ceramic tile': ['Keramikplatte', 'Steinzeugplatte'],
+  glass: ['Glas', 'Flachglas'],
+  aluminum: ['Aluminium', 'Aluminiumblech'],
+  grout: ['Moertel', 'Zementmoertel'],
+  // French
+  acier: ['Stahl'],
+  bois: ['Holz'],
+  verre: ['Glas'],
+  // German generic to KBOB specific
+  bewehrung: ['Armierungsstahl'],
+  'waermedaemmung druckfest': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
+  'waermedaemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
+  'waermedaemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
+  waermedaemmung: ['Glaswolle', 'Steinwolle', 'Polystyrol expandiert EPS'],
+  'daemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
+  'daemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
+  'isolierung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
+  ortbeton: ['Hochbaubeton'],
+  stahlbeton: ['Hochbaubeton'],
+  leichtbeton: ['Porenbetonstein', 'Leichtzementstein'],
+  trockenbau: ['Gipskartonplatte', 'Gipsfaserplatte'],
+  rigips: ['Gipskartonplatte'],
+  gipsplatte: ['Gipskartonplatte'],
+  naturstein: ['Natursteinplatte'],
+  edelstahl: ['Chromstahl', 'Chromnickelstahl'],
+  zink: ['Zinkblech', 'Titanzinkblech'],
+  aluminium: ['Aluminiumblech'],
+  vorfabriziert: ['Betonfertigteil'],
+  fertigbeton: ['Betonfertigteil'],
+  kies: ['Rundkies', 'Kies'],
+  bitumen: ['Dichtungsbahn bituminös'],
+  dachdeckung: ['Dichtungsbahn'],
+};
+
+/**
+ * Words a key affirms beyond its terms. Reinforced concrete has rebar, which
+ * KBOB books as its own entry: `Hochbaubeton (ohne Bewehrung)` is listed for
+ * it but never assigned.
+ */
+export const IMPLIES: Readonly<Record<string, readonly string[]>> = { stahlbeton: ['armierungsstahl'] };

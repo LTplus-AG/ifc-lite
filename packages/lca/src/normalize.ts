@@ -9,6 +9,7 @@
  */
 
 import { cleaning, COUNTS, fold, ITEM_WORDS, KEYWORDS, scope, trimEndWhile } from './clean.js';
+import { IMPLIES, SYNONYMS } from './synonyms.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
@@ -82,17 +83,29 @@ interface Reading extends Negated {
   open: boolean;
   /** That negation ends on its keyword (`Beton ohne`), so its object is in the next part. */
   dangling: boolean;
+  /** When dangling, the folded text from that keyword on (`ohne` of `Putz ohne`). */
+  tail: string;
   /** Synonym tokens of the negated words, excluded only where the name does not affirm them (see {@link withSynonyms}). */
   synonyms: string[];
 }
 
-/** Words the texts affirm, with the KBOB tokens their synonyms imply. */
-const affirmedBy = (texts: readonly string[]) => new Set(texts.flatMap((t) => [...tokens(t), ...synonymTokensFor(t)]));
-/** The excluded words plus the negated synonyms the name does not affirm (`Dichtungsbahn ohne EPDM` keeps Dichtungsbahn). */
-function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], affirmed: () => Set<string>): string[] {
-  const spared = synonyms.length > 0 ? affirmed() : new Set<string>();
-  return [...new Set([...excluded, ...synonyms.filter((t) => !spared.has(t))])];
+/** Words the texts affirm, with the KBOB tokens their synonyms imply and the words those keys imply (`Stahlbeton` has rebar). */
+const affirmedBy = (texts: readonly string[]) => new Set(texts.flatMap((t) => [...tokens(t), ...keysIn(t).flatMap((k) => [...k.terms, ...k.implies])]));
+
+/**
+ * The excluded words plus the negated synonyms the name does not affirm,
+ * alone or in a compound: `Dichtungsbahn ohne EPDM` and
+ * `Kunststoffdichtungsbahn ohne EPDM` keep Dichtungsbahn. A name that
+ * affirms the negated word itself (`Steel without steel`) spares nothing.
+ */
+function withSynonyms(excluded: readonly string[], synonyms: readonly string[], affirmed: () => Set<string>, self: boolean): string[] {
+  const spared = synonyms.length > 0 && !self ? [...affirmed()] : [];
+  const affirms = (w: string) => spared.some((t) => t === w || (w.length >= MIN_COMPOUND && t.includes(w)));
+  return [...new Set([...excluded, ...synonyms.filter((t) => !affirms(t))])];
 }
+
+/** A compound affirms a word this long that it contains. */
+const MIN_COMPOUND = 4;
 
 function read(text: string): Reading {
   const folded = fold(text);
@@ -102,6 +115,7 @@ function read(text: string): Reading {
   let unclear = false;
   let open = false;
   let dangling = false;
+  let tail = '';
   for (const match of folded.matchAll(NEGATION)) {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = match[0].split(ITEM_BREAK);
@@ -110,6 +124,7 @@ function read(text: string): Reading {
     // part when open (`dangling`), lost when a mark closed it (`ohne; Putz`).
     const objectless = !WORD_CHAR.test(parts[parts.length - 1]);
     dangling = open && objectless;
+    if (dangling) tail = folded.slice(match.index + match[0].length - parts[parts.length - 1].length - parts[parts.length - 2].length);
     if (objectless && !open) unclear = true;
     // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
     const opener = parts[1];
@@ -135,7 +150,7 @@ function read(text: string): Reading {
       synonyms.push(...headSynonyms(parts[i + 1], head));
     }
   }
-  return { excluded: [...excluded], swallowed, unclear, open, dangling, synonyms };
+  return { excluded: [...excluded], swallowed, unclear, open, dangling, tail, synonyms };
 }
 
 /**
@@ -162,8 +177,16 @@ function readAlone(text: string): PartsReading {
   return { ...r, unclear: r.unclear || r.dangling, texts: [text] };
 }
 
-// What any text affirms spares a negated synonym in every part (`Wall:Dichtungsbahn:ohne EPDM`).
-const toNegated = ({ excluded, synonyms, swallowed, unclear, texts }: PartsReading): Negated => ({ excluded: withSynonyms(excluded, synonyms, () => affirmedBy(texts)), swallowed, unclear });
+/**
+ * What any text affirms spares a negated synonym in every part
+ * (`Wall:Dichtungsbahn:ohne EPDM`). A name that negates a word it affirms
+ * (`EPDM ohne EPDM`) is unclear: which one holds is a guess.
+ */
+function toNegated({ excluded, synonyms, swallowed, unclear, texts }: PartsReading): Negated {
+  const words = new Set(texts.flatMap(tokens));
+  const self = excluded.some((w) => words.has(w));
+  return { excluded: withSynonyms(excluded, synonyms, () => affirmedBy(texts), self), swallowed, unclear: unclear || self };
+}
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
 export const negated = (name: string): Negated => toNegated(readAlone(name));
@@ -198,6 +221,7 @@ function readParts(name: string): PartsReading {
   // Parts joined by a dangling keyword affirm only as one text (`Holz ohne: Steel` affirms no steel),
   // and a carried part affirms nothing even when it carries on (`A ohne:B ohne:C` affirms no B).
   const joined = new Map<number, string>();
+  const tails = new Map<number, string>();
   const carried = new Set<number>();
   let unclear = clean.unclear || readings.some((r) => r.unclear);
   // Backwards, so `next` is the first part after j that counts (a stripped `#1234567` leaves `#`).
@@ -214,6 +238,8 @@ function readParts(name: string): PartsReading {
         for (const t of c.excluded) excluded.add(t);
         synonyms.push(...c.synonyms);
         joined.set(j, both);
+        // Carried itself, the part affirms only past its own keyword: `Putz ohne:Farbe, Bewehrung` affirms Bewehrung.
+        tails.set(j, `${r.tail} ${parts[next]}`);
         carried.add(next);
         // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
         unclear ||= c.unclear || (c.dangling && !readings[next].dangling);
@@ -223,7 +249,7 @@ function readParts(name: string): PartsReading {
   }
   const texts = [
     ...parts.filter((_, i) => !joined.has(i) && !carried.has(i)),
-    ...[...joined].filter(([from]) => !carried.has(from)).map(([, both]) => both),
+    ...[...joined].map(([from, both]) => (carried.has(from) ? (tails.get(from) ?? '') : both)),
   ];
   return { excluded: [...excluded], synonyms, swallowed: clean.swallowed, unclear, texts };
 }
@@ -234,72 +260,6 @@ export function tokens(text: string): string[] {
     .split(/[^a-z]+/)
     .filter((t) => t.length >= 3 && !GENERIC.has(t));
 }
-
-/** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */
-const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
-  // Dutch
-  staal: ['Stahl', 'Stahlprofil'],
-  prefab: ['Fertigteil', 'Betonfertigteil'],
-  prefabbeton: ['Betonfertigteil'],
-  isolatie: ['Daemmung', 'Waermedaemmung'],
-  gevel: ['Fassade'],
-  ihwg: ['Hochbaubeton'],
-  hout: ['Holz'],
-  // English
-  concrete: ['Beton', 'Hochbaubeton'],
-  'cast in situ': ['Ortbeton', 'Hochbaubeton'],
-  steel: ['Stahl', 'Stahlprofil'],
-  rebar: ['Armierungsstahl'],
-  insulation: ['Daemmung', 'Waermedaemmung'],
-  'rigid insulation': ['Polystyrol extrudiert', 'XPS', 'EPS'],
-  'semi-rigid insulation': ['Glaswolle', 'Steinwolle'],
-  'thermal barriers': ['Waermedaemmung'],
-  masonry: ['Mauerwerk'],
-  brick: ['Backstein', 'Mauerwerk'],
-  'concrete block': ['Zementstein', 'Betonstein'],
-  plasterboard: ['Gipskartonplatte'],
-  plywood: ['Sperrholzplatte'],
-  'dimensional lumber': ['Konstruktionsholz', 'Brettschichtholz'],
-  lumber: ['Konstruktionsholz'],
-  timber: ['Holz', 'Konstruktionsholz'],
-  wood: ['Holz'],
-  'wood flooring': ['Parkett'],
-  sheathing: ['Holzwerkstoff', 'Sperrholzplatte'],
-  epdm: ['Dichtungsbahn', 'EPDM'],
-  roofing: ['Dachdeckung', 'Dichtungsbahn'],
-  'ceramic tile': ['Keramikplatte', 'Steinzeugplatte'],
-  glass: ['Glas', 'Flachglas'],
-  aluminum: ['Aluminium', 'Aluminiumblech'],
-  grout: ['Moertel', 'Zementmoertel'],
-  // French
-  acier: ['Stahl'],
-  bois: ['Holz'],
-  verre: ['Glas'],
-  // German generic to KBOB specific
-  bewehrung: ['Armierungsstahl'],
-  'waermedaemmung druckfest': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
-  'waermedaemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
-  'waermedaemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
-  waermedaemmung: ['Glaswolle', 'Steinwolle', 'Polystyrol expandiert EPS'],
-  'daemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
-  'daemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
-  'isolierung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
-  ortbeton: ['Hochbaubeton'],
-  stahlbeton: ['Hochbaubeton'],
-  leichtbeton: ['Porenbetonstein', 'Leichtzementstein'],
-  trockenbau: ['Gipskartonplatte', 'Gipsfaserplatte'],
-  rigips: ['Gipskartonplatte'],
-  gipsplatte: ['Gipskartonplatte'],
-  naturstein: ['Natursteinplatte'],
-  edelstahl: ['Chromstahl', 'Chromnickelstahl'],
-  zink: ['Zinkblech', 'Titanzinkblech'],
-  aluminium: ['Aluminiumblech'],
-  vorfabriziert: ['Betonfertigteil'],
-  fertigbeton: ['Betonfertigteil'],
-  kies: ['Rundkies', 'Kies'],
-  bitumen: ['Dichtungsbahn bituminös'],
-  dachdeckung: ['Dichtungsbahn'],
-};
 
 function spaced(text: string): string {
   return text.replace(/[^a-z0-9]+/g, ' ').trim();
@@ -313,7 +273,7 @@ const WHOLE_WORD_MAX = 4;
 // inside compounds (`stahlbeton` in `Leichtstahlbeton`).
 const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .sort(([a], [b]) => b.length - a.length)
-  .map(([key, terms]) => [key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms.flatMap(tokens)] as const);
+  .map(([key, terms]) => ({ needle: key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms: terms.flatMap(tokens), implies: IMPLIES[key] ?? [] }));
 
 /** Padded text has a space at both ends, so the head's neighbours always exist. */
 const isLetter = (ch: string) => ch >= 'a' && ch <= 'z';
@@ -337,7 +297,7 @@ function headSynonyms(item: string, head: string): string[] {
   // A key must start inside the head word; a digit-glued `Putz200Concrete` ends it at `putz`.
   const headEnd = 1 + head.length;
   const out = new Set<string>();
-  for (const [needle, terms] of SYNONYM_KEYS) {
+  for (const { needle, terms } of SYNONYM_KEYS) {
     const k = from.indexOf(needle);
     if (k === -1 || k >= headEnd) continue;
     for (const t of terms) out.add(t);
@@ -346,19 +306,22 @@ function headSynonyms(item: string, head: string): string[] {
   return [...out];
 }
 
-/** Tokens of the German KBOB terms implied by a cleaned name (folded here). */
-export function synonymTokensFor(name: string): string[] {
+/** The synonym keys in a cleaned name (folded here). */
+function keysIn(name: string): (typeof SYNONYM_KEYS)[number][] {
   let text = padded(name);
-  const out = new Set<string>();
-  for (const [needle, terms] of SYNONYM_KEYS) {
-    if (!text.includes(needle)) continue;
-    for (const t of terms) out.add(t);
+  const found = [];
+  for (const key of SYNONYM_KEYS) {
+    if (!text.includes(key.needle)) continue;
+    found.push(key);
     // A matched key consumes its text, so the generic `rigid insulation`
     // inside `semi-rigid insulation` adds nothing of its own.
-    text = text.split(needle).join(' ');
+    text = text.split(key.needle).join(' ');
   }
-  return [...out];
+  return found;
 }
+
+/** Tokens of the German KBOB terms implied by a cleaned name (folded here). */
+export const synonymTokensFor = (name: string): string[] => [...new Set(keysIn(name).flatMap((k) => k.terms))];
 
 /**
  * KBOB code prefixes (main groups) plausible for an IFC entity type. Empty

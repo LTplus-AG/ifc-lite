@@ -218,6 +218,16 @@ function mostFrequent(counts: ReadonlyMap<string, number>): string | undefined {
   return best;
 }
 
+/** `work`, rejected as soon as `signal` aborts: a matcher that ignores the signal cannot hold a cancelled batch. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  return Promise.race([work, aborted]).finally(() => signal.removeEventListener('abort', stop));
+}
+
 /**
  * Match each distinct material name once, using the most frequent element
  * type among its shares as the hint, and auto-assign the best candidate when
@@ -261,7 +271,7 @@ export async function matchMaterials(
     }
   };
   const workers = Math.max(1, Math.min(Math.floor(concurrency) || 1, queries.length));
-  await Promise.all(Array.from({ length: workers }, worker));
+  await untilAborted(Promise.all(Array.from({ length: workers }, worker)), signal);
   // A cancelled batch never returns assignments, also when a matcher ignored
   // the signal or the abort landed after the last match resolved.
   signal.throwIfAborted();

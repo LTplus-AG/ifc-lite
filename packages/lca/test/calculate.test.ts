@@ -135,7 +135,9 @@ describe('calculate', () => {
 
   it('labels a material group by its key, whatever spelling came first (#13361 review)', () => {
     const share = (materialName: string | null, elementId: number): MaterialQuantity => ({ elementId, materialName, quantities: { m3: 1 } });
-    expect(calculate([share('  ', 1), share(null, 2)], ds, new Map()).byMaterial[0].materialName).toBeNull();
+    const unnamed = calculate([share('  ', 1), share(null, 2)], ds, new Map()).byMaterial;
+    expect(unnamed).toHaveLength(1);
+    expect(unnamed[0]).toMatchObject({ materialName: null, elementIds: [1, 2] });
     expect(calculate([share(' Beton ', 1)], ds, new Map()).byMaterial[0].materialName).toBe('Beton');
   });
 
@@ -244,6 +246,9 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
       const r = run([], [['Beton', concrete.code, kgFor(concrete, near)], ['Holz', timber.code, kgFor(timber, near)]]);
       expect(r.rows.map((row) => row.issue)).toEqual([undefined, 'overflow']);
       expect(finite(r.totals)).toBe(true);
+      // The accepted row stays in the total (CodeRabbit on cdf731dcaf).
+      expect(r.totals).toEqual(r.rows[0].impacts);
+      expect(r.totals.gwp.total).toBeGreaterThan(0);
     });
 
     it('a material total: a negative material keeps the grand total finite', () => {
@@ -252,13 +257,15 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
       const r = run([credit], [['Gutschrift', credit.code, kg], ['Beton', concrete.code, kg], ['Beton', concrete.code, kg]]);
       expect(r.rows.map((row) => row.issue)).toEqual([undefined, undefined, 'overflow']);
       expect(r.byMaterial.every((m) => finite(m.impacts))).toBe(true);
+      expect(r.byMaterial.find((m) => m.materialName === 'Beton')?.impacts).toEqual(r.rows[1].impacts);
+      expect(r.byMaterial.find((m) => m.materialName === 'Gutschrift')?.impacts).toEqual(r.rows[0].impacts);
     });
 
     it('a material quantity: tiny factors keep the impacts finite', () => {
       const tiny = { ...concrete, code: '01.906', impacts: scaledImpacts(concrete, 1e-10) };
       const r = run([tiny], [['Beton', tiny.code, near], ['Beton', tiny.code, near]]);
       expect(r.rows.map((row) => row.issue)).toEqual([undefined, 'overflow']);
-      expect(Number.isFinite(r.byMaterial[0].quantity?.value)).toBe(true);
+      expect(r.byMaterial[0].quantity).toEqual({ unit: 'kg', value: near });
     });
   });
 });

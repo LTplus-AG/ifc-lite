@@ -73,7 +73,7 @@ describe('lexicalMatch', () => {
   it('reads numbers with lengths in mm, units ignored (#13361 review)', () => {
     expect(numbers('Beton 25 cm')).toEqual([{ value: '25', mm: '250' }]);
     expect(numbers('Beton C25/30')).toEqual([{ value: '25' }, { value: '30' }]);
-    expect(numbers('EPS200')).toEqual(numbers('EPS 200'));
+    for (const eps of ['EPS200', 'EPS 200']) expect(numbers(eps), eps).toEqual([{ value: '200' }]);
     expect(numbers('Recyclingbeton 30 %')).toEqual([{ value: '30%' }]);
     // A grade is one group; a length after a slash, a word index or a repeat is not part of it.
     expect(valueGroups('Beton C25/E30')).toEqual(['25/e30']);
@@ -399,6 +399,30 @@ describe('matchMaterials', () => {
     }
   });
 
+  it('keeps what a carried part affirms past its own keyword (Neon r7 on #13361)', async () => {
+    // Single carries, and chained ones: `Putz ohne:Farbe, Bewehrung` still affirms Bewehrung.
+    for (const name of ['Beton ohne:Putz, Bewehrung', 'Beton mit Bewehrung ohne:Putz', 'Beton ohne:Putz ohne:Farbe, Bewehrung', 'Beton ohne:Putz ohne:Farbe; mit Bewehrung', 'Beton ohne:Putz ohne:Farbe - Bewehrung', 'Beton ohne:Putz ohne:Farbe (mit Bewehrung)', 'Wall:Beton:ohne:Putz ohne:Farbe, Bewehrung']) {
+      expect(await assignedTo(name), name).toBeUndefined();
+    }
+    expect(await assignedTo('Beton ohne:Putz ohne:Bewehrung')).toEqual({ code: '01.002' });
+    // An affirmed Dichtungsbahn spares the synonym a negated EPDM implies.
+    for (const name of ['Dichtungsbahn ohne:EPDM', 'Beton ohne:Putz ohne:EPDM, Dichtungsbahn']) expect(nameNegations(name).excluded, name).not.toContain('dichtungsbahn');
+  });
+
+  it('reads rebar in Stahlbeton, and spares a synonym in a compound but not the word itself (Neon r7 on #13361)', async () => {
+    expect(await assignedTo('Stahlbeton')).toBeUndefined();
+    expect((await run('Stahlbeton')).matches[0].candidates.map((c) => c.code)).toEqual(['01.002']);
+    expect(nameNegations('Kunststoffdichtungsbahn ohne EPDM').excluded).not.toContain('dichtungsbahn');
+    const compound = { ...material(ds, '10.001'), code: '09.901', name: { de: 'Kunststoffdichtungsbahn', fr: 'Kunststoffdichtungsbahn' } };
+    expect(lexicalMatch({ name: 'Kunststoffdichtungsbahn ohne EPDM' }, { ...ds, materials: [...ds.materials, compound] }, 20).map((c) => c.code)).toContain('09.901');
+    // A name that negates a word it affirms spares nothing and never assigns.
+    for (const [name, word] of [['EPDM ohne EPDM', 'dichtungsbahn'], ['Stainless steel without steel', 'stahl'], ['Beton ohne Beton', 'beton'], ['Stahl ohne Stahl', 'stahl']]) {
+      const n = nameNegations(name);
+      expect(n.excluded, name).toContain(word);
+      expect(n.unclear, name).toBe(true);
+    }
+  });
+
   it('pins the lack and glue boundaries (Neon r6 on #13361)', async () => {
     // A lack that is a key with alternatives, or a several-word spelling only half affirmed, does not block.
     expect(await lackRun('Mauerwerk (ohne Waermedaemmung)', 'Mauerwerk Glaswolle')).toEqual({ code: '02.905' });
@@ -578,7 +602,9 @@ describe('matchMaterials', () => {
     expect(ruled.assignments.size).toBe(0);
     // A code the edition does not have is never offered.
     const invented: Matcher = { match: () => Promise.resolve([{ code: '10.999', score: 1 }]) };
-    expect((await matchMaterials([{ elementId: 1, materialName: 'Polystyrol', quantities: { kg: 1 } }], ds, { matcher: invented })).assignments.size).toBe(0);
+    const unknown = await matchMaterials([{ elementId: 1, materialName: 'Polystyrol', quantities: { kg: 1 } }], ds, { matcher: invented });
+    expect(unknown.matches[0].candidates).toEqual([]);
+    expect(unknown.assignments.size).toBe(0);
     // `Werk` (as in `ab Werk`) names no material, so `Mauerwerk` does not reach precast concrete.
     expect((await matched('Mauerwerk')).listed).not.toContain('01.041');
   });
@@ -671,5 +697,11 @@ describe('matchMaterials', () => {
     const cancelled = new AbortController();
     cancelled.abort(new Error('user cancelled'));
     await expect(matchMaterials(many, ds, { signal: cancelled.signal })).rejects.toThrow('user cancelled');
+
+    // Nor can one that never settles hold a cancelled batch (CodeRabbit on cdf731dcaf).
+    const stuck = new AbortController();
+    const pending = matchMaterials(many, ds, { matcher: { match: () => new Promise(() => {}) }, signal: stuck.signal });
+    stuck.abort(new Error('cancelled while stuck'));
+    await expect(pending).rejects.toThrow('cancelled while stuck');
   });
 });

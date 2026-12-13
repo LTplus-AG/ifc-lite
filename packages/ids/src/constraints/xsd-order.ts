@@ -109,9 +109,10 @@ interface Instant {
   seconds: number;
   fraction: string;
   zoned: boolean;
-  /** The year as written, which orders an inexact instant. */
+  /** The year as written, and the seconds since it began: these order an inexact instant. */
   year: string;
-  /** A year past 8 digits: `seconds` stand in for a time within that year only. */
+  within: number;
+  /** A year past 8 digits, whose seconds since 1970 would pass 2^53: `seconds` is not set. */
   inexact: boolean;
 }
 
@@ -137,20 +138,26 @@ function toInstant(text: string, base: XsdDateTimeBase): Instant | undefined {
   const m = DATE_TIME_PARTS.exec(base === 'xs:time' ? TIME_REFERENCE_DATE + text : text);
   if (!m) return undefined;
   const [, y, mo, d, h = '0', mi = '0', s = '0', frac = '', tz] = m;
-  // Past 8 digits a year's seconds would pass 2^53: its last four digits, which keep its leap
-  // years, stand in for it, so the seconds order it only against a date in the same year.
   const inexact = y.length - (y[0] === '-' ? 1 : 0) > 8;
-  // A BCE year keeps its number, so its leap years are the ones the validator reads; XSD 1.0 has
-  // no year zero, so its 366 days are taken out and -0001-12-31 is the day before 0001-01-01.
-  const year = inexact ? Number(y.slice(-4)) : Number(y);
-  let seconds =
-    (daysFromCivil(year, Number(mo), Number(d)) + (year < 0 ? 366 : 0)) * 86400 +
-    Number(h) * 3600 + Number(mi) * 60 + Number(s);
+  let clock = Number(h) * 3600 + Number(mi) * 60 + Number(s);
   if (tz !== undefined && tz !== 'Z') {
     const offset = (Number(tz.slice(1, 3)) * 60 + Number(tz.slice(4, 6))) * 60;
-    seconds -= tz[0] === '+' ? offset : -offset;
+    clock -= tz[0] === '+' ? offset : -offset;
   }
-  return { seconds, fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined, year: y, inexact };
+  // The last four digits of a year keep its leap years, as the validator reads them.
+  const proxy = Number(y.slice(-4));
+  const within = (daysFromCivil(proxy, Number(mo), Number(d)) - daysFromCivil(proxy, 1, 1)) * 86400 + clock;
+  // A BCE year keeps its number, so its leap years are the ones the validator reads; XSD 1.0 has
+  // no year zero, so its 366 days are taken out and -0001-12-31 is the day before 0001-01-01.
+  const year = Number(y);
+  const seconds = inexact ? NaN : (daysFromCivil(year, Number(mo), Number(d)) + (year < 0 ? 366 : 0)) * 86400 + clock;
+  return { seconds, fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined, year: y, within, inexact };
+}
+
+/** Seconds in a year, by the leap rule on its last four digits. */
+function yearSeconds(year: string): number {
+  const proxy = Number(year.slice(-4));
+  return (daysFromCivil(proxy + 1, 1, 1) - daysFromCivil(proxy, 1, 1)) * 86400;
 }
 
 function sign(n: number): -1 | 0 | 1 {
@@ -169,20 +176,24 @@ function compareAt(aSeconds: number, aFraction: string, bSeconds: number, bFract
 const ZONE_SPAN = 14 * 3600;
 
 function compareInstants(a: Instant, b: Instant): -1 | 0 | 1 | undefined {
-  if (a.inexact || b.inexact) {
-    // Years more than one apart are ordered whatever the month, day and zone; within one year
-    // the seconds order them, and adjacent years are left unordered.
-    const gap = BigInt(a.year) - BigInt(b.year);
-    if (gap !== 0n) return gap > 1n ? 1 : gap < -1n ? -1 : undefined;
-  }
-  if (a.zoned === b.zoned) return compareAt(a.seconds, a.fraction, b.seconds, b.fraction);
+  if (!a.inexact && !b.inexact) return compareTimes(a, a.seconds, b, b.seconds);
+  // Years more than one apart are ordered whatever the month, day and zone. Within one year, or
+  // across the turn of adjacent ones, the seconds since the earlier year began order them.
+  const gap = BigInt(a.year) - BigInt(b.year);
+  if (gap > 1n || gap < -1n) return gap > 0n ? 1 : -1;
+  const shift = gap === 1n ? yearSeconds(b.year) : gap === -1n ? -yearSeconds(a.year) : 0;
+  return compareTimes(a, a.within + shift, b, b.within);
+}
+
+function compareTimes(a: Instant, aSeconds: number, b: Instant, bSeconds: number): -1 | 0 | 1 | undefined {
+  if (a.zoned === b.zoned) return compareAt(aSeconds, a.fraction, bSeconds, b.fraction);
   // One side has no zone, so it stands for every instant within ±14:00 of
   // its clock reading; the order is decided only if it holds for all of them.
-  const [zoned, local, flip] = a.zoned ? [a, b, 1] : [b, a, -1];
-  if (compareAt(zoned.seconds, zoned.fraction, local.seconds - ZONE_SPAN, local.fraction) < 0) {
+  const [zoned, zonedSeconds, local, localSeconds, flip] = a.zoned ? [a, aSeconds, b, bSeconds, 1] : [b, bSeconds, a, aSeconds, -1];
+  if (compareAt(zonedSeconds, zoned.fraction, localSeconds - ZONE_SPAN, local.fraction) < 0) {
     return flip === 1 ? -1 : 1;
   }
-  if (compareAt(zoned.seconds, zoned.fraction, local.seconds + ZONE_SPAN, local.fraction) > 0) {
+  if (compareAt(zonedSeconds, zoned.fraction, localSeconds + ZONE_SPAN, local.fraction) > 0) {
     return flip === 1 ? 1 : -1;
   }
   return undefined;

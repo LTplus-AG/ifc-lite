@@ -142,6 +142,8 @@ export interface ImportSpec {
   ifcVersions: IFCVersion[];
   applicability: ImportFacet[];
   requirements: ImportFacet[];
+  /** Requirements the source asked for, counting any the planner already dropped; default `requirements.length`. */
+  asked?: number;
 }
 
 export interface ImportPlan {
@@ -257,7 +259,7 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
         if (why) refused.push({ ref: f.ref ?? s.ref, message: `left out: ${why}` });
         return !why;
       });
-      if (requirements.length === 0 && s.requirements.length > 0) {
+      if (requirements.length === 0 && (s.asked ?? s.requirements.length) > 0) {
         notes.push(...refused, { ref: s.ref, message: 'left out: none of its requirements could be written' });
         continue;
       }

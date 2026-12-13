@@ -343,6 +343,13 @@ describe('#13369 — signed and extended years order like any other', () => {
     // Within one such year the rest of the date orders it.
     const year = range('xs:date', '100000000-01-01', '100000000-06-30');
     expect(['100000000-01-01', '100000000-06-30', '100000000-07-01', '100000001-01-01'].map((v) => matchConstraint(year, v))).toEqual([true, true, false, false]);
+    // Across adjacent such years, the dates order by how far apart they are.
+    const min = boundsOf('xs:dateTime', '<xs:minInclusive value="100000000-01-01T00:00:00Z"/>');
+    expect(['100000001-06-01T00:00:00Z', '99999999-06-01T00:00:00Z', '99999999-12-31T23:59:59Z'].map((v) => matchConstraint(min, v))).toEqual([true, false, false]);
+    // A zone-less date within 14 hours of the year's turn stays unordered.
+    expect(matchConstraint(min, '99999999-12-31T20:00:00')).toBe(false);
+    expect(matchConstraint(boundsOf('xs:dateTime', '<xs:maxExclusive value="100000000-01-01T00:00:00Z"/>'), '99999999-12-31T20:00:00')).toBe(false);
+    expect(matchConstraint(boundsOf('xs:date', '<xs:maxExclusive value="100000000-01-01"/>'), '99999999-06-30')).toBe(true);
     const { issues } = await auditIDSDocument(idsWith('xs:date', '<xs:minInclusive value="100000000-01-01"/><xs:maxInclusive value="2025-01-01"/>'));
     expect(issues.map((i) => i.code)).toContain('E_RESTRICTION_RANGE');
   });

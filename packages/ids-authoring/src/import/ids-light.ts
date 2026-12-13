@@ -98,14 +98,12 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const base = typedBoolean && !kept ? undefined : read;
   const parts: ConstraintDraft[] = [];
   // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
-  const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).toLowerCase()] ?? v) : v));
-  const notBoolean = typedBoolean ? (words?.filter((v) => v !== 'true' && v !== 'false') ?? []) : [];
+  const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).trim().toLowerCase()] ?? v) : v));
   const prohibited = r.presence === 'prohibited';
-  if (notBoolean.length > 0 && !prohibited) notes.push({ ref, message: `${notBoolean.map((v) => `"${v}"`).join(', ')} ${notBoolean.length === 1 ? 'is' : 'are'} not a boolean; allowed_values dropped` });
-  // A literal its base cannot hold would make an IDS no value passes; it is dropped on its own.
+  // A literal its base cannot hold (`maybe` under a boolean) would make an IDS no value passes.
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
-  if (notBoolean.length === 0 || prohibited) for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
+  for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
   // Dropping a bad literal from a prohibited facet narrows what it prohibits, and dropping every literal
   // of a written datatype changes what the requirement asks: the bad value is kept, so the import
   // leaves the requirement out.
@@ -227,7 +225,9 @@ function ruleSpec(rule: IdsLightRule, ref: string, versions: IFCVersion[], notes
       if (facet) requirements.push(facet);
     });
   }
-  return { ref, name: rule.name || rule.entity, ifcVersions: versions, applicability, requirements };
+  const asked = [rule.requiredPartOf, rule.requiredClassifications, rule.requiredMaterials, rule.attributes, rule.properties, rule.quantities]
+    .reduce((n, list) => n + (list?.length ?? 0), 0);
+  return { ref, name: rule.name || rule.entity, ifcVersions: versions, applicability, requirements, asked };
 }
 
 const isAllowedValues = (node: unknown): boolean => isPair(node) && isScalar(node.key) && node.key.value === 'allowed_values';

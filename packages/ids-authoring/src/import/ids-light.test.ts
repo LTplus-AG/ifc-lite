@@ -332,7 +332,8 @@ describe('importIdsLight', () => {
     expect(lit).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
     // No datatype: quoted text stays text; only a YAML boolean becomes its word.
     expect(codes).toMatchObject({ value: { type: 'enumeration', values: ['0', '1', 'TRUE', 'true'] } });
-    expect(bad).not.toHaveProperty('value');
+    // A value that is not a boolean is dropped, as any literal its base cannot hold.
+    expect(bad).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
     expect(eBKP).toMatchObject({ value: { type: 'simpleValue', value: '021' } });
     expect(code).toMatchObject({ value: { type: 'enumeration', values: ['007', '010', '1.50'] } });
     // No datatype: no data type demanded.
@@ -341,7 +342,8 @@ describe('importIdsLight', () => {
     expect(exit).not.toHaveProperty('value');
     expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([
       { ref: 'ids.rules[0].properties[2]', message: 'a boolean allows any of its values; allowed_values dropped' },
-      { ref: 'ids.rules[0].properties[9]', message: '"maybe", "yes" are not a boolean; allowed_values dropped' },
+      { ref: 'ids.rules[0].properties[9]', message: '"maybe" is not a valid xs:boolean literal; dropped' },
+      { ref: 'ids.rules[0].properties[9]', message: '"yes" is not a valid xs:boolean literal; dropped' },
     ]);
   });
 
@@ -441,10 +443,11 @@ describe('importIdsLight', () => {
   it('keeps a boolean attribute\'s values, since an attribute keeps no data type (#13369)', () => {
     const { state, notes } = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      attributes:\n        - name: Name\n          datatype: boolean\n          allowed_values: [true, false]\n        - name: Tag\n          datatype: boolean\n          allowed_values: [1]\n        - name: LongName\n          datatype: boolean\n          allowed_values: [yes]\n        - name: Description\n          datatype: boolean\n          allowed_values: [true]\n          pattern: t.*\n      properties:\n        - name: Pset_X.Flag\n          datatype: boolean\n          presence: prohibited\n          allowed_values: [true, false]\n');
     expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([
-      { ref: 'ids.rules[0].attributes[2]', message: '"yes" is not a boolean; allowed_values dropped' },
       { ref: 'ids.rules[0].properties[0]', message: 'a prohibited property has no datatype; dropped' },
+      // No value is left of a written datatype: the attribute is left out.
+      { ref: 'ids.rules[0].attributes[2]', message: 'left out: "yes" is not a valid xs:boolean literal' },
     ]);
-    const [both, one, bad, patterned, prohibited] = state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    const [both, one, patterned, prohibited] = state.doc.ids.specifications[0].requirements.map((r) => r.facet);
     // No base: the pattern sits beside the value, as XSD allows for text.
     expect(patterned).toMatchObject({ value: { type: 'enumeration', values: ['true'], and: [{ type: 'pattern', pattern: 't.*' }] } });
     // A prohibited property keeps no data type either, so both values still restrict it.
@@ -454,7 +457,6 @@ describe('importIdsLight', () => {
     expect(both).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
     expect(both).not.toMatchObject({ value: { base: 'xs:boolean' } });
     expect(one).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
-    expect(bad).not.toHaveProperty('value');
   });
 
   it('refuses an empty value, type, system or pattern, which would match any or none (#13369)', () => {
@@ -595,6 +597,34 @@ describe('buildImport', () => {
     expect(area).not.toHaveProperty('value');
   });
 
+  it('treats a value that is not a boolean like any other bad literal (#13369)', () => {
+    const out = importIdsLight(`ids:
+  title: T
+  ifcVersion: IFC4
+  rules:
+    - entity: IfcWall
+      properties:
+        - name: Pset_WallCommon.IsExternal
+          datatype: boolean
+          allowed_values: [maybe]
+        - name: Pset_WallCommon.LoadBearing
+          datatype: boolean
+          allowed_values: [TRUE, maybe]
+        - name: Pset_WallCommon.Combustible
+          datatype: boolean
+`, { newId: counterIds(0xe2) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes).toEqual([
+      { ref: 'ids.rules[0].properties[1]', message: '"maybe" is not a valid xs:boolean literal; dropped' },
+      { ref: 'ids.rules[0].properties[0]', message: 'left out: "maybe" is not a valid xs:boolean literal' },
+    ]);
+    const facets = out.state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    expect(facets).toMatchObject([
+      { baseName: { value: 'LoadBearing' }, value: { type: 'simpleValue', value: 'true' } },
+      { baseName: { value: 'Combustible' } },
+    ]);
+  });
+
   it('leaves out a specification with no requirement left (#13369)', () => {
     const out = importIdsLight(`ids:
   title: T
@@ -604,13 +634,20 @@ describe('buildImport', () => {
       properties:
         - name: Pset_WallCommon.Reference
           pattern: "a{2,1}"
+    - entity: IfcDoor
+      properties:
+        - name: FireRating
     - entity: IfcSlab
       attributes:
         - name: Name
 `, { newId: counterIds(0xe0) });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
     expect(out.state.doc.ids.specifications.map((s) => s.name)).toEqual(['IfcSlab']);
-    expect(out.notes.at(-1)).toEqual({ ref: 'ids.rules[0]', message: 'left out: none of its requirements could be written' });
+    // A requirement the planner already dropped counts too: `FireRating` names no property set.
+    expect(out.notes.filter((n) => n.message.startsWith('left out: none'))).toEqual([
+      { ref: 'ids.rules[0]', message: 'left out: none of its requirements could be written' },
+      { ref: 'ids.rules[1]', message: 'left out: none of its requirements could be written' },
+    ]);
   });
 
   it('leaves out a requirement whose value cannot be written, and a specification whose applicability cannot (#13369)', () => {

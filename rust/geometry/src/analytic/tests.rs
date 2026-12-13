@@ -6,6 +6,73 @@ use super::*;
 use ifc_lite_core::EntityDecoder;
 
 #[test]
+fn analytic_extrusion_preserves_unequal_profile_axes_and_depth_13373() {
+    let data = "#1=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,6.,4.);
+                #2=IFCDIRECTION((0.,0.,3.));
+                #3=IFCEXTRUDEDAREASOLID(#1,$,#2,7.);";
+    let mut decoder = EntityDecoder::new(data);
+    let solid = decoder.decode_by_id(3).unwrap();
+    let extrusion = extract_analytic_extrusion(&solid, &mut decoder);
+    assert_eq!(extrusion.status, AnalyticStatus::Complete);
+    assert_eq!(extrusion.depth, Some(7.0));
+    assert_eq!(
+        extrusion.profile.unwrap().loops[0].segments[0],
+        AnalyticCurveSegment::Line {
+            start: [-3.0, -2.0, 0.0],
+            end: [3.0, -2.0, 0.0],
+        }
+    );
+}
+
+#[test]
+fn unsupported_analytic_inputs_keep_their_source_fields_13373() {
+    // Public readers can receive the wrong record type. Report it without
+    // losing the source fields that were available before validation.
+    let data = "#1=IFCAXIS2PLACEMENT3D(#4,#5,#6);
+                #2=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#7);";
+    let mut decoder = EntityDecoder::new(data);
+    let placement = decoder.decode_by_id(1).unwrap();
+    let extrusion = extract_analytic_extrusion(&placement, &mut decoder);
+    assert!(matches!(extrusion.status, AnalyticStatus::Unsupported(_)));
+    assert_eq!(extrusion.swept_area_id, Some(4));
+    assert_eq!(extrusion.position_id, Some(5));
+    assert_eq!(extrusion.extruded_direction_id, Some(6));
+
+    let segment = decoder.decode_by_id(2).unwrap();
+    let profile = extract_analytic_profile(&segment, &mut decoder);
+    assert!(matches!(profile.status, AnalyticStatus::Unsupported(_)));
+    assert_eq!(profile.profile_type.as_deref(), Some("CONTINUOUS"));
+}
+
+#[test]
+fn analytic_curves_reject_broken_members_and_distinguish_absent_segments_13373() {
+    let data = "#1=IFCCARTESIANPOINT((1.,2.));
+                #2=IFCCARTESIANPOINT((4.,6.));
+                #3=IFCPOLYLINE((#1,$,#2));
+                #4=IFCCARTESIANPOINTLIST2D(((1.,2.),(4.,6.)));
+                #5=IFCINDEXEDPOLYCURVE(#4,$,.F.);
+                #6=IFCINDEXEDPOLYCURVE(#4,42,.F.);
+                #7=IFCINDEXEDPOLYCURVE(#1,$,.F.);
+                #8=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#5);
+                #9=IFCCOMPOSITECURVE((#8,$),.F.);";
+    let mut decoder = EntityDecoder::new(data);
+    let mut extract = |id| {
+        let entity = decoder.decode_by_id(id).unwrap();
+        curve::CurveWalk::default().extract(&entity, &mut decoder)
+    };
+    assert_eq!(
+        extract(5).unwrap().unwrap(),
+        [AnalyticCurveSegment::Line {
+            start: [1.0, 2.0, 0.0],
+            end: [4.0, 6.0, 0.0],
+        }]
+    );
+    for id in [3, 6, 7, 9] {
+        assert!(extract(id).is_err(), "accepted malformed curve #{id}");
+    }
+}
+
+#[test]
 fn malformed_line_has_no_analytic_directrix_6402() {
     let data = "#1=IFCCARTESIANPOINT((5.,6.,7.));\n#2=IFCDIRECTION((1.,0.,0.));\n#3=IFCVECTOR(#2,$);\n#4=IFCLINE(#1,#3);\n#5=IFCTRIMMEDCURVE(#4,(IFCPARAMETERVALUE(2.)),(IFCPARAMETERVALUE(4.)),.T.,.PARAMETER.);\n#6=IFCSWEPTDISKSOLID(#5,0.1,$,$,$);";
     let mut decoder = EntityDecoder::new(data);

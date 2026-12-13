@@ -5,12 +5,42 @@
 use crate::math::tol;
 use super::AnalyticCurveSegment as Segment;
 use crate::{Point3, Result, Vector3};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use std::f64::consts::TAU;
 
 pub(super) use crate::curve_source::{
     circle_basis, invalid, line_basis, point_from_ref, point_values, resolve,
 };
+
+pub(super) fn indexed_coordinates(points: &DecodedEntity) -> Result<&[AttributeValue]> {
+    match points.ifc_type {
+        IfcType::IfcCartesianPointList2D => {
+            points.list_at(slot::IfcCartesianPointList2D::COORD_LIST)
+        }
+        IfcType::IfcCartesianPointList3D => {
+            points.list_at(slot::IfcCartesianPointList3D::COORD_LIST)
+        }
+        // A malformed reference can target another record. Preserve the original
+        // shape check without asserting that it owns either point-list slot.
+        _ => points.get_list(slot::IfcCartesianPointList2D::COORD_LIST.index()),
+    }
+    .ok_or_else(|| invalid("IndexedPolyCurve missing CoordList"))
+}
+
+pub(super) fn composite_segments(
+    curve: &DecodedEntity,
+    max_visits: usize,
+) -> Result<&[AttributeValue]> {
+    // Count all members and let the walk reject invalid references in order.
+    let refs = curve
+        .attr(slot::IfcCompositeCurve::SEGMENTS)
+        .and_then(AttributeValue::as_list)
+        .ok_or_else(|| invalid("CompositeCurve missing Segments"))?;
+    if refs.len() > max_visits {
+        return Err(invalid("CompositeCurve exceeds work bound"));
+    }
+    Ok(refs)
+}
 
 pub(super) fn line(
     line: &DecodedEntity,
@@ -99,7 +129,7 @@ pub(super) fn parent_piece_spans(
     match parent.ifc_type {
         IfcType::IfcPolyline => Ok(Some(vec![1.0; pieces.len()])),
         IfcType::IfcTrimmedCurve if pieces.len() == 1 => {
-            let basis = resolve(parent.get(0), decoder)?;
+            let basis = resolve(parent.attr(slot::IfcTrimmedCurve::BASIS_CURVE), decoder)?;
             match (&pieces[0], &basis.ifc_type) {
                 (Segment::Line { start, end }, IfcType::IfcLine) => {
                     let (_, vector) = line_basis(&basis, decoder)?;

@@ -27,10 +27,6 @@
 2 rust/geometry/src/alignment_sampling.rs
 8 rust/geometry/src/alignment_sampling_curve.rs
 1 rust/geometry/src/alignment_sampling_placement.rs
-10 rust/geometry/src/analytic/curve.rs
-7 rust/geometry/src/analytic/extrusion.rs
-1 rust/geometry/src/analytic/helpers.rs
-7 rust/geometry/src/analytic/profile.rs
 12 rust/geometry/src/curve_segment.rs
 19 rust/geometry/src/curve_source.rs
 7 rust/geometry/src/gradient.rs

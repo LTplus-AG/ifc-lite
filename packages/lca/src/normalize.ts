@@ -22,8 +22,13 @@ export function fold(text: string): string {
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 
-/** Words that name no material (`ab Werk`, articles): matching on them would pair unrelated entries. */
+/**
+ * Words that name no material (`ab Werk`, articles, units): matching on them
+ * would pair unrelated entries. The two-letter ones only matter to the short
+ * negated word check in `read`, since tokens are 3+ letters.
+ */
 const GENERIC = new Set([
+  'la', 'le', 'de', 'du', 'un', 'en', 'cm', 'mm', 'dm',
   'material', 'materials', 'materiau', 'materiaux', 'werk', 'und', 'mit', 'fuer', 'pour', 'avec',
   'the', 'any', 'les', 'une', 'des', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'aucun', 'aucune', 'jede', 'jeder', 'jedes',
 ]);
@@ -83,9 +88,6 @@ interface Reading extends Negated {
   opener: string;
 }
 
-/** Two-letter words that can stand before a negated material without being one: articles and units. */
-const FILLER = new Set(['la', 'le', 'de', 'du', 'un', 'en', 'cm', 'mm', 'dm']);
-
 function read(text: string): Reading {
   const folded = fold(text);
   const excluded = new Set<string>();
@@ -113,8 +115,8 @@ function read(text: string): Reading {
       swallowed.push(...rest);
       // `ohne PU Schaum`: the negated word is too short to be the head.
       const first = /[a-z]+/.exec(parts[i + 1])?.[0];
-      const shortFirst = first !== head && first?.length === 2 && !FILLER.has(first);
-      if (rest.length > 0 || shortFirst || !sureBreak(parts[i], parts[1])) unclear = true;
+      const shortFirst = first !== head && first?.length === 2 && !GENERIC.has(first);
+      if (rest.length > 0 || shortFirst || !sureBreak(parts[i], opener)) unclear = true;
       if (sansless) continue;
       for (const t of [head, ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
     }
@@ -146,21 +148,21 @@ export function nameNegations(name: string): Negated {
   const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   let unclear = clean.unclear || readings.some((r) => r.unclear);
-  // nextWorded[j]: the first part after j with words, or parts.length.
-  const nextWorded = new Array<number>(parts.length);
+  // Backwards, so `next` is the first part after j with words. Each keyword
+  // is carried into a part once: `ohne:ohne:ohne:Putz` reads `ohne Putz` once.
+  const carried = new Set<string>();
   for (let j = parts.length - 1, next = parts.length; j >= 0; j--) {
-    nextWorded[j] = next;
-    if (tokens(parts[j]).length > 0) next = j;
-  }
-  for (let j = 0; j < parts.length; j++) {
-    const next = nextWorded[j];
-    if (!readings[j].open || next === parts.length) continue;
-    if (kept === -1 || kept === next) unclear = true;
-    else if (readings[j].dangling) {
-      const carried = read(`${readings[j].opener} ${parts[next]}`);
-      for (const t of carried.excluded) excluded.add(t);
-      if (carried.unclear) unclear = true;
+    const r = readings[j];
+    if (r.open && next < parts.length) {
+      if (kept === -1 || kept === next) unclear = true;
+      else if (r.dangling && !carried.has(`${r.opener} ${next}`)) {
+        carried.add(`${r.opener} ${next}`);
+        const c = read(`${r.opener} ${parts[next]}`);
+        for (const t of c.excluded) excluded.add(t);
+        if (c.unclear) unclear = true;
+      }
     }
+    if (tokens(parts[j]).length > 0) next = j;
   }
   return { excluded: [...excluded], swallowed: clean.swallowed, unclear };
 }

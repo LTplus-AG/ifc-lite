@@ -33,30 +33,33 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   });
 
   it('throws on a document that is not the expected capabilities', () => {
-    const inner = '<Contents>' + wmtsLayer('a') + '</Contents>';
+    // Each root check on its own: the body is valid, so only the root's name or namespace is wrong (Astra review at f62960ed48).
+    const contents = `<Contents xmlns="http://www.opengis.net/wmts/1.0">${wmtsLayer('a')}</Contents>`;
     const ows = 'xmlns:ows="http://www.opengis.net/ows/1.1"';
-    expect(() => capabilitiesLayers(`<Other xmlns="urn:example" ${ows}>${inner}</Other>`, 'WMTS')).toThrow(/^not WMTS capabilities: the root is <Other>/);
+    expect(() => capabilitiesLayers(`<Other xmlns="http://www.opengis.net/wmts/1.0" ${ows}>${contents}</Other>`, 'WMTS')).toThrow(/^not WMTS capabilities: the root is <Other>/);
     // The right name in the wrong namespace, or none.
-    expect(() => capabilitiesLayers(`<Capabilities xmlns="urn:example" ${ows}>${inner}</Capabilities>`, 'WMTS')).toThrow(/^not WMTS capabilities/);
-    expect(() => capabilitiesLayers('<WMS_Capabilities><Capability><Layer><Name>a</Name></Layer></Capability></WMS_Capabilities>', 'WMS')).toThrow(/^not WMS capabilities/);
+    expect(() => capabilitiesLayers(`<Capabilities xmlns="urn:example" ${ows}>${contents}</Capabilities>`, 'WMTS')).toThrow(/^not WMTS capabilities: the root is <Capabilities>/);
+    const capability = '<Capability xmlns="http://www.opengis.net/wms"><Layer><Name>a</Name></Layer></Capability>';
+    expect(() => capabilitiesLayers(`<WMS_Capabilities>${capability}</WMS_Capabilities>`, 'WMS')).toThrow(/^not WMS capabilities: the root is <WMS_Capabilities>/);
     expect(() => capabilitiesLayers('<WMS_Capabilities xmlns="http://www.opengis.net/wms"><Service/></WMS_Capabilities>', 'WMS')).toThrow(/^not WMS capabilities: no <Capability>/);
   });
 
   it('gives a WMTS layer its tile URL with the default time, and the CRS of its tile matrix sets', () => {
-    const tile = (t: string) => `<ResourceURL format="image/png" resourceType="tile" template="${t}"/>`;
+    const tile = (t: string, format = 'image/png') => `<ResourceURL format="${format}" resourceType="tile" template="${t}"/>`;
     const links = '<TileMatrixSetLink><TileMatrixSet>2056_26</TileMatrixSet></TileMatrixSetLink><TileMatrixSetLink><TileMatrixSet>3857_18</TileMatrixSet></TileMatrixSetLink>';
     const inner = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Default>current</Default></Dimension>' + links
       + tile('https://t/1.0.0/a/default/{Time}/2056/{TileMatrix}/{TileCol}/{TileRow}.png')
       + '<ResourceURL format="image/png" resourceType="tile"/><ResourceURL format="application/xml" resourceType="FeatureInfo" template="https://t/info"/>';
     // No Time default: the template keeps its placeholder.
-    const bare = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Value>current</Value></Dimension>' + links + tile('https://t/b/{Time}.png');
+    const bare = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Value>current</Value></Dimension>' + links + tile('https://t/b/{Time}.png', 'image/jpeg');
     const sets = '<TileMatrixSet><ows:Identifier>2056_26</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG:2056</ows:SupportedCRS></TileMatrixSet>'
       + '<TileMatrixSet><ows:Identifier>3857_18</ows:Identifier><ows:SupportedCRS>http://www.opengis.net/def/crs/EPSG/0/3857</ows:SupportedCRS></TileMatrixSet>';
     const layers = capabilitiesLayers(wmts(wmtsLayer('a', inner) + wmtsLayer('b', bare) + sets), 'WMTS');
     const a = layers.get('a')!;
-    expect([...a.tileTemplates]).toEqual(['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png']);
+    // Each template keeps the format its ResourceURL names (Astra review of #13359 at f62960ed48).
+    expect([...a.tileTemplates]).toEqual([['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png', 'image/png']]);
     expect([...a.tileMatrixSets].map(([t, c]) => [t, [...c]])).toEqual([['2056_26', ['EPSG:2056']], ['3857_18', ['EPSG:3857']]]);
-    expect([...layers.get('b')!.tileTemplates]).toEqual(['https://t/b/{Time}.png']);
+    expect([...layers.get('b')!.tileTemplates]).toEqual([['https://t/b/{Time}.png', 'image/jpeg']]);
   });
 
   it('does not read a WMTS layer nested in another as served', () => {

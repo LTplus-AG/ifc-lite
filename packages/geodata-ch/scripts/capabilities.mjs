@@ -46,7 +46,10 @@ export function capabilitiesLayers(xml, type) {
       layers.set(id, {
         formats: new Set(texts(el, ns, 'Format')),
         tileMatrixSets: new Map(sets.map((t) => [t, new Set(setCrs.get(t) ?? [])])),
-        tileTemplates: new Set(tiles.map((r) => (timeDefault ? r.getAttribute('template').replace('{Time}', timeDefault) : r.getAttribute('template')))),
+        tileTemplates: new Map(tiles.map((r) => {
+          const template = r.getAttribute('template');
+          return [timeDefault ? template.replace('{Time}', timeDefault) : template, r.getAttribute('format')];
+        })),
         crs,
       });
     }

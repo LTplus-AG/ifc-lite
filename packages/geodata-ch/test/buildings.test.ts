@@ -99,14 +99,17 @@ describe('attribution and layer descriptors', () => {
     const layers = createSwissGeodata({ fetch: m.fetch }).mapLayers();
     expect(m.calls).toHaveLength(0);
     const expected = [
-      ...[10, 20, 50, 100].map((y) => [`ch.meteoschweiz.hagelgefaehrdung-korngroesse_${y}_jahre`, 'hailHazard', '© MeteoSwiss']),
-      ['ch.bafu.hydrologie-hochwasserstatistik', 'floodStatistics', '© FOEN'],
+      ...[10, 20, 50, 100].map((y) => [`ch.meteoschweiz.hagelgefaehrdung-korngroesse_${y}_jahre`, `Hail hazard: hailstone size, ${y}-year return period`, 'hailHazard', '© MeteoSwiss']),
+      ['ch.bafu.hydrologie-hochwasserstatistik', 'Flood statistics (gauging stations)', 'floodStatistics', '© FOEN'],
     ];
-    for (const [id, dataset, credit] of expected) {
+    for (const [id, title, dataset, credit] of expected) {
       const l = layers.find((m) => m.id === id);
       expect(l?.kind).toBe('hazard');
+      expect(l?.title).toBe(title);
       expect(l?.attribution.datasetId).toBe(dataset);
       expect(l?.attribution.text).toBe(credit);
+      // Both publishers release these under opendata.swiss OPEN, not swisstopo's terms.
+      expect(l?.attribution.licence).toBe('Opendata OPEN: open use');
       const [tiles, map] = l?.services ?? [];
       expect(l?.services).toHaveLength(2);
       expect(tiles).toEqual({

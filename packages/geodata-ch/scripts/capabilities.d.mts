@@ -6,7 +6,8 @@ export interface CapabilitiesLayer {
   formats: Set<string>;
   /** Each linked tile matrix set with the CRSs it supports. */
   tileMatrixSets: Map<string, Set<string>>;
-  tileTemplates: Set<string>;
+  /** Each tile URL template, with the default time filled in, and the format it serves. */
+  tileTemplates: Map<string, string | null>;
   crs: Set<string>;
 }
 

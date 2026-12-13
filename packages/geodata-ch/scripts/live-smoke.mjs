@@ -142,7 +142,7 @@ await step('map layer descriptors match the live capabilities', async () => {
         if (!setCrs) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
         else if (!setCrs.has(s.crs)) problems.push(`${l.id}: tile matrix set ${s.tileMatrixSet} is not in ${s.crs}`);
         if (!found.formats.has(s.format)) problems.push(`${l.id}: no WMTS format ${s.format}`);
-        if (!found.tileTemplates.has(s.urlTemplate)) problems.push(`${l.id}: tile URL ${s.urlTemplate} is not one the document gives`);
+        if (found.tileTemplates.get(s.urlTemplate) !== s.format) problems.push(`${l.id}: the document gives no ${s.format} tile URL ${s.urlTemplate}`);
       } else {
         const missing = s.crs.filter((c) => !found.crs.has(c));
         if (missing.length > 0) problems.push(`${l.id}: WMS lacks ${missing.join(', ')}`);

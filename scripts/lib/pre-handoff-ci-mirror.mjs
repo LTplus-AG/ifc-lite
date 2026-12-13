@@ -9,8 +9,9 @@
  * through the same filter parser check-ci-path-coverage uses, so this cannot
  * drift from what CI decides.
  */
+import { unionFilters } from './changes-filters.mjs';
 import { jobBlockers, jobDeclarations } from './workflow-job-condition.mjs';
-import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './ci-path-coverage.mjs';
+import { gatingFilters, matchesAny, splitJobs } from './ci-path-coverage.mjs';
 
 /**
  * Why CI's `jobId` would NOT run for these changed paths, or null when it
@@ -20,12 +21,13 @@ export function ciJobSkipReason(workflowText, jobId, paths) {
   const jobs = splitJobs(workflowText);
   const job = jobs.find((entry) => entry.id === jobId);
   if (!job) throw new Error(`test.yml has no ${jobId} job; update scripts/lib/pre-handoff-ci-mirror.mjs`);
-  const globs = parseFilterBlock(workflowText);
+  const globs = unionFilters(workflowText);
   const declarations = jobDeclarations(jobs, jobId);
   const blocked = jobBlockers(jobs, declarations, globs, gatingFilters)(jobId);
-  const reason = blocked?.(name => paths.some(path => matchesAny(path, globs.get(name))));
+  const matches = name => paths.some(path => matchesAny(path, globs.get(name)));
+  const reason = blocked?.(matches);
   if (!reason) return null;
-  const detail = reason.names?.length ? `no changed path matches its ${reason.names.join('/')} filter` : 'condition is false on this PR';
+  const detail = reason.names?.length && !reason.names.some(matches) ? `no changed path matches its ${reason.names.join('/')} filter` : 'condition is false on this PR';
   return `CI's ${jobId} job would not run: ${reason.id} — ${detail}`;
 }
 

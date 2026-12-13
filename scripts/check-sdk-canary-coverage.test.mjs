@@ -273,6 +273,37 @@ test('a paths-ignore inside a closure package (src only) fails closed', () => {
   });
 });
 
+test('#13321 unsupported workflow patterns name the field and give a remedy', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const field of ['paths-ignore', 'paths']) {
+      for (const group of ['[i]', '[i-j]', '[ij]']) {
+        const pattern = `packages/cl${group}+/**`;
+        writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', `    ${field}:\n      - '${pattern}'`));
+        const { status, out } = run(root);
+        assert.equal(status, 1, out);
+        assert.ok(out.includes(`check-sdk-canary-coverage: .github/workflows/test.yml on.pull_request.${field}`), out);
+        assert.ok(out.includes(pattern), out);
+        assert.ok(out.includes(`Unsupported character class ${group}`), out);
+        if (group === '[i]') assert.ok(out.includes('Use "packages/cli+/**"'), out);
+        else assert.doesNotMatch(out, /Use "/);
+        assert.doesNotMatch(out, /simple wildcards|at compileGlob/);
+      }
+    }
+  });
+});
+
+test('#13321 quantified ignores distinguish matching package paths from siblings', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    for (const [pattern, expected] of [['clxi?', 0], ['clx?i', 1], ['cl+i', 1], ['clii+', 0]]) {
+      writeWorkflow(root, WORKFLOW(['packages/**'], 'sdk_canary', `    paths-ignore:\n      - 'packages/${pattern}/**'`));
+      const { status, out } = run(root);
+      assert.equal(status, expected, `${pattern}: ${out}`);
+    }
+  });
+});
+
 test('a paths-ignore on a sibling directory with a shared name prefix passes', () => {
   withTree((root) => {
     writePkg(root, 'cli');
@@ -290,6 +321,116 @@ test('a negated pull_request paths entry fails closed instead of reading as cove
     const { status, out } = run(root);
     assert.equal(status, 1, out);
     assert.match(out, /negated entry \(!packages\/mid\/\*\*\)/);
+  });
+});
+
+test('#13321 validate every lane glob before pruning file-specific patterns', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const excluded = '!packages/cli/package.json';
+    for (const paths of [[excluded, 'packages/cli/**'], ['packages/cli/**', excluded]]) {
+      for (const mode of ['every', 'some']) {
+        writeWorkflow(root, quantifiedWorkflow(paths, mode));
+        const { status, out } = run(root);
+        assert.equal(status, 1, out);
+        assert.match(out, /sdk_canary.*!packages\/cli\/package.json/);
+        assert.doesNotMatch(out, /at compileGlob/);
+      }
+    }
+  });
+});
+
+function quantifiedWorkflow(paths, mode) {
+  return WORKFLOW(paths)
+    .replace('          filters:', `          predicate-quantifier: ${mode}\n          filters:`);
+}
+
+test('#13321 an earlier filter block cannot hide the exported every predicate', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const first = `      - uses: dorny/paths-filter@v4
+        id: other
+        with:
+          predicate-quantifier: some
+          filters: |
+            sdk_canary:
+              - 'packages/cli/**'`;
+    for (const narrow of ['!packages/cli/package.json', 'docs/**']) {
+      const workflow = quantifiedWorkflow([narrow, 'packages/cli/**'], 'every');
+      writeWorkflow(root, workflow.replace('    steps:', `    steps:\n${first}`));
+      const { status, out } = run(root);
+      assert.equal(status, 1, out);
+      assert.match(out, /changes.*multiple filters.*single/i);
+    }
+  });
+});
+
+test('#13321 an inline paths-filter input cannot borrow an earlier broad block', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const broad = quantifiedWorkflow(['**'], 'some');
+    const inline = `      - uses: dorny/paths-filter@v4
+        id: filter
+        with: {filters: "sdk_canary: ['docs/**']", predicate-quantifier: every}`;
+    const masked = broad.replace('id: filter', 'id: other').replace('  sdk-canary:', `${inline}\n  sdk-canary:`);
+    for (const [workflow, status] of [
+      [broad, 0], [quantifiedWorkflow(['docs/**'], 'every'), 1], [masked, 1],
+      [broad.replace('dorny/paths-filter@v4', 'other/action@v1'), 1],
+    ]) {
+      writeWorkflow(root, workflow);
+      const result = run(root);
+      assert.equal(result.status, status, result.out);
+      if (workflow === masked) assert.match(result.out, /changes.*paths-filter.*single/i);
+    }
+  });
+});
+
+test('#13321 a lane or job output named filters is not another step input', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const workflow = quantifiedWorkflow(['packages/cli/**'], 'every');
+    for (const control of [
+      workflow.replace('            other:', '            filters:'),
+      workflow.replace('outputs: {', "outputs: {filters: 'docs', "),
+    ]) {
+      writeWorkflow(root, control);
+      const { status, out } = run(root);
+      assert.equal(status, 0, out);
+    }
+  });
+});
+
+test('#13321 only the predicate beside the active filters applies, in either key order', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const workflow = WORKFLOW(['docs/**', 'packages/cli/**']);
+    const extraStep = '      - uses: other/action@v1\n        with:\n          predicate-quantifier: every\n';
+    const beforeJob = (suffix) => workflow.replace('  sdk-canary:', suffix + '  sdk-canary:');
+    writeWorkflow(root, beforeJob(extraStep));
+    const control = run(root);
+    assert.equal(control.status, 0, control.out);
+    writeWorkflow(root, beforeJob('          "predicate-quantifier": every # all patterns\n' + extraStep));
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /predicate-quantifier: every/);
+  });
+});
+
+test('#13321 every requires each pattern to cover the subtree independently', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const mixed = ['docs/**', 'packages/cli/**'];
+    const union = ['packages/cli/*', 'packages/cli/*/**'];
+    for (const [paths, mode, expected] of [
+      [mixed, 'every', 1], [mixed, 'some', 0], [union, "'every'", 1], [union, 'some', 0],
+      [['packages/cli/**'], 'every', 0], [['packages/**', 'packages/cli/**'], 'every', 0],
+      [mixed, `\${{ inputs.mode }}`, 1],
+    ]) {
+      writeWorkflow(root, quantifiedWorkflow(paths, mode));
+      const { status, out } = run(root);
+      assert.equal(status, expected, `${mode} ${paths}: ${out}`);
+      if (expected) assert.match(out, /predicate-quantifier/);
+    }
   });
 });
 
@@ -385,6 +526,22 @@ for (const scope of ['lane', 'pull_request']) {
     withTree((root) => {
       writePkg(root, 'cli');
       for (const [paths, expected] of [
+        [['packages/cli**'], scope === 'pull_request' ? 0 : 1],
+        [['packages/client**'], 1],
+        [['packages/cli*'], 1],
+        [['packages/cl?/**'], scope === 'lane' ? 0 : 1],
+        [['packages/cl?i/**'], scope === 'lane' ? 1 : 0],
+        ...(scope === 'pull_request' ? [
+          [['packages/cl+i/**'], 0],
+          [['packages/clii?/**'], 0],
+          [['packages/clii+/**'], 1],
+          [['packages/cx+i/**'], 1],
+        ] : [
+          [['packages/cli/?*', 'packages/cli/*/**'], 0],
+          [['packages/cli/*?', 'packages/cli/?*/**'], 0],
+          [['packages/cli/??*', 'packages/cli/*/**'], 1],
+          [['packages/cli/?', 'packages/cli/*/**'], 1],
+        ]),
         [['packages/cli/*', 'packages/cli/*/**'], 0],
         [['packages/**/*'], 0],
         [['packages/cli/**/*'], 0],
@@ -542,6 +699,15 @@ test('#13321 every declared prerequisite must cover the canary closure', () => {
     check(root, noop.replace('      - uses:', '      - id: noop\n        run: echo "noop=true" >> "$GITHUB_OUTPUT"\n      - uses:'), 1);
     const docs = "needs.changes.outputs.other == 'true'";
     const broad = "needs.changes.outputs.sdk_canary == 'true'";
+    // An OR across filters does not turn an intersection within a filter into a union.
+    const mixed = quantifiedWorkflow(['packages/**'], 'every')
+      .replace("              - 'docs/**'", "              - 'docs/**'\n              - 'packages/cli/**'");
+    const prerequisite = condition => workflow(condition, '', '[changes, build]', mixed);
+    const restrictive = prerequisite(docs);
+    assert.match(check(root, restrictive, 1).out, /prerequisite build can skip changes/);
+    check(root, restrictive.replace('predicate-quantifier: every', 'predicate-quantifier: some'), 0);
+    check(root, prerequisite(`(${docs} || ${broad})`), 0);
+    assert.match(check(root, restrictive.replace('docs/**', '!packages/cli/package.json'), 1).out, /filter other cannot check/);
     const batch = `\${{ steps.lane.outputs.batch || (((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))) && 'true' || 'false') }}`;
     const lane = command => workflow("needs.changes.outputs.batch != 'true'").replace("batch: 'false'", 'batch: "' + batch + '"')
       .replace('      - uses:', `      - id: lane\n        run: ${command}\n      - uses:`);

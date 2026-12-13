@@ -2,13 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Pure helpers for `scripts/check-ci-path-coverage.mjs`.
- *
- * Kept in `scripts/lib/` so the parsing and glob semantics can be unit-tested
- * against hand-written fixtures without a checkout of the real workflows.
- */
-
 import { directFilterExport, jobCondition, negatedReference, prOutput, pruneConstantAlternatives } from './workflow-job-condition.mjs';
 
 /**
@@ -20,11 +13,6 @@ import { directFilterExport, jobCondition, negatedReference, prOutput, pruneCons
  * that shape is universally meant as "this subtree", and a caller that asks
  * whether the DIRECTORY is covered must get `true` rather than being forced to
  * enumerate it.
- *
- * ERRS TOWARD MATCHING is the wrong direction here and this deliberately does
- * not do it: this module decides whether a gate's input can trigger the gate,
- * so a glob translated too WIDELY hides exactly the defect being looked for.
- * Anything it cannot translate throws instead of degrading to a loose match.
  */
 const regexCache = new Map();
 
@@ -36,11 +24,17 @@ export function globToRegExp(glob) {
   return built;
 }
 
-function compileGlob(glob) {
+// GitHub workflow paths quantify the previous literal. Keep these patterns
+// out of the paths-filter cache, where ? consumes a separate character.
+export function workflowPathRegExp(glob) {
+  return compileGlob(glob, true);
+}
+
+function compileGlob(glob, workflow = false) {
   if (typeof glob !== 'string' || glob.length === 0) {
     throw new Error('globToRegExp: empty glob');
   }
-  if (/[[\]{}()+@!|]/.test(glob)) {
+  if (/[[\]{}()@!|]/.test(glob) || (!workflow && glob.includes('+'))) {
     // Brace/extglob/character-class syntax is legal picomatch and none of the
     // filters use it. Refuse rather than mistranslate.
     throw new Error(`globToRegExp: unsupported glob syntax in ${JSON.stringify(glob)}`);
@@ -59,6 +53,13 @@ function compileGlob(glob) {
       } else {
         out += '[^/]*';
       }
+      continue;
+    }
+    if (workflow && (c === '?' || c === '+')) {
+      if (!i || /[/*?+\\]/.test(glob[i - 1])) {
+        throw new Error(`Unsupported workflow quantifier in ${JSON.stringify(glob)}. Use it after a literal character.`);
+      }
+      out += c;
       continue;
     }
     if (c === '?') {
@@ -229,7 +230,7 @@ export function referencedFilters(condition, filters) {
  * POSITIVE terms only: `needs.changes.outputs.docs == 'true'` gates the job on
  * `docs`, while the `frontend != 'true'` in the same expression only makes the
  * job run LESS often and so cannot add coverage. Returns `null` for a job with
- * no filter reference at all -- that job always runs, which is full coverage.
+ * no filter reference. Other job conditions can still prevent the job from running.
  */
 export function gatingFilters(jobText, jobId, filters, jobs, onCondition) {
   const raw = jobCondition(jobText, jobId);

@@ -98,12 +98,12 @@ export function jobDeclarations(jobs, jobId) {
   const changes = jobs.find(job => job.id === 'changes');
   if (changes) {
     for (const block of changes.text.split(/^      - /m).slice(1)) {
-      const id = block.match(/^(?:        )?id: (all|filter|lane|noop|release)\s*$/m)?.[1];
+      const id = block.match(/^(?:        )?id: (all|filter|lane|noop|release|pushreplay)\s*$/m)?.[1];
       if (!id) continue;
       const run = block.match(/^(?:        )?run: (.+)$/m)?.[1];
       const uses = block.match(/^(?:        )?uses:\s*(\S+)/m)?.[1];
-      const guard = block.match(/^(?:        )?if: *(.*)$/m)?.[1];
-      (declarations.changes.steps ??= []).push({ id, run, uses, if: guard });
+      const guard = jobCondition(('        ' + block).replace(/^    /gm, ''), id);
+      (declarations.changes.steps ??= []).push({ id, run, uses, if: guard ?? undefined });
     }
     declarations.changes.outputs = Object.fromEntries(jobField(changes.text, 'outputs').map(field => {
       const key = field.match(/^([\w-]+):\s+\S/);
@@ -178,7 +178,6 @@ function decidesLane(steps = []) {
   const lane = uniqueStep(steps, 'lane');
   return lane?.run?.trim() === 'node scripts/ci-pr-lane.mjs --decide' && lane.if === undefined;
 }
-
 function validNoop(step) {
   return step?.run?.trim() === 'node scripts/ci-verdict-replay.mjs --probe' &&
     step.if === "github.event_name == 'pull_request' && github.event.action == 'edited'";
@@ -213,7 +212,6 @@ export function directFilterExport(value, name, steps) {
   const loop = producer.run?.trim().match(/^for k in ([\w -]+); do echo "\$k=true" >> "\$GITHUB_OUTPUT"; done$/);
   return loop?.[1].split(/ +/).includes(name) ?? false;
 }
-
 function booleanOnPR(term) {
   if (/^(true|false)$/i.test(term)) return term.toLowerCase() === 'true';
   const event = term.match(/^github\s*\.\s*event_name\s*(==|!=)\s*'((?:[^']|'')*)'$/i);
@@ -242,7 +240,6 @@ export function prOutput(raw) {
   if (groups.some(group => group.includes(undefined))) return undefined;
   return String(groups.some(group => group.every(Boolean)));
 }
-
 function armValue(arm, outputs) {
   const event = arm.match(/^github\.event_name\s*(==|!=)\s*'([^']*)'$/i);
   if (event) return prEvent(event[1], event[2]);
@@ -299,6 +296,11 @@ export function ordinaryPrControl(name, value, steps = []) {
   if (!expression) return false;
   if (name === 'noop' && !validNoop(uniqueStep(steps, 'noop'))) return false;
   if ((name === 'batch' || name === 'lane') && !decidesLane(steps)) return false;
+  if (name === 'replay') {
+    const step = uniqueStep(steps, 'pushreplay');
+    if (step?.if !== "github.event_name == 'push' && github.ref == 'refs/heads/main'" ||
+        step.run?.trim() !== 'node scripts/ci-push-replay.mjs --probe') return false;
+  }
   const controls = {
     lane: "steps.lane.outputs.lane || 'full'",
     noop: "steps.noop.outputs.noop || 'false'",
@@ -342,7 +344,7 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps, o
     const constant = armValue(text, outputs) ?? booleanOnPR(text);
     if (constant !== undefined) return () => constant;
     if (/^needs\.changes\.outputs\.lane (?:==|!=) 'fast'$/.test(text)) {
-      return () => !exclusions || ordinaryPrControl('lane', outputs.lane, steps);
+      return () => !exclusions || (text.includes('==') === !!optIn?.startsWith('vars.CI_PR_') && ordinaryPrControl('lane', outputs.lane, steps));
     }
     const term = text.match(/^needs\.changes\.outputs\.([\w-]+)\s*(==|!=)\s*'true'$/i);
     if (term && !filters.has(term[1]) && term[2] === '!=' && ordinaryPrControl(term[1], outputs[term[1]], steps)) return () => true;
@@ -353,7 +355,6 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps, o
   }
   return compile(unwrap(expression));
 }
-
 function unwrap(expression) {
   return expression.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
 }
@@ -365,8 +366,8 @@ function acceptsSkip(condition, id) {
   const terms = splitOperator(ungroup(unwrap(condition)), '&&').map(ungroup);
   if (!terms.some(term => /^(?:!cancelled|always)\(\)$/.test(term))) return false;
   const statuses = terms.filter(term => term.includes(`needs.${id}.result`));
-  return statuses.length > 0 && statuses.every(term =>
-    splitOperator(term, '||').some(arm => ungroup(arm) === `needs.${id}.result == 'skipped'`));
+  if (id === 'changes' && /needs\s*\.\s*changes\s*\.\s*outputs/i.test(condition)) return false;
+  return statuses.every(term => splitOperator(term, '||').some(arm => ungroup(arm) === `needs.${id}.result == 'skipped'`));
 }
 
 // Return the first blocker on the diff, or null for unrestricted jobs.

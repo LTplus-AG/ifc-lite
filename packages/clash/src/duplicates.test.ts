@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { findDuplicates } from './duplicates.js';
+import { fromPositions } from './math/aabb.js';
 import { groupClashes } from './grouping.js';
 import { groupDuplicateSets } from './duplicate-sets.js';
 import { makeExclusionSet, qualifiedKey } from './exclude.js';
@@ -911,6 +912,468 @@ describe('multi-mesh elements (one mesh per material / CSG part)', () => {
    *  and the fixture pairs below are ordered purely by insertion order. */
   const filler = (): ClashElement[] =>
     Array.from({ length: 20 }, (_, i) => boxOf(`f${i}`, [i + 20, 0, 0], [0.1, 0.1, 0.1], 6));
+
+  it('integrates signed volume across translated three-face parts before taking its magnitude (#13322)', () => {
+    const whole = box('whole', [10.5, 0.5, 0.5], 0.5, 12);
+    const copy = box('split', [10.5, 0.5, 0.5], 0.5, 12);
+    // +X, -Y and -Z contribute 11/3. The remaining faces contribute -8/3.
+    // Store the second part in its own local frame, as a package caller can.
+    const first = (i: number) => [1, 2, 4].includes(Math.floor(i / 6));
+    const a = { ...copy, indices: copy.indices.filter((_, i) => first(i)) };
+    const b = {
+      ...copy,
+      positions: copy.positions.map((v, i) => i % 3 === 0 ? v - 10 : v),
+      transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1],
+      indices: copy.indices.filter((_, i) => !first(i)),
+    };
+    const baseline = findDuplicates([whole, copy]).clashes;
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+    expect(findDuplicates([whole, a, b]).clashes).toEqual(baseline);
+    expect(findDuplicates([whole, b, a]).clashes).toEqual(baseline);
+
+    // The same occurrence can also carry an independently closed solid.
+    const extra = { ...box(whole.key, [13.5, 0.5, 0.5], 0.5, 12), ref: whole.ref };
+    const reversed = { ...extra, key: copy.key, ref: copy.ref, indices: extra.indices.slice().reverse() };
+    expect(findDuplicates([whole, extra, a, reversed, b]).clashes).toEqual(baseline);
+
+    // Each connected shell needs its own sign even if both arrive in pieces.
+    const c = { ...reversed, indices: reversed.indices.filter((_, i) => first(i)) };
+    const d = { ...reversed, indices: reversed.indices.filter((_, i) => !first(i)) };
+    expect(findDuplicates([whole, extra, a, c, b, d]).clashes).toEqual(baseline);
+  });
+
+  it.each([0, 10])('preserves cavities across face partitions and tessellations at x=%i (#13322)', x => {
+    function nested(inward: boolean, seg: number) {
+      const cube = (r: number) => boxMesh([x - r, -r, -r], [x + r, r, r], seg);
+      const outer = cube(1);
+      const inner = cube(0.5);
+      // Reverse each inner triangle without changing the face order.
+      if (inward) {
+        for (let i = 0; i < inner.indices.length; i += 3) inner.indices.subarray(i, i + 3).reverse();
+      }
+      return elementOf('nested', [x - 1, -1, -1], [x + 1, 1, 1], {
+        positions: Float32Array.of(...outer.positions, ...inner.positions),
+        indices: Uint32Array.of(...outer.indices, ...inner.indices.map(i => i + outer.positions.length / 3)),
+      }, 'IfcWall', 'm');
+    }
+
+    for (const inward of [true, false]) {
+      const whole = nested(inward, 1);
+      for (const seg of [1, 2]) {
+        for (const copyInward of [true, false]) {
+          const copy = { ...nested(copyInward, seg), key: 'copy' };
+          const baseline = findDuplicates([whole, copy]).clashes;
+          // 8 - 1 for a cavity, 8 + 1 for equal winding. Check both mismatches.
+          expect(baseline).toMatchObject([{ severity: inward === copyInward ? 'major' : 'minor' }]);
+          const check = (...parts: ClashElement[]) => {
+            for (const order of [parts, parts.slice().reverse()]) {
+              expect(findDuplicates([whole, ...order]).clashes).toMatchObject([
+                { id: baseline[0].id, severity: baseline[0].severity },
+              ]);
+            }
+          };
+
+          const half = copy.indices.length / 2;
+          const outer = { ...copy, indices: copy.indices.slice(0, half) };
+          const inner: ClashElement = {
+            ...copy, indices: copy.indices.slice(half),
+            bounds: { min: [x - 0.5, -0.5, -0.5], max: [x + 0.5, 0.5, 0.5] },
+          };
+          check(outer, inner);
+          for (const bottomOnly of [false, true]) {
+            const split = (part: ClashElement, bottomMax: number) => [true, false].map(first => {
+              const indices = part.indices.filter((_, i) => {
+                const face = Math.floor(i / (6 * seg * seg)) % 6;
+                return (bottomOnly ? face === 4 : face % 2 === 0) === first;
+              });
+              const { min, max } = part.bounds;
+              const bounds = bottomOnly && first ? { min, max: [max[0], max[1], bottomMax] as Vec3 } : part.bounds;
+              return { ...part, indices, bounds };
+            });
+            check(...split(copy, -0.5));
+            check(outer, ...split(inner, -0.5));
+            check(...split(outer, -1), inner);
+          }
+        }
+      }
+    }
+  });
+
+  it.each(['outside', 'touching', 'crossing', 'inside'])('checks actual tetrahedron containment for a shell that is %s (#13322)', kind => {
+    // The outer solid occupies x+y+z <= 4 in the positive octant. For the
+    // contact cases both X extremes are inside, but the other vertices reach
+    // or cross the sloped face. Checking parity at those extremes cannot suffice.
+    const tetra = (min: Vec3, max: Vec3, apexX: number) => {
+      const [x, y, z] = min;
+      return elementOf('original', min, max, {
+        positions: Float32Array.of(x, y, z, max[0], y, z, apexX, max[1], z, apexX, y, max[2]),
+        indices: Uint32Array.of(0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3),
+      }, 'IfcWall', 'm');
+    };
+    const outer = tetra([0, 0, 0], [4, 4, 4], 0);
+    const limit = kind === 'touching' ? 2.75 : kind === 'inside' ? 2.25 : 3;
+    const inner = kind === 'outside' ? tetra([2, 2, 2], [3.5, 3.5, 3.5], 2)
+      : tetra([0.25, 0.25, 0.25], [2.5, limit, limit], 1);
+    inner.ref = outer.ref;
+    const a = { ...outer, key: 'copy', ref: nextRef++ };
+    const b = { ...inner, key: a.key, ref: a.ref, indices: inner.indices.slice() };
+    for (let i = 0; i < b.indices.length; i += 3) b.indices.subarray(i, i + 3).reverse();
+    const bases = {
+      ...a, bounds: { ...a.bounds, max: [4, 4, b.bounds.min[2]] as Vec3 },
+      positions: Float32Array.of(...a.positions, ...b.positions),
+      indices: Uint32Array.of(...a.indices.slice(0, 3), ...b.indices.slice(0, 3).map(i => i + 4)),
+    };
+    const parts = [bases, { ...a, indices: a.indices.slice(3) }, { ...b, indices: b.indices.slice(3) }];
+    // The original adds two closed inputs. Only a true cavity in the split
+    // copy should reduce its volume enough to disagree with that original.
+    for (const order of [parts, parts.slice().reverse()]) {
+      const severity = kind === 'inside' ? 'minor' : 'major';
+      expect(findDuplicates([outer, inner, ...order]).clashes).toMatchObject([{ severity }]);
+    }
+  });
+
+  function packedBoxes(key: string, ref: number, boxes: Geom[]): ClashElement {
+    const vertices: number[] = [];
+    const faces: number[] = [];
+    for (const mesh of boxes) {
+      faces.push(...mesh.indices.map(i => i + vertices.length / 3));
+      vertices.push(...mesh.positions);
+    }
+    const positions = Float32Array.from(vertices);
+    return { key, ref, model: 'm', tag: 'IfcWall', positions, indices: Uint32Array.from(faces), bounds: fromPositions(positions) };
+  }
+
+  it('measures both sides by shell when only one occurrence is partitioned (#13322)', () => {
+    const wholeRef = nextRef++;
+    const copyRef = nextRef++;
+    // Seven 1 × 1 × 1/7 slabs have the same total area (18) and bounds
+    // as the three unit cubes. Their volume is 1, the false match that
+    // cancellation inside a single mixed-winding mesh would produce.
+    const slabs = [0, 3, 1, 5, 2, 4, 6].map((y, i) =>
+      boxMesh([10 + i, y / 7, 0], [11 + i, (y + 1) / 7, 1]));
+    const thin = [0, 1].map(side => packedBoxes('copy', copyRef, slabs.filter((_, i) => i % 2 === side)));
+    for (let mask = 0; mask < 8; mask++) {
+      const cubes = [10, 13, 16].map((x, i) => {
+        const mesh = boxMesh([x, 0, 0], [x + 1, 1, 1]);
+        if (mask & (1 << i)) mesh.indices.reverse();
+        return mesh;
+      });
+      const whole = packedBoxes('whole', wholeRef, cubes);
+      const ends = packedBoxes('copy', copyRef, [cubes[0], cubes[2]]);
+      const middle = packedBoxes('copy', copyRef, [cubes[1]]);
+      const baseline = findDuplicates([whole, { ...whole, ref: copyRef, key: 'copy' }]).clashes;
+      expect(baseline).toMatchObject([{ severity: 'major' }]);
+      for (const reverse of [false, true]) {
+        const scan = (...parts: ClashElement[]) =>
+          findDuplicates(reverse ? [...parts, whole] : [whole, ...parts]).clashes;
+        expect(scan(ends, middle)).toMatchObject([{ id: baseline[0].id, severity: 'major' }]);
+        expect(scan(...thin)).toMatchObject([{ id: baseline[0].id, severity: 'minor' }]);
+      }
+    }
+  });
+
+  it('keeps whole and shell measurements separate across partners in either order (#13322)', () => {
+    // Signed volumes +8, -1, +1. A whole integral gives 8, separate solids give 10.
+    const large = box('large', [10, 0, 0], 1, 12);
+    const reversed = box('right', [16, 0, 0], 0.5, 12);
+    reversed.indices.reverse();
+    const middle = box('middle', [13, 0, 0], 0.5, 12);
+    const whole = packedBoxes('whole', nextRef++, [large, reversed, middle]);
+    const ends = packedBoxes('split', nextRef++, [large, reversed]);
+    const centre = packedBoxes('split', ends.ref, [middle]);
+    const outward = packedBoxes('outward', nextRef++, [large, { ...reversed, indices: reversed.indices.slice().reverse() }, middle]);
+    const scan = (...parts: ClashElement[]) =>
+      findDuplicates(parts).clashes.map(({ id, severity }) => ({ id, severity }));
+    const singles = scan(whole, outward);
+    const mixed = scan(whole, ends, centre);
+    const uniform = scan(outward, ends, centre);
+    expect(singles).toMatchObject([{ severity: 'minor' }]);
+    expect(mixed).toMatchObject([{ severity: 'major' }]);
+    expect(uniform).toMatchObject([{ severity: 'major' }]);
+    expect(scan(centre, ends, whole)).toEqual(mixed);
+    for (const order of [[whole, outward, ends, centre], [ends, centre, whole, outward]]) {
+      const result = scan(...order);
+      expect(result).toHaveLength(3);
+      expect(result).toEqual(expect.arrayContaining([...singles, ...mixed, ...uniform]));
+    }
+  });
+
+  it.each([0, 5])('separates opposite shells sharing a bottom-face input at z=%i (#13322)', z => {
+    const left = box('original', [10.5, 0.5, z + 0.5], 0.5, 12);
+    const right = { ...boxOf(left.key, [13.5, 0.5, z + 1], [0.5, 0.5, 1], 12), ref: left.ref };
+    const a = { ...left, key: 'copy', ref: nextRef++ };
+    const b = { ...right, key: a.key, ref: a.ref };
+    const scan = (...parts: ClashElement[]) =>
+      findDuplicates([left, right, ...parts]).clashes.map(({ id, severity }) => ({ id, severity }));
+    const baseline = scan(a, b);
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+
+    // boxMesh emits -Z as face 4. Reverse all of the second shell, including
+    // its bottom. The volumes must add to 3 even when the bottoms share a mesh.
+    const split = (part: ClashElement, reverse: boolean) => {
+      const face = part.indices.slice(24, 30);
+      const rest = part.indices.filter((_, i) => i < 24 || i >= 30);
+      return [
+        { ...part, indices: reverse ? face.reverse() : face },
+        { ...part, indices: reverse ? rest.reverse() : rest },
+      ];
+    };
+    const [bottomA, sidesA] = split(a, false);
+    for (const reverse of [false, true]) {
+      const [bottomB, sidesB] = split(b, reverse);
+      const bottoms: ClashElement = {
+        ...bottomA, bounds: { min: [10, 0, z], max: [14, 1, z] },
+        positions: Float32Array.of(...a.positions, ...b.positions),
+        indices: Uint32Array.of(...bottomA.indices, ...bottomB.indices.map(i => i + a.positions.length / 3)),
+      };
+      expect(scan(bottomA, sidesA, bottomB, sidesB)).toEqual(baseline);
+      expect(scan(bottoms, sidesA, sidesB)).toEqual(baseline);
+      expect(scan(sidesB, sidesA, bottoms)).toEqual(baseline);
+    }
+  });
+
+  it('joins a split shell one float32 step thick at x=10 (#13322)', () => {
+    const min: Vec3 = [10, 0, 0];
+    const max: Vec3 = [10 + 2 ** -20, 2 ** -12, 2 ** -12];
+    const whole = elementOf('whole', min, max, boxMesh(min, max), 'IfcPlate', 'm');
+    const split = { ...whole, key: 'split', ref: nextRef++ };
+    // The signed contributions nearly cancel. The enclosed volume is 2^-44.
+    const parts = [0, 1].map(side => ({
+      ...split, indices: split.indices.filter((_, i) => Math.floor(i / 6) % 2 === side),
+    }));
+    expect(findDuplicates([whole, ...parts]).clashes).toMatchObject([{ severity: 'major' }]);
+  });
+
+  it('keeps independently closed parts exact across winding and vertex seams (#13322)', () => {
+    // boxMesh emits separate vertices for each face, even at shared corners.
+    const left = box('original', [10.5, 0.5, 0.5], 0.5, 12);
+    const right = { ...box('original', [13.5, 0.5, 0.5], 0.5, 12), ref: left.ref };
+    const copy = { ...left, key: 'copy', ref: nextRef++ };
+    const other = { ...right, key: copy.key, ref: copy.ref };
+    const scan = (a: ClashElement, b: ClashElement) =>
+      findDuplicates([left, right, a, b]).clashes.map(({ id, severity }) => ({ id, severity }));
+    const baseline = scan(copy, other);
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+
+    const reversed = { ...other, indices: other.indices.slice().reverse() };
+    expect(scan(copy, reversed)).toEqual(baseline);
+    expect(scan(reversed, copy)).toEqual(baseline);
+    expect(scan({ ...copy, indices: copy.indices.slice().reverse() }, reversed)).toEqual(baseline);
+
+    // Equal area alone cannot rescue a single face flipped inside a part.
+    const damaged = { ...other, indices: other.indices.slice() };
+    damaged.indices.subarray(-6).reverse();
+    expect(scan(copy, damaged)).toEqual([{ id: baseline[0].id, severity: 'minor' }]);
+  });
+
+  function expectIndependentWinding(left: ClashElement, right: ClashElement) {
+    const a = { ...left, key: 'copy', ref: nextRef++ };
+    const b = { ...right, key: a.key, ref: a.ref };
+    const scan = (...parts: ClashElement[]) =>
+      findDuplicates([left, { ...right, ref: left.ref }, ...parts]).clashes.map(({ id, severity }) => ({ id, severity }));
+    const baseline = scan(a, b);
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+    const reversed = { ...b, indices: b.indices.slice().reverse() };
+    expect(scan(a, reversed)).toEqual(baseline);
+    expect(scan(reversed, a)).toEqual(baseline);
+  }
+
+  it.each([10, 11])('keeps YZ sheets at x=10 and x=%i independent when one is reversed (#13322)', secondX => {
+    const sheet = (x: number) => elementOf('original', [x, 0, 0], [x, 1, 1], {
+      positions: Float32Array.of(x, 0, 0, x, 1, 0, x, 1, 1, x, 0, 1),
+      indices: Uint32Array.of(0, 1, 2, 0, 2, 3),
+    }, 'IfcPlate', 'm');
+    expectIndependentWinding(sheet(10), sheet(secondX));
+  });
+
+  it.each([false, true])('cancels coincident fans exactly with oblique=%s (#13322)', oblique => {
+    // Reversing the fan changes the rounding order of the world-frame sum.
+    const yz = [[0, 0], [1, 0], [1, 1], [0, 1], [0.125, 0.25]];
+    const vertices = yz.flatMap(([y, z]) => [oblique ? 10 + y + z : 10, y, z]);
+    const sheet = () => elementOf('original', [10, 0, 0], [oblique ? 12 : 10, 1, 1], {
+      positions: Float32Array.from(vertices),
+      indices: Uint32Array.of(0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4),
+    }, 'IfcPlate', 'm');
+    expectIndependentWinding(sheet(), sheet());
+  });
+
+  it('refuses exact severity when multipart world positions overflow (#13322)', () => {
+    const whole = box('whole', [10.5, 0.5, 0.5], 0.5, 12);
+    const copy = { ...whole, key: 'split', ref: nextRef++ };
+    const first = { ...copy, indices: copy.indices.slice(0, 18) };
+    const second = { ...copy, indices: copy.indices.slice(18) };
+    const scan = (part: ClashElement) => findDuplicates([whole, first, part]).clashes;
+    expect(scan(second)).toMatchObject([{ severity: 'major' }]);
+    const overflow = [1e38, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    expect(scan({ ...second, transform: overflow })).toMatchObject([{ severity: 'minor' }]);
+    const positions = second.positions.slice();
+    positions[second.indices[0] * 3] = Number.NaN;
+    expect(scan({ ...second, positions })).toMatchObject([{ severity: 'minor' }]);
+  });
+
+  it('rejects infinite area and volume even when the other part matches exactly (#13322)', () => {
+    const whole = box('whole', [10.5, 0.5, 0.5], 0.5, 12);
+    const copy = { ...whole, key: 'copy', ref: nextRef++ };
+    // Only the first x overflows. Both integrals become infinite, so a
+    // relative tolerance alone would accept Infinity <= Infinity.
+    const extra: ClashElement = {
+      ...copy,
+      positions: Float32Array.of(4, 0, 0, 0, 1, 1, 0, -1, -2),
+      indices: Uint32Array.of(0, 1, 2),
+      transform: [1e38, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      bounds: { min: [0, -1, -2], max: [4e38, 1, 1] },
+    };
+    const baseline = findDuplicates([whole, copy]).clashes;
+    expect(baseline).toMatchObject([{ severity: 'major' }]);
+    const expected = [{ id: baseline[0].id, severity: 'minor' }];
+    expect(findDuplicates([whole, copy, extra]).clashes).toMatchObject(expected);
+    // The single-input route also reaches the exact gate with supplied bounds.
+    const malformed = { ...extra, bounds: whole.bounds };
+    expect(findDuplicates([whole, malformed]).clashes).toMatchObject(expected);
+    expect(findDuplicates([malformed, whole]).clashes).toMatchObject(expected);
+  });
+
+  // Split the top face's front edge only. Its neighbour still spans the full edge.
+  function subdivideTop(mesh: Geom, n: number): Geom {
+    const [a, b, c] = mesh.indices.slice(-6);
+    const positions = Array.from(mesh.positions);
+    const indices = Array.from(mesh.indices.slice(0, -6));
+    let last = a;
+    for (let i = 1; i < n; i++) {
+      const next = positions.length / 3;
+      for (let k = 0; k < 3; k++) {
+        const start = positions[3 * a + k];
+        positions.push(start + (positions[3 * b + k] - start) * i / n);
+      }
+      indices.push(last, next, c);
+      last = next;
+    }
+    indices.push(last, b, c, ...mesh.indices.slice(-3));
+    return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
+  }
+
+  it('keeps disjoint cubes with a T-junction independent when one is reversed (#13322)', () => {
+    const cube = (x: number) => {
+      const mesh = box('original', [x + 0.5, 0.5, 0.5], 0.5, 12);
+      return { ...mesh, ...subdivideTop(mesh, 2) };
+    };
+    expectIndependentWinding(cube(10), cube(13));
+  });
+
+  function checkOrders(a: ClashElement[], b: ClashElement[], severity: 'major' | 'minor') {
+    const hits = findDuplicates([...a, ...b]).clashes;
+    expect(hits).toMatchObject([{ severity }]);
+    expect(findDuplicates([...b, ...a]).clashes).toMatchObject([{ id: hits[0].id, severity }]);
+  }
+
+  it('rejects overlapping seam pairs even when every edge has an exact twin (#13322)', () => {
+    // Detach each tetrahedron's base at z=1. Its edge on y=0 has an
+    // opposite twin on the sides. A second pair covering any of that
+    // span makes the join ambiguous, so retain separate input magnitudes.
+    const compare = (spans: [number, number][], severity: 'major' | 'minor') => {
+      const ref = nextRef++;
+      const copy = nextRef++;
+      const whole = spans.map(([a, b]) => {
+        const mid = (a + b) / 2;
+        return packedBoxes('whole', ref, [{
+          positions: Float32Array.of(a, 0, 1, b, 0, 1, mid, 1, 1, mid, 0.5, 2),
+          indices: Uint32Array.of(0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3),
+        }]);
+      });
+      const parts = whole.flatMap(({ indices, positions }) => [
+        packedBoxes('copy', copy, [{ positions: positions.slice(0, 9), indices: indices.slice(0, 3) }]),
+        packedBoxes('copy', copy, [{ positions, indices: indices.slice(3) }]),
+      ]);
+      checkOrders(whole, parts, severity);
+    };
+    compare([[0, 2], [0, 1], [1, 2]], 'minor');
+    compare([[0, 4], [1, 2]], 'minor');
+    compare([[0, 2], [1, 3]], 'minor');
+    compare([[0, 1], [1, 2]], 'major');
+    compare([[0, 1], [2, 3]], 'major');
+  });
+
+  it.each([0, 10, 9.5])('joins subdivided seams inside packed mixed-winding solids at x=%s (#13322)', base => {
+    // The oblique edge crosses x=10, where lexical and geometric ordering differ.
+    const oblique = base === 9.5;
+    const make = (mask: number, split = -1, damage = false) => {
+      const cubes = [0, 3, 6, 9].map((dx, i) => {
+        const x = base + dx;
+        let g = boxMesh([x, 0, 0], [x + 1, 1, 1]);
+        if (i === split) {
+          const top = g.indices.length - 6;
+          g = subdivideTop(g, oblique ? 4 : 2);
+          if (damage) g.indices.subarray(top).reverse();
+        }
+        if (oblique) {
+          for (let j = 2; j < g.positions.length; j += 3) g.positions[j] += g.positions[j - 2] / 4;
+        }
+        if (mask & (1 << i)) g.indices.reverse();
+        return g;
+      });
+      const ref = nextRef++;
+      return [cubes.slice(0, 3), cubes.slice(3)].map(parts => packedBoxes(String(ref), ref, parts));
+    };
+    for (let mask = 0; mask < 8; mask++) {
+      const original = make(mask);
+      for (let split = 0; split < 3; split++) checkOrders(original, make(mask, split), 'major');
+    }
+    checkOrders(make(0), make(0, 0, true), 'minor');
+  });
+
+  it('retains cavity winding through a subdivided seam (#13322)', () => {
+    const outer = boxMesh([-1, -1, -1], [1, 1, 1]);
+    const inner = boxMesh([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]);
+    const split = subdivideTop(inner, 4);
+    inner.indices.reverse();
+    const whole = packedBoxes('whole', nextRef++, [outer, inner]);
+    const ref = nextRef++;
+    const parts = [outer, split].map(g => packedBoxes('copy', ref, [g]));
+    checkOrders([whole], parts, 'minor');
+    parts[1].indices.reverse();
+    checkOrders([whole], parts, 'major');
+  });
+
+  it.each([0, 1, -2])('matches packed and separate doubled sheets at z=%i (#13322)', z => {
+    const positions = Float32Array.of(0, 0, z, 1, 0, z, 1, 1, z, 0, 1, z, 0.125, 0.25, z);
+    const triangle = { positions: positions.slice(0, 9), indices: Uint32Array.of(0, 1, 2) };
+    const square = { positions: positions.slice(0, 12), indices: Uint32Array.of(0, 1, 2, 0, 2, 3) };
+    const fan = { positions, indices: Uint32Array.of(0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4) };
+    const reverse = (g: Geom) => ({ ...g, indices: g.indices.slice().reverse() });
+    const compare = (a: Geom, b: Geom, extra: Geom[] = []) => {
+      const packed = packedBoxes('whole', nextRef++, [a, reverse(a), ...extra]);
+      const ref = nextRef++;
+      const parts = [[b, ...extra], [reverse(b)]].map(group => packedBoxes('copy', ref, group));
+      checkOrders([packed], parts, 'major');
+    };
+    for (const sheet of [triangle, square, fan]) compare(sheet, sheet);
+    compare(triangle, triangle, [boxMesh([4, 0, 0], [5, 1, 1])]);
+    for (const g of [square, fan]) {
+      for (let i = 2; i < g.positions.length; i += 3) g.positions[i] += g.positions[i - 2];
+    }
+    compare(square, fan);
+  });
+
+  it.each([0, 1])('compares confirmed sheets independently of the origin at z=x+%i (#13322)', z => {
+    const parts = (offset: number) => {
+      const ref = nextRef++;
+      const positions = Float32Array.of(0, 0, offset, 1, 0, offset + 1, 0, 1, offset);
+      return [[0, 1, 2], [2, 1, 0]].map(face =>
+        packedBoxes(String(ref), ref, [{ positions, indices: Uint32Array.from(face) }]));
+    };
+    checkOrders(parts(z), parts(z + 2 ** -12), 'major');
+  });
+
+  it('keeps doubled midplanes separate from enclosed volume (#13322)', () => {
+    const mid = midPlanesMesh([0, 0, 0], [1, 1, 1]);
+    const ref = nextRef++;
+    const sides = [0, 1].map(side => packedBoxes('sides', ref, [{
+      ...mid, indices: mid.indices.filter((_, i) => Math.floor(i / 6) % 2 === side),
+    }]));
+    // Area 6 and absolute determinant terms 1, but no enclosed solid.
+    checkOrders([packedBoxes('cube', nextRef++, [boxMesh([0, 0, 0], [1, 1, 1])])], sides, 'minor');
+    checkOrders([packedBoxes('packed', nextRef++, [mid])], sides, 'major');
+  });
 
   it('labels an exact duplicate major even when a mismatched submesh pair is swept first', () => {
     // Element A = a box part + a cylinder part in the same bounds (areas differ

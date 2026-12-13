@@ -70,6 +70,7 @@
  * `check-ci-path-coverage.test.mjs` proves it fires.
  */
 
+import { unionFilters } from './lib/changes-filters.mjs';
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,7 +78,6 @@ import { parse } from 'yaml';
 import { jobBlockers } from './lib/workflow-job-condition.mjs';
 import { createSpelledExactly } from './lib/exact-case-path.mjs';
 import {
-  parseFilterBlock,
   splitJobs,
   gatingFilters,
   deriveInputs,
@@ -151,7 +151,7 @@ if (!exists(FILTER_WORKFLOW)) {
 
 let filters;
 try {
-  filters = parseFilterBlock(readFileSync(abs(FILTER_WORKFLOW), 'utf8'));
+  filters = unionFilters(readFileSync(abs(FILTER_WORKFLOW), 'utf8'));
 } catch (err) {
   console.error(`❌ check-ci-path-coverage: cannot parse the path filters -- ${err.message}`);
   process.exit(1);
@@ -163,7 +163,7 @@ function optIn(site) {
   if (site === 'test.yml:viewer-tests-selected') return "vars.CI_PR_VIEWER_SELECT == 'shadow'";
   if (site === 'test.yml:viewer-e2e-selected') return "vars.CI_PR_E2E_SELECT == 'shadow'";
   if (['benchmark.yml:benchmark', 'xmatch-fixture.yml:content-matching-fixture'].includes(site)) return "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')";
-  if (/^geometry-platform\.yml:na-(native|emscripten|wasm|viewer|browser|cli-parity)$/.test(site)) return "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')";
+  if (/^geometry-platform\.yml:(native-adapter|na-(native|emscripten|wasm|viewer|browser|cli-parity))$/.test(site)) return "contains(github.event.pull_request.labels.*.name, 'ci:native-adapter')";
 }
 
 let workflowFiles;
@@ -184,9 +184,10 @@ const gates = new Map();
 const exclusions = new Set();
 let jobCount = 0;
 
-function recordGate(gate, reaches, site) {
+function recordGate(gate, reaches, site, optional) {
   const prev = gates.get(gate);
-  if (!prev) return void gates.set(gate, { reaches, sites: [site] });
+  if (!prev || (prev.optional && !optional)) return gates.set(gate, { reaches, optional, sites: [site] });
+  if (optional && !prev.optional) return;
   prev.sites.push(site);
   const prior = prev.reaches;
   prev.reaches = prior && reaches ? (path, extra) => prior(path, extra) || reaches(path, extra) : null;
@@ -211,10 +212,9 @@ for (const file of workflowFiles) {
     const localFilters = rel === FILTER_WORKFLOW ? filters : new Map();
     const hits = new Map();
     const matches = (path, name) => {
-      if (!hits.has(path)) hits.set(path, new Map());
-      const row = hits.get(path);
-      if (!row.has(name)) row.set(name, matchesAny(path, localFilters.get(name)));
-      return row.get(name);
+      const key = name + '\0' + path;
+      if (!hits.has(key)) hits.set(key, matchesAny(path, localFilters.get(name)));
+      return hits.get(key);
     };
     const blockers = jobBlockers(jobs, parse(text).jobs, localFilters, gatingFilters, exclusions);
     for (const job of jobs) {
@@ -241,7 +241,7 @@ for (const file of workflowFiles) {
       /\bnode[ \t]+(?:--test[ \t]+(?:--test-reporter[\w-]*=\S+[ \t]+)*|scripts\/ci-scripts-test-shards\.mjs[ \t]+(?:--(?:test-reporter(?:-destination)?|shard|of)=\S+[ \t]+)*)\$\([ \t]*printf[ \t]+'%s\\n'[ \t]+((?:scripts\/[\w./*-]+\.test\.mjs[ \t]+)+)\|[ \t]*(?:LC_ALL=C[ \t]+)?sort[ \t]+-u[ \t]*\)/g, (_, args) => `node --test ${args}`);
     for (const m of commands.matchAll(/\bnode\s+(?:--test\s+(?:--test-reporter[\w-]*=\S+\s+)*)?((?:scripts\/[\w./-]+\.mjs\s*)+)/g)) {
       for (const script of m[1].trim().split(/\s+/)) {
-        recordGate(script, reaches, `${rel}:${job.id}`);
+        recordGate(script, reaches, `${rel}:${job.id}`, Boolean(job.optIn));
       }
     }
   }
@@ -263,8 +263,7 @@ if (gates.size === 0) {
 const gateInputs = new Map();
 let totalInputs = 0;
 
-// Check mixed diffs across all sites together. An exclusion implies a backup
-// only when each glob matches an identical pattern or falls inside a literal subtree.
+// An exclusion implies a backup only for identical globs or a containing literal subtree.
 function implies(source, target) {
   return source.every(glob => target.some(pattern =>
     glob === pattern || (/^[\w./-]+\/\*\*$/.test(pattern) && glob.startsWith(pattern.slice(0, -2)))));
@@ -274,7 +273,10 @@ for (const name of exclusions) {
   const implied = [...filters.keys()].filter(key => implies(filters.get(name), filters.get(key)));
   groups.set(JSON.stringify(implied), implied);
 }
-if (groups.size > 8) throw new Error('Too many negative path filters to prove mixed PR coverage');
+if (groups.size > 8) {
+  const names = [...groups.values()].map(group => group.filter(name => exclusions.has(name)).join('+'));
+  throw new Error(`Too many negative path filters to prove mixed PR coverage (${names.join(', ')}). Consolidate negative filters or use positive triggers.`);
+}
 const variants = [new Set()];
 for (const implied of groups.values()) variants.push(...variants.map(set => new Set([...set, ...implied])));
 
@@ -285,10 +287,8 @@ for (const [gate, info] of gates) {
     );
     process.exit(1);
   }
-  // An ignored path is not a source input: it cannot be committed, so it can
-  // never be what a `paths:` filter matches. Dropping it HERE as well as in
-  // the walk keeps the reported input COUNT a function of the commit too --
-  // otherwise a warmed fixture cache silently moves the number in the summary.
+  // Exclude ignored files here and in the walk so local fixture caches
+  // cannot change the number of inputs reported for the same commit.
   const derived = deriveInputs(readFileSync(abs(gate), 'utf8'), (q) => exists(q) && !isIgnored(q), spelledExactly);
   // A gate's own source file is trivially an input; keep it, it is the
   // self-coverage case and it must hold for every gate, not just this one.
@@ -472,7 +472,7 @@ function assertSelfCoverage() {
     return;
   }
   if (info.reaches === null) return;
-  for (const own of [SELF, ALLOWLIST, 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs']) {
+  for (const own of [SELF, ALLOWLIST, 'scripts/lib/changes-filters.mjs', 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs']) {
     if (!info.reaches(own)) {
       fail(
         `${own} is this check’s own config and cannot trigger it -- the exact defect ` +

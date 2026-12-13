@@ -129,7 +129,7 @@ function makeTree(overrides = {}) {
   // The check reads its own source and its own lib out of the tree it is
   // pointed at, so the fixture must carry both for self-coverage to resolve.
   writeFileSync(join(root, 'scripts/check-ci-path-coverage.mjs'), readFileSync(CHECK, 'utf8'));
-  for (const lib of ['ci-path-coverage.mjs', 'workflow-job-condition.mjs']) {
+  for (const lib of ['changes-filters.mjs', 'ci-path-coverage.mjs', 'workflow-job-condition.mjs']) {
     writeFileSync(join(root, 'scripts/lib', lib), readFileSync(join(HERE, 'lib', lib), 'utf8'));
   }
   writeFileSync(
@@ -157,6 +157,56 @@ test('a tree with no holes passes', () => {
     const { status, out } = run(root);
     assert.equal(status, 0, out);
     assert.match(out, /all inside their own trigger/);
+  });
+});
+
+test('#13321 only the changes producer can supply paths to the audit, mirror and stale-base check', () => {
+  const decoy = `  unrelated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            frontend:
+              - '**'
+            rust:
+              - '**'`;
+  const workflow = (path, every = false) => WORKFLOW(`            frontend:
+              - '${path}'${every ? "\n              - 'docs/**'" : ''}
+            rust:
+              - 'rust/**'`, DEFAULT_STEPS)
+    .replace('          filters: |', every ? '          predicate-quantifier: every\n          filters: |' : '          filters: |')
+    .replace('  changes:', `${decoy}\n  changes:`)
+    .replace('  gated:', '  perf-ratchet:') + `
+  native-instructions:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo native
+`;
+  for (const [path, expected] of [['docs/**', 1], ['**', 0]]) {
+    const fixtureWorkflow = workflow(path);
+    withTree({ workflow: fixtureWorkflow, gate: "const dir = 'packages/cli';" }, (root) => {
+      mkdirSync(join(root, 'packages/cli'), { recursive: true });
+      writeFileSync(join(root, 'packages/cli/package.json'), '{"name":"@t/cli"}');
+      const result = run(root);
+      assert.equal(result.status, expected, result.out);
+      if (expected) assert.match(result.out, /packages\/cli/);
+    });
+    assert.equal(ciJobSkipReason(fixtureWorkflow, 'perf-ratchet', ['packages/cli/package.json']) === null, !expected);
+    assert.deepEqual(readFilterGlobs(fixtureWorkflow), { perfGlobs: [path], rustGlobs: ['rust/**'], nativeGlobs: ['rust/**'] });
+  }
+  const intersection = workflow('**', true);
+  assert.throws(() => readFilterGlobs(intersection), /predicate-quantifier: every/);
+  const inline = workflow('**').replace(/        id: filter[\s\S]*?\n  perf-ratchet:/,
+    `        id: filter\n        with: {filters: "frontend: ['docs/**']"}\n  perf-ratchet:`);
+  assert.throws(() => ciJobSkipReason(inline, 'perf-ratchet', ['src/a']), /paths-filter.*with/);
+  assert.throws(() => readFilterGlobs(inline), /paths-filter.*with/);
+  withTree({ workflow: inline }, (root) => {
+    const result = run(root);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /paths-filter.*with/);
   });
 });
 
@@ -967,6 +1017,7 @@ test('#13321 the mirror and stale-base audit require exported outputs and direct
     .replace('  gated:', '  perf-ratchet:').replace('outputs.frontend', 'outputs.rust')
     + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
   const mirror = workflow => ciJobSkipReason(workflow, 'perf-ratchet', ['rust/a.rs']);
+  assert.deepEqual(readFilterGlobs(base.replace("    if: needs.changes.outputs.rust == 'true'\n", '')).perfGlobs, ['**']);
   const lane = "needs.changes.outputs.lane == 'true'";
   const mixed = base.replace('if: needs', `if: ${lane} && needs`);
   for (const [workflow, reason] of [
@@ -1069,7 +1120,11 @@ for (const key of ['lane', 'batch', 'noop', 'release']) test(`#13321 ${key} guar
   const writer = `echo "${fake}" >> "$GITHUB_OUTPUT"`;
   const valid = key === 'lane' ? lane(decide).replace('outputs: {', `outputs: {lane: "\${{ steps.lane.outputs.lane || 'full' }}", `)
     .replace('if: needs.', "if: needs.changes.outputs.lane == 'fast' && needs.") : lane(decide).replace('id: filter', 'id: filter\n        if: ' + guard);
-  checkWorkflow(valid, 0);
+  checkWorkflow(valid, key === 'lane' ? 1 : 0);
+  if (key === 'lane') {
+    checkWorkflow(valid.replace("== 'fast'", "!= 'fast'"), 0);
+    checkWorkflow(valid.replace("== 'fast'", "== 'fast' && needs.changes.outputs.lane != 'fast'"), 1);
+  }
   checkWorkflow(['lane', 'batch'].includes(key) ? valid.replace(decide, writer)
     : valid.replace('      - uses:', `      - id: ${key}\n        run: ${writer}\n      - uses:`), 1);
 });
@@ -1085,7 +1140,18 @@ test('#13321 paths must reach prerequisites and survive negative filters', () =>
   const excluded = base.replace(front, front + " && needs.changes.outputs.rust != 'true'");
   const src = ['src/covered/thing.ts'];
   assert.equal(ciJobSkipReason(excluded, 'gated', src), null);
-  assert.ok(ciJobSkipReason(excluded, 'gated', [...src, 'docs/x.md']));
+  assert.match(ciJobSkipReason(excluded, 'gated', [...src, 'docs/x.md']), /condition is false/);
+  const quoted = base.replace('id: filter', 'id: filter\n        if: "github.event_name == \'pull_request\'"');
+  assert.equal(ciJobSkipReason(quoted, 'gated', src), null);
+  const replay = base.replace('outputs: {', `outputs: {replay: "\${{ steps.pushreplay.outputs.replay || 'false' }}", `)
+    .replace('      - uses:', '      - id: pushreplay\n        run: echo replay=true >> "$GITHUB_OUTPUT"\n      - uses:')
+    .replace(front, front + " && needs.changes.outputs.replay != 'true'");
+  checkWorkflow(replay, 1);
+  const explicit = build(other).replace(front, 'always() && ' + front);
+  assert.equal(ciJobSkipReason(explicit, 'gated', src), null);
+  checkWorkflow(explicit, 0);
+  checkWorkflow(base.replace('  changes:', '  changes:\n    if: false').replace(front,
+    "always() && (needs.changes.result == 'success' || needs.changes.result == 'skipped') && " + front), 1);
   for (const control of [
     "vars.CLAUDE_REVIEW_ENABLED == 'true'", "vars.CI_PR_VIEWER_SELECT == 'shadow'", "vars.CI_PR_E2E_SELECT == 'shadow'",
     "contains(github.event.pull_request.labels.*.name, 'ci:benchmark')",
@@ -1224,4 +1290,32 @@ test('#13321 stale-base treats an always-enabled measurement as relevant to docs
   const fixed = live.replace(/frontend: [^,]+,/, "frontend: 'true',");
   assert.equal(prRelevance(['docs/a.md'], readFilterGlobs(live)).perf, false);
   assert.equal(prRelevance(['docs/a.md'], readFilterGlobs(fixed)).perf, true);
+  assert.deepEqual(readFilterGlobs(live.replace(/    if: needs.changes.outputs.frontend.*\n/, '')).perfGlobs, ['**']);
+});
+
+test('#13321 a benchmark label cannot fill a gap on ordinary PRs', () => {
+  withTree({ gate: "const doc = 'docs/a.md';" }, root => {
+    mkdirSync(join(root, 'docs'));
+    writeFileSync(join(root, 'docs/a.md'), 'example');
+    writeFileSync(join(root, '.github/workflows/benchmark.yml'), `on: pull_request
+jobs:
+  benchmark:
+    if: contains(github.event.pull_request.labels.*.name, 'ci:benchmark')
+    runs-on: ubuntu-latest
+    steps:
+      - run: node scripts/gate.mjs
+`);
+    assert.match(run(root).out, /cannot trigger it:[\s\S]*docs\/a.md/);
+  });
+});
+
+test('#13321 mixed PR limit names the exclusion groups and remedy', () => {
+  const names = Array.from({ length: 9 }, (_, i) => 'area' + i);
+  const filters = names.map(name => `            ${name}:\n              - '${name}/**'`);
+  const exports = names.map(name => `${name}: '\${{ steps.filter.outputs.${name} }}'`);
+  const guards = names.map(name => `needs.changes.outputs.${name} != 'true'`);
+  const workflow = WORKFLOW([DEFAULT_FILTERS, ...filters].join('\n'), DEFAULT_STEPS)
+    .replace('outputs: {', 'outputs: {' + exports.join(', ') + ', ')
+    .replace("frontend == 'true'", "frontend == 'true' && " + guards.join(' && '));
+  checkWorkflow(workflow, 1, /area0.*area8.*Consolidate negative filters/);
 });

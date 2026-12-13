@@ -47,9 +47,10 @@
  * harness fault (bad arguments, main unreadable). It never exits 1.
  */
 
+import { unionFilters } from './lib/changes-filters.mjs';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { jobDeclarations, pathPredicate } from './lib/workflow-job-condition.mjs';
-import { gatingFilters, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, splitJobs } from './lib/ci-path-coverage.mjs';
 import { readInRunMeasurement } from './lib/base-stale-artifacts.mjs';
 import { QUEUE_LABELS, STATUS_CONTEXT, rollbackStatus, summaryLine } from './lib/base-stale.mjs';
 import { evaluatePr } from './lib/base-stale-evaluate.mjs';
@@ -128,16 +129,15 @@ function rejectReplayMode({ mode, mainSha, prRun }) {
 
 /** Measurement job gating filters and the `rust` filter, read from test.yml. */
 export function readFilterGlobs(workflowText) {
-  const filters = parseFilterBlock(workflowText);
+  const filters = unionFilters(workflowText);
   const jobs = splitJobs(workflowText);
   const jobGlobs = (id) => {
     const job = jobs.find((j) => j.id === id);
     if (!job) throw new Error(`test.yml has no ${id} job`);
     const declarations = jobDeclarations(jobs, id);
-    let unconditional;
+    let unconditional = true;
     const gating = gatingFilters(job.text, id, filters, declarations, expression => {
-      const predicate = pathPredicate(expression, filters, declarations.changes.outputs);
-      unconditional = predicate?.(() => false);
+      unconditional = pathPredicate(expression, filters, declarations.changes.outputs)(() => false);
     });
     if (unconditional) return ['**'];
     if (!gating?.length) throw new Error(`the ${id} job is not path-gated; cannot derive its inputs`);

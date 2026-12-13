@@ -58,10 +58,11 @@ export function currentSetLineOrFallbackName(ctx: PropertySetContext, id: number
 export function currentSetLine(ctx: PropertySetContext, id: number): string | null {
   const view = ctx.mutationView;
   const attributes = view?.getAttributeMutationsForEntity(id) ?? [];
-  if (view?.getNewEntity(id) || view?.getPositionalMutationsForEntity(id)?.size
-    || attributes.length || view?.getEntityTypeMutation?.(id)) {
-    const named = new Map(attributes.map(m => [m.name, m.value]));
-    return nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, named);
+  const edited = view?.getNewEntity(id) || view?.getPositionalMutationsForEntity(id)?.size || attributes.length;
+  if (!edited) {
+    const line = entityLineText(ctx, id);
+    // A retype alone still goes through the overlay; an unreadable source stays null.
+    if (line === null || !view?.getEntityTypeMutation?.(id)) return line;
   }
-  return entityLineText(ctx, id);
+  return nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, new Map(attributes.map(m => [m.name, m.value])));
 }

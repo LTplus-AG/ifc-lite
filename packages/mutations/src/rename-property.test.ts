@@ -188,6 +188,7 @@ describe('property paths on the effective overlay', () => {
     expect(view.getMutationCount()).toBe(0);
   });
 
+  // #13362: overlay keys join names with ':'.
   it('refuses paths whose overlay keys coincide instead of deleting both', () => {
     const view = new MutablePropertyView(null, 'model');
     view.setOnDemandExtractor(() => [
@@ -196,5 +197,35 @@ describe('property paths on the effective overlay', () => {
     ]);
     expect(() => view.renameProperty([1], member('A:B', 'C'), member('A', 'B:C'))).toThrow(/share a storage key/);
     expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('kept');
+  });
+
+  // #13362: a destination key held by an unrelated set would be overwritten.
+  it('refuses a destination key that another set already holds', () => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'kept' }] },
+      { name: 'X', properties: [{ name: 'Q', type: PropertyValueType.String, value: 'q' }] },
+    ]);
+    expect(() => view.renameProperty([1], member('X', 'Q'), member('A', 'B:C'))).toThrow(/share a storage key/);
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('kept');
+  });
+
+  // #13362: replay repeats a rename as one step, and falls back when it no longer applies.
+  it('replays a multi-owner rename as one undo step and survives a base that lacks the source', () => {
+    const view = fixture();
+    view.renameProperty([1, 2], set('Common'), set('Dimensions'));
+    const replayed = fixture();
+    replayed.importMutations(view.exportMutations());
+    expect([1, 2].map(id => replayed.getForEntity(id).map(s => s.name))).toEqual([1, 2].map(id => view.getForEntity(id).map(s => s.name)));
+    undo(replayed);
+    expect([1, 2].map(id => replayed.getForEntity(id).some(s => s.name === 'Common'))).toEqual([true, true]);
+    const bare = new MutablePropertyView(null, 'model');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(() => bare.importMutations(view.exportMutations())).not.toThrow();
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

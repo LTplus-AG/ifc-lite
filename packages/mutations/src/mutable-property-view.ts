@@ -177,11 +177,13 @@ export class MutablePropertyView extends MutableOverlayState {
     }
     const ids = new Set(entityIds);
     if (!ids.size) throw new Error('Select at least one property owner');
+    // One id across owners lets a replay pair each owner's records and repeat them as one step.
+    const operation = generateMutationId();
     recordCompoundMutation(this, draft => {
       const ctx = draft.overlayContext();
       for (const id of ids) {
         if (draft.isDeleted(id)) throw new Error(`Property owner #${id} is deleted`);
-        renamePropertyOverlay(ctx, id, from, to);
+        renamePropertyOverlay(ctx, id, from, to, operation);
       }
     });
   }

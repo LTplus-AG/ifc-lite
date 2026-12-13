@@ -24,12 +24,12 @@ export function resolvePropertyPath(ctx: PropertyOverlayContext, id: number, pat
   const members = path.propName === undefined ? [] : source.properties.filter(p => p.name === path.propName);
   if (members.length > 1) throw new Error(`Property "${path.propName}" is ambiguous in "${source.name}" on #${id}`);
   if (path.propName !== undefined && !members.length) return { status: 'missing-property' } as const;
-  return { status: 'present', source, property: members[0], base, find } as const;
+  return { status: 'present', source, property: members[0], base, find, sets } as const;
 }
 
 /** Called only on a compound draft. Read the effective row before changing either side. */
 export function renamePropertyOverlay(
-  ctx: PropertyOverlayContext, id: number, from: PropertyPath, to: PropertyPath,
+  ctx: PropertyOverlayContext, id: number, from: PropertyPath, to: PropertyPath, operation: string,
 ): void {
   if ((from.propName === undefined) !== (to.propName === undefined)) {
     throw new Error('Supply a property name on both sides or neither');
@@ -37,18 +37,21 @@ export function renamePropertyOverlay(
   const resolved = resolvePropertyPath(ctx, id, from);
   if (resolved.status === 'missing-property-set') throw new Error(`Property set "${from.psetName}" not found on #${id}`);
   if (resolved.status === 'missing-property') throw new Error(`Property "${from.propName}" not found in "${from.psetName}" on #${id}`);
-  const { source, property, base, find } = resolved;
+  const { source, property, base, find, sets } = resolved;
   // Overlay keys join names with ':', so "A:B"."C" and "A"."B:C" share one key.
-  // Writing one and removing the other would delete both.
-  const names = to.propName === undefined ? source.properties.map(p => p.name) : [property.name];
-  if ([from.psetName, to.psetName, ...names, to.propName ?? ''].some(name => name.includes(':'))) {
-    const toNames = to.propName === undefined ? names : [to.propName];
-    const fromKeys = new Set(names.map(name => propertyKey(id, from.psetName, name)));
-    if (toNames.some(name => fromKeys.has(propertyKey(id, to.psetName, name)))) {
-      throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
+  // A destination key held by any other path, the source included, would
+  // overwrite or delete that member. Without ':' in a destination name, keys are unique.
+  const names = to.propName === undefined ? source.properties.map(p => p.name) : [to.propName];
+  if ([to.psetName, ...names].some(name => name.includes(':'))) {
+    const holders = new Map(sets.flatMap(set => set.properties.map(p => [propertyKey(id, set.name, p.name), [set.name, p.name]] as const)));
+    for (const name of names) {
+      const holder = holders.get(propertyKey(id, to.psetName, name));
+      if (holder && (holder[0] !== to.psetName || holder[1] !== name)) {
+        throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
+      }
     }
   }
-  const renamedPath = { from: { ...from }, to: { ...to } };
+  const renamedPath = { from: { ...from }, to: { ...to }, operation };
   const target = find(to.psetName);
   const baseSet = ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : base.find(set => set.name === source.name);
   const baseNames = new Set(baseSet?.properties.map(p => p.name));

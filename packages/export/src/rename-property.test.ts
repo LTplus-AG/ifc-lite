@@ -95,6 +95,7 @@ describe('renamed STEP property records', () => {
     expect(write()).toContain("#4=IFCPROPERTYSINGLEVALUE('Width'");
   });
 
+  // #13362
   it('writes the effective subtype of a member that was only retyped', async () => {
     const { view, write } = await setup();
     view.setEntityType(6, 'IfcPropertyListValue', null);
@@ -104,6 +105,7 @@ describe('renamed STEP property records', () => {
     expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Phase'/);
   });
 
+  // #13362
   it('writes the same renamed records after the history is exported and replayed', async () => {
     const { view, write, fresh, writeView } = await setup();
     view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));

@@ -45,7 +45,7 @@ export interface Mutation {
   /** On both records of a rename, the source removal and the destination
    * write: the paths it moved between, so a replay repeats the rename and
    * keeps the source record's provenance. */
-  renamedPath?: { from: PropertyPath; to: PropertyPath };
+  renamedPath?: { from: PropertyPath; to: PropertyPath; operation: string };
   /** Property set or quantity set name */
   psetName?: string;
   /** Property or quantity name */

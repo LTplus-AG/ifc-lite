@@ -68,26 +68,30 @@ export interface MutationApplyTarget {
   renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
 }
 
-/** A rename's history is a source removal and a destination write, both
- * tagged with the same `renamedPath`. Replaying them separately would write a
- * fresh member and lose the source record's Unit, subtype and references, so
- * pair them by tag and repeat the rename. */
-function renamePairs(mutations: readonly Mutation[]): Map<Mutation, Mutation> {
-  // Exported history is JSON, so match on value; repeated identical renames pair in order.
-  const groups = new Map<string, { removals: Mutation[]; writes: Mutation[] }>();
+/** A rename's history is a source removal and a destination write per owner,
+ * all tagged with one `renamedPath.operation`. Replaying them separately would
+ * write a fresh member and lose the source record's Unit, subtype and
+ * references, so the operation repeats as one rename across its owners. */
+interface RenameReplay { path: NonNullable<Mutation['renamedPath']>; writes: Mutation[]; removals: Mutation[]; outcome?: 'renamed' | 'plain' }
+
+function renameOperations(mutations: readonly Mutation[]): Map<string, RenameReplay> {
+  const operations = new Map<string, RenameReplay>();
   for (const mutation of mutations) {
-    if (!mutation.renamedPath) continue;
-    const key = JSON.stringify([mutation.entityId, mutation.renamedPath]);
-    let group = groups.get(key);
-    if (!group) groups.set(key, group = { removals: [], writes: [] });
+    const path = mutation.renamedPath;
+    if (!path?.operation) continue;
+    let operation = operations.get(path.operation);
+    if (!operation) operations.set(path.operation, operation = { path, writes: [], removals: [] });
     const removal = mutation.type === 'DELETE_PROPERTY' || mutation.type === 'DELETE_PROPERTY_SET';
-    (removal ? group.removals : group.writes).push(mutation);
+    (removal ? operation.removals : operation.writes).push(mutation);
   }
-  const pairs = new Map<Mutation, Mutation>();
-  for (const { removals, writes } of groups.values()) {
-    for (const [i, write] of writes.entries()) if (removals[i]) pairs.set(write, removals[i]);
+  // Only complete operations replay as renames: one write and one removal per owner.
+  for (const [key, { writes, removals }] of operations) {
+    const owners = (list: Mutation[]) => list.map(m => m.entityId).sort((a, b) => a - b).join();
+    if (!writes.length || owners(writes) !== owners(removals) || new Set(writes.map(m => m.entityId)).size !== writes.length) {
+      operations.delete(key);
+    }
   }
-  return pairs;
+  return operations;
 }
 
 /**
@@ -132,8 +136,7 @@ export function applyMutationsBatch(
     }
   }
 
-  const renames = target.renameProperty ? renamePairs(mutations) : new Map<Mutation, Mutation>();
-  const pairedRemovals = new Set(renames.values());
+  const renames = target.renameProperty ? renameOperations(mutations) : new Map<string, RenameReplay>();
 
   // Pass 2: apply mutations against the now-complete skip set.
   for (const mutation of mutations) {
@@ -160,12 +163,19 @@ export function applyMutationsBatch(
     ) {
       continue;
     }
-    if (pairedRemovals.has(mutation)) continue;
-    const renamed = renames.has(mutation) ? mutation.renamedPath : undefined;
-    if (renamed && target.renameProperty) {
-      target.renameProperty([mutation.entityId], renamed.from, renamed.to);
-      continue;
+    // A rename repeats at its operation's first record and covers the rest.
+    const operation = mutation.renamedPath && renames.get(mutation.renamedPath.operation);
+    if (operation && !operation.outcome && target.renameProperty) {
+      try {
+        target.renameProperty(operation.writes.map(m => m.entityId), operation.path.from, operation.path.to);
+        operation.outcome = 'renamed';
+      } catch (error) {
+        // swallow-ok: a rename that no longer applies to this base replays as its plain records, as before #13362
+        console.warn('[applyMutations] Rename replay fell back to plain records', error);
+        operation.outcome = 'plain';
+      }
     }
+    if (operation?.outcome === 'renamed') continue;
     switch (mutation.type) {
       case 'SESSION_EDIT':
         // Imported IFC changes cannot replay a host-owned native layout.

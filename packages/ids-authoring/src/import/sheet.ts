@@ -270,10 +270,11 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const word = facetWord(rawFacet);
     let pset = cell('propertySet');
     let name = cell('property');
-    // Only a property row names its set as `Set.Name`: the property facet, or no facet word and no system.
-    // With no facet word a system makes the row a classification, so `C02.01` or `21.11` there stays one code;
-    // `Concrete.C30` on a material row stays one name.
-    const split = !pset && (word === 'property' || (!rawFacet && !system)) ? splitPsetName(name) : undefined;
+    // Only a property row names its set as `Set.Name`: the property facet, or no facet word. Beside a system both
+    // parts must start with a letter, as a set and property name do: `C02.01` or `21.11` there is a classification
+    // code. `Concrete.C30` on a material row stays one name.
+    const parts = !pset && (word === 'property' || !rawFacet) ? splitPsetName(name) : undefined;
+    const split = parts && (word === 'property' || !system || parts.every((p) => /^\s*\p{L}/u.test(p))) ? parts : undefined;
     if (split) [pset, name] = [split[0].trim(), split[1].trim()];
     const facet: SheetFacet = word ?? (pset ? 'property' : system ? 'classification' : 'attribute');
     // Once per word and reading in each specification, as the other notes about its rows.

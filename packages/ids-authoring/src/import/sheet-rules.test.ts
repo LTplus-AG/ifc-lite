@@ -179,7 +179,7 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     expect(facets(out)[2]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Width' } });
   });
 
-  it('splits Set.Name only on a property row: the property facet, or no facet word and no system', () => {
+  it('splits Set.Name only on a property row: the property facet, or no facet word, letter-led beside a system', () => {
     const out = imported({
       headers: ['Entity', 'Facet', 'Property', 'System', 'Value'],
       rows: [
@@ -187,9 +187,11 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
         // A property ignores the system, and rows differing only in it are one requirement.
         ['IfcWall', 'property', 'Pset_WallCommon.FireRating', 'Uniclass', 'EI30'],
         ['IfcWall', 'property', 'Pset_WallCommon.FireRating', '', 'EI60'],
-        // No facet word: a system makes the row a classification by its Value cell, so neither code is split.
+        // No facet word: beside a system a code is not split, and the row is a classification by its Value cell.
         ['IfcWall', '', '21.11', 'NL-SfB', 'x'],
         ['IfcWall', '', 'C02.01', 'eBKP-H', 'y'],
+        // A set and name, both letter-led, still split beside a system, and the property ignores it.
+        ['IfcWall', '', 'Pset_WallCommon.AcousticRating', 'Uniclass', 'A'],
         // A word the sheet does not know splits nothing, and is noted once per reading in a specification.
         ['IfcWall', 'Eigenschaft', 'Pset_X.Depth', '', ''],
         ['IfcWall', 'Eigenschaft', 'Pset_X.Width', '', ''],
@@ -198,15 +200,16 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
       ],
     });
     expect(out.notes).toEqual([
-      { ref: 'row 7', message: 'facet "Eigenschaft" not recognised; read as attribute' },
-      { ref: 'row 9', message: 'facet "Eigenschaft" not recognised; read as classification' },
-      { ref: 'row 10', message: 'facet "Eigenschaft" not recognised; read as attribute' },
+      { ref: 'row 8', message: 'facet "Eigenschaft" not recognised; read as attribute' },
+      { ref: 'row 10', message: 'facet "Eigenschaft" not recognised; read as classification' },
+      { ref: 'row 11', message: 'facet "Eigenschaft" not recognised; read as attribute' },
       { ref: 'row 2', message: 'a classification names no property; the property columns are ignored' },
       { ref: 'row 3', message: 'a property has no system; the system column is ignored' },
       { ref: 'row 5', message: 'a classification names no property; the property columns are ignored' },
       { ref: 'row 6', message: 'a classification names no property; the property columns are ignored' },
+      { ref: 'row 7', message: 'a property has no system; the system column is ignored' },
     ]);
-    expect(facets(out).map((f) => f.type)).toEqual(['classification', 'property', 'classification', 'classification', 'attribute', 'attribute', 'classification', 'attribute']);
+    expect(facets(out).map((f) => f.type)).toEqual(['classification', 'property', 'classification', 'classification', 'property', 'attribute', 'attribute', 'classification', 'attribute']);
     expect(facets(out)[1]).toMatchObject({ value: { type: 'enumeration', values: ['EI30', 'EI60'] } });
   });
 

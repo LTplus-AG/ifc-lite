@@ -103,9 +103,9 @@ export async function completeReviewThreads(
         return null; // Ordinary read failures leave this PR pending for the next tick.
       });
       const current = response?.data?.data?.repository?.pullRequest;
-      if (response?.data?.errors?.length || current?.headRefOid !== pr.headRefOid) break;
+      if (current?.headRefOid !== pr.headRefOid) break;
       const page = current.reviewThreads;
-      // Count drift invalidates clearance, but cannot erase an observed open thread.
+      // Alias errors and count drift prevent clearance but cannot erase same-head open threads.
       const pages = snapshot ? [...cursors.map((_, i) => current[`prior${i}`]), page] : [page];
       const open = new Set<string>();
       for (const part of pages) {
@@ -115,6 +115,7 @@ export async function completeReviewThreads(
         state.unresolvedThreads = open.size;
         break;
       }
+      if (response?.data?.errors?.length) break;
       if (!page?.nodes?.length || page.totalCount !== first.totalCount || !page.pageInfo) break;
       if (page.pageInfo.hasNextPage === false) {
         if (!snapshot) break;

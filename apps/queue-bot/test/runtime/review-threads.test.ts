@@ -214,6 +214,21 @@ describe('review thread pagination (#13169)', () => {
     expect(exact.requests).toHaveLength(10);
   });
 
+  it('keeps same-head open evidence across alias errors without granting clearance (#13354)', async () => {
+    const partial = (prior0: RawPr['reviewThreads'] | null, reviewThreads: RawPr['reviewThreads'] | null, headRefOid = pr.headRefOid) => ({
+      status: 200, body: {
+        data: { repository: { pullRequest: { headRefOid, prior0, reviewThreads } } },
+        errors: [{ message: 'partial', path: ['repository', 'pullRequest', prior0 ? 'reviewThreads' : 'prior0'] }],
+      },
+    });
+    const blocked = { open: 1, verdict: { ready: false, pending: false } };
+    expect(await read(pr, [partial(null, page(100, 17, 117, 1))])).toMatchObject(blocked);
+    expect(await read(pr, [partial(page(0, 100, 117, 1), null)])).toMatchObject(blocked);
+    const pending = { open: 0, verdict: { ready: false, pending: true } };
+    expect(await read(pr, [partial(null, page(100, 17, 117, 1), 'other')])).toMatchObject(pending);
+    expect(await read(pr, [partial(pr.reviewThreads, page(100, 17))])).toMatchObject(pending);
+  });
+
   it('keeps incomplete, overlapping, stale and failed reads blocked without blocking other PRs', async () => {
     const final = page(100, 17);
     const partial = { ...final, nodes: final.nodes.slice(1) };

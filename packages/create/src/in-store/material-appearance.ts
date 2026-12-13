@@ -8,7 +8,7 @@ import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
 import {
-  appearanceKey, assertWritableSourceRecord, groupReplacedItems, groupReplacedRepresentations,
+  appearanceKey, assertWritableSourceRecord, groupReplacedItems, groupReplacedRepresentations, indexMemberLayers,
   mergeSurfaceAppearance, prepareLayerReconciliation, readPresentationLayers, reconcileLayerMembership,
   type ReadEntity, type ReplacedItem, type ReplacedItemGroup, type ReplacedRep, type ReplacedRepGroup, type RetainedItem, type RetainedRep,
 } from './material-appearance-layers.js';
@@ -79,6 +79,7 @@ export function emitMaterialAppearance(
     }
   }
   const layers = replace ? readPresentationLayers(replace.store, editor.getMutationView(), replace.read) : [];
+  const memberLayers = indexMemberLayers(layers);
   const replacedRepIds = replacedReps.map(rep => rep.id);
   const replacedItemIds = replacedReps.flatMap(rep => rep.items.map(item => item.id));
   const detached = existing && replace
@@ -87,7 +88,7 @@ export function emitMaterialAppearance(
   for (const plan of retainedPlans) representations.push(ref(emitRetainedRepresentation(editor, plan, copied)));
   // A material name such as '#42' must stay text, not become a reference.
   const styleName = name === undefined ? undefined : stepString(name);
-  const repGroups = groupReplacedRepresentations(replacedReps, layers, color);
+  const repGroups = groupReplacedRepresentations(replacedReps, memberLayers, color);
   const replacementSpecs: ReplacedRepGroup[] = repGroups.length
     ? repGroups
     : [{ context: contextId, reps: [], items: [] }];
@@ -95,7 +96,7 @@ export function emitMaterialAppearance(
   let surfaceStyleId = 0;
   const replacementRefs: string[] = [];
   for (const group of replacementSpecs) {
-    const itemGroups = groupReplacedItems(group.items, layers, color);
+    const itemGroups = groupReplacedItems(group.items, memberLayers, color);
     const itemSpecs: ReplacedItemGroup[] = itemGroups.length ? itemGroups : [{ ids: [] }];
     const items = itemSpecs.map(itemGroup => {
       const key = appearanceKey(itemGroup.appearance, color);

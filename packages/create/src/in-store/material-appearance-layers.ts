@@ -91,7 +91,8 @@ export function readPresentationLayers(
   return layers;
 }
 
-function indexMemberLayers(layers: readonly PresentationLayer[]): Map<number, number[]> {
+// Built once per recolour; each grouping call then looks members up instead of rescanning layers.
+export function indexMemberLayers(layers: readonly PresentationLayer[]): ReadonlyMap<number, number[]> {
   const memberLayers = new Map<number, number[]>();
   for (const layer of layers) {
     for (const id of layer.assigned) {
@@ -124,14 +125,13 @@ function repAppearanceKey(items: readonly ReplacedItem[], color: SurfaceStyleCol
 // effective item appearances keep separate representations instead of losing styles.
 export function groupReplacedRepresentations(
   replacedReps: readonly ReplacedRep[],
-  layers: readonly PresentationLayer[],
+  memberLayers: ReadonlyMap<number, number[]>,
   color: SurfaceStyleColor,
 ): ReplacedRepGroup[] {
   if (!replacedReps.length) return [];
-  const repLayers = indexMemberLayers(layers);
   const groups = new Map<string, { context: number; reps: Set<number>; items: Map<number, ReplacedItem> }>();
   for (const rep of replacedReps) {
-    const key = `${rep.context}|${layerSetKey(repLayers, rep.id)}|${repAppearanceKey(rep.items, color)}`;
+    const key = `${rep.context}|${layerSetKey(memberLayers, rep.id)}|${repAppearanceKey(rep.items, color)}`;
     let group = groups.get(key);
     if (!group) {
       group = { context: rep.context, reps: new Set<number>(), items: new Map<number, ReplacedItem>() };
@@ -161,14 +161,13 @@ export function groupReplacedRepresentations(
 // source model's existing cardinality violation forward.
 export function groupReplacedItems(
   replacedItems: readonly ReplacedItem[],
-  layers: readonly PresentationLayer[],
+  memberLayers: ReadonlyMap<number, number[]>,
   color: SurfaceStyleColor,
 ): ReplacedItemGroup[] {
   if (!replacedItems.length) return [];
-  const itemLayers = indexMemberLayers(layers);
   const groups = new Map<string, { ids: number[]; seen: Set<number>; appearance?: SurfaceAppearance }>();
   for (const item of replacedItems) {
-    const key = `${layerSetKey(itemLayers, item.id)}|${appearanceKey(item.appearance, color)}`;
+    const key = `${layerSetKey(memberLayers, item.id)}|${appearanceKey(item.appearance, color)}`;
     let group = groups.get(key);
     if (!group) {
       group = { ids: [], seen: new Set<number>(), appearance: item.appearance };

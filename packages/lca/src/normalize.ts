@@ -37,8 +37,8 @@ const GENERIC = new Set([
 const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
 const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 const KEYWORDS = 'ohne|without|senza|kein|keine|keinen';
-/** `ni` opens a negation only as `, ni X ni Y`; otherwise it may be nickel (`Ni verzinkt Ni-beschichtet`). */
-const FRENCH = String.raw`sans|ni(?<=,\s*ni)(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
+/** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} calls it unclear. */
+const FRENCH = String.raw`sans|ni(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'g');
 /**
  * Splits a negation into items, keeping the separator: a repeated negation
@@ -83,10 +83,12 @@ export function negated(name: string): Negated {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = span.split(ITEM_BREAK);
     const french = parts[1] === 'sans' || parts[1] === 'ni';
+    // `Isolation ni EPS ni XPS` or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: exclude, but never assign.
+    if (parts[1] === 'ni') unclear = true;
     for (let i = 1; i < parts.length; i += 2) {
       const [head, ...rest] = tokens(parts[i + 1]);
       if (head === undefined) {
-        // `ohne PU`: a word too short to exclude still means the name lacks something.
+        // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name lacks something.
         if (/[a-z]/.test(parts[i + 1])) unclear = true;
         continue;
       }
@@ -99,17 +101,21 @@ export function negated(name: string): Negated {
 }
 
 /**
- * Negations of an authored name: the cleaned name's, plus those of each raw
- * `:` part, which cleaning may drop (`Floor:Beton:ohne EPS`). Split on `:`
- * so one part's negation does not swallow the next (`Wall:Beton ohne Bewehrung:Exterior`).
+ * Negations of an authored name: the cleaned name's, plus the raw name's,
+ * since cleaning may drop a wrapper part (`Floor:Beton:ohne EPS`). A raw
+ * negation that ran into a dropped part (`Wall:Beton ohne Bewehrung:Exterior`)
+ * leaves the name clear; one that ran into the matched text
+ * (`Kalksandstein ohne Putz: Beton`) makes it unclear.
  */
 export function nameNegations(name: string): Negated {
-  const clean = negated(cleanMaterialName(name));
-  const all = [clean, ...name.split(':').map(negated)];
+  const cleaned = cleanMaterialName(name);
+  const clean = negated(cleaned);
+  const raw = negated(name);
+  const matchedWords = new Set(fold(cleaned).split(/[^a-z]+/));
   return {
-    excluded: [...new Set(all.flatMap((n) => n.excluded))],
+    excluded: [...new Set([...clean.excluded, ...raw.excluded])],
     swallowed: clean.swallowed,
-    unclear: all.some((n) => n.unclear),
+    unclear: clean.unclear || raw.swallowed.some((w) => matchedWords.has(w)),
   };
 }
 

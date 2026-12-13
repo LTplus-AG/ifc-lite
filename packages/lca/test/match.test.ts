@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
-import { cleanMaterialName, groupHintsFor, negated, numbers, synonymTokensFor, tokens } from '../src/normalize.js';
+import { cleanMaterialName, groupHintsFor, nameNegations, negated, numbers, synonymTokensFor, tokens } from '../src/normalize.js';
 import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -222,12 +222,22 @@ describe('matchMaterials', () => {
     expect((await matched('Isolation, ni EPS ni XPS')).listed).not.toContain(EPS);
     // A negation in a wrapper part that cleaning drops still counts.
     expect((await matched('Mauerwerk ohne Putz Kalksandstein: Beton')).code).toBeUndefined();
-    // Each raw `:` part is read alone, so a wrapper part after a negation is not swallowed (/code-review on 89f8fcea96).
+    // A raw negation that runs into a dropped wrapper part leaves the name clear (/code-review on 89f8fcea96),
     expect((await matched('Wall:Beton ohne Bewehrung:Exterior')).code).toBe('01.002');
+    // one that runs into the matched part does not (/code-review on af419870df),
+    expect((await matched('Kalksandstein ohne Putz: Beton')).code).toBeUndefined();
+    // and a keyword right before `:` still excludes what follows.
+    expect(nameNegations('Beton ohne: Bewehrung').excluded).toContain('bewehrung');
     // Lexical ranking applies the wrapper exclusion before taking the top K.
     expect(lexicalMatch({ name: 'Stahl:ohne Armierungsstahl' }, ds, 1).map((c) => c.code)).toEqual(['06.004']);
-    // Two `Ni` without a French cue are nickel, not `ni X ni Y`.
-    expect(negated('Stahlblech Ni verzinkt Ni-beschichtet').excluded).toEqual([]);
+    // `ni X ni Y` without `sans` excludes in any punctuation, but may be nickel, so it is never assigned.
+    for (const name of ['Isolation (ni EPS ni XPS)', 'Isolation ni EPS ni XPS', 'Isolation - ni EPS ni XPS']) {
+      const r = await matched(name);
+      expect(r.listed, name).not.toContain(EPS);
+      expect(r.listed, name).not.toContain('10.004');
+    }
+    expect(negated('Stahlblech Ni verzinkt Ni-beschichtet').unclear).toBe(true);
+    expect(negated('Stahlblech, Ni verzinkt Ni-beschichtet').unclear).toBe(true);
     // A negated word too short to exclude (`PU`) still blocks auto-assignment.
     expect(negated('Daemmung ohne PU').unclear).toBe(true);
     expect((await matched('Polystyrol ohne PU')).code).toBeUndefined();

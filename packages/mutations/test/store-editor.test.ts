@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import vm from 'node:vm';
 import { cooperativeOverlay } from '../src/cooperative-overlay-access.js';
 import { describe, expect, it } from 'vitest';
 import {
@@ -487,5 +488,155 @@ describe('StoreEditor', () => {
       expect(() => editor.addEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(/StoreEditor\.addEntity: attributes must be an array/);
     }
     expect(state()).toEqual(before);
+  });
+
+  it('keeps setAttribute returned mutation, oldValue, and journal isolated (#13360 Neon r6 item 2, PRRT_kwDOQ3UF-87DjzhI)', () => {
+    const view = new MutablePropertyView(null, 'm1');
+    const returned = view.setAttribute(42, 'Name', 'Edited', 'Original');
+    returned.attributeName = 'Description';
+    returned.newValue = 'TamperedNew';
+    returned.oldValue = 'TamperedOld';
+
+    const history = view.getMutations();
+    expect(history).toHaveLength(1);
+    expect(history[0]).not.toBe(returned);
+    expect(history[0].id).toBe(returned.id);
+    expect(history[0].attributeName).toBe('Name');
+    expect(history[0].newValue).toBe('Edited');
+    expect(history[0].oldValue).toBe('Original');
+    expect(view.getMutationsForEntity(42)[0].newValue).toBe('Edited');
+
+    // Runtime-non-primitive value/oldValue passed to setAttribute are also snapshotted cleanly.
+    const runtimeNew = { literal: '#10' } as unknown as string;
+    const runtimeOld = { literal: '#9' } as unknown as string;
+    const second = view.setAttribute(43, 'Name', runtimeNew, runtimeOld);
+    (runtimeNew as unknown as { literal: string }).literal = '#99';
+    (runtimeOld as unknown as { literal: string }).literal = '#88';
+    (second.newValue as unknown as { literal: string }).literal = '#77';
+    (second.oldValue as unknown as { literal: string }).literal = '#66';
+
+    const attrStored = view.getAttributeMutationsForEntity(43);
+    expect(attrStored).toEqual([{ name: 'Name', value: { literal: '#10' } }]);
+    const secondHistory = view.getMutations()[1];
+    expect(secondHistory).not.toBe(second);
+    expect(secondHistory.newValue).toEqual({ literal: '#10' });
+    expect(secondHistory.oldValue).toEqual({ literal: '#9' });
+
+    const skipped = view.setAttribute(44, 'Name', 'Skipped', 'Prior', true);
+    skipped.newValue = 'Mutated';
+    expect(view.getMutations()).toHaveLength(2);
+    expect(view.getAttributeMutationsForEntity(44)).toEqual([{ name: 'Name', value: 'Skipped' }]);
+  });
+
+  it('isolates later positional mutation oldValue from earlier getPositionalMutationsForEntity results (#13360 Neon r6 item 2)', () => {
+    const view = new MutablePropertyView(null, 'm1');
+    view.setPositionalAttribute(2, 1, [['#30'], { literal: '#32' }]);
+    const earlier = view.getPositionalMutationsForEntity(2)!.get(1) as [string[], { literal: string }];
+
+    const second = view.setPositionalAttribute(2, 1, [['#40'], { literal: '#42' }]);
+    earlier[0].push('#999');
+    earlier[1].literal = '#888';
+
+    expect(second.oldValue).toEqual([['#30'], { literal: '#32' }]);
+    expect(second.oldValue).not.toBe(earlier);
+    const history = view.getMutations();
+    expect(history[1].oldValue).toEqual([['#30'], { literal: '#32' }]);
+    expect(history[1].oldValue).not.toBe(earlier);
+    expect(history[1].oldValue).not.toBe(second.oldValue);
+  });
+
+  it('snapshots cross-realm plain objects and class-instance markers while keeping Date and Uint8Array untouched (#13360 Neon r6 item 2)', () => {
+    const view = new MutablePropertyView(null, 'm1');
+
+    const crossLiteral = vm.runInNewContext('({ literal: "#9" })') as { literal: string };
+    const crossReal = vm.runInNewContext('({ real: 0.5 })') as { real: number };
+    const crossTyped = vm.runInNewContext('({ typed: { type: "IfcNormalisedRatioMeasure", value: [0.5] } })') as {
+      typed: { type: string; value: number[] };
+    };
+    const crossPlain = vm.runInNewContext('({ nested: ["#10"] })') as { nested: string[] };
+
+    class LiteralMarker {
+      constructor(public literal: string) {}
+    }
+    class RealGetterMarker {
+      #inner = 0.25;
+      get real(): number { return this.#inner; }
+      set real(next: number) { this.#inner = next; }
+    }
+    class TypedPayload {
+      constructor(public type: string, public value: number[]) {}
+    }
+    class TypedMarker {
+      constructor(public typed: TypedPayload) {}
+    }
+
+    const literalInst = new LiteralMarker('#11');
+    const realInst = new RealGetterMarker();
+    const typedPayload = new TypedPayload('IfcLineIndex', [1, 2]);
+    const typedInst = new TypedMarker(typedPayload);
+    const date = new Date(0);
+    const crossDate = vm.runInNewContext('new Date(0)') as Date;
+    const bytes = new Uint8Array([1, 2, 3]);
+
+    const first = view.setPositionalAttribute(5, 0, [
+      crossLiteral,
+      crossReal,
+      crossTyped,
+      crossPlain as unknown as IfcAttributeValue,
+      literalInst,
+      realInst,
+      typedInst,
+      date as unknown as IfcAttributeValue,
+      crossDate as unknown as IfcAttributeValue,
+      bytes as unknown as IfcAttributeValue,
+    ]);
+
+    crossLiteral.literal = '#99';
+    crossReal.real = 0.99;
+    crossTyped.typed.type = 'IfcLengthMeasure';
+    crossTyped.typed.value.push(0.99);
+    crossPlain.nested.push('#99');
+    literalInst.literal = '#88';
+    realInst.real = 0.88;
+    typedPayload.type = 'IfcArcIndex';
+    typedPayload.value.push(3);
+
+    const stored = view.getPositionalMutationsForEntity(5)!.get(0) as unknown[];
+    expect(stored[0]).toEqual({ literal: '#9' });
+    expect(stored[0]).not.toBe(crossLiteral);
+    expect(stored[1]).toEqual({ real: 0.5 });
+    expect(stored[1]).not.toBe(crossReal);
+    expect(stored[2]).toEqual({ typed: { type: 'IfcNormalisedRatioMeasure', value: [0.5] } });
+    expect(stored[2]).not.toBe(crossTyped);
+    expect(stored[3]).toEqual({ nested: ['#10'] });
+    expect(stored[3]).not.toBe(crossPlain);
+    expect(stored[4]).toEqual({ literal: '#11' });
+    expect(stored[4]).not.toBe(literalInst);
+    expect(stored[5]).toEqual({ real: 0.25 });
+    expect(stored[5]).not.toBe(realInst);
+    expect(stored[6]).toEqual({ typed: { type: 'IfcLineIndex', value: [1, 2] } });
+    expect(stored[6]).not.toBe(typedInst);
+    expect(stored[7]).toBe(date);
+    expect(stored[8]).toBe(crossDate);
+    expect(stored[9]).toBe(bytes);
+
+    // Earlier getPositionalMutationsForEntity markers must not alias later mutation oldValue either.
+    const second = view.setPositionalAttribute(5, 0, [null]);
+    (stored[0] as { literal: string }).literal = '#77';
+    (stored[4] as { literal: string }).literal = '#66';
+    (stored[6] as { typed: { value: number[] } }).typed.value.push(99);
+    expect((first.newValue as unknown[])[0]).toEqual({ literal: '#9' });
+    expect((second.oldValue as unknown[])[0]).toEqual({ literal: '#9' });
+    expect((second.oldValue as unknown[])[4]).toEqual({ literal: '#11' });
+    expect((second.oldValue as unknown[])[6]).toEqual({ typed: { type: 'IfcLineIndex', value: [1, 2] } });
+    expect((view.getMutations()[1].oldValue as unknown[])[6]).toEqual({ typed: { type: 'IfcLineIndex', value: [1, 2] } });
+
+    // Also verify createEntity snapshots cross-realm and class-instance markers.
+    const crossCreated = vm.runInNewContext('({ literal: "#12" })') as { literal: string };
+    const instCreated = new LiteralMarker('#13');
+    const created = view.createEntity('IfcStyledItem', [null, [crossCreated, instCreated], null]);
+    crossCreated.literal = '#91';
+    instCreated.literal = '#92';
+    expect(view.readNewEntity(created.expressId)?.attributes[1]).toEqual([{ literal: '#12' }, { literal: '#13' }]);
   });
 });

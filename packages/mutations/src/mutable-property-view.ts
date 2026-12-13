@@ -194,13 +194,22 @@ export class MutablePropertyView extends MutableOverlayState {
 
   // --- Attributes, Positional & Retype ---
   setAttribute(entityId: number, attrName: string, value: string, oldValue?: string, skipHistory: boolean = false): Mutation {
-    this.setAttributeMutation(entityId, attributeKey(entityId, attrName), { attribute: attrName, value, oldValue });
-    const mutation: Mutation = {
-      id: generateMutationId(), type: 'UPDATE_ATTRIBUTE', timestamp: Date.now(),
-      modelId: this.modelId, entityId, attributeName: attrName, newValue: value, oldValue: oldValue ?? null,
-    };
-    if (!skipHistory) this.mutationHistory.push(mutation);
-    return mutation;
+    const storedValue = snapshotAttributeValue(value);
+    const storedOldValue = snapshotAttributeValue(oldValue);
+    this.setAttributeMutation(entityId, attributeKey(entityId, attrName), {
+      attribute: attrName, value: storedValue, oldValue: storedOldValue,
+    });
+    const id = generateMutationId();
+    const timestamp = Date.now();
+    // Each caller gets its own snapshots so the returned mutation and the journal entry never alias.
+    const record = (): Mutation => ({
+      id, type: 'UPDATE_ATTRIBUTE', timestamp,
+      modelId: this.modelId, entityId, attributeName: attrName,
+      newValue: snapshotAttributeValue(storedValue),
+      oldValue: snapshotAttributeValue(storedOldValue ?? null),
+    });
+    if (!skipHistory) this.mutationHistory.push(record());
+    return record();
   }
   setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue, skipHistory: boolean = false): Mutation { return writePositionalAttributeOverlay(this.overlayContext(), entityId, index, value, skipHistory); }
   getPositionalMutationsForEntity(entityId: number): Map<number, IfcAttributeValue> | null { return this.positionalAttrMutations.get(entityId) ?? null; }

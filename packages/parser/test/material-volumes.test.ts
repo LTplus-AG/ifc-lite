@@ -12,6 +12,7 @@ import {
     extractTypeEntityOwnQuantities, extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore,
     OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
+import { readCurrentTypeQuantitiesVisiting } from '../src/current-type-quantities.js';
 import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
 import type { MetadataReadView } from '../src/effective-metadata-record.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
@@ -1188,6 +1189,37 @@ ${quantities('#70')}`);
         const addedView = new MutablePropertyView(null, 'm');
         addedView.setPositionalAttribute(70, 5, [888, 32]);
         expect(hasDanglingDefinedTarget(legacyStore, 10, addedView)).toBe(true);
+    });
+
+    // #13363 code review round 5 finding 5: visiting type reads distinguish definition-level problems from missing complex children.
+    it('#13363 uses definition-level refusal reasons instead of complex-child reasons on visiting type reads', async () => {
+        const badHasPropertySets = await parse(model.replace('(#32)', '(#32,$)'));
+        const badHasResult = readCurrentTypeQuantitiesVisiting(badHasPropertySets, 10, new MutablePropertyView(null, 'm'), () => {});
+        expect(badHasResult).toMatchObject({
+            status: 'unavailable',
+            reason: 'Native type quantity definition references are unreadable',
+            value: { typeId: 31 },
+        });
+        expect(badHasResult.value?.quantities.map(q => q.name)).toEqual(['Qto_WallBaseQuantities']);
+
+        const danglingTarget = await parse(`${model.replace('(#32)', '$')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),(#999,#32));`, '#3,#4', 'IFC4X3');
+        const danglingResult = readCurrentTypeQuantitiesVisiting(danglingTarget, 10, new MutablePropertyView(null, 'm'), () => {});
+        expect(danglingResult).toMatchObject({
+            status: 'unavailable',
+            reason: 'Native type quantity definition is unreadable',
+            value: { typeId: 31 },
+        });
+        expect(danglingResult.value?.quantities.map(q => q.name)).toEqual(['Qto_WallBaseQuantities']);
+
+        const nullComplex = await parse(model.replace('(#62)', '$'));
+        const complexResult = readCurrentTypeQuantitiesVisiting(nullComplex, 10, new MutablePropertyView(null, 'm'), () => {});
+        expect(complexResult).toMatchObject({
+            status: 'unavailable',
+            reason: 'Native complex quantity children are unreadable',
+            value: { typeId: 31 },
+        });
+        expect(complexResult.value?.quantities.map(q => q.name)).toEqual(['Qto_WallBaseQuantities']);
     });
 
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.

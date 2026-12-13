@@ -167,13 +167,13 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
     let entry = current.visited.get(typeId);
     if (!entry) {
         const groups: Parameters<ComplexVisitor>[] = [];
-        let incomplete = false;
+        let incompleteReason: string | undefined;
         const result = refusalOf(() => readTypeQuantities(store, typeId, view, current,
-            (...args) => groups.push(args), true, () => { incomplete = true; }));
+            (...args) => groups.push(args), true, reason => { incompleteReason ??= reason; }));
         // Complex children add reads and limits of their own. Their refusal must not
         // take away the simple members, read here without them.
         entry = result.status === 'available'
-            ? { result, groups, complexRefusal: incomplete ? 'Native complex quantity children are unreadable' : undefined }
+            ? { result, groups, complexRefusal: incompleteReason }
             : {
                 result: refusalOf(() => readTypeQuantities(store, typeId, view, current, undefined, true)),
                 complexRefusal: result.reason ?? 'Native complex type quantities are unavailable',
@@ -210,7 +210,8 @@ export function nativeChildRefs(store: IfcDataStore, view: MetadataReadView, ref
 
 /** admitComplex skips complex members instead of refusing them; the public flat read keeps the #7353 refusal. */
 function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView, current: CurrentInventory,
-    onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined, onMissingMember?: () => void): CurrentTypeQuantityResult {
+    onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined, onIncomplete?: (reason: string) => void): CurrentTypeQuantityResult {
+    const onMissingMember = onIncomplete ? () => onIncomplete('Native complex quantity children are unreadable') : undefined;
     const type = effectiveMetadataRecord(store, typeId, view);
     if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return unavailable('Native assigned type is unavailable or unsupported');
     const extractor = new EntityExtractor(store.source);
@@ -234,10 +235,10 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         return unit;
     };
     const definitions = refIds(type.attributes[type.names.indexOf('HasPropertySets')], MAX_TYPE_DEFINITIONS, false,
-        admitComplex ? () => { onMissingMember?.(); } : undefined);
+        admitComplex ? () => { onIncomplete?.('Native type quantity definition references are unreadable'); } : undefined);
     const relatedDefinitions = current.relationships.definitionsOf(typeId);
     const danglingTarget = hasDanglingDefinedTarget(store, typeId, view);
-    if (danglingTarget && admitComplex) onMissingMember?.();
+    if (danglingTarget && admitComplex) onIncomplete?.('Native type quantity definition is unreadable');
     if (definitions.length + relatedDefinitions.length > MAX_TYPE_DEFINITIONS) return unavailable('Native type quantity definitions exceed the read limit');
     const ownSetIds = new Set(definitions);
     const explicitUnitTypes = new Map<string, string>();

@@ -19,8 +19,8 @@ import type { IFCVersion, RequirementOptionality } from '@ifc-lite/ids';
 import { standardDataType } from '../bsdd/insert.js';
 import type { GateContext } from '../gate/context.js';
 import { NUMERIC_BASES } from '../gate/values.js';
-import type { FacetDraft } from '../ops/types.js';
-import { IFC_TYPE, XSD_BASE } from './ids-light-schema.js';
+import type { FacetDraft, ValueInput } from '../ops/types.js';
+import { BOOLEAN, IFC_TYPE, XSD_BASE } from './ids-light-schema.js';
 import { buildImport, eq, notXmlAt, splitPsetName, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
 import { inferValue } from './value-infer.js';
 
@@ -33,11 +33,31 @@ const TEXT_TYPES = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER']);
 /** XSD base of each IFC type an IDS-Light word names, known without schema tables. */
 const WORD_BASE = new Map(Object.entries(IFC_TYPE).map(([word, type]) => [type, lookup(XSD_BASE, word) ?? 'xs:string']));
 
-/** Whether `dataType` holds numbers, from the schema tables or the IDS-Light words; unknown for any other type. */
-function numericType(dataType: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): boolean | undefined {
+/** The XSD base of `dataType`, from the schema tables or the IDS-Light words; undefined for any other type. */
+function typeBase(dataType: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): string | undefined {
   const base = (gate && versions.map((v) => gate.tables[v].dataTypes.get(dataType)?.backingType).find((b) => b !== undefined)) ?? WORD_BASE.get(dataType);
-  if (base !== undefined) return NUMERIC_BASES.has(base);
-  return TEXT_TYPES.has(dataType) ? false : undefined;
+  return base ?? (TEXT_TYPES.has(dataType) ? 'xs:string' : undefined);
+}
+
+/**
+ * Values under a boolean type, read as IDS-Light reads them: `TRUE` and `1` are true. One value is a
+ * simple value; XSD allows no enumeration on xs:boolean, so both values only restrict a facet whose
+ * data type is not kept (a prohibited property).
+ */
+function booleanValue(values: readonly string[], kept: boolean, ref: string, notes: ImportNote[]): ValueInput | undefined {
+  const words = [...new Set(values.map((v) => BOOLEAN.get(v.trim().toLowerCase()) ?? v.trim()))];
+  const odd = words.filter((v) => v !== 'true' && v !== 'false');
+  if (odd.length > 0) {
+    notes.push({ ref, message: `${odd.map((v) => `"${v}"`).join(', ')} ${odd.length === 1 ? 'is' : 'are'} not a boolean; no value constraint` });
+    return undefined;
+  }
+  if (words.length === 1) return eq(words[0]);
+  if (words.length === 0) return undefined;
+  if (kept) {
+    notes.push({ ref, message: 'a boolean allows any of its values; no value constraint' });
+    return undefined;
+  }
+  return { kind: 'oneOf', values: words };
 }
 
 /** `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables. */
@@ -171,15 +191,23 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
   let named: string | undefined;
   // Attribute, classification and material values are names and codes: never a range.
   let numeric: boolean | undefined = false;
+  let boolean = false;
   if (g.facet === 'property') {
     named = (raw && dataTypeName(raw, gate, versions)) || (gate && g.pset && g.name ? standardDataType(g.pset, g.name, gate, versions) : undefined);
-    numeric = named ? numericType(named, gate, versions) : undefined;
+    const base = named ? typeBase(named, gate, versions) : undefined;
+    numeric = base === undefined ? undefined : NUMERIC_BASES.has(base);
+    boolean = base === 'xs:boolean';
   }
+  const prohibited = optionality === 'prohibited';
   // A cell may list several values, one per line or separated by semicolons.
   const cells = g.rows.map((r) => r.cell('value').split(/[;\n]/).filter((v) => v.trim() !== ''));
-  const inferred = inferValue(cells.flat(), numeric, cells.some((c) => c.length > 1));
-  if (inferred.value === undefined && inferred.reason !== 'no values') notes.push({ ref, message: `${inferred.reason}; no value constraint` });
-  const { value } = inferred;
+  let value: ValueInput | undefined;
+  if (boolean) value = booleanValue(cells.flat(), !prohibited, ref, notes);
+  else {
+    const inferred = inferValue(cells.flat(), numeric, cells.some((c) => c.length > 1));
+    if (inferred.value === undefined && inferred.reason !== 'no values') notes.push({ ref, message: `${inferred.reason}; no value constraint` });
+    value = inferred.value;
+  }
   const uri = first('uri');
   let draft: FacetDraft;
   if (g.facet === 'property') {
@@ -188,7 +216,6 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
       return undefined;
     }
     // No type named: any data type passes, as for IDS-Light. A prohibited property must not exist, so IDS gives it none.
-    const prohibited = optionality === 'prohibited';
     if (prohibited && raw) notes.push({ ref, message: 'a prohibited property has no datatype; dropped' });
     draft = { type: 'property', propertySet: eq(g.pset), baseName: eq(g.name), ...(named && !prohibited ? { dataType: eq(named) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   } else if (g.facet === 'attribute') {
@@ -203,7 +230,7 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
     draft = { type: 'material', ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   }
   const instructions = first('instructions');
-  return { draft, optionality, ...(instructions ? { instructions } : {}) };
+  return { draft, ref, optionality, ...(instructions ? { instructions } : {}) };
 }
 
 /** How far down a title or legend may push the header row. */
@@ -246,7 +273,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
   // Blank cardinality cells are optional in a column of check marks, and only then.
   const seen = { tick: false, unticked: false, cross: false, word: false };
   let firstCross: number | undefined;
-  const specs = new Map<string, { name: string; description: string; rawVersion: string; versions: IFCVersion[]; entity: string; predefinedType: string; ref: string; groups: Map<string, RequirementGroup>; noted: Set<string> }>();
+  const specs = new Map<string, { name: string; description: string; rawVersion: string; version?: IFCVersion; entity: string; predefinedType: string; ref: string; groups: Map<string, RequirementGroup>; noted: Set<string> }>();
   table.rows.forEach((cells, i) => {
     const n = rowOf(i);
     const cell = (f: SheetField): string => {
@@ -261,36 +288,32 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     }
     const entity = entityName(rawEntity);
     const predefinedType = cell('predefinedType').toUpperCase();
-    const key = cell('specification') || `${entity}|${predefinedType}`;
+    // A specification name shared by rows of different entities makes one specification per entity.
+    const key = `${cell('specification')}|${entity}|${predefinedType}`;
     let spec = specs.get(key);
     if (!spec) {
-      const rawVersion = cell('ifcVersion');
-      const version = lookup(VERSIONS, rawVersion.toUpperCase().replace(/[\s_]/g, ''));
-      if (rawVersion && !version) notes.push({ ref: at(n), message: `IFC version "${rawVersion}" not recognised; using ${DEFAULT_VERSIONS.join(', ')}` });
-      spec = {
-        name: cell('specification') || label(entity, predefinedType),
-        description: cell('description'),
-        rawVersion,
-        versions: version ? [version] : DEFAULT_VERSIONS,
-        entity,
-        predefinedType,
-        ref: at(n),
-        groups: new Map(),
-        noted: new Set(),
-      };
+      spec = { name: cell('specification') || label(entity, predefinedType), description: '', rawVersion: '', entity, predefinedType, ref: at(n), groups: new Map(), noted: new Set() };
       specs.set(key, spec);
-    } else {
-      // One note per field and specification: a sheet may repeat a differing cell on every row.
-      const s = spec;
-      const differs = (what: string, value: string, first: string): void => {
-        if (!value || value === first || s.noted.has(what)) return;
-        s.noted.add(what);
-        notes.push({ ref: at(n), message: `${what} ${value} differs from ${first || 'none'} earlier in specification "${s.name}"; the first is kept` });
-      };
-      differs('entity', label(entity, predefinedType), label(spec.entity, spec.predefinedType));
-      differs('IFC version', cell('ifcVersion'), spec.rawVersion);
-      differs('description', cell('description'), spec.description);
     }
+    // A blank cell takes the first value a later row gives; a differing one is noted once per field and specification.
+    const s = spec;
+    const differs = (what: string, value: string, first: string): void => {
+      if (s.noted.has(what)) return;
+      s.noted.add(what);
+      notes.push({ ref: at(n), message: `${what} ${value} differs from ${first} earlier in specification "${s.name}"; the first is kept` });
+    };
+    const rawVersion = cell('ifcVersion');
+    if (rawVersion) {
+      const version = lookup(VERSIONS, rawVersion.toUpperCase().replace(/[\s_]/g, ''));
+      if (!s.rawVersion) {
+        s.rawVersion = rawVersion;
+        s.version = version;
+        if (!version) notes.push({ ref: at(n), message: `IFC version "${rawVersion}" not recognised; using ${DEFAULT_VERSIONS.join(', ')}` });
+      } else if (version ? version !== s.version : rawVersion !== s.rawVersion) differs('IFC version', rawVersion, s.rawVersion);
+    }
+    const description = cell('description');
+    if (description && !s.description) s.description = description;
+    else if (description && description !== s.description) differs('description', description, s.description);
     let pset = cell('propertySet');
     let name = cell('property');
     const split = pset ? undefined : splitPsetName(name);
@@ -323,12 +346,13 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
   const plan: ImportPlan = { info: table.name ? { title: table.name } : {}, specs: [], notes };
   for (const s of specs.values()) {
     const requirements: ImportFacet[] = [];
+    const versions = s.version ? [s.version] : DEFAULT_VERSIONS;
     for (const g of s.groups.values()) {
-      const r = requirementOf(g, s.versions, options.gate, at(g.rows[0].n), notes, marks);
+      const r = requirementOf(g, versions, options.gate, at(g.rows[0].n), notes, marks);
       if (r) requirements.push(r);
     }
     const entityDraft: FacetDraft = { type: 'entity', name: eq(s.entity), ...(s.predefinedType ? { predefinedType: eq(s.predefinedType) } : {}) };
-    const spec: ImportSpec = { ref: s.ref, name: s.name, ifcVersions: s.versions, applicability: [{ draft: entityDraft }], requirements };
+    const spec: ImportSpec = { ref: s.ref, name: s.name, ifcVersions: versions, applicability: [{ draft: entityDraft }], requirements };
     if (s.description) spec.description = s.description;
     plan.specs.push(spec);
   }

@@ -94,15 +94,38 @@ describe('importSheet', () => {
       ],
     }, 'csv');
     expect(notes).toEqual([
-      { ref: 'row 3', message: 'entity IFCWINDOW differs from IFCDOOR earlier in specification "Fire doors"; the first is kept' },
       { ref: 'row 4', message: 'IFC version "IFC5" not recognised; using IFC4' },
       { ref: 'row 5', message: 'no entity; row left out' },
       { ref: 'row 2', message: 'cardinality "sometimes" not recognised; read as required' },
     ]);
-    const [doors, rooms] = state.doc.ids.specifications;
+    const [doors, windows, rooms] = state.doc.ids.specifications;
     expect(doors).toMatchObject({ name: 'Fire doors', ifcVersions: ['IFC4X3_ADD2'] });
+    expect(doors.requirements).toHaveLength(1);
     expect(doors.requirements[0].facet).toMatchObject({ propertySet: { value: 'Pset_DoorCommon' }, baseName: { value: 'FireRating' }, value: { value: 'EI30' } });
+    // A shared name over another entity is that entity's own specification, not a requirement on doors (#13369).
+    expect(windows).toMatchObject({ name: 'Fire doors', applicability: { facets: [{ name: { value: 'IFCWINDOW' } }] } });
+    expect(windows.requirements[0].facet).toMatchObject({ baseName: { value: 'IsExternal' } });
     expect(rooms.applicability.facets[0]).toMatchObject({ name: { value: 'IFCSPACE' } });
+  });
+
+  it('fills a specification\'s blank description and version from a later row, and compares versions by name (#13369)', () => {
+    const { state, notes } = imported({
+      headers: ['Spec', 'Entity', 'Property', 'Description', 'IFC Version'],
+      rows: [
+        ['Walls', 'IfcWall', 'Pset_WallCommon.FireRating', '', ''],
+        ['Walls', 'IfcWall', 'Pset_WallCommon.IsExternal', 'External walls', 'IFC2X3'],
+        ['Walls', 'IfcWall', 'Pset_WallCommon.LoadBearing', '', 'ifc2x3'],
+      ],
+    }, 'csv');
+    expect(notes).toEqual([]);
+    expect(state.doc.ids.specifications[0]).toMatchObject({ description: 'External walls', ifcVersions: ['IFC2X3'] });
+  });
+
+  it('cites the row of a requirement the audit leaves out (#13369)', () => {
+    const out = importSheet({ headers: ['Entity', 'Property', 'Cardinality'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'required'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'optional']] }, { format: 'csv' });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes.map((n) => n.ref)).toContain('row 3');
+    expect(out.notes.map((n) => n.ref)).not.toContain('row 2');
   });
 
   it('keeps codes as written, reads odd cardinality text safely, splits Pset.Name in an empty set cell, and numbers notes by worksheet row', () => {
@@ -187,6 +210,29 @@ describe('sheet layout', () => {
     return withoutTitleNote(out);
   };
   const reqs = (out: ReturnType<typeof ok>) => out.state.doc.ids.specifications[0].requirements;
+
+  it('reads boolean values as IDS-Light does (#13369)', () => {
+    const facets = (rows: string[][]) => {
+      const out = importSheet({ headers: ['Entity', 'Property', 'DataType', 'Value', 'Required'], rows }, { format: 'csv', newId: counterIds(0x5ee9) });
+      if (!out.ok) throw new Error(JSON.stringify(out.errors));
+      return { notes: withoutTitleNote(out).notes, facets: out.state.doc.ids.specifications[0].requirements.map((r) => r.facet) };
+    };
+    const value = (f: { type: string }) => (f as IDSPropertyFacet).value;
+    // Excel writes TRUE: the xs:boolean word is true.
+    const one = facets([['IfcWall', 'Pset_WallCommon.IsExternal', 'Boolean', 'TRUE', 'required'], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCBOOLEAN', '0', 'required']]);
+    expect(one.facets.map(value)).toEqual([{ type: 'simpleValue', value: 'true' }, { type: 'simpleValue', value: 'false' }]);
+    expect(one.notes).toEqual([]);
+    // Both values on a kept boolean type allow anything; a word that is no boolean is noted.
+    const both = facets([['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCBOOLEAN', 'TRUE;FALSE', 'required'], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCBOOLEAN', 'yes', 'required']]);
+    expect(both.facets.map(value)).toEqual([undefined, undefined]);
+    expect(both.notes).toEqual([
+      { ref: 'row 2', message: 'a boolean allows any of its values; no value constraint' },
+      { ref: 'row 3', message: '"yes" is not a boolean; no value constraint' },
+    ]);
+    // A prohibited property keeps no type, so both values still restrict it.
+    const prohibited = facets([['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCBOOLEAN', 'true;false', 'prohibited']]);
+    expect(prohibited.facets.map(value)).toEqual([{ type: 'enumeration', values: ['true', 'false'] }]);
+  });
 
   it('refuses a read cell XML cannot carry, naming its row and column (#13369)', () => {
     const out = importSheet({ headers: ['Entity', 'Property', 'Value'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'EI\u000160']], name: 'Walls' }, { format: 'csv' });

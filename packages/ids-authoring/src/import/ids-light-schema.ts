@@ -87,6 +87,9 @@ export interface IdsLight {
 }
 
 /** XSD base of each IDS-Light datatype that is not text. */
+/** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */
+export const BOOLEAN = new Map([['true', 'true'], ['false', 'false'], ['1', 'true'], ['0', 'false']]);
+
 export const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
   boolean: 'xs:boolean',
   integer: 'xs:integer',

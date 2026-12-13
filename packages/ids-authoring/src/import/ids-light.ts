@@ -36,6 +36,7 @@ import {
   type IdsLightPresence,
   type IdsLightRequirement,
   type IdsLightRule,
+  BOOLEAN,
   XSD_BASE,
 } from './ids-light-schema.js';
 import { buildImport, eq, exceedsEntries, exceedsUtf8Bytes, MAX_IMPORT_BYTES, MAX_IMPORT_ENTRIES, notXmlAt, splitPsetName, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
@@ -65,9 +66,6 @@ const MEASURED = new Map<string, IdsLightDatatype>([
 function guessQuantity(base: string): IdsLightDatatype | undefined {
   return MEASURED.get(words(base).at(-1) ?? '');
 }
-
-/** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */
-const BOOLEAN = new Map([['true', 'true'], ['false', 'false'], ['1', 'true'], ['0', 'false']]);
 
 /**
  * `kept`: the facet keeps its data type. An attribute or a prohibited property keeps none, so its values are read

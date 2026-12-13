@@ -612,11 +612,22 @@ describe('buildImport', () => {
           allowed_values: [TRUE, maybe]
         - name: Pset_WallCommon.Combustible
           datatype: boolean
+        - name: Pset_WallCommon.ExtendToStructure
+          datatype: boolean
+          allowed_values: [maybe]
+          pattern: t.*
+      attributes:
+        - name: Description
+          datatype: boolean
+          allowed_values: [true, maybe]
 `, { newId: counterIds(0xe2) });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
     expect(out.notes).toEqual([
       { ref: 'ids.rules[0].properties[1]', message: '"maybe" is not a valid xs:boolean literal; dropped' },
+      // An attribute is written with no base, so `maybe` could match it: dropping it would narrow the check.
+      { ref: 'ids.rules[0].attributes[0]', message: 'left out: "maybe" is not a valid xs:boolean literal' },
       { ref: 'ids.rules[0].properties[0]', message: 'left out: "maybe" is not a valid xs:boolean literal' },
+      { ref: 'ids.rules[0].properties[3]', message: 'left out: "maybe" is not a valid xs:boolean literal' },
     ]);
     const facets = out.state.doc.ids.specifications[0].requirements.map((r) => r.facet);
     expect(facets).toMatchObject([

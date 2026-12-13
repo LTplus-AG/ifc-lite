@@ -99,16 +99,15 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const parts: ConstraintDraft[] = [];
   // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
   const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).trim().toLowerCase()] ?? v) : v));
-  const prohibited = r.presence === 'prohibited';
   // A literal its base cannot hold (`maybe` under a boolean) would make an IDS no value passes.
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
   for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
-  // Dropping a bad literal from a prohibited facet narrows what it prohibits, and dropping every literal
-  // of a written datatype changes what the requirement asks: the bad value is kept, so the import
-  // leaves the requirement out.
-  if (bad.length > 0 && (prohibited || (typed.length === 0 && r.datatype !== undefined))) {
-    parts.push({ kind: 'oneOf', values: bad, base: read });
+  // A facet written with no data type (an attribute, a prohibited property) could still hold the bad
+  // literal, so dropping it would narrow the check; and dropping every literal of a written datatype
+  // changes what the requirement asks. The bad value is returned, so the import leaves it out.
+  if (bad.length > 0 && (!kept || (typed.length === 0 && r.datatype !== undefined))) {
+    return { kind: 'oneOf', values: bad, base: read };
   } else {
     // Otherwise each bad literal is dropped, and so is every value that missed a guessed datatype.
     const why = r.datatype === undefined ? ', the type its name suggests' : '';

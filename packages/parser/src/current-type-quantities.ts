@@ -11,7 +11,7 @@ import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSch
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
-import { readQuantitySetRecord, type ComplexVisitor, type GroupReader, type QuantityEntityReader } from './quantity-collect.js';
+import { readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type GroupReader, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
@@ -37,6 +37,17 @@ export interface QuantityJournalView extends MetadataReadView {
     getQuantityMutation?(entityId: number, qsetName: string, quantityName: string): { unitRemoved?: boolean } | undefined;
     isQuantitySetDeleted?(entityId: number, qsetName: string): boolean;
     getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[], includeEmptyInstances?: boolean): QuantitySet[];
+}
+
+/** Apply a validated edit. A refused native unit has no journal symbol, so
+ * only explicit removal distinguishes it from an unchanged unit. */
+export function applyQuantityEdit(
+    original: CollectedQuantity | undefined, q: QuantitySet['quantities'][number],
+    journal: QuantityJournalView, entityId: number, setName: string,
+): CollectedQuantity {
+    const removed = original?.explicitUnitUnresolved && journal.getQuantityMutation?.(entityId, setName, q.name)?.unitRemoved;
+    const retained = !removed && q.unit === original?.explicitUnit ? original : undefined;
+    return { ...retained, name: q.name, type: q.type, value: q.value };
 }
 
 interface CurrentInventory {
@@ -339,10 +350,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
                     const expected = measure ? measureUnit(measure) : undefined;
                     if (!expected || expected.kind !== 'typed' || expected.unitType !== explicitUnitTypes.get(JSON.stringify([set.globalId, q.name]))) throw new CurrentQuantityRefusal('Current quantity journal unit dimension is incompatible');
                 }
-                // The journal has no unit string for a refused native unit.
-                const removed = original?.explicitUnitUnresolved && journal.getQuantityMutation?.(typeId, set.name, q.name)?.unitRemoved;
-                const retained = !removed && q.unit === original?.explicitUnit ? original : undefined;
-                return { ...retained, name: q.name, type: q.type, value: q.value };
+                return applyQuantityEdit(original, q, journal, typeId, set.name);
             }) };
         });
         const replacements = new Map(updated.filter(set => set.globalId).map(set => [set.globalId, set]));

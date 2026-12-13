@@ -682,6 +682,15 @@ ${quantities('#22,#23')}`);
 
     const valueless = (body: string) => parse(body.replace('#33,#60,#61', '#33').replace('#4,8.', '#4,$'));
 
+    it('#13363 Z1 clears a refused occurrence unit only on explicit removal', async () => {
+        const store = await parse(occurrenceModel.replace('#4,8.', '#3,8.'));
+        const view = viewWithQuantities(store);
+        view.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 9, QuantityType.Volume);
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeNull();
+        view.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 9, QuantityType.Volume, null);
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(9);
+    });
+
     it('#13363 X1 keeps a valueless occurrence NetVolume editable without measuring it as zero', async () => {
         const store = await valueless(occurrenceModel);
         expect(store.getQuantities(10)).toMatchObject([{ globalId: 'qt', quantities: [{ name: 'NetVolume', value: 0 }] }]);

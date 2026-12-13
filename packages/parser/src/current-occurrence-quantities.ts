@@ -13,7 +13,7 @@ import {
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
-import { deletedQuantitySets, nativeChildRefs, type QuantityJournalView } from './current-type-quantities.js';
+import { applyQuantityEdit, deletedQuantitySets, nativeChildRefs, type QuantityJournalView } from './current-type-quantities.js';
 
 const MAX_SETS = 256;
 const MAX_MEMBERS = 4_096;
@@ -88,7 +88,7 @@ export function readCurrentEntityQuantities(
             const original = (native ?? (q.unit !== undefined ? source : undefined))?.quantities.find(candidate => candidate.name === q.name);
             if (original) {
                 if (missingMeasurements.has(original) && !view.getQuantityMutation?.(entityId, set.name, q.name)) return [original];
-                if (original.type === q.type && original.explicitUnit === q.unit) return [{ ...original, value: q.value }];
+                if (original.type === q.type && original.explicitUnit === q.unit) return [applyQuantityEdit(original, q, view, entityId, set.name)];
             } else if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];
             refused = true;
             return [];

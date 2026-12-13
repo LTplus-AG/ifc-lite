@@ -1289,3 +1289,33 @@ it('preserves member renameRemoval and removedId on plain deleteProperty and aft
   undo(recreated);
   expect(recreated.getPropertyMutation(1, 'P', 'X')).toEqual(priorSetRow);
 });
+
+it('drops masked base sets in removePropertyOverlay instead of recording a tombstone for a deleted set (#13362 code review round 10 finding 4)', () => {
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    { name: 'A', properties: [{ expressId: 10, name: 'X', value: 'old', type: PropertyValueType.String }] },
+  ]);
+  view.deletePropertySet(1, 'A');
+  view.createPropertySet(1, 'A', [{ name: 'X', value: 'new' }]);
+  const before = snapshot(view);
+
+  view.renameProperty([1], member('A', 'X'), member('B', 'X'));
+  expect(view.getPropertyMutation(1, 'A', 'X')).toBeUndefined();
+  expect(view.getPropertyMutationsForSet(1, 'A')).toEqual([]);
+  expect(view.getPropertyValue(1, 'B', 'X')).toBe('new');
+  expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+
+  undo(view);
+  expect(snapshot(view)).toEqual(before);
+
+  const multi = new MutablePropertyView(null, 'model');
+  multi.setOnDemandExtractor(() => [
+    { name: 'A', properties: [{ expressId: 10, name: 'X', value: 'old', type: PropertyValueType.String }] },
+  ]);
+  multi.deletePropertySet(1, 'A');
+  multi.createPropertySet(1, 'A', [{ name: 'X', value: 'new' }, { name: 'Y', value: 'keep' }]);
+  multi.renameProperty([1], member('A', 'X'), member('B', 'X'));
+  expect(multi.getPropertyMutation(1, 'A', 'X')).toBeUndefined();
+  expect(multi.getForEntity(1).find(s => s.name === 'A')?.properties).toMatchObject([{ name: 'Y', value: 'keep' }]);
+  expect(multi.getPropertyValue(1, 'B', 'X')).toBe('new');
+});

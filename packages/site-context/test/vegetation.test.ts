@@ -74,8 +74,8 @@ describe('vegetation layer', () => {
       const pts = worldOf(f);
       const dists = (p: number[]) => line.slice(1).map((q, i) => segDist(p, line[i], q));
       for (const p of pts) {
-        // Within half the width of the line (no spike), and either a bevel apex on the line or exactly
-        // half the width from some segment (the ribbon never narrows).
+        // Within half the width of the line (no spike), and either a join apex on the line or exactly
+        // half the width from some segment, as quad corners and join tips are (the ribbon never narrows).
         expect(Math.min(...dists(p))).toBeLessThanOrEqual(0.5 + 1e-5);
         expect(Math.min(...dists(p)) < 1e-5 || dists(p).some((d) => Math.abs(d - 0.5) < 1e-5)).toBe(true);
       }
@@ -128,6 +128,10 @@ describe('vegetation layer', () => {
     const layer = doc.layers[0];
     expect(layer.features.map((f) => [f.id, f.mesh])).toEqual([['vegetation:20', null]]);
     expect(layer.issues.map((i) => i.code)).toContain('vegetation-not-draped');
+    // Nothing on the site: nothing to warn about.
+    const offSite = { ...stubGeodata({ features: features.slice(0, 2) }), elevationGrid: geodata.elevationGrid };
+    const empty = await buildSiteContext({ centre: CENTRE, radius: RADIUS, layers: ['vegetation'], resolution: 0.5, geodata: offSite });
+    expect(empty.layers[0].issues.map((i) => i.code)).not.toContain('vegetation-not-draped');
   });
 
   it('counts a line of identical vertices as unusable instead of dropping it silently', async () => {

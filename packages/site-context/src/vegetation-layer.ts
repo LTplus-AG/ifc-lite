@@ -12,10 +12,11 @@
  * half-automatically from the 1:25 000 map (data status 1998–2006), which
  * the layer states.
  *
- * Lines are whole features, not clipped to the site: the parts outside the
- * site box are left out without an issue. Ribbon segments (at most
- * `DENSIFY_STEP` long) inside the box over missing terrain are counted as
- * undraped.
+ * Lines are whole features, not clipped to the site: a ribbon segment (at
+ * most `DENSIFY_STEP` long) or bend join that would reach past the site box
+ * is left out without an issue, so a hedge within half the ribbon width of
+ * the edge is not shown. Segments inside the box over missing terrain are
+ * counted as undraped.
  */
 
 import { VECTOR_LAYERS, type BBox, type Feature } from '@ifc-lite/geodata-ch';
@@ -81,7 +82,7 @@ const MIN_JOIN_ANGLE = 1e-3;
  * A ribbon along open polylines: one quad per densified segment, offset by
  * that segment's own normal, and a two-triangle fan on the outside of each
  * bend between two drawn quads, out to half the width along the bisector
- * (at a hairpin, straight ahead). The inside of a bend overlaps a little,
+ * (at a hairpin, straight ahead), when that tip is inside `bbox`. The inside of a bend overlaps a little,
  * but the width never changes and no triangle folds over, however sharp the
  * turn or short the segment. A segment with an edge point outside `bbox` is
  * skipped; one over missing terrain is counted as undraped. Without a grid
@@ -185,10 +186,6 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     issues.push({ code: 'vegetation-truncated', severity: 'warning', message: `the feature query was cut short (${result.truncatedCells.length} capped cells, ${result.unqueriedCells.length} unqueried); some hedges may be missing` });
     complete = false;
   }
-  if (!grid && result.features.length > 0) {
-    issues.push({ code: 'vegetation-not-draped', severity: 'warning', message: 'no terrain grid to drape on; the hedges carry their data but no geometry' });
-    complete = false;
-  }
   const features: SiteContextFeature[] = [];
   let segments = 0;
   let undraped = 0;
@@ -217,6 +214,10 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
       attributes: { sourceLayer: f.layer, featureId: f.id, length, lengthKind: 'whole line as recorded, also outside the site', ribbonWidth: RIBBON_WIDTH, ribbonWidthKind: 'display width; VECTOR25 records no width' },
       provenance: { dataset: 'vector25', sourceLayer: f.layer, dataStatus: DATA_STATUS },
     });
+  }
+  if (!grid && features.length > 0) {
+    issues.push({ code: 'vegetation-not-draped', severity: 'warning', message: 'no terrain grid to drape on; the hedges carry their data but no geometry' });
+    complete = false;
   }
   if (undraped > 0) {
     issues.push({ code: 'vegetation-undraped-segments', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long) inside the site lie over missing terrain; the ribbons break there`, count: undraped });

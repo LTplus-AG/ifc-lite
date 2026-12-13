@@ -100,27 +100,25 @@ export function setPropertyMutations<Mut>(
   return rows;
 }
 
+type RemovedIds = { readonly operation?: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] };
+type DeleteIdentity = RemovedIds & { readonly operation: 'SET' | 'DELETE'; readonly deleteAll?: boolean };
+
 /** Native member ids explicitly hidden by a rename removal (preserved across edits and deletes at the same key). */
-export function removedMemberIds(
-  mutation: { readonly operation?: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
-): readonly number[] | undefined {
+export function removedMemberIds(mutation: RemovedIds | undefined): readonly number[] | undefined {
   if (!mutation) return undefined;
   if (mutation.removedIds?.length) return mutation.removedIds;
   return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
 }
 
 /** True when a DELETE row names specific other member id(s) and therefore leaves `expressId` alive. */
-export function deletePassesThroughMember(
-  mutation: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[]; readonly deleteAll?: boolean } | undefined,
-  expressId: number | undefined,
-): boolean {
+export function deletePassesThroughMember(mutation: DeleteIdentity | undefined, expressId: number | undefined): boolean {
   if (mutation?.operation !== 'DELETE' || mutation.deleteAll || expressId === undefined) return false;
   const ids = removedMemberIds(mutation);
   return ids !== undefined && !ids.includes(expressId);
 }
 
 /** Encode removed native member id(s) as `removedId` (single) or `removedIds` (multiple). */
-export function removedIdentity(
+function removedIdentity(
   ids: readonly number[] | undefined,
 ): Pick<PropertyMutation, 'removedId' | 'removedIds'> | undefined {
   if (!ids?.length) return undefined;
@@ -140,27 +138,18 @@ export function preservedRenameRemoval(
 export function survivingBaseMember(
   sets: readonly PropertySet[],
   propName: string,
-  mutation: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[]; readonly deleteAll?: boolean } | undefined,
+  mutation: DeleteIdentity | undefined,
 ): (Property & { expressId?: number }) | undefined {
   const removed = removedMemberIds(mutation);
-  if (mutation?.operation === 'DELETE') {
-    if (!removed || mutation.deleteAll) return undefined;
-    for (const set of sets) {
-      if (set.predefined) continue;
-      const match = set.properties.find(
-        p => p.name === propName && deletePassesThroughMember(mutation, (p as Property & { expressId?: number }).expressId),
-      );
-      if (match) return match as Property & { expressId?: number };
-    }
-    return undefined;
-  }
-  if (!removed) return editableMember(sets, propName);
+  const isDelete = mutation?.operation === 'DELETE';
+  if (!removed) return isDelete ? undefined : editableMember(sets, propName);
+  if (isDelete && mutation.deleteAll) return undefined;
   for (const set of sets) {
     if (set.predefined) continue;
     const match = set.properties.find(p => {
       if (p.name !== propName) return false;
       const id = (p as Property & { expressId?: number }).expressId;
-      return id === undefined || !removed.includes(id);
+      return id === undefined ? !isDelete : !removed.includes(id);
     });
     if (match) return match as Property & { expressId?: number };
   }
@@ -168,8 +157,8 @@ export function survivingBaseMember(
 }
 
 /** Record removed native member id(s) on a rename DELETE, preserving prior distinct ids at the same key. */
-export function nextRemovedIdentity(
-  prior: { readonly operation: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
+function nextRemovedIdentity(
+  prior: RemovedIds | undefined,
   expressId: number | undefined,
 ): Pick<PropertyMutation, 'removedId' | 'removedIds'> | undefined {
   const existing = removedMemberIds(prior);

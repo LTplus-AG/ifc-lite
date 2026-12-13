@@ -22,7 +22,7 @@ import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPse
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { attributeEdit, overlayMemberName, type SourceMembers } from './step-pset-copy-on-write.js';
+import { attributeEdit, overlayMemberName, renameRemovalHidesMember, type SourceMembers } from './step-pset-copy-on-write.js';
 import { asMetadataReadView } from './step-overlay-property-base.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
@@ -262,9 +262,6 @@ export function liveSetMembers(
         const { name, sourceName } = member;
         if (sourceName) {
           const original = view.getPropertyMutation(entityId, setName, sourceName);
-          const originalRemoved = removedMemberIds(original);
-          const originalApplies = original?.operation === 'DELETE' && !!original.renameRemoval && !original.deleteAll
-            && (originalRemoved === undefined || originalRemoved.includes(member.id));
           if (!extractedById) {
             extractedById = new Map();
             for (const row of extracted ?? []) {
@@ -273,7 +270,7 @@ export function liveSetMembers(
             }
           }
           // Match extracted rows by expressId rather than position so deleted or reordered entries never alias.
-          const useLive = extractedById.get(member.id) === name && !originalApplies;
+          const useLive = extractedById.get(member.id) === name && !renameRemovalHidesMember(original, member.id);
           if (useLive) members[i] = { ...member, sourceName: undefined };
           else properties[i].name = overlayMemberName(view, entityId, setName, member);
         }

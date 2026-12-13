@@ -6,6 +6,7 @@
  * entities (#6232 D5). A raw mutation journal cannot reconstruct those graphs. */
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
 import { restoreCompoundInverse, type CompoundInverse } from './compound-inverse.js';
+import { removedMemberIds } from './same-name-set-claims.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { Mutation } from './types.js';
 
@@ -38,7 +39,7 @@ export function recordIfRenamed<T>(
   // Recreating the source also replaces state a raw deletion cannot
   // recover, including the marker that keeps a vacated set absent.
   const prior = view.getPropertyMutation(id, set, name);
-  return prior?.renamedFrom || prior?.renameRemoval || prior?.removedId !== undefined || !!prior?.removedIds?.length
+  return prior?.renamedFrom || prior?.renameRemoval || !!removedMemberIds(prior)
     ? recordCompoundMutation(view, edit)
     : edit(view);
 }

@@ -188,6 +188,15 @@ export class SharedSetDetachments {
 export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
+/** True when `mut` is a rename DELETE that hides member `id` (no named ids means every member at the key). */
+export function renameRemovalHidesMember(
+  mut: ReturnType<MutablePropertyView['getPropertyMutation']>, id: number,
+): boolean {
+  if (mut?.operation !== 'DELETE' || !mut.renameRemoval || mut.deleteAll) return false;
+  const ids = removedMemberIds(mut);
+  return ids === undefined || ids.includes(id);
+}
+
 /** Apply a rename's removal to the extractor's row, even when another
  * member has since acquired that name. Unrelated edits keep their live keys. */
 export function overlayMemberName(
@@ -196,12 +205,8 @@ export function overlayMemberName(
   if (!sourceName) return name;
   const orig = view.getPropertyMutation(entityId, setName, sourceName);
   const curr = view.getPropertyMutation(entityId, setName, name);
-  const origIds = removedMemberIds(orig);
-  const currIds = removedMemberIds(curr);
-  const origApplies = orig?.operation === 'DELETE' && !!orig.renameRemoval && !orig.deleteAll
-    && (origIds === undefined || origIds.includes(id));
-  const currForeign = !!curr?.renameRemoval && !curr.deleteAll && !currIds?.includes(id);
-  if (origApplies || currForeign) return sourceName;
+  const currForeign = !!curr?.renameRemoval && !curr.deleteAll && !removedMemberIds(curr)?.includes(id);
+  if (renameRemovalHidesMember(orig, id) || currForeign) return sourceName;
   return name;
 }
 

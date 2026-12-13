@@ -5,6 +5,7 @@
 import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import { type MutablePropertyView } from '@ifc-lite/mutations';
 import { collectRefsInByteRange } from './reference-collector.js';
+import { authoredEntityRefs } from './effective-index.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
 
@@ -69,8 +70,9 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
       try {
         created = effectiveCreatedRecord(view, expressId, store.schemaVersion);
       } catch {
-        // swallow-ok: an unwritable created record cannot be scanned safely; treat its candidate edge conservatively as a live reference
-        parents.push(expressId);
+        // swallow-ok: an unwritable created record cannot be scanned; fall back to its authored attribute references
+        const row = view.readNewEntity?.(expressId) ?? view.getNewEntity(expressId);
+        if (row && authoredEntityRefs(row.attributes).includes(id)) parents.push(expressId);
         continue;
       }
       let text: string;

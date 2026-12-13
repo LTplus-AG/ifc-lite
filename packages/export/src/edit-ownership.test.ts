@@ -191,7 +191,14 @@ it('#13360 review round 4 finding 3 aligns effectiveCreatedRecord with StepExpor
   expect(exported).toContain(record!.text);
   expect(effectiveReferencers(store, view)(colour)).toContain(shading);
 
+  const other = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
   const broken = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
   editor.setPositionalAttribute(broken, 2, 'kept');
+  editor.setAttribute(broken, 'Name', `#${other}`);
+  expect(() => effectiveCreatedRecord(view, broken, store.schemaVersion)).toThrow();
+  expect(view.getAttributeOverrideReferenceCandidates(other)).toContain(broken);
+  expect(() => effectiveReferencers(store, view)(colour)).not.toThrow();
   expect(effectiveReferencers(store, view)(colour)).toContain(broken);
+  expect(() => effectiveReferencers(store, view)(other)).not.toThrow();
+  expect(effectiveReferencers(store, view)(other)).not.toContain(broken);
 });

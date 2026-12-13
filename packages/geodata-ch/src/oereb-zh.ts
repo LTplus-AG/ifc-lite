@@ -148,7 +148,7 @@ export interface ZurichZoningAtPoint extends Sourced {
   requestUrls: string[];
   /**
    * Per list, features that could not be tested against the point and are not in the list: no
-   * Polygon/MultiPolygon geometry, or a ring that is not at least three finite positions (empty or broken).
+   * Polygon/MultiPolygon geometry, or a ring without three finite positions besides a closing duplicate.
    */
   untestedFeatures: { zones: number; noiseSensitivity: number };
 }

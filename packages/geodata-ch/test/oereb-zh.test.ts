@@ -104,6 +104,14 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     }
   });
 
+  it('excludes a point inside a zone\'s hole', async () => {
+    const holed = { properties: { typ_gde_abkuerzung: 'O' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], square(X, Y, 1).coordinates[0]] } };
+    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [holed] }));
+    const r = await zoningAt(m.fetch, X, Y);
+    expect(r.zones).toEqual([]);
+    expect(r.untestedFeatures.zones).toBe(0);
+  });
+
   it('counts features it could not test instead of dropping them silently', async () => {
     const bad = [
       { properties: { typ_gde_abkuerzung: 'X' }, geometry: null },

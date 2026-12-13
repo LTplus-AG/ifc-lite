@@ -104,6 +104,7 @@ export const IFC_TYPE: Record<IdsLightDatatype, string> = {
 };
 
 const str: JsonSchema = { type: 'string' };
+const nonEmpty: JsonSchema = { type: 'string', minLength: 1 };
 const list = (ref: string): JsonSchema => ({ type: 'array', minItems: 1, items: { $ref: `#/$defs/${ref}` } });
 
 export const IDS_LIGHT_DEFS: Record<string, JsonSchema> = {
@@ -112,7 +113,7 @@ export const IDS_LIGHT_DEFS: Record<string, JsonSchema> = {
     required: ['name'],
     additionalProperties: false,
     properties: {
-      name: { type: 'string', minLength: 1 },
+      name: nonEmpty,
       datatype: { enum: IDS_LIGHT_DATATYPES },
       presence: { enum: IDS_LIGHT_PRESENCE },
       allowed_values: { type: 'array', minItems: 1, items: { type: ['string', 'number', 'boolean'] } },
@@ -132,12 +133,12 @@ export const IDS_LIGHT_DEFS: Record<string, JsonSchema> = {
     required: ['system'],
     additionalProperties: false,
     // An empty value would match any: refused rather than dropped.
-    properties: { system: str, value: { type: 'string', minLength: 1 }, uri: str, instructions: str },
+    properties: { system: str, value: nonEmpty, uri: str, instructions: str },
   },
   material: {
     type: 'object',
     additionalProperties: false,
-    properties: { value: { type: 'string', minLength: 1 }, uri: str, instructions: str },
+    properties: { value: nonEmpty, uri: str, instructions: str },
   },
   rule: {
     type: 'object',

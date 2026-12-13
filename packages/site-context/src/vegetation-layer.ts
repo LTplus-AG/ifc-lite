@@ -158,11 +158,9 @@ function densifyNear(line: number[][], bbox: BBox, pad: number, budget: StepBudg
   }
   flush();
   const [first, last] = [line[0], line[line.length - 1]];
-  if (!(fromStart && toEnd && line.length > 3 && first[0] === last[0] && first[1] === last[1])) return runs.map((pts) => ({ pts, closed: false }));
-  if (runs.length === 1) return [{ pts: runs[0], closed: true }];
-  const tail = runs.pop()!;
-  runs[0] = [...tail, ...runs[0].slice(1)];
-  return runs.map((pts) => ({ pts, closed: false }));
+  const ring = fromStart && toEnd && line.length > 3 && first[0] === last[0] && first[1] === last[1];
+  if (ring && runs.length > 1) runs[0] = [...runs.pop()!, ...runs[0].slice(1)];
+  return runs.map((pts) => ({ pts, closed: ring && runs.length === 1 }));
 }
 
 /** Turns sharper than this (radians) get a join; a smaller gap is under a millimetre wide. */
@@ -190,8 +188,9 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
   let undraped = 0;
   const push = ([x, y]: Pt, z: number) => pos.push(x - origin[0], y - origin[1], z + DRAPE_OFFSET - origin[2]) / 3 - 1;
   type End = { left: number; right: number; centre: number; n: Pt };
-  /** The join at bend point p between the drawn segment `last` and the next one, which starts at sl, sc, sr with normal n. */
-  const join = (last: End, n: Pt, sl: number, sc: number, sr: number, p: Pt, z: number) => {
+  /** The join at bend point p, height z, between the drawn segment `last` and `next`, given by its start corners and centre. */
+  const join = (last: End, next: End, p: Pt, z: number) => {
+    const { left: sl, right: sr, centre: sc, n } = next;
     const cross = last.n[0] * n[1] - last.n[1] * n[0];
     if (Math.atan2(Math.abs(cross), last.n[0] * n[0] + last.n[1] * n[1]) <= MIN_JOIN_ANGLE) return;
     // Outward along the difference of the two directions (d = (n.y, -n.x)): the bisector, or straight on at a hairpin.
@@ -209,8 +208,8 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
   for (const { pts, closed } of paths.flatMap((path) => densifyNear(path, bbox, half, budget))) {
     // The previous segment, when it was drawn: its end corners, its end centre (this segment's start) and its normal.
     let prev: End | null = null;
-    // The first segment's start, when it was drawn, for the join that closes a closed run.
-    let head: { sl: number; sc: number; sr: number; n: Pt; z: number } | null = null;
+    // The first segment's start and its height, when it was drawn, for the join that closes a closed run.
+    let head: { start: End; z: number } | null = null;
     for (let i = 0; i + 1 < pts.length; i++) {
       const n = leftNormal(pts[i], pts[i + 1]);
       const corners = [pts[i], pts[i + 1]].flatMap(([x, y]): Pt[] => [[x + n[0] * half, y + n[1] * half], [x - n[0] * half, y - n[1] * half]]);
@@ -228,14 +227,15 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
       const [sl, sr, el, er] = corners.map((c, k) => push(c, heights[k]));
       const sc: number = last ? last.centre : push(pts[i], heights[4]);
       // The segment that closes a run ends on the first one's start centre, so the closing bend shares it too.
-      const ec: number = closed && head && i + 2 === pts.length ? head.sc : push(pts[i + 1], heights[5]);
+      const ec: number = closed && head && i + 2 === pts.length ? head.start.centre : push(pts[i + 1], heights[5]);
       // Counter-clockwise seen from above: the left half, then the right.
       idx.push(sc, ec, el, sc, el, sl, sr, er, ec, sr, ec, sc);
       prev = { left: el, right: er, centre: ec, n };
-      if (i === 0) head = { sl, sc, sr, n, z: heights[4] };
-      if (last) join(last, n, sl, sc, sr, pts[i], heights[4]);
+      const start: End = { left: sl, right: sr, centre: sc, n };
+      if (i === 0) head = { start, z: heights[4] };
+      if (last) join(last, start, pts[i], heights[4]);
     }
-    if (closed && head && prev) join(prev, head.n, head.sl, head.sc, head.sr, pts[0], head.z);
+    if (closed && head && prev) join(prev, head.start, pts[0], head.z);
   }
   return { mesh: withPlanArea(pos, idx), segments, undraped };
 }

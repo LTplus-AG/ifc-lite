@@ -1,7 +1,6 @@
 --- a/packages/parser/src/material-volumes.ts
 +++ b/packages/parser/src/material-volumes.ts
-@@ -156,7 +156,7 @@
-     const associations = definitions.map((definition, index): MaterialVolumeAssociation => {
+@@ -253,6 +253,6 @@
          const { members, unresolved } = weightMaterialMembers(definition, lengthScale, collector?.widths);
          const shares = members.map(member => ({
 -            ...member, volume: elementVolume === null ? null : elementVolume,

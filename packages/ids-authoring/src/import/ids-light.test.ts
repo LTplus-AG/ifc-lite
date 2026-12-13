@@ -568,7 +568,7 @@ describe('buildImport', () => {
           allowed_values: [big]
         - name: Qto_WallBaseQuantities.GrossSideArea
           presence: prohibited
-          allowed_values: [big]
+          allowed_values: [big, 5]
       attributes:
         - name: Name
         - name: Tag
@@ -579,7 +579,7 @@ describe('buildImport', () => {
     expect(out.notes).toEqual([
       { ref: 'ids.rules[0].quantities[0]', message: '"big" is not a valid xs:double literal, the type its name suggests; dropped' },
       { ref: 'ids.rules[0].attributes[1]', message: 'left out: "abc" is not a valid xs:integer literal' },
-      // Dropping a prohibited value would prohibit the quantity itself.
+      // Dropping a prohibited value would narrow the prohibition, or prohibit the quantity itself.
       { ref: 'ids.rules[0].quantities[1]', message: 'left out: "big" is not a valid xs:double literal' },
     ]);
     const facets = out.state.doc.ids.specifications[0].requirements.map((r) => r.facet);

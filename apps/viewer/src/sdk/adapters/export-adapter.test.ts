@@ -1366,3 +1366,65 @@ test('resynced unframed schedule tasks and relations are stripped via resync spa
   assert.ok(!resyncedRelStripped.includes('#9999='), 'leaves no fragment from resynced relation #6');
   assert.ok(resyncedRelStripped.includes('#12=IFCWALL'), 'preserves #12 after stripping resynced relation');
 });
+
+test('maxReservedIdFrom requires record-head context and shares safe-integer validity (#13370 code review round 5 finding 2)', () => {
+  const cases = [
+    {
+      label: 'fake assignment inside unterminated string literal',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('unterminated #9999=IFCWALL(1),$);`,
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'fake head inside unclosed comment',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('g',$,/* unclosed #9999=IFCWALL(1));`,
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'non-head semicolon assignment inside unclosed comment',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('g',$,/* unclosed; #9999=done);`,
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'clean literal with semicolon fake head before unclosed comment',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('see;#9999=IFCWALL(1)',/* unclosed);`,
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'clean literal with newline fake head before unclosed comment',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('see\n#9999=IFCWALL(1)',/* unclosed);`,
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'real record head after semicolon on same line in stopped tail',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('unterminated,$);#900=IFCWALL(1);`,
+      expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'unsafe integer express id in normal scan is ignored',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('ok',$);
+#99999999999999999999=IFCWALL('a',$);`,
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'unsafe integer express id in early-stop tail is ignored',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('unterminated,$);
+#99999999999999999999=IFCWALL('a',$);`,
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+    },
+  ];
+  for (const { label, body, expectedScheduleHead } of cases) {
+    const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
+    for (const scheduleIsEdited of [false, true]) {
+      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+      assert.ok(out.includes(expectedScheduleHead), `${label} allocates ${expectedScheduleHead} (edited=${scheduleIsEdited})`);
+    }
+  }
+});

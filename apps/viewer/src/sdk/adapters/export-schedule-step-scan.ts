@@ -45,18 +45,62 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
   return { maxId, ownerHistoryId };
 }
 
+const isValidExpressId = (id: number): boolean => Number.isSafeInteger(id);
+
 function maxReservedIdFrom(text: string, from: number, lastCloser: number): number {
   let maxId = 0;
-  for (let p = text.indexOf('#', from); p !== -1; p = text.indexOf('#', p + 1)) {
-    let d = p + 1;
-    while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
-    if (d === p + 1) continue;
-    const eq = skipTriviaBounded(text, d, lastCloser);
-    if (eq >= 0 && text.charCodeAt(eq) === 0x3d /* = */) {
-      const id = Number(text.slice(p + 1, d));
-      if (Number.isSafeInteger(id) && id > maxId) maxId = id;
+  const reserveAfterTrivia = (offset: number): void => {
+    const q = skipTriviaBounded(text, offset, lastCloser);
+    if (q < 0) return;
+    const id = resyncRecordHeadId(text, q, lastCloser);
+    if (id !== undefined && isValidExpressId(id) && id > maxId) maxId = id;
+  };
+
+  reserveAfterTrivia(from);
+  let p = from;
+  let afterDelim = false;
+  while (p < text.length) {
+    const c = text.charCodeAt(p);
+    if (c === 0x0d || c === 0x0a) {
+      p += c === 0x0d && text.charCodeAt(p + 1) === 0x0a ? 2 : 1;
+      reserveAfterTrivia(p);
+      afterDelim = false;
+    } else if (isStepSpaceCode(c)) {
+      p++;
+    } else if (c === 0x2f /* / */ && text.charCodeAt(p + 1) === 0x2a /* * */) {
+      const next = skipTriviaBounded(text, p, lastCloser);
+      if (next >= 0) {
+        p = next;
+      } else {
+        afterDelim = false;
+        p++;
+      }
+    } else if (c === 0x27 /* ' */) {
+      if (afterDelim) {
+        const end = stepStringLiteralEnd(text, p);
+        if (end >= 0 && literalClosedCleanlyBounded(text, end, lastCloser) === 1) {
+          let wrap = end;
+          while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
+          if (wrap > end && text.charCodeAt(wrap) === 0x27) {
+            p = wrap;
+            afterDelim = true;
+          } else {
+            p = end;
+            afterDelim = false;
+          }
+          continue;
+        }
+      }
+      afterDelim = false;
+      p++;
+    } else if (c === 0x3b /* ; */) {
+      p++;
+      reserveAfterTrivia(p);
+      afterDelim = false;
+    } else {
+      afterDelim = c === 0x2c /* , */ || c === 0x28 /* ( */;
+      p++;
     }
-    p = d - 1;
   }
   return maxId;
 }
@@ -108,28 +152,33 @@ function followsArgDelimiter(text: string, from: number, quotePos: number, lastC
   return false;
 }
 
+/** Express id if `q` starts a record head (`#digits = (` or `#digits = TYPE (`), else undefined. */
+function resyncRecordHeadId(text: string, q: number, lastCloser: number): number | undefined {
+  if (text.charCodeAt(q) !== 0x23 /* # */) return undefined;
+  let d = q + 1;
+  while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
+  if (d === q + 1) return undefined;
+  const eq = skipTriviaBounded(text, d, lastCloser);
+  if (eq < 0 || text.charCodeAt(eq) !== 0x3d /* = */) return undefined;
+  const afterEq = skipTriviaBounded(text, eq + 1, lastCloser);
+  if (afterEq < 0) return undefined;
+  const id = Number(text.slice(q + 1, d));
+  if (text.charCodeAt(afterEq) === 0x28 /* ( */) return id;
+  if (!isTypeLeadCode(text.charCodeAt(afterEq))) return undefined;
+  let kw = afterEq + 1;
+  while (
+    kw < text.length
+    && isTypeTokenCode(text.charCodeAt(kw))
+    && !(text.charCodeAt(kw) === 0x2f && text.charCodeAt(kw + 1) === 0x2a)
+  ) kw++;
+  const open = skipTriviaBounded(text, kw, lastCloser);
+  return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */ ? id : undefined;
+}
+
 /** `lastCloser` is `text.lastIndexOf('*\/')`, computed once per text. */
 function matchesResyncHead(text: string, q: number, lastCloser: number): boolean {
   const c = text.charCodeAt(q);
-  if (c === 0x23 /* # */) {
-    let d = q + 1;
-    while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
-    if (d === q + 1) return false;
-    const eq = skipTriviaBounded(text, d, lastCloser);
-    if (eq < 0 || text.charCodeAt(eq) !== 0x3d /* = */) return false;
-    const afterEq = skipTriviaBounded(text, eq + 1, lastCloser);
-    if (afterEq < 0) return false;
-    if (text.charCodeAt(afterEq) === 0x28 /* ( */) return true;
-    if (!isTypeLeadCode(text.charCodeAt(afterEq))) return false;
-    let kw = afterEq + 1;
-    while (
-      kw < text.length
-      && isTypeTokenCode(text.charCodeAt(kw))
-      && !(text.charCodeAt(kw) === 0x2f && text.charCodeAt(kw + 1) === 0x2a)
-    ) kw++;
-    const open = skipTriviaBounded(text, kw, lastCloser);
-    return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */;
-  }
+  if (c === 0x23 /* # */) return resyncRecordHeadId(text, q, lastCloser) !== undefined;
   if ((c === 0x45 || c === 0x65) && text.slice(q, q + 6).toUpperCase() === 'ENDSEC') {
     const semi = skipTriviaBounded(text, q + 6, lastCloser);
     return semi >= 0 && text.charCodeAt(semi) === 0x3b /* ; */;
@@ -231,7 +280,7 @@ export function* stepDeclarations(text: string): Generator<StepEntityStatement, 
     }
     if (!match) continue;
     const id = Number(match[2]);
-    if (Number.isFinite(id)) {
+    if (isValidExpressId(id)) {
       const declStart = start + match[1].length;
       yield {
         start: declStart,

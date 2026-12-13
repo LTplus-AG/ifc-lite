@@ -155,7 +155,7 @@ export function writePropertyOverlay(
   const oldDataType = prior?.dataType;
 
   const basePsets = ctx.getBasePropertiesForEntity(entityId);
-  const psetExistsInBase = basePsets.some(p => p.name === psetName);
+  const psetExistsInBase = !ctx.deletedPsets.has(`${entityId}:${psetName}`) && basePsets.some(p => p.name === psetName);
   const psetExistsInNew = ctx.newPsets.get(entityId)?.has(psetName);
 
   const maskedInSession = ctx.deletedPsets.has(`${entityId}:${psetName}`) || prior?.operation === 'DELETE';

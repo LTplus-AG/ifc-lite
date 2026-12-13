@@ -230,3 +230,12 @@ it.each([false, true])('moves a colliding member in STEP (other deleted=%s)', as
   expect(step).toContain("IFCPROPERTYSINGLEVALUE('Result',$,IFCLABEL('second')");
   expect(step).not.toContain("'A:B'");
 });
+
+it('exports a new member written under a renamed-away set name (#13362)', async () => {
+  const { view, write } = await setup();
+  view.renameProperty([1], path('A'), path('C'));
+  view.setProperty(1, 'A', 'After', 'kept');
+  const step = write();
+  expect(step).toContain("IFCPROPERTYSINGLEVALUE('After',$,IFCLABEL('kept')");
+  expect(step).toContain("'C','Original description'");
+});

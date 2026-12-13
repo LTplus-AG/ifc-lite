@@ -442,7 +442,7 @@ describe('StoreEditor', () => {
       expect(() => view.createEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(TypeError);
       expect(() => view.createEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(/attributes must be an array/);
       expect(() => editor.addEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(TypeError);
-      expect(() => editor.addEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(/attributes must be an array/);
+      expect(() => editor.addEntity('IfcWall', bad as unknown as IfcAttributeValue[])).toThrow(/StoreEditor.addEntity: attributes must be an array/);
     }
     expect(state()).toEqual(before);
   });

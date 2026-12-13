@@ -54,7 +54,7 @@ export function materialText(value: unknown): IfcAttributeValue {
 function appearanceKey(previous: SurfaceAppearance | undefined, color: SurfaceStyleColor): string {
   const side = previous?.side ?? '.BOTH.';
   const retained = color.alpha === undefined ? previous?.transparency : undefined;
-  const transparency = retained === undefined ? 'default' : retained;
+  const transparency = retained === undefined ? 'default' : String(retained);
   return JSON.stringify([side, transparency, previous?.rendering ?? null]);
 }
 

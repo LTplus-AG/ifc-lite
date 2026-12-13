@@ -58,6 +58,9 @@ function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: Rea
  * precedence. Replace the appearance at the definition boundary because even
  * a whole styled representation can be shared with another material.
  *
+ * `surfaceStyleId` is the first emitted surface style. Representations in
+ * other contexts or layer sets may get their own styles.
+ *
  * `removedSourceLayerIds` is present only when the edit emptied and removed
  * presentation layers of the loaded model (AssignedItems is SET [1:?]).
  */

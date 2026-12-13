@@ -141,6 +141,9 @@ export class StoreEditor {
     if (typeof type !== 'string') {
       throw new TypeError(`StoreEditor.addEntity: type must be a string, got ${typeof type}`);
     }
+    if (!Array.isArray(attributes)) {
+      throw new TypeError(`StoreEditor.addEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
+    }
     const trimmed = type.trim();
     if (trimmed.length === 0) {
       throw new Error('StoreEditor.addEntity: type cannot be empty');

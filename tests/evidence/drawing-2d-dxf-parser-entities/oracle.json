@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Zeroing circle radius in parseCircle breaks parsed CIRCLE geometry in dxf.test.ts.",
+  "key": "packages/drawing-2d/src/dxf/parser-entities.ts",
+  "mutation": "tests/evidence/drawing-2d-dxf-parser-entities/zero-circle-radius.oracle.patch",
+  "test": "packages/drawing-2d/src/dxf/dxf.test.ts"
+}

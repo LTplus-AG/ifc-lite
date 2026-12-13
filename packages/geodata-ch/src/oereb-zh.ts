@@ -115,7 +115,7 @@ export interface ZurichZone {
   bfsNumber: number | null;
   limits: ZurichZoneLimits;
   /** The polygon members that could be read; a malformed member the service returned is left out. */
-  geometry: AreaGeometry | null;
+  geometry: AreaGeometry;
   /** Every field of the record, as the service returned it. */
   properties: Record<string, unknown>;
 }
@@ -131,7 +131,7 @@ export interface ZurichNoiseSensitivity {
   legalStatus: string | null;
   municipality: string | null;
   /** The polygon members that could be read; a malformed member the service returned is left out. */
-  geometry: AreaGeometry | null;
+  geometry: AreaGeometry;
   properties: Record<string, unknown>;
 }
 
@@ -149,7 +149,7 @@ export interface ZurichZoningAtPoint extends Sourced {
   /**
    * Per list, features that could not be tested against the point and are not in the list: no
    * Polygon/MultiPolygon geometry, or no member holds the point and one could not be decided (its shell is
-   * broken or flat, or the point is inside its shell and a hole is broken).
+   * broken, or the point is inside its shell and a hole is broken).
    */
   untestedFeatures: { zones: number; noiseSensitivity: number };
 }
@@ -184,20 +184,22 @@ function ringState(r: unknown): 'ok' | 'flat' | 'broken' {
   const [dx, dy] = [far[0] - x0, far[1] - y0];
   const len = Math.hypot(dx, dy);
   if (len === 0) return 'flat';
-  return r.every((p) => Math.abs((p[0] - x0) * dy - (p[1] - y0) * dx) / len < 1e-9) ? 'flat' : 'ok';
+  // 0.1 µm: above the rounding noise of decimal LV95 values, well below the 1 µm edge tolerance.
+  return r.every((p) => Math.abs((p[0] - x0) * dy - (p[1] - y0) * dx) / len < 1e-7) ? 'flat' : 'ok';
 }
 
 type Holds = 'hit' | 'miss' | 'unknown';
 
 /**
  * Whether one polygon member holds the point, and the member as read: `unknown` (and unread) when its
- * shell is not a usable ring or a hole is broken; then a point outside the shell is still a clear miss.
- * Holes with no area are left out.
+ * shell is broken, or when a hole is broken and the point is inside the shell (outside it is a clear miss).
+ * A flat shell holds nothing, a clear miss; holes with no area are left out.
  */
 function memberHolds(rings: unknown, x: number, y: number): { holds: Holds; read: Position[][] | null } {
-  if (!Array.isArray(rings) || rings.length === 0 || ringState(rings[0]) !== 'ok') return { holds: 'unknown', read: null };
-  const shell = rings[0] as Position[];
-  const holes = rings.slice(1).map((h) => ({ h: h as Position[], state: ringState(h) }));
+  const shellState = Array.isArray(rings) && rings.length > 0 ? ringState(rings[0]) : 'broken';
+  if (shellState !== 'ok') return { holds: shellState === 'flat' ? 'miss' : 'unknown', read: null };
+  const [shell, ...rest] = rings as Position[][];
+  const holes = rest.map((h) => ({ h, state: ringState(h) }));
   const inShell = pointInArea(x, y, { type: 'Polygon', coordinates: [shell] });
   if (holes.some((h) => h.state === 'broken')) return { holds: inShell ? 'unknown' : 'miss', read: null };
   const read = [shell, ...holes.filter((h) => h.state === 'ok').map((h) => h.h)];

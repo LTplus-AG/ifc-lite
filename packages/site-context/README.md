@@ -232,9 +232,9 @@ the request. `complete` turns false, with an issue, when:
 - the elevation grid could not be read (`terrain-fetch-failed`), even when
   there are no hedges on the site;
 - there was no terrain to drape on (`vegetation-not-draped`);
-- ribbon segments or bend joins lie over missing terrain and are left out
-  (`vegetation-undraped-segments`, whose `count` is segments and joins
-  together); no height is filled in;
+- ribbon segments or bend join tips lie over missing terrain, so those
+  pieces are left out (`vegetation-undraped-segments`,
+  `vegetation-undraped-joins`); no height is filled in;
 - a feature was not a usable line (`vegetation-unsupported-geometry`);
 - the triangle budget ran out (`vegetation-triangle-cap`).
 

@@ -166,9 +166,8 @@ describe('vegetation layer', () => {
       const { layer } = await vegetation({ noData: (nx, ny) => Math.hypot(nx - node[0], ny - node[1]) < 0.1, features: [hedge(26, line, 20)] });
       expect(worldOf(layer.features[0]).some((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3), `tip ${tip}`).toBe(false);
       // Only the join: no segment is lost with it.
-      const issue = layer.issues.find((i) => i.code === 'vegetation-undraped-segments');
-      expect(issue?.message).toMatch(/^0 of \d+ ribbon segments \(at most [\d.]+ m long\) and 1 bend join inside/);
-      expect(issue?.count).toBe(1);
+      expect(layer.issues.find((i) => i.code === 'vegetation-undraped-joins')?.count).toBe(1);
+      expect(layer.issues.map((i) => i.code)).not.toContain('vegetation-undraped-segments');
       expect(layer.complete).toBe(false);
     }
     // Over terrain each tip takes its own height on the slope, more than toBeCloseTo's 0.5 mm off the bend's (#13364).

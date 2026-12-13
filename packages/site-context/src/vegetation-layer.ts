@@ -327,10 +327,12 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     issues.push({ code: 'vegetation-not-draped', severity: 'warning', message: 'no terrain grid to drape on; the hedges carry their data but no geometry' });
     complete = false;
   }
-  if (undraped + undrapedJoins > 0) {
-    const joins = undrapedJoins === 0 ? '' : ` and ${undrapedJoins} bend join${undrapedJoins === 1 ? '' : 's'}`;
-    // count: the pieces left out, segments and joins together.
-    issues.push({ code: 'vegetation-undraped-segments', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long)${joins} inside the site lie over missing terrain; the ribbons break there`, count: undraped + undrapedJoins });
+  if (undraped > 0) {
+    issues.push({ code: 'vegetation-undraped-segments', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long) inside the site lie over missing terrain; the ribbons break there`, count: undraped });
+    complete = false;
+  }
+  if (undrapedJoins > 0) {
+    issues.push({ code: 'vegetation-undraped-joins', severity: 'warning', message: `bend joins left out because their outer tip lies over missing terrain: ${undrapedJoins}; those bends show a notch`, count: undrapedJoins });
     complete = false;
   }
   if (unsupported > 0) {

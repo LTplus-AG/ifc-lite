@@ -91,6 +91,10 @@ describe('lexicalMatch', () => {
     expect(valueGroups('LC25/28')).toEqual(['25/28']);
     expect(valueGroups('Beton C-30/37')).toEqual(['30/37']);
     expect(valueGroups('Beton C30-37')).toEqual(['30/37']);
+    expect(valueGroups('Beton C30–37')).toEqual(['30/37']);
+    // A spaced dash or a dimension run is no grade.
+    expect(valueGroups('Beton C25 - 30')).toEqual(['25', '30']);
+    expect(valueGroups('Kalksandstein B 140-100-70')).toEqual(['140', '100', '70']);
     expect(valueGroups('Beton B 35/25')).toEqual(['35/25']);
     expect(valueGroups('Holz 18mm 60/120')).toEqual(['60', '120']);
     expect(valueGroups('Holz 40 mm 60/120')).toEqual(['60', '120']);

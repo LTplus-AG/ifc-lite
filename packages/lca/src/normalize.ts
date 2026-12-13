@@ -38,15 +38,8 @@ const GENERIC = new Set([
   'the', 'any', 'les', 'une', 'des', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'aucun', 'aucune', 'jede', 'jeder', 'jedes',
 ]);
 
-/**
- * Terms that spell out an excluded abbreviation (KBOB `Polystyrol extrudiert,
- * JACKODUR EVO` is XPS). A term drops only entries with all its words, so
- * `ohne EPS` keeps `Perlite expansée`.
- */
-const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = {
-  xps: ['polystyrol extrudiert', 'polystyrene extrude'],
-  eps: ['polystyrol expandiert', 'polystyrene expanse'],
-};
+/** Terms spelling out an excluded abbreviation (KBOB `Polystyrol extrudiert, JACKODUR EVO`); `ohne EPS` keeps `Perlite expansée`. */
+const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: ['polystyrol extrudiert', 'polystyrene extrude'], eps: ['polystyrol expandiert', 'polystyrene expanse'] };
 
 /**
  * Where a negation ends: `;()`, or `,` or a spaced dash between words
@@ -82,7 +75,7 @@ function affirmed(text: string): string {
 }
 
 export interface Negated {
-  /** Tokens of what the name says it lacks, with the KBOB tokens their synonyms imply. */
+  /** Terms the name says it lacks, with the KBOB tokens their synonyms imply; a term of several words needs them all. */
   excluded: string[];
   /**
    * Words after the head of a negated item, which the negation may have
@@ -236,8 +229,8 @@ export function numbers(text: string): NameNumber[] {
 const GRADE_START = /(?:^|[^a-z0-9])(?:l?c|b)[\s-]{0,2}$/;
 /** The characters GRADE_START can span: one before the class, `lc`, and the gap. */
 const GRADE_START_SPAN = 5;
-/** What may join the two numbers of a grade: a slash or dash, and an `E` class kept in the key (`C25/E30`). */
-const GRADE_JOIN = /^\s*[/-]\s*(?:e\s*)?$/;
+/** What may join the two numbers of a grade: a slash with an optional `E` class kept in the key (`C25/E30`), or a bare dash. */
+const GRADE_JOIN = /^(?:\s*\/\s*(?:e\s*)?|[-–—])$/;
 
 /**
  * Keys for the numbers of a name, compared whole: a grade's two numbers are
@@ -259,7 +252,12 @@ export function valueGroups(text: string, lengths = false): string[] {
     const bare = !unit && !percent;
     const gap = read.slice(end, match.index);
     if (bare && grade && current.length === 1 && GRADE_JOIN.test(gap)) current.push(gap.includes('e') ? `e${value}` : value);
-    else {
+    else if (bare && current.length === 2 && /^[-–—]$/.test(gap)) {
+      // A third dashed number makes a dimension run (`140-100-70`), not a grade.
+      for (const v of current) keys.add(v);
+      current = [value];
+      grade = false;
+    } else {
       close();
       current = bare ? [value] : [];
       grade = GRADE_START.test(read.slice(Math.max(0, match.index - GRADE_START_SPAN), match.index));

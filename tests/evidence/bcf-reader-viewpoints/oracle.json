@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Disable markup-declared snapshot lookup in parseViewpoints so non-standard snapshot filenames fail reader.test.ts (#13375).",
+  "key": "packages/bcf/src/reader-viewpoints.ts",
+  "mutation": "tests/evidence/bcf-reader-viewpoints/markup-snapshot-ref.oracle.patch",
+  "test": "packages/bcf/src/reader.test.ts"
+}

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { injectApplyFailure, failUndo } from './viewer-faults.mjs';
 import { chromium } from '@playwright/test';
 import { createServer } from '../../apps/viewer/node_modules/vite/dist/node/index.js';
 import { resolve } from 'node:path';
@@ -192,37 +193,6 @@ try {
     await see('Own value');
     await see('SPL80-05');
     console.log('PASS refused Apply kept the same draft for retry');
-    const inject = (both) =>
-      page.evaluate(async (both) => {
-        const api = await import('/src/services/coordination-loader.ts');
-        const real = api.coordinationComposition();
-        // #13347 Clearing the scene can mount a different composition host.
-        // Fail the restore's base-file read regardless of which host owns it.
-        const original = Object.getOwnPropertyDescriptor(File.prototype, 'arrayBuffer');
-        const read = File.prototype.arrayBuffer;
-        window.failedRestoreReads = 0;
-        const detach = api.attachCoordinationComposition({
-          ...real,
-          addIfcxOverlays: (_, options) => {
-            options.beforePrimaryReset();
-            window.productStore.setState({ models: new Map(), ifcDataStore: null, selectedEntityId: null });
-            if (both) {
-              File.prototype.arrayBuffer = function () {
-                if (this.name !== 'silencers.ifcx') return read.call(this);
-                window.failedRestoreReads++;
-                return Promise.reject(new Error('Injected recovery read failure'));
-              };
-              throw new Error('Injected interruption');
-            }
-            return Promise.resolve('failed');
-          },
-        });
-        window.detachFault = () => {
-          if (both && original) Object.defineProperty(File.prototype, 'arrayBuffer', original);
-          else if (both) delete File.prototype.arrayBuffer;
-          detach();
-        };
-      }, both);
     const buffers = () =>
       page.evaluate(() =>
         window.productStore
@@ -232,31 +202,19 @@ try {
     const before = await buffers();
     await count.fill('6');
     await see('SPL80-06');
-    await inject(false);
+    await failUndo(page, panel, false);
+    assert.equal(await count.inputValue(), '6');
+    assert.ok(await apply.isEnabled());
+    assert.deepEqual(await buffers(), before);
+    console.log('PASS refused Undo kept the active draft and committed layers');
+    await injectApplyFailure(page, false);
     await panel.getByText('Apply', { exact: true }).click();
     await see('SPL80-05');
     await page.evaluate(() => window.detachFault());
     assert.deepEqual(await buffers(), before);
     assert.ok(await panel.getByText('Undo edit').isEnabled());
     console.log('PASS rollback retained both buffers and Undo');
-    await page.evaluate(async () => {
-      const api = await import('/src/services/coordination-loader.ts');
-      const real = api.coordinationComposition();
-      let fail = true;
-      window.detachFault = api.attachCoordinationComposition({
-        ...real,
-        loadFederatedIfcx: (...args) => {
-          if (!fail) return real.loadFederatedIfcx(...args);
-          fail = false;
-          args[1]();
-          window.productStore.setState({ models: new Map(), ifcDataStore: null, selectedEntityId: null });
-          return Promise.resolve('failed');
-        },
-      });
-    });
-    await panel.getByText('Undo edit').click();
-    await see('SPL80-05');
-    await page.evaluate(() => window.detachFault());
+    await failUndo(page, panel, true);
     assert.deepEqual(await buffers(), before);
     assert.ok(await panel.getByText('Undo edit').isEnabled());
     console.log('PASS failed Undo retained the edit for retry');
@@ -294,7 +252,7 @@ try {
     console.log('PASS reopened five / four without session history');
     await count.fill('5');
     await see('SPL80-05');
-    await inject(false);
+    await injectApplyFailure(page, false);
     await panel.getByText('Apply', { exact: true }).click();
     await see('Silencer B');
     await see('SPL80-04');
@@ -307,7 +265,7 @@ try {
     console.log('PASS restored original file after injected reset failure');
     await count.fill('7');
     await see('SPL80-07');
-    await inject(true);
+    await injectApplyFailure(page, true);
     await panel.getByText('Apply', { exact: true }).click();
     const recovery = page.getByText('Download previous product file');
     try {

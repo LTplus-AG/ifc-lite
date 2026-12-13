@@ -46,20 +46,22 @@ export function ProductEditor() {
   const [draft, setDraft] = useState<Preview>();
   const [value, setValue] = useState('');
   const [problem, setProblem] = useState('');
-  // Lock the controls during preflight. A refusal before reset keeps this visit's draft.
-  const [phase, setPhase] = useState<'idle' | 'preflight' | 'reset'>('idle');
-  const resetting = phase === 'reset';
+  // The loader may check the guard twice and toggle loading before it commits.
+  // Keep the current visit while its own replacement is pending. A different
+  // store or selection still needs fresh validation.
+  const [installing, setInstalling] = useState<IfcxDataStore>();
+  const waiting = loading && installing !== store;
   const history = store && undoFor.get(store);
   const [copies, setCopies] = useState<string[]>([]);
   const [retry, setRetry] = useState(0);
   const [retryDraft, setRetryDraft] = useState(false);
   const generation = useRef(0);
   // Each visit needs its own validation, even if we return to A while B is pending.
-  const visit = useMemo(() => ({ store, side, loading, resetting, retry }), [store, side, loading, resetting, retry]);
+  const visit = useMemo(() => ({ store, side, waiting, retry }), [store, side, waiting, retry]);
   const [validated, setValidated] = useState<typeof visit>();
   useEffect(() => {
     const id = ++generation.current;
-    if (!layers || !store || !side || loading || resetting) return;
+    if (!layers || !store || !side || waiting) return;
     let disposed = false;
     client.request(layers, side).then(
       (result) => {
@@ -83,7 +85,7 @@ export function ProductEditor() {
       disposed = true;
       client.stop();
     };
-  }, [client, layers, store, side, loading, resetting, visit]);
+  }, [client, layers, store, side, waiting, visit]);
   const recovery = copies.length ? (
     <div className="p-3 text-xs" role="alert">
       {t('productEditor.interrupted')}
@@ -99,7 +101,7 @@ export function ProductEditor() {
       ))}
     </div>
   ) : null;
-  if (!store || !layers || !side || loading || phase !== 'idle') return recovery;
+  if (!store || !layers || !side || loading || installing) return recovery;
   const authorized = validated === visit;
   const current = () =>
     active() === store &&
@@ -139,9 +141,6 @@ export function ProductEditor() {
     const guard = () => {
       if (transaction !== token || !current()) throw new Error('Selection or model changed');
       entered = true;
-      setPhase('reset');
-      setValidated(undefined);
-      setDraft(undefined);
     };
     const view = useViewerStore.getState().cameraCallbacks.getViewpoint?.();
     const restoreView = (owner: IfcxDataStore, focus: Side) => {
@@ -155,7 +154,7 @@ export function ProductEditor() {
       }
     };
     transaction = token;
-    setPhase('preflight');
+    setInstalling(store);
     try {
       const outcome = await installProductLayers(coordinationComposition(), target, revert, guard);
       const owner = active();
@@ -194,7 +193,7 @@ export function ProductEditor() {
       setProblem(message(error));
     } finally {
       if (transaction === token) transaction = undefined;
-      setPhase('idle');
+      setInstalling(undefined);
     }
   }
   const shown = draft ?? (value === String(base?.count ?? 4) ? base : undefined);

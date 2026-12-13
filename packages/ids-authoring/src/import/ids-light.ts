@@ -97,30 +97,31 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const typedBoolean = read === 'xs:boolean';
   const base = typedBoolean && !kept ? undefined : read;
   const parts: ConstraintDraft[] = [];
-  // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
-  // Under a typed base a literal is written trimmed, as XSD reads it.
   const trim = read !== undefined && read !== 'xs:string';
-  const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).trim().toLowerCase()] ?? v) : trim && typeof v === 'string' ? v.trim() : v));
+  const wordOf = (v: string | number | boolean): string | number => {
+    // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
+    if (typeof v === 'boolean') return String(v);
+    if (typedBoolean) return BOOLEAN[String(v).trim().toLowerCase()] ?? v;
+    // Under a typed base a literal is written trimmed, as XSD reads it.
+    return trim && typeof v === 'string' ? v.trim() : v;
+  };
   // A literal its base cannot hold (`maybe` under a boolean, a bare `INF`) would make an IDS no value
   // passes; it is checked as the IDS audit checks it.
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
-  for (const v of new Set(words)) (read === undefined || isValidLexicalForXsType(String(v), read) ? typed : bad).push(v);
+  for (const v of new Set(r.allowed_values?.map(wordOf))) (read === undefined || isValidLexicalForXsType(String(v), read) ? typed : bad).push(v);
   // A facet written with no data type (an attribute, a prohibited property) could still hold the bad
   // literal, so dropping it would narrow the check; and dropping every literal of a written datatype
   // changes what the requirement asks. The bad value is returned, so the import leaves it out.
-  if (bad.length > 0 && (!kept || (typed.length === 0 && r.datatype !== undefined))) {
-    return { kind: 'oneOf', values: bad, base: read };
-  } else {
-    // Otherwise each bad literal is dropped, and so is every value that missed a guessed datatype.
-    const why = r.datatype === undefined ? ', the type its name suggests' : '';
-    for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal${why}; dropped` });
-    // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
-    if (typed.length === 1) parts.push({ kind: 'equals', value: typed[0] });
-    else if (typed.length > 1) {
-      if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
-      else parts.push({ kind: 'oneOf', values: typed, base });
-    }
+  if (bad.length > 0 && (!kept || (typed.length === 0 && r.datatype !== undefined))) return { kind: 'oneOf', values: bad, base: read };
+  // Otherwise each bad literal is dropped, and so is every value that missed a guessed datatype.
+  const why = r.datatype === undefined ? ', the type its name suggests' : '';
+  for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal${why}; dropped` });
+  // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
+  if (typed.length === 1) parts.push({ kind: 'equals', value: typed[0] });
+  else if (typed.length > 1) {
+    if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+    else parts.push({ kind: 'oneOf', values: typed, base });
   }
   if (r.pattern !== undefined) {
     // Beside an allowed value the pattern would make an enumeration, which xs:boolean does not allow.

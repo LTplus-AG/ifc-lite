@@ -1942,7 +1942,7 @@ it('refuses renameProperty on an id-less sibling visible only past a removed sib
   expect(control.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
 });
 
-it('carries deleted sibling ids across deleteAll when renaming back or setting (#13362 code review round 13 finding 3)', () => {
+it('carries deleteAll onto SET rows when renaming back or setting (#13362 code review round 13 finding 3)', () => {
   // 1. Rename back after deleteAll keeps deleted concrete siblings (#11, #12) hidden.
   let exposeOthers = false;
   const view = new MutablePropertyView(null, 'model');

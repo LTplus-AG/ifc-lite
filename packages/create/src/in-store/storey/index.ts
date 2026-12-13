@@ -26,7 +26,6 @@ export {
   type TopAttachment, type TopBinding,
 } from './storey-attachment.js';
 export { setTopConstraintInStore, applyNewElementTop, type TopConstraint } from './storey-top-constraint.js';
-;
 export { planStoreyDelete, applyStoreyDelete, storeyDeletePlanSignature, type StoreyDeleteMode, type StoreyDeletePlan } from './storey-delete.js';
 export { suggestStorey, DEFAULT_STOREY_HEIGHT, type StoreySuggestion } from './storey-suggest.js';
 export {

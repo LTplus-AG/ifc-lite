@@ -62,7 +62,7 @@ const ringArea = (ring: readonly Pt[]): number => {
  * matches none of them and links nowhere; a room links to one face at most,
  * the closest match. Faces are `{ face, interior, inner, centre, outer }`.
  */
-function linkFaces(
+export function linkFaces(
   faces: readonly { face: number; interior: Pt; inner: Pt[]; centre: Pt[]; outer: Pt[] }[],
   spaces: readonly { expressId: number; footprint: Pt[] }[],
 ): Map<number, RoomLink> {

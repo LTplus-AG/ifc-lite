@@ -169,7 +169,7 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
         ['IfcPipeSegment', '?', 'Acme_Pipe.Size', '', '200', '1..unbounded'],
         // No entity is `?`: the row is left out.
         ['?', '', 'Acme_X.Y', '', '1', ''],
-        // A bare `?` names nothing, and a row naming nothing carries no value: the specification alone.
+        // A bare `?` names nothing; with only a placeholder value too: the specification alone.
         ['IfcDoor', '', '?', '', '?', ''],
       ],
     });

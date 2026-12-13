@@ -35,8 +35,8 @@ export async function installProductLayers(
     guard();
   };
   return revert
-    ? host.loadFederatedIfcx(files(target), beforePrimaryReset, undefined, false, onPrimaryReset)
-    : host.addIfcxOverlays(files(target.slice(-1)), { beforePrimaryReset, onPrimaryReset, offerRetry: false });
+    ? host.loadFederatedIfcx(files(target), beforePrimaryReset, undefined, false, { requireIdle: true, onPrimaryReset })
+    : host.addIfcxOverlays(files(target.slice(-1)), { beforePrimaryReset, requireIdle: true, onPrimaryReset, offerRetry: false });
 }
 
 // A pending replacement can still expose the old store and selection. Keep

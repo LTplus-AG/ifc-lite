@@ -20,9 +20,9 @@ python3 tools/product-edit/section.py "$OUT"
 node tools/product-edit/viewer.mjs "$OUT"
 ```
 
-The last test owns a temporary local development server and Chrome session. It closes both on exit. It selects occurrences through the viewer store and drives the actual panel and file input. It verifies download bytes, reopening, isolation, cancellation, rejection, Undo and rollback after an injected reset. For manual use, start the normal development viewer with `pnpm dev`.
+The last test owns a temporary local development server and Chrome session. It closes both on exit. It selects occurrences through the viewer store and drives the actual panel and file input. It verifies download bytes, reopening, isolation, cancellation, rejection, Undo and rollback after an injected reset. It also checks recovery after a real overlay parse failure and keeps recovery downloads available across panel changes until discarded or the tab closes. For manual use, start the normal development viewer with `pnpm dev`.
 
-The precalculated schema descriptors in apps/viewer/src/lib/product/schemas.json can be regenerated with `node tools/product-edit/schemas.mjs` using the three stock schema files listed in ifcx-param docs/examples/tools/README.md under ~/.cache/ifcx-param/schemas. The script checks their digests. The optional host-views.mjs accepts the separate hosted study directory containing cases/1500-left.ifcx and records a fixed camera route.
+The precalculated schema descriptors in apps/viewer/src/lib/product/schemas.json can be regenerated with `node tools/product-edit/schemas.mjs` using the three stock schema files listed in ifcx-param docs/examples/tools/README.md under ~/.cache/ifcx-param/schemas. The script checks their digests.
 
 ## Boundaries
 

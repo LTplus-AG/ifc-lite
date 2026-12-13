@@ -15,6 +15,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { useTranslation } from '@/i18n';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useProductCopies } from '@/lib/product/recovery';
 import { useLatch } from '@/lib/use-latch';
 import { useViewerStore } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
@@ -23,6 +24,7 @@ const PropertiesPanel = lazyChunk(() =>
   Promise.all([import('./PropertiesPanel'), ensureMutationAuthoringRuntime()]).then(([m]) => ({ default: m.PropertiesPanel })),
 );
 
+const useHasRecovery = import.meta.env.DEV ? () => useProductCopies(copies => copies.length > 0) : () => false;
 const ProductEditor = import.meta.env.DEV ? lazyChunk(() =>
   import('./ProductEditor').then(m => ({ default: m.ProductEditor }))) : null;
 
@@ -57,7 +59,8 @@ export function PropertiesPanelHost() {
       s.selectedEntitiesSet.size > 0,
   );
   const needsFullInspector = loading || modelsSize > 0 || hasLegacyDataStore || hasSelection;
-  const activated = useLatch(needsFullInspector);
+  const hasRecovery = useHasRecovery();
+  const activated = useLatch(needsFullInspector || hasRecovery);
 
   if (!activated) {
     return <PropertiesEmptyChrome multiModel={false} />;

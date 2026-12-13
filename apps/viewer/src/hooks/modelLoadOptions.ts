@@ -10,13 +10,18 @@ export type GaussianLoadOutcome = 'completed' | 'cancelled' | 'failed';
 /** How a federated IFCX composition ended: `failed` covers a reported failure, a cancel, and a newer load superseding it before it registered (#12335). */
 export type CompositionOutcome = 'loaded' | 'failed';
 
-export interface IfcxOverlayAddOptions {
+export interface CompositionReplacement {
+  /** Refuse to supersede a primary load that started during layer reads. */
+  requireIdle?: boolean;
+  /** Called only after this primary load has cleared the previous scene. */
+  onPrimaryReset?: () => void;
+}
+
+export interface IfcxOverlayAddOptions extends CompositionReplacement {
   /** Disable card Retry when the caller owns the work that follows a successful load. */
   offerRetry?: boolean;
   /** Guard the exact base and selection after overlay reads, before replacing the scene. */
   beforePrimaryReset?: () => void;
-  /** Called only after this primary load has cleared the previous scene. */
-  onPrimaryReset?: () => void;
 }
 
 export interface ModelLoadOptions {

@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { CompositionOutcome, FederationAddModelOptions, IfcxOverlayAddOptions } from '@/hooks/modelLoadOptions';
+import type { CompositionOutcome, CompositionReplacement, FederationAddModelOptions, IfcxOverlayAddOptions } from '@/hooks/modelLoadOptions';
 export type NativeModelAdder = (file: File, options?: FederationAddModelOptions) => Promise<string | null>;
 const loaders = new Map<symbol, NativeModelAdder>();
 /** Native addModel retains memory admission and RTC alignment, then calls the canonical loadFile. */
@@ -13,7 +13,7 @@ export function coordinationModelAdder(): NativeModelAdder {
 }
 export interface NativeCompositionHost {
   addIfcxOverlays(files: File[], options?: IfcxOverlayAddOptions): Promise<CompositionOutcome>;
-  loadFederatedIfcx(files: File[], beforePrimaryReset?: () => void, onLoadError?: (message: string) => void, offerRetry?: boolean, onPrimaryReset?: () => void): Promise<CompositionOutcome>;
+  loadFederatedIfcx(files: File[], beforePrimaryReset?: () => void, onLoadError?: (message: string) => void, offerRetry?: boolean, replacement?: CompositionReplacement): Promise<CompositionOutcome>;
 }
 const compositions = new Map<symbol, NativeCompositionHost>();
 export function attachCoordinationComposition(host: NativeCompositionHost): () => void {

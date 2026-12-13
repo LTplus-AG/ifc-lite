@@ -218,21 +218,37 @@ it('guarded Apply and Undo cannot supersede a primary load during the layer read
     file.arrayBuffer = async () => {
       const bytes = await read();
       useViewerStore.getState().setLoading(true);
+      useViewerStore.getState().setLastLoadRetry(() => assert.fail('stale Retry'));
       return bytes;
     };
     const guard = () => assert.equal(useViewerStore.getState().ifcDataStore, owner);
     await act(async () => {
       try {
         await assert.rejects(overlay
-          ? hookApi!.addIfcxOverlays([file], { beforePrimaryReset: guard, offerRetry: false })
-          : hookApi!.loadFederatedIfcx([file], guard, undefined, false), /load in progress/);
+          ? hookApi!.addIfcxOverlays([file], { beforePrimaryReset: guard, requireIdle: true, offerRetry: false })
+          : hookApi!.loadFederatedIfcx([file], guard, undefined, false, { requireIdle: true }), /load in progress/);
         assert.equal(useViewerStore.getState().ifcDataStore, owner);
         assert.equal(useViewerStore.getState().loading, true);
+        assert.equal(useViewerStore.getState().lastLoadRetry, null);
       } finally {
         useViewerStore.getState().setLoading(false);
       }
     });
   }
+});
+
+it('#13347 guarded coordination loads retain primary replacement unless they request idle admission', async () => {
+  const file = ifcxFile('coordination.ifcx');
+  const read = file.arrayBuffer.bind(file);
+  file.arrayBuffer = async () => {
+    const bytes = await read();
+    useViewerStore.getState().setLoading(true);
+    return bytes;
+  };
+  let guarded = false;
+  const outcome = await act(async () => hookApi!.loadFederatedIfcx([file], () => { guarded = true; }));
+  assert.equal(outcome, 'loaded');
+  assert.ok(guarded);
 });
 
 it('#13347 workflow refusal respects offerRetry even without a guard', async () => {

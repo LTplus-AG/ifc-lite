@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { injectApplyFailure, failUndo } from './viewer-faults.mjs';
+import { injectApplyFailure, failUndo, corruptOverlay } from './viewer-faults.mjs';
 import { chromium } from '@playwright/test';
 import { createServer } from '../../apps/viewer/node_modules/vite/dist/node/index.js';
 import { resolve } from 'node:path';
@@ -263,6 +263,16 @@ try {
       readFileSync(await (await recovered).path()).equals(readFileSync(resolve(dir, 'five-four.ifcx'))),
     );
     console.log('PASS restored original file after injected reset failure');
+    await count.fill('6');
+    await see('SPL80-06');
+    await corruptOverlay(page);
+    await panel.getByText('Apply', { exact: true }).click();
+    await page.waitForFunction(() => window.productResets === 1 && !window.productStore.getState().loading);
+    await page.evaluate(() => window.detachFault());
+    await see('SPL80-04');
+    assert.equal(await page.evaluate(() => window.productStore.getState().models.size), 1);
+    assert.deepEqual(await buffers(), [readFileSync(resolve(dir, 'five-four.ifcx'), 'utf8')]);
+    console.log('PASS malformed overlay failed after real reset and restored the committed pair');
     await count.fill('7');
     await see('SPL80-07');
     await injectApplyFailure(page, true);
@@ -270,6 +280,11 @@ try {
     const recovery = page.getByText('Download previous product file');
     try {
       await recovery.waitFor();
+      await page.evaluate(() => window.productStore.getState().showWorkspacePanel('model'));
+      await recovery.waitFor({ state: 'detached' });
+      await page.evaluate(() => window.productStore.getState().showWorkspacePanel('properties'));
+      await recovery.waitFor({ timeout: 5000 });
+      console.log('PASS recovery survives closing and reopening Properties');
       assert.equal(await page.evaluate(() => window.failedRestoreReads), 1);
     } finally {
       await page.evaluate(() => window.detachFault());

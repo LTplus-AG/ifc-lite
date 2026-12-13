@@ -6,6 +6,7 @@ import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId.js';
 import { coordinationComposition } from '@/services/coordination-loader.js';
 import { paths, type Side } from '@/lib/product/pair.js';
+import { useProductCopies, retainProductCopy, discardProductCopy } from '@/lib/product/recovery.js';
 import { installProductLayers, productRecovery } from '@/lib/product/install.js';
 import { files, PreviewClient, readProduct, sameStack, type Preview } from '@/lib/product/session.js';
 import { Button } from '../ui/button.js';
@@ -52,7 +53,7 @@ export function ProductEditor() {
   const [installing, setInstalling] = useState<IfcxDataStore>();
   const waiting = loading && installing !== store;
   const history = store && undoFor.get(store);
-  const [copies, setCopies] = useState<string[]>([]);
+  const copies = useProductCopies();
   const [retry, setRetry] = useState(0);
   const [retryDraft, setRetryDraft] = useState(false);
   const generation = useRef(0);
@@ -94,7 +95,7 @@ export function ProductEditor() {
           <Button size="sm" variant="outline" onClick={() => download(copy, `silencers-recovery-${i + 1}.ifcx`)}>
             {t('productEditor.download', { index: i + 1 })}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => setCopies((all) => all.filter((c) => c !== copy))}>
+          <Button size="sm" variant="outline" onClick={() => discardProductCopy(copy)}>
             {t('productEditor.discard', { index: i + 1 })}
           </Button>
         </div>
@@ -166,7 +167,7 @@ export function ProductEditor() {
         reset && transaction === token,
         active() === store && sameStack(readProduct(store), layers),
       );
-      const retain = () => setCopies((all) => all.includes(base.committed) ? all : [...all, base.committed]);
+      const retain = () => retainProductCopy(base.committed);
       if (action === 'restore') {
         try {
           const outcome = await coordinationComposition().loadFederatedIfcx(
@@ -177,6 +178,7 @@ export function ProductEditor() {
             },
             undefined,
             false,
+            { requireIdle: true },
           );
           const owner = active();
           if (transaction !== token || outcome !== 'loaded' || !owner || !sameStack(readProduct(owner), layers))

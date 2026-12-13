@@ -344,3 +344,32 @@ it('#13360 code review round 8 finding 3 serializes fallback overrides against t
   expect(() => effectiveCreatedRecord(view, retyped, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(target)).not.toContain(retyped);
 });
+
+it('#13360 code review round 8 finding 5 scans object-valued failing overrides for target ids', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const colour = editor.addEntity('IfcColourRgb', [null, 1, 0, 0]).expressId;
+  const target = editor.addEntity('IfcSurfaceStyle', ['Pos', '.BOTH.', [`#${colour}`]]).expressId;
+  const unrelated = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
+
+  const viaOverride = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(viaOverride, 0, { typed: { type: 'IfcLengthMeasure', value: `#${target}` } });
+  editor.setAttribute(viaOverride, 'Name', `#${target}`);
+  expect(() => effectiveCreatedRecord(view, viaOverride, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(target)).toContain(viaOverride);
+  expect(effectiveReferencers(store, view)(unrelated)).not.toContain(viaOverride);
+
+  const viaAuthored = editor.addEntity('IfcStyledItem', [null, [`#${target}`], '.0.']).expressId;
+  editor.setPositionalAttribute(viaAuthored, 1, null);
+  editor.setPositionalAttribute(viaAuthored, 0, { typed: { type: 'IfcLengthMeasure', value: `#${target}` } });
+  expect(() => effectiveCreatedRecord(view, viaAuthored, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(target)).toContain(viaAuthored);
+
+  const noRefObject = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(noRefObject, 0, { real: Number.NaN });
+  editor.setAttribute(noRefObject, 'Name', `#${unrelated}`);
+  expect(() => effectiveCreatedRecord(view, noRefObject, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(unrelated)).not.toContain(noRefObject);
+});

@@ -115,7 +115,7 @@ function fallbackCreatedReferences(
   const hasNamed = typeof view.getAttributeMutationsForEntity === 'function';
   const positional = hasPositional ? view.getPositionalMutationsForEntity(expressId) : null;
   const named = hasNamed ? view.getAttributeMutationsForEntity(expressId) : null;
-  let undecided = !hasPositional || !hasNamed;
+  const undecided = !hasPositional || !hasNamed;
   const schema = (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
   const effectiveType = view.getEntityTypeMutation?.(expressId)?.newType ?? row.type;
   const realSlots = getRealTypedSlots(effectiveType, schema);
@@ -134,7 +134,7 @@ function fallbackCreatedReferences(
       return '$';
     }
   };
-  // An override that cannot serialize is checked on its authored value; if that misses, membership stays undecided.
+  // An override that cannot serialize conservatively counts as referencing id when its raw value mentions id.
   const mentionsId = (
     index: number,
     serialize: () => string | null,
@@ -147,10 +147,8 @@ function fallbackCreatedReferences(
       const bytes = encoder.encode(token);
       return collectRefsInByteRange(bytes, 0, bytes.length).includes(id);
     } catch {
-      // swallow-ok: an unwritable override only marks membership undecided when its own value can mention id
-      if (authoredEntityRefs(value).includes(id)) return true;
-      if (rawValueMentionsId(value, id)) undecided = true;
-      return false;
+      // swallow-ok: an unwritable override conservatively counts as referencing id when its raw value mentions id
+      return rawValueMentionsId(value, id);
     }
   };
   if (positional) {
@@ -175,12 +173,24 @@ function fallbackCreatedReferences(
   return undecided && fromOverrideIndex;
 }
 
-/** Looser than authoredEntityRefs: also finds `#id` embedded in a raw token string. */
+/** Looser than authoredEntityRefs: also finds `#id` in raw token strings, arrays and object values. */
 function rawValueMentionsId(value: unknown, id: number): boolean {
-  if (Array.isArray(value)) return value.some(child => rawValueMentionsId(child, id));
-  if (typeof value !== 'string') return false;
-  for (const match of value.matchAll(/#([0-9]+)/g)) {
-    if (Number(match[1]) === id) return true;
+  const visited = new Set<object>();
+  const pending: unknown[] = [value];
+  while (pending.length) {
+    const current = pending.pop();
+    if (typeof current === 'string') {
+      for (const match of current.matchAll(/#([0-9]+)/g)) {
+        if (Number(match[1]) === id) return true;
+      }
+    } else if (current && typeof current === 'object' && !visited.has(current)) {
+      visited.add(current);
+      if (Array.isArray(current)) {
+        for (const child of current) pending.push(child);
+      } else {
+        for (const child of Object.values(current)) pending.push(child);
+      }
+    }
   }
   return false;
 }

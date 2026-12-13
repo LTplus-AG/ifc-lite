@@ -121,6 +121,9 @@ describe('lexicalMatch', () => {
     expect(top1('EPS 200', 'IfcSlab', ...eps)).toBe('10.902');
     expect(top1('EPS 100', 'IfcSlab', ...eps)).toBe('10.901');
     expect(top1('EPS200', 'IfcSlab', ...eps)).toBe('10.902');
+    // A shared number beats a shorter name, in any language (github-actions on 2f2121b953).
+    expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), variant('10.004', '10.902', 'EPS 200 recycle'))).toBe('10.902');
+    expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), { ...variant('10.004', '10.902', 'EPS 200'), name: { de: 'EPS 200', fr: 'EPS 200 panneau' } })).toBe('10.902');
     // Siblings with more numbers still win when they share them.
     const boards = [variant('03.006', '03.901', 'Gipskartonplatte 12.5'), variant('03.006', '03.902', 'Gipskartonplatte 2x12.5')];
     expect(top1('Gipskartonplatte 2x12.5', 'IfcWall', ...boards)).toBe('03.902');

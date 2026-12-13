@@ -146,16 +146,15 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   });
   return scored
     .filter((s) => s.score > 0)
-    // Ties go to the shorter, more generic name: "Hochbaubeton (ohne Bewehrung)"
-    // over a niche variant. Siblings with the same words (EPS 100 / EPS 200,
-    // pile diameters) go to the one sharing the query's lengths, then its other
-    // numbers, then to the one with fewer numbers: plain "Hochbaubeton" over
-    // "Hochbaubeton C25/30".
+    // Ties go to the entry sharing the query's lengths, then its other numbers
+    // (EPS 100 / EPS 200, pile diameters), then to the shorter, more generic
+    // name: "Hochbaubeton (ohne Bewehrung)" over a niche variant, then to the
+    // one with fewer numbers: plain "Hochbaubeton" over "Hochbaubeton C25/30".
     .sort((a, b) =>
       b.score - a.score ||
-      a.e.nameTokens.length - b.e.nameTokens.length ||
       b.sharedLengths - a.sharedLengths ||
       b.sharedNumbers - a.sharedNumbers ||
+      a.e.nameTokens.length - b.e.nameTokens.length ||
       a.e.numberCount - b.e.numberCount ||
       (a.e.material.code < b.e.material.code ? -1 : 1))
     .slice(0, topK)

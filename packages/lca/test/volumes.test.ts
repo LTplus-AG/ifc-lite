@@ -18,13 +18,20 @@ const wall: ElementVolumesInput = {
 };
 
 describe('sharesFromVolumes', () => {
-  it('keeps one share per layer of the first association, repeated materials separate', () => {
+  it('keeps one share per layer of one association, repeated materials separate', () => {
     const shares = sharesFromVolumes([wall], () => 'IfcWall', (id) => id + 1_000_000);
     expect(shares).toEqual([
       { elementId: 1_000_010, ifcType: 'IfcWall', materialName: 'Beton', quantities: { m3: 2 } },
       { elementId: 1_000_010, ifcType: 'IfcWall', materialName: 'Daemmung', quantities: { m3: 1 } },
       { elementId: 1_000_010, ifcType: 'IfcWall', materialName: 'Beton', quantities: { m3: 0.5 } },
     ]);
+  });
+
+  it('takes the most detailed association, in any order, and an unresolved one makes a gap (github-actions on 2f2121b953)', () => {
+    const reversed = { ...wall, associations: [...wall.associations].reverse() };
+    expect(sharesFromVolumes([reversed])).toEqual(sharesFromVolumes([wall]));
+    const unresolvedLast = { ...wall, associations: [...wall.associations, { unresolved: true, shares: [] }] };
+    expect(sharesFromVolumes([unresolvedLast]).map((s) => s.unquantified)).toEqual(['unresolved']);
   });
 
   it('turns incomplete stores, unresolved or missing materials and missing volumes into gaps, not zeros', () => {

@@ -28,9 +28,10 @@ export interface ElementVolumesInput {
 }
 
 /**
- * One share per material layer, constituent or profile of the first material
- * association (never summed across associations). Elements the source cannot
- * resolve become one unnamed, unquantified share so they show up as gaps.
+ * One share per material layer, constituent or profile of the most detailed
+ * material association (the one with most shares, first on a tie; never
+ * summed across associations). Elements the source cannot resolve, in any
+ * association, become one unnamed, unquantified share so they show up as gaps.
  *
  * @param elementId maps the source entity id to the id results should carry
  *   (a federated global id in the viewer). Defaults to the entity id.
@@ -43,13 +44,13 @@ export function sharesFromVolumes(
   const out: MaterialQuantity[] = [];
   for (const el of elements) {
     const base = { elementId: elementId(el.entityId), ifcType: ifcTypeOf?.(el.entityId) };
-    const first = el.associations[0];
-    if (!el.complete || first?.unresolved) {
+    if (!el.complete || el.associations.some((a) => a.unresolved)) {
       out.push({ ...base, materialName: null, quantities: {}, unquantified: el.complete ? 'unresolved' : 'incomplete' });
       continue;
     }
     // No material, or an empty set: one unnamed share keeps the element visible as unassigned.
-    const shares = first?.shares.length ? first.shares : [{ volume: el.elementVolume }];
+    const detailed = el.associations.reduce<readonly VolumeShareInput[]>((best, a) => (a.shares.length > best.length ? a.shares : best), []);
+    const shares = detailed.length ? detailed : [{ volume: el.elementVolume }];
     for (const share of shares) {
       const authored = share.materialName ?? null;
       const materialName = materialKey(authored) ? authored : null;

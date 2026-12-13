@@ -37,8 +37,8 @@ const GENERIC = new Set([
 const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
 const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 const KEYWORDS = 'ohne|without|senza|kein|keine|keinen';
-/** `ni` opens a negation only as `ni X ni Y`; alone it may be nickel. */
-const FRENCH = String.raw`sans|ni(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
+/** `ni` opens a negation only as `, ni X ni Y`; otherwise it may be nickel (`Ni verzinkt Ni-beschichtet`). */
+const FRENCH = String.raw`sans|(?<=,\s*)ni(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'g');
 /**
  * Splits a negation into items, keeping the separator: a repeated negation
@@ -85,13 +85,32 @@ export function negated(name: string): Negated {
     const french = parts[1] === 'sans' || parts[1] === 'ni';
     for (let i = 1; i < parts.length; i += 2) {
       const [head, ...rest] = tokens(parts[i + 1]);
-      if (head === undefined) continue;
+      if (head === undefined) {
+        // `ohne PU`: a word too short to exclude still means the name lacks something.
+        if (/[a-z]/.test(parts[i + 1])) unclear = true;
+        continue;
+      }
       swallowed.push(...rest);
       if (rest.length > 0 || !sureBreak(parts[i], french)) unclear = true;
       for (const t of [head, ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
     }
   }
   return { excluded: [...excluded], swallowed, unclear };
+}
+
+/**
+ * Negations of an authored name: the cleaned name's, plus those of each raw
+ * `:` part, which cleaning may drop (`Floor:Beton:ohne EPS`). Split on `:`
+ * so one part's negation does not swallow the next (`Wall:Beton ohne Bewehrung:Exterior`).
+ */
+export function nameNegations(name: string): Negated {
+  const clean = negated(cleanMaterialName(name));
+  const parts = name.includes(':') ? name.split(':').map(negated) : [];
+  return {
+    excluded: [...new Set([clean, ...parts].flatMap((n) => n.excluded))],
+    swallowed: clean.swallowed,
+    unclear: [clean, ...parts].some((n) => n.unclear),
+  };
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */

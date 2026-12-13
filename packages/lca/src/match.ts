@@ -11,7 +11,7 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName, groupHintsFor, negated, numbers, synonymTokensFor, tokens, type NameNumber } from './normalize.js';
+import { cleanMaterialName, groupHintsFor, nameNegations, numbers, synonymTokensFor, tokens, type NameNumber } from './normalize.js';
 
 export interface MatchQuery {
   name: string;
@@ -126,7 +126,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
 /** Rank dataset entries for one authored name. Synchronous; {@link lexicalMatcher} wraps it. */
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
   const cleaned = cleanMaterialName(query.name);
-  const { excluded, swallowed } = negated(cleaned);
+  const { excluded, swallowed } = nameNegations(query.name);
   const direct = [...tokens(cleaned), ...swallowed];
   const expanded = synonymTokensFor(cleaned);
   if (direct.length === 0 && expanded.length === 0) return [];
@@ -168,11 +168,15 @@ export const lexicalMatcher: Matcher = {
 export interface MaterialMatch {
   /** The trimmed material key (see `materialKey`), not the authored spelling. Join rows on `materialKey(row.materialName)`. */
   materialName: string;
-  /** Best candidate first. Empty when nothing scored. */
+  /**
+   * Best candidate first. Empty when nothing scored. Candidates the name
+   * excludes, and codes the loaded edition does not have, are dropped.
+   */
   candidates: readonly MatchCandidate[];
 }
 
 export interface MatchOptions {
+  /** Must return codes of the loaded edition; any other code is dropped. */
   matcher?: Matcher;
   topK?: number;
   /** Candidates below this score are not auto-assigned (still listed). Default 0.5. */
@@ -245,11 +249,7 @@ export async function matchMaterials(
   const byCode = new Map(indexed(dataset).map((e) => [e.material.code, e]));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
-    // Cleaning may drop a wrapper part, so the raw name's negations count too.
-    const raw = negated(m.materialName);
-    const clean = negated(cleanMaterialName(m.materialName));
-    const excluded = [...raw.excluded, ...clean.excluded];
-    const unclear = raw.unclear || clean.unclear;
+    const { excluded, unclear } = nameNegations(m.materialName);
     m.candidates = m.candidates.filter((c) => {
       const e = byCode.get(c.code);
       return e !== undefined && admitted(e, excluded);

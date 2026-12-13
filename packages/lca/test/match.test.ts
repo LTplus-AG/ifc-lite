@@ -222,6 +222,15 @@ describe('matchMaterials', () => {
     expect((await matched('Isolation, ni EPS ni XPS')).listed).not.toContain(EPS);
     // A negation in a wrapper part that cleaning drops still counts.
     expect((await matched('Mauerwerk ohne Putz Kalksandstein: Beton')).code).toBeUndefined();
+    // Each raw `:` part is read alone, so a wrapper part after a negation is not swallowed (/code-review on 89f8fcea96).
+    expect((await matched('Wall:Beton ohne Bewehrung:Exterior')).code).toBe('01.002');
+    // Lexical ranking applies the wrapper exclusion before taking the top K.
+    expect(lexicalMatch({ name: 'Stahl:ohne Armierungsstahl' }, ds, 1).map((c) => c.code)).toEqual(['06.004']);
+    // Two `Ni` without a French cue are nickel, not `ni X ni Y`.
+    expect(negated('Stahlblech Ni verzinkt Ni-beschichtet').excluded).toEqual([]);
+    // A negated word too short to exclude (`PU`) still blocks auto-assignment.
+    expect(negated('Daemmung ohne PU').unclear).toBe(true);
+    expect((await matched('Polystyrol ohne PU')).code).toBeUndefined();
     // A multi-word synonym key in a negation rules out what it maps to.
     expect((await matched('Polystyrol ohne rigid insulation')).listed).not.toContain('10.004');
     // The rule holds for any matcher and any threshold.
@@ -233,10 +242,10 @@ describe('matchMaterials', () => {
     const xps: Matcher = { match: () => Promise.resolve([{ code: '10.004', score: 1 }]) };
     const ruled = await matchMaterials([{ elementId: 1, materialName: 'Polystyrol (ohne XPS)', quantities: { kg: 1 } }], ds, { matcher: xps });
     expect(ruled.matches[0].candidates).toEqual([]);
+    expect(ruled.assignments.size).toBe(0);
     // A code the edition does not have is never offered.
     const invented: Matcher = { match: () => Promise.resolve([{ code: '10.999', score: 1 }]) };
     expect((await matchMaterials([{ elementId: 1, materialName: 'Polystyrol', quantities: { kg: 1 } }], ds, { matcher: invented })).assignments.size).toBe(0);
-    expect(ruled.assignments.size).toBe(0);
     // `Werk` (as in `ab Werk`) names no material, so `Mauerwerk` does not reach precast concrete.
     expect((await matched('Mauerwerk')).listed).not.toContain('01.041');
   });

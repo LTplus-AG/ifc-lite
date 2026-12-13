@@ -359,18 +359,21 @@ describe('matchMaterials', () => {
     expect(listed('Beton ohne Ton')).toContain('01.002');
   });
 
+  // A matcher that always offers `code` first, so only the assignment checks decide.
+  const forced = (code: string, materialName: string, dataset = ds) =>
+    matchMaterials([{ elementId: 1, materialName, quantities: { kg: 1 } }], dataset, { matcher: { match: () => Promise.resolve([{ code, score: 1 }]) } });
+  const run = (materialName: string) => forced('01.002', materialName);
+  const lacking = (name: string) => ({ ...material(ds, '02.001'), code: '02.905', name: { de: name, fr: name } });
+  const lackRun = async (entry: string, materialName: string) =>
+    (await forced('02.905', materialName, { ...ds, materials: [...ds.materials, lacking(entry)] })).assignments.get(materialName);
+
   it('never auto-assigns an entry that lacks what the name affirms (Neon r5 on #13361)', async () => {
     // `Hochbaubeton (ohne Bewehrung)` is listed for reinforced concrete, since KBOB books the rebar apart, but not assigned.
-    const concrete: Matcher = { match: () => Promise.resolve([{ code: '01.002', score: 1 }]) };
-    const run = (materialName: string) => matchMaterials([{ elementId: 1, materialName, quantities: { kg: 1 } }], ds, { matcher: concrete });
     const reinforced = await run('Beton mit Bewehrung');
     expect(reinforced.assignments.get('Beton mit Bewehrung')).toBeUndefined();
     expect(reinforced.matches[0].candidates.map((c) => c.code)).toEqual(['01.002']);
     expect((await run('Beton')).assignments.get('Beton')).toEqual({ code: '01.002' });
     // A compound affirms the word it contains; a key with alternatives lacks none of them (/code-review on 3882c99b6a).
-    const lacking = (name: string) => ({ ...material(ds, '02.001'), code: '02.905', name: { de: name, fr: name } });
-    const lackRun = async (entry: string, materialName: string) =>
-      (await matchMaterials([{ elementId: 1, materialName, quantities: { kg: 1 } }], { ...ds, materials: [...ds.materials, lacking(entry)] }, { matcher: { match: () => Promise.resolve([{ code: '02.905', score: 1 }]) } })).assignments.get(materialName);
     expect(await lackRun('Backstein (ohne Putz)', 'Backstein mit Kalkputz')).toBeUndefined();
     expect(await lackRun('Mauerwerk (ohne Waermedaemmung)', 'Mauerwerk Polystyrol extrudiert')).toEqual({ code: '02.905' });
     // A negated word that names an Object.prototype key is a word like any other (/code-review on 00d04efedc).
@@ -379,11 +382,41 @@ describe('matchMaterials', () => {
     // A synonym affirms too (/code-review on 8d4ac361f0).
     expect((await run('Concrete with rebar')).assignments.get('Concrete with rebar')).toBeUndefined();
     // A spelled-out lack needs all its words: `ohne XPS` lacks `polystyrol extrudiert`.
-    const noXps: Matcher = { match: () => Promise.resolve([{ code: '10.905', score: 1 }]) };
-    const plain = { ...material(ds, '10.001'), code: '10.905', name: { de: 'Daemmung (ohne XPS)', fr: 'Isolation (sans XPS)' } };
-    const xpsRun = await matchMaterials([{ elementId: 1, materialName: 'Polystyrol extrudiert', quantities: { kg: 1 } }], { ...ds, materials: [...ds.materials, plain] }, { matcher: noXps });
-    expect(xpsRun.assignments.get('Polystyrol extrudiert')).toBeUndefined();
+    expect(await xpsRun('Polystyrol extrudiert')).toBeUndefined();
     expect(await assigned('Hochbaubeton')).toBe('01.002');
+  });
+
+  const plain = { ...material(ds, '10.001'), code: '10.905', name: { de: 'Daemmung (ohne XPS)', fr: 'Isolation (sans XPS)' } };
+  const xpsRun = async (materialName: string) => (await forced('10.905', materialName, { ...ds, materials: [...ds.materials, plain] })).assignments.get(materialName);
+
+  it('reads what every `:` part affirms before assigning (Neon r6 on #13361)', async () => {
+    for (const name of ['Beton:Bewehrung', 'Beton:mit Bewehrung', 'Wall:Beton:mit Bewehrung', 'Slab:Concrete with rebar:Beton', 'Beton ohne Putz:Bewehrung']) {
+      expect((await run(name)).assignments.get(name), name).toBeUndefined();
+    }
+    // A part a dangling keyword carries into affirms nothing, nor does a negation.
+    for (const name of ['Wall:Beton ohne:Bewehrung', 'Wall:Beton:ohne Bewehrung', 'Wall:Beton ohne Bewehrung:Exterior', 'Beton ohne (1234567) Bewehrung']) {
+      expect((await run(name)).assignments.get(name), name).toEqual({ code: '01.002' });
+    }
+  });
+
+  it('pins the lack and glue boundaries (Neon r6 on #13361)', async () => {
+    // A lack that is a key with alternatives, or a several-word spelling only half affirmed, does not block.
+    expect(await lackRun('Mauerwerk (ohne Waermedaemmung)', 'Mauerwerk Glaswolle')).toEqual({ code: '02.905' });
+    expect(await lackRun('Dach (ohne Bitumen)', 'Dach Dichtungsbahn')).toEqual({ code: '02.905' });
+    expect(await xpsRun('Polystyrol expandiert')).toEqual({ code: '10.905' });
+    // A glued abbreviation affirms what the entry lacks.
+    expect(await xpsRun('Daemmung XPSDämmplatte')).toBeUndefined();
+    // The French name lacks too.
+    expect((await run('Béton avec armature')).assignments.get('Béton avec armature')).toBeUndefined();
+    expect(negated('Beton ohne Putz Wood').excluded).toEqual(['putz']);
+    // Glued at either end, from 4 letters past the abbreviation.
+    const xps = (code: string, de: string) => ({ ...material(ds, '10.004'), code, name: { de, fr: de } });
+    const glues = { ...ds, materials: [...ds.materials, xps('10.904', 'Polystyrol HartschaumXPS'), xps('10.906', 'Daemmung XPSBox'), xps('10.907', 'Daemmung XPSRoll'), xps('10.908', 'Glaswolle Biceps')] };
+    const listed = (name: string) => lexicalMatch({ name }, glues, 30).map((c) => c.code);
+    expect(listed('Polystyrol ohne XPS')).not.toContain('10.904');
+    expect(listed('Daemmung ohne XPS')).toContain('10.906');
+    expect(listed('Daemmung ohne XPS')).not.toContain('10.907');
+    expect(listed('Glaswolle ohne EPS')).toContain('10.908');
   });
 
   it('drops what a negation excludes and leaves an unclear one unresolved (Astra round 2 on #13361)', async () => {

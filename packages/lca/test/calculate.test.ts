@@ -127,6 +127,10 @@ describe('calculate', () => {
     expect(calculate([negativeRange], ds, new Map([['Backstein', { code: brick.code, quantityFactor: 0 }]])).rows[0].issue).toBe('invalid-quantity');
     // A negative factor on a ranged density is invalid, not a range to pick (/code-review on 8d4ac361f0).
     expect(calculate([ranged], ds, new Map([['Backstein', { code: brick.code, quantityFactor: -1 }]])).rows[0].issue).toBe('invalid-quantity');
+    // So is a factor that is not finite (Neon r6 on #13361).
+    for (const quantityFactor of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(calculate([ranged], ds, new Map([['Backstein', { code: brick.code, quantityFactor }]])).rows[0].issue, String(quantityFactor)).toBe('invalid-quantity');
+    }
   });
 
   it('labels a material group by its key, whatever spelling came first (#13361 review)', () => {

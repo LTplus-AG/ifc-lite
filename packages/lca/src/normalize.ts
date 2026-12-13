@@ -170,8 +170,27 @@ export function negated(name: string): Negated {
  *   when no part follows (`Beton ohne:#`).
  */
 export function nameNegations(name: string): Negated {
+  const { excluded, synonyms, swallowed, unclear, texts } = readParts(name);
+  // What any part affirms spares a negated synonym in every part (`Wall:Dichtungsbahn:ohne EPDM`).
+  return { excluded: withSynonyms(excluded, synonyms, () => affirmedBy(texts)), swallowed, unclear };
+}
+
+/** Words an authored name affirms in any `:` part, outside its negations: `Beton:mit Bewehrung` affirms bewehrung. */
+export const nameAffirms = (name: string): string[] => [...affirmedBy(readParts(name).texts)];
+
+interface PartsReading extends Negated {
+  synonyms: string[];
+  /** The texts that affirm: parts no dangling keyword carries into, a dangling part read as one with its object. */
+  texts: string[];
+}
+
+function readParts(name: string): PartsReading {
   const { text, parts, kept } = cleaning(name);
-  if (parts.length === 1) return negated(text);
+  if (parts.length === 1) {
+    const r = read(text);
+    // `Beton ohne`: nothing follows to carry the object from.
+    return { ...r, unclear: r.unclear || r.dangling, texts: [text] };
+  }
   const readings = parts.map(read);
   // With no part kept, the cleaned text is the whole name: what it swallows
   // across `:` counts. Its exclusions there do not, beyond the dangling carry below.
@@ -204,12 +223,11 @@ export function nameNegations(name: string): Negated {
     }
     if (COUNTS.test(parts[j])) next = j;
   }
-  // What any part affirms spares a negated synonym in every part (`Wall:Dichtungsbahn:ohne EPDM`).
-  const affirmed = () => affirmedBy([
+  const texts = [
     ...parts.filter((_, i) => !joined.has(i) && !carried.has(i)),
-    ...[...joined].filter(([from]) => !carried.has(from)).map(([, text]) => text),
-  ]);
-  return { excluded: withSynonyms(excluded, synonyms, affirmed), swallowed: clean.swallowed, unclear };
+    ...[...joined].filter(([from]) => !carried.has(from)).map(([, both]) => both),
+  ];
+  return { excluded: [...excluded], synonyms, swallowed: clean.swallowed, unclear, texts };
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */

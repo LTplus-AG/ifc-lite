@@ -12,7 +12,7 @@
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
-import { ABBREVIATIONS, groupHintsFor, lackedTerms, nameNegations, synonymTokensFor, tokens } from './normalize.js';
+import { ABBREVIATIONS, groupHintsFor, lackedTerms, nameAffirms, nameNegations, synonymTokensFor, tokens } from './normalize.js';
 import { numbers, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
@@ -118,15 +118,9 @@ function admitted(e: Indexed, excluded: readonly string[][]): boolean {
  * Whether the entry's own name lacks a term the authored name affirms, every
  * word of it: `Hochbaubeton (ohne Bewehrung)` for `Beton mit Bewehrung` or
  * `Concrete with rebar`. Still listed, since KBOB books rebar apart, but
- * never assigned.
+ * never assigned. Every `:` part counts: `Wall:Beton:mit Bewehrung` too.
  */
 const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((words) => words.every((w) => affirmed.some((t) => names(t, w))));
-
-/** The cleaned name's words and the KBOB tokens its synonyms imply. */
-function affirmedWords(name: string): string[] {
-  const cleaned = cleanMaterialName(name);
-  return [...tokens(cleaned), ...synonymTokensFor(cleaned)];
-}
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
@@ -283,7 +277,7 @@ export async function matchMaterials(
     });
     const best = m.candidates[0];
     const top = best && byCode.get(best.code);
-    if (top && !unclear && best.score >= minScore && !lacksAffirmed(top, affirmedWords(m.materialName))) {
+    if (top && !unclear && best.score >= minScore && !lacksAffirmed(top, nameAffirms(m.materialName))) {
       assignments.set(m.materialName, { code: best.code });
     }
   }

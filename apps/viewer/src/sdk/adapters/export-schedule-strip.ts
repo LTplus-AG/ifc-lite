@@ -91,10 +91,13 @@ function isScheduleStripType(typeUpper: string): boolean {
   );
 }
 
-function throwUnsplitRefusal(stmt: StepEntityStatement): never {
+function throwUnsplitRefusal(stmt: StepEntityStatement, hasComment: boolean): never {
   const typeLabel = stmt.typeUpper || 'complex instance';
+  const reason = hasComment
+    ? 'has a comment marker in an unescaped-apostrophe record'
+    : 'has an unescaped apostrophe in a string';
   throw new Error(
-    `Cannot rewrite the schedule: record #${stmt.idKey} (${typeLabel}) has an unescaped apostrophe in a string, so its extent is ambiguous. Fix the source file or discard schedule edits to export.`,
+    `Cannot rewrite the schedule: record #${stmt.idKey} (${typeLabel}) ${reason}, so its extent is ambiguous. Fix the source file or discard schedule edits to export.`,
   );
 }
 
@@ -119,7 +122,7 @@ export function stripScheduleEntities(stepContent: string): string {
   // unreadable declaration still reserves its id during injection.
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
-  const unsplitSpans: Array<{ stmt: StepEntityStatement; raw: string }> = [];
+  const unsplitSpans: Array<{ stmt: StepEntityStatement; raw: string; hasComment: boolean }> = [];
   const collectStatement = (stmt: StepEntityStatement): void => {
     if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
@@ -129,13 +132,13 @@ export function stripScheduleEntities(stepContent: string): string {
     if (stmt.resynced) {
       const raw = stepContent.slice(stmt.start, stmt.end);
       if (hasCommentMarker(raw)) {
-        unsplitSpans.push({ stmt, raw });
+        unsplitSpans.push({ stmt, raw, hasComment: true });
         continue;
       }
       if (stmt.attrEnd < 0) {
         const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
         if (split === undefined) {
-          unsplitSpans.push({ stmt, raw });
+          unsplitSpans.push({ stmt, raw, hasComment: false });
           continue;
         }
         collectStatement({ ...stmt, end: split.prefixEnd, attrEnd: split.prefixAttrEnd });
@@ -148,9 +151,9 @@ export function stripScheduleEntities(stepContent: string): string {
     collectStatement(stmt);
   }
 
-  for (const { stmt, raw } of unsplitSpans) {
+  for (const { stmt, raw, hasComment } of unsplitSpans) {
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper) || hasRecordHeadOfType(raw, ALWAYS_SCHEDULE_TYPES)) {
-      throwUnsplitRefusal(stmt);
+      throwUnsplitRefusal(stmt, hasComment);
     }
   }
 
@@ -160,9 +163,9 @@ export function stripScheduleEntities(stepContent: string): string {
     return stepContent;
   }
 
-  for (const { stmt, raw } of unsplitSpans) {
-    if (hasCommentMarker(raw) || rawReferencesAnyId(raw, scheduleIds)) {
-      throwUnsplitRefusal(stmt);
+  for (const { stmt, raw, hasComment } of unsplitSpans) {
+    if (hasComment || rawReferencesAnyId(raw, scheduleIds)) {
+      throwUnsplitRefusal(stmt, hasComment);
     }
   }
 

@@ -680,6 +680,27 @@ ${quantities('#22,#23')}`);
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeNull();
     });
 
+
+    it('#13363 X1 keeps missing flat values editable without measuring them as zero', async () => {
+        for (const body of [occurrenceModel, model]) {
+            const store = await parse(body.replace('#33,#60,#61', '#33').replace('#4,8.', '#4,$'));
+            const occurrence = body === occurrenceModel;
+            const sets = occurrence ? store.getQuantities(10) : extractTypeEntityOwnQuantities(store, 31);
+            expect(sets).toMatchObject([{ globalId: 'qt', quantities: [{ name: 'NetVolume', value: 0 }] }]);
+            const view = viewWithQuantities(store, [31]);
+            const id = occurrence ? 10 : 31;
+            expect(extractMaterialVolumes(store, 10).elementVolume).toBeNull();
+            view.setQuantity(id, 'Qto_WallBaseQuantities', 'Height', 200, QuantityType.Length);
+            expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeNull();
+            if (!occurrence) {
+                // Current type validation already refuses nonnumeric measures before collection on main.
+                expect(readCurrentTypeQuantities(store, 10, view).reason).toBe('Native type quantity value is unavailable');
+                continue;
+            }
+            view.setQuantity(id, 'Qto_WallBaseQuantities', 'NetVolume', 0, QuantityType.Volume);
+            expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(0);
+        }
+    });
     it('W3 recovers explicit units when recreation drops the native GlobalId', async () => {
         const store = await parse(occurrenceModel.replace('#4,8.', '#6,8000000000.'));
         const view = viewWithQuantities(store);

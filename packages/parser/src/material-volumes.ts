@@ -16,7 +16,7 @@ import { selectionRelationshipEditIds } from './selection-relationship-edits.js'
 import { selectionRelationshipOverlay } from './selection-relationship-overlay.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 import { extractProjectUnits, ProjectUnits } from './project-units.js';
-import { quantitySiScale, type CollectedQuantity, type CollectedQuantitySet } from './quantity-collect.js';
+import { missingMeasurements, quantitySiScale, type CollectedQuantity, type CollectedQuantitySet } from './quantity-collect.js';
 
 const ignoreComplex = () => {};
 
@@ -140,6 +140,7 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
 const emptyUnits = ProjectUnits.empty();
 
 function siValue(quantity: CollectedQuantity, units: ProjectUnits | null): number | undefined {
+    if (missingMeasurements.has(quantity)) return undefined;
     if (quantity.explicitUnitSiScale === undefined) {
         if (!units) return undefined;
         // A failed declaration must not inherit the default for an omitted unit.

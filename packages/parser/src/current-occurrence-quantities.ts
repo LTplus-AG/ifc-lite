@@ -9,7 +9,7 @@ import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
-    MissingQuantityChild, readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
+    missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
@@ -85,6 +85,7 @@ export function readCurrentEntityQuantities(
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
             const original = originals?.find(candidate => candidate.name === q.name);
             if (original) {
+                if (missingMeasurements.has(original) && !view.getQuantityMutation?.(entityId, set.name, q.name)) return [original];
                 if (original.type === q.type && original.explicitUnit === q.unit) return [{ ...original, value: q.value }];
             } else if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];
             refused = true;

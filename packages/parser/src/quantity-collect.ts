@@ -34,6 +34,10 @@ export type GroupReader = (source: ComplexSource, publish: (visit: ComplexVisito
 export class MissingQuantityChild extends Error {}
 export type QuantityEntityReader = (expressId: number) => QuantityEntityRecord | null;
 
+// Keep the shared zero fallback and record shape. Only material volumes need
+// to distinguish a missing measurement from a measured zero (#13363).
+export const missingMeasurements = new WeakSet<CollectedQuantity>();
+
 /** One extracted quantity, in the shape both call sites report. */
 export interface CollectedQuantity {
     name: string;
@@ -195,15 +199,15 @@ export function collectQuantitiesFromRefs(
             continue;
         }
 
-        if (typeof rawValue !== 'number') continue;
-
-        quantities.push({
+        const quantity: CollectedQuantity = {
             name: qtyName,
             type: qtyType,
-            value: rawValue,
+            value: typeof rawValue === 'number' ? rawValue : 0,
             ...(unit ? { explicitUnitSiScale: unit.resolved.siScale, explicitUnit: unit.resolved.symbol }
                 : unitRef !== null && unitRef !== undefined ? { explicitUnitUnresolved: true as const } : {}),
-        });
+        };
+        if (typeof rawValue !== 'number') missingMeasurements.add(quantity);
+        quantities.push(quantity);
     }
 
     return quantities;

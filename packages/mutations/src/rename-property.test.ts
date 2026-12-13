@@ -384,6 +384,83 @@ describe('property paths on the effective overlay', () => {
     }
   });
 
+  it('refuses standalone orphan destination halves and missing operation ids (#13362 Neon r9 finding 3)', () => {
+    const propView = fixture();
+    propView.renameProperty([1], member('Common', 'Width'), member('Common', 'Size'));
+    const [propWrite] = propView.getMutations();
+
+    const setView = fixture();
+    setView.renameProperty([1], set('Common'), set('Dimensions'));
+    const [setDelete, setWrite] = setView.getMutations();
+    expect(setDelete.type).toBe('DELETE_PROPERTY_SET');
+    expect(setWrite.type).toBe('CREATE_PROPERTY_SET');
+
+    for (const batch of [
+      [propWrite],
+      [setWrite],
+      [{ ...propWrite, renamedPath: { ...propWrite.renamedPath!, operation: undefined as unknown as string } }],
+    ]) {
+      const replayed = fixture();
+      const before = snapshot(replayed);
+      expect(() => replayed.applyMutations(batch)).toThrow(/Incomplete rename history/);
+      expect(snapshot(replayed)).toEqual(before);
+    }
+  });
+
+  it.each([
+    'whitespace operation',
+    'CREATE_PROPERTY missing renamedPath',
+    'CREATE_PROPERTY_SET missing renamedPath',
+    'DELETE_PROPERTY renameRemoval missing renamedPath',
+  ] as const)('refuses %s without changing the view (#13362 Neon r9 finding 3)', kind => {
+    const propView = fixture();
+    propView.renameProperty([1], member('Common', 'Width'), member('Common', 'Size'));
+    const [propWrite, propRemoval] = propView.getMutations();
+
+    const setView = fixture();
+    setView.renameProperty([1], set('Common'), set('Dimensions'));
+    const [, setWrite] = setView.getMutations();
+
+    const batch = kind === 'whitespace operation'
+      ? [
+          { ...propWrite, renamedPath: { ...propWrite.renamedPath!, operation: '   ' } },
+          { ...propRemoval, renamedPath: { ...propRemoval.renamedPath!, operation: '   ' } },
+        ]
+      : kind === 'CREATE_PROPERTY missing renamedPath'
+        ? [{ ...propWrite, renamedPath: undefined }]
+        : kind === 'CREATE_PROPERTY_SET missing renamedPath'
+          ? [{ ...setWrite, renamedPath: undefined }]
+          : [{ ...propRemoval, renamedPath: undefined }];
+
+    const replayed = fixture();
+    const before = snapshot(replayed);
+    const expected = kind === 'whitespace operation'
+      ? /Incomplete rename history.*missing operation id/
+      : /Incomplete rename history.*missing renamedPath/;
+    expect(() => replayed.applyMutations(batch)).toThrow(expected);
+    expect(snapshot(replayed)).toEqual(before);
+  });
+
+  it('still replays UPDATE_PROPERTY with propertyRename true and no renamedPath after a complete rename (#13362 Neon r9 finding 3)', () => {
+    const view = fixture();
+    view.renameProperty([1], member('Common', 'Width'), member('Common', 'Size'));
+    const [write, removal] = view.getMutations();
+    const edit = view.setProperty(1, 'Common', 'Size', 42, PropertyValueType.Real);
+    expect(edit.type).toBe('UPDATE_PROPERTY');
+    expect(edit.propertyRename).toBe(true);
+    expect(edit.renamedPath).toBeUndefined();
+
+    const replayed = fixture();
+    replayed.applyMutations([write, removal, edit]);
+    expect(replayed.getPropertyValue(1, 'Common', 'Size')).toBe(42);
+    expect(replayed.getPropertyValue(1, 'Common', 'Width')).toBeNull();
+    expect(replayed.getPropertyMutation(1, 'Common', 'Size')?.renamedFrom).toMatchObject({
+      psetName: 'Common',
+      property: { name: 'Width' },
+      edited: true,
+    });
+  });
+
   // #13362 code review C / review 4906533123. The sender moved its only member, the recipient has siblings.
   it('limits a replayed move removal to its source member and refuses the standalone half', () => {
     const view = fixture();

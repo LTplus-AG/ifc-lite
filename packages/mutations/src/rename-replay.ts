@@ -32,8 +32,14 @@ export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameRepla
     const prior = last.get(row.entityId);
     last.set(row.entityId, row);
     const path = row.renamedPath;
-    if (!path) continue;
-    if (!path.operation) {
+    if (!path) {
+      if (row.renameRemoval || (row.propertyRename && row.type !== 'UPDATE_PROPERTY')) {
+        const target = row.propName ? `${row.psetName ?? '?'}.${row.propName}` : (row.psetName ?? '?');
+        throw new Error(`Incomplete rename history for ${target}: missing renamedPath`);
+      }
+      continue;
+    }
+    if (!path.operation?.trim()) {
       throw new Error(`Incomplete rename history for ${formatRenamePath(path)}: missing operation id`);
     }
     const key = path.operation;

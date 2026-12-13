@@ -239,12 +239,22 @@ it('#13360 code review round 10 finding 3 memoizes edited source record evaluati
   }
 });
 
-it('#13360 code review round 11 finding 2 does not memoize source records with positional edits', async () => {
+it('#13360 code review round 12 finding 4 bypasses the source record memo for array and object positional edits', async () => {
   const { editor, store } = await glassFixture('IFC4');
-  const values = [0.2];
-  editor.setPositionalAttribute(46, 2, values);
   const read = createStyleEntityReader(store, editor, 'exported');
-  expect(read(46)?.attributes[2]).toEqual([0.2]);
-  values.push(0.4);
-  expect(read(46)?.attributes[2]).toEqual([0.2, 0.4]);
+  const decodes = vi.spyOn(store.source, 'decodeUtf8');
+  try {
+    editor.setPositionalAttribute(46, 2, [0.2]);
+    expect(read(46)?.attributes[2]).toEqual([0.2]);
+    expect(read(46)?.attributes[2]).toEqual([0.2]);
+    expect(decodes).toHaveBeenCalledTimes(2);
+
+    decodes.mockClear();
+    editor.setPositionalAttribute(46, 2, { typed: { type: 'IfcNormalisedRatioMeasure', value: 0.4 } });
+    expect(read(46)?.attributes[2]).toEqual(['IFCNORMALISEDRATIOMEASURE', 0.4]);
+    expect(read(46)?.attributes[2]).toEqual(['IFCNORMALISEDRATIOMEASURE', 0.4]);
+    expect(decodes).toHaveBeenCalledTimes(2);
+  } finally {
+    decodes.mockRestore();
+  }
 });

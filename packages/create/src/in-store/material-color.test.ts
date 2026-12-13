@@ -386,6 +386,32 @@ ${layerSpec}`);
     expect(reopened2x3.getEntity(47)!.attributes[2]).toContain(newItem2x3);
   });
 
+  it.each(['IFC4', 'IFC4X3'] as const)('#13360 code review round 6 finding 2 atomically refuses a replaced %s item in multiple layers', async schema => {
+    for (const styles of ['#27', '#27,#28']) {
+      for (const secondLayer of [
+        "#47=IFCPRESENTATIONLAYERASSIGNMENT('Layer2',$,(#43),$);",
+        "#47=IFCPRESENTATIONLAYERWITHSTYLE('Layer2',$,(#43),$,.T.,.F.,.F.,(#28));",
+      ]) {
+        const { editor, store, view, save } = await fixture(schema, `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(${styles}),$);
+#46=IFCPRESENTATIONLAYERASSIGNMENT('Layer1',$,(#43),$);
+${secondLayer}`);
+        const state = () => [
+          view.getMutationRevision(), view.peekNextExpressId(),
+          view.getMutationCount(), view.getNewEntityCount(),
+        ];
+        const before = state();
+        const beforeBytes = save();
+        expect(() => setMaterialColorInStore(editor, store, 40, '#abc')).toThrow(/multiple presentation layers/);
+        expect(state()).toEqual(before);
+        expect(save()).toEqual(beforeBytes);
+      }
+    }
+  });
+
   it('#13360 round 2 finding 3 removes a detached style while keeping its id as a label', async () => {
     const { editor, store, save } = await fixture('IFC4');
     const { surfaceStyleId } = setMaterialColorInStore(editor, store, 20, '#0f0');

@@ -81,7 +81,7 @@ export function emitMaterialAppearance(
   // A material name such as '#42' must stay text, not become a reference.
   const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
   const layers = replace ? readPresentationLayers(replace.store, editor.getMutationView(), replace.read) : [];
-  const itemGroups = groupReplacedItemsByLayer(replacedItems, layers);
+  const itemGroups = groupReplacedItemsByLayer(schema, replacedItems, layers);
   const items = (itemGroups.length ? itemGroups : [[]]).map(group => {
     const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
     for (const id of group) copied(id, item.expressId);
@@ -126,6 +126,7 @@ function readPresentationLayers(
 
 // Each layer group keeps its own IfcStyledItem so IFC4+ items stay in at most one layer.
 function groupReplacedItemsByLayer(
+  schema: string,
   replacedItems: readonly number[],
   layers: readonly PresentationLayer[],
 ): number[][] {
@@ -140,7 +141,15 @@ function groupReplacedItemsByLayer(
   }
   const groups = new Map<string, number[]>();
   for (const itemId of replacedItems) {
-    const key = (itemLayers.get(itemId) ?? []).slice().sort((a, b) => a - b).join(',');
+    const assignedLayers = itemLayers.get(itemId) ?? [];
+    if (schema.toUpperCase() !== 'IFC2X3' && assignedLayers.length > 1) {
+      const ids = assignedLayers.slice().sort((a, b) => a - b).map(ref).join(', ');
+      throw new Error(
+        `setMaterialColorInStore: replaced styled item #${itemId} belongs to multiple presentation layers (${ids}); `
+        + `IfcRepresentationItem permits at most one layer assignment in ${schema}`,
+      );
+    }
+    const key = assignedLayers.slice().sort((a, b) => a - b).join(',');
     let group = groups.get(key);
     if (!group) groups.set(key, group = []);
     if (!group.includes(itemId)) group.push(itemId);

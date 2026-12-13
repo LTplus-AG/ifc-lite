@@ -162,7 +162,7 @@ export function writePropertyOverlay(
   const propExistedBefore =
     oldValue !== null ||
     (!maskedInSession && basePsets.some(p => p.name === psetName && p.properties.some(prop => prop.name === propName))) ||
-    !!ctx.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName);
+    (!maskedInSession && !!ctx.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName));
 
   // A subsequent value edit still needs the original member's Unit and enumeration.
   if (!renamedFrom && prior?.renamedFrom) {

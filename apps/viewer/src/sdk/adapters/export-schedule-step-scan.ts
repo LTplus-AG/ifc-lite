@@ -225,19 +225,19 @@ function isAsciiIdentCode(code: number): boolean {
 /** True when `raw` starts a `#digits=TYPE(` record head at `from` (modulo STEP trivia) with TYPE in `types`. */
 function isRecordHeadOfTypeAt(raw: string, from: number, lastCloser: number, types: ReadonlySet<string>): boolean {
   const q = skipTriviaBounded(raw, from, lastCloser);
-  if (q < 0 || q >= raw.length || raw.charCodeAt(q) !== 0x23 /* # */) return false;
+  if (q < 0 || raw.charCodeAt(q) !== 0x23 /* # */) return false;
   let d = q + 1;
   while (d < raw.length && isDigitCode(raw.charCodeAt(d))) d++;
   if (d === q + 1) return false;
   const eq = skipTriviaBounded(raw, d, lastCloser);
-  if (eq < 0 || eq >= raw.length || raw.charCodeAt(eq) !== 0x3d /* = */) return false;
+  if (eq < 0 || raw.charCodeAt(eq) !== 0x3d /* = */) return false;
   const typeStart = skipTriviaBounded(raw, eq + 1, lastCloser);
-  if (typeStart < 0 || typeStart >= raw.length) return false;
+  if (typeStart < 0) return false;
   let typeEnd = typeStart;
   while (typeEnd < raw.length && isAsciiIdentCode(raw.charCodeAt(typeEnd))) typeEnd++;
   if (typeEnd === typeStart) return false;
   const open = skipTriviaBounded(raw, typeEnd, lastCloser);
-  if (open < 0 || open >= raw.length || raw.charCodeAt(open) !== 0x28 /* ( */) return false;
+  if (open < 0 || raw.charCodeAt(open) !== 0x28 /* ( */) return false;
   return types.has(raw.slice(typeStart, typeEnd).toUpperCase());
 }
 

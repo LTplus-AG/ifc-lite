@@ -142,7 +142,7 @@ export function stripScheduleEntities(stepContent: string): string {
   for (const stmt of unsplitSpans) {
     const raw = stepContent.slice(stmt.start, stmt.end);
     if (
-      (stmt.typeUpper !== '' && ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) ||
+      ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper) ||
       hasRecordHeadOfType(raw, ALWAYS_SCHEDULE_TYPES) ||
       hasUnclosedBlockComment(raw)
     ) {

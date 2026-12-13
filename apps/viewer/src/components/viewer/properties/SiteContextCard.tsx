@@ -34,6 +34,7 @@ const CATEGORY_KEY = {
   terrain: 'siteContext.category.terrain',
   parcel: 'siteContext.category.parcel',
   buildings: 'siteContext.category.buildings',
+  vegetation: 'siteContext.category.vegetation',
 } as const;
 
 /** The model's own building found among the neighbours: hidden at load; show or hide it again. */

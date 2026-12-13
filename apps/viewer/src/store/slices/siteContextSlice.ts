@@ -28,8 +28,7 @@ import { defineSliceTeardown } from '../teardown.js';
 export type SiteContextRadius = 100 | 200 | 300 | 500;
 export const SITE_CONTEXT_RADII: readonly SiteContextRadius[] = [100, 200, 300, 500];
 /** The categories the viewer can request. `buildings` arrives from the core when it is built; nothing here changes then. */
-/** The categories the panel offers; `vegetation` is not offered yet. */
-export const SITE_CONTEXT_CATEGORIES = ['terrain', 'parcel', 'buildings'] as const satisfies readonly SiteContextLayerKind[];
+export const SITE_CONTEXT_CATEGORIES: readonly SiteContextLayerKind[] = ['terrain', 'parcel', 'buildings'];
 
 /**
  * `idle` nothing asked or cancelled; `fetching` in flight; `done` complete;

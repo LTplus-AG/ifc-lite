@@ -205,6 +205,7 @@ export const pack37Fr = {
   "siteContext.category.terrain": "Terrain",
   "siteContext.category.parcel": "Parcelle",
   "siteContext.category.buildings": "Bâtiments",
+  "siteContext.category.vegetation": "Végétation",
   "siteContext.section.imagery": "Draper l’orthophoto",
   "siteContext.section.load": "Charger le contexte du site",
   "siteContext.section.cancel": "Annuler",

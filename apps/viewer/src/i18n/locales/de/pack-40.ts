@@ -253,6 +253,7 @@ export const pack40De = {
   "siteContext.category.terrain": "Gelände",
   "siteContext.category.parcel": "Parzelle",
   "siteContext.category.buildings": "Gebäude",
+  "siteContext.category.vegetation": "Vegetation",
   "siteContext.section.imagery": "Luftbild auflegen",
   "siteContext.section.load": "Umgebung laden",
   "siteContext.section.cancel": "Abbrechen",

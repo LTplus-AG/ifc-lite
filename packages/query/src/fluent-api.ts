@@ -6,7 +6,7 @@
  * Fluent query API builder
  */
 
-import type { IfcEntity } from '@ifc-lite/parser';
+import type { IfcEntity, PropertySet } from '@ifc-lite/parser';
 import { EntityTable } from './entity-table.js';
 import { PropertyTable } from './property-table.js';
 
@@ -89,7 +89,7 @@ export class QueryInterface {
     /**
      * Get properties for entity
      */
-    getProperties(entityId: number): Map<string, any> {
+    getProperties(entityId: number): Map<string, PropertySet> {
         return this.propertyTable.getProperties(entityId);
     }
 }

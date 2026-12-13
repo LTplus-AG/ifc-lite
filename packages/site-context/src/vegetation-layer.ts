@@ -55,8 +55,9 @@ const MAX_COORDINATE = 1e7;
 function lines(f: Feature): number[][][] {
   const g = f.geometry;
   const raw = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
-  const usable = (v: number) => Number.isFinite(v) && Math.abs(v) <= MAX_COORDINATE;
-  if (raw.some((path) => path.some((p) => !usable(p[0]) || !usable(p[1])))) return [];
+  const usable = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_COORDINATE;
+  // Shapes are checked too: a malformed vertex counts the feature as unsupported instead of failing the layer.
+  if (!Array.isArray(raw) || raw.some((path) => !Array.isArray(path) || path.some((p) => !Array.isArray(p) || !usable(p[0]) || !usable(p[1])))) return [];
   return raw
     .map((path) => path.reduce<number[][]>((kept, p) => {
       const q = kept[kept.length - 1];
@@ -91,8 +92,9 @@ function clipSegment(px: number, py: number, qx: number, qy: number, b: BBox, pa
  * The polyline's part inside `bbox` padded by `pad`, densified to at most
  * `DENSIFY_STEP` apart, as runs of consecutive points. Each segment is clipped
  * to the padded box first, so the work is bounded by the site, however long
- * a segment is; leaving the box ends a run. Expects a line from `lines()`,
- * with finite and no repeated vertices.
+ * a segment is; leaving the box ends a run. Expects a line from `lines()`:
+ * no repeated vertices, and coordinates within `MAX_COORDINATE`, so the
+ * segment length cannot overflow.
  */
 function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
   const runs: Pt[][] = [];

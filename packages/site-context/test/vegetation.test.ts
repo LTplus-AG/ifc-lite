@@ -144,6 +144,7 @@ describe('vegetation layer', () => {
     expect(worldOf(layer.features[0]).some((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3)).toBe(true);
   });
 
+  // Overflow and hang cases from the CodeRabbit and Claude reviews of #13364.
   it('clips a long segment to the site and leaves out features with absurd coordinates', async () => {
     const { x, y } = CENTRE;
     const { layer } = await vegetation({
@@ -152,15 +153,22 @@ describe('vegetation layer', () => {
         hedge(25, [[x - 10, y + 5], [x, y + 5], [x, Infinity]], 20),
         // Finite, but a difference of two such coordinates overflows to Infinity.
         hedge(27, [[-1.5e308, y - 5], [1.5e308, y - 5]], 0),
+        // Just past the 1e7 m bound, on the negative side too.
+        hedge(28, [[x - 10, y - 8], [1e7 + 1, y - 8]], 0),
+        hedge(29, [[x - 10, y - 9], [-1e7 - 1, y - 9]], 0),
+        // A malformed vertex.
+        hedge(30, [[x - 10, y - 10], null as unknown as number[]], 0),
+        // Just inside the bound: kept and clipped.
+        hedge(31, [[x - 10, y - 12], [1e7, y - 12]], 0),
       ],
     });
-    expect(layer.features.map((f) => f.id)).toEqual(['vegetation:24']);
+    expect(layer.features.map((f) => f.id)).toEqual(['vegetation:24', 'vegetation:31']);
     const pts = worldOf(layer.features[0]);
     expect(pts.every((p) => p.every(Number.isFinite))).toBe(true);
     const xs = pts.map((p) => p[0]);
     expect(Math.max(...xs)).toBeLessThanOrEqual(x + RADIUS);
     expect(Math.min(...xs)).toBeLessThanOrEqual(x - 9.5);
-    expect(layer.issues.find((i) => i.code === 'vegetation-unsupported-geometry')?.count).toBe(2);
+    expect(layer.issues.find((i) => i.code === 'vegetation-unsupported-geometry')?.count).toBe(5);
   });
 
   it('counts a line of identical vertices as unusable instead of dropping it silently', async () => {

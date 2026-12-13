@@ -1394,6 +1394,117 @@ ${quantities('#70')}`);
         }
     });
 
+    // #13363 review round 5 finding 4: malformed non-reference tokens in edited/created RelatingPropertyDefinition are flagged.
+    it('#13363 review round 5 finding 4 flags malformed non-reference tokens in edited or created RelatingPropertyDefinition', async () => {
+        const occStore = await parse(occurrenceModel, '#3,#4', 'IFC4X3');
+        const typeStore = await parse(`${model.replace('(#32)', '$').replace('(#33,#60,#61)', '(#33)')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),#32);`, '#3,#4', 'IFC4X3');
+        const malformedWithTarget: unknown[] = [
+            ['#32x', 32],
+            ['$', 32],
+            [null, 32],
+            [0, 32],
+            ['#0', 32],
+            ['IFCPROPERTYSETDEFINITIONSET', ['#32x', 32]],
+        ];
+        const malformedWithoutTarget: unknown[] = [
+            '$',
+            null,
+            0,
+            '#0',
+            [],
+            ['IFCPROPERTYSETDEFINITIONSET', []],
+            ['IFCLABEL', [32]],
+        ];
+
+        for (const bad of [...malformedWithTarget, ...malformedWithoutTarget]) {
+            const occView = new MutablePropertyView(null, 'm');
+            occView.setPositionalAttribute(35, 5, bad as never);
+            expect(hasDanglingDefinedTarget(occStore, 10, occView)).toBe(true);
+            expect(extractMaterialVolumes(occStore, 10, occView)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: false,
+            });
+        }
+
+        for (const bad of malformedWithTarget) {
+            const typeView = new MutablePropertyView(null, 'm');
+            typeView.setPositionalAttribute(70, 5, bad as never);
+            expect(hasDanglingDefinedTarget(typeStore, 31, typeView)).toBe(true);
+            expect(readCurrentTypeQuantities(typeStore, 10, typeView)).toEqual({
+                status: 'unavailable',
+                reason: 'Native type quantity definition is unreadable',
+                value: null,
+            });
+            expect(extractMaterialVolumes(typeStore, 10, typeView)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: false,
+            });
+        }
+
+        for (const bad of malformedWithoutTarget) {
+            const typeView = new MutablePropertyView(null, 'm');
+            typeView.setPositionalAttribute(70, 5, bad as never);
+            expect(hasDanglingDefinedTarget(typeStore, 31, typeView)).toBe(true);
+            const current = readCurrentTypeQuantities(typeStore, 10, typeView);
+            expect(current.status).toBe('unavailable');
+            expect(current.value).toBeNull();
+            expect(typeof current.reason).toBe('string');
+            expect(extractMaterialVolumes(typeStore, 10, typeView)).toMatchObject({
+                elementVolume: null,
+                volumeSource: null,
+                complete: false,
+            });
+        }
+
+        const recovered = new MutablePropertyView(null, 'm');
+        for (const valid of [[32], '#32', { typed: { type: 'IfcPropertySetDefinitionSet', value: [32] } }] as const) {
+            recovered.setPositionalAttribute(35, 5, valid as never);
+            expect(hasDanglingDefinedTarget(occStore, 10, recovered)).toBe(false);
+            expect(extractMaterialVolumes(occStore, 10, recovered)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+        }
+
+        const createdView = new MutablePropertyView(null, 'm');
+        createdView.setExpressIdWatermark(1000);
+        const rel = createdView.createEntity('IFCRELDEFINESBYPROPERTIES', ['r3', null, null, null, [10], ['#32x', 32]]).expressId;
+        expect(hasDanglingDefinedTarget(occStore, 10, createdView)).toBe(true);
+        expect(extractMaterialVolumes(occStore, 10, createdView).complete).toBe(false);
+        for (const bad of [null, 0, []] as const) {
+            createdView.setPositionalAttribute(rel, 5, bad as never);
+            expect(hasDanglingDefinedTarget(occStore, 10, createdView)).toBe(true);
+        }
+        createdView.setPositionalAttribute(rel, 5, [32]);
+        expect(hasDanglingDefinedTarget(occStore, 10, createdView)).toBe(false);
+        expect(extractMaterialVolumes(occStore, 10, createdView).complete).toBe(true);
+
+        const partialView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: id => id === 35 ? new Map([[5, ['#32x', 32]]]) : null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 1,
+        };
+        expect(hasDanglingDefinedTarget(occStore, 10, partialView)).toBe(true);
+
+        const strayNumberStore = await parse(`${occurrenceModel}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),(#32,1500));`, '#3,#4', 'IFC4X3');
+        const nameEditView = new MutablePropertyView(null, 'm');
+        nameEditView.setPositionalAttribute(70, 2, 'Renamed');
+        expect(hasDanglingDefinedTarget(strayNumberStore, 10, nameEditView)).toBe(false);
+        expect(extractMaterialVolumes(strayNumberStore, 10, nameEditView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
+    });
+
     // #13363 code review round 5 finding 5: visiting type reads distinguish definition-level problems from missing complex children.
     it('#13363 uses definition-level refusal reasons instead of complex-child reasons on visiting type reads', async () => {
         const badHasPropertySets = await parse(model.replace('(#32)', '(#32,$)'));

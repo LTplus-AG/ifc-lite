@@ -8,7 +8,7 @@ import { skipCommas } from './columnar-parser-attributes.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { strictRef } from './current-type-relationships.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
-import { propertyDefinitionRefsOfValue, readPropertyDefinitionValue } from './property-definition-refs.js';
+import { readPropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 
 const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
@@ -92,13 +92,59 @@ function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?:
   return false;
 }
 
+const DEFINITION_SET_KEYWORD = 'IFCPROPERTYSETDEFINITIONSET';
+
+function hasInvalidDefinedTarget(store: IfcDataStore, value: unknown, view: MetadataReadView): boolean {
+  const single = strictRef(value);
+  if (single !== null) return isDanglingTarget(store, single, view);
+  if (!Array.isArray(value)) return true;
+  const wrapped = value.length === 2
+    && typeof value[0] === 'string'
+    && value[0].toUpperCase() === DEFINITION_SET_KEYWORD
+    && Array.isArray(value[1]);
+  const members: unknown[] = wrapped ? value[1] : value;
+  if (members.length === 0) return true;
+  for (const member of members) {
+    const target = strictRef(member);
+    if (target === null || isDanglingTarget(store, target, view)) return true;
+  }
+  return false;
+}
+
+function isViewCreatedEntity(view: MetadataReadView, id: number): boolean {
+  return Boolean(view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity(id));
+}
+
+function hasTargetEdit(
+  store: IfcDataStore,
+  relId: number,
+  view: MetadataReadView,
+  retypes?: ReadonlyMap<number, unknown>,
+): boolean {
+  if (isViewCreatedEntity(view, relId) || !getEntityRefFromStore(store, relId)) return true;
+  if (retypes?.has(relId)) return true;
+  if (view.getPositionalMutationsForEntity(relId)?.has(5)) return true;
+  return view.getAttributeMutationsForEntity(relId).some(edit => edit.name === 'RelatingPropertyDefinition');
+}
+
+function effectiveRelationHasInvalidTarget(
+  store: IfcDataStore,
+  relId: number,
+  targetValue: unknown,
+  view: MetadataReadView,
+  retypes?: ReadonlyMap<number, unknown>,
+): boolean {
+  if (hasTargetEdit(store, relId, view, retypes)) return hasInvalidDefinedTarget(store, targetValue, view);
+  return sourceRelationHasDanglingTarget(store, relId, view);
+}
+
 function relationHasDanglingTarget(store: IfcDataStore, relId: number, ownerId: number, view: MetadataReadView): boolean {
   const record = effectiveMetadataRecord(store, relId, view);
   return !!record
     && record.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES'
     && Array.isArray(record.attributes[4])
     && record.attributes[4].some(member => strictRef(member) === ownerId)
-    && propertyDefinitionRefsOfValue(record.attributes[5], strictRef).some(target => isDanglingTarget(store, target, view));
+    && effectiveRelationHasInvalidTarget(store, relId, record.attributes[5], view, view.getTypeMutations?.());
 }
 
 function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): ReadonlySet<number> {
@@ -124,7 +170,7 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
     if (view.isDeleted(relId)) continue;
     const record = effectiveMetadataRecord(store, relId, view);
     if (!record || record.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES' || !Array.isArray(record.attributes[4])) continue;
-    if (!propertyDefinitionRefsOfValue(record.attributes[5], strictRef).some(target => isDanglingTarget(store, target, view))) continue;
+    if (!effectiveRelationHasInvalidTarget(store, relId, record.attributes[5], view, retypes)) continue;
     for (const member of record.attributes[4]) {
       const ownerId = strictRef(member);
       if (ownerId !== null) owners.add(ownerId);

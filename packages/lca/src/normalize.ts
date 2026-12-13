@@ -138,6 +138,17 @@ function read(text: string): Reading {
   return { excluded: [...excluded], swallowed, unclear, open, dangling, synonyms };
 }
 
+/**
+ * What a dataset entry's name says it lacks: its negated words, spelled out,
+ * plus the one term a synonym key implies (`ohne Bewehrung` lacks
+ * `armierungsstahl`). A key with alternatives adds none: lacking
+ * `Waermedaemmung` does not say which insulation.
+ */
+export function lackedTerms(name: string): string[] {
+  const { excluded } = read(name);
+  return [...excluded, ...excluded.flatMap((w) => (SYNONYMS[w]?.length === 1 ? [tokens(SYNONYMS[w][0]).join(' ')] : []))];
+}
+
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
 export function negated(name: string): Negated {
   const { excluded, swallowed, unclear, dangling, synonyms } = read(name);

@@ -367,6 +367,12 @@ describe('matchMaterials', () => {
     expect(reinforced.assignments.get('Beton mit Bewehrung')).toBeUndefined();
     expect(reinforced.matches[0].candidates.map((c) => c.code)).toEqual(['01.002']);
     expect((await run('Beton')).assignments.get('Beton')).toEqual({ code: '01.002' });
+    // A compound affirms the word it contains; a key with alternatives lacks none of them (/code-review on 3882c99b6a).
+    const lacking = (name: string) => ({ ...material(ds, '02.001'), code: '02.905', name: { de: name, fr: name } });
+    const lackRun = async (entry: string, materialName: string) =>
+      (await matchMaterials([{ elementId: 1, materialName, quantities: { kg: 1 } }], { ...ds, materials: [...ds.materials, lacking(entry)] }, { matcher: { match: () => Promise.resolve([{ code: '02.905', score: 1 }]) } })).assignments.get(materialName);
+    expect(await lackRun('Backstein (ohne Putz)', 'Backstein mit Kalkputz')).toBeUndefined();
+    expect(await lackRun('Mauerwerk (ohne Waermedaemmung)', 'Mauerwerk Polystyrol extrudiert')).toEqual({ code: '02.905' });
     // A synonym affirms too (/code-review on 8d4ac361f0).
     expect((await run('Concrete with rebar')).assignments.get('Concrete with rebar')).toBeUndefined();
     // A spelled-out lack needs all its words: `ohne XPS` lacks `polystyrol extrudiert`.

@@ -12,7 +12,7 @@
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
-import { ABBREVIATIONS, groupHintsFor, nameNegations, negated, synonymTokensFor, tokens } from './normalize.js';
+import { ABBREVIATIONS, groupHintsFor, lackedTerms, nameNegations, synonymTokensFor, tokens } from './normalize.js';
 import { numbers, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
@@ -120,13 +120,12 @@ function admitted(e: Indexed, excluded: readonly string[][]): boolean {
  * `Concrete with rebar`. Still listed, since KBOB books rebar apart, but
  * never assigned.
  */
-const lacksAffirmed = (e: Indexed, affirmed: ReadonlySet<string>): boolean =>
-  e.lacks.some((words) => words.every((w) => affirmed.has(w) || [...affirmed].some((t) => glued(t, w))));
+const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((words) => words.every((w) => affirmed.some((t) => names(t, w))));
 
 /** The cleaned name's words and the KBOB tokens its synonyms imply. */
-function affirmedWords(name: string): Set<string> {
+function affirmedWords(name: string): string[] {
   const cleaned = cleanMaterialName(name);
-  return new Set([...tokens(cleaned), ...synonymTokensFor(cleaned)]);
+  return [...tokens(cleaned), ...synonymTokensFor(cleaned)];
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -140,7 +139,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
       return {
         material,
         nameTokens,
-        lacks: termWords([...negated(material.name.de).excluded, ...negated(material.name.fr).excluded]),
+        lacks: termWords([...lackedTerms(material.name.de), ...lackedTerms(material.name.fr)]),
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),

@@ -147,6 +147,8 @@ export const pack29Ru = {
   "spaceMousePanel.driverUnavailable": "Драйвер 3Dconnexion недоступен, поэтому используется WebHID. Убедитесь, что запущен 3DxWare 10.",
   "federationSetupControls.saved": "Настройки федерации сохранены.",
   "federationSetupControls.invalid": "Некорректный файл настроек федерации: {reason}",
+  'federationSetupControls.chooseSources': 'Выбрать исходные файлы',
+  'federationSetupControls.readFailed': 'Не удалось прочитать выбранные файлы. Выберите их ещё раз.',
   "federationSetupControls.pickSources": "Загружены настройки со слотами моделей: {count}. Выберите соответствующие исходные файлы.",
   "federationSetupControls.result.restored": "Восстановлено моделей: {restored}/{total}",
   "federationSetupControls.result.missing": "исходные файлы не найдены: {names}",

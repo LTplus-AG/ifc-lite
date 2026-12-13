@@ -117,6 +117,8 @@ export const pack25Fr = {
   "spaceMousePanel.driverUnavailable": "Le pilote 3Dconnexion est injoignable, WebHID reste donc utilisé. Vérifiez que 3DxWare 10 est lancé.",
   'federationSetupControls.saved': 'Configuration de fédération enregistrée.',
   'federationSetupControls.invalid': 'Fichier de configuration de fédération non valide : {reason}',
+  'federationSetupControls.chooseSources': 'Choisir les fichiers source',
+  'federationSetupControls.readFailed': 'Lecture impossible. Sélectionnez à nouveau les fichiers.',
   'federationSetupControls.pickSources': 'Configuration chargée avec {count} emplacements de modèle — choisissez maintenant les fichiers source correspondants.',
   'federationSetupControls.result.restored': '{restored}/{total} modèles restaurés',
   'federationSetupControls.result.missing': 'fichiers source manquants : {names}',

@@ -117,6 +117,8 @@ export const pack27De = {
   "spaceMousePanel.driverUnavailable": "Der 3Dconnexion-Treiber ist nicht erreichbar, daher bleibt WebHID in Gebrauch. Prüfen, ob 3DxWare 10 läuft.",
   'federationSetupControls.saved': 'Föderationseinrichtung gespeichert.',
   'federationSetupControls.invalid': 'Keine gültige Datei zur Föderationseinrichtung: {reason}',
+  'federationSetupControls.chooseSources': 'Quelldateien auswählen',
+  'federationSetupControls.readFailed': 'Die Auswahl konnte nicht gelesen werden. Wählen Sie die Dateien erneut aus.',
   'federationSetupControls.pickSources': 'Eine Einrichtung mit {count} Modellplätzen wurde geladen – jetzt die passenden Quelldateien auswählen.',
   'federationSetupControls.result.restored': '{restored}/{total} Modelle wiederhergestellt',
   'federationSetupControls.result.missing': 'Quelldateien fehlen: {names}',

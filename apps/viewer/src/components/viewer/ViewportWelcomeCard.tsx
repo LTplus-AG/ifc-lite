@@ -26,9 +26,10 @@
 import { isFeatureEnabled } from '@/lib/features';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import { isSurfaceCommandAvailable } from './surface-command-features';
-import { surfaceCommand } from './surface-command-registry';
+import { openFederationSetup, surfaceCommand } from './surface-command-registry';
 import { useEffect, useState } from 'react';
-import { Upload, Cloud, PackagePlus, Building2, GitMerge, ShieldCheck } from 'lucide-react';
+import { Upload, Cloud, PackagePlus, Building2, FolderOpen, GitMerge, ShieldCheck } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
@@ -127,6 +128,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
   const local = isFeatureEnabled('files.local');
   const samples = isFeatureEnabled('files.samples');
   const sources = isPanelAvailable('sources');
+  const setup = isSurfaceCommandAvailable(surfaceCommand('file:open-federation-setup', 'palette'));
   const blank = isSurfaceCommandAvailable(surfaceCommand('file:new-blank', 'palette'));
   const hasRecent = local && recentFiles.length > 0;
   const hostOpens = hostOpensModel();
@@ -176,6 +178,18 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
               lists every registered provider. */}
           <span>{t('viewportLighting.container.emptyState.openFromCloud')}</span>
         </button>}
+        {setup && <Button variant="link"
+          type="button"
+          disabled={actionsDisabled}
+          className={SECONDARY}
+          onClick={() => {
+            trackUiEvent('onboarding_surface', { surface: 'welcome_card', action: 'open_setup' });
+            openFederationSetup();
+          }}
+        >
+          <FolderOpen className="h-4 w-4" aria-hidden="true" />
+          {t('federationSetupControls.reopenTitle')}
+        </Button>}
         {blank && <button type="button" onClick={onStartBlank} disabled={actionsDisabled} className={SECONDARY}>
           <PackagePlus className="h-4 w-4" aria-hidden="true" />
           <span>{t('viewportLighting.container.emptyState.startBlank')}</span>

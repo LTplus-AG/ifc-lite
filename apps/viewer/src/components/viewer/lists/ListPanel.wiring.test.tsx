@@ -310,6 +310,7 @@ END-ISO-10303-21;`;
     const text = container.textContent ?? '';
     assert.match(text, /Layers · 2/);
     assert.doesNotMatch(text, /matched entit/);
+    assert.match(text, /\d+ms/);
   });
 
   it('numbers workbook sheets in selection order and closes without changing the active list', () => {

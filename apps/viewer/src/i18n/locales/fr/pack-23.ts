@@ -67,6 +67,7 @@ export const pack23Fr = {
   'lists.panel.newList': 'Nouvelle liste',
   'lists.panel.results': 'Résultats',
   'lists.panel.resultsSummary': { one: '{countDisplay} entité correspondante, {ms} ms', many: '{countDisplay} d’entités correspondantes, {ms} ms', other: '{countDisplay} entités correspondantes, {ms} ms' },
+  'lists.panel.runTime': '{ms} ms',
   'lists.panel.editConfiguration': 'Modifier la configuration',
   'lists.panel.backToLists': 'Retour aux listes',
   'lists.panel.copyName': '{name} (copie)',

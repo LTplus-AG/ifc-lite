@@ -61,6 +61,7 @@ export const pack25De = {
   'lists.panel.newList': 'Neue Liste',
   'lists.panel.results': 'Ergebnisse',
   'lists.panel.resultsSummary': { one: '{countDisplay} gefundene Entität, {ms} ms', other: '{countDisplay} gefundene Entitäten, {ms} ms' },
+  'lists.panel.runTime': '{ms} ms',
   'lists.panel.editConfiguration': 'Konfiguration bearbeiten',
   'lists.panel.backToLists': 'Zurück zu Listen',
   'lists.panel.copyName': '{name} (Kopie)',

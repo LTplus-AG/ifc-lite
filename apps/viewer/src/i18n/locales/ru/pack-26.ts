@@ -99,6 +99,7 @@ export const pack26Ru = {
     many: "{countDisplay} соответствующих сущностей, {ms} мс",
     other: "{countDisplay} соответствующей сущности, {ms} мс",
   },
+  "lists.panel.runTime": "{ms} мс",
   "lists.panel.editConfiguration": "Редактировать конфигурацию",
   "lists.panel.backToLists": "Вернуться к спискам",
   "lists.panel.copyName": "{name} (Копия)",

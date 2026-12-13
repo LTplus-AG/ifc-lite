@@ -69,6 +69,7 @@ export const pack09En = {
   'lists.panel.newList': 'New list',
   'lists.panel.results': 'Results',
   'lists.panel.resultsSummary': { one: '{countDisplay} matched entity, {ms}ms', other: '{countDisplay} matched entities, {ms}ms' },
+  'lists.panel.runTime': '{ms}ms',
   'lists.panel.editConfiguration': 'Edit configuration',
   'lists.panel.backToLists': 'Back to lists',
   'lists.panel.copyName': '{name} (Copy)',

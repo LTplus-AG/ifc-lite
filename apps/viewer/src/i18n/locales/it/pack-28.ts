@@ -78,6 +78,7 @@ export const pack28It = {
     many: '{countDisplay} entità corrispondenti, {ms} ms',
     other: '{countDisplay} entità corrispondenti, {ms} ms',
   },
+  'lists.panel.runTime': '{ms} ms',
   'lists.panel.editConfiguration': 'Modifica configurazione',
   'lists.panel.backToLists': 'Torna agli elenchi',
   'lists.panel.copyName': '{name} (copia)',

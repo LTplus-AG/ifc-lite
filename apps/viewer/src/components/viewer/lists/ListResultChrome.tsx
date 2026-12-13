@@ -38,7 +38,7 @@ export function ListResultChrome({ result, visibleCount, filters, actions, child
       population={rowCount ?? t('lists.resultChrome.matched', { count: result.totalCount })} />}
     coverage={<ResultCoverage status={!definition || !models ? 'uncertain' : stale ? 'stale' : models.omittedModels.length || models.unavailableSnapshotModels || unavailableRows || result.incompleteMaterials ? 'partial' : 'complete'}
       counts={t('lists.resultChrome.visible', { count: visibleCount })} incomplete={incomplete} />}
-    summary={<span className="text-xs text-muted-foreground">{rowCount ?? t('lists.panel.resultsSummary', {
+    summary={<span className="text-xs text-muted-foreground">{rowCount ? t('lists.panel.runTime', { ms: result.executionTime.toFixed(0) }) : t('lists.panel.resultsSummary', {
       count: result.totalCount, countDisplay: formatLocaleCount(result.totalCount, locale), ms: result.executionTime.toFixed(0),
     })}</span>}
     filters={filters} actions={actions} rows={children} />;

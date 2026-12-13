@@ -1165,6 +1165,19 @@ ${quantities('#22')}
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: null, complete: false });
     });
 
+    it('#13363 refuses an alias placed in a storey with no path to either project', async () => {
+        const store = await parse(`${spatial}
+#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,#80);
+#83=IFCBUILDINGSTOREY('s',$,'Storey',$,$,$,$,$,.ELEMENT.,$);`);
+        const view = new MutablePropertyView(null, 'm');
+        view.setExpressIdWatermark(1000);
+        const alias = view.createEntity('IFCWALL', ['w2', null, 'Wall', null, null, null, null, null, null]).expressId;
+        view.setEntityAlias(alias, 10);
+        view.createEntity('IFCRELCONTAINEDINSPATIALSTRUCTURE', ['c', null, null, null, [alias], 83]);
+        expect(extractMaterialVolumes(store, alias, view)).toMatchObject({ elementVolume: null, complete: false });
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(8e9);
+    });
+
     it('Fp8 prefers alias ownership and inherits the base project when unplaced', async () => {
         const store = await parse(spatial + "\n#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,#80);");
         const view = new MutablePropertyView(null, 'm');

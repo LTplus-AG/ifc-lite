@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, QuantityType } from '@ifc-lite/data';
+import { edgeSurvives, QuantityType, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { REL_TYPE_MAP } from './columnar-parser-indexes.js';
 import { hasCurrentType, quantitySetInventoryDiffers } from './current-type-quantities.js';
@@ -125,12 +125,19 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
         cache.projects = new Map([['IFCPROJECT', ids]]);
     }
     const index = cache.projects ? { byId: store.entityIndex.byId, byType: cache.projects } : store.entityIndex;
-    const owner = (target: number) => resolveOwningIfcProjectId(index, view ? {
-        getRelated: (...args) => (cache.ownership ??= currentOwnership(store, view)).getRelated(...args),
-    } : store.relationships, target);
-    const project = owner(id) ?? (id !== baseId ? owner(baseId) : undefined);
-    // An unreachable owner in a multi-project model has no safe default scale.
-    if (project === undefined && (index.byType.get('IFCPROJECT')?.length ?? 0) > 1) return { units: null, refused: true };
+    let project: number | undefined;
+    if ((index.byType.get('IFCPROJECT')?.length ?? 0) > 1) {
+        const graph = view ? (cache.ownership ??= currentOwnership(store, view)) : store.relationships;
+        project = resolveOwningIfcProjectId(index, graph, id);
+        // Only an unplaced alias inherits its base's project. An orphaned
+        // containment or decomposition chain leaves the project unknown.
+        if (project === undefined && id !== baseId
+            && !graph?.getRelated(id, RelationshipType.ContainsElements, 'inverse').length
+            && !graph?.getRelated(id, RelationshipType.Aggregates, 'inverse').length) {
+            project = resolveOwningIfcProjectId(index, graph, baseId);
+        }
+        if (project === undefined) return { units: null, refused: true };
+    }
     const cached = cache.units.get(project);
     if (cached) return cached;
     const current = view && readCurrentProjectUnits(store, view, project, materialUnitTypes);

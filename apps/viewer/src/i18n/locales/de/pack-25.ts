@@ -84,7 +84,7 @@ export const pack25De = {
   'lists.builder.layerIndex': 'Schicht Nr.',
   'lists.builder.layerName': 'Schichtname',
   'lists.builder.layerThickness': 'Dicke',
-  'lists.builder.layerHint': 'Nur Elemente mit Schichtaufbau erscheinen. Elementmengen bleiben leer, um Doppelzählungen zu vermeiden.',
+  'lists.builder.layerHint': 'Nur Bauteile mit Schichtaufbau erscheinen. Die Mengen der Bauteile bleiben leer, um Doppelzählungen zu vermeiden.',
   'lists.library.workbook': 'Arbeitsmappe exportieren',
   'lists.library.sheetOrder': 'Gespeicherte Listen in der Reihenfolge der Tabellenblätter auswählen.',
   'lists.library.downloadWorkbook': 'XLSX herunterladen ({count})',

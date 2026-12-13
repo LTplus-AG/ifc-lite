@@ -12,23 +12,31 @@ import type { Mutation } from './types.js';
 type MapField = { [K in keyof OverlaySnapshot]: OverlaySnapshot[K] extends Map<infer _Key, infer _Value> ? K : never }[keyof OverlaySnapshot];
 type SetField = { [K in keyof OverlaySnapshot]: OverlaySnapshot[K] extends Set<infer _Value> ? K : never }[keyof OverlaySnapshot];
 interface Entry { key: unknown; present: boolean; value?: unknown; nested?: ValueInverse; orderBefore?: number | null }
+type Anchor = { key: unknown; before?: unknown };
 type CollectionInverse = ({ kind: 'map'; entries: Entry[] }
-  | { kind: 'set'; entries: Array<{ key: unknown; present: boolean }> }) & { keyOrder?: unknown[] };
+  | { kind: 'set'; entries: Array<{ key: unknown; present: boolean }> }) & { keyOrder?: Anchor[] };
 type ValueInverse = CollectionInverse | { kind: 'object'; entries: Entry[] }
   | { kind: 'array'; entries: Entry[]; length: number };
 
-/** New keys disappear on undo. Only the suffix starting at the first
- * missing or moved old key needs to be reappended after restoring values. */
-export function priorKeyOrder(old: Map<unknown, unknown> | Set<unknown>, next: Map<unknown, unknown> | Set<unknown>): unknown[] | undefined {
-  if (old instanceof NewEntityMap) return undefined; // uses successor anchors
-  const keys = old.keys();
-  let prior = keys.next();
-  for (const key of next.keys()) {
-    if (!old.has(key)) continue;
-    if (!Object.is(key, prior.value)) break;
-    prior = keys.next();
+/** Map/Set edits can only remove keys or append them. Match the retained
+ * prefix of the new order against the old one, anchoring each displaced
+ * run to the next retained key. New keys disappear on undo. */
+export function priorKeyOrder(old: Map<unknown, unknown> | Set<unknown>, next: Map<unknown, unknown> | Set<unknown>): Anchor[] | undefined {
+  if (old instanceof NewEntityMap) return undefined; // uses its own successor index
+  const keys = next.keys();
+  const displaced: Anchor[] = [];
+  let pending = 0;
+  let current = keys.next();
+  for (const key of old.keys()) {
+    while (!current.done && !old.has(current.value)) current = keys.next();
+    if (current.done || !Object.is(key, current.value)) {
+      displaced.push({ key });
+      continue;
+    }
+    while (pending < displaced.length) displaced[pending++].before = key;
+    current = keys.next();
   }
-  return prior.done ? undefined : [prior.value, ...keys];
+  return displaced.length ? displaced : undefined;
 }
 
 function entryInverse(key: unknown, present: boolean, old: unknown, next: unknown, depth: number): Entry {
@@ -102,7 +110,19 @@ function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse
       else target.delete(entry.key);
     }
   } else throw new Error('Overlay collection changed before undo');
-  for (const key of inverse.keyOrder ?? []) {
+  if (!inverse.keyOrder) return;
+  const displaced = new Set(inverse.keyOrder.map(entry => entry.key));
+  const order: unknown[] = [];
+  let index = 0;
+  for (const key of target.keys()) {
+    if (displaced.has(key)) continue;
+    while (index < inverse.keyOrder.length && Object.is(inverse.keyOrder[index].before, key)) {
+      order.push(inverse.keyOrder[index++].key);
+    }
+    order.push(key);
+  }
+  while (index < inverse.keyOrder.length) order.push(inverse.keyOrder[index++].key);
+  for (const key of order) {
     if (!target.has(key)) continue;
     if (target instanceof Map) {
       const value: unknown = target.get(key);
@@ -115,15 +135,15 @@ function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse
   }
 }
 export interface CompoundInverse {
-  maps: Array<{ field: MapField; entries: Entry[]; keyOrder?: unknown[] }>;
-  sets: Array<{ field: SetField; keyOrder?: unknown[]; entries: Array<{ key: unknown; present: boolean }> }>;
+  maps: Array<{ field: MapField; entries: Entry[]; keyOrder?: Anchor[] }>;
+  sets: Array<{ field: SetField; keyOrder?: Anchor[]; entries: Array<{ key: unknown; present: boolean }> }>;
   historyLength: number;
   history: Array<{ index: number; mutation: Mutation; beforeId?: string | null; update?: true }>;
 }
 
 export function captureCompoundInverse(
   before: OverlaySnapshot, after: OverlaySnapshot,
-  sparseOrders?: ReadonlyMap<keyof OverlaySnapshot, unknown[] | undefined>,
+  sparseOrders?: ReadonlyMap<keyof OverlaySnapshot, Anchor[] | undefined>,
 ): CompoundInverse {
   const inverse: CompoundInverse = { maps: [], sets: [], historyLength: before.mutationHistory.length, history: [] };
   for (const field of Object.keys(before) as Array<keyof OverlaySnapshot>) {

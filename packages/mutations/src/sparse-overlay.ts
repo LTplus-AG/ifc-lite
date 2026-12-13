@@ -230,7 +230,7 @@ export function sparseOverlay(original: OverlaySnapshot) {
     }
     // Sparse maps list touched rows in access order. Only a deletion can
     // disturb existing key order, and only the complete maps know that order.
-    const orders = new Map<keyof OverlaySnapshot, unknown[] | undefined>();
+    const orders = new Map<keyof OverlaySnapshot, ReturnType<typeof priorKeyOrder>>();
     if (record) for (const change of changes) {
       const base = original[change.key], next = after[change.key];
       if (next !== state[change.key]) continue;

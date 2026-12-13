@@ -81,11 +81,17 @@ describe('property paths on the effective overlay', () => {
     expect(snapshot(view)).toEqual(before);
   });
 
-  it('retains only the reordered suffix after 1,000 unrelated edits (#6232)', () => {
+  it.each([true, false])('bounds rename ordering history with 1,000 unrelated edits (owner first=%s, #13362)', first => {
     const view = fixture();
-    for (let id = 10; id < 1010; id++) view.setProperty(id, 'Common', 'Width', id, PropertyValueType.Real);
+    const unrelated = () => {
+      for (let id = 10; id < 1010; id++) view.setProperty(id, 'Common', 'Width', id, PropertyValueType.Real);
+    };
+    if (!first) unrelated();
     view.setProperty(1, 'Common', 'Unset', 'specified');
     view.setProperty(1, 'Common', 'Width', 40, PropertyValueType.Real);
+    if (first) unrelated();
+    const keys = () => [...cooperativeOverlay(view).capture().propertyMutations.keys()];
+    const before = keys();
     // Observe the inverse recorded by the actual rename transaction.
     const transaction = vi.spyOn(cooperativeOverlay(view), 'transact');
     try {
@@ -94,8 +100,8 @@ describe('property paths on the effective overlay', () => {
       if (result.type !== 'return' || !result.value.inverse) throw new Error('Missing rename inverse');
       const { maps, sets } = result.value.inverse;
       expect([...maps, ...sets].flatMap(change => change.keyOrder ?? []).length).toBeLessThan(10);
-      expect(maps.find(change => change.field === 'propertyMutations')?.keyOrder)
-        .toEqual(['1:Common:Unset', '1:Common:Width']);
+      undo(view);
+      expect(keys()).toEqual(before);
     } finally { transaction.mockRestore(); }
   });
 

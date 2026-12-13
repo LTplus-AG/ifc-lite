@@ -21,10 +21,12 @@ export function fold(text: string): string {
 }
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
-/** Marks that always end a negation. */
-const ENDS = ';()';
-/** A part with a word, or a mark that ends a negation, counts when a negation runs across `:`. */
-const COUNTS = new RegExp(String.raw`[\p{L}\p{N}${ENDS}]`, 'u');
+const LETTER = /\p{L}/u;
+/**
+ * A part with a word or a `;` counts when a negation runs across `:`. Bare
+ * brackets do not: they are what a stripped id leaves (`(1234567)`).
+ */
+const COUNTS = /[\p{L}\p{N};]/u;
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 
@@ -46,7 +48,7 @@ const GENERIC = new Set([
  * a range (`2,5`, `10 - 20`), so there, like every other mark, it continues.
  * A French negation also continues over `, ni` (`sans armature, ni acier`).
  */
-const delimiter = (french: boolean) => String.raw`[${ENDS}]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
+const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
 const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 const KEYWORDS = 'ohne|without|senza|kein|keine|keinen';
 /** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} only calls it unclear. */
@@ -119,7 +121,8 @@ function read(text: string): Reading {
         // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name
         // lacks something, except the end of a range (`ohne Bewehrung 10 und 20`).
         const item = parts[i + 1];
-        if (WORD_CHAR.test(item) && !(i > 1 && !sureBreak(parts[i], opener) && /\d\s*$/.test(parts[i - 1]))) unclear = true;
+        const rangeEnd = !LETTER.test(item) && i > 1 && !sureBreak(parts[i], opener) && /\d\s*$/.test(parts[i - 1]);
+        if (WORD_CHAR.test(item) && !rangeEnd) unclear = true;
         continue;
       }
       swallowed.push(...rest);
@@ -144,15 +147,15 @@ export function negated(name: string): Negated {
 /**
  * Negations of an authored name, read per `:` part, since cleaning may drop
  * a wrapper part (`Floor:Beton:ohne EPS`). A negation still open at the end
- * of a part may continue into the next part with a letter, a digit or one of
- * `;()` (stripped ids and colours leave parts without):
+ * of a part may continue into the next part that counts (see `COUNTS`):
  * - with its object already in the part, it is unclear when it runs into the
  *   matched text (`Kalksandstein ohne Putz: Beton`, or any part when cleaning
  *   kept the whole name), and ignored before a dropped wrapper
  *   (`Wall:Beton ohne Bewehrung:Exterior`);
  * - ending on its keyword, the next part is its object (`Beton ohne:
  *   Bewehrung`, also when no part was kept); unclear when that is the part
- *   cleaning kept, or when it excludes nothing (`ohne:200`, `ohne:;Putz`).
+ *   cleaning kept, when it excludes nothing (`ohne:200`, `ohne:;Putz`), or
+ *   when no part follows (`Beton ohne:#`).
  */
 export function nameNegations(name: string): Negated {
   const { text, parts, kept } = cleaning(name);
@@ -174,7 +177,7 @@ export function nameNegations(name: string): Negated {
         // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
         const c = read(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
         for (const t of c.excluded) excluded.add(t);
-        unclear ||= c.unclear;
+        unclear ||= c.unclear || c.dangling;
       }
     }
     if (COUNTS.test(parts[j])) next = j;
@@ -228,8 +231,7 @@ function trimEndWhile(text: string, drop: (ch: string) => boolean): string {
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
  * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+
- * digits, RGB triples like `140-100-70` (and the brackets they leave
- * empty), and the `Floor:...:id` wrapper.
+ * digits, RGB triples like `140-100-70`, and the `Floor:...:id` wrapper.
  */
 export function cleanMaterialName(name: string): string {
   return cleaning(name).text;
@@ -244,8 +246,6 @@ function cleaning(name: string): { text: string; parts: string[]; kept: number }
   q = q.replace(/_/g, ' ');
   q = q.replace(/\b\d{6,}\b/g, '');
   q = q.replace(/\b\d{1,3}-\d{1,3}-\d{1,3}\b/g, '');
-  // Brackets an id or colour was stripped from: `(1234567)`.
-  q = q.replace(/\(\s*\)|\[\s*\]/g, '');
   const parts = q.split(':');
   const kept = parts.length > 1 ? parts.findIndex((p) => {
     const folded = fold(p);

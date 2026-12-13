@@ -276,6 +276,13 @@ describe('matchMaterials', () => {
     }
     expect(negated('Beton ohne noch Putz; Holz').unclear).toBe(false);
     expect(negated('Beton ohne Putz und; Holz').unclear).toBe(true);
+    // A word after a range is still negated; empty brackets end a negation inside a part,
+    // bare-bracket parts are skipped, and a carry into a bare conjunction is unclear (/code-review on 08942cf6f6).
+    expect(nameNegations('Beton ohne Putz 10 und PU').unclear).toBe(true);
+    expect(nameNegations('Beton ohne Bewehrung (1234567) Kalksandstein')).toMatchObject({ swallowed: [], unclear: false });
+    expect(numbers(cleanMaterialName('Beton ohne Bewehrung (1234567) 200mm'))).toEqual([{ value: '200', mm: '200' }]);
+    expect(nameNegations('Kalksandstein ohne Putz:((1234567)):Beton').unclear).toBe(true);
+    for (const name of ['Beton ohne:und', 'Beton ohne:noch']) expect(nameNegations(name).unclear, name).toBe(true);
     expect(negated('Beton ohne Bewehrung 10 und 20').unclear).toBe(false);
     for (const name of ['Beton ohne:200:Putz', 'Kalksandstein ohne:200:Beton']) expect(nameNegations(name).unclear, name).toBe(true);
     expect(negated('Beton senza gli inerti')).toEqual({ excluded: ['inerti'], swallowed: [], unclear: false });

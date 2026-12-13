@@ -63,13 +63,14 @@ const RELATION: Record<NonNullable<IdsLightPartOf['relation']>, PartOfRelation> 
 
 /**
  * Quantities without a datatype: guessed from the name, as the IDS-Light editor does. A name
- * the guess does not know (a weight, a slope, a count) demands no type, where the editor said IFCREAL.
+ * the guess does not know (a weight, a slope) demands no type, where the editor said IFCREAL.
  */
 function guessQuantity(base: string): IdsLightDatatype | undefined {
   const b = base.toLowerCase();
-  if (['width', 'thickness', 'length', 'height', 'depth', 'perimeter', 'diameter', 'radius'].some((w) => b.includes(w))) return 'length';
   if (b.includes('area')) return 'area';
   if (b.includes('volume')) return 'volume';
+  if (['width', 'thickness', 'length', 'height', 'depth', 'perimeter', 'diameter', 'radius'].some((w) => b.includes(w))) return 'length';
+  if (b.includes('count')) return 'count';
   return undefined;
 }
 
@@ -120,7 +121,8 @@ function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, n
   const pset = r.name.slice(0, dot);
   const base = r.name.slice(dot + 1);
   const typed = r.datatype ?? typeByName(base, quantity);
-  const value = valueOf(r, typed, ref, notes);
+  // A quantity is a number even when its type is not guessed: its values compare as numbers.
+  const value = valueOf(r, typed ?? (quantity ? 'number' : undefined), ref, notes);
   // No datatype, no guess: any data type passes, rather than demanding a label.
   return requirementFacet({
     type: 'property',

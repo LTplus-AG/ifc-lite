@@ -29,8 +29,6 @@ const tooBig = (): Error => new Error(`the xlsx file unpacks to more than ${MAX_
 
 /** Deflated `data` inflated a slice at a time; throws once the output passes `budget` bytes. */
 function inflateBounded(Inflate: typeof import('fflate').Inflate, data: Uint8Array, budget: number): Uint8Array {
-  // A deflate stream is never empty: even no bytes take a final block.
-  if (data.length === 0) throw broken();
   const chunks: Uint8Array[] = [];
   let size = 0;
   const inflate = new Inflate((chunk) => {

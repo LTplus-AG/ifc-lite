@@ -43,8 +43,9 @@ function typeBase(dataType: string, gate: GateContext | undefined, versions: rea
 const IFC_TYPE_NAME = /^IFC[A-Z]+$/;
 
 /**
- * `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables: `{ name }`, or
- * no name for one neither knows (`elsewhere` when another schema has it). With the tables a word is checked too. `MEASURE` is added only where the tables know the result and the name is no type of its
+ * `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables: `{ name }`,
+ * or no name for one neither knows (`elsewhere` when another schema has it). With the tables, an IDS-Light word
+ * must also name a type of the given versions: `Time` under IFC2X3 is `{ elsewhere }`. `MEASURE` is added only where the tables know the result and the name is no type of its
  * own in any schema: `IfcLength` is `IFCLENGTHMEASURE`, but `IfcTime` (an IFC4 type) is never `IFCTIMEMEASURE`.
  * Without the tables the IDS measure map decides, approximately: `Label` is `IFCLABEL` and `free text` no type,
  * but any `Ifc…Measure` passes and types the map lacks do not.
@@ -148,9 +149,10 @@ function groupWritable(g: RequirementGroup, ref: string, notes: ImportNote[]): b
 }
 
 /** One requirement from rows of one cardinality; undefined, with a note, when its values cannot be written. */
-function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[], lead: Row[], cite: (r: Row) => string): ImportFacet | undefined {
+function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, versions: IFCVersion[], gate: GateContext | undefined, notes: ImportNote[], lead: Row[], cite: (r: Row) => string): ImportFacet | undefined {
   // `lead`: the rows in the order their data type, URI and instructions count (required rows first). A note
-  // about one of those cells cites its row (`cite`); a note about the values cites the part (`ref`).
+  // about one of those cells cites its row; a note about the values cites the part's first row.
+  const ref = cite(g.rows[0]);
   const firstRow = (f: SheetField): Row | undefined => lead.find((r) => r.cell(f) !== '');
   const first = (f: SheetField): string => firstRow(f)?.cell(f) ?? '';
   // The row of the data type kept, when one is written.
@@ -170,7 +172,8 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
       else if (!types.has(name)) types.set(name, { cell, row });
     }
     const [firstType, ...others] = [...types];
-    for (const [, t] of others) notes.push({ ref: cite(t.row), message: `data type "${t.cell}" differs from "${firstType[1].cell}"; the first is kept` });
+    // A prohibited property keeps no data type, as noted below: none is "kept".
+    if (optionality !== 'prohibited') for (const [, t] of others) notes.push({ ref: cite(t.row), message: `data type "${t.cell}" differs from "${firstType[1].cell}"; the first is kept` });
     typeRow = firstType?.[1].row;
     named = firstType?.[0];
     named ??= gate ? standardDataType(g.pset, g.name, gate, versions) : undefined;
@@ -367,7 +370,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       for (const [optionality, rows] of parts.filter(([, rows]) => rows.length > 0)) {
         asked++;
         // Cited at the part's first row, where its values start; the required rows lead its data type, URI and instructions.
-        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, at(rows[0].n), notes, rows === allowed ? lead : rows, (row) => at(row.n));
+        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, notes, rows === allowed ? lead : rows, (row) => at(row.n));
         if (r) requirements.push(r);
       }
     }

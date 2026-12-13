@@ -261,7 +261,7 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     assert.deepEqual(saved.grouping, { columnId: 'parent', columnIds: ['parent'], sumColumnIds: [] });
   });
 
-  it('keeps an ordinary material Name column and its grouping across layer rows on and off', () => {
+  it('keeps an ordinary material Name column and its grouping across layer rows on and off (#13351)', () => {
     const name = { id: 'mat-name', source: 'material' as const, propertyName: 'Name', label: 'Material name' };
     const definition: ListDefinition = {
       ...definitionWithNoMatch(), columns: [{ ...name }],
@@ -284,7 +284,7 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     assert.deepEqual(saved.grouping, { columnId: name.id, columnIds: [name.id], sumColumnIds: [] });
   });
 
-  it('counts layer rows as layers, not matched entities, for one wall with two layers', async () => {
+  it('counts layer rows as layers, not matched entities, for one wall with two layers (#13351)', async () => {
     const file = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
 DATA;
@@ -333,13 +333,14 @@ END-ISO-10303-21;`;
     assert.ok(container.textContent?.includes('Export workbook'));
   });
 
-  it('reruns saved lists into one workbook in click order without replacing the open result', async (test) => {
+  it('reruns saved lists into one workbook in click order without replacing the open result (#13351)', async (test) => {
     const blobs: Blob[] = [];
     const filenames: string[] = [];
     test.mock.method(URL, 'createObjectURL', (blob: Blob) => { blobs.push(blob); return 'blob:http://localhost/1'; });
     test.mock.method(HTMLAnchorElement.prototype, 'click', function (this: HTMLAnchorElement) { filenames.push(this.download); });
     seedStore(['Walls', 'Names'].map(name => ({
-      ...definitionWithNoMatch(), name, id: name, columns: [{ id: 'name', source: 'attribute', propertyName: 'Name' }],
+      ...definitionWithNoMatch(), name, id: name,
+      columns: [{ id: 'col', source: 'attribute', propertyName: name === 'Walls' ? 'Name' : 'GlobalId' }],
     })));
     const prior = {
       columns: definitionWithNoMatch().columns,
@@ -359,7 +360,8 @@ END-ISO-10303-21;`;
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(await blobs[0].arrayBuffer());
     assert.deepEqual(workbook.worksheets.map(ws => ws.name), ['Names', 'Walls']);
-    assert.equal(workbook.worksheets[0].getCell('A5').value, 'Wall A');
+    assert.equal(workbook.worksheets[0].getCell('A5').value, '1abcdefghijklmnopqrstu');
+    assert.equal(workbook.worksheets[1].getCell('A5').value, 'Wall A');
     assert.equal(useViewerStore.getState().listResult, prior);
     assert.equal(prior.rows[0].values[0], 'existing result');
   });

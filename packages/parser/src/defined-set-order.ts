@@ -3,17 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RelationshipType } from '@ifc-lite/data';
-import { getReference } from './attribute-helpers.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
+import { strictRef } from './current-type-relationships.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
-
-const strictRef = (value: unknown): number | null => {
-  const id = typeof value === 'number' ? value
-    : typeof value === 'string' && /^#\d+$/.test(value) ? getReference(value) : undefined;
-  return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
-};
 
 /**
  * True when `ownerId` has a live inverse `DefinesByProperties` target with no

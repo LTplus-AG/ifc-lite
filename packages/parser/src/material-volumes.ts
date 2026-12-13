@@ -179,7 +179,7 @@ function widthCollector(units: ProjectUnits | null) {
         const candidates = children.filter(q => q.type === QuantityType.Length && memberKey(q.name) === 'width');
         const measured = candidates.find(q => !missingMeasurements.has(q));
         const matches = widths.get(key) ?? [];
-        matches.push(candidates.length === 0 ? undefined : (measured ? siValue(measured, units) : undefined) ?? null);
+        matches.push(candidates.length === 0 ? undefined : (measured && siValue(measured, units)) ?? null);
         widths.set(key, matches);
     };
     return { widths, visit };

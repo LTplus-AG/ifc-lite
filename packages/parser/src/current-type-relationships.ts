@@ -65,6 +65,17 @@ const LOADING_ROW_LIMIT = 65_536;
 
 export class CurrentQuantityRefusal extends Error {}
 
+/**
+ * A STEP reference as a positive safe integer, or null. Only schema reference lists
+ * admit public StoreEditor '#id' tokens; partial tokens are rejected before the
+ * shared reference decoder is called.
+ */
+export function strictRef(value: unknown): number | null {
+    const id = typeof value === 'number' ? value
+        : typeof value === 'string' && /^#\d+$/.test(value) ? getReference(value) : undefined;
+    return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required = false, onInvalid?: () => void): number[] {
     if (value === null || (Array.isArray(value) && value.length === 0)) {
         if (required) throw new CurrentQuantityRefusal('Native required quantity references are unreadable');
@@ -74,11 +85,8 @@ export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required =
     if (!Array.isArray(value)) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
     const ids: number[] = [];
     for (const valueId of value) {
-        // Only schema reference lists admit public StoreEditor '#id' tokens.
-        // Reject partial tokens before the shared reference decoder is called.
-        const id = typeof valueId === 'number' ? valueId
-            : typeof valueId === 'string' && /^#\d+$/.test(valueId) ? getReference(valueId) : undefined;
-        if (id === undefined || !Number.isSafeInteger(id) || id <= 0) {
+        const id = strictRef(valueId);
+        if (id === null) {
             if (!onInvalid) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
             onInvalid();
             continue;

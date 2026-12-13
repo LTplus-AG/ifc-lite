@@ -13,6 +13,7 @@ import {
     OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
 import { quantitySetInventoryDiffers, readCurrentTypeQuantitiesVisiting } from '../src/current-type-quantities.js';
+import { readRelation, resolveCurrentTypeRelationships } from '../src/current-type-relationships.js';
 import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
 import type { MetadataReadView } from '../src/effective-metadata-record.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
@@ -2460,6 +2461,64 @@ ${complexLine}
             getTypeMutations: () => new Map([[999, { newType: 'IfcPropertySet' }]]),
         };
         expect(quantitySetInventoryDiffers(store, [10], fallbackView, [32, 999])).toBe(true);
+    });
+
+    // #13363 code review round 11 finding 3: appendUnreadableDefinitions treats missing-ref targets conservatively like quantitySetInventoryDiffers.
+    it('#13363 code review round 11 finding 3 preserves unreadable missing-ref targets in appendUnreadableDefinitions', async () => {
+        const occStore = await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),(#32,#999));`, '#3,#4', 'IFC4X3');
+
+        for (const nextType of ['IfcElementQuantity', 'IfcPropertySet', null] as const) {
+            const view = new MutablePropertyView(null, 'm');
+            if (nextType) view.setEntityType(999, nextType, null, 'IfcPropertySet');
+            expect(readRelation(occStore, 75, view)?.targets).toEqual([32, 999]);
+            expect(quantitySetInventoryDiffers(occStore, [10], view, [32])).toBe(true);
+            expect(extractMaterialVolumes(occStore, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: false,
+            });
+        }
+
+        const typeStore = await parse(`#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#75=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),(#32,#999));`, '#3,#4', 'IFC4X3');
+        const typeView = new MutablePropertyView(null, 'm');
+        typeView.setEntityType(999, 'IfcElementQuantity', null, 'IfcPropertySet');
+        expect(readRelation(typeStore, 75, typeView)?.targets).toEqual([32, 999]);
+        expect(resolveCurrentTypeRelationships(typeStore, typeView).definitionsOf(30)).toEqual([32, 999]);
+        expect(readCurrentTypeQuantities(typeStore, 10, typeView)).toMatchObject({
+            status: 'unavailable',
+            value: null,
+        });
+        expect(extractMaterialVolumes(typeStore, 10, typeView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
+
+        const editStore = await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#32);`);
+        const editView = new MutablePropertyView(null, 'm');
+        editView.setPositionalAttribute(75, 5, [32, 999]);
+        editView.setEntityType(999, 'IfcElementQuantity', null, 'IfcPropertySet');
+        expect(readRelation(editStore, 75, editView)?.targets).toEqual([32, 999]);
+        expect(quantitySetInventoryDiffers(editStore, [10], editView, [32])).toBe(true);
+
+        const strayStore = await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),(#32,1500));`, '#3,#4', 'IFC4X3');
+        const strayView = new MutablePropertyView(null, 'm');
+        expect(readRelation(strayStore, 75, strayView)?.targets).toEqual([32]);
+        expect(quantitySetInventoryDiffers(strayStore, [10], strayView, [32])).toBe(false);
     });
 
     // #13363 code review round 8 finding 4: decode errors on retryTypeRows are caught and treated conservatively as dangling.

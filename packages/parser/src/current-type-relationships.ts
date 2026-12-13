@@ -38,10 +38,11 @@
 import { directCurrentTypeRelationships } from './direct-type-relationships.js';
 import { binarySearchU32, iterateEffectiveEntities, RelationshipType, type RelationshipEdges } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getReference } from './attribute-helpers.js';
-import { effectiveMetadataRecord, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, entityTypeMutation, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionsInModel } from './property-definition-members.js';
-import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
+import { propertyDefinitionRefsOfValue, readSourcePropertyDefinitionValue } from './property-definition-refs.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 
 /**
@@ -100,8 +101,17 @@ export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required =
 /** One relationship as this reader needs it: null when it holds nothing usable. */
 export type RelationRead = { byType: boolean; members: number[]; targets: number[] } | null;
 
+function hasTargetOverride(store: IfcDataStore, relId: number, view: MetadataReadView): boolean {
+    const created = view.readNewEntity ? view.readNewEntity(relId) : view.getNewEntity(relId);
+    if (created || !getEntityRefFromStore(store, relId)) return true;
+    if (entityTypeMutation(view, relId) !== undefined) return true;
+    if (view.getPositionalMutationsForEntity(relId)?.has(5)) return true;
+    return view.getAttributeMutationsForEntity(relId).some(edit => edit.name === 'RelatingPropertyDefinition');
+}
+
 function appendUnreadableDefinitions(
     store: IfcDataStore,
+    relId: number,
     target: unknown,
     view: MetadataReadView,
     targets: number[],
@@ -109,10 +119,27 @@ function appendUnreadableDefinitions(
     if (!Array.isArray(target)) return targets;
     const seen = new Set(targets);
     const merged = [...targets];
+    let sourceRefs: Set<number> | null | undefined;
+    const isSourceRef = (id: number): boolean => {
+        if (sourceRefs === undefined) {
+            if (!store.source?.length || hasTargetOverride(store, relId, view)) {
+                sourceRefs = null;
+            } else {
+                const ref = getEntityRefFromStore(store, relId);
+                const parsed = ref ? readSourcePropertyDefinitionValue(store.source, ref) : null;
+                sourceRefs = parsed ? new Set(parsed.ids) : null;
+            }
+        }
+        return sourceRefs === null || sourceRefs.has(id);
+    };
     for (const id of propertyDefinitionRefsOfValue(target, strictRef)) {
         if (seen.has(id) || view.isDeleted(id)) continue;
         const type = retypedSourceType(store, id, view);
-        if (!type || type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
+        if (type) {
+            if (type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
+        } else if (!isSourceRef(id)) {
+            continue;
+        }
         if (!effectiveMetadataRecord(store, id, view)) {
             seen.add(id);
             merged.push(id);
@@ -130,7 +157,7 @@ export function readRelation(store: IfcDataStore, expressId: number, view: Metad
     // RelatingPropertyDefinition may be a set of definitions (#7681); a type is always one.
     const targets = byType
         ? (typeof target === 'number' && Number.isSafeInteger(target) && target > 0 ? [target] : [])
-        : appendUnreadableDefinitions(store, target, view, propertyDefinitionsInModel(store, target, view));
+        : appendUnreadableDefinitions(store, expressId, target, view, propertyDefinitionsInModel(store, target, view));
     // A non-empty set none of whose members is a property definition holds
     // no definition for this reader to use; it is not an unreadable record.
     if (targets.length === 0 && !byType && Array.isArray(target) && target.length > 0) return null;

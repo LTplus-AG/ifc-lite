@@ -41,7 +41,7 @@ function sourceFreeMetadataType(store: IfcDataStore, expressId: number): string 
     : getEntityRefFromStore(store, expressId)?.type ?? tableType;
 }
 
-function entityTypeMutation(view: MetadataReadView, expressId: number): string | undefined {
+export function entityTypeMutation(view: MetadataReadView, expressId: number): string | undefined {
   return view.getEntityTypeMutation
     ? view.getEntityTypeMutation(expressId)?.newType
     : view.getTypeMutations?.().get(expressId)?.newType;

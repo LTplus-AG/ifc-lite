@@ -38,7 +38,7 @@ const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${fr
 const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 const KEYWORDS = 'ohne|without|senza|kein|keine|keinen';
 /** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} calls it unclear. */
-const FRENCH = String.raw`sans|ni(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
+const FRENCH = String.raw`sans|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'g');
 /**
  * Splits a negation into items, keeping the separator: a repeated negation
@@ -47,7 +47,7 @@ const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])$
  */
 const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${KEYWORDS}|sans|ni|nor|noch|und|oder|and|or|et|ou)(?![a-z])`);
 const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|nor|noch)$`);
-const sureBreak = (sep: string, french: boolean) => (sep === 'ni' ? french : SURE_BREAK.test(sep));
+const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 'sans' : SURE_BREAK.test(sep));
 
 /**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
@@ -82,7 +82,6 @@ export function negated(name: string): Negated {
   for (const [span] of fold(name).matchAll(NEGATION)) {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = span.split(ITEM_BREAK);
-    const french = parts[1] === 'sans' || parts[1] === 'ni';
     // `Isolation ni EPS ni XPS` or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: exclude, but never assign.
     if (parts[1] === 'ni') unclear = true;
     for (let i = 1; i < parts.length; i += 2) {
@@ -93,7 +92,7 @@ export function negated(name: string): Negated {
         continue;
       }
       swallowed.push(...rest);
-      if (rest.length > 0 || !sureBreak(parts[i], french)) unclear = true;
+      if (rest.length > 0 || !sureBreak(parts[i], parts[1])) unclear = true;
       for (const t of [head, ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
     }
   }

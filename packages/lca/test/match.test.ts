@@ -98,7 +98,7 @@ describe('lexicalMatch', () => {
 
   it('cleans and matches a long authored name in linear time (Astra round 2 on #13361)', () => {
     const n = 40_000;
-    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`]) {
+    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`, 'nix '.repeat(n / 4)]) {
       const started = performance.now();
       lexicalMatch({ name }, ds);
       expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
@@ -236,8 +236,9 @@ describe('matchMaterials', () => {
       expect(r.listed, name).not.toContain(EPS);
       expect(r.listed, name).not.toContain('10.004');
     }
-    expect(negated('Stahlblech Ni verzinkt Ni-beschichtet').unclear).toBe(true);
-    expect(negated('Stahlblech, Ni verzinkt Ni-beschichtet').unclear).toBe(true);
+    for (const name of ['Stahlblech Ni verzinkt Ni-beschichtet', 'Stahlblech, Ni verzinkt Ni-beschichtet']) {
+      expect(negated(name).unclear, name).toBe(true);
+    }
     // A negated word too short to exclude (`PU`) still blocks auto-assignment.
     expect(negated('Daemmung ohne PU').unclear).toBe(true);
     expect((await matched('Polystyrol ohne PU')).code).toBeUndefined();

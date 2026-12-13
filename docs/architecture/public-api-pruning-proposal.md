@@ -6,9 +6,9 @@ Charter: #13377 (Part 5/10). Baseline `scripts/api-surface.json` at `12131f40af`
 
 All counts below are unique (package, name) pairs; a name exported under several subpaths of one package counts once. The 7905 hand-written pairs in the snapshot were checked three ways:
 
-1. **Consumers by specifier.** Any tracked file outside the owning package that mentions the module specifier (`@ifc-lite/<pkg>` or the exact subpath key) and names the symbol. A name exported under several subpaths of one package counts as one symbol.
-2. **Mentions by name.** Any tracked file outside the owning package (code, tests, docs, Rust, generated `.d.ts`, scripts) that names the symbol at all. This catches relative-path imports, `dist/` imports, Vite aliases and names that code generators emit by string.
-3. **Internal use.** Occurrences inside the owning package outside tests, with comments removed and excluding the declaration and `export { ... }` lists. A type that appears in the signature of a kept export is an internal use, and so is `export { foo as bar }`, which keeps `foo` alive under another name. Comments are stripped by a tokenizer that leaves string literals intact, and no tracked file is skipped for its size.
+1. **Consumers by specifier.** Any scanned file outside the owning package that mentions the module specifier (`@ifc-lite/<pkg>` or the exact subpath key) and names the symbol. A name exported under several subpaths of one package counts as one symbol.
+2. **Mentions by name.** Any scanned file outside the owning package (code, tests, docs, Rust, generated `.d.ts`, scripts) that names the symbol at all. This catches relative-path imports, `dist/` imports, Vite aliases and names that code generators emit by string.
+3. **Internal use.** Occurrences inside the owning package outside tests, with comments removed and excluding the declaration and `export { ... }` lists. A type that appears in the signature of a kept export is an internal use, and so is `export { foo as bar }`, which keeps `foo` alive under another name. Comments are stripped by a tokenizer that leaves string literals intact, and no file is skipped for its size. Statements that share a line are scanned one at a time, so `export const foo = 1; export const bar = foo;` counts the initialiser of `bar` as a use of `foo`; the split is a heuristic that errs towards counting a use.
 
 | Tier | Definition | Proposed action |
 |---|---|---|
@@ -47,7 +47,7 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/clash` | 3.2.4 | major | 160 | 1 | 0 | 16 | 0 | 37 | 8 | 0 |
 | `@ifc-lite/geometry` | 10.1.0 | major | 225 | 3 | 2 | 10 | 1 | 31 | 15 | 1 |
 | `@ifc-lite/flow` | 0.9.1 | minor | 135 | 2 | 0 | 9 | 3 | 21 | 3 | 1 |
-| `@ifc-lite/ifcx` | 4.8.1 | major | 115 | 2 | 0 | 12 | 0 | 18 | 9 | 0 |
+| `@ifc-lite/ifcx` | 4.8.1 | major | 115 | 3 | 0 | 11 | 0 | 18 | 9 | 0 |
 | `@ifc-lite/parser` | 11.4.3 | major | 1358 | 4 | 0 | 6 | 2 | 44 | 532 | 21 |
 | `@ifc-lite/pointcloud` | 0.16.0 | minor | 102 | 1 | 0 | 11 | 0 | 22 | 5 | 8 |
 | `@ifc-lite/a2ui` | 0.3.0 | minor | 77 | 2 | 0 | 8 | 0 | 8 | 3 | 0 |
@@ -93,9 +93,9 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/source-buildagil` | 0.2.2 | minor | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/spatial` | 1.16.2 | major | 11 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/wasm-lifecycle` | 0.3.0 | minor | 21 | 0 | 0 | 0 | 0 | 7 | 1 | 0 |
-| **All listed packages** | | | 7797 | 110 | 37 | 443 | 59 | 1603 | 1059 | 152 |
+| **All listed packages** | | | 7797 | 111 | 37 | 442 | 59 | 1603 | 1059 | 152 |
 
-Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 147 A + 2105 B + 1064 C + 152 M + 4437 used.
+Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 148 A + 2104 B + 1064 C + 152 M + 4437 used.
 
 Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for example `aggregateFrameTimings` in `@ifc-lite/renderer` is the only caller of `computeDurationStats`, `frameTotalMs` and `isNegativeDelta`); re-run the scan on the PR head and fold such helpers into the same PR.
 
@@ -469,13 +469,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 ### `@ifc-lite/ifcx` 4.8.1
 
-**Tier A: delete (2)**
+**Tier A: delete (3)**
 
-- `@ifc-lite/ifcx`: `getDescendants` (function, own tests), `walkComposedFrames` (function, own tests)
+- `@ifc-lite/ifcx`: `BUILDING_ELEMENT_TYPES` (const), `getDescendants` (function, own tests), `walkComposedFrames` (function, own tests)
 
-**Tier B: de-export functions and constants (12)**
+**Tier B: de-export functions and constants (11)**
 
-- `@ifc-lite/ifcx`: `BUILDING_ELEMENT_TYPES`, `PROVENANCE_VERSION`, `applyTombstones`, `buildReachableAttributeIndex`, `collectIncomingEdgeNames`, `findRoots`, `findTraversalRoots`, `findTraversalSeeds`, `getFrameLineage`, `getNodeLineage`, `isQuantityProperty`, `isTombstoned`
+- `@ifc-lite/ifcx`: `PROVENANCE_VERSION`, `applyTombstones`, `buildReachableAttributeIndex`, `collectIncomingEdgeNames`, `findRoots`, `findTraversalRoots`, `findTraversalSeeds`, `getFrameLineage`, `getNodeLineage`, `isQuantityProperty`, `isTombstoned`
 
 ### `@ifc-lite/parser` 11.4.3
 
@@ -582,7 +582,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 ## Reproducing the scan
 
-The script reads every tracked file whose extension is in its `CODE` or `DOC` lists (TypeScript, JavaScript, Rust, Python, shell, CSS, shaders, HTML, JSON, YAML, TOML, Markdown and text; binary and model files such as `.ifc` are not read) and `scripts/api-surface.json`, and writes one JSON row per symbol and subpath key (`specConsumers`, `elsewhereCount`, `ownUse`, `alias`, `ownDoc`, `ownTest`). Tiers are derived from those rows as defined above, grouping a package's subpath keys by name. Run it from the repository root; it takes about ten minutes.
+The script reads every tracked file whose extension is in its `CODE` or `DOC` tuples (see the script below for the exact lists; model, image and binary files such as `.ifc`, `.png` and `.wasm` are not read), except the paths its `SKIP` pattern excludes (changelogs, lockfiles, the API snapshots, changesets, licence files and this document), and reads `scripts/api-surface.json`, and writes one JSON row per symbol and subpath key (`specConsumers`, `elsewhereCount`, `ownUse`, `alias`, `ownDoc`, `ownTest`). Tiers are derived from those rows as defined above, grouping a package's subpath keys by name. Run it from the repository root; it takes about ten minutes.
 
 <details><summary>api_usage.py</summary>
 
@@ -639,7 +639,7 @@ DECL = r'^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:abstrac
 # it can be, so `"/*"` or `"//"` in a string does not swallow the code after it. A comment is
 # removed, keeping its newlines so line structure survives.
 _TOKEN = re.compile(
-    r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|/\*.*?\*/|(?<!\S)//[^\n]*""",
+    r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|/\*.*?\*/|(?<![^\s;),}])//[^\n]*""",
     re.S)
 _stripped = {}
 
@@ -654,13 +654,22 @@ def source_of_alias(name):
     """`export { name as other }`: the export keeps `name` alive under another name."""
     return re.compile(r'(?<![A-Za-z0-9_$])%s\s+as\s+(?!%s\b)[A-Za-z_$]' % (re.escape(name), re.escape(name)))
 
+# Statements that share a line (`export const foo = 1; export const bar = foo;`, or `}; export const x = foo;`
+# after an export list) are scanned one at a time, so a use that follows a declaration or an export list on the
+# same line is still seen. The split is a heuristic: it breaks after `;` or `}` before a statement keyword.
+_SPLIT = re.compile(r'(?<=[;}])[ \t]+(?=(?:export|const|let|var|function|class|interface|type|enum|async|declare|import)\b)')
+
+def statements(text):
+    for line in text.split('\n'):
+        yield from _SPLIT.split(line)
+
 def uses_in(text, name):
     """Occurrences of `name` in code (comments removed) that are neither its declaration nor part of an export list."""
     text = strip_comments(text)
     uses = 0
     alias = False
     in_export = False
-    for line in text.split('\n'):
+    for line in statements(text):
         has = re.search(r'(?<![A-Za-z0-9_$])%s(?![A-Za-z0-9_$])' % re.escape(name), line)
         if re.match(r'^\s*export\s+(type\s+)?(\{|\*)', line):
             in_export = '{' in line and '}' not in line
@@ -684,12 +693,7 @@ def uses_in(text, name):
             continue
         if not has:
             continue
-        decl = re.match(DECL % re.escape(name), line)
-        if decl:
-            # Another statement on the same line (`export const foo = 1; export const bar = foo;`)
-            # can still use the name after its declaration.
-            if re.search(r'(?<![A-Za-z0-9_$])%s(?![A-Za-z0-9_$])' % re.escape(name), line[decl.end():]):
-                uses += 1
+        if re.match(DECL % re.escape(name), line):
             continue
         uses += 1
     return uses, alias

@@ -1009,8 +1009,10 @@ ${quantities('#22')}`);
 #23=IFCQUANTITYVOLUME('NetVolume',$,#6,8000000000.,$);
 #24=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#10),#20);
 #25=IFCRELDEFINESBYPROPERTIES('b',$,$,$,(#10),#21);`);
-        expect(extractMaterialVolumes(store, 10, viewWithQuantities(store)))
-            .toMatchObject({ elementVolume: 12, complete: true });
+        const view = viewWithQuantities(store);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 12, complete: true });
+        view.setPositionalAttribute(22, 3, null);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
     });
 
     it('V7 finds the native unit in a later same-name set without GlobalIds', async () => {
@@ -1034,8 +1036,10 @@ ${quantities('#22')}`);
 #23=IFCQUANTITYVOLUME('NetVolume',$,#6,8000000000.,$);
 #24=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#10),#20);
 #25=IFCRELDEFINESBYPROPERTIES('b',$,$,$,(#10),#21);`);
-        const result = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
-        expect(result).toMatchObject({ elementVolume: 12, complete: true });
+        const view = viewWithQuantities(store);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 12, complete: true });
+        view.setPositionalAttribute(22, 3, null);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
     });
 
     it('CR1 ignores oversized children of a deleted occurrence set', async () => {

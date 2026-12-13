@@ -1127,3 +1127,13 @@ test('resyncStatement ignores fake heads inside later string literals while stil
   assert.ok(!stripped.includes('#9999=IFCWALL'), 'dropped task leaves no fake #9999 behind');
   assert.ok(stripped.includes('#12=IFCWALL'), 'following wall survives');
 });
+
+test('stripping a schedule task with a stray apostrophe and a later literal holding `; #3=done` drops #5 (#13370 code review round 3 finding 1)', () => {
+  const source = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#5=IFCTASK('g',#10,'Owner's task','see; #3=done',$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
+  );
+  const stripped = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!stripped.includes('#5=IFCTASK'), 'task #5 must be stripped so no duplicate IfcTask remains');
+  assert.ok(stripped.includes('#12=IFCWALL'), 'following wall must survive');
+});

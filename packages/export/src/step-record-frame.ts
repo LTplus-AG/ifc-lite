@@ -71,10 +71,46 @@ function recordEq(text: string, from = 0): number {
   return eq !== -1 && text[eq] === '=' ? eq : -1;
 }
 
-/** Whether `body` contains `;` + trivia + `#digits` + trivia + `=`, indicating another record. */
-function hasEmbeddedRecordBoundary(body: string): boolean {
-  for (let i = body.indexOf(';'); i !== -1; i = body.indexOf(';', i + 1)) {
-    if (recordEq(body, i + 1) !== -1) return true;
+/** Whether `text[start..close]` contains `;` + trivia + `#digits` + trivia + `=` outside cleanly paired literals and comments. */
+function hasEmbeddedRecordBoundary(text: string, start: number, close: number): boolean {
+  let i = start;
+  let afterDelim = true;
+  let noCommentCloser = false;
+  while (i < close) {
+    const c = text.charCodeAt(i);
+    if (isStepSpaceCode(c)) {
+      i++;
+    } else if (c === 0x2f /* / */ && i + 1 < close && text.charCodeAt(i + 1) === 0x2a /* * */) {
+      if (!noCommentCloser) {
+        const end = text.indexOf('*/', i + 2);
+        if (end !== -1 && end + 2 <= close) {
+          i = end + 2;
+          continue;
+        }
+        noCommentCloser = true;
+      }
+      afterDelim = false;
+      i++;
+    } else if (c === 0x27 /* ' */ && afterDelim) {
+      const end = stepStringLiteralEnd(text, i);
+      if (end >= 0 && end <= close && literalClosedCleanly(text, end) === 1) {
+        i = end;
+        let wrap = end;
+        while (wrap < close && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
+        afterDelim = wrap > end && wrap < close && text.charCodeAt(wrap) === 0x27;
+        continue;
+      }
+      afterDelim = false;
+      i++;
+    } else if (c === 0x3b /* ; */) {
+      const eq = recordEq(text, i + 1);
+      if (eq !== -1 && eq < close) return true;
+      afterDelim = false;
+      i++;
+    } else {
+      afterDelim = c === 0x2c /* , */ || c === 0x28 /* ( */;
+      i++;
+    }
   }
   return false;
 }
@@ -181,7 +217,7 @@ function frameBack(text: string, head: StepRecordHead, opener: Opener, allowMiss
   if (close <= head.open || text[close] !== ')') return null;
   const verified = skipStepTrivia(text, close + 1) === semi
     && (semi === text.length || skipStepTrivia(text, semi + 1) === text.length);
-  if (!verified || hasEmbeddedRecordBoundary(text.slice(head.open + 1, close))) return null;
+  if (!verified || hasEmbeddedRecordBoundary(text, head.open + 1, close)) return null;
   return { head, close, semi };
 }
 

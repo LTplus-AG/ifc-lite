@@ -74,6 +74,26 @@
   {
    "text": "#1=IFCFOO('*/ /*') /* c */;",
    "args": "'*/ /*'"
+  },
+  {
+   "text": "#5=IFCWALL('it's','a; #3=b');",
+   "args": "'it's','a; #3=b'"
+  },
+  {
+   "text": "#5=IFCTASK('g',#10,'Owner's task','see; #3=done',$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+   "args": "'g',#10,'Owner's task','see; #3=done',$,$,$,$,$,.F.,$,$,.CONSTRUCTION."
+  },
+  {
+   "text": "#5=IFCWALL('a; #3=b','it's');",
+   "args": "'a; #3=b','it's'"
+  },
+  {
+   "text": "#5=IFCWALL('it's',/* ; #3=b */ $);",
+   "args": "'it's',/* ; #3=b */ $"
+  },
+  {
+   "text": "#5=IFCWALL('it's',/* c */'a; #3=b');",
+   "args": "'it's',/* c */'a; #3=b'"
   }
  ],
  "refused": [
@@ -91,7 +111,8 @@
   "#1=IFCWALL('a');#2=IFCWALL('b');",
   "#1=IFCWALL('a' /* unterminated ) ;",
   "#1=IFCWALL('it's');#2=IFCWALL(1);",
-  "#1=IFCWALL('it's'); /* c */ #2 /* d */ = IFCWALL(1);"
+  "#1=IFCWALL('it's'); /* c */ #2 /* d */ = IFCWALL(1);",
+  "#1=IFCWALL('it's');#2=IFCWALL('a');"
  ],
  "unframed": [
   "#2=(IFCA('x')IFCB(1));",

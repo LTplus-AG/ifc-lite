@@ -22,7 +22,7 @@
 //! A forward scan finds the frame; a malformed string falls back to a backward
 //! anchor (see [`backward_frame`]).
 
-use ifc_lite_core::parser::{is_step_space, skip_step_trivia};
+use ifc_lite_core::parser::{is_step_space, skip_step_comment, skip_step_trivia};
 use ifc_lite_core::step_encoding::step_string_literal_end;
 
 /// `#id=TYPE(`: everything a record's head says, as byte offsets.
@@ -82,10 +82,50 @@ fn record_eq_from(b: &[u8], from: usize) -> Option<usize> {
     (b.get(eq) == Some(&b'=')).then_some(eq)
 }
 
-fn has_embedded_record_boundary(body: &[u8]) -> bool {
-    body.iter()
-        .enumerate()
-        .any(|(i, &c)| c == b';' && record_eq_from(body, i + 1).is_some())
+fn has_embedded_record_boundary(b: &[u8], start: usize, close: usize) -> bool {
+    let mut i = start;
+    let mut after_delim = true;
+    let mut no_comment_closer = false;
+    while i < close {
+        let c = b[i];
+        if is_step_space(c) {
+            i += 1;
+        } else if c == b'/' && i + 1 < close && b[i + 1] == b'*' {
+            if !no_comment_closer {
+                if let Some(end) = skip_step_comment(&b[..close], i) {
+                    i = end;
+                    continue;
+                }
+                no_comment_closer = true;
+            }
+            after_delim = false;
+            i += 1;
+        } else if c == b'\'' && after_delim {
+            if let Some(end) = step_string_literal_end(b, i) {
+                if end <= close && literal_closed_cleanly(b, end) == Some(true) {
+                    i = end;
+                    let mut wrap = end;
+                    while wrap < close && matches!(b[wrap], b'\n' | b'\r') {
+                        wrap += 1;
+                    }
+                    after_delim = wrap > end && wrap < close && b[wrap] == b'\'';
+                    continue;
+                }
+            }
+            after_delim = false;
+            i += 1;
+        } else if c == b';' {
+            if record_eq_from(b, i + 1).is_some_and(|eq| eq < close) {
+                return true;
+            }
+            after_delim = false;
+            i += 1;
+        } else {
+            after_delim = matches!(c, b',' | b'(');
+            i += 1;
+        }
+    }
+    false
 }
 
 /// `#digits TRIVIA =`: the line declares an entity instance, whatever follows
@@ -183,7 +223,7 @@ fn frame_with(b: &[u8], head: RecordHead, opener: Opener) -> Option<RecordFrame>
         return None;
     }
     let verified = skip_step_trivia(b, close + 1) == Some(semi) && skip_step_trivia(b, semi + 1) == Some(b.len());
-    if !verified || has_embedded_record_boundary(&b[head.open + 1..close]) {
+    if !verified || has_embedded_record_boundary(b, head.open + 1, close) {
         return None;
     }
     Some(RecordFrame { head, close, semi })

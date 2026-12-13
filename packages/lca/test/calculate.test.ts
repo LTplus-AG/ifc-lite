@@ -14,6 +14,16 @@ const glazing = material(ds, '05.001'); // m2, no mass basis
 const bitumen = material(ds, '09.003'); // kg, 4.2 kg/m2
 const timber = material(ds, '07.003'); // kg, 470 kg/m3
 
+/** A copy of `m`'s impacts scaled by `k`, or every indicator set to `phases`. */
+function scaledImpacts(m: typeof concrete, k: number, phases?: Factors): Record<IndicatorKey, Factors> {
+  const out = {} as Record<IndicatorKey, Factors>;
+  for (const key of INDICATOR_KEYS) {
+    const f = m.impacts[key];
+    out[key] = phases ?? { total: f.total * k, production: f.production * k, disposal: f.disposal * k };
+  }
+  return out;
+}
+
 describe('toDeclaredUnit', () => {
   it('uses a quantity already in the declared unit', () => {
     expect(toDeclaredUnit({ m2: 12, m3: 1 }, glazing)).toBe(12);
@@ -32,6 +42,14 @@ describe('toDeclaredUnit', () => {
     expect(toDeclaredUnit({ m3: 1 }, brick)).toBe('mass-range');
     expect(toDeclaredUnit({ m3: 1 }, brick, { massRange: 'mean' })).toBe(1250);
     expect(toDeclaredUnit({ m3: 1 }, brick, { massRange: 'min' })).toBe(1100);
+  });
+  it('reads a range midpoint and a forward overflow without losing the quantity (Astra round 2 on #13361)', () => {
+    if (!brick.massPer || 'value' in brick.massPer) throw new Error('fixture brick has a mass range');
+    const dense = { ...brick, unit: 'm3' as const, massPer: { ...brick.massPer, min: 1e308, max: 1.5e308 } };
+    expect(toDeclaredUnit({ kg: 1e308 }, dense, { massRange: 'mean' })).toBeCloseTo(0.8);
+    expect(toDeclaredUnit({ m3: 1e308 }, concrete)).toBe('overflow');
+    const r = calculate([{ elementId: 1, materialName: 'Beton', quantities: { m3: 1e308 } }], ds, new Map([['Beton', { code: concrete.code }]]));
+    expect(r.rows[0].issue).toBe('overflow');
   });
   it('never invents a thickness to turn volume into area', () => {
     expect(toDeclaredUnit({ m3: 1 }, glazing)).toBe('unit-mismatch');
@@ -132,7 +150,8 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
     gwp: [696.5, 557.2, 139.3], ubp21: [1_044_750, 731_325, 313_425], pe: [2786, 2507.4, 278.6], peRenewable: [278.6, 250.74, 27.86], peNonRenewable: [2507.4, 2256.66, 250.74],
   };
   const expectImpacts = (actual: Readonly<Record<IndicatorKey, Factors>>, expected: Expected) => {
-    for (const key of INDICATOR_KEYS) {
+    expect(Object.keys(actual).sort()).toEqual(Object.keys(expected).sort());
+    for (const key of Object.keys(expected) as IndicatorKey[]) {
       const [total, production, disposal] = expected[key];
       expect(actual[key].total, `${key} total`).toBeCloseTo(total, 6);
       expect(actual[key].production, `${key} production`).toBeCloseTo(production, 6);
@@ -169,6 +188,14 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
     expect(result.rows[4]).toMatchObject({ issue: 'no-quantity', quantity: null, impacts: null });
   });
 
+  it('lists the five KBOB indicators and multiplies the published total, not the phase sum (Astra round 2 on #13361)', () => {
+    expect(INDICATOR_KEYS).toEqual(['gwp', 'ubp21', 'pe', 'peRenewable', 'peNonRenewable']);
+    // Published totals are rounded on their own, so they need not equal production + disposal.
+    const rounded = { ...concrete, code: '01.904', impacts: scaledImpacts(concrete, 1, { total: 1, production: 0.5, disposal: 0.2 }) };
+    const r = calculate([{ elementId: 1, materialName: 'Beton', quantities: { kg: 10 } }], { ...ds, materials: [...ds.materials, rounded] }, new Map([['Beton', { code: rounded.code }]]));
+    for (const key of INDICATOR_KEYS) expect(r.totals[key]).toEqual({ total: 10, production: 5, disposal: 2 });
+  });
+
   it('reports an overflowing product or running sum instead of totalling Infinity', () => {
     const huge = (elementId: number, kg: number): MaterialQuantity => ({ elementId, materialName: 'Beton', quantities: { kg } });
     const betonOnly = new Map([['Beton', { code: concrete.code }]]);
@@ -182,6 +209,39 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
     const running = calculate([huge(1, 1e306), huge(2, 1e306)], ds, betonOnly);
     expect(running.rows.map((r) => r.issue)).toEqual([undefined, 'overflow']);
     expect(Number.isFinite(running.totals.ubp21.total)).toBe(true);
+  });
+
+  describe('each overflow guard on its own (Astra round 2 on #13361)', () => {
+    const near = 0.6 * Number.MAX_VALUE;
+    const kgFor = (m: typeof concrete, impact: number) => impact / Math.max(...INDICATOR_KEYS.map((k) => Math.abs(m.impacts[k].total)));
+    const run = (materials: (typeof concrete)[], shares: Array<[name: string, code: string, kg: number]>) =>
+      calculate(
+        shares.map(([materialName, , kg], i) => ({ elementId: i + 1, materialName, quantities: { kg } })),
+        { ...ds, materials: [...ds.materials, ...materials] },
+        new Map(shares.map(([name, code]) => [name, { code }])),
+      );
+    const finite = (f: Readonly<Record<IndicatorKey, Factors>>) => INDICATOR_KEYS.every((k) => Object.values(f[k]).every(Number.isFinite));
+
+    it('the grand total: two materials, each finite, overflow together', () => {
+      const r = run([], [['Beton', concrete.code, kgFor(concrete, near)], ['Holz', timber.code, kgFor(timber, near)]]);
+      expect(r.rows.map((row) => row.issue)).toEqual([undefined, 'overflow']);
+      expect(finite(r.totals)).toBe(true);
+    });
+
+    it('a material total: a negative material keeps the grand total finite', () => {
+      const credit = { ...concrete, code: '01.905', impacts: scaledImpacts(concrete, -1) };
+      const kg = kgFor(concrete, near);
+      const r = run([credit], [['Gutschrift', credit.code, kg], ['Beton', concrete.code, kg], ['Beton', concrete.code, kg]]);
+      expect(r.rows.map((row) => row.issue)).toEqual([undefined, undefined, 'overflow']);
+      expect(r.byMaterial.every((m) => finite(m.impacts))).toBe(true);
+    });
+
+    it('a material quantity: tiny factors keep the impacts finite', () => {
+      const tiny = { ...concrete, code: '01.906', impacts: scaledImpacts(concrete, 1e-10) };
+      const r = run([tiny], [['Beton', tiny.code, near], ['Beton', tiny.code, near]]);
+      expect(r.rows.map((row) => row.issue)).toEqual([undefined, 'overflow']);
+      expect(Number.isFinite(r.byMaterial[0].quantity?.value)).toBe(true);
+    });
   });
 });
 

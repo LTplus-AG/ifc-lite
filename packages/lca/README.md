@@ -27,7 +27,9 @@ const whatIf = calculate(shares, dataset, applyOverrides(assignments, [
 - **Matching** (`Matcher`, `lexicalMatcher`, `matchMaterials`): authored
   material name plus element type to ranked dataset codes. The built-in
   matcher cleans authoring-tool noise, folds umlauts and expands EN/NL/FR
-  terms to KBOB German. A model-backed matcher plugs in behind `Matcher`.
+  terms to KBOB German. A negated descriptor (`Polystyrol (ohne XPS)`) rules
+  out every entry it names; when a negation's scope is unclear the name is
+  listed but not auto-assigned. A model-backed matcher plugs in behind `Matcher`.
 - **Calculation** (`calculate`): quantity in the declared unit times one
   published factor. Mass conversions use the dataset's `massPer`; a published
   range needs `massRange`. Nothing is estimated: a share that cannot be

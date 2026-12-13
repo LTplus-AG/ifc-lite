@@ -104,7 +104,7 @@ function massValue(material: LcaMaterial, options: CalculateOptions): number | '
   switch (options.massRange) {
     case 'min': return mp.min;
     case 'max': return mp.max;
-    case 'mean': return (mp.min + mp.max) / 2;
+    case 'mean': return mp.min + (mp.max - mp.min) / 2;
     default: return 'range';
   }
 }
@@ -114,7 +114,7 @@ export function toDeclaredUnit(
   quantities: MaterialQuantity['quantities'],
   material: LcaMaterial,
   options: CalculateOptions = {},
-): number | 'unit-mismatch' | 'mass-range' {
+): number | 'unit-mismatch' | 'mass-range' | 'overflow' {
   const direct = quantities[material.unit];
   if (direct !== undefined) return direct;
   if (!material.massPer) return 'unit-mismatch';
@@ -126,7 +126,10 @@ export function toDeclaredUnit(
   const mass = massValue(material, options);
   if (mass === 'range') return 'mass-range';
   if (mass === null) return 'unit-mismatch';
-  return forward !== undefined ? forward * mass : (backward ?? 0) / mass;
+  const source = forward ?? backward ?? 0;
+  const value = forward !== undefined ? source * mass : source / mass;
+  // A finite quantity that converts to a non-finite one overflowed; a bad input is the caller's to report.
+  return Number.isFinite(value) || !Number.isFinite(source) ? value : 'overflow';
 }
 
 export const nonNegative = (n: number): boolean => Number.isFinite(n) && n >= 0;

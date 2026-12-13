@@ -75,6 +75,8 @@ describe('lexicalMatch', () => {
     expect(numbers('XPS 30 kg/m3, CO2-reduziert, Platte 120m2')).toEqual([{ value: '30' }, { value: '120' }]);
     expect(numbers('Gipsplatte 12,5 mm')).toEqual([{ value: '12.5', mm: '12.5' }]);
     expect(numbers('Gipsplatte 12.50')).toEqual([{ value: '12.5' }]);
+    // de/fr names use the decimal comma, so `1,000 mm` is 1 mm, not a thousand.
+    expect(numbers('Rohr 1,000 mm')).toEqual([{ value: '1', mm: '1' }]);
   });
 
   it('ends a negation only at ;() or a comma or spaced dash between words (#13356)', () => {
@@ -89,10 +91,18 @@ describe('lexicalMatch', () => {
     expect(tokens('Beton ohne 10cm - 20cm Bewehrung')).toEqual(['beton']);
     expect(tokens('Mauerwerk ohne Putz -Kalksandstein')).toEqual(['mauerwerk']);
     expect(tokens('Mauerwerk ohne Putz/Gips')).toEqual(['mauerwerk']);
-    expect(tokens('Mauerwerk ohne Putz: Kalksandstein')).toEqual(['mauerwerk']);
     expect(tokens('Beton ohne10cm Bewehrung')).toEqual(['beton']);
     expect(tokens('Beton_ohne_Bewehrung')).toEqual(['beton']);
     expect(tokens('Sansevieria')).toEqual(['sansevieria']);
+  });
+
+  it('cleans and matches a long authored name in linear time (Astra round 2 on #13361)', () => {
+    const n = 40_000;
+    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`]) {
+      const started = performance.now();
+      lexicalMatch({ name }, ds);
+      expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
+    }
   });
 
   it('strips a long negated phrase in linear time (/simplify on #13361)', () => {
@@ -119,6 +129,9 @@ describe('lexicalMatch', () => {
     // A length never matches a grade: `Beton 25cm` keeps the plain entry over a C25/30 variant.
     // (A bare `Beton 25` may pick the variant: 25 is a common grade.)
     expect(top1('Beton 25cm', 'IfcSlab', variant('01.002', '01.902', `${material(ds, '01.002').name.de} C25/30`))).toBe('01.002');
+    // An explicit length outranks a bare number from a grade (Astra round 2 on #13361).
+    const slabs = [variant('01.002', '01.920', 'Beton 25 cm'), variant('01.002', '01.925', 'Beton 20 cm')];
+    for (const name of ['Beton C25/30 200 mm', 'Beton C25/30 20 cm', 'Beton C25/30 0.2 m']) expect(top1(name, 'IfcSlab', ...slabs), name).toBe('01.925');
   });
 
   it('reads element types in STEP case and ignores prototype keys (#13361 review)', () => {
@@ -174,6 +187,29 @@ describe('matchMaterials', () => {
     expect(await assigned('Beton ohne 2,5% Bewehrung')).toBe('01.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
+  });
+
+  it('drops what a negation excludes and leaves an unclear one unresolved (Astra round 2 on #13361)', async () => {
+    const matched = async (materialName: string) => {
+      const result = await matchMaterials([{ elementId: 1, materialName, quantities: { kg: 100 } }], ds);
+      return { code: result.assignments.get(materialName)?.code, listed: result.matches[0].candidates.map((c) => c.code) };
+    };
+    const EPS = '10.005';
+    // An excluded descriptor removes every entry it names, synonyms and abbreviations included.
+    expect((await matched('Polystyrol (ohne XPS)')).code).toBe(EPS);
+    expect((await matched('Wärmedämmung ohne EPS')).listed).not.toContain(EPS);
+    // Each item of a list is excluded; what is left of the insulation synonyms ranks first.
+    expect((await matched('Wärmedämmung ohne Glaswolle und ohne EPS')).listed[0]).toBe('10.008');
+    expect((await matched('Béton sans armature, ni acier')).code).toBe('01.002');
+    expect((await matched('Isolamento (senza EPS)')).listed).not.toContain(EPS);
+    // A negation of several words may have swallowed an affirmed one: list, never assign.
+    for (const name of ['Isolation sans polystyrène expansé (EPS)', 'Mauerwerk ohne Putz: Kalksandstein', 'Polystyrol ohne HBCD / EPS 100']) {
+      const { code, listed } = await matched(name);
+      expect(code, name).toBeUndefined();
+      expect(listed, name).not.toContain(EPS);
+    }
+    // `Werk` (as in `ab Werk`) names no material, so `Mauerwerk` does not reach precast concrete.
+    expect((await matched('Mauerwerk')).listed).not.toContain('01.041');
   });
 
   const shares: MaterialQuantity[] = [

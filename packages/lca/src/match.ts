@@ -11,7 +11,7 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName, groupHintsFor, numbers, synonymTokensFor, tokens, type NameNumber } from './normalize.js';
+import { cleanMaterialName, groupHintsFor, negated, numbers, synonymTokensFor, tokens, type NameNumber } from './normalize.js';
 
 export interface MatchQuery {
   name: string;
@@ -49,6 +49,12 @@ const WEIGHTS = {
    * a half-matching hinted one (0.8 with the group bonus).
    */
   offHint: 0.9,
+  /**
+   * Factor for a name whose negation may have swallowed an affirmed word
+   * (`ohne Putz: Kalksandstein`): below the default `minScore`, so the
+   * name is listed but never auto-assigned. Unresolved beats a wrong factor.
+   */
+  unclearNegation: 0.45,
 } as const;
 
 /** Containment needs at least this many characters on the shorter side. */
@@ -89,7 +95,8 @@ interface Indexed {
 /**
  * A length in the query matches only the same length (`25cm` and `250 mm`,
  * never the `25` of `C25/30`); a bare query number matches by value, so
- * `Bohrpfahl 900` finds `900 mm`.
+ * `Bohrpfahl 900` finds `900 mm`. Length matches rank first: in `Beton
+ * C25/30 20 cm` the 20 cm decides, not the grade's 25.
  */
 const queryKey = (n: NameNumber): string => (n.mm === undefined ? n.value : `mm:${n.mm}`);
 const entryKeys = (n: NameNumber): string[] => (n.mm === undefined ? [n.value] : [n.value, queryKey(n)]);
@@ -123,23 +130,32 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  const queryNumbers = [...new Set(numbers(cleaned).map(queryKey))];
+  const { excluded, unclear } = negated(cleaned);
+  const names = (t: string, x: string) => t === x || (x.length >= MIN_CONTAINED && t.includes(x));
+  const queryKeys = [...new Set(numbers(cleaned).map(queryKey))];
+  const queryLengths = queryKeys.filter((k) => k.startsWith('mm:'));
+  const queryValues = queryKeys.filter((k) => !k.startsWith('mm:'));
 
-  const scored = indexed(dataset).map((e) => {
+  const scored = indexed(dataset)
+    .filter((e) => !e.nameTokens.some((t) => excluded.some((x) => names(t, x))))
+    .map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
-    const sharedNumbers = queryNumbers.filter((k) => e.numberKeys.has(k)).length;
-    return { e, sharedNumbers, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
+    const sharedLengths = queryLengths.filter((k) => e.numberKeys.has(k)).length;
+    const sharedNumbers = queryValues.filter((k) => e.numberKeys.has(k)).length;
+    return { e, sharedLengths, sharedNumbers, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) * (unclear ? WEIGHTS.unclearNegation : 1) };
   });
   return scored
     .filter((s) => s.score > 0)
     // Ties go to the shorter, more generic name: "Hochbaubeton (ohne Bewehrung)"
     // over a niche variant. Siblings with the same words (EPS 100 / EPS 200,
-    // pile diameters) go to the one sharing the query's numbers, then to the
+    // pile diameters) go to the one sharing the query's lengths, then its
+    // other numbers, then to the
     // one with fewer numbers: plain "Hochbaubeton" over "Hochbaubeton C25/30".
     .sort((a, b) =>
       b.score - a.score ||
       a.e.nameTokens.length - b.e.nameTokens.length ||
+      b.sharedLengths - a.sharedLengths ||
       b.sharedNumbers - a.sharedNumbers ||
       a.e.numberCount - b.e.numberCount ||
       (a.e.material.code < b.e.material.code ? -1 : 1))

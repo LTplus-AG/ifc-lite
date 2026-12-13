@@ -22,8 +22,11 @@ export function fold(text: string): string {
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 
-/** Words that name no material: matching on them would pair unrelated entries. */
-const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
+/** Words that name no material (`ab Werk`, articles): matching on them would pair unrelated entries. */
+const GENERIC = new Set([
+  'material', 'materials', 'materiau', 'materiaux', 'werk', 'und', 'mit', 'fuer', 'pour', 'avec',
+  'the', 'any', 'les', 'une', 'des', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'aucun', 'aucune', 'jede', 'jeder', 'jedes',
+]);
 
 /**
  * Where a negation ends: `;()`, or `,` or a spaced dash between words
@@ -31,7 +34,10 @@ const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
  * a range (`2,5`, `10 - 20`), so there, like every other mark, it continues.
  */
 const DELIMITER = String.raw`[;()]|(?<=[a-z])(?:\s*,\s*|\s+[-–—]\s+)(?=[a-z])`;
-const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:ohne|sans|without)(?![a-z])(?:(?!${DELIMITER}).)*`, 'g');
+const KEYWORDS = 'ohne|sans|without|senza|ni|kein|keine|keinen';
+const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS})(?![a-z])(?:(?!${DELIMITER}).)*`, 'g');
+/** Where one negated item ends and the next starts: `ohne Glaswolle und ohne EPS`. */
+const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(?:und|oder|and|or|nor|et|ou|noch|${KEYWORDS})(?![a-z])`);
 
 /**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
@@ -43,6 +49,27 @@ const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:ohne|sans|without)(?![a-z
  */
 function affirmed(text: string): string {
   return fold(text).replace(NEGATION, ' ');
+}
+
+export interface Negated {
+  /** Tokens of what the name says it lacks, with the KBOB tokens their synonyms imply. */
+  excluded: string[];
+  /** A negated item holds several words, so it may have swallowed an affirmed one. */
+  unclear: boolean;
+}
+
+/** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
+export function negated(name: string): Negated {
+  const excluded = new Set<string>();
+  let unclear = false;
+  for (const [span] of fold(name).matchAll(NEGATION)) {
+    for (const item of span.split(ITEM_BREAK)) {
+      const words = tokens(item);
+      if (words.length > 1) unclear = true;
+      for (const t of [...words, ...synonymTokensFor(item)]) excluded.add(t);
+    }
+  }
+  return { excluded: [...excluded], unclear };
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
@@ -77,13 +104,22 @@ export function numbers(text: string): NameNumber[] {
   });
 }
 
+/** `text` without leading or trailing runs of `ch`. A scan: `/_+$/` is quadratic on a long inner run. */
+export function trimChar(text: string, ch: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === ch) start++;
+  while (end > start && text[end - 1] === ch) end--;
+  return text.slice(start, end);
+}
+
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
  * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+
  * digits, RGB triples like `140-100-70`, and the `Floor:...:id` wrapper.
  */
 export function cleanMaterialName(name: string): string {
-  let q = name.trim().replace(/^_+|_+$/g, '').trim();
+  let q = trimChar(name.trim(), '_').trim();
   q = q.replace(/[_ ]wg$/i, '');
   q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');
   // Underscores first: `\b` does not separate `_` from a digit.

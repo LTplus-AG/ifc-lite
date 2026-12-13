@@ -994,9 +994,11 @@ END-ISO-10303-21;`;
     expect(shading.attributes[7]).toBeNull();
   });
 
-  it('#13360 mutant M5a drops an IfcColourRgb reference in SpecularHighlight slot 7', async () => {
+  it('#13360 mutant M5a drops an IfcColourRgb reference in SpecularHighlight slot 7 (PRRT_kwDOQ3UF-87Dj5yS)', async () => {
     const { editor, store, save } = await glassFixture('IFC4');
-    editor.setPositionalAttribute(46, 7, '#30');
+    const highlightRgb = editor.addEntity('IfcColourRgb', [null, 0.2, 0.4, 0.6]).expressId;
+    expect(highlightRgb).not.toBe(30);
+    editor.setPositionalAttribute(46, 7, `#${highlightRgb}`);
     setMaterialColorInStore(editor, store, 40, '#abc');
     const reopened = (await open(save())).store;
     const { shading } = appearance(reopened, 40);
@@ -1790,6 +1792,37 @@ END-ISO-10303-21;`;
     expect(reopened.getEntity(50)?.attributes).toEqual([null, null, []]);
     expect(appearance(reopened, 20).rgb).toEqual([0, 1, 0]);
     expect(appearance(reopened, 40).rgb).toEqual([0, 0, 1]);
+  });
+
+  it('#13360 Neon r6 item 6 mutant M4 distinguishes undefined lighting-only transparency from explicit null transparency', async () => {
+    const { editor, store, save } = await fixture('IFC4', `
+#8=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Plan','Model',*,*,*,*,#7,$,.PLAN_VIEW.,$);
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#47),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#44),$);
+#44=IFCSURFACESTYLE('LitOnly',.NEGATIVE.,(#45));
+#45=IFCSURFACESTYLELIGHTING(#30,#30,#30,#30);
+#47=IFCSTYLEDREPRESENTATION(#8,'Style','Material',(#48));
+#48=IFCSTYLEDITEM($,(#49),$);
+#49=IFCSURFACESTYLE('NullTrans',.NEGATIVE.,(#50));
+#50=IFCSURFACESTYLESHADING(#30,$);`);
+    setMaterialColorInStore(editor, store, 40, '#0f0');
+    const reopened = (await open(save())).store;
+    const repIds = reopened.getEntity(41)!.attributes[2] as number[];
+    expect(repIds).toHaveLength(2);
+    const styles = repIds.map(repId => {
+      const itemId = (reopened.getEntity(repId)!.attributes[3] as number[])[0];
+      const styleId = (reopened.getEntity(itemId)!.attributes[1] as number[])[0];
+      const style = reopened.getEntity(styleId)!;
+      const shading = reopened.getEntity((style.attributes[2] as number[])[0])!;
+      return { styleId, side: style.attributes[1], transparency: shading.attributes[1] };
+    });
+    expect(styles[0].styleId).not.toBe(styles[1].styleId);
+    expect(styles[0].side).toBe('.NEGATIVE.');
+    expect(styles[1].side).toBe('.NEGATIVE.');
+    expect(styles[0].transparency).toBe(0);
+    expect(styles[1].transparency).toBeNull();
   });
 });
 

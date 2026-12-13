@@ -124,9 +124,11 @@ export function toDeclaredUnit(
   const backward = material.unit === geometric ? quantities.kg : undefined;
   if (forward === undefined && backward === undefined) return 'unit-mismatch';
   const mass = massValue(material, options);
-  if (mass === 'range') return 'mass-range';
   if (mass === null) return 'unit-mismatch';
   const source = forward ?? backward ?? 0;
+  // Zero is zero for every density in a range.
+  if (source === 0) return 0;
+  if (mass === 'range') return 'mass-range';
   const value = forward !== undefined ? source * mass : source / mass;
   // A valid quantity that converts to a non-finite one overflowed; an invalid one is the caller's to report.
   return Number.isFinite(value) || !nonNegative(source) ? value : 'overflow';

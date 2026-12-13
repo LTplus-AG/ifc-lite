@@ -39,6 +39,9 @@ describe('toDeclaredUnit', () => {
     expect(toDeclaredUnit({ m3: 1 }, brick)).toBe('mass-range');
     expect(toDeclaredUnit({ m3: 1 }, brick, { massRange: 'mean' })).toBe(1250);
     expect(toDeclaredUnit({ m3: 1 }, brick, { massRange: 'min' })).toBe(1100);
+    // Zero is zero for every density in the range, both ways (#13361 review).
+    expect(toDeclaredUnit({ m3: 0 }, brick)).toBe(0);
+    expect(toDeclaredUnit({ kg: 0 }, { ...brick, unit: 'm3' as const })).toBe(0);
   });
   it('reads a range midpoint and a forward overflow without losing the quantity (Astra round 2 on #13361)', () => {
     if (!brick.massPer || 'value' in brick.massPer) throw new Error('fixture brick has a mass range');

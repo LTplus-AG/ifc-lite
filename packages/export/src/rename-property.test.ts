@@ -72,6 +72,20 @@ describe('renamed STEP property records', () => {
     expect(out).not.toContain("'Breadth'");
   });
 
+  // #13362 review 4904616893. The same path denotes different records in the two extractors.
+  it.each(['file', 'live'])('keeps both records when a native edit reuses a name (%s extractor)', async mode => {
+    const { store, view, write } = await setup();
+    if (mode === 'live') view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+    view.setAttribute(4, 'Name', 'Breadth');
+    view.setAttribute(6, 'Name', 'Width');
+    view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
+    const out = write();
+    const measure = mode === 'file' ? 'Size' : 'Breadth';
+    const enumeration = mode === 'file' ? 'Width' : 'Size';
+    expect(out).toContain(`IFCPROPERTYSINGLEVALUE('${measure}','Nominal',IFCLENGTHMEASURE(35.),#3)`);
+    expect(out).toContain(`IFCPROPERTYENUMERATEDVALUE('${enumeration}',$,(IFCLABEL('NEW')),#5)`);
+  });
+
   it('recovers a structured member by source identity after a native Name edit', async () => {
     const { view, write } = await setup();
     view.setAttribute(6, 'Name', 'State');

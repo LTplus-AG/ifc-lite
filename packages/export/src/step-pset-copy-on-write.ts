@@ -188,9 +188,14 @@ export class SharedSetDetachments {
 export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
-/** True when a rename moved this member's source row away. */
-export function renameVacated(view: MutablePropertyView, entityId: number, setName: string, sourceName: string | undefined): boolean {
-  return !!sourceName && !!view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval;
+/** Apply a rename's removal to the extractor's row, even when another
+ * member has since acquired that name. Unrelated edits keep their live keys. */
+export function overlayMemberName(
+  view: MutablePropertyView, entityId: number, setName: string, { name, sourceName }: LiveMember,
+): string {
+  if (sourceName && (view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval
+    || view.getPropertyMutation(entityId, setName, name)?.renameRemoval)) return sourceName;
+  return name;
 }
 
 /**
@@ -206,9 +211,10 @@ export function unmodifiedSourceMembers(
 ): Map<string, Array<SourceMember | null>> {
   const found = new Map<string, Array<SourceMember | null>>();
   if (typeof view.getPropertyMutation !== 'function') return found;
-  for (const { id, name, sourceName, reusable } of members) {
+  for (const member of members) {
+    const { id, reusable } = member;
+    const name = overlayMemberName(view, entityId, setName, member);
     if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    if (renameVacated(view, entityId, setName, sourceName)) continue;
     const entry = reusable === false ? null : { id, name };
     const rows = found.get(name);
     if (rows) rows.push(entry);

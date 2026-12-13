@@ -22,7 +22,7 @@ import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPse
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { attributeEdit, renameVacated, type SourceMembers } from './step-pset-copy-on-write.js';
+import { attributeEdit, overlayMemberName, type SourceMembers } from './step-pset-copy-on-write.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
 const PROPERTY_NAME_SLOT = 0;
@@ -34,7 +34,7 @@ const HAS_PROPERTIES_SLOT = 4;
 export interface LiveMember {
   readonly id: number;
   readonly name: string;
-  /** Name on this same express id before a native Name edit. */
+  /** File name when the extractor still addresses this member by its old Name. */
   readonly sourceName?: string;
   readonly record: IfcEntity;
   readonly reusable?: boolean;
@@ -229,21 +229,35 @@ export function liveSetMembers(
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
     if (touched) {
-      // The overlay removes the original path. Keep its id available for
-      // reuse, without also emitting a second row under the native edit.
-      const rows = members.filter(m => !renameVacated(view, entityId, setName, m.sourceName));
       const current = base ?? sourceBase ?? readBase?.();
       if (!current) continue;
       const at = current.findIndex((set) => !set.predefined && set.name === setName);
       if (at >= 0) {
         if (current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
+        const properties = memberRows(setId, members);
+        if (members.some(m => m.sourceName)) {
+          // Both extractors list HasProperties in order. A live extractor
+          // owns a reused name only when it reports that name on the new id.
+          const extracted = current[at].properties;
+          const liveNames = new Set(members.map(m => m.name));
+          members = members.map((member, i) => {
+            const { name, sourceName } = member;
+            if (!sourceName) return member;
+            if (extracted[i]?.name === name && (liveNames.has(sourceName)
+              || !view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval)) {
+              return { ...member, sourceName: undefined };
+            }
+            properties[i].name = overlayMemberName(view, entityId, setName, member);
+            return member;
+          });
+        }
         base ??= [...current];
         base[at] = {
           ...base[at],
-          properties: memberRows(setId, rows),
+          properties,
         };
       } else if (
-        rows.length > 0
+        members.length > 0
         && typeof view.getForEntity === 'function'
         && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
       ) {
@@ -252,7 +266,7 @@ export function liveSetMembers(
         base.push({
           name: setName,
           globalId: '',
-          properties: memberRows(setId, rows),
+          properties: memberRows(setId, members),
         });
       } else {
         continue;

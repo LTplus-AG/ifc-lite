@@ -28,13 +28,9 @@ export function collectRenameSources(
       if (!origin) continue;
       let byName = indexed.get(origin.psetName);
       if (!byName) {
-        // Metadata-aware extractors see the native Name edit. File-only
-        // extractors still report the old name. Prefer a current match.
+        // Use the same name the extractor supplied to the rename operation.
         const members = live.get(origin.psetName) ?? [];
-        byName = new Map(members.map(member => [member.name, member]));
-        for (const member of members) {
-          if (member.sourceName && !byName.has(member.sourceName)) byName.set(member.sourceName, member);
-        }
+        byName = new Map(members.map(member => [member.sourceName ?? member.name, member]));
         indexed.set(origin.psetName, byName);
       }
       const source = byName.get(origin.property.name);

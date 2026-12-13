@@ -14,6 +14,7 @@
  */
 
 import { createSwissGeodata, VECTOR_LAYERS } from '../dist/index.js';
+import { capabilitiesLayers } from './capabilities.mjs';
 
 const geo = createSwissGeodata();
 const results = [];
@@ -118,34 +119,6 @@ await step('building register points in a polygon', async () => {
   return `${r.features.length} GWR entries in ${r.requests} queries`;
 });
 
-/**
- * Each layer's own text (up to its first child `<Layer>`) by id; WMS lists some ids twice, and the first
- * copy wins. WMS text also holds its ancestors' text, since WMS 1.3.0 layers inherit `<CRS>` (the
- * ch.swisstopo.swissimage group lists none of its own; 2026-12-13).
- */
-function capabilitiesLayers(xml, type) {
-  const idRe = type === 'WMTS' ? /<ows:Identifier>([^<]*)<\/ows:Identifier>/ : /<Name>([^<]*)<\/Name>/;
-  const found = [];
-  const stack = [];
-  const head = (l, end) => (l.head ??= xml.slice(l.start, end));
-  for (const m of xml.matchAll(/<\/?Layer\b[^>]*>/g)) {
-    const top = stack[stack.length - 1];
-    if (m[0][1] !== '/') {
-      if (top) head(top, m.index);
-      stack.push({ start: m.index + m[0].length, head: undefined });
-      continue;
-    }
-    const l = stack.pop();
-    const own = head(l, m.index);
-    const style = own.indexOf('<Style');
-    const id = idRe.exec(style < 0 ? own : own.slice(0, style))?.[1];
-    if (id !== undefined) found.push([l.start, id, type === 'WMTS' ? own : [...stack.map((a) => a.head), own].join('')]);
-  }
-  const layers = new Map();
-  for (const [, id, block] of found.sort((a, b) => a[0] - b[0])) if (!layers.has(id)) layers.set(id, block);
-  return layers;
-}
-
 await step('map layer descriptors match the live capabilities', async () => {
   const layers = geo.mapLayers();
   const docTypes = new Map(layers.flatMap((l) => l.services.map((s) => [s.capabilitiesUrl, s.type])));
@@ -154,23 +127,21 @@ await step('map layer descriptors match the live capabilities', async () => {
       [...docTypes].map(async ([u, type]) => {
         const res = await fetch(u, { signal: AbortSignal.timeout(30_000) });
         expect(res.ok, `GET ${u} answered HTTP ${res.status}`);
-        const xml = await res.text();
-        // A cut-off document fails even when every layer was found: no XML client could read it.
-        expect(/<\/(?:WMS_)?Capabilities>\s*$/.test(xml), `GET ${u}: the document looks truncated (no root close tag at the end)`);
-        return [u, capabilitiesLayers(xml, type)];
+        // A cut-off document throws even when every layer was found: no XML client could read it.
+        return [u, capabilitiesLayers(await res.text(), type)];
       }),
     ),
   );
   const problems = [];
   for (const l of layers) {
     for (const s of l.services) {
-      const block = docs.get(s.capabilitiesUrl).get(l.id);
-      if (block === undefined) problems.push(`${s.type} ${l.id}: not in capabilities`);
+      const found = docs.get(s.capabilitiesUrl).get(l.id);
+      if (found === undefined) problems.push(`${s.type} ${l.id}: not in capabilities`);
       else if (s.type === 'WMTS') {
-        if (!block.includes(`<TileMatrixSet>${s.tileMatrixSet}</TileMatrixSet>`)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
-        if (!block.includes(`<Format>${s.format}</Format>`)) problems.push(`${l.id}: no WMTS format ${s.format}`);
+        if (!found.tileMatrixSets.has(s.tileMatrixSet)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
+        if (!found.formats.has(s.format)) problems.push(`${l.id}: no WMTS format ${s.format}`);
       } else {
-        const missing = s.crs.filter((c) => !block.includes(`<CRS>${c}</CRS>`));
+        const missing = s.crs.filter((c) => !found.crs.has(c));
         if (missing.length > 0) problems.push(`${l.id}: WMS lacks ${missing.join(', ')}`);
       }
     }

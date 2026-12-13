@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",
+    "@xmldom/xmldom": "^0.9.12",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   },

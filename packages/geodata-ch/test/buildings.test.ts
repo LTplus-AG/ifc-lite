@@ -91,4 +91,24 @@ describe('attribution and layer descriptors', () => {
     ]);
     expect(new Set(MAP_LAYERS.map((l) => l.id)).size).toBe(MAP_LAYERS.length);
   });
+
+  it('gives each hail and flood-statistics layer a PNG WMTS on 2056_26, a PNG WMS and its own attribution', () => {
+    const expected: Record<string, keyof typeof DATASETS> = {
+      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_10_jahre': 'hailHazard',
+      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_20_jahre': 'hailHazard',
+      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_50_jahre': 'hailHazard',
+      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_100_jahre': 'hailHazard',
+      'ch.bafu.hydrologie-hochwasserstatistik': 'floodStatistics',
+    };
+    for (const [id, dataset] of Object.entries(expected)) {
+      const l = MAP_LAYERS.find((m) => m.id === id);
+      expect(l?.attribution).toBe(DATASETS[dataset]);
+      expect(l?.services).toMatchObject([
+        { type: 'WMTS', tileMatrixSet: '2056_26', format: 'image/png' },
+        { type: 'WMS', layers: id, format: 'image/png' },
+      ]);
+      expect(l?.services).toHaveLength(2);
+    }
+    expect(DATASETS.hailHazard.text).toBe('© MeteoSwiss');
+  });
 });

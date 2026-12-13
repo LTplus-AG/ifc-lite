@@ -38,14 +38,19 @@ export interface QuantityJournalView extends MetadataReadView {
     getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[], includeEmptyInstances?: boolean): QuantitySet[];
 }
 
-/** Apply a validated edit. A refused native unit has no journal symbol, so
- * only explicit removal distinguishes it from an unchanged unit. */
+/** Apply a validated edit, or undefined when its unit neither matches the
+ * native unit nor is a removal. A refused native unit has no journal symbol, so
+ * only a confirmed removal distinguishes it from an unchanged unit. A resolved
+ * unit reaches the journal base, so its absence is a removal when the view
+ * cannot confirm one. */
 export function applyQuantityEdit(
     original: CollectedQuantity | undefined, q: QuantitySet['quantities'][number],
     journal: QuantityJournalView, entityId: number, setName: string,
 ): CollectedQuantity | undefined {
-    const removed = q.unit === undefined && (original?.explicitUnitUnresolved || original?.explicitUnit !== undefined)
-        && journal.getQuantityMutation?.(entityId, setName, q.name)?.unitRemoved;
+    const lookup = journal.getQuantityMutation;
+    const confirmed = () => lookup?.call(journal, entityId, setName, q.name)?.unitRemoved;
+    const removed = q.unit === undefined && (original?.explicitUnitUnresolved ? confirmed()
+        : original?.explicitUnit !== undefined && (!lookup || confirmed()));
     if (!removed && q.unit !== original?.explicitUnit) return undefined;
     return { ...(removed ? undefined : original), name: q.name, type: q.type, value: q.value };
 }

@@ -667,6 +667,15 @@ ${quantities('#22,#23')}`);
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 9, complete: true });
     });
 
+    it.each(['occurrence', 'type'])('#13363 removes a %s unit through a view without a mutation lookup', async owner => {
+        const store = await parse((owner === 'type' ? model : occurrenceModel).replace('#4,8.', '#6,8000000000.'));
+        const id = owner === 'type' ? 31 : 10;
+        const view = viewWithQuantities(store, owner === 'type' ? [31] : []);
+        Object.defineProperty(view, 'getQuantityMutation', { value: undefined });
+        view.setQuantity(id, 'Qto_WallBaseQuantities', 'NetVolume', 9, QuantityType.Volume, null);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 9, complete: true });
+    });
+
     it.each(['occurrence', 'type'])('#13363 bounds source %s complex child reads', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;
         const store = await parse(body.replace('#60,#61', Array(90).fill('#60').join(','))

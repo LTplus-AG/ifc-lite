@@ -18,7 +18,9 @@ import { applyQuantityEdit, deletedQuantitySets, nativeChildRefs, type QuantityJ
 
 const MAX_SETS = 256;
 const MAX_UNIT_READS = 512;
-// Allow four full sets to recover units across duplicate names while capping the extra work at four live reads.
+// Live sets share one reference budget. For a deleted name, tolerate up to
+// three full duplicate sets before the matching unit source, so a fourth
+// candidate can still supply the unit without an unbounded search.
 const MAX_CANDIDATE_MEMBERS = 4 * MAX_QUANTITY_REFERENCES;
 
 /** Read flat occurrence quantities from the on-demand index or stored table. */

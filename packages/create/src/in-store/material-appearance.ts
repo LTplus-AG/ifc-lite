@@ -242,7 +242,8 @@ function prepareLayerReconciliation(
 }
 
 // Carry layer membership from replaced representations/items to their copies
-// and detach records that no non-layer entity references anymore.
+// and apply the detached set. prepareLayerReconciliation decides detachment
+// (and checks layer writability) before any write; this only applies it.
 // AssignedItems is SET [1:?], so an emptied layer cannot export '()'; remove
 // emptied session-created layers quietly and report emptied source layers in
 // removedSourceLayerIds (this only occurs when every member was broken/deleted).

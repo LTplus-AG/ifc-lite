@@ -129,101 +129,13 @@ impl PointSurface {
     ) -> Result<(Observation, [f64; 4]), String> {
         budget.charge(1)?;
         let unknown = |o| Ok((o, [0.; 4]));
-        let rounding = |p: Point| 16. * f64::EPSILON * point.iter().chain(&p).fold(1_f64, |m, v| m.max(v.abs()));
-        let referenced = self.orientation == PointOrientation::TargetReferenced;
-        // One support query around the sample point serves as the nearest-point
-        // search too; only a sample with no point inside the support radius pays
-        // for the wider search out to the distance bound.
-        self.support.clear();
-        self.grid.within(&self.positions, point, self.radius, &mut self.support, budget)?;
-        let positions = &self.positions;
-        let depth_of = |index: u32| dot(sub(positions[index as usize], point), target_normal);
-        let nearest_of = |candidates: &[(u32, f64)], keep: &dyn Fn(u32) -> bool| {
-            candidates.iter().copied().filter(|&(i, _)| keep(i)).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|(i, _)| i)
+        let selection = match self.select_anchor(point, target_normal, occluder, budget)? {
+            Ok(selection) => selection,
+            Err(observation) => return unknown(observation),
         };
-        let mut nearest = match nearest_of(&self.support, &|_| true) {
-            Some(index) => index,
-            None => match self.grid.nearest(positions, point, self.distance, &mut self.scratch, budget)? {
-                Some((index, _)) => index,
-                None => return unknown(Observation::Distance),
-            },
-        };
-        let mut anchor = positions[nearest as usize];
-        // Never look through an incompatible nearest capture for a farther match:
-        // a point facing away, or one scanned from behind the sampled face.
-        let facing_away = match self.orientation {
-            PointOrientation::SourceNormals => dot(self.normals[nearest as usize], target_normal) < self.normal_dot,
-            PointOrientation::Viewpoints => dot(sub(self.viewpoints[self.stations[nearest as usize] as usize], anchor), target_normal) < 0.,
-            PointOrientation::TargetReferenced => false,
-        };
-        if facing_away {
-            return unknown(Observation::Normal);
-        }
-        // Never look through the target's own opposite face to the nearest capture.
-        if occluder.blocked(point, anchor, budget)? {
-            return unknown(Observation::Behind);
-        }
-        // The item's own thickness here bounds what may still count as this face.
-        // Without an orientation a capture inside the solid belongs to its nearest
-        // face, so the behind bound is capped at the midplane; with one, the
-        // normal decides the face and only support beyond the opposite face is
-        // another surface.
-        let thickness = occluder.thickness_behind(point, target_normal, self.distance + self.radius, budget)?;
-        let behind = match thickness {
-            Some(t) if referenced => self.behind.min(t / 2.),
-            _ => self.behind,
-        };
-        // The nearest capture deeper than the bound is another surface behind this face.
-        if depth_of(nearest) < -(behind + rounding(anchor)) {
-            return unknown(Observation::Behind);
-        }
-        // A capture within one surface band of the face is this face's surface as
-        // far as planarity can tell; deeper inside the solid it could be either
-        // face's, so a capture in front of the face within the distance bound is
-        // preferred: from this side it is the visible one.
-        let coplanar = |index: u32| depth_of(index) >= -(self.band.min(behind) + rounding(positions[index as usize]));
-        if referenced && !coplanar(nearest) {
-            self.scratch.clear();
-            self.grid.within(positions, point, self.distance, &mut self.scratch, budget)?;
-            budget.charge(self.scratch.len())?;
-            if let Some(front) = nearest_of(&self.scratch, &coplanar) {
-                if !occluder.blocked(point, positions[front as usize], budget)? {
-                    nearest = front;
-                    anchor = positions[front as usize];
-                }
-            }
-        }
-        let support_floor = match (self.orientation, thickness) {
-            // A front capture's support is its own sheet: in-solid points deeper
-            // than the surface band are the other side, not noise.
-            (PointOrientation::TargetReferenced, _) if coplanar(nearest) => self.band.min(behind),
-            (PointOrientation::TargetReferenced, _) => behind,
-            (_, Some(t)) => t,
-            (_, None) => f64::INFINITY,
-        };
-        let offset2: f64 = (0..3).map(|a| (anchor[a] - point[a]).powi(2)).sum();
-        if offset2 > self.radius * self.radius / 4. || !self.support.iter().any(|&(index, _)| index == nearest) {
-            // The surface is off-centre or beyond the sample's support: the
-            // anchor's own neighborhood is the surface, not a thin cap of it.
-            self.support.clear();
-            self.grid.within(positions, anchor, self.radius, &mut self.support, budget)?;
-        }
-        if self.support.len() > self.max_neighbors {
-            budget.charge(self.support.len())?;
-            self.support.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-            self.support.truncate(self.max_neighbors);
-        }
-        // Support deeper than the floor, or facing away from the anchor's
-        // orientation, is another surface.
-        budget.charge(self.support.len())?;
-        let (normals, orientation) = (&self.normals, self.orientation);
-        self.support.retain(|&(index, _)| {
-            let depth = dot(sub(positions[index as usize], point), target_normal);
-            if depth < -support_floor {
-                return false;
-            }
-            orientation != PointOrientation::SourceNormals || dot(normals[index as usize], normals[nearest as usize]) > 0.
-        });
+        self.populate_support(point, target_normal, &selection, budget)?;
+        let nearest = selection.nearest;
+        let behind = selection.behind;
         let Some(mut plane) = self.fit(budget)? else { return unknown(Observation::Sparse) };
         if self.orientation == PointOrientation::Viewpoints {
             // Points seen from the other side of this plane are the other sheet.
@@ -265,7 +177,7 @@ impl PointSurface {
             return unknown(Observation::Distance);
         }
         let depth = dot(sub(closest, point), target_normal);
-        if depth < -(behind + rounding(closest)) {
+        if depth < -(behind + Self::rounding(point, closest)) {
             return unknown(Observation::Behind);
         }
         let mut color = [0.; 3];
@@ -277,6 +189,128 @@ impl PointSurface {
         }
         let n = self.support.len() as f64;
         Ok((Observation::Observed, [color[0] / n, color[1] / n, color[2] / n, 1.]))
+    }
+    fn rounding(point: Point, other: Point) -> f64 {
+        16. * f64::EPSILON * point.iter().chain(&other).fold(1_f64, |m, v| m.max(v.abs()))
+    }
+    fn select_anchor(
+        &mut self,
+        point: Point,
+        target_normal: Point,
+        occluder: &mut Occluder,
+        budget: &mut TransferBudget,
+    ) -> Result<Result<AnchorSelection, Observation>, String> {
+        let referenced = self.orientation == PointOrientation::TargetReferenced;
+        // One support query around the sample point serves as the nearest-point
+        // search too; only a sample with no point inside the support radius pays
+        // for the wider search out to the distance bound.
+        self.support.clear();
+        self.grid.within(&self.positions, point, self.radius, &mut self.support, budget)?;
+        let positions = &self.positions;
+        let depth_of = |index: u32| dot(sub(positions[index as usize], point), target_normal);
+        let nearest_of = |candidates: &[(u32, f64)], keep: &dyn Fn(u32) -> bool| {
+            candidates.iter().copied().filter(|&(i, _)| keep(i)).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|(i, _)| i)
+        };
+        let mut nearest = match nearest_of(&self.support, &|_| true) {
+            Some(index) => index,
+            None => match self.grid.nearest(positions, point, self.distance, &mut self.scratch, budget)? {
+                Some((index, _)) => index,
+                None => return Ok(Err(Observation::Distance)),
+            },
+        };
+        let mut anchor = positions[nearest as usize];
+        // Never look through an incompatible nearest capture for a farther match:
+        // a point facing away, or one scanned from behind the sampled face.
+        let facing_away = match self.orientation {
+            PointOrientation::SourceNormals => dot(self.normals[nearest as usize], target_normal) < self.normal_dot,
+            PointOrientation::Viewpoints => dot(sub(self.viewpoints[self.stations[nearest as usize] as usize], anchor), target_normal) < 0.,
+            PointOrientation::TargetReferenced => false,
+        };
+        if facing_away {
+            return Ok(Err(Observation::Normal));
+        }
+        // Never look through the target's own opposite face to the nearest capture.
+        if occluder.blocked(point, anchor, budget)? {
+            return Ok(Err(Observation::Behind));
+        }
+        // The item's own thickness here bounds what may still count as this face.
+        // Without an orientation a capture inside the solid belongs to its nearest
+        // face, so the behind bound is capped at the midplane; with one, the
+        // normal decides the face and only support beyond the opposite face is
+        // another surface.
+        let thickness = occluder.thickness_behind(point, target_normal, self.distance + self.radius, budget)?;
+        let behind = match thickness {
+            Some(t) if referenced => self.behind.min(t / 2.),
+            _ => self.behind,
+        };
+        // The nearest capture deeper than the bound is another surface behind this face.
+        if depth_of(nearest) < -(behind + Self::rounding(point, anchor)) {
+            return Ok(Err(Observation::Behind));
+        }
+        // A capture within one surface band of the face is this face's surface as
+        // far as planarity can tell; deeper inside the solid it could be either
+        // face's, so a capture in front of the face within the distance bound is
+        // preferred: from this side it is the visible one.
+        let coplanar = |index: u32| depth_of(index) >= -(self.band.min(behind) + Self::rounding(point, positions[index as usize]));
+        if referenced && !coplanar(nearest) {
+            self.scratch.clear();
+            self.grid.within(positions, point, self.distance, &mut self.scratch, budget)?;
+            budget.charge(self.scratch.len())?;
+            if let Some(front) = nearest_of(&self.scratch, &coplanar) {
+                if !occluder.blocked(point, positions[front as usize], budget)? {
+                    nearest = front;
+                    anchor = positions[front as usize];
+                }
+            }
+        }
+        Ok(Ok(AnchorSelection {
+            nearest,
+            anchor,
+            behind,
+            thickness,
+            coplanar_nearest: coplanar(nearest),
+        }))
+    }
+    fn populate_support(
+        &mut self,
+        point: Point,
+        target_normal: Point,
+        selection: &AnchorSelection,
+        budget: &mut TransferBudget,
+    ) -> Result<(), String> {
+        let positions = &self.positions;
+        let support_floor = match (self.orientation, selection.thickness) {
+            // A front capture's support is its own sheet: in-solid points deeper
+            // than the surface band are the other side, not noise.
+            (PointOrientation::TargetReferenced, _) if selection.coplanar_nearest => self.band.min(selection.behind),
+            (PointOrientation::TargetReferenced, _) => selection.behind,
+            (_, Some(t)) => t,
+            (_, None) => f64::INFINITY,
+        };
+        let offset2: f64 = (0..3).map(|a| (selection.anchor[a] - point[a]).powi(2)).sum();
+        if offset2 > self.radius * self.radius / 4. || !self.support.iter().any(|&(index, _)| index == selection.nearest) {
+            // The surface is off-centre or beyond the sample's support: the
+            // anchor's own neighborhood is the surface, not a thin cap of it.
+            self.support.clear();
+            self.grid.within(positions, selection.anchor, self.radius, &mut self.support, budget)?;
+        }
+        if self.support.len() > self.max_neighbors {
+            budget.charge(self.support.len())?;
+            self.support.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+            self.support.truncate(self.max_neighbors);
+        }
+        // Support deeper than the floor, or facing away from the anchor's
+        // orientation, is another surface.
+        budget.charge(self.support.len())?;
+        let (normals, orientation) = (&self.normals, self.orientation);
+        self.support.retain(|&(index, _)| {
+            let depth = dot(sub(positions[index as usize], point), target_normal);
+            if depth < -support_floor {
+                return false;
+            }
+            orientation != PointOrientation::SourceNormals || dot(normals[index as usize], normals[selection.nearest as usize]) > 0.
+        });
+        Ok(())
     }
     /// Least-squares plane through the current support, or None when too sparse.
     fn fit(&self, budget: &mut TransferBudget) -> Result<Option<Plane>, String> {
@@ -304,6 +338,13 @@ impl PointSurface {
         }
         Ok(Some(Plane { centroid, normal: normal.map(|v| v / length), rms: values[0].max(0.).sqrt() }))
     }
+}
+struct AnchorSelection {
+    nearest: u32,
+    anchor: Point,
+    behind: f64,
+    thickness: Option<f64>,
+    coplanar_nearest: bool,
 }
 struct Plane {
     centroid: Point,

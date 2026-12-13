@@ -5406,6 +5406,7 @@
     "roomFrameToModelWorld: function",
     "roomOutline: function",
     "setElementSizeInStore: function",
+    "setMaterialColorInStore: function",
     "setTopConstraintInStore: function",
     "shiftBox: function",
     "spaceMeshTriangles: function",

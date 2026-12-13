@@ -728,6 +728,69 @@ assignMaterialInStore(editor, anchor, usageId, [wallExpressId], associations());
 
 Layer thicknesses and offsets are metres, converted to the file's length unit. Through the SDK these are `bim.store.addElementType`, `assignType`, `addMaterial`, `addMaterialLayerSet`, `addMaterialLayerSetUsage` and `assignMaterial`. The two `assign*` methods read the model's existing relationships themselves. Layer and layer-set schema fields are validated before creating any helpers: an unsupported field, including IFC2X3 layer or set `Description`, leaves the saved records, mutation journal and express-ID allocator unchanged. The loaded MCP model's `bim.store` adapter delegates the same six methods to this factory and records each call as one operation for `mutation_undo`, preserving earlier source and overlay edits. Required IFC2X3 `OwnerHistory` references resolve against that call's live mutation view.
 
+#### Recolour existing materials from a JSON map
+
+Use `setMaterialColorInStore` with the express ID of an existing `IfcMaterial`. The edit changes the material for all its users and keeps its associations. Other materials that shared the old style keep their appearance.
+
+**Geometry styles take precedence.** An `IfcStyledItem` attached directly to geometry overrides the material colour. This is common in Revit and Archicad exports, so recolouring a material may cause no visible change.
+
+Pass a hex string or channels from 0 to 1. With `#rgb`, `#rrggbb` or RGB channels alone, the edit keeps the old transparency. Use `#rrggbbaa` or an explicit `alpha` to replace it. An unstyled material starts opaque with `Side` set to `BOTH`.
+
+The edit replaces the material's surface styles with one style. It keeps `Side` from the first surface style with shading or rendering. For `IfcSurfaceStyleRendering`, it also keeps the diffuse, transmission, diffuse transmission, reflection and specular colours or factors, the specular highlight and the reflectance method. The new colour changes `SurfaceColour` only. The operation keeps separate non-surface styles such as curve styles. It does not copy other surface components such as textures.
+
+Save a list like this in `MaterialColorMapping.json`. Each channel is an integer from 0 to 255.
+
+```json
+[
+  { "Material": "Brick", "Color": [155, 111, 90] },
+  { "Material": "Glass", "Color": [135, 206, 235] }
+]
+```
+
+This recipe matches `Name` exactly and updates every match, including duplicate names in the model. The last row for a name wins. Unlisted materials keep their colours. The example reports map entries with no matching material.
+
+```typescript
+import { setMaterialColorInStore, type SurfaceStyleColor } from '@ifc-lite/create';
+import { StepExporter } from '@ifc-lite/export';
+import { iterateEffectiveEntityIds, StoreEditor } from '@ifc-lite/mutations';
+import { effectiveMetadataRecord } from '@ifc-lite/parser';
+
+const response = await fetch('MaterialColorMapping.json');
+if (!response.ok) throw new Error(`Cannot load colour map (${response.status})`);
+const rows: unknown = await response.json();
+if (!Array.isArray(rows)) throw new Error('Expected a list of material colours');
+const colors = new Map<string, SurfaceStyleColor>();
+for (const row of rows) {
+  const { Material, Color } = row ?? {};
+  if (typeof Material !== 'string' || !Array.isArray(Color) || Color.length !== 3 ||
+      !Color.every(channel => Number.isInteger(channel) && channel >= 0 && channel <= 255)) {
+    throw new Error('Expected a material name and three RGB bytes');
+  }
+  colors.set(Material, { red: Color[0] / 255, green: Color[1] / 255, blue: Color[2] / 255 });
+}
+
+const editor = new StoreEditor(dataStore, view);
+const unmatched = new Set(colors.keys());
+const matches: { expressId: number; color: SurfaceStyleColor }[] = [];
+for (const { expressId } of iterateEffectiveEntityIds(dataStore, view, ['IfcMaterial'])) {
+  const name = effectiveMetadataRecord(dataStore, expressId, view)?.attributes[0];
+  if (typeof name !== 'string') continue;
+  const color = colors.get(name);
+  if (!color) continue;
+  matches.push({ expressId, color });
+  unmatched.delete(name);
+}
+for (const { expressId, color } of matches) {
+  setMaterialColorInStore(editor, dataStore, expressId, color);
+}
+for (const name of unmatched) console.warn(`No IfcMaterial named ${name}`);
+const step = new StepExporter(dataStore, view).export({
+  schema: dataStore.schemaVersion, applyMutations: true,
+}).content;
+```
+
+The operation refuses a missing or deleted material, a different entity type, invalid colour channels, a missing geometric representation context or multiple definitions for one material. IFC2X3 uses `IfcPresentationStyleAssignment` and stores transparency on `IfcSurfaceStyleRendering`. IFC4 and IFC4X3 link directly to `IfcSurfaceStyle`.
+
 #### Generate spaces — IfcSpace from a storey's walls
 
 For room generation, `@ifc-lite/create` ships a planar-graph face finder that turns a storey's wall axes into a CCW polygon per enclosed region:

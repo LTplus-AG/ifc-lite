@@ -89,6 +89,7 @@ export {
   type MaterialLayerSetBuildResult,
   type MaterialLayerSetUsageInStoreParams,
 } from './material.js';
+export { setMaterialColorInStore } from './material-color.js';
 export type { OneToManyResult } from './relate.js';
 export { applyLayerThicknessInStore, effectiveLayerSetThickness, takeLayerThicknessOutcome, typeOccurrencesInStore, type LayerThicknessOutcome } from './type-layer-thickness.js';
 export { previewTypeLayerImpact, type TypeLayerImpact } from './type-layer-impact.js';

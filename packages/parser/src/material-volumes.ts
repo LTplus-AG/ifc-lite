@@ -248,9 +248,9 @@ export function extractMaterialVolumes(
     }
     const elementVolume = volume?.elementVolume ?? null;
     const lengthScale = units?.unitForMeasure('IfcLengthMeasure')?.siScale;
+    if (collector?.refusedNames.size && definitions.some(def => def.needsWidths && def.members.some(member =>
+        member.fraction === undefined && member.memberName !== undefined && collector.refusedNames.has(memberKey(member.memberName))))) refused = true;
     const associations = definitions.map((definition, index): MaterialVolumeAssociation => {
-        if (collector?.refusedNames.size && definition.needsWidths && definition.members.some(member =>
-            member.fraction === undefined && member.memberName !== undefined && collector.refusedNames.has(memberKey(member.memberName)))) refuse();
         const { members, unresolved } = weightMaterialMembers(definition, lengthScale, collector?.widths);
         const shares = members.map(member => ({
             ...member, volume: elementVolume === null ? null : elementVolume * member.fraction,

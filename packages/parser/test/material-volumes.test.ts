@@ -1250,7 +1250,6 @@ ${quantities('#22')}
         }
     });
 
-    // #13363 PRRT_kwDOQ3UF-87Dc3vv
     it('#13363 decodes a repeated related complex group once across the flat fallback', async () => {
         const children = Array(4_096).fill('#62').join(',');
         const groups = Array(256).fill('#60').join(',');
@@ -1262,16 +1261,13 @@ ${quantities('#22')}
             const result = extractMaterialVolumes(store, 10);
             expect(result).toMatchObject({ elementVolume: 8, complete: false });
             expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
-            const slots = decode.mock.results.reduce((total, entry) => {
-                const refs = entry.type === 'return' && entry.value?.expressId === 60 && entry.value.attributes[2];
-                return total + (Array.isArray(refs) ? refs.length : 0);
-            }, 0);
-            expect(slots).toBe(4_096);
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 60)).toHaveLength(1);
         } finally {
             decode.mockRestore();
         }
     });
 
+    // #13363 PRRT_kwDOQ3UF-87Dc3vv
     it('visits one related width once across repeated relationship ids', async () => {
         const store = await parse(`${model.replace('(#32)', '$').replace('(#33,#60,#61)', '(#33,#60)')}
 #35=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#31),#32);

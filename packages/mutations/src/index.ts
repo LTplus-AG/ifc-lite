@@ -70,4 +70,4 @@ export type { OverlaySnapshotV1, OverlaySnapshotHistory, OverlaySnapshotOptions,
 
 export type { EntityChangeTracker } from './overlay-change-tracker.js';
 export { prepareMutationViewMerge } from './merge-overlay-state.js';
-export { removedMemberIds, deletePassesThroughMember } from './same-name-set-claims.js';
+export { removedMemberIds, deletePassesThroughMember, memberHiddenByRemoval } from './same-name-set-claims.js';

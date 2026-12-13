@@ -114,6 +114,18 @@ export function setPropertyMutations<Mut>(
   return rows;
 }
 
+/** Native member ids removed by any `renameRemoval` mutation targeting `setName` on `entityId`. */
+export function removedIdsForSet(
+  entityId: number, setName: string, keysByEntity: ReadonlyMap<number, ReadonlySet<string>>,
+  mutations: ReadonlyMap<string, RemovedIds & { readonly renameRemoval?: string }>, targets: ReadonlyMap<string, readonly [string, string]>,
+): Set<number> | undefined {
+  let ids: Set<number> | undefined;
+  for (const [, mut] of setPropertyMutations(entityId, setName, keysByEntity, mutations, targets)) {
+    if (mut.renameRemoval) for (const id of removedMemberIds(mut) ?? []) (ids ??= new Set()).add(id);
+  }
+  return ids;
+}
+
 type RemovedIds = { readonly operation?: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] };
 type DeleteIdentity = RemovedIds & { readonly operation: 'SET' | 'DELETE'; readonly deleteAll?: boolean };
 
@@ -128,7 +140,10 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
 export function memberHiddenByRemoval(
   mutation: DeleteIdentity | undefined,
   expressId: number | undefined,
+  _setName?: string,
+  setRemovedIds?: ReadonlySet<number>,
 ): boolean {
+  if (expressId !== undefined && setRemovedIds?.has(expressId)) return true;
   if (mutation?.deleteAll) return true;
   const removed = removedMemberIds(mutation);
   return removed !== undefined && expressId !== undefined && removed.includes(expressId);
@@ -147,23 +162,15 @@ function memberId(p: Property): number | undefined {
 }
 
 /** True when a DELETE row leaves a member alive on its claiming instance (another concrete id, or an id-less member while a sibling holds a hidden id). */
-function deleteSurvivesOnInstance(
-  mutation: DeleteIdentity,
-  expressId: number | undefined,
-  hiddenOnSibling: boolean,
-): boolean {
+function deleteSurvivesOnInstance(mutation: DeleteIdentity, expressId: number | undefined, hiddenOnSibling: boolean): boolean {
   return deletePassesThroughMember(mutation, expressId)
-    || (!mutation.deleteAll && expressId === undefined && hiddenOnSibling);
+    || (!mutation.deleteAll && expressId === undefined && hiddenOnSibling && removedMemberIds(mutation) !== undefined);
 }
 
 /** First non-predefined set instance carrying a `propName` member hidden by `mutation`. */
-function hiddenOwnerInSets(
-  sets: readonly PropertySet[],
-  propName: string,
-  mutation: DeleteIdentity | undefined,
-): PropertySet | undefined {
+function hiddenOwnerInSets(sets: readonly PropertySet[], propName: string, mutation: DeleteIdentity | undefined): PropertySet | undefined {
   return sets.find(set => !set.predefined && set.properties.some(
-    p => p.name === propName && memberHiddenByRemoval(mutation, memberId(p)),
+    p => p.name === propName && memberHiddenByRemoval(mutation, memberId(p), set.name),
   ));
 }
 
@@ -172,19 +179,13 @@ function hiddenOwnerInSets(
  * set instance holds a concrete removed id at this key, so another rename
  * removal cannot record a distinct `removedId` and would leave the member visible.
  */
-export function hasUnidentifiableHiddenSibling(
-  sets: readonly PropertySet[],
-  propName: string,
-  mutation: DeleteIdentity | undefined,
-): boolean {
+export function hasUnidentifiableHiddenSibling(sets: readonly PropertySet[], propName: string, mutation: DeleteIdentity | undefined): boolean {
   if (mutation?.deleteAll || !removedMemberIds(mutation)) return false;
   const hiddenOwner = hiddenOwnerInSets(sets, propName, mutation);
   if (!hiddenOwner) return false;
   for (const set of sets) {
     if (set.predefined) continue;
-    const match = set.properties.find(
-      p => p.name === propName && !memberHiddenByRemoval(mutation, memberId(p)),
-    );
+    const match = set.properties.find(p => p.name === propName && !memberHiddenByRemoval(mutation, memberId(p), set.name));
     if (match) return memberId(match) === undefined && set !== hiddenOwner;
   }
   return false;
@@ -231,11 +232,13 @@ export function survivingBaseMember(
   sets: readonly PropertySet[],
   propName: string,
   mutation: DeleteIdentity | undefined,
+  setRemovedIds?: ReadonlySet<number>,
 ): (Property & { expressId?: number }) | undefined {
   if (mutation?.deleteAll) return undefined;
-  const removed = removedMemberIds(mutation);
   const isDelete = mutation?.operation === 'DELETE';
-  if (!removed) return isDelete ? undefined : editableMember(sets, propName);
+  const removed = removedMemberIds(mutation);
+  if (isDelete && !removed) return undefined;
+  if (!removed && !setRemovedIds?.size) return editableMember(sets, propName);
   const hiddenOwner = isDelete ? hiddenOwnerInSets(sets, propName, mutation) : undefined;
   for (const set of sets) {
     if (set.predefined) continue;
@@ -243,7 +246,7 @@ export function survivingBaseMember(
     const match = set.properties.find(p => {
       if (p.name !== propName) return false;
       const id = memberId(p);
-      if (memberHiddenByRemoval(mutation, id)) return false;
+      if (memberHiddenByRemoval(mutation, id, set.name, setRemovedIds)) return false;
       return !isDelete || deleteSurvivesOnInstance(mutation, id, hiddenOnSibling);
     });
     if (match) return match as Property & { expressId?: number };
@@ -316,6 +319,7 @@ export function mutatedMembersForInstance<
   passthrough: (member: M) => Out,
   buildNew: (name: string, mutation: Mut) => Out,
   targets?: ReadonlyMap<string, readonly [string, string]>,
+  setRemovedIds?: ReadonlySet<number>,
 ): Out[] {
   const { claimingInstanceForMember, firstInstanceOfSetName, eligibleSets, hiddenOwnerForMember } = claims;
 
@@ -331,7 +335,7 @@ export function mutatedMembersForInstance<
     }
     const key = memberKey(entityId, set.name, member.name);
     const mutation = forSet(key);
-    if (memberHiddenByRemoval(mutation, member.expressId)) {
+    if (memberHiddenByRemoval(mutation, member.expressId, set.name, setRemovedIds)) {
       if (mutation?.operation === 'SET'
         && !owners?.has(member.name)
         && hiddenOwners?.get(member.name) === set

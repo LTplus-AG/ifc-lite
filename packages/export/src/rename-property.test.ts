@@ -933,3 +933,40 @@ it('hides a member natively renamed into a deleteAll SET key in both view and ex
   ]);
   expect.soft(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
+
+it('agrees between view and export when a member is natively renamed away from a deleteAll key (#13362 code review round 15 finding 2)', async () => {
+  // 1. Rename A.Width(#4) -> Q.Width, expose sibling #6 as Width, deleteProperty A.Width (deleteAll),
+  // rename Q.Width -> A.Width, then natively rename #4 to Depth.
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  view.deleteProperty(1, 'A', 'Width');
+  view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+  view.setAttribute(4, 'Name', 'Depth');
+
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  const { store: parsed } = await setup('', write());
+  const exportA = extractPropertiesOnDemand(parsed, 1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(exportA).toEqual(viewA);
+
+  // 2. Without renaming back: #4 moved to Q.Width, deleteAll at A.Width, then setAttribute(4, 'Name', 'Depth').
+  const withoutBack = await setup();
+  withoutBack.view.setOnDemandExtractor(id => extractPropertiesOnDemand(withoutBack.store, id, withoutBack.view));
+  withoutBack.view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  withoutBack.view.setAttribute(6, 'Name', 'Width');
+  withoutBack.view.deleteProperty(1, 'A', 'Width');
+  withoutBack.view.setAttribute(4, 'Name', 'Depth');
+
+  expect(withoutBack.view.getPropertyValue(1, 'A', 'Depth')).toBeNull();
+  const withoutBackViewA = withoutBack.view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  const { store: parsed2 } = await setup('', withoutBack.write());
+  const withoutBackExportA = extractPropertiesOnDemand(parsed2, 1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(withoutBackViewA).toEqual([]);
+  expect(withoutBackExportA).toEqual(withoutBackViewA);
+  expect(extractPropertiesOnDemand(parsed2, 1).find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});

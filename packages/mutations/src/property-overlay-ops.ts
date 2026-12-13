@@ -8,7 +8,10 @@
 
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
-import { computeSetClaims, memberHiddenByRemoval, mutatedMembersForInstance, nextDeleteMutation, preservedRenameRemoval, survivingBaseMember, targetedMutation, targetsSet } from './same-name-set-claims.js';
+import {
+  computeSetClaims, memberHiddenByRemoval, mutatedMembersForInstance, nextDeleteMutation,
+  preservedRenameRemoval, removedIdsForSet, survivingBaseMember, targetedMutation, targetsSet,
+} from './same-name-set-claims.js';
 import {
   generateMutationId, propertyKey,
   type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
@@ -60,26 +63,21 @@ export function readPropertiesForEntity(
     ? baseProvider(ctx.resolveBaseEntityId(entityId))
     : ctx.getBasePropertiesForEntity(entityId);
 
+  const removedBySet = new Map<string, Set<number> | undefined>();
+  const removedForSet = (name: string) => removedBySet.has(name) ? removedBySet.get(name)
+    : removedBySet.set(name, setRemovedIds(ctx, entityId, name)).get(name);
   const claims = computeSetClaims(basePsets, pset => pset.properties,
     pset => !pset.predefined && !ctx.deletedPsets.has(`${entityId}:${pset.name}`),
-    (pset, prop) => memberHiddenByRemoval(readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, pset.name, prop.name), (prop as Property & { expressId?: number }).expressId));
+    (pset, prop) => memberHiddenByRemoval(readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, pset.name, prop.name), (prop as Property & { expressId?: number }).expressId, pset.name, removedForSet(pset.name)));
 
   for (const pset of basePsets) {
     if (ctx.deletedPsets.has(`${entityId}:${pset.name}`)) continue;
     seenPsets.add(pset.name);
 
     const mutatedProperties = mutatedMembersForInstance<PropertySet, Property, PropertyMutation, Property>(
-      entityId,
-      pset,
-      pset.properties,
-      claims,
-      ctx.propertyMutations,
-      ctx.propertyKeysByEntity.get(entityId),
-      propertyKey,
-      (prop, mutation) => overlayProperty(prop.name, mutation, prop),
-      prop => prop,
-      overlayProperty,
-      ctx.propertyTargets,
+      entityId, pset, pset.properties, claims, ctx.propertyMutations, ctx.propertyKeysByEntity.get(entityId),
+      propertyKey, (prop, mutation) => overlayProperty(prop.name, mutation, prop), prop => prop,
+      overlayProperty, ctx.propertyTargets, removedForSet(pset.name),
     );
 
     if (includeEmpty || mutatedProperties.length > 0) {
@@ -100,6 +98,10 @@ export function readPropertiesForEntity(
   }
 
   return result;
+}
+
+function setRemovedIds(ctx: PropertyOverlayContext, entityId: number, setName: string) {
+  return removedIdsForSet(entityId, setName, ctx.propertyKeysByEntity, ctx.propertyMutations, ctx.propertyTargets);
 }
 
 /** A key reused after whole-set deletion belongs only to its current path. */
@@ -126,7 +128,7 @@ export function readPropertyValue(
   }
 
   if (ctx.deletedPsets.has(`${entityId}:${psetName}`)) return undefined;
-  const prop = survivingBaseMember(ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName, mutation);
+  const prop = survivingBaseMember(ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName, mutation, setRemovedIds(ctx, entityId, psetName));
   return prop ? (prop.value ?? null) : undefined;
 }
 
@@ -259,7 +261,7 @@ export function removePropertyOverlay(
   const baseSets = ctx.deletedPsets.has(`${entityId}:${psetName}`)
     ? []
     : ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
-  const baseMember = survivingBaseMember(baseSets, propName, prior);
+  const baseMember = survivingBaseMember(baseSets, propName, prior, setRemovedIds(ctx, entityId, psetName));
   const removal = renameRemoval && { renameRemoval };
   const next = nextDeleteMutation(prior, baseMember, baseSets.length > 0, renameRemoval);
   if (next) ctx.setPropertyMutation(entityId, key, next, [psetName, propName]);

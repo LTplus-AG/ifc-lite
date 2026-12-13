@@ -8700,6 +8700,7 @@
     "highestExistingExpressId: function",
     "iterateEffectiveEntityIds: function",
     "matchRowAgainstContext: function",
+    "memberHiddenByRemoval: function",
     "parseValue: function",
     "prepareMutationViewMerge: function",
     "propertyKey: function",

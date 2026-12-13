@@ -16,7 +16,7 @@
  * member it came from. Twin of `rust/export/src/step_log/live_members.rs`.
  */
 
-import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { deletePassesThroughMember, memberHiddenByRemoval, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { Property, PropertySet } from '@ifc-lite/data';
 import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
@@ -134,6 +134,17 @@ export function refuseUnwritableMembers(
   }
 }
 
+/** Native member ids explicitly removed by any `renameRemoval` mutation in a set. */
+function renameRemovedIds(
+  rows: ReturnType<MutablePropertyView['getPropertyMutationsForSet']>,
+): Set<number> | undefined {
+  let ids: Set<number> | undefined;
+  for (const [, mut] of rows) {
+    if (mut.renameRemoval) for (const id of removedMemberIds(mut) ?? []) (ids ??= new Set()).add(id);
+  }
+  return ids;
+}
+
 /**
  * The live members of each set name one source set carries among `offers`,
  * and the base of `entityId`'s sets (`sourceBase`, else the view's own) with
@@ -223,15 +234,12 @@ export function liveSetMembers(
       members.push({ id, name: read.name, sourceName, record: read.record });
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
-    const removedIds = new Set<number>();
-    const deletedAllNames = new Set<string>();
-    for (const [propName, mut] of view.getPropertyMutationsForSet(entityId, setName)) {
-      if (mut.deleteAll) deletedAllNames.add(propName);
-      if (!mut.renameRemoval) continue;
-      for (const id of removedMemberIds(mut) ?? []) removedIds.add(id);
-    }
+    const setMutations = view.getPropertyMutationsForSet(entityId, setName);
+    const mutationsByName = new Map(setMutations);
+    const setRemovedIds = renameRemovedIds(setMutations);
     for (let i = 0; i < members.length; i++) {
-      if (removedIds.has(members[i].id) || deletedAllNames.has(members[i].name)) {
+      const mut = mutationsByName.get(members[i].name);
+      if (memberHiddenByRemoval(mut, members[i].id, setName, setRemovedIds)) {
         members[i] = { ...members[i], removed: true };
       }
     }

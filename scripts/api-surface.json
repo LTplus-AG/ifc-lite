@@ -7644,6 +7644,7 @@
     "generatePatternExamples: function",
     "getConstraintMismatchReason: function",
     "ifc2x3TypeMappingForAlias: function",
+    "ifcMeasureToXsdTypes: function",
     "isIDSValidationReport: function",
     "isValidLexicalForXsType: function",
     "isValidXsdDateTimeLiteral: function",

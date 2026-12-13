@@ -15,10 +15,9 @@
  * their values decide its constraint (`inferValue`).
  */
 
-import type { IFCVersion, RequirementOptionality } from '@ifc-lite/ids';
+import { ifcMeasureToXsdTypes, type IFCVersion, type RequirementOptionality } from '@ifc-lite/ids';
 import { standardDataType } from '../bsdd/insert.js';
 import type { GateContext } from '../gate/context.js';
-import { NUMERIC_BASES } from '../gate/values.js';
 import type { FacetDraft } from '../ops/types.js';
 import { IFC_TYPE, XSD_BASE } from './ids-light-schema.js';
 import { buildImport, eq, notXmlAt, splitPsetName, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
@@ -27,17 +26,21 @@ import { detectSheetColumns, isNoValue, isPlaceholder, lookup, markOf, optionali
 
 export { detectSheetColumns, findHeaderRow, sheetTableFromGrid, type SheetColumns, type SheetField, type SheetTable } from './sheet-columns.js';
 
-/** Text types known without schema tables. */
-const TEXT_TYPES = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER']);
-
 /** XSD base of each IFC type an IDS-Light word names, known without schema tables. */
 const WORD_BASE = new Map(Object.entries(IFC_TYPE).map(([word, type]) => [type, lookup(XSD_BASE, word) ?? 'xs:string']));
 
-/** The XSD base of `dataType`, from the schema tables or the IDS-Light words; undefined for any other type. */
+/** The XSD base of `dataType`: the schema tables, else the IDS-Light words, else the IDS measure map; undefined when none says. */
 function typeBase(dataType: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): string | undefined {
-  const base = (gate && versions.map((v) => gate.tables[v].dataTypes.get(dataType)?.backingType).find((b) => b !== undefined)) ?? WORD_BASE.get(dataType);
-  return base ?? (TEXT_TYPES.has(dataType) ? 'xs:string' : undefined);
+  const tabled = gate && versions.map((v) => gate.tables[v].dataTypes.get(dataType)?.backingType).find((b) => b !== undefined);
+  if (tabled) return tabled;
+  const word = WORD_BASE.get(dataType);
+  if (word) return word;
+  const mapped = ifcMeasureToXsdTypes(dataType, versions[0]);
+  return mapped.length === 1 ? mapped[0] : undefined;
 }
+
+/** An IFC type name as IDS writes it: letters only after `IFC`. */
+const IFC_TYPE_NAME = /^IFC[A-Z]+$/;
 
 /** `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables. */
 function dataTypeName(raw: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): string {
@@ -76,24 +79,28 @@ interface SpecHead { name: string; description: string; rawVersion: string; vers
 
 interface RequirementGroup { facet: SheetFacet; pset: string; name: string; system: string; rows: Row[] }
 
-function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[], marks: MarkReading): ImportFacet | undefined {
-  const first = (f: SheetField, skip = (_: string): boolean => false): string => g.rows.map((r) => r.cell(f)).find((v) => v !== '' && !skip(v)) ?? '';
-  const card = first('cardinality', isPlaceholder);
+/** Whether `text` parses as an absolute URI, as IDS's xs:anyURI needs. */
+function isUri(text: string): boolean {
+  try {
+    new URL(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A row's stated cardinality, by word or mark; undefined for a blank or placeholder cell. */
+function statedOptionality(r: Row, marks: MarkReading, ref: string, notes: ImportNote[]): RequirementOptionality | undefined {
+  const card = r.cell('cardinality');
+  if (!card || isPlaceholder(card)) return undefined;
   const mark = markOf(card);
   const read = mark ? marks[mark] : optionalityOf(card);
-  if (card && !read) notes.push({ ref, message: `cardinality "${card}" not recognised; read as required` });
-  const optionality = read ?? (card ? 'required' : marks.blank);
-  const raw = g.facet === 'property' ? first('dataType') : '';
-  let named: string | undefined;
-  let base: string | undefined;
-  if (g.facet === 'property') {
-    named = (raw && dataTypeName(raw, gate, versions)) || (gate && g.pset && g.name ? standardDataType(g.pset, g.name, gate, versions) : undefined);
-    base = named ? typeBase(named, gate, versions) : undefined;
-  }
-  // Attribute, classification and material values are names and codes: never a range.
-  const numeric = g.facet !== 'property' ? false : base === undefined ? undefined : NUMERIC_BASES.has(base);
-  const prohibited = optionality === 'prohibited';
-  const uri = first('uri');
+  if (!read) notes.push({ ref, message: `cardinality "${card}" not recognised; read as required` });
+  return read ?? 'required';
+}
+
+function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[]): ImportFacet | undefined {
+  const first = (f: SheetField, skip: (v: string) => boolean = () => false): string => g.rows.map((r) => r.cell(f)).find((v) => v !== '' && !skip(v)) ?? '';
   if (g.facet === 'property' && (!g.pset || !g.name)) {
     notes.push({ ref, message: 'a property needs a property set and a name; left out' });
     return undefined;
@@ -102,18 +109,41 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
     notes.push({ ref, message: 'an attribute needs a name; left out' });
     return undefined;
   }
+  // IDS requires a classification's system.
+  if (g.facet === 'classification' && !g.system) {
+    notes.push({ ref, message: 'a classification needs a system; left out' });
+    return undefined;
+  }
   if ((g.facet === 'material' || g.facet === 'classification') && (g.pset || g.name)) {
     notes.push({ ref, message: `a ${g.facet} names no property; the property columns are ignored` });
   }
+  let raw = '';
+  let named: string | undefined;
+  let base: string | undefined;
+  if (g.facet === 'property') {
+    const types = [...new Set(g.rows.map((r) => r.cell('dataType')).filter((v) => v !== '' && !isPlaceholder(v)))];
+    if (types.length > 1) notes.push({ ref, message: `data type "${types[1]}" differs from "${types[0]}"; the first is kept` });
+    const written = types[0] ? dataTypeName(types[0], gate, versions) : undefined;
+    if (written && !IFC_TYPE_NAME.test(written)) notes.push({ ref, message: `data type "${types[0]}" is not an IFC type name; ignored` });
+    else if (written) [raw, named] = [types[0], written];
+    named ??= gate ? standardDataType(g.pset, g.name, gate, versions) : undefined;
+    base = named ? typeBase(named, gate, versions) : undefined;
+  }
+  const prohibited = optionality === 'prohibited';
+  const writtenUri = first('uri', isPlaceholder);
+  const uri = writtenUri && isUri(writtenUri) ? writtenUri : '';
+  if (writtenUri && !uri) notes.push({ ref, message: `"${writtenUri}" is not a URI; dropped` });
   // A cell may list several values, one per line or separated by semicolons; a mark `isNoValue` reads is no value.
   const listed = g.rows.map((r) => r.cell('value').split(/[;\n]/).map((v) => v.trim()).filter((v) => v !== ''));
   // One mention per mark, in its first spelling.
   const seen = new Set<string>();
-  const key = (v: string): string => v.toLowerCase().replace(/[\s.]+/g, '');
+  const key = (v: string): string => v.toLowerCase().replace(/[\s./]+/g, '');
   const blanks = listed.flat().filter((v) => isNoValue(v) && !seen.has(key(v)) && !!seen.add(key(v)));
   if (blanks.length > 0) notes.push({ ref, message: `${blanks.map((v) => `"${v}"`).join(', ')} read as no value` });
   const cells = listed.map((c) => c.filter((v) => !isNoValue(v)));
-  const inferred = base === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), numeric, cells.some((c) => c.length > 1));
+  // Attribute, classification and material values are names and codes: never a range.
+  const read = g.facet === 'property' ? base : 'xs:string';
+  const inferred = read === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), read, cells.some((c) => c.length > 1));
   if (inferred.value === undefined && inferred.reason !== 'no values') {
     // As for IDS-Light: dropping the value of a prohibited facet, or a value a written type rejects,
     // changes what the requirement asks, so it is left out.
@@ -218,11 +248,12 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     if (description && !h.description) h.description = description;
     else if (description && description !== h.description) differs('description', description, h.description);
     const system = cell('system');
+    const rawFacet = cell('facet').toLowerCase();
     let pset = cell('propertySet');
     let name = cell('property');
-    const split = pset ? undefined : splitPsetName(name);
-    if (split) [pset, name] = split;
-    const rawFacet = cell('facet').toLowerCase();
+    // Only a property names its set as `Set.Name`: `Concrete.C30` on a material row stays one name.
+    const split = pset || (rawFacet && rawFacet !== 'property') ? undefined : splitPsetName(name);
+    if (split) [pset, name] = [split[0].trim(), split[1].trim()];
     const facet: SheetFacet = (FACETS as readonly string[]).includes(rawFacet)
       ? (rawFacet as SheetFacet)
       : pset ? 'property' : system ? 'classification' : 'attribute';
@@ -247,6 +278,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     blank: (seen.tick || seen.unticked || seen.cross) && !seen.word ? 'optional' : 'required',
   };
   if (seen.tick && firstCross !== undefined) notes.push({ ref: at(firstCross), message: 'crosses next to ticks read as optional' });
+  const titleNote = table.name ? notXmlAt(table.name) : undefined;
+  if (titleNote) return { errors: [{ ...titleNote, ref: 'sheet name' }] };
   const plan: ImportPlan = { info: table.name ? { title: table.name } : {}, specs: [], notes };
   for (const s of specs.values()) {
     const requirements: ImportFacet[] = [];
@@ -256,12 +289,27 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       s.head.noted.add('default');
       notes.push(s.head.unread);
     }
+    let asked = 0;
     for (const g of s.groups.values()) {
-      const r = requirementOf(g, versions, options.gate, at(g.rows[0].n), notes, marks);
-      if (r) requirements.push(r);
+      // Rows of one requirement with different cardinalities stay apart: merged, a prohibited value would be allowed.
+      // A blank cell takes the cardinality another row of the requirement states, else what blanks mean here.
+      const stated = g.rows.map((r) => statedOptionality(r, marks, at(r.n), notes));
+      const fallback = stated.find((o) => o !== undefined) ?? marks.blank;
+      const parts = new Map<RequirementOptionality, Row[]>();
+      g.rows.forEach((r, i) => {
+        const o = stated[i] ?? fallback;
+        parts.set(o, [...(parts.get(o) ?? []), r]);
+      });
+      if (parts.size > 1) notes.push({ ref: at(g.rows[0].n), message: `rows of one requirement differ in cardinality; one requirement each (${[...parts.keys()].join(', ')})` });
+      for (const [optionality, rows] of parts) {
+        asked++;
+        const r = requirementOf({ ...g, rows }, optionality, versions, options.gate, at(rows[0].n), notes);
+        if (r) requirements.push(r);
+      }
     }
     const entityDraft: FacetDraft = { type: 'entity', name: eq(s.entity), ...(s.predefinedType ? { predefinedType: eq(s.predefinedType) } : {}) };
-    const spec: ImportSpec = { ref: s.ref, name: s.head.name, ifcVersions: versions, applicability: [{ draft: entityDraft }], requirements };
+    // `asked`: a specification whose requirements were all left out is left out too; one with none asked stays.
+    const spec: ImportSpec = { ref: s.ref, name: s.head.name, ifcVersions: versions, applicability: [{ draft: entityDraft }], requirements, asked };
     if (s.head.description) spec.description = s.head.description;
     plan.specs.push(spec);
   }

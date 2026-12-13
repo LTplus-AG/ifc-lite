@@ -198,9 +198,9 @@ describe('inferValue', () => {
     expect(inferValue(['EI30'])).toEqual({ value: { kind: 'equals', value: 'EI30' } });
     expect(inferValue(['3', ' 3 '])).toEqual({ value: { kind: 'equals', value: '3' } });
     expect(inferValue(['1.5', '-2', '10'])).toEqual({ value: { kind: 'range', min: -2, max: 10 } });
-    expect(inferValue(['1.5', '-2'], false)).toEqual({ value: { kind: 'oneOf', values: ['1.5', '-2'] } });
+    expect(inferValue(['1.5', '-2'], 'xs:string')).toEqual({ value: { kind: 'oneOf', values: ['1.5', '-2'] } });
     expect(inferValue(['01', '02'])).toEqual({ value: { kind: 'oneOf', values: ['01', '02'] } });
-    expect(inferValue(['01', '02'], true)).toEqual({ value: { kind: 'range', min: 1, max: 2 } });
+    expect(inferValue(['01', '02'], 'xs:double')).toEqual({ value: { kind: 'range', min: 1, max: 2, base: 'xs:double' } });
     expect(inferValue(['A', 'B', 'A'])).toEqual({ value: { kind: 'oneOf', values: ['A', 'B'] } });
     const codes = Array.from({ length: 12 }, (_, i) => `R${String(i + 10)}`);
     expect(inferValue(codes)).toEqual({ value: { kind: 'pattern', pattern: '[A-Za-z]+[0-9]+' } });
@@ -215,8 +215,8 @@ describe('inferValue', () => {
     // A number too large for a double is no range bound.
     expect(inferValue(['1', '1e400'])).toEqual({ value: { kind: 'oneOf', values: ['1', '1e400'] } });
     // Listed numbers are those values, up to the enumeration cap.
-    expect(inferValue(['3', '1'], true, true)).toEqual({ value: { kind: 'oneOf', values: [3, 1] } });
-    expect(inferValue(Array.from({ length: 11 }, (_, i) => String(i)), true, true)).toEqual({ value: { kind: 'range', min: 0, max: 10 } });
+    expect(inferValue(['3', '1'], 'xs:double', true)).toEqual({ value: { kind: 'oneOf', values: [3, 1], base: 'xs:double' } });
+    expect(inferValue(Array.from({ length: 11 }, (_, i) => String(i)), 'xs:double', true)).toEqual({ value: { kind: 'range', min: 0, max: 10, base: 'xs:double' } });
   });
 });
 

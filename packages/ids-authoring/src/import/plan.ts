@@ -232,7 +232,9 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   let title = plan.info.title;
   if (!title?.trim()) {
     // IDS needs a title: the file name stands in.
-    title = options.ref?.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') || 'Untitled';
+    const stem = options.ref?.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '');
+    // A file name XML cannot carry (a control character) would break the written IDS.
+    title = stem && !notXmlAt(stem) ? stem : 'Untitled';
     notes.push({ ref: 'title', message: `no title; using "${title}"` });
   }
   const base = createStudioDocument({ newId, title });

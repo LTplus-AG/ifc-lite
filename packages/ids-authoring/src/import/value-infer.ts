@@ -15,8 +15,9 @@
  * - otherwise none, with a note.
  */
 
-import { XSD_DOUBLE } from '../gate/values.js';
-import type { ConstraintDraft } from '../ops/types.js';
+import { isValidLexicalForXsType } from '@ifc-lite/ids';
+import { NUMERIC_BASES, XSD_DOUBLE } from '../gate/values.js';
+import type { ConstraintDraft, XsdBase } from '../ops/types.js';
 import { BOOLEAN } from './ids-light-schema.js';
 
 const MAX_ENUM = 10;
@@ -63,30 +64,38 @@ function shapeRegex(s: string): string {
 }
 
 /**
- * `numeric`: whether the data type is numeric; unknown when absent. A numeric type
- * also reads a decimal comma (`0,25`). `listed`: the values were listed one by one,
- * so numbers are those values, not the ends of a range.
+ * `base`: the data type's XSD base; unknown when absent. Under a base every literal must read as the
+ * IDS audit reads it (`1.5` is no xs:integer); a numeric base also reads a decimal comma (`0,25`).
+ * Under `xs:string` (names and codes) numbers are never a range. `listed`: the values were listed one
+ * by one, so numbers are those values, not the ends of a range.
  */
-export function inferValue(values: readonly string[], numeric?: boolean, listed = false): InferredValue {
+export function inferValue(values: readonly string[], base?: string, listed = false): InferredValue {
+  const numeric = base !== undefined && NUMERIC_BASES.has(base);
+  const typed = base !== undefined && base !== 'xs:string' ? (base as XsdBase) : undefined;
+  const withBase = typed ? { base: typed } : {};
   const trimmed = values.map((v) => v.trim());
   // One unambiguous decimal comma decides for all the values (`0,180` and `1,180`).
-  const commaDecimal = numeric === true && trimmed.some((v) => DECIMAL_COMMA.test(v));
+  const commaDecimal = numeric && trimmed.some((v) => DECIMAL_COMMA.test(v));
   const decimal = (v: string): string => (commaDecimal && COMMA_NUMBER.test(v) ? v.replace(',', '.') : v);
   const unique = distinct(trimmed.map(decimal).filter((v) => v !== ''));
   if (unique.length === 0) return { reason: 'no values' };
-  const odd = numeric ? unique.find((v) => !isNumber(v)) : undefined;
-  if (odd !== undefined) return { reason: `"${odd}" is not a number, as the data type needs`, bad: true };
+  if (typed) {
+    const odd = unique.find((v) => (numeric && !isNumber(v)) || !isValidLexicalForXsType(v, typed));
+    if (odd !== undefined) {
+      return { reason: numeric && !isNumber(odd) ? `"${odd}" is not a number, as the data type needs` : `"${odd}" is not a valid ${typed} literal`, bad: true };
+    }
+  }
   if (unique.length === 1) {
     return { value: { kind: 'equals', value: unique[0] } };
   }
-  if (numeric !== false && unique.every((v) => isNumber(v) && (numeric || isPlainNumber(v)))) {
+  if ((numeric || base === undefined) && unique.every((v) => isNumber(v) && (numeric || isPlainNumber(v)))) {
     const nums = unique.map(Number);
-    if (listed && nums.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: nums } };
+    if (listed && nums.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: nums, ...withBase } };
     // A loop, not Math.min(...nums): a spread of very many numbers overflows the call stack.
-    return { value: { kind: 'range', min: nums.reduce((a, b) => Math.min(a, b)), max: nums.reduce((a, b) => Math.max(a, b)) } };
+    return { value: { kind: 'range', min: nums.reduce((a, b) => Math.min(a, b)), max: nums.reduce((a, b) => Math.max(a, b)), ...withBase } };
   }
-  if (unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique } };
+  if (unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
   const shapes = distinct(unique.map(shape));
-  if (shapes.length === 1 && shapes[0].includes('N')) return { value: { kind: 'pattern', pattern: shapeRegex(shapes[0]) } };
+  if (shapes.length === 1 && shapes[0].includes('N')) return { value: { kind: 'pattern', pattern: shapeRegex(shapes[0]), ...withBase } };
   return { reason: `${unique.length} distinct values with no common shape` };
 }

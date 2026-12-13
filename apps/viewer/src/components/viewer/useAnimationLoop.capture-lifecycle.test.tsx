@@ -7,8 +7,26 @@ import { it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureLifecycle } from '@/test/capture-lifecycle';
 import { useViewerStore } from '@/store';
+import * as viewport from '@/lib/viewport-capture';
 import { captureViewportFrame, viewportCaptureOwnsFrame } from '@/lib/viewport-capture';
 import { captureEntityViewportFrame } from '@/lib/export/entity-viewport-capture';
+
+it('a shot reads live lighting and clipping only while its own viewport is registered', async () => {
+  const h = await captureLifecycle(1);
+  try {
+    h.params.environmentRef.current = { exposure: 1.7 };
+    h.params.terrainClipYRef.current = 0;
+    h.step();
+    const options = viewport.viewportCaptureOptions?.(h.renderer);
+    assert.equal(options?.environment?.exposure, 1.7);
+    assert.equal(options?.terrainClipY, 0);
+    h.params.terrainClipYRef.current = 4;
+    assert.equal(viewport.viewportCaptureOptions(h.renderer)?.terrainClipY, 4);
+  } finally {
+    await h.dispose();
+  }
+  assert.equal(viewport.viewportCaptureOptions(h.renderer), undefined);
+});
 
 it('preserves the canonical appearance, section and visibility options in an owned frame (#6709)', async () => {
   const h = await captureLifecycle(2);

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Catalogue } from '../registry';
+import { ifcrenderIt } from './it/ifcrender';
 import { pack01It } from './it/pack-01';
 import { pack02It } from './it/pack-02';
 import { appearanceWorkflowsIt } from './it/appearance-workflows';
@@ -59,6 +60,7 @@ import { pack49It } from './it/pack-49';
 import { storeyManagerIt } from './it/storey-manager';
 
 export default {
+  ...ifcrenderIt,
   ...pack01It,
   ...pack02It,
   ...appearanceWorkflowsIt,

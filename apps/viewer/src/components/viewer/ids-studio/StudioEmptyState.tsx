@@ -33,7 +33,7 @@ export function StudioEmptyState() {
     if (useViewerStore.getState().idsStudioRevision !== revision) return;
     if (!result.ok) { setError(result.error); return; }
     setError(null);
-    open(result.doc);
+    open(result.state ?? result.doc);
     // An IDS-Light import reports what it changed or left out.
     const notes = result.notes ?? [];
     if (notes.length > 0) {

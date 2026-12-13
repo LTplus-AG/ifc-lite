@@ -76,6 +76,12 @@ describe('isValidXsdDateTimeLiteral (#3721)', () => {
     expect(isValidXsdDateTimeLiteral('', 'xs:date')).toBe(false);
   });
 
+  it('rejects year 0000, which XSD 1.0 and libxml2 refuse', () => {
+    expect(isValidXsdDateTimeLiteral('0000-01-01', 'xs:date')).toBe(false);
+    expect(isValidXsdDateTimeLiteral('0000-01-01T00:00:00', 'xs:dateTime')).toBe(false);
+    expect(isValidXsdDateTimeLiteral('0001-01-01', 'xs:date')).toBe(true);
+  });
+
   it('names exactly the three bases whose value space is a calendar', () => {
     // The coherence audit dispatches on this: a base that answers false here
     // falls through to the regex table, so a missing entry is a silent hole.

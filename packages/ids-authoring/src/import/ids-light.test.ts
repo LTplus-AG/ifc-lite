@@ -18,7 +18,7 @@ import { createLintContext } from '../lint/context.js';
 import type { LintContext } from '../lint/types.js';
 import { apply } from '../reducer/apply.js';
 import { importIdsLight, parseIdsLight } from './ids-light.js';
-import { buildImport, type ImportSpec } from './plan.js';
+import { buildImport, eq, MAX_IMPORT_BYTES, type ImportSpec } from './plan.js';
 
 let lint: LintContext;
 beforeAll(async () => {
@@ -322,6 +322,76 @@ describe('importIdsLight', () => {
     ]);
   });
 
+  it('writes what it imports as IDS 1.0 the audit accepts, keeping cardinality, relations and requirement URIs', async () => {
+    const { state, notes } = imported(`ids:
+  title: T
+  ifcVersion: IFC4
+  rules:
+    - entity: IfcDoor
+      classifications: [{ system: Uniclass, uri: https://example.com/a }]
+      materials: [{ value: Steel, uri: https://example.com/m }]
+      requiredClassifications: [{ system: Uniclass, value: Pr_1, uri: https://example.com/c }]
+      requiredMaterials: [{ value: Oak, uri: https://example.com/oak }]
+      requiredPartOf: [{ entity: IfcBuildingStorey, relation: IFCRELAGGREGATES }]
+      properties:
+        - name: Pset_DoorCommon.FireRating
+          presence: optional
+        - name: Pset_DoorCommon.IsExternal
+          datatype: boolean
+          allowed_values: [true]
+          pattern: "true"
+        - name: Pset_DoorCommon.AcousticRating
+          datatype: string
+          presence: optional
+        - name: Pset_DoorCommon.Reference
+          datatype: string
+          presence: prohibited
+      quantities:
+        - name: Qto_DoorBaseQuantities.Width
+          presence: prohibited
+`);
+    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([
+      { ref: 'ids.rules[0].classifications[0]', message: 'a uri on an applicability facet is not part of IDS 1.0; dropped' },
+      { ref: 'ids.rules[0].materials[0]', message: 'a uri on an applicability facet is not part of IDS 1.0; dropped' },
+      { ref: 'ids.rules[0].properties[1]', message: 'a boolean takes one allowed value or a pattern; pattern dropped' },
+      { ref: 'ids.rules[0].properties[3]', message: 'a prohibited property has no datatype; dropped' },
+      { ref: 'ids.rules[0].properties[0]', message: 'left out: optional <property> requirement requires @dataType to be specified' },
+    ]);
+    const xml = writeIdsXml(state.doc.ids);
+    expect((await auditIDSDocument(xml)).issues.filter((i) => i.severity === 'error')).toEqual([]);
+    const [spec] = parseIDS(xml).specifications;
+    for (const applied of spec.applicability.facets) expect('uri' in applied ? applied.uri : undefined).toBeUndefined();
+    const facets = spec.requirements.map((r) => [r.facet.type, r.optionality, r.facet]);
+    expect(facets.map(([type, optionality]) => [type, optionality])).toEqual([
+      ['partOf', 'required'], ['classification', 'required'], ['material', 'required'],
+      ['property', 'required'], ['property', 'optional'], ['property', 'prohibited'], ['property', 'prohibited'],
+    ]);
+    expect(spec.requirements[0].facet).toMatchObject({ relation: 'IfcRelAggregates' });
+    expect(spec.requirements[1].facet).toMatchObject({ uri: 'https://example.com/c' });
+    expect(spec.requirements[2].facet).toMatchObject({ uri: 'https://example.com/oak' });
+    expect(spec.requirements[3].facet).toMatchObject({ dataType: { value: 'IFCBOOLEAN' }, value: { type: 'simpleValue', value: 'true' } });
+    for (const prohibited of spec.requirements.slice(5)) expect((prohibited.facet as IDSPropertyFacet).dataType).toBeUndefined();
+  });
+
+  it('bounds the work an input can cause before building ops', () => {
+    // One anchored rule of 50 attributes, aliased 80 times: 4,050 facets from 1.9 KB.
+    const attributes = Array.from({ length: 50 }, (_, i) => `        - { name: A${i} }`).join('\n');
+    const fanned = `ids:\n  ifcVersion: IFC4\n  rules:\n    - &r\n      entity: IfcWall\n      attributes:\n${attributes}\n${Array(79).fill('    - *r').join('\n')}\n`;
+    const started = performance.now();
+    expect(importIdsLight(fanned)).toEqual({ ok: false, errors: [{ ref: 'input', message: '4080 facets; an import holds at most 2000' }] });
+    expect(performance.now() - started).toBeLessThan(500);
+    const big = `ids:\n  ifcVersion: IFC4\n  description: "${'x'.repeat(MAX_IMPORT_BYTES)}"\n  rules:\n    - entity: IfcWall\n`;
+    expect(importIdsLight(big)).toEqual({ ok: false, errors: [{ ref: 'input', message: 'larger than 1 MB; an import reads at most that' }] });
+  });
+
+  it('refuses text XML cannot carry, and a date in year zero', () => {
+    const json = JSON.stringify({ ids: { ifcVersion: 'IFC4', rules: [{ name: 'Wall\u0000', entity: 'IfcWall' }] } });
+    expect(importIdsLight(json)).toEqual({ ok: false, errors: [{ ref: 'ids.rules[0].name', message: 'contains U+0000, which XML cannot carry' }] });
+    const { state, notes } = imported('ids:\n  title: T\n  date: 0000-01-01\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n');
+    expect(notes).toEqual([{ ref: 'ids.date', message: '"0000-01-01" is not an xs:date (a real day, YYYY-MM-DD), which IDS requires; left out' }]);
+    expect(state.doc.ids.info.date).toBeUndefined();
+  });
+
   it('names an untitled file after itself, with a note', () => {
     const out = importIdsLight('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n', { ref: 'specs/walls.yaml' });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
@@ -373,6 +443,18 @@ describe('buildImport', () => {
     expect(out.specCount).toBe(1);
     expect(out.state.doc.ids.specifications.map((s) => s.name)).toEqual(['good']);
     expect(out.notes).toEqual([{ ref: 'bad', message: expect.stringMatching(/^left out: /) }]);
+  });
+
+  it('leaves out a requirement the cardinality audit refuses, keeping its specification', () => {
+    const optional = { type: 'property', propertySet: eq('Pset_WallCommon'), baseName: eq('FireRating') } as const;
+    const out = buildImport({
+      info: { title: 'T' },
+      specs: [{ ...spec('walls', { type: 'entity', name: eq('IfcWall') }), requirements: [{ draft: optional, optionality: 'optional', ref: 'row 3' }, { draft: optional }] }],
+      notes: [],
+    }, { format: 'csv', newId: counterIds(7) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes).toEqual([{ ref: 'row 3', message: 'left out: optional <property> requirement requires @dataType to be specified' }]);
+    expect(out.state.doc.ids.specifications[0].requirements.map((r) => r.optionality)).toEqual(['required']);
   });
 
   it('fails when no specification applies', () => {

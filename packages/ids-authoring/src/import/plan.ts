@@ -14,16 +14,18 @@
  * left out with a note instead of failing the whole import. With a gate
  * context, what the grounding gate says about each specification's ops is
  * noted too, but not enforced: an import opens a file the way opening an
- * IDS does, and lint keeps flagging what is wrong in it.
+ * IDS does, and lint keeps flagging what is wrong in it. A requirement the
+ * IDS audit refuses for its cardinality (an optional property without a
+ * data type) is left out with a note, as the export would refuse it.
  */
 
-import type { IFCVersion, RequirementOptionality } from '@ifc-lite/ids';
+import { auditRequirementCardinality, NOT_XML_CHAR, type IDSAuditIssue, type IFCVersion, type RequirementOptionality } from '@ifc-lite/ids';
 import { createStudioDocument } from '../document/from-ids.js';
 import type { Section } from '../document/types.js';
 import { checkOps } from '../gate/check.js';
 import type { GateContext } from '../gate/context.js';
 import { commit, createStudioState, type HistorySource, type StudioState } from '../history/history.js';
-import { DraftError } from '../ops/draft.js';
+import { DraftError, facetFromDraft } from '../ops/draft.js';
 import type { FacetDraft, InfoField, PrimitiveOp, ValueInput } from '../ops/types.js';
 import { apply, OpApplyError } from '../reducer/apply.js';
 import { uuidv7, type Uuid } from '../uuid.js';
@@ -36,11 +38,41 @@ export interface ImportNote {
 
 export interface ImportFacet {
   draft: FacetDraft;
+  /** Where a note about this facet points; default the specification's `ref`. */
+  ref?: string;
   /** Requirements only. Default `required`. */
   optionality?: RequirementOptionality;
   /** Requirements only. */
   instructions?: string;
 }
+
+/** Input larger than this is refused before it is read. */
+export const MAX_IMPORT_BYTES = 1 << 20;
+export const TOO_LARGE: ImportNote = { ref: 'input', message: 'larger than 1 MB; an import reads at most that' };
+/** Applying ops costs more as the document grows; aliases can fan a small file out to many facets. */
+const MAX_IMPORT_FACETS = 2000;
+
+/** The first string in `value` that XML cannot carry, as a note at its path (`ids.rules[0].name`). */
+export function notXmlAt(value: unknown, path = ''): ImportNote | undefined {
+  if (typeof value === 'string') {
+    const bad = NOT_XML_CHAR.exec(value);
+    return bad ? { ref: path || 'input', message: `contains U+${bad[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}, which XML cannot carry` } : undefined;
+  }
+  if (Array.isArray(value)) {
+    for (const [i, v] of value.entries()) {
+      const note = notXmlAt(v, `${path}[${i}]`);
+      if (note) return note;
+    }
+  } else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      const note = notXmlAt(v, path ? `${path}.${k}` : k);
+      if (note) return note;
+    }
+  }
+  return undefined;
+}
+
+const optionalityOf = (f: ImportFacet): RequirementOptionality => f.optionality ?? 'required';
 
 /** A literal value. */
 export const eq = (value: string): ValueInput => ({ kind: 'equals', value });
@@ -87,7 +119,7 @@ function facetOp(spec: Uuid, section: Section, f: ImportFacet, newId: () => Uuid
       section,
       facetId: newId(),
       facet: f.draft,
-      ...(requirement ? { optionality: f.optionality ?? 'required' } : {}),
+      ...(requirement ? { optionality: optionalityOf(f) } : {}),
       ...(requirement && f.instructions ? { instructions: f.instructions } : {}),
     },
   };
@@ -111,6 +143,8 @@ function specOps(s: ImportSpec, newId: () => Uuid): PrimitiveOp[] {
 
 /** Commit `plan` to a new document as one import transaction. */
 export function buildImport(plan: ImportPlan, options: BuildImportOptions): ImportOutcome {
+  const facets = plan.specs.reduce((n, s) => n + s.applicability.length + s.requirements.length, 0);
+  if (facets > MAX_IMPORT_FACETS) return { ok: false, errors: [{ ref: 'input', message: `${facets} facets; an import holds at most ${MAX_IMPORT_FACETS}` }] };
   const newId = options.newId ?? uuidv7;
   const notes = [...plan.notes];
   let title = plan.info.title;
@@ -131,7 +165,13 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   let specCount = 0;
   for (const s of plan.specs) {
     try {
-      const batch = specOps(s, newId);
+      const requirements = s.requirements.filter((f) => {
+        const issues: IDSAuditIssue[] = [];
+        auditRequirementCardinality({ id: '', facet: facetFromDraft(f.draft), optionality: optionalityOf(f) }, '', issues);
+        if (issues[0]) notes.push({ ref: f.ref ?? s.ref, message: `left out: ${issues[0].message}` });
+        return !issues[0];
+      });
+      const batch = specOps({ ...s, requirements }, newId);
       apply(empty, batch);
       if (options.gate) {
         for (const issue of checkOps(batch, empty, options.gate).issues) {

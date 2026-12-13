@@ -301,4 +301,4 @@ export { createIndexedDbBsddStore, type IndexedDbBsddStoreOptions } from './bsdd
 
 // Foreign-format import: IDS-Light YAML/JSON, committed as one import transaction
 export { importIdsLight } from './import/ids-light.js';
-export type { ImportOutcome } from './import/plan.js';
+export { MAX_IMPORT_BYTES, TOO_LARGE, type ImportOutcome } from './import/plan.js';

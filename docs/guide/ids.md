@@ -28,8 +28,12 @@ format that is not IDS: one `rule` per specification. The rule's `entity`,
 `attributes`, `properties`, `quantities` and the `required*` lists are the
 requirements. Properties are written `PropertySet.Name`.
 
-It opens as a new document, like an `.ids` file. Anything the import
-changed, left out or flagged is listed as notes.
+It opens as a new document, like an `.ids` file, and one undo empties it.
+Anything the import changed, left out or flagged is listed as notes: what
+IDS 1.0 holds only on requirements (instructions, URIs) is dropped from the
+applicability, and a requirement the IDS audit refuses (an optional
+property without a `datatype`) is left out. Files over 1 MB or 2,000 facets
+are refused.
 
 `allowed_values` are read under their rule's `datatype`: `True` is a boolean
 for a boolean or missing datatype and the text "True" for any other. YAML

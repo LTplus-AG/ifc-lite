@@ -6,6 +6,8 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { useViewerStore } from '@/store';
+import { loadIdsStudioRuntime } from './runtime-loader';
 import { importStudioFile } from './import';
 
 const LIGHT = `ids:
@@ -36,6 +38,25 @@ describe('Studio import of IDS-Light', () => {
     assert.equal(opened.doc.ids.info.title, 'Doors');
     assert.equal(opened.doc.ids.specifications[0].requirements[0].facet.type, 'property');
     assert.deepEqual(opened.notes, ['ids.author: "Teacher" is not an e-mail address, which IDS requires; left out']);
+  });
+
+  it('opens in Studio with its import entry, which names the file', async () => {
+    const opened = await importStudioFile(new File([LIGHT], 'doors.yaml'));
+    assert.ok(opened.ok && opened.state, JSON.stringify(opened));
+    await loadIdsStudioRuntime();
+    useViewerStore.getState().idsStudioOpen(opened.state);
+    try {
+      assert.deepEqual(useViewerStore.getState().idsStudioState?.history.past.map((e) => e.source), [{ by: 'import', format: 'yaml', ref: 'doors.yaml' }]);
+    } finally {
+      useViewerStore.getState().idsStudioClose();
+    }
+  });
+
+  it('refuses an IDS-Light file over 1 MB before reading it', async () => {
+    const file = new File([LIGHT], 'big.yaml');
+    Object.defineProperty(file, 'size', { value: 2 << 20 });
+    Object.defineProperty(file, 'arrayBuffer', { value: () => assert.fail('read') });
+    assert.deepEqual(await importStudioFile(file), { ok: false, error: 'input: larger than 1 MB; an import reads at most that' });
   });
 
   it('decodes UTF-16 YAML', async () => {

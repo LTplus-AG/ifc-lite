@@ -47,14 +47,9 @@ export function isXsdDateTimeBase(base: string): base is XsdDateTimeBase {
  * fractional second, which is followed only by characters it cannot match, so
  * no input backtracks (#3113).
  *
- * NOT rejected, and this is a PRE-EXISTING gap rather than something this
- * module introduces or fixes: year `0000`. `ids.xsd` is XSD 1.0, which
- * prohibits `0000` outright, and libxml2 duly rejects `0000-01-01`; the old
- * regex accepted it and so does this, because `\d{4}` matches. Measured by
- * differential against libxml2 over 11,261 values: 366 disagreements, ALL of
- * them year 0000, every one of them accepted by the old regex too. Widening
- * the year rule is a separate change with its own upstream-parity question, so
- * it is named here rather than folded into a calendar fix.
+ * Year `0000` is rejected by the calendar check: `ids.xsd` is XSD 1.0, which
+ * prohibits it, and libxml2 rejects `0000-01-01`. A differential against
+ * libxml2 over 11,261 values found 366 disagreements, all of them year 0000.
  */
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(Z|[+-]\d{2}:\d{2})?$/;
 const DATE_TIME_RE =
@@ -68,7 +63,7 @@ function isLeapYear(year: number): boolean {
 }
 
 function isCalendarDate(year: number, month: number, day: number): boolean {
-  if (month < 1 || month > 12) return false;
+  if (year < 1 || month < 1 || month > 12) return false;
   const last = month === 2 && isLeapYear(year) ? 29 : DAYS_IN_MONTH[month - 1];
   return day >= 1 && day <= last;
 }

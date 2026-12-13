@@ -11,9 +11,10 @@
  *
  * Differences from that converter, each reported as a note where it
  * applies: an author that is not an e-mail address is left out instead of
- * being turned into a made-up address, instructions on applicability
- * facets (not part of IDS 1.0) are dropped, and a property name without a
- * set is left out instead of being filed under a made-up `Pset_Common`.
+ * being turned into a made-up address, instructions and URIs on
+ * applicability facets (not part of IDS 1.0) are dropped, a prohibited
+ * property demands no data type, and a property name without a set is left
+ * out instead of being filed under a made-up `Pset_Common`.
  */
 
 import { isValidXsdDateTimeLiteral, type IFCVersion, type PartOfRelation } from '@ifc-lite/ids';
@@ -36,7 +37,7 @@ import {
   type IdsLightRequirement,
   type IdsLightRule,
 } from './ids-light-schema.js';
-import { buildImport, eq, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
+import { buildImport, eq, MAX_IMPORT_BYTES, notXmlAt, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
 
 const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
   boolean: 'xs:boolean',
@@ -101,14 +102,19 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
     else if (typedBoolean) notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
     else parts.push({ kind: 'oneOf', values: allowed, base });
   }
-  if (r.pattern !== undefined) parts.push({ kind: 'pattern', pattern: r.pattern, base });
+  if (r.pattern !== undefined) {
+    // Beside an allowed value the pattern would make an enumeration, which xs:boolean does not allow.
+    if (typedBoolean && parts.length > 0) notes.push({ ref, message: 'a boolean takes one allowed value or a pattern; pattern dropped' });
+    else parts.push({ kind: 'pattern', pattern: r.pattern, base });
+  }
   if (parts.length === 0) return undefined;
   return parts.length === 1 ? parts[0] : { kind: 'all', of: parts };
 }
 
-function requirementFacet(draft: FacetDraft, r: { presence?: IdsLightPresence; instructions?: string }): ImportFacet {
+function requirementFacet(draft: FacetDraft, r: { presence?: IdsLightPresence; instructions?: string }, ref?: string): ImportFacet {
   return {
     draft,
+    ...(ref ? { ref } : {}),
     ...(r.presence ? { optionality: r.presence } : {}),
     ...(r.instructions ? { instructions: r.instructions } : {}),
   };
@@ -135,15 +141,18 @@ function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, n
   // An unguessed quantity with numbers for values still compares them as numbers.
   const numeric = quantity && !typed && !!r.allowed_values?.every(isNumber);
   const value = valueOf(r, typed ?? (numeric ? 'number' : undefined), ref, notes);
+  // A prohibited property must not exist, so IDS gives it no data type.
+  const prohibited = r.presence === 'prohibited';
+  if (prohibited && r.datatype) notes.push({ ref, message: 'a prohibited property has no datatype; dropped' });
   // No datatype, no guess: any data type passes, rather than demanding a label.
   return requirementFacet({
     type: 'property',
     propertySet: eq(pset),
     baseName: eq(base),
-    ...(typed ? { dataType: eq(IFC_TYPE[typed]) } : {}),
+    ...(typed && !prohibited ? { dataType: eq(IFC_TYPE[typed]) } : {}),
     ...(value ? { value } : {}),
     ...(r.uri ? { uri: r.uri } : {}),
-  }, r);
+  }, r, ref);
 }
 
 const partOfDraft = (p: IdsLightPartOf): FacetDraft => ({
@@ -169,23 +178,17 @@ function ruleSpec(rule: IdsLightRule, ref: string, versions: IFCVersion[], notes
   const applicability: ImportFacet[] = [{
     draft: { type: 'entity', name: eq(rule.entity), ...(rule.predefinedType ? { predefinedType: eq(rule.predefinedType) } : {}) },
   }];
-  const dropInstructions = (item: { instructions?: string }, at: string): void => {
+  // What IDS 1.0 has only on requirements, dropped with a note.
+  const applicable = <T extends { instructions?: string; uri?: string }>(item: T, at: string): T => {
     if (item.instructions) notes.push({ ref: at, message: 'instructions on an applicability facet are not part of IDS 1.0; dropped' });
+    if (item.uri) notes.push({ ref: at, message: 'a uri on an applicability facet is not part of IDS 1.0; dropped' });
+    return { ...item, uri: undefined };
   };
-  (rule.partOf ?? []).forEach((p, i) => {
-    dropInstructions(p, `${ref}.partOf[${i}]`);
-    applicability.push({ draft: partOfDraft(p) });
-  });
+  (rule.partOf ?? []).forEach((p, i) => applicability.push({ draft: partOfDraft(applicable(p, `${ref}.partOf[${i}]`)) }));
   const classifications = (rule.classifications ?? []).map((c, i) => ({ c, at: `${ref}.classifications[${i}]` }));
   if (rule.classification) classifications.push({ c: rule.classification, at: `${ref}.classification` });
-  for (const { c, at } of classifications) {
-    dropInstructions(c, at);
-    applicability.push({ draft: classificationDraft(c) });
-  }
-  (rule.materials ?? []).forEach((m, i) => {
-    dropInstructions(m, `${ref}.materials[${i}]`);
-    applicability.push({ draft: materialDraft(m) });
-  });
+  for (const { c, at } of classifications) applicability.push({ draft: classificationDraft(applicable(c, at)) });
+  (rule.materials ?? []).forEach((m, i) => applicability.push({ draft: materialDraft(applicable(m, `${ref}.materials[${i}]`)) }));
 
   const requirements: ImportFacet[] = [];
   for (const p of rule.requiredPartOf ?? []) requirements.push(requirementFacet(partOfDraft(p), p));
@@ -210,6 +213,7 @@ const isAllowedValues = (node: unknown): boolean => isPair(node) && isScalar(nod
 
 /** Parse YAML or JSON text (JSON is YAML) and check it against the IDS-Light schema. */
 export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { ok: false; errors: ImportNote[] } {
+  if (text.length > MAX_IMPORT_BYTES) return { ok: false, errors: [TOO_LARGE] };
   let value: unknown;
   const lines = new LineCounter();
   let shared: ImportNote | undefined;
@@ -254,6 +258,8 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
   }
   const errors = validateJson(value, IDS_LIGHT_SCHEMA, IDS_LIGHT_DEFS, 'ids-light');
   if (errors.length > 0) return { ok: false, errors: errors.map((e) => ({ ref: e.path.replace(/^ids-light\.?/, '') || 'input', message: e.message })) };
+  const notXml = notXmlAt(value);
+  if (notXml) return { ok: false, errors: [notXml] };
   return { ok: true, value: value as IdsLight };
 }
 

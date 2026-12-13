@@ -132,17 +132,15 @@ export function readPropertyValue(
   return prop ? (prop.value ?? null) : undefined;
 }
 
-/** Whether a rename or move row at `key` belongs to a different `(psetName, propName)` path. */
+/** Whether a rename or move row at `key` belongs to a set other than `psetName`. */
 export function hasForeignRenameRow(
   ctx: Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets'>,
   key: string,
   psetName: string,
-  propName: string,
 ): boolean {
   const row = ctx.propertyMutations.get(key);
-  if (!row || (!row.renamedFrom && !row.renameRemoval)) return false;
-  const owner = ctx.propertyTargets.get(key);
-  return owner !== undefined && (owner[0] !== psetName || owner[1] !== propName);
+  return !!(row?.renamedFrom || row?.renameRemoval)
+    && !targetedMutation(ctx.propertyMutations, ctx.propertyTargets, key, psetName);
 }
 
 function guardRenameKey(
@@ -153,7 +151,7 @@ function guardRenameKey(
   action: string,
 ): string {
   const key = propertyKey(entityId, psetName, propName);
-  if ((psetName.includes(':') || propName.includes(':')) && hasForeignRenameRow(ctx, key, psetName, propName)) {
+  if ((psetName.includes(':') || propName.includes(':')) && hasForeignRenameRow(ctx, key, psetName)) {
     throw new Error(`Cannot ${action} "${psetName}.${propName}" on #${entityId}: the paths share a storage key`);
   }
   return key;
@@ -245,10 +243,9 @@ export function removePropertyOverlay(
   renameRemoval?: PropertyMutation['renameRemoval'],
 ): Mutation | null {
   ctx.refusePredefinedSet(entityId, psetName, 'delete from', propName);
-  const key = propertyKey(entityId, psetName, propName);
   const oldValue = readPropertyValue(ctx, entityId, psetName, propName);
   if (oldValue === undefined) return null;
-  guardRenameKey(ctx, entityId, psetName, propName, 'delete');
+  const key = guardRenameKey(ctx, entityId, psetName, propName, 'delete');
   const row = skipHistory
     ? undefined
     : editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);

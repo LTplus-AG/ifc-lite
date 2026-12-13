@@ -189,13 +189,14 @@ export function collectPropertyAndQuantitySetMutations(
     // The copy references the source member of every property the session left alone, so it keeps its IFC class (#5794).
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
     const renames = groups.renamedOwners.has(entityId) ? collectRenameSources(mutationView, entityId, relevantPsets, live) : undefined;
+    const destination = renames?.destination ?? ((name: string) => name);
     const sourceMembers = renames?.reused ?? new Map<string, Map<string, Array<SourceMember | null>>>();
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
     const sourceUnits = new Map<string, Map<string, Array<number | null>>>();
     const replaces: SourceSetMap = new Map();
     const sourceText = new Map<string, SourceSetText>();
     for (const [sourceName, psetId, relId] of sourceSetOffers) {
-      const psetName = renames ? renames.destination(sourceName) : sourceName;
+      const psetName = destination(sourceName);
       if (!psetName || !regeneratedPsetNames.has(psetName)) continue;
       const noted = noteSourceSet(replaces, psetName, psetId, relId);
       if (noted === 'first') {
@@ -218,7 +219,7 @@ export function collectPropertyAndQuantitySetMutations(
       sourceUnits.set(set.name, editedSourceMemberUnits(mutationView, entityId, set.name, members));
     }
     refuseUnwritableMembers(mutationView, entityId, regeneratedPsetNames, unwritable, sourceMembers,
-      pass.willBeEmitted(entityId), options.deltaOnly === true, renames?.destination);
+      pass.willBeEmitted(entityId), options.deltaOnly === true, destination);
     if (relevantPsets.length > 0) {
       pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
     }

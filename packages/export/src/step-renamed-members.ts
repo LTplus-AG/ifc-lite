@@ -16,15 +16,11 @@ export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
 ) {
   const renamedSets = new Map<string, string>();
-  const destinations = new Set<string>();
   const reused = new Map<string, Map<string, Array<SourceMember | null>>>();
   const metadata = new Map<string, LiveMember[]>();
   const indexed = new Map<string, Map<string, LiveMember>>();
   for (const set of sets) {
-    if (set.renamedFrom) {
-      renamedSets.set(set.renamedFrom, set.name);
-      destinations.add(set.name);
-    }
+    if (set.renamedFrom) renamedSets.set(set.renamedFrom, set.name);
     const edits = new Map<string, LiveMember>();
     for (const prop of set.properties) {
       const origin = view.getPropertyMutation(entityId, set.name, prop.name)?.renamedFrom;
@@ -62,6 +58,7 @@ export function collectRenameSources(
   }
   // A native namesake deleted before A → B still needs detaching, but it
   // cannot supply B's identity, description, members or validation errors.
+  const destinations = new Set(renamedSets.values());
   const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
   return { destination, reused, metadata };
 }

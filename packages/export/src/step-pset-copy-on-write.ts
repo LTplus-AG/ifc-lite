@@ -193,6 +193,10 @@ export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (So
  * the session left unedited, in set order, preserving row alignment (`null`
  * at non-reusable positions) so created/source name collisions keep exact rows.
  */
+export function renameVacated(view: MutablePropertyView, entityId: number, setName: string, sourceName: string | undefined): boolean {
+  return !!sourceName && !!view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval;
+}
+
 export function unmodifiedSourceMembers(
   view: MutablePropertyView,
   entityId: number,
@@ -203,7 +207,7 @@ export function unmodifiedSourceMembers(
   if (typeof view.getPropertyMutation !== 'function') return found;
   for (const { id, name, sourceName, reusable } of members) {
     if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    if (sourceName && view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval) continue;
+    if (renameVacated(view, entityId, setName, sourceName)) continue;
     const entry = reusable === false ? null : { id, name };
     const rows = found.get(name);
     if (rows) rows.push(entry);

@@ -22,7 +22,7 @@ import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPse
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { attributeEdit, type SourceMembers } from './step-pset-copy-on-write.js';
+import { attributeEdit, renameVacated, type SourceMembers } from './step-pset-copy-on-write.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
 const PROPERTY_NAME_SLOT = 0;
@@ -106,7 +106,7 @@ export function refuseUnwritableMembers(
   sourceMembers: SourceMembers,
   hostWillBeEmitted: boolean,
   deltaOnly: boolean,
-  destination: (name: string) => string | undefined = name => name,
+  destination: (name: string) => string | undefined,
 ): void {
   if (!hostWillBeEmitted || unwritable.size === 0) return;
   for (const [sourceName, entries] of unwritable) {
@@ -224,8 +224,7 @@ export function liveSetMembers(
     if (touched) {
       // The overlay removes the original path. Keep its id available for
       // reuse, without also emitting a second row under the native edit.
-      const rows = renamed ? members.filter(m => !m.sourceName
-        || !view.getPropertyMutation(entityId, setName, m.sourceName)?.renameRemoval) : members;
+      const rows = members.filter(m => !renameVacated(view, entityId, setName, m.sourceName));
       const current = base ?? sourceBase ?? readBase?.();
       if (!current) continue;
       const at = current.findIndex((set) => !set.predefined && set.name === setName);

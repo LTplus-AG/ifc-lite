@@ -8,5 +8,5 @@
 -    const shares = first.shares;
 +    const shares = first?.shares.length ? first.shares : [{ volume: el.elementVolume }];
      for (const share of shares) {
-       const materialName = share.materialName ?? null;
-       out.push(
+       const authored = share.materialName ?? null;
+       const materialName = materialKey(authored) ? authored : null;

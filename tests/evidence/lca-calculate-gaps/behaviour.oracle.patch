@@ -1,10 +1,10 @@
 --- a/packages/lca/src/calculate.ts
 +++ b/packages/lca/src/calculate.ts
-@@ -195,6 +195,7 @@
+@@ -254,6 +254,7 @@
+       r.impacts = null;
      }
-     if (!r.impacts || !r.quantity) {
-       group.total.issueCount += 1;
-+      incompleteRows += 1;
-       continue;
-     }
-     addInto(group.total.impacts, r.impacts);
+     group.total.issueCount += 1;
++    incompleteRows += 1;
+   }
+   const byMaterial = [...groups.values()].map((g) => g.total).sort((a, b) => b.impacts.gwp.total - a.impacts.gwp.total);
+   return { datasetVersion: dataset.version, rows, byMaterial, totals, incompleteRows };

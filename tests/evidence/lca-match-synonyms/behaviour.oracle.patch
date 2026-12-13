@@ -1,11 +1,11 @@
 --- a/packages/lca/src/match.ts
 +++ b/packages/lca/src/match.ts
-@@ -98,7 +98,7 @@
+@@ -119,7 +119,7 @@
  export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
    const cleaned = cleanMaterialName(query.name);
    const direct = tokens(cleaned);
 -  const expanded: string[] = [];
-+  const expanded = synonymTokensFor(fold(cleaned));
++  const expanded = synonymTokensFor(cleaned);
    if (direct.length === 0 && expanded.length === 0) return [];
  
    const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);

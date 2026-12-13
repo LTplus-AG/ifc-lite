@@ -14,6 +14,7 @@ import { literalClosedCleanly, skipStepTrivia } from '@ifc-lite/export';
 import { STEP_TRIVIA } from '@ifc-lite/parser';
 
 export interface StepEntityStatement {
+  kind: 'entity';
   start: number;
   end: number;
   id: number;
@@ -25,6 +26,15 @@ export interface StepEntityStatement {
   /** True when the statement was delimited by resync after an unclean apostrophe. */
   resynced: boolean;
 }
+
+export interface StepUnmatchedStatement {
+  kind: 'unmatched';
+  start: number;
+  end: number;
+  resynced: boolean;
+}
+
+export type StepStatement = StepEntityStatement | StepUnmatchedStatement;
 
 export interface StepScanStop {
   offset: number;
@@ -49,6 +59,7 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
       }
       break;
     }
+    if (next.value.kind !== 'entity') continue;
     const { id, typeUpper } = next.value;
     if (isValidExpressId(id)) {
       maxId = Math.max(maxId, id);
@@ -242,7 +253,7 @@ function resyncStatement(text: string, from: number, lastCloser: number): { end:
  * Returns a `StepScanStop` describing where an unterminated quote or unclosed comment ended the
  * scan early, or `undefined` on normal completion.
  */
-export function* stepDeclarations(text: string): Generator<StepEntityStatement, StepScanStop | undefined> {
+export function* stepDeclarations(text: string): Generator<StepStatement, StepScanStop | undefined> {
   const head = new RegExp(`(${STEP_TRIVIA})#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}([A-Z0-9_]*)${STEP_TRIVIA}`, 'iy');
   const tail = new RegExp(`${STEP_TRIVIA};`, 'y');
   const lastCloser = text.lastIndexOf('*/');
@@ -256,10 +267,12 @@ export function* stepDeclarations(text: string): Generator<StepEntityStatement, 
     const hasArgs = text[attrStart] === '(';
     let attrEnd = -1;
     let resyncEnd: number | undefined;
+    let sawQuote = false;
     let depth = 0;
     while (i < text.length) {
       const c = text[i++];
       if (c === "'") {
+        sawQuote = true;
         // Includes doubled quotes and PAGE directive operands (#7589).
         const quoteStart = i - 1;
         const end = stepStringLiteralEnd(text, quoteStart);
@@ -303,9 +316,20 @@ export function* stepDeclarations(text: string): Generator<StepEntityStatement, 
         }
       }
     }
-    if (!match) continue;
+    if (!match) {
+      if (resyncEnd !== undefined || sawQuote) {
+        yield {
+          kind: 'unmatched',
+          start,
+          end: resyncEnd ?? i,
+          resynced: resyncEnd !== undefined,
+        };
+      }
+      continue;
+    }
     const declStart = start + match[1].length;
     yield {
+      kind: 'entity',
       start: declStart,
       end: resyncEnd ?? i,
       id: Number(match[2]),

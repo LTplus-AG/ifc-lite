@@ -1764,3 +1764,64 @@ test('stripScheduleEntities refuses when stepDeclarations stops early before tra
   const uneditedAppend = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
   assert.match(uneditedAppend, /#52=IFCWORKSCHEDULE\('[^']+',#10,/, 'unedited append reserves trailing #50/#51 ids');
 });
+
+test('stripScheduleEntities refuses malformed unmatched statements in DATA and HEADER while allowing well-formed HEADERs (#13370 refusal review finding 3)', () => {
+  const unmatchedRefusal = /Cannot rewrite the schedule: malformed STEP statement at offset \d+ has an unescaped apostrophe, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./;
+
+  const dataCases = [
+    {
+      label: 'resynced DATA junk swallowing IFCTASK',
+      snippet: "#4=IFCWALL(1);x'\n#5=IFCTASK(',',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    },
+    {
+      label: 'non-resynced DATA junk with clean quote-pairs swallowing IFCTASK',
+      snippet: "#4=IFCWALL(1);x'\n#5=IFCTASK(',',');",
+    },
+  ];
+  for (const { label, snippet } of dataCases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${snippet}\n#12=IFCWALL`);
+    assert.throws(
+      () => injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }),
+      unmatchedRefusal,
+      `${label}: edited strip refuses`,
+    );
+    assert.throws(
+      () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+      unmatchedRefusal,
+      `${label}: edited rewrite refuses`,
+    );
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays unchanged`,
+    );
+  }
+
+  const malformedHeader = SAMPLE_STEP.replace(
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_NAME('Owner's model.ifc','',(''),(''),'','','');",
+  );
+  assert.throws(
+    () => injectScheduleIntoStep(malformedHeader, null, STUB_STORE, { scheduleIsEdited: true }),
+    unmatchedRefusal,
+    'malformed HEADER FILE_NAME refuses when edited',
+  );
+  assert.equal(
+    injectScheduleIntoStep(malformedHeader, null, STUB_STORE, { scheduleIsEdited: false }),
+    malformedHeader,
+    'malformed HEADER stays unchanged when unedited',
+  );
+
+  const wellFormedHeader = SAMPLE_STEP
+    .replace(
+      "FILE_NAME('','',(''),(''),'','','');",
+      "/* header don't */\nFILE_NAME('model.ifc','2024-01-01',('Author'),('Org'),'Pre','Orig','Auth');",
+    )
+    .replace(
+      '#12=IFCWALL',
+      "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
+    );
+  const out = injectScheduleIntoStep(wellFormedHeader, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!out.includes('#20=IFCTASK'), 'well-formed HEADER allows schedule strip');
+  assert.ok(out.includes("FILE_NAME('model.ifc','2024-01-01',('Author'),('Org'),'Pre','Orig','Auth');"), 'well-formed HEADER preserved');
+});

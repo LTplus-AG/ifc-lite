@@ -87,6 +87,14 @@ function throwMalformedRecord(stmt: StepEntityStatement): never {
   );
 }
 
+function throwMalformedUnmatched(text: string, start: number, end: number): never {
+  let off = start;
+  while (off < end && isStepSpaceCode(text.charCodeAt(off))) off++;
+  throw new Error(
+    `Cannot rewrite the schedule: malformed STEP statement at offset ${off} has an unescaped apostrophe, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
+  );
+}
+
 function throwEarlyStop(stop: StepScanStop): never {
   const detail = stop.reason === 'unterminated-literal'
     ? 'has an unterminated string literal'
@@ -157,6 +165,15 @@ export function stripScheduleEntities(stepContent: string): string {
       break;
     }
     const stmt = next.value;
+    if (stmt.kind === 'unmatched') {
+      if (
+        stmt.resynced ||
+        (hasQuoteInRange(stmt.start, stmt.end) && hasMalformedApostrophe(stepContent, stmt.start, stmt.end))
+      ) {
+        throwMalformedUnmatched(stepContent, stmt.start, stmt.end);
+      }
+      continue;
+    }
     const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
     if (
       stmt.resynced ||

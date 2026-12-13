@@ -278,8 +278,10 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
             && names.has(record.attributes[2]) && !record.attributes[0]) {
             throw new CurrentQuantityRefusal('Native quantity definition identity is missing');
         }
-        const refs = refIds(record.attributes[5], MAX_QUANTITY_REFERENCES - quantityReferences, true);
-        charge(refs);
+        let hadInvalid = false;
+        const refs = refIds(record.attributes[5], MAX_QUANTITY_REFERENCES - quantityReferences, true,
+            admitComplex ? () => { hadInvalid = true; } : undefined);
+        charge(Array.isArray(record.attributes[5]) ? record.attributes[5] : refs);
         for (const ref of refs) {
             if (view.isDeleted(ref)) continue;
             const quantity = readEntity(ref);
@@ -297,6 +299,10 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         const attributes = [...record.attributes];
         attributes[5] = refs.filter(ref => !view.isDeleted(ref));
         const deleted = typeof record.attributes[2] === 'string' && deletedSets.has(record.attributes[2]);
+        if (hadInvalid && !deleted) {
+            const source = { setId: id, name: typeof attributes[2] === 'string' ? attributes[2] : '', globalId: typeof attributes[0] === 'string' ? attributes[0] : undefined };
+            if (onIncompleteSet) onIncompleteSet(source); else onMissingMember?.();
+        }
         const onMissing = onMissingMember && ((missingId?: number) => {
             if (missingId === undefined || !view.isDeleted(missingId)) onMissingMember();
         });

@@ -65,7 +65,7 @@ const LOADING_ROW_LIMIT = 65_536;
 
 export class CurrentQuantityRefusal extends Error {}
 
-export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required = false): number[] {
+export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required = false, onInvalid?: () => void): number[] {
     if (value === null || (Array.isArray(value) && value.length === 0)) {
         if (required) throw new CurrentQuantityRefusal('Native required quantity references are unreadable');
         return [];
@@ -79,7 +79,9 @@ export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required =
         const id = typeof valueId === 'number' ? valueId
             : typeof valueId === 'string' && /^#\d+$/.test(valueId) ? getReference(valueId) : undefined;
         if (id === undefined || !Number.isSafeInteger(id) || id <= 0) {
-            throw new CurrentQuantityRefusal('Native quantity references are unreadable');
+            if (!onInvalid) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
+            onInvalid();
+            continue;
         }
         ids.push(id);
     }

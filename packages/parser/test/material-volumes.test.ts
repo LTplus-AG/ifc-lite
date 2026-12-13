@@ -944,16 +944,15 @@ ${quantities('#70')}`);
         });
     });
 
-    // #13363 review round 4 finding 2 (4904788909): non-numeric member tokens in quantity lists still report incomplete on source and view.
+    // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;
         const topStore = await parse(body.replace('#33,#60', '#33,$,#60'));
-        const topLevel = extractMaterialVolumes(topStore, 10);
-        expect(topLevel).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
-        expect(topLevel.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
-        expect(extractMaterialVolumes(topStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
-            elementVolume: null, volumeSource: null, complete: false,
-        });
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const topLevel = extractMaterialVolumes(topStore, 10, view);
+            expect(topLevel).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(topLevel.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
 
         const nestedStore = await parse(body.replace('(#62)', '(#62,$)'));
         for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
@@ -963,11 +962,14 @@ ${quantities('#70')}`);
         }
 
         if (owner === 'type') {
-            const rejectedDuplicate = extractMaterialVolumes(await parse(`${model}
+            const duplicateStore = await parse(`${model}
 #36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,$));
-#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`), 10);
-            expect(rejectedDuplicate).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
-            expect(rejectedDuplicate.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const rejectedDuplicate = extractMaterialVolumes(duplicateStore, 10, view);
+                expect(rejectedDuplicate).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(rejectedDuplicate.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            }
         }
     });
 

@@ -179,7 +179,7 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
         memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => {
             // Quantities is mandatory. Preserve the flat reader's distinction between null and [].
             if (refs === null) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
-            return refIds(refs, MAX_QUANTITY_REFERENCES);
+            return refIds(refs, MAX_QUANTITY_REFERENCES, false, refuseSet);
         }, refuseSet),
         childRefs: (refs: unknown[]) => charge(refs, () => nativeChildRefs(store, view, refs, MAX_QUANTITY_REFERENCES)),
     };

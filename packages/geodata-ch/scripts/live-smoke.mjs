@@ -138,10 +138,11 @@ await step('map layer descriptors match the live capabilities', async () => {
       const found = docs.get(s.capabilitiesUrl).get(l.id);
       if (found === undefined) problems.push(`${s.type} ${l.id}: not in capabilities`);
       else if (s.type === 'WMTS') {
-        if (!found.tileMatrixSets.has(s.tileMatrixSet)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
+        const setCrs = found.tileMatrixSets.get(s.tileMatrixSet);
+        if (!setCrs) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
+        else if (!setCrs.has(s.crs)) problems.push(`${l.id}: tile matrix set ${s.tileMatrixSet} is not in ${s.crs}`);
         if (!found.formats.has(s.format)) problems.push(`${l.id}: no WMTS format ${s.format}`);
         if (!found.tileTemplates.has(s.urlTemplate)) problems.push(`${l.id}: tile URL ${s.urlTemplate} is not one the document gives`);
-        if (!found.crs.has(s.crs)) problems.push(`${l.id}: WMTS tile matrix sets are not in ${s.crs}`);
       } else {
         const missing = s.crs.filter((c) => !found.crs.has(c));
         if (missing.length > 0) problems.push(`${l.id}: WMS lacks ${missing.join(', ')}`);

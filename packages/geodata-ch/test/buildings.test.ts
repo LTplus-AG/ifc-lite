@@ -122,10 +122,12 @@ describe('attribution and layer descriptors', () => {
         url: 'https://wms.geo.admin.ch/',
         version: '1.3.0',
         layers: id,
-        crs: expect.arrayContaining(['EPSG:2056', 'EPSG:21781', 'EPSG:4326', 'EPSG:3857']),
+        crs: expect.any(Array),
         format: 'image/png',
         capabilitiesUrl: 'https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities',
       });
+      // The exact set, in any order.
+      expect(map?.type === 'WMS' ? [...map.crs].sort() : null).toEqual(['EPSG:2056', 'EPSG:21781', 'EPSG:3857', 'EPSG:4326']);
     }
   });
 });

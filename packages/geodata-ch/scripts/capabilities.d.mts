@@ -4,7 +4,8 @@
 
 export interface CapabilitiesLayer {
   formats: Set<string>;
-  tileMatrixSets: Set<string>;
+  /** Each linked tile matrix set with the CRSs it supports. */
+  tileMatrixSets: Map<string, Set<string>>;
   tileTemplates: Set<string>;
   crs: Set<string>;
 }

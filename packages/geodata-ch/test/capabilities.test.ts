@@ -14,7 +14,7 @@ const wmtsLayer = (id: string, inner = '<Format>image/png</Format><TileMatrixSet
 describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   it('reads a WMTS layer by its own identifier, not its style', () => {
     const a = capabilitiesLayers(wmts(wmtsLayer('a')), 'WMTS').get('a');
-    expect([[...a!.formats], [...a!.tileMatrixSets]]).toEqual([['image/png'], ['2056_26']]);
+    expect([[...a!.formats], [...a!.tileMatrixSets.keys()]]).toEqual([['image/png'], ['2056_26']]);
   });
 
   it('ignores a layer that only carries a style identifier', () => {
@@ -43,15 +43,25 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   });
 
   it('gives a WMTS layer its tile URL with the default time, and the CRS of its tile matrix sets', () => {
-    const inner = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Default>current</Default></Dimension>'
-      + '<TileMatrixSetLink><TileMatrixSet>2056_26</TileMatrixSet></TileMatrixSetLink>'
-      + '<ResourceURL format="image/png" resourceType="tile" template="https://t/1.0.0/a/default/{Time}/2056/{TileMatrix}/{TileCol}/{TileRow}.png"/>'
-      + '<ResourceURL format="application/xml" resourceType="FeatureInfo" template="https://t/info"/>';
+    const tile = (t: string) => `<ResourceURL format="image/png" resourceType="tile" template="${t}"/>`;
+    const links = '<TileMatrixSetLink><TileMatrixSet>2056_26</TileMatrixSet></TileMatrixSetLink><TileMatrixSetLink><TileMatrixSet>3857_18</TileMatrixSet></TileMatrixSetLink>';
+    const inner = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Default>current</Default></Dimension>' + links
+      + tile('https://t/1.0.0/a/default/{Time}/2056/{TileMatrix}/{TileCol}/{TileRow}.png')
+      + '<ResourceURL format="image/png" resourceType="tile"/><ResourceURL format="application/xml" resourceType="FeatureInfo" template="https://t/info"/>';
+    // No Time default: the template keeps its placeholder.
+    const bare = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Value>current</Value></Dimension>' + links + tile('https://t/b/{Time}.png');
     const sets = '<TileMatrixSet><ows:Identifier>2056_26</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG:2056</ows:SupportedCRS></TileMatrixSet>'
-      + '<TileMatrixSet><ows:Identifier>3857_18</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG::3857</ows:SupportedCRS></TileMatrixSet>';
-    const a = capabilitiesLayers(wmts(wmtsLayer('a', inner) + sets), 'WMTS').get('a');
-    expect([...a!.tileTemplates]).toEqual(['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png']);
-    expect([...a!.crs]).toEqual(['EPSG:2056']);
+      + '<TileMatrixSet><ows:Identifier>3857_18</ows:Identifier><ows:SupportedCRS>http://www.opengis.net/def/crs/EPSG/0/3857</ows:SupportedCRS></TileMatrixSet>';
+    const layers = capabilitiesLayers(wmts(wmtsLayer('a', inner) + wmtsLayer('b', bare) + sets), 'WMTS');
+    const a = layers.get('a')!;
+    expect([...a.tileTemplates]).toEqual(['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png']);
+    expect([...a.tileMatrixSets].map(([t, c]) => [t, [...c]])).toEqual([['2056_26', ['EPSG:2056']], ['3857_18', ['EPSG:3857']]]);
+    expect([...layers.get('b')!.tileTemplates]).toEqual(['https://t/b/{Time}.png']);
+  });
+
+  it('does not read a WMTS layer nested in another as served', () => {
+    const nested = `<Layer><ows:Identifier>a</ows:Identifier>${wmtsLayer('hail10')}</Layer>`;
+    expect([...capabilitiesLayers(wmts(nested), 'WMTS').keys()]).toEqual(['a']);
   });
 
   it('ignores a layer that is commented out', () => {
@@ -62,7 +72,7 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   it('ignores a format or tile matrix set that only appears in a comment', () => {
     const inner = '<!-- <Format>image/png</Format> --><Format>image/jpeg</Format><TileMatrixSetLink><!-- <TileMatrixSet>2056_26</TileMatrixSet> --><TileMatrixSet>2056_27</TileMatrixSet></TileMatrixSetLink>';
     const a = capabilitiesLayers(wmts(wmtsLayer('a', inner)), 'WMTS').get('a');
-    expect([[...a!.formats], [...a!.tileMatrixSets]]).toEqual([['image/jpeg'], ['2056_27']]);
+    expect([[...a!.formats], [...a!.tileMatrixSets.keys()]]).toEqual([['image/jpeg'], ['2056_27']]);
   });
 
   it('gives a WMS layer the CRSs of its ancestors but not of a sibling group', () => {

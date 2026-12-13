@@ -30,11 +30,11 @@ export const KEYWORDS = 'ohne|without|senza|kein|keine|keinen|keiner|keinem|kein
 const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
 export const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 /** A keyword negation and its scope, as the negation reader reads it (the `ni … ni` form aside): no stem there names the part's material. */
-const NEGATED = new RegExp(String.raw`(?<![a-z])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|sans(?![a-z])${scope(true)})`, 'gs');
+const NEGATED = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|sans(?![a-z])${scope(true)})`, 'gs');
 /** Words that open the next item of a negation, shared with the negation reader. */
 export const ITEM_WORDS = `${KEYWORDS}|sans|ni|nor|noch|und|oder|and|or|et|ou`;
 /** A negation ending on its keyword or a conjunction negates the next part that has a word (`Mauerwerk ohne: Beton`, `sans XPS ni:Glaswolle`). */
-const DANGLING = new RegExp(String.raw`(?<![a-z])(?:${ITEM_WORDS})[^a-z0-9]*$`);
+const DANGLING = new RegExp(String.raw`(?<![a-z])(?:${ITEM_WORDS})[^\p{L}\p{N}]*$`, 'u');
 const dangles = (part: string) => {
   if (!DANGLING.test(part)) return false;
   const last = [...part.matchAll(NEGATED)].at(-1);

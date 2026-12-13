@@ -96,7 +96,10 @@ describe('lexicalMatch', () => {
     expect(valueGroups('Beton C30-37')).toEqual(['30/37']);
     expect(valueGroups('Beton C30–37')).toEqual(['30/37']);
     // A spaced dash or a dimension run is no grade.
-    expect(valueGroups('Beton C25 - 30')).toEqual(['25', '30']);
+    expect(valueGroups('Beton C25 - 30')).toEqual(['25/', '30']);
+    // A class with one number keeps its slash; `RC` opens no class (Neon r9 on #13361).
+    expect(valueGroups('Beton C25 XC4')).toEqual(['25/', '4']);
+    expect(valueGroups('Recyclingbeton RC 25')).toEqual(['25']);
     expect(valueGroups('Kalksandstein B 140-100-70')).toEqual(['140', '100', '70']);
     // A run that ends in a length is still a run (#13361 Neon r4).
     expect(valueGroups('Kalksandstein B 140-100-70mm')).toEqual(['140', '100']);
@@ -114,7 +117,7 @@ describe('lexicalMatch', () => {
     expect(valueGroups('Holz ca 60/120')).toEqual(['60', '120']);
     expect(valueGroups('Beton C25 / E 30')).toEqual(['25/e30']);
     // An exposure class or a second steel grade is no part of the grade.
-    expect(valueGroups('Beton C30/XC4')).toEqual(['30', '4']);
+    expect(valueGroups('Beton C30/XC4')).toEqual(['30/', '4']);
     expect(valueGroups('S235/S355')).toEqual(['235', '355']);
     // An entry's lengths count by value, so `900 mm` answers a bare `900`.
     expect(valueGroups('Ortbetonbohrpfahl, 900 mm', true)).toEqual(['900']);
@@ -426,6 +429,9 @@ describe('matchMaterials', () => {
     expect(nameNegations('Stahlbeton without steel').excluded).toContain('stahl');
     expect(nameNegations('Stahlbeton ohne Bewehrung').excluded).toContain('armierungsstahl');
     expect(await assignedTo('Stahlbeton ohne Bewehrung')).toEqual({ code: '01.002' });
+    // A reinforced participle implies rebar as a whole word only (thread Divr0 on #13361).
+    for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete']) expect(await assignedTo(name), name).toBeUndefined();
+    for (const name of ['Unbewehrter Beton', 'Ortbeton - unbewehrt', 'Unreinforced concrete', 'Ortbeton - bewehrt ohne Bewehrung']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // Any part that affirms the negated word makes the name unclear, a dropped wrapper label too.
     for (const name of ['Beton ohne Stahl:Stahl', 'Steel Frame:Beton ohne Steel']) expect(nameNegations(name).unclear, name).toBe(true);
     // An inflected compound head spares too (/code-review on e7a31f998b).
@@ -484,6 +490,38 @@ describe('matchMaterials', () => {
     expect(await offered('Beton C25/30 XC4', '01.953', exposed)).toBeUndefined();
     expect(await offered('Beton C30', '01.953', exposed)).toEqual({ code: '01.953' });
     expect(await offered('Beton C25/30 200', '01.950', graded)).toBeUndefined();
+  });
+
+  it('weighs every number of a kind against the entry (Neon r9 on #13361)', async () => {
+    const entry = (code: string, de: string, fr = de) => ({ ...material(ds, '01.002'), code, name: { de, fr } });
+    const offered = async (materialName: string, ...entries: [code: string, de: string, fr?: string][]) => {
+      const dataset = { ...ds, materials: [...ds.materials, ...entries.map(([code, de, fr]) => entry(code, de, fr))] };
+      return (await forced(entries[0][0], materialName, dataset)).assignments.get(materialName);
+    };
+    // A one-number class is a grade: it agrees with the full grade it opens, and only that one.
+    for (const name of ['Beton C25', 'Beton C3', 'Beton C37', 'Beton C25 XC4']) {
+      expect(await offered(name, ['01.960', 'Beton C30/37 XC4']), name).toBeUndefined();
+    }
+    expect(await offered('Beton C25', ['01.960', 'Beton C30/37'])).toBeUndefined();
+    expect(await offered('Beton C30 XC4', ['01.960', 'Beton C30/37 XC4'])).toEqual({ code: '01.960' });
+    expect(await offered('Beton C30/37', ['01.960', 'Beton C30'])).toEqual({ code: '01.960' });
+    expect(await offered('EPS 10', ['01.960', 'EPS 100'])).toBeUndefined();
+    // One agreeing value no longer clears the rest of its kind.
+    expect(await offered('Beton C30 XC2', ['01.960', 'Beton C30/37 XC4'])).toBeUndefined();
+    expect(await offered('Beton C30 100', ['01.960', 'Beton C30/37 200'])).toBeUndefined();
+    expect(await offered('EPS 200 Dämmplatte 30 kg/m3', ['01.960', 'EPS 100 Dämmplatte 30 kg/m3'])).toBeUndefined();
+    expect(await offered('EPS 100 200', ['01.960', 'EPS 100 300'])).toBeUndefined();
+    // A side whose values all agree does not conflict.
+    expect(await offered('EPS 200 30 kg/m3', ['01.960', 'EPS 200'])).toEqual({ code: '01.960' });
+    expect(await offered('Beton C25/30', ['01.960', 'Beton C25/30, C30/37'])).toEqual({ code: '01.960' });
+    expect(await offered('Beton C25/30 XC4', ['01.960', 'Beton C25/30'])).toEqual({ code: '01.960' });
+    // Either language's numbers count.
+    expect(await offered('EPS 200', ['01.960', 'EPS 100', 'EPS'])).toBeUndefined();
+    expect(await offered('EPS 200', ['01.960', 'EPS', 'EPS 100'])).toBeUndefined();
+    // Numbers are read from the cleaned name; a length is no value.
+    expect(await offered('Beton (1234567)', ['01.960', 'Beton XC4'])).toEqual({ code: '01.960' });
+    expect(await offered('f2_Beton', ['01.960', 'Beton XC4'])).toEqual({ code: '01.960' });
+    expect(await offered('Beton 20 cm', ['01.960', 'Beton C30/37 XC4'])).toEqual({ code: '01.960' });
   });
 
   it('pins the lack and glue boundaries (Neon r6 on #13361)', async () => {

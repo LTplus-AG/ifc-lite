@@ -13,7 +13,7 @@ import { materialKey, type Assignment, type MaterialQuantity } from './calculate
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
 import { ABBREVIATIONS, groupHintsFor, lackedTerms, MIN_CONTAINED, nameAffirms, nameNegations, synonymTokensFor, tokens, within } from './normalize.js';
-import { kindOf, numbers, valueGroups, type NameNumber } from './numbers.js';
+import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
   name: string;
@@ -120,18 +120,21 @@ function admitted(e: Indexed, excluded: readonly string[][]): boolean {
 const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((words) => words.every((w) => affirmed.some((t) => names(t, w))));
 
 /**
- * A kind of number both the name's groups and the entry state, with no value
- * in common: `EPS 100` for `EPS 200`, `C30/37` for `C25/30 XC4`, even at a
- * shared length. Kinds apart never conflict (`RC 25` or `C25/30` for `25 %`,
- * `C30` for `C30/37`), nor do lengths, since an authored length is the
- * modelled thickness rather than a product variant (`Beton 20 cm` for `Beton 30 cm`).
+ * A kind of number (grade, percentage, bare value) in which both the name and
+ * the entry state a value the other does not: `EPS 100` for `EPS 200`,
+ * `C30/37` for `C25 XC4`, `EPS 100 30 kg/m3` for `EPS 200 30 kg/m3`. A side
+ * whose values all agree never conflicts (`EPS 200` for `EPS 200 30 kg/m3`),
+ * kinds apart never do (`RC 25` or `C25/30` for `25 %`), nor do lengths,
+ * since an authored length is the modelled thickness rather than a product
+ * variant (`Beton 20 cm` for `Beton 30 cm`).
  */
 function conflicts(e: Indexed, groups: readonly string[]): boolean {
-  const values = [...e.values];
-  const stated = new Set(values.map(kindOf));
-  // A one-number grade reads as bare: `C30` agrees with `30/37`.
-  const agrees = (q: string): boolean => e.values.has(q) || (kindOf(q) === 'bare' && values.some((v) => v.startsWith(`${q}/`)));
-  return groups.some((k) => stated.has(kindOf(k)) && !groups.some((q) => kindOf(q) === kindOf(k) && agrees(q)));
+  const unmatched = (from: readonly string[], to: readonly string[]) => from.some((k) => !to.some((v) => sameValue(k, v)));
+  return (['grade', 'percent', 'bare'] as const).some((kind) => {
+    const asked = groups.filter((k) => kindOf(k) === kind);
+    const stated = [...e.values].filter((v) => kindOf(v) === kind);
+    return unmatched(asked, stated) && unmatched(stated, asked);
+  });
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();

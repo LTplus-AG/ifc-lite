@@ -52,7 +52,8 @@ const GRADE_JOIN = /^(?:\s*\/\s*(?:e\s*)?|[-–—])$/;
 /**
  * Keys for the numbers of a name, compared whole: a grade's two numbers are
  * one key (`30/37`; `25/e30` for `C25/E30`), so `C30/37` shares nothing with
- * `C25/30`, and `EPS 200/2`, `60/120` and `C30/XC4` stay apart. Every other
+ * `C25/30`, and `EPS 200/2`, `60/120` and `C30/XC4` stay apart. A class with
+ * one number keeps the slash (`30/` for `C30`), so it reads as a grade. Every other
  * number, a percentage included, is a key of its own. Lengths count only
  * with `lengths` (for entries, so `900 mm` answers a bare `900`).
  */
@@ -60,7 +61,8 @@ export function valueGroups(text: string, lengths = false): string[] {
   const { read, found } = scan(text);
   const keys = new Set<string>();
   let current: string[] = [];
-  const close = () => current.length > 0 && keys.add(current.join('/'));
+  let opened = false; // whether `current` opened on a concrete class
+  const close = () => current.length > 0 && keys.add(opened && current.length === 1 ? `${current[0]}/` : current.join('/'));
   let grade = false;
   let end = 0;
   for (const match of found) {
@@ -80,6 +82,7 @@ export function valueGroups(text: string, lengths = false): string[] {
       close();
       current = bare ? [value] : [];
       grade = GRADE_START.test(read.slice(Math.max(0, match.index - GRADE_START_SPAN), match.index));
+      opened = grade;
       if (percent || (unit && lengths)) keys.add(value);
     }
     end = match.index + match[0].length;
@@ -88,5 +91,8 @@ export function valueGroups(text: string, lengths = false): string[] {
   return [...keys];
 }
 
-/** What a {@link valueGroups} key measures: a grade (`25/30`), a percentage (`25%`) or a bare value (`200`). */
+/** What a {@link valueGroups} key measures: a grade (`25/30`, `30/`), a percentage (`25%`) or a bare value (`200`). */
 export const kindOf = (key: string): 'grade' | 'percent' | 'bare' => (key.includes('/') ? 'grade' : key.endsWith('%') ? 'percent' : 'bare');
+
+/** Two keys of one kind name the same value; a one-number class agrees with a full grade it opens (`30/` with `30/37`). */
+export const sameValue = (a: string, b: string): boolean => a === b || (a.endsWith('/') && b.startsWith(a)) || (b.endsWith('/') && a.startsWith(b));

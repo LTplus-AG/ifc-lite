@@ -9,7 +9,7 @@
  */
 
 import { cleaning, COUNTS, fold, ITEM_WORDS, KEYWORDS, scope, trimEndWhile } from './clean.js';
-import { IMPLIES, SYNONYMS } from './synonyms.js';
+import { IMPLIED_BY_WORD, IMPLIES, SYNONYMS } from './synonyms.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
@@ -89,9 +89,14 @@ interface Reading extends Negated {
   synonyms: string[];
 }
 
-/** Words the texts affirm, with the KBOB tokens their synonyms imply and the implied words `implied` admits (`Stahlbeton` has rebar). */
+/** Words the texts affirm, with the KBOB tokens their synonyms imply and the implied words `implied` admits (`Stahlbeton`, `bewehrt`: rebar). */
 const affirmedBy = (texts: readonly string[], implied: (w: string) => boolean) =>
-  new Set(texts.flatMap((t) => [...tokens(t), ...keysIn(t).flatMap((k) => [...k.terms, ...k.implies.filter(implied)])]));
+  new Set(texts.flatMap((t) => {
+    const words = tokens(t);
+    const keys = keysIn(t);
+    const implies = [...words.flatMap((w) => IMPLIED_BY_WORD.get(w) ?? []), ...keys.flatMap((k) => k.implies)];
+    return [...words, ...keys.flatMap((k) => k.terms), ...implies.filter(implied)];
+  }));
 
 /** Containment needs at least this many characters on the shorter side. */
 export const MIN_CONTAINED = 4;

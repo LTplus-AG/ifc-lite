@@ -74,3 +74,12 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
  * it but never assigned.
  */
 export const IMPLIES: Readonly<Record<string, readonly string[]>> = { stahlbeton: ['armierungsstahl'] };
+
+/**
+ * Whole words that imply as an {@link IMPLIES} key does: `Ortbeton - bewehrt`
+ * has rebar. Only the word itself counts, so `unbewehrt` and `unreinforced`
+ * imply nothing.
+ */
+export const IMPLIED_BY_WORD: ReadonlyMap<string, readonly string[]> = new Map(
+  ['bewehrt', 'bewehrte', 'bewehrter', 'bewehrtes', 'bewehrtem', 'bewehrten', 'reinforced'].map((w) => [w, ['armierungsstahl']]),
+);

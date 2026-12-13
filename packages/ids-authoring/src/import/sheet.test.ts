@@ -94,7 +94,8 @@ describe('importSheet', () => {
       ],
     }, 'csv');
     expect(notes).toEqual([
-      { ref: 'row 4', message: 'IFC version "IFC5" not recognised; using IFC4' },
+      { ref: 'row 3', message: 'specification "Fire doors" covers more than one entity; one specification each' },
+      { ref: 'row 4', message: 'IFC version "IFC5" not recognised; ignored (default IFC4)' },
       { ref: 'row 5', message: 'no entity; row left out' },
       { ref: 'row 2', message: 'cardinality "sometimes" not recognised; read as required' },
     ]);
@@ -103,7 +104,7 @@ describe('importSheet', () => {
     expect(doors.requirements).toHaveLength(1);
     expect(doors.requirements[0].facet).toMatchObject({ propertySet: { value: 'Pset_DoorCommon' }, baseName: { value: 'FireRating' }, value: { value: 'EI30' } });
     // A shared name over another entity is that entity's own specification, not a requirement on doors (#13369).
-    expect(windows).toMatchObject({ name: 'Fire doors', applicability: { facets: [{ name: { value: 'IFCWINDOW' } }] } });
+    expect(windows).toMatchObject({ name: 'Fire doors', ifcVersions: ['IFC4X3_ADD2'], applicability: { facets: [{ name: { value: 'IFCWINDOW' } }] } });
     expect(windows.requirements[0].facet).toMatchObject({ baseName: { value: 'IsExternal' } });
     expect(rooms.applicability.facets[0]).toMatchObject({ name: { value: 'IFCSPACE' } });
   });
@@ -119,6 +120,21 @@ describe('importSheet', () => {
     }, 'csv');
     expect(notes).toEqual([]);
     expect(state.doc.ids.specifications[0]).toMatchObject({ description: 'External walls', ifcVersions: ['IFC2X3'] });
+    // An unread version is ignored, so a later readable one still decides; a repeat of it is noted once.
+    const unread = imported({
+      headers: ['Spec', 'Entity', 'Property', 'IFC Version'],
+      rows: [['Walls', 'IfcWall', 'Pset_WallCommon.FireRating', 'IFC5'], ['Walls', 'IfcWall', 'Pset_WallCommon.IsExternal', 'IFC2X3'], ['Walls', 'IfcWall', 'Pset_WallCommon.LoadBearing', 'ifc 5']],
+    }, 'csv');
+    expect(unread.notes).toEqual([{ ref: 'row 2', message: 'IFC version "IFC5" not recognised; ignored (default IFC4)' }]);
+    expect(unread.state.doc.ids.specifications[0].ifcVersions).toEqual(['IFC2X3']);
+  });
+
+  it('keeps specifications apart whatever their cells hold (#13369)', () => {
+    const { state } = imported({
+      headers: ['Spec', 'Entity', 'Predefined Type', 'Property'],
+      rows: [['A|IFCWINDOW', 'IfcDoor', '', 'Pset_DoorCommon.FireRating'], ['A', 'IfcWindow', 'IFCDOOR|', 'Pset_WindowCommon.IsExternal']],
+    }, 'csv');
+    expect(state.doc.ids.specifications.map((sp) => sp.name)).toEqual(['A|IFCWINDOW', 'A']);
   });
 
   it('cites the row of a requirement the audit leaves out (#13369)', () => {

@@ -126,8 +126,7 @@ export async function importStudioFile(file: File, previous?: StudioDocument): P
     // Both are extras: when the tables do not load, the file still opens without them.
     // Started now so the exceljs chunk loads alongside the tables.
     const exceljs = sheet === 'xlsx' ? import('exceljs') : undefined;
-    // Handled here so a failed chunk load is not also an unhandled rejection; xlsxTable still sees it.
-    exceljs?.catch(() => undefined);
+    exceljs?.catch(() => { /* swallow-ok: xlsxTable awaits this promise and reports the same rejection */ });
     const gateLoad = loadStudioContexts().then((c) => c.gate, (error: unknown) => {
       console.warn('[ids-studio] importing without schema tables', error);
       return undefined;

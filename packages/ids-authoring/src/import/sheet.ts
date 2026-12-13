@@ -157,6 +157,9 @@ const DEFAULT_VERSIONS: IFCVersion[] = ['IFC4'];
 
 interface Row { n: number; cell: (f: SheetField) => string }
 
+/** What a specification name gives every specification under it (one per entity). */
+interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; noted: Set<string> }
+
 interface RequirementGroup { facet: SheetFacet; pset: string; name: string; system: string; rows: Row[] }
 
 function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[], marks: MarkReading): ImportFacet | undefined {
@@ -246,7 +249,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
   // Blank cardinality cells are optional in a column of check marks, and only then.
   const seen = { tick: false, unticked: false, cross: false, word: false };
   let firstCross: number | undefined;
-  const specs = new Map<string, { name: string; description: string; rawVersion: string; version?: IFCVersion; entity: string; predefinedType: string; ref: string; groups: Map<string, RequirementGroup>; noted: Set<string> }>();
+  const heads = new Map<string, SpecHead>();
+  const specs = new Map<string, { head: SpecHead; entity: string; predefinedType: string; ref: string; groups: Map<string, RequirementGroup> }>();
   table.rows.forEach((cells, i) => {
     const n = rowOf(i);
     const cell = (f: SheetField): string => {
@@ -261,32 +265,40 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     }
     const entity = entityName(rawEntity);
     const predefinedType = cell('predefinedType').toUpperCase();
+    const specName = cell('specification');
+    const headKey = JSON.stringify(specName ? [specName] : [entity, predefinedType]);
+    let head = heads.get(headKey);
+    if (!head) {
+      head = { name: specName || label(entity, predefinedType), description: '', rawVersion: '', noted: new Set() };
+      heads.set(headKey, head);
+    }
+    const h = head;
+    const note = (what: string, message: string): void => {
+      if (h.noted.has(what)) return;
+      h.noted.add(what);
+      notes.push({ ref: at(n), message });
+    };
     // A specification name shared by rows of different entities makes one specification per entity.
-    const key = `${cell('specification')}|${entity}|${predefinedType}`;
+    const key = JSON.stringify([specName, entity, predefinedType]);
     let spec = specs.get(key);
     if (!spec) {
-      spec = { name: cell('specification') || label(entity, predefinedType), description: '', rawVersion: '', entity, predefinedType, ref: at(n), groups: new Map(), noted: new Set() };
+      if (h.noted.has('entity:seen')) note('entity', `specification "${h.name}" covers more than one entity; one specification each`);
+      h.noted.add('entity:seen');
+      spec = { head: h, entity, predefinedType, ref: at(n), groups: new Map() };
       specs.set(key, spec);
     }
-    // A blank cell takes the first value a later row gives; a differing one is noted once per field and specification.
-    const s = spec;
-    const differs = (what: string, value: string, first: string): void => {
-      if (s.noted.has(what)) return;
-      s.noted.add(what);
-      notes.push({ ref: at(n), message: `${what} ${value} differs from ${first} earlier in specification "${s.name}"; the first is kept` });
-    };
+    // A blank or unread cell takes the first value a later row gives; a differing one is noted once per field.
     const rawVersion = cell('ifcVersion');
     if (rawVersion) {
-      const version = lookup(VERSIONS, rawVersion.toUpperCase().replace(/[\s_]/g, ''));
-      if (!s.rawVersion) {
-        s.rawVersion = rawVersion;
-        s.version = version;
-        if (!version) notes.push({ ref: at(n), message: `IFC version "${rawVersion}" not recognised; using ${DEFAULT_VERSIONS.join(', ')}` });
-      } else if (version ? version !== s.version : rawVersion !== s.rawVersion) differs('IFC version', rawVersion, s.rawVersion);
+      const read = rawVersion.toUpperCase().replace(/[\s_]/g, '');
+      const version = lookup(VERSIONS, read);
+      if (!version) note(`version:${read}`, `IFC version "${rawVersion}" not recognised; ignored (default ${DEFAULT_VERSIONS.join(', ')})`);
+      else if (!h.version) Object.assign(h, { version, rawVersion });
+      else if (version !== h.version) note('version', `IFC version ${rawVersion} differs from ${h.rawVersion} earlier in specification "${h.name}"; the first is kept`);
     }
     const description = cell('description');
-    if (description && !s.description) s.description = description;
-    else if (description && description !== s.description) differs('description', description, s.description);
+    if (description && !h.description) h.description = description;
+    else if (description && description !== h.description) note('description', `description ${description} differs from ${h.description} earlier in specification "${h.name}"; the first is kept`);
     let pset = cell('propertySet');
     let name = cell('property');
     const split = pset ? undefined : splitPsetName(name);
@@ -319,14 +331,14 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
   const plan: ImportPlan = { info: table.name ? { title: table.name } : {}, specs: [], notes };
   for (const s of specs.values()) {
     const requirements: ImportFacet[] = [];
-    const versions = s.version ? [s.version] : DEFAULT_VERSIONS;
+    const versions = s.head.version ? [s.head.version] : DEFAULT_VERSIONS;
     for (const g of s.groups.values()) {
       const r = requirementOf(g, versions, options.gate, at(g.rows[0].n), notes, marks);
       if (r) requirements.push(r);
     }
     const entityDraft: FacetDraft = { type: 'entity', name: eq(s.entity), ...(s.predefinedType ? { predefinedType: eq(s.predefinedType) } : {}) };
-    const spec: ImportSpec = { ref: s.ref, name: s.name, ifcVersions: versions, applicability: [{ draft: entityDraft }], requirements };
-    if (s.description) spec.description = s.description;
+    const spec: ImportSpec = { ref: s.ref, name: s.head.name, ifcVersions: versions, applicability: [{ draft: entityDraft }], requirements };
+    if (s.head.description) spec.description = s.head.description;
     plan.specs.push(spec);
   }
   if (plan.specs.length === 0) return { errors: notes.length > 0 ? notes : [{ ref: 'rows', message: 'no data rows' }] };

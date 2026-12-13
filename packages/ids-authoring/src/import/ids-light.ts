@@ -107,22 +107,16 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   };
   // A literal its base cannot hold (`maybe` under a boolean, a bare `INF`) would make an IDS no value
   // passes; it is checked as the IDS audit checks it.
-  const typed: (string | number)[] = [];
-  const bad: (string | number)[] = [];
   // `1` and `"1"` are one literal. With no datatype the values' types give the base, so the number
   // form is kept whichever comes first.
-  const seen = new Map<string, number>();
+  const byText = new Map<string, string | number>();
   for (const v of r.allowed_values?.map(wordOf) ?? []) {
     const text = String(v);
-    const at = seen.get(text);
-    if (at !== undefined) {
-      if (read === undefined && typeof v === 'number') typed[at] = v;
-      continue;
-    }
-    const valid = read === undefined || isValidLexicalForXsType(text, read);
-    if (valid) seen.set(text, typed.push(v) - 1);
-    else { seen.set(text, -1); bad.push(v); }
+    if (!byText.has(text) || (read === undefined && typeof v === 'number')) byText.set(text, v);
   }
+  const typed: (string | number)[] = [];
+  const bad: (string | number)[] = [];
+  for (const v of byText.values()) (read === undefined || isValidLexicalForXsType(String(v), read) ? typed : bad).push(v);
   // A facet written with no base (a boolean attribute or boolean prohibited property) could still hold the bad
   // literal, so dropping it would narrow the check; dropping one from a prohibited facet narrows what
   // it prohibits; and dropping every literal of a written datatype changes what the requirement asks.
@@ -165,7 +159,11 @@ function typeByName(base: string, quantity: boolean): IdsLightDatatype | undefin
 
 /** A number, or text the gate reads as an xs:double. */
 // A bare `INF` still reads as a number here, so the list is typed and that one literal dropped with a note.
-const isNumber = (v: string | number | boolean): boolean => typeof v === 'number' || (typeof v === 'string' && (XSD_DOUBLE.test(v.trim()) || v.trim() === 'INF'));
+const isNumber = (v: string | number | boolean): boolean => {
+  if (typeof v !== 'string') return typeof v === 'number';
+  const t = v.trim();
+  return XSD_DOUBLE.test(t) || t === 'INF';
+};
 
 function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, notes: ImportNote[]): ImportFacet | undefined {
   const dot = r.name.indexOf('.');

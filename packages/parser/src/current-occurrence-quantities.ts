@@ -4,6 +4,7 @@
 
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { orderByType } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
@@ -39,8 +40,8 @@ export function readCurrentEntityQuantities(
     // Table rows lose explicit units. Recover the source definitions from the graph
     // when a transported store omitted its on-demand index.
     const ids = store.onDemandQuantityMap ? store.onDemandQuantityMap.get(baseId) ?? []
-        : store.relationships.getRelated(baseId, RelationshipType.DefinesByProperties, 'inverse')
-            .filter(id => getEntityRefFromStore(store, id)?.type.toUpperCase() === 'IFCELEMENTQUANTITY');
+        : orderByType(store, 'IFCELEMENTQUANTITY', store.relationships.getRelated(baseId, RelationshipType.DefinesByProperties, 'inverse')
+            .filter(id => getEntityRefFromStore(store, id)?.type.toUpperCase() === 'IFCELEMENTQUANTITY'));
     const deleted = view && onComplex ? deletedQuantitySets(view, entityId) : undefined;
     const groups: Parameters<ComplexVisitor>[] = [];
     let refused = false;

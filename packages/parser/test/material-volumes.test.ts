@@ -619,6 +619,21 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         expect(result.associations[0].shares.map(s => s.volume)).toEqual([6, 6]);
     });
 
+    it('V4 preserves source set precedence without the occurrence map', async () => {
+        const store = await parse(`${layers}
+#20=IFCELEMENTQUANTITY('a',$,'First',$,$,(#22));
+#21=IFCELEMENTQUANTITY('b',$,'Second',$,$,(#23));
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#23=IFCQUANTITYVOLUME('NetVolume',$,#4,12.,$);
+#24=IFCRELDEFINESBYPROPERTIES('b',$,$,$,(#10),#21);
+#25=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#10),#20);`);
+        // Cache hydration rebuilds the map in byType order, opposite the edges here.
+        store.onDemandQuantityMap?.set(10, [20, 21]);
+        expect(extractMaterialVolumes(store, 10).elementVolume).toBe(8);
+        const restored = { ...store, onDemandQuantityMap: undefined };
+        expect(extractMaterialVolumes(restored, 10).elementVolume).toBe(8);
+    });
+
     it('CR1 ignores oversized children of a deleted occurrence set', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Deleted',$,$,(#71,#72));

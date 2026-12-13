@@ -6,6 +6,7 @@ import { RelationshipType, type PropertySet, type QuantitySet } from '@ifc-lite/
 import type { IfcDataStore } from './columnar-parser.js';
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, extractPsetsFromIds } from './columnar-parser.js';
 import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
+import { orderByType } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { BufferEntitySource } from './entity-source.js';
 
@@ -21,25 +22,6 @@ export type IfcStoreData = Omit<
 /** True when `prop` is a lazy getter that has not materialized its whole-model map yet. */
 function isUnmaterializedLazyMap(store: IfcDataStore, prop: 'onDemandPropertyMap' | 'onDemandQuantityMap'): boolean {
   return typeof Object.getOwnPropertyDescriptor(store, prop)?.get === 'function';
-}
-
-const typeRankCache = new WeakMap<object, Map<string, Map<number, number>>>();
-
-/** Order multi-set direct lookups to match `rebuildOnDemandMaps` (`byType` order) before and after lazy materialization. */
-function orderByType(store: IfcDataStore, targetType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY', ids: number[]): number[] {
-  if (ids.length <= 1) return ids;
-  // @raw-entity-enumeration-ok mirrors rebuildOnDemandMaps byType ordering when an entity has multiple property/quantity sets
-  const list = store.entityIndex?.byType?.get(targetType);
-  if (!list || list.length === 0) return ids;
-  let byKind = typeRankCache.get(store.entityIndex);
-  if (!byKind) { byKind = new Map(); typeRankCache.set(store.entityIndex, byKind); }
-  let rank = byKind.get(targetType);
-  if (!rank) {
-    rank = new Map<number, number>();
-    for (let i = 0; i < list.length; i++) rank.set(list[i], i);
-    byKind.set(targetType, rank);
-  }
-  return ids.sort((a, b) => (rank.get(a) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b) ?? Number.MAX_SAFE_INTEGER));
 }
 
 /** Direct lookup of property/quantity set ids without building the whole-model map (O(degree) for single-set entities; multi-set ordering lazily caches `byType` ranks once per store). */

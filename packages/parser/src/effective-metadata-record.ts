@@ -56,11 +56,6 @@ export function viewNewEntity(view: MetadataReadView, expressId: number) {
   return view.readNewEntity ? view.readNewEntity(expressId) : view.getNewEntity(expressId);
 }
 
-/** True when `expressId` is still addressable through the view: deleted rows count as answered. */
-export function viewKnowsEntity(view: MetadataReadView, expressId: number): boolean {
-  return view.isDeleted(expressId) || Boolean(viewNewEntity(view, expressId));
-}
-
 /** True when `slot` / `attrName` on `expressId` comes from a view edit or created row rather than source bytes. */
 export function hasViewAttributeValue(
   view: MetadataReadView,

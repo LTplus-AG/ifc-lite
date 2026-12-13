@@ -47,7 +47,11 @@ function lines(f: Feature): number[][][] {
   const g = f.geometry;
   const raw = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
   return raw
-    .map((path) => path.filter((p, i) => i === 0 || Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1]) >= SAME_POINT))
+    .map((path) => path.reduce<number[][]>((kept, p) => {
+      const q = kept[kept.length - 1];
+      if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) >= SAME_POINT) kept.push(p);
+      return kept;
+    }, []))
     .filter((path) => path.length > 1);
 }
 

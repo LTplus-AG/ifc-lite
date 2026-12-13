@@ -9,12 +9,7 @@
 # Keys: 'fn', 'Type::fn', 'Type@Trait::fn', 'outer::inner'; a repeated key gets #2, #3.
 # Seeded by G4 (#7697). Re-seed aid: see the module docs of function_length_ratchet.rs.
 
-   154 apps/server/src/routes/parse/cached_replay.rs replay_entries
-   254 apps/server/src/routes/parse/parquet.rs parse_parquet
-   181 apps/server/src/routes/parse/parquet_optimized.rs parse_parquet_optimized
-   329 apps/server/src/routes/parse/parquet_stream.rs parse_parquet_stream
    299 rust/processing/src/data_model/spatial.rs build_spatial_hierarchy
-   200 apps/server/src/services/parquet_mesh_tables.rs build_mesh_tables
    184 rust/export/src/collada.rs try_export_collada_from_meshes
    186 rust/export/src/collada_document.rs write_dae
    190 rust/export/src/gltf.rs export_gltf_streaming_impl

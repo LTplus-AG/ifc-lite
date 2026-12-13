@@ -26,11 +26,11 @@ use super::cache_read::Replay;
 use super::ParseQuery;
 use crate::admission::AdmissionGuard;
 use futures::StreamExt;
-use ifc_lite_processing::TessellationQuality;
+use ifc_lite_processing::{SymbolicDataWithProvenance, TessellationQuality};
 use crate::services::{DataModelEntities, ParquetLayout, StreamShapes};
 use super::parquet::ParquetMetadataHeader;
 use super::stream_event::ParquetStreamEvent;
-use super::stream_progress::{load_stream_progress, stream_progress_cache_key};
+use super::stream_progress::{load_stream_progress, stream_progress_cache_key, StreamProgress};
 use crate::error::ApiError;
 use crate::services::parquet_replay_batches::{split_into_batches, split_into_stream_batches};
 use crate::AppState;
@@ -199,6 +199,8 @@ pub(super) async fn try_cached_replay(
     }
 }
 
+type ReplayedBatch = (String, usize, Option<(u32, u32)>);
+
 async fn replay_entries(
     state: &AppState,
     cache_key: &str,
@@ -236,44 +238,12 @@ async fn replay_entries(
     // The job-unit progress the live parse reported for this file.
     let recorded_progress = load_stream_progress(&state.cache, cache_key).await?;
 
-    // Extract the geometry blob (framed `[geometry_len: u32-LE][geometry_data]
-    // ...`, sliced WITHOUT `.unwrap()` panicking on a short/corrupt cached
-    // blob) and split it back into its original stream batches, each
-    // base64-encoded. Runs off the async worker (the same helper as the live
-    // path in `parse_parquet_stream`) so a large replay doesn't stall other
-    // polls.
+    // Runs off the async worker (the same helper as the live path in
+    // `parse_parquet_stream`) so a large replay doesn't stall other polls.
     let total_meshes = metadata_header.stats.total_meshes;
-    // A cross-batch client gets each batch as written, whole-stream offsets
-    // and all (#5407); a batch-local one gets each re-based to zero,
-    // which a blob a cross-batch stream wrote cannot be, so it falls back to
-    // one batch below.
-    let cross_batch = stream_shapes == StreamShapes::CrossBatch;
-    let split = if cross_batch { split_into_stream_batches } else { split_into_batches };
-    type Replayed = (String, usize, Option<(u32, u32)>);
-    let build_batches = || -> Option<Vec<Replayed>> {
-        let geometry = cached_geometry_slice(&cached_parquet)?;
-        let Some(batches) = split(geometry) else {
-            // Not a multi-row-group blob: one batch's worth of geometry, a
-            // pre-streaming cache entry, or a layout we can't align. Log it —
-            // otherwise a replay that has silently stopped being progressive
-            // is indistinguishable from one that never needed to be.
-            tracing::debug!(
-                geometry_bytes = geometry.len(),
-                "Cached geometry has no recoverable batch boundaries; replaying as one batch"
-            );
-            // Whole-stream offsets starting at zero ARE this one batch's
-            // offsets, so a cross-batch client is told bases of zero.
-            let bases = cross_batch.then_some((0, 0));
-            return Some(vec![(STANDARD.encode(geometry), total_meshes, bases)]);
-        };
-        Some(
-            batches
-                .into_iter()
-                .map(|b| (STANDARD.encode(&b.data), b.mesh_count, b.bases))
-                .collect(),
-        )
-    };
-    let batches = super::stream_batch::off_the_async_worker(build_batches);
+    let batches = super::stream_batch::off_the_async_worker(|| {
+        decode_replay_batches(&cached_parquet, total_meshes, stream_shapes)
+    });
 
     let Some(batches) = batches else {
         // Short/corrupt cached blob: don't panic, don't serve garbage.
@@ -291,10 +261,74 @@ async fn replay_entries(
     admission.shrink_to(batches.iter().map(|(data, ..)| data.len() as u64).sum());
     let resident = admission.into_resident();
 
-    // Same Start / (Batch, Progress)* / Complete shape the live path streams
-    // (`parquet_stream.rs`'s per-batch Progress callback), so a cache hit is
-    // progressive too (issue #3895).
-    //
+    let events = build_replay_events(
+        cache_key,
+        metadata_header,
+        symbolic_data,
+        recorded_progress,
+        batches,
+    );
+
+    let fast_stream: std::pin::Pin<
+        Box<dyn futures::Stream<Item = Result<Event, Infallible>> + Send>,
+    > = Box::pin(futures::stream::iter(events).map(move |event| {
+        let _charged = &resident;
+        event
+    }));
+
+    Ok(Replay::Hit(
+        Sse::new(fast_stream)
+            .keep_alive(KeepAlive::default())
+            .into_response(),
+    ))
+}
+
+/// Extract the geometry blob (framed `[geometry_len: u32-LE][geometry_data] ...`,
+/// sliced WITHOUT `.unwrap()` panicking on a short/corrupt cached blob) and
+/// split it back into its original base64-encoded stream batches.
+fn decode_replay_batches(
+    cached_parquet: &[u8],
+    total_meshes: usize,
+    stream_shapes: StreamShapes,
+) -> Option<Vec<ReplayedBatch>> {
+    let geometry = cached_geometry_slice(cached_parquet)?;
+    // A cross-batch client gets each batch as written, whole-stream offsets
+    // and all (#5407); a batch-local one gets each re-based to zero, which a
+    // blob a cross-batch stream wrote cannot be, so it falls back to one batch.
+    let cross_batch = stream_shapes == StreamShapes::CrossBatch;
+    let split = if cross_batch { split_into_stream_batches } else { split_into_batches };
+    let Some(batches) = split(geometry) else {
+        // Not a multi-row-group blob: one batch's worth of geometry, a
+        // pre-streaming cache entry, or a layout we can't align. Log it —
+        // otherwise a replay that has silently stopped being progressive
+        // is indistinguishable from one that never needed to be.
+        tracing::debug!(
+            geometry_bytes = geometry.len(),
+            "Cached geometry has no recoverable batch boundaries; replaying as one batch"
+        );
+        // Whole-stream offsets starting at zero ARE this one batch's
+        // offsets, so a cross-batch client is told bases of zero.
+        let bases = cross_batch.then_some((0, 0));
+        return Some(vec![(STANDARD.encode(geometry), total_meshes, bases)]);
+    };
+    Some(
+        batches
+            .into_iter()
+            .map(|b| (STANDARD.encode(&b.data), b.mesh_count, b.bases))
+            .collect(),
+    )
+}
+
+/// Format the Start / (Batch, Progress)* / Complete SSE events matching the
+/// live stream path (#3895).
+fn build_replay_events(
+    cache_key: &str,
+    metadata_header: ParquetMetadataHeader,
+    symbolic_data: SymbolicDataWithProvenance,
+    recorded_progress: Option<StreamProgress>,
+    batches: Vec<ReplayedBatch>,
+) -> Vec<Result<Event, Infallible>> {
+    let total_meshes = metadata_header.stats.total_meshes;
     // The checkpoints only line up if there is one per batch. A sidecar from
     // a run whose batch count differs from what we recovered (a fallback to
     // one whole-geometry batch, say) describes a different segmentation, so
@@ -339,17 +373,5 @@ async fn replay_entries(
         metadata: metadata_header.metadata,
         symbolic_data,
     }));
-
-    let fast_stream: std::pin::Pin<
-        Box<dyn futures::Stream<Item = Result<Event, Infallible>> + Send>,
-    > = Box::pin(futures::stream::iter(events).map(move |event| {
-        let _charged = &resident;
-        event
-    }));
-
-    Ok(Replay::Hit(
-        Sse::new(fast_stream)
-            .keep_alive(KeepAlive::default())
-            .into_response(),
-    ))
+    events
 }

@@ -25,6 +25,20 @@ function isDanglingTarget(store: IfcDataStore, target: number, view: MetadataRea
   return !effectiveMetadataRecord(store, target, view);
 }
 
+function canListEdits(view: MetadataReadView): boolean {
+  return Boolean(view.getAttributeOverrideEntityIds || view.getEffectiveChanges);
+}
+
+function isRelationEdited(view: MetadataReadView, relId: number, retypes?: ReadonlyMap<number, unknown>): boolean {
+  return Boolean(retypes?.has(relId)
+    || view.getPositionalMutationsForEntity(relId) !== null
+    || view.getAttributeMutationsForEntity(relId).length > 0);
+}
+
+function viewNewEntity(view: MetadataReadView, id: number) {
+  return view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity(id);
+}
+
 function legacyMissingPropertyRelIds(store: IfcDataStore): readonly number[] {
   const cached = legacyMissingPropertyRels.get(store);
   if (cached && cached.source === store.source) return cached.ids;
@@ -65,7 +79,7 @@ function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?:
     for (const id of legacyMissingPropertyRelIds(store)) candidates.push([id, false]);
   }
   if (candidates.length === 0) return false;
-  const canListEdits = view ? Boolean(view.getAttributeOverrideEntityIds || view.getEffectiveChanges) : false;
+  const listEdits = view ? canListEdits(view) : false;
   const retypes = view?.getTypeMutations?.();
   const seen = new Set<number>();
   for (const [relId, knownSubject] of candidates) {
@@ -74,11 +88,9 @@ function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?:
     if (getEntityRefFromStore(store, relId)?.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
     if (view) {
       if (view.isDeleted(relId)) continue;
-      const edited = Boolean(retypes?.has(relId)
-        || view.getPositionalMutationsForEntity(relId) !== null
-        || view.getAttributeMutationsForEntity(relId).length > 0);
+      const edited = isRelationEdited(view, relId, retypes);
       if (edited) {
-        if (canListEdits) continue;
+        if (listEdits) continue;
         if (relationHasDanglingTarget(store, relId, ownerId, view)) return true;
         continue;
       }
@@ -112,7 +124,7 @@ function hasInvalidDefinedTarget(store: IfcDataStore, value: unknown, view: Meta
 }
 
 function isViewCreatedEntity(view: MetadataReadView, id: number): boolean {
-  return Boolean(view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity(id));
+  return Boolean(viewNewEntity(view, id));
 }
 
 function hasTargetEdit(
@@ -160,7 +172,7 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
   // Skip other edited relationship classes before decoding their records.
   for (const relId of candidates) {
     const type = retypes?.get(relId)?.newType
-      ?? (view.readNewEntity ? view.readNewEntity(relId) : view.getNewEntity(relId))?.type
+      ?? viewNewEntity(view, relId)?.type
       ?? getEntityRefFromStore(store, relId)?.type;
     if (type && type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') candidates.delete(relId);
   }
@@ -203,17 +215,15 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
       .some(target => isDanglingTarget(store, target, view))
       || hasUnindexedDanglingTarget(store, ownerId, view);
   }
-  const canListEdits = Boolean(view.getAttributeOverrideEntityIds || view.getEffectiveChanges);
+  const listEdits = canListEdits(view);
   const retypes = view.getTypeMutations?.();
   return inverse.getEdges(ownerId, RelationshipType.DefinesByProperties).some(edge => {
     const dangling = isDanglingTarget(store, edge.target, view);
-    if (!dangling && canListEdits) return false;
+    if (!dangling && listEdits) return false;
     const relIds = [edge.relationshipId, ...(edge.shadowedRelationshipIds ?? [])];
     return relIds.some(relId => {
       if (view.isDeleted(relId)) return false;
-      const edited = Boolean(retypes?.has(relId)
-        || view.getPositionalMutationsForEntity(relId) !== null
-        || view.getAttributeMutationsForEntity(relId).length > 0);
+      const edited = isRelationEdited(view, relId, retypes);
       if (!edited) return dangling;
       return relationHasDanglingTarget(store, relId, ownerId, view);
     });

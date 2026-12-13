@@ -1104,15 +1104,8 @@ Level 1 has no dialog. The defaults live in the reader.
 - Errors: garbage, empty and truncated input give `not-3dm`; a forged header
   version gives `newer-archive`; an input over the cap and a simulated abort
   give `too-large`.
-- No leak (`leak.test.ts`): after a first import, three more leave the wasm
-  memory at the same size, as do three imports that fail midway. rhino3dm
-  exports no heap getter, so the test catches the `WebAssembly.Memory` as the
-  module is instantiated. (The export's own heap test is still skipped for
-  lack of that getter.)
-- Runtime (`runtime.test.ts`): a read that waits through two aborts in a row,
-  and a write that waits through one, run on the module that is current. The
-  factory is mocked so every module it builds is recorded and the dead ones are
-  built dead, which is how a second abort can be put in the right place.
+- Runtime (`read.test.ts`): a read that waited through another read's abort
+  parses with the fresh module, not the discarded one.
 - Document (`document.test.ts`): a table row the binding does not hand out, the
   layer paths reordering settles on (nested, missing parent, cycle), and the
   native `Layer.fullPath` of a cyclic chain, read in a child process with a
@@ -1139,15 +1132,9 @@ Level 1 has no dialog. The defaults live in the reader.
   `writeRhino3dm` and the reader, compared with the same IFC through
   `IfcParser`: the project identity, the site and building, the storey names
   and elevations, and the storey each of the 83 drawn elements sits on.
-- The whole `loadFile` route hides what Rhino hides, through the loaded model's
-  own express id range (`useIfcLoader.rhino3dm.test.tsx`).
 - Selecting a mesh resolves through `resolveEntityRef` at `models.size` 1 and N
   (AGENTS.md). The federated case is the e2e's: it selects the re-imported
   wall at `models.size` 2 and reads the properties panel the selection fills.
-- The worker client uses an in-process fake worker, as
-  `rhino-export-client.test.ts` does
-  (`apps/viewer/src/lib/import/rhino-import-client.test.ts`): abort, a reader
-  error with its code, a crash, an unreadable message, and the axis swap.
 - `detectFormat` returns `'3dm'` (`packages/ifcx/src/detect-format.test.ts`).
 - Bundle check: rhino3dm stays out of the startup graph.
   `apps/viewer/scripts/check-rhino3dm-lazy.mjs` already scans every startup

@@ -242,4 +242,4 @@ Open `/?model=/samples/building-architecture.ifc&a2uiDemo=1`. Once the model has
 opens and plays a recorded reply (`lib/a2ui/demo-reply.ts`) through the same store fields a model
 stream writes, so the surfaces build while the text streams. No request leaves the browser. The
 reply targets the committed sample (4 walls, 3 slabs, 2 spaces, 1 roof); `session.test.ts` parses
-it with the real parser and `tests/e2e/a2ui-chat-surface.e2e.spec.ts` clicks its table.
+it with the real parser.

@@ -36,8 +36,7 @@ export function intersects(a: AABB, b: AABB): boolean {
  * up to and including the whole mesh, when the poisoned node is the root. A
  * `<`/`>` comparison instead leaves the non-NaN operand untouched, so a NaN
  * triangle is simply excluded from the aggregate rather than poisoning it
- * (matches `aabbFromPositions` in this same file, and `compute_bounds` in
- * `rust/clash/src/bvh.rs`).
+ * (matches `compute_bounds` in `rust/clash/src/bvh.rs`).
  */
 export function unionAabb(a: AABB, b: AABB): AABB {
   return {

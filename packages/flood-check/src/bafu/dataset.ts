@@ -9,7 +9,8 @@
  * Sources, retrieved 2026-11-15:
  * - Legend PNG https://api3.geo.admin.ch/static/images/legends/ch.bafu.gefaehrdungskarte-oberflaechenabfluss_de.png
  *   (its five swatches are exactly the colours below) and Table 1 of the
- *   technical report linked in {@link BAFU_TECHNICAL_REPORT_URL}.
+ *   technical report at
+ *   https://www.bafu.admin.ch/dam/en/sd-web/DEm7R2xCdfPk/gefaehrdungskarte-oberflaechenabfluss-schweiz-technischer-bericht.pdf.
  * - Abstracts: WMS GetCapabilities on https://wms.geo.admin.ch/ with LANG=de
  *   and LANG=en, layer ch.bafu.gefaehrdungskarte-oberflaechenabfluss; the
  *   English text is identical to the STAC collection description at
@@ -27,8 +28,6 @@ export const BAFU_CRS = 'EPSG:2056';
 export const BAFU_DATASET_DATE = '2018-05-22';
 export const BAFU_METADATA_UPDATED = '2026-03-19';
 const BAFU_INFO_URL = 'https://www.bafu.admin.ch/en/surface-runoff';
-const BAFU_TECHNICAL_REPORT_URL =
-  'https://www.bafu.admin.ch/dam/en/sd-web/DEm7R2xCdfPk/gefaehrdungskarte-oberflaechenabfluss-schweiz-technischer-bericht.pdf';
 const BAFU_TERMS_URL = 'https://www.geo.admin.ch/en/general-terms-of-use-fsdi';
 /** Layer bounding box in EPSG:2056 from the WMS capabilities. */
 export const BAFU_EXTENT: MapBBox = { minX: 2_300_000, minY: 900_000, maxX: 3_100_000, maxY: 1_450_000 };

@@ -53,7 +53,7 @@ import {
   type Verdict,
 } from './candidate-rules.js';
 
-export {  type CandidateContext } from './candidate-base.js';
+export { type CandidateContext } from './candidate-base.js';
 export { LIGHT_WELL_NAME } from './candidate-rules.js';
 
 const FILLING_TYPES = ['IFCDOOR', 'IFCDOORSTANDARDCASE', 'IFCWINDOW', 'IFCWINDOWSTANDARDCASE'];

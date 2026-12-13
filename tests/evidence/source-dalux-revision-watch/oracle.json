@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Treat non-404 DaluxHttpError responses as deleted in watchFileAreaRevisions so transient 500 failures emit spurious deletions and fail provider.test.ts.",
+  "key": "packages/source-dalux/src/revision-watch.ts",
+  "mutation": "tests/evidence/source-dalux-revision-watch/treat-500-as-deleted.oracle.patch",
+  "test": "packages/source-dalux/test/provider.test.ts"
+}

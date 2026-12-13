@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
-import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { MutablePropertyView, restoreOverlay, snapshotOverlay, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { addRelConnectsElementsToStore } from './rel-connects-elements.js';
 
@@ -64,7 +64,7 @@ async function setup(schema: Schema = 'IFC4', ownerHistoryId: number | null = nu
   const anchor = { ownerHistoryId, schema: anchorSchema ?? undefined };
   const connect = (relating: number, related: number, text: { Name?: string; Description?: string } = {}) =>
     addRelConnectsElementsToStore(editor, store, anchor, { RelatingElement: relating, RelatedElement: related, ...text });
-  const exported = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true }).content);
+  const exported = (overlay = view) => new TextDecoder().decode(new StepExporter(store, overlay).export({ schema, applyMutations: true }).content);
   return { editor, store, connect, exported };
 }
 
@@ -127,6 +127,15 @@ describe('addRelConnectsElementsToStore', () => {
   });
 
   // #13357 review threads PRRT_kwDOQ3UF-87DbRtp, PRRT_kwDOQ3UF-87Dbpy7, PRRT_kwDOQ3UF-87Dcp8S.
+  it('restores literal connection text from an overlay snapshot', async () => {
+    const { editor, connect, exported } = await setup();
+    connect(100, 102, { Name: '#42', Description: 'welded' });
+    const options = { sourceContentHash: 'sha256:' + '0'.repeat(64) };
+    const restored = new MutablePropertyView(null, 'm1');
+    restoreOverlay(restored, snapshotOverlay(editor.getMutationView(), options), options);
+    expect(exported(restored)).toContain(",'#42','welded',$,#100,#102);");
+  });
+
   it('writes reference-like and unset-like text as literal labels', async () => {
     const { connect, exported } = await setup();
     connect(100, 102, { Name: '#42', Description: '$' });

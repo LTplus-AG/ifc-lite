@@ -2056,6 +2056,91 @@ ${quantities('#22,#23')}`);
         }
     });
 
+    // #13363 code review round 9 finding 2: view retypes decide whether an undecodable definition is a quantity set.
+    it('#13363 code review round 9 finding 2 classifies unreadable definitions using view retypes', async () => {
+        const corruptEntity = (store: IfcDataStore, entityId: number): IfcDataStore => {
+            const ref = store.entityIndex.byId.get(entityId);
+            if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
+            const byId = new Map(store.entityIndex.byId);
+            byId.set(entityId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
+            return {
+                ...store,
+                getEntity: id => id === entityId ? null : store.getEntity(id),
+                entityIndex: { ...store.entityIndex, byId },
+            };
+        };
+
+        const typeBase = `#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#40=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());`;
+
+        const typeSetStore = corruptEntity(await parse(`${typeBase}
+#75=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),(#40,#32));`), 40);
+        const typeView = new MutablePropertyView(null, 'm');
+        typeView.setEntityType(40, 'IfcElementQuantity', null, 'IfcPropertySet');
+        expect(readCurrentTypeQuantities(typeSetStore, 10, typeView)).toMatchObject({
+            status: 'unavailable',
+            value: null,
+        });
+        expect(extractMaterialVolumes(typeSetStore, 10, typeView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
+
+        const occBase = `#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#40=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());`;
+
+        const occSetStore = corruptEntity(await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),(#40,#32));`), 40);
+        const occSetView = new MutablePropertyView(null, 'm');
+        occSetView.setEntityType(40, 'IfcElementQuantity', null, 'IfcPropertySet');
+        expect(quantitySetInventoryDiffers(occSetStore, [10], occSetView, [32])).toBe(true);
+        expect(extractMaterialVolumes(occSetStore, 10, occSetView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
+
+        const occSeparateStore = corruptEntity(await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('ro1',$,$,$,(#10),#40);
+#76=IFCRELDEFINESBYPROPERTIES('ro2',$,$,$,(#10),#32);`), 40);
+        const occSeparateView = new MutablePropertyView(null, 'm');
+        occSeparateView.setEntityType(40, 'IfcElementQuantity', null, 'IfcPropertySet');
+        expect(quantitySetInventoryDiffers(occSeparateStore, [10], occSeparateView, [32])).toBe(true);
+        expect(extractMaterialVolumes(occSeparateStore, 10, occSeparateView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
+
+        const reverseTypeStore = corruptEntity(await parse(`${typeBase.replace("#40=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());", "#40=IFCELEMENTQUANTITY('q2',$,'Qto_Other',$,$,());")}
+#75=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),(#40,#32));`), 40);
+        const reverseTypeView = new MutablePropertyView(null, 'm');
+        reverseTypeView.setEntityType(40, 'IfcPropertySet', null, 'IfcElementQuantity');
+        expect(readCurrentTypeQuantities(reverseTypeStore, 10, reverseTypeView)).toMatchObject({
+            status: 'available',
+            reason: null,
+        });
+        expect(extractMaterialVolumes(reverseTypeStore, 10, reverseTypeView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
+
+        const reverseOccStore = corruptEntity(await parse(`${occBase.replace("#40=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());", "#40=IFCELEMENTQUANTITY('q2',$,'Qto_Other',$,$,());")}
+#75=IFCRELDEFINESBYPROPERTIES('ro1',$,$,$,(#10),#40);
+#76=IFCRELDEFINESBYPROPERTIES('ro2',$,$,$,(#10),#32);`), 40);
+        const reverseOccView = new MutablePropertyView(null, 'm');
+        reverseOccView.setEntityType(40, 'IfcPropertySet', null, 'IfcElementQuantity');
+        expect(quantitySetInventoryDiffers(reverseOccStore, [10], reverseOccView, [40, 32])).toBe(false);
+    });
+
     // #13363 code review round 8 finding 3: unnamed or empty complex groups only report to width-collecting visitors.
     it('#13363 code review round 8 finding 3 ignores unnamed and empty complex groups when widths are not needed', async () => {
         const makeSingleMaterialBody = (complexLine: string, owned: boolean) => `#30=IFCWALLTYPE('t',$,'Type',$,$,${owned ? '(#32)' : '$'},$,$,$,.STANDARD.);

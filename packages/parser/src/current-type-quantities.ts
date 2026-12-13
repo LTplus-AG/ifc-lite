@@ -111,8 +111,8 @@ export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly n
         if (view.isDeleted(id)) return false;
         const record = effectiveMetadataRecord(store, id, view);
         if (record) return record.type.toUpperCase() === 'IFCELEMENTQUANTITY';
-        const ref = getEntityRefFromStore(store, id);
-        return !ref || ref.type.toUpperCase() === 'IFCELEMENTQUANTITY';
+        const type = view.getTypeMutations?.().get(id)?.newType ?? getEntityRefFromStore(store, id)?.type;
+        return !type || type.toUpperCase() === 'IFCELEMENTQUANTITY';
     };
     return current.some(id => !saved.has(id) && isQuantityOrUnreadable(id))
         || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(id));

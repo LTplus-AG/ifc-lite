@@ -112,8 +112,8 @@ function appendUnreadableDefinitions(
     const merged = [...targets];
     for (const id of propertyDefinitionRefsOfValue(target, strictRef)) {
         if (seen.has(id) || view.isDeleted(id)) continue;
-        const ref = getEntityRefFromStore(store, id);
-        if (!ref || ref.type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
+        const type = view.getTypeMutations?.().get(id)?.newType ?? getEntityRefFromStore(store, id)?.type;
+        if (!type || type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
         if (!effectiveMetadataRecord(store, id, view)) {
             seen.add(id);
             merged.push(id);

@@ -102,11 +102,9 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
         return unit;
     };
     let members = 0;
-    const references = (refs: unknown, nested: boolean) => {
+    const charge = (read: (remaining: number) => number[]) => {
         try {
-            const remaining = MAX_MEMBERS - members;
-            const ids = nested && Array.isArray(refs) ? nativeChildRefs(store, view, refs, remaining)
-                : refIds(refs, remaining, true);
+            const ids = read(MAX_MEMBERS - members);
             members += ids.length;
             return ids;
         } catch (error) {
@@ -114,8 +112,11 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
             throw new OccurrenceQuantityReadError(error.message);
         }
     };
-    return { readEntity, resolveUnit, memberRefs: (refs: unknown) => references(refs, false),
-        childRefs: (refs: unknown[]) => references(refs, true) };
+    return {
+        readEntity, resolveUnit,
+        memberRefs: (refs: unknown) => charge(remaining => refIds(refs, remaining, true)),
+        childRefs: (refs: unknown[]) => charge(remaining => nativeChildRefs(store, view, refs, remaining)),
+    };
 }
 
 export function readOccurrenceQuantities(

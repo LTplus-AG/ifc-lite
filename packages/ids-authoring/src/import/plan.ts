@@ -19,7 +19,7 @@
  * data type) is left out with a note, as the export would refuse it.
  */
 
-import { auditRequirementCardinality, NOT_XML_CHAR, type IDSAuditIssue, type IFCVersion, type RequirementOptionality } from '@ifc-lite/ids';
+import { auditRequirementCardinality, notXmlChar, type IDSAuditIssue, type IFCVersion, type RequirementOptionality } from '@ifc-lite/ids';
 import { createStudioDocument } from '../document/from-ids.js';
 import type { Section } from '../document/types.js';
 import { checkOps } from '../gate/check.js';
@@ -48,15 +48,15 @@ export interface ImportFacet {
 
 /** Input larger than this is refused before it is read. */
 export const MAX_IMPORT_BYTES = 1 << 20;
-export const TOO_LARGE: ImportNote = { ref: 'input', message: 'larger than 1 MB; an import reads at most that' };
+export const TOO_LARGE: ImportNote = { ref: 'input', message: `larger than ${MAX_IMPORT_BYTES >> 20} MB; an import reads at most that` };
 /** Applying ops costs more as the document grows; aliases can fan a small file out to many facets. */
 const MAX_IMPORT_FACETS = 2000;
 
 /** The first string in `value` that XML cannot carry, as a note at its path (`ids.rules[0].name`). */
 export function notXmlAt(value: unknown, path = ''): ImportNote | undefined {
   if (typeof value === 'string') {
-    const bad = NOT_XML_CHAR.exec(value);
-    return bad ? { ref: path || 'input', message: `contains U+${bad[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}, which XML cannot carry` } : undefined;
+    const bad = notXmlChar(value);
+    return bad ? { ref: path || 'input', message: `contains ${bad}, which XML cannot carry` } : undefined;
   }
   if (Array.isArray(value)) {
     for (const [i, v] of value.entries()) {

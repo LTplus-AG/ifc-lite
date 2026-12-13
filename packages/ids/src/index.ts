@@ -99,7 +99,7 @@ export { parseIDS, IDSParseError, type ParseIDSOptions } from './parser/xml-pars
 // The one IDS 1.0 writer (ADR-005): `@ifc-lite/rules`' `ruleSetToIds` and the
 // viewer's reviewed IDS drafts serialise through it.
 export { writeIdsXml, type IdsXmlFormat, type IdsXmlWriteOptions } from './writer/index.js';
-export { NOT_XML_CHAR } from './writer/xml-lines.js';
+export { notXmlChar } from './writer/xml-lines.js';
 
 // ============================================================================
 // IDS 1.1 PREVIEW (IDS-124, ADR-011) — unstable, opt-in, follows upstream

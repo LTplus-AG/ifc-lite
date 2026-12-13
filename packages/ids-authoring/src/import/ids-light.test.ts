@@ -361,8 +361,7 @@ describe('importIdsLight', () => {
     expect((await auditIDSDocument(xml)).issues.filter((i) => i.severity === 'error')).toEqual([]);
     const [spec] = parseIDS(xml).specifications;
     for (const applied of spec.applicability.facets) expect('uri' in applied ? applied.uri : undefined).toBeUndefined();
-    const facets = spec.requirements.map((r) => [r.facet.type, r.optionality, r.facet]);
-    expect(facets.map(([type, optionality]) => [type, optionality])).toEqual([
+    expect(spec.requirements.map((r) => [r.facet.type, r.optionality])).toEqual([
       ['partOf', 'required'], ['classification', 'required'], ['material', 'required'],
       ['property', 'required'], ['property', 'optional'], ['property', 'prohibited'], ['property', 'prohibited'],
     ]);

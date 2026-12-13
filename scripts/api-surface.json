@@ -7591,7 +7591,7 @@
     "IdsXmlWriteOptions: interface",
     "Ifc2x3TypeMappingRow: interface",
     "MaterialInfo: interface",
-    "NOT_XML_CHAR: const",
+    "notXmlChar: function",
     "ParentInfo: interface",
     "ParseIDSOptions: interface",
     "PartOfRelation: type",

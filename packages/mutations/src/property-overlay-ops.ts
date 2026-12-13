@@ -364,9 +364,6 @@ export function deletePropertySetOverlay(
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'delete');
   const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName);
-  for (const pset of baseSets) {
-    for (const prop of pset.properties) guardRenameKey(ctx, entityId, psetName, prop.name, 'delete');
-  }
   const before = ctx.captureSetOverlay('property', entityId, psetName);
 
   const entityPsets = ctx.newPsets.get(entityId);
@@ -379,7 +376,9 @@ export function deletePropertySetOverlay(
   if (baseSets.length) ctx.deletedPsets.add(`${entityId}:${psetName}`);
   for (const pset of baseSets) {
     for (const prop of pset.properties) {
-      ctx.setPropertyMutation(entityId, propertyKey(entityId, psetName, prop.name), { operation: 'DELETE' }, [psetName, prop.name]);
+      const key = propertyKey(entityId, psetName, prop.name);
+      if ((psetName.includes(':') || prop.name.includes(':')) && hasForeignRenameRow(ctx, entityId, key, psetName)) continue;
+      ctx.setPropertyMutation(entityId, key, { operation: 'DELETE' }, [psetName, prop.name]);
     }
   }
 

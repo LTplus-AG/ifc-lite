@@ -51,9 +51,11 @@ export function renamePropertyOverlay(
   const conflict = () => {
     throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
   };
-  const checkSource = (name: string) => {
+  const checkSource = (name: string, wholeSet = false) => {
     if (!source.name.includes(':') && !name.includes(':')) return;
     const key = propertyKey(id, source.name, name);
+    // Whole-set deletion skips tombstones for keys held by a foreign rename row.
+    if (wholeSet && hasForeignRenameRow(ctx, id, key, source.name)) return;
     const row = ctx.propertyMutations.get(key);
     if (!row || targetedMutation(ctx.propertyMutations, ctx.propertyTargets, key, source.name)) return;
     // A whole-set mask keeps the base hidden even if its tombstone is replaced.
@@ -72,14 +74,14 @@ export function renamePropertyOverlay(
   if (from.propName === undefined || to.propName === undefined) {
     // Set deletion writes tombstones even for hidden base members.
     for (const set of base.filter(s => s.name === source.name)) {
-      for (const member of set.properties) checkSource(member.name);
+      for (const member of set.properties) checkSource(member.name, true);
     }
     for (const member of source.properties) {
-      checkSource(member.name);
+      checkSource(member.name, true);
       reserveDestination(member.name);
     }
   } else {
-    checkSource(from.propName);
+    checkSource(from.propName, false);
     reserveDestination(to.propName);
   }
   if (destinations.size) {

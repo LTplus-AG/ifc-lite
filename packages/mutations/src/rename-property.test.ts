@@ -508,10 +508,11 @@ describe('colliding property paths', () => {
     expect(provenance).toMatchObject({ psetName: 'X', property: { name: 'y', value: 'third' } });
     expect(() => view.setProperty(1, 'A:B', 'C', 'new')).toThrow(/share a storage key/);
     expect(() => view.createPropertySet(1, 'A:B', [{ name: 'C', value: 'new' }])).toThrow(/share a storage key/);
-    expect(() => view.deletePropertySet(1, 'A:B')).toThrow(/share a storage key/);
     expect(view.deleteProperty(1, 'A:B', 'C')).toBeNull();
     expect(view.getPropertyMutation(1, 'A', 'B:C')?.renamedFrom).toEqual(provenance);
     expect(snapshot(view)).toEqual(before);
+    view.deletePropertySet(1, 'A:B');
+    expect(view.getPropertyMutation(1, 'A', 'B:C')?.renamedFrom).toEqual(provenance);
   });
 
   it('refuses edits and deletes that would overwrite a colliding rename removal (#13362 review 4904922500)', () => {
@@ -521,10 +522,13 @@ describe('colliding property paths', () => {
     expect(() => view.setProperty(1, 'A:B', 'C', 'edited')).toThrow(/share a storage key/);
     expect(() => view.deleteProperty(1, 'A:B', 'C')).toThrow(/share a storage key/);
     expect(() => view.createPropertySet(1, 'A:B', [{ name: 'C', value: 'replaced' }])).toThrow(/share a storage key/);
-    expect(() => view.deletePropertySet(1, 'A:B')).toThrow(/share a storage key/);
     expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
     expect(view.getPropertyValue(1, 'A', 'B:C')).toBeNull();
     expect(snapshot(view)).toEqual(before);
+    view.deletePropertySet(1, 'A:B');
+    expect(view.propertyPathStatus(1, set('A:B'))).toBe('missing-property-set');
+    expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+    expect(view.getPropertyMutation(1, 'A', 'B:C')?.renameRemoval).toBe('vacated');
 
     const multi = new MutablePropertyView(null, 'model');
     multi.setOnDemandExtractor(() => [
@@ -595,6 +599,50 @@ describe('colliding property paths', () => {
     replaced.createPropertySet(1, 'A:B', [{ name: 'C', value: 'replaced' }]);
     expect(replaced.getPropertyValue(1, 'A:B', 'C')).toBe('replaced');
     expect(replaced.getPropertyValue(1, 'A', 'B:C')).toBeNull();
+  });
+
+  it('skips foreign rename tombstones when deleting or renaming a colon-free set (#13362 code review B2)', () => {
+    const movedIntoAB = () => {
+      const view = colliding();
+      view.deletePropertySet(1, 'A');
+      view.deletePropertySet(1, 'A:B');
+      view.renameProperty([1], member('X', 'y'), member('A:B', 'C'));
+      view.createPropertySet(1, 'A', [{ name: 'Other', value: 'o' }]);
+      return view;
+    };
+
+    const del1 = movedIntoAB();
+    del1.deletePropertySet(1, 'A');
+    expect(del1.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+    expect(del1.getPropertyValue(1, 'A:B', 'C')).toBe('third');
+    expect(del1.getPropertyMutation(1, 'A:B', 'C')?.renamedFrom).toMatchObject({ psetName: 'X', property: { name: 'y' } });
+
+    const ren1 = movedIntoAB();
+    ren1.renameProperty([1], set('A'), set('Dest'));
+    expect(ren1.getPropertyValue(1, 'Dest', 'Other')).toBe('o');
+    expect(ren1.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+    expect(ren1.getPropertyValue(1, 'A:B', 'C')).toBe('third');
+    expect(ren1.getPropertyMutation(1, 'A:B', 'C')?.renamedFrom).toMatchObject({ psetName: 'X', property: { name: 'y' } });
+
+    const movedOutOfAB = () => {
+      const view = colliding();
+      view.renameProperty([1], member('A:B', 'C'), member('Dest', 'Y'));
+      return view;
+    };
+
+    const del2 = movedOutOfAB();
+    const deletion = del2.deletePropertySet(1, 'A');
+    expect(del2.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+    expect(del2.propertyPathStatus(1, set('A:B'))).toBe('missing-property-set');
+    del2.restoreSetOverlay(deletion.setOverlay!.before);
+    expect(del2.getPropertyValue(1, 'A', 'B:C')).toBe('first');
+    expect(del2.propertyPathStatus(1, set('A:B'))).toBe('missing-property-set');
+
+    const ren2 = movedOutOfAB();
+    ren2.renameProperty([1], set('A'), set('Dest2'));
+    expect(ren2.getPropertyValue(1, 'Dest2', 'B:C')).toBe('first');
+    expect(ren2.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+    expect(ren2.propertyPathStatus(1, set('A:B'))).toBe('missing-property-set');
   });
 });
 

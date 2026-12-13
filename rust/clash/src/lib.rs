@@ -34,6 +34,7 @@ mod depth;
 mod generated;
 mod mesh_geom;
 mod narrow;
+mod narrow_scan;
 mod obb;
 mod session;
 mod tri_bvh;

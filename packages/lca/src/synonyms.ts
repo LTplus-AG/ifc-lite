@@ -93,6 +93,7 @@ const CANCELLING = new Set(['nicht', 'un', 'non', 'not', 'fibre', 'fiber', 'fibr
  * `Stahlgewebe`, `Baustahlgewebe` and `Drahtgewebe` are, while `Stahlfaser` is not. `Low-carbon reinforced` keeps its rebar.
  */
 export const cancelsImplied = (before: string | undefined): boolean =>
-  before !== undefined && (CANCELLING.has(before) || /fasern?$/.test(before) || (FABRIC.test(before) && !STEEL.test(before)));
+  before !== undefined && (CANCELLING.has(before) || FIBRE.test(before) || (FABRIC.test(before) && !STEEL.test(before)));
+const FIBRE = /fasern?$/;
 const FABRIC = /(?:vlies|gewebe)$/;
 const STEEL = /stahl|draht/;

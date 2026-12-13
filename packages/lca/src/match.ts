@@ -83,7 +83,7 @@ interface Indexed {
   /** Terms the entry's name negates, as words (`bewehrung` in `Hochbaubeton (ohne Bewehrung)`). */
   lacks: string[][];
   /** Words the entry's name implies outside its negations: armierungsstahl for `Stahlbeton`. */
-  implies: ReadonlySet<string>;
+  implies: readonly string[];
   groupTokens: string[];
   /** The lengths in the name, in mm. */
   lengths: ReadonlySet<string>;
@@ -119,7 +119,7 @@ function admitting(name: string, excluded: readonly string[]): (e: Indexed) => b
   const terms = termWords(excluded);
   const stated = statesBeside(name);
   return (e) => {
-    const holds = (w: string) => e.nameTokens.some((t) => names(t, w)) || [...e.implies].some((t) => names(t, w) && !stated(w, t));
+    const holds = (w: string) => e.nameTokens.some((t) => names(t, w)) || e.implies.some((t) => names(t, w) && !stated(w, t));
     return !terms.some((words) => words.every(holds));
   };
 }
@@ -169,7 +169,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
         material,
         nameTokens,
         lacks: termWords([...lackedTerms(material.name.de), ...lackedTerms(material.name.fr)]),
-        implies: new Set([...nameImplies(material.name.de), ...nameImplies(material.name.fr)]),
+        implies: [...new Set([...nameImplies(material.name.de), ...nameImplies(material.name.fr)])],
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),

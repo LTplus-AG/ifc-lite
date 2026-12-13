@@ -614,6 +614,25 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(8e9);
     });
 
+    it('#13363 allocates alias volume only to its current type material', async () => {
+        const store = await parse(`${model.replace(`(${walls}),#50`, '(#31),#50')}
+#90=IFCWALLTYPE('t2',$,'Other',$,$,(#91),$,$,$,.STANDARD.);
+#91=IFCELEMENTQUANTITY('qt2',$,'Qto_WallBaseQuantities',$,$,(#92));
+#92=IFCQUANTITYVOLUME('NetVolume',$,#4,20.,$);
+#93=IFCRELASSOCIATESMATERIAL('a2',$,$,$,(#90),#12);`);
+        const view = new MutablePropertyView(null, 'm');
+        view.setExpressIdWatermark(1000);
+        const alias = view.createEntity('IFCWALL', ['w2', null, 'Wall', null, null, null, null, null, null]).expressId;
+        view.setEntityAlias(alias, 10);
+        expect(extractMaterialVolumes(store, alias, view).associations[0].definitionId).toBe(50);
+        view.createEntity('IFCRELDEFINESBYTYPE', ['r2', null, null, null, [alias], 90]);
+        expect(extractMaterialVolumes(store, alias, view)).toMatchObject({
+            elementVolume: 20, associations: [{ definitionId: 12, shares: [{ materialId: 12, volume: 20 }] }],
+        });
+        view.deleteEntity(93);
+        expect(extractMaterialVolumes(store, alias, view).associations).toEqual([]);
+    });
+
     // #13363 review regressions
     const occurrenceModel = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";
 

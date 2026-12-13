@@ -133,7 +133,9 @@ export function materialAssignmentState(store: IfcDataStore, entityId: number, v
   };
   let ownerId = baseId, defIds = [...new Set(subjects.flatMap(id => read(id, 'own')))];
   if (!defIds.length) {
-    for (const typeId of subjects.flatMap(id => read(id, 'types'))) {
+    const current = read(entityId, 'types');
+    const types = current.length || entityId === baseId ? current : read(baseId, 'types');
+    for (const typeId of types) {
       const associated = read(typeId, 'own');
       if (associated.length) { ownerId = typeId; defIds = associated; break; }
     }

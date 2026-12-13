@@ -5,7 +5,7 @@
 import { iterateEffectiveEntities } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
-import { extractProjectUnits, ProjectUnits, ProjectUnitReadError, type UnitEntityReader } from './project-units.js';
+import { extractSelectedProjectUnits, ProjectUnits, ProjectUnitReadError, type UnitEntityReader } from './project-units.js';
 
 export const MAX_PROJECTS = 256;
 
@@ -27,6 +27,12 @@ export interface CurrentProjectUnitResult {
 
 /** Strict native display context for the model and its optional overlay (#7353). */
 export function readCurrentProjectUnits(store: IfcDataStore, view?: MetadataReadView, projectId?: number): CurrentProjectUnitResult {
+    return readSelectedProjectUnits(store, view, projectId);
+}
+
+export function readSelectedProjectUnits(
+    store: IfcDataStore, view?: MetadataReadView, projectId?: number, types?: ReadonlySet<string>,
+): CurrentProjectUnitResult {
     if (!view && !store.source?.length) {
         return { status: 'unavailable', reason: 'Native project units require source or a surviving mutation view', value: null };
     }
@@ -53,7 +59,7 @@ export function readCurrentProjectUnits(store: IfcDataStore, view?: MetadataRead
             }
             return record;
         };
-        return { status: 'available', reason: null, value: extractProjectUnits(store.source, store.entityIndex, selected, read) };
+        return { status: 'available', reason: null, value: extractSelectedProjectUnits(store.source, store.entityIndex, selected, read, types) };
     } catch (error) {
         if (error instanceof ProjectUnitReadError) return { status: 'unavailable', reason: error.message, value: null };
         console.warn('[project units] Native current unit context failed', error);

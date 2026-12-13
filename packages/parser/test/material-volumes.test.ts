@@ -1333,9 +1333,10 @@ ${filler}`);
 });
 
 const fixture = resolve(__dirname, '../../../tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc');
-it.skipIf(!existsSync(fixture))('preserves all five layers of Revit wall #4940 (pnpm fixtures)', async () => {
+it.skipIf(process.env.IFC_LITE_REQUIRE_FIXTURES !== '1' && !existsSync(fixture))('preserves all five layers of Revit wall #4940 (pnpm fixtures)', async () => {
     const store = await new IfcParser().parseColumnar(Uint8Array.from(readFileSync(fixture)).buffer);
     const result = extractMaterialVolumes(store, 4940);
+    expect(extractMaterialVolumes(store, 4940, new MutablePropertyView(null, 'm'))).toEqual(result);
     // #4950 gives the net volume. #4998 points to #4991, whose layers #4986 through #4990
     // have thicknesses 12.5, 12.5, 75, 12.5 and 12.5 mm.
     expect(result).toMatchObject({ complete: true, volumeSource: 'NetVolume', elementVolume: 1.56725 });

@@ -926,12 +926,14 @@ you need before summing its shares. Repeated materials keep their original
 positions. Layer thicknesses and constituent widths are in metres.
 If every constituent has a `Fraction` and the sum is below one, each keeps
 its declared share and the remainder stays unallocated. Totals above one
-are normalized to one. Constituents with no `Fraction` share the remainder
+are normalized to one. A `Fraction` outside `[0, 1]` (or otherwise invalid when
+present) is ignored by the panel and makes volumes incomplete (`unresolved: true`,
+`complete: false`). Constituents with no `Fraction` share the remainder
 by matching `IfcPhysicalComplexQuantity` groups with `Discrimination` `'Layer'`,
-a unique constituent name (or `IfcMaterial.Name` when unnamed), and a single
-`'Width'` or `'Thickness'` `IfcQuantityLength` child; duplicate constituent names,
-duplicate `'Layer'` groups, or multiple matching width children do not attach a
-width. If the occurrence declares any matching width
+a unique constituent name within the definition (or `IfcMaterial.Name` when unnamed),
+and a single `'Width'` or `'Thickness'` `IfcQuantityLength` child; duplicate
+constituent names in the same definition, distinct duplicate `'Layer'` groups, or
+multiple matching width children do not attach a width. If the occurrence declares any matching width
 for a name, including an unusable one (missing value, negative value, duplicate
 width, or unresolved explicit unit), it stays on the occurrence. The type
 supplies only the names the occurrence lacks. Without widths for every such
@@ -949,7 +951,8 @@ for totals. `complete` is about the material split; an element with no
 volume quantity can still be complete. A measured zero counts.
 
 An association is `unresolved` if it lacks or skips member records, if a
-usage names something other than a set, if all fractions are explicit
+usage names something other than a set, if any constituent has a present
+invalid `Fraction`, if all fractions are explicit
 and sum to less than one, or if explicit fractions leave nothing for members
 with no fraction. A layer set with any unusable thickness is unresolved.
 If none are usable, its layers receive equal shares.

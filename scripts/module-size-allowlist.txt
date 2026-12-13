@@ -209,7 +209,6 @@
    429 packages/provenance/src/dag-engine.ts
   1209 packages/provenance/src/merge-battery.ts
   1032 packages/provenance/src/merge-model.ts
-   609 packages/provenance/src/node-hash.ts
    529 packages/query/src/duckdb-integration.ts
    662 packages/renderer/src/camera.ts
    652 packages/renderer/src/picker.ts

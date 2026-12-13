@@ -4,7 +4,7 @@
 
 import { getAttributeXsdTypes } from '@ifc-lite/data';
 import { effectiveCreatedRecord, effectiveSourceRecord } from '@ifc-lite/export/step-records';
-import { iterateEffectiveEntityIds, type StoreEditor } from '@ifc-lite/mutations';
+import { iterateEffectiveEntityIds, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
 import { EntityExtractor, getAttributeNamesForSchema, namedMetadataValue, positionalMetadataValue, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 
 export interface StyleEntity {
@@ -168,6 +168,71 @@ export function createStyleEntityReader(
         .map(([index, value]) => [index, decodePositional(value)] as const),
     }, version, snapshot);
   };
+}
+
+/** Effective IFC entity class as `StepExporter` will emit it (source or retyped). */
+export function effectiveExportedType(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  expressId: number,
+): string | null {
+  if (view.isDeleted(expressId)) return null;
+  const retype = view.getEntityTypeMutation(expressId);
+  if (view.hasNewEntity(expressId)) return retype?.newType ?? view.getNewEntityType(expressId);
+  // @raw-entity-enumeration-ok point lookup of a source entity to resolve its effective type as exported
+  const sourceRef = store.entityIndex.byId.get(expressId) ?? store.deferredEntityIndex?.get(expressId);
+  if (!sourceRef) {
+    const tabularType = store.entities?.getTypeName(expressId);
+    if (!tabularType || tabularType === 'Unknown') return null;
+    return retype?.newType ?? tabularType;
+  }
+  if (!retype || store.source.byteLength === 0) return retype?.newType ?? sourceRef.type;
+  const sourceText = store.source.decodeUtf8(sourceRef.byteOffset, sourceRef.byteOffset + sourceRef.byteLength);
+  return (effectiveSourceRecord(view, expressId, sourceText, sourceRef.type, store.schemaVersion).unreadable ?? false)
+    ? sourceRef.type
+    : retype.newType;
+}
+
+/**
+ * Iterate live entities whose exported IFC class matches `types`.
+ * Unlike `iterateEffectiveEntityIds`, this preserves source types for
+ * unreadable source records whose pending retype `StepExporter` drops.
+ */
+export function* iterateExportedEntityIds(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  types: readonly string[],
+  sourceIds?: Iterable<number>,
+): IterableIterator<{ expressId: number; type: string }> {
+  const wanted = new Set(types.map(type => type.toUpperCase()));
+  const checked = new Set<number>();
+  const maybeEmit = (expressId: number): { expressId: number; type: string } | null => {
+    if (checked.has(expressId)) return null;
+    checked.add(expressId);
+    const exportedType = effectiveExportedType(store, view, expressId)?.toUpperCase();
+    return exportedType && wanted.has(exportedType) ? { expressId, type: exportedType } : null;
+  };
+  if (sourceIds !== undefined) {
+    for (const expressId of sourceIds) {
+      if (expressId === 0 || view.hasNewEntity(expressId)) continue;
+      const entry = maybeEmit(expressId);
+      if (entry) yield entry;
+    }
+    for (const { expressId } of iterateEffectiveEntityIds(store, view, types, [])) {
+      const entry = maybeEmit(expressId);
+      if (entry) yield entry;
+    }
+    return;
+  }
+  for (const { expressId } of iterateEffectiveEntityIds(store, view, types)) {
+    const entry = maybeEmit(expressId);
+    if (entry) yield entry;
+  }
+  for (const [expressId] of view.getTypeMutations()) {
+    if (view.hasNewEntity(expressId)) continue;
+    const entry = maybeEmit(expressId);
+    if (entry) yield entry;
+  }
 }
 
 /** One live styled item per target, including authored styles and retypes. */

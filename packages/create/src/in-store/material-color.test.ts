@@ -1193,6 +1193,125 @@ END-ISO-10303-21;`;
     }
   });
 
+  it('#13360 Neon r6 item 1 aligns material definitions and presentation layers with exported retypes (PRRT_kwDOQ3UF-87Djzgm)', async () => {
+    // (b) Unreadable non-MDR retyped INTO MDR is ignored by definitionsOf and exported as its source type.
+    {
+      const { editor, store, save } = await fixture('IFC4', [
+        "#53=IFCMATERIAL('Other',$,$);",
+        '#60=IFCRELASSOCIATESMATERIAL(.0.,$,$,#53,(#1),#53);',
+      ].join('\n'));
+      editor.setEntityType(60, 'IfcMaterialDefinitionRepresentation');
+      const { definitionRepresentationId } = setMaterialColorInStore(editor, store, 53, '#0f0');
+      expect(definitionRepresentationId).not.toBe(60);
+      const reopened = (await open(save())).store;
+      expect(reopened.getEntity(60)?.type).toBe('IFCRELASSOCIATESMATERIAL');
+      expect(appearance(reopened, 53).rgb).toEqual([0, 1, 0]);
+    }
+
+    // (c1) Unreadable presentation layer retyped away to IfcGroup still exports as a layer,
+    // so recolouring a material whose representation it assigns must refuse before writing.
+    {
+      const { editor, store, view, save } = await fixture('IFC4', [
+        "#40=IFCMATERIAL('Mat',$,$);",
+        '#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);',
+        "#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));",
+        '#43=IFCSTYLEDITEM($,(#27),$);',
+        '#46=IFCPRESENTATIONLAYERASSIGNMENT(.0.,$,(#42),$);',
+      ].join('\n'));
+      editor.setEntityType(46, 'IfcGroup');
+      const state = () => [
+        view.getMutationRevision(),
+        view.peekNextExpressId(),
+        view.getMutationCount(),
+        view.getNewEntityCount(),
+      ];
+      const before = state();
+      expect(() => setMaterialColorInStore(editor, store, 40, '#0f0')).toThrow(/#46.*does not scan/);
+      expect(state()).toEqual(before);
+
+      const reopened = (await open(save())).store;
+      expect(reopened.getEntity(46)?.type).toBe('IFCPRESENTATIONLAYERASSIGNMENT');
+      expect(reopened.getEntity(46)?.attributes[2]).toEqual([42]);
+    }
+
+    // (c2) Same for IfcPresentationLayerWithStyle retyped away to IfcGroup when its assigned item is replaced.
+    {
+      const { editor, store, view } = await fixture('IFC4', [
+        "#40=IFCMATERIAL('Mat',$,$);",
+        '#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);',
+        "#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));",
+        '#43=IFCSTYLEDITEM($,(#27),$);',
+        '#46=IFCPRESENTATIONLAYERWITHSTYLE(.0.,$,(#43),$,.T.,.F.,.F.,(#28));',
+      ].join('\n'));
+      editor.setEntityType(46, 'IfcGroup');
+      const state = () => [
+        view.getMutationRevision(),
+        view.peekNextExpressId(),
+        view.getMutationCount(),
+        view.getNewEntityCount(),
+      ];
+      const before = state();
+      expect(() => setMaterialColorInStore(editor, store, 40, '#0f0')).toThrow(/#46.*does not scan/);
+      expect(state()).toEqual(before);
+    }
+
+    // (c3) Unreadable presentation layer retyped away to IfcGroup referencing an unrelated item succeeds without touching #46.
+    {
+      const { editor, store, save } = await fixture('IFC4', [
+        "#40=IFCMATERIAL('Mat',$,$);",
+        '#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);',
+        "#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));",
+        '#43=IFCSTYLEDITEM($,(#27),$);',
+        '#46=IFCPRESENTATIONLAYERASSIGNMENT(.0.,$,(#24),$);',
+      ].join('\n'));
+      editor.setEntityType(46, 'IfcGroup');
+      setMaterialColorInStore(editor, store, 40, '#0f0');
+      const reopened = (await open(save())).store;
+      expect(reopened.getEntity(46)?.type).toBe('IFCPRESENTATIONLAYERASSIGNMENT');
+      expect(reopened.getEntity(46)?.attributes[2]).toEqual([24]);
+      expect(appearance(reopened, 40).rgb).toEqual([0, 1, 0]);
+    }
+
+    // (c4) Unreadable presentation layer retyped away to IfcGroup whose sole assigned rep was deleted is emptied & removed cleanly.
+    {
+      const { editor, store, save } = await fixture('IFC4', [
+        "#40=IFCMATERIAL('Mat',$,$);",
+        '#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#44),#40);',
+        "#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));",
+        '#43=IFCSTYLEDITEM($,(#27),$);',
+        '#46=IFCPRESENTATIONLAYERASSIGNMENT(.0.,$,(#44),$);',
+      ].join('\n'));
+      editor.setEntityType(46, 'IfcGroup');
+      const res = setMaterialColorInStore(editor, store, 40, '#0f0');
+      expect(res.removedSourceLayerIds).toEqual([46]);
+      const reopened = (await open(save())).store;
+      expect(reopened.getEntity(46)).toBeNull();
+      expect(appearance(reopened, 40).rgb).toEqual([0, 1, 0]);
+    }
+
+    // (d) Unreadable non-layer source record retyped INTO IfcPresentationLayerAssignment / WithStyle is ignored.
+    {
+      const { editor, store, view, save } = await fixture('IFC4', [
+        "#40=IFCMATERIAL('Mat',$,$);",
+        '#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);',
+        "#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));",
+        '#43=IFCSTYLEDITEM($,(#27),$);',
+        '#60=IFCGROUP(.0.,$,(#42),$);',
+        '#61=IFCGROUP(.0.,$,(#43),$);',
+      ].join('\n'));
+      editor.setEntityType(60, 'IfcPresentationLayerAssignment');
+      editor.setEntityType(61, 'IfcPresentationLayerWithStyle');
+      setMaterialColorInStore(editor, store, 40, '#0f0');
+      expect(view.getPositionalMutationsForEntity(60)).toBeNull();
+      expect(view.getPositionalMutationsForEntity(61)).toBeNull();
+      const reopened = (await open(save())).store;
+      expect([
+        ...iterateEffectiveEntityIds(reopened, null, ['IfcPresentationLayerAssignment', 'IfcPresentationLayerWithStyle']),
+      ]).toHaveLength(0);
+      expect(appearance(reopened, 40).rgb).toEqual([0, 1, 0]);
+    }
+  });
+
   it('#13360 code review round 12 finding 1 checks layer writability before any write in emitMaterialAppearance', async () => {
     const { editor, store, view } = await fixture('IFC4', [
       "#40=IFCMATERIAL('Mat',$,$);",

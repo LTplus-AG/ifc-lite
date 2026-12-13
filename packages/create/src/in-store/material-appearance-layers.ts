@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { effectiveReferencers, effectiveSourceRecord } from '@ifc-lite/export/step-records';
-import { iterateEffectiveEntityIds, MutablePropertyView, type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
+import { MutablePropertyView, type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { SurfaceAppearance } from './_emit-helpers.js';
-import { refList, type StyleEntity } from './style-entity-reader.js';
+import { iterateExportedEntityIds, refList, type StyleEntity } from './style-entity-reader.js';
 
 export type ReadEntity = (id: number) => StyleEntity | null;
 export type RetainedItem = { keep: number } | { source: number; styles: Array<number | number[]>; name: IfcAttributeValue };
@@ -77,10 +77,8 @@ export function readPresentationLayers(
   read: ReadEntity,
 ): PresentationLayer[] {
   const layers: PresentationLayer[] = [];
-  for (const type of ['IfcPresentationLayerAssignment', 'IfcPresentationLayerWithStyle']) {
-    for (const { expressId } of iterateEffectiveEntityIds(store, view, [type])) {
-      layers.push({ expressId, assigned: refList(read(expressId)?.attributes[2]) });
-    }
+  for (const { expressId } of iterateExportedEntityIds(store, view, ['IfcPresentationLayerAssignment', 'IfcPresentationLayerWithStyle'])) {
+    layers.push({ expressId, assigned: refList(read(expressId)?.attributes[2]) });
   }
   return layers;
 }

@@ -2,15 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { effectiveReferencers, effectiveSourceRecord } from '@ifc-lite/export/step-records';
-import { iterateEffectiveEntityIds, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
+import { effectiveReferencers } from '@ifc-lite/export/step-records';
+import { type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { SurfaceStyleColor } from './_emit-helpers.js';
 import { emitMaterialAppearance, materialRefs, parseMaterialColor, type ReadEntity } from './material-appearance.js';
 import { assertWritableSourceRecord } from './material-appearance-layers.js';
 import { resolveBodyContextId } from './resolve-anchor.js';
 import { schemaRegistry } from './schema-attributes.js';
-import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
+import { asRef, createStyleEntityReader, iterateExportedEntityIds, refList } from './style-entity-reader.js';
 
 interface SourceDefinitionIndex {
   store: IfcDataStore;
@@ -20,7 +20,6 @@ interface SourceDefinitionIndex {
 }
 
 const MDR = 'IfcMaterialDefinitionRepresentation';
-const MDR_UPPER = MDR.toUpperCase();
 const sourceIndexes = new WeakMap<MutablePropertyView, SourceDefinitionIndex>();
 
 /**
@@ -35,35 +34,20 @@ function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: Rea
   let index = sourceIndexes.get(view);
   if (index?.store !== store || index.revision !== revision) {
     const ids = new Map<number, number[]>();
-    const addSourceDefinition = (expressId: number) => {
-      const record = read(expressId);
-      if (record?.type.toUpperCase() !== MDR_UPPER) return;
-      const target = asRef(record.attributes[3]);
-      if (target === null) return;
+    for (const { expressId } of iterateExportedEntityIds(store, view, [MDR])) {
+      if (view.hasNewEntity(expressId)) continue;
+      const target = asRef(read(expressId)?.attributes[3]);
+      if (target === null) continue;
       let list = ids.get(target);
       if (!list) ids.set(target, list = []);
       list.push(expressId);
-    };
-    for (const { expressId } of iterateEffectiveEntityIds(store, view, [MDR])) {
-      if (view.hasNewEntity(expressId)) continue;
-      addSourceDefinition(expressId);
-    }
-    for (const [expressId, typeMutation] of view.getTypeMutations()) {
-      if (view.hasNewEntity(expressId) || view.isDeleted(expressId)) continue;
-      if (typeMutation.newType.toUpperCase() === MDR_UPPER) continue;
-      // @raw-entity-enumeration-ok point lookup of a retyped source record whose retype export drops when unreadable
-      const sourceRef = store.entityIndex.byId.get(expressId) ?? store.deferredEntityIndex?.get(expressId);
-      if (sourceRef?.type.toUpperCase() !== MDR_UPPER || store.source.byteLength === 0) continue;
-      const sourceText = store.source.decodeUtf8(sourceRef.byteOffset, sourceRef.byteOffset + sourceRef.byteLength);
-      if (!(effectiveSourceRecord(view, expressId, sourceText, sourceRef.type, store.schemaVersion).unreadable ?? false)) continue;
-      addSourceDefinition(expressId);
     }
     index = { store, revision, ids };
     sourceIndexes.set(view, index);
   }
   const found = [...(index.ids.get(materialId) ?? [])];
   // No source ids: only created rows, by effective type and without deleted ones.
-  for (const { expressId } of iterateEffectiveEntityIds(store, view, [MDR], [])) {
+  for (const { expressId } of iterateExportedEntityIds(store, view, [MDR], [])) {
     if (asRef(read(expressId)?.attributes[3]) === materialId) found.push(expressId);
   }
   return found;

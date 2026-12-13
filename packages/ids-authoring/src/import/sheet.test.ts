@@ -214,9 +214,10 @@ describe('inferValue', () => {
     expect(inferValue(ratings)).toEqual({ value: { kind: 'pattern', pattern: '[A-Za-z]+[0-9]+' } });
     // A number too large for a double is no range bound.
     expect(inferValue(['1', '1e400'])).toEqual({ value: { kind: 'oneOf', values: ['1', '1e400'] } });
-    // Listed numbers are those values, up to the enumeration cap.
+    // Listed numbers are those values, however many: a range would admit others.
     expect(inferValue(['3', '1'], 'xs:double', true)).toEqual({ value: { kind: 'oneOf', values: ['3', '1'], base: 'xs:double' } });
-    expect(inferValue(Array.from({ length: 11 }, (_, i) => String(i)), 'xs:double', true)).toEqual({ value: { kind: 'range', min: 0, max: 10, base: 'xs:double' } });
+    const eleven = Array.from({ length: 11 }, (_, i) => String(i));
+    expect(inferValue(eleven, 'xs:double', true)).toEqual({ value: { kind: 'oneOf', values: eleven, base: 'xs:double' } });
   });
 });
 

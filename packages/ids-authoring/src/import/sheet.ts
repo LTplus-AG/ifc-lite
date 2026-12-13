@@ -92,8 +92,8 @@ const DEFAULT_VERSIONS: IFCVersion[] = ['IFC4'];
 
 interface Row { n: number; cell: (f: SheetField) => string }
 
-/** Fields where a placeholder (`-`, `n/a`, `TBD`) reads as blank; names and values are kept as written. */
-const SAID_FIELDS = new Set<SheetField>(['facet', 'system', 'cardinality', 'dataType', 'uri']);
+/** Fields where a placeholder (`-`, `n/a`, `TBD`) reads as blank; a value cell reads its no-value marks per value. */
+const SAID_FIELDS = new Set<SheetField>(['entity', 'predefinedType', 'propertySet', 'property', 'facet', 'system', 'cardinality', 'dataType', 'uri']);
 
 /** What a specification name gives every specification under it (one per entity). */
 interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; specs: number; noted: Set<string>; unread?: ImportNote }
@@ -194,7 +194,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   const cells = listed.map((c) => c.filter((v) => !isNoValue(v)));
   // Attribute, classification and material values are names and codes: never a range.
   const read = g.facet === 'property' ? base : 'xs:string';
-  const inferred = read === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), read, cells.some((c) => c.length > 1));
+  const inferred = read === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), read, prohibited || cells.some((c) => c.length > 1));
   if (inferred.value === undefined && inferred.reason !== 'no values') {
     // As for IDS-Light: dropping the value of a prohibited facet, or a value a written type rejects,
     // changes what the requirement asks, so it is left out.
@@ -316,7 +316,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     // Once per word and reading in each specification, as the other notes about its rows.
     if (rawFacet && !word) note(`facet:${rawFacet}:${facet}`, `facet "${cell('facet')}" not recognised; read as ${facet}`);
     // A row naming only the entity adds the specification and no requirement.
-    if (!rawFacet && !pset && !name && !system && !cell('value')) return;
+    if (!rawFacet && !pset && !name && !system && cell('value').split(/[;\n]/).every((v) => !v.trim() || isNoValue(v.trim()))) return;
     const card = cell('cardinality');
     const mark = markOf(card);
     if (mark) seen[mark] = true;

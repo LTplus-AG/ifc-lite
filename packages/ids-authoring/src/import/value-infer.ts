@@ -79,8 +79,8 @@ function shapeRegex(s: string): string {
 /**
  * `base`: the data type's XSD base; unknown when absent. Under a base every literal must read as the
  * IDS audit reads it (`1.5` is no xs:integer); a numeric base also reads a decimal comma (`0,25`).
- * Under `xs:string` (names and codes) numbers are never a range. `listed`: the values were listed one
- * by one, so numbers are those values, not the ends of a range.
+ * Under `xs:string` (names and codes) numbers are never a range. `listed`: the values are exact (listed one
+ * by one, or banned): an enumeration of them, never a range or pattern that would admit or ban others.
  */
 export function inferValue(values: readonly string[], base?: string, listed = false): InferredValue {
   const numeric = base !== undefined && NUMERIC_BASES.has(base);
@@ -105,7 +105,7 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
     const nums = unique.map(Number);
     // Under a written type listed numbers keep their literals (`Number` would write `1e+21`, which xs:integer and
     // xs:decimal refuse); without one they are numbers, read as xs:double, unless that would change them.
-    if (listed && unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: typed || !unique.every(printsBack) ? unique : nums, ...withBase } };
+    if (listed) return { value: { kind: 'oneOf', values: typed || !unique.every(printsBack) ? unique : nums, ...withBase } };
     // A loop, not Math.min(...nums): a spread of very many numbers overflows the call stack.
     const min = nums.reduce((a, b) => Math.min(a, b));
     const max = nums.reduce((a, b) => Math.max(a, b));
@@ -113,7 +113,7 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
     const literal = (n: number): string => unique[nums.indexOf(n)];
     if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'range', min, max, ...withBase } };
   }
-  if (unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
+  if (listed || unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
   const shapes = distinct(unique.map(shape));
   if (shapes.length === 1 && shapes[0].includes('N')) return { value: { kind: 'pattern', pattern: shapeRegex(shapes[0]), ...withBase } };
   return { reason: `${unique.length} distinct values with no common shape` };

@@ -156,7 +156,7 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     expect(named.state.doc.ids.info.title).toBe('Untitled');
   });
 
-  it('splits Set.Name only for a property, trimmed; leaves out a prohibited row whose values cannot be written', () => {
+  it('splits Set.Name only for a property, trimmed; bans exactly the values a prohibited row lists', () => {
     const many = Array.from({ length: 11 }, (_, i) => 'x'.repeat(i + 1)).join(';');
     const out = imported({
       headers: ['Entity', 'Facet', 'Property', 'Value', 'Required'],
@@ -172,11 +172,12 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     });
     expect(out.notes).toEqual([
       { ref: 'row 2', message: 'a material names no property; the property columns are ignored' },
-      { ref: 'row 5', message: 'left out: 11 distinct values with no common shape' },
       { ref: 'row 6', message: '"n.a." read as no value' },
     ]);
     expect(facets(out)[1]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Depth' } });
     expect(facets(out)[2]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Width' } });
+    // Eleven values share no shape: banned one by one, not by a pattern or left out.
+    expect(facets(out)[3]).toMatchObject({ baseName: { value: 'Code' }, value: { type: 'enumeration', values: many.split(';') } });
   });
 
   it('splits Set.Name only on a property row: the property facet, or no facet word, letter-led beside a system', () => {

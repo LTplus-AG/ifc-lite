@@ -154,6 +154,29 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     expect(out.notes.filter((n) => n.ref !== 'title')).toEqual([]);
   });
 
+  it('bans exactly the numbers prohibited rows give; reads multiplicities; a placeholder name or value is blank', () => {
+    const out = imported({
+      headers: ['Entity', 'PredefinedType', 'Property', 'DataType', 'Value', 'Cardinality'],
+      rows: [
+        ['IfcWall', '-', 'Acme_X.LoadClass', 'IfcInteger', '1', 'prohibited'],
+        ['IfcWall', '-', 'Acme_X.LoadClass', 'IfcInteger', '5', 'prohibited'],
+        ['IfcWall', '-', 'Acme_X.Note', 'IfcLabel', 'x', '0..1'],
+        ['IfcWall', '-', 'Acme_X.Mark', '', 'y', '1..*'],
+        // Placeholders in every other cell: the specification alone.
+        ['IfcSlab', 'n/a', '-', '-', '-', '-'],
+      ],
+    });
+    const [wall, slab] = out.state.doc.ids.specifications;
+    expect(wall.applicability).not.toHaveProperty('0.predefinedType');
+    expect(wall.requirements.map((r) => [r.optionality, r.facet])).toMatchObject([
+      ['prohibited', { value: { type: 'enumeration', values: ['1', '5'] } }],
+      ['optional', {}],
+      ['required', {}],
+    ]);
+    expect(slab.requirements).toEqual([]);
+    expect(out.notes.filter((n) => n.ref !== 'title' && !n.message.startsWith('a prohibited'))).toEqual([]);
+  });
+
   it('reads a blank sheet name or file stem as none', () => {
     const blank = imported({ headers: ['Entity'], rows: [['IfcWall']], name: '   ' }, false, '   .csv');
     expect(blank.state.doc.ids.info.title).toBe('Untitled');

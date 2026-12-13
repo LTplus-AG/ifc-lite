@@ -14,11 +14,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
   EntityTypeMutation, Mutation, SetOverlaySnapshot } from './types.js';
 import { quantityKey } from './types.js';
-/**
- * Everything `deleteEntity` purges out of the live overlay maps for a
- * forgotten-created entity, captured so `restoreNewEntity` can put it all
- * back. See the field doc on `MutablePropertyView.forgottenEntityOverlay`.
- */
+/** Overlay rows removed by deleteEntity and restored by restoreNewEntity for a forgotten creation. */
 export interface ForgottenEntityOverlay {
   propertyEntries: Array<[key: string, mutation: PropertyMutation]>;
   quantityEntries: Array<[key: string, mutation: QuantityMutation]>;
@@ -287,11 +283,7 @@ export class MutableOverlayState {
       });
   }
 
-  /**
-   * Put one set's overlay rows back exactly as `snapshot` captured them,
-   * dropping any row the set has gained since. Undo restores a whole-set
-   * mutation's `setOverlay.before`, redo its `after` (#5965).
-   */
+  /** Replace the set's current rows with its undo or redo snapshot (#5965). */
   restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     const copy = structuredClone(snapshot);
     const { entityId, setName } = copy;

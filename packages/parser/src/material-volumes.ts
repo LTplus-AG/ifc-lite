@@ -124,6 +124,7 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
         const ids = liveProjectIds(store, view, MAX_PROJECTS);
         cache.projects = new Map([['IFCPROJECT', ids]]);
     }
+    // @raw-entity-enumeration-ok byId serves point lookups of ids the live graph selected; byType is replaced by the live project list above
     const index = cache.projects ? { byId: store.entityIndex.byId, byType: cache.projects } : store.entityIndex;
     let project: number | undefined;
     if ((index.byType.get('IFCPROJECT')?.length ?? 0) > 1) {

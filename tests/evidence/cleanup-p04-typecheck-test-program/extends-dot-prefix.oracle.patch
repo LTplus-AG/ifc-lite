@@ -1,0 +1,11 @@
+--- a/scripts/lib/typecheck-test-program.mjs
++++ b/scripts/lib/typecheck-test-program.mjs
+@@ -80,7 +80,7 @@
+  */
+ export function relativeExtends(fromDir, target) {
+   const rel = toPosix(path.relative(fromDir, target));
+-  return rel;
++  return rel.startsWith('.') ? rel : `./${rel}`;
+ }
+ 
+ /**

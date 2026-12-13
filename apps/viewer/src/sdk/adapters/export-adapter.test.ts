@@ -2376,14 +2376,17 @@ test('stripScheduleEntities gates resynced comment refusals on schedule entities
   );
 });
 
-test('stripScheduleEntities scans unsplit spans raw for schedule ids even in leading strings while framed records still ignore quoted ids (#13370 code review round 10 finding 4, updated round 11 finding 1)', () => {
+test('stripScheduleEntities refuses resynced records (framed or unsplit) mentioning a schedule id even in clean leading strings while non-resynced records still ignore quoted ids (#13370 code review round 10 finding 4, updated round 11 finding 1, round 12 finding 2)', () => {
   const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const cleanLeadFramedResynced =
+    "#30=IFCRELSEQUENCE('Follows #5',#10,'Owner's x',$,#20,#21,$,$,.FINISH_START.);";
   const cleanLeadSwallowed =
     "#30=IFCRELSEQUENCE('Follows #5',#10,'Owner's x,',$,#20,#21,$,$,.FINISH_START.);#2=ÄWALL(',',1);";
   const cleanLeadEmbedded =
     "#30=IFCRELSEQUENCE('Follows #5',#10,'Owner's x,','see;#9999=IFCWALL(1)',#20,#21,$,$,.FINISH_START.);";
 
   for (const [caseLabel, line] of [
+    ['framed resynced record', cleanLeadFramedResynced],
     ['swallowed non-ASCII wall', cleanLeadSwallowed],
     ['embedded record boundary', cleanLeadEmbedded],
   ] as const) {
@@ -2405,12 +2408,12 @@ test('stripScheduleEntities scans unsplit spans raw for schedule ids even in lea
     );
   }
 
-  // Clean framed records still ignore #5 inside quoted string literals.
+  // Clean non-resynced records still ignore #5 inside quoted string literals.
   const framedLead = "#30=IFCRELSEQUENCE('Follows #5',#10,'clean',$,#20,#21,$,$,.FINISH_START.);";
   const framedSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${framedLead}\n#12=IFCWALL`);
   const framedOut = injectScheduleIntoStep(framedSrc, null, STUB_STORE, { scheduleIsEdited: true });
-  assert.ok(!framedOut.includes('#5=IFCTASK'), 'clean framed control strips #5');
-  assert.ok(framedOut.includes(framedLead), 'clean framed control keeps #30 untouched');
+  assert.ok(!framedOut.includes('#5=IFCTASK'), 'clean non-resynced control strips #5');
+  assert.ok(framedOut.includes(framedLead), 'clean non-resynced control keeps #30 untouched');
 
   // Negative controls: after the first unclean apostrophe, raw scan still refuses.
   const refAfterUnclean =

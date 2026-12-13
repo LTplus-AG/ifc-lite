@@ -98,7 +98,7 @@ describe('lexicalMatch', () => {
 
   it('cleans and matches a long authored name in linear time (Astra round 2 on #13361)', () => {
     const n = 40_000;
-    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`]) {
+    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`]) {
       const started = performance.now();
       lexicalMatch({ name }, ds);
       expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);

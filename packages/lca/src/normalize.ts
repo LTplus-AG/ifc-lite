@@ -38,7 +38,7 @@ const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${fr
 const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 const KEYWORDS = 'ohne|without|senza|kein|keine|keinen';
 /** `ni` opens a negation only as `, ni X ni Y`; otherwise it may be nickel (`Ni verzinkt Ni-beschichtet`). */
-const FRENCH = String.raw`sans|(?<=,\s*)ni(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
+const FRENCH = String.raw`sans|ni(?<=,\s*ni)(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'g');
 /**
  * Splits a negation into items, keeping the separator: a repeated negation
@@ -105,11 +105,11 @@ export function negated(name: string): Negated {
  */
 export function nameNegations(name: string): Negated {
   const clean = negated(cleanMaterialName(name));
-  const parts = name.includes(':') ? name.split(':').map(negated) : [];
+  const all = [clean, ...name.split(':').map(negated)];
   return {
-    excluded: [...new Set([clean, ...parts].flatMap((n) => n.excluded))],
+    excluded: [...new Set(all.flatMap((n) => n.excluded))],
     swallowed: clean.swallowed,
-    unclear: [clean, ...parts].some((n) => n.unclear),
+    unclear: all.some((n) => n.unclear),
   };
 }
 

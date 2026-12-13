@@ -10,7 +10,7 @@ use crate::gpu_parametric_wire::{
 use crate::math::tol;
 use crate::placement::Axis2Placement;
 use crate::TessellationQuality;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Matrix4;
 
 pub(super) struct ParametricProfileSpec {
@@ -38,7 +38,7 @@ fn clamp_non_neg(v: f64, max: f64) -> f64 {
 #[inline(never)]
 fn read_profile_pos_2d(profile: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Matrix4<f64>> {
     let mut pos_2d = Matrix4::identity();
-    if let Some(pos_attr) = profile.get(2) {
+    if let Some(pos_attr) = profile.attr(slot::IfcParameterizedProfileDef::POSITION) {
         if !pos_attr.is_null() {
             let pos_entity = decoder.resolve_ref(pos_attr).ok()??;
             if pos_entity.ifc_type != IfcType::IfcAxis2Placement2D {
@@ -66,7 +66,11 @@ fn extract_basic_profile(
 ) -> Option<GpuParametricKind> {
     let kind = match profile.ifc_type {
         IfcType::IfcRectangleProfileDef => {
-            let (x, y) = (f32_val(profile.get_float(3)?), f32_val(profile.get_float(4)?));
+            use slot::IfcRectangleProfileDef as Shape;
+            let (x, y) = (
+                f32_val(profile.real_at(Shape::X_DIM)?),
+                f32_val(profile.real_at(Shape::Y_DIM)?),
+            );
             if !all_f32_pos(&[x, y]) {
                 return None;
             }
@@ -74,11 +78,22 @@ fn extract_basic_profile(
             GpuParametricKind::Rectangle
         }
         IfcType::IfcRectangleHollowProfileDef => {
-            let (rx, ry, rwt) = (profile.get_float(3)?, profile.get_float(4)?, profile.get_float(5)?);
+            use slot::IfcRectangleHollowProfileDef as Shape;
+            let (rx, ry, rwt) = (
+                profile.real_at(Shape::X_DIM)?,
+                profile.real_at(Shape::Y_DIM)?,
+                profile.real_at(Shape::WALL_THICKNESS)?,
+            );
             let (hx_r, hy_r) = (rx * 0.5, ry * 0.5);
             let (ihx_r, ihy_r) = ((hx_r - rwt).max(0.0), (hy_r - rwt).max(0.0));
-            let rri = clamp_non_neg(profile.get_float(6).unwrap_or(0.0), ihx_r.min(ihy_r));
-            let rro = clamp_non_neg(profile.get_float(7).unwrap_or(0.0), hx_r.min(hy_r));
+            let rri = clamp_non_neg(
+                profile.real_at(Shape::INNER_FILLET_RADIUS).unwrap_or(0.0),
+                ihx_r.min(ihy_r),
+            );
+            let rro = clamp_non_neg(
+                profile.real_at(Shape::OUTER_FILLET_RADIUS).unwrap_or(0.0),
+                hx_r.min(hy_r),
+            );
             let (x, y, wt, ri, ro) = (f32_val(rx), f32_val(ry), f32_val(rwt), f32_val(rri), f32_val(rro));
             if !all_f32_pos(&[x, y, wt])
                 || !all_f32_non_neg(&[ri, ro])
@@ -93,8 +108,9 @@ fn extract_basic_profile(
             GpuParametricKind::RectangleHollow
         }
         IfcType::IfcRoundedRectangleProfileDef => {
-            let (rx, ry) = (profile.get_float(3)?, profile.get_float(4)?);
-            let rr = clamp_non_neg(profile.get_float(5)?, (rx * 0.5).min(ry * 0.5));
+            use slot::IfcRoundedRectangleProfileDef as Shape;
+            let (rx, ry) = (profile.real_at(Shape::X_DIM)?, profile.real_at(Shape::Y_DIM)?);
+            let rr = clamp_non_neg(profile.real_at(Shape::ROUNDING_RADIUS)?, (rx * 0.5).min(ry * 0.5));
             let rr = if rr < tol::LENGTH_ZERO_EPS { 0.0 } else { rr };
             let (x, y, r) = (f32_val(rx), f32_val(ry), f32_val(rr));
             if !all_f32_pos(&[x, y]) || !all_f32_non_neg(&[r]) || r * 2.0 > x.min(y) {
@@ -104,7 +120,8 @@ fn extract_basic_profile(
             GpuParametricKind::RoundedRectangle
         }
         IfcType::IfcCircleProfileDef => {
-            let r = f32_val(profile.get_float(3)?);
+            use slot::IfcCircleProfileDef as Shape;
+            let r = f32_val(profile.real_at(Shape::RADIUS)?);
             if !all_f32_pos(&[r]) {
                 return None;
             }
@@ -112,7 +129,11 @@ fn extract_basic_profile(
             GpuParametricKind::Circle
         }
         IfcType::IfcCircleHollowProfileDef => {
-            let (r, wt) = (f32_val(profile.get_float(3)?), f32_val(profile.get_float(4)?));
+            use slot::IfcCircleHollowProfileDef as Shape;
+            let (r, wt) = (
+                f32_val(profile.real_at(Shape::RADIUS)?),
+                f32_val(profile.real_at(Shape::WALL_THICKNESS)?),
+            );
             let r_in = (r as f32) - (wt as f32);
             if !all_f32_pos(&[r, wt]) || wt >= r || r_in <= GPU_F32_POS_EPS || r_in >= (r as f32) {
                 return None;
@@ -125,19 +146,27 @@ fn extract_basic_profile(
     Some(kind)
 }
 
-#[inline(never)]
-fn extract_steel_profile(
+#[inline]
+fn extract_i_profile(
     profile: &DecodedEntity,
+    decoder: &mut EntityDecoder,
     quality: TessellationQuality,
     seg_arc: f64,
     p: &mut [f64; 8],
 ) -> Option<GpuParametricKind> {
     let kind = match profile.ifc_type {
         IfcType::IfcIShapeProfileDef => {
-            let (rw, rd, rtw, rtf) = (profile.get_float(3)?, profile.get_float(4)?, profile.get_float(5)?, profile.get_float(6)?);
-            let rrf = quality.profile_fillet_radius(
-                clamp_non_neg(profile.get_float(7).unwrap_or(0.0), ((rd - 2.0 * rtf) * 0.5).min((rw - rtw) * 0.5)),
+            use slot::IfcIShapeProfileDef as Shape;
+            let (rw, rd, rtw, rtf) = (
+                profile.real_at(Shape::OVERALL_WIDTH)?,
+                profile.real_at(Shape::OVERALL_DEPTH)?,
+                profile.real_at(Shape::WEB_THICKNESS)?,
+                profile.real_at(Shape::FLANGE_THICKNESS)?,
             );
+            let rrf = quality.profile_fillet_radius(clamp_non_neg(
+                profile.real_at(Shape::FILLET_RADIUS).unwrap_or(0.0),
+                ((rd - 2.0 * rtf) * 0.5).min((rw - rtw) * 0.5),
+            ));
             let (w, d, tw, tf, rf) = (f32_val(rw), f32_val(rd), f32_val(rtw), f32_val(rtf), f32_val(rrf));
             if !all_f32_pos(&[w, d, tw, tf])
                 || !all_f32_non_neg(&[rf])
@@ -151,12 +180,20 @@ fn extract_steel_profile(
             GpuParametricKind::IShape
         }
         IfcType::IfcAsymmetricIShapeProfileDef => {
-            let bw = f32_val(profile.get_float(3)?);
-            let d = f32_val(profile.get_float(4)?);
-            let tw = f32_val(profile.get_float(5)?);
-            let bft = f32_val(profile.get_float(6)?);
-            let top_w = f32_val(profile.get_float(8)?);
-            let tft = f32_val(profile.get_float(9).unwrap_or(bft));
+            use slot::IfcAsymmetricIShapeProfileDef as Shape;
+            // IFC2X3 inherited these two dimensions from IfcIShapeProfileDef.
+            let width = decoder
+                .slot(Shape::BOTTOM_FLANGE_WIDTH)
+                .or_else(|| decoder.slot(Shape::OVERALL_WIDTH))?;
+            let thickness = decoder
+                .slot(Shape::BOTTOM_FLANGE_THICKNESS)
+                .or_else(|| decoder.slot(Shape::FLANGE_THICKNESS))?;
+            let bw = f32_val(profile.real_at(width)?);
+            let d = f32_val(profile.real_at(Shape::OVERALL_DEPTH)?);
+            let tw = f32_val(profile.real_at(Shape::WEB_THICKNESS)?);
+            let bft = f32_val(profile.real_at(thickness)?);
+            let top_w = f32_val(profile.real_at(Shape::TOP_FLANGE_WIDTH)?);
+            let tft = f32_val(profile.real_at(Shape::TOP_FLANGE_THICKNESS).unwrap_or(bft));
             if !all_f32_pos(&[bw, d, tw, bft, top_w, tft])
                 || !all_diff_pos_f32(&[bw - tw, top_w - tw, d - (bft + tft)])
             {
@@ -165,10 +202,34 @@ fn extract_steel_profile(
             p[..6].copy_from_slice(&[bw, d, tw, bft, top_w, tft]);
             GpuParametricKind::AsymmetricIShape
         }
+        _ => return None,
+    };
+    Some(kind)
+}
+
+#[inline(never)]
+fn extract_other_steel_profile(
+    profile: &DecodedEntity,
+    quality: TessellationQuality,
+    seg_arc: f64,
+    p: &mut [f64; 8],
+) -> Option<GpuParametricKind> {
+    let kind = match profile.ifc_type {
         IfcType::IfcLShapeProfileDef => {
-            let (rd, rw, rt) = (profile.get_float(3)?, profile.get_float(4)?, profile.get_float(5)?);
-            let rrf = quality.profile_fillet_radius(clamp_non_neg(profile.get_float(6).unwrap_or(0.0), (rw - rt).min(rd - rt)));
-            let rre = quality.profile_fillet_radius(clamp_non_neg(profile.get_float(7).unwrap_or(0.0), rt * 0.999));
+            use slot::IfcLShapeProfileDef as Shape;
+            let (rd, rw, rt) = (
+                profile.real_at(Shape::DEPTH)?,
+                profile.real_at(Shape::WIDTH)?,
+                profile.real_at(Shape::THICKNESS)?,
+            );
+            let rrf = quality.profile_fillet_radius(clamp_non_neg(
+                profile.real_at(Shape::FILLET_RADIUS).unwrap_or(0.0),
+                (rw - rt).min(rd - rt),
+            ));
+            let rre = quality.profile_fillet_radius(clamp_non_neg(
+                profile.real_at(Shape::EDGE_RADIUS).unwrap_or(0.0),
+                rt * 0.999,
+            ));
             let (d, w, t, rf, re) = (f32_val(rd), f32_val(rw), f32_val(rt), f32_val(rrf), f32_val(rre));
             if !all_f32_pos(&[d, w, t])
                 || !all_f32_non_neg(&[rf, re])
@@ -182,10 +243,29 @@ fn extract_steel_profile(
             GpuParametricKind::LShape
         }
         IfcType::IfcUShapeProfileDef => {
-            let (rd, rfw, rwt, rft) = (profile.get_float(3)?, profile.get_float(4)?, profile.get_float(5)?, profile.get_float(6)?);
-            let rrf = quality.profile_fillet_radius(clamp_non_neg(profile.get_float(7).unwrap_or(0.0), (rfw - rwt).min(rd * 0.5 - rft)));
-            let rre = quality.profile_fillet_radius(clamp_non_neg(profile.get_float(8).unwrap_or(0.0), rft * 0.999));
-            let (d, fw, wt, ft, rf, re) = (f32_val(rd), f32_val(rfw), f32_val(rwt), f32_val(rft), f32_val(rrf), f32_val(rre));
+            use slot::IfcUShapeProfileDef as Shape;
+            let (rd, rfw, rwt, rft) = (
+                profile.real_at(Shape::DEPTH)?,
+                profile.real_at(Shape::FLANGE_WIDTH)?,
+                profile.real_at(Shape::WEB_THICKNESS)?,
+                profile.real_at(Shape::FLANGE_THICKNESS)?,
+            );
+            let rrf = quality.profile_fillet_radius(clamp_non_neg(
+                profile.real_at(Shape::FILLET_RADIUS).unwrap_or(0.0),
+                (rfw - rwt).min(rd * 0.5 - rft),
+            ));
+            let rre = quality.profile_fillet_radius(clamp_non_neg(
+                profile.real_at(Shape::EDGE_RADIUS).unwrap_or(0.0),
+                rft * 0.999,
+            ));
+            let (d, fw, wt, ft, rf, re) = (
+                f32_val(rd),
+                f32_val(rfw),
+                f32_val(rwt),
+                f32_val(rft),
+                f32_val(rrf),
+                f32_val(rre),
+            );
             if !all_f32_pos(&[d, fw, wt, ft])
                 || !all_f32_non_neg(&[rf, re])
                 || !all_diff_pos_f32(&[fw - wt, d - 2.0 * ft])
@@ -199,12 +279,33 @@ fn extract_steel_profile(
             GpuParametricKind::UShape
         }
         IfcType::IfcTShapeProfileDef => {
-            let (rd, rfw, rwt, rft) = (profile.get_float(3)?, profile.get_float(4)?, profile.get_float(5)?, profile.get_float(6)?);
-            let rrf = quality.profile_fillet_radius(clamp_non_neg(profile.get_float(7).unwrap_or(0.0), (rfw * 0.5 - rwt * 0.5).min(rd - rft)));
-            let rr_fl = quality.profile_fillet_radius(clamp_non_neg(profile.get_float(8).unwrap_or(0.0), rft * 0.999));
-            let rr_web = quality.profile_fillet_radius(clamp_non_neg(profile.get_float(9).unwrap_or(0.0), rwt * 0.5 * 0.999));
+            use slot::IfcTShapeProfileDef as Shape;
+            let (rd, rfw, rwt, rft) = (
+                profile.real_at(Shape::DEPTH)?,
+                profile.real_at(Shape::FLANGE_WIDTH)?,
+                profile.real_at(Shape::WEB_THICKNESS)?,
+                profile.real_at(Shape::FLANGE_THICKNESS)?,
+            );
+            let rrf = quality.profile_fillet_radius(clamp_non_neg(
+                profile.real_at(Shape::FILLET_RADIUS).unwrap_or(0.0),
+                (rfw * 0.5 - rwt * 0.5).min(rd - rft),
+            ));
+            let rr_fl = quality.profile_fillet_radius(clamp_non_neg(
+                profile.real_at(Shape::FLANGE_EDGE_RADIUS).unwrap_or(0.0),
+                rft * 0.999,
+            ));
+            let rr_web = quality.profile_fillet_radius(clamp_non_neg(
+                profile.real_at(Shape::WEB_EDGE_RADIUS).unwrap_or(0.0),
+                rwt * 0.5 * 0.999,
+            ));
             let (d, fw, wt, ft, rf, r_fl, r_web) = (
-                f32_val(rd), f32_val(rfw), f32_val(rwt), f32_val(rft), f32_val(rrf), f32_val(rr_fl), f32_val(rr_web),
+                f32_val(rd),
+                f32_val(rfw),
+                f32_val(rwt),
+                f32_val(rft),
+                f32_val(rrf),
+                f32_val(rr_fl),
+                f32_val(rr_web),
             );
             if !all_f32_pos(&[d, fw, wt, ft])
                 || !all_f32_non_neg(&[rf, r_fl, r_web])
@@ -220,12 +321,15 @@ fn extract_steel_profile(
             GpuParametricKind::TShape
         }
         IfcType::IfcCShapeProfileDef => {
-            let (rd, rw, rt) = (profile.get_float(3)?, profile.get_float(4)?, profile.get_float(5)?);
-            let rg = profile.get_float(6).unwrap_or(rt * 2.0);
+            use slot::IfcCShapeProfileDef as Shape;
+            let (rd, rw, rt) = (
+                profile.real_at(Shape::DEPTH)?,
+                profile.real_at(Shape::WIDTH)?,
+                profile.real_at(Shape::WALL_THICKNESS)?,
+            );
+            let rg = profile.real_at(Shape::GIRTH).unwrap_or(rt * 2.0);
             let (d, w, t, g) = (f32_val(rd), f32_val(rw), f32_val(rt), f32_val(rg));
-            if !all_f32_pos(&[d, w, t, g])
-                || !all_diff_pos_f32(&[w - 2.0 * t, d - 2.0 * t, g - t, d - 2.0 * g])
-            {
+            if !all_f32_pos(&[d, w, t, g]) || !all_diff_pos_f32(&[w - 2.0 * t, d - 2.0 * t, g - t, d - 2.0 * g]) {
                 return None;
             }
             p[..4].copy_from_slice(&[d, w, t, g]);
@@ -249,7 +353,8 @@ pub(super) fn extract_parametric_spec(
     let seg_arc = quality.profile_arc_segments(6, 2) as f64;
     let mut p = [0.0f64; 8];
     let kind = extract_basic_profile(profile, seg_circle, seg_arc, &mut p)
-        .or_else(|| extract_steel_profile(profile, quality, seg_arc, &mut p))?;
+        .or_else(|| extract_i_profile(profile, decoder, quality, seg_arc, &mut p))
+        .or_else(|| extract_other_steel_profile(profile, quality, seg_arc, &mut p))?;
     let pos_2d = read_profile_pos_2d(profile, decoder)?;
     let params = p.map(|v| v as f32);
     let (hx, hy) = match kind {

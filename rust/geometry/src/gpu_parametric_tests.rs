@@ -386,3 +386,24 @@ END-ISO-10303-21;
     ];
     assert!(super::sweeps::has_distinct_f32_stations(&clean_closed, true));
 }
+
+#[test]
+fn asymmetric_i_dimensions_follow_the_file_schema_13176() {
+    // IFC2X3 inherits OverallWidth and FlangeThickness. IFC4 names the
+    // bottom flange explicitly and permits an omitted top thickness (WR3).
+    for (schema, top, thickness) in [("IFC2X3", "9.", 9.), ("IFC4", "$", 12.)] {
+        let ifc = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n\
+             #1=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,8.,12.,$,150.,{top},$);\n\
+             ENDSEC;\nEND-ISO-10303-21;"
+        );
+        let mut decoder = EntityDecoder::new(&ifc);
+        let profile = decoder.decode_by_id(1).unwrap();
+        let spec = super::profiles::extract_parametric_spec(
+            &profile,
+            &mut decoder,
+            crate::TessellationQuality::Medium,
+        ).unwrap();
+        assert_eq!(&spec.params[..6], &[200., 300., 8., 12., 150., thickness], "{schema}");
+    }
+}

@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 // `undefined` and only the tests that need it fail.
 import * as canary from './lane-canary.mjs';
 import { readInput, quotableLines } from './validate-findings.mjs';
-import { addedLineRanges, newFileLines } from './build-review-input.mjs';
+import { addedLineRanges, newFileLines } from './lib/patch-lines.mjs';
 
 const { judge } = canary;
 const HERE = dirname(fileURLToPath(import.meta.url));

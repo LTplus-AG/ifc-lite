@@ -39,12 +39,15 @@ export interface VegetationLayerInput {
   signal?: AbortSignal;
 }
 
+/** Consecutive vertices closer than this (metres) count as one. */
+const SAME_POINT = 1e-6;
+
 /** The feature's lines without repeated consecutive vertices; a line left with one point is dropped. */
 function lines(f: Feature): number[][][] {
   const g = f.geometry;
   const raw = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
   return raw
-    .map((path) => path.filter((p, i) => i === 0 || p[0] !== path[i - 1][0] || p[1] !== path[i - 1][1]))
+    .map((path) => path.filter((p, i) => i === 0 || Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1]) >= SAME_POINT))
     .filter((path) => path.length > 1);
 }
 
@@ -54,7 +57,7 @@ const inBox = (b: BBox, x: number, y: number) => x >= b.minX && x <= b.maxX && y
  * The polyline densified to at most `DENSIFY_STEP` apart, as runs of
  * consecutive points. A segment whose box (padded by `pad`) misses `bbox` is
  * not densified and ends the run, so a long hedge costs only its part near
- * the site.
+ * the site. Expects a line from `lines()`, with no repeated vertices.
  */
 function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
   const runs: Pt[][] = [];

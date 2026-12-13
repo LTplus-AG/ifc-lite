@@ -17,6 +17,7 @@
 
 import { XSD_DOUBLE } from '../gate/values.js';
 import type { ConstraintDraft } from '../ops/types.js';
+import { BOOLEAN } from './ids-light-schema.js';
 
 const MAX_ENUM = 10;
 
@@ -30,6 +31,20 @@ const COMMA_NUMBER = /^[+-]?\d+,\d+$/;
 const DECIMAL_COMMA = /^[+-]?(0,\d+|\d+,(\d{1,2}|\d{4,}))$/;
 
 type InferredValue = { value: ConstraintDraft } | { value?: undefined; reason: string };
+
+/**
+ * Values under a boolean type: `TRUE` and `1` are true. One value is a simple value; XSD allows no
+ * enumeration on xs:boolean, so both values restrict only a facet that keeps no data type (`kept` false:
+ * an attribute or a prohibited property).
+ */
+export function booleanValues(values: readonly string[], kept: boolean): InferredValue {
+  const words = distinct(values.map((v) => BOOLEAN.get(v.trim().toLowerCase()) ?? v.trim()));
+  const odd = words.filter((v) => v !== 'true' && v !== 'false');
+  if (odd.length > 0) return { reason: `${odd.map((v) => `"${v}"`).join(', ')} ${odd.length === 1 ? 'is' : 'are'} not a boolean` };
+  if (words.length === 0) return { reason: 'no values' };
+  if (words.length === 1) return { value: { kind: 'equals', value: words[0] } };
+  return kept ? { reason: 'a boolean allows any of its values' } : { value: { kind: 'oneOf', values: words } };
+}
 
 /** Distinct values in first-seen order. */
 function distinct(values: readonly string[]): string[] {

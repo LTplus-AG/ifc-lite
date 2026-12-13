@@ -19,10 +19,10 @@ import type { IFCVersion, RequirementOptionality } from '@ifc-lite/ids';
 import { standardDataType } from '../bsdd/insert.js';
 import type { GateContext } from '../gate/context.js';
 import { NUMERIC_BASES } from '../gate/values.js';
-import type { FacetDraft, ValueInput } from '../ops/types.js';
-import { BOOLEAN, IFC_TYPE, XSD_BASE } from './ids-light-schema.js';
+import type { FacetDraft } from '../ops/types.js';
+import { IFC_TYPE, XSD_BASE } from './ids-light-schema.js';
 import { buildImport, eq, notXmlAt, splitPsetName, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
-import { inferValue } from './value-infer.js';
+import { booleanValues, inferValue } from './value-infer.js';
 
 /** Own-key lookup: cell text such as `constructor` must not reach `Object.prototype`. */
 const lookup = <T>(table: Record<string, T>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
@@ -37,27 +37,6 @@ const WORD_BASE = new Map(Object.entries(IFC_TYPE).map(([word, type]) => [type, 
 function typeBase(dataType: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): string | undefined {
   const base = (gate && versions.map((v) => gate.tables[v].dataTypes.get(dataType)?.backingType).find((b) => b !== undefined)) ?? WORD_BASE.get(dataType);
   return base ?? (TEXT_TYPES.has(dataType) ? 'xs:string' : undefined);
-}
-
-/**
- * Values under a boolean type, read as IDS-Light reads them: `TRUE` and `1` are true. One value is a
- * simple value; XSD allows no enumeration on xs:boolean, so both values only restrict a facet whose
- * data type is not kept (a prohibited property).
- */
-function booleanValue(values: readonly string[], kept: boolean, ref: string, notes: ImportNote[]): ValueInput | undefined {
-  const words = [...new Set(values.map((v) => BOOLEAN.get(v.trim().toLowerCase()) ?? v.trim()))];
-  const odd = words.filter((v) => v !== 'true' && v !== 'false');
-  if (odd.length > 0) {
-    notes.push({ ref, message: `${odd.map((v) => `"${v}"`).join(', ')} ${odd.length === 1 ? 'is' : 'are'} not a boolean; no value constraint` });
-    return undefined;
-  }
-  if (words.length === 1) return eq(words[0]);
-  if (words.length === 0) return undefined;
-  if (kept) {
-    notes.push({ ref, message: 'a boolean allows any of its values; no value constraint' });
-    return undefined;
-  }
-  return { kind: 'oneOf', values: words };
 }
 
 /** `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables. */
@@ -189,25 +168,19 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
   const optionality = read ?? (card ? 'required' : marks.blank);
   const raw = g.facet === 'property' ? first('dataType') : '';
   let named: string | undefined;
-  // Attribute, classification and material values are names and codes: never a range.
-  let numeric: boolean | undefined = false;
-  let boolean = false;
+  let base: string | undefined;
   if (g.facet === 'property') {
     named = (raw && dataTypeName(raw, gate, versions)) || (gate && g.pset && g.name ? standardDataType(g.pset, g.name, gate, versions) : undefined);
-    const base = named ? typeBase(named, gate, versions) : undefined;
-    numeric = base === undefined ? undefined : NUMERIC_BASES.has(base);
-    boolean = base === 'xs:boolean';
+    base = named ? typeBase(named, gate, versions) : undefined;
   }
+  // Attribute, classification and material values are names and codes: never a range.
+  const numeric = g.facet !== 'property' ? false : base === undefined ? undefined : NUMERIC_BASES.has(base);
   const prohibited = optionality === 'prohibited';
   // A cell may list several values, one per line or separated by semicolons.
   const cells = g.rows.map((r) => r.cell('value').split(/[;\n]/).filter((v) => v.trim() !== ''));
-  let value: ValueInput | undefined;
-  if (boolean) value = booleanValue(cells.flat(), !prohibited, ref, notes);
-  else {
-    const inferred = inferValue(cells.flat(), numeric, cells.some((c) => c.length > 1));
-    if (inferred.value === undefined && inferred.reason !== 'no values') notes.push({ ref, message: `${inferred.reason}; no value constraint` });
-    value = inferred.value;
-  }
+  const inferred = base === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), numeric, cells.some((c) => c.length > 1));
+  if (inferred.value === undefined && inferred.reason !== 'no values') notes.push({ ref, message: `${inferred.reason}; no value constraint` });
+  const { value } = inferred;
   const uri = first('uri');
   let draft: FacetDraft;
   if (g.facet === 'property') {

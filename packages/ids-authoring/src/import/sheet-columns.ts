@@ -103,8 +103,11 @@ const CARDINALITY: Record<string, RequirementOptionality> = {
  */
 export const isNoValue = (cell: string): boolean => /^([-–—]+|[.…]+|_+|n\s*\/\s*a|n\.\s*a\.?|tb[dca])$/i.test(cell);
 
+/** Bare punctuation (`?`, `-/-`, `...`): no name or code. */
+export const isPunctuation = (cell: string): boolean => /^[\s.\-–—_/?…]+$/.test(cell);
+
 /** A cell that says nothing (`-`, `---`, `...`, `?`, `n/a`, `tbd`): it reads as blank. */
-export const isPlaceholder = (cell: string): boolean => /^([\s.\-–—_/?…]+|n\.?\s*[./]?\s*a\.?|tb[dca])$/i.test(cell);
+export const isPlaceholder = (cell: string): boolean => isPunctuation(cell) || /^(n\.?\s*[./]?\s*a\.?|tb[dca])$/i.test(cell);
 
 /** A cardinality word (`Required`, `must not`, `0`); marks are read by `markOf`. Hyphens go only between letters, so `-1` stays unrecognised. */
 export const optionalityOf = (cell: string): RequirementOptionality | undefined => lookup(CARDINALITY, cell.toLowerCase().replace(/[\s_]+/g, '').replace(/(?<=\p{L})-(?=\p{L})/gu, ''));

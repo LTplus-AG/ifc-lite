@@ -57,7 +57,8 @@ IDS Studio also opens two formats that are not IDS:
   prohibited), and their values decide its constraint (one value, a range, a list
   or a pattern), read under the data type. Numbers listed several to a
   cell are taken as that list, never a range; prohibited values, or values
-  every row lists several to a cell, are that list, never a range or pattern. List several values in one cell
+  where no row gives a single example, are that list, never a range or
+  pattern. List several values in one cell
   with `;` or a line break; a comma stays part of the value, since numbers
   may use a decimal comma. A title or legend above the header row is skipped.
   An `.xlsx` that unpacks to more than 32 MB, holds more than 1,000 parts,

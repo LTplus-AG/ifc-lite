@@ -15,7 +15,7 @@
  * - otherwise none, with a note.
  *
  * Numbers a cell lists one by one (`listed`) are an enumeration, never a range that admits others. Exact values
- * (`exact`: prohibited, or every cell lists several) are an enumeration of just those, however many, never a
+ * (`exact`: prohibited, or no row gives a single example) are an enumeration of just those, however many, never a
  * range or pattern.
  */
 
@@ -84,7 +84,7 @@ function shapeRegex(s: string): string {
  * `base`: the data type's XSD base; unknown when absent. Under a base every literal must read as the
  * IDS audit reads it (`1.5` is no xs:integer); a numeric base also reads a decimal comma (`0,25`).
  * Under `xs:string` (names and codes) numbers are never a range. `listed`: a cell listed the values one by one,
- * so numbers are those values, not the ends of a range. `exact`: no value but these is meant.
+ * so numbers are those values, not the ends of a range. `exact`: these values and no others are meant.
  */
 export function inferValue(values: readonly string[], base?: string, listed = false, exact = false): InferredValue {
   const numeric = base !== undefined && NUMERIC_BASES.has(base);

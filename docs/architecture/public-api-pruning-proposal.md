@@ -13,7 +13,7 @@ All counts below are unique (package, name) pairs; a name exported under several
 | Tier | Definition | Proposed action |
 |---|---|---|
 | **A** | No specifier consumer, no mention by name anywhere outside the package, no mention in the package README or docs, no internal use, not a re-export alias, and not exported by another package. | Delete the code and the export. |
-| **B** | Same, except the package itself uses it. | Stop exporting it (values only; a type used by a kept signature must stay nameable). |
+| **B** | Same, except the package itself uses it. | Stop exporting a function or constant. A class, enum or `const`+type pair is also a type, so de-export it only after checking that no kept export names it in a signature (declaration emit fails with TS4023 otherwise); if one does, keep a type-only export. Types are not listed for de-export. |
 | **C** | Mentioned outside the package by name only, or documented in the package README or docs. | Keep unless a maintainer confirms the mention is unrelated. |
 | **M** | A re-export alias, or the same name exported by more than one package. | Prune only together with every alias. |
 
@@ -30,70 +30,70 @@ A Tier A entry marked "own tests" is named by the owning package tests; check wh
 
 Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaking); `>=1.0` needs a **major** bump. Packages with no Tier A or B entry are not listed, and the last row sums only the listed rows.
 
-| Package | Version | Bump | Symbols | A value | A type | B value | B type | C | M |
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| `@ifc-lite/drawing-2d` | 6.0.0 | major | 371 | 18 | 5 | 36 | 85 | 6 | 2 |
-| `@ifc-lite/collab` | 0.11.1 | minor | 326 | 22 | 0 | 29 | 103 | 54 | 10 |
-| `@ifc-lite/renderer` | 9.0.0 | major | 328 | 8 | 0 | 42 | 103 | 18 | 2 |
-| `@ifc-lite/extensions` | 0.13.0 | minor | 330 | 16 | 3 | 27 | 88 | 19 | 5 |
-| `@ifc-lite/mcp` | 0.38.0 | minor | 173 | 2 | 6 | 33 | 59 | 14 | 6 |
-| `@ifc-lite/create` | 6.3.0 | major | 680 | 3 | 6 | 30 | 154 | 28 | 4 |
-| `@ifc-lite/collab-server` | 0.9.3 | minor | 134 | 5 | 0 | 31 | 67 | 15 | 0 |
-| `@ifc-lite/ids-authoring` | 0.3.18 | minor | 323 | 6 | 2 | 25 | 139 | 59 | 9 |
-| `@ifc-lite/rules` | 0.8.14 | minor | 175 | 1 | 0 | 32 | 40 | 2 | 1 |
-| `@ifc-lite/sdk` | 11.2.0 | major | 485 | 0 | 5 | 20 | 79 | 12 | 54 |
-| `@ifc-lite/host-protocol` | 2.1.0 | major | 107 | 2 | 5 | 16 | 40 | 9 | 0 |
-| `@ifc-lite/validate` | 0.1.2 | minor | 143 | 1 | 1 | 17 | 21 | 60 | 5 |
-| `@ifc-lite/clash` | 3.2.4 | major | 160 | 1 | 0 | 16 | 37 | 8 | 0 |
-| `@ifc-lite/geometry` | 10.1.0 | major | 225 | 3 | 2 | 11 | 31 | 15 | 1 |
-| `@ifc-lite/flow` | 0.9.1 | minor | 135 | 2 | 0 | 12 | 21 | 3 | 1 |
-| `@ifc-lite/ifcx` | 4.8.1 | major | 115 | 3 | 0 | 11 | 18 | 9 | 0 |
-| `@ifc-lite/parser` | 11.4.3 | major | 1358 | 4 | 0 | 8 | 44 | 532 | 21 |
-| `@ifc-lite/pointcloud` | 0.16.0 | minor | 102 | 1 | 0 | 11 | 22 | 5 | 8 |
-| `@ifc-lite/a2ui` | 0.3.0 | minor | 77 | 2 | 0 | 9 | 8 | 2 | 0 |
-| `@ifc-lite/flood-check` | 0.2.1 | minor | 89 | 1 | 0 | 9 | 36 | 25 | 2 |
-| `@ifc-lite/flow-nodes` | 0.14.2 | minor | 68 | 0 | 1 | 8 | 8 | 5 | 0 |
-| `@ifc-lite/ids-agent` | 0.3.13 | minor | 90 | 2 | 0 | 7 | 41 | 23 | 3 |
-| `@ifc-lite/charts` | 0.9.2 | minor | 68 | 0 | 0 | 8 | 10 | 3 | 0 |
-| `@ifc-lite/oauth-pkce` | 0.3.0 | minor | 29 | 0 | 0 | 8 | 7 | 0 | 0 |
-| `@ifc-lite/data` | 7.2.0 | major | 190 | 3 | 0 | 4 | 19 | 10 | 1 |
-| `@ifc-lite/codegen` | 1.21.2 | major | 37 | 2 | 0 | 4 | 15 | 5 | 1 |
-| `@ifc-lite/server-client` | 6.2.2 | major | 72 | 0 | 0 | 6 | 16 | 11 | 3 |
-| `@ifc-lite/cache` | 3.9.0 | major | 60 | 0 | 0 | 5 | 9 | 13 | 0 |
-| `@ifc-lite/sandbox` | 4.1.0 | major | 52 | 0 | 0 | 4 | 4 | 8 | 0 |
-| `@ifc-lite/tiles3d` | 0.2.0 | minor | 36 | 0 | 0 | 4 | 13 | 6 | 0 |
-| `@ifc-lite/ai` | 0.2.4 | minor | 52 | 0 | 0 | 3 | 8 | 3 | 0 |
-| `@ifc-lite/load-trace` | 0.4.0 | minor | 49 | 0 | 0 | 3 | 17 | 0 | 1 |
-| `@ifc-lite/mutations` | 4.2.3 | major | 82 | 0 | 0 | 3 | 21 | 1 | 2 |
-| `@ifc-lite/export` | 7.2.0 | major | 119 | 0 | 0 | 2 | 30 | 5 | 1 |
-| `@ifc-lite/geo` | 0.2.0 | minor | 52 | 0 | 0 | 2 | 8 | 1 | 0 |
-| `@ifc-lite/merge` | 0.5.2 | minor | 46 | 0 | 0 | 2 | 12 | 4 | 1 |
-| `@ifc-lite/bcf` | 6.2.0 | major | 69 | 0 | 1 | 0 | 5 | 0 | 0 |
-| `@ifc-lite/bcf-api` | 0.5.0 | minor | 58 | 1 | 0 | 0 | 21 | 1 | 3 |
-| `@ifc-lite/geodata-ch` | 0.2.0 | minor | 48 | 0 | 0 | 1 | 14 | 12 | 0 |
-| `@ifc-lite/ids` | 4.0.10 | major | 115 | 1 | 0 | 0 | 13 | 7 | 0 |
-| `@ifc-lite/opencde-foundation` | 0.4.0 | minor | 38 | 0 | 0 | 1 | 3 | 2 | 0 |
-| `@ifc-lite/query` | 2.5.8 | major | 32 | 1 | 0 | 0 | 3 | 0 | 0 |
-| `@ifc-lite/source-dalux` | 0.6.0 | minor | 2 | 0 | 0 | 1 | 0 | 0 | 0 |
-| `@ifc-lite/source-dropbox` | 0.4.2 | minor | 5 | 0 | 0 | 1 | 1 | 0 | 0 |
-| `@ifc-lite/source-msgraph` | 0.4.2 | minor | 5 | 0 | 0 | 1 | 1 | 0 | 0 |
-| `@ifc-lite/diff` | 0.13.12 | minor | 73 | 0 | 0 | 0 | 4 | 4 | 1 |
-| `@ifc-lite/documents-api` | 0.2.2 | minor | 40 | 0 | 0 | 0 | 27 | 6 | 2 |
-| `@ifc-lite/embed-sdk` | 1.15.2 | major | 9 | 0 | 0 | 0 | 1 | 0 | 0 |
-| `@ifc-lite/georef-check` | 0.3.1 | minor | 33 | 0 | 0 | 0 | 11 | 2 | 1 |
-| `@ifc-lite/lists` | 3.3.13 | major | 37 | 0 | 0 | 0 | 1 | 0 | 0 |
-| `@ifc-lite/oci` | 0.3.0 | minor | 27 | 0 | 0 | 0 | 10 | 3 | 0 |
-| `@ifc-lite/plugin-api` | 0.7.0 | minor | 39 | 0 | 0 | 0 | 3 | 0 | 0 |
-| `@ifc-lite/rhino3dm` | 0.2.0 | minor | 42 | 0 | 0 | 0 | 12 | 2 | 0 |
-| `@ifc-lite/semantic` | 0.2.6 | minor | 93 | 0 | 0 | 0 | 16 | 6 | 1 |
-| `@ifc-lite/server-bin` | 4.2.2 | major | 13 | 0 | 0 | 0 | 2 | 10 | 0 |
-| `@ifc-lite/site-context` | 0.1.1 | minor | 32 | 0 | 0 | 0 | 9 | 5 | 0 |
-| `@ifc-lite/source-autodesk` | 0.2.3 | minor | 4 | 0 | 0 | 0 | 2 | 0 | 0 |
-| `@ifc-lite/source-bimcollab` | 0.2.2 | minor | 11 | 0 | 0 | 0 | 3 | 2 | 0 |
-| `@ifc-lite/source-buildagil` | 0.2.2 | minor | 2 | 0 | 0 | 0 | 1 | 0 | 0 |
-| `@ifc-lite/spatial` | 1.16.2 | major | 11 | 0 | 0 | 0 | 1 | 0 | 0 |
-| `@ifc-lite/wasm-lifecycle` | 0.3.0 | minor | 21 | 0 | 0 | 0 | 7 | 1 | 0 |
-| **All listed packages** | | | 7797 | 111 | 37 | 503 | 1604 | 1061 | 152 |
+| Package | Version | Bump | Symbols | A value | A type | B function/const | B class/enum | B type | C | M |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `@ifc-lite/drawing-2d` | 6.0.0 | major | 371 | 18 | 5 | 30 | 6 | 85 | 6 | 2 |
+| `@ifc-lite/collab` | 0.11.1 | minor | 326 | 22 | 0 | 27 | 2 | 103 | 54 | 10 |
+| `@ifc-lite/renderer` | 9.0.0 | major | 328 | 8 | 0 | 39 | 3 | 103 | 18 | 2 |
+| `@ifc-lite/extensions` | 0.13.0 | minor | 330 | 16 | 3 | 26 | 1 | 88 | 19 | 5 |
+| `@ifc-lite/mcp` | 0.38.0 | minor | 173 | 2 | 6 | 29 | 4 | 59 | 14 | 6 |
+| `@ifc-lite/create` | 6.3.0 | major | 680 | 3 | 6 | 30 | 0 | 154 | 28 | 4 |
+| `@ifc-lite/collab-server` | 0.9.3 | minor | 134 | 5 | 0 | 29 | 2 | 67 | 15 | 0 |
+| `@ifc-lite/ids-authoring` | 0.3.18 | minor | 323 | 6 | 2 | 22 | 3 | 139 | 59 | 9 |
+| `@ifc-lite/rules` | 0.8.14 | minor | 175 | 1 | 0 | 32 | 0 | 40 | 2 | 1 |
+| `@ifc-lite/sdk` | 11.2.0 | major | 485 | 0 | 5 | 3 | 17 | 79 | 12 | 54 |
+| `@ifc-lite/host-protocol` | 2.1.0 | major | 107 | 2 | 5 | 16 | 0 | 40 | 9 | 0 |
+| `@ifc-lite/validate` | 0.1.2 | minor | 143 | 1 | 1 | 12 | 5 | 21 | 60 | 5 |
+| `@ifc-lite/clash` | 3.2.4 | major | 160 | 1 | 0 | 16 | 0 | 37 | 8 | 0 |
+| `@ifc-lite/geometry` | 10.1.0 | major | 225 | 3 | 2 | 10 | 1 | 31 | 15 | 1 |
+| `@ifc-lite/flow` | 0.9.1 | minor | 135 | 2 | 0 | 9 | 3 | 21 | 3 | 1 |
+| `@ifc-lite/ifcx` | 4.8.1 | major | 115 | 3 | 0 | 11 | 0 | 18 | 9 | 0 |
+| `@ifc-lite/parser` | 11.4.3 | major | 1358 | 4 | 0 | 6 | 2 | 44 | 532 | 21 |
+| `@ifc-lite/pointcloud` | 0.16.0 | minor | 102 | 1 | 0 | 11 | 0 | 22 | 5 | 8 |
+| `@ifc-lite/a2ui` | 0.3.0 | minor | 77 | 2 | 0 | 9 | 0 | 8 | 2 | 0 |
+| `@ifc-lite/flood-check` | 0.2.1 | minor | 89 | 1 | 0 | 8 | 1 | 36 | 25 | 2 |
+| `@ifc-lite/flow-nodes` | 0.14.2 | minor | 68 | 0 | 1 | 8 | 0 | 8 | 5 | 0 |
+| `@ifc-lite/ids-agent` | 0.3.13 | minor | 90 | 2 | 0 | 7 | 0 | 41 | 23 | 3 |
+| `@ifc-lite/charts` | 0.9.2 | minor | 68 | 0 | 0 | 8 | 0 | 10 | 3 | 0 |
+| `@ifc-lite/oauth-pkce` | 0.3.0 | minor | 29 | 0 | 0 | 3 | 5 | 7 | 0 | 0 |
+| `@ifc-lite/data` | 7.2.0 | major | 190 | 3 | 0 | 4 | 0 | 19 | 10 | 1 |
+| `@ifc-lite/codegen` | 1.21.2 | major | 37 | 2 | 0 | 4 | 0 | 15 | 5 | 1 |
+| `@ifc-lite/server-client` | 6.2.2 | major | 72 | 0 | 0 | 4 | 2 | 16 | 11 | 3 |
+| `@ifc-lite/cache` | 3.9.0 | major | 60 | 0 | 0 | 4 | 1 | 9 | 13 | 0 |
+| `@ifc-lite/sandbox` | 4.1.0 | major | 52 | 0 | 0 | 4 | 0 | 4 | 8 | 0 |
+| `@ifc-lite/tiles3d` | 0.2.0 | minor | 36 | 0 | 0 | 4 | 0 | 13 | 6 | 0 |
+| `@ifc-lite/ai` | 0.2.4 | minor | 52 | 0 | 0 | 3 | 0 | 8 | 3 | 0 |
+| `@ifc-lite/load-trace` | 0.4.0 | minor | 49 | 0 | 0 | 3 | 0 | 17 | 0 | 1 |
+| `@ifc-lite/mutations` | 4.2.3 | major | 82 | 0 | 0 | 2 | 1 | 21 | 1 | 2 |
+| `@ifc-lite/export` | 7.2.0 | major | 119 | 0 | 0 | 2 | 0 | 30 | 5 | 1 |
+| `@ifc-lite/geo` | 0.2.0 | minor | 52 | 0 | 0 | 2 | 0 | 8 | 1 | 0 |
+| `@ifc-lite/merge` | 0.5.2 | minor | 46 | 0 | 0 | 2 | 0 | 12 | 4 | 1 |
+| `@ifc-lite/bcf` | 6.2.0 | major | 69 | 0 | 1 | 0 | 0 | 5 | 0 | 0 |
+| `@ifc-lite/bcf-api` | 0.5.0 | minor | 58 | 1 | 0 | 0 | 0 | 21 | 1 | 3 |
+| `@ifc-lite/geodata-ch` | 0.2.0 | minor | 48 | 0 | 0 | 1 | 0 | 14 | 12 | 0 |
+| `@ifc-lite/ids` | 4.0.10 | major | 115 | 1 | 0 | 0 | 0 | 13 | 7 | 0 |
+| `@ifc-lite/opencde-foundation` | 0.4.0 | minor | 38 | 0 | 0 | 1 | 0 | 3 | 2 | 0 |
+| `@ifc-lite/query` | 2.5.8 | major | 32 | 1 | 0 | 0 | 0 | 3 | 0 | 0 |
+| `@ifc-lite/source-dalux` | 0.6.0 | minor | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| `@ifc-lite/source-dropbox` | 0.4.2 | minor | 5 | 0 | 0 | 1 | 0 | 1 | 0 | 0 |
+| `@ifc-lite/source-msgraph` | 0.4.2 | minor | 5 | 0 | 0 | 1 | 0 | 1 | 0 | 0 |
+| `@ifc-lite/diff` | 0.13.12 | minor | 73 | 0 | 0 | 0 | 0 | 4 | 4 | 1 |
+| `@ifc-lite/documents-api` | 0.2.2 | minor | 40 | 0 | 0 | 0 | 0 | 27 | 6 | 2 |
+| `@ifc-lite/embed-sdk` | 1.15.2 | major | 9 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| `@ifc-lite/georef-check` | 0.3.1 | minor | 33 | 0 | 0 | 0 | 0 | 11 | 2 | 1 |
+| `@ifc-lite/lists` | 3.3.13 | major | 37 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| `@ifc-lite/oci` | 0.3.0 | minor | 27 | 0 | 0 | 0 | 0 | 10 | 3 | 0 |
+| `@ifc-lite/plugin-api` | 0.7.0 | minor | 39 | 0 | 0 | 0 | 0 | 3 | 0 | 0 |
+| `@ifc-lite/rhino3dm` | 0.2.0 | minor | 42 | 0 | 0 | 0 | 0 | 12 | 2 | 0 |
+| `@ifc-lite/semantic` | 0.2.6 | minor | 93 | 0 | 0 | 0 | 0 | 16 | 6 | 1 |
+| `@ifc-lite/server-bin` | 4.2.2 | major | 13 | 0 | 0 | 0 | 0 | 2 | 10 | 0 |
+| `@ifc-lite/site-context` | 0.1.1 | minor | 32 | 0 | 0 | 0 | 0 | 9 | 5 | 0 |
+| `@ifc-lite/source-autodesk` | 0.2.3 | minor | 4 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
+| `@ifc-lite/source-bimcollab` | 0.2.2 | minor | 11 | 0 | 0 | 0 | 0 | 3 | 2 | 0 |
+| `@ifc-lite/source-buildagil` | 0.2.2 | minor | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| `@ifc-lite/spatial` | 1.16.2 | major | 11 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| `@ifc-lite/wasm-lifecycle` | 0.3.0 | minor | 21 | 0 | 0 | 0 | 0 | 7 | 1 | 0 |
+| **All listed packages** | | | 7797 | 111 | 37 | 444 | 59 | 1604 | 1056 | 152 |
 
 Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 148 A + 2107 B + 1061 C + 152 M + 4437 used.
 
@@ -109,11 +109,15 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 - `@ifc-lite/collab/snapshot`: `runSnapshotWorker` (function, own tests)
 - `@ifc-lite/collab/snapshot/worker`: `runSnapshotWorker` (function, own tests)
 
-**Tier B: de-export values (29)**
+**Tier B: de-export functions and constants (27)**
 
-- `@ifc-lite/collab`: `AGENT_PALETTE`, `CollabSessionDisposedError`, `DEFAULT_USER_PALETTE`, `GEOMETRY_KEY`, `HistoryDriverDetachedError`, `LEGACY_MODEL_SLOT_ID`, `PLACEMENT_BASELINE_META`, `RELATIONSHIP_KEY`, `annotationToJSON`, `applyIfcxOverlay`, `assertSchemaInvariants`, `cursorScreenPosition`, `extrudedAreaSolid`, `filterUpdateByClient`, `flattenStructuredBranches`, `geometryRecordLookup`, `getRelationship`, `inflateStructuredAttributes`, `measureColdLoad`, `measureSingleAttrUpdateBytes`, `measureStateBytes`, `metaMap`, `modelsMap`, `placementToMatrix`, `relationshipsMap`, `revolvedAreaSolid`, `roomSocketUrl`, `structuredAttributeKey`, `upsertGeometry`
+- `@ifc-lite/collab`: `AGENT_PALETTE`, `DEFAULT_USER_PALETTE`, `GEOMETRY_KEY`, `LEGACY_MODEL_SLOT_ID`, `PLACEMENT_BASELINE_META`, `RELATIONSHIP_KEY`, `annotationToJSON`, `applyIfcxOverlay`, `assertSchemaInvariants`, `cursorScreenPosition`, `extrudedAreaSolid`, `filterUpdateByClient`, `flattenStructuredBranches`, `geometryRecordLookup`, `getRelationship`, `inflateStructuredAttributes`, `measureColdLoad`, `measureSingleAttrUpdateBytes`, `measureStateBytes`, `metaMap`, `modelsMap`, `placementToMatrix`, `relationshipsMap`, `revolvedAreaSolid`, `roomSocketUrl`, `structuredAttributeKey`, `upsertGeometry`
 - `@ifc-lite/collab/awareness`: `AGENT_PALETTE`, `DEFAULT_USER_PALETTE`, `cursorScreenPosition`
 - `@ifc-lite/collab/snapshot`: `applyIfcxOverlay`, `filterUpdateByClient`, `flattenStructuredBranches`, `geometryRecordLookup`, `inflateStructuredAttributes`, `structuredAttributeKey`
+
+**Tier B: classes and enums, de-export only after a signature check (2)**
+
+- `@ifc-lite/collab`: `CollabSessionDisposedError` (class), `HistoryDriverDetachedError` (class)
 
 ### `@ifc-lite/extensions` 0.13.0
 
@@ -124,11 +128,15 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 - `@ifc-lite/extensions/capability`: `isKnownCapability` (function), `requiresReconsent` (function, own tests), `scopeClaimCovers` (function, own tests)
 - `@ifc-lite/extensions/when`: `EMPTY_WHEN_CONTEXT` (const, own tests), `WhenContextKey` (type)
 
-**Tier B: de-export values (27)**
+**Tier B: de-export functions and constants (26)**
 
-- `@ifc-lite/extensions`: `CURATED_PROMPTS`, `DRY_RUN_RATIOS`, `EntrySourceError`, `INFERENCE_CATALOGUE`, `PRODUCTION_BUDGET`, `attributeSelectorPath`, `canonicalValueKey`, `capabilitiesToPermissions`, `evaluateCompatibility`, `extractBundlePieces`, `findAffected`, `findCatalogueEntry`, `findGrant`, `groupDiagnostics`, `hexEqual`, `isCapabilityScope`, `isKnownNamespace`, `lookupNamespaceMethod`, `mineSequences`, `opMatchesScopeClaim`, `parseBundleOutput`, `parseScopeClaim`, `scorePattern`, `scorePatterns`, `splitSessions`, `suggestedCommandId`, `targetMatchesAttribute`
+- `@ifc-lite/extensions`: `CURATED_PROMPTS`, `DRY_RUN_RATIOS`, `INFERENCE_CATALOGUE`, `PRODUCTION_BUDGET`, `attributeSelectorPath`, `canonicalValueKey`, `capabilitiesToPermissions`, `evaluateCompatibility`, `extractBundlePieces`, `findAffected`, `findCatalogueEntry`, `findGrant`, `groupDiagnostics`, `hexEqual`, `isCapabilityScope`, `isKnownNamespace`, `lookupNamespaceMethod`, `mineSequences`, `opMatchesScopeClaim`, `parseBundleOutput`, `parseScopeClaim`, `scorePattern`, `scorePatterns`, `splitSessions`, `suggestedCommandId`, `targetMatchesAttribute`
 - `@ifc-lite/extensions/authority`: `attributeSelectorPath`, `canonicalValueKey`, `targetMatchesAttribute`
 - `@ifc-lite/extensions/capability`: `findCatalogueEntry`, `findGrant`, `isCapabilityScope`, `opMatchesScopeClaim`, `parseScopeClaim`
+
+**Tier B: classes and enums, de-export only after a signature check (1)**
+
+- `@ifc-lite/extensions`: `EntrySourceError` (class)
 
 ### `@ifc-lite/mcp` 0.38.0
 
@@ -137,14 +145,18 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 - `@ifc-lite/mcp`: `InitializeParams` (interface), `InitializeResult` (interface), `NOOP_PROGRESS` (const, own tests), `ProgressNotification` (interface), `ResourceUpdatedNotification` (interface), `SetLevelParams` (interface), `SubscribeParams` (interface), `successResponse` (function, own tests)
 - `@ifc-lite/mcp/protocol`: `InitializeParams` (interface), `InitializeResult` (interface), `ProgressNotification` (interface), `ResourceUpdatedNotification` (interface), `SetLevelParams` (interface), `SubscribeParams` (interface), `successResponse` (function, own tests)
 
-**Tier B: de-export values (33)**
+**Tier B: de-export functions and constants (29)**
 
-- `@ifc-lite/mcp`: `AllowAllAuth`, `BearerTokenAuth`, `FULL_ACCESS`, `JSONRPC_VERSION`, `JsonRpcErrorCode`, `LOGGING_LEVELS`, `PromptRegistry`, `ResourceRegistry`, `SERVER_NAME`, `SILENT_LOGGER`, `SUPPORTED_PROTOCOL_VERSIONS`, `buildDefaultPromptRegistry`, `buildDefaultResourceRegistry`, `buildDefaultToolRegistry`, `isJsonRpcNotification`, `isJsonRpcRequest`, `isJsonRpcResponse`, `modelAllowed`, `parseMessage`, `readOnlyScope`, `routeConsoleToStderr`, `scopeAllows`
+- `@ifc-lite/mcp`: `FULL_ACCESS`, `JSONRPC_VERSION`, `JsonRpcErrorCode`, `LOGGING_LEVELS`, `SERVER_NAME`, `SILENT_LOGGER`, `SUPPORTED_PROTOCOL_VERSIONS`, `buildDefaultPromptRegistry`, `buildDefaultResourceRegistry`, `buildDefaultToolRegistry`, `isJsonRpcNotification`, `isJsonRpcRequest`, `isJsonRpcResponse`, `modelAllowed`, `parseMessage`, `readOnlyScope`, `routeConsoleToStderr`, `scopeAllows`
 - `@ifc-lite/mcp/bridge-protocol`: `BRIDGE_FEATURES`, `BRIDGE_RESERVED_TOOLS`, `BRIDGE_STATUS_TOOL`, `BRIDGE_UI_EVENTS_TOOL`, `MAX_MCP_TOOL_NAME`, `TAB_SHOW_UI_TOOL`, `TAB_TOOL_PREFIX`, `UI_EVENT_LIMITS`, `a2uiSurfaceId`
 - `@ifc-lite/mcp/browser`: `JSONRPC_VERSION`, `SUPPORTED_PROTOCOL_VERSIONS`
 - `@ifc-lite/mcp/cli-args`: `MCP_BOOLEAN_FLAGS`, `bridgeConflict`
 - `@ifc-lite/mcp/protocol`: `JSONRPC_VERSION`, `JsonRpcErrorCode`, `LOGGING_LEVELS`, `SUPPORTED_PROTOCOL_VERSIONS`, `isJsonRpcNotification`, `isJsonRpcRequest`, `isJsonRpcResponse`, `parseMessage`
 - `@ifc-lite/mcp/server`: `SERVER_NAME`
+
+**Tier B: classes and enums, de-export only after a signature check (4)**
+
+- `@ifc-lite/mcp`: `AllowAllAuth` (class), `BearerTokenAuth` (class), `PromptRegistry` (class), `ResourceRegistry` (class)
 
 ### `@ifc-lite/collab-server` 0.9.3
 
@@ -152,9 +164,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/collab-server`: `applyRetention` (function, own tests), `denyAll` (const), `encodeSignedFrame` (function, own tests), `planRetention` (function, own tests), `verifyWithReplayProtector` (function, own tests)
 
-**Tier B: de-export values (31)**
+**Tier B: de-export functions and constants (29)**
 
-- `@ifc-lite/collab-server`: `CONTENT_DIGEST_REGEX`, `DEFAULT_BLOB_GC_GRACE_MS`, `DEFAULT_RETENTION`, `LayerPushError`, `MetricsRegistry`, `allowAnonymousEditor`, `applyBlobGc`, `applySecurityHeaders`, `assertPushableLayer`, `assertReportDigest`, `collectLiveBlobRefs`, `collectPersistedBlobRefs`, `computeHmac`, `createRateLimiter`, `createRoomTokenRegistryAuthorizer`, `createSecureHttpServer`, `decodeSignedFrame`, `defaultMetrics`, `emitRegistryEvent`, `handleBlobRequest`, `handleKickRequest`, `handleLayerRegistryRequest`, `handleReleaseRequest`, `handleRevokeRequest`, `handleTokenMintRequest`, `harvestUpdatePaths`, `planBlobGc`, `resolveBlobGcConfig`, `secureHttpHandler`, `signRegistryEvent`, `startBlobGc`
+- `@ifc-lite/collab-server`: `CONTENT_DIGEST_REGEX`, `DEFAULT_BLOB_GC_GRACE_MS`, `DEFAULT_RETENTION`, `allowAnonymousEditor`, `applyBlobGc`, `applySecurityHeaders`, `assertPushableLayer`, `assertReportDigest`, `collectLiveBlobRefs`, `collectPersistedBlobRefs`, `computeHmac`, `createRateLimiter`, `createRoomTokenRegistryAuthorizer`, `createSecureHttpServer`, `decodeSignedFrame`, `defaultMetrics`, `emitRegistryEvent`, `handleBlobRequest`, `handleKickRequest`, `handleLayerRegistryRequest`, `handleReleaseRequest`, `handleRevokeRequest`, `handleTokenMintRequest`, `harvestUpdatePaths`, `planBlobGc`, `resolveBlobGcConfig`, `secureHttpHandler`, `signRegistryEvent`, `startBlobGc`
+
+**Tier B: classes and enums, de-export only after a signature check (2)**
+
+- `@ifc-lite/collab-server`: `LayerPushError` (class), `MetricsRegistry` (class)
 
 ### `@ifc-lite/ids-authoring` 0.3.18
 
@@ -162,9 +178,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/ids-authoring`: `DiffEntryKind` (type), `OpOfKind` (type), `checkoutRevision` (function, own tests), `createMemoryPersistenceAdapter` (function, own tests), `entityChoices` (function, own tests), `fromPersisted` (function, own tests), `isReleasedContent` (function, own tests), `toPersisted` (function, own tests)
 
-**Tier B: de-export values (25)**
+**Tier B: de-export functions and constants (22)**
 
-- `@ifc-lite/ids-authoring`: `BSDD_API_BASE`, `BSDD_DATA_TYPES`, `BsddMappingError`, `DEFAULT_HISTORY_LIMIT`, `DraftError`, `OPS_VERSION`, `PERSISTED_FORMAT`, `REVISION_LOG_FORMAT`, `RevisionError`, `SIDECAR_FILENAME`, `SIDECAR_SNAPSHOT_VERSION`, `STUDIO_SCHEMA_VERSION`, `URI_HEALTH_TTL_MS`, `createBsddUriIndex`, `createMemoryBsddStore`, `expectationMismatch`, `extractMentions`, `facetLabel`, `findRevision`, `headRevision`, `lintDocsUrl`, `mapBsddDataType`, `selectCases`, `splitRelatedEntity`, `verifyNodeIndex`
+- `@ifc-lite/ids-authoring`: `BSDD_API_BASE`, `BSDD_DATA_TYPES`, `DEFAULT_HISTORY_LIMIT`, `OPS_VERSION`, `PERSISTED_FORMAT`, `REVISION_LOG_FORMAT`, `SIDECAR_FILENAME`, `SIDECAR_SNAPSHOT_VERSION`, `STUDIO_SCHEMA_VERSION`, `URI_HEALTH_TTL_MS`, `createBsddUriIndex`, `createMemoryBsddStore`, `expectationMismatch`, `extractMentions`, `facetLabel`, `findRevision`, `headRevision`, `lintDocsUrl`, `mapBsddDataType`, `selectCases`, `splitRelatedEntity`, `verifyNodeIndex`
+
+**Tier B: classes and enums, de-export only after a signature check (3)**
+
+- `@ifc-lite/ids-authoring`: `BsddMappingError` (class), `DraftError` (class), `RevisionError` (class)
 
 ### `@ifc-lite/rules` 0.8.14
 
@@ -172,7 +192,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/rules`: `addHierarchyStoreyToRule` (function, own tests)
 
-**Tier B: de-export values (32)**
+**Tier B: de-export functions and constants (32)**
 
 - `@ifc-lite/rules`: `NEGATED_VALUE_OP`, `NO_MODEL_TAGS`, `RULE_SET_VERSION`, `combineRuleResults`, `defaultStoreyName`, `flattenPsets`, `flattenQtys`, `isModelScopedRule`, `isNumericArrayLike`, `iterateAllExpressIds`, `matchAttributeRule`, `matchClassificationRule`, `matchQuantityRule`, `matchStringAnyNone`, `materialiseNumericIterable`, `mergeStoreyRefs`, `modelPrunedUnderAnd`, `nameMatches`, `numericOpMatches`, `orderRulesByCost`, `parseRequirement`, `parseRuleBlock`, `pickPredefinedType`, `readSubjectWhole`, `readSubject`, `setOpMatches`, `storeyMatchesRefs`, `stringifyValue`, `throwAbort`, `toNumericIterable`, `unionByStorey`, `valueOpMatches`
 
@@ -183,10 +203,14 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 - `@ifc-lite/validate`: `SchemaCheck` (type)
 - `@ifc-lite/validate/runtime`: `assignArray` (function, own tests)
 
-**Tier B: de-export values (17)**
+**Tier B: de-export functions and constants (12)**
 
 - `@ifc-lite/validate`: `releaseFor`
-- `@ifc-lite/validate/runtime`: `BinaryValue`, `EvaluationError`, `IS_SET`, `LOWER_BOUND`, `ResolvedEntity`, `StepInteger`, `StepRecordError`, `copyAggregate`, `dataStoreRecords`, `detachedModel`, `fromAuthoring`, `markSet`, `readStepRecord`, `splitStepRecords`, `stepTextRecords`, `withLowerBound`
+- `@ifc-lite/validate/runtime`: `IS_SET`, `LOWER_BOUND`, `copyAggregate`, `dataStoreRecords`, `detachedModel`, `fromAuthoring`, `markSet`, `readStepRecord`, `splitStepRecords`, `stepTextRecords`, `withLowerBound`
+
+**Tier B: classes and enums, de-export only after a signature check (5)**
+
+- `@ifc-lite/validate/runtime`: `BinaryValue` (class), `EvaluationError` (class), `ResolvedEntity` (class), `StepInteger` (class), `StepRecordError` (class)
 
 ### `@ifc-lite/flow` 0.9.1
 
@@ -194,9 +218,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/flow`: `trackedSetFrom` (function, own tests), `withTrackedSet` (function, own tests)
 
-**Tier B: de-export values (12)**
+**Tier B: de-export functions and constants (9)**
 
-- `@ifc-lite/flow`: `CrossProductTooLarge`, `DEFAULT_MAX_CROSS`, `FlowCycleError`, `ORPHAN_NODE_ID`, `SINGLE_BRANCH`, `TrackingPinMismatch`, `asGroup`, `digestFlowData`, `emptyTrackedSet`, `isTrackedSet`, `planLift`, `planTracking`
+- `@ifc-lite/flow`: `DEFAULT_MAX_CROSS`, `ORPHAN_NODE_ID`, `SINGLE_BRANCH`, `asGroup`, `digestFlowData`, `emptyTrackedSet`, `isTrackedSet`, `planLift`, `planTracking`
+
+**Tier B: classes and enums, de-export only after a signature check (3)**
+
+- `@ifc-lite/flow`: `CrossProductTooLarge` (class), `FlowCycleError` (class), `TrackingPinMismatch` (class)
 
 ### `@ifc-lite/pointcloud` 0.16.0
 
@@ -204,7 +232,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/pointcloud`: `decodeE57` (function, own tests)
 
-**Tier B: de-export values (11)**
+**Tier B: de-export functions and constants (11)**
 
 - `@ifc-lite/pointcloud`: `LAS_CLASS_COUNT`, `POINTCLOUD_ATTR`, `copcNodeBounds`, `decodeAsciiPointsFromText`, `decodeLasPoints`, `decodePointsArray`, `decodePointsBase64`, `parseE57FileHeader`, `parseE57Xml`, `probeAsciiPointsLayout`, `sampleMaxRgbChannel`
 - `@ifc-lite/pointcloud/ifcx`: `POINTCLOUD_ATTR`
@@ -216,7 +244,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 - `@ifc-lite/a2ui`: `describeQuery` (function, own tests)
 - `@ifc-lite/a2ui/catalog`: `IFC_COMPONENT_NAMES` (const)
 
-**Tier B: de-export values (9)**
+**Tier B: de-export functions and constants (9)**
 
 - `@ifc-lite/a2ui`: `DEFAULT_MAX_GROUPS`
 - `@ifc-lite/a2ui/catalog`: `BASIC_FUNCTION_NAMES`, `ColumnSchema`, `IFC_CATALOG_INSTRUCTIONS`, `IFC_COMPONENT_APIS`, `IFC_FUNCTION_APIS`, `IfcQuerySchema`, `QueryConditionSchema`, `RefsSchema`
@@ -227,9 +255,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/flood-check`: `BAFU_SCALE_LIMIT_DENOMINATOR` (const)
 
-**Tier B: de-export values (9)**
+**Tier B: de-export functions and constants (8)**
 
-- `@ifc-lite/flood-check`: `BAFU_CRS`, `BAFU_LAYER`, `BAFU_LICENCE`, `BAFU_RETURN_PERIOD`, `BAFU_TITLE`, `ELEMENT_PSET`, `FloodCheckError`, `SITE_PSET`, `compareLevel`
+- `@ifc-lite/flood-check`: `BAFU_CRS`, `BAFU_LAYER`, `BAFU_LICENCE`, `BAFU_RETURN_PERIOD`, `BAFU_TITLE`, `ELEMENT_PSET`, `SITE_PSET`, `compareLevel`
+
+**Tier B: classes and enums, de-export only after a signature check (1)**
+
+- `@ifc-lite/flood-check`: `FloodCheckError` (class)
 
 ### `@ifc-lite/flow-nodes` 0.14.2
 
@@ -237,7 +269,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/flow-nodes`: `DocumentMapping` (interface)
 
-**Tier B: de-export values (8)**
+**Tier B: de-export functions and constants (8)**
 
 - `@ifc-lite/flow-nodes`: `MIN_REDACTED_SECRET_LENGTH`, `VALUE_TYPE_BY_COLUMN_TYPE`, `columnTypeOf`, `forgetGlobalId`, `rememberGlobalId`, `toSdkRef`
 - `@ifc-lite/flow-nodes/ai`: `AI_CAPABILITY`
@@ -249,7 +281,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/ids-agent/testing`: `createFakeBsddClient` (function, own tests), `createFakeModelBridge` (function, own tests)
 
-**Tier B: de-export values (7)**
+**Tier B: de-export functions and constants (7)**
 
 - `@ifc-lite/ids-agent`: `DEFAULT_AGENT_MODEL`, `firstChoice`
 - `@ifc-lite/ids-agent/anthropic`: `buildAnthropicParams`, `fromAnthropicMessage`, `toAnthropicTools`
@@ -257,43 +289,47 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 ### `@ifc-lite/charts` 0.9.2
 
-**Tier B: de-export values (8)**
+**Tier B: de-export functions and constants (8)**
 
 - `@ifc-lite/charts`: `ELEMENT_DATASET_COLUMNS`, `OTHER_BUCKET_COLOR`, `OTHER_BUCKET_KEY`, `assignColors`, `emptyPalette`, `isoWeekKey`, `paletteColor`, `sturgesBins`
 
 ### `@ifc-lite/oauth-pkce` 0.3.0
 
-**Tier B: de-export values (8)**
+**Tier B: de-export functions and constants (3)**
 
-- `@ifc-lite/oauth-pkce`: `OAuthAuthorizationError`, `OAuthError`, `OAuthRedirectOriginError`, `OAuthStateMismatchError`, `TokenExchangeError`, `createPkcePair`, `generateCodeVerifier`, `generateState`
+- `@ifc-lite/oauth-pkce`: `createPkcePair`, `generateCodeVerifier`, `generateState`
+
+**Tier B: classes and enums, de-export only after a signature check (5)**
+
+- `@ifc-lite/oauth-pkce`: `OAuthAuthorizationError` (class), `OAuthError` (class), `OAuthRedirectOriginError` (class), `OAuthStateMismatchError` (class), `TokenExchangeError` (class)
 
 ### `@ifc-lite/tiles3d` 0.2.0
 
-**Tier B: de-export values (4)**
+**Tier B: de-export functions and constants (4)**
 
 - `@ifc-lite/tiles3d`: `DEFAULT_DECODE_LIMITS`, `SWISSTOPO_BUILDINGS_ATTRIBUTION`, `SWISSTOPO_BUILDINGS_TILESET_URL`, `SWISSTOPO_EXPECTED_COLUMNS`
 
 ### `@ifc-lite/ai` 0.2.4
 
-**Tier B: de-export values (3)**
+**Tier B: de-export functions and constants (3)**
 
 - `@ifc-lite/ai`: `DEFAULT_JSON_OUTPUT_LIMITS`, `reserveRequest`, `settleRequest`
 
 ### `@ifc-lite/load-trace` 0.4.0
 
-**Tier B: de-export values (3)**
+**Tier B: de-export functions and constants (3)**
 
 - `@ifc-lite/load-trace`: `addCounters`, `createPerfCounters`, `estimateCloneBytes`
 
 ### `@ifc-lite/geo` 0.2.0
 
-**Tier B: de-export values (2)**
+**Tier B: de-export functions and constants (2)**
 
 - `@ifc-lite/geo/proj4`: `registeredWktDefinition`, `wktDefinitionInMetres`
 
 ### `@ifc-lite/merge` 0.5.2
 
-**Tier B: de-export values (2)**
+**Tier B: de-export functions and constants (2)**
 
 - `@ifc-lite/merge`: `buildInverseOps`, `componentEntries`
 
@@ -305,31 +341,31 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 ### `@ifc-lite/geodata-ch` 0.2.0
 
-**Tier B: de-export values (1)**
+**Tier B: de-export functions and constants (1)**
 
 - `@ifc-lite/geodata-ch`: `SWISSALTI3D_VERTICAL_REFERENCE`
 
 ### `@ifc-lite/opencde-foundation` 0.4.0
 
-**Tier B: de-export values (1)**
+**Tier B: de-export functions and constants (1)**
 
 - `@ifc-lite/opencde-foundation`: `fetchAndValidate`
 
 ### `@ifc-lite/source-dalux` 0.6.0
 
-**Tier B: de-export values (1)**
+**Tier B: de-export functions and constants (1)**
 
 - `@ifc-lite/source-dalux`: `DALUX_MANIFEST`
 
 ### `@ifc-lite/source-dropbox` 0.4.2
 
-**Tier B: de-export values (1)**
+**Tier B: de-export functions and constants (1)**
 
 - `@ifc-lite/source-dropbox`: `DROPBOX_MANIFEST`
 
 ### `@ifc-lite/source-msgraph` 0.4.2
 
-**Tier B: de-export values (1)**
+**Tier B: de-export functions and constants (1)**
 
 - `@ifc-lite/source-msgraph`: `MSGRAPH_MANIFEST`
 
@@ -341,9 +377,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/drawing-2d`: `ArchitecturalDrawing2D` (interface), `DEFAULT_SHADING_DPI` (const, own tests), `DrawingContext` (interface), `GeneratorProgress` (interface), `LINE_PATTERN_DASH_ARRAYS` (const), `LineWeightConfig` (interface), `OpeningFilter` (class, own tests), `Polyline2D` (interface), `SymbolRenderer` (class), `boundsValid` (function, own tests), `calculateOptimalDivisions` (function), `deduplicateLines` (function, own tests), `getDefaultFrame` (function), `getDefaultTitleBlock` (function), `getFillingElement` (function), `getOpeningsForHost` (function), `linesCollinear` (function), `parseEntityKey` (function), `point2DEquals` (function), `point2DScale` (function), `projectPointOnLine` (function, own tests), `splitLineAtParams` (function, own tests), `vec3Equals` (function)
 
-**Tier B: de-export values (36)**
+**Tier B: de-export functions and constants (30)**
 
-- `@ifc-lite/drawing-2d`: `DoorSymbolGenerator`, `IFC_TYPE_WEIGHTS`, `LINE_WEIGHT_CONFIG`, `LayerMapper`, `LineStyler`, `LineWeightAssigner`, `OpeningRelationshipBuilder`, `WindowSymbolGenerator`, `aciToCss`, `bandVisibility`, `buildLevelMarkers`, `classifyDepthRange`, `classifySegmentBand`, `ensureCCW`, `ensureCW`, `formatLevel`, `getViewDirectionForPlane`, `isCounterClockwise`, `isDoorOrWindow`, `isFeatureElementType`, `isOpeningElement`, `joinLikeCuts`, `mergeCollinearLines`, `mergeDrawingLines`, `northArrowRotationFromTrueNorth`, `outlineToProjectionLines`, `point2DCross`, `point2DDot`, `point2DLength`, `point2DLerp`, `point2DNormalize`, `reversePolygon`, `signedAxisDepth`, `signedDepth`, `supportsLevelMarkers`, `vec3Lerp`
+- `@ifc-lite/drawing-2d`: `IFC_TYPE_WEIGHTS`, `LINE_WEIGHT_CONFIG`, `aciToCss`, `bandVisibility`, `buildLevelMarkers`, `classifyDepthRange`, `classifySegmentBand`, `ensureCCW`, `ensureCW`, `formatLevel`, `getViewDirectionForPlane`, `isCounterClockwise`, `isDoorOrWindow`, `isFeatureElementType`, `isOpeningElement`, `joinLikeCuts`, `mergeCollinearLines`, `mergeDrawingLines`, `northArrowRotationFromTrueNorth`, `outlineToProjectionLines`, `point2DCross`, `point2DDot`, `point2DLength`, `point2DLerp`, `point2DNormalize`, `reversePolygon`, `signedAxisDepth`, `signedDepth`, `supportsLevelMarkers`, `vec3Lerp`
+
+**Tier B: classes and enums, de-export only after a signature check (6)**
+
+- `@ifc-lite/drawing-2d`: `DoorSymbolGenerator` (class), `LayerMapper` (class), `LineStyler` (class), `LineWeightAssigner` (class), `OpeningRelationshipBuilder` (class), `WindowSymbolGenerator` (class)
 
 ### `@ifc-lite/renderer` 9.0.0
 
@@ -353,11 +393,17 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 - `@ifc-lite/renderer/core`: `aggregateFrameTimings` (function), `createCpuFrameTicker` (function), `decideTimingMode` (function), `requestAdapterWithTimeout` (function, own tests)
 - `@ifc-lite/renderer/gpu-tessellation`: `IDENTITY_3X4` (const, own tests), `MAX_FAST_EXTRUSION_SEGMENTS` (const, alias), `dispatchGpuMeshPlacement` (function, own tests), `packMeshPlacements` (function, own tests)
 
-**Tier B: de-export values (42)**
+**Tier B: de-export functions and constants (39)**
 
-- `@ifc-lite/renderer`: `DEFAULT_CAP_STYLE`, `ENVIRONMENT_UNIFORM_SIZE`, `GpuFrameTimingRecorder`, `HATCH_PATTERN_IDS`, `LINE_OVERLAY_CHANNELS`, `LOD_CELL_FRACTION`, `LOD_MIN_TRIANGLES`, `MAX_QUANT_EXTENT`, `PointPicker`, `QUANT_BYTES_PER_VERTEX`, `computeDurationStats`, `decodePickSample`, `deriveSkyGradient`, `frameTotalMs`, `hasTimestampQueryFeature`, `isNegativeDelta`, `lodCellSizeForBounds`, `nsToMs`, `passDurationsMs`, `pickFitPolicy`, `projectedAabbRadiusPx`, `resolveContributionThresholdPx`, `sumResidentGpuBytes`
-- `@ifc-lite/renderer/core`: `DEFAULT_CAP_STYLE`, `ENVIRONMENT_UNIFORM_SIZE`, `GpuFrameTimingRecorder`, `HATCH_PATTERN_IDS`, `LINE_OVERLAY_CHANNELS`, `LOD_CELL_FRACTION`, `LOD_MIN_TRIANGLES`, `MAX_QUANT_EXTENT`, `PointPicker`, `QUANT_BYTES_PER_VERTEX`, `computeDurationStats`, `decodePickSample`, `deriveSkyGradient`, `frameTotalMs`, `hasTimestampQueryFeature`, `isNegativeDelta`, `lodCellSizeForBounds`, `nsToMs`, `passDurationsMs`, `pickFitPolicy`, `projectedAabbRadiusPx`, `resolveContributionThresholdPx`, `sumResidentGpuBytes`
-- `@ifc-lite/renderer/gpu-tessellation`: `EQUIVALENCE_BBOX_REL_TOL`, `EQUIVALENCE_VOLUME_REL_TOL`, `GPU_VERTEX_BYTES`, `GPU_VERTEX_WORDS`, `MAX_GPU_ARB_HOLES`, `MAX_GPU_POLY_VERTS`, `MAX_MED_ARB_VERTS`, `MAX_PARAM_POLY_VERTS`, `MAX_SMALL_ARB_VERTS`, `MAX_SWEEP_HOLES`, `MAX_SWEEP_POLY_VERTS`, `MAX_TINY_ARB_VERTS`, `ParametricProfileKind`, `classifyGpuEquivalence`, `ifcZUpToViewerYUp`, `isFastAnalyticKind`, `measurePackedGpuMesh`, `parametricExtrusionBudget`, `readbackBatchAsMeshData`
+- `@ifc-lite/renderer`: `DEFAULT_CAP_STYLE`, `ENVIRONMENT_UNIFORM_SIZE`, `HATCH_PATTERN_IDS`, `LINE_OVERLAY_CHANNELS`, `LOD_CELL_FRACTION`, `LOD_MIN_TRIANGLES`, `MAX_QUANT_EXTENT`, `QUANT_BYTES_PER_VERTEX`, `computeDurationStats`, `decodePickSample`, `deriveSkyGradient`, `frameTotalMs`, `hasTimestampQueryFeature`, `isNegativeDelta`, `lodCellSizeForBounds`, `nsToMs`, `passDurationsMs`, `pickFitPolicy`, `projectedAabbRadiusPx`, `resolveContributionThresholdPx`, `sumResidentGpuBytes`
+- `@ifc-lite/renderer/core`: `DEFAULT_CAP_STYLE`, `ENVIRONMENT_UNIFORM_SIZE`, `HATCH_PATTERN_IDS`, `LINE_OVERLAY_CHANNELS`, `LOD_CELL_FRACTION`, `LOD_MIN_TRIANGLES`, `MAX_QUANT_EXTENT`, `QUANT_BYTES_PER_VERTEX`, `computeDurationStats`, `decodePickSample`, `deriveSkyGradient`, `frameTotalMs`, `hasTimestampQueryFeature`, `isNegativeDelta`, `lodCellSizeForBounds`, `nsToMs`, `passDurationsMs`, `pickFitPolicy`, `projectedAabbRadiusPx`, `resolveContributionThresholdPx`, `sumResidentGpuBytes`
+- `@ifc-lite/renderer/gpu-tessellation`: `EQUIVALENCE_BBOX_REL_TOL`, `EQUIVALENCE_VOLUME_REL_TOL`, `GPU_VERTEX_BYTES`, `GPU_VERTEX_WORDS`, `MAX_GPU_ARB_HOLES`, `MAX_GPU_POLY_VERTS`, `MAX_MED_ARB_VERTS`, `MAX_PARAM_POLY_VERTS`, `MAX_SMALL_ARB_VERTS`, `MAX_SWEEP_HOLES`, `MAX_SWEEP_POLY_VERTS`, `MAX_TINY_ARB_VERTS`, `classifyGpuEquivalence`, `ifcZUpToViewerYUp`, `isFastAnalyticKind`, `measurePackedGpuMesh`, `parametricExtrusionBudget`, `readbackBatchAsMeshData`
+
+**Tier B: classes and enums, de-export only after a signature check (3)**
+
+- `@ifc-lite/renderer`: `GpuFrameTimingRecorder` (class), `PointPicker` (class)
+- `@ifc-lite/renderer/core`: `GpuFrameTimingRecorder` (class), `PointPicker` (class)
+- `@ifc-lite/renderer/gpu-tessellation`: `ParametricProfileKind` (enum)
 
 ### `@ifc-lite/create` 6.3.0
 
@@ -365,7 +411,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/create`: `IfcRecurrencePatternParams` (type, alias), `IfcRecurrenceType` (type, alias), `IfcTimePeriodParams` (type, alias), `IfcWorkCalendarParams` (type, alias), `IfcWorkCalendarType` (type, alias), `IfcWorkTimeParams` (type, alias), `TRANSVERSE_MERCATOR_BOUNDS` (const, own tests), `previewTypeLayerImpact` (function, own tests), `wallJoinTargetFromBuild` (function, own tests)
 
-**Tier B: de-export values (30)**
+**Tier B: de-export functions and constants (30)**
 
 - `@ifc-lite/create`: `ALIGNMENT_POSITION_TOLERANCE_M`, `DEFAULT_STOREY_HEIGHT`, `EXPLICIT_BINDING`, `MIN_STOREY_SPACING`, `addRelConnectsPathElementsToStore`, `addStoreyRefusal`, `applyWallJoinToStore`, `checkCoordinateOrder`, `cogoPointResolver`, `collectLeafRepresentationItems`, `copyRefusal`, `describeElevation`, `effectiveLayerSetThickness`, `emitWallAxisRepresentation`, `emitWallBodyProfile`, `existingSpaceFootprintsByStorey`, `hostedFillTypeName`, `isAlignmentRecord`, `landXmlGlobalId`, `mapAlignments`, `offsetRoomFootprint`, `refusalReason`, `retireProductShape`, `stairFlightOutline`, `storeyContents`, `storeyLevelPlanSignature`, `storeySpacingAbove`, `typeHostedFillInStore`, `wallBodyLateralRange`, `wallJoinWallFromParams`
 
@@ -375,9 +421,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/sdk`: `FloorPlanOptions` (interface), `GraphicOverrideOptions` (interface), `MutationRecord` (interface), `SectionCutOptions` (interface), `SheetOptions` (interface)
 
-**Tier B: de-export values (20)**
+**Tier B: de-export functions and constants (3)**
 
-- `@ifc-lite/sdk`: `BroadcastTransport`, `CostNamespace`, `DrawingNamespace`, `EventsNamespace`, `FilesNamespace`, `GeorefNamespace`, `IDSAuthoringDocument`, `IDSAuthoringNamespace`, `IncompleteCameraStateError`, `LensNamespace`, `ListNamespace`, `MissingSectionBoundsError`, `SandboxNamespace`, `ScheduleNamespace`, `SpacesNamespace`, `SpatialNamespace`, `StyleNamespace`, `createEffectiveEntityCheck`, `createHeadlessMutateAdapter`, `dispatchToBackend`
+- `@ifc-lite/sdk`: `createEffectiveEntityCheck`, `createHeadlessMutateAdapter`, `dispatchToBackend`
+
+**Tier B: classes and enums, de-export only after a signature check (17)**
+
+- `@ifc-lite/sdk`: `BroadcastTransport` (class), `CostNamespace` (class), `DrawingNamespace` (class), `EventsNamespace` (class), `FilesNamespace` (class), `GeorefNamespace` (class), `IDSAuthoringDocument` (class), `IDSAuthoringNamespace` (class), `IncompleteCameraStateError` (class), `LensNamespace` (class), `ListNamespace` (class), `MissingSectionBoundsError` (class), `SandboxNamespace` (class), `ScheduleNamespace` (class), `SpacesNamespace` (class), `SpatialNamespace` (class), `StyleNamespace` (class)
 
 ### `@ifc-lite/host-protocol` 2.1.0
 
@@ -385,7 +435,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/host-protocol`: `EventLog` (type), `V1HostRequest` (type, own tests), `V1ViewerMessage` (type, own tests), `V1_OUTBOUND_TYPES` (const, own tests), `V2HostMessage` (type), `V2ViewerMessage` (type), `isHostHello` (function)
 
-**Tier B: de-export values (16)**
+**Tier B: de-export functions and constants (16)**
 
 - `@ifc-lite/host-protocol`: `EVENT_TYPES`, `MAX_REQUEST_ID_LENGTH`, `MAX_RESUME_EVENTS`, `MAX_STREAM_LENGTH`, `PROTOCOL_MAJOR`, `PROTOCOL_MINOR`, `REQUEST_PAYLOAD_CHECKS`, `REQUEST_TYPES`, `V1_VERSION`, `codePointLength`, `isCompatible`, `isExactOrigin`, `isProtocolVersion`, `isRequestId`, `readCapabilities`, `readResume`
 
@@ -395,7 +445,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/clash/contact`: `minDistanceBetweenMeshes` (function, own tests)
 
-**Tier B: de-export values (16)**
+**Tier B: de-export functions and constants (16)**
 
 - `@ifc-lite/clash`: `CLASH_RUN_DOCUMENT_DISPOSITION_VERSION`, `CLASH_RUN_DOCUMENT_SCHEMA_ID`, `CLASH_RUN_DOCUMENT_V2_SCHEMA_ID`, `CLASH_RUN_DOCUMENT_VERSION`, `bareIfcGuid`, `clashRuleSetRevision`, `matchesExclusionRule`, `parseClashReviewKey`, `slotExclusionId`, `slotPairKey`
 - `@ifc-lite/clash/contact`: `buildMeshBvh`, `clusterSharedFaces`, `minDistanceBetweenBvhs`, `narrowPhase`, `queryMeshCross`
@@ -407,11 +457,15 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/geometry`: `SymbolicDataByEntity` (interface), `SymbolicRepIdentifier` (type), `applySpatialPlacement` (function, own tests), `isWasmRuntimeUnrecoverableError` (function, own tests), `pickWorkerCount` (function)
 
-**Tier B: de-export values (11)**
+**Tier B: de-export functions and constants (10)**
 
-- `@ifc-lite/geometry`: `BufferBuilder`, `WASM_RUNTIME_UNRECOVERABLE_EVENT`, `globalInstancingApplies`, `isWasmRuntimeTrap`, `mergeGeometryDiagnostics`, `readGlobalInstancingFlag`
+- `@ifc-lite/geometry`: `WASM_RUNTIME_UNRECOVERABLE_EVENT`, `globalInstancingApplies`, `isWasmRuntimeTrap`, `mergeGeometryDiagnostics`, `readGlobalInstancingFlag`
 - `@ifc-lite/geometry/compact-shell`: `boundsView`, `decodeCompactMesh`, `processBatchBounds`, `retainedDecode`
 - `@ifc-lite/geometry/rtc-rebase`: `rtcRebaseDeltaYup`
+
+**Tier B: classes and enums, de-export only after a signature check (1)**
+
+- `@ifc-lite/geometry`: `BufferBuilder` (class)
 
 ### `@ifc-lite/ifcx` 4.8.1
 
@@ -419,7 +473,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/ifcx`: `BUILDING_ELEMENT_TYPES` (const), `getDescendants` (function, own tests), `walkComposedFrames` (function, own tests)
 
-**Tier B: de-export values (11)**
+**Tier B: de-export functions and constants (11)**
 
 - `@ifc-lite/ifcx`: `PROVENANCE_VERSION`, `applyTombstones`, `buildReachableAttributeIndex`, `collectIncomingEdgeNames`, `findRoots`, `findTraversalRoots`, `findTraversalSeeds`, `getFrameLineage`, `getNodeLineage`, `isQuantityProperty`, `isTombstoned`
 
@@ -429,9 +483,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/parser`: `complexPropertyCuts` (function, own tests), `getAttributeNameAt` (function), `getClassificationCodeForElement` (function, own tests), `getCoordinateSystemDescription` (function, own tests)
 
-**Tier B: de-export values (8)**
+**Tier B: de-export functions and constants (6)**
 
-- `@ifc-lite/parser`: `COMPRESSION_MIN_BYTES`, `DEFAULT_AXIS_DRIFT_TOLERANCE`, `DEFAULT_BLOCK_SIZE`, `DEFAULT_CACHE_BYTES`, `EntityIndexBuilder`, `RelationshipExtractor`, `buildDropCensus`, `extractGeoreferenceCandidates`
+- `@ifc-lite/parser`: `COMPRESSION_MIN_BYTES`, `DEFAULT_AXIS_DRIFT_TOLERANCE`, `DEFAULT_BLOCK_SIZE`, `DEFAULT_CACHE_BYTES`, `buildDropCensus`, `extractGeoreferenceCandidates`
+
+**Tier B: classes and enums, de-export only after a signature check (2)**
+
+- `@ifc-lite/parser`: `EntityIndexBuilder` (class), `RelationshipExtractor` (class)
 
 ### `@ifc-lite/data` 7.2.0
 
@@ -439,7 +497,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/data`: `eagerSchemaTablesEvaluated` (function), `getEpsgCompoundComponents` (function, own tests), `lookupProj4` (function)
 
-**Tier B: de-export values (4)**
+**Tier B: de-export functions and constants (4)**
 
 - `@ifc-lite/data`: `loadEpsgIndexByCode`, `loadEpsgIndex`, `relationshipEdgesFromColumns`, `textDecoderAcceptsSab`
 
@@ -449,25 +507,33 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 - `@ifc-lite/codegen`: `generateAll` (function, own tests), `writeGeneratedFiles` (function)
 
-**Tier B: de-export values (4)**
+**Tier B: de-export functions and constants (4)**
 
 - `@ifc-lite/codegen`: `findCollisions`, `generateFromFile`, `generateFromSchema`, `getAllAttributes`
 
 ### `@ifc-lite/server-client` 6.2.2
 
-**Tier B: de-export values (6)**
+**Tier B: de-export functions and constants (4)**
 
-- `@ifc-lite/server-client`: `SharedShapeTracker`, `StreamShapeStore`, `decodeCrossBatchShapes`, `decodeCrossBatch`, `decodeParquetGeometryShapes`, `isParquetAvailable`
+- `@ifc-lite/server-client`: `decodeCrossBatchShapes`, `decodeCrossBatch`, `decodeParquetGeometryShapes`, `isParquetAvailable`
+
+**Tier B: classes and enums, de-export only after a signature check (2)**
+
+- `@ifc-lite/server-client`: `SharedShapeTracker` (class), `StreamShapeStore` (class)
 
 ### `@ifc-lite/cache` 3.9.0
 
-**Tier B: de-export values (5)**
+**Tier B: de-export functions and constants (4)**
 
-- `@ifc-lite/cache`: `ArrayArena`, `HEAD_TAIL_BYTES`, `INTERIOR_WINDOWS`, `INTERIOR_WINDOW_BYTES`, `extractGLBMapping`
+- `@ifc-lite/cache`: `HEAD_TAIL_BYTES`, `INTERIOR_WINDOWS`, `INTERIOR_WINDOW_BYTES`, `extractGLBMapping`
+
+**Tier B: classes and enums, de-export only after a signature check (1)**
+
+- `@ifc-lite/cache`: `ArrayArena` (class)
 
 ### `@ifc-lite/sandbox` 4.1.0
 
-**Tier B: de-export values (4)**
+**Tier B: de-export functions and constants (4)**
 
 - `@ifc-lite/sandbox`: `isHostGranted`, `marshalValue`
 - `@ifc-lite/sandbox/network`: `isHostGranted`
@@ -475,13 +541,17 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 ### `@ifc-lite/mutations` 4.2.3
 
-**Tier B: de-export values (3)**
+**Tier B: de-export functions and constants (2)**
 
-- `@ifc-lite/mutations`: `MutationGuardError`, `deriveEntityIdentity`, `generateMutationId`
+- `@ifc-lite/mutations`: `deriveEntityIdentity`, `generateMutationId`
+
+**Tier B: classes and enums, de-export only after a signature check (1)**
+
+- `@ifc-lite/mutations`: `MutationGuardError` (class)
 
 ### `@ifc-lite/export` 7.2.0
 
-**Tier B: de-export values (2)**
+**Tier B: de-export functions and constants (2)**
 
 - `@ifc-lite/export`: `csvCellOf`, `stripNodePathPrefix`
 

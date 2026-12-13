@@ -4,53 +4,90 @@
 
 /**
  * The first worksheet of an `.xlsx` as a requirement table. The file is
- * bounded before exceljs reads it: a 1 MB zip can inflate to gigabytes, and
- * one far-right cell (`XFD1`) can make every row 16,384 cells wide.
+ * bounded before exceljs reads it: a 1 MB zip can inflate to gigabytes, one
+ * far-right cell (`XFD1`) can make every row 16,384 cells wide, and one shared
+ * string can fill thousands of cells.
  */
 
 import { sheetTableFromGrid, type SheetTable } from '@ifc-lite/ids-authoring';
 
 /** Bytes the zip may inflate to, summed over its entries. */
 export const MAX_XLSX_INFLATED = 32 * 1024 * 1024;
-const MAX_XLSX_ENTRIES = 1000;
+export const MAX_XLSX_ENTRIES = 1000;
 /** Cells the table may hold, counting the blanks before each row's last cell. */
 export const MAX_XLSX_CELLS = 2_000_000;
+/** Characters of cell text the table may hold: one shared string may fill many cells. */
+export const MAX_XLSX_TEXT = 8 * 1024 * 1024;
+/** Compressed bytes fed to the inflater at a time; deflate gives at most ~1032× that per slice. */
+const INFLATE_SLICE = 4096;
+
+const u16 = (b: Uint8Array, at: number): number => b[at] | (b[at + 1] << 8);
+const u32 = (b: Uint8Array, at: number): number => (u16(b, at) | (u16(b, at + 2) << 16)) >>> 0;
 
 /**
- * Inflate every entry once, counting bytes, and stop past the limit. The zip
- * directory's sizes are not trusted: a forged one would understate a bomb.
+ * The zip's parts, inflated from the central directory (the table JSZip, and so exceljs, reads) with a
+ * running byte budget, re-zipped without compression. exceljs reads only that copy, so it sees nothing
+ * this did not count: no local header or overlapping entry can hide bytes from the budget.
  */
-async function checkInflatedSize(bytes: Uint8Array): Promise<void> {
-  const { Unzip, UnzipInflate } = await import('fflate');
+async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
+  const { Inflate, zipSync } = await import('fflate');
+  const broken = (): Error => new Error('the xlsx file is not a zip it can read');
+  const tooBig = (): Error => new Error(`the xlsx file unpacks to more than ${MAX_XLSX_INFLATED / (1024 * 1024)} MB`);
+  // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes.
+  let eocd = -1;
+  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff); at--) {
+    if (u32(bytes, at) === 0x06054b50) { eocd = at; break; }
+  }
+  if (eocd < 0) throw broken();
+  const count = u16(bytes, eocd + 10);
+  // Zip64 (counts or offsets of all ones) is never needed under the 1 MB import cap.
+  if (count === 0xffff || u32(bytes, eocd + 16) === 0xffffffff) throw broken();
+  if (count > MAX_XLSX_ENTRIES) throw new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
+  const parts: Record<string, Uint8Array> = {};
   let total = 0;
-  let entries = 0;
-  let failure: Error | undefined;
-  const unzip = new Unzip((file) => {
-    if (failure) return;
-    if (++entries > MAX_XLSX_ENTRIES) {
-      failure ??= new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
-      return;
+  let at = u32(bytes, eocd + 16);
+  for (let i = 0; i < count; i++) {
+    if (at + 46 > bytes.length || u32(bytes, at) !== 0x02014b50) throw broken();
+    const flags = u16(bytes, at + 8);
+    const method = u16(bytes, at + 10);
+    const size = u32(bytes, at + 20);
+    const nameLength = u16(bytes, at + 28);
+    const local = u32(bytes, at + 42);
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    at += 46 + nameLength + u16(bytes, at + 30) + u16(bytes, at + 32);
+    // Encrypted, or a method other than stored (0) or deflate (8): not an xlsx exceljs reads.
+    if (flags & 1 || (method !== 0 && method !== 8)) throw broken();
+    if (local + 30 > bytes.length || u32(bytes, local) !== 0x04034b50) throw broken();
+    const from = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
+    if (from + size > bytes.length) throw broken();
+    const data = bytes.subarray(from, from + size);
+    if (method === 0) {
+      total += size;
+      if (total > MAX_XLSX_INFLATED) throw tooBig();
+      parts[name] = data;
+      continue;
     }
-    file.ondata = (error, chunk) => {
-      if (error) failure ??= error;
-      total += chunk?.length ?? 0;
-      if (total > MAX_XLSX_INFLATED) {
-        failure ??= new Error(`the xlsx file unpacks to more than ${MAX_XLSX_INFLATED / (1024 * 1024)} MB`);
-        file.terminate();
-      }
-    };
-    file.start();
-  });
-  unzip.register(UnzipInflate);
-  unzip.push(bytes, true);
-  if (failure) throw failure;
+    const chunks: Uint8Array[] = [];
+    let over = false;
+    const inflate = new Inflate((chunk) => {
+      total += chunk.length;
+      if (total > MAX_XLSX_INFLATED) over = true;
+      else chunks.push(chunk);
+    });
+    for (let p = 0; p < size && !over; p += INFLATE_SLICE) inflate.push(data.subarray(p, p + INFLATE_SLICE), p + INFLATE_SLICE >= size);
+    if (over) throw tooBig();
+    const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    chunks.reduce((n, c) => (out.set(c, n), n + c.length), 0);
+    parts[name] = out;
+  }
+  return zipSync(parts, { level: 0 });
 }
 
 /** A date as an ISO date, or date-time when it has a time; an invalid date is no value. */
 function isoDate(date: Date): string {
   if (!Number.isFinite(date.getTime())) return '';
   const iso = date.toISOString();
-  return iso.endsWith('T00:00:00.000Z') ? iso.slice(0, 10) : iso.replace(/\.000Z$/, 'Z');
+  return iso.endsWith('T00:00:00.000Z') ? iso.slice(0, iso.indexOf('T')) : iso.replace(/\.000Z$/, 'Z');
 }
 
 /**
@@ -77,27 +114,30 @@ interface CellLike { value: unknown; isMerged?: boolean; master?: { value: unkno
 
 /** The first worksheet as text cells, dates as ISO dates. exceljs loads only when a sheet is opened. */
 export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = import('exceljs')): Promise<SheetTable> {
-  await checkInflatedSize(new Uint8Array(bytes));
+  const bounded = await boundedXlsx(new Uint8Array(bytes));
   const ExcelJS = (await exceljs).default;
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(bytes);
+  await wb.xlsx.load(bounded.buffer.slice(bounded.byteOffset, bounded.byteOffset + bounded.byteLength) as ArrayBuffer);
   const ws = wb.worksheets[0];
   if (!ws) throw new Error('the workbook has no worksheet');
   const grid: string[][] = [];
   const numbers: number[] = [];
   let cells = 0;
+  let text = 0;
   ws.eachRow({ includeEmpty: false }, (row) => {
     // Only cells that exist (`getCell` would create every empty one), and a row only as wide as its last cell.
     const found: [number, string][] = [];
     row.eachCell({ includeEmpty: false }, (cell: CellLike, c) => {
-      const text = cellValueText(cell.isMerged && cell.master ? cell.master.value : cell.value);
-      if (text !== '') found.push([c, text]);
+      const value = cellValueText(cell.isMerged && cell.master ? cell.master.value : cell.value);
+      if (value !== '') found.push([c, value]);
+      text += value.length;
     });
+    if (text > MAX_XLSX_TEXT) throw new Error(`the worksheet holds more than ${MAX_XLSX_TEXT / (1024 * 1024)} M characters of text (row ${row.number})`);
     const width = found.reduce((w, [c]) => Math.max(w, c), 0);
     cells += width;
     if (cells > MAX_XLSX_CELLS) throw new Error(`the worksheet holds more than ${MAX_XLSX_CELLS.toLocaleString('en')} cells (row ${row.number})`);
     const texts = new Array<string>(width).fill('');
-    for (const [c, text] of found) texts[c - 1] = text;
+    for (const [c, value] of found) texts[c - 1] = value;
     grid.push(texts);
     numbers.push(row.number);
   });

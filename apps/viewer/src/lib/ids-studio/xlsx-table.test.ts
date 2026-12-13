@@ -7,7 +7,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
-import { zipSync } from 'fflate';
+import { Zip, ZipDeflate, zipSync } from 'fflate';
 import { importStudioFile } from './import';
 import { cellValueText, xlsxTable } from './xlsx-table';
 
@@ -23,6 +23,53 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     await assert.rejects(xlsxTable(bomb.slice().buffer, 'bomb'), /unpacks to more than 32 MB/);
     const opened = await importStudioFile(new File([bomb.slice()], 'bomb.xlsx'));
     assert.equal(opened.ok, false);
+  });
+
+  it('counts what the central directory names, so a zeroed local header hides nothing', async () => {
+    const zip = zipSync({ '[Content_Types].xml': new Uint8Array(1), 'xl/worksheets/sheet1.xml': new Uint8Array(40 * 1024 * 1024) });
+    // The second local header: zero its compressed and uncompressed sizes, as a forged file would.
+    let lfh = -1;
+    for (let at = 4, seen = 0; at < zip.length - 4; at++) {
+      if (zip[at] === 0x50 && zip[at + 1] === 0x4b && zip[at + 2] === 3 && zip[at + 3] === 4 && ++seen === 1) { lfh = at; break; }
+    }
+    assert.ok(lfh > 0);
+    zip.fill(0, lfh + 18, lfh + 26);
+    zip[lfh + 6] &= ~8;
+    await assert.rejects(xlsxTable(zip.slice().buffer, 'forged'), /unpacks to more than 32 MB/);
+  });
+
+  it('stops inflating at the limit instead of inflating the whole part first', async () => {
+    // 200 MB of zeros, deflated a megabyte at a time so building it allocates little.
+    const out: Uint8Array[] = [];
+    const zip = new Zip((error, chunk) => { if (error) throw error; out.push(chunk); });
+    const part = new ZipDeflate('xl/worksheets/sheet1.xml');
+    zip.add(part);
+    const mb = new Uint8Array(1024 * 1024);
+    for (let i = 0; i < 200; i++) part.push(mb);
+    part.push(new Uint8Array(0), true);
+    zip.end();
+    const bomb = new Uint8Array(out.reduce((n, c) => n + c.length, 0));
+    out.reduce((n, c) => (bomb.set(c, n), n + c.length), 0);
+    const before = process.memoryUsage().rss;
+    await assert.rejects(xlsxTable(bomb.buffer, 'bomb'), /unpacks to more than 32 MB/);
+    const grown = process.memoryUsage().rss - before;
+    assert.ok(grown < 120 * 1024 * 1024, `grew ${Math.round(grown / 1048576)} MB`);
+  });
+
+  it('refuses more than 1000 parts', async () => {
+    const parts = Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [`p${i}.xml`, new Uint8Array(1)]));
+    await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'parts'), /more than 1000 parts/);
+  });
+
+  it('refuses a worksheet whose shared strings fill it past the text limit', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Requirements');
+    ws.addRow(['Entity', 'Attribute', 'Value']);
+    const long = 'x'.repeat(500 * 1024);
+    for (let i = 0; i < 20; i++) ws.addRow(['IfcWall', 'Description', long]);
+    const bytes = await bytesOf(wb);
+    assert.ok(bytes.byteLength < 64 * 1024);
+    await assert.rejects(xlsxTable(bytes, 'strings'), /more than 8 M characters/);
   });
 
   it('keeps a row only as wide as its last cell, and refuses a sheet past the cell limit', async () => {
@@ -56,6 +103,8 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.equal(cellValueText({ sharedFormula: 'B2', result: 'EI60' }), 'EI60');
     assert.equal(cellValueText({ text: { richText: [{ text: 'a' }, { text: 'b' }] }, hyperlink: 'https://x' }), 'ab');
     assert.equal(cellValueText(null), '');
+    // A year past 9999 takes more than ten characters.
+    assert.equal(cellValueText(new Date(Date.UTC(10000, 0, 1))), '+010000-01-01');
   });
 
   it('scores CSV delimiters by the header they find, so a legend comma cannot decide it', async () => {
@@ -63,6 +112,14 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.ok(opened.ok, JSON.stringify(opened));
     if (!opened.ok) return;
     assert.deepEqual(opened.doc.ids.specifications[0].requirements.map((r) => r.facet.type), ['property']);
+  });
+
+  it('breaks a delimiter tie by the higher header row, before list order', async () => {
+    // `,` finds a two-column header on line 2 and `;` one on line 1: `;`, listed later, wins.
+    const opened = await importStudioFile(new File(['Entity;Property\nIfcWall;Pset_X.A,Entity,Property\n'], 'tie.csv'));
+    assert.ok(opened.ok, JSON.stringify(opened));
+    if (!opened.ok) return;
+    assert.deepEqual(opened.doc.ids.specifications.map((s) => s.requirements.map((r) => r.facet.type)), [['property']]);
   });
 
   it('refuses a csv or xlsx over 1 MB before reading it', async () => {

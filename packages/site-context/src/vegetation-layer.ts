@@ -42,10 +42,14 @@ export interface VegetationLayerInput {
 /** Consecutive vertices closer than this (metres) count as one. */
 const SAME_POINT = 1e-6;
 
-/** The feature's lines without repeated consecutive vertices; a line left with one point is dropped. */
+/**
+ * The feature's lines without repeated consecutive vertices; a line left with one point is dropped. A
+ * feature with a non-finite coordinate (JSON.parse reads `1e400` as Infinity) has no usable lines.
+ */
 function lines(f: Feature): number[][][] {
   const g = f.geometry;
   const raw = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
+  if (raw.some((path) => path.some((p) => !Number.isFinite(p[0]) || !Number.isFinite(p[1])))) return [];
   return raw
     .map((path) => path.reduce<number[][]>((kept, p) => {
       const q = kept[kept.length - 1];
@@ -57,29 +61,57 @@ function lines(f: Feature): number[][][] {
 
 const inBox = (b: BBox, x: number, y: number) => x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
 
+/** The parameter range [t0, t1] of segment p→q inside `bbox` padded by `pad` (Liang–Barsky), or null. */
+function clipSegment(px: number, py: number, qx: number, qy: number, b: BBox, pad: number): [number, number] | null {
+  const dx = qx - px;
+  const dy = qy - py;
+  let t0 = 0;
+  let t1 = 1;
+  for (const [p, q] of [[-dx, px - b.minX + pad], [dx, b.maxX + pad - px], [-dy, py - b.minY + pad], [dy, b.maxY + pad - py]]) {
+    if (p === 0) {
+      if (q < 0) return null;
+      continue;
+    }
+    const r = q / p;
+    if (p < 0) t0 = Math.max(t0, r);
+    else t1 = Math.min(t1, r);
+    if (t0 > t1) return null;
+  }
+  return [t0, t1];
+}
+
 /**
- * The polyline densified to at most `DENSIFY_STEP` apart, as runs of
- * consecutive points. A segment whose box (padded by `pad`) misses `bbox` is
- * not densified and ends the run, so a long hedge costs only its part near
- * the site. Expects a line from `lines()`, with no repeated vertices.
+ * The polyline's part inside `bbox` padded by `pad`, densified to at most
+ * `DENSIFY_STEP` apart, as runs of consecutive points. Each segment is clipped
+ * to the padded box first, so the work is bounded by the site, however long
+ * a segment is; leaving the box ends a run. Expects a line from `lines()`,
+ * with finite and no repeated vertices.
  */
 function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
   const runs: Pt[][] = [];
   let run: Pt[] = [];
+  const flush = () => {
+    if (run.length > 1) runs.push(run);
+    run = [];
+  };
   for (let i = 0; i + 1 < line.length; i++) {
     const [px, py] = line[i];
     const [qx, qy] = line[i + 1];
-    const near = Math.max(px, qx) >= bbox.minX - pad && Math.min(px, qx) <= bbox.maxX + pad &&
-      Math.max(py, qy) >= bbox.minY - pad && Math.min(py, qy) <= bbox.maxY + pad;
-    if (!near) {
-      if (run.length > 0) runs.push(run);
-      run = [];
+    const t = clipSegment(px, py, qx, qy, bbox, pad);
+    if (!t) {
+      flush();
       continue;
     }
-    const n = Math.max(1, Math.ceil(Math.hypot(qx - px, qy - py) / DENSIFY_STEP - 1e-9));
-    for (let k = run.length > 0 ? 1 : 0; k <= n; k++) run.push([px + ((qx - px) * k) / n, py + ((qy - py) * k) / n]);
+    const at = (s: number): Pt => [px + (qx - px) * s, py + (qy - py) * s];
+    if (t[0] > 0 || run.length === 0) {
+      flush();
+      run.push(at(t[0]));
+    }
+    const n = Math.max(1, Math.ceil((Math.hypot(qx - px, qy - py) * (t[1] - t[0])) / DENSIFY_STEP - 1e-9));
+    for (let k = 1; k <= n; k++) run.push(at(t[0] + ((t[1] - t[0]) * k) / n));
+    if (t[1] < 1) flush();
   }
-  if (run.length > 0) runs.push(run);
+  flush();
   return runs;
 }
 
@@ -90,7 +122,7 @@ const MIN_JOIN_ANGLE = 1e-3;
  * A ribbon along open polylines: one quad per densified segment, offset by
  * that segment's own normal, and a two-triangle fan on the outside of each
  * bend between two drawn quads, out to half the width along the bisector
- * (at a hairpin, straight ahead), when that tip is inside `bbox` and draped. The inside of a bend overlaps a little,
+ * (at a hairpin, straight ahead), when that tip is inside `bbox`. The inside of a bend overlaps a little,
  * but the width never changes and no triangle folds over, however sharp the
  * turn or short the segment. A segment with an edge point outside `bbox` is
  * skipped; one over missing terrain is counted as undraped. Without a grid
@@ -132,11 +164,13 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
       const len = Math.hypot(bx, by);
       const [px, py] = pts[i];
       const tip: Pt = [px + (bx / len) * half, py + (by / len) * half];
-      const zt = inBox(bbox, tip[0], tip[1]) ? sampleTerrain(grid, tip[0], tip[1]) : NaN;
-      if (!Number.isFinite(zt)) continue;
-      // The bend point is the middle of the quad's start edge, so it takes that edge's height.
-      const apex = push(pts[i], (heights[0] + heights[1]) / 2);
-      const mid = push(tip, zt);
+      if (!inBox(bbox, tip[0], tip[1])) continue;
+      // The bend point is the middle of the quad's start edge, so it takes that edge's height; a tip over
+      // missing terrain takes the bend's, half a width away, rather than leave a notch.
+      const z = (heights[0] + heights[1]) / 2;
+      const zt = sampleTerrain(grid, tip[0], tip[1]);
+      const apex = push(pts[i], z);
+      const mid = push(tip, Number.isFinite(zt) ? zt : z);
       // A left turn (cross >= 0, also a hairpin) opens on the right side, a right turn on the left.
       const [from, to] = cross >= 0 ? [last.base + 3, base + 1] : [base, last.base + 2];
       idx.push(apex, from, mid, apex, mid, to);
@@ -202,8 +236,11 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
       unsupported++;
       continue;
     }
+    // The line's centre, kept inside the site: only the part inside is drawn, and float32 positions
+    // relative to a centre far outside would lose their precision.
     const [cx, cy] = lineCentre(paths);
-    const origin: [number, number, number] = [Math.round(cx), Math.round(cy), h0];
+    const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, v)));
+    const origin: [number, number, number] = [clamp(cx, bbox.minX, bbox.maxX), clamp(cy, bbox.minY, bbox.maxY), h0];
     const ribbon = buildLineRibbon(paths, grid, bbox, origin);
     // A line with no ribbon segment inside the site has nothing to show.
     if (ribbon.segments === 0) continue;

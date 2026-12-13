@@ -84,6 +84,8 @@ describe('vegetation layer', () => {
       }
       // Every triangle is counter-clockwise from above with real area: no fold, no zero-width sliver.
       const ix = f.mesh!.indices;
+      // Every shape draws something, so the winding check below cannot pass on an empty mesh.
+      expect(ix.length).toBeGreaterThan(0);
       for (let i = 0; i < ix.length; i += 3) {
         const [a, b, c] = [pts[ix[i]], pts[ix[i + 1]], pts[ix[i + 2]]];
         expect(cross(a, b, c)).toBeGreaterThan(1e-6);
@@ -127,6 +129,33 @@ describe('vegetation layer', () => {
     const offSite = { ...stubGeodata({ features: features.slice(0, 2) }), elevationGrid: geodata.elevationGrid };
     const empty = await buildSiteContext({ centre: CENTRE, radius: RADIUS, layers: ['vegetation'], resolution: 0.5, geodata: offSite });
     expect(empty.layers[0].issues.map((i) => i.code)).not.toContain('vegetation-not-draped');
+  });
+
+  it('draws a bend join whose tip lies over missing terrain, at the bend height', async () => {
+    const { x, y } = CENTRE;
+    // Bend off the 0.5 m grid so one missing node, (x + 1, y - 0.5), touches only the join tip's cell.
+    const p = [x + 0.2, y + 0.2];
+    const tip = [p[0] + 0.5 * Math.SQRT1_2, p[1] - 0.5 * Math.SQRT1_2];
+    const { layer } = await vegetation({
+      noData: (nx, ny) => Math.hypot(nx - (x + 1), ny - (y - 0.5)) < 0.1,
+      features: [hedge(26, [[x - 10, p[1]], p, [p[0], y + 10]], 20)],
+    });
+    expect(layer.issues.map((i) => i.code)).not.toContain('vegetation-undraped-segments');
+    expect(worldOf(layer.features[0]).some((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3)).toBe(true);
+  });
+
+  it('clips a huge segment to the site and leaves out a feature with a non-finite coordinate', async () => {
+    const { x, y } = CENTRE;
+    const started = Date.now();
+    const { layer } = await vegetation({
+      features: [hedge(24, [[x - 10, y], [x + 1e12, y]], 1e12), hedge(25, [[x - 10, y + 5], [x, y + 5], [x, Infinity]], 20)],
+    });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(layer.features.map((f) => f.id)).toEqual(['vegetation:24']);
+    const xs = worldOf(layer.features[0]).map((p) => p[0]);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(x + RADIUS);
+    expect(Math.min(...xs)).toBeLessThanOrEqual(x - 9.5);
+    expect(layer.issues.find((i) => i.code === 'vegetation-unsupported-geometry')?.count).toBe(1);
   });
 
   it('counts a line of identical vertices as unusable instead of dropping it silently', async () => {

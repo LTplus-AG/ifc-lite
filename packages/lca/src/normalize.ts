@@ -29,9 +29,9 @@ export function tokens(text: string): string[] {
     .filter((t) => t.length >= 3 && !/^\d+$/.test(t));
 }
 
-/** Digit runs in a name (`EPS 200`). Not scored; they break word ties. */
+/** Distinct digit runs in a name (`EPS 200`). Not scored; they break word ties. */
 export function numbers(text: string): string[] {
-  return text.match(/\d+/g) ?? [];
+  return [...new Set(text.match(/\d+/g))];
 }
 
 /**

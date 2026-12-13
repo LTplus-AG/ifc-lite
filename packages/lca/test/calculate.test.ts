@@ -98,9 +98,9 @@ describe('calculate', () => {
   });
 
   it('labels a material group by its key, whatever spelling came first (#13361 review)', () => {
-    const blank = (materialName: string | null, elementId: number): MaterialQuantity => ({ elementId, materialName, quantities: { m3: 1 } });
-    expect(calculate([blank('  ', 1), blank(null, 2)], ds, new Map()).byMaterial[0].materialName).toBeNull();
-    expect(calculate([blank(' Beton ', 1)], ds, new Map()).byMaterial[0].materialName).toBe('Beton');
+    const share = (materialName: string | null, elementId: number): MaterialQuantity => ({ elementId, materialName, quantities: { m3: 1 } });
+    expect(calculate([share('  ', 1), share(null, 2)], ds, new Map()).byMaterial[0].materialName).toBeNull();
+    expect(calculate([share(' Beton ', 1)], ds, new Map()).byMaterial[0].materialName).toBe('Beton');
   });
 
   it('orders materials by GWP, largest first', () => {

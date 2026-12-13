@@ -61,6 +61,7 @@ export interface LcaRow {
 }
 
 export interface MaterialTotal {
+  /** The trimmed material key (see `materialKey`), null for unnamed shares. */
   materialName: string | null;
   code: string | null;
   elementIds: number[];

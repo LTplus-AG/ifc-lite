@@ -367,6 +367,7 @@ describe('sheet layout', () => {
     });
     expect(out.notes).toEqual([
       { ref: 'row 2', message: 'left out: "maybe" is not a boolean' },
+      { ref: 'row 3', message: '"-", "n/a" read as no value' },
       { ref: 'row 8', message: 'a material names no property; the property columns are ignored' },
       { ref: 'row 9', message: 'a property needs a property set and a name; left out' },
     ]);
@@ -378,6 +379,20 @@ describe('sheet layout', () => {
       'material',
     ]);
     expect(facets[0]).toMatchObject({ value: { type: 'enumeration', values: ['EI30', 'EI60'] } });
+    // `NA` may be a code, so it stays a value; material rows that differ only in the ignored columns merge.
+    const codes = ok({
+      headers: ['Entity', 'Facet', 'Property', 'System', 'Value'],
+      rows: [
+        ['IfcWall', 'classification', '', 'Uniclass', 'NA'],
+        ['IfcWall', 'material', 'Concrete', '', 'C30'],
+        ['IfcWall', 'material', 'concrete', '', 'C30'],
+      ],
+    });
+    expect(reqs(codes).map((r) => r.facet)).toMatchObject([
+      { type: 'classification', value: { type: 'simpleValue', value: 'NA' } },
+      { type: 'material', value: { type: 'simpleValue', value: 'C30' } },
+    ]);
+    expect(codes.notes).toEqual([{ ref: 'row 3', message: 'a material names no property; the property columns are ignored' }]);
   });
 
   it('lists numbers listed in one cell, and reads a decimal comma for a numeric type', () => {

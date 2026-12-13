@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { getAttributeXsdTypes } from '@ifc-lite/data';
 import { effectiveCreatedRecord, effectiveSourceRecord } from '@ifc-lite/export/step-records';
 import { iterateEffectiveEntityIds, type StoreEditor } from '@ifc-lite/mutations';
-import { EntityExtractor, namedMetadataValue, positionalMetadataValue, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, getAttributeNamesForSchema, namedMetadataValue, positionalMetadataValue, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 
 export interface StyleEntity {
   type: string;
@@ -38,9 +39,18 @@ function isOverlayScanError(error: unknown): boolean {
 
 const UNREADABLE_SOURCE_RECORD_PREFIX = "the record's argument list does not scan";
 
-// Mirrors serializeNamedAttribute's REAL-slot check: empty clears to '$',
-// finite numbers write REAL, and anything else is rejected by the writer.
-function isRejectedTransparencyEdit(value: string): boolean {
+// Mirrors serializeNamedAttribute's REAL-slot check: only applies when the
+// effective type declares a REAL-typed Transparency attribute in this schema.
+function isRejectedTransparencyEdit(
+  type: string | undefined,
+  value: string,
+  version: 'IFC2X3' | 'IFC4' | 'IFC4X3',
+  snapshot: ReturnType<typeof createSchemaEntityNameSnapshot>,
+): boolean {
+  if (!type) return false;
+  if (getAttributeNamesForSchema(type, version, snapshot).indexOf('Transparency') < 0) return false;
+  const xsd = getAttributeXsdTypes(version, type, 'Transparency');
+  if (!xsd?.includes('xs:double') || xsd.includes('xs:integer')) return false;
   const trimmed = value.trim();
   return trimmed !== '' && !Number.isFinite(Number(trimmed));
 }
@@ -87,7 +97,8 @@ export function createStyleEntityReader(
         try {
           record = effectiveCreatedRecord(view, id, version);
         } catch (error) {
-          const rejectedTransparency = transparency !== undefined && isRejectedTransparencyEdit(transparency.value);
+          const rejectedTransparency = transparency !== undefined
+            && isRejectedTransparencyEdit(type, transparency.value, version, snapshot);
           if (rendering || rejectedTransparency || !isOverlayScanError(error)) throw error;
           // swallow-ok: authored reads and non-rendering records whose authored args fail to scan resolve via metadata when Transparency is writer-valid
           record = null;

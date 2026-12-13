@@ -145,3 +145,38 @@ it('#13360 code review round 9 finding 3 refuses edited unreadable source record
   expect(authored(29)?.attributes[1]).toBe(0);
   expect(exported(29)?.attributes[1]).toBe(0);
 });
+
+it('#13360 code review round 9 finding 4 only refuses non-numeric Transparency when effective type has a REAL Transparency slot', async () => {
+  const ifc2x3 = await fixture('IFC2X3');
+  const read2x3 = createStyleEntityReader(ifc2x3.store, ifc2x3.editor);
+
+  // IFC2X3 IfcSurfaceStyleShading has no Transparency attribute, so the writer skips the edit.
+  const shading2x3 = ifc2x3.editor.addEntity('IfcSurfaceStyleShading', ['#30', '.0.']).expressId;
+  ifc2x3.editor.setAttribute(shading2x3, 'Transparency', 'n/a');
+  expect(read2x3(shading2x3)?.attributes[0]).toBe('#30');
+
+  // Retyping IFC2X3 IfcSurfaceStyleShading -> IfcSurfaceStyleRendering introduces a REAL Transparency slot.
+  const toRendering = ifc2x3.editor.addEntity('IfcSurfaceStyleShading', ['.0.']).expressId;
+  ifc2x3.editor.setEntityType(toRendering, 'IfcSurfaceStyleRendering');
+  ifc2x3.editor.setAttribute(toRendering, 'Transparency', 'n/a');
+  expect(() => read2x3(toRendering)).toThrow(/invalid STEP argument list/);
+
+  // Retyping IFC2X3 IfcSurfaceStyleRendering -> IfcSurfaceStyleShading drops the Transparency slot.
+  const toShading = ifc2x3.editor.addEntity('IfcSurfaceStyleRendering', ['.0.', 0.5, null, null, null, null, null, null, '.FLAT.']).expressId;
+  ifc2x3.editor.setEntityType(toShading, 'IfcSurfaceStyleShading');
+  ifc2x3.editor.setAttribute(toShading, 'Transparency', 'n/a');
+  expect(read2x3(toShading)?.attributes[0]).toBe('.0.');
+
+  const ifc4 = await fixture('IFC4');
+  const read4 = createStyleEntityReader(ifc4.store, ifc4.editor);
+
+  // IfcStyledItem has no Transparency attribute in IFC4.
+  const styledItem = ifc4.editor.addEntity('IfcStyledItem', ['#10', ['#27'], '.0.']).expressId;
+  ifc4.editor.setAttribute(styledItem, 'Transparency', 'n/a');
+  expect(read4(styledItem)?.attributes[0]).toBe('#10');
+
+  // IFC4 IfcSurfaceStyleShading DOES have a REAL Transparency slot and must still refuse.
+  const shading4 = ifc4.editor.addEntity('IfcSurfaceStyleShading', ['#30', 0.7, '.0.']).expressId;
+  ifc4.editor.setAttribute(shading4, 'Transparency', 'n/a');
+  expect(() => read4(shading4)).toThrow(/invalid STEP argument list/);
+});

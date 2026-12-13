@@ -2647,6 +2647,80 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
         }
     });
 
+    // #13363 code review round 12 finding 3: cache occurrence complex group validity per setId per store and revision.
+    it('#13363 code review round 12 finding 3 caches occurrence complex group validity per set and revision', async () => {
+        const store = await parse(`#13=IFCWALL('w13',$,'Wall13',$,$,$,$,$,$);
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10,#13),#11);
+#20=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#22,#60));
+#21=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10,#13),#20);
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);`);
+
+        const sourceDecode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+            expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+            expect(extractMaterialVolumes(store, 13)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+            expect(sourceDecode.mock.calls.filter(([ref]) => ref.expressId === 60)).toHaveLength(1);
+            expect(sourceDecode.mock.calls.filter(([ref]) => ref.expressId === 62)).toHaveLength(1);
+        } finally {
+            sourceDecode.mockRestore();
+        }
+
+        const view = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+        const posSpy = vi.spyOn(view, 'getPositionalMutationsForEntity');
+        try {
+            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+            expect(posSpy.mock.calls.filter(([id]) => id === 60 || id === 62)).toHaveLength(0);
+        } finally {
+            posSpy.mockRestore();
+        }
+        view.setPositionalAttribute(60, 2, ['#999']);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+        view.setPositionalAttribute(60, 2, ['#62']);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+
+        for (const invalidStore of [
+            corruptEntity(store, 60),
+            corruptEntity(store, 62),
+            await parse(`#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#20=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#22,#60));
+#21=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#20);
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY($,$,(#62),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);`),
+        ]) {
+            const invalidDecode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+            try {
+                expect(extractMaterialVolumes(invalidStore, 10)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+                expect(extractMaterialVolumes(invalidStore, 10)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+                expect(invalidDecode.mock.calls.filter(([ref]) => ref.expressId === 60).length).toBeLessThanOrEqual(1);
+            } finally {
+                invalidDecode.mockRestore();
+            }
+        }
+
+        const bigRefs = Array(2_500).fill('#62').join(',');
+        const budgetStore = await parse(`#13=IFCWALL('w13',$,'Wall13',$,$,$,$,$,$);
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10,#13),#11);
+#20=IFCELEMENTQUANTITY('g1',$,'Qto_A',$,$,(#22,#60));
+#21=IFCELEMENTQUANTITY('g2',$,'Qto_B',$,$,(#23,#61));
+#24=IFCRELDEFINESBYPROPERTIES('r1',$,$,$,(#10),#20);
+#25=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10,#13),#21);
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#23=IFCQUANTITYVOLUME('GrossVolume',$,#4,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${bigRefs}),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${bigRefs}),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);`);
+        for (const currentView of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(budgetStore, 10, currentView)).toMatchObject({ elementVolume: 8, complete: false });
+            expect(extractMaterialVolumes(budgetStore, 13, currentView)).toMatchObject({ elementVolume: 8, complete: true });
+            expect(extractMaterialVolumes(budgetStore, 10, currentView)).toMatchObject({ elementVolume: 8, complete: false });
+        }
+    });
+
     // #13363 code review round 10 finding 2: use point type-mutation lookup when available instead of copying the map.
     it('#13363 code review round 10 finding 2 uses point type mutation lookup when available', async () => {
         const store = corruptEntity(await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);

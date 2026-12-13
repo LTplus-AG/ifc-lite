@@ -42,6 +42,7 @@ export interface QuantityReadContext {
     sourceReadable?: Map<number, boolean>;
     onMissingMember?: (id?: number, reason?: string) => void;
     onIncompleteSet?: (source: ComplexSource, reason?: string) => void;
+    onComplexInvalid?: () => void;
 }
 
 export function sourceQuantityRead(onMissingMember?: (id?: number) => void): QuantityReadContext {
@@ -182,7 +183,7 @@ export function collectQuantitiesFromRefs(
                 context?.sourceGroups?.set(qtyRef, group);
             }
             if (group) visitComplex(group);
-            else context?.onMissingMember?.(qtyRef);
+            else { context?.onComplexInvalid?.(); context?.onMissingMember?.(qtyRef); }
             continue;
         }
         const qtyEntity = readEntity ? readEntity(qtyRef) : qtyEntityRef ? extractor.extractEntity(qtyEntityRef) : null;
@@ -376,6 +377,7 @@ export function readQuantitySetRecord(
     const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
         const [name, , refs] = group.attributes || [];
         if (typeof name !== 'string' || !Array.isArray(refs) || refs.length === 0) {
+            members?.onComplexInvalid?.();
             members?.onMissingMember?.();
             return;
         }

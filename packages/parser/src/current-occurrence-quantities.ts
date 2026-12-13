@@ -10,12 +10,32 @@ import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView }
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
     MAX_QUANTITY_REFERENCES, sourceQuantityRead,
-    missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader, type ComplexSource, type ComplexVisitor, type CollectedQuantitySet,
+    missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader, type QuantityReadContext, type GroupReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
 import { nativeChildRefs } from './current-type-quantities.js';
 import { applyQuantityEdit, createQuantityJournalIndex, deletedQuantitySets, type QuantityJournalView } from './quantity-journal-match.js';
+
+interface ComplexSetValidity { valid: boolean; childRefs: number }
+interface ComplexValidityCache {
+    revision: number | undefined;
+    source: IfcDataStore['source'];
+    sets: Map<number, ComplexSetValidity>;
+}
+const complexValidityCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView | IfcDataStore, ComplexValidityCache>>();
+
+function complexValidityCache(store: IfcDataStore, view?: MetadataReadView): ComplexValidityCache {
+    let byView = complexValidityCaches.get(store);
+    if (!byView) { byView = new WeakMap(); complexValidityCaches.set(store, byView); }
+    const key = view ?? store;
+    const revision = view?.getMutationRevision();
+    const cached = byView.get(key);
+    if (cached && cached.revision === revision && cached.source === store.source) return cached;
+    const fresh: ComplexValidityCache = { revision, source: store.source, sets: new Map() };
+    if (!view || revision !== undefined) byView.set(key, fresh);
+    return fresh;
+}
 
 const MAX_SETS = 256;
 const MAX_UNIT_READS = 512;
@@ -167,6 +187,7 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
     const allowChildTokens = (groupId: number) => hasViewAttributeValue(view, groupId, 2, 'HasQuantities');
     return {
         readEntity, resolveUnit, allowChildTokens,
+        totalMembers: () => members,
         startSet: () => { members = 0; },
         memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => {
             // Quantities is mandatory. Preserve the flat reader's distinction between null and [].
@@ -193,14 +214,16 @@ export function readOccurrenceQuantities(
     const onMissingMember = (id?: number) => {
         if (id === undefined || !view?.isDeleted(id)) refuseSet?.();
     };
-    const context = native
-        ? { childRefs: native.childRefs, onMissingMember }
-        : sourceQuantityRead(onMissingMember);
+    const checkOnly = !onComplex && checkComplex;
+    const validityCache = checkOnly ? complexValidityCache(store, view) : undefined;
+    const sourceContext = !native ? sourceQuantityRead(onMissingMember) : undefined;
+    const context = native ? { childRefs: native.childRefs, onMissingMember } : sourceContext!;
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;
     });
     const result: CollectedQuantitySet[] = [];
+    let complexChildRefs = 0;
     for (const id of new Set(qsetIds)) {
         const record = readSet(id);
         if (!record) {
@@ -211,20 +234,85 @@ export function readOccurrenceQuantities(
         const name = record.attributes[2];
         const removed = typeof name === 'string' && deleted?.has(name);
         if (removed && !unitSources?.has(name)) continue;
-        const complexReader = !removed && (onComplex || checkComplex)
-            ? ((_source: ComplexSource, publish: (visit?: ComplexVisitor) => void) => publish(onComplex))
-            : undefined;
         const attributes = [...record.attributes];
         const reader = removed ? sources : native;
         try {
             if (removed) reader?.startSet();
             if (reader) attributes[5] = reader.memberRefs(attributes[5], removed ? undefined : refuseSet);
+            const cached = !removed && validityCache ? validityCache.sets.get(id) : undefined;
+            if (!removed && validityCache && !cached) {
+                let setValid = true;
+                let setChildRefs = 0;
+                let setRemaining = MAX_QUANTITY_REFERENCES;
+                const baseSource = sourceContext ? {
+                    ...sourceQuantityRead(onMissingMember),
+                    sourceGroups: sourceContext.sourceGroups,
+                    sourceReadable: sourceContext.sourceReadable,
+                } : undefined;
+                const setContext: QuantityReadContext = {
+                    onMissingMember,
+                    onComplexInvalid: () => { setValid = false; },
+                    ...(baseSource ? { sourceGroups: baseSource.sourceGroups, sourceReadable: baseSource.sourceReadable } : {}),
+                    childRefs: (refs, groupId) => {
+                        setChildRefs += refs.length;
+                        if (!native) return baseSource!.childRefs(refs, groupId);
+                        setRemaining -= refs.length;
+                        if (setRemaining < 0) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
+                        return nativeChildRefs(store, view!, refs, MAX_QUANTITY_REFERENCES,
+                            groupId !== undefined && native.allowChildTokens(groupId));
+                    },
+                };
+                const validateGroup: GroupReader = (_source, publish) => {
+                    if (!setValid) return;
+                    try {
+                        publish(undefined);
+                    } catch (error) {
+                        if (!(error instanceof OccurrenceQuantityReadError
+                            || error instanceof CurrentQuantityRefusal
+                            || error instanceof MissingQuantityChild)) throw error;
+                        setValid = false;
+                    }
+                };
+                const set = readQuantitySetRecord(store, extractor, { ...record, attributes },
+                    reader?.readEntity, reader?.resolveUnit, validateGroup, setContext);
+                const entry: ComplexSetValidity = { valid: setValid, childRefs: setValid ? setChildRefs : 0 };
+                validityCache.sets.set(id, entry);
+                if (!entry.valid) {
+                    if (refuseSet) refuseSet();
+                    else if (native) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
+                    else throw new MissingQuantityChild('Source quantity child is unavailable');
+                } else {
+                    complexChildRefs += entry.childRefs;
+                }
+                if (set) result.push(set);
+                continue;
+            }
+            const complexReader: GroupReader | undefined = !removed && onComplex
+                ? ((_source, publish) => publish(onComplex))
+                : undefined;
             const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,
                 complexReader, removed ? undefined : context);
+            if (cached) {
+                if (!cached.valid) {
+                    if (refuseSet) refuseSet();
+                    else if (native) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
+                    else throw new MissingQuantityChild('Source quantity child is unavailable');
+                } else {
+                    complexChildRefs += cached.childRefs;
+                }
+            }
             if (set) result.push(set);
         } catch (error) {
             // swallow-ok: an unreadable deleted candidate only matters if no replacement source matches.
             if (!removed || !(error instanceof OccurrenceQuantityReadError)) throw error;
+        }
+    }
+    if (checkOnly) {
+        const used = native ? native.totalMembers() + complexChildRefs : complexChildRefs;
+        if (used > MAX_QUANTITY_REFERENCES) {
+            if (refuseSet) refuseSet();
+            else if (native) throw new OccurrenceQuantityReadError(MEMBER_READ_FAILURE);
+            else throw new MissingQuantityChild('Source complex quantity references exceed the read limit');
         }
     }
     return result;

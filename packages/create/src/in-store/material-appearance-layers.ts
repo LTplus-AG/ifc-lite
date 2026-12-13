@@ -5,7 +5,7 @@
 import { effectiveReferencers, effectiveSourceRecord } from '@ifc-lite/export/step-records';
 import { MutablePropertyView, type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { SurfaceAppearance } from './_emit-helpers.js';
+import type { SurfaceAppearance, SurfaceStyleColor } from './_emit-helpers.js';
 import { iterateExportedEntityIds, refList, type StyleEntity } from './style-entity-reader.js';
 
 export type ReadEntity = (id: number) => StyleEntity | null;
@@ -100,18 +100,26 @@ function layerSetKey(memberLayers: ReadonlyMap<number, number[]>, id: number): s
   return assignedLayers.slice().sort((a, b) => a - b).join(',');
 }
 
-// Group replaced representations by (context, sorted presentation-layer set) so
-// separate geometric contexts (e.g. Body and Plan) keep their styles and distinct
-// layer assignments stay separated instead of collapsing into one shared rep.
+export function appearanceKey(previous: SurfaceAppearance | undefined, color: SurfaceStyleColor): string {
+  const side = previous?.side ?? '.BOTH.';
+  const retained = color.alpha === undefined ? previous?.transparency : undefined;
+  const transparency = retained === undefined ? 'default' : String(retained);
+  return JSON.stringify([side, transparency, previous?.rendering ?? null]);
+}
+
+// Group replaced representations by (context, sorted presentation-layer set, effective appearance)
+// so separate contexts (or fallback contexts), distinct layer assignments and distinct
+// effective appearances keep separate representations instead of losing styles.
 export function groupReplacedRepresentations(
   replacedReps: readonly ReplacedRep[],
   layers: readonly PresentationLayer[],
+  color: SurfaceStyleColor,
 ): ReplacedRepGroup[] {
   if (!replacedReps.length) return [];
   const repLayers = indexMemberLayers(layers);
   const groups = new Map<string, { context: number; reps: Set<number>; items: Set<number>; appearance?: SurfaceAppearance }>();
   for (const rep of replacedReps) {
-    const key = `${rep.context}|${layerSetKey(repLayers, rep.id)}`;
+    const key = `${rep.context}|${layerSetKey(repLayers, rep.id)}|${appearanceKey(rep.appearance, color)}`;
     let group = groups.get(key);
     if (!group) {
       group = { context: rep.context, reps: new Set<number>(), items: new Set<number>() };

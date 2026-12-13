@@ -8,7 +8,7 @@ import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
 import {
-  assertWritableSourceRecord, groupReplacedItemsByLayer, groupReplacedRepresentations,
+  appearanceKey, assertWritableSourceRecord, groupReplacedItemsByLayer, groupReplacedRepresentations,
   mergeSurfaceAppearance, prepareLayerReconciliation, readPresentationLayers, reconcileLayerMembership,
   type ReadEntity, type ReplacedRep, type ReplacedRepGroup, type RetainedItem, type RetainedRep,
 } from './material-appearance-layers.js';
@@ -51,13 +51,6 @@ export function materialText(value: unknown): IfcAttributeValue {
   return serializeStepValue(value).startsWith("'") ? value : stepString(value);
 }
 
-function appearanceKey(previous: SurfaceAppearance | undefined, color: SurfaceStyleColor): string {
-  const side = previous?.side ?? '.BOTH.';
-  const retained = color.alpha === undefined ? previous?.transparency : undefined;
-  const transparency = retained === undefined ? 'default' : String(retained);
-  return JSON.stringify([side, transparency, previous?.rendering ?? null]);
-}
-
 /** A material has one definition. Keep unrelated representations and styles. */
 export function emitMaterialAppearance(
   editor: StoreEditor,
@@ -94,7 +87,7 @@ export function emitMaterialAppearance(
   for (const plan of retainedPlans) representations.push(ref(emitRetainedRepresentation(editor, plan, copied)));
   // A material name such as '#42' must stay text, not become a reference.
   const styleName = name === undefined ? undefined : stepString(name);
-  const repGroups = groupReplacedRepresentations(replacedReps, layers);
+  const repGroups = groupReplacedRepresentations(replacedReps, layers, color);
   const replacementSpecs: ReplacedRepGroup[] = repGroups.length
     ? repGroups
     : [{ context: contextId, reps: [], items: [] }];

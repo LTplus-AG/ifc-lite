@@ -1557,6 +1557,59 @@ END-ISO-10303-21;`;
     expect(thirdState.plan.shading.attributes.slice(2)).toEqual(store.getEntity(49)!.attributes.slice(2));
     expect(thirdState.plan.rgb).toEqual([0.2, 0.4, 0.6]);
   });
+
+  it('#13360 Neon r6 item 3 preserves distinct appearances when Body and Plan fallback share a context and layer set (PRRT_kwDOQ3UF-87Dj5yK)', async () => {
+    const sharedLayerIface = await fixture('IFC4', `
+#8=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Plan','Model',*,*,*,*,#7,$,.PLAN_VIEW.,$);
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#46),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#44),$);
+#44=IFCSURFACESTYLE('Body',.BOTH.,(#45));
+#45=IFCSURFACESTYLESHADING(#30,0.2);
+#46=IFCSTYLEDREPRESENTATION(#8,'Style','Material',(#47));
+#47=IFCSTYLEDITEM($,(#48),$);
+#48=IFCSURFACESTYLE('Plan',.BOTH.,(#49));
+#49=IFCSURFACESTYLESHADING(#30,0.7);
+#50=IFCPRESENTATIONLAYERASSIGNMENT('SharedLayer',$,(#42,#46),$);`);
+    sharedLayerIface.editor.removeEntity(8);
+    setMaterialColorInStore(sharedLayerIface.editor, sharedLayerIface.store, 40, '#0f0');
+    const reopened = (await open(sharedLayerIface.save())).store;
+    const repIds = reopened.getEntity(41)!.attributes[2] as number[];
+    expect(repIds).toHaveLength(2);
+    const transparencies = repIds.map(repId => {
+      const rep = reopened.getEntity(repId)!;
+      expect(rep.attributes[0]).toBe(7);
+      const item = reopened.getEntity((rep.attributes[3] as number[])[0])!;
+      const style = reopened.getEntity((item.attributes[1] as number[])[0])!;
+      const shading = reopened.getEntity((style.attributes[2] as number[])[0])!;
+      return shading.attributes[1];
+    });
+    expect(transparencies).toEqual([0.2, 0.7]);
+    expect(reopened.getEntity(50)!.attributes[2]).toEqual(repIds);
+
+    // When explicit alpha makes the effective appearance identical, the fallback group still coalesces.
+    const coalesced = await fixture('IFC4', `
+#8=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Plan','Model',*,*,*,*,#7,$,.PLAN_VIEW.,$);
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#46),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#44),$);
+#44=IFCSURFACESTYLE('Body',.BOTH.,(#45));
+#45=IFCSURFACESTYLESHADING(#30,0.2);
+#46=IFCSTYLEDREPRESENTATION(#8,'Style','Material',(#47));
+#47=IFCSTYLEDITEM($,(#48),$);
+#48=IFCSURFACESTYLE('Plan',.BOTH.,(#49));
+#49=IFCSURFACESTYLESHADING(#30,0.7);
+#50=IFCPRESENTATIONLAYERASSIGNMENT('SharedLayer',$,(#42,#46),$);`);
+    coalesced.editor.removeEntity(8);
+    setMaterialColorInStore(coalesced.editor, coalesced.store, 40, { red: 0, green: 1, blue: 0, alpha: 0.5 });
+    const reopenedCoalesced = (await open(coalesced.save())).store;
+    const coalescedReps = reopenedCoalesced.getEntity(41)!.attributes[2] as number[];
+    expect(coalescedReps).toHaveLength(1);
+    expect(reopenedCoalesced.getEntity(50)!.attributes[2]).toEqual(coalescedReps);
+    expect(appearance(reopenedCoalesced, 40).shading.attributes[1]).toBe(0.5);
+  });
 });
 
 it('#13360 passes through non-string Description and Category in addMaterialToStore while keeping STEP-like strings literal', async () => {

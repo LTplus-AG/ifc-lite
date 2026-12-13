@@ -77,15 +77,12 @@ export function stripScheduleEntities(stepContent: string): string {
   };
   for (const stmt of stepDeclarations(stepContent)) {
     if (!stmt.typeUpper) continue;
-    if (stmt.attrEnd < 0 && !stmt.resynced) continue;
     if (stmt.attrEnd < 0) {
+      if (!stmt.resynced) continue;
       const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
-      if (split !== undefined) {
-        collectStatement({ ...stmt, end: split.splitEnd });
-        for (const trailingStmt of split.trailing) collectStatement(trailingStmt);
-      } else {
-        collectStatement(stmt);
-      }
+      if (split === undefined) continue;
+      collectStatement({ ...stmt, end: split.splitEnd });
+      for (const trailingStmt of split.trailing) collectStatement(trailingStmt);
     } else {
       collectStatement(stmt);
     }
@@ -188,7 +185,7 @@ function collectCompleteDeclarations(rem: string, offset: number): StepEntitySta
     const stmt = next.value;
     const expectedStart = skipStepTrivia(rem, cursor);
     if (expectedStart < 0 || stmt.start !== expectedStart) return undefined;
-    if (stmt.attrEnd < 0 && stmt.typeUpper) return undefined;
+    if (stmt.attrEnd < 0) return undefined;
     cursor = stmt.end;
     trailing.push({
       ...stmt,

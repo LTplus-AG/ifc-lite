@@ -90,6 +90,7 @@ describe('lexicalMatch', () => {
     expect(valueGroups('Beton C 30/37')).toEqual([['30', '37']]);
     expect(valueGroups('LC25/28')).toEqual([['25', '28']]);
     expect(valueGroups('Beton C-30/37')).toEqual([['30', '37']]);
+    expect(valueGroups('Beton B 35/25')).toEqual([['35', '25']]);
     expect(valueGroups('Holz 18mm 60/120')).toEqual([['60'], ['120']]);
     expect(valueGroups('Holz 40 mm 60/120')).toEqual([['60'], ['120']]);
     expect(valueGroups('Kantholz 2x60/120')).toEqual([['2'], ['60'], ['120']]);

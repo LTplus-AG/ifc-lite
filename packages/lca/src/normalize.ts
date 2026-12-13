@@ -222,8 +222,10 @@ export function numbers(text: string): NameNumber[] {
   return scan(text).found.map(nameNumber);
 }
 
-/** A grade opens on a concrete class (`C30`, `LC 25`, `C-30`); `EPS200`, `18mm 60` and `2x60` open none. */
-const GRADE_START = /(?:^|[^a-z0-9])l?c[\s-]{0,2}$/;
+/** A grade opens on a concrete class (`C30`, `LC 25`, `C-30`, SIA `B 35/25`); `EPS200`, `18mm 60` and `2x60` open none. */
+const GRADE_START = /(?:^|[^a-z0-9])(?:l?c|b)[\s-]{0,2}$/;
+/** The characters GRADE_START can span: one before the class, `lc`, and the gap. */
+const GRADE_START_SPAN = 5;
 /** What may join the two numbers of a grade: a slash, and an `E` class (`C25/E30`). */
 const GRADE_JOIN = /^\s*\/\s*(?:e\s*)?$/;
 
@@ -248,8 +250,7 @@ export function valueGroups(text: string): string[][] {
     else {
       add(current);
       current = bare ? [value] : [];
-      // Five characters hold the class, its gap and one before it, so the test stays linear.
-      grade = GRADE_START.test(read.slice(Math.max(0, match.index - 5), match.index));
+      grade = GRADE_START.test(read.slice(Math.max(0, match.index - GRADE_START_SPAN), match.index));
       if (percent) add([value]);
     }
     end = match.index + match[0].length;

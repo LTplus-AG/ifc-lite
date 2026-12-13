@@ -2734,3 +2734,61 @@ it('refuses atomically before or without leaving a lone destination write when p
   expect(enteredDestinationWrite).toBe(false);
   expect(snapshot(preWriteView)).toEqual(beforePreWrite);
 });
+
+it('keeps destination row removedIds in hiddenIdsForSet when renaming into a key holding a preserved tombstone (#13362 code review round 20 finding 4)', () => {
+  // 1. Concrete #Z(10) removed at P.B and natively renamed to A before renaming concrete #X(11) at P.A -> P.B.
+  let zName = 'B';
+  const concrete = new MutablePropertyView(null, 'model');
+  concrete.setOnDemandExtractor(() => [{
+    name: 'P',
+    globalId: 'inst1',
+    properties: [
+      { expressId: 10, name: zName, value: 'fromZ', type: PropertyValueType.String },
+      { expressId: 11, name: 'A', value: 'fromX', type: PropertyValueType.String },
+    ],
+  }]);
+  concrete.renameProperty([1], member('P', 'B'), member('Q', 'B'));
+  zName = 'A';
+  expect(concrete.getPropertyValue(1, 'P', 'A')).toBe('fromX');
+
+  concrete.renameProperty([1], member('P', 'A'), member('P', 'B'));
+  expect(concrete.getPropertyMutation(1, 'P', 'A')).toEqual({
+    operation: 'DELETE',
+    renameRemoval: 'member',
+    removedId: 11,
+  });
+  const delRecord = concrete.getMutations().find(m => m.type === 'DELETE_PROPERTY' && m.psetName === 'P' && m.propName === 'A');
+  expect(delRecord?.oldValue).toBe('fromX');
+  expect(concrete.getPropertyValue(1, 'P', 'A')).toBeNull();
+  expect(concrete.getPropertyValue(1, 'P', 'B')).toBe('fromX');
+
+  // Moving P.B away and restoring Q.B -> P.B keeps #X(11) hidden at P.A.
+  concrete.renameProperty([1], member('P', 'B'), member('R', 'B'));
+  concrete.renameProperty([1], member('Q', 'B'), member('P', 'B'));
+  expect(concrete.getPropertyValue(1, 'P', 'A')).toBeNull();
+  expect(concrete.getPropertyValue(1, 'P', 'B')).toBe('fromZ');
+  expect(concrete.getPropertyValue(1, 'R', 'B')).toBe('fromX');
+
+  // 2. Concrete #Z(10) removed at P.B and natively renamed to A before renaming id-less #X at P.A -> P.B.
+  let zIdlessName = 'B';
+  const idless = new MutablePropertyView(null, 'model');
+  idless.setOnDemandExtractor(() => [{
+    name: 'P',
+    globalId: 'inst1',
+    properties: [
+      { expressId: 10, name: zIdlessName, value: 'fromZ', type: PropertyValueType.String },
+      { name: 'A', value: 'fromX', type: PropertyValueType.String },
+    ],
+  }]);
+  idless.renameProperty([1], member('P', 'B'), member('Q', 'B'));
+  zIdlessName = 'A';
+  idless.renameProperty([1], member('P', 'A'), member('P', 'B'));
+  expect(idless.getPropertyMutation(1, 'P', 'A')).toEqual({
+    operation: 'DELETE',
+    renameRemoval: 'member',
+  });
+  expect(idless.getPropertyValue(1, 'P', 'A')).toBeNull();
+  expect(idless.getForEntity(1).find(s => s.name === 'P')?.properties).toMatchObject([
+    { name: 'B', value: 'fromX' },
+  ]);
+});

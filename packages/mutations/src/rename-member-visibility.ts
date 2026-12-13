@@ -41,6 +41,7 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
 export function renameHiddenIds(
   rows: Iterable<readonly [string, DeleteIdentity & { readonly renameRemoval?: string }]>,
   setName: string,
+  excludeClaimProp?: string,
 ): RenameHiddenIds | undefined {
   let removed: Set<number> | undefined;
   let claimed: Set<number> | undefined;
@@ -55,7 +56,7 @@ export function renameHiddenIds(
         (removedNames ??= new Set()).add(propName);
       }
     }
-    if (mut.operation === 'SET' && mut.renamedFrom?.psetName === setName) {
+    if (propName !== excludeClaimProp && mut.operation === 'SET' && mut.renamedFrom?.psetName === setName) {
       if (mut.renamedFrom.sourceId !== undefined) {
         (claimed ??= new Set()).add(mut.renamedFrom.sourceId);
       } else if (mut.renamedFrom.property !== undefined) {

@@ -119,10 +119,10 @@ export function setPropertyMutations<Mut>(
 export function hiddenIdsForSet(
   entityId: number, setName: string, keysByEntity: ReadonlyMap<number, ReadonlySet<string>>,
   mutations: ReadonlyMap<string, DeleteIdentity & { readonly renameRemoval?: string }>, targets: ReadonlyMap<string, readonly [string, string]>,
-  excludeProp?: string,
+  excludeClaimProp?: string,
 ): RenameHiddenIds | undefined {
   const rows = setPropertyMutations(entityId, setName, keysByEntity, mutations, targets);
-  return renameHiddenIds(excludeProp === undefined ? rows : rows.filter(([name]) => name !== excludeProp), setName);
+  return renameHiddenIds(rows, setName, excludeClaimProp);
 }
 
 /**

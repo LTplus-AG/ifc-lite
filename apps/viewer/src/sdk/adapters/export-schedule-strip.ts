@@ -236,11 +236,10 @@ function matchesResyncHead(text: string, q: number, lastCloser: number): boolean
   return false;
 }
 
-/** Where a declaration or ENDSEC head starts after spaces and tabs from `from`, or -1. */
-function resyncHeadAfterBlanks(text: string, from: number, lastCloser: number): number {
-  let q = from;
-  while (q < text.length && (text.charCodeAt(q) === 0x20 || text.charCodeAt(q) === 0x09)) q++;
-  return matchesResyncHead(text, q, lastCloser) ? q : -1;
+/** Where a declaration or ENDSEC head starts after STEP trivia from `from`, or -1. */
+function resyncHeadAfterTrivia(text: string, from: number, lastCloser: number): number {
+  const q = skipStepTrivia(text, from, lastCloser);
+  return q >= 0 && matchesResyncHead(text, q, lastCloser) ? q : -1;
 }
 
 /** Recover the next declaration or ENDSEC boundary after an undoubled apostrophe. */
@@ -251,11 +250,11 @@ function resyncStatement(text: string, from: number, lastCloser: number): { end:
     if (c === 0x0d || c === 0x0a) {
       const lineEnd = p;
       p += c === 0x0d && text.charCodeAt(p + 1) === 0x0a ? 2 : 1;
-      const head = resyncHeadAfterBlanks(text, p, lastCloser);
+      const head = resyncHeadAfterTrivia(text, p, lastCloser);
       if (head >= 0) return { end: lineEnd, next: head };
     } else if (c === 0x3b /* ; */) {
       const afterSemi = p + 1;
-      const head = resyncHeadAfterBlanks(text, afterSemi, lastCloser);
+      const head = resyncHeadAfterTrivia(text, afterSemi, lastCloser);
       if (head >= 0) return { end: afterSemi, next: head };
       p = afterSemi;
     } else {

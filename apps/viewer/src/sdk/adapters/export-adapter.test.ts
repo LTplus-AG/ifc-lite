@@ -1035,3 +1035,30 @@ test('stripping a schedule record with an undoubled apostrophe does not swallow 
   const trailingOut = injectScheduleIntoStep(trailing, null, STUB_STORE, { scheduleIsEdited: true });
   assert.equal(trailingOut, SAMPLE_STEP);
 });
+
+test('resync after an undoubled apostrophe accepts leading STEP comments before the next declaration head (#13370 code review round 2 finding 2)', () => {
+  const cases = [
+    {
+      label: 'commented declaration after newline',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCTASK('it's',#900,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);
+/* owner */ #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+    },
+    {
+      label: 'commented declaration on same line after semicolon',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCTASK('it's',#900,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.); /* owner */ #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+    },
+  ];
+  for (const { label, body } of cases) {
+    const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
+    for (const scheduleIsEdited of [false, true]) {
+      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+      assert.match(out, /#901=IFCWORKSCHEDULE\('[^']+',#900,/, `${label} (edited=${scheduleIsEdited})`);
+      assert.ok(out.includes('/* owner */ #900=IFCOWNERHISTORY('), `${label} preserves #900 (edited=${scheduleIsEdited})`);
+    }
+    const stripped = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(!stripped.includes('#5=IFCTASK'), `${label} strips #5`);
+    assert.ok(stripped.includes('/* owner */ #900=IFCOWNERHISTORY('), `${label} keeps #900 after stripping #5`);
+  }
+});

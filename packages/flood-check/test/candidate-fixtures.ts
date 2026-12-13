@@ -25,7 +25,7 @@ export function raster(paint: (local: MapPoint) => number) {
 }
 
 /** An external wall along the east face (x = 20) of the house. */
-export function eastWall(b: Extra): number {
+function eastWall(b: Extra): number {
   const wall = b.add(`IFCWALL(${b.guid()},$,'Wand Ost',$,$,#${b.place(b.storeys.eg.pl, 20, 0, 0)},$,$,.STANDARD.)`);
   b.pset(wall, 'Pset_WallCommon', 'IsExternal', 'IFCBOOLEAN(.T.)');
   b.contain(b.storeys.eg.id, wall);

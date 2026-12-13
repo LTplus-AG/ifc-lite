@@ -6,22 +6,15 @@
 /**
  * The Version Packages PR (`changeset-release/main`) on a cadence.
  *
- * WHY. The release PR enters Mergify's `release` queue through its
- * `mergify-trial` label, and that queue's priority rule has
- * `allow_checks_interruption` (.mergify.yml): every entry cancels the checks
- * running for the PRs already queued. changesets/action rewrites the PR after
- * every merge to `main`, and release.yml re-labels it each time while
- * CI_RELEASE_LANE is `on`, so on 2026-11-29 the release PRs #11546, #11975 and
- * #12006 entered the queue five times, each entry interrupting the queue. PRs
- * stacked behind a release entry were also refused by the late-changeset gate
- * (#11907, #11933, #11920, #11231): they carry changesets the release did not
- * consume.
+ * The production queue tests each release directly against main. Repeated
+ * regeneration should not request a new slot every time main moves.
+ * The cadence dates to #12205, when repeated entries interrupted other PRs.
  *
  * WHAT CHANGES with CI_RELEASE_CADENCE=on (and CI_RELEASE_LANE=on, which stays
  * the switch for queueing the release PR at all):
  *   - release.yml stops labelling the release PR on regeneration.
  *   - `--scheduled`, run by release-pr-cadence.yml every 15 minutes (and by
- *     hand), labels the open release PR `mergify-trial` once per WINDOW: the
+ *     hand), labels the open release PR `queue` once per WINDOW: the
  *     window opens at 09:00 and at 17:00 UTC and runs until the next one opens.
  *     A window is SERVED once a release PR (the open one, or one that merged
  *     since) was labelled in it, or a person took the label off the open one
@@ -47,14 +40,8 @@
  * that release could never land. Holding the regeneration instead is not an
  * option: a release PR that is stale against main lands a release commit that
  * still carries a changeset and publishes nothing, which is why
- * release-pr-freshness.yml drafts it (#5951). The regeneration does take it out
- * of the Mergify queue (a head change, plus the freshness draft), and the
- * label puts it back in once it is fresh, exactly as with the cadence off.
- * NO `@mergifyio queue` / `dequeue` COMMENTS: the label is the whole
- * mechanism. A bot `dequeue` is sticky in Mergify (the PR stays out until a
- * `queue` command), so it would outlive a rollback of this variable.
- * Only `mergify-trial` is ever added. Every other label, `unqueued` included,
- * is left as it is.
+ * release-pr-freshness.yml drafts it (#5951). The queue checks freshness
+ * and the label actor separately. This script only adds `queue`.
  *
  * THE SWITCH is the repo variable `CI_RELEASE_CADENCE`:
  *   unset / `off` / anything else   today's behaviour: release.yml labels the
@@ -68,7 +55,7 @@
  *
  * ROLLBACK: set CI_RELEASE_CADENCE to `off` (or delete it). The next
  * regeneration labels the release PR again. To queue the PR currently open at
- * once, add `mergify-trial` to it by hand (or dispatch Release PR cadence
+ * once, add `queue` to it by hand (or dispatch Release PR cadence
  * before flipping the variable).
  *
  *   node scripts/ci-release-cadence.mjs --scheduled
@@ -83,8 +70,8 @@ import { execFileSync } from 'node:child_process';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { RELEASE_HEAD_REF } from './lib/release-queue-route.mjs';
 
-/** The label the `release` queue's entry rule requires (.mergify.yml; a test pins it). */
-export const QUEUE_LABEL = 'mergify-trial';
+/** Production admission label from .github/queue-bot.yml, checked by the wiring test. */
+export const QUEUE_LABEL = 'queue';
 /** Never touched by this script (a test pins that no call names it). */
 export const KEEP_LABEL = 'unqueued';
 /** The UTC hours a window opens; each runs until the next one opens. */
@@ -170,7 +157,7 @@ export function decideScheduled({ lane, cadence, pr, served = null, checkRuns = 
   if (off) return skip(off);
   if (!pr) return skip('no open release PR');
   // Labelled is queued (or re-entering after a regeneration): it stays so until it lands.
-  if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it keeps the label until it lands (Mergify re-queues it whenever it is ready)` };
+  if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it keeps the label until it lands (the queue checks readiness separately)` };
   if (served) return skip(`#${pr.number}: window served: ${served}`);
   // Routine (freshness drafts it while main moves), and retried every run: no warning.
   if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand); the next run retries`);

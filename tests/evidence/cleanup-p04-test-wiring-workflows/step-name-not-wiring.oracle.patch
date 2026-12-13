@@ -1,0 +1,11 @@
+--- a/scripts/lib/test-wiring-workflows.mjs
++++ b/scripts/lib/test-wiring-workflows.mjs
+@@ -65,7 +65,7 @@
+  */
+ export function workflowExecutableText(workflows) {
+   return workflows
+-    .map(({ text }) => text.split('\n').filter(() => true).join('\n'))
++    .map(({ text }) => text.split('\n').filter((line) => !/^\s*(?:-\s+)?name:\s/.test(line)).join('\n'))
+     .join('\n');
+ }
+ 

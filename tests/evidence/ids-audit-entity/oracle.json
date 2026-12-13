@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Force userDefined to true in checkPredefinedType so invalid predefinedType values are never flagged and fail audit.test.ts (#13375).",
+  "key": "packages/ids/src/audit/ifc-schema/entity-audit.ts",
+  "mutation": "tests/evidence/ids-audit-entity/skip-predefined-type.oracle.patch",
+  "test": "packages/ids/src/audit/audit.test.ts"
+}

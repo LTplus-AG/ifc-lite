@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Flip defaultVisibility to true in buildEntityViewpoint so failing entities are not isolated and fail ids-reporter.test.ts (#13375).",
+  "key": "packages/bcf/src/ids-reporter-builders.ts",
+  "mutation": "tests/evidence/bcf-ids-reporter-builders/default-visibility-true.oracle.patch",
+  "test": "packages/bcf/src/ids-reporter.test.ts"
+}

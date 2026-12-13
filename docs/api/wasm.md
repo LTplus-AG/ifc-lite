@@ -483,11 +483,212 @@ readonly version: string;   // build version string
 readonly is_ready: boolean; // true once the API is initialized
 ```
 
+#### Sparse leaf tiles
+
+The core and retained builds expose three tile methods on `IfcAPI`. Begin a
+session with `sparseBegin` and release it with `sparseEnd` in a `finally` block.
+
+1. Call `sparseInstallFiltered(chunk, wanted_ids, offset_lo, offset_hi)` with
+   complete STEP records. Pass the absolute file offset of the first byte as
+   two unsigned 32-bit words, low word first, as for `pushChunk`. Pass two
+   zeros for a whole file. This lets the first valid authored style in file
+   order win even when reads arrive out of order. Use filtered installs for
+   all order-sensitive records. Keep those records out of the preamble and
+   plain `sparseInstall`, which carry no file offsets.
+
+   Check the 4 MiB limit **before reading**. Split larger blocks only between
+   records. If one record exceeds 4 MiB, report the unsupported record and
+   stop the tile. The method has no continuation buffer. It throws on an
+   oversized slice, offset overflow, entity ID outside the unsigned 32-bit
+   range or incomplete framing before installing any records from that call.
+   The return value counts newly installed records. A miss or duplicate adds zero.
+2. Install the product dependencies, including inverse references. Before
+   the first full `sparseExpand` walk, register all target → referrer pairs
+   together with `sparseSetInverseEdges(targets, referrers)` (each call replaces
+   the list), or add the referrers as explicit roots. Expand newly installed
+   IDs until the closure is complete. Include the following records and their
+   forward dependencies.
+
+   - Geometry → `IfcStyledItem` → surface styles and colours.
+   - Face set → `IfcIndexedColourMap` → `IfcColourRgbList` palette.
+   - Product → `IfcRelAssociatesMaterial` → material, then material →
+     `IfcMaterialDefinitionRepresentation` → styled representation and styles.
+     The scanner's material ID alone does not identify either inverse record.
+   - Host → `IfcRelVoidsElement` → opening and its geometry for relationship cuts.
+
+   For example, a wall can reach solid `#11` through its representation, but
+   `#15=IFCSTYLEDITEM(#11,(#14),$);` points back to that solid. Register
+   `11 → 15` so the walk also installs `#14` and its dependencies. A missing
+   inverse style can leave the wall at its default colour without a product error.
+3. Call `meshUnboundedTileSparse` for up to 256 products. Supply the RTC
+   offset in IFC Z-up coordinates and the tile origin in viewer Y-up
+   coordinates. Pass `undefined` for `plane_angle_to_radians` to use installed
+   project units. Without those records the default is radians.
+   Use `setSkipVoids(true)` to ignore `IfcRelVoidsElement` cuts from both
+   installed records and caller-supplied opening lists. Authored boolean cuts
+   remain. Call `setSkipVoids(false)` to restore relationship cuts on the next mesh.
+   List known `IfcRepresentationMap` IDs in `known_rep_map_ids` to preserve
+   instancing even for one occurrence. Pass cached prototype hashes as
+   consecutive `[hashLo, hashHi]` pairs in `built_proto_hashes`.
+   The result separates opaque and transparent pages, new prototypes and
+   instance groups. Check `missingProductIds` for uninstalled products and
+   `failedProductIds` for decode or mesh failures.
+4. Call `sparseEndTile()` in a per-tile `finally` block to clear derived
+   state and diagnostics and reset the arena to its preamble for the next tile.
+
 ### Other Exported Classes
 
 Beyond `IfcAPI` and the mesh types below, the module exports `ClashSession` / `ClashRunResult` (native clash detection over ingested mesh buffers), `ClashChunkWorker` (paged broad-phase and bounded chunk narrow-phase worker, see below), `GridAxisCollection` / `GridAxisJs` (parsed grid axes), `ProfileCollection` / `ProfileEntryJs`, `PartitionedBatch`, `MeshOutlineJs`, `SpacePlateHandle` (interactive room-layout topology), `Contours2D` and `ScanOutlineJs` (see below), `CompactBatch` (from `MeshCollection.encodeCompact`), `SimplifiedMeshes`, `LandXmlTinStreamSession` and `AlignmentAxisJs`, and the `Symbolic*` classes (`SymbolicRepresentationCollection`, `SymbolicPolyline`, `SymbolicCircle`, `SymbolicText`, `SymbolicFillArea`). See `packages/wasm/pkg/ifc-lite.d.ts` for their full definitions.
 
 Free functions beside the 2D operations below: `clashIntersectionSolid(positionsA, indicesA, positionsB, indicesB)` (returns `ClashIntersectionSolidJs`), `splitMeshByZones(positions, indices, zones, footprints?, footprintCounts?)` (returns `ZoneSplitJs` with `ZonePieceJs` parts, or `undefined`), `setGeometryProgressCallback(callback?)`, and `get_memory()`.
+
+### UnboundedStreamScanner
+
+Use `new UnboundedStreamScanner(false)` from `@ifc-lite/wasm` to index a STEP
+file without decoding the entire file into a string. It runs in the core
+bundle without `initExtras()`. In whole-file mode (`false`), `ENDSEC;`
+closes a single section. After the last data section, `finish()` expects
+the complete `END-ISO-10303-21;` marker, including its semicolon. A missing
+or partial marker sets `truncatedEof`. Only whitespace and complete comments
+may follow that marker. A second terminator also sets `truncatedEof`.
+Pass `true` only for a fragment
+starting at a record boundary inside a data section. Fragments need no
+file terminator, but unfinished records, strings and comments still set
+`truncatedEof`. This includes a trailing `/` that could begin a comment.
+
+Feed consecutive byte slices to `pushChunk(bytes, offsetLo, offsetHi)`. For
+an absolute byte offset `offset` of type `bigint`, pass
+`Number(offset & 0xffffffffn)` and `Number(offset >> 32n)`, in that order.
+If the exclusive end (`offset + BigInt(bytes.length)`) exceeds `2^64 - 1`,
+`pushChunk` throws before consuming any bytes or changing scanner state.
+A chunk ending exactly at that limit is valid. The scanner hashes the
+STEP-decoded `GlobalId` so equivalent spellings produce the same hash.
+The literal must end at a comma or closing parenthesis, allowing intervening
+whitespace and comments. Any other suffix prevents a hash from being emitted.
+The scanner captures up to 2,048 raw bytes of the `GlobalId` literal.
+If it exceeds the limit, the scanner omits the hash and reports truncation
+while still reading later attributes and relationship edges. If the scanner
+rejects an endpoint outside the supported ID range (1 to 4,294,967,295),
+it keeps valid edges and counts the incomplete record once in
+`truncatedRecordCount`. This includes void, style and indexed map edges.
+An absent optional `IfcStyledItem.Item` is valid. Only record IDs contribute
+to `oversizedIdCount`.
+
+Consume each result before reading more data, including the final blocks
+returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`
+on each result and `truncatedEof` at the end before treating the index as
+complete. The scanner keeps up to 16,384 pending shared placements across
+chunks, including defined placements awaiting their axes. Correcting a
+refused point or direction retries the placements waiting on that input.
+If eviction discards a known axis, point or direction required by a pending
+placement, `truncatedRecordCount` reports the lost promotion. If body clipping
+already counted that placement, a failed promotion adds no further loss.
+Retries of the same omitted placement share that loss. A new STEP definition
+for the same ID gets its own loss count if promotion fails again.
+The scanner counts a spatial node and its placement separately. If it
+shortens a site's name and the full queue refuses a placement that has
+no prior loss, the count increases by two.
+Spatial nodes omitted after the summary cap do not reserve placement slots.
+Always call `scanner.free()` in a `finally` block.
+
+When a product has a valid `Representation` reference and a malformed or
+out-of-range `ObjectPlacement`, the scanner keeps the product row and sets
+`prodUnresolvedParent` to the product's own ID. It counts the record once
+in `truncatedRecordCount`, even if the body was clipped or the shape is
+still unknown. A spatial product keeps its node and reports the placement
+loss even without a `Representation`. An explicit `$` means no placement
+and adds no loss. `IfcProject` has no `ObjectPlacement` attribute.
+
+A successful `seedSharedPlacements()` call overrides a previously scanned
+placement with the same ID for subsequent lookups. A later STEP definition
+or successful seed for that ID replaces the seeded transform.
+
+The `prodIds` column lists geometry jobs with a valid `Representation`
+reference. An `IfcWall` with `$` for `Representation` contributes to
+`entityCount` and emits no product row. The absent reference adds no loss.
+A malformed or out-of-range reference such as `#4294967296` also emits no
+product row, but counts the record once in `truncatedRecordCount`, even if
+another limit already affected that record. It leaves `oversizedIdCount`
+unchanged. The same rules apply to spatial products. For example, an
+`IfcBuildingStorey` with `$X` keeps its spatial node and reports one loss.
+A literal `$` keeps the node without a loss, and a valid reference also
+produces a product row.
+
+Each qualifying record emits one row in the chunk that completes it.
+The scanner resolves `prodRepMapIds` using definitions available at the
+end of that chunk. A shape with omitted `ContextOfItems` remains eligible.
+The scanner excludes geometric contexts with `ContextType` equal to `Plan`
+(ignoring case and surrounding whitespace) or `CoordinateSpaceDimension`
+equal to 2. It also excludes subcontexts of such parents. A clipped
+subcontext `ContextType` counts once on the definition. A planar parent
+still excludes that shape without a product loss. A missing or 3D parent
+leaves the clipped label uncertain. The scanner
+retains up to 16,384 context definitions and checks at most one parent.
+At capacity, replacements still take effect and each omitted definition
+counts once. An unresolved context or parent that could change the hint
+produces zero and one loss for the affected product. Definitions arriving
+in a later chunk apply to subsequent products.
+
+An admitted primary `Body` excludes all legacy shapes,
+even if the primary has no drawable items. Direct primary bodies take
+precedence over mapped primary bodies, followed by `Body-FallBack`.
+Without a primary, legacy and `Body-FallBack` shapes share one tier.
+Unsupported effective types remain excluded.
+
+Within a tier, a direct body type such as `SweptSolid` excludes shapes
+typed `MappedRepresentation` in either order, before testing drawability.
+The first drawable item among the remaining shapes wins in document order.
+For example, a solid with both labels absent has no type that excludes
+mapped shapes. If it precedes a mapped `Body-FallBack`, its zero hint wins.
+In reverse order, the map ID wins. Giving that legacy solid the
+`RepresentationType` `SweptSolid` makes its zero hint win in both orders.
+
+The scanner checks drawability for each product sharing a shape. A bare
+`IfcFace` can draw for an `IfcStructuralMember` subtype. For an `IfcWall`
+it leaves a mapped fallback eligible. `IfcFaceOuterBound`, `IfcFaceBound`,
+`IfcClosedShell` and `IfcOpenShell` cannot draw on their own.
+`IfcFaceSurface` and `IfcAdvancedFace` can draw for either product.
+
+If a missing shape, representation or item could change the selection, the
+scanner emits zero and counts that product in `truncatedRecordCount`.
+This includes an unknown earlier item in the same tier or a later clipped
+type that could exclude an otherwise winning mapped shape. A rejected list
+reference or a `RepresentationIdentifier` or `RepresentationType` exceeding
+2,048 raw bytes counts once for the incomplete record. Each product whose
+selection could change also counts once. A clipped label cannot establish
+a map preference from its captured prefix.
+Later chunks do not replay the row. The count is an aggregate for the
+chunk and does not identify individual rows. Treat zero hints in a chunk
+with a nonzero count as inconclusive.
+
+The scanner stores up to 16,384 classifications for non-drawable items and
+member-only faces, counting each omitted record once. It retains up to
+65,536 point, direction and axis IDs independently
+of their placement data. If a classification is no longer available, a
+product that depends on it can also count as incomplete.
+
+Spatial names use `Name`, falling back to `LongName` when needed. Each
+selected name is limited to 2,048 bytes of raw string content and 256
+UTF-8 bytes after STEP decoding. Shortened names retain only the prefix
+up to a character boundary. A dropped name leaves an empty row with no
+string allocation. Shortening a name or dropping it at
+the 512 KiB total name limit counts the record once, even when the same
+record also exceeds another limit.
+
+Both `pushChunk()` and `finish()` return an `UnboundedScanChunk`, exported
+by `@ifc-lite/wasm`. Each result owns its arrays. The scalar fields
+`entityCount`, `oversizedIdCount`, `truncatedRecordCount` and `truncatedEof`
+describe that result. The index columns are `Uint32Array` values, including
+paired low and high words for offsets and GUID hashes. For example,
+`(BigInt(chunk.blockStartHi[i]) << 32n) | BigInt(chunk.blockStartLo[i])`
+recovers a block's byte offset. The remaining columns use the following types.
+
+| Field | Type |
+| --- | --- |
+| `prodWorldXyz` | `Float32Array` |
+| `sharedPlaceMats`, `spatialNodeElevations` | `Float64Array` |
+| `spatialNodeKinds` | `Uint8Array` |
+| `spatialNodeNames` | `string[]` |
 
 ### ClashChunkWorker
 

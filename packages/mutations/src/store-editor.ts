@@ -309,6 +309,10 @@ export class StoreEditor {
     return sourceEntityData(this.store, expressId);
   }
 
+  isForStore(store: IfcDataStore): boolean {
+    return this.store === store;
+  }
+
   /** The schema declared by the loaded model, if the store exposes it. */
   getSchemaVersion(): string | undefined {
     return this.store.schemaVersion;

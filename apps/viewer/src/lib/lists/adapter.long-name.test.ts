@@ -107,3 +107,26 @@ END-ISO-10303-21;
     assert.equal(createListDataProvider(ifc4, '', undefined, view).getEntityLongName?.(3), 'Renamed zone');
   });
 });
+
+describe('material components in authoring tool exports', () => {
+  const components: ListDefinition = {
+    ...list([]), materialLayers: 'components',
+    columns: ['MaterialKind', 'Material', 'LayerThickness'].map(propertyName => ({ id: propertyName, source: 'material', propertyName })),
+  };
+  it('reads both Archicad IFC4 door material lists and wall layer usages', async context => {
+    const store = await parseFixture(context, 'ara3d/AC20-FZK-Haus.ifc');
+    if (!store) return;
+    const { rows } = executeList(components, createListDataProvider(store));
+    assert.deepEqual(rows.filter(r => r.entityId === 17468).map(r => r.values), [['List', 'Holz', null]]);
+    assert.deepEqual(rows.filter(r => r.entityId === 15042).map(r => r.values), [['Layer', 'Leichtbeton 102890359', 0.24]]);
+    assert.equal(rows.filter(r => r.values[0] === 'List').length, 12);
+  });
+  it('preserves six Revit IFC2X3 wall layers in set order despite negative direction sense', async context => {
+    const store = await parseFixture(context, 'ara3d/duplex.ifc');
+    if (!store) return;
+    const { rows } = executeList(components, createListDataProvider(store));
+    const wall = rows.filter(r => r.entityId === 3797);
+    assert.deepEqual(wall.map(r => r.values[2]), [0.092, 0.025, 0.05, 0.193, 0.041, 0.016]);
+    assert.equal(wall[0].values[1], 'Masonry - Brick');
+  });
+});

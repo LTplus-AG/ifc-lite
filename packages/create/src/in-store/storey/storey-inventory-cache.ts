@@ -5,7 +5,7 @@ import type { StoreyInventory, StoreyRelationship } from './storey-model.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { sourceInventorySignature } from '../source-inventory-signature.js';
 
-export interface SpatialGraph {
+interface SpatialGraph {
   readonly relationships: readonly StoreyRelationship[];
   readonly outgoing: ReadonlyMap<number, readonly StoreyRelationship[]>;
   readonly incoming: ReadonlyMap<number, readonly StoreyRelationship[]>;

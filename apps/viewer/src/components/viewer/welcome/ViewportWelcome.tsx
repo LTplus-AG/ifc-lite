@@ -23,6 +23,7 @@
  */
 
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { YearOneFilm } from '@/components/promo/year-one-film/YearOneFilm';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ViewportWelcomeCard, type ViewportWelcomeCardProps } from '../ViewportWelcomeCard';
 import { WelcomeFooterChips } from '../WelcomeFooterChips';
@@ -96,15 +97,15 @@ export function ViewportWelcome(props: ViewportWelcomeCardProps) {
       <div className={wide ? 'grid grid-cols-[minmax(0,500px)_minmax(0,1fr)] items-center gap-8' : 'flex flex-col items-center'}>
         {!wide && <div className="w-full max-w-125 pb-6" data-welcome-flat-mark=""><BrandMark className="h-6 w-auto" /></div>}
         <ViewportWelcomeCard {...props} />
-        {wide && (
-          <div className="h-[min(560px,64vh)] min-h-[320px]" data-welcome-mark={idle ? 'mounted' : 'deferred'}>
-            {idle && (
-              <Suspense fallback={null}>
-                <WelcomeLayerScene />
-              </Suspense>
-            )}
-          </div>
-        )}
+        <div className={wide ? '@container relative h-[min(560px,64vh)] min-h-[320px]' : 'w-full max-w-125'}
+          data-welcome-mark={wide ? (idle ? 'mounted' : 'deferred') : undefined}>
+          {wide && idle && (
+            <Suspense fallback={null}>
+              <WelcomeLayerScene />
+            </Suspense>
+          )}
+          <YearOneFilm wide={wide} intentHoldMs={INTENT_HOLD_MS} />
+        </div>
       </div>
       <WelcomeFooterChips tourAvailable={props.webgpu.supported && !props.webgpu.checking} />
     </div>

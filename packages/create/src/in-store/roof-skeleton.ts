@@ -23,7 +23,7 @@
  * throws, rather than returning a face that is not one.
  */
 
-export type SkeletonPoint = readonly [x: number, y: number];
+type SkeletonPoint = readonly [x: number, y: number];
 /** A face corner: plan position and the time (height) it is reached. */
 export type SkeletonNode = readonly [x: number, y: number, t: number];
 

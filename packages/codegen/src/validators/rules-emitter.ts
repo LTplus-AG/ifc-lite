@@ -13,7 +13,7 @@ import type { EntityDecl } from '../express/ast.js';
 import { ExpressionTranslator } from './expr-translator.js';
 import type { SchemaIndex } from './schema-index.js';
 import { StatementTranslator } from './stmt-translator.js';
-import { Scope, TranslateContext, UnsupportedConstruct } from './translate-context.js';
+import { Scope, TranslateContext, UnsupportedConstruct, functionIdentifier } from './translate-context.js';
 
 export interface UnsupportedEntry {
   scope: 'entity' | 'type' | 'derived' | 'global' | 'function' | 'schema';
@@ -163,8 +163,13 @@ function compilePass(
     counts.global.compiled += supported.length;
   }
 
-  const constants = [...ctx.constants].map(([name, init]) => `const ${name} = ${init};`);
-  const fnSources = index.schema.functions.map((f) => functions.get(f.name.toUpperCase())).filter((s): s is string => !!s);
+  const ruleSources = [...entityRules, ...typeRules, ...derived, ...globalRules];
+  const fnSources = reachableFunctionSources(
+    index.schema.functions.map((f) => ({ name: f.name, source: functions.get(f.name.toUpperCase()) })),
+    ruleSources,
+  );
+  // A pruned FUNCTION must not leave its enum literals behind as unused constants.
+  const constants = reachableConstants(ctx.constants, [...ruleSources, ...fnSources]);
   const source = `${header}
 import * as r from ${JSON.stringify(runtimeImport)};
 
@@ -189,6 +194,54 @@ ${globalRules.join('\n')}
 };
 `;
   return { compilation: { source, unsupported, counts }, failedDerived: ctx.failedDerived };
+}
+
+/**
+ * Keep only the compiled FUNCTIONs that a rule, a derived attribute or another
+ * kept FUNCTION calls. EXPRESS schemas declare helpers (IfcVectorSum) that no
+ * rule uses; emitting them leaves a `noUnusedLocals` violation in generated code.
+ */
+/**
+ * The emitted text with every double-quoted string literal emptied. Rule `source`
+ * and `label` fields, attribute names and enum initialisers are all JSON strings;
+ * an identifier inside one is not a reference, so it must not keep a declaration.
+ */
+function codeOnly(text: string): string {
+  return text.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+}
+
+function reachableFunctionSources(
+  fns: ReadonlyArray<{ name: string; source: string | undefined }>,
+  roots: readonly string[],
+): string[] {
+  const compiled = fns.filter((f): f is { name: string; source: string } => !!f.source);
+  const callPattern = (name: string) => new RegExp(`\\b${functionIdentifier(name)}\\(`);
+  const kept = new Set<string>();
+  const queue: string[] = [...roots];
+  while (queue.length) {
+    const text = codeOnly(queue.pop()!);
+    for (const f of compiled) {
+      if (kept.has(f.name) || !callPattern(f.name).test(text)) continue;
+      kept.add(f.name);
+      queue.push(f.source);
+    }
+  }
+  return compiled.filter((f) => kept.has(f.name)).map((f) => f.source);
+}
+
+/** The `const NAME = init;` lines whose NAME some emitted source (or another kept constant) mentions. */
+function reachableConstants(all: ReadonlyMap<string, string>, sources: readonly string[]): string[] {
+  const kept = new Set<string>();
+  const queue = [...sources];
+  while (queue.length) {
+    const text = codeOnly(queue.pop()!);
+    for (const [name, init] of all) {
+      if (kept.has(name) || !new RegExp(`\\b${name}\\b`).test(text)) continue;
+      kept.add(name);
+      queue.push(init);
+    }
+  }
+  return [...all].filter(([name]) => kept.has(name)).map(([name, init]) => `const ${name} = ${init};`);
 }
 
 function entityRuleSources(

@@ -68,7 +68,7 @@ export type EmitEntity = (type: string, attrs: string) => number;
  * allows an exponent (`1.E-11`), so the shortest round-trip digits from
  * `toString()` are kept and only rewritten into STEP's spelling.
  */
-export function stepReal(v: number): string {
+function stepReal(v: number): string {
   const s = v.toString();
   const e = s.search(/e/i);
   if (e < 0) return s.includes('.') ? s : `${s}.`;
@@ -86,7 +86,7 @@ export { assertCostSchema } from './cost-authoring-rules.js';
  * a valid IfcMonetaryMeasure, IfcAreaMeasure, IfcCountMeasure and IfcInteger,
  * and picking one by inspecting the value would silently retype the file.
  */
-export function typedValue(value: CostTypedValue, schema: CostSchema, context: string): string {
+function typedValue(value: CostTypedValue, schema: CostSchema, context: string): string {
   validateTypedValue(value, schema, context);
   if (isIntegerMeasure(value.Type, schema)) {
     return `${value.Type.toUpperCase()}(${value.Value.toString()})`;

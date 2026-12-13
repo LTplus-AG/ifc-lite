@@ -6,11 +6,6 @@
 # rust/landxml is exempt (XML, not STEP records). Seeded at 1,291 reads in 183 files (F3e-0b,
 # #7780), re-seeded at 1,223 in 184 on main after F3b, F3c, F4-3 and C2-2; the router and
 # data_model sites migrate inside C2 and C6, the rest in the R PRs.
-1 rust/core/src/decoder/fast_buffers.rs
-2 rust/core/src/decoder/leaf_read.rs
-1 rust/core/src/decoder/styled_items.rs
-2 rust/core/src/fast_parse.rs
-1 rust/core/src/model_bounds.rs
 5 rust/core/src/schema_gen.rs
 2 rust/export/src/merged/spatial.rs
 1 rust/export/src/schema_owner_history.rs
@@ -24,14 +19,9 @@
 1 rust/export/src/step_log/pass.rs
 11 rust/export/src/step_log/property_value.rs
 5 rust/export/src/step_log/units.rs
-25 rust/geometry/src/alignment.rs
 2 rust/geometry/src/alignment_sampling.rs
 8 rust/geometry/src/alignment_sampling_curve.rs
 1 rust/geometry/src/alignment_sampling_placement.rs
-10 rust/geometry/src/analytic/curve.rs
-7 rust/geometry/src/analytic/extrusion.rs
-1 rust/geometry/src/analytic/helpers.rs
-7 rust/geometry/src/analytic/profile.rs
 12 rust/geometry/src/curve_segment.rs
 19 rust/geometry/src/curve_source.rs
 7 rust/geometry/src/gradient.rs
@@ -59,8 +49,7 @@
 16 rust/geometry/src/profiles/mod.rs
 1 rust/geometry/src/profiles/placement.rs
 2 rust/geometry/src/profiles/regions.rs
-24 rust/geometry/src/profiles/shapes.rs
-26 rust/geometry/src/profiles/steel_shapes.rs
+2 rust/geometry/src/profiles/shapes.rs
 3 rust/geometry/src/representation/mod.rs
 1 rust/geometry/src/representation/select.rs
 4 rust/geometry/src/router/annotation.rs
@@ -97,7 +86,6 @@
 1 rust/processing/src/data_model/relationships.rs
 5 rust/processing/src/element/element_color.rs
 1 rust/processing/src/pdf_vector/extent.rs
-11 rust/processing/src/prepass.rs
 2 rust/processing/src/prepass_styled.rs
 2 rust/processing/src/prepass_type_material.rs
 3 rust/processing/src/processor/color_layer.rs

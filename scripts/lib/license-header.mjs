@@ -166,8 +166,8 @@ const MPL_SPDX_RE = /SPDX-License-Identifier:\s*MPL-2\.0/i;
  * How many leading lines count as "the header".
  *
  * MEASURED, not picked: across the 5323 in-scope files, the deepest a real
- * header starts is line 8 (`scripts/test-geometry-regression.mjs` and
- * `-reference.mjs`, whose notice sits at the end of a leading doc comment).
+ * header starts is line 8 (`scripts/test-geometry-regression.mjs`, whose
+ * notice sits at the end of a leading doc comment).
  * 10 leaves two lines of slack over that and is the SECOND of the two
  * conditions below, not the only one — `leadingCommentText` already rejects
  * emitted data at any depth, so this bound is what stops a long banner comment

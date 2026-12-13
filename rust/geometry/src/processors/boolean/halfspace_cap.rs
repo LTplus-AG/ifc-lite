@@ -2,12 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::bool2d::{compute_signed_area, point_in_contour};
-use crate::{Mesh, Point2, Point3, Vector3};
-use crate::math::tol;
-use super::halfspace_section_weld::{snap_to_section, weld_section};
+mod regions;
 
-// Test-only seam for the `outer_filled == outer_count` accounting
+use super::halfspace_section_weld::{snap_to_section, weld_section};
+use crate::math::tol;
+use crate::mesh_check::EdgeLedger;
+use crate::{Mesh, Point3, Vector3};
+
+// Test-only seam for the `filled == attempted` accounting
 // (`cap_half_space_clip`, below): forces `triangulate_polygon_with_holes_refined`
 // to fail for one specific OUTER ring index, so a "partial cap" (some outer
 // regions triangulate, one CDT-fails) is reproducible without needing to
@@ -54,10 +56,9 @@ pub(crate) fn disabled() -> bool {
 /// even-odd nesting, triangulate each region with the kernel's CDT, and
 /// append the result wound to face `-clip_normal` (away from the kept
 /// `+clip_normal` material). A closed cap then moves the cut wall's section
-/// vertices onto the weld ([`snap_to_section`]). If the
-/// boundary is non-manifold or does not close (a non-watertight host), we
-/// bail and leave the mesh unchanged —
-/// never worse than the uncapped output.
+/// vertices onto the weld ([`snap_to_section`]). A failed walk or triangulation
+/// leaves any successful regions in place, but the section stays unsnapped
+/// and the verdict is false.
 ///
 /// Returns whether the cut was actually closed. This MUST be measured, never
 /// seeded: the #2171 TS clipper set `capped: true` up front and relied on the
@@ -74,17 +75,12 @@ pub(crate) fn cap_half_space_clip(
     plane_point: Point3<f64>,
     clip_normal: Vector3<f64>,
 ) -> bool {
-    use crate::triangulation::{project_to_2d, triangulate_polygon_with_holes_refined};
-    use std::collections::{HashMap, HashSet};
-
     // Escape hatch: revert to the pre-fix (uncapped) plane clip without a
     // rebuild, should the section cap ever misbehave on an unforeseen host.
     if disabled() {
         return false;
     }
-    let tri_n = mesh.indices.len() / 3;
-    let vcount = mesh.positions.len() / 3;
-    if tri_n == 0 || vcount < 3 {
+    if mesh.indices.len() < 3 || mesh.positions.len() / 3 < 3 {
         return false;
     }
     let n = match clip_normal.try_normalize(tol::DIRECTION_MIN_LEN) {
@@ -113,213 +109,63 @@ pub(crate) fn cap_half_space_clip(
     // distinct corners stay in distinct buckets.
     let (pos, on_plane, welded) = weld_section(mesh, plane_point, n, on_plane_eps);
 
-    // Directed half-edges; an undirected edge with no twin is on the open
-    // boundary. Restrict to edges whose endpoints both lie on the cut plane so
-    // a pre-existing open boundary (non-watertight host) is never re-capped.
-    let mut present: HashSet<(u32, u32)> = HashSet::new();
-    for t in 0..tri_n {
-        let v = [
-            welded[mesh.indices[t * 3] as usize],
-            welded[mesh.indices[t * 3 + 1] as usize],
-            welded[mesh.indices[t * 3 + 2] as usize],
-        ];
-        // #5314: edge-grazing clips can leave slivers that collapse in the
-        // weld. A collapsed triangle contributes both directions of its
-        // remaining edge, hiding a real section boundary as an interior edge.
-        if v[0] == v[1] || v[1] == v[2] || v[2] == v[0] {
-            continue;
-        }
-        for (a, b) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
-            if a != b {
-                present.insert((a, b));
-            }
-        }
-    }
-    let mut next: HashMap<u32, u32> = HashMap::new();
-    for &(a, b) in &present {
-        if present.contains(&(b, a)) {
-            continue; // interior edge
-        }
-        if !on_plane[a as usize] || !on_plane[b as usize] {
-            continue; // not the cut section
-        }
-        if next.insert(a, b).is_some() {
-            return false; // non-manifold cut boundary → bail
-        }
-    }
-    if next.is_empty() {
+    let Some(boundary) = section_loops(&mesh.indices, &welded, &on_plane) else {
         return false;
-    }
-
-    // Chain the boundary half-edges into closed loops.
-    let mut starts: Vec<u32> = next.keys().copied().collect();
-    starts.sort_unstable();
-    let mut visited: HashSet<u32> = HashSet::new();
-    let mut loops: Vec<Vec<u32>> = Vec::new();
-    // Set whenever a chain fails to close back on its own start — a dead end
-    // (no continuation) or a merge into a vertex already visited by another
-    // chain (or by itself, mid-walk). Either shape leaves boundary edges
-    // open; a `false` here overrides `outer_count`/`outer_filled`, which only
-    // ever see the loops that DID close and say nothing about the rest.
-    let mut boundary_incomplete = false;
-    for &s in &starts {
-        if visited.contains(&s) {
-            continue;
-        }
-        let mut loop_v: Vec<u32> = Vec::new();
-        let mut cur = s;
-        loop {
-            if !visited.insert(cur) {
-                // Walked into an already-visited vertex without returning to
-                // `s` first: an unclosed chain merging into another chain
-                // (or itself). Do NOT push it as if it were a closed loop —
-                // clear the partial walk so it can never reach the
-                // `loop_v.len() >= 3` push below and leak garbage triangles
-                // into the mesh despite the correctly-`false` verdict.
-                boundary_incomplete = true;
-                loop_v.clear();
-                break;
-            }
-            loop_v.push(cur);
-            match next.get(&cur) {
-                Some(&nx) => cur = nx,
-                None => {
-                    // Dead end: this chain never returns to `s`.
-                    boundary_incomplete = true;
-                    loop_v.clear();
-                    break;
-                }
-            }
-            if cur == s {
-                break;
-            }
-        }
-        if loop_v.len() >= 3 {
-            loops.push(loop_v);
-        }
-    }
-    if loops.is_empty() {
-        return false;
-    }
-
-    // Project every loop into one shared 2D basis whose +w faces the cap's
-    // outward normal (-clip_normal), so a CCW triangulated ring lifts to a
-    // triangle whose geometric normal already points outward.
-    let cap_outward = -n;
-    let mut all3d: Vec<Point3<f64>> = Vec::new();
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    for lp in &loops {
-        let start = all3d.len();
-        for &i in lp {
-            all3d.push(pos[i as usize]);
-        }
-        ranges.push((start, all3d.len()));
-    }
-    let (all2d, u_axis, v_axis, origin) = project_to_2d(&all3d, &cap_outward);
-
-    let rings: Vec<Vec<Point2<f64>>> = ranges
-        .iter()
-        .map(|&(a, b)| all2d[a..b].to_vec())
-        .collect();
-
-    // Even-odd nesting depth: a ring inside an odd number of others is a hole.
-    let depth: Vec<usize> = (0..rings.len())
-        .map(|i| {
-            let probe = rings[i][0];
-            (0..rings.len())
-                .filter(|&j| j != i && point_in_contour(&probe, &rings[j]))
-                .count()
-        })
-        .collect();
-
-    let cap_normal = [cap_outward.x as f32, cap_outward.y as f32, cap_outward.z as f32];
-    let lift = |p: &Point2<f64>| -> Point3<f64> { origin + u_axis * p.x + v_axis * p.y };
-
-    // "Capped" means every outer region actually got triangulated — a partial
-    // cap (one outer ring's CDT fails while others succeed) still leaves an
-    // open boundary, so the count, not just "we attempted this loop", decides
-    // the return value.
-    let outer_count = depth.iter().filter(|&&d| d.is_multiple_of(2)).count();
-    let mut outer_filled = 0usize;
-    // 0-based index among OUTER rings only, in processing order — distinct
-    // from `oi` (which also counts holes). Used only to address the
-    // `#[cfg(test)]` CDT-failure seam above, so it does not exist at all
-    // outside a test build.
-    #[cfg(test)]
-    let mut outer_count_seen = 0usize;
-
-    for (oi, ring) in rings.iter().enumerate() {
-        if !depth[oi].is_multiple_of(2) {
-            continue; // hole — emitted with its outer ring
-        }
-        // Outer ring CCW; its immediate holes (depth+1, contained) CW.
-        let mut outer = ring.clone();
-        if compute_signed_area(&outer) < 0.0 {
-            outer.reverse();
-        }
-        let mut holes: Vec<Vec<Point2<f64>>> = Vec::new();
-        for (hi, hring) in rings.iter().enumerate() {
-            if hi == oi || depth[hi] != depth[oi] + 1 {
-                continue;
-            }
-            if !point_in_contour(&hring[0], ring) {
-                continue;
-            }
-            let mut h = hring.clone();
-            if compute_signed_area(&h) > 0.0 {
-                h.reverse();
-            }
-            holes.push(h);
-        }
-
-        #[cfg(test)]
-        let forced_fail = FORCE_CDT_FAIL_ON_RING.with(|c| c.get() == Some(outer_count_seen));
-        #[cfg(not(test))]
-        let forced_fail = false;
-        #[cfg(test)]
-        {
-            outer_count_seen += 1;
-        }
-
-        let cdt_result = if forced_fail {
-            Err(crate::Error::TriangulationError(
-                "forced CDT failure (test seam)".to_string(),
-            ))
-        } else {
-            triangulate_polygon_with_holes_refined(&outer, &holes)
-        };
-        let (verts2d, indices) = match cdt_result {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        outer_filled += 1;
-        let verts3d: Vec<Point3<f64>> = verts2d.iter().map(lift).collect();
-        let base = (mesh.positions.len() / 3) as u32;
-        for p in &verts3d {
-            mesh.positions
-                .extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
-            mesh.normals.extend_from_slice(&cap_normal);
-        }
-        for tri in indices.chunks_exact(3) {
-            let (a, b, c) = (verts3d[tri[0]], verts3d[tri[1]], verts3d[tri[2]]);
-            // Wind to face the cap outward normal regardless of CDT convention.
-            let geo_n = (b - a).cross(&(c - a));
-            let (i1, i2) = if geo_n.dot(&cap_outward) >= 0.0 {
-                (tri[1], tri[2])
-            } else {
-                (tri[2], tri[1])
-            };
-            mesh.indices
-                .extend_from_slice(&[base + tri[0] as u32, base + i1 as u32, base + i2 as u32]);
-        }
-    }
-
-    let capped = outer_count > 0 && outer_filled == outer_count && !boundary_incomplete;
-    // A closed cap: the cut wall takes the weld it is built on. The cap never
-    // reads mesh positions, so the move can wait for the verdict, and a cap
-    // that is refused leaves the cut wall as it came in.
+    };
+    // A partial chain must not suppress other rings. The cap can contribute
+    // triangles even when the section as a whole remains open.
+    let filled = regions::fill(mesh, &pos, &boundary.loops, -n);
+    let capped = filled && boundary.complete;
     if capped {
         snap_to_section(mesh, plane_point, n, (&pos, &on_plane, &welded));
     }
     capped
+}
+
+struct Boundary {
+    loops: Vec<Vec<u32>>,
+    complete: bool,
+}
+
+/// Chain the unpaired half-edges on the cut plane. A branch makes the
+/// section ambiguous. A dead end or a merge invalidates just that walk.
+fn section_loops(indices: &[u32], welded: &[u32], on_plane: &[bool]) -> Option<Boundary> {
+    let edges = EdgeLedger::section_boundary(indices, welded, on_plane)?;
+    if edges.is_empty() {
+        return None;
+    }
+    let mut next = vec![None; on_plane.len()];
+    for (a, b) in edges {
+        if next[a as usize].replace(b).is_some() {
+            return None;
+        }
+    }
+
+    // Keep ascending welded IDs, including for a cycle with a tail (#2260).
+    // Taking each successor marks it visited for all later walks, even if
+    // its walk ends early. Only a return to the start completes a ring.
+    let mut loops = Vec::new();
+    let mut complete = true;
+    for start in 0..next.len() {
+        if next[start].is_none() {
+            continue;
+        }
+        let mut ring = Vec::new();
+        let mut current = start;
+        loop {
+            let Some(successor) = next[current].take() else {
+                complete = false;
+                break;
+            };
+            ring.push(current as u32);
+            current = successor as usize;
+            if current == start {
+                if ring.len() >= 3 {
+                    loops.push(ring);
+                }
+                break;
+            }
+        }
+    }
+    (!loops.is_empty()).then_some(Boundary { loops, complete })
 }

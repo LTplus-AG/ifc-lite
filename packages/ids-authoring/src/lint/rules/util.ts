@@ -5,7 +5,7 @@
 /** Shared helpers for catalogue rules: schema lookups and gated fixes. */
 
 import type { IfcEntityInfo } from '@ifc-lite/data';
-import type { IDSConstraint, IDSEntityFacet, IFCVersion } from '@ifc-lite/ids';
+import type { IDSConstraint, IDSEntityFacet, IDSPartOfFacet, IFCVersion, PartOfRelation } from '@ifc-lite/ids';
 import type { StudioDocument } from '../../document/types.js';
 import { checkOps } from '../../gate/check.js';
 import { inheritanceChain, type VersionTables } from '../../gate/context.js';
@@ -127,4 +127,9 @@ export function plural(n: number, word: string): string {
 /** Up to `n` items, then "…and k more". */
 export function listSome(items: readonly string[], n = 5): string {
   return items.length <= n ? items.join(', ') : `${items.slice(0, n).join(', ')} and ${items.length - n} more`;
+}
+
+/** The relation a partOf names; none for an any-relation facet, whose `relation` is only the parser's default. */
+export function namedRelation(f: IDSPartOfFacet): PartOfRelation | undefined {
+  return f.anyRelation ? undefined : f.relation;
 }

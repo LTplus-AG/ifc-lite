@@ -77,7 +77,7 @@ impl EntityDecoder<'_> {
             let styled = self
                 .decode_at_uncached(start, end)
                 .map_err(|e| e.to_string())?;
-            let Some(item) = styled.get(0) else {
+            let Some(item) = styled.attr(crate::slot::IfcStyledItem::ITEM) else {
                 return Err("StyledItem missing Item".into());
             };
             if item.is_null() {

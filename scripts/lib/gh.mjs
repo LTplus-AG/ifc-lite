@@ -14,8 +14,9 @@
  *
  * The three, and why each is or is not migrated:
  *
- *   - `check-pr-review-signal.mjs` is byte-for-byte this function apart from a
- *     32 MiB buffer and two prose tails, and its `ReviewSignalError` already has
+ *   - `lib/review-signal-github.mjs` (the reads of `check-pr-review-signal.mjs`)
+ *     has a `gh()` that is byte-for-byte this function apart from a 32 MiB
+ *     buffer and two prose tails, and its `ReviewSignalError` already has
  *     the `(reason, message)` shape this signature takes. It is MIGRATABLE and is
  *     deliberately not migrated here: this is a gate PR, and rewriting the
  *     internals of the repo's most load-bearing CI gate belongs in its own change

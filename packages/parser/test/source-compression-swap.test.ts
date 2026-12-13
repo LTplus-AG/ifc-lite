@@ -27,8 +27,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { attachDataStoreAccessors } from '../src/data-store-accessors.js';
-import { contiguousSourceBytes, compressSourceInPlace } from '../src/source-bytes.js';
+import { compressSourceInPlace } from '../src/source-bytes.js';
 import { compressSource } from '../src/source-compress.js';
 import { IfcParser } from '../src/index.js';
 import type { IfcDataStore } from '../src/columnar-parser.js';

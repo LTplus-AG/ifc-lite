@@ -112,7 +112,8 @@ const IDS_CONTENT: Record<string, JsonSchema> = {
   ),
   IDSMaterialFacet: obj({ type: { const: 'material' }, value: ref('IDSConstraint'), uri }, ['type']),
   IDSPartOfFacet: obj(
-    { type: { const: 'partOf' }, relation: ref('PartOfRelation'), rawRelation: str, entity: ref('IDSEntityFacet') },
+    // `anyRelation`: no relation in the XML, any part-of relation counts (#7401).
+    { type: { const: 'partOf' }, relation: ref('PartOfRelation'), rawRelation: str, anyRelation: { type: 'boolean' }, entity: ref('IDSEntityFacet') },
     ['type', 'relation'],
   ),
   IDSFacet: {
@@ -186,7 +187,7 @@ const FACET_DRAFTS: Record<string, JsonSchema> = {
       relation: ref('PartOfRelation'),
       entity: obj({ name: vi, predefinedType: vi }, ['name']),
     },
-    ['type', 'relation'],
+    ['type'],
   ),
 };
 

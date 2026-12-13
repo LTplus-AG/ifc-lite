@@ -53,7 +53,6 @@
 # 400 (or gone), or a row kept for a file this change shrank under 400 or
 # removed. A hand-picked number fails; a shrink that landed in another PR
 # stays a note, and so does slack left on a row this change only lowered.
-   524 apps/viewer-embed/src/bridge/handler.ts
    664 apps/viewer/src/components/mcp/data.ts
   1317 apps/viewer/src/components/mcp/McpLanding.tsx
    453 apps/viewer/src/components/viewer/BCFPanel.tsx
@@ -128,10 +127,7 @@
    686 apps/viewer/src/store/types.ts
    422 apps/viewer/src/utils/spatialHierarchy.ts
    573 apps/viewer/src/utils/viewportUtils.ts
-   788 packages/bcf/src/ids-reporter.ts
-   806 packages/bcf/src/reader.ts
    532 packages/bcf/src/viewpoint.ts
-   748 packages/bcf/src/writer.ts
    439 packages/clash/src/bcf-bridge.ts
    507 packages/cli/src/commands/ask.ts
    501 packages/cli/src/commands/query.ts
@@ -172,14 +168,12 @@
    616 packages/export/src/parquet-exporter.ts
    999 packages/export/src/reference-collector.ts
    468 packages/export/src/schema-converter.ts
-   437 packages/extensions/src/testing/runner.ts
    638 packages/geometry/src/coordinate-handler.ts
   1542 packages/geometry/src/geometry-parallel.ts
   1312 packages/geometry/src/geometry.worker.ts
    898 packages/geometry/src/ifc-lite-bridge.ts
   1318 packages/geometry/src/index.ts
    625 packages/geometry/src/native-bridge.ts
-   904 packages/ids/src/audit/ifc-schema/index.ts
    411 packages/ids/src/audit/structural/index.ts
    445 packages/ids/src/facets/property-facet.ts
    597 packages/ids/src/parser/xml-parser.ts
@@ -191,25 +185,20 @@
    470 packages/mcp/src/tools/layer-review.ts
    648 packages/mcp/src/tools/query.ts
    694 packages/mcp/src/tools/viewer.ts
-   465 packages/merge/src/component-state.ts
-   530 packages/merge/src/three-way.ts
    558 packages/mutations/src/csv-connector.ts
    422 packages/oauth-pkce/src/token-manager.ts
    844 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts
    530 packages/parser/src/data-store-transport.ts
+   420 packages/parser/src/material-resolver.ts
    787 packages/parser/src/on-demand-extractors.ts
    494 packages/parser/src/source-bytes.ts
    511 packages/plugin-api/src/types.ts
-   678 packages/pointcloud/src/formats/e57-decode.ts
-   529 packages/pointcloud/src/streaming/e57-source.ts
    423 packages/provenance/src/certificate.ts
    410 packages/provenance/src/commutation.ts
    429 packages/provenance/src/dag-engine.ts
   1209 packages/provenance/src/merge-battery.ts
   1032 packages/provenance/src/merge-model.ts
-   609 packages/provenance/src/node-hash.ts
-   529 packages/query/src/duckdb-integration.ts
    662 packages/renderer/src/camera.ts
    652 packages/renderer/src/picker.ts
    951 packages/renderer/src/pipeline.ts
@@ -233,7 +222,6 @@
    788 packages/server-client/src/data-model-decoder.ts
    595 packages/server-client/src/types.ts
    406 packages/source-dalux/src/provider.ts
-   405 packages/viewer/src/server.ts
    500 scripts/check-agents-md-size.mjs
    680 scripts/check-changeset-bump.mjs
    526 scripts/check-ci-path-coverage.mjs
@@ -242,28 +230,26 @@
    430 scripts/check-git-lfs.mjs
    560 scripts/check-isolate-expansion-routing.mjs
    957 scripts/check-issue-queue.mjs
-  1145 scripts/check-loader-hook-specifier-match.mjs
    512 scripts/check-module-size.mjs
-  1066 scripts/check-pr-review-signal.mjs
+   563 scripts/check-pr-review-signal.mjs
    855 scripts/check-review-posted.mjs
    425 scripts/check-source-text-assertions.mjs
    423 scripts/check-test-glob-coverage.mjs
    605 scripts/check-test-revert-oracle.mjs
-   703 scripts/check-test-wiring.mjs
+   574 scripts/check-test-wiring.mjs
    488 scripts/check-wasm-disposal.mjs
    499 scripts/docs/check-doc-samples.mjs
    503 scripts/generate-bim-globals.mjs
    506 scripts/generate-coverage-ledger.mjs
    460 scripts/lib/pr-green-sweep.mjs
-  1113 scripts/lib/pr-review-signal.mjs
+   776 scripts/lib/pr-review-signal.mjs
    443 scripts/lib/prepass-class-boundary.mjs
-   680 scripts/lib/refwalk-classify.mjs
+   522 scripts/lib/refwalk-classify.mjs
    515 scripts/lib/revert-oracle.mjs
    494 scripts/lib/rust-source-text-detect.mjs
-  1165 scripts/lib/vitest-timeout-audit.mjs
    691 scripts/review/build-context-pack.mjs
    677 scripts/review/build-review-input.mjs
    531 scripts/review/run-reviewer.mjs
    688 scripts/source-text-assertion-detect.mjs
    504 scripts/test-geometry-regression.mjs
-   678 scripts/typecheck-tests.mjs
+   558 scripts/typecheck-tests.mjs

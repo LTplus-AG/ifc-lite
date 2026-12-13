@@ -367,6 +367,41 @@ describe('material volume resolution and coverage', () => {
             complete: true, associations: [{ definitionId: 35, unresolved: false,
                 shares: [{ kind: 'profile', memberName: 'Start', materialId: 11, fraction: 1 }] }],
         });
+        expect(collectMaterialLeaves(store, 35)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
+    });
+
+    it('resolves direct member and offset material associations including wrapped normalized ratios', async () => {
+        const store = await parse(`#31=IFCMATERIALLAYER(#11,50.,$,'SingleLayer',$,$,$);
+#32=IFCMATERIALLAYERWITHOFFSETS(#12,75.,$,'OffsetLayer',$,$,$,.AXIS2.,(0.,0.));
+#33=IFCMATERIALPROFILE('SingleProfile',$,#11,#39,$,$);
+#34=IFCMATERIALPROFILEWITHOFFSETS('OffsetProfile',$,#12,#39,$,$,(0.,0.));
+#35=IFCMATERIALCONSTITUENT('SingleConstituent',$,#11,IFCNORMALISEDRATIOMEASURE(0.25),$);
+#36=IFCRELASSOCIATESMATERIAL('r1',$,$,$,(#10),#31);
+#37=IFCRELASSOCIATESMATERIAL('r2',$,$,$,(#10),#32);
+#38=IFCRELASSOCIATESMATERIAL('r3',$,$,$,(#10),#33);
+#40=IFCRELASSOCIATESMATERIAL('r4',$,$,$,(#10),#34);
+#41=IFCRELASSOCIATESMATERIAL('r5',$,$,$,(#10),#35);
+#39=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,20.);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const result = extractMaterialVolumes(store, 10);
+        expect(result).toMatchObject({ elementVolume: 8, complete: false });
+        expect(result.associations.map((a) => ({
+            id: a.definitionId,
+            unresolved: a.unresolved,
+            share: a.shares[0],
+        }))).toEqual([
+            { id: 31, unresolved: false, share: expect.objectContaining({ kind: 'layer', memberName: 'SingleLayer', materialId: 11, width: 0.05, fraction: 1, volume: 8 }) },
+            { id: 32, unresolved: false, share: expect.objectContaining({ kind: 'layer', memberName: 'OffsetLayer', materialId: 12, width: 0.075, fraction: 1, volume: 8 }) },
+            { id: 33, unresolved: false, share: expect.objectContaining({ kind: 'profile', memberName: 'SingleProfile', materialId: 11, fraction: 1, volume: 8 }) },
+            { id: 34, unresolved: false, share: expect.objectContaining({ kind: 'profile', memberName: 'OffsetProfile', materialId: 12, fraction: 1, volume: 8 }) },
+            { id: 35, unresolved: true, share: expect.objectContaining({ kind: 'constituent', memberName: 'SingleConstituent', materialId: 11, fraction: 0.25, volume: 2 }) },
+        ]);
+        expect(collectMaterialLeaves(store, 31)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
+        expect(collectMaterialLeaves(store, 32)).toMatchObject([{ id: 12, name: 'B', weight: 1 }]);
+        expect(collectMaterialLeaves(store, 33)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
+        expect(collectMaterialLeaves(store, 34)).toMatchObject([{ id: 12, name: 'B', weight: 1 }]);
+        expect(collectMaterialLeaves(store, 35)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
     });
 
     it('skips a malformed HasQuantities without losing the volume or consuming a width slot', async () => {

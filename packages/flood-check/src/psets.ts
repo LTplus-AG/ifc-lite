@@ -89,7 +89,7 @@ function classDefinition(classes: readonly HazardClassDefinition[]): string {
 }
 
 /** The site-level set: what the result rests on and what must be shown with it. */
-export function sitePropertySet(result: FloodCheckResult, classes: readonly HazardClassDefinition[]): FloodPropertySet {
+function sitePropertySet(result: FloodCheckResult, classes: readonly HazardClassDefinition[]): FloodPropertySet {
   const p = result.provenance;
   const b = new Builder(result.lengthUnitScale)
     .text('ProviderId', p.providerId, 'IfcIdentifier')
@@ -173,7 +173,7 @@ export function sitePropertySet(result: FloodCheckResult, classes: readonly Haza
 }
 
 /** The per-element set: outcome, what it means, every number behind it, and the caveat and source it must carry. */
-export function elementPropertySet(r: CandidateResult, result: FloodCheckResult): FloodPropertySet {
+function elementPropertySet(r: CandidateResult, result: FloodCheckResult): FloodPropertySet {
   const c = r.comparison;
   const cls = r.hazardClass;
   const d = r.drivingSample;

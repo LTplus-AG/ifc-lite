@@ -40,16 +40,25 @@ export interface MaterialDefinition {
 
 interface Layout {
     kind: Exclude<MaterialMember['kind'], 'material'>;
-    membersSlot: number;
+    membersSlot: number | null;
     memberType: string;
     materialSlot: number | null;
     nameSlot: number | null;
 }
 
+const LAYER_LAYOUT: Layout = { kind: 'layer', membersSlot: 0, memberType: 'IFCMATERIALLAYER', materialSlot: 0, nameSlot: 3 };
+const PROFILE_LAYOUT: Layout = { kind: 'profile', membersSlot: 2, memberType: 'IFCMATERIALPROFILE', materialSlot: 2, nameSlot: 0 };
+const CONSTITUENT_LAYOUT: Layout = { kind: 'constituent', membersSlot: 2, memberType: 'IFCMATERIALCONSTITUENT', materialSlot: 2, nameSlot: 0 };
+
 const layouts: Record<string, Layout> = {
-    IFCMATERIALLAYERSET: { kind: 'layer', membersSlot: 0, memberType: 'IFCMATERIALLAYER', materialSlot: 0, nameSlot: 3 },
-    IFCMATERIALPROFILESET: { kind: 'profile', membersSlot: 2, memberType: 'IFCMATERIALPROFILE', materialSlot: 2, nameSlot: 0 },
-    IFCMATERIALCONSTITUENTSET: { kind: 'constituent', membersSlot: 2, memberType: 'IFCMATERIALCONSTITUENT', materialSlot: 2, nameSlot: 0 },
+    IFCMATERIALLAYERSET: LAYER_LAYOUT,
+    IFCMATERIALLAYER: { ...LAYER_LAYOUT, membersSlot: null },
+    IFCMATERIALLAYERWITHOFFSETS: { ...LAYER_LAYOUT, membersSlot: null },
+    IFCMATERIALPROFILESET: PROFILE_LAYOUT,
+    IFCMATERIALPROFILE: { ...PROFILE_LAYOUT, membersSlot: null },
+    IFCMATERIALPROFILEWITHOFFSETS: { ...PROFILE_LAYOUT, membersSlot: null },
+    IFCMATERIALCONSTITUENTSET: CONSTITUENT_LAYOUT,
+    IFCMATERIALCONSTITUENT: { ...CONSTITUENT_LAYOUT, membersSlot: null },
     IFCMATERIALLIST: { kind: 'list', membersSlot: 0, memberType: 'IFCMATERIAL', materialSlot: null, nameSlot: null },
 };
 
@@ -65,11 +74,18 @@ const FRACTION_EPSILON = 1e-9;
 function usageTarget(typeUpper: string) {
     if (typeUpper === 'IFCMATERIALLAYERSETUSAGE') return 'IFCMATERIALLAYERSET';
     if (typeUpper === 'IFCMATERIALPROFILESETUSAGE') return 'IFCMATERIALPROFILESET';
+    if (typeUpper === 'IFCMATERIALPROFILESETUSAGETAPERING') return 'IFCMATERIALPROFILESET';
     return undefined;
 }
 
 function nonnegative(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function constituentFraction(value: unknown): number | undefined {
+    const raw = Array.isArray(value) && value.length === 2
+        && String(value[0]).toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? value[1] : value;
+    return nonnegative(raw);
 }
 
 function name(value: unknown): string | undefined {
@@ -157,7 +173,8 @@ export function readMaterialDefinition(
         }
 
         const { kind, membersSlot, memberType, materialSlot, nameSlot } = layout;
-        const source = attrs[membersSlot];
+        const direct = membersSlot === null;
+        const source = direct ? [id] : attrs[membersSlot];
         const slots: readonly unknown[] = Array.isArray(source) ? source : [];
         const members: RawMember[] = [];
         let needsWidths = false;
@@ -171,7 +188,7 @@ export function readMaterialDefinition(
                 continue;
             }
             count++;
-            const record = read(ref);
+            const record = direct ? definition : read(ref);
             if (kind !== 'list' && (!record || (mode === 'strict' && !isMaterialMemberOf(record.type.toUpperCase(), memberType)))) {
                 unresolved = true;
                 continue;
@@ -187,7 +204,7 @@ export function readMaterialDefinition(
                 }
             }
             if (materialId === undefined && kind === 'constituent') unresolved = true;
-            const fraction = kind === 'constituent' ? nonnegative(fields[3]) : undefined;
+            const fraction = kind === 'constituent' ? constituentFraction(fields[3]) : undefined;
             if (kind === 'constituent' && fraction === undefined) needsWidths = true;
             const thickness = kind === 'layer' ? nonnegative(fields[1]) : undefined;
             // A layer without a usable thickness would silently take a zero share.

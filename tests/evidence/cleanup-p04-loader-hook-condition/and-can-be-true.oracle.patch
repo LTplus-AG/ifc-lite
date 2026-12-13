@@ -1,0 +1,11 @@
+--- a/scripts/lib/loader-hook-condition.mjs
++++ b/scripts/lib/loader-hook-condition.mjs
+@@ -238,7 +238,7 @@
+   if (ands.length > 1) {
+     const parts = ands.map((p) => analyze(p, specifierParam, consts, aliasKeys));
+     return {
+-      canBeTrue: parts.some((p) => p.canBeTrue),
++      canBeTrue: parts.every((p) => p.canBeTrue),
+       canBeFalse: parts.some((p) => p.canBeFalse),
+       targets: parts.flatMap((p) => p.targets),
+     };

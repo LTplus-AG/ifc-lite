@@ -1,0 +1,11 @@
+--- a/packages/ids/src/audit/ifc-schema/property-audit.ts
++++ b/packages/ids/src/audit/ifc-schema/property-audit.ts
+@@ -65,7 +65,7 @@
+ 
+   // Reserved-prefix check: `Pset_*` and `Qto_*` are reserved for
+   // buildingSMART-published sets. Mirrors `IdsProperty.cs` upstream.
+-  const isReserved = false;
++  const isReserved = RESERVED_PSET_PREFIXES.some((p) => psetName.startsWith(p));
+   if (!pset) {
+     if (isReserved && (await canVerifyReservedSet(version, psetName))) {
+       issues.push({

@@ -33,6 +33,8 @@ export const VECTOR_LAYERS = {
   railways: 'ch.swisstopo.swisstlm3d-eisenbahnnetz',
   waterNetwork: 'ch.swisstopo.swisstlm3d-gewaessernetz',
   buildingRegister: 'ch.bfs.gebaeude_wohnungs_register',
+  /** VECTOR25 hedges and tree rows: lines with a `length`, no width or species. */
+  hedgesAndTrees: 'ch.swisstopo.vec25-heckenbaeume',
 } as const;
 
 const LAYER_DATASET: Record<string, DatasetId> = {
@@ -40,6 +42,7 @@ const LAYER_DATASET: Record<string, DatasetId> = {
   [VECTOR_LAYERS.railways]: 'swisstlm3d',
   [VECTOR_LAYERS.waterNetwork]: 'swisstlm3d',
   [VECTOR_LAYERS.buildingRegister]: 'gwr',
+  [VECTOR_LAYERS.hedgesAndTrees]: 'vector25',
   'ch.kantone.cadastralwebmap-farbe': 'cadastre',
 };
 

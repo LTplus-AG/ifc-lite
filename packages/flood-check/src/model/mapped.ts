@@ -18,7 +18,7 @@ import { firstProjAxis } from '@ifc-lite/data';
 import { asNumber, asRef, asRefList, type ModelReader } from './reader.js';
 import { axisPlacementFrame, composeFrames, cross, dot, IDENTITY, normalize, readDirection, readPoint, type Frame, type Vec3 } from './placement.js';
 
-export const MAX_MAP_DEPTH = 8;
+const MAX_MAP_DEPTH = 8;
 export const MAX_MAPPED_ITEMS = 4096;
 
 /** One leaf item to read, placed by `frame`; null `frame`: an item that cannot be placed (counted, never read). */

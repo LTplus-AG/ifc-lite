@@ -6,13 +6,14 @@ import { useTranslation } from '@/i18n';
 import { Chip } from './ListBuilder.parts';
 
 export function GroupingBody({
-  columns,
+  columns, sumColumns = columns,
   groupByColumnIds,
   sumColumnIds,
   onGroupLevelChange,
   onToggleSum,
 }: {
   columns: ColumnDefinition[];
+  sumColumns?: ColumnDefinition[];
   /** Ordered group-by columns, outermost first (multi-criteria grouping #1790). */
   groupByColumnIds: string[];
   sumColumnIds: Set<string>;
@@ -56,7 +57,7 @@ export function GroupingBody({
           {t('lists.builder.totalsHint')}
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {columns.map((c) => (
+          {sumColumns.map((c) => (
             <Chip key={c.id} selected={sumColumnIds.has(c.id)} onClick={() => onToggleSum(c.id)}>
               <span className="font-mono">{t('lists.builder.sumIcon')}</span> {c.label ?? c.propertyName}
             </Chip>

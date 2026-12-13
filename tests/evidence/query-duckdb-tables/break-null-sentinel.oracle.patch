@@ -1,0 +1,10 @@
+--- a/packages/query/src/duckdb-tables.ts
++++ b/packages/query/src/duckdb-tables.ts
+@@ -267,5 +267,5 @@
+   idx: number,
+   strings: { get(i: number): string; readonly count: number },
+ ): string {
+-  return idx >= 0 ? `'${escapeSQL(strings.get(idx))}'` : 'NULL';
+-}
++  return idx < strings.count ? `'${escapeSQL(strings.get(idx))}'` : 'NULL';
++}

@@ -3,19 +3,37 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Opening files in IDS Studio (IDS-040): an IDS (`.ids` / `.xml`) or a Studio
- * bundle (`.idsz`: the XML plus its `studio.json` sidecar). Opening creates a
- * new Studio document; it is not an edit of the open one.
+ * Opening files in IDS Studio (IDS-040): an IDS (`.ids` / `.xml`), a Studio
+ * bundle (`.idsz`: the XML plus its `studio.json` sidecar) or an IDS-Light
+ * file (`.yaml` / `.yml` / `.json`). Opening creates a new Studio document;
+ * it is not an edit of the open one. IDS-Light is built by
+ * `@ifc-lite/ids-authoring` through its ops; `state` keeps its one history
+ * entry, which names the file, and `notes` lists what it changed or left out.
  */
 
 import { parseIDS } from '@ifc-lite/ids';
-import { attachSidecar, fromIdsDocument, readIdsz, type StudioDocument } from '@ifc-lite/ids-authoring';
+import {
+  attachSidecar,
+  fromIdsDocument,
+  importIdsLight,
+  MAX_IMPORT_BYTES,
+  readIdsz,
+  TOO_LARGE,
+  type ImportOutcome,
+  type StudioDocument,
+  type StudioState,
+} from '@ifc-lite/ids-authoring';
+import { decodeScheduleFileBytes } from '@/components/viewer/schedule/import/decode-text';
+import { loadStudioContexts } from './context';
+
+type StudioFileFormat = 'ids' | 'idsz' | 'yaml';
 
 export type ImportResult =
-  | { ok: true; doc: StudioDocument; format: 'ids' | 'idsz'; binding?: 'exact' | 'reidentified' | 'fresh' }
+  | { ok: true; doc: StudioDocument; format: StudioFileFormat; binding?: 'exact' | 'reidentified' | 'fresh'; state?: StudioState; notes?: string[] }
   | { ok: false; error: string };
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const line = (n: { ref: string; message: string }): string => `${n.ref}: ${n.message}`;
 
 export function importIdsXml(xml: string): ImportResult {
   try {
@@ -38,8 +56,27 @@ export function importIdsz(bytes: Uint8Array, previous?: StudioDocument): Import
   }
 }
 
+function fromOutcome(outcome: ImportOutcome): ImportResult {
+  if (!outcome.ok) return { ok: false, error: outcome.errors.map(line).join('; ') };
+  return { ok: true, doc: outcome.state.doc, format: 'yaml', state: outcome.state, notes: outcome.notes.map(line) };
+}
+
 /** Read a picked or dropped file by its extension. */
 export async function importStudioFile(file: File, previous?: StudioDocument): Promise<ImportResult> {
-  if (/\.idsz$/i.test(file.name)) return importIdsz(new Uint8Array(await file.arrayBuffer()), previous);
-  return importIdsXml(await file.text());
+  const name = file.name;
+  try {
+    if (/\.idsz$/i.test(name)) return importIdsz(new Uint8Array(await file.arrayBuffer()), previous);
+    if (!/\.(ya?ml|json)$/i.test(name)) return importIdsXml(await file.text());
+    if (file.size > MAX_IMPORT_BYTES) return { ok: false, error: line(TOO_LARGE) };
+    // With the schema tables, gate findings become notes. They are an extra:
+    // when the tables do not load, the file still opens without them.
+    const gateLoad = loadStudioContexts().then((c) => c.gate, (error: unknown) => {
+      console.warn('[ids-studio] importing without schema tables', error);
+      return undefined;
+    });
+    const [bytes, gate] = await Promise.all([file.arrayBuffer(), gateLoad]);
+    return fromOutcome(importIdsLight(decodeScheduleFileBytes(bytes).replace(/^\ufeff/, ''), { ref: name, gate }));
+  } catch (error) {
+    return { ok: false, error: message(error) };
+  }
 }

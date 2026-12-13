@@ -101,7 +101,7 @@ function parseArgs(argv) {
 
 /**
  * `gh` with fail-closed error handling, matching
- * scripts/check-pr-review-signal.mjs's `gh()`: anything other than a clean
+ * scripts/lib/review-signal-github.mjs's `gh()`: anything other than a clean
  * exit and parseable JSON is a named error, never an empty result standing in
  * for "no open PRs".
  *

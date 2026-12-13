@@ -13,9 +13,9 @@ import { rotationDegrees, round, type DiagnosisContext } from '../context.js';
 import type { CrsFact, GeorefFinding, OperationFact } from '../types.js';
 
 /** Offsets further apart than this (metres) are different positions, not rounding. */
-export const SOURCE_OFFSET_TOLERANCE_METRES = 1;
+const SOURCE_OFFSET_TOLERANCE_METRES = 1;
 /** Turns further apart than this are different orientations. */
-export const SOURCE_ROTATION_TOLERANCE_DEGREES = 0.01;
+const SOURCE_ROTATION_TOLERANCE_DEGREES = 0.01;
 /**
  * Scales whose ratio differs from 1 by more than this are different. 1e-6 is
  * 1 mm per kilometre: below any survey tolerance, so rounding in a writer's

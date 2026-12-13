@@ -1165,58 +1165,6 @@ function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r
   return undefined;
 }
 
-function fn_IfcVectorSum(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value {
-  p_arg1 = r.assign(p_arg1, undefined, m);
-  p_arg2 = r.assign(p_arg2, undefined, m);
-  let v_result: r.Value = undefined;
-  let v_res: r.Value = undefined;
-  let v_vec1: r.Value = undefined;
-  let v_vec2: r.Value = undefined;
-  let v_mag: r.Value = undefined;
-  let v_mag1: r.Value = undefined;
-  let v_mag2: r.Value = undefined;
-  let v_ndim: r.Value = undefined;
-  if (r.isTrue(r.or(r.or(r.not(r.exists(p_arg1)), () => r.not(r.exists(p_arg2))), () => r.ne(r.attr(p_arg1, "DIM"), r.attr(p_arg2, "DIM"))))) {
-    return undefined;
-  } else {
-    {
-      if (r.isTrue(r.typeIs(m, p_arg1, "IFCVECTOR"))) {
-        v_mag1 = r.assign(r.attr(p_arg1, "MAGNITUDE", "IFCVECTOR"));
-        v_vec1 = r.assign(r.attr(p_arg1, "ORIENTATION", "IFCVECTOR"));
-      } else {
-        v_mag1 = r.assign(new r.StepReal(1));
-        v_vec1 = r.assign(p_arg1);
-      }
-      if (r.isTrue(r.typeIs(m, p_arg2, "IFCVECTOR"))) {
-        v_mag2 = r.assign(r.attr(p_arg2, "MAGNITUDE", "IFCVECTOR"));
-        v_vec2 = r.assign(r.attr(p_arg2, "ORIENTATION", "IFCVECTOR"));
-      } else {
-        v_mag2 = r.assign(new r.StepReal(1));
-        v_vec2 = r.assign(p_arg2);
-      }
-      v_vec1 = r.assign(fn_IfcNormalise(m, v_vec1));
-      v_vec2 = r.assign(fn_IfcNormalise(m, v_vec2));
-      v_ndim = r.assign(r.sizeof(r.attr(v_vec1, "DIRECTIONRATIOS")));
-      v_mag = r.assign(new r.StepReal(0));
-      v_res = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0), v_ndim]])])]));
-      {
-        const from_106 = r.int(1), to_107 = r.int(v_ndim), by_108 = 1;
-        if (from_106 !== undefined && to_107 !== undefined && by_108) for (let i_i_105 = from_106; by_108 > 0 ? i_i_105 <= to_107 : i_i_105 >= to_107; i_i_105 += by_108) {
-          { const owner = v_res; r.setAttr(owner, "DIRECTIONRATIOS", r.withIndex(r.attr(owner, "DIRECTIONRATIOS"), [i_i_105], r.add(r.mul(v_mag1, r.index(r.attr(v_vec1, "DIRECTIONRATIOS"), i_i_105)), r.mul(v_mag2, r.index(r.attr(v_vec2, "DIRECTIONRATIOS"), i_i_105))))); }
-          v_mag = r.assign(r.add(v_mag, r.mul(r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_105), r.index(r.attr(v_res, "DIRECTIONRATIOS"), i_i_105))));
-        }
-      }
-      if (r.isTrue(r.gt(v_mag, new r.StepReal(0)))) {
-        v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [v_res, r.sqrt(v_mag)])]));
-      } else {
-        v_result = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [v_vec1, new r.StepReal(0)])]));
-      }
-    }
-  }
-  return v_result;
-  return undefined;
-}
-
 export const RULES: r.CompiledRules = {
   entity: {
     "Ifc2DCompositeCurve": [

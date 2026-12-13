@@ -1,0 +1,11 @@
+--- a/packages/bcf/src/reader-markup.ts
++++ b/packages/bcf/src/reader-markup.ts
+@@ -178,7 +178,7 @@ export function parseComments(markupContent: string): BCFComment[] {
+     // the nested text field's closer comes earlier. (</Comments> does not match
+     // </Comment> because of the trailing 's', so the 3.0 container is not confused
+     // for a wrapper close.)
+-    const close = span.indexOf('</Comment>');
++    const close = span.lastIndexOf('</Comment>');
+     if (close < 0) continue; // malformed: no wrapper closer, skip rather than throw
+     const content = span.slice(0, close);
+ 

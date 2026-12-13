@@ -401,7 +401,7 @@ function evaluateOneEntity(
       // Union across ALL associations so a material rule matches an element
       // whose second IfcRelAssociatesMaterial carries the queried name.
       const seen = new Set<string>();
-      for (const info of extractAllMaterialsOnDemand(ctx.store, expressId)) {
+      for (const info of extractAllMaterialsOnDemand(ctx.store, expressId, ctx.mutationView)) {
         for (const n of materialMatchCandidates(info)) seen.add(n);
       }
       matCache = [...seen];

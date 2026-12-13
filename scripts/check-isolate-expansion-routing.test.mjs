@@ -111,7 +111,7 @@ describe('check-isolate-expansion-routing: classifyFile', () => {
   });
 
   it('GREEN: the embed bridge routes via the optional-call form (state.isolateEntities(resolved))', () => {
-    const relPath = 'apps/viewer-embed/src/bridge/handler.ts';
+    const relPath = 'apps/viewer-embed/src/bridge/commands.ts';
     assert.equal(REQUIRES_ROUTING_MARKER.has(relPath), true, 'this fix depends on the embed bridge staying routed');
     const compliant = `
       const resolved = state.cameraCallbacks.resolveHighlightIds?.(payload.ids) ?? payload.ids;
@@ -799,7 +799,7 @@ describe('check-isolate-expansion-routing: the hide / show / colour channels are
 
   it('a listed file whose hide call routes is accepted', () => {
     const verdict = classifyFile(
-      'apps/viewer-embed/src/bridge/handler.ts',
+      'apps/viewer-embed/src/bridge/commands.ts',
       'state.hideEntities(resolvePresentationIds(state.cameraCallbacks.resolveHighlightIds, payload.ids));',
     );
     assert.equal(verdict.ok, true);
@@ -807,7 +807,7 @@ describe('check-isolate-expansion-routing: the hide / show / colour channels are
 
   it('resolvePresentationColorMap counts as routing for the colour channel', () => {
     const verdict = classifyFile(
-      'apps/viewer-embed/src/bridge/handler.ts',
+      'apps/viewer-embed/src/bridge/commands.ts',
       'const updates = resolvePresentationColorMap(state.cameraCallbacks.resolveHighlightIds, entries);\n' +
       'state.updateMeshColors(updates, { override: true });',
     );

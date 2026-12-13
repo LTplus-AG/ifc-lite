@@ -41,6 +41,8 @@ export interface ChangelogCatalogue {
   udtDeclared(entity: string, value: string): string;
   udtRemoved(entity: string, value: string): string;
   relation: string;
+  /** A partOf that names no relation: any relation counts. */
+  anyRelation: string;
 }
 
 const en: ChangelogCatalogue = {
@@ -70,6 +72,7 @@ const en: ChangelogCatalogue = {
   udtDeclared: (e, v) => `User-defined type ${v} declared for ${e}`,
   udtRemoved: (e, v) => `User-defined type ${v} no longer declared for ${e}`,
   relation: 'relation',
+  anyRelation: 'any relation',
 };
 
 const de: ChangelogCatalogue = {
@@ -99,6 +102,7 @@ const de: ChangelogCatalogue = {
   udtDeclared: (e, v) => `Benutzerdefinierter Typ ${v} für ${e} deklariert`,
   udtRemoved: (e, v) => `Benutzerdefinierter Typ ${v} für ${e} nicht mehr deklariert`,
   relation: 'Beziehung',
+  anyRelation: 'beliebige Beziehung',
 };
 
 const fr: ChangelogCatalogue = {
@@ -128,6 +132,7 @@ const fr: ChangelogCatalogue = {
   udtDeclared: (e, v) => `Type défini par l'utilisateur ${v} déclaré pour ${e}`,
   udtRemoved: (e, v) => `Type défini par l'utilisateur ${v} n'est plus déclaré pour ${e}`,
   relation: 'relation',
+  anyRelation: 'toute relation',
 };
 
 const it: ChangelogCatalogue = {
@@ -157,6 +162,7 @@ const it: ChangelogCatalogue = {
   udtDeclared: (e, v) => `Tipo definito dall'utente ${v} dichiarato per ${e}`,
   udtRemoved: (e, v) => `Tipo definito dall'utente ${v} non più dichiarato per ${e}`,
   relation: 'relazione',
+  anyRelation: 'qualsiasi relazione',
 };
 
 const CATALOGUES: Record<SupportedLocale, ChangelogCatalogue> = { en, de, fr, it, ru };

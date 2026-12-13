@@ -64,4 +64,5 @@ export const ru: ChangelogCatalogue = {
   udtDeclared: (e, v) => `Пользовательский тип ${v} объявлен для ${e}`,
   udtRemoved: (e, v) => `Пользовательский тип ${v} для ${e} больше не объявлен`,
   relation: "отношение",
+  anyRelation: "любое отношение",
 };

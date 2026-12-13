@@ -3,11 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** The existing native material shape decoder, fed by canonical effective records (#7119). */
-import { getBoolean, getNumber, getReference, getReferences } from './attribute-helpers.js';
+import { getBoolean, getNumber, getReference } from './attribute-helpers.js';
 import { resolveEntityLengthUnitScale } from './unit-extractor.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { MaterialRecordReader } from './material-overlay.js';
-import { getInheritanceChain } from './ifc-schema.js';
+import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 import type { MaterialInfo, MaterialLayerInfo, MaterialProfileInfo, MaterialConstituentInfo } from './material-resolver.js';
 
 /**
@@ -32,6 +32,23 @@ export function resolveMaterial(
     materialId: number,
     visited: Set<number> = new Set(), originEntityId?: number
 ): MaterialInfo | null {
+    // Filtering references before decoding would silently renumber the
+    // readable members of an incomplete aggregate.
+    let unresolved = false;
+    function* memberIds(slots: unknown, optional = false) {
+        // A missing required aggregate is unreadable. An empty one, or an authored `$` for
+        // an optional one, is a readable empty set, so the assignment stays visible (#3515).
+        if (!Array.isArray(slots)) {
+            if (!(optional && slots === null)) unresolved = true;
+            return;
+        }
+        for (const [index, slot] of slots.entries()) {
+            const id = getReference(slot);
+            if (id === undefined) unresolved = true;
+            else yield [index, id] as const;
+        }
+    }
+
     while (true) {
     if (visited.has(materialId)) return null;
     visited.add(materialId);
@@ -41,13 +58,29 @@ export function resolveMaterial(
 
     const typeUpper = entity.type.toUpperCase();
     const attrs = entity.attributes || [];
-    let unresolved = false;
 
     if (typeUpper === 'IFCMATERIALLAYERSETUSAGE' || typeUpper === 'IFCMATERIALPROFILESETUSAGE') {
         const next = getReference(attrs[0]);
         if (next === undefined) return null;
         materialId = next; continue;
     }
+    if (typeUpper === 'IFCMATERIALPROFILESETUSAGETAPERING') {
+        // Only a set is legal at either endpoint. Never recurse into another
+        // usage, even if a malformed file points back at this relationship.
+        const profiles: MaterialProfileInfo[] = [];
+        for (const [slot, position] of [[0, 'Start'], [3, 'End']] as const) {
+            const id = getReference(attrs[slot]);
+            if (!id || read(id)?.type.toUpperCase() !== 'IFCMATERIALPROFILESET') { unresolved = true; continue; }
+            const set = resolveMaterial(store, read, id, new Set(), originEntityId);
+            // An endpoint without profiles is a gap, as the server counts it.
+            if (!set?.profiles?.length || set.unresolved) unresolved = true;
+            for (const profile of set?.profiles ?? []) profiles.push({ ...profile, position, setName: set?.name });
+        }
+        return { type: 'MaterialProfileSet', profiles, ...(unresolved ? { unresolved: true } : {}) };
+    }
+
+    // A material definition may be associated directly, without its usual
+    // containing set. Reuse the set member decoder without inventing a name.
     switch (typeUpper) {
         case 'IFCMATERIAL': {
             // IfcMaterial: [Name, Description, Category]
@@ -59,19 +92,18 @@ export function resolveMaterial(
             };
         }
 
+        case 'IFCMATERIALLAYERWITHOFFSETS':
+        case 'IFCMATERIALLAYER':
         case 'IFCMATERIALLAYERSET': {
+            const direct = typeUpper !== 'IFCMATERIALLAYERSET';
             // IfcMaterialLayerSet: [MaterialLayers, LayerSetName, Description]
-            const layerIds = getReferences(attrs[0]) ?? [];
             const layers: MaterialLayerInfo[] = [];
 
-            for (const layerId of layerIds) {
+            for (const [index, layerId] of memberIds(direct ? [materialId] : attrs[0])) {
                 // @raw-entity-enumeration-ok decode this material set's referenced layer record
                 const layerRef = read(layerId);
                 if (!layerRef || !isMaterialMemberOf(layerRef.type.toUpperCase(), 'IFCMATERIALLAYER')) { unresolved = true; continue; }
-                const layerEntity = layerRef;
-                if (!layerEntity) continue;
-
-                const la = layerEntity.attributes || [];
+                const la = layerRef.attributes || [];
                 // IfcMaterialLayer: [Material, LayerThickness, IsVentilated, Name, Description, Category, Priority]
                 const matId = getReference(la[0]);
                 let materialName: string | undefined;
@@ -97,6 +129,7 @@ export function resolveMaterial(
                 const scale = originEntityId !== undefined ? resolveEntityLengthUnitScale(store.source, store.entityIndex, store.relationships, originEntityId) : (store.lengthUnitScale ?? 1);
                 const thickness = rawThickness !== undefined ? rawThickness * scale : undefined;
                 layers.push({
+                    ...(index !== layers.length && { sourceIndex: index + 1 }),
                     materialName,
                     thickness,
                     isVentilated: getBoolean(la[2]),
@@ -108,25 +141,24 @@ export function resolveMaterial(
 
             return {
                 type: 'MaterialLayerSet',
-                name: typeof attrs[1] === 'string' ? attrs[1] : undefined,
-                description: typeof attrs[2] === 'string' ? attrs[2] : undefined,
+                name: !direct && typeof attrs[1] === 'string' ? attrs[1] : undefined,
+                description: !direct && typeof attrs[2] === 'string' ? attrs[2] : undefined,
                 layers, ...(unresolved ? { unresolved: true } : {}),
             };
         }
 
+        case 'IFCMATERIALPROFILEWITHOFFSETS':
+        case 'IFCMATERIALPROFILE':
         case 'IFCMATERIALPROFILESET': {
+            const direct = typeUpper !== 'IFCMATERIALPROFILESET';
             // IfcMaterialProfileSet: [Name, Description, MaterialProfiles, CompositeProfile]
-            const profileIds = getReferences(attrs[2]) ?? [];
             const profiles: MaterialProfileInfo[] = [];
 
-            for (const profId of profileIds) {
+            for (const [index, profId] of memberIds(direct ? [materialId] : attrs[2])) {
                 // @raw-entity-enumeration-ok decode this profile set's referenced profile record
                 const profRef = read(profId);
                 if (!profRef || !isMaterialMemberOf(profRef.type.toUpperCase(), 'IFCMATERIALPROFILE')) { unresolved = true; continue; }
-                const profEntity = profRef;
-                if (!profEntity) continue;
-
-                const pa = profEntity.attributes || [];
+                const pa = profRef.attributes || [];
                 // IfcMaterialProfile: [Name, Description, Material, Profile, Priority, Category]
                 const matId = getReference(pa[2]);
                 let materialName: string | undefined;
@@ -144,7 +176,16 @@ export function resolveMaterial(
                     }
                 }
 
+                const profileId = getReference(pa[3]);
+                const shape = profileId ? read(profileId) : null;
+                const isProfile = shape && isMaterialMemberOf(shape.type.toUpperCase(), 'IFCPROFILEDEF');
                 profiles.push({
+                    ...(index !== profiles.length && { sourceIndex: index + 1 }),
+                    ...(isProfile ? {
+                        profileId,
+                        profileType: normalizeIfcTypeName(shape.type),
+                        profileName: typeof shape.attributes[1] === 'string' ? shape.attributes[1] : undefined,
+                    } : {}),
                     materialName,
                     name: typeof pa[0] === 'string' ? pa[0] : undefined,
                     category: typeof pa[5] === 'string' ? pa[5] : undefined,
@@ -154,25 +195,23 @@ export function resolveMaterial(
 
             return {
                 type: 'MaterialProfileSet',
-                name: typeof attrs[0] === 'string' ? attrs[0] : undefined,
-                description: typeof attrs[1] === 'string' ? attrs[1] : undefined,
+                name: !direct && typeof attrs[0] === 'string' ? attrs[0] : undefined,
+                description: !direct && typeof attrs[1] === 'string' ? attrs[1] : undefined,
                 profiles, ...(unresolved ? { unresolved: true } : {}),
             };
         }
 
+        case 'IFCMATERIALCONSTITUENT':
         case 'IFCMATERIALCONSTITUENTSET': {
+            const direct = typeUpper !== 'IFCMATERIALCONSTITUENTSET';
             // IfcMaterialConstituentSet: [Name, Description, MaterialConstituents]
-            const constituentIds = getReferences(attrs[2]) ?? [];
             const constituents: MaterialConstituentInfo[] = [];
 
-            for (const constId of constituentIds) {
+            for (const [index, constId] of memberIds(direct ? [materialId] : attrs[2], true)) {
                 // @raw-entity-enumeration-ok decode this constituent set's referenced constituent record
                 const constRef = read(constId);
                 if (!constRef || !isMaterialMemberOf(constRef.type.toUpperCase(), 'IFCMATERIALCONSTITUENT')) { unresolved = true; continue; }
-                const constEntity = constRef;
-                if (!constEntity) continue;
-
-                const ca = constEntity.attributes || [];
+                const ca = constRef.attributes || [];
                 // IfcMaterialConstituent: [Name, Description, Material, Fraction, Category]
                 const matId = getReference(ca[2]);
                 let materialName: string | undefined;
@@ -194,10 +233,14 @@ export function resolveMaterial(
                     }
                 }
 
+                const raw = ca[3];
+                const fraction = getNumber(Array.isArray(raw) && raw.length === 2
+                    && String(raw[0]).toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? raw[1] : raw);
                 constituents.push({
+                    ...(index !== constituents.length && { sourceIndex: index + 1 }),
                     materialName,
                     name: typeof ca[0] === 'string' ? ca[0] : undefined,
-                    fraction: getNumber(ca[3]),
+                    fraction: fraction !== undefined && fraction >= 0 && fraction <= 1 ? fraction : undefined,
                     category: typeof ca[4] === 'string' ? ca[4] : undefined,
                     materialCategory,
                 });
@@ -205,18 +248,17 @@ export function resolveMaterial(
 
             return {
                 type: 'MaterialConstituentSet',
-                name: typeof attrs[0] === 'string' ? attrs[0] : undefined,
-                description: typeof attrs[1] === 'string' ? attrs[1] : undefined,
+                name: !direct && typeof attrs[0] === 'string' ? attrs[0] : undefined,
+                description: !direct && typeof attrs[1] === 'string' ? attrs[1] : undefined,
                 constituents, ...(unresolved ? { unresolved: true } : {}),
             };
         }
 
         case 'IFCMATERIALLIST': {
             // IfcMaterialList: [Materials]
-            const matIds = getReferences(attrs[0]) ?? [];
-            const materials: Array<{ name: string; category?: string }> = [];
+            const materials: NonNullable<MaterialInfo['materials']> = [];
 
-            for (const matId of matIds) {
+            for (const [index, matId] of memberIds(attrs[0])) {
                 // @raw-entity-enumeration-ok decode this material list's referenced material record
                 const matRef = read(matId);
                 if (!matRef || matRef.type.toUpperCase() !== 'IFCMATERIAL') { unresolved = true; continue; }
@@ -227,7 +269,8 @@ export function resolveMaterial(
                     const name = typeof matEntity.attributes?.[0] === 'string'
                         ? matEntity.attributes[0] : `Material #${matId}`;
                     const category = typeof matEntity.attributes?.[2] === 'string' ? matEntity.attributes[2] : undefined;
-                    materials.push({ name, ...(category ? { category } : {}) });
+                    materials.push({ name, ...(category ? { category } : {}),
+                        ...(index !== materials.length && { sourceIndex: index + 1 }) });
                 }
             }
 

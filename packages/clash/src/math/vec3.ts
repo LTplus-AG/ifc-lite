@@ -32,10 +32,6 @@ export function dot(a: Vec3, b: Vec3): number {
   return G.dot(a, b);
 }
 
-export function lenSq(a: Vec3): number {
-  return G.lenSq(a);
-}
-
 export function distSq(a: Vec3, b: Vec3): number {
   return G.distSq(a, b);
 }

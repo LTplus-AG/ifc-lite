@@ -88,6 +88,16 @@ export interface ListDataProvider {
    * element regardless of IFC class (when `entityTypes` is empty).
    */
   getAllEntityIds?(): number[];
+  /** All material assignments, with one entry per member. Thickness is in metres. */
+  getMaterialComponentSets?(expressId: number): readonly import('./material-layers.js').MaterialComponentSet[];
+  /** Ordered occurrence layer sets, falling back to the defining type. Thickness is in metres. */
+  getMaterialLayerSets?(expressId: number): readonly {
+    /** Some references could not be read. Keep the remaining layers in order. */
+    unresolved?: boolean;
+    name?: string;
+    /** sourceIndex preserves one-based layer positions across unreadable entries. */
+    layers: readonly { sourceIndex?: number; materialName?: string; name?: string; thickness?: number }[];
+  }[];
   /** Material name(s) for the element — top-level material plus any
    *  layer / constituent / profile / list-member names. */
   getMaterialNames?(expressId: number): string[];
@@ -195,6 +205,8 @@ export interface ListClassificationRef {
 // ============================================================================
 
 export interface ListDefinition {
+  /** True for layer sets only, 'components' for every kind of material assignment. */
+  materialLayers?: boolean | 'components';
   id: string;
   name: string;
   description?: string;

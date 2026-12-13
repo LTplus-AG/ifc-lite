@@ -19,6 +19,8 @@ schema tables of `@ifc-lite/data`.
 - **History**: transactions and undo/redo, plus a `PersistenceAdapter`
   interface.
 - **Sidecar**: `studio.json` and `.idsz` bundles.
+- **Import** of IDS-Light YAML/JSON (`importIdsLight`), committed through
+  the ops as one history entry.
 - **Re-identification** of externally edited IDS files.
 - **Plain-language rendering** of facets in English, German, French, Italian
   and Russian.
@@ -88,7 +90,7 @@ against it.
 | Facet | `facet.add`, `facet.remove`, `facet.move`, `facet.replace`, `facet.setField`, `facet.setRelation`, `facet.setUri` |
 | Requirement | `requirement.setOptionality`, `requirement.set` |
 | Value | `value.set`, `value.addEnumValue`, `value.removeEnumValue` |
-| Sidecar | `meta.custom.declarePset`, `meta.custom.removePset`, `meta.custom.declareUserDefinedType`, `meta.custom.removeUserDefinedType`, `meta.suppress`, `meta.unsuppress` |
+| Sidecar | `meta.custom.declarePset`, `meta.custom.removePset`, `meta.custom.declareUserDefinedType`, `meta.custom.removeUserDefinedType`, `meta.suppress`, `meta.unsuppress`, `meta.provenance.add`, `meta.provenance.remove` |
 | Comments | `meta.comment.add`, `meta.comment.reply`, `meta.comment.resolve`, `meta.comment.removeThread`, plus the inverses `meta.comment.removeReply` and `meta.comment.restoreThread` (sidecar only) |
 | Test suites | `meta.test.add`, `meta.test.remove`, `meta.test.setExpectation`, plus the inverse `meta.test.restore` (sidecar only) |
 | Compound | `bulk.renameProperty`, `bulk.retargetEntity`, `bulk.applyTemplate`, `bulk.fromBsddClass` (each expands to primitive ops and undoes in one step) |

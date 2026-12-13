@@ -104,6 +104,11 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
       (z) => { z[cd(z) + 8] |= 1; }, // encrypted, by the directory
       (z) => { z[6] |= 1; }, // encrypted, by the local header
     ];
+    // An end record counting fewer records than its directory holds.
+    const two = zipSync({ 'xl/styles.xml': new Uint8Array(1), 'xl/sharedStrings.xml': new Uint8Array(1) });
+    set16(two, eocd(two) + 8, 1);
+    set16(two, eocd(two) + 10, 1);
+    await assert.rejects(boundedXlsx(two), /not a zip it can read/);
     for (const forge of forged) {
       const z = zip();
       forge(z);
@@ -197,12 +202,15 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     zip64.set(zip.subarray(0, end));
     zip64.set([0x50, 0x4b, 6, 6], end);
     zip64.set([0x50, 0x4b, 6, 7], end + 56);
+    zip64.set([end & 0xff, (end >> 8) & 0xff, (end >> 16) & 0xff, end >>> 24], end + 64); // the locator points at the record
     zip64.set(zip.subarray(end), end + 76);
     assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(zip64))), ['xl/styles.xml']);
-    // Any other gap is not a directory the record names.
-    const gap = zip64.slice();
-    gap.fill(0, end, end + 76);
-    await assert.rejects(boundedXlsx(gap), /not a zip it can read/);
+    // Any other gap is not a directory the record names: no record, no locator, or a locator pointing elsewhere.
+    for (const [from, to] of [[end, end + 4], [end + 56, end + 60], [end + 64, end + 68], [end, end + 76]]) {
+      const gap = zip64.slice();
+      gap.fill(0, from, to);
+      await assert.rejects(boundedXlsx(gap), /not a zip it can read/, `${from - end}..${to - end}`);
+    }
   });
 
   it('reads back the text it writes: line breaks in attributes, a CR in text; no CDATA, no XML 1.1', async () => {

@@ -2028,6 +2028,9 @@ ${quantities('#22')}
             expect(readTypeQuantitiesForElement(missingType, 10, view)).toEqual({ quantities: null, refused: true });
         }
         expect(extractTypeQuantitiesOnDemand(missingType, 10)).toBeNull();
+        // Without source bytes nothing was read, so nothing is refused.
+        const sourceless: IfcDataStore = { ...missingType, source: EMPTY_SOURCE_BYTES };
+        expect(readTypeQuantitiesForElement(sourceless, 10)).toEqual({ quantities: null, refused: false });
         expect(extractTypeEntityOwnQuantities(missingType, 999)).toEqual([]);
 
         const deletedRelView = new MutablePropertyView(null, 'm');

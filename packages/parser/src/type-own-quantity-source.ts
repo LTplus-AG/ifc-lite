@@ -121,7 +121,8 @@ function sourceTypeQuantities(
     store: IfcDataStore, typeId: number, onComplex?: ComplexVisitor, onMissingMember?: () => void,
 ): TypeQuantityInfo | null {
     const typeRef = getEntityRefFromStore(store, typeId);
-    if (!typeRef || !store.source?.length || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) {
+    if (!store.source?.length) return null;
+    if (!typeRef || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) {
         onMissingMember?.();
         return null;
     }

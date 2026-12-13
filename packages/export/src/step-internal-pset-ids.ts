@@ -4,6 +4,7 @@
 
 import { isValidIfcGuid, uuidToIfcGuid, uuidV5 } from '@ifc-lite/encoding';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
+import { skipStepTrivia } from './step-slot-grammar.js';
 import { stepRecordHead } from './step-record-frame.js';
 
 /** Fixed namespace for persisted modelling records (#9352). Never change it. */
@@ -28,5 +29,7 @@ export function internalPropertySetIds(ctx: PropertySetContext, entityId: number
 /** The quoted first argument of a source record; only the head and that argument are read, so a later slot the strict grammar refuses does not cost the record its stable ids. */
 function sourceGuid(source: string): string | undefined {
   const head = stepRecordHead(source);
-  return head === null ? undefined : /^\s*'([^']+)'/.exec(source.slice(head.open + 1))?.[1];
+  if (head === null) return undefined;
+  const start = skipStepTrivia(source, head.open + 1);
+  return start < 0 ? undefined : /^'([^']+)'/.exec(source.slice(start))?.[1];
 }

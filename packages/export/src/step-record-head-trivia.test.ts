@@ -98,3 +98,16 @@ ${head.replace('#7', '#40')}IFCELEMENTQUANTITY('1ZpSdZsUv4MeR6CJtu81O_',$,'Qto_T
     expect(out).not.toMatch(/^#40\b/m);
   });
 });
+
+it.each(['/**/', '/* owner\n GlobalId */'])('preserves internal property set and relationship ids past %s (#13370)', async trivia => {
+  const store = await parse(`#7/**/=IFCWALL(${trivia}'0XciGbSFPUkgAKmWK4M6tc',$,$,$,$,$,$,$,$);`);
+  function exportIds() {
+    const view = new MutablePropertyView(null, 'm');
+    view.setProperty(7, 'IfcLite_StoreyAttachment', 'TopBinding', 'above');
+    const out = decode(new StepExporter(store, view).export({ schema: 'IFC4X3', applyMutations: true }).content);
+    return [...out.matchAll(/#\d+=IFC(?:PROPERTYSET|RELDEFINESBYPROPERTIES)\('([^']+)'/g)].map(match => match[1]);
+  }
+  const ids = exportIds();
+  expect(ids).toHaveLength(2);
+  expect(exportIds()).toEqual(ids);
+});

@@ -928,10 +928,10 @@ If every constituent has a `Fraction` and the sum is below one, each keeps
 its declared share and the remainder stays unallocated. Totals above one
 are normalized to one. Constituents with no `Fraction` share the remainder
 by matching complex quantity widths. If the occurrence declares any width
-for a name, including one with an unresolved explicit unit, all its slots
-come from the occurrence. The type supplies only the names the occurrence
-lacks. Without widths for every such member, they
-split equally. Width and volume inheritance are independent.
+for a name, including an unusable one (missing value, negative value, or
+unresolved explicit unit), all its slots come from the occurrence. The type
+supplies only the names the occurrence lacks. Without widths for every such
+member, they split equally. Width and volume inheritance are independent.
 Widths from a quantity set the journal deletes, or from a duplicate set the
 type merge rejects, do not count.
 Profiles and lists split equally. For `IfcMaterialProfileSetUsageTapering`,
@@ -951,8 +951,8 @@ If none are usable, its layers receive equal shares.
 `complete` is also false while relationships are still loading or when the
 view attaches or detaches an occurrence quantity set. The reader reports
 the same gap for a refused type read, a complex width read over its limit,
-an edited quantity whose unit cannot be converted, or an unresolved
-explicit unit on a volume candidate or a required constituent width.
+an edited quantity whose unit cannot be converted, an unresolved explicit
+unit on a volume candidate, or an unusable required constituent width.
 
 A material-only view may combine edited materials with source quantities,
 so `complete` is false. Server-parsed stores without source bytes provide

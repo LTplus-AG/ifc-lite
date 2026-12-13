@@ -53,7 +53,7 @@ const layouts: Record<string, Layout> = {
     IFCMATERIALLIST: { kind: 'list', membersSlot: 0, memberType: 'IFCMATERIAL', materialSlot: null, nameSlot: null },
 };
 
-// An absent Width leaves its slot undefined. A null slot has an unreadable unit.
+// An absent Width leaves its slot undefined. A null slot is a declared but unusable Width.
 export type WidthSlot = number | null | undefined;
 type ConstituentWidths = ReadonlyMap<string, readonly WidthSlot[]>;
 

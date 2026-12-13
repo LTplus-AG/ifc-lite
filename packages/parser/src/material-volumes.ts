@@ -176,9 +176,10 @@ function widthCollector(units: ProjectUnits | null) {
     const widths = new Map<string, WidthSlot[]>();
     const visit = (name: string, children: CollectedQuantity[]) => {
         const key = memberKey(name);
-        const width = children.find(q => q.type === QuantityType.Length && memberKey(q.name) === 'width' && !missingMeasurements.has(q));
+        const candidates = children.filter(q => q.type === QuantityType.Length && memberKey(q.name) === 'width');
+        const measured = candidates.find(q => !missingMeasurements.has(q));
         const matches = widths.get(key) ?? [];
-        matches.push(width?.explicitUnitUnresolved ? null : width && siValue(width, units));
+        matches.push(candidates.length === 0 ? undefined : (measured ? siValue(measured, units) : undefined) ?? null);
         widths.set(key, matches);
     };
     return { widths, visit };
@@ -214,7 +215,7 @@ export function extractMaterialVolumes(
     const refuse = () => { refused = true; };
     let volume = occurrence ? volumeFrom(occurrence.sets, units, refuse) : null;
     // Width precedence is per constituent name: a name with any declared
-    // occurrence width (usable or unit-refused) takes all its slots from
+    // occurrence width (usable or refused) takes all its slots from
     // the occurrence, and the type supplies only names the occurrence lacks.
     const missingWidths = collector && definitions.some(def => def.needsWidths && def.members.some(member =>
         member.kind === 'constituent' && member.fraction === undefined && member.memberName !== undefined && !hasWidth(collector.widths.get(memberKey(member.memberName)))));

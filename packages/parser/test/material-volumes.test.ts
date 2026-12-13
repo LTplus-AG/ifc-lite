@@ -709,11 +709,15 @@ ${owner === 'occurrence' ? "#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);"
         expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, complete: false });
     });
 
-    // #13363 review round 4 finding 5: an occurrence Width with an unresolved explicit unit keeps its refusal instead of taking type widths.
-    it('#13363 keeps an occurrence Width unit refusal instead of replacing it with type widths', async () => {
+    // #13363 review round 4 finding 5 & code review 2: any declared occurrence Width (unresolved unit, missing, or negative) keeps its refusal instead of taking type widths.
+    it.each([
+        ['unresolved unit', '#999', '12.'],
+        ['missing value', '$', '$'],
+        ['negative value', '$', '-12.'],
+    ])('#13363 keeps an occurrence Width refusal (%s) instead of replacing it with type widths', async (_label, unit, value) => {
         const store = await parse(`${model}
 #70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#71),'Part',$,$);
-#71=IFCQUANTITYLENGTH('Width',$,#999,12.,$);
+#71=IFCQUANTITYLENGTH('Width',$,${unit},${value},$);
 ${quantities('#70')}`);
         for (const view of [null, new MutablePropertyView(null, 'm')]) {
             const result = extractMaterialVolumes(store, 10, view);

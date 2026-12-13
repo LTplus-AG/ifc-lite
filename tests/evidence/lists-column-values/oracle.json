@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Stop rejecting NaN quantities in formatQuantityValue so NaN cells leak into results and fail engine.non-finite-quantity.test.ts.",
+  "key": "packages/lists/src/column-values.ts",
+  "mutation": "tests/evidence/lists-column-values/allow-nan-quantity.oracle.patch",
+  "test": "packages/lists/src/engine.non-finite-quantity.test.ts"
+}

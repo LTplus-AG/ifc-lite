@@ -142,32 +142,90 @@ async function home(page) {
 }
 
 /**
- * In page: up to `limit` global ids sampled evenly from every entity the models' data stores hold, or
- * `null` without a data store. The data store is the same whatever a flag does to geometry (a flag that
- * routes elements to instanced or merged draws drops them from `geometryResult.meshes`), so both arms
- * hide, isolate and colour the same elements; ids without geometry change nothing on screen.
+ * In page: sample the models' data stores, or per-model mesh ids for a geometry-only
+ * federation. Return null for the single-model geometry fallback. Prefer data
+ * stores because flags that merge or instance geometry can change mesh lists.
  */
 export const DATA_ENTITY_IDS = ({ fraction, limit }) => {
   const s = globalThis.__ifc_lite_viewer_store__.getState();
-  const tables = [...(s.models ?? [])].filter(([, model]) => model.ifcDataStore?.entities?.count)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([modelId, model]) => [modelId, model.ifcDataStore.entities]);
-  const total = tables.reduce((n, [, t]) => n + t.count, 0);
-  if (!total) return null;
-  const want = Math.min(limit, Math.max(1, Math.round(total * fraction)));
-  const out = [];
-  // Each model's share, evenly strided over its own ids sorted natively; only picked ids become global ids.
-  for (const [modelId, table] of tables) {
-    const sorted = Uint32Array.from(table.expressId.subarray(0, table.count)).sort();
-    const share = Math.max(1, Math.round((want * table.count) / total));
-    const step = Math.max(1, Math.floor(sorted.length / share));
-    for (let i = 0, n = 0; i < sorted.length && n < share; i += step, n++) out.push(s.toGlobalId(modelId, sorted[i]));
+  // The colour step cycles RGB by sample index. Sorting by fresh model UUIDs
+  // rotates the palette between arms even when the sampled ids match (#13207).
+  const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const compareSource = (a, b) => compare(a.name, b.name)
+    || compare(a.sourceFingerprint ?? '', b.sourceFingerprint ?? '');
+  const models = [...(s.models ?? [])].sort(([, a], [, b]) => compareSource(a, b));
+  const sources = [];
+  for (const [modelId, model] of models) {
+    const table = model.ifcDataStore?.entities;
+    if (table?.count) sources.push({ modelId, model, table, count: table.count });
   }
-  return { total, ids: out };
+  // A global stride across offset ranges can select different local entities
+  // when loads finish in a different order. Mesh ids are already global.
+  if (!sources.length && models.length > 1) {
+    for (const [, model] of models) {
+      const ids = new Set();
+      for (const mesh of model.geometryResult?.meshes ?? []) ids.add(mesh.expressId);
+      if (ids.size) sources.push({ model, ids, count: ids.size });
+    }
+  }
+  if (!sources.length) return null;
+  const total = sources.reduce((n, source) => n + source.count, 0);
+  const want = Math.min(limit, Math.max(1, Math.round(total * fraction)));
+  if (!sources[0].table) {
+    // Largest remainders allocate one geometry budget across the federation.
+    // Break equal remainders by stable source order, never by load offset.
+    const groups = new Map();
+    let remaining = want;
+    for (const source of sources) {
+      const { model, count } = source;
+      const key = JSON.stringify([model.name, model.sourceFingerprint ?? '', model.sourceContentHash ?? '', count]);
+      const share = Math.floor(want * count / total);
+      source.share = share;
+      remaining -= share;
+      if (!groups.has(key)) groups.set(key, { key, remainder: (want * count) % total, members: [] });
+      groups.get(key).members.push(source);
+    }
+    const ranked = [...groups.values()].sort((a, b) => b.remainder - a.remainder || compare(a.key, b.key));
+    for (const { members } of ranked) {
+      // Indistinguishable sources must receive the same quota. Leave a
+      // remainder unused if no whole group can take it.
+      if (!remaining) break;
+      if (members.length > remaining) continue;
+      for (const source of members) source.share++;
+      remaining -= members.length;
+    }
+    if (remaining === want) return { error: `Indistinguishable geometry sources cannot split sample budget ${want}` };
+  }
+  const out = [], channels = [];
+  let previous, groupStart = 0;
+  // Sort within each source so its offset cannot change the stride.
+  for (const source of sources) {
+    const { modelId, model, table, ids, count } = source;
+    const share = source.share ?? Math.max(1, Math.round(want * count / total));
+    // Offsets follow load order. Tied sources must start on the same RGB
+    // channel, regardless of which one's samples are appended first.
+    if (!previous || compareSource(previous, model) !== 0) groupStart = out.length;
+    previous = model;
+    if (!share) continue;
+    const sorted = table
+      ? Uint32Array.from(table.expressId.subarray(0, count)).sort()
+      : [...ids].sort((a, b) => a - b);
+    const step = Math.max(1, Math.floor(sorted.length / share));
+    for (let i = 0, n = 0; i < sorted.length && n < share; i += step, n++) {
+      out.push(table ? s.toGlobalId(modelId, sorted[i]) : sorted[i]);
+      channels.push((groupStart + n) % 3);
+    }
+  }
+  return { total, ids: out, channels };
 };
 
-/** Up to `limit` element global ids, the same set on every load: from the data store, else the sorted geometry ids. */
-const elementIds = async (page, fraction, limit) => (await bounded(page.evaluate(DATA_ENTITY_IDS, { fraction, limit }), 60000, 'entity ids'))
-  ?? bounded(page.evaluate(ELEMENT_IDS, { fraction, limit, sorted: true }), 60000, 'element ids');
+class SamplingError extends Error {}
+
+async function elementIds(page, fraction, limit) {
+  const sample = await bounded(page.evaluate(DATA_ENTITY_IDS, { fraction, limit }), 60000, 'entity ids');
+  if (sample?.error) throw new SamplingError(sample.error);
+  return sample ?? bounded(page.evaluate(ELEMENT_IDS, { fraction, limit, sorted: true }), 60000, 'element ids');
+}
 
 async function pick(page, at) {
   const box = await page.locator('canvas').first().boundingBox();
@@ -244,7 +302,14 @@ export const STEPS = [
   { id: 'colour', area: 'colour override', frame: true, run: async (page) => {
     await action('setSectionPlaneEnabled', false)(page);
     const sample = await elementIds(page, 0.2, 20000);
-    await page.evaluate((ids) => globalThis.__ifc_lite_viewer_store__.getState().setPendingColorUpdates(new Map(ids.map((id, i) => [id, [i % 3 === 0 ? 1 : 0.1, i % 3 === 1 ? 1 : 0.1, i % 3 === 2 ? 1 : 0.1, 1]]))), sample.ids);
+    await page.evaluate(({ ids, channels }) => {
+      const updates = new Map(ids.map((id, i) => {
+        const rgba = [0.1, 0.1, 0.1, 1];
+        rgba[channels?.[i] ?? i % 3] = 1; // Single-model geometry uses the original index.
+        return [id, rgba];
+      }));
+      globalThis.__ifc_lite_viewer_store__.getState().setPendingColorUpdates(updates);
+    }, sample);
     await page.waitForFunction(() => globalThis.__ifc_lite_viewer_store__.getState().pendingColorUpdates === null, null, { timeout: 30000 }).catch(() => null);
     return { facts: { coloured: sample.ids.length } };
   } },
@@ -302,6 +367,9 @@ export async function runArm({ dist, model, arm, dir, timeoutMs }) {
         out.ok = true;
       } catch (err) {
         out.error = String(err?.message ?? err).slice(0, 600);
+        // Both arms failing a step normally counts as a skip. A missing
+        // sample invalidates the qualification even if both arms agree.
+        if (err instanceof SamplingError) record.errors.push(step.id + ': ' + out.error);
       }
       record.steps[step.id] = out;
     }

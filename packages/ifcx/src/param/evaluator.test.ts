@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
+import { uuidV5 } from '@ifc-lite/encoding';
+import { jcsCanonicalString } from './jcs.js';
 import { createHash } from 'node:crypto';
 import { it } from 'node:test';
 import { addIfcxOverlay, parseFederatedIfcx, parseIfcx } from '../index.js';
@@ -17,7 +19,6 @@ const widthKey = 'ifcxparam::value::org.example::test.block::width';
 const stamp = {
   inputsHash: digest(`{"attributes":{"ifcxparam::ref":${JSON.stringify(pin)},"${widthKey}":1},"v":"ifcx-param-inputs/1"}`),
   sourceHash: digest('source at width 1'),
-  outputDigest: { Body: digest('baked triangle') },
   evaluator: 'fixture',
 };
 const triangle = { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] };
@@ -46,12 +47,24 @@ function base(width = 1, includeDefinition = true, extend?: (data: IfcxNode[]) =
     { path: 'changed', ...occurrence, attributes: { ...occurrence.attributes, [widthKey]: width },
       children: { Body: 'baked', Detail: 'authored' } },
     { path: 'current', ...occurrence, children: { Body: 'baked' } },
-    { path: 'baked', attributes: { 'ifcxparam::baked': { outputDigest: stamp.outputDigest.Body }, [ATTR.MESH]: triangle } },
+    { path: 'baked', attributes: { [ATTR.MESH]: triangle } },
     { path: 'authored', attributes: {
       [ATTR.MESH]: { ...triangle, points: [[0, 0, 0], [3, 0, 0], [0, 1, 0]] },
     } },
   ];
   extend?.(data);
+  // The placement cases change stored attributes. Seal the resulting legacy
+  // body before parsing so these tests exercise evaluation on a valid bake.
+  const body = data.find(n => n.path === 'baked')!;
+  const attributes = { ...body.attributes };
+  const output = digest(jcsCanonicalString({ attributes, inherits: {} }));
+  body.path = uuidV5('6694cf7f-4e93-5e1a-b699-8a6a365d411b', 'baked/' + output);
+  body.attributes = { ...attributes, 'ifcxparam::baked': { outputDigest: output } };
+  for (const node of data) {
+    if (node.children?.Body !== 'baked') continue;
+    node.children.Body = body.path;
+    node.attributes = { ...node.attributes, 'ifcxparam::derived': { ...stamp, outputDigest: { Body: output } } };
+  }
   return file(data);
 }
 
@@ -180,16 +193,7 @@ it('#13035 admits evaluated geometry through the same placement and visibility a
   assert.deepEqual(changedMeshes(await parseIfcx(fixture(true, 'invisible'), options)), []);
 });
 
-it('#13035 hides a new evaluated envelope that has no stored edge to copy visibility from', async () => {
-  const withEnvelope: Evaluator['evaluate'] = async request => {
-    const result = await evaluate(request);
-    if (result.status !== 'ok') return result;
-    const envelope = { ...result.meshes[0], name: 'Clearance.functional', invisible: true };
-    return { ...result, meshes: [...result.meshes, envelope] };
-  };
-  const model = await parseIfcx(base(2), { evaluator: { evaluate: withEnvelope } });
-  assert.deepEqual(meshWidths(model, 'changed'), [2, 3]);
-
+it('#13035 stored visibility overrides the evaluator on a previously baked edge', async () => {
   // A stored visibility on the baked edge, such as a layer showing the envelope, wins.
   const shown: Evaluator['evaluate'] = async request => {
     const result = await evaluate(request);

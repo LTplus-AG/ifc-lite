@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { QuantityType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { StructuralAxes } from './schema-converter-structural-axes.js';
 import { StructuralDiagnostics } from './schema-converter-structural-diagnostics.js';
@@ -67,5 +69,21 @@ ${head.replace('#7', '#38')}IFCMAPCONVERSION(#10,#37,729011225.8823584,906396060
 #38=IFCMAPCONVERSION(#10,#37,504895.063,4509260.698,722.154,1.,0.,$);`);
     const { content } = new StepExporter(store).export({ schema: 'IFC4X3', normalizeVerticalDatumToEgm2008: true });
     expect(decode(content)).toContain("'EPSG:3855'");
+  });
+
+  it('renumbers an edited type-owned quantity set with a commented head', async () => {
+    const store = await parse(`${project('$')}#30=IFCQUANTITYLENGTH('Length',$,$,2.,$);
+${head.replace('#7', '#40')}IFCELEMENTQUANTITY('1ZpSdZsUv4MeR6CJtu81O_',$,'Qto_T',$,$,(#30));
+#60=IFCWALLTYPE('02noD_fgv7DRHMvfv0SV01',$,'T',$,$,(#40),$,$,$,.SOLIDWALL.);`);
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
+    view.setQuantityExtractor((id: number) => extractQuantitiesOnDemand(store, id));
+    view.setQuantity(60, 'Qto_T', 'Length', 3, QuantityType.Length);
+    const out = decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    const set = /^#60=IFCWALLTYPE\([^)]*\(#(\d+)\)/m.exec(out)?.[1];
+    expect(set).toBeDefined();
+    expect(set).not.toBe('40');
+    expect(out).toMatch(new RegExp(`^#${set}=IFCELEMENTQUANTITY\\(`, 'm'));
+    expect(out).not.toMatch(/^#40\b/m);
   });
 });

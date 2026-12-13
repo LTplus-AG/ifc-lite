@@ -18,7 +18,7 @@ const epsg = (name) => name.replace(/^urn:ogc:def:crs:EPSG:(?:[\d.]*:)?|^https?:
  * The layers of a WMS 1.3.0 or WMTS 1.0.0 capabilities document by id. Only the service's own
  * hierarchy counts: WMTS `Contents/Layer`, WMS `Capability/Layer` and its nested layers, in the
  * service namespace. Each layer has its formats, its tile matrix sets with the CRS each supports, its
- * tile URL templates (`{Time}` set to the layer's default) and, for WMS, its CRSs: its own and its
+ * tile URL templates (`{Time}` set to the layer's default), each with its format, and, for WMS, its CRSs: its own and its
  * ancestors' (the ch.swisstopo.swissimage group lists none of its own; 2026-12-13). WMS lists some
  * ids twice, and the first copy wins. Throws on XML that does not parse, such as a cut-off document,
  * and on a document that is not the expected capabilities.

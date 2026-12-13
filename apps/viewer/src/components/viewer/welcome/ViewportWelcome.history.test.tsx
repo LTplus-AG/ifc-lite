@@ -18,7 +18,6 @@ import { ViewportWelcome } from './ViewportWelcome';
 function welcome() {
   return render(<ViewportWelcome
     webgpu={{ supported: true, checking: false }}
-    recentFiles={getRecentFiles()}
     onOpenClick={() => {}} onStartBlank={() => {}} loadFile={async () => {}}
   />);
 }
@@ -89,7 +88,8 @@ it('a completed load without a Recent entry ends onboarding even after closing t
 });
 
 it('a failed or cancelled first pick keeps the invitation until a federated load succeeds', async () => {
-  recordRecentFiles([{ name: 'broken.ifc', size: 12 }]);
+  const screen = welcome();
+  act(() => recordRecentFiles([{ name: 'broken.ifc', size: 12 }]));
   const failed = createModelLoadActivity('broken.ifc');
   const finish = installModelLoadCanceller('primary', () => {}, () => null, failed);
   failed.fail('invalid input');
@@ -97,7 +97,6 @@ it('a failed or cancelled first pick keeps the invitation until a federated load
   const cancel = installModelLoadCanceller('primary', () => {}, () => null, createModelLoadActivity('next.ifc'));
   useViewerStore.getState().activeLoadCanceller?.();
   cancel();
-  const screen = welcome();
   await settle();
   assert.match(screen.textContent ?? '', /broken.ifc/);
   assert.match(screen.textContent ?? '', /Explore sample building/);
@@ -111,4 +110,12 @@ it('respects Recent entries saved before the completion flag existed', async () 
   await settle();
   assert.match(screen.textContent ?? '', /prior.ifc/);
   expectReturning(screen);
+  // A cross-tab clear must discard the pre-marker fallback and its visible row (#13463).
+  act(() => {
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent('storage', { key: null, storageArea: localStorage }));
+  });
+  assert.doesNotMatch(screen.textContent ?? '', /prior.ifc/);
+  assert.match(screen.textContent ?? '', /Explore sample building/);
+  assert.match(screen.textContent ?? '', /New here\?/);
 });

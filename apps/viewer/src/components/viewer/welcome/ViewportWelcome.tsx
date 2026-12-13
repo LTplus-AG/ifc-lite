@@ -24,6 +24,7 @@
 
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { YearOneFilm } from '@/components/promo/year-one-film/YearOneFilm';
+import { useRecentFiles } from '@/lib/recent-files';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ViewportWelcomeCard, type ViewportWelcomeCardProps } from '../ViewportWelcomeCard';
 import { WelcomeFooterChips } from '../WelcomeFooterChips';
@@ -79,7 +80,8 @@ function useMarkMayStart(): boolean {
   return ready;
 }
 
-export function ViewportWelcome(props: ViewportWelcomeCardProps) {
+export function ViewportWelcome(props: Omit<ViewportWelcomeCardProps, 'recentFiles'>) {
+  const recentFiles = useRecentFiles();
   const ref = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(false);
   const idle = useMarkMayStart();
@@ -96,7 +98,7 @@ export function ViewportWelcome(props: ViewportWelcomeCardProps) {
     <div ref={ref} className="flex w-full max-w-6xl flex-col">
       <div className={wide ? 'grid grid-cols-[minmax(0,500px)_minmax(0,1fr)] items-center gap-8' : 'flex flex-col items-center'}>
         {!wide && <div className="w-full max-w-125 pb-6" data-welcome-flat-mark=""><BrandMark className="h-6 w-auto" /></div>}
-        <ViewportWelcomeCard {...props} />
+        <ViewportWelcomeCard {...props} recentFiles={recentFiles} />
         <div className={wide ? '@container relative h-[min(560px,64vh)] min-h-[320px]' : 'w-full max-w-125'}
           data-welcome-mark={wide ? (idle ? 'mounted' : 'deferred') : undefined}>
           {wide && idle && (
@@ -107,7 +109,7 @@ export function ViewportWelcome(props: ViewportWelcomeCardProps) {
           <YearOneFilm wide={wide} intentHoldMs={INTENT_HOLD_MS} />
         </div>
       </div>
-      <WelcomeFooterChips hasRecentFiles={props.recentFiles.length > 0} tourAvailable={props.webgpu.supported && !props.webgpu.checking} />
+      <WelcomeFooterChips hasRecentFiles={recentFiles.length > 0} tourAvailable={props.webgpu.supported && !props.webgpu.checking} />
     </div>
   );
 }

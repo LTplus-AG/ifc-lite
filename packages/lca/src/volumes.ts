@@ -31,8 +31,8 @@ export interface ElementVolumesInput {
  * One share per material layer, constituent or profile of the most detailed
  * material association (the one with most shares, first on a tie; never
  * summed across associations). The associations are the element's own, or
- * its type's when it has none, so the most detailed one is a layer set over a
- * plain material fallback. Elements the source cannot resolve, in any
+ * its type's when it has none, so this picks a multi-layer set over a plain
+ * material fallback. Elements the source cannot resolve, in any
  * association, become one unnamed, unquantified share so they show up as gaps.
  *
  * @param elementId maps the source entity id to the id results should carry

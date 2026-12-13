@@ -205,7 +205,7 @@ const canonical = (n: number): string => String(Number(n.toFixed(6)));
  */
 export function numbers(text: string): NameNumber[] {
   const found = affirmed(text)
-    .replace(/(?<![a-z])(?:m[23]|co2)(?![a-z0-9])/g, ' ')
+    .replace(/(?<![a-z])(?:m[23²³]|co2)(?![a-z0-9])/g, ' ')
     .matchAll(NUMBER);
   return [...found].map(([, raw, unit, percent]) => {
     const n = Number(raw.replace(',', '.'));

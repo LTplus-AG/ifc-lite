@@ -14,6 +14,7 @@
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly, skipStepTrivia, stepRecordFrame } from '@ifc-lite/export';
 import {
+  hasRecordHeadOfType,
   hasUnclosedBlockComment,
   hasUnmatchedCommentCloserAfter,
   isStepSpaceCode,
@@ -44,12 +45,12 @@ export { scheduleSourceIds };
  * serializer re-emits the task side of IfcRelAssignsToProduct (task
  * outputs, #6749), so leaving it would point at a deleted IfcTask.
  *
- * When a resynced span cannot be cleanly split and its head type is an
- * always-schedule entity, or it is a schedule relation that references any
- * collected schedule id, refuse with an Error instead of guessing (keeping it
- * leaves stale relations or duplicate GlobalIds, while dropping it could
- * delete swallowed non-schedule records). Unsplit non-schedule relations with
- * no schedule references stay untouched.
+ * When a resynced span cannot be cleanly split, it is kept untouched only when
+ * its raw text is provably schedule-free: no always-schedule head (anywhere in
+ * the span), no `#id` reference to a collected schedule id, and no unclosed
+ * block comment. Otherwise `stripScheduleEntities` refuses with an Error instead
+ * of guessing (keeping it leaves stale relations or duplicate GlobalIds, while
+ * dropping it could delete swallowed non-schedule records).
  */
 const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASK',
@@ -102,8 +103,9 @@ function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
 
 /**
  * Strip all schedule entities and schedule-only relations from STEP text,
- * refusing any unsplittable resynced span headed by an always-schedule entity
- * or by a schedule relation that references a schedule id rather than guessing.
+ * refusing any unsplittable resynced span whose raw text contains an
+ * always-schedule record head, an unclosed block comment, or a reference to
+ * a collected schedule id rather than guessing.
  */
 export function stripScheduleEntities(stepContent: string): string {
   // Keep complete entity statements for the second pass. A complex or
@@ -121,7 +123,6 @@ export function stripScheduleEntities(stepContent: string): string {
       if (!stmt.resynced) continue;
       const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
       if (split === undefined) {
-        if (stmt.typeUpper && ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
         unsplitSpans.push(stmt);
         continue;
       }
@@ -139,7 +140,12 @@ export function stripScheduleEntities(stepContent: string): string {
   }
 
   for (const stmt of unsplitSpans) {
-    if (hasUnclosedBlockComment(stepContent.slice(stmt.start, stmt.end))) {
+    const raw = stepContent.slice(stmt.start, stmt.end);
+    if (
+      (stmt.typeUpper !== '' && ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) ||
+      hasRecordHeadOfType(raw, ALWAYS_SCHEDULE_TYPES) ||
+      hasUnclosedBlockComment(raw)
+    ) {
       throwUnsplitRefusal(stmt);
     }
   }
@@ -151,10 +157,7 @@ export function stripScheduleEntities(stepContent: string): string {
   }
 
   for (const stmt of unsplitSpans) {
-    if (
-      (stmt.typeUpper !== '' && ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) ||
-      rawReferencesAnyId(stepContent.slice(stmt.start, stmt.end), scheduleIds)
-    ) {
+    if (rawReferencesAnyId(stepContent.slice(stmt.start, stmt.end), scheduleIds)) {
       throwUnsplitRefusal(stmt);
     }
   }

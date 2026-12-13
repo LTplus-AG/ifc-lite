@@ -217,6 +217,62 @@ export function hasUnmatchedCommentCloserAfter(text: string, from: number): bool
   return open === -1 || close < open;
 }
 
+function isAsciiIdentCode(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
+    || isDigitCode(code) || code === 0x5f /* _ */;
+}
+
+/** True when `raw` starts a `#digits=TYPE(` record head at `from` (modulo STEP trivia) with TYPE in `types`. */
+function isRecordHeadOfTypeAt(raw: string, from: number, lastCloser: number, types: ReadonlySet<string>): boolean {
+  const q = skipTriviaBounded(raw, from, lastCloser);
+  if (q < 0 || q >= raw.length || raw.charCodeAt(q) !== 0x23 /* # */) return false;
+  let d = q + 1;
+  while (d < raw.length && isDigitCode(raw.charCodeAt(d))) d++;
+  if (d === q + 1) return false;
+  const eq = skipTriviaBounded(raw, d, lastCloser);
+  if (eq < 0 || eq >= raw.length || raw.charCodeAt(eq) !== 0x3d /* = */) return false;
+  const typeStart = skipTriviaBounded(raw, eq + 1, lastCloser);
+  if (typeStart < 0 || typeStart >= raw.length) return false;
+  let typeEnd = typeStart;
+  while (typeEnd < raw.length && isAsciiIdentCode(raw.charCodeAt(typeEnd))) typeEnd++;
+  if (typeEnd === typeStart) return false;
+  const open = skipTriviaBounded(raw, typeEnd, lastCloser);
+  if (open < 0 || open >= raw.length || raw.charCodeAt(open) !== 0x28 /* ( */) return false;
+  return types.has(raw.slice(typeStart, typeEnd).toUpperCase());
+}
+
+/** True when `raw` contains a `#digits=TYPE(` head with TYPE in `types` at start, after `;`, or after a line break. */
+export function hasRecordHeadOfType(raw: string, types: ReadonlySet<string>): boolean {
+  const lastCloser = raw.lastIndexOf('*/');
+  let skippedCommentsUntil = 0;
+  let i = 0;
+  let atBoundary = true;
+  while (i < raw.length) {
+    if (atBoundary) {
+      while (i < raw.length && isStepSpaceCode(raw.charCodeAt(i))) i++;
+      atBoundary = false;
+      if (i >= raw.length) break;
+      const c = raw.charCodeAt(i);
+      if (c === 0x23 /* # */) {
+        if (isRecordHeadOfTypeAt(raw, i, lastCloser, types)) return true;
+      } else if (c === 0x2f /* / */ && raw.charCodeAt(i + 1) === 0x2a /* * */ && i >= skippedCommentsUntil) {
+        const afterTrivia = skipTriviaBounded(raw, i, lastCloser);
+        if (afterTrivia > skippedCommentsUntil) skippedCommentsUntil = afterTrivia;
+        if (afterTrivia >= 0 && raw.charCodeAt(afterTrivia) === 0x23 /* # */ && isRecordHeadOfTypeAt(raw, afterTrivia, lastCloser, types)) {
+          return true;
+        }
+      }
+      if (c === 0x3b /* ; */) atBoundary = true;
+      i++;
+      continue;
+    }
+    const c = raw.charCodeAt(i);
+    if (c === 0x3b /* ; */ || c === 0x0a /* \n */ || c === 0x0d /* \r */) atBoundary = true;
+    i++;
+  }
+  return false;
+}
+
 /** Recover the next declaration or ENDSEC boundary after an undoubled apostrophe. */
 function resyncStatement(text: string, from: number, lastCloser: number): { end: number; next: number } {
   let p = from;

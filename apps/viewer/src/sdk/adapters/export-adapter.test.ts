@@ -2086,3 +2086,115 @@ test('stripScheduleEntities refuses resynced spans truncated inside block commen
   assert.ok(!controlOut.includes('#5=IFCTASK'), 'control strips framed task #5');
   assert.ok(controlOut.includes(closedCommentSeq), 'control preserves non-referencing #30 with closed comment untouched');
 });
+
+test('stripScheduleEntities refuses unsplit resynced spans of any head type that swallow an always-schedule head even when scheduleIds is empty (#13370 code review round 9 finding 2)', () => {
+  const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+
+  // 1. Swallowed IFCTASK in an unsplit span when no other schedule entity exists (scheduleIds.size === 0 before fix).
+  const swallowedTaskRel = "#40=IFCRELASSIGNSTOCONTROL('Owner's ctrl,',#10,$,$,(#11),$,#20);#6=IFCTASK(',',#10,$,$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);#2=ÄWALL(',',1);";
+  const swallowedTaskRelSource = SAMPLE_STEP.replace('#12=IFCWALL', `${swallowedTaskRel}\n#12=IFCWALL`);
+  for (const [label, schedule] of [
+    ['edited parsed schedule', makeParsedTask5Schedule()],
+    ['edited generated schedule', makeGeneratedSchedule()],
+    ['cleared schedule', null],
+  ] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(swallowedTaskRelSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('40', 'IFCRELASSIGNSTOCONTROL'),
+      `swallowed IFCTASK under unsplit #40 refuses (${label})`,
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(swallowedTaskRelSource, null, STUB_STORE, { scheduleIsEdited: false }),
+    swallowedTaskRelSource,
+    'unedited export leaves swallowed IFCTASK source untouched',
+  );
+
+  // 2. Non-ASCII record before swallowed IFCTASK prevents clean split even with 'T' in IFCTASK.
+  const awallBeforeTaskRel = "#40=IFCRELASSIGNSTOCONTROL('Owner's ctrl,',#10,$,$,(#11),$,#20);#2=ÄWALL(',',1);#6=IFCTASK(',',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const awallBeforeTaskRelSource = SAMPLE_STEP.replace('#12=IFCWALL', `${awallBeforeTaskRel}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(awallBeforeTaskRelSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('40', 'IFCRELASSIGNSTOCONTROL'),
+    'unsplit #40 swallowing #2=ÄWALL then #6=IFCTASK refuses even when no other schedule entity exists',
+  );
+
+  // 3. Non-schedule IFCWALL head swallowing an always-schedule record (with and without framed #5=IFCTASK).
+  const wallSwallowedCases = [
+    [
+      'IFCWALL swallowing IFCTASK before ÄWALL',
+      "#2=IFCWALL('Owner's wall,',#10,$);#6=IFCTASK(',',#10,$,$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);#3=ÄWALL(',',1);",
+    ],
+    [
+      'IFCWALL swallowing ÄWALL then IFCTASK',
+      "#2=IFCWALL('Owner's wall,',#10,$);#3=ÄWALL(',',1);#6=IFCTASK(',',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    ],
+  ] as const;
+  for (const [label, line] of wallSwallowedCases) {
+    for (const [prefixLabel, prefix] of [
+      ['no other schedule', ''],
+      ['with framed task', `${framedTask}\n`],
+    ] as const) {
+      const src = SAMPLE_STEP.replace('#12=IFCWALL', `${prefix}${line}\n#12=IFCWALL`);
+      assert.throws(
+        () => injectScheduleIntoStep(src, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+        unsplitRefusal('2', 'IFCWALL'),
+        `${label} (${prefixLabel}) refuses on #2`,
+      );
+    }
+  }
+
+  // 4. Case-insensitivity, other always-schedule types, and record-head trivia.
+  const triviaCases = [
+    [
+      'lowercase ifcTaskTime with trivia around = and type',
+      "#2=IFCWALL('Owner's wall,',#10,$);#6 /* id */ = /* eq */ ifcTaskTime /* t */ (',',$);#3=ÄWALL(',',1);",
+    ],
+    [
+      'leading comment before lowercase ifcworkschedule after semicolon',
+      "#2=IFCWALL('Owner's wall,',#10,$); /* note */ #6=ifcworkschedule(',',#10,$,$,$,$,$,$,$,$,$,$,$,.PLANNED.);#3=ÄWALL(',',1);",
+    ],
+  ] as const;
+  for (const [label, line] of triviaCases) {
+    const src = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
+    assert.throws(
+      () => injectScheduleIntoStep(src, null, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('2', 'IFCWALL'),
+      `${label} refuses on #2`,
+    );
+  }
+
+  // 5. Complex-instance head swallowing an always-schedule record.
+  const complexLine = "#40=(IFCA('Owner's a,')IFCB(1));#6=IFCTASK(',',#10,$,$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);#2=ÄWALL(',',1);";
+  const complexSource = SAMPLE_STEP.replace('#12=IFCWALL', `${complexLine}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(complexSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('40', 'complex instance'),
+    'unsplit complex instance swallowing IFCTASK refuses on #40',
+  );
+
+  // 6. Non-schedule IFCWALL head swallowing a schedule relation referencing framed #5=IFCTASK.
+  const wallSwallowingRefLine = "#2=IFCWALL('Owner's wall,',#10,$);#3=ÄWALL(',',1);#6=IFCRELASSIGNSTOPROCESS(',',#10,$,$,(#11),$,#5,$);";
+  const wallSwallowingRefSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${wallSwallowingRefLine}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(wallSwallowingRefSource, null, STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('2', 'IFCWALL'),
+    'unsplit #2=IFCWALL swallowing relation referencing #5 refuses on #2',
+  );
+
+  // 7. Positive controls: IFCTASKTYPE (non-schedule) and clean-split #6=IFCTASK export cleanly without false refusal.
+  const taskTypeLine = "#40=IFCRELASSIGNSTOCONTROL('Owner's ctrl,',#10,$,$,(#11),$,#20);#6=IFCTASKTYPE(',',$);#2=ÄWALL(',',1);";
+  const taskTypeSource = SAMPLE_STEP.replace('#12=IFCWALL', `${taskTypeLine}\n#12=IFCWALL`);
+  const taskTypeOut = injectScheduleIntoStep(taskTypeSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(taskTypeOut.includes(taskTypeLine), 'non-schedule IFCTASKTYPE in unsplit span does not trigger false refusal');
+
+  const cleanSplitTaskLine = "#40=IFCRELASSIGNSTOCONTROL('Owner's ctrl,',#10,$,$,(#11),$,#20);#6=IFCTASK(',',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);#2=ÄWALL(',',1);";
+  const cleanSplitTaskSource = SAMPLE_STEP.replace('#12=IFCWALL', `${cleanSplitTaskLine}\n#12=IFCWALL`);
+  const cleanSplitTaskOut = injectScheduleIntoStep(cleanSplitTaskSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!cleanSplitTaskOut.includes('#6=IFCTASK('), 'cleanly split #6=IFCTASK is stripped');
+  assert.ok(
+    cleanSplitTaskOut.includes("#40=IFCRELASSIGNSTOCONTROL('Owner's ctrl,',#10,$,$,(#11),$,#20);"),
+    'cleanly split non-schedule prefix #40 survives',
+  );
+  assert.ok(cleanSplitTaskOut.includes("#2=ÄWALL(',',1);"), 'trailing #2=ÄWALL after clean split survives');
+});

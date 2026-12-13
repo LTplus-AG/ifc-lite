@@ -59,7 +59,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   it('maps every recorded limit to its own field', async () => {
-    const fields = ['vollgeschosse_max', 'dachgeschosse_max', 'untergeschosse_max', 'attikageschosse', 'ausnuetzungsziffer_max', 'ueberbauungsziffer_max', 'baumassenziffer_max', 'freiflaechenziffer_min', 'gruenflaechenziffer_min', 'gebaeudehoehe_max', 'gesamthoehe', 'firsthoehe_max', 'fassadenhoehe', 'wohnanteil_min', 'wohnanteil_max', 'ausnuetzungsziffer_min', 'ueberbauungsziffer_min', 'baumassenziffer_min', 'gruenflaechenziffer_max', 'gewerbeanteil_min', 'gewerbeanteil_max'];
+    const fields = ['vollgeschosse_max', 'dachgeschosse_max', 'untergeschosse_max', 'attikageschosse', 'ausnuetzungsziffer_max', 'ueberbauungsziffer_max', 'baumassenziffer_max', 'freiflaechenziffer_min', 'gruenflaechenziffer_min', 'gebaeudehoehe_max', 'gesamthoehe', 'firsthoehe_max', 'fassadenhoehe', 'wohnanteil_min', 'wohnanteil_max', 'ausnuetzungsziffer_min', 'ueberbauungsziffer_min', 'baumassenziffer_min', 'gruenflaechenziffer_max', 'gewerbeanteil_min', 'gewerbeanteil_max', 'fassadenhoehe_traufseitig', 'fassadenhoehe_giebelseitig'];
     const zone = { properties: Object.fromEntries(fields.map((f, i) => [f, i + 1])), geometry: square(X, Y, 5) };
     const m = mockFetch(wfs({ type: 'FeatureCollection', features: [zone] }));
     expect((await zoningAt(m.fetch, X, Y)).zones[0].limits).toEqual({
@@ -84,20 +84,24 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       maxGreenSpacePercent: 19,
       minCommercialSharePercent: 20,
       maxCommercialSharePercent: 21,
+      eavesFacadeHeight: 22,
+      gableFacadeHeight: 23,
     });
   });
 
-  it('gives a minimum building volume ratio as well as the maximum (Brütten, recorded 2026-12-13)', async () => {
+  it('gives a minimum building volume ratio as well as the maximum (Brütten, recorded 2026-12-13, rounded to 0.1 m)', async () => {
     // The live answer records both baumassenziffer_min and _max.
-    const brutten = fixture<Collection>('zh-wfs-nutzungsplanung-2692751-1258341.json');
-    const r = await zoningAt(mockFetch(wfs(brutten)).fetch, 2_692_751, 1_258_341);
+    const zones = fixture<Collection>('zh-wfs-nutzungsplanung-2692751-1258341.json');
+    const noise = fixture<Collection>('zh-wfs-laerm-2692751-1258341.json');
+    const r = await zoningAt(mockFetch(wfs(zones, noise)).fetch, 2_692_751, 1_258_341);
     expect(r.zones.map((z) => [z.code, z.limits])).toEqual([['G', { minBuildingVolumeRatio: 2.8, maxBuildingVolumeRatio: 3.5 }]]);
+    expect(r.noiseSensitivity.map((n) => n.level)).toEqual(['ES_III']);
   });
 
   /** The WFS for each layer in turn, with `edit` applied to that layer's answer. */
   const onEachLayer = (edit: (c: Collection) => unknown) => [
-    ['ms:nutzungsplanung', wfs(edit(ZONES))],
-    ['ms:laermempfindlichkeitsstufen', wfs(ZONES, edit(NOISE))],
+    ['ms:nutzungsplanung', wfs(edit(ZONES)), ZONES.features.length],
+    ['ms:laermempfindlichkeitsstufen', wfs(ZONES, edit(NOISE)), NOISE.features.length],
   ] as const;
 
   it('throws when either layer declares any CRS but EPSG:2056, instead of testing its coordinates', async () => {
@@ -227,8 +231,8 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   it('throws when the WFS returned fewer features than it matched', async () => {
     for (const numberMatched of [500, '500']) {
       const more = (c: Collection) => ({ ...c, numberMatched });
-      for (const [layer, server] of onEachLayer(more)) {
-        await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(new RegExp(`^${layer}: the WFS matched 500 features but returned \\d+`));
+      for (const [layer, server, returned] of onEachLayer(more)) {
+        await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(new RegExp(`^${layer}: the WFS matched 500 features but returned ${returned} `));
       }
     }
   });

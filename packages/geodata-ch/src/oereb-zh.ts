@@ -40,9 +40,8 @@ type AreaGeometry = PolygonGeometry | MultiPolygonGeometry;
  * stores 0 where a zone sets no value (`wohnanteil_min` 0 in Zürich's
  * Kernzone, `untergeschosse_max` 0 in its W4), so read 0 as "0 or not set"
  * and check the municipality's building and zoning regulations. Every
- * storey, ratio, height and share limit of the GIS-ZH schema is typed
- * (checked 2026-12-13) except `fassadenhoehe_traufseitig` and
- * `fassadenhoehe_giebelseitig`; `properties` keeps all of them.
+ * storey, ratio, height and share limit of the layer's schema (WFS
+ * DescribeFeatureType, read 2026-12-13) is typed; `properties` keeps all fields.
  */
 export interface ZurichZoneLimits {
   /** `vollgeschosse_max`. */
@@ -79,6 +78,10 @@ export interface ZurichZoneLimits {
   maxRidgeHeight?: number;
   /** `fassadenhoehe`, metres. */
   facadeHeight?: number;
+  /** `fassadenhoehe_traufseitig`, metres, on the eaves side. */
+  eavesFacadeHeight?: number;
+  /** `fassadenhoehe_giebelseitig`, metres, on the gable side. */
+  gableFacadeHeight?: number;
   /** `wohnanteil_min`, in percent. */
   minResidentialSharePercent?: number;
   /** `wohnanteil_max`, in percent. */
@@ -107,6 +110,8 @@ const LIMIT_FIELDS: Record<keyof ZurichZoneLimits, string> = {
   totalHeight: 'gesamthoehe',
   maxRidgeHeight: 'firsthoehe_max',
   facadeHeight: 'fassadenhoehe',
+  eavesFacadeHeight: 'fassadenhoehe_traufseitig',
+  gableFacadeHeight: 'fassadenhoehe_giebelseitig',
   minResidentialSharePercent: 'wohnanteil_min',
   maxResidentialSharePercent: 'wohnanteil_max',
   minCommercialSharePercent: 'gewerbeanteil_min',

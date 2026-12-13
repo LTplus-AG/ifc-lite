@@ -219,25 +219,30 @@ describe('matchMaterials', () => {
     expect(negated('Daemmung ohne PU und Glaswolle').unclear).toBe(true);
     expect(negated('Blech ohne Beschichtung und Ni Stahl').unclear).toBe(true);
     expect(negated('Stahl ohne Lack, Ni Stahlprofil')).toEqual({ excluded: ['lack'], swallowed: [], unclear: false });
-    expect((await matched('Isolation, ni EPS ni XPS')).listed).not.toContain(EPS);
+    expect((await matched('Isolation, ni EPS ni XPS')).code).toBeUndefined();
     // A negation in a wrapper part that cleaning drops still counts.
     expect((await matched('Mauerwerk ohne Putz Kalksandstein: Beton')).code).toBeUndefined();
     // A raw negation that runs into a dropped wrapper part leaves the name clear (/code-review on 89f8fcea96),
     expect((await matched('Wall:Beton ohne Bewehrung:Exterior')).code).toBe('01.002');
     // one that runs into the matched part does not (/code-review on af419870df),
     expect((await matched('Kalksandstein ohne Putz: Beton')).code).toBeUndefined();
-    // and a keyword right before `:` still excludes what follows.
+    // and a keyword right before `:` excludes what follows, unless that is the matched part (/code-review on 240a34cea8).
     expect(nameNegations('Beton ohne: Bewehrung').excluded).toContain('bewehrung');
+    expect(nameNegations('Mauerwerk ohne: Beton')).toMatchObject({ excluded: [], unclear: true });
+    // Synonyms stay within their part; another part's words are not excluded.
+    expect(nameNegations('Mauerwerk ohne Putz: Stahlbeton').excluded).toEqual(['putz']);
+    expect(nameNegations('Holz ohne Putz:Glass').excluded).toEqual(['putz']);
+    expect(nameNegations('Stahlbeton:Beton ohne Putz:Stahlbeton')).toMatchObject({ excluded: ['putz'], unclear: false });
+    // An unclear negation in a dropped part still blocks.
+    for (const name of ['Daemmung EPS:ohne PU', 'Beton:ohne Putz und Farbe']) expect(nameNegations(name).unclear, name).toBe(true);
     // Lexical ranking applies the wrapper exclusion before taking the top K.
     expect(lexicalMatch({ name: 'Stahl:ohne Armierungsstahl' }, ds, 1).map((c) => c.code)).toEqual(['06.004']);
-    // `ni X ni Y` without `sans` excludes in any punctuation, but may be nickel, so it is never assigned.
+    // `ni X ni Y` without `sans` may be nickel: never assigned, nothing excluded.
     for (const name of ['Isolation (ni EPS ni XPS)', 'Isolation ni EPS ni XPS', 'Isolation - ni EPS ni XPS']) {
-      const r = await matched(name);
-      expect(r.listed, name).not.toContain(EPS);
-      expect(r.listed, name).not.toContain('10.004');
+      expect((await matched(name)).code, name).toBeUndefined();
     }
     for (const name of ['Stahlblech Ni verzinkt Ni-beschichtet', 'Stahlblech, Ni verzinkt Ni-beschichtet']) {
-      expect(negated(name).unclear, name).toBe(true);
+      expect(negated(name), name).toMatchObject({ excluded: [], unclear: true });
     }
     // A negated word too short to exclude (`PU`) still blocks auto-assignment.
     expect(negated('Daemmung ohne PU').unclear).toBe(true);

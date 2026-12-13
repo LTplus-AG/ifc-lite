@@ -37,7 +37,7 @@ const GENERIC = new Set([
 const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
 const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 const KEYWORDS = 'ohne|without|senza|kein|keine|keinen';
-/** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} calls it unclear. */
+/** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} only calls it unclear. */
 const FRENCH = String.raw`sans|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'g');
 /**
@@ -74,16 +74,28 @@ export interface Negated {
   unclear: boolean;
 }
 
-/** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
-export function negated(name: string): Negated {
+interface Reading extends Negated {
+  /** The last negation runs to the end of the text, so in a `:` part it may continue into the next. */
+  open: boolean;
+  /** That negation ends on its keyword (`Beton ohne`), so its object is in the next part. */
+  dangling: boolean;
+}
+
+function read(text: string): Reading {
+  const folded = fold(text);
   const excluded = new Set<string>();
   const swallowed: string[] = [];
   let unclear = false;
-  for (const [span] of fold(name).matchAll(NEGATION)) {
+  let open = false;
+  let dangling = false;
+  for (const match of folded.matchAll(NEGATION)) {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
-    const parts = span.split(ITEM_BREAK);
-    // `Isolation ni EPS ni XPS` or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: exclude, but never assign.
-    if (parts[1] === 'ni') unclear = true;
+    const parts = match[0].split(ITEM_BREAK);
+    open = match.index + match[0].length === folded.length;
+    dangling = open && !/[a-z0-9]/.test(parts[parts.length - 1]);
+    // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
+    const sansless = parts[1] === 'ni';
+    if (sansless) unclear = true;
     for (let i = 1; i < parts.length; i += 2) {
       const [head, ...rest] = tokens(parts[i + 1]);
       if (head === undefined) {
@@ -93,29 +105,43 @@ export function negated(name: string): Negated {
       }
       swallowed.push(...rest);
       if (rest.length > 0 || !sureBreak(parts[i], parts[1])) unclear = true;
+      if (sansless) continue;
       for (const t of [head, ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
     }
   }
-  return { excluded: [...excluded], swallowed, unclear };
+  return { excluded: [...excluded], swallowed, unclear, open, dangling };
+}
+
+/** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
+export function negated(name: string): Negated {
+  const { excluded, swallowed, unclear } = read(name);
+  return { excluded, swallowed, unclear };
 }
 
 /**
- * Negations of an authored name: the cleaned name's, plus the raw name's,
- * since cleaning may drop a wrapper part (`Floor:Beton:ohne EPS`). A raw
- * negation that ran into a dropped part (`Wall:Beton ohne Bewehrung:Exterior`)
- * leaves the name clear; one that ran into the matched text
- * (`Kalksandstein ohne Putz: Beton`) makes it unclear.
+ * Negations of an authored name: the cleaned name's, plus each `:` part's,
+ * since cleaning may drop a wrapper part (`Floor:Beton:ohne EPS`). A
+ * negation still open at the end of a part makes the name unclear when the
+ * next part is the matched one (`Kalksandstein ohne Putz: Beton`); before a
+ * dropped part it only excludes that part's first word, and only when it
+ * ends on its keyword (`Beton ohne: Bewehrung`, not `Wall:Beton ohne Bewehrung:Exterior`).
  */
 export function nameNegations(name: string): Negated {
-  const cleaned = cleanMaterialName(name);
-  const clean = negated(cleaned);
-  const raw = negated(name);
-  const matchedWords = new Set(fold(cleaned).split(/[^a-z]+/));
-  return {
-    excluded: [...new Set([...clean.excluded, ...raw.excluded])],
-    swallowed: clean.swallowed,
-    unclear: clean.unclear || raw.swallowed.some((w) => matchedWords.has(w)),
-  };
+  const { text, parts, kept } = cleaning(name);
+  const clean = read(text);
+  const readings = parts.map(read);
+  const all = [clean, ...readings];
+  const excluded = new Set(all.flatMap((r) => r.excluded));
+  let unclear = all.some((r) => r.unclear);
+  readings.forEach((r, j) => {
+    if (!r.open || j + 1 === parts.length) return;
+    if (kept === undefined || kept === j + 1) unclear = true;
+    else if (r.dangling) {
+      const [head] = tokens(parts[j + 1]);
+      if (head) excluded.add(head);
+    }
+  });
+  return { excluded: [...excluded], swallowed: clean.swallowed, unclear };
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
@@ -163,6 +189,11 @@ export function trimEnd(text: string, ch: string): string {
  * digits, RGB triples like `140-100-70`, and the `Floor:...:id` wrapper.
  */
 export function cleanMaterialName(name: string): string {
+  return cleaning(name).text;
+}
+
+/** The cleaned name, the `:` parts it came from, and which of them it kept (none: all). */
+function cleaning(name: string): { text: string; parts: string[]; kept: number | undefined } {
   let q = trimEnd(name.trim().replace(/^_+/, ''), '_').trim();
   q = q.replace(/[_ ]wg$/i, '');
   q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');
@@ -170,15 +201,12 @@ export function cleanMaterialName(name: string): string {
   q = q.replace(/_/g, ' ');
   q = q.replace(/\b\d{6,}\b/g, '');
   q = q.replace(/\b\d{1,3}-\d{1,3}-\d{1,3}\b/g, '');
-  if (q.includes(':')) {
-    const part = q.split(':').find((p) => {
-      const folded = fold(p);
-      return MATERIAL_STEMS.some((s) => folded.includes(s));
-    });
-    if (part) q = part;
-  }
+  const parts = q.split(':');
+  const found = parts.length > 1 ? parts.findIndex((p) => MATERIAL_STEMS.some((s) => fold(p).includes(s))) : -1;
+  const kept = found === -1 ? undefined : found;
+  if (kept !== undefined) q = parts[kept];
   q = q.replace(/\s+/g, ' ').trim();
-  return q || name;
+  return { text: q || name, parts, kept };
 }
 
 /** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */

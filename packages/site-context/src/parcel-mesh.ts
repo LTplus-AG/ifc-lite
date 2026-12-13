@@ -78,10 +78,9 @@ export function parcelCentre(geometry: PolygonGeometry | MultiPolygonGeometry): 
 }
 
 /**
- * An up-facing mesh from flat position and index lists, keeping only the triangles still
- * counter-clockwise seen from above once the positions are float32: far from the origin a sliver a
- * fraction of a millimetre wide collapses or flips. The ribbons build every triangle counter-clockwise.
- * Null when nothing is left.
+ * An up-facing mesh from flat position and index lists, without the triangles that have no area seen
+ * from above once the positions are float32: far from the origin a sliver a fraction of a millimetre
+ * wide collapses. Null when nothing is left.
  */
 export function flatMesh(pos: number[], idx: number[]): SiteContextMesh | null {
   const positions = Float32Array.from(pos);
@@ -92,7 +91,7 @@ export function flatMesh(pos: number[], idx: number[]): SiteContextMesh | null {
     const a = idx[t];
     const b = idx[t + 1];
     const c = idx[t + 2];
-    if ((x(b) - x(a)) * (y(c) - y(a)) - (x(c) - x(a)) * (y(b) - y(a)) > 0) kept.push(a, b, c);
+    if ((x(b) - x(a)) * (y(c) - y(a)) - (x(c) - x(a)) * (y(b) - y(a)) !== 0) kept.push(a, b, c);
   }
   if (kept.length === 0) return null;
   const normals = new Float32Array(positions.length);

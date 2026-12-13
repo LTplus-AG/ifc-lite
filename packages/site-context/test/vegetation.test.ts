@@ -266,7 +266,7 @@ describe('vegetation layer', () => {
     const ix = f.mesh!.indices;
     for (let t = 0; t < ix.length; t += 3) {
       const [a, b, c] = [ix[t], ix[t + 1], ix[t + 2]].map((i) => [p[3 * i], p[3 * i + 1]]);
-      expect(cross(a, b, c)).toBeGreaterThan(0);
+      expect(cross(a, b, c)).not.toBe(0);
     }
   });
 

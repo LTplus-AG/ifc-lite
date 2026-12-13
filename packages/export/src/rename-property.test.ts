@@ -815,3 +815,86 @@ it('keeps deleted siblings absent in STEP export after deleteAll and rename back
   expect(aSets[0].properties).toMatchObject([{ name: 'Width', value: 35 }]);
   expect(sets.find(s => s.name === 'Q')).toBeUndefined();
 });
+
+it('exports a single P.X after deleteAll and setProperty with an id-less sibling (#13362 code review round 14 finding 1)', async () => {
+  const single = fixture
+    .replace("#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);\n", '')
+    .replace('(#4,#6)', '(#4)');
+  const { store, view, write } = await setup(
+    [
+      "#9=IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('from9'),$);",
+      "#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R1',$,(#9));",
+      "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+    ].join('\n'),
+    single,
+  );
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view).map(s => (
+    s.name === 'A'
+      ? {
+          ...s,
+          properties: s.properties.map(p => (
+            (p as { expressId?: number }).expressId === 9
+              ? { name: p.name, type: p.type, value: p.value, unit: p.unit, dataType: p.dataType }
+              : p
+          )),
+        }
+      : s
+  )));
+
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(10, 'Name', 'A');
+  view.deleteProperty(1, 'A', 'Width');
+  view.setProperty(1, 'A', 'Width', 'new');
+
+  const out = write();
+  expect.soft(out).not.toContain("'from9'");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  const aSets = sets.filter(s => s.name === 'A');
+  expect(aSets).toHaveLength(1);
+  expect(aSets[0].properties).toMatchObject([{ name: 'Width', value: 'new' }]);
+  expect.soft(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});
+
+it('hides deleted single-set siblings on export when a SET row carries deleteAll (#13362 code review round 14 finding 1)', async () => {
+  // 1. Plain setProperty after deleteAll hides #6 even though #6 shares the single source set #7.
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  view.deleteProperty(1, 'A', 'Width');
+  view.setProperty(1, 'A', 'Width', 'EXISTING');
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('EXISTING'),$)");
+  expect.soft(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Width'/);
+
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  const aSets = sets.filter(s => s.name === 'A');
+  expect(aSets).toHaveLength(1);
+  expect(aSets[0].properties).toEqual([
+    expect.objectContaining({ name: 'Width', value: 'EXISTING' }),
+  ]);
+  expect(aSets[0].properties[0].structure).toBeUndefined();
+  expect.soft(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+
+  // 2. Control: rename back and edit after deleteAll still preserves #4's unit #3 while hiding #6.
+  const control = await setup();
+  control.view.setOnDemandExtractor(id => extractPropertiesOnDemand(control.store, id, control.view));
+  control.view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  control.view.setAttribute(6, 'Name', 'Width');
+  control.view.deleteProperty(1, 'A', 'Width');
+  control.view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+  control.view.setProperty(1, 'A', 'Width', 40, PropertyValueType.Real);
+
+  const controlOut = control.write();
+  expect.soft(controlOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\)/);
+  expect.soft(controlOut).not.toMatch(/IFCPROPERTYENUMERATEDVALUE/);
+  const { store: controlParsed } = await setup('', controlOut);
+  const controlSets = extractPropertiesOnDemand(controlParsed, 1);
+  const controlA = controlSets.filter(s => s.name === 'A');
+  expect(controlA).toHaveLength(1);
+  expect(controlA[0].properties).toMatchObject([{ name: 'Width', value: 40 }]);
+  expect(controlSets.find(s => s.name === 'Q')).toBeUndefined();
+});

@@ -74,7 +74,7 @@ export function editedSourceEnumerations(
     seen.add(name);
     if (reusable === false) continue;
     const mutation = view.getPropertyMutation(entityId, setName, name);
-    if (mutation === undefined || record.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
+    if (mutation === undefined || (mutation.deleteAll && !mutation.renamedFrom) || record.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
     const enumRef = record.attributes[ENUMERATION_REFERENCE_SLOT];
     if (typeof enumRef !== 'number') continue;
     // A member whose own EnumerationReference the session edited is not reused against an enumeration it was pointed at.

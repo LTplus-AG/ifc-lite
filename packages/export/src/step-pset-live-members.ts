@@ -224,12 +224,16 @@ export function liveSetMembers(
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
     const removedIds = new Set<number>();
-    for (const [, mut] of view.getPropertyMutationsForSet(entityId, setName)) {
+    const deletedAllNames = new Set<string>();
+    for (const [propName, mut] of view.getPropertyMutationsForSet(entityId, setName)) {
+      if (mut.deleteAll) deletedAllNames.add(propName);
       if (!mut.renameRemoval) continue;
       for (const id of removedMemberIds(mut) ?? []) removedIds.add(id);
     }
     for (let i = 0; i < members.length; i++) {
-      if (removedIds.has(members[i].id)) members[i] = { ...members[i], removed: true };
+      if (removedIds.has(members[i].id) || deletedAllNames.has(members[i].name)) {
+        members[i] = { ...members[i], removed: true };
+      }
     }
     if (touched) {
       const current = base ?? sourceBase ?? readBase();

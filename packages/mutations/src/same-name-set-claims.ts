@@ -129,7 +129,7 @@ export function memberHiddenByRemoval(
   mutation: DeleteIdentity | undefined,
   expressId: number | undefined,
 ): boolean {
-  if (mutation?.operation === 'DELETE' && mutation.deleteAll) return true;
+  if (mutation?.deleteAll) return true;
   const removed = removedMemberIds(mutation);
   return removed !== undefined && expressId !== undefined && removed.includes(expressId);
 }
@@ -177,7 +177,7 @@ export function hasUnidentifiableHiddenSibling(
   propName: string,
   mutation: DeleteIdentity | undefined,
 ): boolean {
-  if (!removedMemberIds(mutation)) return false;
+  if (mutation?.deleteAll || !removedMemberIds(mutation)) return false;
   const hiddenOwner = hiddenOwnerInSets(sets, propName, mutation);
   if (!hiddenOwner) return false;
   for (const set of sets) {
@@ -198,34 +198,24 @@ function removedIdentity(
   return ids.length === 1 ? { removedId: ids[0] } : { removedIds: [...ids] };
 }
 
-/** Carry prior rename-removal metadata onto a SET row so removed native ids stay hidden. */
+/** Carry prior rename-removal metadata onto a SET row so removed native ids and `deleteAll` stay hidden. */
 export function preservedRenameRemoval(
   prior: Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds' | 'deleteAll'> | undefined,
   /** The row's new origin; when it renames back into `target.psetName`, its source id is no longer removed. */
   renamedFrom?: PropertyMutation['renamedFrom'],
   /** The row's own pset and property name; a rename back onto itself clears the removal. */
   target?: { readonly psetName: string; readonly propName: string },
-  /** Unmasked base sets; when `prior.deleteAll` is set, carry other same-named base member ids onto the SET. */
-  baseSets?: readonly PropertySet[],
-): Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined {
+): Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds' | 'deleteAll'> | undefined {
+  if (prior?.deleteAll) {
+    return {
+      ...(prior.renameRemoval && { renameRemoval: prior.renameRemoval }),
+      ...removedIdentity(removedMemberIds(prior)),
+      deleteAll: true,
+    };
+  }
   const sameSet = renamedFrom !== undefined && renamedFrom.psetName === target?.psetName;
   const restoredId = sameSet ? renamedFrom.sourceId : undefined;
-  let existing = removedMemberIds(prior);
-  if (prior?.deleteAll && baseSets && target) {
-    const ids = new Set(existing ?? []);
-    for (const set of baseSets) {
-      if (set.predefined || set.name !== target.psetName) continue;
-      for (const prop of set.properties) {
-        if (prop.name !== target.propName) continue;
-        const id = memberId(prop);
-        if (id === undefined) {
-          throw new Error(`Cannot write "${target.psetName}.${target.propName}": a previously deleted base property has no expressId to keep it hidden`);
-        }
-        ids.add(id);
-      }
-    }
-    if (ids.size) existing = [...ids];
-  }
+  const existing = removedMemberIds(prior);
   const remaining = restoredId !== undefined && existing
     ? existing.filter(id => id !== restoredId)
     : existing;
@@ -242,10 +232,10 @@ export function survivingBaseMember(
   propName: string,
   mutation: DeleteIdentity | undefined,
 ): (Property & { expressId?: number }) | undefined {
+  if (mutation?.deleteAll) return undefined;
   const removed = removedMemberIds(mutation);
   const isDelete = mutation?.operation === 'DELETE';
   if (!removed) return isDelete ? undefined : editableMember(sets, propName);
-  if (isDelete && mutation.deleteAll) return undefined;
   const hiddenOwner = isDelete ? hiddenOwnerInSets(sets, propName, mutation) : undefined;
   for (const set of sets) {
     if (set.predefined) continue;
@@ -284,11 +274,11 @@ export function nextDeleteMutation(
     ? 'vacated'
     : (renameRemoval ?? prior?.renameRemoval);
   const priorRemoved = removedMemberIds(prior);
-  if (!baseMember && !(effectiveRemoval === 'vacated' && hasBaseSet) && !priorRemoved) return undefined;
+  if (!baseMember && !(effectiveRemoval === 'vacated' && hasBaseSet) && !priorRemoved && !prior?.deleteAll) return undefined;
   const identity = renameRemoval
     ? nextRemovedIdentity(prior, baseMember?.expressId)
     : removedIdentity(priorRemoved);
-  const deleteAll = !renameRemoval && baseMember && priorRemoved ? { deleteAll: true as const } : undefined;
+  const deleteAll = prior?.deleteAll || (!renameRemoval && baseMember && priorRemoved) ? { deleteAll: true as const } : undefined;
   return {
     operation: 'DELETE',
     ...(effectiveRemoval && { renameRemoval: effectiveRemoval }),

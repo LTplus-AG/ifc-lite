@@ -1981,7 +1981,8 @@ it('carries deleted sibling ids across deleteAll when renaming back or setting (
   expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
     operation: 'SET',
     renameRemoval: 'vacated',
-    removedIds: [11, 12],
+    removedId: 10,
+    deleteAll: true,
   });
 
   // Subsequent delete hides #10 too; undo restores only #10, then restores deleteAll.
@@ -2007,7 +2008,8 @@ it('carries deleted sibling ids across deleteAll when renaming back or setting (
   expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
     operation: 'SET',
     renameRemoval: 'vacated',
-    removedIds: [10, 11, 12],
+    removedId: 10,
+    deleteAll: true,
   });
   const afterSet = view.getForEntity(1).filter(s => s.name === 'P');
   expect(afterSet).toHaveLength(1);
@@ -2018,7 +2020,7 @@ it('carries deleted sibling ids across deleteAll when renaming back or setting (
   expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
   expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
 
-  // 3. Mixed concrete + id-less sibling hidden by deleteAll refuses rename back cleanly.
+  // 3. Mixed concrete + id-less sibling hidden by deleteAll allows renaming back cleanly while hiding deleted siblings.
   let exposeMixed = false;
   const mixed = new MutablePropertyView(null, 'model');
   mixed.setOnDemandExtractor(() => [
@@ -2046,8 +2048,17 @@ it('carries deleted sibling ids across deleteAll when renaming back or setting (
   exposeMixed = true;
   mixed.deleteProperty(1, 'P', 'X');
 
-  expect(() => mixed.renameProperty([1], member('Q', 'X'), member('P', 'X'))).toThrow(/P.*X/);
-  expect(mixed.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  mixed.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+  expect(mixed.getForEntity(1).filter(s => s.name === 'P')).toMatchObject([
+    { globalId: 'inst1', properties: [{ name: 'X', value: 'from10' }] },
+  ]);
+  expect(mixed.getPropertyValue(1, 'Q', 'X')).toBeNull();
+  undo(mixed);
+  expect(mixed.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    deleteAll: true,
+    removedId: 10,
+  });
   expect(mixed.getPropertyValue(1, 'Q', 'X')).toBe('from10');
 });
 
@@ -2127,4 +2138,97 @@ it('emits a hidden-owner SET row at the hidden member original position (#13362 
   const dupProps = dup.getForEntity(1).find(s => s.name === 'P')?.properties ?? [];
   expect(dupProps.map(p => p.name)).toEqual(['X', 'Y']);
   expect(dupProps).toMatchObject([{ name: 'X', value: 'v' }, { name: 'Y', value: 'y' }]);
+});
+
+it('carries deleteAll onto SET rows without throwing when an id-less sibling exists (#13362 code review round 14 finding 1)', () => {
+  let exposeSecond = false;
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'inst1',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+    ...(exposeSecond
+      ? [
+          {
+            name: 'P',
+            globalId: 'inst2',
+            properties: [{ name: 'X', value: 'idless', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeSecond = true;
+  view.deleteProperty(1, 'P', 'X');
+
+  const before = snapshot(view);
+  const priorRow = structuredClone(view.getPropertyMutation(1, 'P', 'X'));
+  expect(priorRow).toEqual({
+    operation: 'DELETE',
+    renameRemoval: 'vacated',
+    removedId: 10,
+    deleteAll: true,
+  });
+
+  // 1. setProperty after deleteAll with an id-less sibling produces one P.X='new' and undoes cleanly.
+  view.setProperty(1, 'P', 'X', 'new');
+  const pSets = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets).toHaveLength(1);
+  expect(pSets).toMatchObject([
+    {
+      globalId: 'inst1',
+      properties: [{ name: 'X', type: PropertyValueType.String, value: 'new', unit: undefined, dataType: undefined }],
+    },
+  ]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('new');
+  expect(view.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'SET',
+    renameRemoval: 'vacated',
+    removedId: 10,
+    deleteAll: true,
+    value: 'new',
+  });
+
+  // Subsequent delete keeps both #10 and id-less inst2 hidden; undo restores P.X='new'.
+  view.deleteProperty(1, 'P', 'X');
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    renameRemoval: 'vacated',
+    removedId: 10,
+    deleteAll: true,
+  });
+  undo(view);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('new');
+
+  // Subsequent rename moves 'new' to R.X while keeping both #10 and id-less inst2 hidden; undo restores P.X='new'.
+  view.renameProperty([1], member('P', 'X'), member('R', 'X'));
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(view.getPropertyValue(1, 'R', 'X')).toBe('new');
+  undo(view);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('new');
+  expect(view.getPropertyValue(1, 'R', 'X')).toBeNull();
+
+  // Undo setProperty restores the exact prior DELETE deleteAll row.
+  undo(view);
+  expect(view.getPropertyMutation(1, 'P', 'X')).toEqual(priorRow);
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(snapshot(view)).toEqual(before);
+
+  // 2. createPropertySet after deleteAll with an id-less sibling succeeds and restores exact prior row via setOverlay.before.
+  const created = view.createPropertySet(1, 'P', [{ name: 'X', value: 'new' }]);
+  const createdPSets = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(createdPSets).toHaveLength(1);
+  expect(createdPSets).toMatchObject([{ properties: [{ name: 'X', value: 'new' }] }]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('new');
+
+  view.restoreSetOverlay(created.setOverlay!.before);
+  expect(view.getPropertyMutation(1, 'P', 'X')).toEqual(priorRow);
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
 });

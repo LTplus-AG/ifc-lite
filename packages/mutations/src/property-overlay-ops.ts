@@ -197,7 +197,7 @@ export function writePropertyOverlay(
   }
   const newProp = renamedFrom ? { ...renamedFrom.property, name: propName }
     : { name: propName, type: valueType, value, unit, dataType };
-  const preserved = preservedRenameRemoval(prior, renamedFrom, { psetName, propName }, setMasked ? undefined : basePsets);
+  const preserved = preservedRenameRemoval(prior, renamedFrom, { psetName, propName });
   if (!psetExistsInBase && !psetExistsInNew) {
     ensureEntityPsets(ctx, entityId).set(psetName, { name: psetName, globalId: `new_${generateMutationId()}`, properties: [newProp] });
   } else if (psetExistsInNew) {
@@ -304,11 +304,10 @@ export function createPropertySetOverlay(
   rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> },
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'replace');
-  const unmaskedBase = rename?.maskBase || ctx.deletedPsets.has(`${entityId}:${psetName}`) ? undefined : ctx.getBasePropertiesForEntity(entityId);
   const preserved = properties.map(prop => {
     guardRenameKey(ctx, entityId, psetName, prop.name, 'create property set', psetName);
     const prior = rename?.maskBase ? undefined : readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, prop.name);
-    return preservedRenameRemoval(prior, rename?.origins.get(prop.name), { psetName, propName: prop.name }, unmaskedBase);
+    return preservedRenameRemoval(prior, rename?.origins.get(prop.name), { psetName, propName: prop.name });
   });
   const before = ctx.captureSetOverlay('property', entityId, psetName);
   // Mask a vacated base row only after capturing the original destination.

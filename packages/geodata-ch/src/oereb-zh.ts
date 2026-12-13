@@ -39,7 +39,10 @@ type AreaGeometry = PolygonGeometry | MultiPolygonGeometry;
  * field is empty. A 0 is passed through as recorded, but the cadastre also
  * stores 0 where a zone sets no value (`wohnanteil_min` 0 in Zürich's
  * Kernzone, `untergeschosse_max` 0 in its W4), so read 0 as "0 or not set"
- * and check the municipality's building and zoning regulations.
+ * and check the municipality's building and zoning regulations. Every
+ * storey, ratio, height and share limit of the GIS-ZH schema is typed
+ * (checked 2026-12-13) except `fassadenhoehe_traufseitig` and
+ * `fassadenhoehe_giebelseitig`; `properties` keeps all of them.
  */
 export interface ZurichZoneLimits {
   /** `vollgeschosse_max`. */
@@ -50,16 +53,24 @@ export interface ZurichZoneLimits {
   maxBasementStoreys?: number;
   /** `attikageschosse`. */
   setBackStoreys?: number;
+  /** `ausnuetzungsziffer_min`, in percent. */
+  minFloorAreaRatioPercent?: number;
   /** `ausnuetzungsziffer_max`, in percent (120 = 1.2). */
   maxFloorAreaRatioPercent?: number;
+  /** `ueberbauungsziffer_min`, in percent. */
+  minSiteCoveragePercent?: number;
   /** `ueberbauungsziffer_max`, in percent. */
   maxSiteCoveragePercent?: number;
+  /** `baumassenziffer_min`, m³ per m² of site. */
+  minBuildingVolumeRatio?: number;
   /** `baumassenziffer_max`, m³ per m² of site. */
   maxBuildingVolumeRatio?: number;
   /** `freiflaechenziffer_min`, in percent. */
   minOpenSpacePercent?: number;
   /** `gruenflaechenziffer_min`, in percent. */
   minGreenSpacePercent?: number;
+  /** `gruenflaechenziffer_max`, in percent. */
+  maxGreenSpacePercent?: number;
   /** `gebaeudehoehe_max`, metres. */
   maxBuildingHeight?: number;
   /** `gesamthoehe`, metres. */
@@ -72,6 +83,10 @@ export interface ZurichZoneLimits {
   minResidentialSharePercent?: number;
   /** `wohnanteil_max`, in percent. */
   maxResidentialSharePercent?: number;
+  /** `gewerbeanteil_min`, in percent. */
+  minCommercialSharePercent?: number;
+  /** `gewerbeanteil_max`, in percent. */
+  maxCommercialSharePercent?: number;
 }
 
 const LIMIT_FIELDS: Record<keyof ZurichZoneLimits, string> = {
@@ -79,17 +94,23 @@ const LIMIT_FIELDS: Record<keyof ZurichZoneLimits, string> = {
   maxAtticStoreys: 'dachgeschosse_max',
   maxBasementStoreys: 'untergeschosse_max',
   setBackStoreys: 'attikageschosse',
+  minFloorAreaRatioPercent: 'ausnuetzungsziffer_min',
   maxFloorAreaRatioPercent: 'ausnuetzungsziffer_max',
+  minSiteCoveragePercent: 'ueberbauungsziffer_min',
   maxSiteCoveragePercent: 'ueberbauungsziffer_max',
+  minBuildingVolumeRatio: 'baumassenziffer_min',
   maxBuildingVolumeRatio: 'baumassenziffer_max',
   minOpenSpacePercent: 'freiflaechenziffer_min',
   minGreenSpacePercent: 'gruenflaechenziffer_min',
+  maxGreenSpacePercent: 'gruenflaechenziffer_max',
   maxBuildingHeight: 'gebaeudehoehe_max',
   totalHeight: 'gesamthoehe',
   maxRidgeHeight: 'firsthoehe_max',
   facadeHeight: 'fassadenhoehe',
   minResidentialSharePercent: 'wohnanteil_min',
   maxResidentialSharePercent: 'wohnanteil_max',
+  minCommercialSharePercent: 'gewerbeanteil_min',
+  maxCommercialSharePercent: 'gewerbeanteil_max',
 };
 
 export interface ZurichZone {

@@ -59,7 +59,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   it('maps every recorded limit to its own field', async () => {
-    const fields = ['vollgeschosse_max', 'dachgeschosse_max', 'untergeschosse_max', 'attikageschosse', 'ausnuetzungsziffer_max', 'ueberbauungsziffer_max', 'baumassenziffer_max', 'freiflaechenziffer_min', 'gruenflaechenziffer_min', 'gebaeudehoehe_max', 'gesamthoehe', 'firsthoehe_max', 'fassadenhoehe', 'wohnanteil_min', 'wohnanteil_max'];
+    const fields = ['vollgeschosse_max', 'dachgeschosse_max', 'untergeschosse_max', 'attikageschosse', 'ausnuetzungsziffer_max', 'ueberbauungsziffer_max', 'baumassenziffer_max', 'freiflaechenziffer_min', 'gruenflaechenziffer_min', 'gebaeudehoehe_max', 'gesamthoehe', 'firsthoehe_max', 'fassadenhoehe', 'wohnanteil_min', 'wohnanteil_max', 'ausnuetzungsziffer_min', 'ueberbauungsziffer_min', 'baumassenziffer_min', 'gruenflaechenziffer_max', 'gewerbeanteil_min', 'gewerbeanteil_max'];
     const zone = { properties: Object.fromEntries(fields.map((f, i) => [f, i + 1])), geometry: square(X, Y, 5) };
     const m = mockFetch(wfs({ type: 'FeatureCollection', features: [zone] }));
     expect((await zoningAt(m.fetch, X, Y)).zones[0].limits).toEqual({
@@ -78,7 +78,20 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       facadeHeight: 13,
       minResidentialSharePercent: 14,
       maxResidentialSharePercent: 15,
+      minFloorAreaRatioPercent: 16,
+      minSiteCoveragePercent: 17,
+      minBuildingVolumeRatio: 18,
+      maxGreenSpacePercent: 19,
+      minCommercialSharePercent: 20,
+      maxCommercialSharePercent: 21,
     });
+  });
+
+  it('gives a minimum building volume ratio as well as the maximum (Brütten, recorded 2026-12-13)', async () => {
+    // Astra review of #13358 at dd42012bc7: the typed limits dropped baumassenziffer_min.
+    const brutten = fixture<Collection>('zh-wfs-nutzungsplanung-2692751-1258341.json');
+    const r = await zoningAt(mockFetch(wfs(brutten)).fetch, 2_692_751, 1_258_341);
+    expect(r.zones.map((z) => [z.code, z.limits])).toEqual([['G', { minBuildingVolumeRatio: 2.8, maxBuildingVolumeRatio: 3.5 }]]);
   });
 
   it('throws when either layer declares any CRS but EPSG:2056, instead of testing its coordinates', async () => {
@@ -88,6 +101,9 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       named(['EPSG:2056']),
       // The pre-2008 GeoJSON draft form is not accepted either.
       { type: 'EPSG', properties: { code: 2056 } },
+      // The right name under another type, and the OGC HTTP URI GIS-ZH does not send.
+      { type: 'link', properties: { name: 'EPSG:2056' } },
+      named('http://www.opengis.net/def/crs/EPSG/0/2056'),
       named('urn:ogc:def:crs:EPSG::21781'),
       named('urn:ogc:def:crs:EPSG::4326'),
       // Ends in 2056 but is not an EPSG:2056 identifier.
@@ -201,17 +217,26 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     expect(r.untestedFeatures).toEqual({ zones: 9, noiseSensitivity: 2 });
   });
 
+  // Each case on each layer, as the CRS test does (Astra review of #13358 at dd42012bc7).
+  const onEachLayer = (zones: (c: Collection) => unknown, noise: (c: Collection) => unknown) => [
+    ['ms:nutzungsplanung', wfs(zones(ZONES))],
+    ['ms:laermempfindlichkeitsstufen', wfs(ZONES, noise(NOISE))],
+  ] as const;
+
   it('throws when the WFS returned fewer features than it matched', async () => {
-    for (const numberMatched of [5, '5']) {
-      const m = mockFetch(wfs({ ...ZONES, numberMatched }));
-      await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/matched 5 features but returned 1/);
+    for (const numberMatched of [500, '500']) {
+      const more = (c: Collection) => ({ ...c, numberMatched });
+      for (const [layer, server] of onEachLayer(more, more)) {
+        await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(new RegExp(`^${layer}: the WFS matched 500 features but returned \\d+`));
+      }
     }
   });
 
   it('throws when a full page comes back without numberMatched, as GIS-ZH answers a capped query', async () => {
-    const page = Array.from({ length: 100 }, () => ZONES.features[0]);
-    const m = mockFetch(wfs({ type: 'FeatureCollection', features: page }));
-    await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/returned 100 features, the most asked for, without numberMatched/);
+    const full = (c: Collection) => ({ type: 'FeatureCollection', features: Array.from({ length: 100 }, () => c.features[0]) });
+    for (const [layer, server] of onEachLayer(full, full)) {
+      await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(new RegExp(`^${layer}: the WFS returned 100 features, the most asked for, without numberMatched`));
+    }
   });
 
   it('throws a descriptive error on a null body', async () => {

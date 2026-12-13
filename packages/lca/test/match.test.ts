@@ -104,6 +104,8 @@ describe('lexicalMatch', () => {
     expect(valueGroups('Leichtbeton LC25')).toEqual(['25/']);
     expect(valueGroups('Einbau 20 °C 50')).toEqual(['20', '50']);
     expect(valueGroups('Einbau 20°C50')).toEqual(['20', '50']);
+    expect(valueGroups('Einbau 20° C50')).toEqual(['20', '50']);
+    expect(valueGroups('Beton C-30')).toEqual(['30/']);
     expect(valueGroups('Wand Typ C 200')).toEqual(['200']);
     expect(valueGroups('Kalksandstein B 140-100-70')).toEqual(['140', '100', '70']);
     // A run that ends in a length is still a run (#13361 Neon r4).
@@ -514,6 +516,8 @@ describe('matchMaterials', () => {
     // Ranking reads the same agreement: `C30` ranks `C30/37` over `C25/30`.
     expect(lexicalMatch({ name: 'Beton C30' }, concrete(['01.960', 'Beton C25/30'], ['01.961', 'Beton C30/37']), 1)[0]?.code).toBe('01.961');
     expect(lexicalMatch({ name: 'Beton C30/37' }, concrete(['01.960', 'Beton C30'], ['01.961', 'Beton C30/37']), 1)[0]?.code).toBe('01.961');
+    expect(lexicalMatch({ name: 'Beton C30 XC4' }, concrete(['01.960', 'Beton C25/30 XC4'], ['01.961', 'Beton C30/37']), 1)[0]?.code).toBe('01.961');
+    expect(lexicalMatch({ name: 'Beton C30 XC4' }, concrete(['01.960', 'Beton C25/30 XC4'], ['01.961', 'Beton C30/37 XC2']), 1)[0]?.code).toBe('01.961');
     expect(await offered('Kalksandstein B 150', ['01.960', 'Kalksandstein 120'])).toBeUndefined();
     // One agreeing value no longer clears the rest of its kind.
     expect(await offered('Beton C30 XC2', ['01.960', 'Beton C30/37 XC4'])).toBeUndefined();

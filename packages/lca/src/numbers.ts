@@ -44,8 +44,8 @@ export function numbers(text: string): NameNumber[] {
 
 /** A grade opens on a concrete class (`C30`, `LC 25`, `C-30`, SIA `B 35/25`); `EPS200`, `18mm 60` and `2x60` open none. */
 const GRADE_START = /(?:^|[^a-z0-9])(?:l?c|b)[\s-]{0,2}$/;
-/** A class glued to one number (`C30`, `LC25`); SIA `B` always takes two, and `°C 50` or `Typ C 200` are no class. */
-const ONE_NUMBER_CLASS = /(?:^|[^a-z0-9°])l?c$/;
+/** A class glued or dashed to one number (`C30`, `C-30`, `LC25`); SIA `B` always takes two, and `°C 50`, `20° C50` or `Typ C 200` are no class. */
+const ONE_NUMBER_CLASS = /(?:^|[^a-z0-9°\s]|(?<!°)\s)l?c-?$/;
 /** The characters GRADE_START can span: one before the class, `lc`, and the gap. */
 const GRADE_START_SPAN = 5;
 /** What may join the two numbers of a grade: a slash with an optional `E` class kept in the key (`C25/E30`), or a bare dash. */

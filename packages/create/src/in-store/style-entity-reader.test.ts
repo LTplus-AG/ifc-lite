@@ -44,7 +44,7 @@ it('#13360 preflight keeps authored values when a Transparency edit is rejected'
   ]);
 });
 
-it('#13360 code review round 5 finding 2 falls back to metadata resolution when created entity overrides do not scan', async () => {
+it('#13360 code review round 5 finding 2 falls back to metadata resolution when non-rendering created entity overrides do not scan', async () => {
   const { editor, store } = await fixture('IFC4');
   const styledItem = editor.addEntity('IfcStyledItem', ['#10', ['#27'], '.0.']).expressId;
   editor.setAttribute(styledItem, 'Transparency', '0.5');
@@ -52,10 +52,10 @@ it('#13360 code review round 5 finding 2 falls back to metadata resolution when 
   expect(authored(styledItem)?.attributes[0]).toBe('#10');
   expect(indexExistingStyles(store, editor, authored).get(10)).toBe(styledItem);
 
-  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, '.0.']).expressId;
-  editor.setAttribute(rendering, 'Transparency', '0.4');
-  expect(authored(rendering)?.attributes[1]).toBe(0.4);
-  expect(createStyleEntityReader(store, editor, 'exported')(rendering)?.attributes[1]).toBe(0.4);
+  const shading = editor.addEntity('IfcSurfaceStyleShading', ['#30', 0.7, '.0.']).expressId;
+  editor.setAttribute(shading, 'Transparency', '0.4');
+  expect(authored(shading)?.attributes[1]).toBe(0.4);
+  expect(createStyleEntityReader(store, editor, 'exported')(shading)?.attributes[1]).toBe(0.4);
 
   const valid = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.5, 1, null, null, null, null, null, '.FLAT.']).expressId;
   editor.setAttribute(valid, 'Transparency', 'n/a');
@@ -63,4 +63,22 @@ it('#13360 code review round 5 finding 2 falls back to metadata resolution when 
   expect(createStyleEntityReader(store, editor, 'exported')(valid)?.attributes.slice(0, 3)).toEqual([
     30, 0.5, ['IFCNORMALISEDRATIOMEASURE', 1],
   ]);
+});
+
+it('#13360 code review round 6 finding 3 refuses unwritable renderings and non-scan errors while keeping non-rendering scan fallback', async () => {
+  const { editor, store } = await fixture('IFC4');
+  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+  editor.setAttribute(rendering, 'Transparency', '0.4');
+  expect(() => createStyleEntityReader(store, editor, 'exported')(rendering)).toThrow(/invalid STEP argument list/);
+  expect(() => createStyleEntityReader(store, editor)(rendering)).toThrow(/invalid STEP argument list/);
+
+  const scanFailItem = editor.addEntity('IfcStyledItem', ['#10', ['#27'], '.0.']).expressId;
+  editor.setAttribute(scanFailItem, 'Transparency', '0.5');
+  const authored = createStyleEntityReader(store, editor);
+  expect(authored(scanFailItem)?.attributes[0]).toBe('#10');
+  expect(indexExistingStyles(store, editor, authored).get(10)).toBe(scanFailItem);
+
+  const badItem = editor.addEntity('IfcStyledItem', ['#10', ['#27'], [Number.NaN]]).expressId;
+  editor.setAttribute(badItem, 'Transparency', '0.5');
+  expect(() => authored(badItem)).toThrow(/Cannot write NaN/);
 });

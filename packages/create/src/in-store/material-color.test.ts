@@ -864,6 +864,20 @@ END-ISO-10303-21;`;
     expect(shading.attributes[6]).toBe(30);
     expect(shading.attributes[7]).toBeNull();
   });
+
+  it('#13360 code review round 6 finding 3 refuses an unwritable created rendering instead of losing SELECT factors', async () => {
+    const { editor, store, view } = await glassFixture('IFC4');
+    const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+    editor.setAttribute(rendering, 'Transparency', '0.4');
+    editor.setPositionalAttribute(45, 2, [`#${rendering}`]);
+    const state = () => [
+      view.getMutationRevision(), view.peekNextExpressId(),
+      view.getMutationCount(), view.getNewEntityCount(),
+    ];
+    const before = state();
+    expect(() => setMaterialColorInStore(editor, store, 40, '#abc')).toThrow(/invalid STEP argument list/);
+    expect(state()).toEqual(before);
+  });
 });
 
 it('#13360 Y2 rejects non-string material text before creating a row', async () => {

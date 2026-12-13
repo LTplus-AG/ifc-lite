@@ -32,6 +32,15 @@ export function refList(value: unknown): number[] {
   return out;
 }
 
+const OVERLAY_OVERRIDE_SCAN_ERROR = 'Cannot apply an overlay override to an invalid STEP argument list.';
+
+function isOverlayScanError(error: unknown): boolean {
+  return error instanceof Error
+    && ('code' in error
+      ? error.code === 'STEP_OVERLAY_INVALID_ARGS'
+      : error.message === OVERLAY_OVERRIDE_SCAN_ERROR);
+}
+
 /** Read one live entity as the next export will write it (#5249). */
 export function createStyleEntityReader(
   store: IfcDataStore,
@@ -57,7 +66,8 @@ export function createStyleEntityReader(
     const type = retype ?? created?.type ?? ref?.type;
     // A bare authored 1 can be a factor, while a parsed 1 can be a reference.
     // Let the writer qualify SELECTs before decoding the rendering for recolouring.
-    const rendering = mode === 'exported' && type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
+    const isRendering = type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
+    const rendering = mode === 'exported' && isRendering;
     if (rendering || named.some(edit => edit.name === 'Transparency')) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
@@ -66,12 +76,14 @@ export function createStyleEntityReader(
       } else {
         try {
           record = effectiveCreatedRecord(view, id, version);
-        } catch {
-          // swallow-ok: a created entity with overrides whose authored args do not scan falls back to metadata resolution
+        } catch (error) {
+          if (isRendering || !isOverlayScanError(error)) throw error;
+          // swallow-ok: non-rendering created records whose authored args fail to scan resolve via metadata without SELECT ambiguity
           record = null;
         }
       }
-      if (rendering && record) {
+      if (rendering) {
+        if (!record) throw new Error(`Cannot read created IfcSurfaceStyleRendering #${id} as exported STEP`);
         const bytes = new TextEncoder().encode(record.text);
         return new EntityExtractor(bytes).extractEntity({
           expressId: id, type, byteOffset: 0, byteLength: bytes.byteLength, lineNumber: 0,

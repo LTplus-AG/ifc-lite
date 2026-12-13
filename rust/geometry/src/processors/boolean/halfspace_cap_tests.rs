@@ -31,6 +31,38 @@ fn unit_box() -> Mesh {
     m
 }
 
+#[test]
+fn cap_pairs_by_direction_presence_even_with_repeated_faces_13373() {
+    // Two copies with the same winding still have one boundary. Adding a
+    // single reverse face pairs all three edges, even at unequal counts.
+    let mut sheet = Mesh::new();
+    sheet.positions = vec![0., 0., 0., 2., 0., 0., 0., 2., 0.];
+    sheet.normals = [0., 0., 1.].repeat(3);
+    sheet.indices = vec![0, 1, 2, 0, 1, 2];
+    let mut repeated = sheet.clone();
+    assert!(cap_half_space_clip(&mut repeated, Point3::origin(), Vector3::z()));
+    assert!(repeated.indices.len() > sheet.indices.len());
+
+    sheet.indices.extend_from_slice(&[2, 1, 0]);
+    let before = sheet.clone();
+    assert!(!cap_half_space_clip(&mut sheet, Point3::origin(), Vector3::z()));
+    assert_eq!(sheet.indices, before.indices);
+    assert_eq!(sheet.positions, before.positions);
+}
+
+#[test]
+fn cap_refuses_an_invalid_index_before_writing_a_section_13373() {
+    let mut mesh = ClippingProcessor::new()
+        .clip_mesh(&unit_box(), &Plane::new(Point3::new(0., 0., 0.5), Vector3::z()))
+        .unwrap();
+    mesh.indices.extend_from_slice(&[0, 1, u32::MAX]);
+    let before = mesh.clone();
+    assert!(!cap_half_space_clip(&mut mesh, Point3::new(0., 0., 0.5), Vector3::z()));
+    assert_eq!(mesh.positions, before.positions);
+    assert_eq!(mesh.normals, before.normals);
+    assert_eq!(mesh.indices, before.indices);
+}
+
 /// Open boundary edges, vertices welded on a 10 µm grid.
 fn open_edges(m: &Mesh) -> usize {
     use std::collections::HashMap;

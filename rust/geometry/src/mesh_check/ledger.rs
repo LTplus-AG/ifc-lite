@@ -224,6 +224,45 @@ impl EdgeLedger {
         (start == mesh.indices.len() && !ranges.is_empty()).then_some(ranges)
     }
 
+    /// Boundary of a subset of already-welded vertices (the section of a
+    /// plane cut). As with `VertexKey::Index` and `Degenerate::SkipTriangle`,
+    /// any collapsed side excludes the whole triangle. A single reverse
+    /// use pairs every forward copy here, even when the counts differ.
+    pub(crate) fn section_boundary(
+        indices: &[u32],
+        welded: &[u32],
+        on_plane: &[bool],
+    ) -> Option<Vec<(u32, u32)>> {
+        let mut ledger = Self { uses: FxHashMap::default(), rejected: false };
+        let mut edges = Vec::new();
+        let key = |i: u32| [i64::from(i), 0, 0];
+        for &[i, j, k] in indices.as_chunks::<3>().0 {
+            let a = *welded.get(i as usize)?;
+            let b = *welded.get(j as usize)?;
+            let c = *welded.get(k as usize)?;
+            // #5314: the two directions of a collapsed sliver would mask
+            // the real section edge that runs along its surviving side.
+            if a == b || b == c || c == a {
+                continue;
+            }
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                if !*on_plane.get(from as usize)? || !*on_plane.get(to as usize)? {
+                    continue;
+                }
+                let counts = ledger.record_edge(key(from), key(to));
+                if matches!(*counts, (1, 0) | (0, 1)) {
+                    edges.push((from, to));
+                }
+            }
+        }
+        // Only the first use of each undirected edge entered the list.
+        edges.retain(|&(a, b)| {
+            let pair = (key(a.min(b)), key(a.max(b)));
+            matches!(ledger.uses.get(&pair), Some((0, _) | (_, 0)))
+        });
+        Some(edges)
+    }
+
     /// No edge was recorded (no triangle survived the degenerate rule).
     pub fn is_empty(&self) -> bool {
         self.uses.is_empty()

@@ -574,6 +574,18 @@ it keeps valid edges and counts the incomplete record once in
 An absent optional `IfcStyledItem.Item` is valid. Only record IDs contribute
 to `oversizedIdCount`.
 
+The `styleKeys` and `styleVals` pairs map a subject to a STEP record ID
+to fetch. They include styled items, indexed colour and texture maps,
+each related object → `IfcRelAssociatesMaterial` and each represented
+material → `IfcMaterialDefinitionRepresentation`. The separate
+`matKeys` and `matVals` pairs still map objects to material selections.
+Follow the selection through lists, layers or constituents and look up
+inverse records for the underlying materials too. Install the association
+record for style resolution without expanding its `RelatedObjects` list
+into unrelated products. The style index and material selections each
+accept up to 1,048,576 pairs per chunk. Dropped edges and clipped fields
+on the same record contribute one loss in total.
+
 Consume each result before reading more data, including the final blocks
 returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`
 on each result and `truncatedEof` at the end before treating the index as

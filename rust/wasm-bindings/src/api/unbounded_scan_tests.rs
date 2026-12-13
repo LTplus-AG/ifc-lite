@@ -4,12 +4,78 @@
 
 use super::wire::{
     COL_AGG_CHILDREN, COL_AGG_PARENTS, COL_BLOCK_LENS, COL_BLOCK_MAX_IDS, COL_BLOCK_MIN_IDS,
-    COL_BLOCK_START_HI, COL_BLOCK_START_LO, COL_GUID_HASH_LO, COL_GUID_IDS, COL_PROD_IDS, COL_PROD_REP_MAP_IDS,
+    COL_BLOCK_START_HI, COL_BLOCK_START_LO, COL_GUID_HASH_LO, COL_GUID_IDS, COL_MAT_KEYS,
+    COL_PROD_IDS, COL_PROD_REP_MAP_IDS,
     COL_PROD_UNRESOLVED_PARENT, COL_PROP_KEYS, COL_PROP_VALS, COL_SHARED_PLACE_IDS,
     COL_SPATIAL_CONTAIN_COUNTS, COL_SPATIAL_CONTAIN_IDS, COL_SPATIAL_NODE_IDS, COL_STYLE_KEYS,
     COL_STYLE_VALS, COL_VOID_KEYS, COL_VOID_VALS,
 };
 use super::{UnboundedStreamScanner, SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
+
+const COL_MAT_VALS: usize = COL_MAT_KEYS + 1;
+
+// #13165: association records and material definition representations are
+// inverse dependencies. Neither is reachable by walking an element's fields.
+#[test]
+fn material_select_and_inverse_records_survive_arbitrary_splits() {
+    let src = b"#31=IFCMATERIALDEFINITIONREPRESENTATION('a;#100',$,(#30),/*material*/#25);\
+                #29=IFCSTYLEDITEM($,(#28),$);\
+                #32=IFCRELASSOCIATESMATERIAL($,$,'#11',$,(#24,#4294967295),#40);\
+                #40=IFCMATERIALLIST((#25));\
+                #15=IFCSTYLEDITEM(#11,(#14),$);";
+    for width in [1, 7, src.len()] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let mut styles = Vec::new();
+        let mut materials = Vec::new();
+        for (i, chunk) in src.chunks(width).enumerate() {
+            let offset = i * width;
+            let out = scanner.process_chunk_internal(chunk, offset as u64, offset + chunk.len() == src.len());
+            assert!(!out.truncated_eof);
+            assert_eq!(out.truncated_record_count, 0);
+            assert_eq!(out.col(COL_STYLE_KEYS).len(), out.col(COL_STYLE_VALS).len());
+            assert_eq!(out.col(COL_MAT_KEYS).len(), out.col(COL_MAT_VALS).len());
+            styles.extend(out.col(COL_STYLE_KEYS).iter().copied().zip(out.col(COL_STYLE_VALS).iter().copied()));
+            materials.extend(out.col(COL_MAT_KEYS).iter().copied().zip(out.col(COL_MAT_VALS).iter().copied()));
+        }
+        assert_eq!(materials, [(24, 40), (u32::MAX, 40)]);
+        assert_eq!(styles, [(25, 31), (24, 32), (u32::MAX, 32), (11, 15)]);
+    }
+}
+
+#[test]
+fn refused_material_endpoints_preserve_good_siblings_and_count_each_record_once() {
+    let src = b"#31=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#30),#4294967296);\
+                #32=IFCRELASSOCIATESMATERIAL($,$,$,$,(#0,#24,#4294967296),#25);\
+                #33=IFCRELASSOCIATESMATERIAL($,$,$,$,(#24),#4294967296);";
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src, 0, true);
+    assert_eq!(out.oversized_id_count, 0);
+    assert_eq!(out.truncated_record_count, 3);
+    assert_eq!(out.col(COL_STYLE_KEYS), &[24]);
+    assert_eq!(out.col(COL_STYLE_VALS), &[32]);
+    assert_eq!(out.col(COL_MAT_KEYS), &[24]);
+    assert_eq!(out.col(COL_MAT_VALS), &[25]);
+}
+
+#[test]
+fn material_inverse_budget_keeps_selects_and_reports_loss_once_per_record() {
+    use super::core::MAX_REL_TARGETS;
+    // Repetition stresses the streamed endpoint limit without a large IFC fixture.
+    let src = format!(
+        "#1=IFCSTYLEDITEM(#11,(#14),$);#2=IFCSTYLEDITEM(#12,(#14),$);\
+         #32=IFCRELASSOCIATESMATERIAL($,$,$,$,({}#24),#25);\
+         #31=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#30),#25);",
+        "#7,".repeat(MAX_REL_TARGETS - 1)
+    );
+    let mut scanner = UnboundedStreamScanner::new(true);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_MAT_KEYS).len(), MAX_REL_TARGETS);
+    assert_eq!(out.col(COL_MAT_KEYS).last(), Some(&24));
+    assert_eq!(out.col(COL_MAT_VALS).last(), Some(&25));
+    assert_eq!(out.col(COL_STYLE_KEYS).len(), MAX_REL_TARGETS);
+    assert_eq!(out.col(COL_STYLE_VALS).last(), Some(&32));
+    assert_eq!(out.truncated_record_count, 2);
+}
 
 // Placement-only cases need a real representation to isolate placement loss.
 const DIRECT_SHAPE: &str = "#97=IFCFACETEDBREP(#96);\

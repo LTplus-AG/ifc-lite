@@ -22,7 +22,7 @@ import type { BBox, ElevationGrid } from './contracts.js';
 import type { CachedResponse, HttpClient } from './http.js';
 import { assertLv95BBox, bboxIntersects, LN02, LV95 } from './lv95.js';
 import { stacItems, type StacItem } from './stac.js';
-import { blit, createMosaic, gridShape, mosaicBBox, sampleGrid, tileWindow } from './terrain-mosaic.js';
+import { blit, createMosaic, gridShape, mosaicBBox, mosaicExtent, sampleGrid, tileWindow } from './terrain-mosaic.js';
 
 export const SWISSALTI3D_COLLECTION = 'ch.swisstopo.swissalti3d';
 export const SWISSALTI3D_VERTICAL_REFERENCE =
@@ -188,18 +188,12 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
     minY: bbox.maxY - (shape.height - 1) * resolution,
     maxY: bbox.maxY,
   };
-  // One tile at the sampled span (preferring tiles directly under `sampledBBox` before falling back
-  // to a `gsd`-padded box around `sampledBBox` so a single-node seam still finds one) tells the level
-  // and source pixel size.
-  const near = {
-    minX: sampledBBox.minX - gsd,
-    minY: sampledBBox.minY - gsd,
-    maxX: sampledBBox.maxX + gsd,
-    maxY: sampledBBox.maxY + gsd,
-  };
-  const probeTile =
-    selectTiles(items, sampledBBox, options.year).tiles.find((t) => cogAsset(t.item, gsd)) ??
-    selectTiles(items, near, options.year).tiles.find((t) => cogAsset(t.item, gsd));
+  // Probe a tile inside the full-resolution bilinear support of `sampledBBox` (`g = gsd`, `centre = gsd / 2`).
+  // This box always has positive area (so a single-node seam still matches its adjacent tiles) and, when a
+  // tile's native pixel size matches the asset `gsd` and overviews are integer multiples of it, is a subset of
+  // the final mosaic footprint so it will not probe an unneeded neighbouring tile.
+  const probeBox = mosaicBBox({ g: gsd, ...mosaicExtent(sampledBBox, gsd, gsd / 2) });
+  const probeTile = selectTiles(items, probeBox, options.year).tiles.find((t) => cogAsset(t.item, gsd));
   const probe = probeTile ? await open(cogAsset(probeTile.item, gsd)!) : null;
   const g = probe ? await pickLevel(probe, resolution) : gsd;
   // swissALTI3D overviews are nearest neighbour from the upper-left source pixel, so every level's
@@ -207,12 +201,13 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
   // The overviews this can read are the 1 m of the 0.5 m product and the 4 m of the 2 m product;
   // the live smoke checks both against full resolution.
   const fullPixel = probe ? (await probe.getImage(0)).getResolution()[0] : gsd;
-  const mosaic = createMosaic(sampledBBox, g, fullPixel / 2);
-  if (mosaic.width * mosaic.height > maxSourcePixels) {
+  const extent = mosaicExtent(sampledBBox, g, fullPixel / 2);
+  if (extent.width * extent.height > maxSourcePixels) {
     throw new RangeError(
-      `reading ${mosaic.width}×${mosaic.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,
+      `reading ${extent.width}×${extent.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,
     );
   }
+  const mosaic = createMosaic(sampledBBox, g, fullPixel / 2);
   // Tiles are selected under the rectangular mosaic spanning the sampled nodes' bilinear support
   // (tight at outer edges so no zero-weight outer column/row extends past `sampledBBox`; interior
   // tiles between sparse nodes >1 km apart stay inside the contiguous rectangular mosaic). Its reach

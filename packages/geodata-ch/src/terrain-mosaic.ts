@@ -41,19 +41,27 @@ export function gridShape(bbox: BBox, resolution: number): { width: number; heig
   };
 }
 
-/** Allocate the smallest mosaic whose pixels cover bilinear support for every node in `bbox`. */
-export function createMosaic(bbox: BBox, g: number, centre: number): Mosaic {
+/** Pixel-grid index bounds covering bilinear support for every node in `bbox`. */
+export function mosaicExtent(
+  bbox: BBox,
+  g: number,
+  centre: number,
+): { i0: number; j0: number; width: number; height: number } {
   const i0 = Math.floor((bbox.minX - centre) / g);
   const i1 = Math.ceil((bbox.maxX - centre) / g);
   const j0 = Math.floor((-bbox.maxY - centre) / g);
   const j1 = Math.ceil((-bbox.minY - centre) / g);
-  const width = i1 - i0 + 1;
-  const height = j1 - j0 + 1;
+  return { i0, j0, width: i1 - i0 + 1, height: j1 - j0 + 1 };
+}
+
+/** Allocate the smallest mosaic whose pixels cover bilinear support for every node in `bbox`. */
+export function createMosaic(bbox: BBox, g: number, centre: number): Mosaic {
+  const { i0, j0, width, height } = mosaicExtent(bbox, g, centre);
   return { g, centre, i0, j0, width, height, data: new Float32Array(width * height).fill(Number.NaN) };
 }
 
 /** The mosaic's footprint in metres. */
-export function mosaicBBox(m: Mosaic): BBox {
+export function mosaicBBox(m: Pick<Mosaic, 'g' | 'i0' | 'j0' | 'width' | 'height'>): BBox {
   return {
     minX: m.i0 * m.g,
     maxX: (m.i0 + m.width) * m.g,

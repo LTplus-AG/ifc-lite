@@ -18,8 +18,7 @@ const plane = (x: number, y: number): number => 500 + 0.01 * (x - 2_600_000) + 0
  * swissALTI3D's are: nearest neighbour, each overview pixel the upper-left source pixel of its 2 × 2 block
  * (live tiles at every level match this exactly, #13371).
  */
-function tile(e: number, n: number, f: (x: number, y: number) => number, holes: Array<[number, number]> = []): ArrayBuffer {
-  const px = 62.5;
+function tile(e: number, n: number, f: (x: number, y: number) => number, holes: Array<[number, number]> = [], px = 62.5): ArrayBuffer {
   const size = 1000 / px;
   const full = new Float32Array(size * size);
   for (let r = 0; r < size; r++) {
@@ -31,10 +30,10 @@ function tile(e: number, n: number, f: (x: number, y: number) => number, holes: 
   for (let r = 0; r < half; r++) for (let c = 0; c < half; c++) overview[r * half + c] = full[2 * r * size + 2 * c];
   return writeTiledGeoTiff({
     levels: [{ width: size, height: size, values: full }, { width: half, height: half, values: overview }],
-    tileSize: 16,
+    tileSize: Math.min(128, size),
     originX: e,
     originY: n + 1000,
-    pixelSize: 62.5,
+    pixelSize: px,
     noData: -9999,
     epsg: 2056,
   });
@@ -200,6 +199,25 @@ describe('elevationGrid', () => {
     expect(gridB.sources.map((s) => s.id)).toEqual(['swissalti3d_2025_2600-1199']);
     expect(gridB.values[0]).toBeCloseTo(plane(2_600_906.25, 1_199_093.75), 3);
     expect(serverB.calls.some((u) => u.href.includes('2601-1199') || u.href.includes('2600-1198'))).toBe(false);
+  });
+
+  it('does not probe an unserved northern tile for a single-node seam south of it (#13371)', async () => {
+    // Node (2_601_000, 1_199_999) sits on the 2600/2601 seam and on the northernmost 4 m overview sample
+    // of the 2 m tiles south of y = 1_200_000 (1_199_999 = 1_200_000 - 2 / 2); 2600-1200 has no weight.
+    const box: BBox = { minX: 2_601_000, minY: 1_199_998.5, maxX: 2_601_000.5, maxY: 1_199_999 };
+    const server = terrainServer(
+      {
+        'https://cog.test/swissalti3d_2025_2600-1199_2.tif': tile(2_600_000, 1_199_000, plane, [], 2),
+        'https://cog.test/swissalti3d_2025_2601-1199_2.tif': tile(2_601_000, 1_199_000, plane, [], 2),
+      },
+      [item(2025, 2600, 1200), item(2025, 2600, 1199), item(2025, 2601, 1199)],
+    );
+    const grid = await elevationGrid(testClient(server.fetch), box, { resolution: 4 });
+    expect(grid.missingTiles).toEqual([]);
+    expect(grid.noDataCount).toBe(0);
+    expect(grid.sources.map((s) => s.id).sort()).toEqual(['swissalti3d_2025_2600-1199', 'swissalti3d_2025_2601-1199']);
+    expect(grid.values[0]).toBeCloseTo(plane(2_601_000, 1_199_999), 3);
+    expect(server.calls.some((u) => u.href.includes('2600-1200'))).toBe(false);
   });
 
   it('pins an acquisition year when asked', async () => {

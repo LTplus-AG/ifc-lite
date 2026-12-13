@@ -86,8 +86,8 @@ export const IMPLIED_BY_WORD: ReadonlyMap<string, readonly string[]> = new Map(
 
 /**
  * A word before an {@link IMPLIED_BY_WORD} word that cancels it: a denial
- * (`nicht bewehrt`, `non-reinforced`) or a fibre (`Fibre-reinforced`,
- * `Glasfaser bewehrt`), which is no rebar.
+ * (`nicht bewehrt`, `un-bewehrt`, `non-reinforced`) or a fibre (`Fibre-reinforced`,
+ * `Glasfaser bewehrt`, `GFK-bewehrt`), which is no rebar. `Low-carbon reinforced` keeps its rebar.
  */
 export const cancelsImplied = (before: string | undefined): boolean =>
-  before !== undefined && (['nicht', 'non', 'not', 'fibre', 'fiber', 'fibres', 'fibers', 'glass', 'textil', 'textile', 'carbon'].includes(before) || before.endsWith('faser'));
+  before !== undefined && (['nicht', 'un', 'non', 'not', 'fibre', 'fiber', 'fibres', 'fibers', 'textil', 'textile', 'gfk', 'cfk', 'frp', 'gfrp', 'cfrp'].includes(before) || before.endsWith('faser'));

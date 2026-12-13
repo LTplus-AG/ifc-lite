@@ -95,13 +95,16 @@ describe('lexicalMatch', () => {
     expect(valueGroups('Beton C-30/37')).toEqual(['30/37']);
     expect(valueGroups('Beton C30-37')).toEqual(['30/37']);
     expect(valueGroups('Beton C30–37')).toEqual(['30/37']);
-    // A spaced dash or a dimension run is no grade.
+    // A spaced dash joins no grade (`C25` stays a one-number class), nor does a dimension run.
     expect(valueGroups('Beton C25 - 30')).toEqual(['25/', '30']);
     // A class with one number keeps its slash; `RC` opens no class (Neon r9 on #13361).
     expect(valueGroups('Beton C25 XC4')).toEqual(['25/', '4']);
     expect(valueGroups('Recyclingbeton RC 25')).toEqual(['25']);
     expect(valueGroups('Kalksandstein B 150')).toEqual(['150']);
-    expect(valueGroups('Leichtbeton LC 25')).toEqual(['25/']);
+    expect(valueGroups('Leichtbeton LC25')).toEqual(['25/']);
+    expect(valueGroups('Einbau 20 °C 50')).toEqual(['20', '50']);
+    expect(valueGroups('Einbau 20°C50')).toEqual(['20', '50']);
+    expect(valueGroups('Wand Typ C 200')).toEqual(['200']);
     expect(valueGroups('Kalksandstein B 140-100-70')).toEqual(['140', '100', '70']);
     // A run that ends in a length is still a run (#13361 Neon r4).
     expect(valueGroups('Kalksandstein B 140-100-70mm')).toEqual(['140', '100']);
@@ -435,8 +438,8 @@ describe('matchMaterials', () => {
     expect(nameNegations('Stahlbeton ohne Bewehrung').excluded).toContain('armierungsstahl');
     expect(await assignedTo('Stahlbeton ohne Bewehrung')).toEqual({ code: '01.002' });
     // A reinforced participle implies rebar as a whole word only (thread Divr0 on #13361).
-    for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete', 'Armierter Beton', 'Ortbeton armiert']) expect(await assignedTo(name), name).toBeUndefined();
-    for (const name of ['Unbewehrter Beton', 'Ortbeton - unbewehrt', 'Unreinforced concrete', 'Ortbeton unarmiert', 'Ortbeton - bewehrt ohne Bewehrung', 'Beton CO2-arme Rezeptur']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
+    for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete', 'Low-carbon reinforced concrete', 'Armierter Beton', 'Ortbeton armiert']) expect(await assignedTo(name), name).toBeUndefined();
+    for (const name of ['Unbewehrter Beton', 'Ortbeton - unbewehrt', 'Unreinforced concrete', 'Ortbeton unarmiert', 'Beton un-bewehrt', 'GFK-bewehrter Beton', 'Ortbeton - bewehrt ohne Bewehrung', 'Beton CO2-arme Rezeptur']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // A denial or a fibre before the word cancels it.
     for (const name of ['Beton nicht bewehrt', 'Non-reinforced concrete', 'Fibre-reinforced concrete', 'Textile-reinforced concrete', 'Glasfaser bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // Any part that affirms the negated word makes the name unclear, a dropped wrapper label too.

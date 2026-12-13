@@ -94,7 +94,9 @@ const affirmedBy = (texts: readonly string[], implied: (w: string) => boolean) =
   new Set(texts.flatMap((t) => {
     const words = tokens(t);
     const keys = keysIn(t);
-    const implies = [...words.flatMap((w, i) => (cancelsImplied(words[i - 1]) ? [] : IMPLIED_BY_WORD.get(w) ?? [])), ...keys.flatMap((k) => k.implies)];
+    // Every word, short ones too, so the `un` of `un-bewehrt` cancels.
+    const all = affirmed(t).split(/[^a-z]+/);
+    const implies = [...all.flatMap((w, i) => (cancelsImplied(all[i - 1]) ? [] : IMPLIED_BY_WORD.get(w) ?? [])), ...keys.flatMap((k) => k.implies)];
     return [...words, ...keys.flatMap((k) => k.terms), ...implies.filter(implied)];
   }));
 

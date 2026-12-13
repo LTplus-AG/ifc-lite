@@ -9,7 +9,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
 import {
   assertWritableSourceRecord, groupReplacedItemsByLayer, groupReplacedRepresentations,
-  prepareLayerReconciliation, readPresentationLayers, reconcileLayerMembership,
+  mergeSurfaceAppearance, prepareLayerReconciliation, readPresentationLayers, reconcileLayerMembership,
   type ReadEntity, type ReplacedRep, type ReplacedRepGroup, type RetainedItem, type RetainedRep,
 } from './material-appearance-layers.js';
 import { asRef, refList, type StyleEntity } from './style-entity-reader.js';
@@ -51,6 +51,13 @@ export function materialText(value: unknown): IfcAttributeValue {
   return serializeStepValue(value).startsWith("'") ? value : stepString(value);
 }
 
+function appearanceKey(previous: SurfaceAppearance | undefined, color: SurfaceStyleColor): string {
+  const side = previous?.side ?? '.BOTH.';
+  const retained = color.alpha === undefined ? previous?.transparency : undefined;
+  const transparency = retained === undefined ? 'default' : retained;
+  return JSON.stringify([side, transparency, previous?.rendering ?? null]);
+}
+
 /** A material has one definition. Keep unrelated representations and styles. */
 export function emitMaterialAppearance(
   editor: StoreEditor,
@@ -61,7 +68,6 @@ export function emitMaterialAppearance(
   contextId: number,
   replace?: { existing: Definition; read: ReadEntity; store: IfcDataStore },
 ) {
-  let previous: SurfaceAppearance | undefined;
   const representations: string[] = [];
   const existing = replace?.existing;
   if (existing && replace) assertWritableSourceRecord(replace.store, editor, existing.id, schema);
@@ -74,13 +80,8 @@ export function emitMaterialAppearance(
   const replacedReps: ReplacedRep[] = [];
   const retainedPlans: RetainedRep[] = [];
   if (replace) {
-    const remember = (style: StyleEntity) => {
-      if (previous !== undefined && previous.transparency !== undefined) return;
-      const next = surfaceAppearance(replace.read, style);
-      if (previous === undefined || next.transparency !== undefined) previous = next;
-    };
     for (const id of replace.existing.representations) {
-      const plan = planWithoutSurfaceStyles(replace.read, id, contextId, remember, rep => replacedReps.push(rep));
+      const plan = planWithoutSurfaceStyles(replace.read, id, contextId, rep => replacedReps.push(rep));
       if (plan !== null) retainedPlans.push(plan);
     }
   }
@@ -92,16 +93,25 @@ export function emitMaterialAppearance(
     : new Set<number>();
   for (const plan of retainedPlans) representations.push(ref(emitRetainedRepresentation(editor, plan, copied)));
   // A material name such as '#42' must stay text, not become a reference.
-  const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
+  const styleName = name === undefined ? undefined : stepString(name);
   const repGroups = groupReplacedRepresentations(replacedReps, layers);
   const replacementSpecs: ReplacedRepGroup[] = repGroups.length
     ? repGroups
     : [{ context: contextId, reps: [], items: [] }];
+  const emittedStyles = new Map<string, { styleRefId: number; surfaceStyleId: number }>();
+  let surfaceStyleId = 0;
   const replacementRefs: string[] = [];
   for (const group of replacementSpecs) {
+    const key = appearanceKey(group.appearance, color);
+    let emitted = emittedStyles.get(key);
+    if (!emitted) {
+      emitted = emitSurfaceStyle(editor, schema, color, styleName, group.appearance);
+      emittedStyles.set(key, emitted);
+      if (surfaceStyleId === 0) surfaceStyleId = emitted.surfaceStyleId;
+    }
     const itemGroups = groupReplacedItemsByLayer(group.items, layers);
     const items = (itemGroups.length ? itemGroups : [[]]).map(itemGroup => {
-      const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
+      const item = editor.addEntity('IfcStyledItem', [null, [ref(emitted.styleRefId)], null]);
       for (const id of itemGroup) copied(id, item.expressId);
       return item.expressId;
     });
@@ -123,8 +133,7 @@ export function emitMaterialAppearance(
 
 /** Plan retained branches read-only so writability checks can run before any write. */
 function planWithoutSurfaceStyles(
-  read: ReadEntity, id: number, contextId: number, remember: (style: StyleEntity) => void,
-  replacedRep: (rep: ReplacedRep) => void,
+  read: ReadEntity, id: number, contextId: number, replacedRep: (rep: ReplacedRep) => void,
 ): RetainedRep | null {
   const rep = read(id);
   if (!rep) return null;
@@ -137,6 +146,11 @@ function planWithoutSurfaceStyles(
   const kept: RetainedItem[] = [];
   let changed = liveContext === null;
   const repReplacedItems: number[] = [];
+  let repAppearance: SurfaceAppearance | undefined;
+  const remember = (style: StyleEntity) => {
+    if (repAppearance !== undefined && repAppearance.transparency !== undefined) return;
+    repAppearance = mergeSurfaceAppearance(repAppearance, surfaceAppearance(read, style));
+  };
   for (const itemId of materialRefs(items)) {
     const item = read(itemId);
     if (!item) { changed = true; continue; }
@@ -157,7 +171,9 @@ function planWithoutSurfaceStyles(
     changed = true;
     if (others.length) kept.push({ source: itemId, styles: others, name: materialText(item.attributes[2]) });
   }
-  if (repReplacedItems.length) replacedRep({ id, context: effectiveContext, items: repReplacedItems });
+  if (repReplacedItems.length) {
+    replacedRep({ id, context: effectiveContext, items: repReplacedItems, appearance: repAppearance });
+  }
   if (!changed) return { keep: id };
   if (!kept.length) return null;
   return {

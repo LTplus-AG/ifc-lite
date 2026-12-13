@@ -5,6 +5,7 @@
 import { effectiveReferencers, effectiveSourceRecord } from '@ifc-lite/export/step-records';
 import { iterateEffectiveEntityIds, MutablePropertyView, type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { SurfaceAppearance } from './_emit-helpers.js';
 import { refList, type StyleEntity } from './style-entity-reader.js';
 
 export type ReadEntity = (id: number) => StyleEntity | null;
@@ -22,12 +23,23 @@ export interface ReplacedRep {
   id: number;
   context: number;
   items: number[];
+  appearance?: SurfaceAppearance;
 }
 
 export interface ReplacedRepGroup {
   context: number;
   reps: number[];
   items: number[];
+  appearance?: SurfaceAppearance;
+}
+
+export function mergeSurfaceAppearance(
+  current: SurfaceAppearance | undefined,
+  next: SurfaceAppearance | undefined,
+): SurfaceAppearance | undefined {
+  if (!next) return current;
+  if (current !== undefined && current.transparency !== undefined) return current;
+  return current === undefined || next.transparency !== undefined ? next : current;
 }
 
 const ref = (id: number) => `#${id}`;
@@ -99,7 +111,7 @@ export function groupReplacedRepresentations(
 ): ReplacedRepGroup[] {
   if (!replacedReps.length) return [];
   const repLayers = indexMemberLayers(layers);
-  const groups = new Map<string, { context: number; reps: Set<number>; items: Set<number> }>();
+  const groups = new Map<string, { context: number; reps: Set<number>; items: Set<number>; appearance?: SurfaceAppearance }>();
   for (const rep of replacedReps) {
     const key = `${rep.context}|${layerSetKey(repLayers, rep.id)}`;
     let group = groups.get(key);
@@ -109,11 +121,13 @@ export function groupReplacedRepresentations(
     }
     group.reps.add(rep.id);
     for (const itemId of rep.items) group.items.add(itemId);
+    group.appearance = mergeSurfaceAppearance(group.appearance, rep.appearance);
   }
   return [...groups.values()].map(group => ({
     context: group.context,
     reps: [...group.reps],
     items: [...group.items],
+    ...(group.appearance !== undefined && { appearance: group.appearance }),
   }));
 }
 

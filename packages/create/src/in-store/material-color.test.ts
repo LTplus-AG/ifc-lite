@@ -1235,6 +1235,92 @@ END-ISO-10303-21;`;
     expect(reopenedBoth.surface[1]).toBe('.POSITIVE.');
     expect(reopenedBoth.shading.attributes[1]).toBe(0.7);
   });
+
+  it('#13360 code review round 15 finding 1 preserves distinct per-context surface appearances across Body and Plan', async () => {
+    const { editor, store, save } = await fixture('IFC4', `
+#8=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Plan','Model',*,*,*,*,#7,$,.PLAN_VIEW.,$);
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42,#46),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#44),$);
+#44=IFCSURFACESTYLE('Body',.BOTH.,(#45));
+#45=IFCSURFACESTYLESHADING(#30,0.5);
+#46=IFCSTYLEDREPRESENTATION(#8,'Style','Material',(#47));
+#47=IFCSTYLEDITEM($,(#48),$);
+#48=IFCSURFACESTYLE('Plan',.POSITIVE.,(#49));
+#49=IFCSURFACESTYLERENDERING(#30,0.,IFCNORMALISEDRATIOMEASURE(0.8),$,$,$,#30,IFCSPECULAREXPONENT(5.),.GLASS.);`);
+
+    const readMaterialReps = (reopened: Awaited<ReturnType<typeof open>>['store']) => {
+      const def = reopened.getEntity(41)!;
+      const repIds = def.attributes[2] as number[];
+      expect(repIds).toHaveLength(2);
+      const reps = repIds.map(repId => {
+        const rep = reopened.getEntity(repId)!;
+        const itemIds = rep.attributes[3] as number[];
+        expect(itemIds).toHaveLength(1);
+        const item = reopened.getEntity(itemIds[0])!;
+        const styleIds = item.attributes[1] as number[];
+        expect(styleIds).toHaveLength(1);
+        const styleId = styleIds[0];
+        const style = reopened.getEntity(styleId)!;
+        const elemIds = style.attributes[2] as number[];
+        expect(elemIds).toHaveLength(1);
+        const shading = reopened.getEntity(elemIds[0])!;
+        const rgb = reopened.getEntity(Number(shading.attributes[0]))!.attributes.slice(1) as number[];
+        return { repId, context: rep.attributes[0], itemId: itemIds[0], styleId, style, shading, rgb };
+      });
+      return { def, body: reps[0], plan: reps[1] };
+    };
+
+    const first = setMaterialColorInStore(editor, store, 40, '#0f0');
+    const reopened1 = (await open(save())).store;
+    const firstState = readMaterialReps(reopened1);
+    expect(firstState.body.context).toBe(7);
+    expect(firstState.plan.context).toBe(8);
+    expect(firstState.body.styleId).toBe(first.surfaceStyleId);
+    expect(firstState.plan.styleId).not.toBe(firstState.body.styleId);
+    expect(firstState.body.style.attributes[1]).toBe('.BOTH.');
+    expect(firstState.body.shading.type).toBe('IFCSURFACESTYLESHADING');
+    expect(firstState.body.shading.attributes[1]).toBe(0.5);
+    expect(firstState.body.rgb).toEqual([0, 1, 0]);
+    expect(firstState.plan.style.attributes[1]).toBe('.POSITIVE.');
+    expect(firstState.plan.shading.type).toBe('IFCSURFACESTYLERENDERING');
+    expect(firstState.plan.shading.attributes[1]).toBe(0);
+    expect(firstState.plan.shading.attributes.slice(2)).toEqual(store.getEntity(49)!.attributes.slice(2));
+    expect(firstState.plan.rgb).toEqual([0, 1, 0]);
+
+    setMaterialColorInStore(editor, store, 40, '#00f');
+    const reopened2 = (await open(save())).store;
+    for (const oldId of [firstState.body.repId, firstState.plan.repId, firstState.body.styleId, firstState.plan.styleId]) {
+      expect(reopened2.getEntity(oldId)).toBeNull();
+    }
+    const secondState = readMaterialReps(reopened2);
+    expect(secondState.body.context).toBe(7);
+    expect(secondState.plan.context).toBe(8);
+    expect(secondState.body.styleId).not.toBe(secondState.plan.styleId);
+    expect(secondState.body.style.attributes[1]).toBe('.BOTH.');
+    expect(secondState.body.shading.type).toBe('IFCSURFACESTYLESHADING');
+    expect(secondState.body.shading.attributes[1]).toBe(0.5);
+    expect(secondState.body.rgb).toEqual([0, 0, 1]);
+    expect(secondState.plan.style.attributes[1]).toBe('.POSITIVE.');
+    expect(secondState.plan.shading.type).toBe('IFCSURFACESTYLERENDERING');
+    expect(secondState.plan.shading.attributes[1]).toBe(0);
+    expect(secondState.plan.shading.attributes.slice(2)).toEqual(store.getEntity(49)!.attributes.slice(2));
+    expect(secondState.plan.rgb).toEqual([0, 0, 1]);
+
+    setMaterialColorInStore(editor, store, 40, { red: 0.2, green: 0.4, blue: 0.6, alpha: 0.75 });
+    const reopened3 = (await open(save())).store;
+    const thirdState = readMaterialReps(reopened3);
+    expect(thirdState.body.style.attributes[1]).toBe('.BOTH.');
+    expect(thirdState.body.shading.type).toBe('IFCSURFACESTYLESHADING');
+    expect(thirdState.body.shading.attributes[1]).toBe(0.25);
+    expect(thirdState.body.rgb).toEqual([0.2, 0.4, 0.6]);
+    expect(thirdState.plan.style.attributes[1]).toBe('.POSITIVE.');
+    expect(thirdState.plan.shading.type).toBe('IFCSURFACESTYLERENDERING');
+    expect(thirdState.plan.shading.attributes[1]).toBe(0.25);
+    expect(thirdState.plan.shading.attributes.slice(2)).toEqual(store.getEntity(49)!.attributes.slice(2));
+    expect(thirdState.plan.rgb).toEqual([0.2, 0.4, 0.6]);
+  });
 });
 
 it('#13360 passes through non-string Description and Category in addMaterialToStore while keeping STEP-like strings literal', async () => {

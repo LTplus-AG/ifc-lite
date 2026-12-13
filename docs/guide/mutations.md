@@ -746,7 +746,7 @@ Use `setMaterialColorInStore` with the express ID of an existing `IfcMaterial`. 
 
 Pass a hex string or channels from 0 to 1. With `#rgb`, `#rrggbb` or RGB channels alone, the edit keeps the old transparency. Use `#rrggbbaa` or an explicit `alpha` to replace it. An unstyled material starts opaque with `Side` set to `BOTH`.
 
-The edit replaces the material's surface styles with one style. It keeps `Side` from the first surface style with shading or rendering. For `IfcSurfaceStyleRendering`, it also keeps the diffuse, transmission, diffuse transmission, reflection and specular colours or factors, the specular highlight and the reflectance method. The new colour changes `SurfaceColour` only. The operation keeps separate non-surface styles such as curve styles. It does not copy other surface components such as textures.
+The edit replaces each context and layer representation group's surface styles with an updated style, reusing one style when groups have matching appearance. Each group keeps `Side` from its first surface style with shading or rendering. For `IfcSurfaceStyleRendering`, it also keeps the diffuse, transmission, diffuse transmission, reflection and specular colours or factors, the specular highlight and the reflectance method. The new colour changes `SurfaceColour` only. The operation keeps separate non-surface styles such as curve styles. It does not copy other surface components such as textures.
 
 Save a list like this in `MaterialColorMapping.json`. Each channel is an integer from 0 to 255.
 

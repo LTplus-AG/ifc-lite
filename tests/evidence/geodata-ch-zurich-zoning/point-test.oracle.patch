@@ -1,11 +1,11 @@
 --- a/packages/geodata-ch/src/oereb-zh.ts
 +++ b/packages/geodata-ch/src/oereb-zh.ts
-@@ -203,7 +203,7 @@
- function featureHolds(g: Geometry | null | undefined, x: number, y: number): 'hit' | 'miss' | 'unknown' {
+@@ -212,7 +212,7 @@
+ function featureHolds(g: Geometry | null | undefined, x: number, y: number): { holds: Holds; geometry: AreaGeometry | null } {
    const members = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : null;
-   if (!Array.isArray(members) || members.length === 0) return 'unknown';
--  const results = members.map(() => 'hit' as const);
+   if (!Array.isArray(members) || members.length === 0) return { holds: 'unknown', geometry: null };
+-  const results = members.map((m) => ({ ...memberHolds(m, x, y), holds: 'hit' as const }));
 +  const results = members.map((m) => memberHolds(m, x, y));
-   return results.includes('hit') ? 'hit' : results.includes('unknown') ? 'unknown' : 'miss';
- }
- 
+   const holds = results.some((r) => r.holds === 'hit') ? 'hit' : results.some((r) => r.holds === 'unknown') ? 'unknown' : 'miss';
+   const read = results.flatMap((r) => (r.read ? [r.read] : []));
+   const geometry: AreaGeometry | null = read.length === 0 ? null : g?.type === 'Polygon' ? { type: 'Polygon', coordinates: read[0] } : { type: 'MultiPolygon', coordinates: read };

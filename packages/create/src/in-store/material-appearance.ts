@@ -127,6 +127,9 @@ function readPresentationLayers(
 // Group replaced items by their sorted presentation-layer set so each distinct
 // layer set gets its own IfcStyledItem. Single-layer items keep their own layer,
 // and an item already assigned to multiple layers keeps that same membership.
+// In IFC4 and IFC4X3, IfcRepresentationItem.LayerAssignment is SET [0:1], so
+// keeping a multi-layer item in all of its layers intentionally carries the
+// source model's existing cardinality violation forward.
 function groupReplacedItemsByLayer(
   replacedItems: readonly number[],
   layers: readonly PresentationLayer[],

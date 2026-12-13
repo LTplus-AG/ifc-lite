@@ -178,7 +178,8 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   let dirEnd: number | undefined;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff) && eocd < 0; at--) {
     if (u32(bytes, at) !== 0x06054b50) continue;
-    const zip64 = [4, 6, 8, 10].some((f) => u16(bytes, at + f) === 0xffff) || u32(bytes, at + 12) === 0xffffffff || u32(bytes, at + 16) === 0xffffffff;
+    // A size or offset of all ones names no directory; a count or disk of all ones is the rest of the mark.
+    const zip64 = [4, 6, 8, 10].some((f) => u16(bytes, at + f) === 0xffff);
     if (!zip64 && (dirEnd = directoryEnd(at)) !== undefined) eocd = at;
   }
   if (eocd < 0 || dirEnd === undefined) throw broken();

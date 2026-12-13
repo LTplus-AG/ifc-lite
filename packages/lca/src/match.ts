@@ -130,9 +130,10 @@ const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.la
  */
 function conflicts(e: Indexed, groups: readonly string[]): boolean {
   const unmatched = (from: readonly string[], to: readonly string[]) => from.some((k) => !to.some((v) => sameValue(k, v)));
+  const values = [...e.values];
   return (['grade', 'percent', 'bare'] as const).some((kind) => {
     const asked = groups.filter((k) => kindOf(k) === kind);
-    const stated = [...e.values].filter((v) => kindOf(v) === kind);
+    const stated = values.filter((v) => kindOf(v) === kind);
     return unmatched(asked, stated) && unmatched(stated, asked);
   });
 }
@@ -178,7 +179,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
-    const sharedGroups = queryGroups.filter((k) => e.groupKeys.has(k)).length;
+    const sharedGroups = queryGroups.filter((k) => [...e.groupKeys].some((v) => sameValue(k, v))).length;
     return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored

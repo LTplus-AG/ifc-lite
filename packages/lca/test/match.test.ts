@@ -374,6 +374,9 @@ describe('matchMaterials', () => {
   const plain = { ...material(ds, '10.001'), code: '10.905', name: { de: 'Daemmung (ohne XPS)', fr: 'Isolation (sans XPS)' } };
   const xpsRun = async (materialName: string) => (await forced('10.905', materialName, { ...ds, materials: [...ds.materials, plain] })).assignments.get(materialName);
   const assignedTo = async (materialName: string) => (await run(materialName)).assignments.get(materialName);
+  /** The synthetic dataset plus concrete entries named `[code, de, fr = de]`. */
+  const concrete = (...entries: [code: string, de: string, fr?: string][]) =>
+    ({ ...ds, materials: [...ds.materials, ...entries.map(([code, de, fr = de]) => ({ ...material(ds, '01.002'), code, name: { de, fr } }))] });
 
   it('never auto-assigns an entry that lacks what the name affirms (Neon r5 on #13361)', async () => {
     // `Hochbaubeton (ohne Bewehrung)` is listed for reinforced concrete, since KBOB books the rebar apart, but not assigned.
@@ -469,8 +472,6 @@ describe('matchMaterials', () => {
     expect(await offered('EPS 200 Dämmplatte', '10.912', { ...grades, materials: [...grades.materials, eps('10.912', 'EPS 100 Dämmplatte 200 mm')] })).toBeUndefined();
     // An entry without a grade or value never conflicts.
     expect(await offered('Beton C25/30', '01.002')).toEqual({ code: '01.002' });
-    const concrete = (...entries: [code: string, de: string][]) =>
-      ({ ...ds, materials: [...ds.materials, ...entries.map(([code, de]) => ({ ...material(ds, '01.002'), code, name: { de, fr: de } }))] });
     const slabs = concrete(['01.925', 'Beton 20 cm'], ['01.926', 'Beton 30 cm']);
     expect(await offered('Beton C25/30 200 mm', '01.925', slabs)).toEqual({ code: '01.925' });
     // Lengths alone never conflict: a grade or a thickness against a thickness.
@@ -493,11 +494,8 @@ describe('matchMaterials', () => {
   });
 
   it('weighs every number of a kind against the entry (Neon r9 on #13361)', async () => {
-    const entry = (code: string, de: string, fr = de) => ({ ...material(ds, '01.002'), code, name: { de, fr } });
-    const offered = async (materialName: string, ...entries: [code: string, de: string, fr?: string][]) => {
-      const dataset = { ...ds, materials: [...ds.materials, ...entries.map(([code, de, fr]) => entry(code, de, fr))] };
-      return (await forced(entries[0][0], materialName, dataset)).assignments.get(materialName);
-    };
+    const offered = async (materialName: string, ...entries: [code: string, de: string, fr?: string][]) =>
+      (await forced(entries[0][0], materialName, concrete(...entries))).assignments.get(materialName);
     // A one-number class is a grade: it agrees with the full grade it opens, and only that one.
     for (const name of ['Beton C25', 'Beton C3', 'Beton C37', 'Beton C25 XC4']) {
       expect(await offered(name, ['01.960', 'Beton C30/37 XC4']), name).toBeUndefined();
@@ -506,6 +504,8 @@ describe('matchMaterials', () => {
     expect(await offered('Beton C30 XC4', ['01.960', 'Beton C30/37 XC4'])).toEqual({ code: '01.960' });
     expect(await offered('Beton C30/37', ['01.960', 'Beton C30'])).toEqual({ code: '01.960' });
     expect(await offered('EPS 10', ['01.960', 'EPS 100'])).toBeUndefined();
+    // Ranking reads the same agreement: `C30` ranks `C30/37` over `C25/30`.
+    expect(lexicalMatch({ name: 'Beton C30' }, concrete(['01.960', 'Beton C25/30'], ['01.961', 'Beton C30/37']), 1)[0]?.code).toBe('01.961');
     // One agreeing value no longer clears the rest of its kind.
     expect(await offered('Beton C30 XC2', ['01.960', 'Beton C30/37 XC4'])).toBeUndefined();
     expect(await offered('Beton C30 100', ['01.960', 'Beton C30/37 200'])).toBeUndefined();

@@ -61,8 +61,8 @@ export function valueGroups(text: string, lengths = false): string[] {
   const { read, found } = scan(text);
   const keys = new Set<string>();
   let current: string[] = [];
-  let opened = false; // whether `current` opened on a concrete class
-  const close = () => current.length > 0 && keys.add(opened && current.length === 1 ? `${current[0]}/` : current.join('/'));
+  // `grade` still tells whether a one-number `current` opened on a concrete class.
+  const close = () => current.length > 0 && keys.add(grade && current.length === 1 ? `${current[0]}/` : current.join('/'));
   let grade = false;
   let end = 0;
   for (const match of found) {
@@ -82,7 +82,6 @@ export function valueGroups(text: string, lengths = false): string[] {
       close();
       current = bare ? [value] : [];
       grade = GRADE_START.test(read.slice(Math.max(0, match.index - GRADE_START_SPAN), match.index));
-      opened = grade;
       if (percent || (unit && lengths)) keys.add(value);
     }
     end = match.index + match[0].length;

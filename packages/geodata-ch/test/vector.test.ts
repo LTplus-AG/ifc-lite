@@ -270,6 +270,13 @@ describe('geometryIntersectsPolygon', () => {
     expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [10.001, 5] }, sq)).toBe(false);
   });
 
+  it('counts a point on an edge between LV95 survey vertices as touching', () => {
+    // Its exact orientation rounds to 3.5e-11, not 0 (#13358 review).
+    const [x, y] = [2_681_000, 1_253_000];
+    const tri = { type: 'Polygon' as const, coordinates: [[[x + 0.1, y + 0.1], [x + 0.2, y + 0.3], [x, y + 0.3], [x + 0.1, y + 0.1]]] };
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.15, y + 0.2] }, tri)).toBe(true);
+  });
+
   const sq = { type: 'Polygon' as const, coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] };
   const holed = { type: 'Polygon' as const, coordinates: [sq.coordinates[0], [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]] };
   it('handles points, lines crossing without a vertex inside, containment both ways, and holes', () => {

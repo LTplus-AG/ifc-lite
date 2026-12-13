@@ -231,15 +231,6 @@ function pointInRings(x: number, y: number, rings: Position[][]): boolean {
   return inside;
 }
 
-function pointOnRings(p: Position, rings: Position[][]): boolean {
-  for (const ring of rings) {
-    for (let j = 1; j < ring.length; j++) {
-      if (orient(ring[j - 1], ring[j], p) === 0 && onSegment(ring[j - 1], ring[j], p)) return true;
-    }
-  }
-  return false;
-}
-
 function orient(a: Position, b: Position, c: Position): number {
   const v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
   return v > 0 ? 1 : v < 0 ? -1 : 0;
@@ -284,7 +275,7 @@ export function geometryIntersectsPolygon(g: Geometry, poly: PolygonGeometry): b
   const pb = geometryBBox(poly);
   if (gb.maxX < pb.minX || gb.minX > pb.maxX || gb.maxY < pb.minY || gb.minY > pb.maxY) return false;
   const rings = poly.coordinates;
-  const pointIn = (p: Position): boolean => pointInRings(p[0], p[1], rings) || pointOnRings(p, rings);
+  const pointIn = (p: Position): boolean => pointInRings(p[0], p[1], rings) || pointNearRings(p[0], p[1], rings);
   const lineHits = (line: Position[]): boolean => line.some(pointIn) || pathCrossesRings(line, rings);
   const polygonHits = (fr: Position[][]): boolean =>
     fr.some((r) => r.some(pointIn) || pathCrossesRings(r, rings)) || pointInRings(rings[0][0][0], rings[0][0][1], fr);

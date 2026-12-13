@@ -63,7 +63,12 @@ export function renamePropertyOverlay(
   };
   const destinations = new Set<string>();
   const reserveDestination = (name: string) => {
-    if (to.psetName.includes(':') || name.includes(':')) destinations.add(propertyKey(id, to.psetName, name));
+    if (!to.psetName.includes(':') && !name.includes(':')) return;
+    const key = propertyKey(id, to.psetName, name);
+    // The last visible member may have existed only in the overlay.
+    // Its vacated marker owns the key even though neither row list has it.
+    if (ctx.propertyMutations.get(key)?.renameRemoval === 'vacated' && ctx.propertyTargets.get(key)?.[0] !== to.psetName) conflict();
+    destinations.add(key);
   };
   if (from.propName === undefined || to.propName === undefined) {
     // Set deletion writes tombstones even for hidden base members.

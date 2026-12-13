@@ -613,3 +613,14 @@ it('replays updates to a replacement after deleting a skipped move destination (
   expect(replay.getPropertyValue(1, 'B', 'Y')).toBe('final');
   expect(replay.getMutations().map(m => m.type)).toEqual(['DELETE_PROPERTY_SET', 'CREATE_PROPERTY_SET', 'UPDATE_PROPERTY']);
 });
+
+it('protects the vacated marker of an overlay-only member against a colon collision (#13362)', () => {
+  const view = singleMember();
+  view.deleteProperty(1, 'A', 'X');
+  view.setProperty(1, 'A', 'B:C', 'added');
+  view.renameProperty([1], member('A', 'B:C'), member('Tmp', 'Y'));
+  const before = snapshot(view);
+  expect(() => view.renameProperty([1], member('Tmp', 'Y'), member('A:B', 'C'))).toThrow(/storage key/);
+  expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
+  expect(snapshot(view)).toEqual(before);
+});

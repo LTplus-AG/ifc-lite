@@ -669,4 +669,34 @@ describe('StoreEditor', () => {
     expect((stored[5] as { typed: unknown }).typed).toBe(map);
     expect(stored[6]).toBe(expandoMap);
   });
+
+  it('keeps Object.create(base) by reference while copying cross-realm plain objects (#13360 code review round 19 nit 4)', () => {
+    const view = new MutablePropertyView(null, 'm1');
+    const nullProtoBase = Object.assign(Object.create(null), { inherited: 'keep' }) as { inherited: string };
+    const derivedFromNullProto = Object.assign(Object.create(nullProtoBase), { own: [1] }) as { inherited: string; own: number[] };
+    const plainBase = { inherited: 'plain' };
+    const derivedFromPlain = Object.assign(Object.create(plainBase), { own: [2] }) as { inherited: string; own: number[] };
+    const crossPlain = vm.runInNewContext('({ nested: ["#10"] })') as { nested: string[] };
+    const crossNullProto = vm.runInNewContext('Object.assign(Object.create(null), { nested: ["#20"] })') as { nested: string[] };
+
+    view.setPositionalAttribute(
+      8,
+      0,
+      [derivedFromNullProto, derivedFromPlain, crossPlain, crossNullProto] as unknown as IfcAttributeValue,
+    );
+
+    crossPlain.nested.push('#99');
+    crossNullProto.nested.push('#88');
+
+    const stored = view.getPositionalMutationsForEntity(8)!.get(0) as unknown[];
+    expect(stored[0]).toBe(derivedFromNullProto);
+    expect((stored[0] as { inherited: string }).inherited).toBe('keep');
+    expect(stored[1]).toBe(derivedFromPlain);
+    expect((stored[1] as { inherited: string }).inherited).toBe('plain');
+    expect(stored[2]).toEqual({ nested: ['#10'] });
+    expect(stored[2]).not.toBe(crossPlain);
+    expect(stored[3]).toEqual({ nested: ['#20'] });
+    expect(stored[3]).not.toBe(crossNullProto);
+    expect(Object.getPrototypeOf(stored[3])).toBeNull();
+  });
 });

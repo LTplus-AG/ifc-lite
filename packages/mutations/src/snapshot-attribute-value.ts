@@ -7,11 +7,19 @@ function isNonPlainBuiltin(value: object): boolean {
     || Object.prototype.toString.call(value) !== '[object Object]';
 }
 
+function isCrossRealmObjectPrototype(proto: object): boolean {
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  const ctor = Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
+  return typeof ctor === 'function' && ctor.name === 'Object';
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   if (isNonPlainBuiltin(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === null
+    || proto === Object.prototype
+    || (typeof proto === 'object' && isCrossRealmObjectPrototype(proto));
 }
 
 function isTypedMarkerObject(value: unknown): value is Record<string, unknown> {

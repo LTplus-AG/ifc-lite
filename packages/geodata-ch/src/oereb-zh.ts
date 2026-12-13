@@ -11,18 +11,13 @@
  * `OUTPUTFORMAT=geojson` in EPSG:2056. Fields the record leaves empty are
  * absent from the GeoJSON, not `null`. The BBOX filter matches by envelope,
  * so each returned feature is tested against the point here.
- *
- * Only what the cadastre records is returned. There are no per-zone default
- * heights, storeys or ratios: a limit the municipality did not record is
- * absent. This is the cadastre's data, not a legally binding extract; the
- * extract (`oerebExtract`) is.
  */
 
 import { attributionFor } from './attribution.js';
 import type { Geometry, MultiPolygonGeometry, PolygonGeometry, Sourced } from './contracts.js';
 import type { HttpClient } from './http.js';
 import { query } from './http.js';
-import { assertLv95Point, LV95, pointInArea } from './lv95.js';
+import { assertLv95Point, LV95, pointInArea, ringArea } from './lv95.js';
 
 const ZH_OEREB_WFS = 'https://maps.zh.ch/wfs/OerebKatasterZHWFS';
 const ZONE_LAYER = 'ms:nutzungsplanung';
@@ -178,12 +173,7 @@ const MIN_RING_AREA = 1e-6;
 
 /** A ring that can enclose a point: finite positions around more than `MIN_RING_AREA`. */
 function isRing(r: unknown): boolean {
-  if (!Array.isArray(r) || r.length === 0 || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return false;
-  // Shoelace about the first position, so LV95 magnitudes do not swamp a small area.
-  const [ox, oy] = r[0];
-  let twice = 0;
-  for (let i = 1; i + 1 < r.length; i++) twice += (r[i][0] - ox) * (r[i + 1][1] - oy) - (r[i + 1][0] - ox) * (r[i][1] - oy);
-  return Math.abs(twice) / 2 > MIN_RING_AREA;
+  return Array.isArray(r) && r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) && ringArea(r) > MIN_RING_AREA;
 }
 
 /** Polygon or MultiPolygon geometry whose every ring can be tested; anything else is untested as a whole. */
@@ -193,9 +183,9 @@ function areaGeometry(g: Geometry | null | undefined): AreaGeometry | null {
   return ok ? (g as AreaGeometry) : null;
 }
 
-function zurichWfsUrl(typeName: string, x: number, y: number): string {
+async function featuresAt(http: HttpClient, typeName: string, x: number, y: number, signal?: AbortSignal) {
   const d = QUERY_HALF_SIDE;
-  return `${ZH_OEREB_WFS}?${query({
+  const url = `${ZH_OEREB_WFS}?${query({
     SERVICE: 'WFS',
     VERSION: '2.0.0',
     REQUEST: 'GetFeature',
@@ -205,10 +195,6 @@ function zurichWfsUrl(typeName: string, x: number, y: number): string {
     OUTPUTFORMAT: 'geojson',
     COUNT: String(MAX_FEATURES),
   })}`;
-}
-
-async function featuresAt(http: HttpClient, typeName: string, x: number, y: number, signal?: AbortSignal) {
-  const url = zurichWfsUrl(typeName, x, y);
   const body = await http.getJson<{ features?: Array<WfsFeature | null>; numberMatched?: unknown } | null>(url, { signal });
   const features = body?.features;
   if (!Array.isArray(features)) throw new Error(`${typeName}: the WFS answer has no "features" array (${url})`);

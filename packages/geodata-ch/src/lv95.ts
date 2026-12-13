@@ -136,10 +136,13 @@ export function bboxIntersects(a: BBox, b: BBox): boolean {
   return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
 }
 
-function ringArea(ring: Position[]): number {
+/** Planar area of one ring, about its first position so LV95 magnitudes do not swamp a small area. */
+export function ringArea(ring: Position[]): number {
+  if (ring.length === 0) return 0;
+  const oy2 = 2 * ring[0][1];
   let s = 0;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    s += (ring[j][0] - ring[i][0]) * (ring[j][1] + ring[i][1]);
+    s += (ring[j][0] - ring[i][0]) * (ring[j][1] + ring[i][1] - oy2);
   }
   return Math.abs(s) / 2;
 }

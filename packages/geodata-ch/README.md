@@ -166,22 +166,13 @@ verification state and date.
 ## Zurich zoning
 
 `zurichZoningAtPoint(x, y)` reads the canton of Zurich's ÖREB cadastre WFS
-(`https://maps.zh.ch/wfs/OerebKatasterZHWFS`, layers `ms:nutzungsplanung` and
-`ms:laermempfindlichkeitsstufen`, WFS 2.0.0 GeoJSON, checked 2026-12-13). It
-returns every zone and noise sensitivity level whose polygon contains the
-point (the WFS BBOX filter matches envelopes, so each feature is tested here),
-with the zone's code, name, cantonal type, legal status, and the limits the
-municipality recorded (`vollgeschosse_max`, `ausnuetzungsziffer_max`, …). An
-empty field is absent. A recorded 0 is passed through, but the cadastre also
-stores 0 where a zone sets no value, so 0 means "0 or not set". There are no
-per-zone defaults. Features without usable area geometry (none, empty, a
-non-finite position, or a ring that encloses no area) cannot be tested
-against the point; they are counted per list in `untestedFeatures`. A point
-on a shared boundary (within 1 µm) belongs to both zones. A WFS answer with
-fewer features than its `numberMatched` throws, and so does a full page of
-100 without `numberMatched`, which is how GIS-ZH answers a capped query.
-Outside the canton both lists are empty and both counts 0. This is cadastre
-content, not a legally binding extract.
+(`ms:nutzungsplanung`, `ms:laermempfindlichkeitsstufen`, checked 2026-12-13)
+and returns every zone and noise sensitivity level whose polygon contains the
+point: code, name, cantonal type, legal status, and the limits the
+municipality recorded. The cadastre also stores 0 where a zone sets no value,
+so 0 means "0 or not set". Features it cannot test against the point are
+counted in `untestedFeatures`, and a truncated WFS answer throws. This is
+cadastre content, not a legally binding extract.
 
 ## Licence and attribution
 

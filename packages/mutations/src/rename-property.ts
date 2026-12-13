@@ -38,6 +38,16 @@ export function renamePropertyOverlay(
   if (resolved.status === 'missing-property-set') throw new Error(`Property set "${from.psetName}" not found on #${id}`);
   if (resolved.status === 'missing-property') throw new Error(`Property "${from.propName}" not found in "${from.psetName}" on #${id}`);
   const { source, property, base, find } = resolved;
+  // Overlay keys join names with ':', so "A:B"."C" and "A"."B:C" share one key.
+  // Writing one and removing the other would delete both.
+  const keys = (path: PropertyPath, names: readonly string[]) => names.map(name => propertyKey(id, path.psetName, name));
+  const fromNames = to.propName === undefined ? source.properties.map(p => p.name) : property ? [property.name] : [];
+  const toNames = to.propName === undefined ? fromNames : [to.propName];
+  const fromKeys = new Set(keys(from, fromNames));
+  if (keys(to, toNames).some(key => fromKeys.has(key)) && (from.psetName !== to.psetName || from.propName !== to.propName)) {
+    throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
+  }
+  const renamedPath = { from: { ...from }, to: { ...to } };
   const target = find(to.psetName);
   const baseSet = ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : base.find(set => set.name === source.name);
   const baseNames = new Set(baseSet?.properties.map(p => p.name));
@@ -55,7 +65,7 @@ export function renamePropertyOverlay(
     deletePropertySetOverlay(ctx, id, source.name);
     createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
       name: source.renamedFrom ?? baseSet?.name, origins,
-    });
+    }).renamedPath = renamedPath;
     return;
   }
   if (target?.properties.some(p => p.name === to.propName)) {
@@ -67,10 +77,10 @@ export function renamePropertyOverlay(
   if (!target && ctx.deletedPsets.has(`${id}:${to.psetName}`)) {
     createPropertySetOverlay(ctx, id, to.psetName, [{ ...property, name: to.propName }], {
       origins: new Map([[to.propName, original]]),
-    });
+    }).renamedPath = renamedPath;
   } else {
     writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
-      property.unit, false, property.dataType, original);
+      property.unit, false, property.dataType, original).renamedPath = renamedPath;
   }
   removePropertyOverlay(ctx, id, source.name, property.name, false);
 }

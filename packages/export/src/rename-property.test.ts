@@ -31,11 +31,15 @@ const path = (psetName: string, propName?: string) => ({ psetName, propName });
 async function setup(extra = '') {
   const bytes = new TextEncoder().encode(fixture.replace('ENDSEC;\nEND-ISO', extra + '\nENDSEC;\nEND-ISO'));
   const store = await new IfcParser().parseColumnar(bytes.buffer);
-  const view = new MutablePropertyView(null, 'wall');
-  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
-  const write = () => new TextDecoder().decode(new StepExporter(store, view)
+  const fresh = () => {
+    const view = new MutablePropertyView(null, 'wall');
+    view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+    return view;
+  };
+  const view = fresh();
+  const writeView = (current: MutablePropertyView) => new TextDecoder().decode(new StepExporter(store, current)
     .export({ schema: 'IFC4', applyMutations: true }).content);
-  return { view, write };
+  return { view, write: () => writeView(view), fresh, writeView };
 }
 
 describe('renamed STEP property records', () => {
@@ -89,5 +93,26 @@ describe('renamed STEP property records', () => {
 #10=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#9);`);
     view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
     expect(write()).toContain("#4=IFCPROPERTYSINGLEVALUE('Width'");
+  });
+
+  it('writes the effective subtype of a member that was only retyped', async () => {
+    const { view, write } = await setup();
+    view.setEntityType(6, 'IfcPropertyListValue', null);
+    view.renameProperty([1], path('A', 'Status'), path('A', 'Phase'));
+    const out = write();
+    expect(out).toMatch(/IFCPROPERTYLISTVALUE\('Phase'/);
+    expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Phase'/);
+  });
+
+  it('writes the same renamed records after the history is exported and replayed', async () => {
+    const { view, write, fresh, writeView } = await setup();
+    view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
+    view.renameProperty([1], path('A'), path('B'));
+    const original = write();
+    expect(original).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+    const replayed = fresh();
+    replayed.importMutations(view.exportMutations());
+    const normalize = (text: string) => text.replace(/^FILE_NAME.*$/m, '').replace(/'[0-9A-Za-z_$]{22}'/g, "'guid'");
+    expect(normalize(writeView(replayed))).toBe(normalize(original));
   });
 });

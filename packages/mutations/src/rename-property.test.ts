@@ -187,4 +187,14 @@ describe('property paths on the effective overlay', () => {
     expect(() => view.renameProperty([1], set('Common'), set('Other'))).toThrow(/predefined/);
     expect(view.getMutationCount()).toBe(0);
   });
+
+  it('refuses paths whose overlay keys coincide instead of deleting both', () => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'kept' }] },
+      { name: 'A', properties: [{ name: 'Z', type: PropertyValueType.String, value: 'z' }] },
+    ]);
+    expect(() => view.renameProperty([1], member('A:B', 'C'), member('A', 'B:C'))).toThrow(/share a storage key/);
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('kept');
+  });
 });

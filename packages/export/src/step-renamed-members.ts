@@ -7,7 +7,8 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { LiveMember, LiveMembers } from './step-pset-live-members.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots } from './step-argument-parser.js';
-import { currentSetLine } from './step-native-set-record.js';
+import { currentSetLine, nativeSetLine } from './step-native-set-record.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
 import { escapeStepString } from './step-serialization.js';
 
 /** Resolve original records by name only for owners with a rename in their journal.
@@ -53,9 +54,15 @@ export function collectRenameSources(
   return { renamedSets, reused, metadata };
 }
 
-/** Preserve the IFC subtype, Specification, typed value, references and units verbatim. */
+/** Preserve the IFC subtype, Specification, typed value, references and units verbatim.
+ * The subtype is the effective one: a retype-only edit has no slot edit to route
+ * the copy through the overlay, so check it explicitly. */
 export function renamedMemberLine(ctx: PropertySetContext, source: number, id: number, name: string): string {
-  const line = currentSetLine(ctx, source);
+  const view = ctx.mutationView;
+  const line = view?.getEntityTypeMutation?.(source)
+    ? nativeSetLine(ctx, source, ctx.dataStore.schemaVersion as IfcSchemaVersion,
+      new Map(view.getAttributeMutationsForEntity(source).map(m => [m.name, m.value])))
+    : currentSetLine(ctx, source);
   const record = line && readStepSlots(line);
   if (!record || !record.slots.length) throw new Error(`Cannot rename unreadable property #${source}`);
   const slots = [`'${escapeStepString(name)}'`, ...record.slots.slice(1)];

@@ -56,6 +56,10 @@ describe('mutate --rename through STEP export and reparse', () => {
     expect(info?.properties).toEqual([{ ...other[0].properties[0], name: "Owner's codes" }]);
     expect(edited.find(s => s.name === 'Dimensions')?.properties).toEqual([other[0].properties[1]]);
     expect(step).toContain("IFCPROPERTYLISTVALUE('Owner''s codes','Approved',(IFCLABEL('A'),IFCLABEL('B')),$)");
+    // Independent of the comparison above: the unselected owner keeps the source Width record and its Unit.
+    expect(step).toContain("#6=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(35.),#7);");
+    expect(step).toMatch(/#3=IFCPROPERTYSET\('0c{21}',\$,'Common','Details',\(#5,#6\)\);/);
+    expect(step).toMatch(/#7=IFCSIUNIT\(\*,\.LENGTHUNIT\.,\.MILLI\.,\.METRE\.\);/);
     expect(step).toContain("'Info','Details'");
   });
 

@@ -14,7 +14,7 @@
 import type { QuantityType } from '@ifc-lite/data';
 import { replayQuantityMutation } from './quantity-replay.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import type { IfcAttributeValue, PropertyValue, Mutation } from './types.js';
+import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -65,6 +65,25 @@ export interface MutationApplyTarget {
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
   ): unknown;
   deleteEntity(expressId: number): unknown;
+  renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
+}
+
+/** A rename's history is a destination write and an adjacent source removal.
+ * Replaying them separately would write a fresh member and lose the source
+ * record's Unit, subtype and references. Pair them so the rename repeats. */
+function renamePairs(mutations: readonly Mutation[]): Map<Mutation, Mutation> {
+  const pairs = new Map<Mutation, Mutation>();
+  for (const [index, mutation] of mutations.entries()) {
+    const from = mutation.renamedPath?.from;
+    if (!from) continue;
+    const set = from.propName === undefined;
+    const removal = mutations[set ? index - 1 : index + 1];
+    if (removal && removal.entityId === mutation.entityId && removal.psetName === from.psetName
+        && (set ? removal.type === 'DELETE_PROPERTY_SET' : removal.type === 'DELETE_PROPERTY' && removal.propName === from.propName)) {
+      pairs.set(mutation, removal);
+    }
+  }
+  return pairs;
 }
 
 /**
@@ -109,6 +128,9 @@ export function applyMutationsBatch(
     }
   }
 
+  const renames = target.renameProperty ? renamePairs(mutations) : new Map<Mutation, Mutation>();
+  const pairedRemovals = new Set(renames.values());
+
   // Pass 2: apply mutations against the now-complete skip set.
   for (const mutation of mutations) {
     // Any mutation recorded against an entity whose own CREATE_ENTITY was
@@ -132,6 +154,12 @@ export function applyMutationsBatch(
       skippedCreateIds.has(mutation.entityId) &&
       !hasNewEntity(mutation.entityId)
     ) {
+      continue;
+    }
+    if (pairedRemovals.has(mutation)) continue;
+    const renamed = renames.has(mutation) ? mutation.renamedPath : undefined;
+    if (renamed && target.renameProperty) {
+      target.renameProperty([mutation.entityId], renamed.from, renamed.to);
       continue;
     }
     switch (mutation.type) {

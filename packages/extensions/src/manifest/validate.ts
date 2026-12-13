@@ -224,13 +224,18 @@ function validateEntry(
     ctx.add(path, 'required', 'entry is required and must be an object.');
     return undefined;
   }
-  for (const field of ['activate', 'deactivate']) {
-    if (field in raw && raw[field] !== undefined && typeof raw[field] !== 'string') {
-      ctx.add(`${path}.${field}`, 'type_mismatch',
-        `entry.${field} must be a relative path string.`);
+  const entry: ManifestEntry = {};
+  for (const field of ['activate', 'deactivate'] as const) {
+    if (field in raw && raw[field] !== undefined) {
+      if (typeof raw[field] !== 'string') {
+        ctx.add(`${path}.${field}`, 'type_mismatch',
+          `entry.${field} must be a relative path string.`);
+      } else {
+        entry[field] = raw[field];
+      }
     }
   }
-  for (const field of ['commands', 'triggers']) {
+  for (const field of ['commands', 'triggers'] as const) {
     if (!(field in raw) || raw[field] === undefined) continue;
     const map = raw[field];
     if (!isPlainObject(map)) {
@@ -238,14 +243,18 @@ function validateEntry(
         `entry.${field} must be a map of id → relative path.`);
       continue;
     }
+    const validEntries: Array<[string, string]> = [];
     for (const [k, v] of Object.entries(map)) {
       if (typeof v !== 'string') {
         ctx.add(`${path}.${field}.${k}`, 'type_mismatch',
           `entry.${field}.${k} must be a string.`);
+      } else {
+        validEntries.push([k, v]);
       }
     }
+    entry[field] = Object.fromEntries(validEntries);
   }
-  return raw as unknown as ManifestEntry;
+  return entry;
 }
 
 function validateTests(ctx: ValidationContext, raw: unknown, path: string): void {

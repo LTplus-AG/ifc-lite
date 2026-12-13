@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Invert mimeType comparison in applyExpectations so a matching mimeType fails runner.test.ts (#13375).",
+  "key": "packages/extensions/src/testing/expectations.ts",
+  "mutation": "tests/evidence/extensions-testing-expectations/invert-mimetype-check.oracle.patch",
+  "test": "packages/extensions/src/testing/runner.test.ts"
+}

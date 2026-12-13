@@ -169,7 +169,6 @@
    616 packages/export/src/parquet-exporter.ts
    999 packages/export/src/reference-collector.ts
    468 packages/export/src/schema-converter.ts
-   437 packages/extensions/src/testing/runner.ts
    638 packages/geometry/src/coordinate-handler.ts
   1542 packages/geometry/src/geometry-parallel.ts
   1312 packages/geometry/src/geometry.worker.ts

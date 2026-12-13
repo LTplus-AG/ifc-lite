@@ -272,3 +272,36 @@ it('#13360 code review round 7 finding 4 scopes undecided fallback to failing ov
   expect(effectiveReferencers(store, view)(posTarget)).toContain(e3);
   expect(effectiveReferencers(store, view)(unrelated)).not.toContain(e3);
 });
+
+it('#13360 code review round 7 finding 5 skips overridden authored slots in fallbackCreatedReferences', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const colour = editor.addEntity('IfcColourRgb', [null, 1, 0, 0]).expressId;
+  const posTarget = editor.addEntity('IfcSurfaceStyle', ['Pos', '.BOTH.', [`#${colour}`]]).expressId;
+  const namedTarget = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
+  const unrelated = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
+
+  const posReplaced = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(posReplaced, 1, [`#${posTarget}`]);
+  expect(() => effectiveCreatedRecord(view, posReplaced, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(colour)).not.toContain(posReplaced);
+  expect(effectiveReferencers(store, view)(posTarget)).toContain(posReplaced);
+
+  const posCleared = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(posCleared, 1, null);
+  expect(() => effectiveCreatedRecord(view, posCleared, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(colour)).not.toContain(posCleared);
+
+  const namedCleared = editor.addEntity('IfcStyledItem', [`#${namedTarget}`, [`#${colour}`], '.0.']).expressId;
+  editor.setAttribute(namedCleared, 'Item', '$');
+  expect(() => effectiveCreatedRecord(view, namedCleared, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(namedTarget)).not.toContain(namedCleared);
+  expect(effectiveReferencers(store, view)(colour)).toContain(namedCleared);
+
+  const realRejected = editor.addEntity('IfcSurfaceStyleShading', [`#${colour}`, `#${unrelated}`, '.0.']).expressId;
+  editor.setAttribute(realRejected, 'Transparency', 'n/a');
+  expect(() => effectiveCreatedRecord(view, realRejected, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(unrelated)).toContain(realRejected);
+});

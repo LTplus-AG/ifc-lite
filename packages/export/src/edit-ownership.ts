@@ -111,7 +111,6 @@ function fallbackCreatedReferences(
 ): boolean {
   const row = view.readNewEntity?.(expressId) ?? view.getNewEntity(expressId);
   if (!row) return fromOverrideIndex;
-  if (authoredEntityRefs(row.attributes).includes(id)) return true;
   const hasPositional = typeof view.getPositionalMutationsForEntity === 'function';
   const hasNamed = typeof view.getAttributeMutationsForEntity === 'function';
   const positional = hasPositional ? view.getPositionalMutationsForEntity(expressId) : null;
@@ -120,15 +119,28 @@ function fallbackCreatedReferences(
   const schema = (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
   const effectiveType = view.getEntityTypeMutation?.(expressId)?.newType ?? row.type;
   const realSlots = getRealTypedSlots(effectiveType, schema);
+  const retyped = effectiveType.toUpperCase() !== row.type.toUpperCase();
+  const attrNames = (named && named.length > 0) || retyped ? getAttributeNamesAcrossSchemas(effectiveType) : null;
+  const coveredSlots = new Set<number>();
   // An override that cannot serialize is checked on its authored value; if that misses, membership stays undecided.
-  const mentionsId = (serialize: () => string | null, value: Parameters<typeof authoredEntityRefs>[0]): boolean => {
+  const mentionsId = (
+    index: number,
+    serialize: () => string | null,
+    value: Parameters<typeof authoredEntityRefs>[0],
+    coversOnNull: boolean,
+  ): boolean => {
     try {
       const token = serialize();
-      if (token === null) return false;
+      if (token === null) {
+        if (coversOnNull) coveredSlots.add(index);
+        return false;
+      }
+      coveredSlots.add(index);
       const bytes = encoder.encode(token);
       return collectRefsInByteRange(bytes, 0, bytes.length).includes(id);
     } catch {
       // swallow-ok: an unwritable override only marks membership undecided when its own value can mention id
+      if (coversOnNull) coveredSlots.add(index);
       if (authoredEntityRefs(value).includes(id)) return true;
       if (rawValueMentionsId(value, id)) undecided = true;
       return false;
@@ -136,16 +148,32 @@ function fallbackCreatedReferences(
   };
   if (positional) {
     for (const [index, value] of positional) {
-      if (index >= 0 && mentionsId(() => serializePositionalOverride(effectiveType, index, value, '$', realSlots, schema), value)) return true;
+      if (index >= 0 && mentionsId(index, () => serializePositionalOverride(effectiveType, index, value, '$', realSlots, schema), value, true)) {
+        return true;
+      }
     }
   }
-  if (named && named.length > 0) {
-    const attrNames = getAttributeNamesAcrossSchemas(effectiveType);
+  if (named && named.length > 0 && attrNames) {
     for (const { name, value } of named) {
       const index = attrNames.indexOf(name);
       if (index < 0 || positional?.has(index)) continue;
-      if (mentionsId(() => serializeNamedAttribute(effectiveType, index, value, '$', realSlots), value)) return true;
+      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, '$', realSlots), value, false)) return true;
     }
+  }
+  const sourceAttrNames = retyped && attrNames && attrNames.length > 0
+    ? getAttributeNamesAcrossSchemas(row.type)
+    : null;
+  const mapByName = Boolean(retyped && sourceAttrNames && sourceAttrNames.length > 0 && attrNames && attrNames.length > 0);
+  for (let i = 0; i < row.attributes.length; i++) {
+    let targetIndex = i;
+    if (mapByName) {
+      const sourceName = sourceAttrNames![i];
+      if (!sourceName) continue;
+      targetIndex = attrNames!.indexOf(sourceName);
+      if (targetIndex < 0) continue;
+    }
+    if (coveredSlots.has(targetIndex)) continue;
+    if (authoredEntityRefs(row.attributes[i]).includes(id)) return true;
   }
   return undecided && fromOverrideIndex;
 }

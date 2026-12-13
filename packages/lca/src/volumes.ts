@@ -49,7 +49,8 @@ export function sharesFromVolumes(
       continue;
     }
     // No material, or an empty set: one unnamed share keeps the element visible as unassigned.
-    const detailed = el.associations.reduce<readonly VolumeShareInput[]>((best, a) => (a.shares.length > best.length ? a.shares : best), []);
+    let detailed: readonly VolumeShareInput[] = [];
+    for (const a of el.associations) if (a.shares.length > detailed.length) detailed = a.shares;
     const shares = detailed.length ? detailed : [{ volume: el.elementVolume }];
     for (const share of shares) {
       const authored = share.materialName ?? null;

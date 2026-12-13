@@ -146,10 +146,9 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   });
   return scored
     .filter((s) => s.score > 0)
-    // Ties go to the entry sharing the query's lengths, then its other numbers
-    // (EPS 100 / EPS 200, pile diameters), then to the shorter, more generic
-    // name: "Hochbaubeton (ohne Bewehrung)" over a niche variant, then to the
-    // one with fewer numbers: plain "Hochbaubeton" over "Hochbaubeton C25/30".
+    // Ties: shared lengths, then shared numbers (EPS 200 over a shorter
+    // EPS 100), then the shorter name, then fewer numbers (plain
+    // "Hochbaubeton" over "Hochbaubeton C25/30").
     .sort((a, b) =>
       b.score - a.score ||
       b.sharedLengths - a.sharedLengths ||

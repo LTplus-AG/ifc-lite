@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
 
 const fixture = `ISO-10303-21;
@@ -192,4 +192,21 @@ describe('renamed STEP property records', () => {
     expect(out).toContain("IFCPROPERTYENUMERATEDVALUE('Phase',$,(IFCLABEL('NEW')),#5)");
     expect(out).not.toContain("'State'");
   });
+});
+
+it('detaches a shared type destination only from the renamed owner (#13362 N)', async () => {
+  const { view, store, write } = await setup(`#9=IFCPROPERTYSINGLEVALUE('Old',$,IFCLABEL('shared'),$);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted',(#9));
+#11=IFCWALLTYPE('0eeeeeeeeeeeeeeeeeeeee',$,'Edited',$,$,(#7,#10),$,$,$,.STANDARD.);
+#12=IFCWALLTYPE('0fffffffffffffffffffff',$,'Untouched',$,$,(#10),$,$,$,.STANDARD.);`);
+  view.setOnDemandExtractor(id => extractTypeEntityOwnProperties(store, id));
+  view.deletePropertySet(11, 'B');
+  view.renameProperty([11], path('A'), path('B'));
+  const result = await new IfcParser().parseColumnar(new TextEncoder().encode(write()).buffer);
+  expect(extractTypeEntityOwnProperties(result, 11)).toMatchObject([
+    { name: 'B', properties: [{ name: 'Width' }, { name: 'Status' }] },
+  ]);
+  expect(extractTypeEntityOwnProperties(result, 12)).toMatchObject([
+    { name: 'B', properties: [{ name: 'Old', value: 'shared' }] },
+  ]);
 });

@@ -119,8 +119,8 @@ export function cleaning(name: string): Cleaned {
   const folded = parts.length > 1 ? parts.map(fold) : [];
   const carried = carriedParts(folded);
   const kept = folded.findIndex((p, i) => {
-    // A part a dangling keyword negates reads as if the keyword stood before it (`ohne: Putz; Beton` keeps Beton).
-    const affirmed = (carried[i] ? `ohne ${p}` : p).replace(NEGATED, '');
+    // A part a dangling keyword negates is never kept: the reader joins it to that keyword.
+    const affirmed = carried[i] ? '' : p.replace(NEGATED, '');
     return MATERIAL_STEMS.some((s) => affirmed.includes(s));
   });
   if (kept !== -1) q = parts[kept];

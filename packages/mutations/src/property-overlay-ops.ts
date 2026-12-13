@@ -135,19 +135,6 @@ export function readPropertyValue(
   return owner?.properties.find(p => p.name === propName)?.value ?? null;
 }
 
-/** Preflight every member before a set edit changes any overlay state. */
-function writablePropertyKey(ctx: PropertyOverlayContext, id: number, set: string, member: string) {
-  const key = propertyKey(id, set, member);
-  const target = ctx.propertyTargets.get(key);
-  const row = ctx.propertyMutations.get(key);
-  // A whole-set mask keeps a deleted base member hidden even after key reuse.
-  if (row && target && target[0] !== set &&
-      !(row.operation === 'DELETE' && ctx.deletedPsets.has(`${id}:${target[0]}`))) {
-    throw new Error(`Cannot edit "${set}" on #${id}: the paths share a storage key`);
-  }
-  return key;
-}
-
 /** Set or create a single property value in the overlay, returning the recorded Mutation. */
 export function writePropertyOverlay(
   ctx: PropertyOverlayContext,
@@ -162,7 +149,7 @@ export function writePropertyOverlay(
   renamedFrom?: PropertyMutation['renamedFrom'],
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
-  const key = writablePropertyKey(ctx, entityId, psetName, propName);
+  const key = propertyKey(entityId, psetName, propName);
   const oldValue = readPropertyValue(ctx, entityId, psetName, propName);
   const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
   const oldDataType = prior?.dataType;
@@ -238,7 +225,7 @@ export function removePropertyOverlay(
   renameRemoval?: PropertyMutation['renameRemoval'],
 ): Mutation | null {
   ctx.refusePredefinedSet(entityId, psetName, 'delete from', propName);
-  const key = writablePropertyKey(ctx, entityId, psetName, propName);
+  const key = propertyKey(entityId, psetName, propName);
   const oldValue = readPropertyValue(ctx, entityId, psetName, propName);
   const row = skipHistory
     ? undefined
@@ -298,7 +285,6 @@ export function createPropertySetOverlay(
   rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> },
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'replace');
-  for (const prop of properties) writablePropertyKey(ctx, entityId, psetName, prop.name);
   const before = ctx.captureSetOverlay('property', entityId, psetName);
   // Mask a vacated base row only after capturing the original destination.
   if (rename?.maskBase) ctx.deletedPsets.add(`${entityId}:${psetName}`);
@@ -359,9 +345,6 @@ export function deletePropertySetOverlay(
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'delete');
   const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName);
-  for (const set of baseSets) {
-    for (const prop of set.properties) writablePropertyKey(ctx, entityId, psetName, prop.name);
-  }
   const before = ctx.captureSetOverlay('property', entityId, psetName);
 
   const entityPsets = ctx.newPsets.get(entityId);

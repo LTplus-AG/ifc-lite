@@ -90,7 +90,7 @@ const CANCELLING = new Set(['nicht', 'un', 'non', 'not', 'fibre', 'fiber', 'fibr
  * A word before an {@link IMPLIED_BY_WORD} word that cancels it: a denial
  * (`nicht bewehrt`, `un-bewehrt`, `non-reinforced`) or a fibre (`Fibre-reinforced`,
  * `Glasfaser bewehrt`, `GFK-bewehrt`, `Glasvlies-armiert`, `Gewebe-armiert`), which is no rebar;
- * `Stahlgewebe` and `Drahtgewebe` are. `Low-carbon reinforced` keeps its rebar.
+ * `Stahlgewebe`, `Baustahlgewebe` and `Drahtgewebe` are, while `Stahlfaser` is not. `Low-carbon reinforced` keeps its rebar.
  */
 export const cancelsImplied = (before: string | undefined): boolean =>
-  before !== undefined && (CANCELLING.has(before) || (['faser', 'vlies', 'gewebe'].some((stem) => before.endsWith(stem)) && !/^(?:stahl|draht)/.test(before)));
+  before !== undefined && (CANCELLING.has(before) || before.endsWith('faser') || (/(?:vlies|gewebe)$/.test(before) && !/stahl|draht/.test(before)));

@@ -112,9 +112,8 @@ const names = (t: string, w: string): boolean => t === w || within(t, w) || glue
 /**
  * Whether an entry has no term the name excludes with all its words, alone,
  * in a compound or implied: `Beton ohne Bewehrung` and `Beton ohne Stahl`
- * exclude `Stahlbeton`. A
- * name that states the implied word itself excludes nothing by implication:
- * `Stahlbeton ohne Bewehrungsmatten` keeps reinforced entries.
+ * exclude `Stahlbeton`. A name that states the implied word itself excludes
+ * nothing by implication: `Stahlbeton ohne Bewehrungsmatten` keeps reinforced entries.
  */
 function admitting(name: string, excluded: readonly string[]): (e: Indexed) => boolean {
   const terms = termWords(excluded);

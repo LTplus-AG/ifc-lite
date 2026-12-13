@@ -90,11 +90,7 @@ function isKeywordChar(c: string | undefined): boolean {
   return c !== undefined && /[A-Za-z0-9_]/.test(c);
 }
 
-/**
- * The record's head, or null when `text` does not open as
- * `#digits = KEYWORD (`, trivia allowed around the `=` and before the `(`.
- */
-export function stepRecordHead(text: string): StepRecordHead | null {
+function keywordRange(text: string): Omit<StepRecordHead, 'open'> | null {
   let i = skipTrivia(text, 0);
   if (i === -1 || text[i] !== '#') return null;
   i++;
@@ -108,6 +104,23 @@ export function stepRecordHead(text: string): StepRecordHead | null {
   let typeEnd = typeStart;
   while (isKeywordChar(text[typeEnd])) typeEnd++;
   if (typeEnd === typeStart) return null;
+  return { eq, typeStart, typeEnd };
+}
+
+/** Identify a retained operation even if junk before the opening parenthesis makes its slots unreadable. */
+export function stepRecordKeyword(text: string): string | null {
+  const range = keywordRange(text);
+  return range === null ? null : text.slice(range.typeStart, range.typeEnd).toUpperCase();
+}
+
+/**
+ * The record's head, or null when `text` does not open as
+ * `#digits = KEYWORD (`, trivia allowed around the `=` and before the `(`.
+ */
+export function stepRecordHead(text: string): StepRecordHead | null {
+  const range = keywordRange(text);
+  if (range === null) return null;
+  const { eq, typeStart, typeEnd } = range;
   const open = skipTrivia(text, typeEnd);
   if (open === -1 || text[open] !== '(') return null;
   return { eq, typeStart, typeEnd, open };

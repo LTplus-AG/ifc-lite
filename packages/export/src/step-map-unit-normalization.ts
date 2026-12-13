@@ -6,7 +6,7 @@ import { withoutComments } from './step-comment-skip.js';
 import { SI_PREFIX_MULTIPLIERS } from '@ifc-lite/parser';
 import { ifc4Registry } from './ifc4-registry.js';
 import { readStepSlots, splitStepListBody, unwrapStepListSlot, type StepRecordSlots } from './step-argument-parser.js';
-import { stepRecordId, stepRecordType } from './step-record-frame.js';
+import { stepRecordId, stepRecordKeyword } from './step-record-frame.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import { resolveExpressBase, toStepReal } from './step-serialization.js';
 import type { ExportPass } from './step-export-types.js';
@@ -51,7 +51,7 @@ function normalizeMapUnitsToMetres(pass: ExportPass, allocateId: () => number): 
   const schema = stepSourceSchema(pass.sourceSchema);
   for (let index = 0; index < pass.entities.length; index++) {
     const line = pass.entities[index];
-    const type = stepRecordType(line);
+    const type = stepRecordKeyword(line);
     if (type === null) continue;
     const targetSlot = attrIndex(type, 'TargetCRS', schema);
     if (targetSlot < 0 && !['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCMEASUREWITHUNIT', 'IFCPROJECTEDCRS', 'IFCPROJECT', 'IFCUNITASSIGNMENT', 'IFCWELLKNOWNTEXT'].includes(type)) continue;

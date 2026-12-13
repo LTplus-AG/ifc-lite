@@ -6,7 +6,7 @@
 //! The element-keyed table built from them is `material_rows`.
 
 use super::material_usages::UsageTerminals;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// One resolved material layer (intermediate, before element fan-out).
 pub(super) struct ResolvedLayer {
@@ -231,7 +231,7 @@ fn resolve_members(
                             None => (String::new(), None, false),
                         };
                     let profile = if *ty == IfcType::IfcMaterialProfile {
-                        member.get_ref(3).and_then(|id| {
+                        member.ref_at(slot::IfcMaterialProfile::PROFILE).and_then(|id| {
                             let shape = decoder.decode_by_id(id).ok()?;
                             shape.ifc_type.is_subtype_of(IfcType::IfcProfileDef).then_some((id, shape))
                         })
@@ -245,7 +245,7 @@ fn resolve_members(
                         material_name_present,
                         profile_position: None,
                         profile_id: profile.as_ref().map(|(id, _)| *id),
-                        profile_name: profile.as_ref().and_then(|(_, shape)| shape.get_string(1)).map(str::to_string),
+                        profile_name: profile.as_ref().and_then(|(_, shape)| shape.string_at(slot::IfcProfileDef::PROFILE_NAME)).map(str::to_string),
                         profile_type: profile.as_ref().map(|(_, shape)| shape.ifc_type.name().to_owned()),
                         material_id: member.get_ref(*material),
                         member_name: member.get_string(*name).map(str::to_string),

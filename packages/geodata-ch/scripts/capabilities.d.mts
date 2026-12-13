@@ -9,8 +9,8 @@ export interface CapabilitiesLayer {
   /** Each tile URL template, with `{Time}` set to the layer's default when it has one, and the format it serves. */
   tileTemplates: Map<string, string | null>;
   crs: Set<string>;
-  /** WMS only: the GetMap HTTP GET online resource, null when the document gives none. */
-  getMapUrl?: string | null;
+  /** The WMS GetMap HTTP GET online resource; null for WMTS or when the document gives none. */
+  getMapUrl: string | null;
 }
 
 export function capabilitiesLayers(xml: string, type: 'WMS' | 'WMTS'): Map<string, CapabilitiesLayer>;

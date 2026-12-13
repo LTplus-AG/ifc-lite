@@ -37,9 +37,9 @@ export function capabilitiesLayers(xml, type) {
   if (!holder) throw new Error(`not ${type} capabilities: no <${holderName}>`);
   const setCrs = new Map(children(holder, ns, 'TileMatrixSet').map((t) => [texts(t, OWS_NS, 'Identifier')[0], texts(t, OWS_NS, 'SupportedCRS').map(epsg)]));
   // WMS formats and the GetMap URL are the document's, the same for every layer.
-  const getMap = children(children(holder, ns, 'Request')[0], ns, 'GetMap')[0];
-  const getMapFormats = texts(getMap, ns, 'Format');
-  const getMapUrl = ['DCPType', 'HTTP', 'Get', 'OnlineResource'].reduce((el, name) => children(el, ns, name)[0], getMap)?.getAttributeNS(XLINK_NS, 'href');
+  const getMap = type === 'WMS' ? children(children(holder, ns, 'Request')[0], ns, 'GetMap')[0] : undefined;
+  const getMapFormats = new Set(texts(getMap, ns, 'Format'));
+  const getMapUrl = ['DCPType', 'HTTP', 'Get', 'OnlineResource'].reduce((el, name) => children(el, ns, name)[0], getMap)?.getAttributeNS(XLINK_NS, 'href') ?? null;
   const layers = new Map();
   const visit = (el, inherited) => {
     const crs = new Set([...inherited, ...texts(el, ns, 'CRS')]);
@@ -50,14 +50,14 @@ export function capabilitiesLayers(xml, type) {
       const timeDefault = time && texts(time, ns, 'Default')[0];
       const tiles = children(el, ns, 'ResourceURL').filter((r) => r.getAttribute('resourceType') === 'tile' && r.hasAttribute('template'));
       layers.set(id, {
-        formats: new Set(type === 'WMTS' ? texts(el, ns, 'Format') : getMapFormats),
+        formats: type === 'WMTS' ? new Set(texts(el, ns, 'Format')) : getMapFormats,
         tileMatrixSets: new Map(sets.map((t) => [t, new Set(setCrs.get(t) ?? [])])),
         tileTemplates: new Map(tiles.map((r) => {
           const template = r.getAttribute('template');
           return [timeDefault ? template.replaceAll('{Time}', timeDefault) : template, r.getAttribute('format')];
         })),
         crs,
-        ...(type === 'WMS' && { getMapUrl: getMapUrl ?? null }),
+        getMapUrl,
       });
     }
     // WMTS layers do not nest; WMS layers do, and inherit CRSs.
@@ -87,7 +87,7 @@ export function serviceProblems(id, s, found) {
     const missing = s.crs.filter((c) => !found.crs.has(c));
     if (missing.length > 0) problems.push(`${id}: WMS lacks ${missing.join(', ')}`);
     const url = found.getMapUrl;
-    if (!(url === s.url || (s.url.endsWith('/') && url?.startsWith(s.url)))) problems.push(`${id}: WMS URL ${s.url} is not the GetMap online resource ${found.getMapUrl}`);
+    if (!(url === s.url || (s.url.endsWith('/') && url?.startsWith(s.url)))) problems.push(`${id}: WMS URL ${s.url} is not the GetMap online resource ${url}`);
   }
   return problems;
 }

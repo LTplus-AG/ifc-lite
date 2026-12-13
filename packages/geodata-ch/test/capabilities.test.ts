@@ -12,6 +12,9 @@ const wmts = (contents: string) =>
 const wmtsLayer = (id: string, inner = '<Format>image/png</Format><TileMatrixSetLink><TileMatrixSet>2056_26</TileMatrixSet></TileMatrixSetLink>') =>
   `<Layer><ows:Identifier>${id}</ows:Identifier><Style><ows:Identifier>default</ows:Identifier></Style>${inner}</Layer>`;
 
+const tile = (t: string, format = 'image/png') => `<ResourceURL format="${format}" resourceType="tile" template="${t}"/>`;
+const SET_2056_26 = '<TileMatrixSet><ows:Identifier>2056_26</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG:2056</ows:SupportedCRS></TileMatrixSet>';
+
 describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   it('reads a WMTS layer by its own identifier, not its style', () => {
     const a = capabilitiesLayers(wmts(wmtsLayer('a')), 'WMTS').get('a');
@@ -46,7 +49,6 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   });
 
   it('gives a WMTS layer its tile URL with the default time, and the CRS of its tile matrix sets', () => {
-    const tile = (t: string, format = 'image/png') => `<ResourceURL format="${format}" resourceType="tile" template="${t}"/>`;
     const links = '<TileMatrixSetLink><TileMatrixSet>2056_26</TileMatrixSet></TileMatrixSetLink><TileMatrixSetLink><TileMatrixSet>3857_18</TileMatrixSet></TileMatrixSetLink>';
     const inner = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Default>current</Default></Dimension>' + links
       + tile('https://t/1.0.0/a/default/{Time}/2056/{TileMatrix}/{TileCol}/{TileRow}.png')
@@ -55,7 +57,7 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
     const bare = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Value>current</Value></Dimension>' + links + tile('https://t/b/{Time}.png', 'image/jpeg');
     // Every {Time} in a template gets the default.
     const twice = inner.replace('{Time}/2056', '{Time}/{Time}');
-    const sets = '<TileMatrixSet><ows:Identifier>2056_26</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG:2056</ows:SupportedCRS></TileMatrixSet>'
+    const sets = SET_2056_26
       + '<TileMatrixSet><ows:Identifier>3857_18</ows:Identifier><ows:SupportedCRS>http://www.opengis.net/def/crs/EPSG/0/3857</ows:SupportedCRS></TileMatrixSet>';
     // Some live layers give a JPEG and a PNG template side by side.
     const jpeg = tile('https://t/1.0.0/a/default/{Time}/2056/{TileMatrix}/{TileCol}/{TileRow}.jpeg', 'image/jpeg');
@@ -136,9 +138,8 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   });
 
   it('checks a WMTS descriptor\'s format, tile matrix set, CRS and tile URL against the document', () => {
-    const inner = '<Format>image/png</Format><TileMatrixSetLink><TileMatrixSet>2056_26</TileMatrixSet></TileMatrixSetLink><ResourceURL format="image/png" resourceType="tile" template="https://t/a.png"/>';
-    const set = '<TileMatrixSet><ows:Identifier>2056_26</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG:2056</ows:SupportedCRS></TileMatrixSet>';
-    const found = capabilitiesLayers(wmts(wmtsLayer('a', inner) + set), 'WMTS').get('a');
+    const inner = '<Format>image/png</Format><TileMatrixSetLink><TileMatrixSet>2056_26</TileMatrixSet></TileMatrixSetLink>' + tile('https://t/a.png');
+    const found = capabilitiesLayers(wmts(wmtsLayer('a', inner) + SET_2056_26), 'WMTS').get('a');
     const tiles: MapServiceDescriptor = { type: 'WMTS', urlTemplate: 'https://t/a.png', tileMatrixSet: '2056_26', crs: 'EPSG:2056', format: 'image/png', capabilitiesUrl: 'https://t/caps' };
     expect(serviceProblems('a', tiles, found)).toEqual([]);
     expect(serviceProblems('a', { ...tiles, format: 'image/jpeg' }, found)).toEqual(['a: no WMTS format image/jpeg', 'a: tile URL https://t/a.png serves image/png, not image/jpeg']);

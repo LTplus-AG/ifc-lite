@@ -25,8 +25,8 @@ export interface StructuralProblem {
 }
 
 // IDS 1.0 XSD: author is `[^@]+@[^\.]+\..+`, date is xs:date.
-const AUTHOR = /^[^@]+@[^.]+\..+$/;
-const XS_DATE = /^-?\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(Z|[+-]\d{2}:\d{2})?$/;
+export const AUTHOR = /^[^@]+@[^.]+\..+$/;
+export const XS_DATE = /^-?\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(Z|[+-]\d{2}:\d{2})?$/;
 
 function versionsProblem(versions: readonly string[]): StructuralProblem[] {
   return new Set(versions).size === versions.length

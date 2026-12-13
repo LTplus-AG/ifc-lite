@@ -1,0 +1,182 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * IDS-Light: the compact YAML/JSON authoring format of the IDS-Light
+ * editor, one `rule` per specification. This is its JSON Schema, in the
+ * subset `validateJson` reads, and the TypeScript shape it guarantees.
+ */
+
+import type { JsonSchema } from '../ops/json-schema-lite.js';
+
+export const IDS_LIGHT_DATATYPES = [
+  'string', 'boolean', 'integer', 'number', 'length', 'area', 'volume', 'count', 'date', 'datetime', 'time',
+  'thermaltransmittance', 'volumetricflowrate', 'power', 'electricvoltage',
+] as const;
+export type IdsLightDatatype = (typeof IDS_LIGHT_DATATYPES)[number];
+
+export const IDS_LIGHT_RELATIONS = [
+  'IFCRELAGGREGATES', 'IFCRELASSIGNSTOGROUP', 'IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELNESTS',
+  'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT',
+] as const;
+
+export const IDS_LIGHT_PRESENCE = ['required', 'optional', 'prohibited'] as const;
+export type IdsLightPresence = (typeof IDS_LIGHT_PRESENCE)[number];
+
+export const IDS_LIGHT_VERSIONS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC4X3_ADD2'] as const;
+
+export interface IdsLightRequirement {
+  name: string;
+  datatype?: IdsLightDatatype;
+  presence?: IdsLightPresence;
+  allowed_values?: (string | number | boolean)[];
+  pattern?: string;
+  uri?: string;
+  instructions?: string;
+}
+
+export interface IdsLightPartOf {
+  entity: string;
+  predefinedType?: string;
+  relation?: (typeof IDS_LIGHT_RELATIONS)[number];
+  instructions?: string;
+}
+
+export interface IdsLightClassification {
+  system: string;
+  value?: string;
+  uri?: string;
+  instructions?: string;
+}
+
+export interface IdsLightMaterial {
+  value?: string;
+  uri?: string;
+  instructions?: string;
+}
+
+export interface IdsLightRule {
+  name?: string;
+  entity: string;
+  predefinedType?: string;
+  partOf?: IdsLightPartOf[];
+  classifications?: IdsLightClassification[];
+  materials?: IdsLightMaterial[];
+  attributes?: IdsLightRequirement[];
+  properties?: IdsLightRequirement[];
+  quantities?: IdsLightRequirement[];
+  requiredPartOf?: IdsLightPartOf[];
+  requiredClassifications?: IdsLightClassification[];
+  requiredMaterials?: IdsLightMaterial[];
+  /** Legacy single classification; read as one more `classifications` entry. */
+  classification?: IdsLightClassification;
+}
+
+export interface IdsLight {
+  ids: {
+    title?: string;
+    description?: string;
+    author?: string;
+    date?: string;
+    ifcVersion: (typeof IDS_LIGHT_VERSIONS)[number];
+    rules: IdsLightRule[];
+  };
+}
+
+/** IDS-Light datatypes as IFC types. */
+export const IFC_TYPE: Record<IdsLightDatatype, string> = {
+  string: 'IFCLABEL',
+  boolean: 'IFCBOOLEAN',
+  integer: 'IFCINTEGER',
+  number: 'IFCREAL',
+  length: 'IFCLENGTHMEASURE',
+  area: 'IFCAREAMEASURE',
+  volume: 'IFCVOLUMEMEASURE',
+  count: 'IFCCOUNTMEASURE',
+  date: 'IFCDATE',
+  datetime: 'IFCDATETIME',
+  time: 'IFCTIME',
+  thermaltransmittance: 'IFCTHERMALTRANSMITTANCEMEASURE',
+  volumetricflowrate: 'IFCVOLUMETRICFLOWRATEMEASURE',
+  power: 'IFCPOWERMEASURE',
+  electricvoltage: 'IFCELECTRICVOLTAGEMEASURE',
+};
+
+const str: JsonSchema = { type: 'string' };
+const list = (ref: string): JsonSchema => ({ type: 'array', minItems: 1, items: { $ref: `#/$defs/${ref}` } });
+
+export const IDS_LIGHT_DEFS: Record<string, JsonSchema> = {
+  requirement: {
+    type: 'object',
+    required: ['name'],
+    additionalProperties: false,
+    properties: {
+      name: { type: 'string', minLength: 1 },
+      datatype: { enum: IDS_LIGHT_DATATYPES },
+      presence: { enum: IDS_LIGHT_PRESENCE },
+      allowed_values: { type: 'array', minItems: 1, items: { type: ['string', 'number', 'boolean'] } },
+      pattern: str,
+      uri: str,
+      instructions: str,
+    },
+  },
+  partOf: {
+    type: 'object',
+    required: ['entity'],
+    additionalProperties: false,
+    properties: { entity: { type: 'string', minLength: 3 }, predefinedType: str, relation: { enum: IDS_LIGHT_RELATIONS }, instructions: str },
+  },
+  classification: {
+    type: 'object',
+    required: ['system'],
+    additionalProperties: false,
+    properties: { system: str, value: str, uri: str, instructions: str },
+  },
+  material: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { value: str, uri: str, instructions: str },
+  },
+  rule: {
+    type: 'object',
+    required: ['entity'],
+    additionalProperties: false,
+    properties: {
+      name: str,
+      entity: { type: 'string', minLength: 3 },
+      predefinedType: str,
+      partOf: list('partOf'),
+      classifications: list('classification'),
+      materials: list('material'),
+      attributes: list('requirement'),
+      properties: list('requirement'),
+      quantities: list('requirement'),
+      requiredPartOf: list('partOf'),
+      requiredClassifications: list('classification'),
+      requiredMaterials: list('material'),
+      classification: { $ref: '#/$defs/classification' },
+    },
+  },
+};
+
+export const IDS_LIGHT_SCHEMA: JsonSchema = {
+  type: 'object',
+  required: ['ids'],
+  additionalProperties: false,
+  properties: {
+    ids: {
+      type: 'object',
+      required: ['ifcVersion', 'rules'],
+      additionalProperties: false,
+      properties: {
+        title: str,
+        description: str,
+        author: str,
+        date: str,
+        ifcVersion: { enum: IDS_LIGHT_VERSIONS },
+        rules: list('rule'),
+      },
+    },
+  },
+};

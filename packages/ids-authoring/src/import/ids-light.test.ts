@@ -1,0 +1,305 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * IDS-Light import. Oracles: the IDS parser (the written XML reads back
+ * with the facets the YAML described), the conformance audit (no errors),
+ * and the grounding gate (an import with no notes passed it).
+ * Inputs are the IDS-Light editor's own examples and course scenarios.
+ */
+
+import { auditIDSDocument, parseIDS, writeIdsXml, type IDSPropertyFacet } from '@ifc-lite/ids';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { counterIds } from '../../test/corpus.js';
+import { diffDocuments, diffToOps } from '../diff/index.js';
+import { commit, undo } from '../history/history.js';
+import { createLintContext } from '../lint/context.js';
+import type { LintContext } from '../lint/types.js';
+import { apply } from '../reducer/apply.js';
+import { importIdsLight } from './ids-light.js';
+import { buildImport, type ImportSpec } from './plan.js';
+
+let lint: LintContext;
+beforeAll(async () => {
+  lint = await createLintContext();
+});
+
+const BASIC = `ids:
+  title: "Basic Building Elements (IDS-Light)"
+  description: "Essential requirements for doors, spaces, and walls"
+  author: "bim@example.com"
+  date: "2025-01-15"
+  ifcVersion: "IFC4"
+  rules:
+    - name: "IfcDoor - In Wall with FireRating"
+      entity: "IfcDoor"
+      requiredPartOf: # must be contained in a wall
+        - entity: "IfcWall"
+      properties:
+        - name: "Pset_DoorCommon.FireRating"
+          datatype: "string"
+          presence: "required"
+          allowed_values: ["EI30", "EI60", "EI90"]
+    - name: "IfcSpace - Name and Area"
+      entity: "IfcSpace"
+      attributes:
+        - name: "Name"
+          presence: "required"
+      quantities:
+        - name: "Qto_SpaceBaseQuantities.NetFloorArea"
+          datatype: "area"
+    - entity: "IfcWall"
+      quantities:
+        - name: "Qto_WallBaseQuantities.Width"
+`;
+
+const FACETS = `ids:
+  title: "Facets"
+  ifcVersion: "IFC4X3"
+  rules:
+    - name: "Terminals in spaces"
+      entity: "IfcAirTerminal"
+      predefinedType: "DIFFUSER"
+      partOf:
+        - entity: "IfcSpace"
+          relation: "IFCRELCONTAINEDINSPATIALSTRUCTURE"
+      classification: { system: "Uniclass", value: "Pr_70_65_03" }
+      materials:
+        - value: "Steel"
+          instructions: "dropped: applicability"
+      properties:
+        - name: "Pset_AirTerminalTypeCommon.DischargeDirection"
+          allowed_values: ["PARALLEL", "PERPENDICULAR"]
+          pattern: "[A-Z]+"
+          instructions: "Air discharge direction"
+          uri: "https://identifier.buildingsmart.org/uri/x"
+      requiredClassifications:
+        - system: "eBKP"
+      requiredMaterials:
+        - value: "Concrete"
+      requiredPartOf:
+        - entity: "IfcBuildingStorey"
+      attributes:
+        - name: "Tag"
+          presence: "prohibited"
+`;
+
+function imported(text: string) {
+  const out = importIdsLight(text, { newId: counterIds(0x1d5), at: '2026-12-13T00:00:00.000Z', ref: 'test.yaml', gate: lint.gate });
+  if (!out.ok) throw new Error(JSON.stringify(out.errors));
+  return out;
+}
+
+describe('importIdsLight', () => {
+  it('maps rules to specifications the parser reads back, audit-clean', async () => {
+    const { state, notes, specCount } = imported(BASIC);
+    expect(specCount).toBe(3);
+    expect(notes).toEqual([]);
+    const xml = writeIdsXml(state.doc.ids);
+    const audit = await auditIDSDocument(xml);
+    expect(audit.issues.filter((i) => i.severity === 'error')).toEqual([]);
+    const ids = parseIDS(xml);
+    expect(ids.info).toMatchObject({ title: 'Basic Building Elements (IDS-Light)', author: 'bim@example.com', date: '2025-01-15' });
+    expect(ids.specifications.map((s) => [s.name, s.ifcVersions])).toEqual([
+      ['IfcDoor - In Wall with FireRating', ['IFC4']],
+      ['IfcSpace - Name and Area', ['IFC4']],
+      ['IfcWall', ['IFC4']],
+    ]);
+    const [door, space, wall] = ids.specifications;
+    expect(door.applicability.facets[0]).toMatchObject({ type: 'entity', name: { type: 'simpleValue', value: 'IFCDOOR' } });
+    expect(door.requirements.map((r) => r.facet.type)).toEqual(['partOf', 'property']);
+    expect(door.requirements[0].facet).toMatchObject({ anyRelation: true, entity: { name: { value: 'IFCWALL' } } });
+    expect(door.requirements[1].facet).toMatchObject({
+      propertySet: { value: 'Pset_DoorCommon' },
+      baseName: { value: 'FireRating' },
+      dataType: { value: 'IFCLABEL' },
+      value: { type: 'enumeration', values: ['EI30', 'EI60', 'EI90'] },
+    });
+    expect(space.requirements.map((r) => [r.facet.type, r.optionality])).toEqual([['attribute', 'required'], ['property', 'required']]);
+    expect((space.requirements[1].facet as IDSPropertyFacet).dataType).toMatchObject({ value: 'IFCAREAMEASURE' });
+    // No datatype on a quantity: guessed from its name, as the editor does.
+    expect((wall.requirements[0].facet as IDSPropertyFacet).dataType).toMatchObject({ value: 'IFCLENGTHMEASURE' });
+  });
+
+  it('commits one import transaction, and one undo empties it', () => {
+    const { state } = imported(BASIC);
+    expect(state.history.past).toHaveLength(1);
+    expect(state.history.past[0].source).toEqual({ by: 'import', format: 'yaml', ref: 'test.yaml' });
+    expect(undo(state).doc.ids.specifications).toEqual([]);
+  });
+
+  it('choosing a relation on an any-relation partOf writes it, and undo brings "any" back', () => {
+    const { state } = imported('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcDoor\n      partOf: [{ entity: IfcBuilding }]\n');
+    const facetId = state.doc.nodes.specs[0].applicability[1].id;
+    const before = state.doc.ids.specifications[0].applicability.facets[1];
+    expect(before).toMatchObject({ anyRelation: true });
+    const { state: picked } = commit(state, [{ kind: 'facet.setRelation', opId: counterIds(0xabc)(), payload: { facetId, relation: 'IfcRelAggregates' } }]);
+    expect(picked.doc.ids.specifications[0].applicability.facets[1]).not.toHaveProperty('anyRelation');
+    expect(writeIdsXml(picked.doc.ids)).toContain('relation="IFCRELAGGREGATES"');
+    expect(undo(picked).doc.ids.specifications[0].applicability.facets[1]).toEqual(before);
+    // Naming the default relation is still a change: diff reports it and its patch rebuilds it.
+    const { state: named } = commit(state, [{ kind: 'facet.setRelation', opId: counterIds(0xabd)(), payload: { facetId, relation: 'IfcRelContainedInSpatialStructure' } }]);
+    const diff = diffDocuments(state.doc, named.doc);
+    expect(diff.entries).toMatchObject([{ kind: 'facet.relationChanged', old: { anyRelation: true }, new: { relation: 'IfcRelContainedInSpatialStructure' } }]);
+    expect(diffDocuments(apply(state.doc, diffToOps(state.doc, diff)).doc, named.doc).entries).toEqual([]);
+    const back = diffDocuments(named.doc, state.doc);
+    expect(diffDocuments(apply(named.doc, diffToOps(named.doc, back)).doc, state.doc).entries).toEqual([]);
+  });
+
+  it('notes what the grounding gate finds, and still opens the document', () => {
+    const { state, notes } = imported('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWalll\n');
+    expect(notes).toEqual([{ ref: 'ids.rules[0]', message: expect.stringMatching(/^GATE-ENT-001 .*IFCWALLL.*did you mean IfcWall/) }]);
+    expect(state.doc.ids.specifications).toHaveLength(1);
+  });
+
+  it('carries every facet kind, and notes what IDS 1.0 cannot hold', async () => {
+    const { state, notes } = imported(FACETS);
+    expect(notes).toEqual([{ ref: 'ids.rules[0].materials[0]', message: 'instructions on an applicability facet are not part of IDS 1.0; dropped' }]);
+    // The legacy single `classification` is noted under its own key.
+    expect(imported('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      classification: { system: eBKP, instructions: x }\n').notes).toEqual([
+      { ref: 'ids.rules[0].classification', message: 'instructions on an applicability facet are not part of IDS 1.0; dropped' },
+    ]);
+    const xml = writeIdsXml(state.doc.ids);
+    expect((await auditIDSDocument(xml)).issues.filter((i) => i.severity === 'error')).toEqual([]);
+    const [spec] = parseIDS(xml).specifications;
+    // IFC4X3 in IDS-Light is IFC4X3_ADD2 in the document; the parser reads that token back as IFC4X3.
+    expect(state.doc.ids.specifications[0].ifcVersions).toEqual(['IFC4X3_ADD2']);
+    expect(spec.ifcVersions).toEqual(['IFC4X3']);
+    expect(spec.applicability.facets.map((f) => f.type)).toEqual(['entity', 'partOf', 'classification', 'material']);
+    expect(spec.applicability.facets[0]).toMatchObject({ predefinedType: { value: 'DIFFUSER' } });
+    expect(spec.applicability.facets[1]).toMatchObject({ relation: 'IfcRelContainedInSpatialStructure', entity: { name: { value: 'IFCSPACE' } } });
+    expect(spec.applicability.facets[2]).toMatchObject({ system: { value: 'Uniclass' }, value: { value: 'Pr_70_65_03' } });
+    expect(spec.requirements.map((r) => r.facet.type)).toEqual(['partOf', 'classification', 'material', 'attribute', 'property']);
+    expect(spec.requirements[3].optionality).toBe('prohibited');
+    const prop = spec.requirements[4];
+    expect(prop.instructions).toBe('Air discharge direction');
+    expect(prop.facet).toMatchObject({ uri: 'https://identifier.buildingsmart.org/uri/x' });
+    // allowed_values and pattern together: one restriction holding both.
+    const value = (prop.facet as IDSPropertyFacet).value;
+    expect(JSON.stringify(value)).toContain('PARALLEL');
+    expect(JSON.stringify(value)).toContain('[A-Z]+');
+  });
+
+  it('reads JSON as well as YAML', () => {
+    const json = JSON.stringify({ ids: { ifcVersion: 'IFC2X3', rules: [{ entity: 'IfcDoor', properties: [{ name: 'Pset_DoorCommon.IsExternal', datatype: 'boolean', allowed_values: [true] }] }] } });
+    const [spec] = imported(json).state.doc.ids.specifications;
+    expect(spec.ifcVersions).toEqual(['IFC2X3']);
+    expect(spec.requirements[0].facet).toMatchObject({ dataType: { value: 'IFCBOOLEAN' }, value: { type: 'simpleValue', value: 'true' } });
+  });
+
+  it('leaves out what it cannot place, with a note per item', () => {
+    const { state, notes } = imported(`ids:
+  ifcVersion: IFC4
+  author: Some Teacher
+  rules:
+    - entity: IfcDoor
+      properties:
+        - name: FireRating
+        - name: Pset_DoorCommon.AcousticRating
+      attributes:
+        - name: Name
+          uri: https://example.com/a
+`);
+    expect(notes).toEqual([
+      { ref: 'ids.author', message: '"Some Teacher" is not an e-mail address, which IDS requires; left out' },
+      { ref: 'ids.rules[0].attributes[0]', message: 'attribute facets carry no uri; dropped' },
+      { ref: 'ids.rules[0].properties[0]', message: '"FireRating" is not written PropertySet.Name; left out' },
+    ]);
+    expect(state.doc.ids.info.author).toBeUndefined();
+    expect(state.doc.ids.specifications[0].requirements.map((r) => r.facet.type)).toEqual(['attribute', 'property']);
+  });
+
+  it('numbers a numeric measure enumeration, and leaves out a date IDS cannot hold', () => {
+    const { state, notes } = imported(`ids:
+  ifcVersion: IFC4
+  date: 15.01.2024
+  rules:
+    - entity: IfcWall
+      properties:
+        - name: Pset_WallCommon.ThermalTransmittance
+          allowed_values: [0.2, 0.3]
+        - name: Pset_X.Power
+          datatype: power
+          allowed_values: [100]
+        - name: Pset_X.ThermalTransmittanceSource
+          datatype: string
+          allowed_values: [measured, calculated]
+`);
+    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([{ ref: 'ids.date', message: '"15.01.2024" is not a date written YYYY-MM-DD, which IDS requires; left out' }]);
+    const [u, power, source] = state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    // A datatype the author wrote wins over the name.
+    expect(source).toMatchObject({ dataType: { value: 'IFCLABEL' } });
+    expect(u).toMatchObject({ dataType: { value: 'IFCTHERMALTRANSMITTANCEMEASURE' }, value: { type: 'enumeration', base: 'xs:double' } });
+    // One allowed value is a simple value.
+    expect(power).toMatchObject({ dataType: { value: 'IFCPOWERMEASURE' }, value: { type: 'simpleValue', value: '100' } });
+  });
+
+  it('keeps allowed values as written, and puts no enumeration on a boolean', () => {
+    const { state, notes } = imported(`ids:
+  ifcVersion: IFC4
+  rules:
+    - name: ''
+      entity: IfcDoor
+      requiredClassifications:
+        - system: eBKP
+          value: 021
+      properties:
+        - name: Pset_X.Code
+          allowed_values: [007, 010, 1.50]
+        - name: Pset_DoorCommon.IsExternal
+          datatype: boolean
+          allowed_values: [true]
+        - name: Pset_DoorCommon.FireExit
+          datatype: boolean
+          allowed_values: [true, false]
+`);
+    const spec = state.doc.ids.specifications[0];
+    expect(spec.name).toBe('IfcDoor');
+    const [eBKP, code, external, exit] = spec.requirements.map((r) => r.facet);
+    expect(eBKP).toMatchObject({ value: { type: 'simpleValue', value: '021' } });
+    expect(code).toMatchObject({ value: { type: 'enumeration', values: ['007', '010', '1.50'] } });
+    // No datatype: no data type demanded.
+    expect(code).not.toHaveProperty('dataType');
+    expect(external).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
+    expect(exit).not.toHaveProperty('value');
+    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([{ ref: 'ids.rules[0].properties[2]', message: 'a boolean allows any of its values; allowed_values dropped' }]);
+  });
+
+  it('refuses input that is not IDS-Light, naming the place', () => {
+    expect(importIdsLight('ids:\n  rules: [\n')).toMatchObject({ ok: false, errors: [{ ref: expect.stringMatching(/^line \d+$/) }] });
+    // An alias bomb is refused, not thrown.
+    const bomb = ['a: &a [x, x, x, x, x, x, x, x, x, x]', ...Array.from({ length: 8 }, (_, i) => `${String.fromCharCode(98 + i)}: &${String.fromCharCode(98 + i)} [${Array(10).fill(`*${String.fromCharCode(97 + i)}`).join(', ')}]`)].join('\n');
+    expect(importIdsLight(bomb)).toMatchObject({ ok: false, errors: [{ ref: 'input' }] });
+    expect(importIdsLight('ids:\n  ifcVersion: IFC5\n  rules:\n    - entity: IfcWall\n      colour: red\n')).toEqual({
+      ok: false,
+      errors: [
+        { ref: 'ids.ifcVersion', message: 'expected one of "IFC2X3", "IFC4", "IFC4X3", "IFC4X3_ADD2"' },
+        { ref: 'ids.rules[0].colour', message: 'is not allowed' },
+      ],
+    });
+    expect(importIdsLight('')).toMatchObject({ ok: false });
+  });
+
+});
+
+describe('buildImport', () => {
+  const spec = (ref: string, name: ImportSpec['applicability'][number]['draft']): ImportSpec => ({ ref, name: ref, ifcVersions: ['IFC4'], applicability: [{ draft: name }], requirements: [] });
+
+  it('leaves out a specification whose ops the reducer refuses, keeping the rest', () => {
+    const out = buildImport({
+      info: { title: 'T' },
+      specs: [spec('bad', { type: 'entity', name: { kind: 'any' } }), spec('good', { type: 'entity', name: { kind: 'equals', value: 'IfcWall' } })],
+      notes: [],
+    }, { format: 'csv', newId: counterIds(7) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.specCount).toBe(1);
+    expect(out.state.doc.ids.specifications.map((s) => s.name)).toEqual(['good']);
+    expect(out.notes).toEqual([{ ref: 'bad', message: expect.stringMatching(/^left out: /) }]);
+  });
+
+  it('fails when no specification applies', () => {
+    const out = buildImport({ info: {}, specs: [spec('bad', { type: 'entity', name: { kind: 'any' } })], notes: [] }, { format: 'csv' });
+    expect(out).toMatchObject({ ok: false, errors: [{ ref: 'bad' }] });
+  });
+});

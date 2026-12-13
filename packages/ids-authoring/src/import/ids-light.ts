@@ -1,0 +1,234 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * IDS-Light (YAML or JSON) → Studio document. The mapping follows the
+ * IDS-Light editor's converter: one rule is one specification whose
+ * applicability is the rule's entity (plus partOf, classification and
+ * material filters); attributes, properties and quantities become
+ * requirements, `Pset.Name` split at the first dot.
+ *
+ * Differences from that converter, each reported as a note where it
+ * applies: an author that is not an e-mail address is left out instead of
+ * being turned into a made-up address, instructions on applicability
+ * facets (not part of IDS 1.0) are dropped, and a property name without a
+ * set is left out instead of being filed under a made-up `Pset_Common`.
+ */
+
+import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
+import { isPair, isScalar, isSeq, parseDocument, visit, YAMLParseError } from 'yaml';
+import { AUTHOR, XS_DATE } from '../gate/structural.js';
+import { validateJson } from '../ops/json-schema-lite.js';
+import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
+import {
+  IDS_LIGHT_DEFS,
+  IDS_LIGHT_SCHEMA,
+  IFC_TYPE,
+  type IdsLight,
+  type IdsLightClassification,
+  type IdsLightDatatype,
+  type IdsLightMaterial,
+  type IdsLightPartOf,
+  type IdsLightPresence,
+  type IdsLightRequirement,
+  type IdsLightRule,
+} from './ids-light-schema.js';
+import { buildImport, eq, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
+
+const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
+  boolean: 'xs:boolean',
+  integer: 'xs:integer',
+  number: 'xs:double',
+  length: 'xs:double',
+  area: 'xs:double',
+  volume: 'xs:double',
+  count: 'xs:double',
+  thermaltransmittance: 'xs:double',
+  volumetricflowrate: 'xs:double',
+  power: 'xs:double',
+  electricvoltage: 'xs:double',
+  date: 'xs:date',
+  datetime: 'xs:dateTime',
+  time: 'xs:time',
+};
+
+const RELATION: Record<string, PartOfRelation> = {
+  IFCRELAGGREGATES: 'IfcRelAggregates',
+  IFCRELASSIGNSTOGROUP: 'IfcRelAssignsToGroup',
+  IFCRELCONTAINEDINSPATIALSTRUCTURE: 'IfcRelContainedInSpatialStructure',
+  IFCRELNESTS: 'IfcRelNests',
+  'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT': 'IfcRelVoidsElement IfcRelFillsElement',
+};
+
+
+/** Quantities without a datatype: guessed from the name, as the IDS-Light editor does. */
+function guessQuantity(base: string): IdsLightDatatype {
+  const b = base.toLowerCase();
+  if (b.includes('width') || b.includes('thickness') || b.includes('length')) return 'length';
+  if (b.includes('area')) return 'area';
+  if (b.includes('volume')) return 'volume';
+  return 'number';
+}
+
+function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[]): ValueInput | undefined {
+  const base = XSD_BASE[datatype ?? 'string'] ?? 'xs:string';
+  const parts: ConstraintDraft[] = [];
+  const allowed = r.allowed_values;
+  if (allowed) {
+    // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
+    if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
+    else if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+    else parts.push({ kind: 'oneOf', values: allowed, base });
+  }
+  if (r.pattern !== undefined) parts.push({ kind: 'pattern', pattern: r.pattern, base });
+  if (parts.length === 0) return undefined;
+  return parts.length === 1 ? parts[0] : { kind: 'all', of: parts };
+}
+
+function requirementFacet(draft: FacetDraft, r: { presence?: IdsLightPresence; instructions?: string }): ImportFacet {
+  return {
+    draft,
+    optionality: r.presence ?? 'required',
+    ...(r.instructions ? { instructions: r.instructions } : {}),
+  };
+}
+
+/** A type for a property without a datatype, as the editor guesses it from the name. */
+function typeByName(base: string, quantity: boolean): IdsLightDatatype | undefined {
+  if (base.toLowerCase().includes('thermaltransmittance')) return 'thermaltransmittance';
+  return quantity ? guessQuantity(base) : undefined;
+}
+
+function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, notes: ImportNote[]): ImportFacet | undefined {
+  const dot = r.name.indexOf('.');
+  if (dot <= 0 || dot === r.name.length - 1) {
+    notes.push({ ref, message: `"${r.name}" is not written PropertySet.Name; left out` });
+    return undefined;
+  }
+  const pset = r.name.slice(0, dot);
+  const base = r.name.slice(dot + 1);
+  const typed = r.datatype ?? typeByName(base, quantity);
+  const value = valueOf(r, typed, ref, notes);
+  // No datatype, no guess: any data type passes, rather than demanding a label.
+  return requirementFacet({
+    type: 'property',
+    propertySet: eq(pset),
+    baseName: eq(base),
+    ...(typed ? { dataType: eq(IFC_TYPE[typed]) } : {}),
+    ...(value ? { value } : {}),
+    ...(r.uri ? { uri: r.uri } : {}),
+  }, r);
+}
+
+/** No relation: any part-of relation counts. */
+const partOfDraft = (p: IdsLightPartOf): FacetDraft => ({
+  type: 'partOf',
+  ...(p.relation ? { relation: RELATION[p.relation] } : {}),
+  entity: { name: eq(p.entity), ...(p.predefinedType ? { predefinedType: eq(p.predefinedType) } : {}) },
+});
+
+const classificationDraft = (c: IdsLightClassification): FacetDraft => ({
+  type: 'classification',
+  system: eq(c.system),
+  ...(c.value ? { value: eq(c.value) } : {}),
+  ...(c.uri ? { uri: c.uri } : {}),
+});
+
+const materialDraft = (m: IdsLightMaterial): FacetDraft => ({
+  type: 'material',
+  ...(m.value ? { value: eq(m.value) } : {}),
+  ...(m.uri ? { uri: m.uri } : {}),
+});
+
+function ruleSpec(rule: IdsLightRule, ref: string, versions: IFCVersion[], notes: ImportNote[]): ImportSpec {
+  const applicability: ImportFacet[] = [{
+    draft: { type: 'entity', name: eq(rule.entity), ...(rule.predefinedType ? { predefinedType: eq(rule.predefinedType) } : {}) },
+  }];
+  const dropInstructions = (item: { instructions?: string }, at: string): void => {
+    if (item.instructions) notes.push({ ref: at, message: 'instructions on an applicability facet are not part of IDS 1.0; dropped' });
+  };
+  (rule.partOf ?? []).forEach((p, i) => {
+    dropInstructions(p, `${ref}.partOf[${i}]`);
+    applicability.push({ draft: partOfDraft(p) });
+  });
+  const classifications = (rule.classifications ?? []).map((c, i) => ({ c, at: `${ref}.classifications[${i}]` }));
+  if (rule.classification) classifications.push({ c: rule.classification, at: `${ref}.classification` });
+  for (const { c, at } of classifications) {
+    dropInstructions(c, at);
+    applicability.push({ draft: classificationDraft(c) });
+  }
+  (rule.materials ?? []).forEach((m, i) => {
+    dropInstructions(m, `${ref}.materials[${i}]`);
+    applicability.push({ draft: materialDraft(m) });
+  });
+
+  const requirements: ImportFacet[] = [];
+  for (const p of rule.requiredPartOf ?? []) requirements.push(requirementFacet(partOfDraft(p), p));
+  for (const c of rule.requiredClassifications ?? []) requirements.push(requirementFacet(classificationDraft(c), c));
+  for (const m of rule.requiredMaterials ?? []) requirements.push(requirementFacet(materialDraft(m), m));
+  (rule.attributes ?? []).forEach((a, i) => {
+    const at = `${ref}.attributes[${i}]`;
+    if (a.uri) notes.push({ ref: at, message: 'attribute facets carry no uri; dropped' });
+    const value = valueOf(a, a.datatype, at, notes);
+    requirements.push(requirementFacet({ type: 'attribute', name: eq(a.name), ...(value ? { value } : {}) }, a));
+  });
+  for (const [key, quantity] of [['properties', false], ['quantities', true]] as const) {
+    (rule[key] ?? []).forEach((p, i) => {
+      const facet = propertyFacet(p, quantity, `${ref}.${key}[${i}]`, notes);
+      if (facet) requirements.push(facet);
+    });
+  }
+  return { ref, name: rule.name || rule.entity, ifcVersions: versions, applicability, requirements };
+}
+
+/** Parse YAML or JSON text (JSON is YAML) and check it against the IDS-Light schema. */
+export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { ok: false; errors: ImportNote[] } {
+  let value: unknown;
+  try {
+    const doc = parseDocument(text);
+    if (doc.errors[0]) throw doc.errors[0];
+    // Values are kept as written: YAML reads `007` as 7, `1.50` as 1.5 and `value: 21` as a number.
+    // Every field but `allowed_values` is text; an allowed value stays a number only when it reads back the same.
+    visit(doc, {
+      Scalar(key, node, path) {
+        if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
+        const pair = path[path.length - 2];
+        const allowed = isSeq(path[path.length - 1]) && isPair(pair) && isScalar(pair.key) && pair.key.value === 'allowed_values';
+        if (!allowed || node.source !== String(node.value)) node.value = node.source;
+      },
+    });
+    value = doc.toJS();
+  } catch (err) {
+    // Not only syntax: too many aliases (an alias bomb) is a plain ReferenceError.
+    const line = err instanceof YAMLParseError ? err.linePos?.[0] : undefined;
+    return { ok: false, errors: [{ ref: line ? `line ${line.line}` : 'input', message: err instanceof Error ? err.message : String(err) }] };
+  }
+  const errors = validateJson(value, IDS_LIGHT_SCHEMA, IDS_LIGHT_DEFS, 'ids-light');
+  if (errors.length > 0) return { ok: false, errors: errors.map((e) => ({ ref: e.path.replace(/^ids-light\.?/, '') || 'input', message: e.message })) };
+  return { ok: true, value: value as IdsLight };
+}
+
+/** Map a parsed IDS-Light document to an import plan. */
+export function planIdsLight(light: IdsLight): ImportPlan {
+  const { ids } = light;
+  const notes: ImportNote[] = [];
+  const info: ImportPlan['info'] = {};
+  if (ids.title) info.title = ids.title;
+  if (ids.description) info.description = ids.description;
+  const date = ids.date?.trim();
+  if (date && XS_DATE.test(date)) info.date = date;
+  else if (date) notes.push({ ref: 'ids.date', message: `"${ids.date}" is not a date written YYYY-MM-DD, which IDS requires; left out` });
+  if (ids.author && AUTHOR.test(ids.author.trim())) info.author = ids.author.trim();
+  else if (ids.author) notes.push({ ref: 'ids.author', message: `"${ids.author}" is not an e-mail address, which IDS requires; left out` });
+  const versions: IFCVersion[] = [ids.ifcVersion === 'IFC4X3' ? 'IFC4X3_ADD2' : ids.ifcVersion];
+  const specs = ids.rules.map((rule, i) => ruleSpec(rule, `ids.rules[${i}]`, versions, notes));
+  return { info, specs, notes };
+}
+
+/** IDS-Light YAML/JSON text → a new Studio document, committed as one `yaml` import. */
+export function importIdsLight(text: string, options: Omit<BuildImportOptions, 'format'> = {}): ImportOutcome {
+  const parsed = parseIdsLight(text);
+  if (!parsed.ok) return parsed;
+  return buildImport(planIdsLight(parsed.value), { ...options, format: 'yaml' });
+}

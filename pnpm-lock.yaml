@@ -2123,6 +2123,9 @@ importers:
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
     devDependencies:
       '@ifc-lite/parser':
         specifier: workspace:*

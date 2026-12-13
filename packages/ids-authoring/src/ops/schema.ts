@@ -123,6 +123,7 @@ const PAYLOADS: Record<OpKind, JsonSchema> = {
         instructions: nullableStr,
         relation: ref('PartOfRelation'),
         rawRelation: nullableStr,
+        anyRelation: { type: 'boolean' },
         uri: nullableStr,
       }),
     },

@@ -93,7 +93,8 @@ export type FacetDraft =
   | { type: 'property'; propertySet: ValueInput; baseName: ValueInput; dataType?: ValueInput; value?: ValueInput; uri?: string }
   | { type: 'classification'; system?: ValueInput; value?: ValueInput; uri?: string }
   | { type: 'material'; value?: ValueInput; uri?: string }
-  | { type: 'partOf'; relation: PartOfRelation; entity?: { name: ValueInput; predefinedType?: ValueInput } };
+  /** No `relation`: any part-of relation counts (IDS 1.0, #7401). */
+  | { type: 'partOf'; relation?: PartOfRelation; entity?: { name: ValueInput; predefinedType?: ValueInput } };
 
 export type ConstraintIds = Partial<Record<FacetFieldName, Uuid>>;
 
@@ -153,6 +154,8 @@ export interface FacetPatch {
   instructions?: string | null;
   relation?: PartOfRelation;
   rawRelation?: string | null;
+  /** Any part-of relation counts. Setting `relation` clears it unless this says otherwise. */
+  anyRelation?: boolean;
   /** `@uri` of a property, classification or material requirement. */
   uri?: string | null;
 }

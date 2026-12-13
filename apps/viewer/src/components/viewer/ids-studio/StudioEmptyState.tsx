@@ -12,6 +12,7 @@ import { useId, useRef, useState, type DragEvent } from 'react';
 import { ClipboardPen, FilePlus2, FolderOpen } from 'lucide-react';
 import { createStudioDocument, fromIdsDocument } from '@ifc-lite/ids-authoring';
 import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { importStudioFile } from '@/lib/ids-studio/import';
@@ -30,10 +31,18 @@ export function StudioEmptyState() {
     const revision = useViewerStore.getState().idsStudioRevision;
     const result = await importStudioFile(file);
     if (useViewerStore.getState().idsStudioRevision !== revision) return;
-    if (result.ok) { setError(null); open(result.doc); } else setError(result.error);
+    if (!result.ok) { setError(result.error); return; }
+    setError(null);
+    open(result.doc);
+    // An IDS-Light import reports what it changed or left out.
+    const notes = result.notes ?? [];
+    if (notes.length > 0) {
+      toast.info(t('idsStudio.empty.importNotes', { count: notes.length, first: notes[0] }),
+        { label: t('idsStudio.empty.copyNotes'), onClick: () => { void navigator.clipboard?.writeText(notes.join('\n')).catch((error: unknown) => console.warn('[ids-studio] copying import notes failed', error)); } });
+    }
   };
   const [dragging, setDragging] = useState(false);
-  // Dropping an .ids / .xml / .idsz anywhere on the empty state opens it.
+  // Dropping an .ids / .xml / .idsz / IDS-Light file anywhere on the empty state opens it.
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
     if (![...(event.dataTransfer?.types ?? [])].includes('Files')) return;
     event.preventDefault();
@@ -66,7 +75,7 @@ export function StudioEmptyState() {
       <Button type="submit" size="sm" className="h-7"><FilePlus2 className="mr-1 h-3.5 w-3.5" aria-hidden />{t('idsStudio.empty.create')}</Button>
     </form>
     <div className="space-y-1 rounded border border-border p-2">
-      <input ref={fileInput} type="file" accept=".ids,.xml,.idsz" className="hidden" aria-label={t('idsStudio.empty.openFile')}
+      <input ref={fileInput} type="file" accept=".ids,.xml,.idsz,.yaml,.yml,.json" className="hidden" aria-label={t('idsStudio.empty.openFile')}
         onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void openFile(file); }} />
       <Button size="sm" variant="outline" className="h-7" onClick={() => fileInput.current?.click()}>
         <FolderOpen className="mr-1 h-3.5 w-3.5" aria-hidden />{t('idsStudio.empty.openFile')}

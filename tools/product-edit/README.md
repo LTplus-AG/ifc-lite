@@ -13,6 +13,7 @@ pnpm install --frozen-lockfile
 pnpm build:wasm
 pnpm build --filter=@ifc-lite/ifcx
 bash tools/product-edit/build.sh
+node --import tsx tools/product-edit/prove-startup.mjs
 node_modules/.bin/tsx tools/product-edit/prove.mts "$OUT"
 node tools/product-edit/compare.mjs "$OUT"
 python3 tools/product-edit/section.py "$OUT"

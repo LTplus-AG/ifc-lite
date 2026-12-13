@@ -167,7 +167,9 @@ export function applyMutationsBatch(
     const operation = mutation.renamedPath && renames.get(mutation.renamedPath.operation);
     if (operation && !operation.outcome && target.renameProperty) {
       try {
-        target.renameProperty(operation.writes.map(m => m.entityId), operation.path.from, operation.path.to);
+        // Owners whose own creation was skipped above get none of their edits.
+        const owners = operation.writes.map(m => m.entityId).filter(id => !skippedCreateIds.has(id) || hasNewEntity(id));
+        target.renameProperty(owners, operation.path.from, operation.path.to);
         operation.outcome = 'renamed';
       } catch (error) {
         // swallow-ok: a rename that no longer applies to this base replays as its plain records, as before #13362

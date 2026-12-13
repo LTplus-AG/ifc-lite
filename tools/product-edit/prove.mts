@@ -8,6 +8,8 @@ import { initSync, evaluate } from '../../apps/viewer/src/product-engine/product
 import { parseIfcx, parseFederatedIfcx } from '../../packages/ifcx/dist/index.js';
 const dir = process.argv[2];
 mkdirSync(dir, { recursive: true });
+// An early evaluation failure must invalidate a previous run's success too.
+rmSync(dir + '/result.json', { force: true });
 const wasm = readFileSync('apps/viewer/src/product-engine/product_edit_bg.wasm');
 initSync({ module: wasm });
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
@@ -153,8 +155,6 @@ bad.attributes['ifcxparam::ref'] = {
 reject('override-ref', bad, 'typeOverride on ifcxparam::ref');
 assert.deepEqual(attempted, expected);
 assert.deepEqual(completed, expected);
-// A partial rewrite must never retain a previous run’s success manifest.
-rmSync(dir + '/result.json', { force: true });
 save('silencers.ifcx', base.file);
 save('change-A.ifcx', delta);
 save('five-four.ifcx', next.file);

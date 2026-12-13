@@ -163,6 +163,19 @@ try {
     await see('SPL80-05');
     await panel.getByText('Cancel', { exact: true }).click();
     await see('SPL80-04');
+    const apply = panel.getByText('Apply', { exact: true });
+    assert.ok(await apply.isDisabled());
+    // #13347: author the inherited number, then undo to the absent override.
+    await count.fill('');
+    await count.fill('4');
+    await apply.click();
+    await see('Own value');
+    assert.equal(await count.inputValue(), '4');
+    await panel.getByText('Undo edit').click();
+    await see('Default');
+    assert.equal(await count.inputValue(), '4');
+    assert.ok(await apply.isDisabled());
+    console.log('PASS explicit four and Undo to inherited four');
     await count.fill('5');
     await see('SPL80-05');
     await panel.getByText('Apply', { exact: true }).click();

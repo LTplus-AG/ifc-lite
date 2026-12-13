@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { IfcxDataStore } from '@/hooks/ingest/federatedIfcxComposition.js';
+import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId.js';
 import { coordinationComposition } from '@/services/coordination-loader.js';
@@ -30,6 +31,7 @@ type History = { owner: IfcxDataStore; before: string[]; after: string[]; side: 
 const undoFor = new WeakMap<IfcxDataStore, History>();
 let transaction: symbol | undefined;
 export function ProductEditor() {
+  const { t } = useTranslation();
   const store = useViewerStore((s) =>
     s.models.size <= 1 && s.ifcDataStore?.schemaVersion === 'IFC5'
       ? (s.ifcDataStore as IfcxDataStore)
@@ -82,14 +84,14 @@ export function ProductEditor() {
   }, [client, layers, store, side, loading, busy, visit]);
   const recovery = copies.length ? (
     <div className="p-3 text-xs" role="alert">
-      Edit interrupted. Keep a copy of the previous product.
+      {t('productEditor.interrupted')}
       {copies.map((copy, i) => (
         <div key={i}>
           <Button size="sm" variant="outline" onClick={() => download(copy, `silencers-recovery-${i + 1}.ifcx`)}>
-            Download previous product file {i + 1}
+            {t('productEditor.download', { index: i + 1 })}
           </Button>
           <Button size="sm" variant="outline" onClick={() => setCopies((all) => all.filter((c) => c !== copy))}>
-            Discard copy {i + 1}
+            {t('productEditor.discard', { index: i + 1 })}
           </Button>
         </div>
       ))}
@@ -102,7 +104,7 @@ export function ProductEditor() {
     useViewerStore.getState().selectedEntityId === selected &&
     sameStack(readProduct(store), layers);
   const undo = history?.owner === store && sameStack(layers, history.after) ? history : undefined;
-  function change(text: string) {
+  function change(text: string, cancel = false) {
     if (!side || !layers || !base || !authorized) return;
     const id = ++generation.current;
     setRetryDraft(false);
@@ -110,10 +112,10 @@ export function ProductEditor() {
     setDraft(undefined);
     setProblem('');
     if (!/^([1-9]|1[0-9]|20)$/.test(text)) {
-      setProblem('Enter a whole number from 1 to 20.');
+      setProblem(t('productEditor.range'));
       return;
     }
-    if (Number(text) === (base.count ?? 4)) return;
+    if (cancel || Number(text) === base.count) return;
     client.request(layers, side, Number(text)).then(
       (result) => {
         if (generation.current === id && current()) setDraft(result);
@@ -122,7 +124,7 @@ export function ProductEditor() {
         if (generation.current !== id || !current()) return;
         const blocked = message(e).includes('gapOpen');
         setRetryDraft(!blocked);
-        setProblem(blocked ? 'The splitters block airflow. Reduce the count.' : message(e));
+        setProblem(blocked ? t('productEditor.blocked') : message(e));
       },
     );
   }
@@ -144,7 +146,7 @@ export function ProductEditor() {
         state.setSelectedEntityId(globalId(owner, focus) ?? null);
         if (view) state.cameraCallbacks.applyViewpoint?.(view, false);
       } catch (error) {
-        toast.error('Product loaded, but view restoration failed: ' + message(error));
+        toast.error(t('productEditor.viewError', { error: message(error) }));
       }
     };
     transaction = token;
@@ -185,7 +187,7 @@ export function ProductEditor() {
           retain();
         }
       } else if (action === 'retain') retain();
-      toast.error('Product edit refused: ' + message(error));
+      toast.error(t('productEditor.refused', { error: message(error) }));
       setProblem(message(error));
     } finally {
       if (transaction === token) transaction = undefined;
@@ -195,18 +197,18 @@ export function ProductEditor() {
   const shown = draft ?? (value === String(base?.count ?? 4) ? base : undefined);
   const d = shown?.presentation.derived;
   return (
-    <section className="border-b p-3 text-xs space-y-2" aria-label="Product editor">
+    <section className="border-b p-3 text-xs space-y-2" aria-label={t('productEditor.editor')}>
       {recovery}
       <div className="flex justify-between">
-        <b>Silencer {side}</b>
-        <span>Occurrence · local study</span>
+        <b>{t('productEditor.silencer', { side })}</b>
+        <span>{t('productEditor.local')}</span>
       </div>
       {base && authorized && (
         <>
-          <div>800 × 600 × 1,200 mm · shared type</div>
-          {layers.length > 1 && <p>Local edits · download a copy to keep them.</p>}
+          <div>{t('productEditor.type')}</div>
+          {layers.length > 1 && <p>{t('productEditor.keep')}</p>}
           <label>
-            Splitters{' '}
+            {t('productEditor.splitters')}{' '}
             <Input
               className="border rounded w-16 bg-background p-1"
               type="number"
@@ -215,11 +217,11 @@ export function ProductEditor() {
               value={value}
               onChange={(e) => change(e.target.value)}
             />{' '}
-            {base.count === undefined ? 'Default' : 'Own value'}
+            {base.count === undefined ? t('common.default') : t('productEditor.own')}
           </label>
           {shown && d && (
             <>
-              <svg role="img" aria-label="Inlet preview" viewBox="-425 -325 850 650" className="h-24 w-full">
+              <svg role="img" aria-label={t('productEditor.preview')} viewBox="-425 -325 850 650" className="h-24 w-full">
                 <rect
                   x="-412.5"
                   y="-312.5"
@@ -247,37 +249,37 @@ export function ProductEditor() {
               <div>
                 {d.articleNumber}
                 <br />
-                {(d.gap * 1000).toFixed(1)} mm gap · {d.mass.toFixed(2)} kg
+                {t('productEditor.metrics', { gap: (d.gap * 1000).toFixed(1), mass: d.mass.toFixed(2) })}
               </div>
               {shown.presentation.checks.gapInRange === 'fail' && (
-                <output>Warning · Gap outside the acoustic data range.</output>
+                <output>{t('productEditor.warning')}</output>
               )}
             </>
           )}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" disabled={!draft} onClick={() => void install(false)}>
-              Apply
+              {t('common.apply')}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => change(String(base.count ?? 4))}>Cancel</Button>
+            <Button size="sm" variant="outline" onClick={() => change(String(base.count ?? 4), true)}>{t('common.cancel')}</Button>
             <Button size="sm" variant="outline" disabled={!undo} onClick={() => void install(true)}>
-              Undo edit
+              {t('productEditor.undo')}
             </Button>
             <Button size="sm" variant="outline"
               onClick={() => {
                 if (current()) download(base.committed);
               }}
             >
-              Save committed IFCX
+              {t('productEditor.save')}
             </Button>
           </div>
         </>
       )}
       {problem && <p role="alert">{problem}</p>}
       {problem && authorized && retryDraft && (
-        <Button size="sm" onClick={() => change(value)}>Retry evaluation</Button>
+        <Button size="sm" onClick={() => change(value)}>{t('productEditor.retry')}</Button>
       )}
       {problem && !authorized && (
-        <Button size="sm" onClick={() => setRetry((n) => n + 1)}>Retry evaluation</Button>
+        <Button size="sm" onClick={() => setRetry((n) => n + 1)}>{t('productEditor.retry')}</Button>
       )}
     </section>
   );

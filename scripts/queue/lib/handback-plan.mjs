@@ -35,7 +35,7 @@
  */
 
 export const QUEUE_VAR = 'QUEUE_ENABLED';
-export const DEFAULT_QUEUE_LABELS = ['queue', 'mergify-trial'];
+export const DEFAULT_QUEUE_LABELS = ['queue'];
 
 export class HandbackError extends Error {}
 

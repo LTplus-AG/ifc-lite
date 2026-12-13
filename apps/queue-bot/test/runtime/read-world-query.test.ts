@@ -154,9 +154,9 @@ describe('workflow approval and comment heads', () => {
 
 describe('buildWorldQuery', () => {
   it('fetches batch PRs and the control issue on the first page only', () => {
-    const first = buildWorldQuery({ labels: ['queue', 'mergify-trial'], extraPrs: [12, 15], controlIssue: 9, firstPage: true, pageSize: 25 });
+    const first = buildWorldQuery({ labels: ['queue', 'alternate'], extraPrs: [12, 15], controlIssue: 9, firstPage: true, pageSize: 25 });
     expect(first).toContain('baseRefName');
-    expect(first).toContain('labels: ["queue", "mergify-trial"]');
+    expect(first).toContain('labels: ["queue", "alternate"]');
     expect(first).toContain('pr12: pullRequest(number: 12)');
     expect(first).toContain('control: issue(number: 9)');
     const next = buildWorldQuery({ labels: ['queue'], extraPrs: [12], controlIssue: 9, firstPage: false, pageSize: 25 });

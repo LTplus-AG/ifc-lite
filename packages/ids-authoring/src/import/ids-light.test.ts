@@ -319,8 +319,11 @@ describe('importIdsLight', () => {
     expect(importIdsLight(bomb)).toMatchObject({ ok: false, errors: [{ ref: 'input' }] });
     // An alias in allowed_values would share one rule's datatype with another: refused, with its line.
     const shared = 'ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      properties:\n        - name: P.A\n          datatype: string\n          allowed_values: &s [True]\n        - name: P.B\n          allowed_values: *s\n';
-    expect(importIdsLight(shared)).toMatchObject({ ok: false, errors: [{ ref: 'line 10', message: 'alias *s in allowed_values; write the values out' }] });
-    expect(importIdsLight(shared.replace('*s', '[*s]'))).toMatchObject({ ok: false, errors: [{ ref: 'line 10' }] });
+    expect(importIdsLight(shared)).toMatchObject({ ok: false, errors: [{ ref: 'line 8', message: 'anchor &s in allowed_values; write the values out' }] });
+    expect(importIdsLight(shared.replace('&s [True]', '[True]').replace('allowed_values: *s', 'allowed_values: [[*x]]'))).toMatchObject({ ok: false, errors: [{ ref: 'line 10', message: 'alias *x in allowed_values; write the values out' }] });
+    expect(importIdsLight(shared.replace('*s', '[*s]'))).toMatchObject({ ok: false, errors: [{ ref: 'line 8', message: 'anchor &s in allowed_values; write the values out' }] });
+    const used = shared.replace('&s [True]', '[&v 30]').replace('allowed_values: *s', 'instructions: *v');
+    expect(importIdsLight(used)).toMatchObject({ ok: false, errors: [{ ref: 'line 8', message: 'anchor &v in allowed_values; write the values out' }] });
     expect(importIdsLight('ids:\n  ifcVersion: IFC5\n  rules:\n    - entity: IfcWall\n      colour: red\n')).toEqual({
       ok: false,
       errors: [

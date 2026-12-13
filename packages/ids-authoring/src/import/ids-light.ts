@@ -17,7 +17,7 @@
  */
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
-import { isMap, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
+import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
 import { AUTHOR, XS_DATE } from '../gate/structural.js';
 import { validateJson } from '../ops/json-schema-lite.js';
 import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
@@ -196,21 +196,23 @@ const isAllowedValues = (node: unknown): boolean => isPair(node) && isScalar(nod
 export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { ok: false; errors: ImportNote[] } {
   let value: unknown;
   const lines = new LineCounter();
-  let aliased: ImportNote | undefined;
+  let shared: ImportNote | undefined;
   try {
     const doc = parseDocument(text, { lineCounter: lines });
     if (doc.errors[0]) throw doc.errors[0];
     // Values are kept as written: YAML reads `007` as 7, `1.50` as 1.5 and `value: 21` as a number.
     // Every field but `allowed_values` is text. An allowed value stays a number only when it reads back the same,
     // and a boolean only under a boolean or missing datatype: `True` is text for a string.
+    // An allowed value is read under its own rule's datatype, which an anchor would share with another field.
+    visit(doc, (key, node, path) => {
+      if (key === 'key' || !path.some(isAllowedValues)) return;
+      const mark = isAlias(node) ? `alias *${node.source}` : isNode(node) && node.anchor ? `anchor &${node.anchor}` : undefined;
+      if (!mark || !isNode(node)) return;
+      shared = { ref: `line ${lines.linePos(node.range?.[0] ?? 0).line}`, message: `${mark} in allowed_values; write the values out` };
+      return visit.BREAK;
+    });
+    if (shared) return { ok: false, errors: [shared] };
     visit(doc, {
-      // An allowed value is read under its own rule's datatype, which an alias would share with the anchor's rule.
-      Alias(key, node, path) {
-        const parent = path[path.length - 1];
-        if (key === 'key' || !isAllowedValues(isSeq(parent) ? path[path.length - 2] : parent)) return;
-        aliased = { ref: `line ${lines.linePos(node.range?.[0] ?? 0).line}`, message: `alias *${node.source} in allowed_values; write the values out` };
-        return visit.BREAK;
-      },
       Scalar(key, node, path) {
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
         const allowed = isSeq(path[path.length - 1]) && isAllowedValues(path[path.length - 2]);
@@ -220,7 +222,6 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
         if (!keep) node.value = node.source;
       },
     });
-    if (aliased) return { ok: false, errors: [aliased] };
     value = doc.toJS();
   } catch (err) {
     // Not only syntax: too many aliases (an alias bomb) is a plain ReferenceError.

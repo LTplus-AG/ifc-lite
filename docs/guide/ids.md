@@ -33,9 +33,9 @@ new Studio document, like opening an `.ids` file. What it changed or left
 out, and what the grounding gate flagged, is reported as notes.
 
 `allowed_values` are read under their rule's `datatype`: `True` is a boolean
-for a boolean or missing datatype and the text "True" for a string. YAML
-aliases inside `allowed_values` are refused, since they would share one
-rule's reading with another.
+for a boolean or missing datatype and the text "True" for any other. YAML
+anchors and aliases inside `allowed_values` are refused, since they would
+share one field's reading with another.
 
 ```ts
 import { createGateContext, importIdsLight } from '@ifc-lite/ids-authoring';

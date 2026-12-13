@@ -326,12 +326,12 @@ describe('#13369 — signed and extended years order like any other', () => {
     expect(matchConstraint(ce, '0001-01-02T00:00:00Z')).toBe(true);
   });
 
-  it('a year too long to order exactly fails closed, but is still a valid bound', async () => {
+  it('a year past eight digits is a valid bound, and dates in it order within it', async () => {
     const c = range('xs:date', '2020-01-01', '2025-12-31');
     expect(matchConstraint(c, `1${'0'.repeat(400)}-01-01`)).toBe(false);
     expect(matchConstraint(boundsOf('xs:dateTime', '<xs:maxExclusive value="99999999-12-31T23:59:59Z"/>'), '99999999-12-31T23:59:58Z')).toBe(true);
     const big = '1'.repeat(9);
-    expect(matchConstraint(boundsOf('xs:date', `<xs:maxExclusive value="${big}-12-31"/>`), `${big}-01-01`)).toBe(false);
+    expect(matchConstraint(boundsOf('xs:date', `<xs:maxExclusive value="${big}-12-31"/>`), `${big}-01-01`)).toBe(true);
     expect(getConstraintMismatchReason(c, `${big}-01-01`)).not.toContain('not a valid');
     const { issues } = await auditIDSDocument(idsWith('xs:date', `<xs:maxExclusive value="${big}-12-31"/>`));
     expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
@@ -340,6 +340,9 @@ describe('#13369 — signed and extended years order like any other', () => {
   it('a year too long to order exactly still orders against a year far from it', async () => {
     const sentinel = boundsOf('xs:date', '<xs:maxExclusive value="100000000-01-01"/>');
     expect(['2024-01-01', '-100000001-01-01', '100000001-01-01'].map((v) => matchConstraint(sentinel, v))).toEqual([true, true, false]);
+    // Within one such year the rest of the date orders it.
+    const year = range('xs:date', '100000000-01-01', '100000000-06-30');
+    expect(['100000000-01-01', '100000000-06-30', '100000000-07-01', '100000001-01-01'].map((v) => matchConstraint(year, v))).toEqual([true, true, false, false]);
     const { issues } = await auditIDSDocument(idsWith('xs:date', '<xs:minInclusive value="100000000-01-01"/><xs:maxInclusive value="2025-01-01"/>'));
     expect(issues.map((i) => i.code)).toContain('E_RESTRICTION_RANGE');
   });

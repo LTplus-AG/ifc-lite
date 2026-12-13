@@ -104,13 +104,15 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
   if (notBoolean.length === 0) for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
-  if (bad.length > 0 && typed.length === 0 && r.datatype !== undefined) {
+  // Dropping the value of a prohibited facet would prohibit the facet itself.
+  if (bad.length > 0 && typed.length === 0 && (r.datatype !== undefined || !kept)) {
     // With no literal left, dropping the value would change what the requirement asks; the bad
     // value is kept so the import leaves the requirement out.
     parts.push({ kind: 'oneOf', values: bad, base: read });
   } else {
     // Otherwise each bad literal is dropped, and so is every value that missed a guessed datatype.
-    for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal; dropped` });
+    const why = r.datatype === undefined ? ', the type its name suggests' : '';
+    for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal${why}; dropped` });
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (typed.length === 1) parts.push({ kind: 'equals', value: typed[0] });
     else if (typed.length > 1) {

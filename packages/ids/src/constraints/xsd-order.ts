@@ -111,8 +111,8 @@ interface Instant {
   zoned: boolean;
   /** The year as written, which orders an inexact instant. */
   year: string;
-  /** A year past 8 digits: valid, but its seconds pass 2^53, so only its year orders it. */
-  inexact?: true;
+  /** A year past 8 digits: `seconds` stand in for a time within that year only. */
+  inexact?: boolean;
 }
 
 /** Days since 1970-01-01 in the proleptic Gregorian calendar (Hinnant). */
@@ -137,10 +137,12 @@ function toInstant(text: string, base: XsdDateTimeBase): Instant | undefined {
   const m = DATE_TIME_PARTS.exec(base === 'xs:time' ? TIME_REFERENCE_DATE + text : text);
   if (!m) return undefined;
   const [, y, mo, d, h = '0', mi = '0', s = '0', frac = '', tz] = m;
-  if (y.length - (y[0] === '-' ? 1 : 0) > 8) return { seconds: 0, fraction: '', zoned: false, year: y, inexact: true };
+  // Past 8 digits a year's seconds would pass 2^53: its last four digits, which keep its leap
+  // years, stand in for it, so the seconds order it only against a date in the same year.
+  const inexact = y.length - (y[0] === '-' ? 1 : 0) > 8;
   // A BCE year keeps its number, so its leap years are the ones the validator reads; XSD 1.0 has
   // no year zero, so its 366 days are taken out and -0001-12-31 is the day before 0001-01-01.
-  const year = Number(y);
+  const year = inexact ? Number(y.slice(-4)) : Number(y);
   let seconds =
     (daysFromCivil(year, Number(mo), Number(d)) + (year < 0 ? 366 : 0)) * 86400 +
     Number(h) * 3600 + Number(mi) * 60 + Number(s);
@@ -148,7 +150,7 @@ function toInstant(text: string, base: XsdDateTimeBase): Instant | undefined {
     const offset = (Number(tz.slice(1, 3)) * 60 + Number(tz.slice(4, 6))) * 60;
     seconds -= tz[0] === '+' ? offset : -offset;
   }
-  return { seconds, fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined, year: y };
+  return { seconds, fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined, year: y, ...(inexact ? { inexact } : {}) };
 }
 
 function sign(n: number): -1 | 0 | 1 {
@@ -168,9 +170,10 @@ const ZONE_SPAN = 14 * 3600;
 
 function compareInstants(a: Instant, b: Instant): -1 | 0 | 1 | undefined {
   if (a.inexact || b.inexact) {
-    // Years more than one apart are ordered whatever the month, day and zone.
+    // Years more than one apart are ordered whatever the month, day and zone; within one year
+    // the seconds order them, and adjacent years are left unordered.
     const gap = BigInt(a.year) - BigInt(b.year);
-    return gap > 1n ? 1 : gap < -1n ? -1 : undefined;
+    if (gap !== 0n) return gap > 1n ? 1 : gap < -1n ? -1 : undefined;
   }
   if (a.zoned === b.zoned) return compareAt(a.seconds, a.fraction, b.seconds, b.fraction);
   // One side has no zone, so it stands for every instant within ±14:00 of

@@ -54,6 +54,15 @@ export function computeSetClaims<S extends { name: string }>(
   return { claimingInstanceForMember, firstInstanceOfSetName };
 }
 
+/** A key reused after whole-set deletion belongs only to the set it now targets. */
+export function targetedMutation<Mut>(
+  mutations: ReadonlyMap<string, Mut>, targets: ReadonlyMap<string, readonly [string, string]> | undefined,
+  key: string, setName: string,
+): Mut | undefined {
+  const target = targets?.get(key);
+  return target && target[0] !== setName ? undefined : mutations.get(key);
+}
+
 /**
  * The mutated member list for ONE base set instance: its own members with
  * SET/DELETE applied only where this instance is the claiming one for that
@@ -86,10 +95,7 @@ export function mutatedMembersForInstance<
 ): Out[] {
   const { claimingInstanceForMember, firstInstanceOfSetName } = claims;
 
-  const forSet = (key: string) => {
-    const target = targets?.get(key);
-    return target && target[0] !== set.name ? undefined : mutations.get(key);
-  };
+  const forSet = (key: string) => targetedMutation(mutations, targets, key, set.name);
   const mutatedMembers: Out[] = [];
   for (const member of members) {
     const isClaimingInstance = claimingInstanceForMember.get(`${set.name}:${member.name}`) === set;

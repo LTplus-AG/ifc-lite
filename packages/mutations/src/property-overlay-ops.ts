@@ -8,7 +8,7 @@
 
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableOwner } from './base-property-sets.js';
-import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
+import { computeSetClaims, mutatedMembersForInstance, targetedMutation } from './same-name-set-claims.js';
 import {
   generateMutationId, propertyKey,
   type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
@@ -106,9 +106,7 @@ export function readPropertyMutation(
   mutations: PropertyOverlayContext['propertyMutations'], targets: PropertyOverlayContext['propertyTargets'],
   entityId: number, psetName: string, propName: string,
 ) {
-  const key = propertyKey(entityId, psetName, propName);
-  const target = targets.get(key);
-  return target && target[0] !== psetName ? undefined : mutations.get(key);
+  return targetedMutation(mutations, targets, propertyKey(entityId, psetName, propName), psetName);
 }
 
 /** Read a single effective property value (overlay override -> newPsets -> base). */
@@ -241,10 +239,9 @@ export function removePropertyOverlay(
   const propExistsInBase = basePsets.some(
     p => !p.predefined && p.name === psetName && p.properties.some(prop => prop.name === propName),
   );
+  const removal = renameRemoval && { renameRemoval };
   if (propExistsInBase || renameRemoval === 'vacated') {
-    ctx.setPropertyMutation(entityId, key, {
-      operation: 'DELETE', ...(renameRemoval && { renameRemoval }),
-    }, [psetName, propName]);
+    ctx.setPropertyMutation(entityId, key, { operation: 'DELETE', ...removal }, [psetName, propName]);
   } else {
     ctx.deletePropertyMutation(entityId, key);
   }
@@ -262,7 +259,7 @@ export function removePropertyOverlay(
   const mutation: Mutation = {
     id: generateMutationId(),
     type: 'DELETE_PROPERTY',
-    ...(renameRemoval && { renameRemoval }),
+    ...removal,
     timestamp: Date.now(),
     modelId: ctx.modelId,
     entityId,

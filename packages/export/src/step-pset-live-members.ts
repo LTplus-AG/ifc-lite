@@ -249,21 +249,17 @@ export function liveSetMembers(
       const extracted = matchedView?.properties ?? (present ? current[at].properties : undefined);
       let extractedById: Map<number, string> | undefined;
       const removedIds = new Set<number>();
-      if (renamed && typeof view.getPropertyMutation === 'function') {
-        const names = new Set<string>();
+      const addRemoved = (mut: { operation: string; renameRemoval?: string; removedId?: number; removedIds?: readonly number[] } | undefined) => {
+        if (mut?.operation !== 'DELETE' || !mut.renameRemoval) return;
+        if (mut.removedIds?.length) for (const id of mut.removedIds) removedIds.add(id);
+        else if (mut.removedId !== undefined) removedIds.add(mut.removedId);
+      };
+      if (typeof view.getPropertyMutationsForSet === 'function') {
+        for (const [, mut] of view.getPropertyMutationsForSet(entityId, setName)) addRemoved(mut);
+      } else if (renamed && typeof view.getPropertyMutation === 'function') {
         for (const m of members) {
-          names.add(m.name);
-          if (m.sourceName) names.add(m.sourceName);
-        }
-        for (const m of view.getMutationsForEntity?.(entityId) ?? []) {
-          if (m.psetName === setName && m.propName && m.renameRemoval) names.add(m.propName);
-        }
-        for (const propName of names) {
-          const mut = view.getPropertyMutation(entityId, setName, propName);
-          if (mut?.operation === 'DELETE' && mut.renameRemoval) {
-            if (mut.removedIds?.length) for (const id of mut.removedIds) removedIds.add(id);
-            else if (mut.removedId !== undefined) removedIds.add(mut.removedId);
-          }
+          addRemoved(view.getPropertyMutation(entityId, setName, m.name));
+          if (m.sourceName) addRemoved(view.getPropertyMutation(entityId, setName, m.sourceName));
         }
       }
       const retainedProperties: Property[] = [];

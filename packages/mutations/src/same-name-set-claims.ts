@@ -71,6 +71,35 @@ export function targetedMutation<Mut>(
   return target && target[0] !== setName ? undefined : mutations.get(key);
 }
 
+/** Enumerate every overlay mutation currently targeting `setName` on `entityId`. */
+export function setPropertyMutations<Mut>(
+  entityId: number,
+  setName: string,
+  keysByEntity: ReadonlyMap<number, ReadonlySet<string>>,
+  mutations: ReadonlyMap<string, Mut>,
+  targets: ReadonlyMap<string, readonly [string, string]>,
+): Array<readonly [propName: string, mutation: Readonly<Mut>]> {
+  const keys = keysByEntity.get(entityId);
+  if (!keys) return [];
+  const prefix = `${entityId}:${setName}:`;
+  const rows: Array<readonly [string, Readonly<Mut>]> = [];
+  for (const key of keys) {
+    const target = targets.get(key);
+    let propName: string;
+    if (target) {
+      if (target[0] !== setName) continue;
+      propName = target[1];
+    } else if (key.startsWith(prefix)) {
+      propName = key.slice(prefix.length);
+    } else {
+      continue;
+    }
+    const mutation = mutations.get(key);
+    if (mutation) rows.push([propName, mutation]);
+  }
+  return rows;
+}
+
 type DeleteIdentity = { operation: 'SET' | 'DELETE'; removedId?: number; removedIds?: readonly number[] };
 
 /** Native member ids explicitly hidden by a rename DELETE row, or undefined when all members at the key are hidden. */

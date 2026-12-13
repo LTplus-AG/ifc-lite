@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { MutablePropertyView, undoRecordedMutationOperations } from './index.js';
+import { MutablePropertyView, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from './index.js';
 
 const set = (psetName: string) => ({ psetName });
 const member = (psetName: string, propName: string) => ({ psetName, propName });
@@ -1100,4 +1100,28 @@ it('releases a skipped set destination when moving the last member of an in-sess
   expect(replay2.getPropertyValue(1, 'B', 'K')).toBeNull();
   expect(replay2.getPropertyValue(1, 'Z', 'W')).toBeNull();
   expect(replay2.getPropertyValue(1, 'Z', 'U')).toBeNull();
+});
+
+it('reads set property mutations from the overlay index after restoring a journal-less snapshot (#13362 code review round 9 finding 4)', () => {
+  const HASH = 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    { name: 'A', properties: [{ expressId: 10, name: 'Mid', value: 'x', type: PropertyValueType.String }] },
+    { name: 'A:B', properties: [{ expressId: 20, name: 'C', value: 'other', type: PropertyValueType.String }] },
+  ]);
+  view.renameProperty([1], member('A', 'Mid'), member('B', 'Size'));
+  view.setProperty(1, 'A:B', 'C', 'edited');
+
+  const dto = JSON.parse(snapshotOverlay(view, { sourceContentHash: HASH })) as { journal: unknown[] };
+  dto.journal = [];
+
+  const restored = new MutablePropertyView(null, 'model');
+  restoreOverlay(restored, JSON.stringify(dto), { sourceContentHash: HASH });
+  expect(restored.getMutations()).toEqual([]);
+  expect(restored.getPropertyMutationsForSet(1, 'A')).toEqual([
+    ['Mid', { operation: 'DELETE', renameRemoval: 'vacated', removedId: 10 }],
+  ]);
+  expect(restored.getPropertyMutationsForSet(1, 'A:B')).toEqual([
+    ['C', { operation: 'SET', value: 'edited', valueType: PropertyValueType.String }],
+  ]);
 });

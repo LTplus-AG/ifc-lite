@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
-import { MutablePropertyView, StoreEditor, undoRecordedMutationOperations } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
 
@@ -593,4 +593,31 @@ it('keeps readBase-first order on an aliased duplicated entity sharing the sourc
     .toMatchObject([{ name: 'Breadth', value: 35 }, { name: 'Width', value: 'NEW', structure: 'enumerated' }]);
   expect(extractPropertiesOnDemand(parsed, wall2).find(s => s.name === 'A')?.properties)
     .toMatchObject([{ name: 'Breadth', value: 35 }, { name: 'Size', value: 'NEW', structure: 'enumerated' }]);
+});
+
+it('enumerates rename tombstones from the overlay index when restored snapshot journal omits DELETE_PROPERTY (#13362 code review round 9 finding 4)', async () => {
+  const HASH = 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+  const single = fixture.replace("#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);\n", '').replace('(#4,#6)', '(#4)');
+  const { store, view, writeView } = await setup('', single);
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.setAttribute(4, 'Name', 'Mid');
+  view.renameProperty([1], path('A', 'Mid'), path('B', 'Size'));
+  view.setAttribute(4, 'Name', 'Final');
+  view.setProperty(1, 'A', 'Extra', 'kept');
+
+  const dto = JSON.parse(snapshotOverlay(view, { sourceContentHash: HASH })) as { journal: Array<{ type: string }> };
+  dto.journal = dto.journal.filter(row => row.type !== 'DELETE_PROPERTY');
+
+  const restored = new MutablePropertyView(null, 'wall');
+  restoreOverlay(restored, JSON.stringify(dto), { sourceContentHash: HASH });
+  restored.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, restored));
+
+  const out = writeView(restored);
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('kept'),$)");
+  expect.soft(out).not.toContain("'Final'");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')?.properties).toMatchObject([{ name: 'Extra', value: 'kept' }]);
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 35 }]);
 });

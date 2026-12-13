@@ -9,7 +9,7 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
-import { targetsSet } from './same-name-set-claims.js';
+import { setPropertyMutations, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
@@ -160,6 +160,11 @@ export class MutableOverlayState {
   /** Current quantity override, including skipHistory and Undo. */
   getQuantityMutation(entityId: number, qsetName: string, quantityName: string): Readonly<QuantityMutation> | undefined {
     return this.quantityMutations.get(quantityKey(entityId, qsetName, quantityName));
+  }
+
+  /** Current property overrides targeting `psetName` on `entityId`, from the overlay index. */
+  getPropertyMutationsForSet(entityId: number, psetName: string): Array<readonly [string, Readonly<PropertyMutation>]> {
+    return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations, this.propertyTargets);
   }
 
   protected markOverlayChanged(entityId?: number): void { this.mutationRevision++; overlayChanged(this, entityId); }
@@ -324,14 +329,10 @@ export class MutableOverlayState {
   }
 
   /** Whether a base property set is masked by a whole-set deletion. */
-  isPropertySetDeleted(entityId: number, psetName: string): boolean {
-    return this.deletedPsets.has(`${entityId}:${psetName}`);
-  }
+  isPropertySetDeleted(entityId: number, psetName: string): boolean { return this.deletedPsets.has(`${entityId}:${psetName}`); }
 
   /** Whether a base quantity set is masked by a whole-set deletion. */
-  isQuantitySetDeleted(entityId: number, qsetName: string): boolean {
-    return this.deletedQsets.has(`${entityId}:${qsetName}`);
-  }
+  isQuantitySetDeleted(entityId: number, qsetName: string): boolean { return this.deletedQsets.has(`${entityId}:${qsetName}`); }
 
   /** Borrowed only for synchronous comparison; never returned to callers. */
   protected overlayState() {

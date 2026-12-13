@@ -93,6 +93,8 @@ function throwUnsplitRefusal(stmt: StepEntityStatement): never {
   );
 }
 
+const hasCommentMarker = (raw: string): boolean => raw.includes('/*') || raw.includes('*/');
+
 /** Raw `#N` token scan for unsplit spans, ignoring quote/comment state so inverted parity cannot hide a reference. */
 function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
   for (const m of raw.matchAll(/#(\d+)/g)) {
@@ -121,6 +123,10 @@ export function stripScheduleEntities(stepContent: string): string {
   for (const stmt of stepDeclarations(stepContent)) {
     if (stmt.attrEnd < 0) {
       if (!stmt.resynced) continue;
+      if (hasCommentMarker(stepContent.slice(stmt.start, stmt.end))) {
+        unsplitSpans.push(stmt);
+        continue;
+      }
       const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
       if (split === undefined) {
         unsplitSpans.push(stmt);
@@ -232,7 +238,6 @@ function findSplitBeforeTrailingRecords(
     }
     const frame = stepRecordFrame(span.slice(0, semi + 1));
     if (frame === null) continue;
-    if (hasUnclosedBlockComment(span.slice(0, semi + 1))) continue;
     const offset = start + semi + 1;
     const trailing = collectCompleteDeclarations(span.slice(semi + 1), offset);
     if (trailing !== undefined) {

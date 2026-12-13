@@ -2198,3 +2198,46 @@ test('stripScheduleEntities refuses unsplit resynced spans of any head type that
   );
   assert.ok(cleanSplitTaskOut.includes("#2=ÄWALL(',',1);"), 'trailing #2=ÄWALL after clean split survives');
 });
+
+test('stripScheduleEntities refuses split resynced spans whose trailing records contain comment markers (#13370 code review round 10 finding 1)', () => {
+  const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+
+  const splitTrailingCommentTask =
+    "#40=IFCRELASSIGNSTOCONTROL('Owner's ctrl,',#10,$,$,(#11),$,#20);#6=IFCTASK(',',#10,'it's',/* x);#9999=IFCWALL(1) */$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  for (const [prefixLabel, prefix] of [
+    ['without other schedule', ''],
+    ['with framed task', `${framedTask}\n`],
+  ] as const) {
+    const src = SAMPLE_STEP.replace('#12=IFCWALL', `${prefix}${splitTrailingCommentTask}\n#12=IFCWALL`);
+    for (const [label, schedule] of [
+      ['cleared schedule', null],
+      ['edited generated schedule', makeGeneratedSchedule()],
+      ['edited parsed schedule', makeParsedTask5Schedule()],
+    ] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(src, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        unsplitRefusal('40', 'IFCRELASSIGNSTOCONTROL'),
+        `trailing task with comment marker (${prefixLabel}, ${label}) refuses on #40`,
+      );
+    }
+    assert.equal(
+      injectScheduleIntoStep(src, null, STUB_STORE, { scheduleIsEdited: false }),
+      src,
+      `unedited export (${prefixLabel}) leaves split trailing-comment source untouched`,
+    );
+  }
+
+  const splitTrailingCommentSeq =
+    "#40=IFCRELASSIGNSTOCONTROL('Owner's ctrl,',#10,$,$,(#11),$,#20);#6=IFCRELSEQUENCE(',',#10,'it's',/* x);#9999=IFCWALL(1) */$,$,#5,#11,$,.FINISH_START.,$);";
+  const seqSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${splitTrailingCommentSeq}\n#12=IFCWALL`);
+  for (const [label, schedule] of [
+    ['cleared schedule', null],
+    ['edited generated schedule', makeGeneratedSchedule()],
+  ] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(seqSrc, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('40', 'IFCRELASSIGNSTOCONTROL'),
+      `trailing relation with comment marker (${label}) refuses on #40`,
+    );
+  }
+});

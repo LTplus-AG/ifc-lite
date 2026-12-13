@@ -254,7 +254,6 @@
    680 scripts/lib/refwalk-classify.mjs
    515 scripts/lib/revert-oracle.mjs
    494 scripts/lib/rust-source-text-detect.mjs
-   927 scripts/lib/vitest-timeout-audit.mjs
    691 scripts/review/build-context-pack.mjs
    677 scripts/review/build-review-input.mjs
    531 scripts/review/run-reviewer.mjs

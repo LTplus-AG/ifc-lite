@@ -826,6 +826,25 @@ ${quantities('#70')}`);
         },
     );
 
+    // #13363 review 4904767794: an unreadable set id in onDemandQuantityMap could have held NetVolume.
+    it('#13363 reports an unreadable occurrence quantity set id as incomplete alongside GrossVolume', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('GrossVolume',$,$,8.,$);
+${quantities('#22')}`);
+        store.onDemandQuantityMap?.set(10, [20, 999]);
+        expect(extractMaterialVolumes(store, 10)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+        });
+        const view = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+        });
+        view.deleteEntity(999);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+        });
+    });
+
     it('V1 retains valid occurrence sets beside empty or malformed members', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Other',$,$,(#33));

@@ -206,7 +206,11 @@ export function readOccurrenceQuantities(
     const result: CollectedQuantitySet[] = [];
     for (const id of new Set(qsetIds)) {
         const record = readSet(id);
-        if (!record || (native && record.type.toUpperCase() !== 'IFCELEMENTQUANTITY')) continue;
+        if (!record) {
+            onMissingMember(id);
+            continue;
+        }
+        if (native && record.type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
         const name = record.attributes[2];
         const removed = typeof name === 'string' && deleted?.has(name);
         if (removed && !unitSources?.has(name)) continue;

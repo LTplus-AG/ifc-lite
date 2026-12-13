@@ -59,11 +59,17 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     // A prohibited part writes no data type, but the first still reads its values.
     const banned = imported({
       headers: ['Entity', 'Property', 'DataType', 'Value', 'Required'],
-      rows: [['IfcWall', 'Acme_X.P', 'IfcLabel', 'A', 'prohibited'], ['IfcWall', 'Acme_X.P', 'IfcText', 'B', 'prohibited']],
+      rows: [
+        ['IfcWall', 'Acme_X.P', 'IfcLabel', 'A', 'prohibited'], ['IfcWall', 'Acme_X.P', 'IfcText', 'B', 'prohibited'],
+        // Read as integers, `abc` leaves the part out, though IfcLabel would hold it.
+        ['IfcWall', 'Acme_X.Q', 'IfcInteger', '1', 'prohibited'], ['IfcWall', 'Acme_X.Q', 'IfcLabel', 'abc', 'prohibited'],
+      ],
     });
     expect(banned.notes.filter((n) => n.ref !== 'title')).toEqual([
       { ref: 'row 3', message: 'data type "IfcText" differs from "IfcLabel"; values are read as "IfcLabel"' },
       { ref: 'row 2', message: 'a prohibited property has no datatype; dropped' },
+      { ref: 'row 5', message: 'data type "IfcLabel" differs from "IfcInteger"; values are read as "IfcInteger"' },
+      { ref: 'row 4', message: 'left out: "abc" is not a number, as the data type needs' },
     ]);
     // A note about a data type or URI cites the row holding it.
     const typed = imported({

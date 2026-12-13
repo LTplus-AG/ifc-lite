@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { fixture, edit, restore, paths, key } from '../../apps/viewer/src/lib/product/pair.ts';
-import { initSync, evaluate } from '../../apps/viewer/src/product-engine/product_edit.js';
-import { parseIfcx, parseFederatedIfcx } from '../../packages/ifcx/dist/index.js';
 const dir = process.argv[2];
 mkdirSync(dir, { recursive: true });
+// Invalidate the previous run before linking any local module, including generated bindings.
+rmSync(dir + '/result.json', { force: true });
+const { fixture, edit, restore, paths, key } = await import('../../apps/viewer/src/lib/product/pair.ts');
+const { initSync, evaluate } = await import('../../apps/viewer/src/product-engine/product_edit.js');
+const { parseIfcx, parseFederatedIfcx } = await import('../../packages/ifcx/dist/index.js');
 const wasm = readFileSync('apps/viewer/src/product-engine/product_edit_bg.wasm');
 initSync({ module: wasm });
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');

@@ -78,7 +78,7 @@ function convexHull(points: readonly Vec2[]): Vec2[] {
  * The plan outline of a faceted body: the boundary of its up-facing faces,
  * chained into loops, the largest kept. Faces are 3D polygons in one frame.
  */
-export function facetedFootprint(faces: readonly (readonly Vec3[])[]): Vec2[] | null {
+function facetedFootprint(faces: readonly (readonly Vec3[])[]): Vec2[] | null {
   const key = (p: Vec3) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
   const at = new Map<string, Vec2>();
   const uses = new Map<string, number>();
@@ -183,7 +183,7 @@ function open(ring: Vec2[]): Vec2[] {
  * The plan footprint RING of a product's body (rep frame, native units): the
  * largest ring over its body items. Null when no item gives one.
  */
-export function bodyFootprintRing(
+function bodyFootprintRing(
   store: IfcDataStore,
   extractor: EntityExtractor,
   overlay: OverlayWallReader | undefined,

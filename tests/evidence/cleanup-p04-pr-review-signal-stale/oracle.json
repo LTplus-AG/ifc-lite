@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A dismissed review is not a verdict on its commit, or a dismissed old review is reported as the reviewer's standing verdict.",
+  "key": "scripts/lib/pr-review-signal-stale.mjs",
+  "mutation": "tests/evidence/cleanup-p04-pr-review-signal-stale/dismissed-review.oracle.patch",
+  "test": "scripts/lib/pr-review-signal.test.mjs"
+}

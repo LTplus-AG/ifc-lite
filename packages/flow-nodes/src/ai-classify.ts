@@ -44,7 +44,7 @@ function categoriesOf(value: unknown): Category[] {
 }
 
 /** Read one batch reply into per-row results; anything not provable stays `unknown`. */
-export function readClassifications(
+function readClassifications(
   value: Record<string, unknown>, batchKeys: ReadonlySet<string>, labels: ReadonlySet<string>, columns: ReadonlySet<string>,
 ): Map<string, { label: string | null; evidence: string[] }> {
   const out = new Map<string, { label: string | null; evidence: string[] }>();

@@ -27,7 +27,7 @@ import type {
 import type { FacetFieldName } from '../document/fields.js';
 import type { CustomPsetDecl, FacetNodes, Section, SpecNodes, UserDefinedTypeDecl } from '../document/types.js';
 import type { Uuid } from '../uuid.js';
-import type { MetaSuppressOp, MetaUnsuppressOp, MetaCommentAddOp, MetaCommentReplyOp, MetaCommentRemoveReplyOp, MetaCommentResolveOp, MetaCommentRemoveThreadOp, MetaCommentRestoreThreadOp, MetaTestAddOp, MetaTestRemoveOp, MetaTestRestoreOp, MetaTestSetExpectationOp } from './sidecar-ops.js';
+import type { MetaSuppressOp, MetaUnsuppressOp, MetaProvenanceAddOp, MetaProvenanceRemoveOp, MetaCommentAddOp, MetaCommentReplyOp, MetaCommentRemoveReplyOp, MetaCommentResolveOp, MetaCommentRemoveThreadOp, MetaCommentRestoreThreadOp, MetaTestAddOp, MetaTestRemoveOp, MetaTestRestoreOp, MetaTestSetExpectationOp } from './sidecar-ops.js';
 
 export type * from './sidecar-ops.js';
 
@@ -93,7 +93,8 @@ export type FacetDraft =
   | { type: 'property'; propertySet: ValueInput; baseName: ValueInput; dataType?: ValueInput; value?: ValueInput; uri?: string }
   | { type: 'classification'; system?: ValueInput; value?: ValueInput; uri?: string }
   | { type: 'material'; value?: ValueInput; uri?: string }
-  | { type: 'partOf'; relation: PartOfRelation; entity?: { name: ValueInput; predefinedType?: ValueInput } };
+  /** No `relation`: any part-of relation counts (IDS 1.0, #7401). */
+  | { type: 'partOf'; relation?: PartOfRelation; entity?: { name: ValueInput; predefinedType?: ValueInput } };
 
 export type ConstraintIds = Partial<Record<FacetFieldName, Uuid>>;
 
@@ -153,6 +154,8 @@ export interface FacetPatch {
   instructions?: string | null;
   relation?: PartOfRelation;
   rawRelation?: string | null;
+  /** Any part-of relation counts. Setting `relation` clears it unless this says otherwise. */
+  anyRelation?: boolean;
   /** `@uri` of a property, classification or material requirement. */
   uri?: string | null;
 }
@@ -382,7 +385,9 @@ export type PrimitiveOp =
   | MetaTestRestoreOp
   | MetaTestSetExpectationOp
   | MetaSuppressOp
-  | MetaUnsuppressOp;
+  | MetaUnsuppressOp
+  | MetaProvenanceAddOp
+  | MetaProvenanceRemoveOp;
 
 export type CompoundOp = BulkRenamePropertyOp | BulkRetargetEntityOp | BulkApplyTemplateOp | BulkFromBsddClassOp;
 

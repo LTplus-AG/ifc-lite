@@ -110,7 +110,7 @@ export function snapRequestBox(bbox: MapBBox, cellSize: number): { bbox: MapBBox
 }
 
 /** The GetMap URL for a snapped box. WMS 1.3.0 with EPSG:2056 takes the box as easting, northing. */
-export function bafuGetMapUrl(bbox: MapBBox, width: number, height: number, baseUrl = BAFU_WMS_URL): string {
+function bafuGetMapUrl(bbox: MapBBox, width: number, height: number, baseUrl = BAFU_WMS_URL): string {
   const fmt = (v: number) => String(Math.round(v * 1000) / 1000);
   const params = [
     ['SERVICE', 'WMS'],

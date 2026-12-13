@@ -1,0 +1,11 @@
+--- a/packages/viewer/src/server-api.ts
++++ b/packages/viewer/src/server-api.ts
+@@ -70,7 +70,7 @@
+     try {
+       const body = await readBody(req);
+       const command = JSON.parse(body);
+-      if (!command.action) {
++      if (!command.action || !VALID_ACTIONS.has(command.action)) {
+         res.writeHead(400, { 'Content-Type': MIME_JSON });
+         res.end(JSON.stringify({
+           ok: false,

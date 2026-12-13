@@ -24,7 +24,7 @@ import { AREA_OF_USE_MARGIN_DEGREES, insideAreaOfUse } from '../area.js';
 import type { GeorefFinding, SkippedCheck, SuggestedFix } from '../types.js';
 
 /** |OrthogonalHeight| above 10 km is above every mountain and below no realistic structure; 1000× smaller usually fits. */
-export const MAX_PLAUSIBLE_HEIGHT_METRES = 10_000;
+const MAX_PLAUSIBLE_HEIGHT_METRES = 10_000;
 
 function doubleFinding(ctx: DiagnosisContext, match: DoubleMatch): GeorefFinding {
   const op = ctx.operation as NonNullable<DiagnosisContext['operation']>;

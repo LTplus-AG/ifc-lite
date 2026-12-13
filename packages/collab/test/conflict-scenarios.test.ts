@@ -26,7 +26,7 @@ import {
   setQuantityValue,
 } from '../src/doc/entity.js';
 import { createGeometry, setGeometryBlobHash, setGeometryParam } from '../src/doc/geometry.js';
-import { addTarget, createRelationship, removeTarget } from '../src/doc/relationship.js';
+import { addTarget, createRelationship } from '../src/doc/relationship.js';
 import { createConflictDetector, type ConflictEvent } from '../src/conflicts/detector.js';
 
 interface PeerHarness {

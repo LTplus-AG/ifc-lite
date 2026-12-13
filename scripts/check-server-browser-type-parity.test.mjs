@@ -68,7 +68,7 @@ const FILES = {
   RUST_QTY: 'rust/processing/src/data_model/quantity.rs',
   TS_QTY_COLLECT: 'packages/parser/src/quantity-collect.ts',
   RUST_MATERIALS: 'rust/processing/src/data_model/materials.rs',
-  TS_MATERIALS: 'packages/parser/src/material-resolver.ts',
+  TS_MATERIALS: 'packages/parser/src/material-definitions.ts',
 };
 
 const real = {};
@@ -468,7 +468,7 @@ test('vacuity guard: two empty sets are not parity even when both sides are star
   const { status, out } = runOn({ RUST_MATERIALS: '// nothing\n', TS_MATERIALS: '// nothing\n' });
   assert.equal(status, 1, out);
   assert.match(out, /no types extracted from rust\/processing\/src\/data_model\/materials\.rs/);
-  assert.match(out, /no types extracted from packages\/parser\/src\/material-resolver\.ts/);
+  assert.match(out, /no types extracted from packages\/parser\/src\/material-definitions\.ts/);
 });
 
 // -- allowlist self-validation -----------------------------------------

@@ -55,7 +55,7 @@ export function suggestStorey(
  * in the same building (`parentId`; every storey when omitted): each
  * building keeps its own naming sequence.
  */
-export function suggestName(
+function suggestName(
   inventory: StoreyInventory, referenceName: string, side: 'above' | 'below', fallbackName: (index: number) => string,
   parentId?: number | null,
 ): string {

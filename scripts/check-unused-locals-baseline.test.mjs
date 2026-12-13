@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { writeTestProgram, GENERATED_CONFIG } from './typecheck-tests.mjs';
+import { writeTestProgram, GENERATED_CONFIG } from './lib/typecheck-test-program.mjs';
 import { classifyTscOutput } from './lib/unused-locals-classify.mjs';
 import { assertCompleteTscRun, tscRunDetails, runUnusedLocals } from './lib/unused-locals-run.mjs';
 import { isCI } from './lib/host-preconditions.mjs';
@@ -28,7 +28,9 @@ test('viewer-embed unused-locals baseline matches the measured count (#6093)', (
     t.skip('workspace packages are not built here (TS2307 on an @ifc-lite/* import); run `pnpm build`. CI never skips this test.');
     return;
   }
-  const measured = classifyTscOutput(output);
+  // A clean exit is a complete count of zero. Only a non-zero exit carries
+  // diagnostics to classify; the baseline reaching zero must not fail this test.
+  const measured = run.status === 0 ? { kind: 'violations', count: 0 } : classifyTscOutput(output);
   assert.equal(measured.kind, 'violations', `the count must come from complete unused-local diagnostics\n${tscRunDetails(run)}`);
   const baseline = JSON.parse(readFileSync(join(root, 'scripts/unused-locals-baseline.json'), 'utf8'));
   assert.equal(measured.count, baseline['apps/viewer-embed']);

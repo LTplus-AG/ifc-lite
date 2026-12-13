@@ -58,12 +58,14 @@ mod retained_browser;
 #[cfg(any(feature = "tools", not(feature = "core")))] mod space_plate_input;
 #[cfg(any(feature = "core", not(feature = "extras")))] pub(crate) mod styling;
 #[cfg(any(feature = "core", not(feature = "extras")))] mod symbolic;
+mod unbounded_mesh;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod unbounded_mesh_pack;
+#[cfg(any(feature = "core", not(feature = "extras")))] mod unbounded_mesh_wire;
 mod unbounded_scan;
 #[cfg(any(feature = "tools", not(feature = "core")))] mod zone_split;
 
 #[cfg(any(feature = "core", not(feature = "extras")))]
 use csg_diagnostics::{drain_and_log_csg_diagnostics, warn_refused_products};
-
 use wasm_bindgen::prelude::*;
 
 /// `TessellationQuality::Medium` as the atomic discriminant stored on

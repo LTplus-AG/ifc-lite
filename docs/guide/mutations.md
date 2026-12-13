@@ -689,6 +689,10 @@ The SDK and sandbox expose `bim.store.joinWalls(modelId, aExpressId, bExpressId,
 
 `recordCompoundMutation(view, draft => ...)` and `undoRecordedMutationOperations(view, count, revertRaw)` from `@ifc-lite/mutations` provide this shared compound history. Write through the supplied draft; the undo dispatcher handles unrecorded journal entries through `revertRaw`. Each compound is one operation, and a failed inverse publishes no partial undo. Retained inverses contain changed overlay entries and removed journal records, without a copy of each unchanged graph or journal prefix. Both callbacks must be synchronous. The journal and earlier overlay graph are restored together; allocated express IDs remain monotonic.
 
+#### Connecting two elements
+
+`addRelConnectsElementsToStore(editor, dataStore, anchor, { RelatingElement, RelatedElement, Name?, Description? })` writes an `IfcRelConnectsElements` between two live `IfcElement`s and returns its express id. It refuses when any live `IfcRelConnectsElements` or subtype already links the pair in either direction, including one authored earlier in the session. `dataStore` must be the editor's own store. It rejects an anchor naming another schema or an owner history that is not a live `IfcOwnerHistory`. IFC2X3 requires the owner history; IFC4 and IFC4X3 limit `Name` to 255 characters.
+
 #### Type objects and materials
 
 `addElementTypeToStore` writes any `IfcElementType` subtype (`IfcWallType`, `IfcSlabType`, `IfcDoorType`, `IfcWindowType`, ...). Its attribute layout comes from the model's schema: IFC2X3 has no `IfcDoorType`, and IFC4 adds `OperationType`, so the same call writes a valid record in each schema or refuses the class by name. Enumeration values are checked against the schema. `assignTypeInStore` links occurrences through `IfcRelDefinesByType`. It extends the type's existing relationship, and it moves an occurrence off any other type, because an occurrence has one type.

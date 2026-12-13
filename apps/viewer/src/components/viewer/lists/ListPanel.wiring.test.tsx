@@ -23,9 +23,9 @@ import '@/test/setup-dom.js';
 
 import { afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { StringTable, EntityTableBuilder } from '@ifc-lite/data';
-import type { IfcDataStore } from '@ifc-lite/parser';
-import { render, renderCommits, cleanup, click, advance } from '@/test/render.js';
+import { StringTable, EntityTableBuilder, IfcTypeEnum } from '@ifc-lite/data';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { render, renderCommits, cleanup, click, type, advance, waitFor } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import type { ListDefinition } from '@/lib/lists';
 import { PanelHostHeaderContext } from '@/components/ui/panel-host-header';
@@ -102,14 +102,14 @@ function definitionWithNoMatch(): ListDefinition {
   } as unknown as ListDefinition;
 }
 
-function seedStore(definitions: ListDefinition[]) {
+function seedStore(definitions: ListDefinition[], store = buildStore()) {
   useViewerStore.setState({
     models: new Map([[MODEL_ID, {
       id: MODEL_ID,
       name: MODEL_ID,
       visible: true,
       idOffset: 0,
-      ifcDataStore: buildStore(),
+      ifcDataStore: store,
     } as never]]),
     activeModelId: MODEL_ID,
     listDefinitions: definitions,
@@ -135,6 +135,289 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
   afterEach(() => {
     cleanup();
     useViewerStore.setState(initialState, true);
+  });
+
+  it('saves an ordered material layer list from the builder', () => {
+    const definition = definitionWithNoMatch();
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const button = (text: string) => [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+    const toggle = button('One row per material layer');
+    assert.ok(toggle);
+    click(toggle);
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+    const save = button('Save');
+    assert.ok(save);
+    click(save);
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.equal(saved.materialLayers, true);
+    assert.deepEqual(saved.columns.map(col => col.propertyName), ['NeverThere', 'Material', 'LayerIndex', 'LayerName', 'LayerThickness']);
+  });
+
+  it('switches to material components, retains the saved mode and exposes profiles and fractions', () => {
+    const definition = definitionWithNoMatch();
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const press = (text: string) => {
+      const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+      assert.ok(button, text);
+      click(button);
+    };
+    press('One row per material layer');
+    press('One row per material component');
+    press('Save');
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.equal(saved.materialLayers, 'components');
+    const fields = saved.columns.map(col => col.propertyName);
+    assert.equal(new Set(fields).size, fields.length);
+    for (const key of ['MaterialKind', 'Material', 'LayerThickness', 'Fraction', 'ProfileType', 'ProfileName', 'ProfilePosition']) {
+      assert.ok(fields.includes(key), key);
+    }
+  });
+
+  it('retains component totals when the builder saves an existing list', () => {
+    const definition: ListDefinition = {
+      ...definitionWithNoMatch(), materialLayers: 'components',
+      columns: ['LayerIndex', 'Fraction', 'LayerThickness'].map(propertyName => ({
+        id: propertyName, source: 'material', propertyName,
+      })),
+      grouping: { columnId: '', sumColumnIds: ['LayerIndex', 'Fraction', 'LayerThickness'] },
+    };
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const name = container.querySelector<HTMLInputElement>('input[value="Empty List"]');
+    assert.ok(name);
+    type(name, 'Renamed components');
+    const save = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Save');
+    assert.ok(save);
+    click(save);
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.equal(saved.name, 'Renamed components');
+    assert.deepEqual(saved.grouping?.sumColumnIds, ['LayerIndex', 'Fraction', 'LayerThickness']);
+  });
+
+  for (const [id, mode, label, field] of [
+    ['layer-thickness', 'layer', 'Thickness', 'LayerThickness'],
+    ['component-fraction', 'component', 'Fraction', 'Fraction'],
+  ] as const) {
+    it(`keeps the imported quantity, grouping and sum when toggling ${label} over an occupied ID`, () => {
+      const imported = {
+        id, source: 'quantity' as const, psetName: 'Qto_WallBaseQuantities', propertyName: 'NetVolume', label: 'Imported volume',
+      };
+      const definition: ListDefinition = {
+        ...definitionWithNoMatch(), columns: [{ ...imported }],
+        grouping: { columnId: id, columnIds: [id], sumColumnIds: [id] },
+      };
+      seedStore([definition]);
+      useViewerStore.setState({ pendingListDraft: definition });
+      const container = render(<ListPanel />);
+      const button = (text: string) => {
+        const match = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+        assert.ok(match, text);
+        return match;
+      };
+      click(button(`One row per material ${mode}`));
+      // Enabling the mode adds the field. Remove it, add it again, then leave it off.
+      for (const selected of [true, false, true]) {
+        const chip = button(label);
+        assert.equal(chip.getAttribute('aria-pressed'), String(selected));
+        click(chip);
+      }
+      assert.equal(button(label).getAttribute('aria-pressed'), 'false');
+      click(button('Save'));
+      const saved = useViewerStore.getState().listDefinitions[0];
+      assert.equal(saved.materialLayers, mode === 'layer' ? true : 'components');
+      assert.deepEqual(saved.columns.filter(column => column.id === id), [imported]);
+      assert.ok(!saved.columns.some(column => column.source === 'material' && column.propertyName === field));
+      assert.deepEqual(saved.grouping, { columnId: id, columnIds: [id], sumColumnIds: [id] });
+    });
+  }
+
+  it('toggles an imported thickness by field and clears its original sum without duplicating it', () => {
+    const definition: ListDefinition = {
+      ...definitionWithNoMatch(), materialLayers: true,
+      columns: [
+        { id: 'parent', source: 'attribute', propertyName: 'Name' },
+        { id: 'imported', source: 'material', propertyName: 'LayerThickness', label: 'Depth' },
+      ],
+      grouping: { columnId: 'parent', columnIds: ['parent', 'imported'], sumColumnIds: ['imported'] },
+    };
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const buttons = () => [...container.querySelectorAll('button')];
+    const chip = buttons().find(b => b.textContent?.trim() === 'Thickness' && b.hasAttribute('aria-pressed'));
+    assert.ok(chip);
+    assert.equal(chip.getAttribute('aria-pressed'), 'true');
+    click(chip);
+    const save = buttons().find(b => b.textContent?.trim() === 'Save');
+    assert.ok(save);
+    click(save);
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.deepEqual(saved.columns.map(col => col.id), ['parent']);
+    assert.deepEqual(saved.grouping, { columnId: 'parent', columnIds: ['parent'], sumColumnIds: [] });
+  });
+
+  it('keeps an ordinary material Name column and its grouping across layer rows on and off (#13351)', () => {
+    const name = { id: 'mat-name', source: 'material' as const, propertyName: 'Name', label: 'Material name' };
+    const definition: ListDefinition = {
+      ...definitionWithNoMatch(), columns: [{ ...name }],
+      grouping: { columnId: name.id, columnIds: [name.id], sumColumnIds: [] },
+    };
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const button = (text: string) => {
+      const match = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+      assert.ok(match, text);
+      return match;
+    };
+    click(button('One row per material layer'));
+    click(button('One row per material layer'));
+    click(button('Save'));
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.ok(!saved.materialLayers);
+    assert.deepEqual(saved.columns.filter(column => column.id === name.id), [name]);
+    assert.deepEqual(saved.grouping, { columnId: name.id, columnIds: [name.id], sumColumnIds: [] });
+  });
+
+  it('counts layer rows as layers, not matched entities, for one wall with two layers (#13351)', async () => {
+    const file = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,$);
+#10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
+#11=IFCMATERIAL('Board',$,$);
+#12=IFCMATERIALLAYER(#11,0.025,$,'Face',$,$,$);
+#13=IFCMATERIALLAYER(#11,0.1,$,'Core',$,$,$);
+#14=IFCMATERIALLAYERSET((#12,#13),'Stack',$);
+#15=IFCRELASSOCIATESMATERIAL('0Mat000000000000000015',$,$,$,(#10),#14);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer);
+    seedStore([{
+      ...definitionWithNoMatch(), id: 'Layers', name: 'Layers', entityTypes: [IfcTypeEnum.IfcWall], materialLayers: true,
+      columns: [{ id: 'wall', source: 'attribute', propertyName: 'Name' }, { id: 't', source: 'material', propertyName: 'LayerThickness' }],
+    }], store);
+    const container = render(<ListPanel />);
+    const run = container.querySelector('button[aria-label="Run list Layers"]');
+    assert.ok(run);
+    click(run);
+    await waitFor(() => Boolean(useViewerStore.getState().listResult), 'layer results');
+    const text = container.textContent ?? '';
+    assert.match(text, /Layers · 2/);
+    assert.doesNotMatch(text, /matched entit/);
+    assert.match(text, /\d+ms/);
+  });
+
+  it('numbers workbook sheets in selection order and closes without changing the active list', () => {
+    seedStore(['Walls', 'Slabs'].map(name => ({ ...definitionWithNoMatch(), name, id: name })));
+    const container = render(<ListPanel />);
+    const press = (text: string) => {
+      const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+      assert.ok(button, text);
+      click(button);
+    };
+    press('Export workbook');
+    press('–Slabs');
+    press('–Walls');
+    assert.ok(container.textContent?.includes('2Walls'));
+    press('1Slabs');
+    assert.ok(container.textContent?.includes('1Walls'));
+    assert.ok(container.textContent?.includes('Download XLSX (1)'));
+    press('Cancel');
+    assert.equal(useViewerStore.getState().activeListId, null);
+    assert.ok(container.textContent?.includes('Export workbook'));
+  });
+
+  it('reruns saved lists into one workbook in click order without replacing the open result (#13351)', async (test) => {
+    const blobs: Blob[] = [];
+    const filenames: string[] = [];
+    test.mock.method(URL, 'createObjectURL', (blob: Blob) => { blobs.push(blob); return 'blob:http://localhost/1'; });
+    test.mock.method(HTMLAnchorElement.prototype, 'click', function (this: HTMLAnchorElement) { filenames.push(this.download); });
+    seedStore(['Walls', 'Names'].map(name => ({
+      ...definitionWithNoMatch(), name, id: name,
+      columns: [{ id: 'col', source: 'attribute', propertyName: name === 'Walls' ? 'Name' : 'GlobalId' }],
+    })));
+    const prior = {
+      columns: definitionWithNoMatch().columns,
+      rows: [{ modelId: MODEL_ID, entityId: 42, values: ['existing result'] }],
+      totalCount: 1, executionTime: 12,
+    };
+    useViewerStore.setState({ listResult: prior });
+    const container = render(<ListPanel />);
+    for (const text of ['Export workbook', '–Names', '–Walls', 'Download XLSX (2)']) {
+      const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+      assert.ok(button, text);
+      click(button);
+    }
+    await waitFor(() => filenames.length > 0, 'workbook download');
+    assert.deepEqual(filenames, ['IFClite Lists.xlsx']);
+    const ExcelJS = (await import('exceljs')).default;
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await blobs[0].arrayBuffer());
+    assert.deepEqual(workbook.worksheets.map(ws => ws.name), ['Names', 'Walls']);
+    assert.equal(workbook.worksheets[0].getCell('A5').value, '1abcdefghijklmnopqrstu');
+    assert.equal(workbook.worksheets[1].getCell('A5').value, 'Wall A');
+    assert.equal(useViewerStore.getState().listResult, prior);
+    assert.equal(prior.rows[0].values[0], 'existing result');
+  });
+
+  it('keeps readable layers and warns on incomplete workbook schedules grouped without Kind', async test => {
+    const file = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,$);
+#10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
+#11=IFCMATERIAL('Board',$,$);
+#12=IFCMATERIALLAYER(#11,0.025,$,'Face',$,$,$);
+#13=IFCMATERIALLAYERSET((#999,#12),'Stack',$);
+#14=IFCRELASSOCIATESMATERIAL('0Mat000000000000000014',$,$,$,(#10),#13);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer);
+    const blobs: Blob[] = [];
+    test.mock.method(URL, 'createObjectURL', (blob: Blob) => { blobs.push(blob); return 'blob:http://localhost/1'; });
+    test.mock.method(HTMLAnchorElement.prototype, 'click', () => {});
+    const lists: ListDefinition[] = ['Layers', 'Components'].map(name => ({
+      ...definitionWithNoMatch(), id: name, name, entityTypes: [IfcTypeEnum.IfcWall], materialLayers: name === 'Layers' ? true : 'components',
+      columns: [
+        { id: 'wall', source: 'attribute', propertyName: 'Name' },
+        { id: 't', source: 'material', propertyName: 'LayerThickness' },
+      ],
+      grouping: { view: 'schedule', columnId: 'wall', sumColumnIds: ['t'] },
+    }));
+    lists.push({
+      ...lists[0], id: 'Positions', name: 'Positions',
+      columns: [{ id: 'i', source: 'material', propertyName: 'LayerIndex', label: 'Layer #' }, ...lists[0].columns],
+      grouping: { view: 'schedule', columnId: 'i', sumColumnIds: ['t'] },
+    });
+    seedStore(lists, store);
+    const container = render(<ListPanel />);
+    for (const label of ['Export workbook', '–Layers', '–Components', '–Positions', 'Download XLSX (3)']) {
+      const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
+      assert.ok(button, label);
+      click(button);
+    }
+    await waitFor(() => blobs.length > 0, 'incomplete workbook');
+    const ExcelJS = (await import('exceljs')).default;
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await blobs[0].arrayBuffer());
+    assert.deepEqual(book.worksheets.map(sheet => sheet.name), ['Layers', 'Components', 'Positions']);
+    for (const sheet of book.worksheets) {
+      assert.equal(sheet.getCell('A5').value, sheet.name === 'Positions' ? 2 : 'Panel');
+      assert.equal(sheet.getCell('B5').value, sheet.name === 'Components' ? 2 : 1);
+      assert.equal(sheet.getCell('C5').value, 0.025);
+      assert.match(String(sheet.getCell('A2').value), /Some material assignments could not be read/);
+    }
+    const run = container.querySelector('button[aria-label="Run list Layers"]');
+    assert.ok(run);
+    click(run);
+    await waitFor(() => Boolean(useViewerStore.getState().listResult), 'layer results');
+    assert.match(container.textContent ?? '', /Some material assignments could not be read/);
   });
 
   it('#12041 shows the saved list editor title inside a host that labels the Lists tab', () => {

@@ -14,7 +14,8 @@ const object = (properties: Record<string, JsonSchema>, required: string[] = [])
   type: 'object', properties, required,
 });
 
-const provenance: JsonSchema = { oneOf: [
+/** A `Provenance` entry; the op schema checks `meta.provenance.add` against it too. */
+export const PROVENANCE_SCHEMA: JsonSchema = { oneOf: [
   object({ by: { const: 'user' }, userId: str, at: str, opId: uuid }, ['by', 'at', 'opId']),
   object({ by: { const: 'ai' }, runId: uuid, model: str, at: str, opId: uuid }, ['by', 'runId', 'model', 'at', 'opId']),
   object({
@@ -33,7 +34,7 @@ const thread = object({ id: uuid, resolved: { type: 'boolean' }, comments: arr(c
 const suppression = object({ rule: str, reason: str, by: str, at: str }, ['rule', 'reason', 'at']);
 
 const meta = object({
-  provenance: record(arr(provenance)), sources: record(arr(source)), comments: record(arr(thread)),
+  provenance: record(arr(PROVENANCE_SCHEMA)), sources: record(arr(source)), comments: record(arr(thread)),
   suppressions: record(arr(suppression)),
   // Later pitches own these payloads; only their collection shape belongs here.
   tests: record({}), mappings: arr({}), unresolved: arr({}),

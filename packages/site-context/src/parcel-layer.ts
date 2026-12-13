@@ -9,6 +9,7 @@
  */
 
 import type { Attribution, OerebExtractRef, SwissParcel } from '@ifc-lite/geodata-ch';
+import { errorMessage, isAbort, termsIssues } from './layer-issues.js';
 import { buildParcelRibbon, parcelCentre } from './parcel-mesh.js';
 import type { TerrainGrid } from './terrain-mesh.js';
 import type { MapPoint, SiteContextFeature, SiteContextGeodata, SiteContextIssue, SiteContextLayer } from './types.js';
@@ -22,14 +23,6 @@ export interface ParcelLayerInput {
   h0: number;
   signal?: AbortSignal;
   onOereb?: () => void;
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function isAbort(err: unknown, signal?: AbortSignal): boolean {
-  return signal?.aborted === true || (err instanceof Error && err.name === 'AbortError');
 }
 
 /** Ring centroid by area; the vertex mean for a degenerate ring. */
@@ -109,7 +102,7 @@ export async function parcelLayer(input: ParcelLayerInput): Promise<SiteContextL
       kind: 'parcel',
       features: [],
       attribution,
-      issues: [{ code: 'parcel-lookup-failed', severity: 'error', message: `parcel lookup failed: ${message(err)}` }],
+      issues: [{ code: 'parcel-lookup-failed', severity: 'error', message: `parcel lookup failed: ${errorMessage(err)}` }],
       complete: false,
     };
   }
@@ -140,7 +133,7 @@ export async function parcelLayer(input: ParcelLayerInput): Promise<SiteContextL
       else issues.push({ code: 'oereb-not-found', severity: 'info', message: `no ÖREB extract service is known for ${parcel.egrid}` });
     } catch (err) {
       if (isAbort(err, signal)) throw err;
-      issues.push({ code: 'oereb-lookup-failed', severity: 'warning', message: `ÖREB lookup for ${parcel.egrid} failed: ${message(err)}` });
+      issues.push({ code: 'oereb-lookup-failed', severity: 'warning', message: `ÖREB lookup for ${parcel.egrid} failed: ${errorMessage(err)}` });
       complete = false;
     }
     const { feature, ribbon } = parcelFeature(parcel, oereb, lookup, input);
@@ -155,14 +148,6 @@ export async function parcelLayer(input: ParcelLayerInput): Promise<SiteContextL
     }
     features.push(feature);
   }
-  for (const a of attribution) {
-    if (a.termsVerifiedOn === null) {
-      issues.push({
-        code: 'terms-unverified',
-        severity: 'warning',
-        message: `terms of use for "${a.text}" (${a.datasetId}) are not verified: ${a.restrictions.join('; ')}`,
-      });
-    }
-  }
+  issues.push(...termsIssues(attribution));
   return { kind: 'parcel', features, attribution, issues, complete };
 }

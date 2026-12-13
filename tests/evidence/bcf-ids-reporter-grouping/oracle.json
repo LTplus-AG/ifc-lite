@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Invert includePassingEntities guard in buildTopicsPerEntity so passing entities are exported by default and fail ids-reporter.test.ts (#13375).",
+  "key": "packages/bcf/src/ids-reporter-grouping.ts",
+  "mutation": "tests/evidence/bcf-ids-reporter-grouping/invert-passing-guard.oracle.patch",
+  "test": "packages/bcf/src/ids-reporter.test.ts"
+}

@@ -1,0 +1,15 @@
+diff --git a/rust/landxml/src/terrain_constraints.rs b/rust/landxml/src/terrain_constraints.rs
+index 0000000..1111111 100644
+--- a/rust/landxml/src/terrain_constraints.rs
++++ b/rust/landxml/src/terrain_constraints.rs
+@@ -83,8 +83,8 @@ pub(super) fn collect_constraints(
+             Err(value) => return Ok(Err(value)),
+         };
+         match line.kind.as_deref().map(str::to_ascii_lowercase).as_deref() {
+-            Some("outer") => holes.push(ring.clone()),
+-            Some("hole") | Some("inner") => outer.push(ring.clone()),
++            Some("outer") => outer.push(ring.clone()),
++            Some("hole") | Some("inner") => holes.push(ring.clone()),
+             _ => {
+                 return Ok(Err(diagnostic(
+                     TerrainCode::UnsupportedBoundarySemantics,

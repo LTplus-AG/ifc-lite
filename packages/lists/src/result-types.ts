@@ -6,9 +6,11 @@
 import type { ColumnDefinition } from './types.js';
 
 export interface ListResult {
+  /** A material assignment was only partially readable, even if no member survived. */
+  incompleteMaterials?: boolean;
   columns: ColumnDefinition[];
   rows: ListRow[];
-  /** Total matched entities before pagination */
+  /** Total result rows before pagination (one per layer in material layer mode) */
   totalCount: number;
   /** Execution time in ms */
   executionTime: number;
@@ -66,6 +68,8 @@ export interface ListScheduleRow {
 }
 
 export interface ListRow {
+  /** One-based assignment and member positions within the source element. Selection still uses modelId and entityId. */
+  layer?: { set: number; index: number };
   /** Entity reference for 3D selection */
   entityId: number;
   modelId: string;

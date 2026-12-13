@@ -61,7 +61,7 @@ export const REQUIRES_ROUTING_MARKER = new Set([
   'apps/viewer/src/components/viewer/properties/SiteContextCard.tsx',
   'apps/viewer/src/components/viewer/PropertiesPanel.tsx',
   'apps/viewer/src/components/viewer/SearchModal.filter.tsx',
-  'apps/viewer-embed/src/bridge/handler.ts',
+  'apps/viewer-embed/src/bridge/commands.ts',
   // A SEVENTH channel found by widening CALL_PATTERN to setIsolatedEntities
   // (a real bug, not hypothetical): `?isolate=` named a geometry-less
   // assembly and blanked the viewport, because this hook calls the

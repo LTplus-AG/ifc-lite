@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "collectFiles must record every nested tsconfig*.json it walks past, or aliases declared outside the repo-root tsconfig drop out of the alias table.",
+  "key": "scripts/lib/loader-hook-tree.mjs",
+  "mutation": "tests/evidence/cleanup-p04-loader-hook-tree/nested-tsconfig.oracle.patch",
+  "test": "scripts/check-loader-hook-specifier-match.test.mjs"
+}

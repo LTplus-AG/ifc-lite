@@ -367,6 +367,33 @@ TYPE More = SELECT BASED_ON Sel WITH (B); END_TYPE; END_SCHEMA;`);
     expect(coverage.unsupported.map(u => u.label)).toEqual(['T upper bound']);
   });
 
+  it('omits a FUNCTION no rule reaches, with the enum literals only it uses', () => {
+    const unused = 'FUNCTION Unused (X : MiniEnum) : BOOLEAN; RETURN (X = A); END_FUNCTION;';
+    const { files, coverage } = generateValidators(mini('W : EXISTS(Name)', unused));
+    expect(coverage.counts.function).toEqual({ total: 1, compiled: 1 });
+    expect(coverage.unsupported).toEqual([]);
+    expect(files['rules.ts']).not.toContain('fn_Unused');
+    expect(files['rules.ts']).not.toMatch(/\bE_A\b/);
+  });
+
+  it('does not keep a pruned declaration alive through a rule label, source text or attribute string', () => {
+    const unused = 'FUNCTION Unused (X : MiniEnum) : BOOLEAN; RETURN (X = A); END_FUNCTION;';
+    const { files, coverage } = generateValidators(mini("E_A : EXISTS(Name) AND Name <> 'fn_Unused('", unused));
+    expect(coverage.unsupported).toEqual([]);
+    expect(files['rules.ts']).toContain('"E_A"');
+    expect(files['rules.ts']).not.toContain('function fn_Unused');
+    expect(files['rules.ts']).not.toMatch(/const E_A = /);
+  });
+
+  it('keeps a FUNCTION a rule reaches only through another FUNCTION, with its enum literals', () => {
+    const chain = 'FUNCTION Inner (X : MiniEnum) : BOOLEAN; RETURN (X = A); END_FUNCTION;'
+      + 'FUNCTION Outer (X : MiniEnum) : BOOLEAN; RETURN (Inner(X)); END_FUNCTION;';
+    const { files } = generateValidators(mini('W : Outer(Kind)', chain));
+    expect(files['rules.ts']).toContain('function fn_Inner');
+    expect(files['rules.ts']).toContain('function fn_Outer');
+    expect(files['rules.ts']).toMatch(/const E_A = /);
+  });
+
   it('applies declared SET return semantics (#11646)', () => {
     const { files } = generateValidators(mini('W : SIZEOF(F()) = 2',
       'FUNCTION F : SET [1:?] OF INTEGER; RETURN([1,1]); END_FUNCTION;'));

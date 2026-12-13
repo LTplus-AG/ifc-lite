@@ -72,7 +72,7 @@ export function emitCartesianPoint(emit: EmitEntity, p: Point3D): number {
   return emit('IFCCARTESIANPOINT', `(${num(p[0])},${num(p[1])},${num(p[2])})`);
 }
 
-export function emitCartesianPoint2D(emit: EmitEntity, p: Point2D): number {
+function emitCartesianPoint2D(emit: EmitEntity, p: Point2D): number {
   if (!p.every(Number.isFinite)) {
     throw new Error('IfcCreator: IfcCartesianPoint must have finite coordinates');
   }

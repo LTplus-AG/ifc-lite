@@ -11,7 +11,7 @@
  */
 
 import { assertWorkflowOwner, isNativeWorkflowBusy } from '@/lib/flow/run-session';
-import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome, IfcxOverlayAddOptions } from './modelLoadOptions.js';
+import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome, CompositionReplacement, IfcxOverlayAddOptions } from './modelLoadOptions.js';
 import { commitRealignmentFrame } from '@/lib/model-placement/realignment-frame';
 import { useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -33,6 +33,27 @@ import { showLoadError } from '@/lib/analytics';
 import { messageOf } from '@/lib/load-errors';
 import type { FiledProcessedModelRequest } from '@/lib/processed-model';
 import type { ModelLoadSource } from './ingest/processedModel.js';
+
+const reportError = (message: string, code: string, retry: (() => void) | null) => // #5851: retry required
+  showLoadError(useViewerStore.getState().setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
+class CompositionBusy extends Error {}
+// Only unexpected, unreported rejections should put the Retry card back.
+const retryComposition = (run: () => Promise<unknown>): (() => void) => () => {
+  run().catch((error: unknown) => {
+    if (error instanceof CompositionBusy) return;
+    if (!useViewerStore.getState().error) reportError(messageOf(error), 'ifcx_federated_load_refused', retryComposition(run));
+    else console.warn('[useIfc] composition retry refused:', error); // the card already showing says why
+  });
+};
+// A composition is a primary load, which a running workflow refuses. The
+// error card covers fire-and-forget calls; the rejection stops an awaiting
+// caller (a draft publish) from reading the refusal as a load and clearing edits.
+const refuseWhileWorkflowRuns = (retry: (() => Promise<unknown>) | null): void => {
+  if (!isNativeWorkflowBusy()) return;
+  const message = 'A workflow is running; wait or cancel it first';
+  reportError(message, 'workflow_busy', retry && retryComposition(retry));
+  throw new Error(message);
+};
 
 const refuseProcessedModel = async (): Promise<void> => { throw new Error('This federation was given no processed-model loader'); };
 
@@ -79,30 +100,16 @@ export function useIfcFederation(
   // Mirrors the same pattern in useIfcLoader.ts.
   const loadSessionRef = useRef(0), realignSessionRef = useRef(0);
 
-  const reportError = (message: string, code: string, retry: (() => void) | null) => // #5851: retry required
-    showLoadError(setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
-  // A Retry button's re-run of a composition. A rejection no other path reported (loadFile's
-  // workflow assert) gets the card back, with the same Retry, instead of vanishing.
-  const retryComposition = (run: () => Promise<unknown>): (() => void) => () => {
-    run().catch((error: unknown) => {
-      if (!useViewerStore.getState().error) reportError(messageOf(error), 'ifcx_federated_load_refused', retryComposition(run));
-      else console.warn('[useIfc] composition retry refused:', error); // the card already showing says why
-    });
-  };
-  // A composition is a primary load, which a running workflow refuses. The
-  // error card covers fire-and-forget calls; the rejection stops an awaiting
-  // caller (a draft publish) from reading the refusal as a load and clearing edits.
-  const refuseWhileWorkflowRuns = (retry: (() => Promise<unknown>) | null): void => {
-    if (!isNativeWorkflowBusy()) return;
-    const message = 'A workflow is running; wait or cancel it first';
-    reportError(message, 'workflow_busy', retry && retryComposition(retry));
-    throw new Error(message);
-  };
   // The check loadFile runs where it commits to replacing the scene, after its own reads: a workflow may
   // have started, or the caller's guard turned, since the hook's checks ran. A refusal there rejects the
   // call and offers no Retry; `settle` reports it once loadFile returns. `committed` says the scene was
   // replaced, so a Retry no longer needs the caller's guard.
-  const commitGuard = (guard?: () => void) => {
+  const commitGuard = (guard?: () => void, requireIdle = false) => {
+    // Check before loadFile claims primary admission. At commit, loading belongs to us.
+    if (requireIdle && useViewerStore.getState().loading) {
+      useViewerStore.getState().setLastLoadRetry(null);
+      throw new CompositionBusy('Another load in progress');
+    }
     const seen: { refusal?: { error: unknown }; committed: boolean } = { committed: false };
     const check = () => { try { assertWorkflowOwner(); guard?.(); seen.committed = true; } catch (error) { seen.refusal = { error }; throw error; } };
     const settle = () => { if (seen.refusal) { useViewerStore.getState().setLastLoadRetry(null); throw seen.refusal.error; } };
@@ -369,7 +376,7 @@ export function useIfcFederation(
    * @param files - Array of IFCX files (first = base/weakest, last = strongest overlay)
    * @returns `loaded` once this stack is the scene, else `failed` (#12335); a refusal rejects.
    */
-  const loadFederatedIfcx = useCallback(async (files: File[], beforePrimaryReset?: () => void, onLoadError?: (message: string) => void): Promise<CompositionOutcome> => {
+  const loadFederatedIfcx = useCallback(async (files: File[], beforePrimaryReset?: () => void, onLoadError?: (message: string) => void, offerRetry = true, { requireIdle, onPrimaryReset }: CompositionReplacement = {}): Promise<CompositionOutcome> => {
     if (files.length === 0) {
       reportError('No files provided for federated loading', 'ifcx_federated_no_files', null); // no retry: empty list
       onLoadError?.('No files provided for federated loading');
@@ -394,15 +401,15 @@ export function useIfcFederation(
       }
       if (index > 0) overlays.push({ buffer, name: file.name });
     }
-
-    refuseWhileWorkflowRuns(beforePrimaryReset ? null : () => loadFederatedIfcx(files)); // a guarded caller decides again, as on a guard refusal
+    const retryStack = (guard?: () => void) => loadFederatedIfcx(files, guard, undefined, offerRetry, { requireIdle, onPrimaryReset });
+    refuseWhileWorkflowRuns(offerRetry && !beforePrimaryReset ? retryStack : null); // a guarded caller decides again
     // A guard refusal stays refused, so it offers no Retry; an earlier failure's Retry would replace the
     // scene the guard protects. The guard runs again at loadFile's commit, so it must be a pure check.
     try { beforePrimaryReset?.(); } catch (error) { useViewerStore.getState().setLastLoadRetry(null); throw error; }
-    const commit = commitGuard(beforePrimaryReset), modelId = crypto.randomUUID();
+    const commit = commitGuard(beforePrimaryReset, requireIdle), modelId = crypto.randomUUID();
     // A user's Retry re-composes the same files. After the load committed the guard described a scene
     // that is gone; before that (a preflight failure) the scene is intact, so the guard still applies.
-    await loadFile(files[0], { kind: 'primary', modelId }, { ifcxOverlays: overlays, beforePrimaryReset: commit.check, onLoadError, retryOperation: retryComposition(() => loadFederatedIfcx(files, commit.committed() ? undefined : beforePrimaryReset)) });
+    await loadFile(files[0], { kind: 'primary', modelId }, { ifcxOverlays: overlays, beforePrimaryReset: commit.check, onPrimaryReset, onLoadError, retryOperation: offerRetry ? retryComposition(() => retryStack(commit.committed() ? undefined : beforePrimaryReset)) : null });
     commit.settle();
     return outcomeOf(modelId);
   }, [loadFile]);
@@ -412,7 +419,7 @@ export function useIfcFederation(
    * Re-composes all layers including new overlays
    * Also handles adding overlays to a single IFCX file that wasn't loaded via federated loading
    */
-  const addIfcxOverlays = useCallback(async (files: File[], { offerRetry = true }: IfcxOverlayAddOptions = {}): Promise<CompositionOutcome> => {
+  const addIfcxOverlays = useCallback(async (files: File[], { beforePrimaryReset, requireIdle, onPrimaryReset, offerRetry = !beforePrimaryReset }: IfcxOverlayAddOptions = {}): Promise<CompositionOutcome> => {
     const currentStore = useViewerStore.getState().ifcDataStore as IfcxDataStore | null;
     const currentModels = useViewerStore.getState().models;
 
@@ -441,7 +448,7 @@ export function useIfcFederation(
       base = currentStore.source.withMaterialized((bytes) => asFile(bytes.slice(), modelName));
     } else {
       reportError('Cannot add overlays: no IFCX model loaded', 'ifcx_overlay_no_base',
-        offerRetry ? retryComposition(() => addIfcxOverlays(files)) : null); // a base model may load before a retry
+        offerRetry && !beforePrimaryReset ? retryComposition(() => addIfcxOverlays(files, { offerRetry, requireIdle, onPrimaryReset })) : null); // a base model may load before a retry
       return 'failed';
     }
 
@@ -470,10 +477,9 @@ export function useIfcFederation(
     // Re-composing resets viewer state; see loadFederatedIfcx for why.
     refuseWhileWorkflowRuns(null); // awaiting callers (Flow and draft publish) own what follows the add; a card Retry would skip it
     const ifcxOverlays = [...existingOverlays, ...newBuffers];
-    // Each run, Retry included, gets its own commit check and settles it.
     const recompose = async (): Promise<CompositionOutcome> => {
-      const commit = commitGuard(), modelId = crypto.randomUUID();
-      await loadFile(base, { kind: 'primary', modelId }, { ifcxOverlays, beforePrimaryReset: commit.check, retryOperation: offerRetry ? retryComposition(recompose) : null });
+      const commit = commitGuard(beforePrimaryReset, requireIdle), modelId = crypto.randomUUID();
+      await loadFile(base, { kind: 'primary', modelId }, { ifcxOverlays, beforePrimaryReset: commit.check, onPrimaryReset, retryOperation: offerRetry && !beforePrimaryReset ? retryComposition(recompose) : null });
       commit.settle();
       return outcomeOf(modelId);
     };

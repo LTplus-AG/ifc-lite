@@ -12,6 +12,7 @@
 
 import { decodePcd, decodePcdSource } from './formats/pcd.js';
 import {
+  base64ToBytes,
   decodePointsArray,
   decodePointsArraySource,
   decodePointsBase64,
@@ -61,18 +62,4 @@ function decodeAttribute<T>(
     return base64Decoder(b64 as PointsBase64Attribute);
   }
   return null;
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  if (typeof atob === 'function') {
-    const binary = atob(b64);
-    const out = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-    return out;
-  }
-  const buf = (globalThis as unknown as { Buffer?: { from: (s: string, e: string) => Uint8Array } }).Buffer;
-  if (buf && typeof buf.from === 'function') {
-    return new Uint8Array(buf.from(b64, 'base64'));
-  }
-  throw new Error('No base64 decoder available in this environment');
 }

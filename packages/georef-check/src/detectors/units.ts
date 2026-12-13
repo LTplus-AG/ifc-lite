@@ -13,11 +13,11 @@ import { makeFix } from '../fixes.js';
 import type { FieldChange, GeorefFinding, SuggestedFix } from '../types.js';
 
 /** Grid scale factors (UTM 0.9996, combined factors) stay within 5% of 1; anything inside is not a unit slip. */
-export const SCALE_GRID_FACTOR_BAND = 0.05;
+const SCALE_GRID_FACTOR_BAND = 0.05;
 /** A ratio within 2% of a power of ten is a metric unit slip. */
-export const POWER_OF_TEN_TOLERANCE = 0.02;
+const POWER_OF_TEN_TOLERANCE = 0.02;
 /** A ratio within 1% of 0.3048 (or its inverse) is a foot/metre slip. */
-export const FOOT_TOLERANCE = 0.01;
+const FOOT_TOLERANCE = 0.01;
 /** An off-1 ratio not explained by a unit and outside [0.5, 2] is still reported, as a warning. */
 export const UNEXPLAINED_SCALE_BAND: readonly [number, number] = [0.5, 2];
 
@@ -28,7 +28,7 @@ function nearOne(ratio: number): boolean {
 }
 
 /** Which unit slip explains `ratio`, if any. */
-export function explainRatio(ratio: number): string | undefined {
+function explainRatio(ratio: number): string | undefined {
   if (!(ratio > 0) || !Number.isFinite(ratio)) return undefined;
   const exponent = Math.round(Math.log10(ratio));
   if (exponent !== 0 && Math.abs(ratio / 10 ** exponent - 1) <= POWER_OF_TEN_TOLERANCE) return `a factor of ${10 ** exponent}`;

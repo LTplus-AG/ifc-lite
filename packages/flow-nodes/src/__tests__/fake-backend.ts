@@ -12,7 +12,7 @@
 import type { BimBackend, EntityData, EntityRef, PropertySetData, QueryDescriptor } from '@ifc-lite/sdk';
 import { createBimContext, type BimContext } from '@ifc-lite/sdk';
 
-export interface FakeEntity {
+interface FakeEntity {
   readonly expressId: number;
   readonly globalId: string;
   readonly type: string;
@@ -24,9 +24,9 @@ export interface FakeEntity {
   readonly voids?: readonly number[];
 }
 
-export const MODEL = 'm1';
+const MODEL = 'm1';
 
-export function fakeEntities(): FakeEntity[] {
+function fakeEntities(): FakeEntity[] {
   return [
     { expressId: 1, globalId: 'S1', type: 'IfcBuildingStorey', name: 'EG', psets: {} },
     { expressId: 2, globalId: 'S2', type: 'IfcBuildingStorey', name: 'OG', psets: {} },

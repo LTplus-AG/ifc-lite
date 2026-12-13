@@ -69,7 +69,7 @@ export function boxPenetration(small: TriMesh, large: TriMesh): BoxPenetration |
  * for every probe that asks "is this point clearly inside". Bit-identical to
  * the Rust `surface_clearance`.
  */
-export function surfaceClearance(mesh: TriMesh, p: Vec3, a: AABB, b: AABB): [number, boolean] {
+function surfaceClearance(mesh: TriMesh, p: Vec3, a: AABB, b: AABB): [number, boolean] {
   const [d, q] = mesh.closestOnSurface(p);
   const clear = d > 0 && d > depthFloor([(p[0] - q[0]) / d, (p[1] - q[1]) / d, (p[2] - q[2]) / d], a, b);
   return [d, clear];

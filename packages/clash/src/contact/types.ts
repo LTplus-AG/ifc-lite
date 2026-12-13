@@ -32,12 +32,3 @@ export interface Mesh {
   /** Flat array of triangle indices, length = 3 * triangleCount. */
   readonly indices: Uint32Array;
 }
-
-/** Unordered pair of ids, canonicalised to (min, max) lexicographically. */
-export type IdPair = readonly [string, string];
-
-/** Classification types emitted by the shared-face pipeline. */
-export type ConnectionType = "point" | "line" | "surface";
-
-/** Reference type for an element's buildup origin. */
-export type ReferenceType = "outer_face" | "center" | "upper_face";

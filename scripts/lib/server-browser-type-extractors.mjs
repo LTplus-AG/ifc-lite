@@ -376,7 +376,7 @@ export function rustMaterialTypes(src) {
  * branches (#7194). Parse syntax so comments and text cannot create support. */
 export function tsMaterialTypes(src) {
   const found = new Set();
-  const source = ts.createSourceFile('material-resolver.ts', src, ts.ScriptTarget.Latest, true);
+  const source = ts.createSourceFile('material-definitions.ts', src, ts.ScriptTarget.Latest, true);
   const add = node => {
     if (ts.isStringLiteral(node) && /^IFCMATERIAL[A-Z]*$/.test(node.text)) found.add(node.text);
   };

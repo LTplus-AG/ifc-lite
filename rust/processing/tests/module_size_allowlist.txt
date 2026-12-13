@@ -12,14 +12,9 @@
 # judges every row of this file that differs from the merge base against the
 # file's measured count and fails a hand-picked number; a duplicate row fails
 # in module_size_ratchet.rs (#4388).
-     756 apps/server/src/services/parquet_data_model.rs
-     531 apps/server/src/services/parquet_optimized.rs
 # +8: add set_entity_index setter so the processor can install its inline-built index (perf/single-scan).
 # +50: add the per-worker placement-transform memo (field + take/set/get/cache methods), mirroring point_cache (perf/placement-cache).
     685 rust/core/src/decoder.rs
-# -35: the ePSet MapUnit label rules moved to unit_labels.rs, next to the unit
-# tables they resolve through (#3292); 793 -> 758.
-     758 rust/core/src/georef.rs
 # -50: data_section_start (the STEP HEADER-skip, self-contained, no scanner
 # state) split out to scanner_header.rs (62 lines, under budget, no row) to
 # bring this file back under budget after a merge combined two independent
@@ -68,7 +63,6 @@
 # step_text_tests.rs (ratchet-exempt via the _tests.rs suffix), leaving
 # step_text.rs at 196 lines of production code (under 400, no row needed).
 # +45: reject non-positive SegmentLength/HorizontalLength (malformed-input NaN guard) + regression test.
-    1061 rust/geometry/src/alignment.rs
 # +19: split_on_edge now sets a failed flag and bails to the ear-clip fallback instead of the lone .expect() panic.
 # +48: triangulate_pslg — conforming CDT over an arbitrary PSLG (open seam
 # polylines as constraints, all hull triangles emitted, caller classifies);
@@ -246,7 +240,6 @@
 # -40 (C4-15, #8341): the RelVoids/RelAggregates scans fold through the shared
 # geometry kernel in void_rels.rs; 745 -> 642.
      642 rust/geometry/src/void_index.rs
-     499 rust/processing/src/determinism.rs
 # +48: #1623 Phase 2 don't-bake — ProducedElementMeshes.instance_occurrences + threading it through produce_inner (tuple returns), and emit_sub_meshes converting empty-with-InstanceMeta placeholders into RawInstanceOccurrences.
 # +19: #1781 textured occurrence sub-meshes — emit_sub_meshes attaches UVs+texture (length-guarded) and the non-void path calls the texture-aware router entry.
 # +18: #1891 follow-on — ProducedElementMeshes.geometry_aabb (the world box from the SAME hashing pass) plus the emit-together match that keeps it index-parallel with geometry_hash at the FFI boundary.
@@ -273,7 +266,6 @@
 # cuts are not associative). Three lines of code plus the why.
 # -32 (C4-15, #8341): void/aggregate folds and the #2019 opening sort moved
 # to the shared geometry kernel (`resolve_void_index`); 781 -> 552.
-     552 rust/processing/src/prepass.rs
 # C4-4b (#7782): native orchestration split into sub-400-line phases;
 # processor/mod.rs no longer needs a module budget.
 # C4-10b (#7782): batch preparation, production and output adapters are bounded

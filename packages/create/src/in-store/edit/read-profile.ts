@@ -37,11 +37,6 @@ function realOf(raw: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-/** Whether `stepType` names one of the nine profile classes the picker writes. */
-export function isSectionProfileClass(stepType: string | null | undefined): boolean {
-  return stepType !== null && stepType !== undefined && stepType.toUpperCase() in LAYOUT;
-}
-
 /** Optional geometry the shared ProfileSection/emitProfileSection can reproduce. */
 const OPTIONAL: Readonly<Partial<Record<ProfileSectionType, readonly string[]>>> = {
   I: ['FilletRadius'], L: ['FilletRadius'], T: ['FilletRadius'], U: ['FilletRadius'],

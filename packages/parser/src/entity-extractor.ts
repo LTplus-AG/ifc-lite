@@ -24,11 +24,11 @@ const MAX_PARSE_DEPTH = 100;
 
 /**
  * `#ID = TYPE(attr1, attr2, ...)`, with STEP trivia (whitespace and/or a
- * `/* ... *​/` comment, #3789) tolerated between the type name and its `(`.
+ * `/* ... *​/` comment, #3789) tolerated around `=` and before `(`.
  * Compiled once: `extractEntity` is on the hot path for every entity in a
  * model.
  */
-const ENTITY_RECORD_RE = new RegExp(`^#(\\d+)\\s*=\\s*(\\w+)${STEP_TRIVIA}\\(`);
+const ENTITY_RECORD_RE = new RegExp(`^#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}(\\w+)${STEP_TRIVIA}\\(`);
 
 /**
  * `TYPE(inner)` for a positional typed-value attribute, same trivia

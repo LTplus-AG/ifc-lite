@@ -35,7 +35,7 @@ export const ELEMENT_ARRAY_BUFFER = 34963;
 
 export const AXES_DESCRIPTION = 'site frame x=east y=north z=up (metres); glTF (x, y, z) = (east, up, -north)';
 
-export interface SiteContextGlbLayerMeta {
+interface SiteContextGlbLayerMeta {
   kind: SiteContextLayerKind;
   attribution: Attribution[];
   issues: SiteContextIssue[];
@@ -71,7 +71,7 @@ export interface SiteContextGlbNodeExtras {
 }
 
 /** A mesh's `extras.ifcLiteSiteContext`: named index ranges of its one primitive (see `SiteContextMesh.parts`). */
-export interface SiteContextGlbMeshExtras {
+interface SiteContextGlbMeshExtras {
   parts: Array<{ name: string; firstIndex: number; indexCount: number }>;
 }
 
@@ -84,7 +84,7 @@ export interface GltfAccessor {
   max?: number[];
 }
 
-export interface GltfPrimitive {
+interface GltfPrimitive {
   attributes: { POSITION: number; NORMAL: number; TEXCOORD_0?: number };
   indices: number;
   material: number;
@@ -119,4 +119,5 @@ export const LAYER_MATERIALS: Record<SiteContextLayerKind, { name: string; color
   parcel: { name: 'site-context parcel', color: [0.85, 0.16, 0.1, 1], doubleSided: true },
   // Single-sided: the buildings layer makes winding consistent and outward.
   buildings: { name: 'site-context buildings', color: [0.8, 0.8, 0.8, 1], doubleSided: false },
+  vegetation: { name: 'site-context vegetation', color: [0.27, 0.5, 0.22, 1], doubleSided: true },
 };

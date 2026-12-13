@@ -70,7 +70,7 @@ function write(ctx: Ctx, storey: SdkEntityRef, e: PlannedElement, GlobalId: stri
  * origin AND the project id, so the same project id on two servers can
  * never mint the same GlobalIds.
  */
-export function identityScope(server: string, projectId: string): string {
+function identityScope(server: string, projectId: string): string {
   return `speckle:${new URL(server).origin}/${projectId}`;
 }
 

@@ -456,7 +456,7 @@ describe('applySimplifiedGeometry — prune edges', () => {
   });
 
   it('counts ONLY openings into strippedOpeningCount', async () => {
-    const { store, view, editor } = await loadStore(FIXTURE_SINGLE);
+    const { store, editor } = await loadStore(FIXTURE_SINGLE);
     const report = applySimplifiedGeometry(store, editor, [{ expressId: 10, ...TETRA }]);
 
     // Exactly the IfcRelVoidsElement (#220) and the IfcOpeningElement (#200).

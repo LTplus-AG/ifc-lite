@@ -17,7 +17,6 @@ import type {
   IDSMaterialFacet,
   IDSPartOfFacet,
   IDSSimpleValue,
-  IDSConstraint,
 } from '../types.js';
 
 const sv = (value: string): IDSSimpleValue => ({ type: 'simpleValue', value });

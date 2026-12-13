@@ -26,7 +26,7 @@ export interface ElementColor {
 }
 
 /** A named `IfcSurfaceStyle` with the given RGB colour. */
-export function emitColorStyle(name: string, rgb: readonly [number, number, number], ctx: StyleContext): number {
+function emitColorStyle(name: string, rgb: readonly [number, number, number], ctx: StyleContext): number {
   const colourId = ctx.emit('IFCCOLOURRGB', `$,${num(rgb[0])},${num(rgb[1])},${num(rgb[2])}`);
   const renderingId = ctx.emit(
     'IFCSURFACESTYLERENDERING',

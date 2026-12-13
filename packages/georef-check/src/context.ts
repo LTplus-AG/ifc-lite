@@ -156,7 +156,7 @@ export function operationAttribute(op: OperationFact, field: 'eastings' | 'north
 }
 
 /** True for an IFC4X3 IfcMapConversionScaled (the only reading that carries FactorX/Y/Z, all mandatory there). */
-export function isScaledConversion(op: OperationFact): boolean {
+function isScaledConversion(op: OperationFact): boolean {
   return op.source === 'IfcMapConversion' && (op.factorX !== undefined || op.factorY !== undefined || op.factorZ !== undefined);
 }
 

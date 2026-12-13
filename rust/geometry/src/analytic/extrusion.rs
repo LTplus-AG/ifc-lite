@@ -7,8 +7,9 @@
 use super::walk_error::WalkError;
 use super::{AnalyticProfile, AnalyticStatus};
 use crate::placement::Axis2Placement;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use serde::Serialize;
+use slot::IfcExtrudedAreaSolid as Solid;
 
 /// One source extrusion in IFC file-length units and IFC Z-up. `Position`
 /// maps the profile's coordinates into the solid's local frame; a product or
@@ -75,14 +76,16 @@ fn extract_extrusion(
     solid: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> (AnalyticExtrusion, Result<(), WalkError>) {
+    // Preserve available source IDs even for unsupported records. Only
+    // parse_extrusion can assume the input owns the extrusion slots.
     let mut result = AnalyticExtrusion {
         solid_id: solid.id,
         source: None,
-        swept_area_id: solid.get_ref(0),
+        swept_area_id: solid.get_ref(Solid::SWEPT_AREA.index()),
         profile: None,
-        position_id: solid.get_ref(1),
+        position_id: solid.get_ref(Solid::POSITION.index()),
         position_matrix: None,
-        extruded_direction_id: solid.get_ref(2),
+        extruded_direction_id: solid.get_ref(Solid::EXTRUDED_DIRECTION.index()),
         direction_ratios: None,
         axis_unit_vector: None,
         depth: None,
@@ -134,7 +137,7 @@ fn parse_extrusion(
     }
     result.profile = Some(profile);
 
-    if let Some(position_attr) = solid.get(1).filter(|attribute| !attribute.is_null()) {
+    if let Some(position_attr) = solid.attr(Solid::POSITION).filter(|value| !value.is_null()) {
         let id = position_attr
             .as_entity_ref()
             .ok_or("invalid Position reference")?;
@@ -154,7 +157,9 @@ fn parse_extrusion(
         result.position_matrix = Some(crate::math::mat4::col_major_array(&matrix));
     }
 
-    let direction_id = solid.get_ref(2).ok_or("missing ExtrudedDirection")?;
+    let direction_id = result
+        .extruded_direction_id
+        .ok_or("missing ExtrudedDirection")?;
     let direction = decoder
         .decode_by_id(direction_id)
         .map_err(|error| format!("ExtrudedDirection #{direction_id}: {error}"))?;
@@ -162,7 +167,7 @@ fn parse_extrusion(
         return Err(format!("ExtrudedDirection #{direction_id} is not IfcDirection").into());
     }
     let ratios = direction
-        .get_list(0)
+        .list_at(slot::IfcDirection::DIRECTION_RATIOS)
         .ok_or("ExtrudedDirection has no DirectionRatios")?;
     if ratios.len() < 2 || ratios.len() > 3 {
         return Err("ExtrudedDirection has invalid coordinate count".into());
@@ -194,7 +199,7 @@ fn parse_extrusion(
     }
     result.axis_unit_vector = Some(unit_axis);
 
-    let depth = solid.get_float(3).ok_or("missing Depth")?;
+    let depth = solid.real_at(Solid::DEPTH).ok_or("missing Depth")?;
     if !depth.is_finite() || depth <= 0.0 {
         return Err("invalid Depth".into());
     }

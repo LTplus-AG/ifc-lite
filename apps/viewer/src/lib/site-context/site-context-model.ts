@@ -74,6 +74,7 @@ const COLOURS = {
   parcel: [1.0, 0.36, 0.05, 1],
   parcelCasing: [0.10, 0.08, 0.07, 1],
   buildings: NEIGHBOUR_TONES.wall,
+  vegetation: [0.33, 0.52, 0.27, 1],
   buildingRoof: NEIGHBOUR_TONES.roof,
 } as const satisfies Record<string, readonly [number, number, number, number]>;
 

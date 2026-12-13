@@ -316,6 +316,17 @@ describe('geometryIntersectsPolygon', () => {
     expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: shifted }, tri)).toBe(false);
   });
 
+  it('wraps unclosed polygon rings in pathCrossesRings while leaving LineString unclosed (#13372)', () => {
+    const featureRing = [[0, 0], [10, 0], [10, 10], [0, 10]];
+    const queryTouchClosing = { type: 'Polygon' as const, coordinates: [[[-2, 4], [-2, 6], [-5e-7, 5], [-2, 4]]] };
+    expect(geometryIntersectsPolygon({ type: 'Polygon', coordinates: [featureRing] }, queryTouchClosing)).toBe(true);
+    // An unclosed LineString with the same vertices has no closing segment along x = 0.
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: featureRing }, queryTouchClosing)).toBe(false);
+    // An unclosed query ring wraps its last-to-first segment too.
+    const unclosedQuery = { type: 'Polygon' as const, coordinates: [[[-2, 4], [-2, 6], [-5e-7, 5]]] };
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: [[-1, 3], [-1, 5.5]] }, unclosedQuery)).toBe(true);
+  });
+
   const sq = { type: 'Polygon' as const, coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] };
   const holed = { type: 'Polygon' as const, coordinates: [sq.coordinates[0], [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]] };
   it('handles points, lines crossing without a vertex inside, containment both ways, and holes', () => {

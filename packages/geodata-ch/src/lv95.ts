@@ -250,11 +250,18 @@ function featureEdgeHitsQueryEdge(a: Position, b: Position, c: Position, d: Posi
   return onAb(c) || onAb(d);
 }
 
-function pathCrossesRings(path: Position[], rings: Position[][]): boolean {
-  for (let i = 1; i < path.length; i++) {
+function pathCrossesRings(path: Position[], rings: Position[][], closed = false): boolean {
+  if (path.length < 2) return false;
+  const pathStart = closed ? 0 : 1;
+  for (let i = pathStart; i < path.length; i++) {
+    const a = path[i === 0 ? path.length - 1 : i - 1];
+    const b = path[i];
+    if (i === 0 && samePoint(a, b)) continue;
     for (const ring of rings) {
-      for (let j = 1; j < ring.length; j++) {
-        if (featureEdgeHitsQueryEdge(path[i - 1], path[i], ring[j - 1], ring[j])) return true;
+      if (ring.length < 2) continue;
+      for (let j = 0, k = ring.length - 1; j < ring.length; k = j++) {
+        if (j === 0 && samePoint(ring[k], ring[j])) continue;
+        if (featureEdgeHitsQueryEdge(a, b, ring[k], ring[j])) return true;
       }
     }
   }
@@ -273,9 +280,9 @@ export function geometryIntersectsPolygon(g: Geometry, poly: PolygonGeometry): b
   if (gb.maxX < pb.minX - ON_EDGE || gb.minX > pb.maxX + ON_EDGE || gb.maxY < pb.minY - ON_EDGE || gb.minY > pb.maxY + ON_EDGE) return false;
   const rings = poly.coordinates;
   const pointIn = (p: Position): boolean => pointInArea(p[0], p[1], poly);
-  const lineHits = (line: Position[]): boolean => line.some(pointIn) || pathCrossesRings(line, rings);
+  const lineHits = (line: Position[]): boolean => line.some(pointIn) || pathCrossesRings(line, rings, false);
   const polygonHits = (fr: Position[][]): boolean =>
-    fr.some((r) => r.some(pointIn) || pathCrossesRings(r, rings)) || pointInRings(rings[0][0][0], rings[0][0][1], fr);
+    fr.some((r) => r.some(pointIn) || pathCrossesRings(r, rings, true)) || pointInRings(rings[0][0][0], rings[0][0][1], fr);
   switch (g.type) {
     case 'Point':
       return pointIn(g.coordinates);

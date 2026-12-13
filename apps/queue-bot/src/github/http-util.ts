@@ -11,12 +11,16 @@ export interface RateLimitSignal {
   waitMs: number;
 }
 
+function isLimitCode(code: unknown): boolean {
+  return code === 'RATE_LIMITED' || code === 'ABUSE_DETECTED';
+}
+
 // GraphQL can return HTTP 200 with partial data and a rate limit among other errors.
 function hasGraphQLRateLimit(body: unknown): boolean {
   return isRecord(body) && Array.isArray(body.errors) && body.errors.some((error) =>
-    isRecord(error) && (error.type === 'RATE_LIMITED' ||
-      (isRecord(error.extensions) && error.extensions.code === 'RATE_LIMITED') ||
-      /rate limit exceeded|exceeded (?:a |the |your )?(?:secondary |api )?rate limit|secondary rate limit/i.test(messageOf(error) ?? '')),
+    isRecord(error) && (isLimitCode(error.type) ||
+      (isRecord(error.extensions) && isLimitCode(error.extensions.code)) ||
+      /abuse detection mechanism|rate limit exceeded|exceeded (?:a |the |your )?(?:secondary |api )?rate limit|secondary rate limit/i.test(messageOf(error) ?? '')),
   );
 }
 

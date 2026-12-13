@@ -129,6 +129,12 @@ describe('review thread pagination (#13169)', () => {
       data: { repository: null }, errors: [{ message: 'partial' }, { type: 'RATE_LIMITED' }],
     }, wait: 83000 },
     { status: 200, body: { errors: [{ extensions: { code: 'RATE_LIMITED' } }] }, wait: 60000 },
+    { status: 200, body: { errors: [{ type: 'ABUSE_DETECTED' }] }, wait: 60000 },
+    { status: 200, body: { errors: [{ extensions: { code: 'ABUSE_DETECTED' } }] }, wait: 60000 },
+    { status: 200, body: { errors: [{ message: 'You have triggered an abuse detection mechanism' }] }, wait: 60000 },
+    { status: 200, headers: { 'retry-after': '73' }, body: {
+      errors: [{ type: 'ABUSE_DETECTED', message: 'You have triggered an abuse detection mechanism' }],
+    }, wait: 73000 },
   ])('stops before another PR on a rate limit (#13354, case %#)', async ({ status, headers, body, wait }) => {
     const { gh, client } = harness();
     const next = rawPr(13170, { reviewThreads: page(0, 100) });
@@ -216,6 +222,7 @@ describe('review thread pagination (#13169)', () => {
       response(partial), response(page(100, 18, 118)), response(final, 'different'),
       response({ ...final, nodes: [pr.reviewThreads.nodes[0], ...partial.nodes] }),
       { status: 200, body: { data, errors: [{ message: 'partial' }] } },
+      { status: 200, body: { data, errors: [{ message: 'Cannot query field abuseReports' }] } },
       { status: 200, body: { data: { repository: { pullRequest: null } } } },
       { status: 503, body: 'unavailable' },
     ]) expect(await read(pr, [result])).toMatchObject({ verdict: { pending: true }, ready: false, requests: [{ after: '100' }] });

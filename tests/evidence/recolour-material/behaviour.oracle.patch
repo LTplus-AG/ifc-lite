@@ -1,6 +1,6 @@
 --- a/packages/create/src/in-store/material-appearance.ts
 +++ b/packages/create/src/in-store/material-appearance.ts
-@@ -89,7 +89,7 @@
+@@ -91,7 +91,7 @@
    });
    const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', items.map(ref)]);
    representations.unshift(ref(representation.expressId));

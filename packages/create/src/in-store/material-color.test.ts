@@ -382,9 +382,18 @@ ${layerSpec}`);
     const reopened2x3 = (await open(ifc2x3.save())).store;
     const [newRep2x3] = appearance(reopened2x3, 40).definition[2] as number[];
     const newItems2x3 = reopened2x3.getEntity(newRep2x3)!.attributes[3] as number[];
-    expect(newItems2x3).toHaveLength(2);
+    expect(newItems2x3).toHaveLength(1);
     expect(reopened2x3.getEntity(46)!.attributes[2]).toEqual([newItems2x3[0]]);
-    expect(reopened2x3.getEntity(47)!.attributes[2]).toEqual([newItems2x3[1]]);
+    expect(reopened2x3.getEntity(47)!.attributes[2]).toEqual([newItems2x3[0]]);
+
+    setMaterialColorInStore(ifc2x3.editor, ifc2x3.store, 40, '#123');
+    const reopened2x3Second = (await open(ifc2x3.save())).store;
+    const [rep2x3Second] = appearance(reopened2x3Second, 40).definition[2] as number[];
+    const items2x3Second = reopened2x3Second.getEntity(rep2x3Second)!.attributes[3] as number[];
+    expect(items2x3Second).toHaveLength(1);
+    expect(reopened2x3Second.getEntity(newItems2x3[0])).toBeNull();
+    expect(reopened2x3Second.getEntity(46)!.attributes[2]).toEqual([items2x3Second[0]]);
+    expect(reopened2x3Second.getEntity(47)!.attributes[2]).toEqual([items2x3Second[0]]);
   });
 
   it.each(['IFC4', 'IFC4X3'] as const)('#13360 code review round 6 finding 2 atomically refuses a replaced %s item in multiple layers', async schema => {

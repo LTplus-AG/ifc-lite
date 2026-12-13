@@ -6,6 +6,7 @@ import test from 'node:test';
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveVisibilityFilterSets, injectScheduleIntoStep, createExportAdapter } from './export-adapter.js';
+import { spliceScheduleIntoExport } from './export-schedule-splice.js';
 import { LEGACY_MODEL_ID } from './model-compat.js';
 import { LEGACY_MUTATION_MODEL_ID } from './mutation-view.js';
 import type { StoreApi } from './types.js';
@@ -1366,10 +1367,23 @@ test('resynced unframed schedule tasks and relations strip only on clean splits 
     '#12=IFCWALL',
     "#5=IFCTASK('task-1',#10,'T1',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#6=IFCRELASSIGNSTOPROCESS('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,(#11),$,#5,$);\n#12=IFCWALL",
   );
-  const unsplitRelStripped = injectScheduleIntoStep(unsplitRelSource, null, STUB_STORE, { scheduleIsEdited: true });
-  assert.ok(!unsplitRelStripped.includes('#5=IFCTASK'), 'strips framed task #5');
-  assert.ok(unsplitRelStripped.includes('#6=IFCRELASSIGNSTOPROCESS'), 'conservatively keeps unsplit resynced relation #6');
-  assert.ok(unsplitRelStripped.includes('#12=IFCWALL'), 'preserves #12 after conservatively keeping unsplit #6');
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(unsplitRelSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      /Cannot rewrite schedule safely.*#6.*ambiguous.*unescaped apostrophe/i,
+      `refuses unsplit resynced relation #6 on edited/cleared export (schedule=${schedule === null ? 'null' : 'generated'})`,
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(unsplitRelSource, null, STUB_STORE, { scheduleIsEdited: false }),
+    unsplitRelSource,
+    'plain unedited export with null schedule leaves unsplit relation #6 untouched',
+  );
+  assert.equal(
+    injectScheduleIntoStep(unsplitRelSource, parsedScheduleForTask5, STUB_STORE, { scheduleIsEdited: false }),
+    unsplitRelSource,
+    'plain unedited export with parsed schedule leaves unsplit relation #6 untouched',
+  );
 
   const cleanSplitTaskSource = SAMPLE_STEP.replace(
     '#12=IFCWALL',
@@ -1567,15 +1581,21 @@ test('stripScheduleEntities conservatively keeps unsplit unframed resync spans (
   );
 
   const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
-  for (const [label, relLine] of [
-    ['non-ASCII trailing wall referencing #5', "#6=IFCRELASSIGNSTOPROCESS('it's,');#2=ÄWALL(',',#5);"],
-    ['unsafe-id trailing wall referencing #5', "#6=IFCRELASSIGNSTOPROCESS('it's,');#99999999999999999999=IFCWALL(',',#5);"],
-  ] as const) {
-    const src = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${relLine}\n#12=IFCWALL`);
-    const out = injectScheduleIntoStep(src, null, STUB_STORE, { scheduleIsEdited: true });
-    assert.ok(!out.includes('#5=IFCTASK'), `${label}: strips framed task #5`);
-    assert.ok(out.includes(relLine), `${label}: keeps unsplit relation span untouched`);
+  const unsplitNonAsciiRelLine = "#6=IFCRELASSIGNSTOPROCESS('it's,');#2=ÄWALL(',',#5);";
+  const unsplitNonAsciiRelSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${unsplitNonAsciiRelLine}\n#12=IFCWALL`);
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(unsplitNonAsciiRelSrc, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      /Cannot rewrite schedule safely.*#6.*ambiguous.*unescaped apostrophe/i,
+      `non-ASCII trailing wall referencing #5: refuses unsplit relation #6 (schedule=${schedule === null ? 'null' : 'generated'})`,
+    );
   }
+
+  const unsafeSplitRelLine = "#6=IFCRELASSIGNSTOPROCESS('it's,');#99999999999999999999=IFCWALL(',',#5);";
+  const unsafeSplitRelSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${unsafeSplitRelLine}\n#12=IFCWALL`);
+  const unsafeSplitRelOut = injectScheduleIntoStep(unsafeSplitRelSrc, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!unsafeSplitRelOut.includes('#5=IFCTASK'), 'unsafe-id trailing wall referencing #5: strips framed task #5');
+  assert.ok(unsafeSplitRelOut.includes(unsafeSplitRelLine), 'unsafe-id trailing wall referencing #5: clean-split prefix without #5 keeps both records');
 
   const cleanSplitRelSource = SAMPLE_STEP.replace(
     '#12=IFCWALL',
@@ -1589,7 +1609,7 @@ test('stripScheduleEntities conservatively keeps unsplit unframed resync spans (
   );
 });
 
-test('stripScheduleEntities frames clean-split prefixes so pruned relations prune and keeps unsplit relations whole (#13370 code review round 6 finding 4)', () => {
+test('stripScheduleEntities frames clean-split prefixes so pruned relations prune and refuses unsplit relations (#13370 code review round 6 finding 4, updated round 7 finding 1)', () => {
   const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
 
   const splitAssignsSource = SAMPLE_STEP.replace(
@@ -1621,11 +1641,17 @@ test('stripScheduleEntities frames clean-split prefixes so pruned relations prun
     '#12=IFCWALL',
     `${framedTask}\n${unsplitAssignsLine}\n#12=IFCWALL`,
   );
-  const unsplitAssignsOut = injectScheduleIntoStep(unsplitAssignsSource, null, STUB_STORE, { scheduleIsEdited: true });
-  assert.ok(!unsplitAssignsOut.includes('#5=IFCTASK'), 'strips framed task #5 even when #30 cannot split');
-  assert.ok(
-    unsplitAssignsOut.includes(unsplitAssignsLine),
-    'unsplit IfcRelAssignsToProduct is conservatively kept whole so #41 is never lost',
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(unsplitAssignsSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      /Cannot rewrite schedule safely.*#30.*ambiguous.*unescaped apostrophe/i,
+      `unsplit IfcRelAssignsToProduct refuses rewrite (schedule=${schedule === null ? 'null' : 'generated'})`,
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(unsplitAssignsSource, null, STUB_STORE, { scheduleIsEdited: false }),
+    unsplitAssignsSource,
+    'unsplit IfcRelAssignsToProduct stays untouched when schedule is not edited',
   );
 });
 
@@ -1666,4 +1692,108 @@ END-ISO-10303-21;
   const ownerOut = injectScheduleIntoStep(unsafeOwnerStep, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
   assert.match(ownerOut, /#13=IFCWORKSCHEDULE\('[^']+',\$,/, 'unsafe-integer IFCOWNERHISTORY is ignored and emitted as $');
   assert.ok(!ownerOut.includes('#1e+20'), 'never emits scientific-notation owner history id');
+});
+
+test('stripScheduleEntities refuses unsplit resynced schedule relations and leaves non-schedule heads and unedited exports untouched (#13370 code review round 7 finding 1)', () => {
+  const framedTask = "#5=IFCTASK('task-1',#10,'T1',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const relationCases = [
+    ['IFCRELSEQUENCE', '30', "#30=IFCRELSEQUENCE('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,#5,#11,$,$,.FINISH_START.);"],
+    ['IFCRELASSIGNSTOPROCESS', '31', "#31=IFCRELASSIGNSTOPROCESS('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,(#11),$,#5,$);"],
+    ['IFCRELASSIGNSTOCONTROL', '32', "#32=IFCRELASSIGNSTOCONTROL('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,(#5),$,#4);"],
+    ['IFCRELNESTS', '33', "#33=IFCRELNESTS('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,#1,(#5,#11));"],
+    ['IFCRELASSIGNSTOPRODUCT', '34', "#34=IFCRELASSIGNSTOPRODUCT('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,(#5,#11),$,#12);"],
+    ['unsafe-integer IFCRELASSIGNSTOPROCESS', '99999999999999999999', "#99999999999999999999=IFCRELASSIGNSTOPROCESS('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,(#11),$,#5,$);"],
+  ] as const;
+
+  for (const [label, idKey, line] of relationCases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${line}\n#12=IFCWALL`);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.match(err.message, /Cannot rewrite schedule safely/);
+          assert.ok(err.message.includes(`#${idKey}`), `error names #${idKey}: ${err.message}`);
+          assert.match(err.message, /unescaped apostrophe/i);
+          assert.ok(!err.message.includes('#1e+20'), 'never formats unsafe-integer id in scientific notation');
+          return true;
+        },
+        `${label} refuses when scheduleIsEdited=true (schedule=${schedule === null ? 'null' : 'generated'})`,
+      );
+    }
+
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: plain unedited null export does not reach stripScheduleEntities`,
+    );
+  }
+
+  const parsedSchedule: ScheduleExtraction = {
+    hasSchedule: true,
+    workCalendars: [],
+    workSchedules: [],
+    sequences: [],
+    tasks: [{
+      expressId: 5,
+      globalId: 'task-1',
+      name: 'T1',
+      isMilestone: false,
+      childGlobalIds: [],
+      productExpressIds: [11],
+      productGlobalIds: ['wall-A'],
+      controllingScheduleGlobalIds: [],
+    }],
+  };
+
+  const relSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${relationCases[1][2]}\n#12=IFCWALL`);
+  assert.equal(
+    spliceScheduleIntoExport(
+      { content: relSource },
+      'model-1',
+      STUB_STORE,
+      { scheduleData: parsedSchedule, scheduleIsEdited: false, scheduleSourceModelId: 'model-1', loadedModelCount: 1 },
+    ).content,
+    relSource,
+    'spliceScheduleIntoExport leaves unedited parsed string export untouched',
+  );
+  const relBytes = new TextEncoder().encode(relSource);
+  assert.deepEqual(
+    spliceScheduleIntoExport(
+      { content: relBytes },
+      'model-1',
+      STUB_STORE,
+      { scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null, loadedModelCount: 1 },
+    ).content,
+    relBytes,
+    'spliceScheduleIntoExport leaves unedited Uint8Array export untouched',
+  );
+  for (const content of [relSource, relBytes] as const) {
+    assert.throws(
+      () => spliceScheduleIntoExport(
+        { content },
+        'model-1',
+        STUB_STORE,
+        { scheduleData: makeGeneratedSchedule(), scheduleIsEdited: true, scheduleSourceModelId: 'model-1', loadedModelCount: 1 },
+      ),
+      /Cannot rewrite schedule safely.*#31.*unescaped apostrophe/i,
+      `spliceScheduleIntoExport propagates refusal for ${typeof content === 'string' ? 'string' : 'Uint8Array'}`,
+    );
+  }
+
+  const nonScheduleUnsplitSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    [
+      framedTask,
+      "#2=IFCWALL('it's',#10,/* c */'see;#9999=IFCWALL(1)',$);",
+      "#3=IFCWALL('it's,');#4=ÄWALL(',',1);",
+      '#12=IFCWALL',
+    ].join('\n'),
+  );
+  for (const schedule of [null, makeGeneratedSchedule()] as const) {
+    const out = injectScheduleIntoStep(nonScheduleUnsplitSource, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(!out.includes('#5=IFCTASK'), `non-schedule unsplit test strips framed #5 (schedule=${schedule === null ? 'null' : 'generated'})`);
+    assert.ok(out.includes("#2=IFCWALL('it's',#10,/* c */'see;#9999=IFCWALL(1)',$);"), 'keeps non-schedule unsplit wall #2 untouched');
+    assert.ok(out.includes("#3=IFCWALL('it's,');#4=ÄWALL(',',1);"), 'keeps non-schedule unsplit wall #3/#4 untouched');
+  }
 });

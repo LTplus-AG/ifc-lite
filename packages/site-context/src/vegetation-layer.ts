@@ -17,10 +17,11 @@
  * attribute still describes the whole recorded line. A ribbon segment (at
  * most `DENSIFY_STEP` long) or bend join that would reach past the site box
  * is left out without an issue, so a hedge within half the ribbon width of
- * the edge is not shown. Segments and bend joins inside the box over missing
- * terrain are left out and counted as undraped. "Draped" means each quad's corners and centre-line
- * ends sit `DRAPE_OFFSET` above the terrain with flat triangles between, so
- * relief finer than half of `RIBBON_WIDTH` can show through. The layer stops
+ * the edge is not shown. Segments and bend joins inside the box over
+ * missing terrain are left out and counted as undraped. "Draped" means each
+ * quad's corners and centre-line ends sit `DRAPE_OFFSET` above the terrain
+ * with flat triangles between, so relief finer than half of `RIBBON_WIDTH`
+ * can show through. The layer stops
  * after a budget of densified steps that allows at most `MAX_LAYER_TRIANGLES`
  * triangles, also without terrain, and says so.
  */
@@ -177,11 +178,10 @@ const MIN_JOIN_ANGLE = 1e-3;
  * vertex, so a bend cannot crack on a slope. The inside of a bend overlaps a
  * little, but the width never changes and no triangle folds over, however
  * sharp the turn or short the segment. A closed run joins its last segment to
- * its first the same way. A segment with an edge point outside
- * `bbox` is skipped; one over missing terrain, or a join whose tip is, is
- * left out and counted as undraped. Without
- * a grid the segments are only counted, so a line is kept or dropped the same
- * way.
+ * its first the same way. A segment with an edge point outside `bbox` is
+ * skipped; one over missing terrain, or a join whose tip is, is left out and
+ * counted as undraped. Without a grid the segments are only counted, so a
+ * line is kept or dropped the same way.
  */
 function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BBox, origin: [number, number, number], budget: StepBudget) {
   const half = RIBBON_WIDTH / 2;
@@ -327,8 +327,9 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     issues.push({ code: 'vegetation-not-draped', severity: 'warning', message: 'no terrain grid to drape on; the hedges carry their data but no geometry' });
     complete = false;
   }
-  if (undraped + undrapedJoins > 0) {
-    issues.push({ code: 'vegetation-undraped-segments', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long) and ${undrapedJoins} bend joins inside the site lie over missing terrain; the ribbons break there`, count: undraped + undrapedJoins });
+  const lost = undraped + undrapedJoins;
+  if (lost > 0) {
+    issues.push({ code: 'vegetation-undraped-segments', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long) and ${undrapedJoins} bend joins inside the site lie over missing terrain; the ribbons break there`, count: lost });
     complete = false;
   }
   if (unsupported > 0) {

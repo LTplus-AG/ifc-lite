@@ -169,8 +169,8 @@ describe('vegetation layer', () => {
       expect(layer.complete).toBe(false);
     }
     // Over terrain the tip takes its own height on the slope, 1 cm off the bend's (#13364).
-    const tip = cases[0].tip;
-    const { layer: draped } = await vegetation({ features: [hedge(26, [[x - 10, p[1]], p, [p[0], y + 10]], 20)] });
+    const { line, tip } = cases[0];
+    const { layer: draped } = await vegetation({ features: [hedge(26, line, 20)] });
     const drapedTip = worldOf(draped.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
     expect(Math.abs(plane(tip[0], tip[1]) - plane(p[0], p[1]))).toBeGreaterThan(0.01);
     expect(drapedTip?.[2]).toBeCloseTo(plane(tip[0], tip[1]) + 0.1, 3);

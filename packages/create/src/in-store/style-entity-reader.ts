@@ -38,16 +38,17 @@ function isOverlayScanError(error: unknown): boolean {
 }
 
 // Mirrors serializeNamedAttribute's REAL-slot check: only applies when the
-// effective type declares a REAL-typed Transparency attribute in this schema.
-function isRejectedTransparencyEdit(
+// effective type declares a REAL-typed attribute with this name in this schema.
+function isRejectedRealEdit(
   type: string | undefined,
+  attrName: string,
   value: string,
   version: 'IFC2X3' | 'IFC4' | 'IFC4X3',
   snapshot: ReturnType<typeof createSchemaEntityNameSnapshot>,
 ): boolean {
   if (!type) return false;
-  if (getAttributeNamesForSchema(type, version, snapshot).indexOf('Transparency') < 0) return false;
-  const xsd = getAttributeXsdTypes(version, type, 'Transparency');
+  if (getAttributeNamesForSchema(type, version, snapshot).indexOf(attrName) < 0) return false;
+  const xsd = getAttributeXsdTypes(version, type, attrName);
   if (!xsd?.includes('xs:double') || xsd.includes('xs:integer')) return false;
   const trimmed = value.trim();
   return trimmed !== '' && !Number.isFinite(Number(trimmed));
@@ -114,11 +115,11 @@ export function createStyleEntityReader(
     // A bare authored 1 can be a factor, while a parsed 1 can be a reference.
     // Let the writer qualify SELECTs before decoding the rendering for recolouring.
     const rendering = mode === 'exported' && type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
-    const transparency = named.find(edit => edit.name === 'Transparency');
+    const hasCreatedNamedEdit = Boolean(created && named.length > 0);
     const hasPendingSourceEdit = Boolean(
       ref && extractor && (retype !== undefined || named.length > 0 || (positional && positional.size > 0)),
     );
-    if (rendering || transparency || hasPendingSourceEdit) {
+    if (rendering || hasCreatedNamedEdit || hasPendingSourceEdit) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
         const sourceRecord = readSourceRecord(id, ref, !hasMutablePositionalValue(positional));
@@ -128,10 +129,9 @@ export function createStyleEntityReader(
         try {
           record = effectiveCreatedRecord(view, id, version);
         } catch (error) {
-          const rejectedTransparency = transparency !== undefined
-            && isRejectedTransparencyEdit(type, transparency.value, version, snapshot);
-          if (rendering || rejectedTransparency || !isOverlayScanError(error)) throw error;
-          // swallow-ok: authored reads and non-rendering records whose authored args fail to scan resolve via metadata when Transparency is writer-valid
+          const rejectedReal = named.some(edit => isRejectedRealEdit(type, edit.name, edit.value, version, snapshot));
+          if (rendering || rejectedReal || !isOverlayScanError(error)) throw error;
+          // swallow-ok: authored reads and non-rendering records whose authored args fail to scan resolve via metadata when named REAL edits are writer-valid
           record = null;
         }
       }

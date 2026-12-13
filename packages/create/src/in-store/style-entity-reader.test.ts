@@ -4,7 +4,7 @@
 
 import { serializeEntityArgs } from '@ifc-lite/export';
 import { expect, it, vi } from 'vitest';
-import { fixture, glassFixture } from './material-color.oracle.js';
+import { fixture, glassFixture, open } from './material-color.oracle.js';
 import { asRef, createStyleEntityReader, indexExistingStyles } from './style-entity-reader.js';
 
 it('#13360 Y4 decodes IFC5 named edits with the IFC4X3 reader schema', async () => {
@@ -257,4 +257,28 @@ it('#13360 code review round 12 finding 4 bypasses the source record memo for ar
   } finally {
     decodes.mockRestore();
   }
+});
+
+it('#13360 review 4906227004 filters declined named REAL edits on created entities', async () => {
+  const { editor, store, save } = await fixture('IFC4');
+  const colour = editor.addEntity('IfcColourRgb', [null, 1, 0, 0]).expressId;
+  editor.setAttribute(colour, 'Red', 'n/a');
+  const readAuthored = createStyleEntityReader(store, editor);
+  const readExported = createStyleEntityReader(store, editor, 'exported');
+  const reopenedInvalid = (await open(save())).store;
+  expect(readAuthored(colour)?.attributes[1]).toBe(1);
+  expect(readExported(colour)?.attributes[1]).toBe(1);
+  expect(reopenedInvalid.getEntity(colour)?.attributes[1]).toBe(1);
+
+  editor.setAttribute(colour, 'Red', '0.25');
+  const reopenedValid = (await open(save())).store;
+  expect(readAuthored(colour)?.attributes[1]).toBe(0.25);
+  expect(readExported(colour)?.attributes[1]).toBe(0.25);
+  expect(reopenedValid.getEntity(colour)?.attributes[1]).toBe(0.25);
+
+  const unscannable = editor.addEntity('IfcColourRgb', [null, 1, 0, 0, '.0.']).expressId;
+  editor.setAttribute(unscannable, 'Red', 'n/a');
+  expect(() => readAuthored(unscannable)).toThrow(/invalid STEP argument list/);
+  editor.setAttribute(unscannable, 'Red', '0.25');
+  expect(readAuthored(unscannable)?.attributes.slice(1, 4)).toEqual([0.25, 0, 0]);
 });

@@ -382,18 +382,65 @@ ${layerSpec}`);
     const reopened2x3 = (await open(ifc2x3.save())).store;
     const [newRep2x3] = appearance(reopened2x3, 40).definition[2] as number[];
     const newItems2x3 = reopened2x3.getEntity(newRep2x3)!.attributes[3] as number[];
-    expect(newItems2x3).toHaveLength(1);
+    expect(newItems2x3).toHaveLength(2);
+    expect(newItems2x3[0]).not.toBe(newItems2x3[1]);
     expect(reopened2x3.getEntity(46)!.attributes[2]).toEqual([newItems2x3[0]]);
-    expect(reopened2x3.getEntity(47)!.attributes[2]).toEqual([newItems2x3[0]]);
+    expect(reopened2x3.getEntity(47)!.attributes[2]).toEqual([newItems2x3[1]]);
 
     setMaterialColorInStore(ifc2x3.editor, ifc2x3.store, 40, '#123');
     const reopened2x3Second = (await open(ifc2x3.save())).store;
     const [rep2x3Second] = appearance(reopened2x3Second, 40).definition[2] as number[];
     const items2x3Second = reopened2x3Second.getEntity(rep2x3Second)!.attributes[3] as number[];
-    expect(items2x3Second).toHaveLength(1);
+    expect(items2x3Second).toHaveLength(2);
+    expect(items2x3Second[0]).not.toBe(items2x3Second[1]);
     expect(reopened2x3Second.getEntity(newItems2x3[0])).toBeNull();
+    expect(reopened2x3Second.getEntity(newItems2x3[1])).toBeNull();
     expect(reopened2x3Second.getEntity(46)!.attributes[2]).toEqual([items2x3Second[0]]);
-    expect(reopened2x3Second.getEntity(47)!.attributes[2]).toEqual([items2x3Second[0]]);
+    expect(reopened2x3Second.getEntity(47)!.attributes[2]).toEqual([items2x3Second[1]]);
+  });
+
+  it('#13360 code review round 7 finding 1 groups IFC2X3 replaced styled items by sorted layer set', async () => {
+    const { editor, store, save } = await fixture('IFC2X3', `
+#40=IFCMATERIAL('Mat');
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#44,#45,#46,#47));
+#43=IFCSTYLEDITEM($,(#48),$);
+#44=IFCSTYLEDITEM($,(#48),$);
+#45=IFCSTYLEDITEM($,(#48),$);
+#46=IFCSTYLEDITEM($,(#48),$);
+#47=IFCSTYLEDITEM($,(#48),$);
+#48=IFCPRESENTATIONSTYLEASSIGNMENT((#27));
+#49=IFCPRESENTATIONLAYERWITHSTYLE('Layer2',$,(#44,#46,#45),$,.T.,.F.,.F.,(#28));
+#50=IFCPRESENTATIONLAYERASSIGNMENT('Layer1',$,(#43,#45,#46),$);`);
+    const first = setMaterialColorInStore(editor, store, 40, '#abc');
+    const reopened = (await open(save())).store;
+    const [newRep] = appearance(reopened, 40).definition[2] as number[];
+    const newItems = reopened.getEntity(newRep)!.attributes[3] as number[];
+    expect(newItems).toHaveLength(4);
+    expect(new Set(newItems).size).toBe(4);
+    for (const itemId of newItems) {
+      const assignmentId = (reopened.getEntity(itemId)!.attributes[1] as number[])[0];
+      expect(reopened.getEntity(assignmentId)!.attributes[0]).toEqual([first.surfaceStyleId]);
+    }
+    expect(reopened.getEntity(50)!.attributes[2]).toEqual([newItems[0], newItems[2]]);
+    expect(reopened.getEntity(49)!.attributes[2]).toEqual([newItems[1], newItems[2]]);
+    for (const excluded of [newItems[3], 43, 44, 45, 46, 47]) {
+      expect(reopened.getEntity(50)!.attributes[2]).not.toContain(excluded);
+      expect(reopened.getEntity(49)!.attributes[2]).not.toContain(excluded);
+    }
+
+    const second = setMaterialColorInStore(editor, store, 40, '#123');
+    const reopened2 = (await open(save())).store;
+    const [rep2] = appearance(reopened2, 40).definition[2] as number[];
+    const items2 = reopened2.getEntity(rep2)!.attributes[3] as number[];
+    expect(items2).toHaveLength(4);
+    for (const itemId of items2) {
+      const assignmentId = (reopened2.getEntity(itemId)!.attributes[1] as number[])[0];
+      expect(reopened2.getEntity(assignmentId)!.attributes[0]).toEqual([second.surfaceStyleId]);
+    }
+    for (const oldItem of newItems) expect(reopened2.getEntity(oldItem)).toBeNull();
+    expect(reopened2.getEntity(50)!.attributes[2]).toEqual([items2[0], items2[2]]);
+    expect(reopened2.getEntity(49)!.attributes[2]).toEqual([items2[1], items2[2]]);
   });
 
   it.each(['IFC4', 'IFC4X3'] as const)('#13360 code review round 6 finding 2 atomically refuses a replaced %s item in multiple layers', async schema => {

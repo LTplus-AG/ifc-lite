@@ -124,15 +124,15 @@ function readPresentationLayers(
   return layers;
 }
 
-// IFC2X3 lets an item sit in several layers, so one IfcStyledItem covers all of them.
-// Later schemas permit at most one layer per item; each layer group keeps its own IfcStyledItem.
+// Group replaced items by their sorted presentation-layer set so each distinct
+// layer set gets its own IfcStyledItem and never joins a layer it was not on.
+// Later schemas currently still refuse a replaced item that already sits in multiple layers.
 function groupReplacedItemsByLayer(
   schema: string,
   replacedItems: readonly number[],
   layers: readonly PresentationLayer[],
 ): number[][] {
   if (!replacedItems.length) return [];
-  if (schema.toUpperCase() === 'IFC2X3') return [[...new Set(replacedItems)]];
   const itemLayers = new Map<number, number[]>();
   for (const layer of layers) {
     for (const id of layer.assigned) {
@@ -144,14 +144,14 @@ function groupReplacedItemsByLayer(
   const groups = new Map<string, number[]>();
   for (const itemId of replacedItems) {
     const assignedLayers = itemLayers.get(itemId) ?? [];
-    if (assignedLayers.length > 1) {
+    if (schema.toUpperCase() !== 'IFC2X3' && assignedLayers.length > 1) {
       const ids = assignedLayers.slice().sort((a, b) => a - b).map(ref).join(', ');
       throw new Error(
         `setMaterialColorInStore: replaced styled item #${itemId} belongs to multiple presentation layers (${ids}); `
         + `IfcRepresentationItem permits at most one layer assignment in ${schema}`,
       );
     }
-    const key = assignedLayers.length ? String(assignedLayers[0]) : '';
+    const key = assignedLayers.slice().sort((a, b) => a - b).join(',');
     let group = groups.get(key);
     if (!group) groups.set(key, group = []);
     if (!group.includes(itemId)) group.push(itemId);

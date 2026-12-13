@@ -18,7 +18,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { QUEUE_LABELS } from './lib/base-stale.mjs';
-import { DEFAULT_QUEUE_LABELS } from './queue/lib/handback-plan.mjs';
 
 import {
   KEEP_LABEL,
@@ -309,11 +308,10 @@ test('CLI: needs REPO and a mode', () => {
 
 // ------------------------------------------------------------ wiring
 
-test('queue admission, release cadence, base checks and handback use one label', () => {
+test('queue admission, release cadence and base checks use one label', () => {
   assert.deepEqual(POLICY.labels.queue, ['queue']);
   assert.deepEqual([QUEUE_LABEL], POLICY.labels.queue);
   assert.deepEqual(QUEUE_LABELS, POLICY.labels.queue);
-  assert.deepEqual(DEFAULT_QUEUE_LABELS, POLICY.labels.queue);
   const stale = workflow('base-stale.yml');
   const trigger = `github.event.label.name == '${QUEUE_LABEL}'`;
   assert.equal(stale.jobs.judge.if, `github.event_name != 'pull_request_target' || ${trigger}`);

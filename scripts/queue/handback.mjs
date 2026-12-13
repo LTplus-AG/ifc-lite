@@ -17,7 +17,7 @@
  * Options:
  *   --apply              act; without it the run is a dry run (snapshot + plan only)
  *   --ruleset-id N       the main ruleset (default: the one active repository ruleset on the default branch)
- *   --queue-labels a,b   labels that put a PR in the queue (default queue)
+ *   --queue-labels a,b   labels to inventory for handback (default queue,mergify-trial)
  *   --out-dir DIR        where snapshots and reports go (default ./handback-out)
  *   --tick-timeout S     how long to wait for a Worker tick that read the switch, 30-3600 (default 180)
  *   --deny-app ID[,ID]   App ids that may never be written as bypass actors

@@ -76,6 +76,16 @@ describe('setMaterialColorInStore', () => {
     expect([after.items[1][2], ...after.reps[1].slice(1, 3)]).toEqual([null, null, '$']);
   });
 
+  it('#13360 round 2 finding 3 removes a detached style while keeping its id as a label', async () => {
+    const { editor, store, save } = await fixture('IFC4');
+    const { surfaceStyleId } = setMaterialColorInStore(editor, store, 20, '#0f0');
+    editor.setAttribute(25, 'Name', `#${surfaceStyleId}`);
+    setMaterialColorInStore(editor, store, 20, '#00f');
+    const reopened = (await open(save())).store;
+    expect(reopened.getEntity(25)?.attributes[2]).toBe(`#${surfaceStyleId}`);
+    expect(reopened.getEntity(surfaceStyleId)).toBeNull();
+  });
+
   it('#13360 review 3 carries named Side and Transparency edits into the new style', async () => {
     const { editor, store, save } = await fixture('IFC4');
     editor.setAttribute(27, 'Side', 'NEGATIVE');

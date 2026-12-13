@@ -103,6 +103,8 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     ['ms:nutzungsplanung', wfs(edit(ZONES)), ZONES.features.length],
     ['ms:laermempfindlichkeitsstufen', wfs(ZONES, edit(NOISE)), NOISE.features.length],
   ] as const;
+  /** A page as full as the query allows (COUNT 100), of the layer's first feature, which holds the point. */
+  const fullPage = (c: Collection) => ({ type: 'FeatureCollection', features: Array.from({ length: 100 }, () => c.features[0]) });
 
   it('throws when either layer declares any CRS but EPSG:2056, instead of testing its coordinates', async () => {
     const named = (name: unknown) => ({ type: 'name', properties: { name } });
@@ -238,15 +240,13 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   it('throws when a full page comes back without numberMatched, as GIS-ZH answers a capped query', async () => {
-    const full = (c: Collection) => ({ type: 'FeatureCollection', features: Array.from({ length: 100 }, () => c.features[0]) });
-    for (const [layer, server] of onEachLayer(full)) {
+    for (const [layer, server] of onEachLayer(fullPage)) {
       await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(new RegExp(`^${layer}: the WFS returned 100 features, the most asked for, without numberMatched`));
     }
   });
 
   it('accepts a full page that numberMatched says is complete, on either layer', async () => {
-    const complete = (c: Collection) => ({ type: 'FeatureCollection', numberMatched: 100, features: Array.from({ length: 100 }, () => c.features[0]) });
-    const [[, zones], [, noise]] = onEachLayer(complete);
+    const [[, zones], [, noise]] = onEachLayer((c) => ({ ...fullPage(c), numberMatched: 100 }));
     expect((await zoningAt(mockFetch(zones).fetch, X, Y)).zones).toHaveLength(100);
     expect((await zoningAt(mockFetch(noise).fetch, X, Y)).noiseSensitivity).toHaveLength(100);
   });

@@ -222,13 +222,18 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
  * far from the origin a bend sliver a fraction of a millimetre wide collapses. Null when nothing is left.
  */
 function withPlanArea(pos: number[], idx: number[]): SiteContextMesh | null {
-  const f = Float32Array.from(pos);
-  const kept: number[] = [];
-  for (let t = 0; t < idx.length; t += 3) {
-    const [a, b, c] = [3 * idx[t], 3 * idx[t + 1], 3 * idx[t + 2]];
-    if ((f[b] - f[a]) * (f[c + 1] - f[a + 1]) - (f[c] - f[a]) * (f[b + 1] - f[a + 1]) !== 0) kept.push(idx[t], idx[t + 1], idx[t + 2]);
+  const mesh = flatMesh(pos, idx);
+  const { positions: f, indices } = mesh;
+  let n = 0;
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = 3 * indices[t];
+    const b = 3 * indices[t + 1];
+    const c = 3 * indices[t + 2];
+    if ((f[b] - f[a]) * (f[c + 1] - f[a + 1]) - (f[c] - f[a]) * (f[b + 1] - f[a + 1]) === 0) continue;
+    indices.copyWithin(n, t, t + 3);
+    n += 3;
   }
-  return kept.length === 0 ? null : flatMesh(pos, kept);
+  return n === 0 ? null : { ...mesh, indices: indices.slice(0, n) };
 }
 
 export async function vegetationLayer(input: VegetationLayerInput): Promise<SiteContextLayer> {

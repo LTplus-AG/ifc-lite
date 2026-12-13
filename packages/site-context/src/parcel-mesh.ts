@@ -77,10 +77,7 @@ export function parcelCentre(geometry: PolygonGeometry | MultiPolygonGeometry): 
   return boxCentre(parcelRings(geometry));
 }
 
-/**
- * An up-facing mesh from flat position and index lists, every triangle kept: the viewer's parcel
- * outline reads six indices per quad.
- */
+/** An up-facing mesh from flat position and index lists, every triangle kept. */
 export function flatMesh(pos: number[], idx: number[]): SiteContextMesh {
   const positions = Float32Array.from(pos);
   const normals = new Float32Array(positions.length);
@@ -138,5 +135,6 @@ export function buildParcelRibbon(
       idx.push(a + 1, b + 1, b, a + 1, b, a);
     }
   }
+  // Six indices per quad, every one kept: the viewer's parcel outline reads them in that layout.
   return { mesh: idx.length === 0 ? null : flatMesh(pos, idx), points, undraped };
 }

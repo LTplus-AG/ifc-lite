@@ -19,13 +19,13 @@ function fold(text: string): string {
 }
 
 /**
- * Case joins split a word before folding: a word of 3+ letters into a capital
- * (`SwissporEPS`, `BetonBewehrt`, not `TiZn`), and a known abbreviation into
+ * Case joins split a word before folding: three lowercase letters into a capital
+ * (`SwissporEPS`, `BetonBewehrt`, not `TiZn` or `TiZnCu`), and a known abbreviation into
  * a capitalised word (`XPSBox`, not `XPSplatte`, which glued() reads whole). */
 const CAPITAL = /\p{Lu}/u;
 function unglued(text: string): string {
   // NFC first, so a decomposed accent before a capital still counts as a letter.
-  return text.normalize('NFC').replace(/(?<=\p{L}\p{L}\p{Ll})(?=\p{Lu})/gu, ' ').replace(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, (_, at: number, s: string) => {
+  return text.normalize('NFC').replace(/(?<=\p{Ll}{3})(?=\p{Lu})/gu, ' ').replace(/(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, (_, at: number, s: string) => {
     let from = at;
     while (from > 0 && CAPITAL.test(s[from - 1])) from--;
     return ABBREVIATIONS.has(s.slice(from, at).toLowerCase()) ? ' ' : '';

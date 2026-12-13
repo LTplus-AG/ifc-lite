@@ -331,8 +331,18 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
 /** Padded text has a space at both ends, so the head's neighbours always exist. */
 const isLetter = (ch: string) => ch >= 'a' && ch <= 'z';
 
-/** Affirmed words, one space apart and at both ends, as {@link SYNONYM_KEYS} expects. */
-const padded = (name: string) => ` ${spaced(affirmed(name))} `;
+/**
+ * Affirmed words, one space apart and at both ends, as {@link SYNONYM_KEYS}
+ * expects. A case-joined word left whole by negation also counts rejoined
+ * after a `|`, so `StahlBeton` still meets the `stahlbeton` key.
+ */
+function padded(name: string): string {
+  const words = spaced(affirmed(name));
+  const text = ` ${words} `;
+  const kept = new Set(words.split(' '));
+  const rejoined = name.split(/[^\p{L}\p{N}]+/u).map((w) => spaced(folded(w))).filter((w) => w.includes(' ') && w.split(' ').every((p) => kept.has(p)));
+  return rejoined.length ? `${text}| ${rejoined.map((w) => w.replaceAll(' ', '')).join(' | ')} ` : text;
+}
 
 /**
  * Synonym tokens of the keys that start in the negated head word (`cast in

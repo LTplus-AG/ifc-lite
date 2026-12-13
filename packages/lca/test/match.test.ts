@@ -9,7 +9,7 @@ import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName } from '../src/clean.js';
 import { IMPLIES, SYNONYMS } from '../src/synonyms.js';
 import { groupHintsFor } from '../src/hints.js';
-import { nameAffirms, nameNegations, negated, synonymTokensFor, tokens } from '../src/normalize.js';
+import { nameAffirms, nameImplies, nameNegations, negated, synonymTokensFor, tokens } from '../src/normalize.js';
 import { numbers, valueGroups } from '../src/numbers.js';
 import { material, synthetic } from './helpers.js';
 
@@ -613,6 +613,13 @@ describe('matchMaterials', () => {
     expect(tokens('XPSBox SwissporEPS PerimeterXPSPlatte Biceps')).toEqual(['xps', 'box', 'swisspor', 'eps', 'perimeter', 'xps', 'platte', 'biceps']);
     // A caps run that is no known abbreviation, or one glued to lowercase, stays whole; so does a short word.
     expect(tokens('XPSplatte EPSdaemmplatte BETONplatte TiZn')).toEqual(['xpsplatte', 'epsdaemmplatte', 'betonplatte', 'tizn']);
+    expect(tokens('TiZnCu')).toEqual(['tizncu']);
+    // A split only adds words: the rejoined compound keeps its keys unless negated (/code-review on b5ddcd6a14).
+    expect(nameImplies('StahlBeton')).toContain('armierungsstahl');
+    expect(synonymTokensFor('WärmeDämmung')).toEqual(synonymTokensFor('Wärmedämmung'));
+    expect(nameImplies('Beton ohne StahlBeton')).not.toContain('armierungsstahl');
+    expect(nameAffirms('StahlbetonOhneBewehrung')).not.toContain('armierungsstahl');
+    expect(nameNegations('Stahlbeton ohne Bewehrungsstähle').excluded).toContain('armierungsstahl');
     // Decomposed accents split like precomposed ones (/code-review on c7ff89b9a2).
     expect(tokens('Isole\u0301EPS')).toEqual(tokens('Isol\u00e9EPS'));
     expect(tokens('Isol\u00e9EPS')).toEqual(['isole', 'eps']);

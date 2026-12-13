@@ -50,6 +50,7 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   // German generic to KBOB specific
   bewehrung: ['Armierungsstahl'],
   bewehrungsstahl: ['Armierungsstahl'],
+  bewehrungsstaehle: ['Armierungsstahl'],
   bewehrungseisen: ['Armierungsstahl'],
   'waermedaemmung druckfest': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
   'waermedaemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],

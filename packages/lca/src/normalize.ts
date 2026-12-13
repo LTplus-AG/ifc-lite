@@ -84,10 +84,6 @@ interface Reading extends Negated {
   open: boolean;
   /** That negation ends on its keyword (`Beton ohne`), so its object is in the next part. */
   dangling: boolean;
-  /** That negation's keyword. */
-  opener: string;
-  /** The separator before its last item: the opener, or `und` in `ohne Putz und`. */
-  trailing: string;
 }
 
 function read(text: string): Reading {
@@ -97,16 +93,13 @@ function read(text: string): Reading {
   let unclear = false;
   let open = false;
   let dangling = false;
-  let opener = '';
-  let trailing = '';
   for (const match of folded.matchAll(NEGATION)) {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = match[0].split(ITEM_BREAK);
     open = match.index + match[0].length === folded.length;
     dangling = open && !/[a-z0-9]/.test(parts[parts.length - 1]);
     // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
-    opener = parts[1];
-    trailing = parts[parts.length - 2];
+    const opener = parts[1];
     const sansless = opener === 'ni';
     if (sansless) unclear = true;
     for (let i = 1; i < parts.length; i += 2) {
@@ -125,7 +118,7 @@ function read(text: string): Reading {
       for (const t of [head, ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
     }
   }
-  return { excluded: [...excluded], swallowed, unclear, open, dangling, opener, trailing };
+  return { excluded: [...excluded], swallowed, unclear, open, dangling };
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
@@ -154,25 +147,16 @@ export function nameNegations(name: string): Negated {
   const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   let unclear = clean.unclear || readings.some((r) => r.unclear);
-  // Backwards, so `next` is the first non-empty part after j. Each keyword
-  // is carried into a part once: `ohne:ohne:ohne:Putz` reads `ohne Putz` once.
-  const carried = new Set<string>();
+  // Backwards, so `next` is the first non-empty part after j.
   for (let j = parts.length - 1, next = parts.length; j >= 0; j--) {
     const r = readings[j];
     if (r.open && next < parts.length) {
-      if (!r.dangling) {
-        if (kept === -1 || kept === next) unclear = true;
-      } else if (kept === next) {
-        unclear = true;
-      } else {
-        if (!sureBreak(r.trailing, r.opener)) unclear = true;
-        const key = `${r.opener} ${next}`;
-        if (!carried.has(key)) {
-          carried.add(key);
-          const c = read(`${r.opener} ${parts[next]}`);
-          for (const t of c.excluded) excluded.add(t);
-          if (c.unclear) unclear = true;
-        }
+      if (kept === next || (kept === -1 && !r.dangling)) unclear = true;
+      else if (r.dangling) {
+        // Read the two parts as one, so `ohne Putz und:Farbe` splits as in one part.
+        const c = read(`${parts[j]} ${parts[next]}`);
+        for (const t of c.excluded) excluded.add(t);
+        unclear ||= c.unclear;
       }
     }
     if (j === kept || /\S/.test(parts[j])) next = j;

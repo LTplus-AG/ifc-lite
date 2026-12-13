@@ -27,11 +27,36 @@ export interface StepEntityStatement {
 export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId: number | undefined } {
   let maxId = 0;
   let ownerHistoryId: number | undefined;
-  for (const { id, typeUpper } of stepDeclarations(text)) {
+  const declarations = stepDeclarations(text);
+  for (;;) {
+    const next = declarations.next();
+    if (next.done) {
+      if (next.value !== undefined) {
+        maxId = Math.max(maxId, maxReservedIdFrom(text, next.value, text.lastIndexOf('*/')));
+      }
+      break;
+    }
+    const { id, typeUpper } = next.value;
     maxId = Math.max(maxId, id);
     if (typeUpper === 'IFCOWNERHISTORY') ownerHistoryId ??= id;
   }
   return { maxId, ownerHistoryId };
+}
+
+function maxReservedIdFrom(text: string, from: number, lastCloser: number): number {
+  let maxId = 0;
+  for (let p = text.indexOf('#', from); p !== -1; p = text.indexOf('#', p + 1)) {
+    let d = p + 1;
+    while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
+    if (d === p + 1) continue;
+    const eq = skipTriviaBounded(text, d, lastCloser);
+    if (eq >= 0 && text.charCodeAt(eq) === 0x3d /* = */) {
+      const id = Number(text.slice(p + 1, d));
+      if (Number.isSafeInteger(id) && id > maxId) maxId = id;
+    }
+    p = d - 1;
+  }
+  return maxId;
 }
 
 const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x39;
@@ -154,8 +179,12 @@ function resyncStatement(text: string, from: number, lastCloser: number): { end:
   return { end: text.length, next: text.length };
 }
 
-/** Walk complete statements, including header text, so only a real declaration can supply an id. */
-export function* stepDeclarations(text: string): Generator<StepEntityStatement> {
+/**
+ * Walk complete statements, including header text, so only a real declaration can supply an id.
+ * Returns the offset of the stopped statement (and trailing text) when an unterminated quote
+ * or unclosed comment ends the scan early, or `undefined` on normal completion.
+ */
+export function* stepDeclarations(text: string): Generator<StepEntityStatement, number | undefined> {
   const head = new RegExp(`(${STEP_TRIVIA})#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}([A-Z0-9_]*)${STEP_TRIVIA}`, 'iy');
   const tail = new RegExp(`${STEP_TRIVIA};`, 'y');
   const lastCloser = text.lastIndexOf('*/');
@@ -177,7 +206,7 @@ export function* stepDeclarations(text: string): Generator<StepEntityStatement> 
         const quoteStart = i - 1;
         const end = stepStringLiteralEnd(text, quoteStart);
         const closed = end < 0 ? -1 : literalClosedCleanlyBounded(text, end, lastCloser);
-        if (closed < 0) return;
+        if (closed < 0) return match ? start + match[1].length : start;
         if (closed === 0) {
           const resync = resyncStatement(text, quoteStart + 1, lastCloser);
           resyncEnd = resync.end;
@@ -192,7 +221,7 @@ export function* stepDeclarations(text: string): Generator<StepEntityStatement> 
         i = end;
       } else if (c === '/' && text[i] === '*') {
         const next = skipTriviaBounded(text, i - 1, lastCloser);
-        if (next < 0) return;
+        if (next < 0) return match ? start + match[1].length : start;
         i = next;
       } else if (c === ';') break;
       else if (c === '(') depth++;

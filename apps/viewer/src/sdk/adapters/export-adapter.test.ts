@@ -1063,7 +1063,7 @@ test('resync after an undoubled apostrophe accepts leading STEP comments before 
   }
 });
 
-test('stepDeclarations stops on unclosed comments and unterminated quotes to match the core scanner (#13370 code review round 3 finding 2)', async () => {
+test('stepDeclarations stops on unclosed comments and unterminated quotes to match the core scanner while still reserving trailing ids (#13370 code review round 4 finding 3)', async () => {
   const cases = [
     {
       label: 'unclosed comment after string literal (closed < 0)',
@@ -1071,7 +1071,7 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #5=IFCWALL('Note' /* x',$);
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1],
-      expectedScheduleHead: '#2=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
     },
     {
       label: 'unclosed comment inside declaration',
@@ -1079,7 +1079,7 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #5=IFCWALL('g',$,/* unclosed comment);
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1],
-      expectedScheduleHead: '#2=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
     },
     {
       label: 'unclosed comment outside declaration',
@@ -1088,14 +1088,14 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 /* stray unclosed comment
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1, 5],
-      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
     },
     {
-      label: 'unclosed comment inside IFCOWNERHISTORY drops the incomplete owner record too',
+      label: 'unclosed comment inside IFCOWNERHISTORY reserves #5 without resolving OwnerHistory',
       body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
 #5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,/* unclosed);`,
       expectedIds: [1],
-      expectedScheduleHead: '#2=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
     },
     {
       label: 'unterminated string literal with no closing quote',
@@ -1103,7 +1103,23 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #5=IFCWALL('unterminated,$);
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1],
-      expectedScheduleHead: '#2=IFCWORKSCHEDULE(',
+      expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'trivia between #digits and = in stopped tail',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('unterminated,$);
+#900 /* id */ = IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+      expectedIds: [1],
+      expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'closed leading comment before stopped statement does not reserve commented id',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+/* #9999=IFCWALL(1); */
+#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,/* unclosed);`,
+      expectedIds: [1],
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
     },
   ];
   for (const { label, body, expectedIds, expectedScheduleHead } of cases) {
@@ -1117,6 +1133,10 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
       assert.ok(scheduleLine && /IFCWORKSCHEDULE\('[^']+',\$,/.test(scheduleLine), `${label} leaves OwnerHistory as $ (edited=${scheduleIsEdited})`);
     }
   }
+
+  const stripSource = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);\n#5=IFCWALL('g',$,/* unclosed);\n#900=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\nENDSEC;\nEND-ISO-10303-21;\n`;
+  const stripOut = injectScheduleIntoStep(stripSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(stripOut.includes('#900=IFCTASK('), 'non-yielding tail leaves #900=IFCTASK untouched when stripping');
 });
 
 test('resyncStatement ignores fake heads inside later string literals while still reserving real complex instances (#13370 code review round 2 finding 4)', () => {

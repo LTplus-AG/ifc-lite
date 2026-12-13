@@ -264,6 +264,7 @@ export const pack25It = {
   'idsStudio.field.code': 'Codice di classificazione',
   'idsStudio.field.material': 'Materiale',
   'idsStudio.field.relation': 'Relazione',
+  'idsStudio.field.anyRelation': 'Qualsiasi relazione',
   'idsStudio.field.usePicker': 'Scegli un nome',
   'idsStudio.field.useRestriction': 'Modello o elenco…',
   'idsStudio.picker.empty': 'Nessuna corrispondenza nello schema. Premi Invio per usare il testo così come digitato.',

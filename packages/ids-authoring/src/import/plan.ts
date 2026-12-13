@@ -4,7 +4,8 @@
 
 /**
  * The shared back half of every foreign-format importer (IDS-Light YAML
- * first; the format enum reserves `xlsx` and `csv` too). A format adapter turns its input into an `ImportPlan`;
+ * first; the format enum reserves `xlsx` and `csv` too). A format adapter
+ * turns its input into an `ImportPlan`;
  * `buildImport` turns the plan into ops and commits them to a fresh
  * document as ONE history entry whose source names the format. Nothing
  * here writes `ids` directly: every specification and facet goes through
@@ -28,7 +29,7 @@ import type { FacetDraft, InfoField, PrimitiveOp, SpecCardinality, ValueInput } 
 import { apply, OpApplyError } from '../reducer/apply.js';
 import { uuidv7, type Uuid } from '../uuid.js';
 
-/** Something the importer changed, left out or could not read. `ref` points into the input (`rules[2].properties[0]`, `row 7`). */
+/** Something the importer changed, left out or could not read. `ref` points into the input (`ids.rules[2].properties[0]`, `line 4`). */
 export interface ImportNote {
   ref: string;
   message: string;

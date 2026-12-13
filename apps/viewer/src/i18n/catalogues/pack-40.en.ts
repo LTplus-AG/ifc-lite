@@ -112,6 +112,7 @@ export const pack40En = {
   'idsStudio.field.code': 'Classification code',
   'idsStudio.field.material': 'Material',
   'idsStudio.field.relation': 'Relation',
+  'idsStudio.field.anyRelation': 'Any relation',
   'idsStudio.field.usePicker': 'Pick a name',
   'idsStudio.field.useRestriction': 'Pattern or list…',
   'idsStudio.picker.empty': 'No match in the schema. Press Enter to use the text as typed.',

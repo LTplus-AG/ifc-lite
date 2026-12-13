@@ -12,7 +12,7 @@ import { useMemo, useState } from 'react';
 import type { IDSFacet, IFCVersion, PartOfRelation } from '@ifc-lite/ids';
 import { type FacetFieldName, type GateContext, type StudioOp, type Uuid, type ValueInput } from '@ifc-lite/ids-authoring';
 import { useTranslation } from '@/i18n';
-import { addEnumValueOp, dataTypeOps, removeEnumValueOp, setFieldOp, setRelationOp } from '@/lib/ids-studio/ops';
+import { addEnumValueOp, anyRelationOp, dataTypeOps, removeEnumValueOp, setFieldOp, setRelationOp } from '@/lib/ids-studio/ops';
 import {
   attributeOptions, dataTypeBase, dataTypeOptions, entityOptions, findEntity, propertyOptions, psetOptions,
 } from '@/lib/ids-studio/schema-pickers';
@@ -35,6 +35,9 @@ const PART_OF_RELATIONS: readonly PartOfRelation[] = [
   'IfcRelAggregates', 'IfcRelAssignsToGroup', 'IfcRelContainedInSpatialStructure', 'IfcRelNests',
   'IfcRelVoidsElement', 'IfcRelFillsElement', 'IfcRelVoidsElement IfcRelFillsElement',
 ];
+
+/** The select value for a partOf that names no relation. */
+const ANY_RELATION = '';
 
 const equals = (value: string): ValueInput => ({ kind: 'equals', value });
 
@@ -137,8 +140,9 @@ export function FacetFields(props: FacetFieldsProps) {
     case 'partOf': return <>
       <div className="space-y-0.5">
         <label htmlFor={`${facetId}-relation`} className="block text-2xs text-muted-foreground">{t('idsStudio.field.relation')}</label>
-        <select id={`${facetId}-relation`} className="h-7 w-full rounded border border-input bg-background px-1 text-xs" value={facet.relation}
-          onChange={(event) => dispatch([setRelationOp(facetId, event.target.value as PartOfRelation)])}>
+        <select id={`${facetId}-relation`} className="h-7 w-full rounded border border-input bg-background px-1 text-xs" value={facet.anyRelation ? ANY_RELATION : facet.relation}
+          onChange={(event) => dispatch([event.target.value === ANY_RELATION ? anyRelationOp(facetId) : setRelationOp(facetId, event.target.value as PartOfRelation)])}>
+          <option value={ANY_RELATION}>{t('idsStudio.field.anyRelation')}</option>
           {PART_OF_RELATIONS.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
       </div>

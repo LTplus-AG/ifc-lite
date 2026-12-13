@@ -252,6 +252,7 @@ export const pack20Fr = {
   'idsStudio.field.code': 'Code de classification',
   'idsStudio.field.material': 'Matériau',
   'idsStudio.field.relation': 'Relation',
+  'idsStudio.field.anyRelation': 'Toute relation',
   'idsStudio.field.usePicker': 'Choisir un nom',
   'idsStudio.field.useRestriction': 'Motif ou liste…',
   'idsStudio.picker.empty': 'Aucune correspondance dans le schéma. Appuyez sur Entrée pour utiliser le texte tel quel.',

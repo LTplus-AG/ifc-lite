@@ -53,14 +53,13 @@ const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
   time: 'xs:time',
 };
 
-const RELATION: Record<string, PartOfRelation> = {
+const RELATION: Record<NonNullable<IdsLightPartOf['relation']>, PartOfRelation> = {
   IFCRELAGGREGATES: 'IfcRelAggregates',
   IFCRELASSIGNSTOGROUP: 'IfcRelAssignsToGroup',
   IFCRELCONTAINEDINSPATIALSTRUCTURE: 'IfcRelContainedInSpatialStructure',
   IFCRELNESTS: 'IfcRelNests',
   'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT': 'IfcRelVoidsElement IfcRelFillsElement',
 };
-
 
 /** Quantities without a datatype: guessed from the name, as the IDS-Light editor does. */
 function guessQuantity(base: string): IdsLightDatatype {
@@ -72,13 +71,14 @@ function guessQuantity(base: string): IdsLightDatatype {
 }
 
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[]): ValueInput | undefined {
-  const base = XSD_BASE[datatype ?? 'string'] ?? 'xs:string';
+  // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
+  const base = datatype ? (XSD_BASE[datatype] ?? 'xs:string') : undefined;
   const parts: ConstraintDraft[] = [];
-  const allowed = r.allowed_values;
+  const allowed = r.allowed_values && [...new Set(r.allowed_values)];
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
-    else if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+    else if (base === 'xs:boolean' || allowed.every((v) => typeof v === 'boolean')) notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
     else parts.push({ kind: 'oneOf', values: allowed, base });
   }
   if (r.pattern !== undefined) parts.push({ kind: 'pattern', pattern: r.pattern, base });
@@ -195,6 +195,8 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
         const pair = path[path.length - 2];
         const allowed = isSeq(path[path.length - 1]) && isPair(pair) && isScalar(pair.key) && pair.key.value === 'allowed_values';
+        // A boolean allowed value keeps its value: `True` is true, not the text "True".
+        if (allowed && typeof node.value === 'boolean') return;
         if (!allowed || node.source !== String(node.value)) node.value = node.source;
       },
     });
@@ -230,5 +232,11 @@ export function planIdsLight(light: IdsLight): ImportPlan {
 export function importIdsLight(text: string, options: Omit<BuildImportOptions, 'format'> = {}): ImportOutcome {
   const parsed = parseIdsLight(text);
   if (!parsed.ok) return parsed;
-  return buildImport(planIdsLight(parsed.value), { ...options, format: 'yaml' });
+  const plan = planIdsLight(parsed.value);
+  if (!plan.info.title) {
+    // IDS needs a title: the file name stands in.
+    plan.info.title = options.ref?.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') || 'IDS-Light';
+    plan.notes.push({ ref: 'ids.title', message: `no title; using "${plan.info.title}"` });
+  }
+  return buildImport(plan, { ...options, format: 'yaml' });
 }

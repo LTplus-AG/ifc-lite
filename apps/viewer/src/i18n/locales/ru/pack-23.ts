@@ -98,6 +98,7 @@ export const pack23Ru = {
   "idsStudio.field.code": "Классификационный код",
   "idsStudio.field.material": "Материал",
   "idsStudio.field.relation": "Связь",
+  "idsStudio.field.anyRelation": "Любая связь",
   "idsStudio.field.usePicker": "Выбрать имя",
   "idsStudio.field.useRestriction": "Шаблон или список…",
   "idsStudio.picker.empty": "В схеме не найдено совпадений. Нажмите Enter, чтобы использовать введённый текст.",

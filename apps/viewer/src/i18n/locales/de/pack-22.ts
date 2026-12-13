@@ -248,6 +248,7 @@ export const pack22De = {
   'idsStudio.field.code': 'Klassifikationscode',
   'idsStudio.field.material': 'Material',
   'idsStudio.field.relation': 'Beziehung',
+  'idsStudio.field.anyRelation': 'Beliebige Beziehung',
   'idsStudio.field.usePicker': 'Namen auswählen',
   'idsStudio.field.useRestriction': 'Muster oder Liste …',
   'idsStudio.picker.empty': 'Kein Treffer im Schema. Enter drücken, um den Text wie eingegeben zu verwenden.',

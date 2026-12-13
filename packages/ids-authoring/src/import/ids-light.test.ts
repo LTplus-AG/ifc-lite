@@ -12,7 +12,7 @@
 import { auditIDSDocument, parseIDS, writeIdsXml, type IDSPropertyFacet } from '@ifc-lite/ids';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { counterIds } from '../../test/corpus.js';
-import { diffDocuments, diffToOps } from '../diff/index.js';
+import { describeChange, diffDocuments, diffToOps } from '../diff/index.js';
 import { commit, undo } from '../history/history.js';
 import { createLintContext } from '../lint/context.js';
 import type { LintContext } from '../lint/types.js';
@@ -130,7 +130,7 @@ describe('importIdsLight', () => {
   });
 
   it('choosing a relation on an any-relation partOf writes it, and undo brings "any" back', () => {
-    const { state } = imported('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcDoor\n      partOf: [{ entity: IfcBuilding }]\n');
+    const { state } = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcDoor\n      partOf: [{ entity: IfcBuilding }]\n');
     const facetId = state.doc.nodes.specs[0].applicability[1].id;
     const before = state.doc.ids.specifications[0].applicability.facets[1];
     expect(before).toMatchObject({ anyRelation: true });
@@ -142,13 +142,14 @@ describe('importIdsLight', () => {
     const { state: named } = commit(state, [{ kind: 'facet.setRelation', opId: counterIds(0xabd)(), payload: { facetId, relation: 'IfcRelContainedInSpatialStructure' } }]);
     const diff = diffDocuments(state.doc, named.doc);
     expect(diff.entries).toMatchObject([{ kind: 'facet.relationChanged', old: { anyRelation: true }, new: { relation: 'IfcRelContainedInSpatialStructure' } }]);
+    expect(describeChange(diff.entries[0])).toMatch(/from any relation to IfcRelContainedInSpatialStructure/);
     expect(diffDocuments(apply(state.doc, diffToOps(state.doc, diff)).doc, named.doc).entries).toEqual([]);
     const back = diffDocuments(named.doc, state.doc);
     expect(diffDocuments(apply(named.doc, diffToOps(named.doc, back)).doc, state.doc).entries).toEqual([]);
   });
 
   it('notes what the grounding gate finds, and still opens the document', () => {
-    const { state, notes } = imported('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWalll\n');
+    const { state, notes } = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWalll\n');
     expect(notes).toEqual([{ ref: 'ids.rules[0]', message: expect.stringMatching(/^GATE-ENT-001 .*IFCWALLL.*did you mean IfcWall/) }]);
     expect(state.doc.ids.specifications).toHaveLength(1);
   });
@@ -157,7 +158,7 @@ describe('importIdsLight', () => {
     const { state, notes } = imported(FACETS);
     expect(notes).toEqual([{ ref: 'ids.rules[0].materials[0]', message: 'instructions on an applicability facet are not part of IDS 1.0; dropped' }]);
     // The legacy single `classification` is noted under its own key.
-    expect(imported('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      classification: { system: eBKP, instructions: x }\n').notes).toEqual([
+    expect(imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      classification: { system: eBKP, instructions: x }\n').notes).toEqual([
       { ref: 'ids.rules[0].classification', message: 'instructions on an applicability facet are not part of IDS 1.0; dropped' },
     ]);
     const xml = writeIdsXml(state.doc.ids);
@@ -190,6 +191,7 @@ describe('importIdsLight', () => {
 
   it('leaves out what it cannot place, with a note per item', () => {
     const { state, notes } = imported(`ids:
+  title: T
   ifcVersion: IFC4
   author: Some Teacher
   rules:
@@ -212,6 +214,7 @@ describe('importIdsLight', () => {
 
   it('numbers a numeric measure enumeration, and leaves out a date IDS cannot hold', () => {
     const { state, notes } = imported(`ids:
+  title: T
   ifcVersion: IFC4
   date: 15.01.2024
   rules:
@@ -237,6 +240,7 @@ describe('importIdsLight', () => {
 
   it('keeps allowed values as written, and puts no enumeration on a boolean', () => {
     const { state, notes } = imported(`ids:
+  title: T
   ifcVersion: IFC4
   rules:
     - name: ''
@@ -253,10 +257,19 @@ describe('importIdsLight', () => {
         - name: Pset_DoorCommon.FireExit
           datatype: boolean
           allowed_values: [true, false]
+        - name: Pset_X.Rating
+          allowed_values: [30, 60]
+        - name: Pset_X.Flag
+          datatype: boolean
+          allowed_values: [True, true]
 `);
     const spec = state.doc.ids.specifications[0];
     expect(spec.name).toBe('IfcDoor');
-    const [eBKP, code, external, exit] = spec.requirements.map((r) => r.facet);
+    const [eBKP, code, external, exit, rating, flag] = spec.requirements.map((r) => r.facet);
+    // No datatype: the values give the base; a YAML boolean stays a boolean.
+    expect(rating).toMatchObject({ value: { type: 'enumeration', values: ['30', '60'] } });
+    expect((rating as IDSPropertyFacet).value).not.toMatchObject({ base: 'xs:string' });
+    expect(flag).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
     expect(eBKP).toMatchObject({ value: { type: 'simpleValue', value: '021' } });
     expect(code).toMatchObject({ value: { type: 'enumeration', values: ['007', '010', '1.50'] } });
     // No datatype: no data type demanded.
@@ -264,6 +277,13 @@ describe('importIdsLight', () => {
     expect(external).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
     expect(exit).not.toHaveProperty('value');
     expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([{ ref: 'ids.rules[0].properties[2]', message: 'a boolean allows any of its values; allowed_values dropped' }]);
+  });
+
+  it('names an untitled file after itself, with a note', () => {
+    const out = importIdsLight('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n', { ref: 'specs/walls.yaml' });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.state.doc.ids.info.title).toBe('walls');
+    expect(out.notes).toEqual([{ ref: 'ids.title', message: 'no title; using "walls"' }]);
   });
 
   it('refuses input that is not IDS-Light, naming the place', () => {

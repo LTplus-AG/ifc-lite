@@ -113,8 +113,8 @@ function sentence(e: DiffEntry, t: ChangelogCatalogue, locale: SupportedLocale):
       return `${e.specName}: ${t.changed(what, value(e.old, t), value(e.new, t))}`;
     }
     case 'facet.relationChanged': {
-      // An any-relation facet names no relation in the XML.
-      const named = (r: typeof e.old): string => (r.anyRelation ? t.none : r.relation);
+      // An any-relation facet names no relation in the XML: any relation counts.
+      const named = (r: typeof e.old): string => (r.anyRelation ? t.anyRelation : r.relation);
       return `${e.specName}: ${t.changed(`${facetLabel(e.facet)} ${t.relation}`, named(e.old), named(e.new))}`;
     }
     case 'facet.uriChanged': {

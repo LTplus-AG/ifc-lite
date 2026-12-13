@@ -8,14 +8,12 @@ import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
 import { IFC2X3_MAPPED_ALIASES } from '@ifc-lite/ids';
 import { inheritanceChain, type VersionTables } from '../../gate/context.js';
 import { isReservedPsetName } from '../../gate/grounding-pset.js';
+import { AUTHOR, XS_DATE } from '../../gate/structural.js';
 import { quickFix, type OpBody } from '../fix.js';
 import type { DocumentRule, Finding, SpecRule, SpecView } from '../types.js';
 import { allFacets, at, where } from '../walk.js';
 import { applicabilityEntityNames, entityNameSites, gated, isSubtypeOf, literals, namedRelation, single, tables } from './util.js';
 
-// IDS 1.0 XSD: author is `[^@]+@[^\.]+\..+`, date is xs:date.
-const AUTHOR = /^[^@]+@[^.]+\..+$/;
-const XS_DATE = /^-?\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(Z|[+-]\d{2}:\d{2})?$/;
 
 /** An unambiguous date in another notation, as xs:date. */
 export function toXsDate(raw: string): string | undefined {

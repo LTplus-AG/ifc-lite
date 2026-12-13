@@ -61,8 +61,11 @@ const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 's
  * purpose: stripping too much loses precision, too little matches what the
  * material lacks.
  */
+/** Case joins split a word before folding: `XPSBox`, `PerimeterXPSPlatte`, `SwissporEPS`; `Biceps` stays one. */
+const unglued = (text: string) => text.replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(?=\p{Lu}\p{Ll})/gu, '$1 ');
+
 export function affirmed(text: string): string {
-  return fold(text).replace(NEGATION, ' ');
+  return fold(unglued(text)).replace(NEGATION, ' ');
 }
 
 export interface Negated {
@@ -96,7 +99,7 @@ interface Reading extends Negated {
  */
 function impliedIn(t: string, keys: readonly (typeof SYNONYM_KEYS)[number][]): string[] {
   // Words at even indices, separators between them; a negation becomes a boundary.
-  const pieces = fold(t).replace(NEGATION, ',').split(/([^a-z]+)/);
+  const pieces = fold(unglued(t)).replace(NEGATION, ',').split(/([^a-z]+)/);
   const cancelled = (i: number) => i >= 2 && /^(?:[ \t\u00a0]+|[-\u00ad\u2010-\u2015\u2212])$/u.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
   return [...pieces.flatMap((w, i) => (i % 2 === 0 && !cancelled(i) ? IMPLIED_BY_WORD.get(w) ?? [] : [])), ...keys.flatMap((k) => k.implies)];
 }
@@ -306,11 +309,8 @@ function readParts(name: string): PartsReading {
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
 const isToken = (t: string): boolean => t.length >= 3 && !GENERIC.has(t);
 
-/** Case joins split a word before folding: `XPSBox`, `PerimeterXPSPlatte`, `SwissporEPS`; `Biceps` stays one. */
-const unglued = (text: string) => text.replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(?=\p{Lu}\p{Ll})/gu, '$1 ');
-
 export function tokens(text: string): string[] {
-  return affirmed(unglued(text)).split(/[^a-z]+/).filter(isToken);
+  return affirmed(text).split(/[^a-z]+/).filter(isToken);
 }
 
 function spaced(text: string): string {
@@ -325,7 +325,13 @@ const WHOLE_WORD_MAX = 4;
 // inside compounds (`stahlbeton` in `Leichtstahlbeton`).
 const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .sort(([a], [b]) => b.length - a.length)
-  .map(([key, terms]) => ({ needle: key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms: terms.flatMap(tokens), implies: IMPLIES[key] ?? [] }));
+  .map(([key, terms]) => ({
+    needle: key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key),
+    /** The key when it is one word, which must head a negated compound to count there. */
+    word: spaced(key).includes(' ') ? undefined : spaced(key),
+    terms: terms.flatMap(tokens),
+    implies: IMPLIES[key] ?? [],
+  }));
 
 /** Padded text has a space at both ends, so the head's neighbours always exist. */
 const isLetter = (ch: string) => ch >= 'a' && ch <= 'z';
@@ -335,7 +341,7 @@ const padded = (name: string) => ` ${spaced(affirmed(name))} `;
 
 /**
  * Synonym tokens of the keys that start in the negated head word (`cast in
- * situ`; `stahlbeton` and `bewehrung` in `Stahlbetonbewehrung`), so a word
+ * situ`; only `bewehrung`, which heads it, in `Stahlbetonbewehrung`), so a word
  * the negation only swallowed adds none (`ohne Putz / cast in situ`). As in
  * {@link synonymTokensFor}, a matched key consumes its text.
  */
@@ -349,10 +355,10 @@ function headSynonyms(item: string, head: string): string[] {
   // A key must start inside the head word; a digit-glued `Putz200Concrete` ends it at `putz`.
   const headEnd = 1 + head.length;
   const out = new Set<string>();
-  for (const { needle, terms } of SYNONYM_KEYS) {
+  for (const { needle, word, terms } of SYNONYM_KEYS) {
     const k = from.indexOf(needle);
     // A one-word key must head the word: `Stahlbetonbewehrung`, not the modifier of `Bewehrungsmatten`.
-    if (k === -1 || k >= headEnd || (!needle.trim().includes(' ') && !headedBy(head, needle.trim()))) continue;
+    if (k === -1 || k >= headEnd || (word !== undefined && !headedBy(head, word))) continue;
     for (const t of terms) out.add(t);
     from = from.slice(0, k) + ' '.repeat(needle.length) + from.slice(k + needle.length);
   }

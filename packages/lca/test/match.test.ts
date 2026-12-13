@@ -603,6 +603,10 @@ describe('matchMaterials', () => {
     expect(listed('Glaswolle ohne EPS')).toContain('10.908');
     expect(listed('Glaswolle ohne EPS')).not.toContain('10.903');
     expect(tokens('XPSBox SwissporEPS PerimeterXPSPlatte Biceps')).toEqual(['xps', 'box', 'swisspor', 'eps', 'perimeter', 'xps', 'platte', 'biceps']);
+    // Synonym keys and implied words read the same split.
+    expect(synonymTokensFor('FassadeEPDM')).toEqual(synonymTokensFor('Fassade EPDM'));
+    expect(synonymTokensFor('FassadeEPDM')).not.toEqual([]);
+    expect(await assignedTo('BetonBewehrt')).toBeUndefined();
   });
 
   it('drops what a negation excludes and leaves an unclear one unresolved (Astra round 2 on #13361)', async () => {

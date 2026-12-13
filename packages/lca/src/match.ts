@@ -114,12 +114,9 @@ const names = (t: string, w: string): boolean => t === w || within(t, w) || glue
  * in a compound or implied: `Beton ohne Bewehrung` and `Beton ohne Stahl`
  * exclude `Stahlbeton`.
  */
-function admitting(excluded: readonly string[]): (e: Indexed) => boolean {
-  const terms = termWords(excluded);
-  return (e) => {
-    const holds = (w: string) => e.nameTokens.some((t) => names(t, w)) || e.implies.some((t) => names(t, w));
-    return !terms.some((words) => words.every(holds));
-  };
+function admitted(e: Indexed, excluded: readonly string[][]): boolean {
+  const holds = (w: string) => e.nameTokens.some((t) => names(t, w)) || e.implies.some((t) => names(t, w));
+  return !excluded.some((words) => words.every(holds));
 }
 
 /**
@@ -195,7 +192,8 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   // `C30/37` over `C30`; a grade triple, so `C30 XC4` ranks `C30/37` over `C25/30 XC4`.
   const groupWeights = queryGroups.map((k) => [k, kindOf(k) === 'grade' ? 3 : 1] as const);
 
-  const scored = indexed(dataset).filter(admitting(excluded)).map((e) => {
+  const excludedWords = termWords(excluded);
+  const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
@@ -326,10 +324,10 @@ export async function matchMaterials(
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
     const { excluded, unclear } = nameNegations(m.materialName);
-    const admits = admitting(excluded);
+    const excludedWords = termWords(excluded);
     m.candidates = m.candidates.filter((c) => {
       const e = byCode.get(c.code);
-      return e !== undefined && admits(e);
+      return e !== undefined && admitted(e, excludedWords);
     });
     const best = m.candidates[0];
     const top = best && byCode.get(best.code);

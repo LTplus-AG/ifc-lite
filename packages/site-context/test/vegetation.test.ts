@@ -261,6 +261,8 @@ describe('vegetation layer', () => {
     });
     const issue = layer.issues.find((i) => i.code === 'vegetation-undraped-segments');
     expect(issue?.count).toBeGreaterThan(0);
+    // A straight hedge has no bends, so no join is counted with the segments.
+    expect(layer.issues.map((i) => i.code)).not.toContain('vegetation-undraped-joins');
     expect(layer.complete).toBe(false);
     for (const [x] of worldOf(layer.features[0])) expect(x).toBeLessThanOrEqual(CENTRE.x);
   });

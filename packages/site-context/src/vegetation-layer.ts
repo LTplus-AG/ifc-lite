@@ -332,7 +332,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     complete = false;
   }
   if (undrapedJoins > 0) {
-    issues.push({ code: 'vegetation-undraped-joins', severity: 'warning', message: `bend joins left out because their outer tip lies over missing terrain: ${undrapedJoins}; those bends show a notch`, count: undrapedJoins });
+    issues.push({ code: 'vegetation-undraped-joins', severity: 'warning', message: `${undrapedJoins} bend join${undrapedJoins === 1 ? '' : 's'} inside the site left out because the outer tip lies over missing terrain; those bends show a notch`, count: undrapedJoins });
     complete = false;
   }
   if (unsupported > 0) {

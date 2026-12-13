@@ -25,7 +25,7 @@ function hasGraphQLRateLimit(body: unknown): boolean {
 }
 
 export function rateLimitSignal(res: Response, body: unknown, nowMs: number, attempt: number, path?: string): RateLimitSignal | undefined {
-  const graphqlLimit = path === '/graphql' && res.status === 200 && hasGraphQLRateLimit(body);
+  const graphqlLimit = path === '/graphql' && hasGraphQLRateLimit(body);
   if (!graphqlLimit && res.status !== 403 && res.status !== 429) return undefined;
   const retryAfter = Number(res.headers.get('retry-after'));
   if (res.headers.get('retry-after') !== null && Number.isFinite(retryAfter)) {

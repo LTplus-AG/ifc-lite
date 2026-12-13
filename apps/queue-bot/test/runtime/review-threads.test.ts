@@ -125,6 +125,10 @@ describe('review thread pagination (#13169)', () => {
   it.each([
     { status: 403, headers: { 'retry-after': '60' }, body: { message: 'secondary rate limit' }, wait: 60000 },
     { status: 200, body: { errors: [{ message: 'You have exceeded a secondary rate limit.' }] }, wait: 60000 },
+    ...[403, 429].map(status => ({
+      status, headers: { 'x-ratelimit-remaining': '42' }, wait: 60000,
+      body: { errors: [{ type: 'RATE_LIMITED', message: 'You have exceeded a secondary rate limit.' }] },
+    })),
     { status: 200, headers: { 'retry-after': '83' }, body: {
       data: { repository: null }, errors: [{ message: 'partial' }, { type: 'RATE_LIMITED' }],
     }, wait: 83000 },

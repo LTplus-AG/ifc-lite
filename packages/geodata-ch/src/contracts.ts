@@ -129,11 +129,13 @@ export interface ParcelProvider {
  * `x = origin.x + col * resolution`, `y = origin.y - row * resolution`,
  * row-major from north to south. Missing data is `NaN`, never a substitute.
  *
- * A node that sits exactly on a corner of the source raster's pixels (pixel
- * centres lie half a pixel inside) is the bilinear mean of the four
- * surrounding pixels at the source resolution, equally weighted; a node on a
- * pixel centre reads that pixel. Spacing finer than the source is therefore
- * interpolation, not new information.
+ * Read at full resolution, a node that sits exactly on a corner of the source
+ * raster's pixels (pixel centres lie half a pixel inside) is the bilinear mean
+ * of the four surrounding pixels, equally weighted; a node on a pixel centre
+ * reads that pixel. Spacing finer than the source is therefore interpolation,
+ * not new information. An overview level is a sparser set of the same pixel
+ * centres (`sources[].gsd` says which level was read), so a node on one of
+ * those centres reads it and any other node is bilinear between them.
  *
  * A box wholly outside the provider's coverage is not an error: the grid has
  * the requested shape, every value is `NaN`, `hasData` is `false` and

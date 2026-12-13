@@ -143,6 +143,24 @@ describe('elevationGrid', () => {
     }
   });
 
+  it('fetches the neighbouring tile an overview node near the edge reads from (#13371)', async () => {
+    const server = terrainServer(
+      {
+        'https://cog.test/swissalti3d_2025_2600-1199_2.tif': tile(2_600_000, 1_199_000, plane),
+        'https://cog.test/swissalti3d_2025_2601-1199_2.tif': tile(2_601_000, 1_199_000, plane),
+      },
+      [item(2025, 2600, 1199), item(2025, 2601, 1199)],
+    );
+    // At 125 m an overview sample sits 31.25 m in from its pixel's corner, so the east edge node at
+    // x = 2_600_950 reads the sample at 2_601_031.25, in tile 2601, 50 m past the box.
+    const edge: BBox = { minX: 2_600_200, minY: 1_199_200, maxX: 2_600_950, maxY: 1_199_825 };
+    const grid = await elevationGrid(testClient(server.fetch), edge, { resolution: 125 });
+    expect(grid.sources.map((s) => s.id).sort()).toEqual(['swissalti3d_2025_2600-1199', 'swissalti3d_2025_2601-1199']);
+    expect(grid.noDataCount).toBe(0);
+    const last = grid.width - 1;
+    expect(grid.values[last]).toBeCloseTo(plane(edge.maxX, edge.maxY), 3);
+  });
+
   it('pins an acquisition year when asked', async () => {
     const server = terrainServer(
       {

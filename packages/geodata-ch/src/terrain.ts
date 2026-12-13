@@ -172,8 +172,10 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
   // The 2 m product with its 4 m overview serves anything ≥ 2 m; finer requests read the 0.5 m product.
   const gsd = resolution >= 2 ? 2 : 0.5;
   const items = await stacItems(http, SWISSALTI3D_COLLECTION, bbox, { signal });
-  // One extra source pixel of margin on each side for bilinear support.
-  const needed = { minX: bbox.minX - gsd, minY: bbox.minY - gsd, maxX: bbox.maxX + gsd, maxY: bbox.maxY + gsd };
+  // Margin for bilinear support: a node reads samples less than one level pixel away, and the level
+  // read is never coarser than `resolution` (an overview's samples sit off its pixel centres, #13371).
+  const pad = Math.max(gsd, resolution);
+  const needed = { minX: bbox.minX - pad, minY: bbox.minY - pad, maxX: bbox.maxX + pad, maxY: bbox.maxY + pad };
   const { tiles, missing } = selectTiles(items, needed, options.year);
   const gt = await import('geotiff');
 
@@ -190,6 +192,8 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
   const g = opened.length > 0 ? await pickLevel(opened[0].tiff, resolution) : gsd;
   // swissALTI3D overviews are nearest neighbour from the upper-left source pixel, so every level's
   // values sit at the full-resolution pixel centre of its block, half a source pixel in (#13371).
+  // The overviews this can read are the 1 m of the 0.5 m product and the 4 m of the 2 m product;
+  // the live smoke checks both against full resolution.
   const fullPixel = opened.length > 0 ? (await opened[0].tiff.getImage(0)).getResolution()[0] : gsd;
   const mosaic = createMosaic(bbox, g, fullPixel / 2);
   if (mosaic.width * mosaic.height > maxSourcePixels) {

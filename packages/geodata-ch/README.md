@@ -97,10 +97,10 @@ terrain) implements the same interfaces. Only Switzerland is implemented here.
   bilinear from the coarsest internal level that is no coarser than the
   requested spacing: 2 m product with its 4 m overview for spacings of 2 m or
   more, otherwise the 0.5 m product (0.5/1/2/4 m). By default each tile uses
-  its newest acquisition year; pass `year` to pin one. A node that sits on a
-  pixel corner of the source raster averages the four surrounding source
-  pixels at native resolution with equal weight, so a finer spacing than the
-  source is interpolation, not new detail. `sources[].gsd` is the real
+  its newest acquisition year; pass `year` to pin one. Read at full
+  resolution, a node that sits on a pixel corner of the source raster averages
+  the four surrounding source pixels with equal weight, so a finer spacing
+  than the source is interpolation, not new detail. `sources[].gsd` is the real
   resolution of the raster level that was read. swissALTI3D's overviews are
   nearest neighbour: each overview pixel holds the upper-left source pixel of
   its block, so its value is placed at that source pixel's centre, not at the

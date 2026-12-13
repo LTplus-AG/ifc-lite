@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { XsdBase } from '../ops/types.js';
+
 /**
  * IDS-Light: the compact YAML/JSON authoring format of the IDS-Light
  * editor, one `rule` per specification. This is its JSON Schema, in the
@@ -83,6 +85,25 @@ export interface IdsLight {
     rules: IdsLightRule[];
   };
 }
+
+/** XSD base of each IDS-Light datatype that is not text. */
+export const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
+  boolean: 'xs:boolean',
+  integer: 'xs:integer',
+  number: 'xs:double',
+  length: 'xs:double',
+  area: 'xs:double',
+  volume: 'xs:double',
+  // IFCCOUNTMEASURE is an xs:integer in IDS.
+  count: 'xs:integer',
+  thermaltransmittance: 'xs:double',
+  volumetricflowrate: 'xs:double',
+  power: 'xs:double',
+  electricvoltage: 'xs:double',
+  date: 'xs:date',
+  datetime: 'xs:dateTime',
+  time: 'xs:time',
+};
 
 /** IDS-Light datatypes as IFC types; sheets read the same words. */
 export const IFC_TYPE: Record<IdsLightDatatype, string> = {

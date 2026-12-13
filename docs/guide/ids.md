@@ -35,10 +35,8 @@ IDS Studio also opens two formats that are not IDS:
   `Specification`, `Facet`, `System`, `URI`, `Instructions`, `IFC Version`).
   Rows group into specifications by the specification column, or by entity.
   Rows that name the same requirement merge, and their values decide its
-  constraint: one value, a numeric range, an enumeration of up to ten values,
-  or, past ten distinct values, a shared pattern such as `EI30`, `EI120`.
-  A cell may list several values, separated by semicolons or line breaks.
-  A title or legend above the header row is skipped.
+  constraint (one value, a range, a list or a pattern). A title or legend
+  above the header row is skipped.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.
 Anything the import changed, left out or flagged is listed as notes: what

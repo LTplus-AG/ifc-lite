@@ -74,7 +74,7 @@ const DELIMITERS = [',', ';', '\t', '|'];
  * The delimiter is the one whose split of the top lines finds a header row,
  * so a title or legend above the header cannot decide it.
  */
-export function csvTable(bytes: ArrayBuffer, name: string): SheetTable {
+function csvTable(bytes: ArrayBuffer, name: string): SheetTable {
   const text = decodeScheduleFileBytes(bytes);
   const head = text.slice(0, 64 * 1024);
   const delimiter = DELIMITERS.find((d) => findHeaderRow(splitCsvRows(head, d)) >= 0) ?? detectDelimiter(head.split(/\r?\n/, 1)[0] ?? '');
@@ -90,8 +90,8 @@ function cellText(cell: { value: unknown; result?: unknown; text: string }): str
 }
 
 /** The first worksheet as text cells, dates as ISO dates. exceljs loads only when a sheet is opened. */
-export async function xlsxTable(bytes: ArrayBuffer, name: string): Promise<SheetTable> {
-  const ExcelJS = (await import('exceljs')).default;
+export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = import('exceljs')): Promise<SheetTable> {
+  const ExcelJS = (await exceljs).default;
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(bytes);
   const ws = wb.worksheets[0];
@@ -100,8 +100,11 @@ export async function xlsxTable(bytes: ArrayBuffer, name: string): Promise<Sheet
   const numbers: number[] = [];
   const columns = ws.columnCount; // a getter that scans every row: read it once
   ws.eachRow({ includeEmpty: false }, (row) => {
-    const cells: string[] = [];
-    for (let c = 1; c <= columns; c++) cells.push(cellText(row.getCell(c)));
+    // Only cells that exist: `getCell` would create every empty one.
+    const cells = new Array<string>(columns).fill('');
+    row.eachCell({ includeEmpty: false }, (cell, c) => {
+      cells[c - 1] = cellText(cell);
+    });
     grid.push(cells);
     numbers.push(row.number);
   });
@@ -121,13 +124,15 @@ export async function importStudioFile(file: File, previous?: StudioDocument): P
     if (file.size > MAX_IMPORT_BYTES) return { ok: false, error: line(TOO_LARGE) };
     // With the schema tables, gate findings become notes and sheets get standard data types.
     // Both are extras: when the tables do not load, the file still opens without them.
+    // Started now so the exceljs chunk loads alongside the tables.
+    const exceljs = sheet === 'xlsx' ? import('exceljs') : undefined;
     const gateLoad = loadStudioContexts().then((c) => c.gate, (error: unknown) => {
       console.warn('[ids-studio] importing without schema tables', error);
       return undefined;
     });
     const [bytes, gate] = await Promise.all([file.arrayBuffer(), gateLoad]);
     if (!sheet) return fromOutcome(importIdsLight(decodeScheduleFileBytes(bytes).replace(/^\ufeff/, ''), { ref: name, gate }), 'yaml');
-    const table = sheet === 'csv' ? csvTable(bytes, stem(name)) : await xlsxTable(bytes, stem(name));
+    const table = sheet === 'csv' ? csvTable(bytes, stem(name)) : await xlsxTable(bytes, stem(name), exceljs);
     return fromOutcome(importSheet(table, { format: sheet, ref: name, gate }), sheet);
   } catch (error) {
     return { ok: false, error: message(error) };

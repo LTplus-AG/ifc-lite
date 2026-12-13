@@ -9,7 +9,7 @@
  * file format.
  *
  * One row is one requirement. Columns are recognised by header name
- * (`detectSheetColumns`) or given explicitly. Rows group into
+ * (`detectSheetColumns`). Rows group into
  * specifications by the specification column, or else by entity and
  * predefined type. Rows naming the same requirement collapse into one, and
  * their values decide its constraint (`inferValue`).
@@ -20,9 +20,9 @@ import { standardDataType } from '../bsdd/insert.js';
 import type { GateContext } from '../gate/context.js';
 import { NUMERIC_BASES } from '../gate/values.js';
 import type { FacetDraft } from '../ops/types.js';
-import { IFC_TYPE } from './ids-light-schema.js';
-import { buildImport, eq, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
-import { inferValue, isPlainNumber } from './value-infer.js';
+import { IFC_TYPE, XSD_BASE } from './ids-light-schema.js';
+import { buildImport, eq, splitPsetName, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
+import { inferValue } from './value-infer.js';
 
 /** Own-key lookup: cell text such as `constructor` must not reach `Object.prototype`. */
 const lookup = <T>(table: Record<string, T>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
@@ -30,9 +30,12 @@ const lookup = <T>(table: Record<string, T>, key: string): T | undefined => (Obj
 /** Text types known without schema tables. */
 const TEXT_TYPES = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER']);
 
-/** Whether `dataType` holds numbers, from the schema tables; unknown without tables (beyond the common text types) or for an unknown type. */
+/** XSD base of each IFC type an IDS-Light word names, known without schema tables. */
+const WORD_BASE = new Map(Object.entries(IFC_TYPE).map(([word, type]) => [type, lookup(XSD_BASE, word) ?? 'xs:string']));
+
+/** Whether `dataType` holds numbers, from the schema tables or the IDS-Light words; unknown for any other type. */
 function numericType(dataType: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): boolean | undefined {
-  const base = gate && versions.map((v) => gate.tables[v].dataTypes.get(dataType)?.backingType).find((b) => b !== undefined);
+  const base = (gate && versions.map((v) => gate.tables[v].dataTypes.get(dataType)?.backingType).find((b) => b !== undefined)) ?? WORD_BASE.get(dataType);
   if (base !== undefined) return NUMERIC_BASES.has(base);
   return TEXT_TYPES.has(dataType) ? false : undefined;
 }
@@ -83,17 +86,15 @@ const HEADERS: Record<SheetField, readonly string[]> = {
 
 const norm = (h: string): string => h.toLowerCase().replace(/[\s_.\-/]+/g, '');
 
-/** Recognise columns by header. The first column matching a field wins; the rest are listed as unmapped. */
-export function detectSheetColumns(headers: readonly string[]): { columns: SheetColumns; unmapped: string[] } {
+/** Recognise columns by header. The first column matching a field wins. */
+export function detectSheetColumns(headers: readonly string[]): SheetColumns {
   const columns: SheetColumns = {};
-  const unmapped: string[] = [];
   headers.forEach((h, i) => {
     const n = norm(h);
     const field = (Object.keys(HEADERS) as SheetField[]).find((f) => HEADERS[f].includes(n) && columns[f] === undefined);
     if (field) columns[field] = i;
-    else if (h.trim()) unmapped.push(h);
   });
-  return { columns, unmapped };
+  return columns;
 }
 
 /**
@@ -132,8 +133,7 @@ const CARDINALITY: Record<string, RequirementOptionality> = {
 /** A cell that says nothing (`-`, `---`, `...`, `?`, `n/a`, `tbd`): it reads as blank. */
 const isPlaceholder = (cell: string): boolean => /^([\s.\-–—_/?…]+|n\.?\s*[./]?\s*a\.?|tb[dca])$/i.test(cell);
 
-/** A cardinality word (`Required`, `must not`, `0`); marks are read by `markOf`. */
-// Separators go only between letters (`must-not`), so `-1` stays unrecognised.
+/** A cardinality word (`Required`, `must not`, `0`); marks are read by `markOf`. Hyphens go only between letters, so `-1` stays unrecognised. */
 const optionalityOf = (cell: string): RequirementOptionality | undefined => lookup(CARDINALITY, cell.toLowerCase().replace(/[\s_]+/g, '').replace(/(?<=\p{L})-(?=\p{L})/gu, ''));
 
 const ENTITY_ALIAS: Record<string, string> = { ROOM: 'IFCSPACE', STOREY: 'IFCBUILDINGSTOREY', FLOOR: 'IFCBUILDINGSTOREY', STAIRS: 'IFCSTAIR' };
@@ -151,11 +151,10 @@ function entityName(raw: string): string {
 
 export interface SheetImportOptions extends Omit<BuildImportOptions, 'format'> {
   format?: 'xlsx' | 'csv';
-  /** Columns to use; recognised from the headers when absent. */
-  columns?: SheetColumns;
-  /** Versions for rows without an IFC version cell. Default `['IFC4']`. */
-  ifcVersions?: IFCVersion[];
 }
+
+/** Versions for rows without an IFC version cell. */
+const DEFAULT_VERSIONS: IFCVersion[] = ['IFC4'];
 
 interface Row { n: number; cell: (f: SheetField) => string }
 
@@ -183,9 +182,8 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
       notes.push({ ref, message: 'a property needs a property set and a name; left out' });
       return undefined;
     }
-    const numeric = value?.kind === 'range' || (value?.kind === 'oneOf' && value.values.every((v) => typeof v === 'number')) || (value?.kind === 'equals' && isPlainNumber(String(value.value)));
-    const dataType = named || (numeric ? 'IFCREAL' : value ? 'IFCLABEL' : '');
-    draft = { type: 'property', propertySet: eq(g.pset), baseName: eq(g.name), ...(dataType ? { dataType: eq(dataType) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
+    // No type named: any data type passes, as for IDS-Light.
+    draft = { type: 'property', propertySet: eq(g.pset), baseName: eq(g.name), ...(named ? { dataType: eq(named) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   } else if (g.facet === 'attribute') {
     if (!g.name) {
       notes.push({ ref, message: 'an attribute needs a name; left out' });
@@ -210,7 +208,7 @@ const HEADER_SEARCH = 10;
 
 /** The index of the header row: the first of the top rows that names an entity column; -1 when none does. */
 export function findHeaderRow(grid: readonly string[][]): number {
-  return grid.slice(0, HEADER_SEARCH).findIndex((r) => detectSheetColumns(r).columns.entity !== undefined);
+  return grid.slice(0, HEADER_SEARCH).findIndex((r) => detectSheetColumns(r).entity !== undefined);
 }
 
 /**
@@ -225,14 +223,13 @@ export function sheetTableFromGrid(grid: string[][], name?: string, rowNumbers?:
 }
 
 /** Map a table to an import plan. Returns errors when the entity column cannot be found. */
-export function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportPlan | { errors: ImportNote[] } {
-  const columns = options.columns ?? detectSheetColumns(table.headers).columns;
+function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportPlan | { errors: ImportNote[] } {
+  const columns = detectSheetColumns(table.headers);
   const at = (n: number): string => (table.name ? `${table.name}!row ${n}` : `row ${n}`);
   if (columns.entity === undefined) {
     return { errors: [{ ref: 'headers', message: `no column names the IFC entity (headers: ${table.headers.join(', ')})` }] };
   }
   const notes: ImportNote[] = [];
-  const defaultVersions = options.ifcVersions ?? ['IFC4'];
   const label = (entity: string, predefinedType: string): string => (predefinedType ? `${entity}.${predefinedType}` : entity);
   // Blank cardinality cells are optional in a column of check marks, and only then.
   const seen = { tick: false, unticked: false, cross: false, word: false };
@@ -242,9 +239,9 @@ export function planSheet(table: SheetTable, options: SheetImportOptions = {}): 
     const n = table.rowNumbers?.[i] ?? i + 2; // worksheet row, after the header row
     const cell = (f: SheetField): string => {
       const c = columns[f];
-      return c === undefined ? '' : String(cells[c] ?? '').trim();
+      return c === undefined ? '' : (cells[c] ?? '').trim();
     };
-    if (cells.every((c) => String(c ?? '').trim() === '')) return;
+    if (cells.every((c) => c.trim() === '')) return;
     const rawEntity = cell('entity');
     if (!rawEntity) {
       notes.push({ ref: at(n), message: 'no entity; row left out' });
@@ -257,12 +254,12 @@ export function planSheet(table: SheetTable, options: SheetImportOptions = {}): 
     if (!spec) {
       const rawVersion = cell('ifcVersion');
       const version = lookup(VERSIONS, rawVersion.toUpperCase().replace(/[\s_]/g, ''));
-      if (rawVersion && !version) notes.push({ ref: at(n), message: `IFC version "${rawVersion}" not recognised; using ${defaultVersions.join(', ')}` });
+      if (rawVersion && !version) notes.push({ ref: at(n), message: `IFC version "${rawVersion}" not recognised; using ${DEFAULT_VERSIONS.join(', ')}` });
       spec = {
         name: cell('specification') || label(entity, predefinedType),
         description: cell('description'),
         rawVersion,
-        versions: version ? [version] : defaultVersions,
+        versions: version ? [version] : DEFAULT_VERSIONS,
         entity,
         predefinedType,
         ref: at(n),
@@ -284,8 +281,8 @@ export function planSheet(table: SheetTable, options: SheetImportOptions = {}): 
     }
     let pset = cell('propertySet');
     let name = cell('property');
-    const dot = name.indexOf('.');
-    if (!pset && dot > 0 && dot < name.length - 1) [pset, name] = [name.slice(0, dot), name.slice(dot + 1)];
+    const split = pset ? undefined : splitPsetName(name);
+    if (split) [pset, name] = split;
     const rawFacet = cell('facet').toLowerCase();
     const facet: SheetFacet = (FACETS as readonly string[]).includes(rawFacet)
       ? (rawFacet as SheetFacet)

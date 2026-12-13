@@ -15,22 +15,21 @@
  * - otherwise none, with a note.
  */
 
+import { XSD_DOUBLE } from '../gate/values.js';
 import type { ConstraintDraft } from '../ops/types.js';
 
-export const MAX_ENUM = 10;
+const MAX_ENUM = 10;
 
-const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+/** A finite xs:double (`1e400`, `INF` are not). */
+const isNumber = (v: string): boolean => XSD_DOUBLE.test(v) && Number.isFinite(Number(v));
 /** A number as a person writes a quantity: no leading zero before another digit. */
-export const isPlainNumber = (v: string): boolean => NUMBER.test(v) && !/^[+-]?0\d/.test(v);
-
-/** A number that is a finite double (`1e400` is not). */
-const isNumber = (v: string): boolean => NUMBER.test(v) && Number.isFinite(Number(v));
+const isPlainNumber = (v: string): boolean => isNumber(v) && !/^[+-]?0\d/.test(v);
 
 const COMMA_NUMBER = /^[+-]?\d+,\d+$/;
 /** A comma that must be a decimal: three digits after it may be a thousands group (`1,000`), unless before it is 0 (`0,180`). */
 const DECIMAL_COMMA = /^[+-]?(0,\d+|\d+,(\d{1,2}|\d{4,}))$/;
 
-export type InferredValue = { value: ConstraintDraft } | { value?: undefined; reason: string };
+type InferredValue = { value: ConstraintDraft } | { value?: undefined; reason: string };
 
 /** Distinct values in first-seen order. */
 function distinct(values: readonly string[]): string[] {

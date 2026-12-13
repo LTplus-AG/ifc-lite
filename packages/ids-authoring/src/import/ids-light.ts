@@ -36,26 +36,9 @@ import {
   type IdsLightPresence,
   type IdsLightRequirement,
   type IdsLightRule,
+  XSD_BASE,
 } from './ids-light-schema.js';
-import { buildImport, eq, exceedsEntries, exceedsUtf8Bytes, MAX_IMPORT_BYTES, MAX_IMPORT_ENTRIES, notXmlAt, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
-
-const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
-  boolean: 'xs:boolean',
-  integer: 'xs:integer',
-  number: 'xs:double',
-  length: 'xs:double',
-  area: 'xs:double',
-  volume: 'xs:double',
-  // IFCCOUNTMEASURE is an xs:integer in IDS.
-  count: 'xs:integer',
-  thermaltransmittance: 'xs:double',
-  volumetricflowrate: 'xs:double',
-  power: 'xs:double',
-  electricvoltage: 'xs:double',
-  date: 'xs:date',
-  datetime: 'xs:dateTime',
-  time: 'xs:time',
-};
+import { buildImport, eq, exceedsEntries, exceedsUtf8Bytes, MAX_IMPORT_BYTES, MAX_IMPORT_ENTRIES, notXmlAt, splitPsetName, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
 
 const RELATION: Record<NonNullable<IdsLightPartOf['relation']>, PartOfRelation> = {
   IFCRELAGGREGATES: 'IfcRelAggregates',
@@ -168,13 +151,12 @@ const isNumber = (v: string | number | boolean): boolean => {
 };
 
 function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, notes: ImportNote[]): ImportFacet | undefined {
-  const dot = r.name.indexOf('.');
-  if (dot <= 0 || dot === r.name.length - 1) {
+  const split = splitPsetName(r.name);
+  if (!split) {
     notes.push({ ref, message: `"${r.name}" is not written PropertySet.Name; left out` });
     return undefined;
   }
-  const pset = r.name.slice(0, dot);
-  const base = r.name.slice(dot + 1);
+  const [pset, base] = split;
   const typed = r.datatype ?? typeByName(base, quantity);
   // An unguessed quantity with numbers for values still compares them as numbers.
   const numeric = quantity && !typed && !!r.allowed_values?.every(isNumber);

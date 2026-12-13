@@ -48,10 +48,9 @@ function withoutTitleNote<T extends { notes: { ref: string }[] }>(out: T): T {
 }
 
 describe('detectSheetColumns', () => {
-  it('recognises common header spellings and lists the rest', () => {
+  it('recognises common header spellings and ignores the rest', () => {
     expect(detectSheetColumns(['Requirement Name', 'IFC Entity', 'Property Set', 'Property Name', 'Required Value', 'Required/Optional', 'Author'])).toEqual({
-      columns: { specification: 0, entity: 1, propertySet: 2, property: 3, value: 4, cardinality: 5 },
-      unmapped: ['Author'],
+      specification: 0, entity: 1, propertySet: 2, property: 3, value: 4, cardinality: 5,
     });
   });
 });
@@ -294,7 +293,12 @@ describe('sheet layout', () => {
     expect(out.notes).toContainEqual({ ref: 'row 7', message: '"1,000" is not a number, as the data type needs; no value constraint' });
     // Without a data type, listed numbers are still numbers.
     const untyped = ok({ headers: ['Entity', 'Property', 'Value'], rows: [['IfcWall', 'Pset_X.Rating', '30;60;90']] });
-    expect((reqs(untyped)[0].facet as IDSPropertyFacet).dataType).toMatchObject({ value: 'IFCREAL' });
+    // No type named: any data type passes; the numbers still compare as numbers.
+    expect(reqs(untyped)[0].facet).not.toHaveProperty('dataType');
+    expect(reqs(untyped)[0].facet).toMatchObject({ value: { type: 'enumeration', base: 'xs:double' } });
+    // An IDS-Light word names a numeric type without schema tables: `0,2` is a decimal comma.
+    const length = ok({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows: [['IfcWall', 'Qto_X.Width', 'Length', '0,2']] });
+    expect(reqs(length)[0].facet).toMatchObject({ dataType: { value: 'IFCLENGTHMEASURE' }, value: { type: 'simpleValue', value: '0.2' } });
   });
 
   it('names data types as IFC types, and reads an entity-only row as applicability alone', () => {

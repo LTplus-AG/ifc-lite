@@ -136,6 +136,12 @@ const valueProblem = (facet: IDSFacet): string | undefined =>
 /** A literal value. */
 export const eq = (value: string): ValueInput => ({ kind: 'equals', value });
 
+/** `Pset_WallCommon.FireRating` → `['Pset_WallCommon', 'FireRating']`, split at the first dot; undefined without one. */
+export function splitPsetName(name: string): [string, string] | undefined {
+  const dot = name.indexOf('.');
+  return dot > 0 && dot < name.length - 1 ? [name.slice(0, dot), name.slice(dot + 1)] : undefined;
+}
+
 export interface ImportSpec {
   ref: string;
   name: string;

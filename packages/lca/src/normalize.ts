@@ -89,15 +89,23 @@ interface Reading extends Negated {
   synonyms: string[];
 }
 
-/** Words the texts affirm, with the KBOB tokens their synonyms imply and the implied words `implied` admits (`Stahlbeton`, `bewehrt`: rebar). */
+/**
+ * Words a text implies (`Stahlbeton`, `bewehrt`: rebar). A denial or a fibre
+ * right before an implying word cancels it across spaces or a hyphen only:
+ * `nicht bewehrt` and `GFK-bewehrt`, never `nicht, bewehrt` or `nicht 200 bewehrt`.
+ */
+function impliedIn(t: string, keys: readonly (typeof SYNONYM_KEYS)[number][]): string[] {
+  // Words at even indices, separators between them; a negation becomes a boundary.
+  const pieces = fold(t).replace(NEGATION, ',').split(/([^a-z]+)/);
+  const cancelled = (i: number) => i >= 2 && /^[\s-]+$/.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
+  return [...pieces.flatMap((w, i) => (i % 2 === 0 && !cancelled(i) ? IMPLIED_BY_WORD.get(w) ?? [] : [])), ...keys.flatMap((k) => k.implies)];
+}
+
+/** Words the texts affirm, with the KBOB tokens their synonyms imply and the implied words `implied` admits. */
 const affirmedBy = (texts: readonly string[], implied: (w: string) => boolean) =>
   new Set(texts.flatMap((t) => {
-    // Every word, short ones too, so the `un` of `un-bewehrt` cancels.
-    const all = affirmed(t).split(/[^a-z]+/);
-    const words = all.filter(isToken);
     const keys = keysIn(t);
-    const implies = [...all.flatMap((w, i) => (cancelsImplied(all[i - 1]) ? [] : IMPLIED_BY_WORD.get(w) ?? [])), ...keys.flatMap((k) => k.implies)];
-    return [...words, ...keys.flatMap((k) => k.terms), ...implies.filter(implied)];
+    return [...tokens(t), ...keys.flatMap((k) => k.terms), ...impliedIn(t, keys).filter(implied)];
   }));
 
 /** Containment needs at least this many characters on the shorter side. */
@@ -230,12 +238,23 @@ export const negated = (name: string): Negated => toNegated(readAlone(name));
  */
 export const nameNegations = (name: string): Negated => toNegated(readParts(name));
 
+/** A name's `:` parts, and a test that keeps the words it does not exclude: `Stahlbeton ohne Bewehrung` has no rebar. */
+function readAffirmed(name: string): { texts: string[]; kept: (w: string) => boolean } {
+  const reading = readParts(name);
+  const negatedWords = new Set(toNegated(reading).excluded);
+  return { texts: reading.texts, kept: (w) => !negatedWords.has(w) };
+}
+
 /** Words an authored name affirms in any `:` part, outside its negations: `Beton:mit Bewehrung` affirms bewehrung. */
 export function nameAffirms(name: string): string[] {
-  const reading = readParts(name);
-  // An implied word the name excludes is not affirmed: `Stahlbeton ohne Bewehrung` has no rebar.
-  const negatedWords = new Set(toNegated(reading).excluded);
-  return [...affirmedBy(reading.texts, (w) => !negatedWords.has(w))];
+  const { texts, kept } = readAffirmed(name);
+  return [...affirmedBy(texts, kept)];
+}
+
+/** Only the words a name implies, outside its negations: armierungsstahl for `Stahlbeton` or `Beton, bewehrt`. */
+export function nameImplies(name: string): string[] {
+  const { texts, kept } = readAffirmed(name);
+  return [...new Set(texts.flatMap((t) => impliedIn(t, keysIn(t))).filter(kept))];
 }
 
 function readParts(name: string): PartsReading {
@@ -349,38 +368,3 @@ function keysIn(name: string): (typeof SYNONYM_KEYS)[number][] {
 
 /** Tokens of the German KBOB terms implied by a cleaned name (folded here). */
 export const synonymTokensFor = (name: string): string[] => [...new Set(keysIn(name).flatMap((k) => k.terms))];
-
-/**
- * KBOB code prefixes (main groups) plausible for an IFC entity type. Empty
- * means no hint: generic types such as `IfcBuildingElementProxy` can be anything.
- */
-const ELEMENT_TYPE_GROUPS: Readonly<Record<string, readonly string[]>> = {
-  IfcWall: ['01', '02', '03', '04', '07', '10'],
-  IfcSlab: ['01', '03', '04', '07', '09', '10', '11'],
-  IfcBeam: ['01', '06', '07'],
-  IfcColumn: ['01', '06', '07'],
-  IfcFooting: ['00', '01'],
-  IfcPile: ['00', '01'],
-  IfcRamp: ['01', '03', '11'],
-  IfcRoof: ['01', '03', '07', '09', '10'],
-  IfcWindow: ['03', '05'],
-  IfcDoor: ['05', '12'],
-  IfcCurtainWall: ['05', '06'],
-  IfcCovering: ['03', '04', '07', '10', '11'],
-  IfcStair: ['01', '03', '07'],
-  IfcRailing: ['06'],
-  IfcMember: ['06', '07'],
-  IfcPlate: ['03', '05', '06'],
-};
-
-/** Keyed upper-case: parser stores carry STEP names such as `IFCWALLSTANDARDCASE`. */
-const GROUPS_BY_TYPE = new Map(Object.entries(ELEMENT_TYPE_GROUPS).map(([type, groups]) => [type.toUpperCase(), groups]));
-
-/** Subtypes that share their supertype's hints, e.g. `IfcWallStandardCase` and `IfcStairFlight`. */
-const SUBTYPE_SUFFIX = /(STANDARDCASE|ELEMENTEDCASE|FLIGHT)$/;
-
-export function groupHintsFor(ifcType: string | undefined): readonly string[] {
-  if (!ifcType) return [];
-  const type = ifcType.toUpperCase();
-  return GROUPS_BY_TYPE.get(type) ?? GROUPS_BY_TYPE.get(type.replace(SUBTYPE_SUFFIX, '')) ?? [];
-}

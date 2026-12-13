@@ -12,7 +12,8 @@
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
-import { ABBREVIATIONS, groupHintsFor, lackedTerms, MIN_CONTAINED, nameAffirms, nameNegations, synonymTokensFor, tokens, within } from './normalize.js';
+import { groupHintsFor } from './hints.js';
+import { ABBREVIATIONS, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, synonymTokensFor, tokens, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
@@ -81,6 +82,8 @@ interface Indexed {
   nameTokens: string[];
   /** Terms the entry's name negates, as words (`bewehrung` in `Hochbaubeton (ohne Bewehrung)`). */
   lacks: string[][];
+  /** Words the entry's name implies outside its negations: armierungsstahl for `Stahlbeton`. */
+  implies: ReadonlySet<string>;
   groupTokens: string[];
   /** The lengths in the name, in mm. */
   lengths: ReadonlySet<string>;
@@ -106,9 +109,12 @@ const glued = (t: string, w: string): boolean => ABBREVIATIONS.has(w) && t.lengt
 /** Whether token `t` names word `w`: alone, in a compound, or as a glued abbreviation. */
 const names = (t: string, w: string): boolean => t === w || within(t, w) || glued(t, w);
 
-/** Whether no excluded term has all its words in the entry, alone or in a compound. */
+/**
+ * Whether no excluded term has all its words in the entry, alone, in a
+ * compound or implied: `Beton ohne Bewehrung` excludes `Stahlbeton`.
+ */
 function admitted(e: Indexed, excluded: readonly string[][]): boolean {
-  return !excluded.some((words) => words.every((w) => e.nameTokens.some((t) => names(t, w))));
+  return !excluded.some((words) => words.every((w) => e.implies.has(w) || e.nameTokens.some((t) => names(t, w))));
 }
 
 /**
@@ -156,6 +162,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
         material,
         nameTokens,
         lacks: termWords([...lackedTerms(material.name.de), ...lackedTerms(material.name.fr)]),
+        implies: new Set([...nameImplies(material.name.de), ...nameImplies(material.name.fr)]),
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),

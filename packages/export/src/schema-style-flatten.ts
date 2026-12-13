@@ -21,7 +21,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, STEP_TRIVIA } from '@ifc-lite/parser';
 import { decodeRange } from './source-ref-bounds.js';
 import { splitStepListBody, splitTopLevelStepArguments, unwrapStepListSlot } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
@@ -89,7 +89,7 @@ export class StyleFlatten {
 
   /** Register an assignment record by its text (source, created, copied or edited; the last record with an id wins). */
   note(expressId: number, text: string): void {
-    const attrs = /^\s*#\d+\s*=\s*\w+\s*\((.*)\)\s*;?\s*$/s.exec(text)?.[1];
+    const attrs = ASSIGNMENT_ARGS.exec(text)?.[1];
     const args = attrs === undefined ? null : splitTopLevelStepArguments(attrs);
     const list = args && args.length > 0 ? listMembers(args[0]) : null;
     // IFC4X3's `Styles` takes IfcPresentationStyle entities only: the typed
@@ -285,7 +285,8 @@ export class StyleFlatten {
   }
 }
 
-const RECORD = /^(\s*#(\d+)\s*=\s*)(\w+)(\s*)\(([\s\S]*)\)\s*;?\s*$/;
+const RECORD = new RegExp(`^(\\s*#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA})(\\w+)(\\s*)\\(([\\s\\S]*)\\)\\s*;?\\s*$`);
+const ASSIGNMENT_ARGS = new RegExp(`^\\s*#\\d+${STEP_TRIVIA}=${STEP_TRIVIA}\\w+\\s*\\((.*)\\)\\s*;?\\s*$`, 's');
 
 /**
  * `convertStepLine`, with `styles` applied first (see {@link StyleFlatten.apply}).

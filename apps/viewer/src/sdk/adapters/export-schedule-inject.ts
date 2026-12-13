@@ -1,8 +1,10 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { serializeScheduleToStep, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
+import { serializeScheduleToStep, STEP_TRIVIA, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
 import { stripScheduleEntities } from './export-schedule-strip.js';
+
+const OWNER_HISTORY_HEAD = new RegExp(`(?:^|\\n)\\s*#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}IFCOWNERHISTORY\\b`, 'i');
 
 /**
  * Splice an in-memory `ScheduleExtraction` into a STEP file's DATA section.
@@ -131,7 +133,7 @@ function findMaxExpressId(stepContent: string): number {
   let max = 0;
   // Pattern: line starts with `#NNN=` (newline-anchored to avoid matching
   // refs inside attribute lists).
-  const regex = /(?:^|\n)\s*#(\d+)\s*=/g;
+  const regex = new RegExp(`(?:^|\\n)\\s*#(\\d+)${STEP_TRIVIA}=`, 'g');
   let m: RegExpExecArray | null;
   while ((m = regex.exec(stepContent)) !== null) {
     const n = parseInt(m[1], 10);
@@ -142,7 +144,7 @@ function findMaxExpressId(stepContent: string): number {
 
 /** Find the first IfcOwnerHistory's express ID in the STEP file, if any. */
 function findFirstOwnerHistoryId(stepContent: string): number | null {
-  const m = stepContent.match(/(?:^|\n)\s*#(\d+)\s*=\s*IFCOWNERHISTORY\b/i);
+  const m = stepContent.match(OWNER_HISTORY_HEAD);
   return m ? parseInt(m[1], 10) : null;
 }
 

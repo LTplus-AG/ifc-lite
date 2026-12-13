@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { withoutComments } from './step-comment-skip.js';
-import { SI_PREFIX_MULTIPLIERS } from '@ifc-lite/parser';
+import { SI_PREFIX_MULTIPLIERS, STEP_TRIVIA } from '@ifc-lite/parser';
 import { ifc4Registry } from './ifc4-registry.js';
 import { readStepSlots, splitStepListBody, unwrapStepListSlot, type StepRecordSlots } from './step-argument-parser.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
@@ -11,6 +11,8 @@ import { resolveExpressBase, toStepReal } from './step-serialization.js';
 import type { ExportPass } from './step-export-types.js';
 import { normalizeVerticalDatumToEgm2008, recordGeoreferencingEdit } from './step-vertical-datum-normalization.js';
 import type { StepCoordinateNormalizationOptions } from './step-coordinate-options.js';
+
+const MAP_UNIT_HEAD = new RegExp(`^#([0-9]+)${STEP_TRIVIA}=${STEP_TRIVIA}(\\w+)`);
 
 interface RecordEntry { id: number; index: number; record: StepRecordSlots }
 const ref = (token: string | undefined): number | undefined => {
@@ -50,7 +52,7 @@ function normalizeMapUnitsToMetres(pass: ExportPass, allocateId: () => number): 
   const schema = stepSourceSchema(pass.sourceSchema);
   for (let index = 0; index < pass.entities.length; index++) {
     const line = pass.entities[index];
-    const prefix = /^#([0-9]+)\s*=\s*(\w+)/.exec(line);
+    const prefix = MAP_UNIT_HEAD.exec(line);
     if (!prefix) continue;
     const type = prefix[2].toUpperCase();
     const targetSlot = attrIndex(type, 'TargetCRS', schema);

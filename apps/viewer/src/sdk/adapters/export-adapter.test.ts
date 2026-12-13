@@ -181,6 +181,16 @@ test('injectScheduleIntoStep references the existing IfcOwnerHistory', () => {
   assert.match(ws!, /=IFCWORKSCHEDULE\('[^']+',#10/);
 });
 
+test('injectScheduleIntoStep reads commented record heads (#13370)', () => {
+  const commented = SAMPLE_STEP
+    .replace('#10=IFCOWNERHISTORY(', '#10 /* owner */=IFCOWNERHISTORY(')
+    .replace('#12=IFCWALL(', '#12=/* max */IFCWALL(');
+  const out = injectScheduleIntoStep(commented, makeGeneratedSchedule(), STUB_STORE);
+  const ws = out.match(/(?<=\n)#(\d+)=IFCWORKSCHEDULE\('[^']+',#10/);
+  assert.ok(ws);
+  assert.ok(parseInt(ws![1], 10) > 12);
+});
+
 test('injectScheduleIntoStep resolves product GlobalIds via the data store', () => {
   const out = injectScheduleIntoStep(SAMPLE_STEP, makeGeneratedSchedule(), STUB_STORE);
   const proc = out.split('\n').find(l => l.includes('=IFCRELASSIGNSTOPROCESS('));

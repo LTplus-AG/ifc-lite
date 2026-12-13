@@ -262,14 +262,19 @@ describe('importIdsLight', () => {
         - name: Pset_X.Flag
           datatype: boolean
           allowed_values: [True, true]
+        - name: Pset_X.Status
+          datatype: string
+          allowed_values: [True]
 `);
     const spec = state.doc.ids.specifications[0];
     expect(spec.name).toBe('IfcDoor');
-    const [eBKP, code, external, exit, rating, flag] = spec.requirements.map((r) => r.facet);
+    const [eBKP, code, external, exit, rating, flag, status] = spec.requirements.map((r) => r.facet);
     // No datatype: the values give the base; a YAML boolean stays a boolean.
     expect(rating).toMatchObject({ value: { type: 'enumeration', values: ['30', '60'] } });
     expect((rating as IDSPropertyFacet).value).not.toMatchObject({ base: 'xs:string' });
     expect(flag).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
+    // A text type keeps the boolean as written.
+    expect(status).toMatchObject({ value: { type: 'simpleValue', value: 'True' } });
     expect(eBKP).toMatchObject({ value: { type: 'simpleValue', value: '021' } });
     expect(code).toMatchObject({ value: { type: 'enumeration', values: ['007', '010', '1.50'] } });
     // No datatype: no data type demanded.
@@ -284,6 +289,8 @@ describe('importIdsLight', () => {
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
     expect(out.state.doc.ids.info.title).toBe('walls');
     expect(out.notes).toEqual([{ ref: 'title', message: 'no title; using "walls"' }]);
+    const blank = importIdsLight("ids:\n  title: '  '\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n");
+    expect(blank.ok && blank.state.doc.ids.info.title).toBe('Untitled');
   });
 
   it('refuses input that is not IDS-Light, naming the place', () => {

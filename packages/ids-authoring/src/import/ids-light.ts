@@ -74,11 +74,14 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
   const base = datatype ? (XSD_BASE[datatype] ?? 'xs:string') : undefined;
   const parts: ConstraintDraft[] = [];
-  const allowed = r.allowed_values && [...new Set(r.allowed_values)];
+  const written = r.allowed_values && [...new Set(r.allowed_values)];
+  // YAML booleans arrive as written (`True`); they read as booleans only where the type allows one.
+  const booleans = (!datatype || base === 'xs:boolean') && written?.every((v) => /^(true|false)$/i.test(String(v)));
+  const allowed = booleans ? [...new Set(written!.map((v) => String(v).toLowerCase() === 'true'))] : written;
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
-    else if (base === 'xs:boolean' || allowed.every((v) => typeof v === 'boolean')) notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+    else if (booleans || base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
     else parts.push({ kind: 'oneOf', values: allowed, base });
   }
   if (r.pattern !== undefined) parts.push({ kind: 'pattern', pattern: r.pattern, base });
@@ -189,15 +192,14 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
     const doc = parseDocument(text);
     if (doc.errors[0]) throw doc.errors[0];
     // Values are kept as written: YAML reads `007` as 7, `1.50` as 1.5 and `value: 21` as a number.
-    // Every field but `allowed_values` is text; an allowed value stays a number only when it reads back the same.
+    // Every field but `allowed_values` is text; an allowed value stays a number only when it reads back the same,
+    // and a boolean stays as written until its datatype is known.
     visit(doc, {
       Scalar(key, node, path) {
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
         const pair = path[path.length - 2];
         const allowed = isSeq(path[path.length - 1]) && isPair(pair) && isScalar(pair.key) && pair.key.value === 'allowed_values';
-        // A boolean allowed value keeps its value: `True` is true, not the text "True".
-        if (allowed && typeof node.value === 'boolean') return;
-        if (!allowed || node.source !== String(node.value)) node.value = node.source;
+        if (!allowed || typeof node.value === 'boolean' || node.source !== String(node.value)) node.value = node.source;
       },
     });
     value = doc.toJS();

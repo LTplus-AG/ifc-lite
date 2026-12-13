@@ -29,7 +29,7 @@ import type { FacetDraft, InfoField, PrimitiveOp, SpecCardinality, ValueInput } 
 import { apply, OpApplyError } from '../reducer/apply.js';
 import { uuidv7, type Uuid } from '../uuid.js';
 
-/** Something the importer changed, left out or could not read. `ref` points into the input (`ids.rules[2].properties[0]`, `line 4`). */
+/** Something the importer changed, left out or could not read. `ref` points into the input (`ids.rules[2].properties[0]`, `line 4`), or names the field (`title`). */
 export interface ImportNote {
   ref: string;
   message: string;
@@ -119,7 +119,7 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   const newId = options.newId ?? uuidv7;
   const notes = [...plan.notes];
   let title = plan.info.title;
-  if (!title) {
+  if (!title?.trim()) {
     // IDS needs a title: the file name stands in.
     title = options.ref?.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') || 'Untitled';
     notes.push({ ref: 'title', message: `no title; using "${title}"` });

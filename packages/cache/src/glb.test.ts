@@ -31,7 +31,6 @@ function buildGLB(materials: Array<[number, number, number, number]>): Uint8Arra
   const idxBytes = new Uint8Array(idx.buffer);
 
   const accessors: any[] = [];
-  const primitives: any[] = [];
   const meshes: any[] = [];
   const nodes: any[] = [];
 

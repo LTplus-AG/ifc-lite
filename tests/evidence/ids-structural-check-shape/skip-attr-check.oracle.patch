@@ -1,0 +1,11 @@
+--- a/packages/ids/src/audit/structural/check-shape.ts
++++ b/packages/ids/src/audit/structural/check-shape.ts
+@@ -48,7 +48,7 @@
+     // Globally tolerated XML/XSI attributes (e.g. xsi:schemaLocation,
+     // xml:lang) when the prefix is known.
+     if (TOLERATED_GLOBAL_ATTR_PREFIXES.has(prefix)) continue;
+-    if (false) {
++    if (!allowedAttrs.has(localName)) {
+       issues.push({
+         severity: 'error',
+         code: 'E_XSD_STRUCTURE',

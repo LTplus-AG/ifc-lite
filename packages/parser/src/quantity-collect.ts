@@ -34,14 +34,20 @@ export type GroupReader = (source: ComplexSource, publish: (visit: ComplexVisito
 export class MissingQuantityChild extends Error {}
 export const MAX_QUANTITY_REFERENCES = 4_096;
 
-export type ChildRefReader = (refs: unknown[]) => unknown[];
+export interface QuantityReadContext {
+    childRefs: (refs: unknown[]) => unknown[];
+    sourceGroups?: Map<number, QuantityEntityRecord | null>;
+}
 
-export function sourceChildRefs(): ChildRefReader {
+export function sourceQuantityRead(): QuantityReadContext {
     let remaining = MAX_QUANTITY_REFERENCES;
-    return refs => {
-        remaining -= refs.length;
-        if (remaining < 0) throw new MissingQuantityChild('Source complex quantity references exceed the read limit');
-        return refs;
+    return {
+        sourceGroups: new Map(),
+        childRefs(refs) {
+            remaining -= refs.length;
+            if (remaining < 0) throw new MissingQuantityChild('Source complex quantity references exceed the read limit');
+            return refs;
+        },
     };
 }
 export type QuantityEntityReader = (expressId: number) => QuantityEntityRecord | null;
@@ -132,7 +138,8 @@ export function collectQuantitiesFromRefs(
     refs: unknown,
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
-    { visitComplex, directChild = false }: {
+    { visitComplex, context, directChild = false }: {
+        context?: QuantityReadContext;
         visitComplex?: (group: QuantityEntityRecord) => void;
         directChild?: boolean;
     } = {},
@@ -145,6 +152,19 @@ export function collectQuantitiesFromRefs(
 
         // @raw-entity-enumeration-ok quantity parsing follows one source member reference in the supplied set
         const qtyEntityRef = store.entityIndex.byId.get(qtyRef) ?? store.deferredEntityIndex?.get(qtyRef);
+        // Related sets buffer visits before any child budget is charged. Decode
+        // each source group once, but still publish and charge every occurrence.
+        // Flat reads (including retries) need only the indexed type.
+        if (!readEntity && qtyEntityRef?.type.toUpperCase() === COMPLEX_QUANTITY_TYPE) {
+            if (!visitComplex) continue;
+            let group = context?.sourceGroups?.get(qtyRef);
+            if (group === undefined) {
+                group = extractor.extractEntity(qtyEntityRef);
+                context?.sourceGroups?.set(qtyRef, group);
+            }
+            if (group) visitComplex(group);
+            continue;
+        }
         const qtyEntity = readEntity ? readEntity(qtyRef) : qtyEntityRef ? extractor.extractEntity(qtyEntityRef) : null;
         if (!qtyEntity) {
             if (directChild && !readEntity) throw new MissingQuantityChild('Source quantity child is unavailable');
@@ -271,11 +291,11 @@ export function readQuantitySet(
     extractor: EntityExtractor,
     qsetRef: EntityRef,
     onComplex?: GroupReader,
-    childRefs?: ChildRefReader,
+    context?: QuantityReadContext,
 ): CollectedQuantitySet | null {
     const qsetEntity = extractor.extractEntity(qsetRef);
     if (!qsetEntity) return null;
-    return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex, childRefs);
+    return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex, context);
 }
 
 /** Shared collection for one effective native quantity-set record (#7353). */
@@ -286,14 +306,14 @@ export function readQuantitySetRecord(
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
     onComplex?: GroupReader,
-    childRefs?: ChildRefReader,
+    context?: QuantityReadContext,
 ): CollectedQuantitySet | null {
     const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
         const [name, , refs] = group.attributes;
         if (typeof name !== 'string' || !Array.isArray(refs)) return;
         const source = { setId: qsetEntity.expressId, name: qsetName, globalId: qsetGlobalId };
         onComplex(source, visit => {
-            const children = childRefs ? childRefs(refs) : refs;
+            const children = context ? context.childRefs(refs) : refs;
             // Stop at direct children even if the model contains cyclic groups.
             visit(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source);
         });
@@ -305,7 +325,7 @@ export function readQuantitySetRecord(
     // the model had genuinely declared that name (#3530 census).
     const qsetName = typeof qsetAttrs[2] === 'string' ? qsetAttrs[2] : '';
     const qsetGlobalId = typeof qsetAttrs[0] === 'string' ? qsetAttrs[0] : undefined;
-    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex });
+    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context });
 
     if (quantities.length === 0) return null;
     return { name: qsetName, globalId: qsetGlobalId, quantities };

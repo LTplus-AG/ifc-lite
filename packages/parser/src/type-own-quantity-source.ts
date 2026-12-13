@@ -9,7 +9,7 @@ import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { sourceChildRefs, type ChildRefReader, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
+import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
@@ -27,7 +27,7 @@ export function extractQsetsFromIds(
     extractor: EntityExtractor,
     qsetIds: number[],
     onComplex?: GroupReader,
-    childRefs?: ChildRefReader,
+    context?: QuantityReadContext,
 ): Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> {
     const result: Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> = [];
 
@@ -43,7 +43,7 @@ export function extractQsetsFromIds(
         // source suppressing a populated same-identity set from another, since
         // `extractTypeQuantitiesOnDemand` still dedups NAMED sets by
         // `(name, globalId)` identity (see {@link appendSetsFromSecondSource}).
-        const qset = readQuantitySet(store, extractor, qsetRef, onComplex, childRefs);
+        const qset = readQuantitySet(store, extractor, qsetRef, onComplex, context);
         if (qset) result.push(qset);
     }
 
@@ -124,7 +124,7 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     const seenQsetKeys = new Set<string>();
     const { ownedGroups, visitOwn } = ownedGroupReader(onComplex);
     const ownSetIds = new Set<number>();
-    const childRefs = sourceChildRefs();
+    const context = sourceQuantityRead();
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets
     // live alongside property sets in this IfcPropertySetDefinition list.
@@ -132,7 +132,7 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
             for (const id of hasPropertySets) if (typeof id === 'number') ownSetIds.add(id);
-            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, childRefs)) {
+            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
                 seenQsetKeys.add(setIdentityKey(qset));
                 allQsets.push(qset);
             }
@@ -142,7 +142,7 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     const typeQsetIds = relatedQuantitySetIds(store, typeId);
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
-            (ids, visit) => extractQsetsFromIds(store, extractor, ids, visit, childRefs), onComplex, ownedGroups);
+            (ids, visit) => extractQsetsFromIds(store, extractor, ids, visit, context), onComplex, ownedGroups);
     }
 
     const typeName = typeof typeEntity?.attributes[2] === 'string' ? typeEntity.attributes[2] : typeRef.type;

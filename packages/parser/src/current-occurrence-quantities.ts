@@ -9,7 +9,7 @@ import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
-    MAX_QUANTITY_REFERENCES, sourceChildRefs,
+    MAX_QUANTITY_REFERENCES, sourceQuantityRead,
     missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
@@ -171,7 +171,7 @@ export function readOccurrenceQuantities(
     // Each deleted candidate can supply the replacement independently. They
     // share a unit cache and dependency limit, separate from the live sets.
     const sources = view && unitSources?.size ? nativeReaders(store, extractor, view) : undefined;
-    const childRefs = native?.childRefs ?? sourceChildRefs();
+    const context = native ?? sourceQuantityRead();
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;
@@ -190,7 +190,7 @@ export function readOccurrenceQuantities(
             if (removed) reader?.startSet();
             if (reader) attributes[5] = reader.memberRefs(attributes[5], removed ? undefined : refuseSet);
             const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,
-                visit && ((_source, publish) => publish(visit)), childRefs);
+                visit && ((_source, publish) => publish(visit)), context);
             if (set) result.push(set);
         } catch (error) {
             // swallow-ok: an unreadable deleted candidate only matters if no replacement source matches.

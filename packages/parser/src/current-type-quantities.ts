@@ -286,7 +286,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         attributes[5] = refs;
         const deleted = typeof record.attributes[2] === 'string' && deletedSets.has(record.attributes[2]);
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit,
-            deleted ? undefined : visit, childRefs);
+            deleted ? undefined : visit, { childRefs });
         // Keep native identities for the journal check only. A complex-only
         // definition has no flat rows, but deleting it still edits the relationship source.
         const [globalId, , name] = attributes;

@@ -236,7 +236,6 @@
    425 scripts/check-source-text-assertions.mjs
    423 scripts/check-test-glob-coverage.mjs
    605 scripts/check-test-revert-oracle.mjs
-   574 scripts/check-test-wiring.mjs
    488 scripts/check-wasm-disposal.mjs
    499 scripts/docs/check-doc-samples.mjs
    503 scripts/generate-bim-globals.mjs

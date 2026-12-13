@@ -10,7 +10,78 @@ import type { MaterialInfo } from './material-resolver.js';
 import { resolveUnitByRef } from './project-units.js';
 import { resolveEntityLengthUnitScale } from './unit-extractor.js';
 
-const key = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+export const constituentWidthKey = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+export const constituentMemberKey = (memberName: unknown, materialName?: unknown) =>
+    constituentWidthKey(memberName) || constituentWidthKey(materialName);
+
+export const isConstituentWidthDiscrimination = (discrimination: unknown) =>
+    constituentWidthKey(discrimination) === 'layer';
+
+export const isConstituentWidthQuantityName = (name: unknown) => {
+    const key = constituentWidthKey(name);
+    return key === 'width' || key === 'thickness';
+};
+
+export function countConstituentKeys(
+    members: Iterable<{ name?: unknown; materialName?: unknown }>,
+): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const member of members) {
+        const key = constituentMemberKey(member.name, member.materialName);
+        if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+}
+
+export function selectSingleConstituentWidth<T>(
+    children: Iterable<T>,
+    isLength: (child: T) => boolean,
+    childName: (child: T) => unknown,
+    toMetres: (child: T) => number | undefined,
+): number | 'none' | 'refused' {
+    let result: number | 'none' | 'refused' = 'none';
+    for (const child of children) {
+        if (!isLength(child) || !isConstituentWidthQuantityName(childName(child))) continue;
+        if (result !== 'none') return 'refused';
+        result = toMetres(child) ?? 'refused';
+    }
+    return result;
+}
+
+export type ConstituentWidthEntry = number | 'no-width' | 'refused';
+
+/**
+ * Shared constituent Layer width collector: only a unique constituent matches a
+ * unique Layer complex group by name, and duplicate groups refuse the slot.
+ */
+export function createConstituentWidthCollector(counts: ReadonlyMap<string, number>) {
+    const entries = new Map<string, ConstituentWidthEntry>();
+    const visitGroup = (
+        label: unknown,
+        discrimination: unknown,
+        readWidth: () => number | 'none' | 'refused',
+    ): boolean => {
+        const key = constituentWidthKey(label);
+        if (!key || !isConstituentWidthDiscrimination(discrimination) || counts.get(key) !== 1) return false;
+        if (entries.has(key)) {
+            entries.set(key, 'refused');
+            return true;
+        }
+        const resolved = readWidth();
+        entries.set(key, resolved === 'none' ? 'no-width' : resolved);
+        return true;
+    };
+    return { entries, visitGroup };
+}
+
+type ChildQuantity = ReturnType<MaterialRecordReader>;
+
+function* readChildren(children: readonly unknown[], read: MaterialRecordReader): Iterable<ChildQuantity> {
+    for (const child of children) {
+        yield typeof child === 'number' ? read(child) : null;
+    }
+}
 
 /**
  * Some reference-view exports keep layer widths in occurrence quantities.
@@ -24,12 +95,7 @@ export function attachConstituentWidths(
     const ids = store.onDemandQuantityMap?.get(entityId);
     if (!ids?.length || ids.length > 256) return;
     const members = materials.flatMap(info => info.constituents ?? []);
-    const counts = new Map<string, number>();
-    for (const member of members) {
-        const name = key(member.name) || key(member.materialName);
-        if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
-    }
-    const widths = new Map<string, number | undefined>();
+    const collector = createConstituentWidthCollector(countConstituentKeys(members));
     const extractor = new EntityExtractor(store.source);
     let remaining = 4096;
     let projectScale: number | undefined;
@@ -44,37 +110,39 @@ export function attachConstituentWidths(
             const complex = typeof ref === 'number' ? read(ref) : null;
             if (complex?.type.toUpperCase() !== 'IFCPHYSICALCOMPLEXQUANTITY') continue;
             const [label, , children, discrimination] = complex.attributes;
-            const name = key(label);
-            if (key(discrimination) !== 'layer' || counts.get(name) !== 1) continue;
-            const duplicate = widths.has(name);
-            widths.set(name, undefined);
-            if (duplicate || !Array.isArray(children)) continue;
-            if ((remaining -= children.length) < 0) return;
-            let found = false;
-            for (const child of children) {
-                const quantity = typeof child === 'number' ? read(child) : null;
-                if (quantity?.type.toUpperCase() !== 'IFCQUANTITYLENGTH') continue;
-                const [field, , unit, length] = quantity.attributes;
-                if (!['width', 'thickness'].includes(key(field))) continue;
-                if (found) { widths.set(name, undefined); break; }
-                found = true;
-                const value = getNumber(length);
-                if (value === undefined || value < 0) continue;
-                let scale: number;
-                if (unit == null) {
-                    scale = projectScale ??= resolveEntityLengthUnitScale(store.source, store.entityIndex, store.relationships, entityId);
-                } else {
-                    const unitId = getReference(unit);
-                    const explicit = unitId ? resolveUnitByRef(extractor, store.entityIndex, unitId, readUnit) : null;
-                    if (explicit?.unitType !== 'LENGTHUNIT') continue;
-                    scale = explicit.resolved.siScale;
+            let budgetExceeded = false;
+            collector.visitGroup(label, discrimination, () => {
+                if (!Array.isArray(children)) return 'refused';
+                if ((remaining -= children.length) < 0) {
+                    budgetExceeded = true;
+                    return 'refused';
                 }
-                if (scale > 0 && Number.isFinite(value * scale)) widths.set(name, value * scale);
-            }
+                return selectSingleConstituentWidth(
+                    readChildren(children, read),
+                    quantity => quantity?.type.toUpperCase() === 'IFCQUANTITYLENGTH',
+                    quantity => quantity!.attributes[0],
+                    quantity => {
+                        const [, , unit, length] = quantity!.attributes;
+                        const value = getNumber(length);
+                        if (value === undefined || value < 0) return undefined;
+                        let scale: number;
+                        if (unit == null) {
+                            scale = projectScale ??= resolveEntityLengthUnitScale(store.source, store.entityIndex, store.relationships, entityId);
+                        } else {
+                            const unitId = getReference(unit);
+                            const explicit = unitId ? resolveUnitByRef(extractor, store.entityIndex, unitId, readUnit) : null;
+                            if (explicit?.unitType !== 'LENGTHUNIT') return undefined;
+                            scale = explicit.resolved.siScale;
+                        }
+                        return scale > 0 && Number.isFinite(value * scale) ? value * scale : undefined;
+                    },
+                );
+            });
+            if (budgetExceeded) return;
         }
     }
     for (const member of members) {
-        const width = widths.get(key(member.name) || key(member.materialName));
-        if (width !== undefined) member.thickness = width;
+        const width = collector.entries.get(constituentMemberKey(member.name, member.materialName));
+        if (typeof width === 'number') member.thickness = width;
     }
 }

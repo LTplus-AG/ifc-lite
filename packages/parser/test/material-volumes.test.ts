@@ -73,8 +73,10 @@ const layers = `#31=IFCMATERIALLAYER(#11,50.,$,'Front',$,$,$);
 #35=IFCMATERIALLAYERSETUSAGE(#34,.AXIS2.,.POSITIVE.,0.,$);
 #36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#35);`;
 
+const CONSTITUENT_NAMES = ['Skin', 'Core', 'Backing', 'Liner'];
+
 function constituents(...fractions: string[]) {
-    return fractions.map((f, i) => `#${40 + i}=IFCMATERIALCONSTITUENT('Skin',$,#11,${f},$);`).join('\n') + `
+    return fractions.map((f, i) => `#${40 + i}=IFCMATERIALCONSTITUENT('${CONSTITUENT_NAMES[i] ?? `Part${i}`}',$,#11,${f},$);`).join('\n') + `
 #50=IFCMATERIALCONSTITUENTSET('Set',$,(${fractions.map((_, i) => '#' + (40 + i)).join(',')}));
 #51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);`;
 }
@@ -108,8 +110,8 @@ ${quantities('#22')}`, '#7,#4');
 
         const unitlessConstituents = await parse(`${constituents('$', '$')}
 ${ctxLength}
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,0.125,$);
 #63=IFCQUANTITYLENGTH('Width',$,$,0.375,$);
 ${quantities('#22,#60,#61')}`, '#7,#4');
@@ -143,8 +145,8 @@ ${quantities('#22')}`, '#7');
         const store = await parse(`${constituents('$', '$')}
 #7=IFCCONVERSIONBASEDUNIT($,.AREAUNIT.,'square feet',#999);
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,0.125,$);
 #63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);
 ${quantities('#22,#60,#61')}`, '#5,#4,#7');
@@ -176,13 +178,13 @@ ${quantities('#22,#23')}`);
         ]);
     });
 
-    it('pairs duplicate names in source order, even for explicit zeros, and weights only the remainder', async () => {
+    it('ignores non-length width groups and converts explicit units when weighting the remainder', async () => {
         const store = await parse(`${constituents('0.', '0.25', '$', '$')}
 #22=IFCQUANTITYVOLUME('NetVolume',$,#6,8000000000.,$);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#64),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#65),'Part',$,$);
-#62=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#68,#66),'Part',$,$);
-#63=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#67),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#64),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#65),'Layer',$,$);
+#62=IFCPHYSICALCOMPLEXQUANTITY('Backing',$,(#68,#66),'Layer',$,$);
+#63=IFCPHYSICALCOMPLEXQUANTITY('Liner',$,(#67),'Layer',$,$);
 #64=IFCQUANTITYLENGTH('Width',$,$,90.,$);
 #65=IFCQUANTITYLENGTH('Height',$,$,500.,$);
 #66=IFCQUANTITYLENGTH('Width',$,$,125.,$);
@@ -200,16 +202,19 @@ ${quantities('#22,#60,#61,#62,#63')}`);
     it('keeps widths and fractions local to each occurrence of one shared definition', async () => {
         const store = await parse(`${constituents('$', '$').replace('(#10),#50', '(#10,#13),#50')}
 #13=IFCWALL('w2',$,'Other',$,$,$,$,$,$);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
 #63=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+#64=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Layer',$,$);
+#65=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#62),'Layer',$,$);
 ${quantities('#60,#61')}
-#70=IFCELEMENTQUANTITY('q2',$,'Qto_WallBaseQuantities',$,$,(#61,#60));
+#70=IFCELEMENTQUANTITY('q2',$,'Qto_WallBaseQuantities',$,$,(#64,#65));
 #71=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#13),#70);`);
         const first = extractMaterialVolumes(store, 10).associations[0];
         const second = extractMaterialVolumes(store, 13).associations[0];
         expect(first.shares.map(s => s.width)).toEqual([0.1, 0.3]);
+        expect(second.shares.map(s => s.width)).toEqual([0.3, 0.1]);
         expect(second.shares[0].fraction).toBeCloseTo(0.75);
         expect(first.shares[0].fraction).toBeCloseTo(0.25);
         expect(extractMaterialVolumes(store, 10).associations[0]).toEqual(first);
@@ -220,8 +225,8 @@ ${quantities('#60,#61')}
         // Each group alone fits the limit. Their children together exceed it.
         const children = Array(2050).fill('#62').join(',');
         const store = await parse(`${constituents('0.75', '0.25')}
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${children}),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${children}),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${children}),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(${children}),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,4.,$);
 ${quantities('#22,#60,#61')}`);
@@ -613,12 +618,157 @@ ${quantities('#22')}`);
         });
     });
 
+    it('shares the Layer width rule between panel and volumes (#13363 merge review finding 4)', async () => {
+        const layerThickness = await parse(`#40=IFCMATERIALCONSTITUENT('Face',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Core',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Face',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
+#62=IFCQUANTITYLENGTH('Thickness',$,$,100.,$);
+#63=IFCQUANTITYLENGTH('Thickness',$,$,300.,$);
+${quantities('#22,#60,#61')}`);
+        const panelThickness = extractAllMaterialsOnDemand(layerThickness, 10)[0].constituents?.map(c => c.thickness);
+        expect(panelThickness?.[0]).toBeCloseTo(0.1, 12);
+        expect(panelThickness?.[1]).toBeCloseTo(0.3, 12);
+        const layerResult = extractMaterialVolumes(layerThickness, 10);
+        expect(layerResult).toMatchObject({ elementVolume: 8, complete: true, associations: [{ unresolved: false }] });
+        const layerShares = layerResult.associations[0].shares;
+        expect(layerShares.map(s => s.fractionSource)).toEqual(['width-quantity', 'width-quantity']);
+        expect(layerShares[0].width).toBeCloseTo(0.1, 12);
+        expect(layerShares[1].width).toBeCloseTo(0.3, 12);
+        expect(layerShares[0].volume).toBeCloseTo(2, 12);
+        expect(layerShares[1].volume).toBeCloseTo(6, 12);
+
+        const claddingWidth = await parse(`#40=IFCMATERIALCONSTITUENT('Face',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Core',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Face',$,(#62),'Cladding',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Cladding',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+${quantities('#22,#60,#61')}`);
+        expect(extractAllMaterialsOnDemand(claddingWidth, 10)[0].constituents?.map(c => c.thickness)).toEqual([undefined, undefined]);
+        const claddingResult = extractMaterialVolumes(claddingWidth, 10);
+        expect(claddingResult).toMatchObject({ elementVolume: 8, complete: true, associations: [{ unresolved: false }] });
+        expect(claddingResult.associations[0].shares.map(s => [s.width, s.fractionSource, s.volume])).toEqual([
+            [undefined, 'equal', 4], [undefined, 'equal', 4],
+        ]);
+
+        const dupConstituents = await parse(`#40=IFCMATERIALCONSTITUENT('Face',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Face',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Face',$,(#62),'Layer',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+${quantities('#22,#60')}`);
+        expect(extractAllMaterialsOnDemand(dupConstituents, 10)[0].constituents?.map(c => c.thickness)).toEqual([undefined, undefined]);
+        const dupConstituentsResult = extractMaterialVolumes(dupConstituents, 10);
+        expect(dupConstituentsResult).toMatchObject({ elementVolume: 8, complete: true, associations: [{ unresolved: false }] });
+        expect(dupConstituentsResult.associations[0].shares.map(s => [s.width, s.fractionSource, s.volume])).toEqual([
+            [undefined, 'equal', 4], [undefined, 'equal', 4],
+        ]);
+
+        const dupGroupsWithTypeFallback = await parse(`#40=IFCMATERIALCONSTITUENT('Face',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Core',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Face',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Face',$,(#63),'Layer',$,$);
+#64=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#65),'Layer',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,200.,$);
+#65=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+#31=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_Type',$,$,(#66));
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#31);
+#66=IFCPHYSICALCOMPLEXQUANTITY('Face',$,(#67),'Layer',$,$);
+#67=IFCQUANTITYLENGTH('Width',$,$,900.,$);
+${quantities('#22,#60,#61,#64')}`);
+        const dupGroupPanel = extractAllMaterialsOnDemand(dupGroupsWithTypeFallback, 10)[0].constituents?.map(c => c.thickness);
+        expect(dupGroupPanel?.[0]).toBeUndefined();
+        expect(dupGroupPanel?.[1]).toBeCloseTo(0.3, 12);
+        const dupGroupsResult = extractMaterialVolumes(dupGroupsWithTypeFallback, 10);
+        expect(dupGroupsResult).toMatchObject({ elementVolume: 8, complete: false });
+        expect(dupGroupsResult.associations[0].shares[0].width).toBeUndefined();
+        expect(dupGroupsResult.associations[0].shares[1].width).toBeCloseTo(0.3, 12);
+        expect(dupGroupsResult.associations[0].shares.map(s => [s.fractionSource, s.volume])).toEqual([
+            ['equal', 4], ['equal', 4],
+        ]);
+
+        const dupWidthChildren = await parse(`#40=IFCMATERIALCONSTITUENT('Face',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Core',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Face',$,(#62,#63),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#64),'Layer',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+#63=IFCQUANTITYLENGTH('Thickness',$,$,200.,$);
+#64=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+${quantities('#22,#60,#61')}`);
+        const dupChildPanel = extractAllMaterialsOnDemand(dupWidthChildren, 10)[0].constituents?.map(c => c.thickness);
+        expect(dupChildPanel?.[0]).toBeUndefined();
+        expect(dupChildPanel?.[1]).toBeCloseTo(0.3, 12);
+        const dupChildrenResult = extractMaterialVolumes(dupWidthChildren, 10);
+        expect(dupChildrenResult).toMatchObject({ elementVolume: 8, complete: false });
+        expect(dupChildrenResult.associations[0].shares[0].width).toBeUndefined();
+        expect(dupChildrenResult.associations[0].shares[1].width).toBeCloseTo(0.3, 12);
+        expect(dupChildrenResult.associations[0].shares.map(s => [s.fractionSource, s.volume])).toEqual([
+            ['equal', 4], ['equal', 4],
+        ]);
+
+        const materialNameFallback = await parse(`#40=IFCMATERIALCONSTITUENT($,$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('A',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('B',$,(#63),'Layer',$,$);
+#62=IFCQUANTITYLENGTH('Thickness',$,$,100.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+${quantities('#22,#60,#61')}`);
+        const fallbackPanel = extractAllMaterialsOnDemand(materialNameFallback, 10)[0].constituents?.map(c => c.thickness);
+        expect(fallbackPanel?.[0]).toBeCloseTo(0.1, 12);
+        expect(fallbackPanel?.[1]).toBeCloseTo(0.3, 12);
+        const fallbackResult = extractMaterialVolumes(materialNameFallback, 10);
+        expect(fallbackResult).toMatchObject({ elementVolume: 8, complete: true, associations: [{ unresolved: false }] });
+        const fallbackShares = fallbackResult.associations[0].shares;
+        expect(fallbackShares.map(s => s.fractionSource)).toEqual(['width-quantity', 'width-quantity']);
+        expect(fallbackShares[0].width).toBeCloseTo(0.1, 12);
+        expect(fallbackShares[1].width).toBeCloseTo(0.3, 12);
+        expect(fallbackShares[0].volume).toBeCloseTo(2, 12);
+        expect(fallbackShares[1].volume).toBeCloseTo(6, 12);
+
+        const emptyComplexName = await parse(`#40=IFCMATERIALCONSTITUENT('',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('',$,(#63),'Layer',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+${quantities('#22,#60,#61')}`);
+        expect(extractAllMaterialsOnDemand(emptyComplexName, 10)[0].constituents?.map(c => c.thickness)).toEqual([undefined, undefined]);
+        const emptyNameResult = extractMaterialVolumes(emptyComplexName, 10);
+        expect(emptyNameResult).toMatchObject({ elementVolume: 8, complete: true, associations: [{ unresolved: false }] });
+        expect(emptyNameResult.associations[0].shares.map(s => [s.width, s.fractionSource, s.volume])).toEqual([
+            [undefined, 'equal', 4], [undefined, 'equal', 4],
+        ]);
+    });
+
     it('skips a malformed HasQuantities without losing the volume or consuming a width slot', async () => {
         const store = await parse(`${constituents('$', '$')}
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,4.,$);
-#59=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,$,'Part',$,$);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#59=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,$,'Layer',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
 ${quantities('#22,#59,#60,#61')}`);
@@ -660,8 +810,8 @@ ${quantities('#22,#59,#60,#61')}`);
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60,#61));
 #33=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
 #34=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#31);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`;
         const store = await parse(type);
@@ -678,7 +828,12 @@ ${quantities('#22,#59,#60,#61')}`);
 #22=IFCQUANTITYVOLUME('GrossVolume',$,$,12.,$);
 ${quantities('#22')}`);
         expect(volumes(extractMaterialVolumes(own, 10))).toEqual([3, 9]);
-        const reversed = await parse(`${type}\n${quantities('#61,#60')}`);
+        const reversed = await parse(`${type}
+#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Layer',$,$);
+#71=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#73),'Layer',$,$);
+#72=IFCQUANTITYLENGTH('Width',$,$,375.,$);
+#73=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+${quantities('#71,#70')}`);
         expect(volumes(extractMaterialVolumes(reversed, 10))).toEqual([6, 2]);
     });
 
@@ -706,8 +861,8 @@ ${quantities('#22')}`);
     // #13363 PRRT_kwDOQ3UF-87Dc3vW
     it('reads edited complex child references and refuses malformed tokens', async () => {
         const store = await parse(`${constituents('$', '$')}
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
@@ -729,22 +884,27 @@ ${quantities('#60,#61,#64')}
         expect(extractMaterialVolumes(store, 10, deleted)).toMatchObject({ elementVolume: 8 });
     });
 
-    it('takes widths per name: a name with an occurrence width ignores the type for its other slots', async () => {
+    it('refuses duplicate Layer groups for one constituent on occurrence without falling back to the type', async () => {
         const store = await parse(`${constituents('$', '$')}
 #31=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#70,#71));
 #34=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#31);
-#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Part',$,$);
-#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#73),'Part',$,$);
+#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Layer',$,$);
+#71=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#73),'Layer',$,$);
 #72=IFCQUANTITYLENGTH('Width',$,$,900.,$);
 #73=IFCQUANTITYLENGTH('Width',$,$,300.,$);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,250.,$);
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
-${quantities('#22,#60')}`);
-        const { shares } = extractMaterialVolumes(store, 10).associations[0];
-        // The second Skin slot has no occurrence width, so both share equally.
-        expect(shares.map(s => [s.width, s.fractionSource])).toEqual([[0.125, 'equal'], [undefined, 'equal']]);
+${quantities('#22,#60,#61')}`);
+        const result = extractMaterialVolumes(store, 10);
+        expect(result.complete).toBe(false);
+        expect(result.associations[0].shares.map(s => [s.width, s.fractionSource, s.volume])).toEqual([
+            [undefined, 'equal', 4], [0.3, 'equal', 4],
+        ]);
+        expect(extractAllMaterialsOnDemand(store, 10)[0].constituents?.map(c => c.thickness)).toEqual([undefined, undefined]);
     });
 
     it('flags a strict layer set with one unusable thickness', async () => {
@@ -762,13 +922,13 @@ ${quantities('#22,#60')}`);
 #31=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#60,#61));
 #34=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#31);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,900.,$);
 #63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
-#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Part',$,$);
-#71=IFCPHYSICALCOMPLEXQUANTITY('Paint',$,(#73),'Part',$,$);
+#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Layer',$,$);
+#71=IFCPHYSICALCOMPLEXQUANTITY('Paint',$,(#73),'Layer',$,$);
 #72=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #73=IFCQUANTITYLENGTH('Width',$,$,5.,$);
 ${quantities('#22,#70,#71')}`);
@@ -848,19 +1008,32 @@ ${quantities('#22')}`);
         expect(read().complete).toBe(false);
     });
 
-    // #13363 review thread PRRT_kwDOQ3UF-87Dc059: an explicitly empty name still pairs its width slots.
-    it('pairs widths for explicitly empty constituent names', async () => {
-        const store = await parse(`#40=IFCMATERIALCONSTITUENT('',$,#11,$,$);
+    it('ignores empty complex quantity names and falls back from empty constituent names to unique material names', async () => {
+        const emptyComplex = await parse(`#40=IFCMATERIALCONSTITUENT('',$,#11,$,$);
 #41=IFCMATERIALCONSTITUENT('',$,#12,$,$);
 #50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
 #51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
-#60=IFCPHYSICALCOMPLEXQUANTITY('',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,1.,$);
 #63=IFCQUANTITYLENGTH('Width',$,$,3.,$);
 ${quantities('#22,#60,#61')}`);
-        expect(extractMaterialVolumes(store, 10).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        expect(extractAllMaterialsOnDemand(emptyComplex, 10)[0].constituents?.map(c => c.thickness)).toEqual([undefined, undefined]);
+        expect(extractMaterialVolumes(emptyComplex, 10).associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+
+        const byMaterialName = await parse(`#40=IFCMATERIALCONSTITUENT('',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('A',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('B',$,(#63),'Layer',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,1.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,3.,$);
+${quantities('#22,#60,#61')}`);
+        expect(extractAllMaterialsOnDemand(byMaterialName, 10)[0].constituents?.map(c => c.thickness)).toEqual([0.001, 0.003]);
+        expect(extractMaterialVolumes(byMaterialName, 10).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
     });
 
     // #13363 code review: explicit fractions that sum to one within rounding are complete in any order.
@@ -923,8 +1096,8 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60,#61));
 #33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
 #34=IFCRELDEFINESBYTYPE('r',$,$,$,(${walls}),#31);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`;
 
@@ -1028,7 +1201,7 @@ ${owner === 'occurrence' ? "#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);"
         ['negative value', '$', '-12.'],
     ])('#13363 keeps an occurrence Width refusal (%s) instead of replacing it with type widths', async (_label, unit, value) => {
         const store = await parse(`${model}
-#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#71),'Part',$,$);
+#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#71),'Layer',$,$);
 #71=IFCQUANTITYLENGTH('Width',$,${unit},${value},$);
 ${quantities('#70')}`);
         for (const view of [null, new MutablePropertyView(null, 'm')]) {
@@ -2087,7 +2260,7 @@ ${quantities('#70')}`);
         try {
             const unrepresentableWidth = await parse(`${model}
 #70=IFCELEMENTQUANTITY('occ',$,'OccWidths',$,$,(#71));
-#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Part',$,$);
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Layer',$,$);
 #72=IFCQUANTITYLENGTH('Width',$,$,1.E500,$);
 #75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#70);`);
             for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
@@ -2098,7 +2271,7 @@ ${quantities('#70')}`);
 
             const widthPair = await parse(`${model}
 #70=IFCELEMENTQUANTITY('occ',$,'OccWidths',$,$,(#71));
-#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72,#73),'Part',$,$);
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72,#73),'Layer',$,$);
 #72=IFCQUANTITYLENGTH('Width',$,$,1.E500,$);
 #73=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#70);`);
@@ -2126,7 +2299,7 @@ ${quantities('#22,#23')}`);
 
             const nonWidthGroup = await parse(`${model}
 #70=IFCELEMENTQUANTITY('occ',$,'OccWidths',$,$,(#71));
-#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Part',$,$);
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Layer',$,$);
 #72=IFCQUANTITYCOUNT('Count',$,$,1.E500,$);
 #75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#70);`);
             for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
@@ -2643,8 +2816,8 @@ ${complexLine}
         const makeBody = (kind: 'type-owned' | 'type-related' | 'occurrence', needsWidths: boolean) => {
             const mat = needsWidths ? constituents('$', '$') : "#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);";
             const widths = needsWidths
-                ? "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('#62'),'Part',$,$);\n#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);\n#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);"
-                : "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('#62'),'Part',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);";
+                ? "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('#62'),'Layer',$,$);\n#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);\n#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);"
+                : "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('#62'),'Layer',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);";
             const qrefs = needsWidths ? '#33,#60,#61' : '#33,#60';
             if (kind === 'occurrence') {
                 return `${mat}
@@ -2696,7 +2869,7 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
                 // A view-created complex group also accepts '#id' tokens.
                 const createdView = new MutablePropertyView(null, 'm');
                 createdView.setExpressIdWatermark(1000);
-                const created = createdView.createEntity('IFCPHYSICALCOMPLEXQUANTITY', ['Skin', null, ['#62'], 'Part', null, null]);
+                const created = createdView.createEntity('IFCPHYSICALCOMPLEXQUANTITY', ['Skin', null, ['#62'], 'Layer', null, null]);
                 createdView.setPositionalAttribute(32, 5, needsWidths ? [33, created.expressId, 61] : [33, created.expressId]);
                 const createdResult = extractMaterialVolumes(store, 10, createdView);
                 expect(createdResult).toMatchObject({
@@ -2715,8 +2888,8 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
     it('#13363 code review round 12 finding 2 enforces child ref budget and readability without a visitor', async () => {
         const halfBudgetRefs = Array(2_050).fill('#62').join(',');
         const makeBudgetBody = (kind: 'type-owned' | 'type-related' | 'occurrence', mat: string, volumeValue: string) => {
-            const widths = `#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${halfBudgetRefs}),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${halfBudgetRefs}),'Part',$,$);
+            const widths = `#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${halfBudgetRefs}),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(${halfBudgetRefs}),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);`;
             if (kind === 'occurrence') {
                 return `${mat}
@@ -2772,8 +2945,8 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
 #32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#33,#60,#61,${fillerRefs}));
 #33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
 #34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
 ${filler}`);
@@ -2794,13 +2967,13 @@ ${filler}`);
 #32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#33,#60,#61));
 #33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
 #34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
-#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
-#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
 #36=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#38));
 #37=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#36);
-#38=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${overBudgetRefs}),'Part',$,$);`);
+#38=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${overBudgetRefs}),'Layer',$,$);`);
             for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
                 expect(extractMaterialVolumes(rejectedDupStore, 10, view)).toMatchObject({
                     elementVolume: 8,
@@ -2812,8 +2985,8 @@ ${filler}`);
         const makeCorruptBody = (kind: 'type-owned' | 'type-related' | 'occurrence', needsWidths: boolean) => {
             const mat = needsWidths ? constituents('$', '$') : "#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);";
             const widths = needsWidths
-                ? "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);\n#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);\n#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);"
-                : "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);";
+                ? "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);\n#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Layer',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);\n#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);"
+                : "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Layer',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);";
             const qrefs = needsWidths ? '#33,#60,#61' : '#33,#60';
             if (kind === 'occurrence') {
                 return `${mat}
@@ -3576,8 +3749,8 @@ ${set2ChildLines}`);
             const withTypeFallback = await parse(`${occurrenceModel.replace('(#62)', '(#64)').replace('(#63)', '(#64)').replace("'Type',$,$,$,", "'Type',$,$,(#70),")}
 #64=IFCQUANTITYCOUNT('Count',$,$,1.,$);
 #70=IFCELEMENTQUANTITY('tq',$,'TypeWidths',$,$,(#71,#72));
-#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#73),'Part',$,$);
-#72=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#74),'Part',$,$);
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#73),'Layer',$,$);
+#72=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#74),'Layer',$,$);
 #73=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #74=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`);
             for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
@@ -3589,7 +3762,7 @@ ${set2ChildLines}`);
             const rejectedDuplicate = await parse(`${model}
 #36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#38));
 #37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);
-#38=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,$,'Part',$,$);`);
+#38=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,$,'Layer',$,$);`);
             for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
                 const result = extractMaterialVolumes(rejectedDuplicate, 10, view);
                 expect(result).toMatchObject({ elementVolume: 8, complete: true });
@@ -3642,11 +3815,14 @@ ${set2ChildLines}`);
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(9);
     });
 
-    it('#13363 Z2 skips a missing Width before a measured sibling', async () => {
+    it('#13363 Z2 refuses duplicate Width children even when an earlier Width lacks a measurement', async () => {
         const store = await parse(occurrenceModel.replace('(#62)', '(#64,#62)') +
             "\n#64=IFCQUANTITYLENGTH('Width',$,$,$,$);");
+        expect(extractAllMaterialsOnDemand(store, 10)[0].constituents?.map(c => c.thickness)).toEqual([undefined, 0.375]);
         for (const view of [undefined, viewWithQuantities(store)]) {
-            expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
         }
     });
 
@@ -3974,9 +4150,7 @@ ${quantities('#33')}`);
     });
 
     it('CR3 only requires inherited widths for implicit fractions', async () => {
-        const store = await parse(`${model.replace(',#4,8.', ',#999,8.').replace('#11,$,$);', '#11,0.25,$);')
-            .replace("#41=IFCMATERIALCONSTITUENT('Skin'", "#41=IFCMATERIALCONSTITUENT('Core'")
-            .replace("#61=IFCPHYSICALCOMPLEXQUANTITY('Skin'", "#61=IFCPHYSICALCOMPLEXQUANTITY('Core'")}
+        const store = await parse(`${model.replace(',#4,8.', ',#999,8.').replace('#11,$,$);', '#11,0.25,$);')}
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
 ${quantities('#22,#61')}`);
         const view = new MutablePropertyView(null, 'm');
@@ -4041,13 +4215,13 @@ ${quantities('#22,#61')}`);
 
     it('#13363 preserves the usage remainder after 0.7, 0.2 and 0.1', async () => {
         const store = await parse(constituents('0.7', '0.2', '0.1', '$')
-            .replace("#43=IFCMATERIALCONSTITUENT('Skin',$,#11", "#43=IFCMATERIALCONSTITUENT('Core',$,#12"));
+            .replace("#43=IFCMATERIALCONSTITUENT('Liner',$,#11", "#43=IFCMATERIALCONSTITUENT('Liner',$,#12"));
         const total = 0.7 + 0.2 + 0.1;
         expect(collectMaterialLeaves(store, 50).map(m => m.weight)).toEqual([total, 1 - total]);
     });
 
     it('Frr preserves tiny positive usage remainders', async () => {
-        const store = await parse(constituents('0.9999999995', '$').replace('#41=IFCMATERIALCONSTITUENT(\'Skin\',$,#11', "#41=IFCMATERIALCONSTITUENT('Core',$,#12"));
+        const store = await parse(constituents('0.9999999995', '$').replace("#41=IFCMATERIALCONSTITUENT('Core',$,#11", "#41=IFCMATERIALCONSTITUENT('Core',$,#12"));
         expect(collectMaterialLeaves(store, 50).map(m => m.weight)).toEqual([0.9999999995, 1 - 0.9999999995]);
     });
 

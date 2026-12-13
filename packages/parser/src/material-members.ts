@@ -4,6 +4,7 @@
 
 import { getInheritanceChain } from './ifc-schema.js';
 import { getReference } from './attribute-helpers.js';
+import { constituentMemberKey, type ConstituentWidthEntry } from './material-constituent-widths.js';
 import { decodeConstituentFraction, isMaterialMemberOf, readTaperingProfileSetEndpoints } from './material-definitions.js';
 import type { MaterialRecordReader } from './material-overlay.js';
 
@@ -61,13 +62,6 @@ const layouts: Record<string, Layout> = {
     IFCMATERIALCONSTITUENT: { ...CONSTITUENT_LAYOUT, membersSlot: null },
     IFCMATERIALLIST: { kind: 'list', membersSlot: 0, memberType: 'IFCMATERIAL', materialSlot: null, nameSlot: null },
 };
-
-// An absent Width leaves its slot undefined. A null slot is a declared but unusable Width.
-export type WidthSlot = number | null | undefined;
-type ConstituentWidths = ReadonlyMap<string, readonly WidthSlot[]>;
-
-/** Constituent names match case- and whitespace-insensitively, in weighting and width lookups alike. */
-export const memberKey = (name: string) => name.trim().toLowerCase();
 
 const FRACTION_EPSILON = 1e-9;
 
@@ -248,9 +242,8 @@ export function readMaterialDefinition(
 
 /** Allocate fresh rows so per-occurrence normalization never mutates the cached definition. */
 export function weightMaterialMembers(
-    definition: MaterialDefinition, lengthScale?: number, widths?: ConstituentWidths,
+    definition: MaterialDefinition, lengthScale?: number, widths?: ReadonlyMap<string, ConstituentWidthEntry>,
 ) {
-    const positions = definition.needsWidths && widths?.size ? new Map<string, number>() : undefined;
     let widthRefused = false;
     const members = definition.members.map((raw): MaterialMember => {
         const { kind, index, materialId, materialName, memberName } = raw;
@@ -267,14 +260,11 @@ export function weightMaterialMembers(
         } else if (kind === 'constituent') {
             row.fraction = raw.fraction ?? 0;
             if (raw.fraction !== undefined) row.fractionSource = 'fraction';
-            // Explicit fractions still consume their same-name width slot.
-            if (positions && memberName !== undefined) {
-                const key = memberKey(memberName);
-                const position = positions.get(key) ?? 0;
-                positions.set(key, position + 1);
-                const width = widths?.get(key)?.[position];
-                if (width === null && raw.fraction === undefined) widthRefused = true;
-                row.width = width ?? undefined;
+            if (widths?.size) {
+                const key = constituentMemberKey(memberName, materialName);
+                const entry = key ? widths.get(key) : undefined;
+                if (entry === 'refused' && raw.fraction === undefined) widthRefused = true;
+                if (typeof entry === 'number') row.width = entry;
             }
         }
         return row;

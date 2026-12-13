@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName } from '../src/clean.js';
-import { groupHintsFor, nameNegations, negated, numbers, synonymTokensFor, tokens } from '../src/normalize.js';
+import { groupHintsFor, nameNegations, negated, numbers, synonymTokensFor, tokens, valueGroups } from '../src/normalize.js';
 import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -74,6 +74,16 @@ describe('lexicalMatch', () => {
     expect(numbers('Beton C25/30')).toEqual([{ value: '25' }, { value: '30' }]);
     expect(numbers('EPS200')).toEqual(numbers('EPS 200'));
     expect(numbers('Recyclingbeton 30 %')).toEqual([{ value: '30%' }]);
+    // A grade is one group; a length after a slash, a word index or a repeat is not part of it.
+    expect(valueGroups('Beton C25/E30')).toEqual([['25', '30']]);
+    expect(valueGroups('EPS 200/100mm')).toEqual([['200']]);
+    expect(valueGroups('EPS 200/Lage2')).toEqual([['200'], ['2']]);
+    expect(valueGroups('Beton 30/40%')).toEqual([['30'], ['40%']]);
+    expect(valueGroups('C30/37 Platte 30')).toEqual([['30', '37'], ['30']]);
+    expect(valueGroups('C30/37 C30/37 EPS 200')).toEqual([['30', '37'], ['200']]);
+    expect(valueGroups('Beton C30/37/XC4')).toEqual([['30', '37'], ['4']]);
+    expect(valueGroups('EPS 200 / 2 Lagen')).toEqual([['200'], ['2']]);
+    expect(valueGroups('Holz 60/120')).toEqual([['60'], ['120']]);
     for (const name of ['Platte 50m²', 'Platte 50 cm²', 'Platte 50 dm³', 'Daemmung 50 m²K/W', 'Platte 50cm2', 'Platte 50 dm3', 'Daemmung 50 m2K/W']) {
       expect(numbers(name), name).toEqual([{ value: '50' }]);
     }
@@ -109,6 +119,10 @@ describe('lexicalMatch', () => {
       lexicalMatch({ name }, ds);
       expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
     }
+    // Cleaning drops long digit runs as ids, so read them directly.
+    const started = performance.now();
+    valueGroups('1'.repeat(n));
+    expect(performance.now() - started).toBeLessThan(200);
   });
 
   it('strips a long negated phrase in linear time (/simplify on #13361)', () => {
@@ -129,6 +143,19 @@ describe('lexicalMatch', () => {
     // A shared number beats a shorter name, in any language (#13361 review).
     expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), variant('10.004', '10.902', 'EPS 200 recycle'))).toBe('10.902');
     expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), { ...variant('10.004', '10.902', 'EPS 200'), name: { de: 'EPS 200', fr: 'EPS 200 panneau' } })).toBe('10.902');
+    // A grade counts only as a whole: `C30/37` shares nothing with a `C25/E30` mix (#13368 review).
+    expect(top1('Hochbaubeton C30/37', 'IfcSlab', variant('01.002', '01.940', 'Hochbaubeton NovoCon C25/E30'))).toBe('01.002');
+    // A stray index does not cancel the fit: `Lage 2`, `Bodenplatte 2`.
+    expect(top1('EPS 200 Lage 2', 'IfcSlab', ...eps)).toBe('10.902');
+    for (const name of ['EPS 200/100mm', 'EPS 200/Lage2']) expect(top1(name, 'IfcSlab', ...eps), name).toBe('10.902');
+    const grades = [variant('01.002', '01.941', 'Hochbaubeton C25/30'), variant('01.002', '01.942', 'Hochbaubeton C30/37')];
+    expect(top1('Hochbaubeton C30/37 Bodenplatte 2', 'IfcSlab', ...grades)).toBe('01.942');
+    // Spec figures of its own do not cost an entry its shared number, in either language.
+    expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), variant('10.004', '10.902', 'EPS 200 30 kg/m3 0.033'))).toBe('10.902');
+    expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), { ...variant('10.004', '10.902', 'EPS 200'), name: { de: 'EPS 200', fr: 'EPS 200 2 couches 30 mm' } })).toBe('10.902');
+    expect(top1('Hochbaubeton C25/30', 'IfcSlab', variant('01.002', '01.943', 'Hochbaubeton C30/37'), variant('01.002', '01.944', 'Hochbaubeton C25/30 mit 2% Fasern 10 cm'))).toBe('01.944');
+    // With no number in the query, the shorter name still wins (`Parkett Eiche` on KBOB 9.0).
+    expect(top1('Silikatstein', 'IfcWall', variant('02.002', '02.901', 'Silikatstein 2-Schicht'), variant('02.002', '02.902', 'Silikatstein weiss gross'))).toBe('02.901');
     // A percentage only matches a percentage: C25/30 is no 30% recycled share.
     const recycled = [variant('01.002', '01.931', 'Hochbaubeton 30% Recycling'), variant('01.002', '01.932', 'Hochbaubeton 50% Recycling')];
     expect(top1('Hochbaubeton C25/30', 'IfcSlab', recycled[0])).toBe('01.002');

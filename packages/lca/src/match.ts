@@ -12,7 +12,7 @@
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
-import { groupHintsFor, nameNegations, numbers, synonymTokensFor, tokens, type NameNumber } from './normalize.js';
+import { groupHintsFor, nameNegations, numbers, synonymTokensFor, tokens, valueGroups, type NameNumber } from './normalize.js';
 
 export interface MatchQuery {
   name: string;
@@ -133,26 +133,25 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  const queryKeys = [...new Set(numbers(cleaned).map(queryKey))];
-  const queryLengths = queryKeys.filter((k) => k.startsWith('mm:'));
-  const queryValues = queryKeys.filter((k) => !k.startsWith('mm:'));
+  const queryLengths = [...new Set(numbers(cleaned).map(queryKey))].filter((k) => k.startsWith('mm:'));
+  const queryGroups = valueGroups(cleaned);
 
   const scored = indexed(dataset).filter((e) => admitted(e, excluded)).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((k) => e.numberKeys.has(k)).length;
-    const sharedNumbers = queryValues.filter((k) => e.numberKeys.has(k)).length;
-    return { e, sharedLengths, sharedNumbers, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
+    const sharedGroups = queryGroups.filter((g) => g.every((v) => e.numberKeys.has(v))).length;
+    return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored
     .filter((s) => s.score > 0)
-    // Ties: shared lengths, then shared numbers (EPS 200 over a shorter
-    // EPS 100), then the shorter name, then fewer numbers (plain
+    // Ties: shared lengths, then shared number groups (EPS 200 over a
+    // shorter EPS 100), then the shorter name, then fewer numbers (plain
     // "Hochbaubeton" over "Hochbaubeton C25/30").
     .sort((a, b) =>
       b.score - a.score ||
       b.sharedLengths - a.sharedLengths ||
-      b.sharedNumbers - a.sharedNumbers ||
+      b.sharedGroups - a.sharedGroups ||
       a.e.nameTokens.length - b.e.nameTokens.length ||
       a.e.numberCount - b.e.numberCount ||
       (a.e.material.code < b.e.material.code ? -1 : 1))

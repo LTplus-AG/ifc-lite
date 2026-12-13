@@ -201,20 +201,58 @@ const NUMBER = new RegExp(String.raw`(\d+(?:[.,]\d+)?)(?:\s*(?:(${UNITS})(?![a-z
 const NOT_LENGTH = new RegExp(String.raw`(?<![a-z])(?:(?:${UNITS})[23]|co2)(?![0-9])`, 'g');
 const canonical = (n: number): string => String(Number(n.toFixed(6)));
 
+/** Number matches in a name, with the text they were read from (negations and area units gone). */
+function scan(text: string): { read: string; found: RegExpExecArray[] } {
+  const read = affirmed(text).replace(NOT_LENGTH, ' ');
+  return { read, found: [...read.matchAll(NUMBER)] };
+}
+
+function nameNumber([, raw, unit, percent]: RegExpExecArray): NameNumber {
+  const n = Number(raw.replace(',', '.'));
+  const value = canonical(n);
+  return unit ? { value, mm: canonical(n * MM_PER[unit]) } : { value: percent ? `${value}%` : value };
+}
+
 /**
  * Numbers in a name. Spacing does not matter (`EPS200` and `EPS 200` give
  * `200`); `m2`, `cm3`, `co2` and the like are units, not numbers, and an area or
  * volume unit (`cm²`, `m³`) is no length.
  */
 export function numbers(text: string): NameNumber[] {
-  const found = affirmed(text)
-    .replace(NOT_LENGTH, ' ')
-    .matchAll(NUMBER);
-  return [...found].map(([, raw, unit, percent]) => {
-    const n = Number(raw.replace(',', '.'));
-    const value = canonical(n);
-    return unit ? { value, mm: canonical(n * MM_PER[unit]) } : { value: percent ? `${value}%` : value };
-  });
+  return scan(text).found.map(nameNumber);
+}
+
+/** What may join the two numbers of a grade: a slash and a short class prefix (`C25/E30`). */
+const GRADE_JOIN = /^\s*\/\s*[a-z]{0,2}$/;
+
+/**
+ * The non-length numbers of a query, grouped: a grade's two numbers form one
+ * group (in a query, `C30/37` shares nothing with `C25/E30`); a grade starts
+ * at a number glued to a letter, so `EPS 200 / 2` and `60/120` stay apart.
+ * Every other number, a percentage included, is a group of its own.
+ */
+export function valueGroups(text: string): string[][] {
+  const { read, found } = scan(text);
+  const groups = new Map<string, string[]>();
+  const add = (g: string[]) => g.length > 0 && groups.set(g.join('/'), g);
+  let current: string[] = [];
+  let grade = false;
+  let end = 0;
+  for (const match of found) {
+    const [, , unit, percent] = match;
+    const { value } = nameNumber(match);
+    const bare = !unit && !percent;
+    if (bare && grade && current.length === 1 && GRADE_JOIN.test(read.slice(end, match.index))) current.push(value);
+    else {
+      add(current);
+      current = bare ? [value] : [];
+      grade = /[a-z]/.test(read[match.index - 1] ?? '');
+      if (percent) add([value]);
+    }
+    end = match.index + match[0].length;
+  }
+  add(current);
+  return [...groups.values()];
 }
 
 /** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */

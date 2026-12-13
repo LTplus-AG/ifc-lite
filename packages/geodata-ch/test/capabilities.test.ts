@@ -17,6 +17,22 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
     expect([[...a!.formats], [...a!.tileMatrixSets]]).toEqual([['image/png'], ['2056_26']]);
   });
 
+  it('ignores a layer that only carries a style identifier', () => {
+    const styleOnly = '<Layer><Style><ows:Identifier>nested</ows:Identifier></Style><Format>image/png</Format></Layer>';
+    expect([...capabilitiesLayers(wmts(styleOnly + wmtsLayer('a')), 'WMTS').keys()]).toEqual(['a']);
+  });
+
+  it('reads only service-namespace layers in the advertised hierarchy', () => {
+    // Astra review of #13359 at f4987fb164: inside ows:Metadata, or in another namespace, a layer is not served.
+    const inMetadata = `<Layer><ows:Identifier>a</ows:Identifier><ows:Metadata>${wmtsLayer('hail10')}</ows:Metadata></Layer>`;
+    const foreign = wmtsLayer('hail10').replace('<Layer>', '<ext:Layer xmlns:ext="urn:example">').replace(/<\/Layer>$/, '</ext:Layer>');
+    expect([...capabilitiesLayers(wmts(inMetadata + foreign), 'WMTS').keys()]).toEqual(['a']);
+    const wmsForeign = `<WMS_Capabilities xmlns="http://www.opengis.net/wms"><Capability><Layer><Name>root</Name><CRS>EPSG:2056</CRS>
+      <ext:Layer xmlns:ext="urn:example"><Name>x</Name></ext:Layer><Style><Layer><Name>y</Name></Layer></Style></Layer></Capability></WMS_Capabilities>`;
+    expect([...capabilitiesLayers(wmsForeign, 'WMS').keys()]).toEqual(['root']);
+    expect(() => capabilitiesLayers('<Other xmlns="urn:example" xmlns:ows="http://www.opengis.net/ows/1.1"><Contents>' + wmtsLayer('a') + '</Contents></Other>', 'WMTS')).toThrow(/not a WMTS/);
+  });
+
   it('ignores a layer that is commented out', () => {
     const layers = capabilitiesLayers(wmts(`<!-- ${wmtsLayer('hail10')} -->${wmtsLayer('other')}`), 'WMTS');
     expect([...layers.keys()]).toEqual(['other']);
@@ -40,7 +56,7 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
   });
 
   it('keeps the first copy of an id the WMS lists twice', () => {
-    const xml = `<WMS_Capabilities><Capability><Layer><Layer><Name>a</Name><CRS>EPSG:2056</CRS></Layer><Layer><Name>a</Name><CRS>EPSG:3857</CRS></Layer></Layer></Capability></WMS_Capabilities>`;
+    const xml = `<WMS_Capabilities xmlns="http://www.opengis.net/wms"><Capability><Layer><Layer><Name>a</Name><CRS>EPSG:2056</CRS></Layer><Layer><Name>a</Name><CRS>EPSG:3857</CRS></Layer></Layer></Capability></WMS_Capabilities>`;
     expect([...capabilitiesLayers(xml, 'WMS').get('a')!.crs]).toEqual(['EPSG:2056']);
   });
 

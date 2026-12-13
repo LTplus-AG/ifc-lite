@@ -140,6 +140,9 @@ await step('map layer descriptors match the live capabilities', async () => {
       else if (s.type === 'WMTS') {
         if (!found.tileMatrixSets.has(s.tileMatrixSet)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
         if (!found.formats.has(s.format)) problems.push(`${l.id}: no WMTS format ${s.format}`);
+        // The tile URL and CRS come from the descriptor, not the document: check they agree with what was read.
+        if (!s.urlTemplate.endsWith(`.${s.format.replace('image/', '')}`)) problems.push(`${l.id}: tile URL does not end in its format ${s.format}`);
+        if (!s.capabilitiesUrl.includes(`/${s.crs.replace(':', '/')}/`)) problems.push(`${l.id}: WMTS CRS ${s.crs} is not the one its capabilities document describes`);
       } else {
         const missing = s.crs.filter((c) => !found.crs.has(c));
         if (missing.length > 0) problems.push(`${l.id}: WMS lacks ${missing.join(', ')}`);

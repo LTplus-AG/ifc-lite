@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { DATASETS } from '../src/attribution.js';
 import { buildingTiles } from '../src/buildings.js';
 import { MAP_LAYERS } from '../src/layers.js';
+import { createSwissGeodata } from '../src/provider.js';
 import { fixture, json, mockFetch, testClient } from './helpers/mock-fetch.js';
 
 const BOX = { minX: 2_600_300, minY: 1_199_400, maxX: 2_600_600, maxY: 1_199_700 };
@@ -93,21 +94,39 @@ describe('attribution and layer descriptors', () => {
   });
 
   it('gives each hail and flood-statistics layer a PNG WMTS on 2056_26, a PNG WMS and its own attribution', () => {
-    const expected: Record<string, keyof typeof DATASETS> = {
-      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_10_jahre': 'hailHazard',
-      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_20_jahre': 'hailHazard',
-      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_50_jahre': 'hailHazard',
-      'ch.meteoschweiz.hagelgefaehrdung-korngroesse_100_jahre': 'hailHazard',
-      'ch.bafu.hydrologie-hochwasserstatistik': 'floodStatistics',
-    };
-    for (const [id, dataset] of Object.entries(expected)) {
-      const l = MAP_LAYERS.find((m) => m.id === id);
-      expect(l?.attribution).toBe(DATASETS[dataset]);
-      expect(l?.services).toMatchObject([
-        { type: 'WMTS', tileMatrixSet: '2056_26', format: 'image/png' },
-        { type: 'WMS', layers: id, format: 'image/png' },
-      ]);
+    // Through the public client, field by field (Astra review of #13359 at f4987fb164).
+    const layers = createSwissGeodata({ fetch: async () => new Response(null, { status: 599 }) }).mapLayers();
+    const expected = [
+      ['ch.meteoschweiz.hagelgefaehrdung-korngroesse_10_jahre', 'hailHazard', '© MeteoSwiss'],
+      ['ch.meteoschweiz.hagelgefaehrdung-korngroesse_20_jahre', 'hailHazard', '© MeteoSwiss'],
+      ['ch.meteoschweiz.hagelgefaehrdung-korngroesse_50_jahre', 'hailHazard', '© MeteoSwiss'],
+      ['ch.meteoschweiz.hagelgefaehrdung-korngroesse_100_jahre', 'hailHazard', '© MeteoSwiss'],
+      ['ch.bafu.hydrologie-hochwasserstatistik', 'floodStatistics', '© FOEN'],
+    ];
+    for (const [id, dataset, credit] of expected) {
+      const l = layers.find((m) => m.id === id);
+      expect(l?.kind).toBe('hazard');
+      expect(l?.attribution.datasetId).toBe(dataset);
+      expect(l?.attribution.text).toBe(credit);
+      const [tiles, map] = l?.services ?? [];
+      expect(l?.services).toHaveLength(2);
+      expect(tiles).toEqual({
+        type: 'WMTS',
+        urlTemplate: `https://wmts.geo.admin.ch/1.0.0/${id}/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png`,
+        tileMatrixSet: '2056_26',
+        crs: 'EPSG:2056',
+        format: 'image/png',
+        capabilitiesUrl: 'https://wmts.geo.admin.ch/EPSG/2056/1.0.0/WMTSCapabilities.xml',
+      });
+      expect(map).toEqual({
+        type: 'WMS',
+        url: 'https://wms.geo.admin.ch/',
+        version: '1.3.0',
+        layers: id,
+        crs: ['EPSG:2056', 'EPSG:21781', 'EPSG:4326', 'EPSG:3857'],
+        format: 'image/png',
+        capabilitiesUrl: 'https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities',
+      });
     }
-    expect(DATASETS.hailHazard.text).toBe('© MeteoSwiss');
   });
 });

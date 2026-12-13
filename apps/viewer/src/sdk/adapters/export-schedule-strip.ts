@@ -66,15 +66,28 @@ export function stripScheduleEntities(stepContent: string): string {
   // unreadable declaration still reserves its id during injection.
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<number>();
-  for (const stmt of stepDeclarations(stepContent)) {
-    if (!stmt.typeUpper) continue;
-    if (stmt.attrEnd < 0 && !stmt.resynced) continue;
+  const collectStatement = (stmt: StepEntityStatement): void => {
+    if (!stmt.typeUpper) return;
     const always = ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper);
     if (always) scheduleIds.add(stmt.id);
     // Only these types can be dropped or rewritten in pass 2.
     if (always || SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper) || PRUNED_RELATION_LAYOUTS.has(stmt.typeUpper)) {
-      const splitEnd = stmt.attrEnd < 0 ? findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end) : undefined;
-      statements.push(splitEnd === undefined ? stmt : { ...stmt, end: splitEnd });
+      statements.push(stmt);
+    }
+  };
+  for (const stmt of stepDeclarations(stepContent)) {
+    if (!stmt.typeUpper) continue;
+    if (stmt.attrEnd < 0 && !stmt.resynced) continue;
+    if (stmt.attrEnd < 0) {
+      const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
+      if (split !== undefined) {
+        collectStatement({ ...stmt, end: split.splitEnd });
+        for (const trailingStmt of split.trailing) collectStatement(trailingStmt);
+      } else {
+        collectStatement(stmt);
+      }
+    } else {
+      collectStatement(stmt);
     }
   }
 
@@ -138,7 +151,11 @@ function classifyScheduleStatement(
  * the semicolon that closes the first valid record and leaves a clean sequence
  * of complete declarations behind.
  */
-function findSplitBeforeTrailingRecords(text: string, start: number, end: number): number | undefined {
+function findSplitBeforeTrailingRecords(
+  text: string,
+  start: number,
+  end: number,
+): { splitEnd: number; trailing: StepEntityStatement[] } | undefined {
   const span = text.slice(start, end);
   for (let semi = span.indexOf(';'); semi !== -1 && semi + 1 < span.length; semi = span.indexOf(';', semi + 1)) {
     let prev = semi - 1;
@@ -151,29 +168,37 @@ function findSplitBeforeTrailingRecords(text: string, start: number, end: number
       continue;
     }
     if (stepRecordFrame(span.slice(0, semi + 1)) === null) continue;
-    if (isCompleteDeclarationsSpan(span.slice(semi + 1))) return start + semi + 1;
+    const offset = start + semi + 1;
+    const trailing = collectCompleteDeclarations(span.slice(semi + 1), offset);
+    if (trailing !== undefined) return { splitEnd: offset, trailing };
   }
   return undefined;
 }
 
-function isCompleteDeclarationsSpan(rem: string): boolean {
+function collectCompleteDeclarations(rem: string, offset: number): StepEntityStatement[] | undefined {
   const decls = stepDeclarations(rem);
+  const trailing: StepEntityStatement[] = [];
   let cursor = 0;
-  let count = 0;
   for (;;) {
     const next = decls.next();
     if (next.done) {
-      if (next.value !== undefined) return false;
+      if (next.value !== undefined) return undefined;
       break;
     }
     const stmt = next.value;
     const expectedStart = skipStepTrivia(rem, cursor);
-    if (expectedStart < 0 || stmt.start !== expectedStart) return false;
-    if (stmt.attrEnd < 0 && stmt.typeUpper) return false;
+    if (expectedStart < 0 || stmt.start !== expectedStart) return undefined;
+    if (stmt.attrEnd < 0 && stmt.typeUpper) return undefined;
     cursor = stmt.end;
-    count++;
+    trailing.push({
+      ...stmt,
+      start: stmt.start + offset,
+      end: stmt.end + offset,
+      attrStart: stmt.attrStart + offset,
+      attrEnd: stmt.attrEnd >= 0 ? stmt.attrEnd + offset : -1,
+    });
   }
-  return count > 0 && skipStepTrivia(rem, cursor) === rem.length;
+  return trailing.length > 0 && skipStepTrivia(rem, cursor) === rem.length ? trailing : undefined;
 }
 
 /** Attribute positions of a relation whose RelatedObjects may mix schedule and non-schedule ids. */

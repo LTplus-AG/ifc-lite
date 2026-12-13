@@ -1459,3 +1459,47 @@ test('maxReservedIdFrom reserves record heads immediately after skipped comments
     }
   }
 });
+
+test('stripScheduleEntities classifies complete trailing declarations after a resync split (#13370 code review round 6 finding 2)', () => {
+  const relSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#5=IFCTASK('it's,');#6=IFCRELASSIGNSTOPROCESS(',',$,$,$,(#11),$,#5,$);\n#12=IFCWALL",
+  );
+  const relStripped = injectScheduleIntoStep(relSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!relStripped.includes('#5=IFCTASK'), 'drops split prefix task #5');
+  assert.ok(!relStripped.includes('#6=IFCRELASSIGNSTOPROCESS'), 'drops swallowed #6=IFCRELASSIGNSTOPROCESS');
+  assert.ok(relStripped.includes('#11=IFCWALL') && relStripped.includes('#12=IFCWALL'), 'preserves walls');
+
+  const relRewritten = injectScheduleIntoStep(relSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!relRewritten.includes('#5=IFCTASK'), 'rewritten export drops old #5=IFCTASK');
+  assert.ok(!relRewritten.includes('#6=IFCRELASSIGNSTOPROCESS'), 'rewritten export drops swallowed #6=IFCRELASSIGNSTOPROCESS');
+  assert.equal((relRewritten.match(/=IFCRELASSIGNSTOPROCESS\(/g) ?? []).length, 1, 're-emits IFCRELASSIGNSTOPROCESS once');
+
+  const taskTimeSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#5=IFCTASK('it's,');#6=IFCTASKTIME(',',$,$,$,$,$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);\n#12=IFCWALL",
+  );
+  const taskTimeStripped = injectScheduleIntoStep(taskTimeSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!taskTimeStripped.includes('#5=IFCTASK'), 'drops split prefix task #5 before TaskTime');
+  assert.ok(!taskTimeStripped.includes('#6=IFCTASKTIME'), 'drops swallowed #6=IFCTASKTIME');
+  assert.ok(taskTimeStripped.includes('#12=IFCWALL'), 'preserves #12 after TaskTime strip');
+
+  const seqSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#5=IFCTASK('it's,');#6=IFCTASK(',',#10,'T2',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#7=IFCRELSEQUENCE('s',#10,$,$,#5,#6,$,$,.FINISH_START.);\n#12=IFCWALL",
+  );
+  const seqStripped = injectScheduleIntoStep(seqSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!seqStripped.includes('#5=IFCTASK'), 'drops prefix #5=IFCTASK');
+  assert.ok(!seqStripped.includes('#6=IFCTASK'), 'drops swallowed #6=IFCTASK');
+  assert.ok(!seqStripped.includes('#7=IFCRELSEQUENCE'), 'drops #7=IFCRELSEQUENCE referencing #5/#6');
+  assert.ok(seqStripped.includes('#12=IFCWALL'), 'preserves #12 after sequence strip');
+
+  const wallPrefixSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#2=IFCWALL('it's,');#6=IFCTASK(',',#10,'T2',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
+  );
+  const wallPrefixStripped = injectScheduleIntoStep(wallPrefixSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(wallPrefixStripped.includes("#2=IFCWALL('it's,');"), 'preserves non-schedule prefix #2=IFCWALL');
+  assert.ok(!wallPrefixStripped.includes('#6=IFCTASK'), 'drops swallowed #6=IFCTASK after non-schedule prefix');
+  assert.ok(wallPrefixStripped.includes('#12=IFCWALL'), 'preserves #12 after wall prefix');
+});

@@ -14,7 +14,7 @@
  * resolves sets from more than one source needs the same answer.
  */
 
-import type { ComplexVisitor, GroupReader } from './quantity-collect.js';
+import type { ComplexSource, ComplexVisitor, GroupReader } from './quantity-collect.js';
 
 /**
  * Compose an occurrence's own named sets with those it inherits from its
@@ -236,29 +236,36 @@ export function appendRelatedQuantitySets<T extends { name: string; globalId?: s
     ownIds: ReadonlySet<number>,
     ownKeys: ReadonlySet<string>,
     candidateIds: readonly number[],
-    read: (ids: number[], visit?: GroupReader) => T[],
+    read: (ids: number[], visit?: GroupReader, incomplete?: (source: ComplexSource) => void) => T[],
     visit?: ComplexVisitor,
     ownedGroups?: ReadonlySet<string>,
+    onMissingMember?: () => void,
 ): void {
     if (!visit) return appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, read);
-    const pending: { flat?: T; groups: Parameters<GroupReader>[] }[] = [];
+    const pending: { flat?: T; groups: Parameters<GroupReader>[]; incomplete?: ComplexSource }[] = [];
+    const empty: ComplexSource[] = [];
     appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, ids => ids.flatMap(id => {
         const groups: Parameters<GroupReader>[] = [];
-        const sets = read([id], (...group) => groups.push(group));
-        if (groups.length) pending.push({ flat: sets[0], groups });
+        let incomplete: ComplexSource | undefined;
+        const sets = read([id], (...group) => groups.push(group), source => { incomplete = source; });
+        if (groups.length || (sets.length && incomplete)) pending.push({ flat: sets[0], groups, incomplete });
+        else if (incomplete) empty.push(incomplete);
         return sets;
     }));
-    if (!pending.length) return;
+    if (!pending.length && !empty.length) return;
     const accepted = new Set(into);
     const claimed = new Set([...into.map(setIdentityKey), ...ownedGroups ?? []]);
-    for (const { flat, groups } of pending) {
+    for (const { flat, groups, incomplete } of pending) {
         if (flat && !accepted.has(flat)) continue;
-        const source = groups[0][0];
+        const source = incomplete ?? groups[0][0];
         if (!flat && (source.name || source.globalId)) {
             const key = setIdentityKey(source);
             if (claimed.has(key)) continue;
             claimed.add(key);
         }
+        if (incomplete) onMissingMember?.();
         for (const [, publish] of groups) publish(visit);
     }
+    // A broken set with no surviving members cannot claim a duplicate's identity.
+    if (empty.some(set => (!set.name && !set.globalId) || !claimed.has(setIdentityKey(set)))) onMissingMember?.();
 }

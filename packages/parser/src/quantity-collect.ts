@@ -38,6 +38,7 @@ export interface QuantityReadContext {
     childRefs: (refs: unknown[]) => unknown[];
     sourceGroups?: Map<number, QuantityEntityRecord | null>;
     onMissingMember?: (id?: number) => void;
+    onIncompleteSet?: (source: ComplexSource) => void;
 }
 
 export function sourceQuantityRead(onMissingMember?: (id?: number) => void): QuantityReadContext {
@@ -317,7 +318,6 @@ export function readQuantitySetRecord(
     const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
         const [name, , refs] = group.attributes;
         if (typeof name !== 'string' || !Array.isArray(refs)) return;
-        const source = { setId: qsetEntity.expressId, name: qsetName, globalId: qsetGlobalId };
         onComplex(source, visit => {
             const children = context ? context.childRefs(refs) : refs;
             // Stop at direct children even if the model contains cyclic groups.
@@ -331,7 +331,11 @@ export function readQuantitySetRecord(
     // the model had genuinely declared that name (#3530 census).
     const qsetName = typeof qsetAttrs[2] === 'string' ? qsetAttrs[2] : '';
     const qsetGlobalId = typeof qsetAttrs[0] === 'string' ? qsetAttrs[0] : undefined;
-    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context });
+    const source = { setId: qsetEntity.expressId, name: qsetName, globalId: qsetGlobalId };
+    // Related sets report missing members only after the merge chooses that set.
+    const report = context?.onIncompleteSet;
+    const members = context && report ? { ...context, onMissingMember: () => report(source) } : context;
+    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });
 
     if (quantities.length === 0) return null;
     return { name: qsetName, globalId: qsetGlobalId, quantities };

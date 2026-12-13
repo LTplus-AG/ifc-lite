@@ -692,6 +692,22 @@ ${owner === 'occurrence' ? "#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);"
         expect(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm')).complete).toBe(false);
     });
 
+    it.each(['#999', '#33,#999', '#60,#999'])('#13363 ignores missing members in a discarded related set (%s)', async refs => {
+        const store = await parse(`${model}
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(${refs}));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`);
+        const result = extractMaterialVolumes(store, 10);
+        expect(result).toMatchObject({ elementVolume: 8, complete: true });
+        expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+    });
+
+    it.each(['$', '(#33,#999)', '(#60,#999)'])('#13363 reports incomplete related sets that survive the merge (%s)', async refs => {
+        const store = await parse(`${model}
+#36=IFCELEMENTQUANTITY('other',$,'Other',$,$,${refs});
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`);
+        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, complete: false });
+    });
+
     it.each(['Width', 'NetVolume'])('#13363 reports an unreadable explicit %s unit', async name => {
         const broken = name === 'Width' ? occurrenceModel.replace('#5,0.375', '#999,0.375')
             : occurrenceModel.replace('#4,8.', '#999,8.');

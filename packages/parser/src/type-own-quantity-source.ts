@@ -146,7 +146,8 @@ function sourceTypeQuantities(
     const typeQsetIds = relatedQuantitySetIds(store, typeId);
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
-            (ids, visit) => extractQsetsFromIds(store, extractor, ids, visit, context), onComplex, ownedGroups);
+            (ids, visit, onIncompleteSet) => extractQsetsFromIds(store, extractor, ids, visit, { ...context, onIncompleteSet }),
+            onComplex, ownedGroups, onMissingMember);
     }
 
     const typeName = typeof typeEntity?.attributes[2] === 'string' ? typeEntity.attributes[2] : typeRef.type;

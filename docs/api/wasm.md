@@ -576,13 +576,17 @@ to `oversizedIdCount`.
 
 The `styleKeys` and `styleVals` pairs map a subject to a STEP record ID
 to fetch. They include styled items, indexed colour and texture maps,
-each related object → `IfcRelAssociatesMaterial` and each represented
+each occurrence → `IfcRelDefinesByType`, each related object →
+`IfcRelAssociatesMaterial` and each represented
 material → `IfcMaterialDefinitionRepresentation`. The separate
 `matKeys` and `matVals` pairs still map objects to material selections.
+Use `typeKeys` and `typeVals` to query the type's associations too. Install
+the occurrence's type relationship so the prepass can inherit its material.
+A direct occurrence association takes precedence.
 Follow the selection through lists, layers or constituents and look up
-inverse records for the underlying materials too. Install the association
-record for style resolution without expanding its `RelatedObjects` list
-into unrelated products. The style index and material selections each
+inverse records for the underlying materials too. Install both kinds of
+relationship records without expanding their `RelatedObjects` lists
+into unrelated products. The style, type and material indexes each
 accept up to 1,048,576 pairs per chunk. Dropped edges and clipped fields
 on the same record contribute one loss in total.
 

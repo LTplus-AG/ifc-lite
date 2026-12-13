@@ -336,13 +336,11 @@ impl UnboundedStreamScannerCore {
                     }
                 }
             }
-            REL_MATERIALS if single > 0 => {
-                hit_cap = !out.push_material_edges(self.v(V_REL_TARGETS), single, self.rec_id as u32, MAX_REL_TARGETS);
-            }
-            REL_TYPES if single > 0 => {
-                for &t in self.v(V_REL_TARGETS) {
-                    if !out.push_bounded_pair(COL_TYPE_KEYS, MAX_REL_TARGETS, t, single) { hit_cap = true; break; }
-                }
+            kind @ (REL_MATERIALS | REL_TYPES) if single > 0 => {
+                let column = if kind == REL_TYPES { COL_TYPE_KEYS } else { COL_MAT_KEYS };
+                hit_cap = !out.push_association_edges(
+                    column, self.v(V_REL_TARGETS), single, self.rec_id as u32, MAX_REL_TARGETS,
+                );
             }
             _ => {}
         }

@@ -174,11 +174,13 @@ impl ChunkOutput {
         true
     }
 
-    /// Preserve SELECT edges even if inverse style records have exhausted their own budget.
-    pub(super) fn push_material_edges(&mut self, targets: &[u32], select: u32, relation: u32, cap: usize) -> bool {
+    /// Preserve type and material edges even if inverse style records have exhausted their own budget.
+    pub(super) fn push_association_edges(
+        &mut self, column: usize, targets: &[u32], relating: u32, relation: u32, cap: usize,
+    ) -> bool {
         let mut complete = true;
         for &id in targets {
-            if !self.push_bounded_pair(COL_MAT_KEYS, cap, id, select) { return false; }
+            if !self.push_bounded_pair(column, cap, id, relating) { return false; }
             complete &= self.push_bounded_pair(COL_STYLE_KEYS, cap, id, relation);
         }
         complete

@@ -8,10 +8,11 @@ use super::wire::{
     COL_PROD_IDS, COL_PROD_REP_MAP_IDS,
     COL_PROD_UNRESOLVED_PARENT, COL_PROP_KEYS, COL_PROP_VALS, COL_SHARED_PLACE_IDS,
     COL_SPATIAL_CONTAIN_COUNTS, COL_SPATIAL_CONTAIN_IDS, COL_SPATIAL_NODE_IDS, COL_STYLE_KEYS,
-    COL_STYLE_VALS, COL_VOID_KEYS, COL_VOID_VALS,
+    COL_STYLE_VALS, COL_TYPE_KEYS, COL_VOID_KEYS, COL_VOID_VALS,
 };
 use super::{UnboundedStreamScanner, SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
 
+const COL_TYPE_VALS: usize = COL_TYPE_KEYS + 1;
 const COL_MAT_VALS: usize = COL_MAT_KEYS + 1;
 
 // #13165: association records and material definition representations are
@@ -75,6 +76,29 @@ fn material_inverse_budget_keeps_selects_and_reports_loss_once_per_record() {
     assert_eq!(out.col(COL_STYLE_KEYS).len(), MAX_REL_TARGETS);
     assert_eq!(out.col(COL_STYLE_VALS).last(), Some(&32));
     assert_eq!(out.truncated_record_count, 2);
+}
+
+// #13165: several relations can assign the same type. Fetch only the one
+// relating this occurrence while retaining the separate type lookup.
+#[test]
+fn typed_occurrences_index_their_own_material_inheritance_records() {
+    let src = b"#90=IFCRELDEFINESBYTYPE($,$,$,$,(#24,#27),#40);\
+                #60=IFCRELDEFINESBYTYPE($,$,$,$,(#26),#40);\
+                #32=IFCRELASSOCIATESMATERIAL($,$,$,$,(#40),#25);";
+    for width in [1, 7, src.len()] {
+        let mut scanner = UnboundedStreamScanner::new(true);
+        let mut types = Vec::new();
+        let mut styles = Vec::new();
+        for (i, chunk) in src.chunks(width).enumerate() {
+            let offset = i * width;
+            let out = scanner.process_chunk_internal(chunk, offset as u64, offset + chunk.len() == src.len());
+            assert_eq!(out.truncated_record_count, 0);
+            types.extend(out.col(COL_TYPE_KEYS).iter().copied().zip(out.col(COL_TYPE_VALS).iter().copied()));
+            styles.extend(out.col(COL_STYLE_KEYS).iter().copied().zip(out.col(COL_STYLE_VALS).iter().copied()));
+        }
+        assert_eq!(types, [(24, 40), (27, 40), (26, 40)]);
+        assert_eq!(styles, [(24, 90), (27, 90), (26, 60), (40, 32)]);
+    }
 }
 
 // Placement-only cases need a real representation to isolate placement loss.

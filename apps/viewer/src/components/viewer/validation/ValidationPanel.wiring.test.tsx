@@ -36,7 +36,9 @@ import { setValidationSourceChoice } from '@/lib/validation/validation-source-ch
 import { ValidationPanel } from './ValidationPanel.js';
 import { loadValidationReports, VALIDATION_REPORTS_STORAGE_KEY } from '@/lib/validation/reports/persistence';
 
-const WALLS_IFC = `ISO-10303-21;
+async function parseWalls(wallCount: 1 | 2 = 2): Promise<IfcDataStore> {
+  const secondWall = "#402= IFCWALL('0WallB0000000000000002A',$,'Wall',$,$,#40,$,'tag',$);";
+  const source = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('t','',(''),(''),'','','');
@@ -54,10 +56,13 @@ DATA;
 #410= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);
 #412= IFCPROPERTYSET('0Pset00000000000000412A',$,'Pset_WallCommon',$,(#410));
 #413= IFCRELDEFINESBYPROPERTIES('0Rel00000000000000413A',$,$,$,(#401),#412);
-#402= IFCWALL('0WallB0000000000000002A',$,'Wall',$,$,#40,$,'tag',$);
+${wallCount === 2 ? secondWall : ''}
 ENDSEC;
 END-ISO-10303-21;
 `;
+  const bytes = new TextEncoder().encode(source);
+  return new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+}
 
 const RULE_SET_JSON = JSON.stringify({
   version: 1,
@@ -80,11 +85,6 @@ const RULE_SET_JSON = JSON.stringify({
     },
   ],
 });
-
-async function parseWalls(): Promise<IfcDataStore> {
-  const bytes = new TextEncoder().encode(WALLS_IFC);
-  return new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-}
 
 function federatedModel(id: string, store: IfcDataStore): FederatedModel {
   return {
@@ -271,14 +271,14 @@ describe('ValidationPanel wiring (#5138)', () => {
   });
 
   it('chooses the first IDS target and keeps reruns tied to the displayed report (#1702, #5816)', async () => {
-    const parsed = await parseWalls();
+    const [modelA, modelB] = await Promise.all([parseWalls(2), parseWalls(1)]);
     const xml = readFileSync(new URL('../../../../public/samples/building-architecture.ids', import.meta.url), 'utf8');
     useViewerStore.setState({
       idsDocument: parseIDS(xml),
       models: new Map([
-        ['a', federatedModel('a', parsed)],
-        ['b', { ...federatedModel('b', parsed), idOffset: 1_000_000 }],
-        ['loading', { ...federatedModel('loading', parsed), ifcDataStore: null }],
+        ['a', federatedModel('a', modelA)],
+        ['b', { ...federatedModel('b', modelB), idOffset: 1_000_000 }],
+        ['loading', { ...federatedModel('loading', modelA), ifcDataStore: null }],
       ]),
       activeModelId: 'b',
     });
@@ -295,6 +295,13 @@ describe('ValidationPanel wiring (#5138)', () => {
         select.dispatchEvent(new Event('change', { bubbles: true }));
       });
     }
+    function assertReport(modelId: string, expectedWalls: number) {
+      const report = useViewerStore.getState().idsValidationReport;
+      assert.equal(report?.modelInfo[0].modelId, modelId);
+      // Every fixture wall lacks IsExternal. The failure count identifies the store validated.
+      const walls = report?.specificationResults.find(r => r.specification.name === 'Walls are external');
+      assert.equal(walls?.failedCount, expectedWalls);
+    }
     assert.deepEqual([...picker().options].map(option => option.value), ['a', 'b']);
     assert.equal(picker().value, 'b');
     choose('a');
@@ -305,7 +312,7 @@ describe('ValidationPanel wiring (#5138)', () => {
     assert.equal(picker().disabled, true);
     await waitFor(() => useViewerStore.getState().idsValidationReport !== null);
     const initialReport = useViewerStore.getState().idsValidationReport;
-    assert.equal(initialReport?.modelInfo[0].modelId, 'a');
+    assertReport('a', 2);
     assert.equal(useViewerStore.getState().activeModelId, 'b');
     assert.match(ui.querySelector('[data-validation-results-pane]')?.textContent ?? '', /Walls are external/);
     assert.ok(ui.querySelector('[data-validation-summary-pane] [aria-label="Objects to validate"]'));
@@ -323,9 +330,10 @@ describe('ValidationPanel wiring (#5138)', () => {
     assert.ok(rerun);
     click(rerun);
     await waitFor(() => useViewerStore.getState().idsValidationReport !== initialReport);
-    assert.equal(useViewerStore.getState().idsValidationReport?.modelInfo[0].modelId, 'a');
+    assertReport('a', 2);
     choose('b');
     await waitFor(() => useViewerStore.getState().idsValidationReport?.modelInfo[0].modelId === 'b');
+    assertReport('b', 1);
     assert.equal(picker().value, 'b');
   });
 

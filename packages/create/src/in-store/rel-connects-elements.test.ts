@@ -125,6 +125,7 @@ describe('addRelConnectsElementsToStore', () => {
     expect(() => mismatched.connect(100, 102)).toThrow(/anchor schema IFC4 does not match the IFC2X3 store/);
   });
 
+  // #13357 review threads PRRT_kwDOQ3UF-87DbRtp / PRRT_kwDOQ3UF-87Dbpy7.
   it('refuses an owner history that is deleted or not an IfcOwnerHistory', async () => {
     const deleted = await setup('IFC2X3', 2);
     deleted.editor.removeEntity(2);

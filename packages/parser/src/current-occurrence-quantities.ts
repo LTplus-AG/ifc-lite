@@ -152,6 +152,9 @@ export function readOccurrenceQuantities(
     }
     const extractor = new EntityExtractor(store.source);
     const native = view ? nativeReaders(store, extractor, view) : undefined;
+    // Deleted candidates are optional. Bound them together, independently
+    // of the live sets, including their unit dependency reads.
+    const sources = view && unitSources?.size ? nativeReaders(store, extractor, view) : undefined;
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;
@@ -165,10 +168,17 @@ export function readOccurrenceQuantities(
         if (removed && !unitSources?.has(name)) continue;
         const visit = removed ? undefined : onComplex;
         const attributes = [...record.attributes];
-        if (native) attributes[5] = native.memberRefs(attributes[5], refuseSet);
-        const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, native?.readEntity, native?.resolveUnit,
-            visit && ((_source, publish) => publish(visit)), native?.childRefs);
-        if (set) result.push(set);
+        const reader = removed ? sources : native;
+        if (removed && Array.isArray(attributes[5]) && attributes[5].length > MAX_MEMBERS) continue;
+        try {
+            if (reader) attributes[5] = reader.memberRefs(attributes[5], removed ? undefined : refuseSet);
+            const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,
+                visit && ((_source, publish) => publish(visit)), reader?.childRefs);
+            if (set) result.push(set);
+        } catch (error) {
+            // Missing unit evidence is reported only if no candidate fits the replacement.
+            if (!removed || !(error instanceof OccurrenceQuantityReadError)) throw error;
+        }
     }
     return result;
 }

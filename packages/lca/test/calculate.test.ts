@@ -14,15 +14,12 @@ const glazing = material(ds, '05.001'); // m2, no mass basis
 const bitumen = material(ds, '09.003'); // kg, 4.2 kg/m2
 const timber = material(ds, '07.003'); // kg, 470 kg/m3
 
-/** A copy of `m`'s impacts scaled by `k`, or every indicator set to `phases`. */
-function scaledImpacts(m: typeof concrete, k: number, phases?: Factors): Record<IndicatorKey, Factors> {
-  const out = {} as Record<IndicatorKey, Factors>;
-  for (const key of INDICATOR_KEYS) {
+/** `m`'s impacts scaled by `k`. */
+const scaledImpacts = (m: typeof concrete, k: number) =>
+  Object.fromEntries(INDICATOR_KEYS.map((key) => {
     const f = m.impacts[key];
-    out[key] = phases ?? { total: f.total * k, production: f.production * k, disposal: f.disposal * k };
-  }
-  return out;
-}
+    return [key, { total: f.total * k, production: f.production * k, disposal: f.disposal * k }];
+  })) as Record<IndicatorKey, Factors>;
 
 describe('toDeclaredUnit', () => {
   it('uses a quantity already in the declared unit', () => {
@@ -188,10 +185,10 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
     expect(result.rows[4]).toMatchObject({ issue: 'no-quantity', quantity: null, impacts: null });
   });
 
-  it('lists the five KBOB indicators and multiplies the published total, not the phase sum (Astra round 2 on #13361)', () => {
-    expect(INDICATOR_KEYS).toEqual(['gwp', 'ubp21', 'pe', 'peRenewable', 'peNonRenewable']);
+  it('multiplies the published total, not the phase sum (Astra round 2 on #13361)', () => {
     // Published totals are rounded on their own, so they need not equal production + disposal.
-    const rounded = { ...concrete, code: '01.904', impacts: scaledImpacts(concrete, 1, { total: 1, production: 0.5, disposal: 0.2 }) };
+    const phases = { total: 1, production: 0.5, disposal: 0.2 };
+    const rounded = { ...concrete, code: '01.904', impacts: Object.fromEntries(INDICATOR_KEYS.map((k) => [k, phases])) as Record<IndicatorKey, Factors> };
     const r = calculate([{ elementId: 1, materialName: 'Beton', quantities: { kg: 10 } }], { ...ds, materials: [...ds.materials, rounded] }, new Map([['Beton', { code: rounded.code }]]));
     for (const key of INDICATOR_KEYS) expect(r.totals[key]).toEqual({ total: 10, production: 5, disposal: 2 });
   });

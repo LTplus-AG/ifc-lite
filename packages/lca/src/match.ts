@@ -49,21 +49,17 @@ const WEIGHTS = {
    * a half-matching hinted one (0.8 with the group bonus).
    */
   offHint: 0.9,
-  /**
-   * Factor for a name whose negation may have swallowed an affirmed word
-   * (`ohne Putz: Kalksandstein`): below the default `minScore`, so the
-   * name is listed but never auto-assigned. Unresolved beats a wrong factor.
-   */
-  unclearNegation: 0.45,
 } as const;
 
 /** Containment needs at least this many characters on the shorter side. */
 const MIN_CONTAINED = 4;
 
+/** `inner` is part of the compound `outer` (`beton` in `hochbaubeton`). */
+const within = (outer: string, inner: string): boolean => inner.length >= MIN_CONTAINED && outer.includes(inner);
+
 function tokenSimilarity(q: string, c: string): number {
   if (q === c) return 1;
-  if (Math.min(q.length, c.length) >= MIN_CONTAINED && (c.includes(q) || q.includes(c))) return WEIGHTS.contained;
-  return 0;
+  return within(c, q) || within(q, c) ? WEIGHTS.contained : 0;
 }
 
 /** How well candidate tokens cover the query tokens, 0..1. */
@@ -125,33 +121,32 @@ function indexed(dataset: LcaDataset): Indexed[] {
 /** Rank dataset entries for one authored name. Synchronous; {@link lexicalMatcher} wraps it. */
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
   const cleaned = cleanMaterialName(query.name);
-  const direct = tokens(cleaned);
+  const { excluded, swallowed } = negated(cleaned);
+  const direct = [...tokens(cleaned), ...swallowed];
   const expanded = synonymTokensFor(cleaned);
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  const { excluded, unclear } = negated(cleaned);
-  const names = (t: string, x: string) => t === x || (x.length >= MIN_CONTAINED && t.includes(x));
+  // An entry naming an excluded word, alone or in a compound, is out.
+  const allowed = (e: Indexed) => excluded.length === 0 || !e.nameTokens.some((t) => excluded.some((x) => t === x || within(t, x)));
   const queryKeys = [...new Set(numbers(cleaned).map(queryKey))];
   const queryLengths = queryKeys.filter((k) => k.startsWith('mm:'));
   const queryValues = queryKeys.filter((k) => !k.startsWith('mm:'));
 
-  const scored = indexed(dataset)
-    .filter((e) => !e.nameTokens.some((t) => excluded.some((x) => names(t, x))))
-    .map((e) => {
+  const scored = indexed(dataset).filter(allowed).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((k) => e.numberKeys.has(k)).length;
     const sharedNumbers = queryValues.filter((k) => e.numberKeys.has(k)).length;
-    return { e, sharedLengths, sharedNumbers, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) * (unclear ? WEIGHTS.unclearNegation : 1) };
+    return { e, sharedLengths, sharedNumbers, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored
     .filter((s) => s.score > 0)
     // Ties go to the shorter, more generic name: "Hochbaubeton (ohne Bewehrung)"
     // over a niche variant. Siblings with the same words (EPS 100 / EPS 200,
-    // pile diameters) go to the one sharing the query's lengths, then its
-    // other numbers, then to the
-    // one with fewer numbers: plain "Hochbaubeton" over "Hochbaubeton C25/30".
+    // pile diameters) go to the one sharing the query's lengths, then its other
+    // numbers, then to the one with fewer numbers: plain "Hochbaubeton" over
+    // "Hochbaubeton C25/30".
     .sort((a, b) =>
       b.score - a.score ||
       a.e.nameTokens.length - b.e.nameTokens.length ||
@@ -199,7 +194,9 @@ function mostFrequent(counts: ReadonlyMap<string, number>): string | undefined {
 /**
  * Match each distinct material name once, using the most frequent element
  * type among its shares as the hint, and auto-assign the best candidate when
- * it clears `minScore`. Results keep first-seen name order.
+ * it clears `minScore`. A name whose negation may have swallowed an affirmed
+ * word (`ohne Putz: Kalksandstein`) is listed but never assigned, whatever
+ * the matcher: unresolved beats a wrong factor. Results keep first-seen name order.
  */
 export async function matchMaterials(
   shares: readonly MaterialQuantity[],
@@ -244,7 +241,7 @@ export async function matchMaterials(
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
     const best = m.candidates[0];
-    if (best && best.score >= minScore) assignments.set(m.materialName, { code: best.code });
+    if (best && best.score >= minScore && negated(m.materialName).swallowed.length === 0) assignments.set(m.materialName, { code: best.code });
   }
   return { matches, assignments };
 }

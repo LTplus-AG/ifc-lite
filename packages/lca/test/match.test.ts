@@ -171,9 +171,13 @@ describe('matchMaterials', () => {
     expect(result.incompleteRows).toBe(0);
   });
 
+  const matched = async (materialName: string) => {
+    const result = await matchMaterials([{ elementId: 1, materialName, quantities: { kg: 100 } }], ds);
+    return { code: result.assignments.get(materialName)?.code, listed: result.matches[0].candidates.map((c) => c.code) };
+  };
+  const assigned = async (materialName: string) => (await matched(materialName)).code;
+
   it('never matches a material on what it lacks (Astra on #13361)', async () => {
-    const assigned = async (materialName: string) =>
-      (await matchMaterials([{ elementId: 1, materialName, quantities: { kg: 100 } }], ds)).assignments.get(materialName)?.code;
     // "Hochbaubeton (ohne Bewehrung)" names no reinforcement, so rebar goes to the steel entry.
     expect(await assigned('Bewehrung B500B')).toBe('01.050');
     expect(await assigned('Bewehrungsstahl')).toBe('01.050');
@@ -190,10 +194,6 @@ describe('matchMaterials', () => {
   });
 
   it('drops what a negation excludes and leaves an unclear one unresolved (Astra round 2 on #13361)', async () => {
-    const matched = async (materialName: string) => {
-      const result = await matchMaterials([{ elementId: 1, materialName, quantities: { kg: 100 } }], ds);
-      return { code: result.assignments.get(materialName)?.code, listed: result.matches[0].candidates.map((c) => c.code) };
-    };
     const EPS = '10.005';
     // An excluded descriptor removes every entry it names, synonyms and abbreviations included.
     expect((await matched('Polystyrol (ohne XPS)')).code).toBe(EPS);
@@ -204,10 +204,16 @@ describe('matchMaterials', () => {
     expect((await matched('Isolamento (senza EPS)')).listed).not.toContain(EPS);
     // A negation of several words may have swallowed an affirmed one: list, never assign.
     for (const name of ['Isolation sans polystyrène expansé (EPS)', 'Mauerwerk ohne Putz: Kalksandstein', 'Polystyrol ohne HBCD / EPS 100']) {
-      const { code, listed } = await matched(name);
-      expect(code, name).toBeUndefined();
-      expect(listed, name).not.toContain(EPS);
+      expect((await matched(name)).code, name).toBeUndefined();
     }
+    // Only the head of such a negation is excluded, so the swallowed word is still the pick to offer.
+    expect((await matched('Mauerwerk ohne Putz: Kalksandstein')).listed[0]).toBe('02.002');
+    expect((await matched('Isolation sans polystyrène expansé (EPS)')).listed).not.toContain(EPS);
+    // The rule holds for any matcher and any threshold.
+    const always: Matcher = { match: () => Promise.resolve([{ code: '02.002', score: 1 }]) };
+    const name = 'Mauerwerk ohne Putz: Kalksandstein';
+    const r = await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], ds, { matcher: always, minScore: 0 });
+    expect(r.assignments.has(name)).toBe(false);
     // `Werk` (as in `ab Werk`) names no material, so `Mauerwerk` does not reach precast concrete.
     expect((await matched('Mauerwerk')).listed).not.toContain('01.041');
   });

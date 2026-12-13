@@ -54,22 +54,27 @@ function affirmed(text: string): string {
 export interface Negated {
   /** Tokens of what the name says it lacks, with the KBOB tokens their synonyms imply. */
   excluded: string[];
-  /** A negated item holds several words, so it may have swallowed an affirmed one. */
-  unclear: boolean;
+  /**
+   * Words after the head of a negated item, which the negation may have
+   * swallowed: `Kalksandstein` in `ohne Putz: Kalksandstein`. They still
+   * count as candidates, but the name must not be auto-assigned.
+   */
+  swallowed: string[];
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
 export function negated(name: string): Negated {
   const excluded = new Set<string>();
-  let unclear = false;
+  const swallowed: string[] = [];
   for (const [span] of fold(name).matchAll(NEGATION)) {
     for (const item of span.split(ITEM_BREAK)) {
-      const words = tokens(item);
-      if (words.length > 1) unclear = true;
-      for (const t of [...words, ...synonymTokensFor(item)]) excluded.add(t);
+      const [head, ...rest] = tokens(item);
+      if (head === undefined) continue;
+      swallowed.push(...rest);
+      for (const t of [head, ...synonymTokensFor(head)]) excluded.add(t);
     }
   }
-  return { excluded: [...excluded], unclear };
+  return { excluded: [...excluded], swallowed };
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */

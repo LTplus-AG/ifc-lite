@@ -42,14 +42,20 @@ IDS Studio also opens two formats that are not IDS:
   system, only when both parts start with a letter, so a code like `C02.01`
   stays whole. With no `Facet` cell, or a word it does not know (which splits
   nothing), a row with a property set is a property, else one with a system a
-  classification, else an attribute.
+  classification, else an attribute. A placeholder (`-`, `n/a`, `TBD`) in the
+  `Facet` or `System` cell counts as blank. A `DataType` must name an IFC type
+  the schema knows (`Label`, `Length`, `IfcPositiveLengthMeasure`); any other
+  is noted and ignored. A `URI` must be an `http`, `https`, `ftp` or `urn`
+  URI.
   Rows that name the same requirement merge (prohibited rows apart from the
-  others, required and optional ones as required), and their values decide its constraint (one value, a range, a list
+  others, required and optional ones as required, keeping the required rows'
+  data type, URI and instructions; a blank cardinality never reads as
+  prohibited), and their values decide its constraint (one value, a range, a list
   or a pattern), read under the data type. List several values in one cell
   with `;` or a line break; a comma stays part of the value, since numbers
   may use a decimal comma. A title or legend above the header row is skipped.
-  An `.xlsx` that unpacks to more than 32 MB, or holds more than two million
-  cells, is refused.
+  An `.xlsx` that unpacks to more than 32 MB, holds more than 1,000 parts,
+  two million cells or 8 million characters of cell text, is refused.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.
 Anything the import changed, left out or flagged is listed as notes: what

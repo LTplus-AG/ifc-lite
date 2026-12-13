@@ -1,0 +1,118 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Sheet cells read as their row means them: blank cardinalities, URIs, data type names,
+ * listed numbers, placeholders and names (#13369 PR2, Neon r2).
+ * Oracle: the IDS audit (no errors) on the written XML, and the facets written.
+ */
+
+import { auditIDSDocument, writeIdsXml } from '@ifc-lite/ids';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { counterIds } from '../../test/corpus.js';
+import { createLintContext } from '../lint/context.js';
+import type { LintContext } from '../lint/types.js';
+import { importSheet, type SheetTable } from './sheet.js';
+import { inferValue } from './value-infer.js';
+
+let lint: LintContext;
+beforeAll(async () => {
+  lint = await createLintContext();
+});
+
+const imported = (table: SheetTable, gate = false, ref?: string) => {
+  const out = importSheet(table, { format: 'csv', newId: counterIds(0x5ef0), ...(ref ? { ref } : {}), ...(gate ? { gate: lint.gate } : {}) });
+  if (!out.ok) throw new Error(JSON.stringify(out.errors));
+  return out;
+};
+const requirements = (out: ReturnType<typeof imported>) => out.state.doc.ids.specifications.flatMap((s) => s.requirements);
+const auditErrors = async (out: ReturnType<typeof imported>) =>
+  (await auditIDSDocument(writeIdsXml(out.state.doc.ids))).issues.filter((i) => i.severity === 'error').map((i) => i.code);
+
+describe('sheet cells read as their row means them (#13369 PR2)', () => {
+  it('never gives a blank cardinality the prohibited of a sibling row, and keeps the required row\'s metadata', () => {
+    const out = imported({
+      headers: ['Entity', 'Facet', 'Property', 'Value', 'Required', 'URI', 'Instructions'],
+      rows: [
+        ['IfcWall', 'material', '', 'Asbestos', 'prohibited', '', ''],
+        ['IfcWall', 'material', '', 'Concrete', '', '', ''],
+        // An optional row first: the required row's URI and instructions are kept.
+        ['IfcWall', 'property', 'Pset_X.Fire', 'EI60', 'optional', 'https://example.org/optional', 'Optional note'],
+        ['IfcWall', 'property', 'Pset_X.Fire', 'EI30', 'required', 'https://example.org/required', 'Required note'],
+      ],
+    });
+    expect(requirements(out).map((r) => [r.facet.type, r.optionality, 'value' in r.facet ? r.facet.value : undefined])).toEqual([
+      ['material', 'required', { type: 'simpleValue', value: 'Concrete' }],
+      ['material', 'prohibited', { type: 'simpleValue', value: 'Asbestos' }],
+      ['property', 'required', { type: 'enumeration', values: ['EI30', 'EI60'] }],
+    ]);
+    expect(out.notes).toContainEqual({ ref: 'row 2', message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' });
+    expect(requirements(out)[2]).toMatchObject({ facet: { uri: 'https://example.org/required' }, instructions: 'Required note' });
+  });
+
+  it('keeps only URIs xs:anyURI and the gate accept, with a safe scheme', async () => {
+    const bad = ['https://example.org/a%ZZ', 'https://example.org/a#b#c', 'https://example.org/a b', 'urn:foo bar', 'javascript:alert(1)', 'file:///etc/passwd'];
+    const good = ['https://example.org/a%20b#c', 'urn:isbn:0451450523'];
+    const out = imported({
+      headers: ['Entity', 'Property', 'Value', 'URI'],
+      rows: [...bad, ...good].map((uri, i) => ['IfcWall', `Pset_X.P${i}`, 'x', uri]),
+    });
+    expect(out.notes.filter((n) => n.ref !== 'title').map((n) => n.message)).toEqual(bad.map((u) => `"${u}" is not an http, https, ftp or urn URI; dropped`));
+    expect(requirements(out).map((r) => ('uri' in r.facet ? r.facet.uri : undefined))).toEqual([...bad.map(() => undefined), ...good]);
+    expect(await auditErrors(out)).toEqual([]);
+  });
+
+  it('writes only data types the schema knows, and adds MEASURE only to a name written without Ifc', async () => {
+    const rows = [
+      ['IfcWall', 'Acme_X.A', 'free text', 'x'],
+      ['IfcWall', 'Acme_X.B', 'none', 'x'],
+      ['IfcWall', 'Acme_X.C', 'IFCNONEXISTENTMEASURE', '1'],
+      ['IfcWall', 'Acme_X.D', 'Length', '1'],
+    ];
+    const gated = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows }, true);
+    expect(requirements(gated).map((r) => ('dataType' in r.facet ? r.facet.dataType?.value : undefined))).toEqual([undefined, undefined, undefined, 'IFCLENGTHMEASURE']);
+    expect(gated.notes.map((n) => n.message).filter((m) => m.startsWith('data type'))).toEqual(['free text', 'none', 'IFCNONEXISTENTMEASURE'].map((t) => `data type "${t}" is not a known IFC data type; ignored`));
+    expect(await auditErrors(gated)).toEqual([]);
+    // Without the tables the IDS measure map decides: prose is no type, a measure it knows reads as xs:double.
+    const plain = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows: [rows[0], ['IfcWall', 'Acme_X.P', 'IfcPressureMeasure', '100'], ['IfcWall', 'Acme_X.P', 'IfcPressureMeasure', '200']] });
+    expect(requirements(plain).map((r) => r.facet)).toMatchObject([
+      { baseName: { value: 'A' } },
+      { dataType: { value: 'IFCPRESSUREMEASURE' }, value: { type: 'bounds', minInclusive: 100, maxInclusive: 200, base: 'xs:double' } },
+    ]);
+    expect(requirements(plain)[0].facet).not.toHaveProperty('dataType');
+    // IFC2X3 has no IfcTime: it is noted, not turned into IfcTimeMeasure (a number), and the times stay values.
+    const time = imported({ headers: ['Entity', 'Property', 'DataType', 'Value', 'IFC Version'], rows: [['IfcWall', 'Acme_X.Start', 'IfcTime', '08:00:00;12:00:00', 'IFC2X3']] }, true);
+    expect(time.notes).toContainEqual({ ref: 'row 2', message: 'data type "IfcTime" is not a known IFC data type; ignored' });
+    expect(requirements(time)[0].facet).toMatchObject({ value: { type: 'enumeration', values: ['08:00:00', '12:00:00'] } });
+  });
+
+  it('keeps listed integer and decimal literals as written, and reads no decimal comma in an integer', () => {
+    expect(inferValue(['1000000000000000000000', '2000000000000000000000'], 'xs:integer', true)).toEqual({ value: { kind: 'oneOf', values: ['1000000000000000000000', '2000000000000000000000'], base: 'xs:integer' } });
+    expect(inferValue(['0.0000001', '0.0000002'], 'xs:decimal', true)).toEqual({ value: { kind: 'oneOf', values: ['0.0000001', '0.0000002'], base: 'xs:decimal' } });
+    // Not listed, ends a number cannot print exactly make no range.
+    expect(inferValue(['9007199254740993', '9007199254740995'], 'xs:integer')).toEqual({ value: { kind: 'oneOf', values: ['9007199254740993', '9007199254740995'], base: 'xs:integer' } });
+    expect(inferValue(['1,0'], 'xs:integer')).toEqual({ reason: '"1,0" is not a number, as the data type needs', bad: true });
+  });
+
+  it('splits Set.Name only with no property set written; a placeholder System or Facet is blank', () => {
+    const out = imported({
+      headers: ['Entity', 'Facet', 'PropertySet', 'Property', 'System', 'Value'],
+      rows: [
+        ['IfcWall', 'property', 'Pset_A', 'Pset_B.Width', '', '1'],
+        ['IfcWall', '-', '', 'Pset_X.Depth', 'n/a', '2'],
+      ],
+    });
+    expect(requirements(out).map((r) => r.facet)).toMatchObject([
+      { type: 'property', propertySet: { value: 'Pset_A' }, baseName: { value: 'Pset_B.Width' } },
+      { type: 'property', propertySet: { value: 'Pset_X' }, baseName: { value: 'Depth' } },
+    ]);
+    expect(out.notes.filter((n) => n.ref !== 'title')).toEqual([]);
+  });
+
+  it('reads a blank sheet name or file stem as none', () => {
+    const blank = imported({ headers: ['Entity'], rows: [['IfcWall']], name: '   ' }, false, '   .csv');
+    expect(blank.state.doc.ids.info.title).toBe('Untitled');
+    expect(blank.notes).toEqual([{ ref: 'title', message: 'no title; using "Untitled"' }]);
+  });
+});

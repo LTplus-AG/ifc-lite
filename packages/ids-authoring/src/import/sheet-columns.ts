@@ -124,4 +124,3 @@ export function sheetTableFromGrid(grid: string[][], name?: string, rowNumbers?:
   const numbers = rowNumbers ?? (h > 0 ? grid.map((_, i) => i + 1) : undefined); // else planSheet's default
   return { headers: grid[h] ?? [], rows: grid.slice(h + 1), ...(numbers ? { rowNumbers: numbers.slice(h + 1) } : {}), ...(name !== undefined ? { name } : {}) };
 }
-

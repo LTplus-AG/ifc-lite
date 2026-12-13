@@ -65,9 +65,9 @@ describe('sheet values under their data type (#13369 PR2)', () => {
       ],
     });
     expect(out.notes).toEqual([
-      { ref: 'row 3', message: 'data type "xs:string" is not an IFC type name; ignored' },
-      { ref: 'row 4', message: 'data type "m²" is not an IFC type name; ignored' },
-      { ref: 'row 5', message: 'data type "__proto__" is not an IFC type name; ignored' },
+      { ref: 'row 3', message: 'data type "xs:string" is not a known IFC data type; ignored' },
+      { ref: 'row 4', message: 'data type "m²" is not a known IFC data type; ignored' },
+      { ref: 'row 5', message: 'data type "__proto__" is not a known IFC data type; ignored' },
     ]);
     expect(facets(out).map((f) => ('dataType' in f ? f.dataType : undefined))).toEqual([undefined, undefined, undefined, undefined]);
     expect(await auditErrors(out)).toEqual([]);
@@ -144,7 +144,7 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
         ['IfcWall', 'Pset_X.C', 'x', '-'],
       ],
     });
-    expect(out.notes).toEqual([{ ref: 'row 2', message: '"http://[bad" is not a URI; dropped' }]);
+    expect(out.notes).toEqual([{ ref: 'row 2', message: '"http://[bad" is not an http, https, ftp or urn URI; dropped' }]);
     expect(facets(out).map((f) => ('uri' in f ? f.uri : undefined))).toEqual([undefined, 'https://identifier.buildingsmart.org/uri/x', undefined]);
     // A name XML cannot carry is no title: the document is named as an untitled one.
     const bad = importSheet({ headers: ['Entity'], rows: [['IfcWall']], name: 'Walls\u0001Bad' }, { format: 'csv', ref: 'walls.csv', newId: counterIds(0x5ef1) });

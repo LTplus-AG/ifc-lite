@@ -42,14 +42,20 @@ function typeBase(dataType: string, gate: GateContext | undefined, versions: rea
 /** An IFC type name as IDS writes it: letters only after `IFC`. */
 const IFC_TYPE_NAME = /^IFC[A-Z]+$/;
 
-/** `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables. */
-function dataTypeName(raw: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): string {
+/**
+ * `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables; undefined for
+ * a name neither knows. Only a name written without `Ifc` gains the prefix or `MEASURE`, so `IfcTime` stays itself.
+ * Without the tables the IDS measure map decides: `Label` is `IFCLABEL`, but `free text` is no type.
+ */
+function dataTypeName(raw: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): string | undefined {
   const word = lookup(IFC_TYPE, raw.toLowerCase().replace(/\s+/g, ''));
   if (word) return word;
   const upper = raw.toUpperCase().replace(/\s+/g, '');
-  const name = upper.startsWith('IFC') ? upper : `IFC${upper}`;
-  const known = (t: string): boolean => !!gate && versions.some((v) => gate.tables[v].dataTypes.has(t));
-  return !known(name) && known(`${name}MEASURE`) ? `${name}MEASURE` : name;
+  const explicit = upper.startsWith('IFC');
+  // `MEASURE` is added only where the tables know the result: the measure map takes any name ending in it.
+  const candidates = explicit ? [upper] : gate ? [`IFC${upper}`, `IFC${upper}MEASURE`] : [`IFC${upper}`];
+  const known = (t: string): boolean => (gate ? versions.some((v) => gate.tables[v].dataTypes.has(t)) : IFC_TYPE_NAME.test(t) && ifcMeasureToXsdTypes(t, versions[0]).length > 0);
+  return candidates.find(known);
 }
 
 const ENTITY_ALIAS: Record<string, string> = { ROOM: 'IFCSPACE', STOREY: 'IFCBUILDINGSTOREY', FLOOR: 'IFCBUILDINGSTOREY', STAIRS: 'IFCSTAIR' };
@@ -85,11 +91,17 @@ interface SpecHead { name: string; description: string; rawVersion: string; vers
 
 interface RequirementGroup { facet: SheetFacet; pset: string; name: string; system: string; rows: Row[] }
 
-/** Whether `text` parses as an absolute URI, as IDS's xs:anyURI needs. */
+/** Schemes a URI may use: none runs code or reads a local file. */
+const URI_SCHEMES = new Set(['http:', 'https:', 'ftp:', 'urn:']);
+
+/**
+ * Whether `text` is an absolute URI IDS can carry: it parses, uses a safe scheme, and holds what xs:anyURI and the
+ * gate accept (no whitespace or control character, every `%` an escape, at most one `#`).
+ */
 function isUri(text: string): boolean {
+  if (/[\s\p{Cc}]/u.test(text) || /%(?![0-9A-Fa-f]{2})/.test(text) || text.indexOf('#') !== text.lastIndexOf('#')) return false;
   try {
-    new URL(text);
-    return true;
+    return URI_SCHEMES.has(new URL(text).protocol);
   } catch {
     return false;
   }
@@ -118,7 +130,7 @@ function groupWritable(g: RequirementGroup, ref: string, notes: ImportNote[]): b
   if ((g.facet === 'material' || g.facet === 'classification') && (g.pset || g.name)) {
     notes.push({ ref, message: `a ${g.facet} names no property; the property columns are ignored` });
   }
-  if ((g.facet === 'property' || g.facet === 'attribute') && g.rows.some((r) => r.cell('system'))) {
+  if ((g.facet === 'property' || g.facet === 'attribute') && g.rows.some((r) => r.cell('system') && !isPlaceholder(r.cell('system')))) {
     notes.push({ ref, message: `a ${g.facet} has no system; the system column is ignored` });
   }
   return true;
@@ -135,7 +147,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
     const types = new Map<string, string>();
     for (const cell of new Set(g.rows.map((r) => r.cell('dataType')).filter((v) => v !== '' && !isPlaceholder(v)))) {
       const name = dataTypeName(cell, gate, versions);
-      if (!IFC_TYPE_NAME.test(name)) notes.push({ ref, message: `data type "${cell}" is not an IFC type name; ignored` });
+      if (!name) notes.push({ ref, message: `data type "${cell}" is not a known IFC data type; ignored` });
       else if (!types.has(name)) types.set(name, cell);
     }
     const [firstType, ...others] = [...types];
@@ -147,7 +159,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   }
   const writtenUri = first('uri', isPlaceholder);
   const uri = writtenUri && isUri(writtenUri) ? writtenUri : '';
-  if (writtenUri && !uri) notes.push({ ref, message: `"${writtenUri}" is not a URI; dropped` });
+  if (writtenUri && !uri) notes.push({ ref, message: `"${writtenUri}" is not an http, https, ftp or urn URI; dropped` });
   const instructions = first('instructions');
   const prohibited = optionality === 'prohibited';
   // A cell may list several values, one per line or separated by semicolons; a mark `isNoValue` reads is no value.
@@ -190,7 +202,8 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
 function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportPlan | { errors: ImportNote[] } {
   const columns = detectSheetColumns(table.headers);
   // A sheet name XML cannot carry is neither the title nor part of a note's ref.
-  const sheetName = table.name && !notXmlAt(table.name) ? table.name : undefined;
+  const rawName = table.name?.trim();
+  const sheetName = rawName && !notXmlAt(rawName) ? rawName : undefined;
   const at = (n: number): string => (sheetName ? `${sheetName}!row ${n}` : `row ${n}`);
   const rowOf = (i: number): number => table.rowNumbers?.[i] ?? i + 2; // worksheet row, after the header row
   if (columns.entity === undefined) {
@@ -265,8 +278,10 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const description = cell('description');
     if (description && !h.description) h.description = description;
     else if (description && description !== h.description) differs('description', description, h.description);
-    const system = cell('system');
-    const rawFacet = cell('facet').toLowerCase();
+    // A placeholder (`-`, `n/a`, `TBD`) in the System or Facet cell is no value.
+    const said = (f: SheetField): string => (isPlaceholder(cell(f)) ? '' : cell(f));
+    const system = said('system');
+    const rawFacet = said('facet').toLowerCase();
     const word = facetWord(rawFacet);
     let pset = cell('propertySet');
     let name = cell('property');
@@ -301,7 +316,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     blank: (seen.tick || seen.unticked || seen.cross) && !seen.word ? 'optional' : 'required',
   };
   if (seen.tick && firstCross !== undefined) notes.push({ ref: at(firstCross), message: 'crosses next to ticks read as optional' });
-  if (table.name && !sheetName) notes.push({ ref: 'sheet name', message: 'holds a character XML cannot carry; not used as the title' });
+  if (rawName && !sheetName) notes.push({ ref: 'sheet name', message: 'holds a character XML cannot carry; not used as the title' });
   const plan: ImportPlan = { info: sheetName ? { title: sheetName } : {}, specs: [], notes };
   for (const s of specs.values()) {
     const requirements: ImportFacet[] = [];
@@ -315,12 +330,14 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     for (const g of s.groups.values()) {
       // A blank cell takes the cardinality another row of the requirement states, else what blanks mean here.
       const stated = g.rows.map((r) => statedOptionality(r, marks, at(r.n), notes));
-      const fallback = stated.find((o) => o !== undefined) ?? marks.blank;
+      // Never `prohibited`: a blank row beside a prohibited one would silently ban its own value.
+      const fallback = stated.find((o) => o !== undefined && o !== 'prohibited') ?? marks.blank;
       const read = stated.map((o) => o ?? fallback);
       // Prohibited rows stay apart: merged, their values would be allowed. Required and optional rows merge
       // as required: apart, an optional facet with other values would fail every element the required one passes.
+      // Required rows go first, so their data type, URI and instructions are the ones kept.
       const banned = g.rows.filter((_, i) => read[i] === 'prohibited');
-      const allowed = g.rows.filter((_, i) => read[i] !== 'prohibited');
+      const allowed = [...g.rows.filter((_, i) => read[i] === 'required'), ...g.rows.filter((_, i) => read[i] === 'optional')];
       const allowedAs: RequirementOptionality = read.includes('required') ? 'required' : 'optional';
       const ref = at(g.rows[0].n);
       if (allowedAs === 'required' && read.includes('optional')) notes.push({ ref, message: 'rows of one requirement say required and optional; read as required, allowing the optional rows\' values too' });

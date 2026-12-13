@@ -74,8 +74,8 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
   const typed = base !== undefined && base !== 'xs:string' ? (base as XsdBase) : undefined;
   const withBase = typed ? { base: typed } : {};
   const trimmed = values.map((v) => v.trim());
-  // One unambiguous decimal comma decides for all the values (`0,180` and `1,180`).
-  const commaDecimal = numeric && trimmed.some((v) => DECIMAL_COMMA.test(v));
+  // One unambiguous decimal comma decides for all the values (`0,180` and `1,180`); an integer has none.
+  const commaDecimal = numeric && base !== 'xs:integer' && trimmed.some((v) => DECIMAL_COMMA.test(v));
   const decimal = (v: string): string => (commaDecimal && COMMA_NUMBER.test(v) ? v.replace(',', '.') : v);
   const unique = distinct(trimmed.map(decimal).filter((v) => v !== ''));
   if (unique.length === 0) return { reason: 'no values' };
@@ -90,9 +90,15 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
   }
   if ((numeric || base === undefined) && unique.every((v) => isNumber(v) && (numeric || isPlainNumber(v)))) {
     const nums = unique.map(Number);
-    if (listed && nums.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: nums, ...withBase } };
+    // A number written as a number must print back exactly: no exponent, no rounding past 2^53.
+    const exact = (n: number): boolean => !/e/i.test(String(n)) && (!Number.isInteger(n) || Number.isSafeInteger(n));
+    // Under a written type listed numbers keep their literals (`Number` would write `1e+21`, which xs:integer and
+    // xs:decimal refuse); without one they are numbers, read as xs:double, unless that would change them.
+    if (listed && unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: typed || !nums.every(exact) ? unique : nums, ...withBase } };
     // A loop, not Math.min(...nums): a spread of very many numbers overflows the call stack.
-    return { value: { kind: 'range', min: nums.reduce((a, b) => Math.min(a, b)), max: nums.reduce((a, b) => Math.max(a, b)), ...withBase } };
+    const min = nums.reduce((a, b) => Math.min(a, b));
+    const max = nums.reduce((a, b) => Math.max(a, b));
+    if (exact(min) && exact(max)) return { value: { kind: 'range', min, max, ...withBase } };
   }
   if (unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
   const shapes = distinct(unique.map(shape));

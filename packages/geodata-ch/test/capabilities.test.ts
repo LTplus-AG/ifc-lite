@@ -56,10 +56,15 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
     const twice = inner.replace('{Time}/2056', '{Time}/{Time}');
     const sets = '<TileMatrixSet><ows:Identifier>2056_26</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG:2056</ows:SupportedCRS></TileMatrixSet>'
       + '<TileMatrixSet><ows:Identifier>3857_18</ows:Identifier><ows:SupportedCRS>http://www.opengis.net/def/crs/EPSG/0/3857</ows:SupportedCRS></TileMatrixSet>';
-    const layers = capabilitiesLayers(wmts(wmtsLayer('a', inner) + wmtsLayer('b', bare) + sets), 'WMTS');
+    // Some live layers give a JPEG and a PNG template side by side.
+    const jpeg = tile('https://t/1.0.0/a/default/{Time}/2056/{TileMatrix}/{TileCol}/{TileRow}.jpeg', 'image/jpeg');
+    const layers = capabilitiesLayers(wmts(wmtsLayer('a', inner + jpeg) + wmtsLayer('b', bare) + sets), 'WMTS');
     const a = layers.get('a')!;
     // Each template keeps the format its ResourceURL names (Astra review of #13359 at f62960ed48).
-    expect([...a.tileTemplates]).toEqual([['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png', 'image/png']]);
+    expect([...a.tileTemplates]).toEqual([
+      ['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png', 'image/png'],
+      ['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.jpeg', 'image/jpeg'],
+    ]);
     expect([...a.tileMatrixSets].map(([t, c]) => [t, [...c]])).toEqual([['2056_26', ['EPSG:2056']], ['3857_18', ['EPSG:3857']]]);
     expect([...layers.get('b')!.tileTemplates]).toEqual([['https://t/b/{Time}.png', 'image/jpeg']]);
     expect([...capabilitiesLayers(wmts(wmtsLayer('c', twice)), 'WMTS').get('c')!.tileTemplates.keys()]).toEqual(['https://t/1.0.0/a/default/current/current/{TileMatrix}/{TileCol}/{TileRow}.png']);

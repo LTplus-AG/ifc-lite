@@ -7,7 +7,7 @@
 import { ABBREVIATIONS } from './synonyms.js';
 
 /** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
-export function fold(text: string): string {
+function fold(text: string): string {
   // One NFD pass handles precomposed and decomposed input alike: a vowel plus
   // a combining diaeresis becomes the German `ae`/`oe`/`ue`, other marks drop.
   return text
@@ -61,9 +61,9 @@ const dangles = (part: string) => {
 };
 
 /** Which `:` parts (folded) a dangling keyword in the part before negates; mark-only parts in between are skipped. */
-function carriedParts(folded: readonly string[]): boolean[] {
+function carriedParts(flat: readonly string[]): boolean[] {
   let carries = false;
-  return folded.map((p) => {
+  return flat.map((p) => {
     const negated = carries;
     if (COUNTS.test(p)) carries = dangles(p);
     return negated;

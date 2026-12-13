@@ -42,15 +42,15 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/ids-authoring` | 0.3.18 | minor | 323 | 6 | 2 | 22 | 3 | 139 | 59 | 9 |
 | `@ifc-lite/rules` | 0.8.14 | minor | 175 | 1 | 0 | 32 | 0 | 40 | 2 | 1 |
 | `@ifc-lite/sdk` | 11.2.0 | major | 485 | 0 | 5 | 3 | 17 | 79 | 12 | 54 |
-| `@ifc-lite/host-protocol` | 2.1.0 | major | 107 | 2 | 5 | 16 | 0 | 40 | 9 | 0 |
+| `@ifc-lite/host-protocol` | 2.1.0 | major | 107 | 2 | 5 | 16 | 0 | 39 | 10 | 0 |
 | `@ifc-lite/validate` | 0.1.2 | minor | 143 | 1 | 1 | 12 | 5 | 21 | 60 | 5 |
 | `@ifc-lite/clash` | 3.2.4 | major | 160 | 1 | 0 | 16 | 0 | 37 | 8 | 0 |
 | `@ifc-lite/geometry` | 10.1.0 | major | 225 | 3 | 2 | 10 | 1 | 31 | 15 | 1 |
 | `@ifc-lite/flow` | 0.9.1 | minor | 135 | 2 | 0 | 9 | 3 | 21 | 3 | 1 |
-| `@ifc-lite/ifcx` | 4.8.1 | major | 115 | 3 | 0 | 11 | 0 | 18 | 9 | 0 |
+| `@ifc-lite/ifcx` | 4.8.1 | major | 115 | 2 | 0 | 12 | 0 | 18 | 9 | 0 |
 | `@ifc-lite/parser` | 11.4.3 | major | 1358 | 4 | 0 | 6 | 2 | 44 | 532 | 21 |
 | `@ifc-lite/pointcloud` | 0.16.0 | minor | 102 | 1 | 0 | 11 | 0 | 22 | 5 | 8 |
-| `@ifc-lite/a2ui` | 0.3.0 | minor | 77 | 2 | 0 | 9 | 0 | 8 | 2 | 0 |
+| `@ifc-lite/a2ui` | 0.3.0 | minor | 77 | 2 | 0 | 8 | 0 | 8 | 3 | 0 |
 | `@ifc-lite/flood-check` | 0.2.1 | minor | 89 | 1 | 0 | 8 | 1 | 36 | 25 | 2 |
 | `@ifc-lite/flow-nodes` | 0.14.2 | minor | 68 | 0 | 1 | 8 | 0 | 8 | 5 | 0 |
 | `@ifc-lite/ids-agent` | 0.3.13 | minor | 90 | 2 | 0 | 7 | 0 | 41 | 23 | 3 |
@@ -64,10 +64,10 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/tiles3d` | 0.2.0 | minor | 36 | 0 | 0 | 4 | 0 | 13 | 6 | 0 |
 | `@ifc-lite/ai` | 0.2.4 | minor | 52 | 0 | 0 | 3 | 0 | 8 | 3 | 0 |
 | `@ifc-lite/load-trace` | 0.4.0 | minor | 49 | 0 | 0 | 3 | 0 | 17 | 0 | 1 |
-| `@ifc-lite/mutations` | 4.2.3 | major | 82 | 0 | 0 | 2 | 1 | 21 | 1 | 2 |
 | `@ifc-lite/export` | 7.2.0 | major | 119 | 0 | 0 | 2 | 0 | 30 | 5 | 1 |
 | `@ifc-lite/geo` | 0.2.0 | minor | 52 | 0 | 0 | 2 | 0 | 8 | 1 | 0 |
 | `@ifc-lite/merge` | 0.5.2 | minor | 46 | 0 | 0 | 2 | 0 | 12 | 4 | 1 |
+| `@ifc-lite/mutations` | 4.2.3 | major | 82 | 0 | 0 | 1 | 1 | 21 | 2 | 2 |
 | `@ifc-lite/bcf` | 6.2.0 | major | 69 | 0 | 1 | 0 | 0 | 5 | 0 | 0 |
 | `@ifc-lite/bcf-api` | 0.5.0 | minor | 58 | 1 | 0 | 0 | 0 | 21 | 1 | 3 |
 | `@ifc-lite/geodata-ch` | 0.2.0 | minor | 48 | 0 | 0 | 1 | 0 | 14 | 12 | 0 |
@@ -93,9 +93,9 @@ Bump class: `0.x` needs a **minor** bump (pre-1.0 semver treats minors as breaki
 | `@ifc-lite/source-buildagil` | 0.2.2 | minor | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/spatial` | 1.16.2 | major | 11 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `@ifc-lite/wasm-lifecycle` | 0.3.0 | minor | 21 | 0 | 0 | 0 | 0 | 7 | 1 | 0 |
-| **All listed packages** | | | 7797 | 111 | 37 | 444 | 59 | 1604 | 1056 | 152 |
+| **All listed packages** | | | 7797 | 110 | 37 | 443 | 59 | 1603 | 1059 | 152 |
 
-Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 148 A + 2107 B + 1061 C + 152 M + 4437 used.
+Not shown: 108 symbols in packages with no A or B entry (103 with a specifier consumer, 5 in tier C, 0 in tier M). Repository-wide: 7905 symbols = 147 A + 2105 B + 1064 C + 152 M + 4437 used.
 
 Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for example `aggregateFrameTimings` in `@ifc-lite/renderer` is the only caller of `computeDurationStats`, `frameTotalMs` and `isNegativeDelta`); re-run the scan on the PR head and fold such helpers into the same PR.
 
@@ -244,10 +244,10 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 - `@ifc-lite/a2ui`: `describeQuery` (function, own tests)
 - `@ifc-lite/a2ui/catalog`: `IFC_COMPONENT_NAMES` (const)
 
-**Tier B: de-export functions and constants (9)**
+**Tier B: de-export functions and constants (8)**
 
 - `@ifc-lite/a2ui`: `DEFAULT_MAX_GROUPS`
-- `@ifc-lite/a2ui/catalog`: `BASIC_FUNCTION_NAMES`, `ColumnSchema`, `IFC_CATALOG_INSTRUCTIONS`, `IFC_COMPONENT_APIS`, `IFC_FUNCTION_APIS`, `IfcQuerySchema`, `QueryConditionSchema`, `RefsSchema`
+- `@ifc-lite/a2ui/catalog`: `BASIC_FUNCTION_NAMES`, `IFC_CATALOG_INSTRUCTIONS`, `IFC_COMPONENT_APIS`, `IFC_FUNCTION_APIS`, `IfcQuerySchema`, `QueryConditionSchema`, `RefsSchema`
 
 ### `@ifc-lite/flood-check` 0.2.1
 
@@ -469,13 +469,13 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 ### `@ifc-lite/ifcx` 4.8.1
 
-**Tier A: delete (3)**
+**Tier A: delete (2)**
 
-- `@ifc-lite/ifcx`: `BUILDING_ELEMENT_TYPES` (const), `getDescendants` (function, own tests), `walkComposedFrames` (function, own tests)
+- `@ifc-lite/ifcx`: `getDescendants` (function, own tests), `walkComposedFrames` (function, own tests)
 
-**Tier B: de-export functions and constants (11)**
+**Tier B: de-export functions and constants (12)**
 
-- `@ifc-lite/ifcx`: `PROVENANCE_VERSION`, `applyTombstones`, `buildReachableAttributeIndex`, `collectIncomingEdgeNames`, `findRoots`, `findTraversalRoots`, `findTraversalSeeds`, `getFrameLineage`, `getNodeLineage`, `isQuantityProperty`, `isTombstoned`
+- `@ifc-lite/ifcx`: `BUILDING_ELEMENT_TYPES`, `PROVENANCE_VERSION`, `applyTombstones`, `buildReachableAttributeIndex`, `collectIncomingEdgeNames`, `findRoots`, `findTraversalRoots`, `findTraversalSeeds`, `getFrameLineage`, `getNodeLineage`, `isQuantityProperty`, `isTombstoned`
 
 ### `@ifc-lite/parser` 11.4.3
 
@@ -539,21 +539,21 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 - `@ifc-lite/sandbox/network`: `isHostGranted`
 - `@ifc-lite/sandbox/schema`: `buildSchemaNamespaces`, `disposeSchemaNamespaceSession`, `marshalValue`
 
-### `@ifc-lite/mutations` 4.2.3
-
-**Tier B: de-export functions and constants (2)**
-
-- `@ifc-lite/mutations`: `deriveEntityIdentity`, `generateMutationId`
-
-**Tier B: classes and enums, de-export only after a signature check (1)**
-
-- `@ifc-lite/mutations`: `MutationGuardError` (class)
-
 ### `@ifc-lite/export` 7.2.0
 
 **Tier B: de-export functions and constants (2)**
 
 - `@ifc-lite/export`: `csvCellOf`, `stripNodePathPrefix`
+
+### `@ifc-lite/mutations` 4.2.3
+
+**Tier B: de-export functions and constants (1)**
+
+- `@ifc-lite/mutations`: `deriveEntityIdentity`
+
+**Tier B: classes and enums, de-export only after a signature check (1)**
+
+- `@ifc-lite/mutations`: `MutationGuardError` (class)
 
 ### `@ifc-lite/bcf` 6.2.0
 
@@ -582,7 +582,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 ## Reproducing the scan
 
-The script reads every tracked text file and `scripts/api-surface.json`, and writes one JSON row per symbol and subpath key (`specConsumers`, `elsewhereCount`, `ownUse`, `alias`, `ownDoc`, `ownTest`). Tiers are derived from those rows as defined above, grouping a package's subpath keys by name. Run it from the repository root; it takes about ten minutes.
+The script reads every tracked file whose extension is in its `CODE` or `DOC` lists (TypeScript, JavaScript, Rust, Python, shell, CSS, shaders, HTML, JSON, YAML, TOML, Markdown and text; binary and model files such as `.ifc` are not read) and `scripts/api-surface.json`, and writes one JSON row per symbol and subpath key (`specConsumers`, `elsewhereCount`, `ownUse`, `alias`, `ownDoc`, `ownTest`). Tiers are derived from those rows as defined above, grouping a package's subpath keys by name. Run it from the repository root; it takes about ten minutes.
 
 <details><summary>api_usage.py</summary>
 
@@ -597,7 +597,8 @@ import json, re, subprocess, os, sys, collections
 
 snap = json.load(open('scripts/api-surface.json'))
 files = [f for f in subprocess.check_output(['git', 'ls-files'], text=True).split('\n') if f]
-CODE = ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.html', '.rs', '.py', '.yml', '.yaml', '.toml', '.json')
+CODE = ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.html', '.rs', '.py', '.yml', '.yaml', '.toml', '.json',
+        '.sh', '.bash', '.css', '.scss', '.snap', '.patch', '.cpp', '.hpp', '.cs', '.xml', '.svg', '.wgsl', '.glsl', '.sql')
 DOC = ('.md', '.mdx', '.txt')
 SKIP = re.compile(r'(^|/)(CHANGELOG\.md|pnpm-lock\.yaml|api-surface\.json|rust-api-surface\.json|test-durations\.json)$|^\.changeset/|^licenses/|^legal/|THIRD_PARTY|^Cargo\.lock$|^docs/architecture/public-api-pruning-proposal\.md$')
 TEST = re.compile(r'\.(test|spec|e2e)\.|(^|/)(tests?|__tests?__|__fixtures__|e2e|fixtures?|test-fixtures|test-utils)/|[-.](test-helpers|fixtures?|test-support)\.[cm]?[jt]sx?$|(^|/)vitest\.config\.')
@@ -683,7 +684,12 @@ def uses_in(text, name):
             continue
         if not has:
             continue
-        if re.match(DECL % re.escape(name), line):
+        decl = re.match(DECL % re.escape(name), line)
+        if decl:
+            # Another statement on the same line (`export const foo = 1; export const bar = foo;`)
+            # can still use the name after its declaration.
+            if re.search(r'(?<![A-Za-z0-9_$])%s(?![A-Za-z0-9_$])' % re.escape(name), line[decl.end():]):
+                uses += 1
             continue
         uses += 1
     return uses, alias

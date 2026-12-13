@@ -263,10 +263,17 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
 #52=IFCSTYLEDREPRESENTATION(#7,'#5','Material',(#53));
 #53=IFCSTYLEDITEM($,(#27,#28),'#7');`);
     setMaterialColorInStore(editor, store, 50, '#00f');
-    const text = new TextDecoder().decode(save());
-    expect(text).toMatch(/IFCSURFACESTYLE\('#9',\.BOTH\./);
-    expect(text).toMatch(/IFCSTYLEDITEM\(\$,\(#\d+\),'#7'\)/);
-    expect(text).toMatch(/IFCSTYLEDREPRESENTATION\(#7,'#5','Material',/);
+    // Follow #50's definition in the reparsed export, so a retained source record cannot pass.
+    const reopened = (await open(save())).store;
+    const attrs = (id: number) => reopened.getEntity(id)!.attributes;
+    const [definition] = [...iterateEffectiveEntityIds(reopened, null, ['IfcMaterialDefinitionRepresentation'])]
+      .filter(({ expressId }) => attrs(expressId)[3] === 50);
+    const reps = (attrs(definition.expressId)[2] as number[]).map(attrs);
+    expect(reps.map(rep => rep[1])).toEqual(['Style', '#5']);
+    const items = reps.flatMap(rep => (rep[3] as number[]).map(attrs));
+    expect(items.map(item => item[2])).toEqual([null, '#7']);
+    const surface = items[0][1] as number[];
+    expect(attrs(surface[0])[0]).toBe('#9');
   });
 
   // #13360 review threads PRRT_kwDOQ3UF-87Dco9b / PRRT_kwDOQ3UF-87DcypK: a kept

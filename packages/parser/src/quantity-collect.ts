@@ -32,6 +32,16 @@ export type ComplexVisitor = (name: string, children: CollectedQuantity[], sourc
 // Related sets compete by identity before their children consume any read budget.
 export type GroupReader = (source: ComplexSource, publish: (visit: ComplexVisitor) => void) => void;
 export class MissingQuantityChild extends Error {}
+export const MAX_QUANTITY_REFERENCES = 4_096;
+
+export function sourceChildRefs() {
+    let remaining = MAX_QUANTITY_REFERENCES;
+    return (refs: unknown[]) => {
+        remaining -= refs.length;
+        if (remaining < 0) throw new MissingQuantityChild('Source complex quantity references exceed the read limit');
+        return refs;
+    };
+}
 export type QuantityEntityReader = (expressId: number) => QuantityEntityRecord | null;
 
 // Keep the shared zero fallback and record shape. Only material volumes need
@@ -259,10 +269,11 @@ export function readQuantitySet(
     extractor: EntityExtractor,
     qsetRef: EntityRef,
     onComplex?: GroupReader,
+    childRefs?: ReturnType<typeof sourceChildRefs>,
 ): CollectedQuantitySet | null {
     const qsetEntity = extractor.extractEntity(qsetRef);
     if (!qsetEntity) return null;
-    return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex);
+    return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex, childRefs);
 }
 
 /** Shared collection for one effective native quantity-set record (#7353). */
@@ -273,7 +284,7 @@ export function readQuantitySetRecord(
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
     onComplex?: GroupReader,
-    childRefs?: (refs: unknown[]) => number[],
+    childRefs?: (refs: unknown[]) => unknown[],
 ): CollectedQuantitySet | null {
     const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
         const [name, , refs] = group.attributes;

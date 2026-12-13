@@ -667,6 +667,22 @@ ${quantities('#22,#23')}`);
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 9, complete: true });
     });
 
+    it.each(['occurrence', 'type'])('#13363 bounds source %s complex child reads', async owner => {
+        const body = owner === 'type' ? model : occurrenceModel;
+        const store = await parse(body.replace('#60,#61', Array(90).fill('#60').join(','))
+            .replace('(#62)', '(' + Array(90).fill('#62').join(',') + ')'));
+        const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            const result = extractMaterialVolumes(store, 10);
+            const reads = decode.mock.calls.filter(([ref]) => ref.expressId === 62).length;
+            expect(reads).toBeGreaterThan(0);
+            expect(reads).toBeLessThanOrEqual(4096);
+            expect(result).toMatchObject({ elementVolume: 8, complete: false });
+        } finally {
+            decode.mockRestore();
+        }
+    });
+
     it('V1 retains valid occurrence sets beside empty or malformed members', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Other',$,$,(#33));

@@ -11,14 +11,13 @@ import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSch
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
-import { readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type GroupReader, type QuantityEntityReader } from './quantity-collect.js';
+import { MAX_QUANTITY_REFERENCES, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type GroupReader, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
 
 
 const MAX_TYPE_DEFINITIONS = 256;
-const MAX_QUANTITY_REFERENCES = 4_096;
 const MAX_UNIT_READS = 512;
 
 export interface CurrentTypeQuantityResult {

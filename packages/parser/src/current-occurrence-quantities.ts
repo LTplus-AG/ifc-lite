@@ -9,6 +9,7 @@ import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
+    MAX_QUANTITY_REFERENCES as MAX_MEMBERS, sourceChildRefs,
     missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
@@ -16,7 +17,6 @@ import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js'
 import { applyQuantityEdit, deletedQuantitySets, nativeChildRefs, type QuantityJournalView } from './current-type-quantities.js';
 
 const MAX_SETS = 256;
-const MAX_MEMBERS = 4_096;
 const MAX_UNIT_READS = 512;
 // Deleted unit candidates each get MAX_MEMBERS; together they stay bounded.
 const MAX_CANDIDATE_MEMBERS = 4 * MAX_MEMBERS;
@@ -169,6 +169,7 @@ export function readOccurrenceQuantities(
     // Each deleted candidate can supply the replacement independently. They
     // share a unit cache and dependency limit, separate from the live sets.
     const sources = view && unitSources?.size ? nativeReaders(store, extractor, view) : undefined;
+    const childRefs = native?.childRefs ?? sourceChildRefs();
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;
@@ -187,7 +188,7 @@ export function readOccurrenceQuantities(
             if (removed) reader?.startSet();
             if (reader) attributes[5] = reader.memberRefs(attributes[5], removed ? undefined : refuseSet);
             const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,
-                visit && ((_source, publish) => publish(visit)), reader?.childRefs);
+                visit && ((_source, publish) => publish(visit)), childRefs);
             if (set) result.push(set);
         } catch (error) {
             // swallow-ok: an unreadable deleted candidate only matters if no replacement source matches.

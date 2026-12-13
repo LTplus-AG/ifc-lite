@@ -40,14 +40,22 @@ export function readCurrentEntityQuantities(
     // when a transported store omitted its on-demand index.
     const ids = store.onDemandQuantityMap ? store.onDemandQuantityMap.get(baseId) ?? []
         : directDefinedSetIds(store, baseId, 'IFCELEMENTQUANTITY') ?? [];
-    const deleted = view && onComplex ? deletedQuantitySets(view, entityId) : undefined;
+    const deleted = view && deletedQuantitySets(view, entityId);
+    // An empty base exposes journal-created sets. Only explicitly unit-bearing
+    // replacements need the deleted source records, never their complex groups.
+    const unitSources = new Set<string>();
+    if (deleted?.size && view?.getQuantitiesForEntity) {
+        for (const set of view.getQuantitiesForEntity(entityId, () => [])) {
+            if (deleted.has(set.name) && set.quantities.some(q => q.unit !== undefined)) unitSources.add(set.name);
+        }
+    }
     const groups: Parameters<ComplexVisitor>[] = [];
     let refused = false;
     // A read past its limits is reported, not thrown. With a visitor, the flat
     // members may still stand once the complex children are left out.
     const readOrRefuse = (visit?: ComplexVisitor) => {
         try {
-            return readOccurrenceQuantities(store, ids, view, visit, deleted, () => { refused = true; });
+            return readOccurrenceQuantities(store, ids, view, visit, deleted, unitSources, () => { refused = true; });
         } catch (error) {
             if (!(error instanceof OccurrenceQuantityReadError || error instanceof MissingQuantityChild)) throw error;
             refused = true;
@@ -61,10 +69,10 @@ export function readCurrentEntityQuantities(
     }
     for (const group of groups) onComplex?.(...group);
     if (!view?.getQuantitiesForEntity) return { sets, refused, ids };
-    const base = () => sets.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
+    const base = () => sets.filter(set => !deleted?.has(set.name)).map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
     const current = view.getQuantitiesForEntity(entityId, base).map(set => {
         // A missing GlobalId can leave several native sets with one identity.
-        const native = sets.filter(candidate => candidate.name === set.name && candidate.globalId === set.globalId);
+        const native = sets.filter(candidate => candidate.name === set.name && (unitSources.has(set.name) || candidate.globalId === set.globalId));
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
             const original = native.flatMap(s => s.quantities).find(candidate => candidate.name === q.name);
             if (original) {
@@ -125,7 +133,7 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
 
 export function readOccurrenceQuantities(
     store: IfcDataStore, qsetIds: readonly number[], view?: MetadataReadView, onComplex?: ComplexVisitor,
-    deleted?: ReadonlySet<string>, refuseSet?: () => void,
+    deleted?: ReadonlySet<string>, unitSources?: ReadonlySet<string>, refuseSet?: () => void,
 ): CollectedQuantitySet[] {
     if (view && qsetIds.length > MAX_SETS) {
         throw new OccurrenceQuantityReadError('Native occurrence quantity sets exceed the read limit');
@@ -141,8 +149,9 @@ export function readOccurrenceQuantities(
         const record = readSet(id);
         if (!record || (native && record.type.toUpperCase() !== 'IFCELEMENTQUANTITY')) continue;
         const name = record.attributes[2];
-        // A recreated set can still need its native units. Only suppress the old groups.
-        const visit = typeof name === 'string' && deleted?.has(name) ? undefined : onComplex;
+        const removed = typeof name === 'string' && deleted?.has(name);
+        if (removed && !unitSources?.has(name)) continue;
+        const visit = removed ? undefined : onComplex;
         const attributes = [...record.attributes];
         if (native) attributes[5] = native.memberRefs(attributes[5], refuseSet);
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, native?.readEntity, native?.resolveUnit,

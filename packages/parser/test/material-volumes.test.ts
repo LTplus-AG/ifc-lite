@@ -606,6 +606,39 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         }
     });
 
+    it('W1 skips deleted occurrence members before validation and budgeting', async () => {
+        const store = await parse(`${occurrenceModel}
+#70=IFCELEMENTQUANTITY('d',$,'Junk',$,$,(#33));
+#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);`);
+        for (const refs of [['#33x'], Array(4097).fill('#33')]) {
+            const view = viewWithQuantities(store);
+            view.setPositionalAttribute(70, 5, refs);
+            view.deleteQuantitySet(10, 'Junk');
+            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
+        }
+    });
+
+    it('W2 honors set deletions with only a mutation journal', async () => {
+        const store = await parse(occurrenceModel);
+        const view = viewWithQuantities(store);
+        view.deleteQuantitySet(10, 'Qto_WallBaseQuantities');
+        Object.defineProperty(view, 'getQuantitiesForEntity', { value: undefined });
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeNull();
+    });
+
+    it('W3 recovers explicit units when recreation drops the native GlobalId', async () => {
+        const store = await parse(occurrenceModel.replace('#4,8.', '#6,8000000000.'));
+        const view = viewWithQuantities(store);
+        view.deleteQuantitySet(10, 'Qto_WallBaseQuantities');
+        view.createQuantitySet(10, 'Qto_WallBaseQuantities', [
+            { name: 'NetVolume', value: 12000000000, quantityType: QuantityType.Volume, unit: 'mm³' },
+        ]);
+        const result = extractMaterialVolumes(store, 10, view);
+        expect(result.elementVolume).toBeCloseTo(12);
+        expect(result.complete).toBe(true);
+        expect(result.associations[0].shares.map(s => s.fraction)).toEqual([0.5, 0.5]);
+    });
+
     it('V3 preserves native units after journal recreation without a deletion query', async () => {
         const store = await parse(occurrenceModel.replace("IFCELEMENTQUANTITY('qt'", 'IFCELEMENTQUANTITY($'));
         const view = viewWithQuantities(store);

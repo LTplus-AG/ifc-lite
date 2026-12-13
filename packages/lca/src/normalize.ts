@@ -21,7 +21,6 @@ export function fold(text: string): string {
 }
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
-const LETTER = /\p{L}/u;
 /** Marks that always end a negation. */
 const ENDS = ';()';
 /** A part with a word, or a mark that ends a negation, counts when a negation runs across `:`. */
@@ -114,10 +113,13 @@ function read(text: string): Reading {
       const [head, ...rest] = tokens(parts[i + 1]);
       if (head === undefined) {
         // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name
-        // lacks something. A bare number only as the first item: `ohne Bewehrung 10 und 20` is a range.
-        // An empty first item that a mark closed (`ohne; Putz`) lost its object.
+        // lacks something, except the end of a range (`ohne Bewehrung 10 und 20`). A lone
+        // empty item closed by a mark (`ohne; Putz`) lost its object; an open one may be
+        // carried into the next `:` part, see `dangling`.
         const item = parts[i + 1];
-        if (i === 1 ? WORD_CHAR.test(item) || !open : LETTER.test(item)) unclear = true;
+        const range = i > 1 && !sureBreak(parts[i], opener) && /\d\s*$/.test(parts[i - 1]);
+        const lost = i === 1 && parts.length === 3 && !open;
+        if ((WORD_CHAR.test(item) && !range) || lost) unclear = true;
         continue;
       }
       swallowed.push(...rest);
@@ -134,8 +136,9 @@ function read(text: string): Reading {
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
 export function negated(name: string): Negated {
-  const { excluded, swallowed, unclear } = read(name);
-  return { excluded, swallowed, unclear };
+  const { excluded, swallowed, unclear, dangling } = read(name);
+  // `Beton ohne`: nothing follows to carry the object from.
+  return { excluded, swallowed, unclear: unclear || dangling };
 }
 
 /**
@@ -160,9 +163,10 @@ export function nameNegations(name: string): Negated {
   const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   let unclear = clean.unclear || readings.some((r) => r.unclear);
-  // Backwards, so `next` is the first part after j that counts (stripped ids leave `[]`, `#`, `-`).
+  // Backwards, so `next` is the first part after j that counts (stripped ids can leave `#` or `-`).
   for (let j = parts.length - 1, next = parts.length; j >= 0; j--) {
     const r = readings[j];
+    if (r.dangling && next === parts.length) unclear = true;
     if (r.open && next < parts.length) {
       if (kept === next || (kept === -1 && !r.dangling)) unclear = true;
       else if (r.dangling) {
@@ -239,6 +243,8 @@ function cleaning(name: string): { text: string; parts: string[]; kept: number }
   q = q.replace(/_/g, ' ');
   q = q.replace(/\b\d{6,}\b/g, '');
   q = q.replace(/\b\d{1,3}-\d{1,3}-\d{1,3}\b/g, '');
+  // Brackets an id or colour was stripped from: `(1234567)`.
+  q = q.replace(/\(\s*\)|\[\s*\]/g, '');
   const parts = q.split(':');
   const kept = parts.length > 1 ? parts.findIndex((p) => {
     const folded = fold(p);

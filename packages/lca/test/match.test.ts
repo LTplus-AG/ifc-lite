@@ -267,6 +267,14 @@ describe('matchMaterials', () => {
     for (const name of ['Beton ohne:, Putz', 'Beton ohne:(Putz)', 'Beton ohne:;Putz', 'Beton ohne:Ø:Putz']) expect(nameNegations(name).unclear, name).toBe(true);
     expect(negated('Beton ohne Ø').unclear).toBe(true);
     for (const name of ['Beton ohne; Putz', 'Beton ohne (Putz)']) expect(negated(name).unclear, name).toBe(true);
+    // Bracketed ids vanish with their brackets; a number ends a range only after a plain conjunction and a number;
+    // a keyword without an object is unclear (/code-review on 40eab21151).
+    expect(nameNegations('Kalksandstein ohne Putz:(1234567):Beton').unclear).toBe(true);
+    expect(nameNegations('Beton ohne:(1234567):Bewehrung').excluded).toContain('bewehrung');
+    for (const name of ['Beton ohne Putz ohne 200', 'Beton ohne EPS noch 20', 'Beton ohne Putz und 200', 'Beton ohne', 'Beton ohne:#']) {
+      expect(nameNegations(name).unclear, name).toBe(true);
+    }
+    expect(negated('Beton ohne noch Putz; Holz').unclear).toBe(false);
     expect(negated('Beton ohne Bewehrung 10 und 20').unclear).toBe(false);
     for (const name of ['Beton ohne:200:Putz', 'Kalksandstein ohne:200:Beton']) expect(nameNegations(name).unclear, name).toBe(true);
     expect(negated('Beton senza gli inerti')).toEqual({ excluded: ['inerti'], swallowed: [], unclear: false });

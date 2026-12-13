@@ -83,7 +83,7 @@ export function deletePassesThroughMember(mutation: DeleteIdentity | undefined, 
 }
 
 /** Native express id of a base property member, if it has one. */
-function memberId(p: Property): number | undefined {
+export function memberId(p: Property): number | undefined {
   return (p as Property & { expressId?: number }).expressId;
 }
 

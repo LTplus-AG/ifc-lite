@@ -9,7 +9,7 @@
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
-import { memberHiddenByRemoval, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
+import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
 import {
   generateMutationId, propertyKey,
   type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
@@ -66,7 +66,7 @@ export function readPropertiesForEntity(
     : hiddenBySet.set(name, setHiddenIds(ctx, entityId, name)).get(name);
   const claims = computeSetClaims(basePsets, pset => pset.properties,
     pset => !pset.predefined && !ctx.deletedPsets.has(`${entityId}:${pset.name}`),
-    (pset, prop) => memberHiddenByRemoval(readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, pset.name, prop.name), (prop as Property & { expressId?: number }).expressId, pset.name, hiddenForSet(pset.name)));
+    (pset, prop) => memberHiddenByRemoval(readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, pset.name, prop.name), memberId(prop), pset.name, hiddenForSet(pset.name)));
 
   for (const pset of basePsets) {
     if (ctx.deletedPsets.has(`${entityId}:${pset.name}`)) continue;

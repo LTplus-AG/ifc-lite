@@ -7,7 +7,7 @@ import {
   createPropertySetOverlay, deletePropertySetOverlay, hasForeignRenameRow, readPropertiesForEntity,
   readPropertyMutation, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
-import { hasUnidentifiableHiddenSibling, survivingBaseMember } from './rename-member-visibility.js';
+import { hasUnidentifiableHiddenSibling, memberId, survivingBaseMember } from './rename-member-visibility.js';
 import { hiddenIdsForSet, targetedMutation } from './same-name-set-claims.js';
 import { propertyKey, type PropertyPath, type PropertyMutation } from './types.js';
 
@@ -106,9 +106,9 @@ export function renamePropertyOverlay(
   const origin = (property: Property): PropertyMutation['renamedFrom'] => {
     const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, source.name, property.name);
     if (prior?.renamedFrom) return prior.renamedFrom;
-    const propId = (property as Property & { expressId?: number }).expressId;
+    const propId = memberId(property);
     const member = ((propId !== undefined
-      ? baseSets.flatMap(set => set.properties).find(p => (p as Property & { expressId?: number }).expressId === propId)
+      ? baseSets.flatMap(set => set.properties).find(p => memberId(p) === propId)
       : undefined) ?? survivingBaseMember(baseSets, property.name, prior, sourceHiddenIds)) as (Property & { expressId?: number }) | undefined;
     if (!member) return undefined;
     const edited = prior?.operation === 'SET';

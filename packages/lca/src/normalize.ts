@@ -336,12 +336,14 @@ const isLetter = (ch: string) => ch >= 'a' && ch <= 'z';
  * expects. A case-joined word left whole by negation also counts rejoined
  * after a `|`, so `StahlBeton` still meets the `stahlbeton` key.
  */
+const CASE_JOIN = /\p{L}\p{Lu}/u;
 function padded(name: string): string {
   const words = spaced(affirmed(name));
-  const text = ` ${words} `;
+  if (!CASE_JOIN.test(name)) return ` ${words} `;
   const kept = new Set(words.split(' '));
-  const rejoined = name.split(/[^\p{L}\p{N}]+/u).map((w) => spaced(folded(w))).filter((w) => w.includes(' ') && w.split(' ').every((p) => kept.has(p)));
-  return rejoined.length ? `${text}| ${rejoined.map((w) => w.replaceAll(' ', '')).join(' | ')} ` : text;
+  const parts = name.split(/[^\p{L}\p{N}]+/u).map((w) => spaced(folded(w)).split(' '));
+  const rejoined = parts.filter((p) => p.length > 1 && p.every((t) => kept.has(t))).map((p) => p.join(''));
+  return ` ${[words, ...rejoined].join(' | ')} `;
 }
 
 /**

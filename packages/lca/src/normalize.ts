@@ -29,6 +29,7 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
  */
 const GENERIC = new Set([
   'la', 'le', 'de', 'du', 'un', 'en', 'au', 'il', 'lo', 'di', 'da', 'an', 'of', 'im', 'am', 'zu', 'cm', 'mm', 'dm',
+  'gli', 'una', 'uno', 'del', 'dei', 'della', 'dello', 'degli',
   'material', 'materials', 'materiau', 'materiaux', 'werk', 'und', 'mit', 'fuer', 'pour', 'avec',
   'the', 'any', 'les', 'une', 'des', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'aucun', 'aucune', 'jede', 'jeder', 'jedes',
 ]);
@@ -130,20 +131,22 @@ export function negated(name: string): Negated {
 /**
  * Negations of an authored name, read per `:` part, since cleaning may drop
  * a wrapper part (`Floor:Beton:ohne EPS`). A negation still open at the end
- * of a part may continue into the next non-empty part (stripped ids and
- * colours leave empty ones):
+ * of a part may continue into the next part with a letter or digit
+ * (stripped ids and colours leave parts without):
  * - with its object already in the part, it is unclear when it runs into the
- *   matched text (`Kalksandstein ohne Putz: Beton`), and ignored before a
- *   dropped wrapper (`Wall:Beton ohne Bewehrung:Exterior`);
+ *   matched text (`Kalksandstein ohne Putz: Beton`, or any part when cleaning
+ *   kept the whole name), and ignored before a dropped wrapper
+ *   (`Wall:Beton ohne Bewehrung:Exterior`);
  * - ending on its keyword, the next part is its object (`Beton ohne:
- *   Bewehrung`), unless that is the matched part: then it is unclear.
+ *   Bewehrung`, also when no part was kept); unclear when that is the part
+ *   cleaning kept, or when it excludes nothing (`ohne:200`).
  */
 export function nameNegations(name: string): Negated {
   const { text, parts, kept } = cleaning(name);
   if (parts.length === 1) return negated(text);
   const readings = parts.map(read);
   // With no part kept, the cleaned text is the whole name: what it swallows
-  // across `:` counts, its exclusions there do not.
+  // across `:` counts. Its exclusions there do not, beyond the dangling carry below.
   const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   let unclear = clean.unclear || readings.some((r) => r.unclear);
@@ -153,13 +156,14 @@ export function nameNegations(name: string): Negated {
     if (r.open && next < parts.length) {
       if (kept === next || (kept === -1 && !r.dangling)) unclear = true;
       else if (r.dangling) {
-        // Read the two parts as one, so `ohne Putz und:Farbe` splits as in one part.
-        const c = read(`${parts[j]} ${parts[next]}`);
+        // Read the two parts as one, so `ohne Putz und:Farbe` splits as in one
+        // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
+        const c = read(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
         for (const t of c.excluded) excluded.add(t);
-        unclear ||= c.unclear;
+        unclear ||= c.unclear || c.excluded.length === 0;
       }
     }
-    if (j === kept || /\S/.test(parts[j])) next = j;
+    if (WORD_CHAR.test(parts[j])) next = j;
   }
   return { excluded: [...excluded], swallowed: clean.swallowed, unclear };
 }
@@ -198,10 +202,16 @@ export function numbers(text: string): NameNumber[] {
 
 /** `text` without a trailing run of `ch`. A scan: `/_+$/` is quadratic on a long inner run. */
 export function trimEnd(text: string, ch: string): string {
+  return trimEndWhile(text, (c) => c === ch);
+}
+
+function trimEndWhile(text: string, drop: (ch: string) => boolean): string {
   let end = text.length;
-  while (end > 0 && text[end - 1] === ch) end--;
+  while (end > 0 && drop(text[end - 1])) end--;
   return text.slice(0, end);
 }
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,

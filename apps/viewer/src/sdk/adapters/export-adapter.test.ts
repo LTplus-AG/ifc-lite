@@ -1062,3 +1062,34 @@ test('resync after an undoubled apostrophe accepts leading STEP comments before 
     assert.ok(stripped.includes('/* owner */ #900=IFCOWNERHISTORY('), `${label} keeps #900 after stripping #5`);
   }
 });
+
+test('stepDeclarations resyncs past unclosed comments without hiding following declarations (#13370 code review round 2 finding 3)', () => {
+  const cases = [
+    {
+      label: 'unclosed comment after string literal (closed < 0)',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('Note' /* x',$);
+#900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+    },
+    {
+      label: 'unclosed comment inside declaration',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('g',$,/* unclosed comment);
+#900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+    },
+    {
+      label: 'unclosed comment outside declaration',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('g',$,$);
+/* stray unclosed comment
+#900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+    },
+  ];
+  for (const { label, body } of cases) {
+    const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
+    for (const scheduleIsEdited of [false, true]) {
+      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+      assert.match(out, /#901=IFCWORKSCHEDULE\('[^']+',#900,/, `${label} (edited=${scheduleIsEdited})`);
+    }
+  }
+});

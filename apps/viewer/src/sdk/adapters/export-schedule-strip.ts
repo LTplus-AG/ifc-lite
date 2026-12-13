@@ -279,6 +279,16 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
     const hasArgs = text[attrStart] === '(';
     let attrEnd = -1;
     let resyncEnd: number | undefined;
+    const resyncFrom = (from: number): void => {
+      const resync = resyncStatement(text, from, lastCloser);
+      resyncEnd = resync.end;
+      i = resync.next;
+      if (match && hasArgs && match[3]) {
+        const declStart = start + match[1].length;
+        const frame = stepRecordFrame(text.slice(declStart, resyncEnd));
+        if (frame) attrEnd = declStart + frame.close + 1;
+      }
+    };
     let depth = 0;
     while (i < text.length) {
       const c = text[i++];
@@ -287,26 +297,15 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
         const quoteStart = i - 1;
         const end = stepStringLiteralEnd(text, quoteStart);
         const closed = end < 0 ? 0 : literalClosedCleanly(text, end, lastCloser);
-        if (closed < 0) {
-          i = text.length;
-          break;
-        }
-        if (closed === 0) {
-          const resync = resyncStatement(text, quoteStart + 1, lastCloser);
-          resyncEnd = resync.end;
-          i = resync.next;
-          if (match && hasArgs && match[3]) {
-            const declStart = start + match[1].length;
-            const frame = stepRecordFrame(text.slice(declStart, resyncEnd));
-            if (frame) attrEnd = declStart + frame.close + 1;
-          }
+        if (closed <= 0) {
+          resyncFrom(quoteStart + 1);
           break;
         }
         i = end;
       } else if (c === '/' && text[i] === '*') {
         const next = skipStepTrivia(text, i - 1, lastCloser);
         if (next < 0) {
-          i = text.length;
+          resyncFrom(i + 1);
           break;
         }
         i = next;

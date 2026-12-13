@@ -46,6 +46,7 @@ export function addRelConnectsElementsToStore(
   anchor: RelConnectsAnchor,
   params: RelConnectsElementsParams,
 ): number {
+  if (!editor.isForStore(store)) throw new Error(`${OP}: store does not match the editor`);
   const storeSchema = (store.schemaVersion ?? 'IFC4') as SpatialAnchorSchema;
   if (anchor.schema && anchor.schema !== storeSchema) {
     throw new Error(`${OP}: anchor schema ${anchor.schema} does not match the ${storeSchema} store`);

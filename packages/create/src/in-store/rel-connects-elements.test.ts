@@ -120,6 +120,15 @@ describe('addRelConnectsElementsToStore', () => {
     expect(() => connect(102, 100)).toThrow(/already connected/);
   });
 
+  it.each(['IFC4', 'IFC2X3'] as const)('refuses a foreign IFC4 store for an %s editor', async schema => {
+    const { editor, exported } = await setup(schema);
+    const other = await setup();
+    expect(() => addRelConnectsElementsToStore(editor, other.store, { ownerHistoryId: null }, {
+      RelatingElement: 100, RelatedElement: 102,
+    })).toThrow(/store does not match/);
+    expect(exported()).not.toContain(',$,#100,#102);');
+  });
+
   it('refuses self-connections, non-elements and missing ids', async () => {
     const { connect } = await setup();
     expect(() => connect(100, 100)).toThrow(/cannot connect to itself/);

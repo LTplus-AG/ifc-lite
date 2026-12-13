@@ -118,7 +118,10 @@ export async function buildSiteContext(options: BuildSiteContextOptions): Promis
     } else if (kind === 'vegetation') {
       onProgress?.({ stage: 'vegetation', message: 'reading hedges and tree rows' });
       layer = await vegetationLayer({ geodata, bbox, grid, h0, signal });
-      if (gridFailed) layer.issues.push(gridFailed);
+      if (gridFailed) {
+        layer.issues.push(gridFailed);
+        layer.complete = false;
+      }
     } else {
       onProgress?.({ stage: 'buildings', message: 'reading neighbouring buildings' });
       layer = await buildingsLayer({ centre, radius, subject: options.subject, options: options.buildings, signal });

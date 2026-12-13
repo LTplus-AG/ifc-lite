@@ -44,7 +44,7 @@ export function densifyRing(ring: number[][], step = DENSIFY_STEP): Pt[] {
   return out;
 }
 
-function leftNormal(p: Pt, q: Pt): Pt {
+export function leftNormal(p: Pt, q: Pt): Pt {
   const dx = q[0] - p[0];
   const dy = q[1] - p[1];
   const len = Math.hypot(dx, dy) || 1;

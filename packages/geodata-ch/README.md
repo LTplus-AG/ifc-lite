@@ -171,6 +171,7 @@ runtime, and each result carries its entries in `attribution`.
 |---|---|---|---|
 | swissALTI3D, swissBUILDINGS3D 3.0, swissTLM3D, national map, hillshade, search | `© swisstopo` | swisstopo OGD: use, distribute, process and use commercially; a source reference is mandatory | [swisstopo OGD terms](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices); swissALTI3D geocat "Opendata BY"; swissTLM3D geocat "Freie Nutzung. Quellenangabe ist Pflicht." |
 | SWISSIMAGE | `© CNES, Spot Image, swisstopo, NPOC`: the **layer-level** text from the api3 layer configuration. The product page gives the source line per vintage and is authoritative: <https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10> | swisstopo OGD as above | same |
+| VECTOR25 hedges and trees (`ch.swisstopo.vec25-heckenbaeume`) | `© swisstopo` | swisstopo OGD as above. Geocat states only the restriction code "license"; data status 1998-2006 (api3 legend, read 2026-12-13) | geocat 664aacf5-91f8-43b1-a6b4-f01eca6cc082 |
 | Building register (GWR, `ch.bfs.gebaeude_wohnungs_register`) | `© FSO, ...` | Opendata BY: open use, must provide the source. Only access-level A attributes are public (Art. 16 VGWR) | geocat 56553efe-4a2c-449d-93ba-cf7edd518d56 |
 | Overland-flow hazard map (FOEN) | `© FOEN` | Opendata OPEN: open use | geocat 6b59f9ee-9e5f-4b12-86cf-f8afb539ae5d |
 | ÖREB availability register | `© swisstopo` | "Keine Einschränkung" | geocat fb60594e-2b16-45af-9bc0-b444035070f5 |

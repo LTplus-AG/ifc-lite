@@ -39,7 +39,7 @@ describe('vegetation layer', () => {
     const f = layer.features[0];
     expect(f).toMatchObject({ id: 'vegetation:7', ifcType: 'IfcGeographicElement' });
     expect(f.attributes).toMatchObject({ length: 20, ribbonWidth: 1 });
-    expect(Object.keys(f.attributes)).not.toEqual(expect.arrayContaining(['species', 'height', 'treeType']));
+    for (const k of ['species', 'height', 'treeType']) expect(f.attributes).not.toHaveProperty(k);
     const pts = worldOf(f);
     expect(pts.length).toBeGreaterThan(20);
     for (const [x, y, z] of pts) {
@@ -50,6 +50,25 @@ describe('vegetation layer', () => {
     expect(layer.complete).toBe(true);
     expect(layer.attribution.map((a) => a.datasetId)).toEqual(['vector25']);
     expect(layer.issues.map((i) => i.code)).toEqual(['vegetation-data-status']);
+  });
+
+  it('keeps the full width at a bend and at a repeated vertex', async () => {
+    const bend = hedge(13, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x, CENTRE.y], [CENTRE.x, CENTRE.y + 10]], 20);
+    const repeated = hedge(14, [[CENTRE.x - 10, CENTRE.y - 5], [CENTRE.x - 10, CENTRE.y - 5], [CENTRE.x + 10, CENTRE.y - 5]], 20);
+    const { layer } = await vegetation({ features: [bend, repeated] });
+    // Every ribbon vertex stays half the width from the centre line: a chord normal narrows the bend to cos 45° of it.
+    const segDist = (p: number[], a: number[], b: number[]) => {
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+    };
+    for (const [f, src] of [[layer.features[0], bend], [layer.features[1], repeated]] as const) {
+      const line = (src.geometry as { coordinates: number[][][] }).coordinates[0];
+      for (const p of worldOf(f)) {
+        const d = Math.min(...line.slice(1).map((q, i) => segDist(p, line[i], q)));
+        expect(d).toBeGreaterThanOrEqual(0.5 - 1e-6);
+      }
+    }
   });
 
   it('keeps only the part of a crossing hedge inside the site, with no issue for the rest', async () => {

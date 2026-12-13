@@ -48,7 +48,7 @@ export const DATASETS = {
   ]),
   swisstlm3d: swisstopo('swisstlm3d'),
   vector25: swisstopo('vector25', [
-    'VECTOR25 objects were extracted half-automatically from the 1:25 000 national map; data status 1998-2006 (api3 legend, read 2026-12-13)',
+    'VECTOR25 objects were extracted half-automatically from the 1:25 000 national map; data status 1998-2006 (api3 legend, read 2026-12-13; the swisstopo OGD terms date applies to the licence)',
   ]),
   swissimage: {
     datasetId: 'swissimage',

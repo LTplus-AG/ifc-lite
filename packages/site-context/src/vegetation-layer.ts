@@ -19,7 +19,7 @@
 
 import { VECTOR_LAYERS, type BBox, type Feature } from '@ifc-lite/geodata-ch';
 import { errorMessage, isAbort, termsIssues } from './layer-issues.js';
-import { DENSIFY_STEP, DRAPE_OFFSET } from './parcel-mesh.js';
+import { DENSIFY_STEP, DRAPE_OFFSET, leftNormal } from './parcel-mesh.js';
 import { sampleTerrain, type TerrainGrid } from './terrain-mesh.js';
 import type { SiteContextFeature, SiteContextGeodata, SiteContextIssue, SiteContextLayer, SiteContextMesh } from './types.js';
 
@@ -58,6 +58,7 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
   for (let i = 0; i + 1 < line.length; i++) {
     const [px, py] = line[i];
     const [qx, qy] = line[i + 1];
+    if (px === qx && py === qy) continue;
     const near = Math.max(px, qx) >= bbox.minX - pad && Math.min(px, qx) <= bbox.maxX + pad &&
       Math.max(py, qy) >= bbox.minY - pad && Math.min(py, qy) <= bbox.maxY + pad;
     if (!near) {
@@ -77,25 +78,32 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, ori
   const half = RIBBON_WIDTH / 2;
   const pos: number[] = [];
   const idx: number[] = [];
+  let samples = 0;
   let undraped = 0;
   for (const pts of paths.flatMap((path) => densifyNear(path, bbox, half))) {
     const n = pts.length;
+    if (n < 2) continue;
     let prev = -1;
     for (let i = 0; i < n; i++) {
       const p = pts[i];
-      const a = pts[Math.max(i - 1, 0)];
-      const b = pts[Math.min(i + 1, n - 1)];
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      const nx = -(b[1] - a[1]) / len;
-      const ny = (b[0] - a[0]) / len;
-      const lx = p[0] + nx * half;
-      const ly = p[1] + ny * half;
-      const rx = p[0] - nx * half;
-      const ry = p[1] - ny * half;
+      // Miter at each sample, limited like the parcel ribbon so a hairpin does not shoot out.
+      const n1 = leftNormal(pts[Math.max(i - 1, 0)], pts[Math.max(i, 1)]);
+      const n2 = leftNormal(pts[Math.min(i, n - 2)], pts[Math.min(i + 1, n - 1)]);
+      let mx = n1[0] + n2[0];
+      let my = n1[1] + n2[1];
+      const ml = Math.hypot(mx, my);
+      if (ml < 1e-9) [mx, my] = n2;
+      else [mx, my] = [mx / ml, my / ml];
+      const len = half / Math.max(mx * n2[0] + my * n2[1], 0.25);
+      const lx = p[0] + mx * len;
+      const ly = p[1] + my * len;
+      const rx = p[0] - mx * len;
+      const ry = p[1] - my * len;
       if (!inBox(bbox, lx, ly) || !inBox(bbox, rx, ry)) {
         prev = -1;
         continue;
       }
+      samples++;
       const hl = sampleTerrain(grid, lx, ly);
       const hr = sampleTerrain(grid, rx, ry);
       if (!Number.isFinite(hl) || !Number.isFinite(hr)) {
@@ -111,12 +119,12 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, ori
       prev = cur;
     }
   }
-  if (idx.length === 0) return { mesh: null, undraped };
+  if (idx.length === 0) return { mesh: null, samples, undraped };
   const positions = Float32Array.from(pos);
   const normals = new Float32Array(positions.length);
   for (let i = 2; i < normals.length; i += 3) normals[i] = 1;
   const mesh: SiteContextMesh = { positions, normals, indices: Uint32Array.from(idx) };
-  return { mesh, undraped };
+  return { mesh, samples, undraped };
 }
 
 function lineCentre(paths: number[][][]): Pt {
@@ -165,6 +173,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     complete = false;
   }
   const features: SiteContextFeature[] = [];
+  let samples = 0;
   let undraped = 0;
   let unsupported = 0;
   for (const f of result.features) {
@@ -178,6 +187,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     const ribbon = grid ? buildLineRibbon(paths, grid, bbox, origin) : null;
     // A line with no vertex inside the site has nothing to show.
     if (ribbon && !ribbon.mesh && ribbon.undraped === 0) continue;
+    samples += ribbon?.samples ?? 0;
     undraped += ribbon?.undraped ?? 0;
     const length = typeof f.properties.length === 'number' ? f.properties.length : null;
     features.push({
@@ -191,7 +201,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     });
   }
   if (undraped > 0) {
-    issues.push({ code: 'vegetation-undraped-vertices', severity: 'warning', message: `${undraped} hedge vertices inside the site lie over missing terrain; their ribbons break there`, count: undraped });
+    issues.push({ code: 'vegetation-undraped-vertices', severity: 'warning', message: `${undraped} of ${samples} ribbon samples (about 1 m apart) inside the site lie over missing terrain; the ribbons break there`, count: undraped });
     complete = false;
   }
   if (unsupported > 0) {

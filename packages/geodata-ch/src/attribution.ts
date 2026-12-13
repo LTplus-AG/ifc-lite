@@ -47,6 +47,9 @@ export const DATASETS = {
     'swissBUILDINGS3D 3.0 is published as "Beta" in the STAC catalogue',
   ]),
   swisstlm3d: swisstopo('swisstlm3d'),
+  vector25: swisstopo('vector25', [
+    'VECTOR25 objects were extracted half-automatically from the 1:25 000 national map; data status 1998-2006 (api3 legend, read 2026-12-13)',
+  ]),
   swissimage: {
     datasetId: 'swissimage',
     // The layer-level text from the api3 layer configuration, which the map viewer shows.

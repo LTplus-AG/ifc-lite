@@ -1,0 +1,112 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** The vegetation layer: VECTOR25 hedges draped as ribbons, and what it reports. */
+
+import type { Feature } from '@ifc-lite/geodata-ch';
+import { describe, expect, it } from 'vitest';
+import { buildSiteContext } from '../src/build.js';
+import { decodeSiteContextGlb, encodeSiteContextGlb } from '../src/index.js';
+import { paraboloid, stubGeodata, type StubOptions } from './stub-geodata.js';
+
+const CENTRE = { x: 2_600_000, y: 1_200_000 };
+const RADIUS = 30;
+const LAYER = 'ch.swisstopo.vec25-heckenbaeume';
+
+function hedge(id: number, coordinates: number[][], length = 40): Feature {
+  return { id: String(id), layer: LAYER, geometry: { type: 'MultiLineString', coordinates: [coordinates] }, properties: { length, label: length } };
+}
+
+async function vegetation(opts: StubOptions = {}, layers: Array<'vegetation' | 'terrain'> = ['vegetation']) {
+  const geodata = stubGeodata(opts);
+  const doc = await buildSiteContext({ centre: CENTRE, radius: RADIUS, layers, resolution: 0.5, geodata });
+  return { layer: doc.layers.find((l) => l.kind === 'vegetation')!, doc, geodata };
+}
+
+const worldOf = (f: { origin: number[]; mesh: { positions: Float32Array } | null }) => {
+  const p = f.mesh!.positions;
+  const out: number[][] = [];
+  for (let i = 0; i < p.length; i += 3) out.push([f.origin[0] + p[i], f.origin[1] + p[i + 1], f.origin[2] + p[i + 2]]);
+  return out;
+};
+
+describe('vegetation layer', () => {
+  it('drapes a hedge 0.1 m above the terrain as a 1 m ribbon, without inventing anything', async () => {
+    const { layer, geodata } = await vegetation({ height: paraboloid, features: [hedge(7, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]], 20)] });
+    expect(geodata.calls.some((c) => c.startsWith(`features ${LAYER} `))).toBe(true);
+    expect(layer.features).toHaveLength(1);
+    const f = layer.features[0];
+    expect(f).toMatchObject({ id: 'vegetation:7', ifcType: 'IfcGeographicElement' });
+    expect(f.attributes).toMatchObject({ length: 20, ribbonWidth: 1 });
+    expect(Object.keys(f.attributes)).not.toEqual(expect.arrayContaining(['species', 'height', 'treeType']));
+    const pts = worldOf(f);
+    expect(pts.length).toBeGreaterThan(20);
+    for (const [x, y, z] of pts) {
+      expect(Math.abs(Math.abs(y - CENTRE.y) - 0.5)).toBeLessThan(1e-6);
+      expect(Math.abs(z - (paraboloid(x, y) + 0.1))).toBeLessThan(1e-3);
+    }
+    expect(f.mesh!.indices.length % 3).toBe(0);
+    expect(layer.complete).toBe(true);
+    expect(layer.attribution.map((a) => a.datasetId)).toEqual(['vector25']);
+    expect(layer.issues.map((i) => i.code)).toEqual(['vegetation-data-status']);
+  });
+
+  it('keeps only the part of a crossing hedge inside the site, with no issue for the rest', async () => {
+    const { layer } = await vegetation({ features: [hedge(8, [[CENTRE.x - 100, CENTRE.y + 5], [CENTRE.x + 100, CENTRE.y + 5]], 200)] });
+    const xs = worldOf(layer.features[0]).map((p) => p[0]);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(CENTRE.x - RADIUS);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(CENTRE.x + RADIUS);
+    expect(layer.complete).toBe(true);
+  });
+
+  it('skips a hedge with no vertex inside the site', async () => {
+    const { layer } = await vegetation({ features: [hedge(9, [[CENTRE.x + 40, CENTRE.y], [CENTRE.x + 60, CENTRE.y]])] });
+    expect(layer.features).toEqual([]);
+  });
+
+  it('breaks the ribbon over missing terrain and says so', async () => {
+    const { layer } = await vegetation({
+      noData: (x) => x > CENTRE.x,
+      features: [hedge(10, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]], 20)],
+    });
+    const issue = layer.issues.find((i) => i.code === 'vegetation-undraped-vertices');
+    expect(issue?.count).toBeGreaterThan(0);
+    expect(layer.complete).toBe(false);
+    for (const [x] of worldOf(layer.features[0])) expect(x).toBeLessThanOrEqual(CENTRE.x);
+  });
+
+  it('reports a truncated query, a failed one, and an unsupported geometry', async () => {
+    const truncated = await vegetation({ featuresTruncated: true });
+    expect(truncated.layer.issues.map((i) => i.code)).toContain('vegetation-truncated');
+    expect(truncated.layer.complete).toBe(false);
+
+    const failed = await vegetation({ featuresFail: true });
+    expect(failed.layer.issues[0]).toMatchObject({ code: 'vegetation-fetch-failed', severity: 'error' });
+
+    const point: Feature = { id: '11', layer: LAYER, geometry: { type: 'Point', coordinates: [CENTRE.x, CENTRE.y] }, properties: {} };
+    const odd = await vegetation({ features: [point] });
+    expect(odd.layer.issues.find((i) => i.code === 'vegetation-unsupported-geometry')?.count).toBe(1);
+  });
+
+  it('reports an issue instead of failing when the client has no features() lookup', async () => {
+    const geodata = stubGeodata();
+    const { features: _omit, ...withoutFeatures } = geodata;
+    const doc = await buildSiteContext({ centre: CENTRE, radius: RADIUS, layers: ['vegetation'], resolution: 0.5, geodata: withoutFeatures });
+    expect(doc.layers[0].issues[0]).toMatchObject({ code: 'vegetation-unavailable', severity: 'error' });
+  });
+
+  it('reads the terrain grid for vegetation alone and sets H0 from it', async () => {
+    const { doc, geodata } = await vegetation({ height: paraboloid });
+    expect(geodata.calls.some((c) => c.startsWith('elevationGrid'))).toBe(true);
+    expect(doc.originHeight?.terrainHeight).toBe(600);
+  });
+
+  it('round-trips through the GLB', async () => {
+    const { doc } = await vegetation({ features: [hedge(12, [[CENTRE.x - 5, CENTRE.y], [CENTRE.x + 5, CENTRE.y]], 10)] }, ['terrain', 'vegetation']);
+    const back = decodeSiteContextGlb(encodeSiteContextGlb(doc));
+    const veg = back.layers.find((l) => l.kind === 'vegetation')!;
+    expect(veg.features.map((f) => f.id)).toEqual(['vegetation:12']);
+    expect(Array.from(veg.features[0].mesh!.positions)).toEqual(Array.from(doc.layers[1].features[0].mesh!.positions));
+  });
+});

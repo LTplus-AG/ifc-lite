@@ -18,9 +18,10 @@ import {
 import { buildingsLayer } from './buildings-layer.js';
 import { footprintCentroid, parcelLayer } from './parcel-layer.js';
 import { terrainLayer } from './terrain-layer.js';
+import { vegetationLayer } from './vegetation-layer.js';
 import type { BuildSiteContextOptions, SiteContextDocument, SiteContextLayer, SiteContextLayerKind, SiteContextOriginHeight } from './types.js';
 
-const KINDS: readonly SiteContextLayerKind[] = ['terrain', 'parcel', 'buildings'];
+const KINDS: readonly SiteContextLayerKind[] = ['terrain', 'parcel', 'buildings', 'vegetation'];
 
 function abortIfNeeded(signal?: AbortSignal): void {
   if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException('site context build aborted', 'AbortError');
@@ -60,7 +61,7 @@ export async function buildSiteContext(options: BuildSiteContextOptions): Promis
   const [e0, n0] = planOrigin(centre);
   let grid: ElevationGrid | null = null;
   let gridError: string | null = null;
-  if (kinds.includes('terrain') || kinds.includes('parcel')) {
+  if (kinds.includes('terrain') || kinds.includes('parcel') || kinds.includes('vegetation')) {
     abortIfNeeded(signal);
     onProgress?.({ stage: 'terrain-grid', message: `elevation grid ${bbox.maxX - bbox.minX} × ${bbox.maxY - bbox.minY} m at ${resolution} m` });
     try {
@@ -112,6 +113,12 @@ export async function buildSiteContext(options: BuildSiteContextOptions): Promis
         signal,
         onOereb: () => onProgress?.({ stage: 'oereb', message: 'looking up the ÖREB extract' }),
       });
+      if (!grid && gridError) {
+        layer.issues.push({ code: 'terrain-fetch-failed', severity: 'error', message: `elevation grid could not be read: ${gridError}` });
+      }
+    } else if (kind === 'vegetation') {
+      onProgress?.({ stage: 'vegetation', message: 'reading hedges and tree rows' });
+      layer = await vegetationLayer({ geodata, bbox, grid, h0, signal });
       if (!grid && gridError) {
         layer.issues.push({ code: 'terrain-fetch-failed', severity: 'error', message: `elevation grid could not be read: ${gridError}` });
       }

@@ -30,7 +30,7 @@ const CATEGORY_KEY = {
   terrain: 'siteContext.category.terrain',
   parcel: 'siteContext.category.parcel',
   buildings: 'siteContext.category.buildings',
-} as const satisfies Record<SiteContextLayerKind, string>;
+} as const satisfies Record<(typeof SITE_CONTEXT_CATEGORIES)[number], string>;
 
 const STATUS_KEY = {
   idle: 'siteContext.status.idle',

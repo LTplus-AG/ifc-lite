@@ -187,7 +187,6 @@
    648 packages/mcp/src/tools/query.ts
    694 packages/mcp/src/tools/viewer.ts
    558 packages/mutations/src/csv-connector.ts
-   422 packages/oauth-pkce/src/token-manager.ts
    856 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts
    530 packages/parser/src/data-store-transport.ts

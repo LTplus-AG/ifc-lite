@@ -127,7 +127,12 @@ describe('what-if overrides', () => {
     expect(applyOverrides(swapped, [{ materialName: 'Stahl', code: '06.004' }]).get('Stahl')?.replaces).toBeUndefined();
     // A correction says the authored kg describes the new code.
     const fixed = applyOverrides(matched, [{ materialName: 'Stahl', code: '07.003', correction: true }]);
+    expect(fixed.get('Stahl')?.replaces).toBeUndefined();
     expect(calculate(steel({ kg: 500 }), ds, fixed).rows[0].quantity?.value).toBe(500);
+    // Correcting a what-if keeps the swap: the kg is still the original steel's.
+    const correctedSwap = applyOverrides(swapped, [{ materialName: 'Stahl', code: '07.012', correction: true }]);
+    expect(correctedSwap.get('Stahl')?.replaces).toBe('06.004');
+    expect(calculate(steel({ kg: 7000 }), ds, correctedSwap).rows[0].issue).toBe('unit-mismatch');
   });
 
   it('later overrides win and an unknown code is reported, not dropped', () => {

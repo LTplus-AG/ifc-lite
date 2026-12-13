@@ -37,9 +37,11 @@ export function applyOverrides(
     }
     const key = materialKey(o.materialName);
     const prev = out.get(key);
-    const original = prev?.replaces ?? prev?.code;
-    const swap = !o.correction && original !== undefined && original !== o.code;
-    out.set(key, { code: o.code, quantityFactor: o.quantityFactor, ...(swap ? { replaces: original } : {}) });
+    // A correction fixes the current code but not where a supplied kg came
+    // from: after an earlier swap it still belongs to the original material.
+    const original = o.correction ? prev?.replaces : (prev?.replaces ?? prev?.code);
+    const replaces = original !== undefined && original !== o.code ? { replaces: original } : {};
+    out.set(key, { code: o.code, quantityFactor: o.quantityFactor, ...replaces });
   }
   return out;
 }

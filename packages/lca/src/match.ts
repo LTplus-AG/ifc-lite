@@ -43,8 +43,12 @@ const WEIGHTS = {
   synonym: 0.9,
   /** Bonus for matching the material group heading. */
   group: 0.1,
-  /** Factor for inexact entries outside the element type's plausible groups: a hint, not a filter. */
-  offHint: 0.8,
+  /**
+   * Factor for entries outside the element type's plausible groups: a hint,
+   * not a filter. Mild enough that an exact off-hint name (0.9) still beats
+   * a half-matching hinted one (0.8 with the group bonus).
+   */
+  offHint: 0.9,
 } as const;
 
 /** Containment needs at least this many characters on the shorter side. */
@@ -105,8 +109,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
 
   const scored = indexed(dataset).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
-    // An exact name beats the element-type hint; only weaker matches pay for being off-hint.
-    const hinted = name >= 1 || prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
+    const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     return { e, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored

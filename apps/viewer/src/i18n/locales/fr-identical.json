@@ -1103,6 +1103,10 @@
     "value": "Classification",
     "reason": "French uses the same spelling « Classification » for this contextual label; reviewed against its feature meaning."
   },
+  "lists.builder.fraction": {
+    "value": "Fraction",
+    "reason": "French uses « Fraction » for the proportion of a material constituent in a mixture."
+  },
   "lists.builder.propertyNamePlaceholder": {
     "value": "FireRating",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."

@@ -50,7 +50,7 @@ import { parse } from 'yaml';
 import { checkedCondition, PathConditionError, referencedFilters, globToRegExp, splitJobs, workflowPathRegExp } from './lib/ci-path-coverage.mjs';
 import { changesFilters } from './lib/changes-filters.mjs';
 import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
-import { jobCondition, ordinaryPrControl, prOutput, splitOperator, ungroup } from './lib/workflow-job-condition.mjs';
+import { jobCondition, ordinaryPrControl, prOutput, splitOperator, ungroup, unwrap } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
 import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
@@ -188,7 +188,7 @@ function checkPrerequisites(jobs, filters, members, every) {
     }
     pending.push(...[job.needs ?? []].flat().map((dep) => ({ id: dep, from: id })));
     if (job.if === undefined) continue;
-    const expression = String(job.if).trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
+    const expression = unwrap(String(job.if));
     if (/^(?:false|0|null|''|!\s*true)$/i.test(expression)) fail(`Job ${id} is disabled. Remove its if or enable it on pull requests.`);
 
     const cond = checkedCondition(expression, id, filters, jobs);
@@ -330,7 +330,7 @@ function main() {
   // Allowlisted by construction: a negation, `||`, parens, fromJSON(...), a
   // second filter or a negated filter all fail, rather than one regex each.
   const jobs = parse(text).jobs;
-  const cond = checkedCondition(jobCondition(job.text, JOB) ?? '', JOB, filters, jobs, false);
+  const cond = checkedCondition(unwrap(jobCondition(job.text, JOB) ?? ''), JOB, filters, jobs, false);
   checkPrerequisites(jobs, filters, members, every);
   const mentioned = referencedFilters(cond, filters);
   if (mentioned.length === 0) {

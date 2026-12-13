@@ -39,6 +39,7 @@ import { parse as parseYaml } from 'yaml';
 
 import {
   globToRegExp,
+  workflowPathRegExp,
   matchesAny,
   parseFilterBlock,
   splitJobs,
@@ -410,6 +411,11 @@ test('globToRegExp follows picomatch separator rules', () => {
   assert.ok(globToRegExp('tsconfig*.json').test('tsconfig.build.json'));
   assert.ok(!globToRegExp('tsconfig*.json').test('apps/tsconfig.json'));
   assert.ok(!globToRegExp('.github/workflows/test.yml').test('.github/workflows/testXyml'));
+  assert.ok(!globToRegExp('pack**cli/**').test('packages/cli/a.ts'), 'attached ** must not cross / in picomatch lanes');
+  assert.ok(globToRegExp('pack*/cli/**').test('packages/cli/a.ts'));
+  assert.ok(globToRegExp('packages/**cli/**').test('packages/cli/a.ts'));
+  assert.ok(!globToRegExp('packages/**cli/**').test('packages/sub/cli/a.ts'));
+  assert.ok(workflowPathRegExp('pack**cli/**').test('packages/cli/a.ts'));
 });
 
 test('globToRegExp refuses syntax it cannot translate rather than matching loosely', () => {
@@ -571,6 +577,18 @@ test('parseWorkflowPrPaths distinguishes no-paths from a paths list', () => {
     pathsIgnore: null,
   });
   assert.equal(parseWorkflowPrPaths('on:\n  schedule:\n    - cron: "0 0 * * *"\n').triggersOnPr, false);
+  for (const excluded of [
+    'on:\n  pull_request:\n    branches: [release]\n',
+    'on:\n  pull_request:\n    branches-ignore: [main]\n',
+    "on:\n  pull_request:\n    branches:\n      - '*'\n      - '!main'\n",
+  ]) assert.equal(parseWorkflowPrPaths(excluded).triggersOnPr, false, excluded);
+  for (const included of [
+    'on:\n  pull_request:\n    branches: [main, release]\n',
+    'on:\n  pull_request:\n    branches-ignore: [release]\n',
+    "on:\n  pull_request:\n    branches:\n      - 'release/**'\n      - 'main'\n",
+    "on:\n  pull_request:\n    branches:\n      - '**/main'\n",
+  ]) assert.equal(parseWorkflowPrPaths(included).triggersOnPr, true, included);
+  assert.throws(() => parseWorkflowPrPaths("on:\n  pull_request:\n    branches:\n      - '!'\n"), /empty branch pattern/);
 });
 
 test('deriveInputs keeps only literals that resolve, and never escapes the repo', () => {
@@ -1120,13 +1138,14 @@ for (const key of ['lane', 'batch', 'noop', 'release']) test(`#13321 ${key} guar
   const writer = `echo "${fake}" >> "$GITHUB_OUTPUT"`;
   const valid = key === 'lane' ? lane(decide).replace('outputs: {', `outputs: {lane: "\${{ steps.lane.outputs.lane || 'full' }}", `)
     .replace('if: needs.', "if: needs.changes.outputs.lane == 'fast' && needs.") : lane(decide).replace('id: filter', 'id: filter\n        if: ' + guard);
-  checkWorkflow(valid, key === 'lane' ? 1 : 0);
+  const passing = key === 'lane' ? valid.replace("== 'fast'", "!= 'fast'") : valid;
+  checkWorkflow(passing, 0);
   if (key === 'lane') {
-    checkWorkflow(valid.replace("== 'fast'", "!= 'fast'"), 0);
+    checkWorkflow(valid, 1);
     checkWorkflow(valid.replace("== 'fast'", "== 'fast' && needs.changes.outputs.lane != 'fast'"), 1);
   }
-  checkWorkflow(['lane', 'batch'].includes(key) ? valid.replace(decide, writer)
-    : valid.replace('      - uses:', `      - id: ${key}\n        run: ${writer}\n      - uses:`), 1);
+  checkWorkflow(['lane', 'batch'].includes(key) ? passing.replace(decide, writer)
+    : passing.replace('      - uses:', `      - id: ${key}\n        run: ${writer}\n      - uses:`), 1);
 });
 
 test('#13321 paths must reach prerequisites and survive negative filters', () => {
@@ -1420,6 +1439,7 @@ test('#13321 required-coverage diagnostics distinguish blocked prerequisites fro
     const missed = run(root);
     assert.equal(missed.status, 1);
     assert.match(missed.out, /no glob in that job’s filters matches this file/);
+    assert.match(missed.out, /Add \.github\/workflows\/release\.yml to frontend or route it to a reachable invocation/);
   });
 });
 
@@ -1540,4 +1560,86 @@ test('#13321 readFilterGlobs rejects measurement jobs whose prerequisite is disa
     .replace("needs.changes.outputs.frontend == 'true'", "always() && needs.build.result != 'skipped'")
     + "  native-instructions:\n    needs: changes\n    if: needs.changes.outputs.rust == 'true'\n    runs-on: ubuntu-latest\n";
   assert.throws(() => readFilterGlobs(workflow), /not path-gated/);
+});
+
+test('#13321 skipped changes producer does not fold constant outputs to true on PR', () => {
+  const base = WORKFLOW(DEFAULT_FILTERS + "\n            rust:\n              - 'docs/**'", DEFAULT_STEPS)
+    .replace(/    outputs: .*/, `    outputs: {rust: 'true', frontend: '\${{ steps.filter.outputs.frontend }}'}`)
+    .replace("needs.changes.outputs.frontend == 'true'", "always() && (needs.changes.outputs.rust == 'true' || github.event_name == 'push')");
+  const skippedChanges = base.replace('  changes:', "  changes:\n    if: github.event_name == 'push'");
+  checkWorkflow(skippedChanges, 1);
+  assert.notEqual(ciJobSkipReason(skippedChanges, 'gated', ['src/covered/thing.ts']), null);
+  const liveChanges = base.replace('  changes:', "  changes:\n    if: github.event_name != 'push' || vars.QUEUE_REF_CI == 'on'");
+  checkWorkflow(liveChanges, 0);
+  assert.equal(ciJobSkipReason(liveChanges, 'gated', ['src/covered/thing.ts']), null);
+});
+
+test('#13321 quoted strings containing changes-output syntax do not trigger validation failures', () => {
+  const base = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS);
+  const quoted = base.replace(
+    "needs.changes.outputs.frontend == 'true'",
+    "github.head_ref == 'needs.changes.outputs.missing' || github.head_ref == 'needs.changes.outputs' || needs.changes.outputs.frontend == 'true'",
+  );
+  checkWorkflow(quoted, 0);
+  assert.equal(ciJobSkipReason(quoted, 'gated', ['src/covered/thing.ts']), null);
+  checkWorkflow(base.replace("needs.changes.outputs.frontend == 'true'", "needs.changes.outputs.missing == 'true'"), 1);
+});
+
+test('#13321 disabled self-coverage job names the condition blocker rather than filter widening', () => {
+  const disabled = WORKFLOW(DEFAULT_FILTERS, '      - run: node scripts/check-ci-path-coverage.mjs')
+    .replace("if: needs.changes.outputs.frontend == 'true'", 'if: false');
+  withTree({ workflow: disabled }, root => {
+    const { status, out } = run(root);
+    assert.equal(status, 1, out);
+    assert.match(out, /is this check.s own config[\s\S]*blocked by gated’s condition[\s\S]*Enable that job/);
+    assert.doesNotMatch(out, /Add .* to a filter/);
+  });
+});
+
+test('#13321 mixed PR credits backup job own filter and ignores non-main branch backups', () => {
+  const primary = WORKFLOW(
+    DEFAULT_FILTERS + "\n            docs:\n              - 'docs/**'",
+    '      - run: node scripts/gate.mjs',
+  ).replace('outputs: {', `outputs: {docs: '\${{ steps.filter.outputs.docs }}', `)
+    .replace("frontend == 'true'", "frontend == 'true' && needs.changes.outputs.docs != 'true'") +
+    `\n  audit:\n    needs: changes\n    if: needs.changes.outputs.frontend == 'true'\n    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/check-ci-path-coverage.mjs\n`;
+  const filterBackup = (glob) => `on:
+  pull_request:
+jobs:
+  changes:
+    outputs: {docs: '\${{ steps.filter.outputs.docs }}'}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            docs:
+              - '${glob}'
+  backup:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: node scripts/gate.mjs
+`;
+  const branchBackup = `on:
+  pull_request:
+    branches: [release]
+    paths:
+      - 'docs/**'
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: node scripts/gate.mjs
+`;
+  withTree({ workflow: primary }, root => {
+    writeFileSync(join(root, '.github/workflows/backup.yml'), filterBackup('docs/**'));
+    assert.equal(run(root).status, 0);
+    writeFileSync(join(root, '.github/workflows/backup.yml'), filterBackup('docs/sub/**'));
+    assert.equal(run(root).status, 1);
+    writeFileSync(join(root, '.github/workflows/backup.yml'), branchBackup);
+    assert.equal(run(root).status, 1);
+  });
 });

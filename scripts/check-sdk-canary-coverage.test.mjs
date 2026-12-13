@@ -968,3 +968,38 @@ test('#13321 missing prerequisite error names the dependent job and remedy', () 
     assert.match(transRes.out, /build's needs references missing job ghost\. Correct build's needs entry or restore job ghost/);
   });
 });
+
+test('#13321 attached globstar in lane filter cannot cross / while workflow trigger keeps .*', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    check(root, WORKFLOW(['pack**cli/**']), 1);
+    check(root, WORKFLOW(['pack*/cli/**']), 0);
+    check(root, WORKFLOW(['packages/**'], 'sdk_canary', "    paths:\n      - 'pack**cli/**'"), 0);
+  });
+});
+
+test('#13321 sdk-canary accepts expression-wrapped flat && guards and rejects wrapped invalid ones', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    const swap = (expr) => base.replace(
+      "    if: github.event_name == 'pull_request' && needs.changes.outputs.sdk_canary == 'true'",
+      `    if: \${{ ${expr} }}`,
+    );
+    check(root, swap("github.event_name == 'pull_request' && needs.changes.outputs.sdk_canary == 'true'"), 0);
+    check(root, swap("github.event_name == 'push' && needs.changes.outputs.sdk_canary == 'true'"), 1);
+    check(root, swap("needs.changes.outputs.sdk_canary == 'true' || true"), 1);
+  });
+});
+
+test('#13321 non-main pull_request branches filters fail closed as unreachable on main PRs', () => {
+  withTree((root) => {
+    writePkg(root, 'cli');
+    const releaseOnly = WORKFLOW(['packages/**']).replace('branches: [main]', 'branches: [release]');
+    const ignoreMain = WORKFLOW(['packages/**']).replace('branches: [main]', 'branches-ignore: [main]');
+    for (const wf of [releaseOnly, ignoreMain]) {
+      const res = check(root, wf, 1);
+      assert.match(res.out, /no pull_request trigger/);
+    }
+  });
+});

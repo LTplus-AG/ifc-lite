@@ -2,7 +2,89 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// Reads a workflow's `on.pull_request` paths / paths-ignore trigger.
+// Reads a workflow's `on.pull_request` branch and path triggers.
+
+function parseFlowList(tail, field, raw) {
+  const m = tail.match(/^\[(.*)\]\s*(?:#.*)?$/);
+  if (!m) {
+    throw new Error(
+      `parseWorkflowPrPaths: on.pull_request.${field} has unsupported inline value (${JSON.stringify(raw.trim())}).`,
+    );
+  }
+  const inner = m[1].trim();
+  if (inner === '') return [];
+  const items = [];
+  for (let i = 0; i < inner.length; ) {
+    while (i < inner.length && /[\s,]/.test(inner[i])) i += 1;
+    if (i >= inner.length) break;
+    const q = inner[i];
+    if (q === "'" || q === '"') {
+      i += 1;
+      let val = '';
+      while (i < inner.length && inner[i] !== q) {
+        if (q === "'" && inner[i] === "'" && inner[i + 1] === "'") { val += "'"; i += 2; continue; }
+        if (q === '"' && inner[i] === '\\' && i + 1 < inner.length) { val += inner[i + 1]; i += 2; continue; }
+        val += inner[i];
+        i += 1;
+      }
+      if (inner[i] !== q) throw new Error(`parseWorkflowPrPaths: unterminated string in on.pull_request.${field}: ${JSON.stringify(raw.trim())}`);
+      i += 1;
+      while (i < inner.length && inner[i] === ' ') i += 1;
+      if (i < inner.length && inner[i] !== ',') {
+        throw new Error(`parseWorkflowPrPaths: expected ',' in on.pull_request.${field}: ${JSON.stringify(raw.trim())}`);
+      }
+      if (!val) throw new Error(`parseWorkflowPrPaths: empty pattern in on.pull_request.${field}`);
+      items.push(val);
+    } else {
+      const start = i;
+      while (i < inner.length && inner[i] !== ',') i += 1;
+      const val = inner.slice(start, i).trim();
+      if (!val || /[\s'"[\]{}]/.test(val)) {
+        throw new Error(`parseWorkflowPrPaths: invalid branch entry ${JSON.stringify(val)} in on.pull_request.${field}`);
+      }
+      items.push(val);
+    }
+  }
+  return items;
+}
+
+function branchPatternMatchesMain(pattern) {
+  if (!pattern) throw new Error('parseWorkflowPrPaths: empty branch pattern');
+  if (/[[\]{}()@!|]/.test(pattern)) {
+    throw new Error(`parseWorkflowPrPaths: unsupported branch glob syntax in ${JSON.stringify(pattern)}`);
+  }
+  let out = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i];
+    if (c === '*') {
+      if (pattern[i + 1] === '*') {
+        if ((out === '' || out.endsWith('/')) && pattern[i + 2] === '/') { out += '(?:.*/)?'; i += 1; }
+        else out += '.*';
+        i += 1;
+      } else out += '[^/]*';
+    } else if (c === '?' || c === '+') {
+      if (!i || /[/*?+\\]/.test(pattern[i - 1])) {
+        throw new Error(`parseWorkflowPrPaths: unsupported branch quantifier in ${JSON.stringify(pattern)}`);
+      }
+      out += c;
+    } else {
+      out += c.replace(/[.^$\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${out}$`).test('main');
+}
+
+function branchListMatchesMain(patterns) {
+  let matched = false;
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!')) {
+      if (branchPatternMatchesMain(pattern.slice(1))) matched = false;
+    } else if (branchPatternMatchesMain(pattern)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
 
 /**
  * `on.pull_request.paths` for a workflow, or `null` when it has none (= all
@@ -31,11 +113,13 @@ export function parseWorkflowPrPaths(text) {
   let list = null;
   let paths = null;
   let pathsIgnore = null;
+  let branches = null;
+  let branchesIgnore = null;
   for (let i = onAt + 1; i < lines.length; i += 1) {
     const raw = lines[i];
     if (/^\S/.test(raw)) break;
     if (/^\s*#/.test(raw)) continue;
-    if (/^ {2}pull_request:\s*$/.test(raw)) {
+    if (/^ {2}pull_request:\s*(?:#.*)?$/.test(raw)) {
       inPr = true;
       continue;
     }
@@ -45,6 +129,15 @@ export function parseWorkflowPrPaths(text) {
       continue;
     }
     if (!inPr) continue;
+    const branchKey = raw.match(/^ {4}(branches(?:-ignore)?):(.*)$/);
+    if (branchKey) {
+      const tail = branchKey[2].trim();
+      const target = tail !== '' && !tail.startsWith('#') ? parseFlowList(tail, branchKey[1], raw) : [];
+      list = tail !== '' && !tail.startsWith('#') ? null : target;
+      if (branchKey[1] === 'branches-ignore') branchesIgnore = target;
+      else branches = target;
+      continue;
+    }
     const pathsKey = raw.match(/^ {4}(paths(?:-ignore)?):(.*)$/);
     if (pathsKey) {
       const tail = pathsKey[2].trim();
@@ -68,10 +161,14 @@ export function parseWorkflowPrPaths(text) {
     if (list) {
       const trimmed = raw.trim();
       if (trimmed === '') continue;
-      const entry = trimmed.match(/^-\s*'([^']+)'$/) || trimmed.match(/^-\s*"([^"]+)"$/);
+      const isBranchList = list === branches || list === branchesIgnore;
+      const entry = trimmed.match(/^-\s*'([^']+)'(?:\s+#.*)?$/)
+        || trimmed.match(/^-\s*"([^"]+)"(?:\s+#.*)?$/)
+        || (isBranchList && trimmed.match(/^-\s*([^\s#'"][^\s#]*)(?:\s+#.*)?$/));
       if (!entry) {
+        const field = list === branchesIgnore ? 'branches-ignore' : list === branches ? 'branches' : list === pathsIgnore ? 'paths-ignore' : 'paths';
         throw new Error(
-          `parseWorkflowPrPaths: unparseable entry in on.pull_request.paths: ` +
+          `parseWorkflowPrPaths: unparseable entry in on.pull_request.${field}: ` +
             `${JSON.stringify(trimmed)}. Dropping it silently would shorten the trigger list ` +
             'and turn a covered gate input into a reported violation.',
         );
@@ -87,7 +184,10 @@ export function parseWorkflowPrPaths(text) {
       list.push(entry[1]);
     }
   }
-  return { triggersOnPr: inPrSeen(lines, onAt), paths, pathsIgnore };
+  const triggersOnPr = inPrSeen(lines, onAt)
+    && (!branches || branchListMatchesMain(branches))
+    && (!branchesIgnore || !branchListMatchesMain(branchesIgnore));
+  return { triggersOnPr, paths, pathsIgnore };
 }
 
 function inPrSeen(lines, onAt) {
@@ -123,6 +223,10 @@ export function splitOperator(text, operator) {
   return [...parts, text.slice(start)];
 }
 
+export function unwrap(expression) {
+  return expression.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
+}
+
 // Strip a pair only if it encloses the entire expression.
 export function ungroup(raw) {
   let text = raw.trim();
@@ -138,8 +242,18 @@ export function ungroup(raw) {
   return text;
 }
 
+export function stripActionsStrings(text) {
+  return text.replace(/'(?:''|[^'])*'/g, (s) => `'${' '.repeat(Math.max(0, s.length - 2))}'`);
+}
+
+export function replaceOutsideStrings(text, pattern, replacer) {
+  const single = new RegExp(pattern.source, pattern.flags.replace('g', ''));
+  const re = new RegExp(`'(?:''|[^'])*'|(${pattern.source})`, pattern.flags);
+  return text.replace(re, (match, hit) => (hit === undefined ? match : hit.replace(single, replacer)));
+}
+
 export const hasStatusCheck = (condition) => Boolean(
-  condition && /\b(?:always|success|failure|cancelled)\s*\(\s*\)/i.test(condition.replace(/'(?:''|[^'])*'/g, '')),
+  condition && /\b(?:always|success|failure|cancelled)\s*\(\s*\)/i.test(stripActionsStrings(condition)),
 );
 
 export function satisfiable(evalGuard, alwaysSkipped, varDeps, varFilters) {
@@ -170,22 +284,22 @@ export const impliesWorkflow = (source, target, workflowPathRegExp) => source.ev
 export function buildMixedVariants(exclusionEntries, allFilters, prTriggers, workflowPathRegExp) {
   const groups = new Map();
   const excludedSet = new Set(exclusionEntries.map(({ workflow, name }) => `${workflow}\0${name}`));
-  for (const { workflow, globs } of exclusionEntries) {
-    const wfFilters = allFilters.get(workflow);
-    const implied = [...wfFilters.keys()]
-      .filter((key) => implies(globs, wfFilters.get(key)))
-      .map((key) => `${workflow}\0${key}`);
+  for (const { globs } of exclusionEntries) {
+    const implied = [...allFilters.entries()].flatMap(([wf, wfFilters]) =>
+      [...wfFilters.keys()]
+        .filter((key) => implies(globs, wfFilters.get(key)))
+        .map((key) => `${wf}\0${key}`));
     const started = prTriggers.map((paths, i) => (impliesWorkflow(globs, paths, workflowPathRegExp) ? i : -1)).filter((i) => i >= 0);
     groups.set(JSON.stringify([implied, started]), { implied, started });
   }
   if (groups.size > 8) {
     const names = [...groups.values()].map((group) =>
-      group.implied.filter((key) => excludedSet.has(key)).map((key) => key.slice(key.indexOf('\0') + 1)).join('+'));
+      [...new Set(group.implied.filter((key) => excludedSet.has(key)).map((key) => key.slice(key.indexOf('\0') + 1)))].join('+'));
     throw new Error(`Too many negative path filters to prove mixed PR coverage (${names.join(', ')}). Consolidate negative filters or use positive triggers.`);
   }
   const variants = [{ extra: new Set(), started: new Set(), excluded: new Set() }];
   for (const { implied, started } of groups.values()) {
-    const excludedNames = implied.filter((key) => excludedSet.has(key)).map((key) => key.slice(key.indexOf('\0') + 1));
+    const excludedNames = [...new Set(implied.filter((key) => excludedSet.has(key)).map((key) => key.slice(key.indexOf('\0') + 1)))];
     variants.push(...variants.map((v) => ({
       extra: new Set([...v.extra, ...implied]),
       started: new Set([...v.started, ...started]),
@@ -208,5 +322,5 @@ export function blockedMessage(file, gate, sites, { site, id, names, excluded })
   if (id !== jobId) {
     return `${base}, but ${site} is blocked by prerequisite ${id}’s filter (${names.join(', ')}). Widen that filter, enable the prerequisite, or route ${file} to a reachable invocation.`;
   }
-  return `${base}, and no glob in that job’s filters matches this file.`;
+  return `${base}, and no glob in that job’s filters matches this file. Add ${file} to ${names.join(', ')} or route it to a reachable invocation.`;
 }

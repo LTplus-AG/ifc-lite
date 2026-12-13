@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { directFilterExport, jobCondition, negatedReference, prOutput, pruneConstantAlternatives } from './workflow-job-condition.mjs';
+import { directFilterExport, jobCondition, negatedReference, prOutput, pruneConstantAlternatives, runsOnPR } from './workflow-job-condition.mjs';
+import { implies, replaceOutsideStrings, stripActionsStrings } from './workflow-pr-paths.mjs';
 
 // Lane globs use picomatch semantics. A subtree also covers its directory.
 const regexCache = new Map();
@@ -39,7 +40,7 @@ function compileGlob(glob, workflow = false) {
         // `**/` is zero or more directories, as GitHub's `paths:` reads them.
         if ((out === '' || out.endsWith('/')) && glob[i + 2] === '/') { out += '(?:.*/)?'; i += 1; }
         else if (out.endsWith('/') && i + 2 === glob.length) out = `${out.slice(0, -1)}(?:/.*)?`;
-        else out += '.*';
+        else out += workflow || (out === '' && i + 2 === glob.length) ? '.*' : '[^/]*';
         i += 1;
       } else {
         out += '[^/]*';
@@ -63,7 +64,7 @@ function compileGlob(glob, workflow = false) {
 }
 
 /** True when every glob in `source` is matched by `target` (identical or literal subtree). */
-export { implies } from './workflow-pr-paths.mjs';
+export { implies };
 
 /** True when `path` (repo-relative, POSIX) is matched by any glob in `globs`. */
 export function matchesAny(path, globs, compile = globToRegExp) {
@@ -161,26 +162,26 @@ export class PathConditionError extends Error {}
 
 export function checkedCondition(condition, id, filters, jobs, simplify = true) {
   // Literal access to unrelated jobs is equivalent to a dotted dependency.
-  let cond = condition.replace(
-    /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
-    (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
-  ).replace(/\bneeds\s*\.\s*([\w-]+)\s*\[\s*'result'\s*\]/gi, 'needs.$1.result')
-    .replace(OUTPUT_REFERENCE, 'needs.changes.outputs.$1');
+  let cond = replaceOutsideStrings(
+    replaceOutsideStrings(condition, /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi, (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`),
+    /\bneeds\s*\.\s*([\w-]+)\s*\[\s*'result'\s*\]/gi, 'needs.$1.result',
+  );
+  cond = replaceOutsideStrings(cond, OUTPUT_REFERENCE, 'needs.changes.outputs.$1');
+  const unquoted = stripActionsStrings(cond);
   // Bracket access can hide a filter from the dotted-name scan below.
   const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
-  if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
+  if (bracketAccess.test(unquoted) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(unquoted)) {
     throw new PathConditionError(`${id}'s if: must use dotted access to changes outputs; got: ${cond}`);
   }
   if (jobs) {
     const outputs = jobs.changes?.outputs ?? {};
     const needs = [jobs[id]?.needs ?? []].flat();
-    for (const [, dependency] of cond.matchAll(/'(?:''|[^'])*'|\bneeds\s*\.\s*([\w-]+)/gi)) {
-      if (!dependency) continue; // A quoted branch name can contain 'needs.build'.
+    for (const [, dependency] of unquoted.matchAll(/\bneeds\s*\.\s*([\w-]+)/gi)) {
       if (!needs.includes(dependency) || !Object.hasOwn(jobs, dependency)) {
         throw new PathConditionError(`${id} requires a direct dependency on ${dependency} and a matching job`);
       }
     }
-    for (const reference of cond.matchAll(OUTPUT_REFERENCE)) {
+    for (const reference of unquoted.matchAll(OUTPUT_REFERENCE)) {
       const name = reference[1];
       if (isPathFilterOutput(name, filters) && !filters.has(name)) {
         throw new PathConditionError(`${id} reads unknown filter ${name}, which changes does not define`);
@@ -198,15 +199,16 @@ export function checkedCondition(condition, id, filters, jobs, simplify = true) 
         throw new PathConditionError(`${id} reads ${name} wired to ${source ?? 'an unknown producer'}. Export the matching filter directly without transforming it.`);
       }
     }
-    if (simplify) cond = pruneConstantAlternatives(cond, outputs);
-    for (const reference of cond.matchAll(OUTPUT_REFERENCE)) {
+    const runs = runsOnPR(jobs.changes);
+    if (simplify) cond = pruneConstantAlternatives(cond, outputs, jobs.changes);
+    for (const reference of stripActionsStrings(cond).matchAll(OUTPUT_REFERENCE)) {
       const name = reference[1];
       const value = prOutput(outputs[name]);
       if (value === undefined) continue;
       const suffix = cond.slice(reference.index + reference[0].length);
       const comparison = suffix.match(/^\s*(==|!=)\s*'([^']*)'/);
       if (!comparison && value === '') throw new PathConditionError(`${id} cannot run with empty bare output ${name}`);
-      if (comparison) {
+      if (comparison && (runs || ('' === comparison[2].toLowerCase()) !== (comparison[1] === '=='))) {
         const equal = value.toLowerCase() === comparison[2].toLowerCase();
         if (equal !== (comparison[1] === '==')) {
           throw new PathConditionError(`${id} cannot satisfy ${comparison[0].trim()} for constant output ${name}. Export the live value or change the condition.`);
@@ -218,7 +220,7 @@ export function checkedCondition(condition, id, filters, jobs, simplify = true) 
 }
 
 export function referencedFilters(condition, filters) {
-  const names = [...condition.matchAll(OUTPUT_REFERENCE)].map(m => m[1]);
+  const names = [...stripActionsStrings(condition).matchAll(OUTPUT_REFERENCE)].map(m => m[1]);
   return names.filter(name => isPathFilterOutput(name, filters));
 }
 
@@ -236,7 +238,7 @@ export function gatingFilters(jobText, jobId, filters, jobs, onCondition) {
   let gated = false;
   // Classify each occurrence, even repeated mentions of the same name.
   // Otherwise a partially parsed OR can silently drop an entire set of paths.
-  for (const reference of expr.matchAll(OUTPUT_REFERENCE)) {
+  for (const reference of stripActionsStrings(expr).matchAll(OUTPUT_REFERENCE)) {
     const name = reference[1];
     if (!isPathFilterOutput(name, filters)) continue;
     if (filters && !filters.has(name)) throw new PathConditionError(`job ${jobId} gates on unknown filter ${name}`);

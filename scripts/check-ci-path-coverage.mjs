@@ -119,7 +119,7 @@ function fail(reason) {
 const abs = (p) => join(ROOT, p);
 const exists = (p) => existsSync(abs(p)), spelledExactly = createSpelledExactly(ROOT); // #7026
 
-// Walk committed files only so untracked outputs (node_modules, dist, fetched fixtures) never move the verdict.
+// Walk non-ignored working-tree files so ignored outputs (node_modules, dist, fetched fixtures) never move the verdict.
 const IGNORED = exists('.gitignore')
   ? gitignoreToGlobs(readFileSync(abs('.gitignore'), 'utf8'))
   : [];
@@ -465,15 +465,10 @@ function assertSelfCoverage() {
     fail(`${SELF} is not run by any workflow job -- this check cannot check itself.`);
     return;
   }
-  if (info.reaches === null) return;
+  if (!info.blocker) return;
   for (const own of [SELF, ALLOWLIST, 'scripts/lib/changes-filters.mjs', 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs', 'scripts/lib/workflow-pr-paths.mjs']) {
-    if (!info.reaches(own)) {
-      fail(
-        `${own} is this check’s own config and cannot trigger it -- the exact defect ` +
-          'this check detects. Add it to a filter that reaches ' +
-          `${info.sites.join(', ')}.`,
-      );
-    }
+    const blocked = info.blocker(own);
+    if (blocked) fail(`${own} is this check’s own config — ${blockedMessage(own, SELF, info.sites, blocked)}`);
   }
 }
 assertSelfCoverage();

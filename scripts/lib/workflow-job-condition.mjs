@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { hasStatusCheck, satisfiable, splitOperator, ungroup } from './workflow-pr-paths.mjs';
-export { splitOperator, ungroup };
+import { hasStatusCheck, satisfiable, splitOperator, stripActionsStrings, ungroup, unwrap } from './workflow-pr-paths.mjs';
+export { splitOperator, ungroup, unwrap };
 
 // Read the entire job guard, including folded, continued and quoted scalars.
 // Only an absent guard returns null. Partial guards can falsely grant coverage.
@@ -95,6 +95,7 @@ export function jobDeclarations(jobs, jobId) {
       const guard = jobCondition(('        ' + block).replace(/^    /gm, ''), id);
       (declarations.changes.steps ??= []).push({ id, run, uses, if: guard ?? undefined });
     }
+    declarations.changes.if = jobCondition(changes.text, 'changes') ?? undefined;
     declarations.changes.outputs = Object.fromEntries(jobField(changes.text, 'outputs').map(field => {
       const key = field.match(/^([\w-]+):\s+\S/);
       if (!key) throw new Error(`Unsupported changes output: ${field}`);
@@ -191,21 +192,36 @@ export function prOutput(raw) {
   if (groups.some(group => group.includes(undefined))) return undefined;
   return String(groups.some(group => group.every(Boolean)));
 }
-function armValue(arm, outputs) {
+export function runsOnPR(job) {
+  if ([job?.needs ?? []].flat().length > 0) return false;
+  if (job?.if === undefined) return true;
+  const check = raw => {
+    const text = ungroup(raw);
+    const or = splitOperator(text, '||');
+    if (or.length > 1) return or.some(check);
+    const and = splitOperator(text, '&&');
+    return and.length > 1 ? and.every(check) : booleanOnPR(text) === true || /^always\s*\(\s*\)$/i.test(text);
+  };
+  return check(unwrap(String(job.if)));
+}
+
+function armValue(arm, outputs, runs = true) {
   const event = arm.match(/^github\.event_name\s*(==|!=)\s*'([^']*)'$/i);
   if (event) return prEvent(event[1], event[2]);
   const output = arm.match(/^needs\.changes\.outputs\.([\w-]+)(?:\s*(==|!=)\s*'([^']*)')?$/);
   if (!output) return undefined;
   const value = prOutput(outputs[output[1]]);
   if (value === undefined) return undefined;
-  if (!output[2]) return value !== '';
-  return (value === output[3].toLowerCase()) === (output[2] === '==');
+  const eq = v => !output[2] ? v !== '' : (v === output[3].toLowerCase()) === (output[2] === '==');
+  const result = eq(value);
+  return runs || eq('') === result ? result : undefined;
 }
 
 // OR binds less tightly than AND. Fold complete alternatives only, keeping
 // an impossible expression intact so the caller can name the failing guard.
-export function pruneConstantAlternatives(condition, outputs) {
+export function pruneConstantAlternatives(condition, outputs, changesJob) {
   if (!condition.includes('||')) return condition;
+  const runs = runsOnPR(changesJob);
   function simplify(raw) {
     const text = ungroup(raw);
     const arms = splitOperator(text, '||');
@@ -221,7 +237,7 @@ export function pruneConstantAlternatives(condition, outputs) {
       if (values.includes(false)) return false;
       return values.filter(v => v !== true).join(' && ') || true;
     }
-    return armValue(text, outputs) ?? text;
+    return armValue(text, outputs, runs) ?? text;
   }
   const result = simplify(unwrap(condition));
   return result === false ? condition : String(result);
@@ -314,9 +330,6 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps, o
   }
   return compile(unwrap(expression));
 }
-function unwrap(expression) {
-  return expression.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
-}
 
 // Each prerequisite inherits the opt-in context of the job running the gate.
 export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusions) {
@@ -349,7 +362,7 @@ export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusio
         : (match, skipped) => !skipped?.size && test(match, skipped);
     const alwaysSkipped = new Set(dependencies.filter(d => !d.canRun).map(d => d.dependency));
     const varDeps = dependencies.filter(d => d.canRun).map(d => d.dependency);
-    const varFilters = [...new Set([...expr.matchAll(/\bneeds\.changes\.outputs\.([\w-]+)/gi)].map(m => m[1]).filter(n => filters.has(n)))];
+    const varFilters = [...new Set([...stripActionsStrings(expr).matchAll(/\bneeds\.changes\.outputs\.([\w-]+)/gi)].map(m => m[1]).filter(n => filters.has(n)))];
     const canRun = !explicit && alwaysSkipped.size ? false : satisfiable(evalGuard, alwaysSkipped, varDeps, varFilters);
     const blocker = !dependencies.length && !test ? null : (match, audit = Boolean(exclusions)) => {
       let reason;

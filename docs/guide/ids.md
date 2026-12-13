@@ -44,8 +44,9 @@ IDS Studio also opens two formats that are not IDS:
   nothing), a row with a property set is a property, else one with a system a
   classification, else an attribute. A placeholder (`-`, `?`, `n/a`,
   `TBD`) counts as blank, except that in the `Property`, `Specification`,
-  description and instructions cells only a no-value mark does (`-`, `.`,
-  `n/a`, `TBD`, ...), so a name like `NA` or `?` is kept. Cardinality
+  description and instructions cells only a no-value mark (`-`, `.`, `n/a`,
+  `TBD`, ...) or bare punctuation does, so a name like `NA` is kept; a
+  `Value` cell reads each value's no-value marks, keeping `?` or `NA`. Cardinality
   reads words, check marks and multiplicities (`0..1`, `1..*`). A `DataType` must name an IFC type
   the schema knows (`Label`, `Length`, `IfcPositiveLengthMeasure`); any other
   is noted and ignored. A `URI` must be an `http`, `https`, `ftp` or `urn`
@@ -55,8 +56,8 @@ IDS Studio also opens two formats that are not IDS:
   data type, URI and instructions; a blank cardinality never reads as
   prohibited), and their values decide its constraint (one value, a range, a list
   or a pattern), read under the data type. Numbers listed several to a
-  cell are taken as that list, never a range; prohibited values are taken as
-  that list, never a range or pattern. List several values in one cell
+  cell are taken as that list, never a range; prohibited values, or values
+  every row lists several to a cell, are that list, never a range or pattern. List several values in one cell
   with `;` or a line break; a comma stays part of the value, since numbers
   may use a decimal comma. A title or legend above the header row is skipped.
   An `.xlsx` that unpacks to more than 32 MB, holds more than 1,000 parts,

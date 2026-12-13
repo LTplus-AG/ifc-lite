@@ -14,8 +14,9 @@
  * - more texts sharing one shape of letter and digit runs (`EI30`, `EI120`, …): a pattern;
  * - otherwise none, with a note.
  *
- * Numbers a cell lists one by one (`listed`) are an enumeration, never a range that admits others; prohibited
- * values (`exact`) are an enumeration of just those, however many, never a range or pattern that bans others.
+ * Numbers a cell lists one by one (`listed`) are an enumeration, never a range that admits others. Exact values
+ * (`exact`: prohibited, or every cell lists several) are an enumeration of just those, however many, never a
+ * range or pattern.
  */
 
 import { isValidLexicalForXsType } from '@ifc-lite/ids';
@@ -83,7 +84,7 @@ function shapeRegex(s: string): string {
  * `base`: the data type's XSD base; unknown when absent. Under a base every literal must read as the
  * IDS audit reads it (`1.5` is no xs:integer); a numeric base also reads a decimal comma (`0,25`).
  * Under `xs:string` (names and codes) numbers are never a range. `listed`: a cell listed the values one by one,
- * so numbers are those values, not the ends of a range. `exact`: no value but these may be meant (prohibited).
+ * so numbers are those values, not the ends of a range. `exact`: no value but these is meant.
  */
 export function inferValue(values: readonly string[], base?: string, listed = false, exact = false): InferredValue {
   const numeric = base !== undefined && NUMERIC_BASES.has(base);

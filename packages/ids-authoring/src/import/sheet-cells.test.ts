@@ -169,8 +169,11 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
         ['IfcPipeSegment', '?', 'Acme_Pipe.Size', '', '200', '1..unbounded'],
         // No entity is `?`: the row is left out.
         ['?', '', 'Acme_X.Y', '', '1', ''],
+        // A bare `?` names nothing: the specification alone.
+        ['IfcDoor', '', '?', '', '', ''],
       ],
     });
+    expect(out.state.doc.ids.specifications.map((s) => s.requirements.length)).toEqual([3, 0, 2, 0]);
     expect(out.notes).toContainEqual({ ref: 'row 9', message: 'no entity; row left out' });
     expect(out.state.doc.ids.specifications[2].applicability.facets[0]).not.toHaveProperty('predefinedType');
     expect(out.state.doc.ids.specifications[2].requirements[1]).toMatchObject({ optionality: 'required', facet: { baseName: { value: 'Size' } } });
@@ -192,6 +195,10 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     expect(requirements(out)[0].facet).toMatchObject({ value: { type: 'pattern', pattern: '[A-Za-z]+[0-9]+' } });
     const numbers = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows: [['IfcWall', 'Acme_X.N', 'IfcInteger', '30;60'], ['IfcWall', 'Acme_X.N', 'IfcInteger', '90']] });
     expect(requirements(numbers)[0].facet).toMatchObject({ value: { type: 'enumeration', values: ['30', '60', '90'] } });
+    // Every row a list: the texts are exact, however many, as a bare NA name is kept.
+    const codes = Array.from({ length: 12 }, (_, i) => `R${String(i + 1).padStart(2, '0')}`);
+    const listed = imported({ headers: ['Entity', 'PropertySet', 'Property', 'Value'], rows: [['IfcWall', 'Acme_X', 'NA', codes.join(';')]] });
+    expect(requirements(listed)[0].facet).toMatchObject({ baseName: { value: 'NA' }, value: { type: 'enumeration', values: codes } });
   });
 
   it('reads a blank sheet name or file stem as none', () => {

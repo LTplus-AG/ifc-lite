@@ -646,10 +646,22 @@ _TOKEN = re.compile(
     re.S)
 _stripped = {}
 
+_LINE_EXPORT = re.compile(r'(?m)^(\s*)export\b')
+
+def _keep_or_blank(m):
+    """Strings and templates are kept; comments become their newlines. The keyword `export` at the start of a line inside a
+    template literal is masked, so template text (generated code) is not read as an export list that hides a real use."""
+    g = m.group(1)
+    if g is None:
+        return "\n" * m.group(0).count("\n")
+    if g.startswith('`') and '\n' in g:
+        return _LINE_EXPORT.sub(r'\1xport', g)
+    return g
+
 def strip_comments(text):
     r = _stripped.get(id(text))
     if r is None:
-        r = _TOKEN.sub(lambda m: m.group(1) if m.group(1) is not None else "\n" * m.group(0).count("\n"), text)
+        r = _TOKEN.sub(_keep_or_blank, text)
         _stripped[id(text)] = r
     return r
 

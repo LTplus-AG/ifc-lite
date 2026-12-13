@@ -20,7 +20,7 @@ export interface PieceCandidates {
 }
 
 /** Work units one `step` of a `CandidateBuild` processes: the most a slice can overshoot its budget by. */
-export const CANDIDATE_CHUNK = 256;
+const CANDIDATE_CHUNK = 256;
 
 /**
  * Resumable build of one piece's candidates: `step` handles edge headers, junctions and corner-buffer writes in bounded batches and reports whether the piece is finished, so an idle slice can stop

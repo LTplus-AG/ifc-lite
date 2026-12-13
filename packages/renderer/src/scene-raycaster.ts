@@ -126,7 +126,7 @@ export function rayIntersectsBox(
  * to the entry point (clamped to 0 if the ray originates inside the box).
  * Handles zero ray direction components (axis-aligned rays) safely.
  */
-export function rayBoxDistance(
+function rayBoxDistance(
   rayOrigin: Vec3,
   rayDirInv: Vec3,
   rayDirSign: [number, number, number],

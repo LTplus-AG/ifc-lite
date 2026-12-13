@@ -22,8 +22,8 @@ import type {
   SweptDiskInput,
 } from './types.js';
 
-export const IFGP_MAGIC = 0x5047_4649; // "IFGP" little-endian
-export const IFGP_VERSION = 1;
+const IFGP_MAGIC = 0x5047_4649; // "IFGP" little-endian
+const IFGP_VERSION = 1;
 
 const KIND_PARAMETRIC_EXTRUSION = 0;
 const KIND_ARBITRARY_EXTRUSION = 1;

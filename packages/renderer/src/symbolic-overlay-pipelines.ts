@@ -25,7 +25,6 @@ import type { WorldPoint } from './relative-to-eye.js';
 import type { InstanceRun } from './instanced-rte.js';
 import { packTextRteDeltas, TEXT_RTE_DELTA_FLOATS, TEXT_RTE_DELTA_STRIDE_BYTES } from './symbolic-text-rte.js';
 import { parseBoxAlignment } from './symbolic-overlay-geometry.js';
-export { parseBoxAlignment } from './symbolic-overlay-geometry.js';
 // The fill half lives in its own module (#8767); this path keeps exporting it.
 export { SymbolicFillPipeline, type SymbolicFillInput } from './symbolic-fill-pipeline.js';
 

@@ -9,7 +9,7 @@ import type { Mat4 } from './types.js';
 export const TEMPORAL_JITTER_SEQUENCE = [[-0.25, -0.125], [0.25, 0.125], [-0.375, 0.375], [0.375, -0.375],
   [-0.125, -0.25], [0.125, 0.25], [-0.375, -0.375], [0.375, 0.375]] as const;
 
-export const TEMPORAL_SAMPLE_COUNT = TEMPORAL_JITTER_SEQUENCE.length;
+const TEMPORAL_SAMPLE_COUNT = TEMPORAL_JITTER_SEQUENCE.length;
 
 export interface TemporalRasterFrame {
   readonly width: number;

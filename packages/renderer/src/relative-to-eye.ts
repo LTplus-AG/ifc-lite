@@ -116,7 +116,7 @@ export function tryPackRteDrawableDelta(
  * Throws when the drawable is outside the camera-relative envelope; callers
  * that may legitimately see such drawables use `tryPackRteDrawableDelta`.
  */
-export function packRteDrawableDelta(
+function packRteDrawableDelta(
   origin: WorldPoint,
   cameraWorld: WorldPoint,
   out: Float32Array,

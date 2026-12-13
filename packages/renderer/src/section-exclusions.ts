@@ -31,7 +31,7 @@ export function sectionExclusions(device: GPUDevice): SectionExclusions {
   if (!table) { table = new SectionExclusions(device); tables.set(device, table); }
   return table;
 }
-export const SECTION_EXCLUSIONS_GROUP = 3;
+const SECTION_EXCLUSIONS_GROUP = 3;
 const INITIAL_TABLE_BYTES = 64 * 1024;
 
 // WebGPU before gpuweb#4946 (Nov 2024) still requires a bind group at every

@@ -43,19 +43,19 @@ export const AO_RADIUS_RANGE = { min: 0.05, max: 10 } as const;
  * the taps local (and texture-cache friendly) at the cost of a smaller
  * effective radius there.
  */
-export const AO_MAX_RADIUS_FRACTION = 0.15;
+const AO_MAX_RADIUS_FRACTION = 0.15;
 
 /**
  * Cosine bias: a tap must rise at least this far above the tangent plane to
  * occlude. Suppresses self-occlusion from depth quantisation on flat faces.
  */
-export const AO_COSINE_BIAS = 0.1;
+const AO_COSINE_BIAS = 0.1;
 
 /**
  * Relative depth difference at which the bilateral blur and the upsample
  * stop mixing two AO texels (a silhouette or a step, not the same surface).
  */
-export const AO_DEPTH_TOLERANCE = 0.04;
+const AO_DEPTH_TOLERANCE = 0.04;
 
 /**
  * The composite darkens by `min(occlusion * AO_GAIN * intensity,

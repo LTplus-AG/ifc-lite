@@ -15,7 +15,6 @@ import { entityClip } from './section-exclusions.js';
 import { ClippedGeometryViews, cutEntryPoint, planesFor, planesKey } from './snap-clip.js';
 import { pointClipped } from './scene-raycaster.js';
 import type { ScreenCornerSnapOptions } from './snap-screen-corners.js';
-export type { ScreenCornerSnapOptions };
 import { releasedEdgeLock } from './raycast-point-cloud-query.js';
 
 export enum SnapType {

@@ -36,7 +36,7 @@ import { CAMERA_CONSTANTS } from './constants.js';
 /**
  * Get current bounds estimate (simplified - in production would use scene bounds).
  */
-export function estimateBoundsFromPose(state: CameraInternalState): FramingBounds {
+function estimateBoundsFromPose(state: CameraInternalState): FramingBounds {
   // Estimate bounds from camera distance
   const dir = {
     x: state.camera.position.x - state.camera.target.x,

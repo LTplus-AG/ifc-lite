@@ -82,12 +82,12 @@ export function normalize(selection: CompactSelection): Selection {
 }
 
 /** The mesh still has the origin its records were adopted under (records hold world positions and cannot follow a new one). */
-export function unmoved(mesh: MeshData, ref: CompactRef): boolean {
+function unmoved(mesh: MeshData, ref: CompactRef): boolean {
   const now = mesh.origin, then = ref.origin;
   return (now?.[0] ?? 0) === (then?.[0] ?? 0) && (now?.[1] ?? 0) === (then?.[1] ?? 0) && (now?.[2] ?? 0) === (then?.[2] ?? 0);
 }
 
-export function recordedLane(ref: CompactRef): number {
+function recordedLane(ref: CompactRef): number {
   const { records } = ref.payload;
   const at = records.byteOffset + compactRow(ref).vertexStart * COMPACT_RECORD_BYTES + 8;
   return new DataView(records.buffer, at, 4).getUint32(0, true);

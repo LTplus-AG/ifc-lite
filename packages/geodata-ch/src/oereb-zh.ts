@@ -32,7 +32,13 @@ const QUERY_HALF_SIDE = 0.5;
 
 type AreaGeometry = PolygonGeometry | MultiPolygonGeometry;
 
-/** Limits the municipality recorded for the zone, verbatim; absent when not recorded. */
+/**
+ * Limits the municipality recorded for the zone, verbatim; absent when the
+ * field is empty. A 0 is passed through as recorded, but the cadastre also
+ * stores 0 where a zone sets no value (`wohnanteil_min` 0 in Zürich's
+ * Kernzone, `untergeschosse_max` 0 in its W4), so read 0 as "0 or not set"
+ * and check the municipality's building and zoning regulations.
+ */
 export interface ZurichZoneLimits {
   /** `vollgeschosse_max`. */
   maxFullStoreys?: number;
@@ -60,7 +66,7 @@ export interface ZurichZoneLimits {
   maxRidgeHeight?: number;
   /** `fassadenhoehe`, metres. */
   facadeHeight?: number;
-  /** `wohnanteil_min`, in percent. The cadastre also stores 0 where the zone sets none. */
+  /** `wohnanteil_min`, in percent. */
   minResidentialSharePercent?: number;
   /** `wohnanteil_max`, in percent. */
   maxResidentialSharePercent?: number;
@@ -131,7 +137,9 @@ export interface ZurichZoningAtPoint extends Sourced {
   zones: ZurichZone[];
   noiseSensitivity: ZurichNoiseSensitivity[];
   /** The GetFeature URLs that were read. */
-  requests: string[];
+  requestUrls: string[];
+  /** Features the WFS returned without Polygon/MultiPolygon geometry, so they could not be tested against the point; not in the lists. */
+  untestedFeatures: number;
 }
 
 /** A WFS feature as the mappers read it; one without area geometry cannot be tested against the point and is dropped. */
@@ -173,12 +181,15 @@ function zurichWfsUrl(typeName: string, x: number, y: number): string {
 
 async function featuresAt(http: HttpClient, typeName: string, x: number, y: number, signal?: AbortSignal) {
   const url = zurichWfsUrl(typeName, x, y);
-  const body = await http.getJson<{ features?: WfsFeature[] }>(url, { signal });
-  if (!Array.isArray(body.features)) throw new Error(`${typeName}: the WFS answer has no "features" array`);
-  const hits = body.features
-    .map((f) => ({ props: f.properties ?? {}, geometry: areaGeometry(f.geometry) }))
-    .filter((f) => f.geometry !== null && pointInArea(x, y, f.geometry));
-  return { url, hits };
+  const body = await http.getJson<{ features?: Array<WfsFeature | null>; numberMatched?: unknown } | null>(url, { signal });
+  const features = body?.features;
+  if (!Array.isArray(features)) throw new Error(`${typeName}: the WFS answer has no "features" array (${url})`);
+  if (typeof body?.numberMatched === 'number' && body.numberMatched > features.length) {
+    throw new Error(`${typeName}: the WFS matched ${body.numberMatched} features but returned ${features.length} (${url})`);
+  }
+  const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: areaGeometry(f?.geometry) }));
+  const hits = all.filter((f) => f.geometry !== null && pointInArea(x, y, f.geometry));
+  return { url, hits, untested: all.filter((f) => f.geometry === null).length };
 }
 
 function toZone({ props: p, geometry }: Hit): ZurichZone {
@@ -232,7 +243,8 @@ export async function zurichZoningAtPoint(
   return {
     zones: zones.hits.map(toZone),
     noiseSensitivity: noise.hits.map(toNoise),
-    requests: [zones.url, noise.url],
+    requestUrls: [zones.url, noise.url],
+    untestedFeatures: zones.untested + noise.untested,
     crs: LV95,
     attribution: [attributionFor('oerebZh')],
   };

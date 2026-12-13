@@ -67,7 +67,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       expect([u.searchParams.get('VERSION'), u.searchParams.get('OUTPUTFORMAT'), u.searchParams.get('SRSNAME')]).toEqual(['2.0.0', 'geojson', 'EPSG:2056']);
       expect(u.searchParams.get('BBOX')).toBe(`${X - 0.5},${Y - 0.5},${X + 0.5},${Y + 0.5},EPSG:2056`);
     }
-    expect(r.requests).toHaveLength(2);
+    expect(r.requestUrls).toHaveLength(2);
   });
 
   it('drops a feature whose envelope holds the point but whose polygon does not', async () => {
@@ -89,11 +89,29 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     expect(r.zones.map((z) => z.code)).toEqual(['A', 'B']);
   });
 
+  it('counts features it could not test instead of dropping them silently', async () => {
+    const bad = [{ properties: { typ_gde_abkuerzung: 'X' }, geometry: null }, null];
+    const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }));
+    const r = await zoningAt(m.fetch, X, Y);
+    expect(r.zones.map((z) => z.code)).toEqual(['W4']);
+    expect(r.untestedFeatures).toBe(2);
+  });
+
+  it('throws when the WFS returned fewer features than it matched', async () => {
+    const m = mockFetch(wfs({ ...ZONES, numberMatched: 5 }));
+    await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/matched 5 features but returned 1/);
+  });
+
+  it('throws a descriptive error on a null body', async () => {
+    const m = mockFetch(wfs(null));
+    await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/no "features" array/);
+  });
+
   it('is empty where the cadastre has no record (outside the canton)', async () => {
     const empty = { type: 'FeatureCollection', numberMatched: 0, features: [] };
     const m = mockFetch(wfs(empty, empty));
     const r = await zoningAt(m.fetch, 2_600_000, 1_200_000);
-    expect([r.zones, r.noiseSensitivity]).toEqual([[], []]);
+    expect([r.zones, r.noiseSensitivity, r.untestedFeatures]).toEqual([[], [], 0]);
   });
 
   it('throws on an OGC exception report instead of reporting no zone', async () => {

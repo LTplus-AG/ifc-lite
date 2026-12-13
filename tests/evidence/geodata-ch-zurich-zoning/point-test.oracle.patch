@@ -1,11 +1,11 @@
 --- a/packages/geodata-ch/src/oereb-zh.ts
 +++ b/packages/geodata-ch/src/oereb-zh.ts
-@@ -177,7 +177,7 @@
-   if (!Array.isArray(body.features)) throw new Error(`${typeName}: the WFS answer has no "features" array`);
-   const hits = body.features
-     .map((f) => ({ props: f.properties ?? {}, geometry: areaGeometry(f.geometry) }))
--    .filter((f) => f.geometry !== null);
-+    .filter((f) => f.geometry !== null && pointInArea(x, y, f.geometry));
-   return { url, hits };
+@@ -188,7 +188,7 @@
+     throw new Error(`${typeName}: the WFS matched ${body.numberMatched} features but returned ${features.length} (${url})`);
+   }
+   const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: areaGeometry(f?.geometry) }));
+-  const hits = all.filter((f) => f.geometry !== null);
++  const hits = all.filter((f) => f.geometry !== null && pointInArea(x, y, f.geometry));
+   return { url, hits, untested: all.filter((f) => f.geometry === null).length };
  }
  

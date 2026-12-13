@@ -139,8 +139,8 @@ await step('map layer descriptors match the live capabilities', async () => {
 
 await step('Zurich ÖREB WFS zone at a W4 point', async () => {
   const r = await geo.zurichZoningAtPoint(2_681_000, 1_253_000);
-  const z = r.zones[0];
-  expect(z && z.code === 'W4' && z.limits.maxFullStoreys === 4, `unexpected ${JSON.stringify(r.zones.map((x) => [x.code, x.limits]))}`);
+  const z = r.zones.find((x) => x.code === 'W4');
+  expect(z && z.limits.maxFullStoreys === 4, `unexpected ${JSON.stringify(r.zones.map((x) => [x.code, x.limits]))}`);
   expect(r.noiseSensitivity.length > 0, 'no noise sensitivity level');
   return `${z.code} ${z.name} (${z.municipality}), ${JSON.stringify(z.limits)}, ${r.noiseSensitivity[0].level}`;
 });

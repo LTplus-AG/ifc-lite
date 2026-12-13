@@ -166,8 +166,14 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
         ['IfcSlab', 'n/a', '-', '-', '-', '-'],
         // `NA` may be a name: only no-value marks blank a name cell.
         ['IfcPipeSegment', '', 'Acme_Pipe.NA', 'IfcLabel', '100', '0..unbounded'],
+        ['IfcPipeSegment', '?', 'Acme_Pipe.Size', '', '200', '1..unbounded'],
+        // No entity is `?`: the row is left out.
+        ['?', '', 'Acme_X.Y', '', '1', ''],
       ],
     });
+    expect(out.notes).toContainEqual({ ref: 'row 9', message: 'no entity; row left out' });
+    expect(out.state.doc.ids.specifications[2].applicability.facets[0]).not.toHaveProperty('predefinedType');
+    expect(out.state.doc.ids.specifications[2].requirements[1]).toMatchObject({ optionality: 'required', facet: { baseName: { value: 'Size' } } });
     expect(out.state.doc.ids.specifications[2].requirements[0]).toMatchObject({ optionality: 'optional', facet: { baseName: { value: 'NA' } } });
     const [wall, slab] = out.state.doc.ids.specifications;
     expect(wall.applicability.facets[0]).not.toHaveProperty('predefinedType');
@@ -177,13 +183,15 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
       ['required', {}],
     ]);
     expect(slab.requirements).toEqual([]);
-    expect(out.notes.filter((n) => n.ref !== 'title' && !n.message.startsWith('a prohibited'))).toEqual([]);
+    expect(out.notes.filter((n) => n.ref !== 'title' && !n.message.startsWith('a prohibited') && n.message !== 'no entity; row left out')).toEqual([]);
   });
 
-  it('reads examples as examples when only some cells list several values', () => {
+  it('reads text examples as examples beside one list cell, but listed numbers never as a range', () => {
     const ratings = ['EI30', 'EI60', 'EI90', 'EI120', 'EI240', 'REI30', 'REI60', 'REI90', 'REI120', 'E30', 'E60'];
     const out = imported({ headers: ['Entity', 'Property', 'Value'], rows: [...ratings.map((v) => ['IfcWall', 'Acme_X.Fire', v]), ['IfcWall', 'Acme_X.Fire', 'EI30;EI60']] });
     expect(requirements(out)[0].facet).toMatchObject({ value: { type: 'pattern', pattern: '[A-Za-z]+[0-9]+' } });
+    const numbers = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows: [['IfcWall', 'Acme_X.N', 'IfcInteger', '30;60'], ['IfcWall', 'Acme_X.N', 'IfcInteger', '90']] });
+    expect(requirements(numbers)[0].facet).toMatchObject({ value: { type: 'enumeration', values: ['30', '60', '90'] } });
   });
 
   it('reads a blank sheet name or file stem as none', () => {

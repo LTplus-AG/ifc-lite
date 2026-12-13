@@ -205,7 +205,7 @@ export function overlayMemberName(
   if (!sourceName) return name;
   const orig = view.getPropertyMutation(entityId, setName, sourceName);
   const curr = view.getPropertyMutation(entityId, setName, name);
-  const currForeign = !!curr?.renameRemoval && !curr.deleteAll && !removedMemberIds(curr)?.includes(id);
+  const currForeign = curr?.operation === 'DELETE' && !!curr.renameRemoval && !curr.deleteAll && !removedMemberIds(curr)?.includes(id);
   if (renameRemovalHidesMember(orig, id) || currForeign) return sourceName;
   return name;
 }

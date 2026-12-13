@@ -695,3 +695,21 @@ it('requires getPropertyMutationsForSet when collecting rename tombstones across
   });
   expect(() => writeView(withoutSetIndex)).toThrow(TypeError);
 });
+
+it('does not treat a SET row carrying preserved renameRemoval as a foreign tombstone in overlayMemberName (#13362 code review round 11 finding 1)', async () => {
+  const { view, write } = await setup();
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  view.setProperty(1, 'A', 'Width', 'EXISTING');
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYENUMERATEDVALUE('Width',$,(IFCLABEL('EXISTING')),#5)");
+  expect.soft(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLABEL\('EXISTING'\)/);
+
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')?.properties).toEqual([
+    expect.objectContaining({ name: 'Width', value: 'EXISTING', structure: 'enumerated' }),
+  ]);
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});

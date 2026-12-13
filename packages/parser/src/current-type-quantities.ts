@@ -118,8 +118,10 @@ export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly n
         || listed.some(id => !attached.has(id) && isQuantityOrUnreadable(id));
 }
 
-/** Status is unavailable if either the flat or the complex read was refused.
- * The value still carries a flat read that stood on its own. */
+/** Admits complex members without the #7353 flat refusal. With `onComplex`, visits
+ * complex children and marks status unavailable if either read was refused (keeping a
+ * flat read that stood on its own); without `onComplex`, skips visiting complex children
+ * and status reflects only the flat read. */
 export function readCurrentTypeQuantitiesVisiting(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor): CurrentTypeQuantityResult {
     return readCurrentSafely(store, entityId, view, onComplex, true);
 }

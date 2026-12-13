@@ -13,22 +13,17 @@
 //! that looked for a literal `");"` read those records as no record at all:
 //! every named, positional and retype edit on them was dropped and nothing
 //! counted it, while a sibling reader in the same pass edited the same line
-//! fine. Trivia is read by core's rule ([`skip_step_trivia`],
-//! [`is_step_space`]), the one the scanner that found the record uses.
+//! fine. Trivia is read by core's rule ([`skip_step_trivia`]), the one the scanner that found the record uses.
 //!
 //! The TypeScript twin is `packages/export/src/step-record-frame.ts`; the two
 //! are changed together and pinned by the shared parity vectors in
-//! `tests/fixtures/step_log_parity_vectors.json`.
+//! `tests/fixtures/step_record_frame_vectors.json`.
 //!
-//! The close is found from the END, the way the writers found it before: the
-//! last `)` that only trivia and one `;` follow. A forward scan would have to
-//! trust the record's string literals, and a record with an undoubled
-//! apostrophe would then have no frame at all, where it now has one whose
-//! argument list the slot splitter refuses and the caller reports as
-//! unreadable. The candidate found walking back is then checked forward with
-//! the core rule, so a frame returned is always one the scanner agrees with.
+//! Scan forward so comment delimiters in strings and apparent openers inside
+//! comments cannot obscure the real closing parenthesis (#13370).
 
-use ifc_lite_core::parser::{is_step_space, skip_step_trivia};
+use ifc_lite_core::parser::skip_step_trivia;
+use ifc_lite_core::step_encoding::step_string_literal_end;
 
 /// `#id=TYPE(`: everything a record's head says, as byte offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,67 +123,30 @@ pub(crate) fn record_head(text: &str) -> Option<RecordHead> {
     (b.get(open) == Some(&b'(')).then_some(RecordHead { eq, type_start, type_end, open })
 }
 
-/// Where a trailing comment that ends just before `k` (with `*/`) starts. A
-/// comment cannot hold `*/`, so it opens at one of the `/*` after the
-/// previous `*/`: the nearest one ([`Opener::Nearest`]) unless the comment
-/// itself holds a `/*`, else the first one ([`Opener::First`]) unless a
-/// string in the record body holds a `*/` and a `/*`. Neither guess is
-/// trusted: [`record_frame`] tries both and keeps the one the forward check
-/// confirms.
-#[derive(Clone, Copy)]
-enum Opener {
-    Nearest,
-    First,
-}
-
-fn comment_start(b: &[u8], end: usize, opener: Opener) -> Option<usize> {
-    let body = &b[..end];
-    match opener {
-        Opener::Nearest => body.windows(2).rposition(|w| w == b"/*"),
-        Opener::First => {
-            let floor = body.windows(2).rposition(|w| w == b"*/").map_or(0, |p| p + 2);
-            body[floor..].windows(2).position(|w| w == b"/*").map(|p| floor + p)
-        }
-    }
-}
-
-/// Walk back over trivia ending just before `k`.
-fn trivia_back(b: &[u8], mut k: usize, opener: Opener) -> usize {
-    loop {
-        while k > 0 && is_step_space(b[k - 1]) {
-            k -= 1;
-        }
-        if k < 4 || &b[k - 2..k] != b"*/" {
-            return k;
-        }
-        match comment_start(b, k - 2, opener) {
-            Some(start) => k = start,
-            None => return k,
-        }
-    }
-}
-
-fn frame_with(b: &[u8], head: RecordHead, opener: Opener) -> Option<RecordFrame> {
-    let semi = trivia_back(b, b.len(), opener).checked_sub(1)?;
-    if b[semi] != b';' {
-        return None;
-    }
-    let close = trivia_back(b, semi, opener).checked_sub(1)?;
-    if close <= head.open || b[close] != b')' {
-        return None;
-    }
-    // The walk back is a guess about where the trailing comments begin; the
-    // core rule, run forward, is what decides it.
-    let verified = skip_step_trivia(b, close + 1) == Some(semi) && skip_step_trivia(b, semi + 1) == Some(b.len());
-    verified.then_some(RecordFrame { head, close, semi })
-}
-
-/// The record's frame, or `None` when `text` is not one whole record:
-/// [`record_head`], then a `)` that only trivia, one `;` and trivia follow.
+/// Find a closing parenthesis followed only by trivia, the terminator and trivia.
 pub(crate) fn record_frame(text: &str) -> Option<RecordFrame> {
     let head = record_head(text)?;
     let b = text.as_bytes();
-    frame_with(b, head, Opener::Nearest).or_else(|| frame_with(b, head, Opener::First))
+    let mut i = head.open + 1;
+    while i < b.len() {
+        match b[i] {
+            // Leave malformed apostrophes to the slot reader for diagnostics (#7682).
+            b'\'' => i = step_string_literal_end(b, i).unwrap_or(i + 1),
+            b'/' if b.get(i + 1) == Some(&b'*') => i = skip_step_trivia(b, i)?,
+            b')' => {
+                let close = i;
+                let semi = skip_step_trivia(b, i + 1)?;
+                if b.get(semi) == Some(&b';') {
+                    return (skip_step_trivia(b, semi + 1)? == b.len())
+                        .then_some(RecordFrame { head, close, semi });
+                }
+                i = semi;
+            }
+            b';' => return None,
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 #[cfg(test)]

@@ -17,19 +17,16 @@
  *
  * This is the matched half of `rust/export/src/step_record_frame.rs`; the two
  * are changed together and pinned by the shared parity vectors in
- * `rust/export/tests/fixtures/step_log_parity_vectors.json`. Trivia follows
+ * `rust/export/tests/fixtures/step_record_frame_vectors.json`. Trivia follows
  * core's `skip_step_trivia` / `is_step_space` (`skipTrivia` / `isSpaceByte` in
  * `@ifc-lite/parser`'s `step-lexing.ts`): ASCII whitespace only, and an
  * unterminated comment ends the scan with nothing found.
  *
- * The close is found from the END, the way the writers found it before: the
- * last `)` that only trivia and one `;` follow. A forward scan would have to
- * trust the record's string literals, and a record with an undoubled
- * apostrophe would then have no frame at all, where it now has one whose
- * argument list the slot splitter refuses and the caller reports as
- * unreadable. The candidate found walking back is then checked forward, so a
- * frame returned is always one the forward trivia rule agrees with.
+ * Scan forward so comment delimiters in strings and apparent openers inside
+ * comments cannot obscure the real closing parenthesis (#13370).
  */
+import { stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { skipStepTrivia } from './step-slot-grammar.js';
 
 /** `#id=TYPE(`: everything a record's head says, as string offsets. */
 export interface StepRecordHead {
@@ -49,23 +46,6 @@ export interface StepRecordFrame {
   readonly semi: number;
 }
 
-/** `is_step_space`: space, tab, LF, CR, vertical tab, form feed. */
-function isStepSpace(code: number): boolean {
-  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0b || code === 0x0c;
-}
-
-/** `skip_step_trivia`: the first index at or after `i` that is not trivia, or -1 when a comment never closes. */
-function skipTrivia(text: string, i: number): number {
-  let p = i;
-  for (;;) {
-    while (p < text.length && isStepSpace(text.charCodeAt(p))) p++;
-    if (!(text[p] === '/' && text[p + 1] === '*')) return p;
-    const end = text.indexOf('*/', p + 2);
-    if (end === -1) return -1;
-    p = end + 2;
-  }
-}
-
 /**
  * `#digits TRIVIA =`: the line declares an entity instance, whatever follows
  * the `=`. Trivia, comments included, sits before the `=` as core's scanner
@@ -76,13 +56,13 @@ function skipTrivia(text: string, i: number): number {
  * passed over (#7682 review).
  */
 export function opensStepRecord(text: string): boolean {
-  let i = skipTrivia(text, 0);
+  let i = skipStepTrivia(text, 0);
   if (i === -1 || text[i] !== '#') return false;
   i++;
   const digits = i;
   while (i < text.length && text[i] >= '0' && text[i] <= '9') i++;
   if (i === digits) return false;
-  const eq = skipTrivia(text, i);
+  const eq = skipStepTrivia(text, i);
   return eq !== -1 && text[eq] === '=';
 }
 
@@ -91,15 +71,15 @@ function isKeywordChar(c: string | undefined): boolean {
 }
 
 function keywordRange(text: string): Omit<StepRecordHead, 'open'> | null {
-  let i = skipTrivia(text, 0);
+  let i = skipStepTrivia(text, 0);
   if (i === -1 || text[i] !== '#') return null;
   i++;
   const digits = i;
   while (i < text.length && text[i] >= '0' && text[i] <= '9') i++;
   if (i === digits) return null;
-  const eq = skipTrivia(text, i);
+  const eq = skipStepTrivia(text, i);
   if (eq === -1 || text[eq] !== '=') return null;
-  const typeStart = skipTrivia(text, eq + 1);
+  const typeStart = skipStepTrivia(text, eq + 1);
   if (typeStart === -1) return null;
   let typeEnd = typeStart;
   while (isKeywordChar(text[typeEnd])) typeEnd++;
@@ -121,7 +101,7 @@ export function stepRecordHead(text: string): StepRecordHead | null {
   const range = keywordRange(text);
   if (range === null) return null;
   const { eq, typeStart, typeEnd } = range;
-  const open = skipTrivia(text, typeEnd);
+  const open = skipStepTrivia(text, typeEnd);
   if (open === -1 || text[open] !== '(') return null;
   return { eq, typeStart, typeEnd, open };
 }
@@ -130,7 +110,7 @@ export function stepRecordHead(text: string): StepRecordHead | null {
 export function stepRecordId(text: string): number | null {
   const head = stepRecordHead(text);
   if (head === null) return null;
-  const start = skipTrivia(text, 0) + 1;
+  const start = skipStepTrivia(text, 0) + 1;
   let end = start;
   while (end < head.eq && text[end] >= '0' && text[end] <= '9') end++;
   return Number(text.slice(start, end));
@@ -142,56 +122,31 @@ export function stepRecordType(text: string): string | null {
   return head === null ? null : text.slice(head.typeStart, head.typeEnd).toUpperCase();
 }
 
-/**
- * Where a trailing comment that ends just before `end` (with `*​/`) starts. A
- * comment cannot hold `*​/`, so it opens at one of the `/*` after the previous
- * `*​/`: the nearest one unless the comment itself holds a `/*`, else the first
- * one unless a string in the record body holds a `*​/` and a `/*`. Neither
- * guess is trusted: {@link stepRecordFrame} tries both and keeps the one the
- * forward check confirms.
- */
-function commentStart(text: string, end: number, nearest: boolean): number {
-  const body = text.slice(0, end);
-  if (nearest) return body.lastIndexOf('/*');
-  const prev = body.lastIndexOf('*/');
-  const floor = prev === -1 ? 0 : prev + 2;
-  return body.indexOf('/*', floor);
-}
-
-/** Walk back over trivia ending just before `k`. */
-function triviaBack(text: string, k: number, nearest: boolean): number {
-  for (;;) {
-    while (k > 0 && isStepSpace(text.charCodeAt(k - 1))) k--;
-    if (k < 4 || text[k - 2] !== '*' || text[k - 1] !== '/') return k;
-    const start = commentStart(text, k - 2, nearest);
-    if (start === -1) return k;
-    k = start;
-  }
-}
-
-function frameWith(text: string, head: StepRecordHead, nearest: boolean, allowMissingSemicolon: boolean): StepRecordFrame | null {
-  let semi = triviaBack(text, text.length, nearest) - 1;
-  if (text[semi] !== ';') {
-    if (!allowMissingSemicolon) return null;
-    semi = text.length;
-  }
-  const close = triviaBack(text, semi, nearest) - 1;
-  if (close <= head.open || text[close] !== ')') return null;
-  // The walk back is a guess about where the trailing comments begin; the
-  // forward trivia rule is what decides it.
-  const verified = skipTrivia(text, close + 1) === semi
-    && (semi === text.length || skipTrivia(text, semi + 1) === text.length);
-  return verified ? { head, close, semi } : null;
-}
-
-/**
- * The record's frame, or null when `text` is not one whole record:
- * {@link stepRecordHead}, then a `)` that only trivia, one `;` and trivia follow. Schema conversion also accepts an omitted terminator.
- */
+/** Find a closing parenthesis followed only by trivia, the terminator and trivia. */
 export function stepRecordFrame(text: string, { allowMissingSemicolon = false } = {}): StepRecordFrame | null {
   const head = stepRecordHead(text);
   if (head === null) return null;
-  return frameWith(text, head, true, allowMissingSemicolon) ?? frameWith(text, head, false, allowMissingSemicolon);
+  let i = head.open + 1;
+  while (i < text.length) {
+    if (text[i] === "'") {
+      // Leave malformed apostrophes to the slot reader for diagnostics (#7682).
+      const end = stepStringLiteralEnd(text, i);
+      i = end < 0 ? i + 1 : end;
+    } else if (text.startsWith('/*', i)) {
+      i = skipStepTrivia(text, i);
+      if (i < 0) return null;
+    } else if (text[i] === ')') {
+      const close = i;
+      const semi = skipStepTrivia(text, i + 1);
+      if (semi < 0) return null;
+      if (semi === text.length) return allowMissingSemicolon ? { head, close, semi } : null;
+      if (text[semi] === ';') return skipStepTrivia(text, semi + 1) === text.length ? { head, close, semi } : null;
+      i = semi;
+    } else if (text[i] === ';') {
+      return null;
+    } else i++;
+  }
+  return null;
 }
 
 /** The text between the argument list's parentheses. */

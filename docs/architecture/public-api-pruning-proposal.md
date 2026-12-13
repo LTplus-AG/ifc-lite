@@ -30,7 +30,7 @@ A Tier A entry marked "own tests" is named by the owning package tests; check wh
 
 ## Extra sign-off for dynamically loaded packages
 
-These packages stay in the shortlists below (they are eligible for pruning), but the scan is weaker for them: `@ifc-lite/sdk` loads `drawing-2d`, `bcf`, `ids`, `ids-authoring`, `lists`, `data` and `sandbox` by computed `import(name)` (`packages/sdk/src/namespaces/*.ts`), and `@ifc-lite/validate/runtime` helpers are emitted by name from `packages/codegen`. The name-mention check covers call sites that spell the member names, but a member reached only through a dynamic property lookup on the loaded module would still look unused. Sign-off on those seven packages and on `validate/runtime` therefore needs an explicit look at the SDK namespace and the codegen emitter before any entry is removed.
+These packages are not excluded: wherever the shortlists below list one of their symbols, it is eligible for pruning (`@ifc-lite/lists` currently has no shortlist entry, only one Tier B type in the summary table). The scan is weaker for them: `@ifc-lite/sdk` loads `drawing-2d`, `bcf`, `ids`, `ids-authoring`, `lists`, `data` and `sandbox` by computed `import(name)` (`packages/sdk/src/namespaces/*.ts`), and `@ifc-lite/validate/runtime` helpers are emitted by name from `packages/codegen`. The name-mention check covers call sites that spell the member names, but a member reached only through a dynamic property lookup on the loaded module would still look unused. Sign-off on those seven packages and on `validate/runtime` therefore needs an explicit look at the SDK namespace and the codegen emitter before any entry is removed.
 
 ## Summary by package
 

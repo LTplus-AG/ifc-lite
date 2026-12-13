@@ -18,6 +18,7 @@
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
 import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
+import { tokens } from '../gate/rank.js';
 import { AUTHOR, XS_DATE } from '../gate/structural.js';
 import { XSD_DOUBLE } from '../gate/values.js';
 import { validateJson } from '../ops/json-schema-lite.js';
@@ -63,21 +64,22 @@ const RELATION: Record<NonNullable<IdsLightPartOf['relation']>, PartOfRelation> 
   'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT': 'IfcRelVoidsElement IfcRelFillsElement',
 };
 
-const MEASURED: [RegExp, IdsLightDatatype][] = [
-  [/area$/, 'area'],
-  [/volume$/, 'volume'],
-  [/(width|thickness|length|height|depth|perimeter|diameter|radius)$/, 'length'],
-  [/count$/, 'count'],
+/** Measured words, area and volume first: `OuterDiameterArea` is an area. */
+const MEASURED: [string[], IdsLightDatatype][] = [
+  [['area'], 'area'],
+  [['volume'], 'volume'],
+  [['width', 'thickness', 'length', 'height', 'depth', 'perimeter', 'diameter', 'radius'], 'length'],
+  [['count'], 'count'],
 ];
 
 /**
- * Quantities without a datatype: guessed from the measured word that ends the name (`NetFloorArea`),
- * as the IDS-Light editor guesses. A name the guess does not know (a weight, a slope) demands no
- * type, where the editor said IFCREAL.
+ * Quantities without a datatype: guessed from a measured word in the name (`NetFloorArea`, `Height_mm`).
+ * The IDS-Light editor matches anywhere in the name; whole words keep `Discount` from being a count.
+ * A name the guess does not know (a weight, a slope) demands no type, where the editor said IFCREAL.
  */
 function guessQuantity(base: string): IdsLightDatatype | undefined {
-  const b = base.toLowerCase();
-  return MEASURED.find(([word]) => word.test(b))?.[1];
+  const words = tokens(base);
+  return MEASURED.find(([names]) => names.some((n) => words.has(n)))?.[1];
 }
 
 /** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */

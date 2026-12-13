@@ -222,7 +222,6 @@ function booleanOnPR(term) {
   return undefined;
 }
 
-// Evaluate only literals and simple event comparisons for the PR being audited.
 // An unknown runtime value must remain a dependency of the condition.
 function prEvent(op, literal) {
   return (literal.toLowerCase() === 'pull_request') === (op === '==');
@@ -289,8 +288,7 @@ export function negatedReference(prefix) {
   return negated || groups.includes(true);
 }
 
-// Only credit the known controls for ordinary PRs. A similarly named output
-// from an arbitrary step can suppress every canary run.
+// Only credit ordinary PR controls from their known producers.
 export function ordinaryPrControl(name, value, steps = []) {
   const expression = String(value).trim().match(/^\$\{\{\s*(.*?)\s*\}\}$/s)?.[1];
   if (!expression) return false;
@@ -311,7 +309,6 @@ export function ordinaryPrControl(name, value, steps = []) {
   return Object.hasOwn(controls, name) && controls[name] === expression;
 }
 
-// Assume normal same-repo review. Opt-in terms belong to individual jobs.
 const laneControls = new Set([
   'always()', 'success()', '!cancelled()', "!contains(needs.*.result, 'cancelled')",
   'github.event.pull_request.draft != true', 'github.event.pull_request.draft == false',
@@ -324,8 +321,6 @@ const laneControls = new Set([
   `!(${head} && github.event.pull_request.user.login == 'mergify[bot]')`,
 ]);
 
-// Compile once per job. CI coverage supplies one input at a time, whereas
-// the local mirror tests the entire diff against each named filter.
 export function pathPredicate(expression, filters, outputs, exclusions, steps, optIn) {
   function compile(raw) {
     const text = ungroup(raw);
@@ -359,42 +354,47 @@ function unwrap(expression) {
   return expression.replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/, '$1').trim();
 }
 
-// Without a status function Actions adds success() implicitly, so an
-// upstream skip still suppresses the job even with a result comparison.
+// An explicit success() conjunct still blocks a skip under always().
+function conjuncts(raw) {
+  const text = ungroup(raw);
+  const parts = splitOperator(text, '&&');
+  return parts.length === 1 ? [text] : parts.flatMap(conjuncts);
+}
 function acceptsSkip(condition, id) {
   if (!condition) return false;
-  const terms = splitOperator(ungroup(unwrap(condition)), '&&').map(ungroup);
-  if (!terms.some(term => /^(?:!cancelled|always)\(\)$/.test(term))) return false;
+  const terms = conjuncts(unwrap(condition));
+  if (terms.some(term => /^success\s*\(\s*\)$/i.test(term)) || !terms.some(term => /^(?:!cancelled|always)\(\)$/.test(term))) return false;
   const statuses = terms.filter(term => term.includes(`needs.${id}.result`));
   if (id === 'changes' && /needs\s*\.\s*changes\s*\.\s*outputs/i.test(condition)) return false;
   return statuses.every(term => splitOperator(term, '||').some(arm => ungroup(arm) === `needs.${id}.result == 'skipped'`));
 }
 
-// Return the first blocker on the diff, or null for unrestricted jobs.
+// Each prerequisite inherits the opt-in context of the job running the gate.
 export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusions) {
   const byId = new Map(jobs.map(job => [job.id, job]));
   const cache = new Map();
   const visiting = new Set();
-  function visit(id) {
-    if (cache.has(id)) return cache.get(id);
+  function visit(id, optIn) {
+    const key = id + '\0' + (optIn ?? '');
+    if (cache.has(key)) return cache.get(key);
     const job = byId.get(id);
     if (!job || visiting.has(id)) throw new Error(`Missing or cyclic dependency: ${id}`);
     visiting.add(id);
     const tests = [];
     const guard = jobCondition(job.text, id);
     for (const dependency of [declarations[id].needs ?? []].flat()) {
-      const required = visit(dependency);
+      const required = visit(dependency, optIn);
       if (required && !acceptsSkip(guard, dependency)) tests.push(required);
     }
     let test;
     const names = gatingFilters(job.text, id, filters, declarations, condition => {
-      test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {}, exclusions, declarations.changes?.steps, job.optIn);
+      test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {}, exclusions, declarations.changes?.steps, optIn);
     });
     if (test) tests.push(match => test(match) ? null : { id, names });
     visiting.delete(id);
     const blocker = tests.length ? match => tests.reduce((reason, check) => reason ?? check(match), null) : null;
-    cache.set(id, blocker);
+    cache.set(key, blocker);
     return blocker;
   }
-  return visit;
+  return id => visit(id, byId.get(id)?.optIn);
 }

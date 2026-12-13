@@ -1147,9 +1147,15 @@ test('#13321 paths must reach prerequisites and survive negative filters', () =>
     .replace('      - uses:', '      - id: pushreplay\n        run: echo replay=true >> "$GITHUB_OUTPUT"\n      - uses:')
     .replace(front, front + " && needs.changes.outputs.replay != 'true'");
   checkWorkflow(replay, 1);
-  const explicit = build(other).replace(front, 'always() && ' + front);
-  assert.equal(ciJobSkipReason(explicit, 'gated', src), null);
-  checkWorkflow(explicit, 0);
+  for (const [condition, runs] of [
+    ['always() && ' + front, true], ['success() && ' + front, false],
+    ['always() && success() && ' + front, false], [`always() && (success() && ${front})`, false],
+    ["always() && needs.build.result == 'success' && " + front, false],
+  ]) {
+    const explicit = build(other).replace(front, condition);
+    checkWorkflow(explicit, runs ? 0 : 1);
+    assert.equal(ciJobSkipReason(explicit, 'gated', src) === null, runs, condition);
+  }
   checkWorkflow(base.replace('  changes:', '  changes:\n    if: false').replace(front,
     "always() && (needs.changes.result == 'success' || needs.changes.result == 'skipped') && " + front), 1);
   for (const control of [
@@ -1297,15 +1303,26 @@ test('#13321 a benchmark label cannot fill a gap on ordinary PRs', () => {
   withTree({ gate: "const doc = 'docs/a.md';" }, root => {
     mkdirSync(join(root, 'docs'));
     writeFileSync(join(root, 'docs/a.md'), 'example');
-    writeFileSync(join(root, '.github/workflows/benchmark.yml'), `on: pull_request
-jobs:
-  benchmark:
+    const gate = 'node scripts/gate.mjs';
+    const benchmark = `  benchmark:
     if: contains(github.event.pull_request.labels.*.name, 'ci:benchmark')
     runs-on: ubuntu-latest
     steps:
-      - run: node scripts/gate.mjs
-`);
-    assert.match(run(root).out, /cannot trigger it:[\s\S]*docs\/a.md/);
+      - run: ${gate}
+`;
+    const ordinary = benchmark.replace('benchmark:', 'ordinary:').replace(/    if: .*\n/, '');
+    const dependent = ordinary.replace('    runs-on:', '    needs: benchmark\n    runs-on:');
+    const probe = benchmark.replace(gate, 'echo ready');
+    for (const [jobs, status] of [[benchmark, 1], [probe + ordinary, 0], [probe + dependent, 1], [dependent + probe, 1]]) {
+      writeFileSync(join(root, '.github/workflows/benchmark.yml'), 'on:\n  pull_request:\njobs:\n' + jobs);
+      const result = run(root);
+      assert.equal(result.status, status, result.out);
+      if (status) assert.match(result.out, /cannot trigger it:[\s\S]*docs\/a.md/);
+    }
+    // A dedicated benchmark gate still gets its own enabled context.
+    writeFileSync(join(root, '.github/workflows/test.yml'), WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS.replace(gate, 'echo ready')));
+    writeFileSync(join(root, '.github/workflows/benchmark.yml'), 'on:\n  pull_request:\njobs:\n' + benchmark);
+    assert.equal(run(root).status, 0);
   });
 });
 

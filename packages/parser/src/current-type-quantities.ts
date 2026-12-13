@@ -6,9 +6,8 @@ import { liveProjectIds } from './current-project-units.js';
 import { QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget } from './defined-set-order.js';
-import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
@@ -111,7 +110,7 @@ export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly n
         if (view.isDeleted(id)) return false;
         const record = effectiveMetadataRecord(store, id, view);
         if (record) return record.type.toUpperCase() === 'IFCELEMENTQUANTITY';
-        const type = view.getTypeMutations?.().get(id)?.newType ?? getEntityRefFromStore(store, id)?.type;
+        const type = retypedSourceType(store, id, view);
         return !type || type.toUpperCase() === 'IFCELEMENTQUANTITY';
     };
     return current.some(id => !saved.has(id) && isQuantityOrUnreadable(id))

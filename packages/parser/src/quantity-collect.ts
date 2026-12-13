@@ -349,12 +349,8 @@ export function readQuantitySetRecord(
         });
     });
     const reportComplex = !onComplex ? context?.onComplexSet : undefined;
-    let notedComplex = false;
-    const onComplexMember = reportComplex ? () => {
-        if (notedComplex) return;
-        notedComplex = true;
-        reportComplex(source);
-    } : undefined;
+    // Receivers are idempotent per set, so repeated complex members need no guard.
+    const onComplexMember = reportComplex && (() => reportComplex(source));
     const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, onComplexMember, context: members });
 
     if (quantities.length === 0) return null;

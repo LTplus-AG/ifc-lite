@@ -38,9 +38,8 @@
 import { directCurrentTypeRelationships } from './direct-type-relationships.js';
 import { binarySearchU32, iterateEffectiveEntities, RelationshipType, type RelationshipEdges } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getReference } from './attribute-helpers.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionsInModel } from './property-definition-members.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
@@ -112,7 +111,7 @@ function appendUnreadableDefinitions(
     const merged = [...targets];
     for (const id of propertyDefinitionRefsOfValue(target, strictRef)) {
         if (seen.has(id) || view.isDeleted(id)) continue;
-        const type = view.getTypeMutations?.().get(id)?.newType ?? getEntityRefFromStore(store, id)?.type;
+        const type = retypedSourceType(store, id, view);
         if (!type || type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
         if (!effectiveMetadataRecord(store, id, view)) {
             seen.add(id);

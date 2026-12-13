@@ -40,6 +40,11 @@ function sourceFreeMetadataType(store: IfcDataStore, expressId: number): string 
     : getEntityRefFromStore(store, expressId)?.type ?? tableType;
 }
 
+/** Current IFC type of a source entity: a pending retype wins over the indexed type. */
+export function retypedSourceType(store: IfcDataStore, expressId: number, view: MetadataReadView): string | undefined {
+  return view.getTypeMutations?.().get(expressId)?.newType ?? getEntityRefFromStore(store, expressId)?.type;
+}
+
 /** sourceRecord is the immutable source snapshot already decoded during
  * coverage accounting; applying the view must not fetch those bytes twice. */
 export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, view?: MetadataReadView, sourceRecord?: EffectiveEntityRecord): EffectiveEntityRecord | null {

@@ -339,6 +339,23 @@ describe('the native read path keeps its walk from before #7547', () => {
   });
 });
 
+describe('context-dependent project units on the non-strict source path (#13363)', () => {
+  it('#13363 keeps a context-dependent project volume unit declared without an SI default', () => {
+    const { source, entityIndex } = indexed([
+      PROJECT,
+      METRE(2),
+      "#4=IFCCONTEXTDEPENDENTUNIT(#5,.VOLUMEUNIT.,'local volume');",
+      '#5=IFCDIMENSIONALEXPONENTS(3,0,0,0,0,0,0);',
+      '#3=IFCUNITASSIGNMENT((#2,#4));',
+    ]);
+    const units = extractProjectUnits(source, entityIndex);
+    expect(units.declaredCount).toBe(2);
+    expect(units.unitForMeasure('IfcVolumeMeasure')).toBeNull();
+    expect(units.resolvedForUnitType('VOLUMEUNIT')).toBeUndefined();
+    expect(units.unitForMeasure('IfcLengthMeasure')).toEqual({ symbol: 'm', siScale: 1 });
+  });
+});
+
 describe('a flat derived unit resolves at any width, as before the bound (#7547)', () => {
   it("the review's example, 128 elements, is m/s at scale 1, as its two-element control is", () => {
     expect(resolve(velocity(0))?.resolved).toEqual({ symbol: 'm/s', siScale: 1 });

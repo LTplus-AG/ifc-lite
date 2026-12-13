@@ -219,6 +219,23 @@ function isDigitCode(code: number): boolean {
   return code >= 0x30 && code <= 0x39;
 }
 
+function isStepSpaceCode(code: number): boolean {
+  return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+}
+
+function isKeywordCode(code: number): boolean {
+  return isDigitCode(code) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f;
+}
+
+/** True when `quotePos` follows a `,` or `(` argument delimiter within the resync window. */
+function followsArgDelimiter(text: string, from: number, quotePos: number): boolean {
+  let k = quotePos - 1;
+  while (k >= from && isStepSpaceCode(text.charCodeAt(k))) k--;
+  if (k < from) return false;
+  const code = text.charCodeAt(k);
+  return code === 0x2c /* , */ || code === 0x28 /* ( */;
+}
+
 /** `lastCloser` is `text.lastIndexOf('*\/')`, computed once per text. */
 function matchesResyncHead(text: string, q: number, lastCloser: number): boolean {
   const c = text.charCodeAt(q);
@@ -227,7 +244,15 @@ function matchesResyncHead(text: string, q: number, lastCloser: number): boolean
     while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
     if (d === q + 1) return false;
     const eq = skipStepTrivia(text, d, lastCloser);
-    return eq >= 0 && text.charCodeAt(eq) === 0x3d /* = */;
+    if (eq < 0 || text.charCodeAt(eq) !== 0x3d /* = */) return false;
+    const afterEq = skipStepTrivia(text, eq + 1, lastCloser);
+    if (afterEq < 0) return false;
+    if (text.charCodeAt(afterEq) === 0x28 /* ( */) return true;
+    let kw = afterEq;
+    while (kw < text.length && isKeywordCode(text.charCodeAt(kw))) kw++;
+    if (kw === afterEq) return false;
+    const open = skipStepTrivia(text, kw, lastCloser);
+    return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */;
   }
   if ((c === 0x45 || c === 0x65) && text.slice(q, q + 6).toUpperCase() === 'ENDSEC') {
     const semi = skipStepTrivia(text, q + 6, lastCloser);
@@ -247,6 +272,13 @@ function resyncStatement(text: string, from: number, lastCloser: number): { end:
   let p = from;
   while (p < text.length) {
     const c = text.charCodeAt(p);
+    if (c === 0x27 /* ' */ && followsArgDelimiter(text, from, p)) {
+      const end = stepStringLiteralEnd(text, p);
+      if (end >= 0 && literalClosedCleanly(text, end, lastCloser) === 1) {
+        p = end;
+        continue;
+      }
+    }
     if (c === 0x0d || c === 0x0a) {
       const lineEnd = p;
       p += c === 0x0d && text.charCodeAt(p + 1) === 0x0a ? 2 : 1;

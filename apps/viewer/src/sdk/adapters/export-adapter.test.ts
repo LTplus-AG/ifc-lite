@@ -1093,3 +1093,37 @@ test('stepDeclarations resyncs past unclosed comments without hiding following d
     }
   }
 });
+
+test('resyncStatement ignores fake heads inside later string literals while still reserving real complex instances (#13370 code review round 2 finding 4)', () => {
+  for (const scheduleIsEdited of [false, true]) {
+    const semiLiteral = SAMPLE_STEP.replace(
+      '#12=IFCWALL',
+      "#5=IFCTASK('it's',#10,'see;#9999=x',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
+    );
+    const semiOut = injectScheduleIntoStep(semiLiteral, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+    assert.match(semiOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `semi fake head ignored (edited=${scheduleIsEdited})`);
+
+    const newlineLiteral = SAMPLE_STEP.replace(
+      '#12=IFCWALL',
+      "#5=IFCTASK('it's',#10,'see\n#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
+    );
+    const newlineOut = injectScheduleIntoStep(newlineLiteral, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+    assert.match(newlineOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `newline fake head ignored (edited=${scheduleIsEdited})`);
+
+    const complexSource = SAMPLE_STEP.replace(
+      '#12=IFCWALL',
+      "#5=IFCWALL('it's',$);\n#900=(IFCA(1)IFCB(2));\n#12=IFCWALL",
+    );
+    const complexOut = injectScheduleIntoStep(complexSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+    assert.match(complexOut, /#901=IFCWORKSCHEDULE\('[^']+',#10,/, `complex instance still reserved (edited=${scheduleIsEdited})`);
+  }
+
+  const dropNewlineLiteral = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#5=IFCTASK('it's',#10,'see\n#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
+  );
+  const stripped = injectScheduleIntoStep(dropNewlineLiteral, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!stripped.includes('#5=IFCTASK'), 'task with newline fake head in later literal is dropped');
+  assert.ok(!stripped.includes('#9999=IFCWALL'), 'dropped task leaves no fake #9999 behind');
+  assert.ok(stripped.includes('#12=IFCWALL'), 'following wall survives');
+});

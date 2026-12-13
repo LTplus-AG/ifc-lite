@@ -218,16 +218,24 @@ centre and lowest point, and float32 positions east-north-up.
 read with `geodata.features` for the site square, each line drawn as a 1 m
 ribbon 0.1 m above the terrain, with joins on the outside of every bend
 (a closed line's start corner included). The source has no width, species or
-height, so nothing else is inferred. A ribbon segment or bend join that would
-reach past the site square is left out, so a hedge within half the ribbon
-width (0.5 m) of the boundary, or running along it, is not drawn. That is
-intended and is not counted: the layer stays `complete: true`, since the
-square itself is the request. `complete` turns false, with an issue, when
-the feature query was truncated (`vegetation-truncated`), there was no
-terrain to drape on (`vegetation-not-draped`), segments lie over missing
-terrain (`vegetation-undraped-segments`), a feature was not a usable line
-(`vegetation-unsupported-geometry`), or the triangle budget ran out
-(`vegetation-triangle-cap`).
+height, so nothing else is inferred. A ribbon segment or bend join is left
+out when any of its corners would fall outside the site square: a hedge
+running parallel to the boundary less than half the ribbon width (0.5 m)
+inside is not drawn, one exactly 0.5 m inside is. That is intended and is
+not counted: the layer stays `complete: true`, since the square itself is
+the request. `complete` turns false, with an issue, when:
+
+- the client has no `features` lookup (`vegetation-unavailable`) or the
+  feature query failed (`vegetation-fetch-failed`); the layer then has no
+  features;
+- the feature query was truncated (`vegetation-truncated`);
+- the elevation grid could not be read (`terrain-fetch-failed`), even when
+  there are no hedges on the site;
+- there was no terrain to drape on (`vegetation-not-draped`);
+- ribbon segments or bend joins lie over missing terrain and are left out
+  (`vegetation-undraped-segments`); no height is filled in;
+- a feature was not a usable line (`vegetation-unsupported-geometry`);
+- the triangle budget ran out (`vegetation-triangle-cap`).
 
 **Honesty rules.** A layer that could not be completed has `complete: false`
 and says why in `issues`. Nothing is substituted: no fallback heights, no

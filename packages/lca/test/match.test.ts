@@ -447,13 +447,14 @@ describe('matchMaterials', () => {
     const grades = { ...ds, materials: [...ds.materials, eps('10.910', 'EPS 100 Dämmplatte'), eps('10.911', 'EPS 200')] };
     const offered = async (materialName: string, code: string, dataset = grades) =>
       (await forced(code, materialName, dataset)).assignments.get(materialName);
+    const lexicalRun = (dataset: typeof grades) => matchMaterials([{ elementId: 1, materialName: 'EPS 200 Dämmplatte', quantities: { kg: 1 } }], dataset);
     // The lexical matcher ranks EPS 100 Dämmplatte first; the name stays unresolved with EPS 200 listed.
-    const lexical = await matchMaterials([{ elementId: 1, materialName: 'EPS 200 Dämmplatte', quantities: { kg: 1 } }], grades);
+    const lexical = await lexicalRun(grades);
     expect(lexical.assignments.size).toBe(0);
     expect(lexical.matches[0]?.candidates.map((c) => c.code)).toContain('10.911');
     // A conflict never hands the name to another material that ranked below it.
     const fibre = { ...grades, materials: [...grades.materials.filter((m) => m.code !== '10.911'), eps('10.920', 'Holzfaser Dämmplatte')] };
-    const promoted = await matchMaterials([{ elementId: 1, materialName: 'EPS 200 Dämmplatte', quantities: { kg: 1 } }], fibre);
+    const promoted = await lexicalRun(fibre);
     expect(promoted.matches[0]?.candidates.map((c) => c.code)).toContain('10.920');
     expect(promoted.assignments.size).toBe(0);
     expect(await offered('EPS 200 Dämmplatte', '10.910')).toBeUndefined();
@@ -462,23 +463,24 @@ describe('matchMaterials', () => {
     expect(await offered('EPS 200 Dämmplatte', '10.912', { ...grades, materials: [...grades.materials, eps('10.912', 'EPS 100 Dämmplatte 200 mm')] })).toBeUndefined();
     // An entry without a grade or value never conflicts.
     expect(await offered('Beton C25/30', '01.002')).toEqual({ code: '01.002' });
-    const slab = { ...material(ds, '01.002'), code: '01.925', name: { de: 'Beton 20 cm', fr: 'Béton 20 cm' } };
-    const slabs = { ...ds, materials: [...ds.materials, slab, { ...slab, code: '01.926', name: { de: 'Beton 30 cm', fr: 'Béton 30 cm' } }] };
+    const concrete = (...entries: [code: string, de: string][]) =>
+      ({ ...ds, materials: [...ds.materials, ...entries.map(([code, de]) => ({ ...material(ds, '01.002'), code, name: { de, fr: de } }))] });
+    const slabs = concrete(['01.925', 'Beton 20 cm'], ['01.926', 'Beton 30 cm']);
     expect(await offered('Beton C25/30 200 mm', '01.925', slabs)).toEqual({ code: '01.925' });
     // Lengths alone never conflict: a grade or a thickness against a thickness.
     expect(await offered('Beton C25/30', '01.925', slabs)).toEqual({ code: '01.925' });
     expect(await offered('Beton 20 cm', '01.926', slabs)).toEqual({ code: '01.926' });
     // A shared length does not settle a grade that differs.
-    const graded = { ...ds, materials: [...ds.materials, { ...slab, code: '01.950', name: { de: 'Beton C30/37 20 cm', fr: 'Béton C30/37 20 cm' } }] };
+    const graded = concrete(['01.950', 'Beton C30/37 20 cm']);
     expect(await offered('Beton C25/30 200 mm', '01.950', graded)).toBeUndefined();
     // A bare number and a percentage are kinds apart and never conflict.
-    const recycled = { ...ds, materials: [...ds.materials, { ...slab, code: '01.952', name: { de: 'Recyclingbeton 25 %', fr: 'Béton recyclé 25 %' } }] };
+    const recycled = concrete(['01.952', 'Recyclingbeton 25 %']);
     expect(await offered('Recyclingbeton RC 25', '01.952', recycled)).toEqual({ code: '01.952' });
     expect(await offered('Recyclingbeton RC 50', '01.952', recycled)).toEqual({ code: '01.952' });
     expect(await offered('Recyclingbeton 50 %', '01.952', recycled)).toBeUndefined();
     // Only the same kind of number conflicts: a grade against a grade, a bare value against a bare value.
     expect(await offered('Recyclingbeton C25/30', '01.952', recycled)).toEqual({ code: '01.952' });
-    const exposed = { ...ds, materials: [...ds.materials, { ...slab, code: '01.953', name: { de: 'Beton C30/37 XC4', fr: 'Béton C30/37 XC4' } }] };
+    const exposed = concrete(['01.953', 'Beton C30/37 XC4']);
     expect(await offered('Beton C25/30 XC4', '01.953', exposed)).toBeUndefined();
     expect(await offered('Beton C30', '01.953', exposed)).toEqual({ code: '01.953' });
     expect(await offered('Beton C25/30 200', '01.950', graded)).toBeUndefined();
@@ -766,11 +768,12 @@ describe('matchMaterials', () => {
     await expect(pending).rejects.toThrow('cancelled while stuck');
     // The abort listener goes once the batch settles (Neon r8 on #13361).
     let seen: AbortSignal | undefined;
-    await matchMaterials(many, ds, { matcher: { match: (_q, _d, _k, signal) => ((seen = signal), Promise.resolve([])) } });
+    const capturing: Matcher = { match: (_q, _d, _k, signal) => ((seen = signal), Promise.resolve([])) };
+    await matchMaterials(many, ds, { matcher: capturing });
     expect(seen && getEventListeners(seen, 'abort')).toEqual([]);
     // And on the combined signal when the caller passes one.
     const caller = new AbortController();
-    await matchMaterials(many, ds, { signal: caller.signal, matcher: { match: (_q, _d, _k, signal) => ((seen = signal), Promise.resolve([])) } });
+    await matchMaterials(many, ds, { signal: caller.signal, matcher: capturing });
     expect(seen).not.toBe(caller.signal);
     expect(seen && getEventListeners(seen, 'abort')).toEqual([]);
     // Also when the matcher aborts the caller's signal as the batch starts.

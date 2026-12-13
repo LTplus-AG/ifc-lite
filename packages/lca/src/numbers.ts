@@ -87,3 +87,6 @@ export function valueGroups(text: string, lengths = false): string[] {
   close();
   return [...keys];
 }
+
+/** What a {@link valueGroups} key measures: a grade (`25/30`), a percentage (`25%`) or a bare value (`200`). */
+export const kindOf = (key: string): 'grade' | 'percent' | 'bare' => (key.includes('/') ? 'grade' : key.endsWith('%') ? 'percent' : 'bare');

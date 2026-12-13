@@ -13,7 +13,7 @@ import { materialKey, type Assignment, type MaterialQuantity } from './calculate
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
 import { ABBREVIATIONS, groupHintsFor, lackedTerms, MIN_CONTAINED, nameAffirms, nameNegations, synonymTokensFor, tokens, within } from './normalize.js';
-import { numbers, valueGroups, type NameNumber } from './numbers.js';
+import { kindOf, numbers, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
   name: string;
@@ -118,9 +118,6 @@ function admitted(e: Indexed, excluded: readonly string[][]): boolean {
  * never assigned. Every `:` part counts: `Wall:Beton:mit Bewehrung` too.
  */
 const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((words) => words.every((w) => affirmed.some((t) => names(t, w))));
-
-/** What a number key measures: a grade (`25/30`), a percentage (`25%`) or a bare value (`200`). */
-const kindOf = (key: string): 'grade' | 'percent' | 'bare' => (key.includes('/') ? 'grade' : key.endsWith('%') ? 'percent' : 'bare');
 
 /**
  * A kind of number both the name's groups and the entry state, with no value

@@ -13,7 +13,7 @@
  */
 
 import type { IDSBoundsConstraint, IDSConstraint, IDSEnumerationConstraint } from '@ifc-lite/ids';
-import { translateXsdRegex } from '@ifc-lite/ids';
+import { isValidXsdDateTimeLiteral, translateXsdRegex } from '@ifc-lite/ids';
 import { assertGuardedRegexPattern, UnsafeRegexPatternError } from '@ifc-lite/regex-guard';
 import type { GateCode } from './types.js';
 
@@ -39,14 +39,16 @@ function literalOk(base: string | undefined, value: string): boolean {
   if (!base) return true;
   if (NUMERIC_BASES.has(base)) return numericLiteralOk(base, value);
   if (base === 'xs:boolean') return ['true', 'false', '1', '0'].includes(value.trim());
+  // A temporal literal must be on the calendar (`0000-01-01` is not), as the ids audit and libxml2 require.
+  if (base === 'xs:date' || base === 'xs:dateTime' || base === 'xs:time') return isValidXsdDateTimeLiteral(value.trim(), base);
   return true;
 }
 
 /**
  * Bases a restriction may be moved onto: the numeric ones, which `literalOk`
- * checks, and `xs:string`, under which every literal holds. Under temporal
- * and URI bases `literalOk` accepts anything, so it cannot vouch for the
- * move, and XSD allows no enumeration on `xs:boolean`.
+ * checks, and `xs:string`, under which every literal holds. A temporal move
+ * would rewrite literals into another calendar form, URI bases `literalOk`
+ * does not check, and XSD allows no enumeration on `xs:boolean`.
  */
 const REBASE_TARGETS = new Set([...NUMERIC_BASES, 'xs:string']);
 /** XSD allows totalDigits and fractionDigits on these only (decimal and its derivations). */

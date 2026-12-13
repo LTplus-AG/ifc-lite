@@ -24,6 +24,7 @@ import { createStudioDocument } from '../document/from-ids.js';
 import type { Section } from '../document/types.js';
 import { checkOps } from '../gate/check.js';
 import type { GateContext } from '../gate/context.js';
+import { checkConstraint } from '../gate/values.js';
 import { commit, createStudioState, type HistorySource, type StudioState } from '../history/history.js';
 import { DraftError, facetFromDraft } from '../ops/draft.js';
 import type { FacetDraft, InfoField, PrimitiveOp, ValueInput } from '../ops/types.js';
@@ -73,6 +74,20 @@ export function notXmlAt(value: unknown, path = ''): ImportNote | undefined {
 }
 
 const optionalityOf = (f: ImportFacet): RequirementOptionality => f.optionality ?? 'required';
+
+/**
+ * `f` without a value the written IDS could not hold (a literal its base does not, a bound
+ * the wrong way round), with a note; the gate only notes these, so an import checks them itself.
+ */
+function wellFormed(f: ImportFacet, ref: string, notes: ImportNote[]): ImportFacet {
+  if (!('value' in f.draft) || !f.draft.value) return f;
+  const { value } = facetFromDraft(f.draft) as { value?: Parameters<typeof checkConstraint>[0] };
+  const problem = value && checkConstraint(value)[0];
+  if (!problem) return f;
+  notes.push({ ref: f.ref ?? ref, message: `${problem.message}; value dropped` });
+  const { value: _dropped, ...draft } = f.draft;
+  return { ...f, draft: draft as FacetDraft };
+}
 
 /** A literal value. */
 export const eq = (value: string): ValueInput => ({ kind: 'equals', value });
@@ -166,13 +181,14 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   for (const s of plan.specs) {
     try {
       const refused: ImportNote[] = [];
-      const requirements = s.requirements.filter((f) => {
+      const applicability = s.applicability.map((f) => wellFormed(f, s.ref, refused));
+      const requirements = s.requirements.map((f) => wellFormed(f, s.ref, refused)).filter((f) => {
         const issues: IDSAuditIssue[] = [];
         auditRequirementCardinality({ id: '', facet: facetFromDraft(f.draft), optionality: optionalityOf(f) }, '', issues);
         if (issues[0]) refused.push({ ref: f.ref ?? s.ref, message: `left out: ${issues[0].message}` });
         return !issues[0];
       });
-      const batch = specOps({ ...s, requirements }, newId);
+      const batch = specOps({ ...s, applicability, requirements }, newId);
       apply(empty, batch);
       if (options.gate) {
         for (const issue of checkOps(batch, empty, options.gate).issues) {

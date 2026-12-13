@@ -125,6 +125,7 @@ describe('value well-formedness (GATE-VAL-00x)', () => {
     ['VAL-005 minLength above maxLength', { kind: 'length', min: 5, max: 2 }, 'GATE-VAL-005'],
     ['VAL-005 fraction above total digits', { kind: 'digits', total: 2, fraction: 3 }, 'GATE-VAL-005'],
     ['VAL-006 non-numeric literal for numeric base', { kind: 'oneOf', values: ['1.5', 'abc'], base: 'xs:double' }, 'GATE-VAL-006'],
+    ['VAL-006 date literal off the calendar (#13369)', { kind: 'oneOf', values: ['0000-01-01', '2024-01-01'], base: 'xs:date' }, 'GATE-VAL-006'],
     ['VAL-002 inside a conjunction', { kind: 'raw', constraint: { type: 'pattern', pattern: '[0-9]+', and: [{ type: 'bounds', minInclusive: 9, maxInclusive: 1 }] } }, 'GATE-VAL-002'],
   ])('%s', (_label, value, code) => {
     expect(codes(withValue(value), fixture)).toEqual([code]);

@@ -478,6 +478,29 @@ describe('buildImport', () => {
     expect(out.notes).toEqual([{ ref: 'bad', message: expect.stringMatching(/^left out: /) }]);
   });
 
+  it('drops a value with a literal its base does not hold, before it is written (#13369)', async () => {
+    const out = importIdsLight(`ids:
+  title: T
+  ifcVersion: IFC4
+  rules:
+    - entity: IfcDoor
+      properties:
+        - name: Pset_Warranty.WarrantyStartDate
+          datatype: date
+          allowed_values: [0000-01-01, 2024-01-01]
+        - name: Pset_Warranty.WarrantyEndDate
+          datatype: date
+          allowed_values: [2024-01-01, 2025-06-30]
+`, { newId: counterIds(0xda7e) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes).toEqual([{ ref: 'ids.rules[0].properties[0]', message: '"0000-01-01" is not a valid xs:date literal; value dropped' }]);
+    const xml = writeIdsXml(out.state.doc.ids);
+    expect((await auditIDSDocument(xml)).issues.filter((i) => i.severity === 'error')).toEqual([]);
+    const [start, end] = parseIDS(xml).specifications[0].requirements.map((r) => r.facet as IDSPropertyFacet);
+    expect(start.value).toBeUndefined();
+    expect(end.value).toMatchObject({ type: 'enumeration', values: ['2024-01-01', '2025-06-30'] });
+  });
+
   it('leaves out a requirement the cardinality audit refuses, keeping its specification', () => {
     const optional = { type: 'property', propertySet: eq('Pset_WallCommon'), baseName: eq('FireRating') } as const;
     const out = buildImport({

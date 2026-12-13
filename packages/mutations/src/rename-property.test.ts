@@ -784,3 +784,54 @@ it('omits sourceId when extractor supplies no expressId so JSON snapshots compar
   withIds.renameProperty([1], member('Common', 'Width'), member('Common', 'Size'));
   expect(withIds.getPropertyMutation(1, 'Common', 'Size')!.renamedFrom!.sourceId).toBe(42);
 });
+
+it('releases a skipped rename destination when it is later renamed away (#13362 review round 8 finding 4)', () => {
+  const view1 = singleMember();
+  view1.renameProperty([1], member('A', 'X'), member('B', 'Y'));
+  view1.renameProperty([1], member('B', 'Y'), member('Z', 'W'));
+  view1.setProperty(1, 'B', 'Y', 'fresh');
+  view1.setProperty(1, 'Z', 'W', 'stale');
+
+  const replay1 = new MutablePropertyView(null, 'model');
+  const warn1 = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    replay1.importMutations(view1.exportMutations());
+  } finally { warn1.mockRestore(); }
+  expect(replay1.getPropertyValue(1, 'B', 'Y')).toBe('fresh');
+  expect(replay1.getPropertyValue(1, 'Z', 'W')).toBeNull();
+
+  const view2 = singleMember();
+  view2.renameProperty([1], set('A'), set('B'));
+  view2.renameProperty([1], set('B'), set('Z'));
+  view2.createPropertySet(1, 'B', [{ name: 'Code', value: 'fresh' }]);
+  view2.setProperty(1, 'Z', 'X', 'stale');
+
+  const replay2 = new MutablePropertyView(null, 'model');
+  const warn2 = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    replay2.importMutations(view2.exportMutations());
+  } finally { warn2.mockRestore(); }
+  expect(replay2.getPropertyValue(1, 'B', 'Code')).toBe('fresh');
+  expect(replay2.propertyPathStatus(1, set('Z'))).toBe('missing-property-set');
+
+  const view3 = new MutablePropertyView(null, 'model');
+  view3.setOnDemandExtractor(() => [{
+    name: 'A',
+    properties: [
+      { name: 'X', value: 'x', type: PropertyValueType.String },
+      { name: 'K', value: 'k', type: PropertyValueType.String },
+    ],
+  }]);
+  view3.renameProperty([1], set('A'), set('B'));
+  view3.renameProperty([1], member('B', 'X'), member('Z', 'W'));
+  view3.setProperty(1, 'B', 'K', 'stale');
+  view3.setProperty(1, 'Z', 'W', 'stale');
+
+  const replay3 = new MutablePropertyView(null, 'model');
+  const warn3 = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    replay3.importMutations(view3.exportMutations());
+  } finally { warn3.mockRestore(); }
+  expect(replay3.getPropertyValue(1, 'B', 'K')).toBeNull();
+  expect(replay3.getPropertyValue(1, 'Z', 'W')).toBeNull();
+});

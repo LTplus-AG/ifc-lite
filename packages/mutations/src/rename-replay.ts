@@ -11,6 +11,7 @@ import type { Mutation, PropertyPath } from './types.js';
 interface RenameReplay {
   path: NonNullable<Mutation['renamedPath']>;
   owners: number[];
+  vacated: number[];
   waiting: Mutation[];
   remaining: number;
 }
@@ -29,11 +30,13 @@ export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameRepla
     if (!path?.operation) continue;
     const key = path.operation;
     let group = groups.get(key);
-    if (!group) groups.set(key, group = { path, owners: [], waiting: [], remaining: 0 });
+    if (!group) groups.set(key, group = { path, owners: [], vacated: [], waiting: [], remaining: 0 });
     group.remaining++;
     if (prior?.renamedPath?.operation !== key || prior.type.startsWith('DELETE') === row.type.startsWith('DELETE')) continue;
     first.add(prior);
     group.owners.push(row.entityId);
+    const del = row.type.startsWith('DELETE') ? row : prior;
+    if (del.renameRemoval === 'vacated') group.vacated.push(row.entityId);
   }
   for (const [key, group] of groups) {
     const { owners } = group;
@@ -94,6 +97,18 @@ export class SkippedRenames {
       sets?.delete(psetName);
     }
     return skip;
+  }
+
+  /** Moving a skipped path away ends its lifetime at `from` while `to` carries the skip. */
+  release(owners: number[], { psetName, propName }: PropertyPath): void {
+    for (const id of owners) {
+      const sets = this.paths.get(id);
+      const members = sets?.get(psetName);
+      if (!members) continue;
+      if (propName === undefined) sets!.delete(psetName);
+      else if (members.delete(propName) && !members.size) sets!.delete(psetName);
+      if (!sets!.size) this.paths.delete(id);
+    }
   }
 
   overlaps(id: number, { psetName, propName }: PropertyPath): boolean {

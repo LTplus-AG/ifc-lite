@@ -122,6 +122,10 @@ export function applyMutationsBatch(
       if (owners.length && target.renameProperty) {
         const { from, to } = mutation.path;
         if (owners.some(id => skipped.overlaps(id, from) || skipped.overlaps(id, to))) {
+          skipped.release(owners, from);
+          if (mutation.vacated.length) {
+            skipped.release(mutation.vacated.filter(id => !orphaned(id)), { psetName: from.psetName });
+          }
           skipped.add(owners, to);
           continue;
         }

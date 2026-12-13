@@ -41,10 +41,14 @@ function sourceFreeMetadataType(store: IfcDataStore, expressId: number): string 
     : getEntityRefFromStore(store, expressId)?.type ?? tableType;
 }
 
-export function entityTypeMutation(view: MetadataReadView, expressId: number): string | undefined {
+export function entityTypeMutation(
+  view: MetadataReadView,
+  expressId: number,
+  retypes?: ReadonlyMap<number, { readonly newType: string }>,
+): string | undefined {
   return view.getEntityTypeMutation
     ? view.getEntityTypeMutation(expressId)?.newType
-    : view.getTypeMutations?.().get(expressId)?.newType;
+    : (retypes ?? view.getTypeMutations?.())?.get(expressId)?.newType;
 }
 
 /** Current IFC type of a source entity: a pending retype wins over the indexed type. */

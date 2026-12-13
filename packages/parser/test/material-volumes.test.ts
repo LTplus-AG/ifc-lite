@@ -2603,6 +2603,130 @@ ${complexLine}
         });
     });
 
+    // #13363 code review round 11 finding 4: defined-set-order routes all retype lookups through entityTypeMutation.
+    it('#13363 code review round 11 finding 4 routes defined-set-order retypes through entityTypeMutation', async () => {
+        const retypedInBase = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYTYPE('rx',$,$,$,(#10),#999);`);
+        const retypedInStore: IfcDataStore = {
+            ...retypedInBase,
+            selectionRelationshipIndex: {
+                ...retypedInBase.selectionRelationshipIndex!,
+                retryTypeRows: [75],
+            },
+        };
+        const pointOnlyInView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getEntityTypeMutation: id => id === 75 ? { newType: 'IfcRelDefinesByProperties' } : null,
+        };
+        expect(hasDanglingDefinedTarget(retypedInStore, 10, pointOnlyInView)).toBe(true);
+        expect(extractMaterialVolumes(retypedInStore, 10, pointOnlyInView).complete).toBe(false);
+
+        const spyView = new MutablePropertyView(null, 'm');
+        spyView.setEntityType(75, 'IfcRelDefinesByProperties', null, 'IfcRelDefinesByType');
+        const pointSpy = vi.spyOn(spyView, 'getEntityTypeMutation');
+        try {
+            expect(hasDanglingDefinedTarget(retypedInStore, 10, spyView)).toBe(true);
+            expect(pointSpy).toHaveBeenCalledWith(75);
+        } finally {
+            pointSpy.mockRestore();
+        }
+
+        const retypedOutBase = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),(#999,'bad'));`, '#3,#4', 'IFC4X3');
+        const retypedOutStore: IfcDataStore = {
+            ...retypedOutBase,
+            selectionRelationshipIndex: {
+                ...retypedOutBase.selectionRelationshipIndex!,
+                retryTypeRows: [75],
+            },
+            getEntity: id => {
+                if (id === 75) throw new Error('corrupt retry row');
+                return retypedOutBase.getEntity(id);
+            },
+        };
+        const pointOnlyOutView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getEntityTypeMutation: id => id === 75 ? { newType: 'IfcWall' } : null,
+        };
+        expect(hasDanglingDefinedTarget(retypedOutStore, 10, pointOnlyOutView)).toBe(false);
+        const outSpyView = new MutablePropertyView(null, 'm');
+        outSpyView.setEntityType(75, 'IfcWall', null, 'IfcRelDefinesByProperties');
+        const outPointSpy = vi.spyOn(outSpyView, 'getEntityTypeMutation');
+        try {
+            expect(hasDanglingDefinedTarget(retypedOutStore, 10, outSpyView)).toBe(false);
+            expect(outPointSpy).toHaveBeenCalledWith(75);
+        } finally {
+            outPointSpy.mockRestore();
+        }
+        expect(extractMaterialVolumes(retypedOutBase, 10, outSpyView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
+
+        const indexedStore = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),#999);`);
+        expect(hasDanglingDefinedTarget(indexedStore, 10, pointOnlyOutView)).toBe(false);
+
+        const cleanStore = await parse(occurrenceModel);
+        const createdRow = { expressId: 80, type: 'IFCRELDEFINESBYTYPE', attributes: ['g', null, null, null, [10], [999]] };
+        const pointOnlyCreatedView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [createdRow],
+            getNewEntity: id => id === 80 ? createdRow : null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getEntityTypeMutation: id => id === 80 ? { newType: 'IfcRelDefinesByProperties' } : null,
+        };
+        expect(hasDanglingDefinedTarget(cleanStore, 10, pointOnlyCreatedView)).toBe(true);
+        const fallbackCreatedView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [createdRow],
+            getNewEntity: id => id === 80 ? createdRow : null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getTypeMutations: () => new Map([[80, { newType: 'IfcRelDefinesByProperties' }]]),
+        };
+        expect(hasDanglingDefinedTarget(cleanStore, 10, fallbackCreatedView)).toBe(true);
+
+        const strayStore = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),(#32,1500));`, '#3,#4', 'IFC4X3');
+        const pointOnlyTargetEditView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getAttributeOverrideEntityIds: () => [75],
+            getEntityTypeMutation: id => id === 75 ? { newType: 'IfcRelDefinesByProperties' } : null,
+        };
+        expect(hasDanglingDefinedTarget(strayStore, 10, pointOnlyTargetEditView)).toBe(true);
+        const fallbackTargetEditView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getAttributeOverrideEntityIds: () => [75],
+            getTypeMutations: () => new Map([[75, { newType: 'IfcRelDefinesByProperties' }]]),
+        };
+        expect(hasDanglingDefinedTarget(strayStore, 10, fallbackTargetEditView)).toBe(true);
+    });
+
     // #13363 code review round 8 finding 5: reuse legacyMissingRelationships and return early when source bytes are absent.
     it('#13363 code review round 8 finding 5 returns early without decoding candidates when source bytes are absent', async () => {
         const base = await parse(`${occurrenceModel}

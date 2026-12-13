@@ -61,16 +61,16 @@ export function readCurrentEntityQuantities(
         || (entityId !== baseId && hasDanglingDefinedTarget(store, entityId, view));
     // A read past its limits is reported, not thrown. With a visitor, the flat
     // members may still stand once the complex children are left out.
-    const readOrRefuse = (visit?: ComplexVisitor) => {
+    const readOrRefuse = (visit?: ComplexVisitor, checkComplex = false) => {
         try {
-            return readOccurrenceQuantities(store, ids, view, visit, deleted, unitSources, () => { refused = true; });
+            return readOccurrenceQuantities(store, ids, view, visit, deleted, unitSources, () => { refused = true; }, checkComplex);
         } catch (error) {
             if (!(error instanceof OccurrenceQuantityReadError || error instanceof MissingQuantityChild)) throw error;
             refused = true;
             return null;
         }
     };
-    let sets = readOrRefuse(onComplex && ((...group) => groups.push(group)));
+    let sets = readOrRefuse(onComplex && ((...group) => groups.push(group)), !onComplex);
     if (!sets) {
         groups.length = 0;
         sets = (onComplex && readOrRefuse()) || [];
@@ -178,7 +178,7 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
 
 export function readOccurrenceQuantities(
     store: IfcDataStore, qsetIds: readonly number[], view?: MetadataReadView, onComplex?: ComplexVisitor,
-    deleted?: ReadonlySet<string>, unitSources?: ReadonlySet<string>, refuseSet?: () => void,
+    deleted?: ReadonlySet<string>, unitSources?: ReadonlySet<string>, refuseSet?: () => void, checkComplex = false,
 ): CollectedQuantitySet[] {
     if (view && qsetIds.length > MAX_SETS) {
         throw new OccurrenceQuantityReadError('Native occurrence quantity sets exceed the read limit');
@@ -192,7 +192,8 @@ export function readOccurrenceQuantities(
         if (id === undefined || !view?.isDeleted(id)) refuseSet?.();
     };
     const hasChild = view && ((childId: number) => view.isDeleted(childId) || Boolean(view.readNewEntity ? view.readNewEntity(childId) : view.getNewEntity(childId)));
-    const context = native ? { childRefs: native.childRefs, hasChild, onMissingMember } : sourceQuantityRead(onMissingMember);
+    const onComplexSet = !onComplex && checkComplex ? () => {} : undefined;
+    const context = native ? { childRefs: native.childRefs, hasChild, onMissingMember, onComplexSet } : { ...sourceQuantityRead(onMissingMember), onComplexSet };
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;

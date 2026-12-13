@@ -119,8 +119,8 @@ export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly n
 
 /** Admits complex members without the #7353 flat refusal. With `onComplex`, visits
  * complex children and marks status unavailable if either read was refused (keeping a
- * flat read that stood on its own); without `onComplex`, skips visiting complex children
- * and status reflects only the flat read. */
+ * flat read that stood on its own); without `onComplex`, skips decoding complex children
+ * while validating group headers and child refs so completeness matches the visitor path. */
 export function readCurrentTypeQuantitiesVisiting(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor): CurrentTypeQuantityResult {
     return readCurrentSafely(store, entityId, view, onComplex, true);
 }

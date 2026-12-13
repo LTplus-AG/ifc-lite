@@ -2130,8 +2130,8 @@ ${quantities('#22,#23')}`);
         expect(quantitySetInventoryDiffers(reverseOccStore, [10], reverseOccView, [40, 32])).toBe(false);
     });
 
-    // #13363 code review round 8 finding 3: unnamed or empty complex groups only report to width-collecting visitors.
-    it('#13363 code review round 8 finding 3 ignores unnamed and empty complex groups when widths are not needed', async () => {
+    // #13363 code review round 8 finding 3 (updated for round 11 finding 2): invalid complex groups report incomplete even without a width visitor.
+    it('#13363 code review round 8 finding 3 reports unnamed and empty complex groups incomplete even when widths are not needed', async () => {
         const makeSingleMaterialBody = (complexLine: string, owned: boolean) => `#30=IFCWALLTYPE('t',$,'Type',$,$,${owned ? '(#32)' : '$'},$,$,$,.STANDARD.);
 #31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
 #32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60));
@@ -2144,7 +2144,7 @@ ${complexLine}
             const unnamedStore = await parse(makeSingleMaterialBody("#60=IFCPHYSICALCOMPLEXQUANTITY($,$,(#62),'x',$,$);", owned));
             for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
                 const result = extractMaterialVolumes(unnamedStore, 10, view);
-                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
                 expect(result.associations[0].shares.map(s => s.volume)).toEqual([8]);
             }
             expect(readCurrentTypeQuantities(unnamedStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
@@ -2155,7 +2155,7 @@ ${complexLine}
             const emptyStore = await parse(makeSingleMaterialBody("#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(),'x',$,$);", owned));
             for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
                 const result = extractMaterialVolumes(emptyStore, 10, view);
-                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
                 expect(result.associations[0].shares.map(s => s.volume)).toEqual([8]);
             }
             expect(readCurrentTypeQuantities(emptyStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
@@ -2178,7 +2178,7 @@ ${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
             const sharedStore = await parse(sharedBody);
             for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
                 const results = new Map(order.map(id => [id, extractMaterialVolumes(sharedStore, id, view)] as const));
-                expect(results.get(10)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(results.get(10)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
                 expect(results.get(13)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
             }
         }
@@ -2339,6 +2339,55 @@ ${complexLine}
             volumeSource: null,
             complete: true,
         });
+    });
+
+    // #13363 code review round 11 finding 2: invalid complex groups report missing members without a visitor too.
+    it('#13363 code review round 11 finding 2 reports invalid complex groups as missing without a visitor', async () => {
+        const makeTypeBody = (complexLine: string, owned: boolean, needsWidths: boolean) => `${needsWidths ? constituents('$', '$') : "#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);"}
+#30=IFCWALLTYPE('t',$,'Type',$,$,${owned ? '(#32)' : '$'},$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#60));
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+${complexLine}
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);${owned ? '' : "\n#52=IFCRELDEFINESBYPROPERTIES('rp1',$,$,$,(#30),#32);"}`;
+
+        for (const owned of [true, false]) {
+            for (const complexLine of [
+                "#60=IFCPHYSICALCOMPLEXQUANTITY($,$,(#62),'Part',$,$);",
+                "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(),'Part',$,$);",
+                "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('bad'),'Part',$,$);",
+                "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#999),'Part',$,$);",
+            ]) {
+                for (const needsWidths of [false, true]) {
+                    const store = await parse(makeTypeBody(complexLine, owned, needsWidths));
+                    for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
+                            elementVolume: null,
+                            volumeSource: null,
+                            complete: false,
+                        });
+                    }
+                    expect(readCurrentTypeQuantities(store, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+                        status: 'unavailable',
+                        value: null,
+                    });
+                }
+            }
+        }
+
+        for (const needsWidths of [false, true]) {
+            const occStore = await parse(`${needsWidths ? constituents('$', '$') : "#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);"}
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#60));
+#52=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#32);
+#60=IFCPHYSICALCOMPLEXQUANTITY($,$,(#62),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(occStore, 10, view)).toMatchObject({
+                    elementVolume: null,
+                    volumeSource: null,
+                    complete: false,
+                });
+            }
+        }
     });
 
     // #13363 code review round 10 finding 2: use point type-mutation lookup when available instead of copying the map.

@@ -378,6 +378,7 @@ export function readQuantitySetRecord(
         }
         : reportComplex && ((group: QuantityEntityRecord) => {
             if (validComplexGroup(store, group, allowTokens, context?.hasChild)) reportComplex(source);
+            else members?.onMissingMember?.();
         });
     const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });
 

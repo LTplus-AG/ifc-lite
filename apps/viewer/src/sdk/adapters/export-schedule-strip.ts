@@ -73,12 +73,8 @@ export function stripScheduleEntities(stepContent: string): string {
     if (always) scheduleIds.add(stmt.id);
     // Only these types can be dropped or rewritten in pass 2.
     if (always || SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper) || PRUNED_RELATION_LAYOUTS.has(stmt.typeUpper)) {
-      if (stmt.attrEnd < 0) {
-        const splitEnd = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
-        statements.push(splitEnd === undefined ? stmt : { ...stmt, end: splitEnd });
-      } else {
-        statements.push(stmt);
-      }
+      const splitEnd = stmt.attrEnd < 0 ? findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end) : undefined;
+      statements.push(splitEnd === undefined ? stmt : { ...stmt, end: splitEnd });
     }
   }
 
@@ -102,7 +98,7 @@ export function stripScheduleEntities(stepContent: string): string {
       if (stepContent[end] === '\r') end++;
       if (stepContent[end] === '\n') end++;
       edits.push({ start: stmt.start, end, replacement: '' });
-    } else if (action !== 'keep' && stmt.attrEnd >= 0) {
+    } else if (action !== 'keep') {
       edits.push({ start: stmt.attrStart, end: stmt.attrEnd, replacement: action.attributesText });
     }
   }
@@ -127,16 +123,13 @@ function classifyScheduleStatement(
   scheduleIds: ReadonlySet<number>,
 ): StripAction {
   if (scheduleIds.has(stmt.id)) return 'drop'; // Always-schedule entity itself.
-  if (SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper)) {
+  const layout = PRUNED_RELATION_LAYOUTS.get(stmt.typeUpper);
+  // An unframed record cannot be rewritten, so it is only kept or dropped whole.
+  if (SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper) || (layout && stmt.attrEnd < 0)) {
     // Relationship entity; strip only if it references a schedule id.
     return referencesAnyId(attributesText, scheduleIds) ? 'drop' : 'keep';
   }
-  const layout = PRUNED_RELATION_LAYOUTS.get(stmt.typeUpper);
-  if (layout) {
-    if (stmt.attrEnd < 0) return referencesAnyId(attributesText, scheduleIds) ? 'drop' : 'keep';
-    return classifyPrunedRelation(attributesText, scheduleIds, layout);
-  }
-  return 'keep';
+  return layout ? classifyPrunedRelation(attributesText, scheduleIds, layout) : 'keep';
 }
 
 /**

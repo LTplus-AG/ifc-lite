@@ -147,7 +147,7 @@ impl IfcAPI {
         style_ids: &[u32], style_colors: &[u8],
     ) -> TileStyleContext {
         let mut spans = PrepassSpans::default();
-        let mut arena_scan = EntityScanner::new_at(content, 0);
+        let mut arena_scan = EntityScanner::new(content);
         while let Some((id, kw, start, end)) = arena_scan.next_entity() {
             spans.stash(kw, id, start, end);
         }

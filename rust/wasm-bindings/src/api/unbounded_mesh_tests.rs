@@ -626,6 +626,10 @@ fn cut_step_slices_leave_the_entire_arena_unchanged() {
         let input = format!("{first}{bad}");
         assert!(api.sparse_install_filtered_raw(input.as_bytes(), &[1], 128).is_err());
     }
+    let oversized = format!("{first}#4294967296=IFCMATERIAL('big');");
+    let err = api.sparse_install_filtered_raw(oversized.as_bytes(), &[1], 128).unwrap_err();
+    assert!(err.contains("32-bit"));
+    assert_eq!(api.sparse_stats(), before);
     assert!(api.sparse_install_filtered_raw(first.as_bytes(), &[1], u64::MAX).is_err());
     assert_eq!(api.sparse_stats(), before);
     assert_eq!(api.sparse_expand(&[1, 2, 7], 0), [1, 2]);
@@ -658,6 +662,19 @@ fn filtered_install_ignores_header_and_comment_decoys_misses_and_duplicates() {
     assert_eq!(api.sparse_install_filtered_raw(file.as_bytes(), &[90, 91], 0).unwrap(), 0);
     assert_eq!(api.sparse_install_filtered_raw(file.as_bytes(), &ids, 0).unwrap(), 2);
     assert_eq!(api.sparse_install_filtered_raw(file.as_bytes(), &ids, 0).unwrap(), 0);
+
+    let fragment = b"\xEF\xBB\xBF#92=IFCMATERIAL('sand');";
+    assert_eq!(api.sparse_install_filtered_raw(fragment, &[92], 0).unwrap(), 1);
+
+    // A fake blue style in the preamble's FILE_NAME must not win over red #15.
+    let header = STYLED_AND_INSTANCED_IFC.split_once("#1=").unwrap().0;
+    let preamble = header.replace("styled.ifc", "#90=IFCSTYLEDITEM(#11,(#28),$);.ifc");
+    api.sparse_begin(preamble.into_bytes(), 0);
+    let bom = format!("\u{FEFF}{file}");
+    let wanted: Vec<u32> = (1..=32).collect();
+    assert!(api.sparse_install_filtered_raw(bom.as_bytes(), &wanted, 128).is_err());
+    assert!(api.sparse_install_filtered_raw(bom.as_bytes(), &wanted, 0).unwrap() > 0);
+    assert_eq!(mesh_colors(&api, &[18]), [u32::from_le_bytes([230, 26, 26, 255])]);
 }
 
 fn mesh_colors(api: &IfcAPI, products: &[u32]) -> Vec<u32> {

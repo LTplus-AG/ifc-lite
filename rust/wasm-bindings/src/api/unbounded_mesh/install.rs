@@ -27,16 +27,26 @@ type Record = (u32, usize, usize);
 /// The ordinary scanner recovers from damaged records by hunting for another
 /// declaration. Here every non-trivia byte must be accounted for, including
 /// a final bare '#' or '#123=' that never reaches the scanner's body check.
-fn collect_records(chunk: &[u8], wanted: &[u32]) -> Result<Vec<Record>, &'static str> {
+fn collect_records(
+    chunk: &[u8],
+    wanted: &[u32],
+    allow_bom: bool,
+) -> Result<Vec<Record>, &'static str> {
     let mut records = Vec::new();
-    let first = skip_step_trivia(chunk, 0).ok_or(INCOMPLETE)?;
+    // Keep offsets relative to the original bytes, including the file signature.
+    let bom = if allow_bom && chunk.starts_with(b"\xEF\xBB\xBF") {
+        3
+    } else {
+        0
+    };
+    let first = skip_step_trivia(chunk, bom).ok_or(INCOMPLETE)?;
     // Let the canonical header reader skip quoted filenames and parameterised DATA.
     let mut scanner = if marker(chunk, first, b"ISO-10303-21").is_some()
         || marker(chunk, first, b"HEADER").is_some()
     {
         EntityScanner::new(chunk)
     } else {
-        EntityScanner::new_at(chunk, 0)
+        EntityScanner::new_at(chunk, bom)
     };
     let mut cursor = scanner.position();
     loop {
@@ -88,7 +98,7 @@ impl IfcAPI {
                 Cow::Owned(ids)
             };
             // Commit only after the entire slice passes framing, even on a miss.
-            let records = collect_records(chunk, &wanted)?;
+            let records = collect_records(chunk, &wanted, base == 0)?;
             if records.is_empty() {
                 return Ok(0);
             }

@@ -66,17 +66,12 @@ const SOMETIMES_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCRELASSIGNSTOCONTROL',
 ]);
 
-function isScheduleRelationType(typeUpper: string): boolean {
-  return SOMETIMES_SCHEDULE_TYPES.has(typeUpper) || PRUNED_RELATION_LAYOUTS.has(typeUpper);
-}
-
+/** Only these types can be dropped or rewritten in pass 2. */
 function isScheduleStripType(typeUpper: string): boolean {
-  return ALWAYS_SCHEDULE_TYPES.has(typeUpper) || isScheduleRelationType(typeUpper);
-}
-
-function ambiguousScheduleRecordError(stmt: StepEntityStatement): Error {
-  return new Error(
-    `Cannot rewrite schedule safely because record #${stmt.idKey} has ambiguous text (an unescaped apostrophe hides a record boundary).`,
+  return (
+    ALWAYS_SCHEDULE_TYPES.has(typeUpper) ||
+    SOMETIMES_SCHEDULE_TYPES.has(typeUpper) ||
+    PRUNED_RELATION_LAYOUTS.has(typeUpper)
   );
 }
 
@@ -93,7 +88,6 @@ export function stripScheduleEntities(stepContent: string): string {
   const collectStatement = (stmt: StepEntityStatement): void => {
     if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
-    // Only these types can be dropped or rewritten in pass 2.
     statements.push(stmt);
   };
   for (const stmt of stepDeclarations(stepContent)) {
@@ -103,7 +97,9 @@ export function stripScheduleEntities(stepContent: string): string {
       const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
       if (split === undefined) {
         if (isScheduleStripType(stmt.typeUpper)) {
-          throw ambiguousScheduleRecordError(stmt);
+          throw new Error(
+            `Cannot rewrite schedule safely because record #${stmt.idKey} has ambiguous text (an unescaped apostrophe hides a record boundary).`,
+          );
         }
         continue;
       }

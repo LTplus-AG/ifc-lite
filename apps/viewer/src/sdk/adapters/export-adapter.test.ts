@@ -1719,6 +1719,25 @@ END-ISO-10303-21;
   assert.ok(!ownerOut.includes('#1e+20'), 'never emits scientific-notation owner history id');
 });
 
+function makeParsedTask5Schedule(): ScheduleExtraction {
+  return {
+    hasSchedule: true,
+    workCalendars: [],
+    workSchedules: [],
+    sequences: [],
+    tasks: [{
+      expressId: 5,
+      globalId: 'task-1',
+      name: 'T1',
+      isMilestone: false,
+      childGlobalIds: [],
+      productExpressIds: [11],
+      productGlobalIds: ['wall-A'],
+      controllingScheduleGlobalIds: [],
+    }],
+  };
+}
+
 test('stripScheduleEntities refuses unsplit resynced schedule relations and leaves non-schedule heads and unedited exports untouched (#13370 code review round 7 finding 1)', () => {
   const framedTask = "#5=IFCTASK('task-1',#10,'T1',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
   const relationCases = [
@@ -1754,22 +1773,7 @@ test('stripScheduleEntities refuses unsplit resynced schedule relations and leav
     );
   }
 
-  const parsedSchedule: ScheduleExtraction = {
-    hasSchedule: true,
-    workCalendars: [],
-    workSchedules: [],
-    sequences: [],
-    tasks: [{
-      expressId: 5,
-      globalId: 'task-1',
-      name: 'T1',
-      isMilestone: false,
-      childGlobalIds: [],
-      productExpressIds: [11],
-      productGlobalIds: ['wall-A'],
-      controllingScheduleGlobalIds: [],
-    }],
-  };
+  const parsedSchedule = makeParsedTask5Schedule();
 
   const relSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${relationCases[1][2]}\n#12=IFCWALL`);
   assert.equal(
@@ -1864,22 +1868,7 @@ test('stripScheduleEntities refuses unsplit resynced always-schedule heads on ed
     );
   }
 
-  const parsedTaskSchedule: ScheduleExtraction = {
-    hasSchedule: true,
-    workCalendars: [],
-    workSchedules: [],
-    sequences: [],
-    tasks: [{
-      expressId: 5,
-      globalId: 'task-1',
-      name: 'T1',
-      isMilestone: false,
-      childGlobalIds: [],
-      productExpressIds: [11],
-      productGlobalIds: ['wall-A'],
-      controllingScheduleGlobalIds: [],
-    }],
-  };
+  const parsedTaskSchedule = makeParsedTask5Schedule();
   const taskSource = SAMPLE_STEP.replace('#12=IFCWALL', `${alwaysScheduleCases[0][2]}\n#12=IFCWALL`);
   assert.equal(
     spliceScheduleIntoExport(

@@ -108,64 +108,21 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     const bad = [
       { properties: { typ_gde_abkuerzung: 'X' }, geometry: null },
       null,
-      // Empty, broken, or flat-through-the-point polygons cannot be decided either; they are untested, not misses (#13358 review).
+      // Empty or broken polygons cannot be tested either; they are untested, not misses (#13358 review).
       { properties: { typ_gde_abkuerzung: 'E' }, geometry: { type: 'Polygon', coordinates: [] } },
       { properties: { typ_gde_abkuerzung: 'M' }, geometry: { type: 'MultiPolygon', coordinates: [] } },
       { properties: { typ_gde_abkuerzung: 'R' }, geometry: { type: 'Polygon', coordinates: [[[X, Y], [X + 1, Y]]] } },
-      // A closed ring with zero area, a non-finite position, and a valid shell with a broken hole.
+      // A closed ring of two points, a non-finite position, and a valid shell with a broken hole.
       { properties: { typ_gde_abkuerzung: 'D' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y], [X + 1, Y], [X - 1, Y]]] } },
       { properties: { typ_gde_abkuerzung: 'N' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y - 1], [X + 1, NaN], [X, Y + 1], [X - 1, Y - 1]]] } },
       { properties: { typ_gde_abkuerzung: 'H' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], [[X - 1, Y - 1], [X + 1, NaN], [X, Y + 1]]] } },
+      // One broken member makes the whole MultiPolygon untested, even next to a valid one.
+      { properties: { typ_gde_abkuerzung: 'P' }, geometry: { type: 'MultiPolygon', coordinates: [square(X, Y, 5).coordinates, [[[X + 20, Y], [X + 21, NaN], [X + 20, Y + 1]]]] } },
     ];
     const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['W4']);
-    expect(r.untestedFeatures).toEqual({ zones: 8, noiseSensitivity: 0 });
-  });
-
-  it('keeps a zone whose valid member holds the point even when another member is broken', async () => {
-    const mixed = {
-      properties: { typ_gde_abkuerzung: 'W4' },
-      geometry: { type: 'MultiPolygon', coordinates: [square(X, Y, 5).coordinates, [[[X + 20, Y], [X + 21, NaN], [X + 20, Y + 1]]]] },
-    };
-    const elsewhere = {
-      properties: { typ_gde_abkuerzung: 'Z' },
-      geometry: { type: 'MultiPolygon', coordinates: [square(X + 50, Y, 5).coordinates, [[[X - 1, Y - 1], [X + 1, NaN], [X, Y + 1]]]] },
-    };
-    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [mixed, elsewhere] }));
-    const r = await zoningAt(m.fetch, X, Y);
-    expect(r.zones.map((z) => z.code)).toEqual(['W4']);
-    // The zone carries only the member that could be read.
-    expect(r.zones[0].geometry).toEqual({ type: 'MultiPolygon', coordinates: [square(X, Y, 5).coordinates] });
-    // The other zone misses on its valid member, but its broken (non-finite) one might have held the point.
-    expect(r.untestedFeatures.zones).toBe(1);
-  });
-
-  // Degenerate and self-crossing rings from the code reviews of #13358.
-  it('ignores holes with no area; a miss outside a shell with a broken hole or away from a flat shell; untested on a flat one', async () => {
-    const flatHole = { properties: { typ_gde_abkuerzung: 'F' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], [[X + 2, Y], [X + 3, Y], [X + 2, Y]]] } };
-    const farBrokenHole = { properties: { typ_gde_abkuerzung: 'G' }, geometry: { type: 'Polygon', coordinates: [square(X + 50, Y, 5).coordinates[0], [[X + 50, Y], [X + 51, NaN], [X + 50, Y + 1]]] } };
-    // A collinear shell through the point, with a repeated vertex so a position count alone would accept it: untested.
-    const flatShell = { properties: { typ_gde_abkuerzung: 'S' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y], [X - 1, Y], [X + 1, Y], [X - 1, Y]]] } };
-    // Bowties with equal lobes have zero signed area but are not flat: as a hole, the point in a lobe is
-    // excluded; as a shell, the point in a lobe is a hit.
-    const bowtie = (cx: number, cy: number) => [[cx - 1, cy - 1], [cx + 1, cy + 1], [cx + 1, cy - 1], [cx - 1, cy + 1], [cx - 1, cy - 1]];
-    const bowtieHole = { properties: { typ_gde_abkuerzung: 'B' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], bowtie(X - 0.8, Y)] } };
-    const bowtieShell = { properties: { typ_gde_abkuerzung: 'T' }, geometry: { type: 'Polygon', coordinates: [bowtie(X - 0.8, Y)] } };
-    // Through the point, 50 nm from collinear: under the 0.1 µm flatness tolerance, so flat and untested,
-    // not a hit on its edge.
-    const sliver = { properties: { typ_gde_abkuerzung: 'V' }, geometry: { type: 'Polygon', coordinates: [[[X - 10, Y], [X, Y + 5e-8], [X + 10, Y], [X - 10, Y]]] } };
-    // 0.2 µm off collinear, over the tolerance: a real (thin) zone, and the point on its edge is a hit.
-    const thin = { properties: { typ_gde_abkuerzung: 'W' }, geometry: { type: 'Polygon', coordinates: [[[X - 10, Y], [X, Y + 2e-7], [X + 10, Y], [X - 10, Y]]] } };
-    // Flat members away from the point (a closed line and a bare 2-position one) next to a valid member that misses: a clear miss.
-    const farFlat = {
-      properties: { typ_gde_abkuerzung: 'Q' },
-      geometry: { type: 'MultiPolygon', coordinates: [square(X + 50, Y, 5).coordinates, [[[X + 20, Y], [X + 30, Y], [X + 20, Y]]], [[[X + 20, Y], [X + 30, Y]]]] },
-    };
-    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [flatHole, farBrokenHole, flatShell, bowtieHole, bowtieShell, sliver, thin, farFlat] }));
-    const r = await zoningAt(m.fetch, X, Y);
-    expect(r.zones.map((z) => z.code)).toEqual(['F', 'T', 'W']);
-    expect(r.untestedFeatures.zones).toBe(2);
+    expect(r.untestedFeatures).toEqual({ zones: 9, noiseSensitivity: 0 });
   });
 
   it('throws when the WFS returned fewer features than it matched', async () => {

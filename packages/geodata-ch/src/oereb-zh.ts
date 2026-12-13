@@ -19,7 +19,7 @@
  */
 
 import { attributionFor } from './attribution.js';
-import type { Geometry, MultiPolygonGeometry, PolygonGeometry, Position, Sourced } from './contracts.js';
+import type { Geometry, MultiPolygonGeometry, PolygonGeometry, Sourced } from './contracts.js';
 import type { HttpClient } from './http.js';
 import { query } from './http.js';
 import { assertLv95Point, LV95, pointInArea } from './lv95.js';
@@ -114,7 +114,7 @@ export interface ZurichZone {
   municipality: string | null;
   bfsNumber: number | null;
   limits: ZurichZoneLimits;
-  /** The polygon members that could be read; a malformed member the service returned is left out. */
+  /** As the service returned it. */
   geometry: AreaGeometry;
   /** Every field of the record, as the service returned it. */
   properties: Record<string, unknown>;
@@ -130,7 +130,7 @@ export interface ZurichNoiseSensitivity {
   upgraded: string | null;
   legalStatus: string | null;
   municipality: string | null;
-  /** The polygon members that could be read; a malformed member the service returned is left out. */
+  /** As the service returned it. */
   geometry: AreaGeometry;
   properties: Record<string, unknown>;
 }
@@ -148,8 +148,7 @@ export interface ZurichZoningAtPoint extends Sourced {
   requestUrls: string[];
   /**
    * Per list, features that could not be tested against the point and are not in the list: no
-   * Polygon/MultiPolygon geometry, or no member holds the point and one could not be decided (its shell is
-   * broken, or flat with the point on it, or the point is inside its shell and a hole is broken).
+   * Polygon/MultiPolygon geometry, or a ring that is not at least three finite positions (empty or broken).
    */
   untestedFeatures: { zones: number; noiseSensitivity: number };
 }
@@ -174,60 +173,18 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-/**
- * A ring as usable data: `ok`, `flat` (finite, but every vertex on one line or too few vertices, so no
- * area: dropped as a hole, undecidable as a shell where the point lies on it), or `broken` (not finite
- * positions at all).
- */
-function ringState(r: unknown): 'ok' | 'flat' | 'broken' {
-  if (!Array.isArray(r) || r.length === 0 || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return 'broken';
-  // Fewer than three positions is a point or a line: no area, the same as a collinear ring.
-  if (r.length < 3) return 'flat';
-  // Collinearity relative to the first vertex, so LV95 magnitudes cancel before rounding. Unlike the
-  // signed area, this does not call a self-crossing ring with equal lobes flat.
-  const [x0, y0] = r[0];
-  const far = r.reduce((a, p) => (Math.hypot(p[0] - x0, p[1] - y0) > Math.hypot(a[0] - x0, a[1] - y0) ? p : a), r[0]);
-  const [dx, dy] = [far[0] - x0, far[1] - y0];
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return 'flat';
-  // 0.1 µm: above the rounding noise of decimal LV95 values, well below the 1 µm edge tolerance.
-  return r.every((p) => Math.abs((p[0] - x0) * dy - (p[1] - y0) * dx) / len < 1e-7) ? 'flat' : 'ok';
+/** A ring that can enclose a point: finite positions, at least three besides a closing duplicate. */
+function isRing(r: unknown): boolean {
+  if (!Array.isArray(r) || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return false;
+  const closed = r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1];
+  return r.length - (closed ? 1 : 0) >= 3;
 }
 
-type Holds = 'hit' | 'miss' | 'unknown';
-
-/**
- * Whether one polygon member holds the point, and the member as read: `unknown` (and unread) when its
- * shell is broken, or flat with the point on its line, or when a hole is broken and the point is inside
- * the shell. Away from a flat shell, or outside a shell with a broken hole, it is a clear miss. Holes with
- * no area are left out.
- */
-function memberHolds(rings: unknown, x: number, y: number): { holds: Holds; read: Position[][] | null } {
-  const shellState = Array.isArray(rings) && rings.length > 0 ? ringState(rings[0]) : 'broken';
-  // A flat ring has no inside, so pointInArea is true only within the edge tolerance of its line.
-  if (shellState === 'flat') return { holds: pointInArea(x, y, { type: 'Polygon', coordinates: [(rings as Position[][])[0]] }) ? 'unknown' : 'miss', read: null };
-  if (shellState !== 'ok') return { holds: 'unknown', read: null };
-  const [shell, ...rest] = rings as Position[][];
-  const holes = rest.map((h) => ({ h, state: ringState(h) }));
-  const inShell = pointInArea(x, y, { type: 'Polygon', coordinates: [shell] });
-  if (holes.some((h) => h.state === 'broken')) return { holds: inShell ? 'unknown' : 'miss', read: null };
-  const read = [shell, ...holes.filter((h) => h.state === 'ok').map((h) => h.h)];
-  return { holds: inShell && pointInArea(x, y, { type: 'Polygon', coordinates: read }) ? 'hit' : 'miss', read };
-}
-
-/**
- * Whether a WFS feature holds the point: a hit when any member does, `unknown` when none does but one could
- * not be tested (or the geometry is not a Polygon/MultiPolygon at all), else a miss. `geometry` keeps only
- * the members that could be read.
- */
-function featureHolds(g: Geometry | null | undefined, x: number, y: number): { holds: Holds; geometry: AreaGeometry | null } {
+/** Polygon or MultiPolygon geometry whose every ring can be tested; anything else is untested as a whole. */
+function areaGeometry(g: Geometry | null | undefined): AreaGeometry | null {
   const members = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : null;
-  if (!Array.isArray(members) || members.length === 0) return { holds: 'unknown', geometry: null };
-  const results = members.map((m) => memberHolds(m, x, y));
-  const holds = results.some((r) => r.holds === 'hit') ? 'hit' : results.some((r) => r.holds === 'unknown') ? 'unknown' : 'miss';
-  const read = results.flatMap((r) => (r.read ? [r.read] : []));
-  const geometry: AreaGeometry | null = read.length === 0 ? null : g?.type === 'Polygon' ? { type: 'Polygon', coordinates: read[0] } : { type: 'MultiPolygon', coordinates: read };
-  return { holds, geometry };
+  const ok = Array.isArray(members) && members.length > 0 && members.every((m) => Array.isArray(m) && m.length > 0 && m.every(isRing));
+  return ok ? (g as AreaGeometry) : null;
 }
 
 function zurichWfsUrl(typeName: string, x: number, y: number): string {
@@ -256,9 +213,9 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
   if (matched === undefined && features.length >= MAX_FEATURES) {
     throw new Error(`${typeName}: the WFS returned ${features.length} features, the most asked for, without numberMatched; more may exist (${url})`);
   }
-  const all = features.map((f) => ({ props: f?.properties ?? {}, ...featureHolds(f?.geometry, x, y) }));
-  const hits = all.flatMap(({ props, holds, geometry }) => (holds === 'hit' && geometry ? [{ props, geometry }] : []));
-  return { url, hits, untested: all.filter((f) => f.holds === 'unknown').length };
+  const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: areaGeometry(f?.geometry) }));
+  const hits = all.flatMap(({ props, geometry }) => (geometry && pointInArea(x, y, geometry) ? [{ props, geometry }] : []));
+  return { url, hits, untested: all.filter((f) => f.geometry === null).length };
 }
 
 function toZone({ props: p, geometry }: Hit): ZurichZone {

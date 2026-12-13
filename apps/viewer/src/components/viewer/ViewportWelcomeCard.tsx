@@ -3,21 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The action column of the no-model start screen: heading, the three ways to
- * start (open a file, open from cloud, start blank), recent files, the
- * "no model handy?" samples and the privacy footnote. `ViewportWelcome` lays
- * it out next to the layered 3D mark, with the quiet learn/agent/shortcuts
- * line (`WelcomeFooterChips`) under both.
- *
- * One filled action, then everything else in the theme's plain ink and muted
- * ink (#8802 R6): the format list (`WelcomeFormats`) is ordinary text at those
- * two tokens, not a dimmed monospace run, and the agent link left the sample
- * list, where it read as a third sample model.
- *
- * Opening your own model is the primary action. The demo project, which was
- * the first button from #5840 to the redesign, now sits with the other
- * samples: a visitor who arrives with a file should not have to read past a
- * sample to reach it, and one without a file still finds it one line down.
+ * Keep opening a local file first. On a fresh start, put the building sample
+ * beside it. With recent files, keep the samples below the returning user's list.
  *
  * Extracted from `ViewportContainer.tsx` (#5119): that file sits on the
  * module-size allowlist at a frozen budget.
@@ -130,6 +117,22 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
   const blank = isSurfaceCommandAvailable(surfaceCommand('file:new-blank', 'palette'));
   const hasRecent = local && recentFiles.length > 0;
   const hostOpens = hostOpensModel();
+  const layersDemo = samples && isPanelAvailable('layers');
+  const sampleButton = samples && (
+    <button
+      type="button"
+      onClick={() => { void loadDemo(); }}
+      disabled={actionsDisabled || demoLoading}
+      aria-busy={demoLoading}
+      className={hasRecent ? SAMPLE : `${ACTION} border border-border hover:bg-muted`}
+    >
+      <span className={SAMPLE_TITLE}>
+        {demoLoading ? <Spinner size="sm" /> : <Building2 className="h-4 w-4" aria-hidden="true" />}
+        <span>{t('viewportLighting.container.emptyState.loadDemo.button')}</span>
+      </span>
+      {hasRecent && <span className={`text-xs ${MUTED}`}>{t('viewportLighting.container.emptyState.noModel.demoHint')}</span>}
+    </button>
+  );
 
   return (
     <div {...tourAnchor(TOUR_ANCHORS.emptyStateCard)} className="flex w-full max-w-[500px] flex-col">
@@ -138,7 +141,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
       <h2 className="text-3xl uppercase leading-[1.05] text-foreground [overflow-wrap:anywhere] hyphens-auto font-wide md:text-4xl">
         {hostOpens ? t('viewportLighting.container.emptyState.hostOpens.heading') : t('viewportLighting.container.emptyState.heading')}
       </h2>
-      {(local || hostOpens) && <p className={`mt-4 text-base leading-relaxed ${MUTED}`}>
+      {(hasRecent || samples || hostOpens) && <p className={`mt-4 text-base leading-relaxed ${MUTED}`}>
         {hostOpens
           ? t('viewportLighting.container.emptyState.hostOpens.lead')
           : hasRecent
@@ -165,6 +168,10 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
                 : t('viewportLighting.container.emptyState.openButton.required')}
           </span>
         </button>}
+        {!hasRecent && sampleButton}
+      </div>
+
+      {(sources || blank) && <div className="mt-2 flex flex-wrap items-center gap-1">
         {sources && <button
           type="button"
           onClick={() => useViewerStore.getState().openPanelInHome('sources')}
@@ -180,7 +187,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
           <PackagePlus className="h-4 w-4" aria-hidden="true" />
           <span>{t('viewportLighting.container.emptyState.startBlank')}</span>
         </button>}
-      </div>
+      </div>}
 
       {!webgpu.checking && (local || !webgpu.supported) && <p className={`mt-3 text-xs leading-relaxed ${MUTED}`}>
         {webgpu.supported ? t('viewportLighting.container.emptyState.dragDropHint') : <WebGpuDisabledCaption />}
@@ -189,19 +196,13 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
 
       {local && <WelcomeRecentFiles files={recentFiles} disabled={actionsDisabled} onOpen={(file) => { void openRecent(file); }} />}
 
-      {samples && <section className="mt-8">
-        <h3 className={`mb-1 text-xs font-medium ${MUTED}`}>{t('viewportLighting.container.emptyState.noModel.heading')}</h3>
+      {samples && (hasRecent || layersDemo) && <section className={hasRecent ? 'mt-8' : 'mt-4 hidden md:block'}>
+        {hasRecent && <h3 className={`mb-1 text-xs font-medium ${MUTED}`}>{t('viewportLighting.container.emptyState.noModel.heading')}</h3>}
         <div className="flex flex-col">
-          <button type="button" onClick={() => { void loadDemo(); }} disabled={actionsDisabled || demoLoading} className={SAMPLE}>
-            <span className={SAMPLE_TITLE}>
-              {demoLoading ? <Spinner size="sm" /> : <Building2 className="h-3.5 w-3.5" aria-hidden="true" />}
-              <span>{t('viewportLighting.container.emptyState.loadDemo.button')}</span>
-            </span>
-            <span className={`text-xs ${MUTED}`}>{t('viewportLighting.container.emptyState.noModel.demoHint')}</span>
-          </button>
+          {hasRecent && sampleButton}
           {/* The Layers demo stack (#1717). Desktop only: multi-file .ifcx
               layering is not a phone workflow. */}
-          {isPanelAvailable('layers') && <button type="button" onClick={loadLayersDemo} disabled={actionsDisabled} className={`${SAMPLE} hidden md:flex`}>
+          {layersDemo && <button type="button" onClick={loadLayersDemo} disabled={actionsDisabled} className={`${SAMPLE} hidden md:flex`}>
             <span className={SAMPLE_TITLE}>
               <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t('viewportLighting.container.emptyState.layersDemo')}</span>

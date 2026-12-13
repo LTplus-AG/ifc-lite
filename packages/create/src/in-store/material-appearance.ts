@@ -30,7 +30,7 @@ export function parseMaterialColor(color: SurfaceStyleColor | string, op: string
 
 export function materialRefs(value: unknown): number[] {
   if (value != null && !Array.isArray(value)) {
-    throw new Error('setMaterialColorInStore: expected a reference list. Use a positional array for material styles.');
+    throw new Error('setMaterialColorInStore: expected a reference list. Set the list with setPositionalAttribute and an array.');
   }
   return refList(value);
 }
@@ -138,13 +138,11 @@ function retainNonSurfaceStyle(
   return editor.addEntity('IfcPresentationStyleAssignment', [others.map(ref)]).expressId;
 }
 
-// STEP parses a SELECT as [type, value] or a numeric reference. The editor
-// writes a typed token or '#id', including on a second edit before export.
+// The reader decodes a SELECT to [type, value] or a numeric reference.
 function renderingSelect(read: ReadEntity, value: unknown): IfcAttributeValue {
   if (Array.isArray(value) && typeof value[0] === 'string' && typeof value[1] === 'number') {
     return { typed: { type: value[0], value: value[1] } };
   }
-  if (value && typeof value === 'object' && 'typed' in value) return value as IfcAttributeValue;
   const id = asRef(value);
   return id !== null && read(id) ? ref(id) : null;
 }

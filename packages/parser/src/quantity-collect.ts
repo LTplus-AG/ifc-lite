@@ -147,13 +147,14 @@ export function collectQuantitiesFromRefs(
     } = {},
 ): CollectedQuantity[] {
     const quantities: CollectedQuantity[] = [];
-    if (!Array.isArray(refs)) {
-        context?.onMissingMember?.();
-        return quantities;
-    }
+    if (!Array.isArray(refs)) { context?.onMissingMember?.(); return quantities; }
 
     for (const qtyRef of refs) {
-        if (typeof qtyRef !== 'number') continue;
+        if (typeof qtyRef !== 'number') {
+            if (directChild && !readEntity) throw new MissingQuantityChild('Source quantity child is unavailable');
+            context?.onMissingMember?.();
+            continue;
+        }
 
         // @raw-entity-enumeration-ok quantity parsing follows one source member reference in the supplied set
         const qtyEntityRef = store.entityIndex.byId.get(qtyRef) ?? store.deferredEntityIndex?.get(qtyRef);

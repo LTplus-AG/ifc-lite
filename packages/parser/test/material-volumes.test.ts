@@ -845,6 +845,26 @@ ${quantities('#22')}`);
         });
     });
 
+    // #13363 review 4904788909: non-numeric member tokens in source lists still keep valid siblings and flag incomplete.
+    it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
+        const body = owner === 'type' ? model : occurrenceModel;
+        const topLevel = extractMaterialVolumes(await parse(body.replace('#33,#60', '#33,$,#60')), 10);
+        expect(topLevel).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+        expect(topLevel.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+
+        const nested = extractMaterialVolumes(await parse(body.replace('(#62)', '(#62,$)')), 10);
+        expect(nested).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+        expect(nested.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+
+        if (owner === 'type') {
+            const rejectedDuplicate = extractMaterialVolumes(await parse(`${model}
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,$));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`), 10);
+            expect(rejectedDuplicate).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+            expect(rejectedDuplicate.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
     it('V1 retains valid occurrence sets beside empty or malformed members', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Other',$,$,(#33));

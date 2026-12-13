@@ -62,8 +62,8 @@ export function addRelConnectsElementsToStore(
   }
   const registry = schemaRegistry(storeSchema, OP);
   const ownerHistoryId = anchor.ownerHistoryId;
-  if (ownerHistoryId != null
-    && (!editor.hasEntity(ownerHistoryId) || editor.getEntityType(ownerHistoryId)?.toUpperCase() !== 'IFCOWNERHISTORY')) {
+  // getEntityType is undefined for a deleted or missing id.
+  if (ownerHistoryId != null && editor.getEntityType(ownerHistoryId)?.toUpperCase() !== 'IFCOWNERHISTORY') {
     throw new Error(`${OP}: #${ownerHistoryId} is not a live IfcOwnerHistory`);
   }
   const { RelatingElement: relating, RelatedElement: related } = params;

@@ -108,6 +108,16 @@ describe('addRelConnectsElementsToStore', () => {
       expect(() => connect(104, 103)).toThrow(/already connected by #201/);
     });
 
+    it('distinguishes IfcRelConnectsWithRealizingElements endpoints from the realizing element', async () => {
+      const source = model(schema)
+        .replace('#200=IFCRELCONNECTSELEMENTS', '#200=IFCRELCONNECTSWITHREALIZINGELEMENTS')
+        .replace('#100,#101);', '#100,#101,(#102),$);');
+      const { connect, exported } = await setup(schema, ownerHistoryId, schema, source);
+      expect(() => connect(101, 100)).toThrow(/already connected by #200/);
+      const id = connect(102, 100);
+      expect(exported()).toMatch(new RegExp(`^#${id}=IFCRELCONNECTSELEMENTS.*,#102,#100[)];$`, 'm'));
+    });
+
     it('refuses a second connection authored in the same session', async () => {
       const { connect } = await setup(schema, ownerHistoryId);
       const first = connect(101, 102);

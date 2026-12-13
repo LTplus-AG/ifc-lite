@@ -16,6 +16,7 @@ import { quantitySetInventoryDiffers, readCurrentTypeQuantitiesVisiting } from '
 import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
 import type { MetadataReadView } from '../src/effective-metadata-record.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
+import { appendRelatedQuantitySets } from '../src/property-set-merge.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
 
 function parse(body: string, units = '#3,#4', schema = 'IFC4') {
@@ -2160,6 +2161,45 @@ ${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
             expect(hasDanglingDefinedTarget(sourcelessLegacy, 10, view)).toBe(false);
         }
         expect(getEntitySpy).not.toHaveBeenCalled();
+    });
+
+    // #13363 code review round 8 finding 6: latch incomplete source and reason together on the first report.
+    it('#13363 code review round 8 finding 6 latches incomplete source and reason together on the first report', () => {
+        for (const returnsFlat of [true, false]) {
+            const undefinedFirstReasons: Array<string | undefined> = [];
+            appendRelatedQuantitySets(
+                [],
+                new Set(),
+                new Set(),
+                [70],
+                (_ids, _visit, incomplete) => {
+                    incomplete?.({ setId: 70, name: 'Qto_A', globalId: 'qa' }, undefined);
+                    incomplete?.({ setId: 70, name: 'Qto_A', globalId: 'qa' }, 'second reason');
+                    return returnsFlat ? [{ name: 'Qto_A', globalId: 'qa' }] : [];
+                },
+                () => {},
+                undefined,
+                reason => undefinedFirstReasons.push(reason),
+            );
+            expect(undefinedFirstReasons).toEqual([undefined]);
+
+            const stringFirstReasons: Array<string | undefined> = [];
+            appendRelatedQuantitySets(
+                [],
+                new Set(),
+                new Set(),
+                [71],
+                (_ids, _visit, incomplete) => {
+                    incomplete?.({ setId: 71, name: 'Qto_B', globalId: 'qb' }, 'first reason');
+                    incomplete?.({ setId: 71, name: 'Qto_B', globalId: 'qb' }, 'second reason');
+                    return returnsFlat ? [{ name: 'Qto_B', globalId: 'qb' }] : [];
+                },
+                () => {},
+                undefined,
+                reason => stringFirstReasons.push(reason),
+            );
+            expect(stringFirstReasons).toEqual(['first reason']);
+        }
     });
 
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.

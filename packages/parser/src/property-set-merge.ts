@@ -249,8 +249,9 @@ export function appendRelatedQuantitySets<T extends { name: string; globalId?: s
         let incomplete: ComplexSource | undefined;
         let incompleteReason: string | undefined;
         const sets = read([id], visit && ((...group) => groups.push(group)), (source, reason) => {
-            incomplete ??= source;
-            incompleteReason ??= reason;
+            if (incomplete) return;
+            incomplete = source;
+            incompleteReason = reason;
         });
         if (groups.length || (sets.length && incomplete)) pending.push({ flat: sets[0], groups, incomplete, reason: incompleteReason });
         else if (incomplete) empty.push({ source: incomplete, reason: incompleteReason });

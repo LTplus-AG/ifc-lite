@@ -201,8 +201,9 @@ export function unmodifiedSourceMembers(
 ): Map<string, Array<SourceMember | null>> {
   const found = new Map<string, Array<SourceMember | null>>();
   if (typeof view.getPropertyMutation !== 'function') return found;
-  for (const { id, name, reusable } of members) {
+  for (const { id, name, sourceName, reusable } of members) {
     if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
+    if (sourceName && view.getPropertyMutation(entityId, setName, sourceName) !== undefined) continue;
     const entry = reusable === false ? null : { id, name };
     const rows = found.get(name);
     if (rows) rows.push(entry);

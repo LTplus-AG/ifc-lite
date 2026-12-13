@@ -31,7 +31,14 @@ const PROPERTY_NAME_SLOT = 0;
 const HAS_PROPERTIES_SLOT = 4;
 
 /** A live member of a set: its express id, its Name and its record as the export writes it. */
-export interface LiveMember { readonly id: number; readonly name: string; readonly record: IfcEntity; readonly reusable?: boolean }
+export interface LiveMember {
+  readonly id: number;
+  readonly name: string;
+  /** Name on this same express id before a native Name edit. */
+  readonly sourceName?: string;
+  readonly record: IfcEntity;
+  readonly reusable?: boolean;
+}
 
 /** A member whose overlay edit the writer cannot serialize (`nativeSetLine`), retained so regeneration validates it unless deleted or reused untouched in a delta-only export. */
 export interface UnwritableMember { readonly id: number; readonly name: string; readonly error: unknown }
@@ -99,12 +106,12 @@ export function refuseUnwritableMembers(
   sourceMembers: SourceMembers,
   hostWillBeEmitted: boolean,
   deltaOnly: boolean,
-  renamedSets?: ReadonlyMap<string, string>,
+  destination: (name: string) => string | undefined = name => name,
 ): void {
   if (!hostWillBeEmitted || unwritable.size === 0) return;
   for (const [sourceName, entries] of unwritable) {
-    const setName = renamedSets?.get(sourceName) ?? sourceName;
-    if (!regeneratedPsetNames.has(setName)) continue;
+    const setName = destination(sourceName);
+    if (!setName || !regeneratedPsetNames.has(setName)) continue;
     const reused = deltaOnly ? new Set(
       [...(sourceMembers.get(setName)?.values() ?? [])].flat().flatMap(member => member ? [member.id] : []),
     ) : null;
@@ -131,6 +138,7 @@ export function liveSetMembers(
   offers: ReadonlyArray<readonly [name: string, setId: number, relId?: number]>,
   sourceBase: PropertySet[] | undefined,
   complexBudget?: ComplexPropertyBudget,
+  renamed = false,
 ): { base: PropertySet[] | undefined; live: LiveMembers; unwritable: ReadonlyMap<string, readonly UnwritableMember[]> } {
   const live = new Map<string, LiveMember[]>();
   const unwritable = new Map<string, UnwritableMember[]>();
@@ -204,10 +212,20 @@ export function liveSetMembers(
       touched ||= changed;
       const read = memberRecord(ctx, extractor, view, id, changed);
       if (read.error !== undefined) setUnwritable.push({ id, name: read.name, error: read.error });
-      if (read.record && read.name !== '') members.push({ id, name: read.name, record: read.record });
+      if (!read.record || read.name === '') continue;
+      let sourceName: string | undefined;
+      if (renamed && changed && attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name') !== undefined) {
+        const original = memberRecord(ctx, extractor, view, id, false);
+        if (original.name && original.name !== read.name) sourceName = original.name;
+      }
+      members.push({ id, name: read.name, sourceName, record: read.record });
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
     if (touched) {
+      // The overlay removes the original path. Keep its id available for
+      // reuse, without also emitting a second row under the native edit.
+      const rows = renamed ? members.filter(m => !m.sourceName
+        || view.getPropertyMutation(entityId, setName, m.sourceName)?.operation !== 'DELETE') : members;
       const current = base ?? sourceBase ?? readBase?.();
       if (!current) continue;
       const at = current.findIndex((set) => !set.predefined && set.name === setName);
@@ -216,10 +234,10 @@ export function liveSetMembers(
         base ??= [...current];
         base[at] = {
           ...base[at],
-          properties: memberRows(setId, members),
+          properties: memberRows(setId, rows),
         };
       } else if (
-        members.length > 0
+        rows.length > 0
         && typeof view.getForEntity === 'function'
         && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
       ) {
@@ -228,7 +246,7 @@ export function liveSetMembers(
         base.push({
           name: setName,
           globalId: '',
-          properties: memberRows(setId, members),
+          properties: memberRows(setId, rows),
         });
       } else {
         continue;

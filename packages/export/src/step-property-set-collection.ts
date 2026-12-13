@@ -182,7 +182,7 @@ export function collectPropertyAndQuantitySetMutations(
     const overlayBase = pass.isOverlayCreated(entityId)
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
     const sourceBase = overlayBase?.properties.length ? overlayBase.properties : undefined;
-    const { base, live, unwritable } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase, complexBudget);
+    const { base, live, unwritable } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase, complexBudget, groups.renamedOwners.has(entityId));
     const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
     // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.
     const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name) && !pset.predefined);
@@ -195,8 +195,8 @@ export function collectPropertyAndQuantitySetMutations(
     const replaces: SourceSetMap = new Map();
     const sourceText = new Map<string, SourceSetText>();
     for (const [sourceName, psetId, relId] of sourceSetOffers) {
-      const psetName = renames?.renamedSets.get(sourceName) ?? sourceName;
-      if (!regeneratedPsetNames.has(psetName)) continue;
+      const psetName = renames ? renames.destination(sourceName) : sourceName;
+      if (!psetName || !regeneratedPsetNames.has(psetName)) continue;
       const noted = noteSourceSet(replaces, psetName, psetId, relId);
       if (noted === 'first') {
         const members = live.get(sourceName) ?? [];
@@ -218,7 +218,7 @@ export function collectPropertyAndQuantitySetMutations(
       sourceUnits.set(set.name, editedSourceMemberUnits(mutationView, entityId, set.name, members));
     }
     refuseUnwritableMembers(mutationView, entityId, regeneratedPsetNames, unwritable, sourceMembers,
-      pass.willBeEmitted(entityId), options.deltaOnly === true, renames?.renamedSets);
+      pass.willBeEmitted(entityId), options.deltaOnly === true, renames?.destination);
     if (relevantPsets.length > 0) {
       pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
     }

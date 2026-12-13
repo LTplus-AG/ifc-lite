@@ -43,6 +43,44 @@ async function setup(extra = '') {
 }
 
 describe('renamed STEP property records', () => {
+  // #13362: a deleted namesake cannot supply the replacement's source records.
+  it('keeps source records and edited metadata when replacing a deleted set', async () => {
+    const { view, write } = await setup(`#9=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(99.),#2);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted',(#9));
+#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`);
+    view.deletePropertySet(1, 'B');
+    view.renameProperty([1], path('A'), path('B'));
+    const first = write();
+    expect.soft(first).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+    expect.soft(first).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)");
+    expect.soft(first).toContain("'B','Original description'");
+    expect(first).not.toContain("'Deleted'");
+    view.setProperty(1, 'B', 'Width', 40, PropertyValueType.Real);
+    view.setProperty(1, 'B', 'Status', 'EXISTING');
+    const edited = write();
+    expect.soft(edited).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\)/);
+    expect(edited).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5)");
+  });
+
+  // #13362: an attribute edit changes the live Name but not the originating id.
+  it('recovers a measure by source identity after a native Name edit', async () => {
+    const { view, write } = await setup();
+    view.setAttribute(4, 'Name', 'Breadth');
+    view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
+    const out = write();
+    expect(out).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+    expect(out).not.toContain("'Breadth'");
+  });
+
+  it('recovers a structured member by source identity after a native Name edit', async () => {
+    const { view, write } = await setup();
+    view.setAttribute(6, 'Name', 'State');
+    view.renameProperty([1], path('A', 'Status'), path('B', 'Phase'));
+    const out = write();
+    expect(out).toContain("IFCPROPERTYENUMERATEDVALUE('Phase',$,(IFCLABEL('NEW')),#5)");
+    expect(out).not.toContain("'State'");
+  });
+
   it('keeps the exact source Unit when an edited measure changes name', async () => {
     const { view, write } = await setup();
     view.setProperty(1, 'A', 'Width', 40, PropertyValueType.Real);

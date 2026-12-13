@@ -458,6 +458,7 @@ export function useIfcLoader() {
           getGlobalRenderer()?.getScene()?.setColdGeometryProvider(null);
           resetViewerState({ preserveLoading: true });
           clearAllModels(); resetOutOfCoreArm(); notifyPrimaryLoadReset(); // out-of-core telemetry + scout reset
+          options?.onPrimaryReset?.();
           const prevScene = getGlobalRenderer()?.isReady() ? getGlobalRenderer()!.getScene() : null;
           if (prevScene) for (const idx of prevScene.getInstancedModelIndices()) prevScene.removeInstancedTemplatesForModel(idx);
           resetGpuParametricForPrimaryLoad(prevScene);
@@ -469,7 +470,6 @@ export function useIfcLoader() {
         // Reset memory accounting so per-load summaries don't accumulate across files.
         memoryAccounting.reset();
         memoryAccounting.recordPhase({ phase: 'load-start' });
-
         {
           const st = useViewerStore.getState();
           if (!st.loading) setLoading(true);
@@ -2153,7 +2153,7 @@ export function useIfcLoader() {
       finally { oocSession.cleanup(() => geometryHandle?.parseSettled(), true); geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: Promise.all([options?.freedBefore, geometryHandle?.disposed]) }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
         if (target.kind === 'primary') discardPhantom(file); if (restore) void restore(); } // decided before discardPhantom drops the failed row; the restore defers itself, so this load's caller reads the failure first
     }
-  }, [setLoading, setGeometryStreamingActive, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
+  }, [setLoading, setGeometryStreamingActive, setGeometryProgress, setMetadataProgress, setBoundedGeometryMode, registerModelOffset, upsertModel, updateModel, loadFederatedFromCache, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
 
   const loadFile = useCallback((file: File, target?: LoadTarget, options?: ModelLoadOptions) => { hydrateMutations(); return loadModel({ file }, target, options); }, [loadModel]);
   const loadProcessedModel = useCallback(({ name, ...processedModel }: FiledProcessedModelRequest, target?: LoadTarget, options?: ModelLoadOptions) => {

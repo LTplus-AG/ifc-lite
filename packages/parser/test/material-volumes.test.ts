@@ -643,6 +643,31 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         expect(result.associations.map(row => row.definitionId)).toEqual([35]);
     });
 
+    it('V7 finds the native unit in a later same-name set without GlobalIds', async () => {
+        const store = await parse(`${layers}
+#20=IFCELEMENTQUANTITY($,$,'Base',$,$,(#22));
+#21=IFCELEMENTQUANTITY($,$,'Base',$,$,(#23));
+#22=IFCQUANTITYCOUNT('Count',$,$,1.,$);
+#23=IFCQUANTITYVOLUME('NetVolume',$,#6,8000000000.,$);
+#24=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#10),#20);
+#25=IFCRELDEFINESBYPROPERTIES('b',$,$,$,(#10),#21);`);
+        const result = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+        expect(result.elementVolume).toBeCloseTo(8);
+        expect(result.complete).toBe(true);
+    });
+
+    it('V7 keeps native units separate across distinct GlobalIds', async () => {
+        const store = await parse(`${layers}
+#20=IFCELEMENTQUANTITY('a',$,'Base',$,$,(#22));
+#21=IFCELEMENTQUANTITY('b',$,'Base',$,$,(#23));
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,12.,$);
+#23=IFCQUANTITYVOLUME('NetVolume',$,#6,8000000000.,$);
+#24=IFCRELDEFINESBYPROPERTIES('a',$,$,$,(#10),#20);
+#25=IFCRELDEFINESBYPROPERTIES('b',$,$,$,(#10),#21);`);
+        const result = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+        expect(result).toMatchObject({ elementVolume: 12, complete: true });
+    });
+
     it('CR1 ignores oversized children of a deleted occurrence set', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Deleted',$,$,(#71,#72));

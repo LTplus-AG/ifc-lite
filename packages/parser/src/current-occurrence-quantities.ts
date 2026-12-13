@@ -66,9 +66,9 @@ export function readCurrentEntityQuantities(
     if (!view?.getQuantitiesForEntity) return { sets, refused, ids };
     const base = () => sets.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
     const current = view.getQuantitiesForEntity(entityId, base).map(set => {
-        const native = sets.find(candidate => candidate.name === set.name && candidate.globalId === set.globalId);
+        const native = sets.filter(candidate => candidate.name === set.name && candidate.globalId === set.globalId);
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
-            const original = native?.quantities.find(candidate => candidate.name === q.name);
+            const original = nativeQuantity(native, q.name);
             if (original) {
                 if (original.type === q.type && original.explicitUnit === q.unit) return [{ ...original, value: q.value }];
             } else if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];
@@ -77,6 +77,15 @@ export function readCurrentEntityQuantities(
         }) };
     });
     return { sets: current, refused, ids };
+}
+
+// A missing GlobalId can leave multiple native sets with the same identity.
+function nativeQuantity(sets: CollectedQuantitySet[], name: string) {
+    for (const set of sets) {
+        const quantity = set.quantities.find(candidate => candidate.name === name);
+        if (quantity) return quantity;
+    }
+    return undefined;
 }
 
 /** Native quantities and their nested members share one unit cache and read budget (#7379). */

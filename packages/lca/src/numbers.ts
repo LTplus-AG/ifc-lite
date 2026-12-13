@@ -72,12 +72,11 @@ export function valueGroups(text: string, lengths = false): string[] {
     if (bare && grade && current.length === 1 && GRADE_JOIN.test(gap)) {
       current.push(gap.includes('e') ? `e${value}` : value);
       grade = dash; // once joined: whether a third dashed number makes a run of dimensions
-    } else if (grade && current.length === 2 && dash) {
-      for (const v of current) keys.add(v); // `140-100-70` and `140-100-70mm` are no grade
-      current = bare ? [value] : [];
-      grade = false;
-      if (percent || (unit && lengths)) keys.add(value);
     } else {
+      if (grade && current.length === 2 && dash) {
+        for (const v of current) keys.add(v); // `140-100-70` and `140-100-70mm` are no grade
+        current = [];
+      }
       close();
       current = bare ? [value] : [];
       grade = GRADE_START.test(read.slice(Math.max(0, match.index - GRADE_START_SPAN), match.index));

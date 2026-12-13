@@ -167,8 +167,7 @@ export function nameNegations(name: string): Negated {
   const synonyms = readings.flatMap((r) => r.synonyms);
   // Parts joined by a dangling keyword affirm only as one text (`Holz ohne: Steel` affirms no steel),
   // and a carried part affirms nothing even when it carries on (`A ohne:B ohne:C` affirms no B).
-  const joined: { from: number; text: string }[] = [];
-  const inJoin = new Set<number>();
+  const joined = new Map<number, string>();
   const carried = new Set<number>();
   let unclear = clean.unclear || readings.some((r) => r.unclear);
   // Backwards, so `next` is the first part after j that counts (a stripped `#1234567` leaves `#`).
@@ -184,8 +183,7 @@ export function nameNegations(name: string): Negated {
         const c = read(both);
         for (const t of c.excluded) excluded.add(t);
         synonyms.push(...c.synonyms);
-        joined.push({ from: j, text: both });
-        inJoin.add(j).add(next);
+        joined.set(j, both);
         carried.add(next);
         // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
         unclear ||= c.unclear || (c.dangling && !readings[next].dangling);
@@ -194,7 +192,10 @@ export function nameNegations(name: string): Negated {
     if (COUNTS.test(parts[j])) next = j;
   }
   // What any part affirms spares a negated synonym in every part (`Wall:Dichtungsbahn:ohne EPDM`).
-  const affirmed = () => affirmedBy([...parts.filter((_, i) => !inJoin.has(i)), ...joined.filter((x) => !carried.has(x.from)).map((x) => x.text)]);
+  const affirmed = () => affirmedBy([
+    ...parts.filter((_, i) => !joined.has(i) && !carried.has(i)),
+    ...[...joined].filter(([from]) => !carried.has(from)).map(([, text]) => text),
+  ]);
   return { excluded: withSynonyms(excluded, synonyms, affirmed), swallowed: clean.swallowed, unclear };
 }
 
@@ -285,13 +286,16 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .sort(([a], [b]) => b.length - a.length)
   .map(([key, terms]) => [key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms.flatMap(tokens)] as const);
 
+/** Affirmed words, one space apart and at both ends, as {@link SYNONYM_KEYS} expects. */
+const padded = (name: string) => ` ${spaced(affirmed(name))} `;
+
 /**
  * Synonym tokens of the longest key that starts in the negated head word
  * (`cast in situ`, or `stahlbeton` inside a compound), so a word the
  * negation only swallowed adds none (`ohne Putz / cast in situ`).
  */
 function headSynonyms(item: string, head: string): string[] {
-  const text = ` ${spaced(affirmed(item))} `;
+  const text = padded(item);
   const at = text.search(new RegExp(String.raw`(?<![a-z])${head}`));
   if (at < 0) return [];
   const from = text.slice(at - 1);
@@ -305,7 +309,7 @@ function headSynonyms(item: string, head: string): string[] {
 
 /** Tokens of the German KBOB terms implied by a cleaned name (folded here). */
 export function synonymTokensFor(name: string): string[] {
-  let text = ` ${spaced(affirmed(name))} `;
+  let text = padded(name);
   const out = new Set<string>();
   for (const [needle, terms] of SYNONYM_KEYS) {
     if (!text.includes(needle)) continue;

@@ -36,9 +36,9 @@ export const ITEM_WORDS = `${KEYWORDS}|sans|ni|nor|noch|und|oder|and|or|et|ou`;
 /** A negation ending on its keyword or a conjunction negates the next part that has a word (`Mauerwerk ohne: Beton`, `sans XPS ni:Glaswolle`). */
 const DANGLING = new RegExp(String.raw`(?<![a-z])(?:${ITEM_WORDS})[^a-z0-9]*$`);
 const dangles = (part: string) => {
-  let end = -1;
-  for (const m of part.matchAll(NEGATED)) end = m.index + m[0].length;
-  return end === part.length && DANGLING.test(part);
+  if (!DANGLING.test(part)) return false;
+  const last = [...part.matchAll(NEGATED)].at(-1);
+  return last !== undefined && last.index + last[0].length === part.length;
 };
 
 /** Which `:` parts (folded) a dangling keyword in the part before negates; mark-only parts in between are skipped. */

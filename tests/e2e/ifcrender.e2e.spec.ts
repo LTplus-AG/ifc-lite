@@ -90,6 +90,15 @@ test('manual handoff imports a result against the reviewed IFC view without prov
 
 test('IFCRender keeps the IFC local, sends the reviewed frame once and refines from the same source', async ({ page }) => {
   test.skip(disabled || !api, 'Requires explicit API opt-in');
+  // #13353: the result must remain distinguishable from the model capture after JPEG conversion.
+  const generated = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext('2d', { alpha: false })!;
+    ctx.fillStyle = 'white';
+    ctx.fillRect(32, 0, 32, 64);
+    return { mimeType: 'image/png', data: canvas.toDataURL().split(',')[1] };
+  });
   const requests: { mimeType: string; data: string }[][] = [];
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await page.route('https://generativelanguage.googleapis.com/**', async route => {
@@ -113,7 +122,7 @@ test('IFCRender keeps the IFC local, sends the reviewed frame once and refines f
         window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
       });
     }
-    await route.fulfill({ json: { candidates: [{ content: { parts: [{ inlineData: images[0] }] } }] } });
+    await route.fulfill({ json: { candidates: [{ content: { parts: [{ inlineData: generated }] } }] } });
   });
   await page.goto('/?model=/samples/building-architecture.ifc');
   await page.waitForFunction(() => {
@@ -153,6 +162,18 @@ test('IFCRender keeps the IFC local, sends the reviewed frame once and refines f
   expect(requests).toHaveLength(2);
   expect(requests[1]).toHaveLength(2);
   expect(requests[1][0].data === requests[0][0].data).toBe(true);
+  const result = await page.evaluate(async ({ mimeType, data }) => {
+    const image = new Image();
+    image.src = `data:${mimeType};base64,${data}`;
+    await image.decode();
+    const ctx = new OffscreenCanvas(64, 64).getContext('2d')!;
+    ctx.drawImage(image, 0, 0);
+    const red = (x: number) => ctx.getImageData(x, 32, 1, 1).data[0];
+    return { width: image.naturalWidth, height: image.naturalHeight, left: red(16), right: red(48) };
+  }, requests[1][1]);
+  expect(result).toMatchObject({ width: 64, height: 64 });
+  expect(result.left).toBeLessThan(10);
+  expect(result.right).toBeGreaterThan(245);
   // A partial batch retains the paid result, stops at the quota response and never retries.
   await button('New variation').click();
   await button('Review inputs').click();

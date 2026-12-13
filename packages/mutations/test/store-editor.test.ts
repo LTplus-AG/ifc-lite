@@ -425,6 +425,48 @@ describe('StoreEditor', () => {
     expect(stored[3]).toBe(date);
   });
 
+  it('keeps mutation history isolated when caller mutates returned setPositionalAttribute mutation (#13360 review 4906664673)', () => {
+    const view = new MutablePropertyView(null, 'm1');
+
+    const first = view.setPositionalAttribute(2, 1, [['#30'], { literal: '#32' }]);
+    const firstNew = first.newValue as [string[], { literal: string }];
+    firstNew[0].push('#31');
+    firstNew[1].literal = '#33';
+    first.attributeName = '@99';
+
+    expect(view.getPositionalMutationsForEntity(2)?.get(1)).toEqual([['#30'], { literal: '#32' }]);
+    expect(view.getAttributeOverrideReferenceCandidates(31)).not.toContain(2);
+
+    const historyAfterFirst = view.getMutations();
+    expect(historyAfterFirst).toHaveLength(1);
+    expect(historyAfterFirst[0]).not.toBe(first);
+    expect(historyAfterFirst[0].id).toBe(first.id);
+    expect(historyAfterFirst[0].attributeName).toBe('@1');
+    expect(historyAfterFirst[0].newValue).toEqual([['#30'], { literal: '#32' }]);
+    expect(view.getMutationsForEntity(2)[0].newValue).toEqual([['#30'], { literal: '#32' }]);
+
+    const second = view.setPositionalAttribute(2, 1, [['#40'], { literal: '#42' }]);
+    const secondOld = second.oldValue as [string[], { literal: string }];
+    const secondNew = second.newValue as [string[], { literal: string }];
+    secondOld[0].push('#39');
+    secondOld[1].literal = '#38';
+    secondNew[0].push('#41');
+    secondNew[1].literal = '#43';
+
+    const historyAfterSecond = view.getMutations();
+    expect(historyAfterSecond).toHaveLength(2);
+    expect(historyAfterSecond[1]).not.toBe(second);
+    expect(historyAfterSecond[1].id).toBe(second.id);
+    expect(historyAfterSecond[1].oldValue).toEqual([['#30'], { literal: '#32' }]);
+    expect(historyAfterSecond[1].newValue).toEqual([['#40'], { literal: '#42' }]);
+    expect(view.getPositionalMutationsForEntity(2)?.get(1)).toEqual([['#40'], { literal: '#42' }]);
+
+    const skipped = view.setPositionalAttribute(3, 0, [['#50']], true);
+    (skipped.newValue as string[][])[0].push('#51');
+    expect(view.getMutations()).toHaveLength(2);
+    expect(view.getPositionalMutationsForEntity(3)?.get(0)).toEqual([['#50']]);
+  });
+
   it('createEntity and addEntity throw TypeError on non-array attributes without mutating state (#13360 code review round 15 finding 4)', () => {
     const store = makeStore(5);
     const view = new MutablePropertyView(null, 'm1');

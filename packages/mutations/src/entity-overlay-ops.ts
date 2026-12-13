@@ -85,10 +85,16 @@ export function writePositionalAttributeOverlay(
     modelId: ctx.modelId,
     entityId,
     attributeName: `@${index}`,
-    oldValue: oldValue as PropertyValue,
+    oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
   };
-  if (!skipHistory) ctx.mutationHistory.push(mutation);
+  if (!skipHistory) {
+    ctx.mutationHistory.push({
+      ...mutation,
+      oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
+      newValue: snapshotAttributeValue(stored) as PropertyValue,
+    });
+  }
   return mutation;
 }
 

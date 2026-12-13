@@ -169,13 +169,24 @@ export class BeginFrameDriver {
   /**
    * Learn the page's rAF time base (rAF timestamps share the
    * `performance.now()` timeline). Call after navigation, before recording.
-   * Error is half a CDP round trip; record() joins on the 8.333 ms frame
-   * grid, so anything under ~4 ms is exact.
+   * The midpoint estimate can be off by up to half a CDP round trip.
+   * record() rounds to the nearest slot on the 8.333 ms frame grid.
    */
   async calibrate(): Promise<void> {
-    const before = monotonicMs();
-    const pageNow = await this.page.evaluate(() => performance.now());
-    this.offset = (before + monotonicMs()) / 2 - pageNow;
+    // A slow one-way reply can shift every rAF record into the next slot
+    // (#13350). Bound midpoint error below half a slot, with headroom for
+    // browser timestamp rounding. Never recalibrate during a measured window.
+    this.offset = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const before = monotonicMs();
+      const pageNow = await this.page.evaluate(() => performance.now());
+      const after = monotonicMs();
+      if (after - before <= FRAME_BUDGET_MS * 0.75) {
+        this.offset = (before + after) / 2 - pageNow;
+        return;
+      }
+    }
+    throw new Error('frame clock calibration too uncertain for the 120 Hz grid after five samples');
   }
 
   /** Run frames until `idleFrames` consecutive frames presented nothing. Returns frames spent. */
@@ -207,11 +218,20 @@ export class BeginFrameDriver {
     const collect = async () => {
       for (const record of await this.take()) bySlot.set(Math.round((record.ts + offset - this.t0) / FRAME_BUDGET_MS), record);
     };
+    let settled = until === undefined;
     const step = async (inputs: readonly CdpInput[] = []) => {
-      if (cdpFrames.length >= maxFrames) throw new Error(`scenario did not reach its end condition within ${maxFrames} frames`);
+      if (cdpFrames.length >= maxFrames) {
+        // Report only already collected records. No extra browser commands
+        // or synthetic idle frames when the scenario exceeds its bound.
+        const joined = cdpFrames.filter(frame => bySlot.has(frame.slot));
+        const collectedPresented = [...bySlot.values()].filter(record => record.presents > 0).length;
+        const presented = joined.filter(frame => (bySlot.get(frame.slot)?.presents ?? 0) > 0);
+        throw new Error(`scenario did not reach its end condition within ${maxFrames} frames` +
+          ` (settled=${settled}, collectedSlots=${bySlot.size}, collectedPresented=${collectedPresented},` +
+          ` joined=${joined.length}, presented=${presented.length})`);
+      }
       cdpFrames.push(await this.frame(inputs));
     };
-    let settled = until === undefined;
     until?.then(() => { settled = true; }, () => { settled = true; });
     this.lockstep = clock === 'lockstep';
     try {

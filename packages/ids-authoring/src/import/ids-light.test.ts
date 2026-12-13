@@ -121,17 +121,24 @@ describe('importIdsLight', () => {
     // No datatype on a quantity: guessed from its name, as the editor does.
     expect((wall.requirements[0].facet as IDSPropertyFacet).dataType).toMatchObject({ value: 'IFCLENGTHMEASURE' });
     // Height, depth, perimeter, diameter and radius are lengths in the base quantity sets too.
-    const tall = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      quantities:\n        - name: Qto_WallBaseQuantities.Height\n        - name: Qto_SlabBaseQuantities.Depth\n        - name: Qto_SlabBaseQuantities.Perimeter\n        - name: Qto_PileBaseQuantities.Diameter\n        - name: Qto_X.Radius\n        - name: Qto_BeamBaseQuantities.NetWeight\n          allowed_values: [1.50, 2]\n        - name: Qto_X.Count\n          allowed_values: [1, 2]\n        - name: Qto_X.OuterDiameterArea\n        - name: Qto_X.Discount\n        - name: Qto_X.VolumeFraction\n        - name: Qto_X.AreaNetArea\n        - name: Qto_BeamBaseQuantities.GrossWeight\n          allowed_values: [\'1.5\', \'2\']\n        - name: Qto_X.Slope\n          allowed_values: [true, false]\n');
-    // A name the guess does not know demands no data type rather than IFCREAL.
-    expect(tall.state.doc.ids.specifications[0].requirements.map((q) => (q.facet as IDSPropertyFacet).dataType?.value)).toEqual(['IFCLENGTHMEASURE', 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE', undefined, 'IFCCOUNTMEASURE', 'IFCAREAMEASURE', undefined, undefined, 'IFCAREAMEASURE', undefined, undefined]);
-    // Still a number: its values compare as numbers.
-    const facets = tall.state.doc.ids.specifications[0].requirements.map((q) => q.facet as IDSPropertyFacet);
-    expect(facets[5]).toMatchObject({ value: { type: 'enumeration', base: 'xs:double' } });
-    expect(facets[6]).toMatchObject({ value: { type: 'enumeration', base: 'xs:integer' } });
+    const tall = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      quantities:\n        - name: Qto_WallBaseQuantities.Height\n        - name: Qto_SlabBaseQuantities.Depth\n        - name: Qto_SlabBaseQuantities.Perimeter\n        - name: Qto_PileBaseQuantities.Diameter\n        - name: Qto_X.Radius\n        - name: Qto_BeamBaseQuantities.NetWeight\n          allowed_values: [1.50, 2]\n        - name: Qto_X.Count\n          allowed_values: [1, 2]\n        - name: Qto_X.OuterDiameterArea\n        - name: Qto_X.Discount\n        - name: Qto_X.VolumeFraction\n        - name: Qto_X.Height_mm\n        - name: Qto_X.AreaNetArea\n        - name: Qto_BeamBaseQuantities.GrossWeight\n          allowed_values: [\'1.5\', \'2\']\n        - name: Qto_X.Slope\n          allowed_values: [true, false]\n');
+    expect(tall.state.doc.ids.specifications[0].requirements).toHaveLength(14);
+    const q = Object.fromEntries(tall.state.doc.ids.specifications[0].requirements.map((r) => {
+      const f = r.facet as IDSPropertyFacet;
+      return [(f.baseName as { value: string }).value, f];
+    }));
+    // A name the guess does not know, or whose last word is not measured, demands no data type rather than IFCREAL.
+    expect(Object.fromEntries(Object.entries(q).map(([name, f]) => [name, f.dataType?.value]))).toEqual({
+      Height: 'IFCLENGTHMEASURE', Depth: 'IFCLENGTHMEASURE', Perimeter: 'IFCLENGTHMEASURE', Diameter: 'IFCLENGTHMEASURE', Radius: 'IFCLENGTHMEASURE',
+      NetWeight: undefined, Count: 'IFCCOUNTMEASURE', OuterDiameterArea: 'IFCAREAMEASURE', Discount: undefined, VolumeFraction: undefined,
+      Height_mm: undefined, AreaNetArea: 'IFCAREAMEASURE', GrossWeight: undefined, Slope: undefined,
+    });
+    // Still a number: its values compare as numbers, also when written as text.
+    expect(q.NetWeight).toMatchObject({ value: { type: 'enumeration', base: 'xs:double' } });
+    expect(q.GrossWeight).toMatchObject({ value: { type: 'enumeration', values: ['1.5', '2'], base: 'xs:double' } });
+    expect(q.Count).toMatchObject({ value: { type: 'enumeration', base: 'xs:integer' } });
     // Not numbers: no numeric base.
-    expect(facets[12].value).not.toMatchObject({ base: 'xs:double' });
-    // Numbers written as text still read as numbers.
-    expect(facets[11]).toMatchObject({ value: { type: 'enumeration', values: ['1.5', '2'], base: 'xs:double' } });
+    expect(q.Slope.value).not.toMatchObject({ base: 'xs:double' });
   });
 
   it('commits one import transaction, and one undo empties it', () => {

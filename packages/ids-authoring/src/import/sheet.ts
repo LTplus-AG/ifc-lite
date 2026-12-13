@@ -284,7 +284,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const key = JSON.stringify([specName, entity, predefinedType]);
     let spec = specs.get(key);
     if (!spec) {
-      if (h.specs++ > 0) note('entity', `specification "${h.name}" covers more than one entity; one specification each`);
+      if (h.specs++ > 0) note('entity', `specification "${h.name}" covers more than one entity or predefined type; one specification each`);
       spec = { head: h, entity, predefinedType, ref: at(n), groups: new Map() };
       specs.set(key, spec);
     }
@@ -293,7 +293,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     if (rawVersion) {
       const read = rawVersion.toUpperCase().replace(/[\s_]/g, '');
       const version = lookup(VERSIONS, read);
-      if (!version) note(`version:${read}`, `IFC version "${rawVersion}" not recognised; ignored (default ${DEFAULT_VERSIONS.join(', ')})`);
+      if (!version) note(`version:${read}`, `IFC version "${rawVersion}" not recognised; ignored`);
       else if (!h.version) {
         h.version = version;
         h.rawVersion = rawVersion;

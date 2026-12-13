@@ -33,7 +33,9 @@ IDS Studio also opens two formats that are not IDS:
   requirement, columns recognised by header (`Entity`, `PropertySet`,
   `Property`, `DataType`, `Value`, `Cardinality`, and optionally
   `Specification`, `Facet`, `System`, `URI`, `Instructions`, `IFC Version`).
-  Rows group into specifications by the specification column, or by entity.
+  Rows group into specifications by the specification column, or by entity;
+  a name shared by several entities gives one specification each. A
+  specification takes the first IFC version its rows give, IFC4 when none.
   Rows that name the same requirement merge, and their values decide its
   constraint (one value, a range, a list or a pattern). A title or legend
   above the header row is skipped.

@@ -94,8 +94,8 @@ describe('importSheet', () => {
       ],
     }, 'csv');
     expect(notes).toEqual([
-      { ref: 'row 3', message: 'specification "Fire doors" covers more than one entity; one specification each' },
-      { ref: 'row 4', message: 'IFC version "IFC5" not recognised; ignored (default IFC4)' },
+      { ref: 'row 3', message: 'specification "Fire doors" covers more than one entity or predefined type; one specification each' },
+      { ref: 'row 4', message: 'IFC version "IFC5" not recognised; ignored' },
       { ref: 'row 5', message: 'no entity; row left out' },
       { ref: 'row 2', message: 'cardinality "sometimes" not recognised; read as required' },
     ]);
@@ -125,7 +125,7 @@ describe('importSheet', () => {
       headers: ['Spec', 'Entity', 'Property', 'IFC Version'],
       rows: [['Walls', 'IfcWall', 'Pset_WallCommon.FireRating', 'IFC5'], ['Walls', 'IfcWall', 'Pset_WallCommon.IsExternal', 'IFC2X3'], ['Walls', 'IfcWall', 'Pset_WallCommon.LoadBearing', 'ifc 5']],
     }, 'csv');
-    expect(unread.notes).toEqual([{ ref: 'row 2', message: 'IFC version "IFC5" not recognised; ignored (default IFC4)' }]);
+    expect(unread.notes).toEqual([{ ref: 'row 2', message: 'IFC version "IFC5" not recognised; ignored' }]);
     expect(unread.state.doc.ids.specifications[0].ifcVersions).toEqual(['IFC2X3']);
   });
 

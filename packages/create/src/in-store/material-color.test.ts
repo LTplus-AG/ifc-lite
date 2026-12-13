@@ -100,6 +100,21 @@ describe('setMaterialColorInStore', () => {
     expect(rgb).toEqual([0, 1, 0]);
   });
 
+  it('#13360 review 2 reuses a definition with a padded material reference', async () => {
+    const { editor, store, save } = await fixture('IFC4');
+    editor.setPositionalAttribute(22, 3, ' #20 ');
+    setMaterialColorInStore(editor, store, 20, '#0f0');
+    expect(appearance((await open(save())).store, 20).rgb).toEqual([0, 1, 0]);
+  });
+
+  it('#13360 review 2 preserves a style shared through a padded override', async () => {
+    const { editor, store, save } = await fixture('IFC4');
+    const { surfaceStyleId } = setMaterialColorInStore(editor, store, 20, '#0f0');
+    editor.setPositionalAttribute(25, 1, [` #${surfaceStyleId} `]);
+    setMaterialColorInStore(editor, store, 20, '#00f');
+    expect(appearance((await open(save())).store, 21).rgb).toEqual([0, 1, 0]);
+  });
+
   for (const schema of ['IFC2X3', 'IFC4'] as const) {
     it(`${schema} replaces the shared surface twice without changing Tile or the curve`, async () => {
       const { editor, store, save } = await fixture(schema);

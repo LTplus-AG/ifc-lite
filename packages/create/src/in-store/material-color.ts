@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { effectiveReferencers } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { SurfaceStyleColor } from './_emit-helpers.js';
@@ -83,7 +84,7 @@ export function setMaterialColorInStore(
   const result = editor.runAtomic(draft => {
     const live = createStyleEntityReader(store, draft);
     const appearance = emitMaterialAppearance(draft, store.schemaVersion, materialId, name, parsed, contextId, existing && { existing, read: live });
-    if (existing) removeDetachedAppearance(draft, live, existing.representations);
+    if (existing) removeDetachedAppearance(draft, store, live, existing.representations);
     return appearance;
   });
   // Our write never moves a source definition to another material, so the
@@ -93,27 +94,18 @@ export function setMaterialColorInStore(
   return result;
 }
 
-// New IDs are above the source watermark. Incoming edges can only come from
-// creations or overrides. A positional edit can supersede a creation's refs.
-function referenced(view: MutablePropertyView, read: ReadEntity, id: number): boolean {
-  const candidates = new Set(view.getAttributeOverrideReferenceCandidates(id));
-  for (const row of view.getNewEntitiesReferencing(id)) candidates.add(row.expressId);
-  for (const candidate of candidates) {
-    const attrs = read(candidate)?.attributes;
-    if (attrs?.some(value => asRef(value) === id || refList(value).includes(id))) return true;
-  }
-  return false;
-}
-
 // Follow only the material appearance chain, parent first. Reading the
 // current links also handles styles authored by addMaterialToStore, shared
 // tails and undo. Each expanded row is removed before following its children.
-function removeDetachedAppearance(editor: StoreEditor, read: ReadEntity, representations: number[]): void {
+function removeDetachedAppearance(editor: StoreEditor, store: IfcDataStore, read: ReadEntity, representations: number[]): void {
   const view = editor.getMutationView();
+  let incoming: ReturnType<typeof effectiveReferencers> | undefined;
   const pending = [...representations];
   while (pending.length) {
     const id = pending.pop()!;
-    if (!view.hasNewEntity(id) || referenced(view, read, id)) continue;
+    if (!view.hasNewEntity(id)) continue;
+    incoming ??= effectiveReferencers(store, view);
+    if (incoming(id).some(parent => !view.isDeleted(parent))) continue;
     const row = read(id);
     if (!row) continue;
     const attrs = row.attributes;

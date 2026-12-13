@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { serializeStepValue } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, type StoreEditor } from '@ifc-lite/mutations';
 import { EntityExtractor, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 
@@ -13,11 +14,11 @@ export interface StyleEntity {
 /** Source refs are numeric; authored refs use `#123` strings. */
 export function asRef(value: unknown): number | null {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value;
-  if (typeof value === 'string' && /^#0*[1-9][0-9]*$/.test(value)) {
-    const id = Number(value.slice(1));
-    return Number.isSafeInteger(id) ? id : null;
-  }
-  return null;
+  if (typeof value !== 'string') return null;
+  const token = serializeStepValue(value);
+  if (!token.startsWith('#')) return null;
+  const id = Number(token.slice(1));
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 export function refList(value: unknown): number[] {

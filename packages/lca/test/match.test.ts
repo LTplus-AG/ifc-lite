@@ -108,6 +108,7 @@ describe('lexicalMatch', () => {
   it('strips a long negated phrase in linear time (/simplify on #13361)', () => {
     const started = performance.now();
     expect(numbers(`Beton ohne ${'1.'.repeat(20_000)})`)).toEqual([]);
+    negated(`Beton ohne Putz 10 und 2${' '.repeat(40_000)}x`);
     expect(performance.now() - started).toBeLessThan(1000);
   });
 

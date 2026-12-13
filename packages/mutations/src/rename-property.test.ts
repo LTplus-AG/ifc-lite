@@ -566,6 +566,36 @@ describe('colliding property paths', () => {
     expect(view3.getPropertyValue(1, 'A:B', 'C')).toBeNull();
     expect(snapshot(view3)).toEqual(before3);
   });
+
+  it('honors masked-owner exemption across rename, set, delete and replace (#13362 code review B1)', () => {
+    const maskedVacatedOwner = () => {
+      const view = colliding();
+      view.renameProperty([1], member('A', 'B:C'), member('Dest', 'Y'));
+      view.renameProperty([1], set('X'), set('A'));
+      return view;
+    };
+
+    const renamed = maskedVacatedOwner();
+    renamed.renameProperty([1], member('A:B', 'C'), member('Dest2', 'Z'));
+    expect(renamed.getPropertyValue(1, 'Dest2', 'Z')).toBe('second');
+    expect(renamed.getPropertyValue(1, 'A:B', 'C')).toBeNull();
+    expect(renamed.getPropertyValue(1, 'A', 'y')).toBe('third');
+
+    const edited = maskedVacatedOwner();
+    edited.setProperty(1, 'A:B', 'C', 'edited');
+    expect(edited.getPropertyValue(1, 'A:B', 'C')).toBe('edited');
+    expect(edited.getPropertyValue(1, 'A', 'B:C')).toBeNull();
+
+    const deleted = maskedVacatedOwner();
+    expect(deleted.deleteProperty(1, 'A:B', 'C')).not.toBeNull();
+    expect(deleted.getPropertyValue(1, 'A:B', 'C')).toBeNull();
+    expect(deleted.getPropertyValue(1, 'A', 'B:C')).toBeNull();
+
+    const replaced = maskedVacatedOwner();
+    replaced.createPropertySet(1, 'A:B', [{ name: 'C', value: 'replaced' }]);
+    expect(replaced.getPropertyValue(1, 'A:B', 'C')).toBe('replaced');
+    expect(replaced.getPropertyValue(1, 'A', 'B:C')).toBeNull();
+  });
 });
 
 it('preserves set identity when reusing a vacated native name (#13362 I)', () => {

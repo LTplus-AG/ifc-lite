@@ -66,7 +66,7 @@ export function renamePropertyOverlay(
     if (!to.psetName.includes(':') && !name.includes(':')) return;
     const key = propertyKey(id, to.psetName, name);
     // A move row at this key owns it even when its source set is no longer visible.
-    if (hasForeignRenameRow(ctx, key, to.psetName)) conflict();
+    if (hasForeignRenameRow(ctx, id, key, to.psetName)) conflict();
     destinations.add(key);
   };
   if (from.propName === undefined || to.propName === undefined) {

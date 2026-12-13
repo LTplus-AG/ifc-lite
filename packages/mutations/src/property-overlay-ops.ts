@@ -134,13 +134,16 @@ export function readPropertyValue(
 
 /** Whether a rename or move row at `key` belongs to a set other than `psetName`. */
 export function hasForeignRenameRow(
-  ctx: Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets'>,
+  ctx: Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'deletedPsets'>,
+  entityId: number,
   key: string,
   psetName: string,
 ): boolean {
   const row = ctx.propertyMutations.get(key);
-  return !!(row?.renamedFrom || row?.renameRemoval)
-    && !targetedMutation(ctx.propertyMutations, ctx.propertyTargets, key, psetName);
+  if (!row || (!row.renamedFrom && !row.renameRemoval)) return false;
+  if (targetedMutation(ctx.propertyMutations, ctx.propertyTargets, key, psetName)) return false;
+  const owner = ctx.propertyTargets.get(key)?.[0];
+  return !(row.operation === 'DELETE' && ctx.deletedPsets.has(`${entityId}:${owner}`));
 }
 
 function guardRenameKey(
@@ -151,7 +154,7 @@ function guardRenameKey(
   action: string,
 ): string {
   const key = propertyKey(entityId, psetName, propName);
-  if ((psetName.includes(':') || propName.includes(':')) && hasForeignRenameRow(ctx, key, psetName)) {
+  if ((psetName.includes(':') || propName.includes(':')) && hasForeignRenameRow(ctx, entityId, key, psetName)) {
     throw new Error(`Cannot ${action} "${psetName}.${propName}" on #${entityId}: the paths share a storage key`);
   }
   return key;

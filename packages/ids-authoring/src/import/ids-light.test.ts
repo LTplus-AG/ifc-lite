@@ -721,6 +721,29 @@ describe('buildImport', () => {
     ]);
   });
 
+  it('reads "constructor" and "__proto__" as words, not object keys, under a boolean (#13369)', () => {
+    const out = importIdsLight(`ids:
+  title: T
+  ifcVersion: IFC4
+  rules:
+    - entity: IfcWall
+      properties:
+        - name: Pset_WallCommon.IsExternal
+          datatype: boolean
+          allowed_values: ["constructor", true]
+        - name: Pset_WallCommon.LoadBearing
+          datatype: boolean
+          allowed_values: ["__proto__"]
+`, { newId: counterIds(0xea) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes).toEqual([
+      { ref: 'ids.rules[0].properties[0]', message: '"constructor" is not a valid xs:boolean literal; dropped' },
+      { ref: 'ids.rules[0].properties[1]', message: 'left out: "__proto__" is not a valid xs:boolean literal' },
+    ]);
+    const [external] = out.state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    expect(external).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
+  });
+
   it('notes an attribute datatype with no value to read (#13369)', () => {
     const out = importIdsLight(`ids:
   title: T

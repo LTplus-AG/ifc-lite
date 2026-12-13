@@ -354,6 +354,9 @@ describe('#13369 — signed and extended years order like any other', () => {
     const { issues } = await auditIDSDocument(idsWith('xs:date', '<xs:minInclusive value="100000000-01-01"/><xs:maxInclusive value="2025-01-01"/>'));
     expect(issues.map((i) => i.code)).toContain('E_RESTRICTION_RANGE');
     expect(compareOrdered('99999999-01-01Z', '100000000-06-15Z', 'xs:date')).toBe(-1);
+    // Year 100000000 is a leap year (its last four digits are 0000), so the next year starts 366 days on.
+    expect(compareOrdered('100000000-12-31T23:00:00Z', '100000001-01-01T01:00:00+02:00', 'xs:dateTime')).toBe(0);
+    expect(compareOrdered('-100000000-12-31T23:00:00Z', '-99999999-01-01T01:00:00+02:00', 'xs:dateTime')).toBe(0);
     const inverted = await auditIDSDocument(idsWith('xs:date', '<xs:minInclusive value="1000000001-01-01"/><xs:maxInclusive value="1000000000-01-01"/>'));
     expect(inverted.issues.map((i) => i.code)).toContain('E_RESTRICTION_RANGE');
   });

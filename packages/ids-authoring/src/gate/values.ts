@@ -28,7 +28,7 @@ const XSD_DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
 export const XSD_DOUBLE = /^([+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?|[+-]INF|NaN)$/;
 const XSD_INTEGER = /^[+-]?\d+$/;
 
-/** The gate's own regex, stricter than the audit's (which takes an empty mantissa), and the audit's check on top. */
+/** The audit's check, then the gate's own regex: under xs:decimal it also refuses an exponent (`1e5`) and `+INF`, `-INF` and `NaN`. */
 function numericLiteralOk(base: string, value: string): boolean {
   const v = value.trim();
   if (!isValidLexicalForXsType(v, base)) return false;

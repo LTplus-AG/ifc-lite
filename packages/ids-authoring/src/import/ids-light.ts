@@ -84,7 +84,7 @@ function guessQuantity(base: string): IdsLightDatatype | undefined {
 }
 
 /** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */
-const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'true', '0': 'false' };
+const BOOLEAN = new Map([['true', 'true'], ['false', 'false'], ['1', 'true'], ['0', 'false']]);
 
 /**
  * `kept`: the facet keeps its data type. An attribute or a prohibited property keeps none, so its values are read
@@ -101,7 +101,7 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const wordOf = (v: string | number | boolean): string | number => {
     // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
     if (typeof v === 'boolean') return String(v);
-    if (typedBoolean) return BOOLEAN[String(v).trim().toLowerCase()] ?? v;
+    if (typedBoolean) return BOOLEAN.get(String(v).trim().toLowerCase()) ?? v;
     // Under a typed base a literal is written trimmed, as XSD reads it.
     return trim && typeof v === 'string' ? v.trim() : v;
   };

@@ -7,7 +7,7 @@ import { QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { effectiveMetadataRecord, hasViewAttributeValue, retypedSourceType, viewKnowsEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, hasViewAttributeValue, retypedSourceType, type MetadataReadView } from './effective-metadata-record.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
@@ -40,6 +40,8 @@ interface CurrentInventory {
     quantities: Map<number, CurrentTypeQuantityResult>;
     /** Flat reads that admit complex members without visiting complex children. */
     admitted: Map<number, CurrentTypeQuantityResult>;
+    /** Flat admitted fallback without complex child checks, cached per refusal. */
+    flatAdmitted: Map<number, CurrentTypeQuantityResult>;
     /** Reads that visit complex groups admit them. complexRefusal marks a refused
      * visiting read whose simple members, kept as result, may still stand. */
     visited: Map<number, { result: CurrentTypeQuantityResult; groups?: Parameters<ComplexVisitor>[]; complexRefusal?: string }>;
@@ -63,7 +65,7 @@ function inventory(store: IfcDataStore, view: MetadataReadView): CurrentInventor
     const revision = view.getMutationRevision();
     const old = views.get(view);
     if (old?.revision === revision && old.source === store.source) return old;
-    const result: CurrentInventory = { revision, source: store.source, relationships: relationshipsOrRefusal(store, view), quantities: new Map(), admitted: new Map(), visited: new Map() };
+    const result: CurrentInventory = { revision, source: store.source, relationships: relationshipsOrRefusal(store, view), quantities: new Map(), admitted: new Map(), flatAdmitted: new Map(), visited: new Map() };
     views.set(view, result);
     return result;
 }
@@ -146,15 +148,20 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
         return result;
     };
     if (!admitComplex) return flat();
+    const flatAdmitted = () => {
+        let result = current.flatAdmitted.get(typeId);
+        if (!result) current.flatAdmitted.set(typeId, result = refusalOf(() => readTypeQuantities(store, typeId, view, current, undefined, true)));
+        return result;
+    };
     const admitted = () => {
         let result = current.admitted.get(typeId);
         if (!result) {
             let incompleteReason: string | undefined;
             const read = refusalOf(() => readTypeQuantities(store, typeId, view, current,
                 undefined, true, reason => { incompleteReason ??= reason; }));
-            result = read.status === 'available' && incompleteReason
-                ? { ...read, status: 'unavailable', reason: incompleteReason }
-                : read;
+            result = read.status === 'available'
+                ? (incompleteReason ? { ...read, status: 'unavailable', reason: incompleteReason } : read)
+                : { ...flatAdmitted(), status: 'unavailable', reason: read.reason ?? 'Native complex type quantities are unavailable' };
             current.admitted.set(typeId, result);
         }
         return result;
@@ -171,7 +178,7 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
         entry = result.status === 'available'
             ? { result, groups, complexRefusal: incompleteReason }
             : {
-                result: admitted(),
+                result: flatAdmitted(),
                 complexRefusal: result.reason ?? 'Native complex type quantities are unavailable',
             };
         current.visited.set(typeId, entry);
@@ -254,7 +261,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const deletedSets = deletedQuantitySets(journal, typeId, rows);
     const keys = new Set<string>();
     const emptyRelated = new Map<string, { name: string; globalId: string; quantities: [] }>();
-    const readSets = (ids: number[], visit?: GroupReader, onIncompleteSet?: (source: ComplexSource, reason?: string) => void, onComplexSet?: (source: ComplexSource) => void) => ids.flatMap(id => {
+    const readSets = (ids: number[], visit?: GroupReader, onIncompleteSet?: (source: ComplexSource, reason?: string) => void) => ids.flatMap(id => {
         if (view.isDeleted(id)) return [];
         const record = readEntity(id);
         if (!record) {
@@ -301,9 +308,8 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         const onMissing = onMissingMember && ((missingId?: number, reason?: string) => {
             if (missingId === undefined || !view.isDeleted(missingId)) onMissingMember(reason);
         });
-        const hasChild = (childId: number) => viewKnowsEntity(view, childId);
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit,
-            deleted ? undefined : visit, { childRefs, hasChild, allowChildTokens, onMissingMember: onMissing, onIncompleteSet, onComplexSet: deleted ? undefined : onComplexSet });
+            deleted ? undefined : visit, { childRefs, onMissingMember: onMissing, onIncompleteSet });
         // Keep native identities for the journal check only. A complex-only
         // definition has no flat rows, but deleting it still edits the relationship source.
         const [globalId, , name] = attributes;
@@ -326,8 +332,8 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         // Physical consumers reject that member without erasing valid siblings (#7376).
         return set ? [set] : [];
     });
-    const { ownedGroups, visitOwn, noteOwnedComplex } = ownedGroupReader(onComplex);
-    const ownQuantities = readSets([...ownSetIds], visitOwn, undefined, !onComplex && onMissingMember ? noteOwnedComplex : undefined);
+    const { ownedGroups, visitOwn } = ownedGroupReader(onComplex, Boolean(onMissingMember));
+    const ownQuantities = readSets([...ownSetIds], visitOwn);
     const quantities = [...ownQuantities];
     for (const set of quantities) keys.add(setIdentityKey(set));
     appendRelatedQuantitySets(quantities, ownSetIds, keys, relatedDefinitions, readSets, onComplex, ownedGroups, onMissingMember);

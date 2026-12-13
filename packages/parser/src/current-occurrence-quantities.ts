@@ -6,11 +6,11 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { effectiveMetadataRecord, hasViewAttributeValue, viewKnowsEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
     MAX_QUANTITY_REFERENCES, sourceQuantityRead,
-    missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
+    missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader, type ComplexSource, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
@@ -73,7 +73,7 @@ export function readCurrentEntityQuantities(
     let sets = readOrRefuse(onComplex && ((...group) => groups.push(group)), !onComplex);
     if (!sets) {
         groups.length = 0;
-        sets = (onComplex && readOrRefuse()) || [];
+        sets = readOrRefuse() || [];
     }
     for (const group of groups) onComplex?.(...group);
     if (!view?.getQuantitiesForEntity) return { sets, refused, ids };
@@ -193,11 +193,9 @@ export function readOccurrenceQuantities(
     const onMissingMember = (id?: number) => {
         if (id === undefined || !view?.isDeleted(id)) refuseSet?.();
     };
-    const hasChild = view && ((childId: number) => viewKnowsEntity(view, childId));
-    const onComplexSet = !onComplex && checkComplex ? () => {} : undefined;
     const context = native
-        ? { childRefs: native.childRefs, hasChild, allowChildTokens: native.allowChildTokens, onMissingMember, onComplexSet }
-        : { ...sourceQuantityRead(onMissingMember), onComplexSet };
+        ? { childRefs: native.childRefs, onMissingMember }
+        : sourceQuantityRead(onMissingMember);
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;
@@ -213,14 +211,16 @@ export function readOccurrenceQuantities(
         const name = record.attributes[2];
         const removed = typeof name === 'string' && deleted?.has(name);
         if (removed && !unitSources?.has(name)) continue;
-        const visit = removed ? undefined : onComplex;
+        const complexReader = !removed && (onComplex || checkComplex)
+            ? ((_source: ComplexSource, publish: (visit?: ComplexVisitor) => void) => publish(onComplex))
+            : undefined;
         const attributes = [...record.attributes];
         const reader = removed ? sources : native;
         try {
             if (removed) reader?.startSet();
             if (reader) attributes[5] = reader.memberRefs(attributes[5], removed ? undefined : refuseSet);
             const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,
-                visit && ((_source, publish) => publish(visit)), removed ? undefined : context);
+                complexReader, removed ? undefined : context);
             if (set) result.push(set);
         } catch (error) {
             // swallow-ok: an unreadable deleted candidate only matters if no replacement source matches.

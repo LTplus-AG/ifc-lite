@@ -214,7 +214,8 @@ ${quantities('#60,#61')}
         expect(extractMaterialVolumes(store, 10).associations[0]).toEqual(first);
     });
 
-    it('charges nested members to the native read limit only when a fraction is missing', async () => {
+    it('charges nested members to the native read limit and reports budget refusal even when fractions are explicit', async () => {
+        // #13363 code review round 12 finding 2: no-visitor check enforces child budget like the visitor path.
         // Each group alone fits the limit. Their children together exceed it.
         const children = Array(2050).fill('#62').join(',');
         const store = await parse(`${constituents('0.75', '0.25')}
@@ -227,7 +228,7 @@ ${quantities('#22,#60,#61')}`);
         const result = extractMaterialVolumes(store, 10, view);
         expect(result.associations[0].shares.map(s => s.fraction)).toEqual([0.75, 0.25]);
         expect(result.associations[0].shares[0].width).toBeUndefined();
-        expect(result.complete).toBe(true);
+        expect(result).toMatchObject({ elementVolume: 4, complete: false });
         // The refused width read keeps the measured volume and reports the gap.
         view.setPositionalAttribute(41, 3, null);
         const refused = extractMaterialVolumes(store, 10, view);
@@ -2201,7 +2202,8 @@ ${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
         try {
             const sourceResult = extractMaterialVolumes(ownedStore, 10);
             expect(sourceResult).toMatchObject({ elementVolume: null, volumeSource: null, complete: true });
-            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 62)).toHaveLength(0);
+            // #13363 code review round 12 finding 2 checks child decodability once without collecting values.
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 62)).toHaveLength(1);
         } finally {
             decode.mockRestore();
         }
@@ -2326,7 +2328,8 @@ ${complexLine}
                 volumeSource: null,
                 complete: true,
             });
-            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 62)).toHaveLength(0);
+            // #13363 code review round 12 finding 2 checks child decodability once without collecting values.
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 62)).toHaveLength(1);
         } finally {
             decode.mockRestore();
         }
@@ -2461,6 +2464,186 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
                     expect(createdResult.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
                 }
             }
+        }
+    });
+
+    // #13363 code review round 12 finding 2: no-visitor check enforces child budget and decodability like the visitor path.
+    it('#13363 code review round 12 finding 2 enforces child ref budget and readability without a visitor', async () => {
+        const halfBudgetRefs = Array(2_050).fill('#62').join(',');
+        const makeBudgetBody = (kind: 'type-owned' | 'type-related' | 'occurrence', mat: string, volumeValue: string) => {
+            const widths = `#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${halfBudgetRefs}),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${halfBudgetRefs}),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);`;
+            if (kind === 'occurrence') {
+                return `${mat}
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#33,#60,#61));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,${volumeValue},$);
+#35=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#32);
+${widths}`;
+            }
+            return `${mat}
+#30=IFCWALLTYPE('t',$,'Type',$,$,${kind === 'type-owned' ? '(#32)' : '$'},$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#33,#60,#61));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,${volumeValue},$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32);\n" : ''}${widths}`;
+        };
+
+        for (const [mat, expectedVol] of [
+            ["#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);", '4.'],
+            [constituents('0.75', '0.25'), '4.'],
+            [constituents('$', '$'), '4.'],
+        ] as const) {
+            const occStore = await parse(makeBudgetBody('occurrence', mat, expectedVol));
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(occStore, 10, view)).toMatchObject({
+                    elementVolume: 4,
+                    volumeSource: 'NetVolume',
+                    complete: false,
+                });
+            }
+        }
+
+        for (const kind of ['type-owned', 'type-related'] as const) {
+            for (const mat of ["#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);", constituents('$', '$')]) {
+                const typeStore = await parse(makeBudgetBody(kind, mat, '8.'));
+                for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                    expect(extractMaterialVolumes(typeStore, 10, view)).toMatchObject({
+                        elementVolume: 8,
+                        volumeSource: 'NetVolume',
+                        complete: false,
+                    });
+                }
+                expect(readCurrentTypeQuantities(typeStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+                    status: 'unavailable',
+                });
+            }
+        }
+
+        const filler = Array.from({ length: 4_092 }, (_, i) => `#${1000 + i}=IFCQUANTITYCOUNT('C${i}',$,$,1.,$);`).join('\n');
+        const fillerRefs = Array.from({ length: 4_092 }, (_, i) => `#${1000 + i}`).join(',');
+        for (const mat of ["#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);", constituents('$', '$')]) {
+            const tightStore = await parse(`${mat}
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#33,#60,#61,${fillerRefs}));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
+${filler}`);
+            expect(extractMaterialVolumes(tightStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+                elementVolume: 8,
+                complete: false,
+            });
+            expect(extractMaterialVolumes(tightStore, 10)).toMatchObject({
+                elementVolume: 8,
+                complete: true,
+            });
+        }
+
+        const overBudgetRefs = Array(4_097).fill('#62').join(',');
+        for (const mat of ["#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);", constituents('$', '$')]) {
+            const rejectedDupStore = await parse(`${mat}
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#33,#60,#61));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
+#36=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#38));
+#37=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#36);
+#38=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${overBudgetRefs}),'Part',$,$);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(rejectedDupStore, 10, view)).toMatchObject({
+                    elementVolume: 8,
+                    complete: true,
+                });
+            }
+        }
+
+        const makeCorruptBody = (kind: 'type-owned' | 'type-related' | 'occurrence', needsWidths: boolean) => {
+            const mat = needsWidths ? constituents('$', '$') : "#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);";
+            const widths = needsWidths
+                ? "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);\n#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);\n#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);"
+                : "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);";
+            const qrefs = needsWidths ? '#33,#60,#61' : '#33,#60';
+            if (kind === 'occurrence') {
+                return `${mat}
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(${qrefs}));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#35=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#32);
+${widths}`;
+            }
+            return `${mat}
+#30=IFCWALLTYPE('t',$,'Type',$,$,${kind === 'type-owned' ? '(#32)' : '$'},$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(${qrefs}));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32);\n" : ''}${widths}`;
+        };
+
+        for (const kind of ['type-owned', 'type-related', 'occurrence'] as const) {
+            for (const needsWidths of [false, true]) {
+                const corruptChildStore = corruptEntity(await parse(makeCorruptBody(kind, needsWidths)), 62);
+                for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                    expect(extractMaterialVolumes(corruptChildStore, 10, view)).toMatchObject({
+                        elementVolume: 8,
+                        volumeSource: 'NetVolume',
+                        complete: false,
+                    });
+                }
+            }
+        }
+
+        for (const needsWidths of [false, true]) {
+            const mat = needsWidths ? constituents('$', '$') : "#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);";
+            const complexOnlyCorrupt = corruptEntity(await parse(`${mat}
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#60));
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#50=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,('bad'));
+#51=IFCRELDEFINESBYPROPERTIES('rp2',$,$,$,(#30),#50);`), 62);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(complexOnlyCorrupt, 10, view).complete).toBe(false);
+            }
+
+            const nestedCorrupt = corruptEntity(await parse(`${mat}
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#33,#60));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#61),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Inner',$,(#62),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);`), 61);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(nestedCorrupt, 10, view).complete).toBe(false);
+            }
+        }
+
+        // No-visitor readability checks must not resolve child explicit units.
+        const explicitUnitStore = await parse(`#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#33,#60));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#35=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#32);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,#5,125.,$);`);
+        const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(extractMaterialVolumes(explicitUnitStore, 10)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 62)).toHaveLength(1);
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 5)).toHaveLength(0);
+        } finally {
+            decode.mockRestore();
         }
     });
 

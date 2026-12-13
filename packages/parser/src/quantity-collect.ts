@@ -32,28 +32,32 @@ export interface ComplexSource { setId: number; name: string; globalId?: string 
 /** Keep complex children out of the flat result and charge them to the same native read budget. */
 export type ComplexVisitor = (name: string, children: CollectedQuantity[], source: ComplexSource) => void;
 // Related sets compete by identity before their children consume any read budget.
-export type GroupReader = (source: ComplexSource, publish: (visit: ComplexVisitor) => void) => void;
+export type GroupReader = (source: ComplexSource, publish: (visit?: ComplexVisitor) => void) => void;
 export class MissingQuantityChild extends Error {}
 export const MAX_QUANTITY_REFERENCES = 4_096;
 
 export interface QuantityReadContext {
     childRefs: (refs: unknown[], groupId?: number) => unknown[];
-    hasChild?: (id: number) => boolean;
-    allowChildTokens?: (groupId: number) => boolean;
     sourceGroups?: Map<number, QuantityEntityRecord | null>;
+    sourceReadable?: Map<number, boolean>;
     onMissingMember?: (id?: number, reason?: string) => void;
     onIncompleteSet?: (source: ComplexSource, reason?: string) => void;
-    onComplexSet?: (source: ComplexSource) => void;
 }
 
 export function sourceQuantityRead(onMissingMember?: (id?: number) => void): QuantityReadContext {
     let remaining = MAX_QUANTITY_REFERENCES;
     return {
-        sourceGroups: new Map(), onMissingMember,
+        sourceGroups: new Map(), sourceReadable: new Map(), onMissingMember,
         childRefs(refs) {
             remaining -= refs.length;
             if (remaining < 0) throw new MissingQuantityChild('Source complex quantity references exceed the read limit');
-            return refs;
+            const ids: number[] = [];
+            for (const ref of refs) {
+                const id = childRefId(ref, false);
+                if (id === null) throw new MissingQuantityChild('Source quantity child is unavailable');
+                ids.push(id);
+            }
+            return ids;
         },
     };
 }
@@ -168,10 +172,9 @@ export function collectQuantitiesFromRefs(
 
         const qtyEntityRef = sourceEntityRef(store, qtyRef);
         // Related sets buffer visits before any child budget is charged. Decode
-        // each source group once, but still publish and charge every occurrence.
-        // No-visitor reads decode the group header and check child refs before
-        // claiming set identity; plain flat reads and retries skip decoding.
-        if (!readEntity && qtyEntityRef?.type.toUpperCase() === COMPLEX_QUANTITY_TYPE) {
+        // each source group once, then validate or visit every occurrence through
+        // the same reader; plain flat reads and retries skip complex decoding.
+        if (!readEntity && !directChild && qtyEntityRef?.type.toUpperCase() === COMPLEX_QUANTITY_TYPE) {
             if (!visitComplex) continue;
             let group = context?.sourceGroups?.get(qtyRef);
             if (group === undefined) {
@@ -329,19 +332,23 @@ function childRefId(value: unknown, allowTokens: boolean): number | null {
     return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-function validComplexGroup(
+function checkSourceChildren(
     store: QuantityLookupStore,
-    group: QuantityEntityRecord,
-    allowTokens: boolean,
-    hasChild?: (id: number) => boolean,
-): { name: string; refs: unknown[] } | null {
-    const [name, , refs] = group.attributes || [];
-    if (typeof name !== 'string' || !Array.isArray(refs) || refs.length === 0) return null;
+    extractor: EntityExtractor,
+    refs: unknown[],
+    context?: QuantityReadContext,
+): void {
     for (const ref of refs) {
-        const id = childRefId(ref, allowTokens);
-        if (id === null || (!sourceEntityRef(store, id) && !hasChild?.(id))) return null;
+        const id = childRefId(ref, false);
+        if (id === null) throw new MissingQuantityChild('Source quantity child is unavailable');
+        let readable = context?.sourceReadable?.get(id);
+        if (readable === undefined) {
+            const entityRef = sourceEntityRef(store, id);
+            readable = Boolean(entityRef && extractor.extractEntity(entityRef));
+            context?.sourceReadable?.set(id, readable);
+        }
+        if (!readable) throw new MissingQuantityChild('Source quantity child is unavailable');
     }
-    return { name, refs };
 }
 
 /** Shared collection for one effective native quantity-set record (#7353). */
@@ -365,23 +372,23 @@ export function readQuantitySetRecord(
     // Related sets report missing members only after the merge chooses that set.
     const report = context?.onIncompleteSet;
     const members = context && report ? { ...context, onMissingMember: (_id?: number, reason?: string) => report(source, reason) } : context;
-    const reportComplex = !onComplex ? context?.onComplexSet : undefined;
-    const allowTokens = (group: QuantityEntityRecord) => context?.allowChildTokens?.(group.expressId) ?? false;
     // Receivers are idempotent per set, so repeated complex members need no guard.
-    const visitComplex = onComplex
-        ? (group: QuantityEntityRecord) => {
-            const valid = validComplexGroup(store, group, allowTokens(group), context?.hasChild);
-            if (!valid) { members?.onMissingMember?.(); return; }
-            onComplex(source, visit => {
-                const children = context ? context.childRefs(valid.refs, group.expressId) : valid.refs;
-                // Stop at direct children even if the model contains cyclic groups.
-                visit(valid.name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source);
-            });
+    const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
+        const [name, , refs] = group.attributes || [];
+        if (typeof name !== 'string' || !Array.isArray(refs) || refs.length === 0) {
+            members?.onMissingMember?.();
+            return;
         }
-        : reportComplex && ((group: QuantityEntityRecord) => {
-            if (validComplexGroup(store, group, allowTokens(group), context?.hasChild)) reportComplex(source);
-            else members?.onMissingMember?.();
+        onComplex(source, visit => {
+            const children = context ? context.childRefs(refs, group.expressId) : refs;
+            if (!visit) {
+                if (!readEntity) checkSourceChildren(store, extractor, children, context);
+                return;
+            }
+            // Stop at direct children even if the model contains cyclic groups.
+            visit(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source);
         });
+    });
     const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });
 
     if (quantities.length === 0) return null;

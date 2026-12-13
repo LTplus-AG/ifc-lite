@@ -6,7 +6,7 @@ import { serializeEntityArgs } from '@ifc-lite/export';
 import * as stepRecords from '@ifc-lite/export/step-records';
 import { expect, it, vi } from 'vitest';
 import { fixture, glassFixture, open } from './material-color.oracle.js';
-import { asRef, createStyleEntityReader, indexExistingStyles } from './style-entity-reader.js';
+import { asRef, createStyleEntityReader, indexExistingStyles, iterateExportedEntityIds } from './style-entity-reader.js';
 
 it('#13360 Y4 decodes IFC5 named edits with the IFC4X3 reader schema', async () => {
   const { editor, store } = await fixture('IFC4X3', "#40=IFCROAD('0road00000000000000000',$,'Road',$,$,$,$,$,$,.NOTDEFINED.);");
@@ -336,4 +336,28 @@ it('#13360 Neon r6 item 5 skips out-of-range edits on truncated source records i
   const reopened = (await open(save())).store;
   expect(reopened.getEntity(50)?.attributes).toEqual(['Short', null, []]);
   expect(reopened.getEntity(created)?.attributes).toEqual([null, null, [], 20]);
+});
+
+it('#13360 code review round 19 nit 2 skips effectiveSourceRecord for unrelated retypes in iterateExportedEntityIds', async () => {
+  const { editor, store, view } = await fixture('IFC4', [
+    "#50=IFCWALL('0wall00000000000000000',$,'W',$,$,$,$,$,.NOTDEFINED.);",
+    "#51=IFCSLAB('0slab00000000000000000',$,'S',$,$,$,$,$,.FLOOR.);",
+  ].join('\n'));
+  editor.setEntityType(50, 'IfcWallStandardCase');
+  editor.setEntityType(51, 'IfcRoof');
+
+  const scan = vi.spyOn(stepRecords, 'effectiveSourceRecord');
+  try {
+    expect([...iterateExportedEntityIds(store, view, ['IfcMaterialDefinitionRepresentation'])].map(e => e.expressId)).toEqual([22, 23]);
+    expect([...iterateExportedEntityIds(store, view, ['IfcPresentationLayerAssignment', 'IfcPresentationLayerWithStyle'])]).toEqual([]);
+    expect([...iterateExportedEntityIds(store, view, ['IfcMaterialDefinitionRepresentation'], [50, 51])]).toEqual([]);
+    expect(scan).toHaveBeenCalledTimes(0);
+
+    editor.setEntityType(22, 'IfcProductDefinitionShape');
+    editor.setEntityType(50, 'IfcMaterialDefinitionRepresentation');
+    expect([...iterateExportedEntityIds(store, view, ['IfcMaterialDefinitionRepresentation'])].map(e => e.expressId).sort((a, b) => a - b)).toEqual([23, 50]);
+    expect(scan.mock.calls.map(c => c[1]).sort((a, b) => a - b)).toEqual([22, 50]);
+  } finally {
+    scan.mockRestore();
+  }
 });

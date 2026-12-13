@@ -172,26 +172,41 @@ export function createStyleEntityReader(
 }
 
 /** Effective IFC entity class as `StepExporter` will emit it (source or retyped). */
-export function effectiveExportedType(
+function effectiveExportedType(
   store: IfcDataStore,
   view: MutablePropertyView,
   expressId: number,
+  wanted: ReadonlySet<string>,
 ): string | null {
   if (view.isDeleted(expressId)) return null;
   const retype = view.getEntityTypeMutation(expressId);
-  if (view.hasNewEntity(expressId)) return retype?.newType ?? view.getNewEntityType(expressId);
+  if (view.hasNewEntity(expressId)) {
+    const type = (retype?.newType ?? view.getNewEntityType(expressId))?.toUpperCase();
+    return type && wanted.has(type) ? type : null;
+  }
   // @raw-entity-enumeration-ok point lookup of a source entity to resolve its effective type as exported
   const sourceRef = store.entityIndex.byId.get(expressId) ?? store.deferredEntityIndex?.get(expressId);
   if (!sourceRef) {
     const tabularType = store.entities?.getTypeName(expressId);
     if (!tabularType || tabularType === 'Unknown') return null;
-    return retype?.newType ?? tabularType;
+    const type = (retype?.newType ?? tabularType).toUpperCase();
+    return wanted.has(type) ? type : null;
   }
-  if (!retype || store.source.byteLength === 0) return retype?.newType ?? sourceRef.type;
+  const sourceType = sourceRef.type.toUpperCase();
+  if (!retype || store.source.byteLength === 0) {
+    const type = (retype?.newType ?? sourceType).toUpperCase();
+    return wanted.has(type) ? type : null;
+  }
+  const targetType = retype.newType.toUpperCase();
+  const wantSource = wanted.has(sourceType);
+  const wantTarget = wanted.has(targetType);
+  if (!wantSource && !wantTarget) return null;
+  if (wantSource && wantTarget && sourceType === targetType) return sourceType;
   const sourceText = store.source.decodeUtf8(sourceRef.byteOffset, sourceRef.byteOffset + sourceRef.byteLength);
-  return (effectiveSourceRecord(view, expressId, sourceText, sourceRef.type, store.schemaVersion).unreadable ?? false)
-    ? sourceRef.type
-    : retype.newType;
+  const exported = (effectiveSourceRecord(view, expressId, sourceText, sourceRef.type, store.schemaVersion).unreadable ?? false)
+    ? sourceType
+    : targetType;
+  return wanted.has(exported) ? exported : null;
 }
 
 /**
@@ -210,8 +225,8 @@ export function* iterateExportedEntityIds(
   const maybeEmit = (expressId: number): { expressId: number; type: string } | null => {
     if (checked.has(expressId)) return null;
     checked.add(expressId);
-    const exportedType = effectiveExportedType(store, view, expressId)?.toUpperCase();
-    return exportedType && wanted.has(exportedType) ? { expressId, type: exportedType } : null;
+    const exportedType = effectiveExportedType(store, view, expressId, wanted);
+    return exportedType ? { expressId, type: exportedType } : null;
   };
   if (sourceIds !== undefined) {
     for (const expressId of sourceIds) {

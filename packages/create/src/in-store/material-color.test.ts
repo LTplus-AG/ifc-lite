@@ -692,6 +692,31 @@ END-ISO-10303-21;`;
     setMaterialColorInStore(editor, store, 20, '#00f');
     expect(editor.hasEntity(surfaceStyleId)).toBe(true);
   });
+
+  it('#13360 review round 4 finding 4a pads a truncated IfcSurfaceStyleRendering to 9 attributes', async () => {
+    const { editor, store, save } = await glassFixture('IFC4');
+    const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 0.5]).expressId;
+    editor.setPositionalAttribute(45, 2, [`#${rendering}`]);
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    const reopened = (await open(save())).store;
+    const { shading } = appearance(reopened, 40);
+    expect(shading.attributes).toHaveLength(9);
+    expect(shading.attributes[2]).toEqual(['IFCNORMALISEDRATIOMEASURE', 0.5]);
+    expect(shading.attributes.slice(3, 8)).toEqual([null, null, null, null, null]);
+    expect(shading.attributes[8]).toBe('.NOTDEFINED.');
+  });
+
+  it('#13360 review round 4 finding 4b drops non-IfcColourRgb refs and bare slot-7 numbers in renderingSelect', async () => {
+    const { editor, store, save } = await glassFixture('IFC4');
+    editor.setPositionalAttribute(46, 7, 5);
+    editor.setPositionalAttribute(46, 2, '#5');
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    const reopened = (await open(save())).store;
+    const { shading } = appearance(reopened, 40);
+    expect(shading.attributes[2]).toBeNull();
+    expect(shading.attributes[6]).toBe(30);
+    expect(shading.attributes[7]).toBeNull();
+  });
 });
 
 it('#13360 Y2 rejects non-string material text before creating a row', async () => {

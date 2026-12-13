@@ -266,13 +266,15 @@ function retainNonSurfaceStyle(
   return editor.addEntity('IfcPresentationStyleAssignment', [others.map(ref)]).expressId;
 }
 
-// The reader decodes a SELECT to [type, value] or a numeric reference.
-function renderingSelect(read: ReadEntity, value: unknown): IfcAttributeValue {
-  if (Array.isArray(value) && typeof value[0] === 'string' && typeof value[1] === 'number') {
+// Slots 2..6 hold IfcColourOrFactor (IfcColourRgb or IfcNormalisedRatioMeasure);
+// slot 7 holds IfcSpecularHighlightSelect (never an entity reference).
+function renderingSelect(read: ReadEntity, value: unknown, allowColourRef: boolean): IfcAttributeValue {
+  if (Array.isArray(value) && typeof value[0] === 'string' && typeof value[1] === 'number' && Number.isFinite(value[1])) {
     return { typed: { type: value[0], value: value[1] } };
   }
+  if (!allowColourRef) return null;
   const id = asRef(value);
-  return id !== null && read(id) ? ref(id) : null;
+  return id !== null && read(id)?.type.toUpperCase() === 'IFCCOLOURRGB' ? ref(id) : null;
 }
 
 function surfaceAppearance(read: ReadEntity, style: StyleEntity): SurfaceAppearance | undefined {
@@ -286,8 +288,15 @@ function surfaceAppearance(read: ReadEntity, style: StyleEntity): SurfaceAppeara
     const transparency = typeof raw === 'object' && raw && 'real' in raw ? raw.real : raw;
     const appearance: SurfaceAppearance = { side, transparency: typeof transparency === 'number' ? transparency : null };
     if (type === 'IFCSURFACESTYLERENDERING') {
-      appearance.rendering = attrs.slice(2, 8).map(value => renderingSelect(read, value));
-      appearance.rendering.push(label(attrs[8]) ?? '.NOTDEFINED.');
+      appearance.rendering = [
+        renderingSelect(read, attrs[2], true),
+        renderingSelect(read, attrs[3], true),
+        renderingSelect(read, attrs[4], true),
+        renderingSelect(read, attrs[5], true),
+        renderingSelect(read, attrs[6], true),
+        renderingSelect(read, attrs[7], false),
+        label(attrs[8]) ?? '.NOTDEFINED.',
+      ];
     }
     return appearance;
   }

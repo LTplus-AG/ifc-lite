@@ -90,6 +90,7 @@ describe('lexicalMatch', () => {
     expect(valueGroups('Beton C 30/37')).toEqual(['30/37']);
     expect(valueGroups('LC25/28')).toEqual(['25/28']);
     expect(valueGroups('Beton C-30/37')).toEqual(['30/37']);
+    expect(valueGroups('Beton C30-37')).toEqual(['30/37']);
     expect(valueGroups('Beton B 35/25')).toEqual(['35/25']);
     expect(valueGroups('Holz 18mm 60/120')).toEqual(['60', '120']);
     expect(valueGroups('Holz 40 mm 60/120')).toEqual(['60', '120']);
@@ -175,6 +176,7 @@ describe('lexicalMatch', () => {
     for (const name of ['EPS 200/100mm', 'EPS 200/Lage2']) expect(top1(name, 'IfcSlab', ...eps), name).toBe('10.902');
     const grades = [variant('01.002', '01.941', 'Hochbaubeton C25/30'), variant('01.002', '01.942', 'Hochbaubeton C30/37')];
     expect(top1('Hochbaubeton C30/37 Bodenplatte 2', 'IfcSlab', ...grades)).toBe('01.942');
+    expect(top1('Hochbaubeton C30-37', 'IfcSlab', ...grades)).toBe('01.942');
     // Spec figures of its own do not cost an entry its shared number, in either language.
     expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), variant('10.004', '10.902', 'EPS 200 30 kg/m3 0.033'))).toBe('10.902');
     expect(top1('EPS 200', 'IfcSlab', variant('10.004', '10.901', 'EPS 100'), { ...variant('10.004', '10.902', 'EPS 200'), name: { de: 'EPS 200', fr: 'EPS 200 2 couches 30 mm' } })).toBe('10.902');
@@ -273,6 +275,9 @@ describe('matchMaterials', () => {
     expect(listed('Polystyrol (ohne XPS)')).not.toContain('10.901');
     expect(listed('Polystyrol (ohne XPS)')).toContain('10.902');
     expect(listed('Polystyrène (sans EPS)')).not.toContain('10.902');
+    // Only next to polystyrene: expanded perlite stays (KBOB `Blähperlit`, fr `Perlite expansée`).
+    const perlite = { ...brands, materials: [...brands.materials, spelled('10.903', 'Blähperlit', 'Perlite expansée')] };
+    expect(lexicalMatch({ name: 'Perlite sans EPS' }, perlite, 20).map((c) => c.code)).toContain('10.903');
     // Each item of a list is excluded; what is left of the insulation synonyms ranks first.
     expect((await matched('Wärmedämmung ohne Glaswolle und ohne EPS')).listed[0]).toBe('10.008');
     expect((await matched('Béton sans armature, ni acier')).code).toBe('01.002');

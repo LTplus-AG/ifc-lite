@@ -99,9 +99,9 @@ interface Indexed {
  */
 const lengthsIn = (found: NameNumber[]): string[] => found.flatMap((n) => (n.mm === undefined ? [] : [n.mm]));
 
-/** Whether no word of the entry, alone or in a compound, is excluded. */
+/** Whether no excluded term has all its words in the entry, alone or in a compound. */
 function admitted(e: Indexed, excluded: readonly string[]): boolean {
-  return excluded.length === 0 || !e.nameTokens.some((t) => excluded.some((x) => t === x || within(t, x)));
+  return !excluded.some((x) => x.split(' ').every((w) => e.nameTokens.some((t) => t === w || within(t, w))));
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();

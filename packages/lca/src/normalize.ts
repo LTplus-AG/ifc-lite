@@ -38,8 +38,15 @@ const GENERIC = new Set([
   'the', 'any', 'les', 'une', 'des', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'aucun', 'aucune', 'jede', 'jeder', 'jedes',
 ]);
 
-/** Words that name an excluded abbreviation's variant (KBOB `Polystyrol extrudiert, JACKODUR EVO` is XPS). */
-const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: ['extrudiert', 'extrude'], eps: ['expandiert', 'expanse'] };
+/**
+ * Terms that spell out an excluded abbreviation (KBOB `Polystyrol extrudiert,
+ * JACKODUR EVO` is XPS). A term drops only entries with all its words, so
+ * `ohne EPS` keeps `Perlite expansée`.
+ */
+const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = {
+  xps: ['polystyrol extrudiert', 'polystyrene extrude'],
+  eps: ['polystyrol expandiert', 'polystyrene expanse'],
+};
 
 /**
  * Where a negation ends: `;()`, or `,` or a spaced dash between words
@@ -229,8 +236,8 @@ export function numbers(text: string): NameNumber[] {
 const GRADE_START = /(?:^|[^a-z0-9])(?:l?c|b)[\s-]{0,2}$/;
 /** The characters GRADE_START can span: one before the class, `lc`, and the gap. */
 const GRADE_START_SPAN = 5;
-/** What may join the two numbers of a grade: a slash, and an `E` class kept in the key (`C25/E30`). */
-const GRADE_JOIN = /^\s*\/\s*(?:e\s*)?$/;
+/** What may join the two numbers of a grade: a slash or dash, and an `E` class kept in the key (`C25/E30`). */
+const GRADE_JOIN = /^\s*[/-]\s*(?:e\s*)?$/;
 
 /**
  * Keys for the numbers of a name, compared whole: a grade's two numbers are

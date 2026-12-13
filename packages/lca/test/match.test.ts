@@ -9,7 +9,7 @@ import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName } from '../src/clean.js';
 import { IMPLIES, SYNONYMS } from '../src/synonyms.js';
 import { groupHintsFor } from '../src/hints.js';
-import { nameNegations, negated, synonymTokensFor, tokens } from '../src/normalize.js';
+import { nameAffirms, nameNegations, negated, synonymTokensFor, tokens } from '../src/normalize.js';
 import { numbers, valueGroups } from '../src/numbers.js';
 import { material, synthetic } from './helpers.js';
 
@@ -162,7 +162,7 @@ describe('lexicalMatch', () => {
 
   it('cleans and matches a long authored name in linear time (Astra round 2 on #13361)', () => {
     const n = 40_000;
-    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`, 'nix '.repeat(n / 4), 'ohne:'.repeat(n / 5), `${'('.repeat(n)}1234567${')'.repeat(n)}`, `Beton:${'ohne:'.repeat(n / 10)}${'Putz '.repeat(n / 10)}`]) {
+    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`, 'nix '.repeat(n / 4), 'ohne:'.repeat(n / 5), `${'('.repeat(n)}1234567${')'.repeat(n)}`, `Beton:${'ohne:'.repeat(n / 10)}${'Putz '.repeat(n / 10)}`, 'A'.repeat(n)]) {
       const started = performance.now();
       lexicalMatch({ name }, ds);
       expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
@@ -234,6 +234,7 @@ describe('lexicalMatch', () => {
 
   it('reads element types in STEP case and ignores prototype keys (#13361 review)', () => {
     expect(groupHintsFor('IFCWALLSTANDARDCASE')).toEqual(groupHintsFor('IfcWall'));
+    expect(groupHintsFor('IfcStairFlight')).toEqual(groupHintsFor('IfcStair'));
     expect(groupHintsFor('IfcWall')).not.toEqual([]);
     expect(groupHintsFor('constructor')).toEqual([]);
   });
@@ -328,8 +329,11 @@ describe('matchMaterials', () => {
     expect(nameNegations('Beton ohne Putz / cast in situ').excluded).toEqual(['putz']);
     expect(nameNegations('Beton ohne Timber / Wood').excluded).toEqual(expect.arrayContaining(['timber', 'holz']));
     expect(nameNegations('Beton ohne cast in situ').excluded).toEqual(expect.arrayContaining(['ortbeton']));
-    // Every key in a negated compound counts (/code-review on 20d35e6487).
-    expect(negated('Beton ohne Stahlbetonbewehrung').excluded).toEqual(expect.arrayContaining(['hochbaubeton', 'armierungsstahl']));
+    // Only a key that heads the negated compound counts: rebar for `Stahlbetonbewehrung`, nothing for
+    // the modifier of `Bewehrungsmatten` or `Stahlbeton…` (Neon r11 on #13361).
+    expect(negated('Beton ohne Stahlbetonbewehrung').excluded).toContain('armierungsstahl');
+    expect(negated('Beton ohne Stahlbetonbewehrung').excluded).not.toContain('hochbaubeton');
+    expect(negated('Stahlbeton ohne Bewehrungsmatten').excluded).not.toContain('armierungsstahl');
     // Cleaning and the reader agree on what dangles (/code-review on 35f6382667).
     expect(cleanMaterialName('Wall:Mauer ohne ø:Glaswolle')).toBe('Glaswolle');
     expect(cleanMaterialName('Wall:EPS200ohne:Glaswolle')).toBe('Glaswolle');
@@ -443,13 +447,13 @@ describe('matchMaterials', () => {
     expect(nameNegations('Stahlbeton ohne Bewehrung').excluded).toContain('armierungsstahl');
     expect(await assignedTo('Stahlbeton ohne Bewehrung')).toEqual({ code: '01.002' });
     // A reinforced participle implies rebar as a whole word only (thread Divr0 on #13361).
-    for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete', 'Low-carbon reinforced concrete', 'Armierter Beton', 'Beton, stahlbewehrt', 'Beton Stahlgewebe-armiert', 'Baustahlgewebe-bewehrter Beton', 'Ortbeton armiert']) expect(await assignedTo(name), name).toBeUndefined();
+    for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete', 'Low-carbon reinforced concrete', 'Armierter Beton', 'Beton, stahlbewehrt', 'Beton Stahlgewebe-armiert', 'Baustahlgewebe-bewehrter Beton', 'Putz Drahtgewebe bewehrt', 'Beton, stahlarmiert', 'Ortbeton armiert']) expect(await assignedTo(name), name).toBeUndefined();
     for (const name of ['Unbewehrter Beton', 'Ortbeton - unbewehrt', 'Unreinforced concrete', 'Ortbeton unarmiert', 'Beton un-bewehrt', 'GFK-bewehrter Beton', 'Ortbeton - bewehrt ohne Bewehrung', 'Beton CO2-arme Rezeptur']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // A denial or a fibre before the word cancels it.
     for (const name of ['Beton nicht bewehrt', 'Non-reinforced concrete', 'Fibre-reinforced concrete', 'Textile-reinforced concrete', 'Fiberglass reinforced concrete', 'Glasfaser bewehrter Beton', 'Beton Glasvlies-armiert', 'Beton Gewebe-armiert', 'Stahlfaser bewehrter Beton', 'Glasfasern-bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // Only across spaces or a hyphen: a comma, a number or a negated span ends the reach (Neon r10 on #13361).
-    for (const name of ['Beton nicht-bewehrt', 'Beton Glasfaser-bewehrt', 'Non–reinforced concrete', 'GFK‑bewehrter Beton', 'Beton nicht−bewehrt']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
-    for (const name of ['Beton nicht, bewehrt', 'Beton sichtbar: nicht, bewehrt', 'Beton nicht; bewehrt', 'Beton (nicht), bewehrt', 'Beton nicht 200 bewehrt', 'Beton nicht ohne Putz, bewehrt', 'Beton nicht ohne:Putz, bewehrt', 'Beton nicht ohne Putz - bewehrt']) {
+    for (const name of ['Beton nicht-bewehrt', 'Beton Glasfaser-bewehrt', 'Non–reinforced concrete', 'GFK‑bewehrter Beton', 'Beton nicht−bewehrt', 'Beton nicht\u00adbewehrt', 'Fibreglass reinforced concrete']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
+    for (const name of ['Beton nicht, bewehrt', 'Beton sichtbar: nicht, bewehrt', 'Beton nicht; bewehrt', 'Beton (nicht), bewehrt', 'Beton nicht 200 bewehrt', 'Beton nicht ohne Putz, bewehrt', 'Beton nicht ohne:Putz, bewehrt', 'Beton nicht ohne Putz - bewehrt', 'Beton nicht - bewehrt', 'Beton sichtbar: nicht - bewehrt', 'Beton nicht — bewehrt']) {
       expect(await assignedTo(name), name).toBeUndefined();
     }
     // Any part that affirms the negated word makes the name unclear, a dropped wrapper label too.
@@ -525,10 +529,20 @@ describe('matchMaterials', () => {
     // A word inside the implied one excludes too, as it does inside a name's own words.
     for (const code of ['01.970', '01.971', '01.974']) expect(await offered(code, 'Beton ohne Stahl'), code).toBeUndefined();
     for (const code of ['01.002', '01.972', '01.973']) expect(await offered(code), code).toEqual({ code });
-    // A name that states rebar itself keeps the reinforced entries when it leaves out one rebar product.
-    for (const kept of ['Stahlbeton ohne Bewehrungsmatten', 'Stahlbeton ohne:Bewehrungsmatten', 'Beton bewehrt, ohne Bewehrungskorb', 'Stahlbeton ohne Armierungsstahl']) {
+    // Leaving out one rebar product keeps the rebar: the reinforced entries stay, the unreinforced one is refused (Neon r11).
+    for (const kept of ['Stahlbeton ohne Bewehrungsmatten', 'Stahlbeton ohne:Bewehrungsmatten', 'Beton bewehrt, ohne Bewehrungskorb']) {
       expect(lexicalMatch({ name: kept }, reinforced, 50).map((c) => c.code), kept).toEqual(expect.arrayContaining(['01.970', '01.971']));
+      expect(nameAffirms(kept), kept).toContain('armierungsstahl');
+      expect(await offered('01.002', kept), kept).toBeUndefined();
     }
+    // Leaving out the rebar itself excludes every reinforced entry, whatever the name says beside it.
+    for (const authored of ['Stahlbeton ohne Bewehrung', 'Ortbeton - bewehrt ohne Bewehrung', 'Reinforced concrete without rebar', 'Stahlbeton ohne Armierungsstahl', 'Stahlbeton ohne:Bewehrung', 'Beton, bewehrt ohne Stahl']) {
+      for (const code of ['01.970', '01.971', '01.974']) expect(await offered(code, authored), `${authored} ${code}`).toBeUndefined();
+    }
+    // A contained negated word takes the implied one too (R11-2): `ohne Stahl` has no armierungsstahl.
+    for (const authored of ['Stahlbeton ohne Stahl', 'Beton, bewehrt ohne Stahl']) expect(await offered('01.002', authored), authored).toEqual({ code: '01.002' });
+    const steelless = concrete(['01.976', 'Stahlbeton (ohne Stahl)'], ['01.977', 'Beton, bewehrt (ohne Stahl)']);
+    for (const code of ['01.976', '01.977']) expect((await forced(code, name, steelless)).assignments.get(name), code).toEqual({ code });
   });
 
   it('weighs every number of a kind against the entry (Neon r9 on #13361)', async () => {
@@ -578,14 +592,17 @@ describe('matchMaterials', () => {
     // The French name lacks too.
     expect(await assignedTo('Béton avec armature')).toBeUndefined();
     expect(negated('Beton ohne Putz Wood').excluded).toEqual(['putz']);
-    // Glued at either end, from 4 letters past the abbreviation.
+    // Glued at either end, from 4 letters past the abbreviation; a case join splits a word first (thread Dj1lp).
     const xps = (code: string, de: string) => ({ ...material(ds, '10.004'), code, name: { de, fr: de } });
-    const glues = { ...ds, materials: [...ds.materials, xps('10.904', 'Polystyrol HartschaumXPS'), xps('10.906', 'Daemmung XPSBox'), xps('10.907', 'Daemmung XPSRoll'), xps('10.908', 'Glaswolle Biceps')] };
+    const glues = { ...ds, materials: [...ds.materials, xps('10.904', 'Polystyrol HartschaumXPS'), xps('10.906', 'Daemmung XPSBox'), xps('10.907', 'Daemmung XPSRoll'), xps('10.908', 'Glaswolle Biceps'), xps('10.909', 'Daemmung PerimeterXPSPlatte'), xps('10.903', 'Glaswolle Doorsteps')] };
     const listed = (name: string) => lexicalMatch({ name }, glues, 30).map((c) => c.code);
     expect(listed('Polystyrol ohne XPS')).not.toContain('10.904');
-    expect(listed('Daemmung ohne XPS')).toContain('10.906');
-    expect(listed('Daemmung ohne XPS')).not.toContain('10.907');
+    for (const code of ['10.906', '10.907', '10.909']) expect(listed('Daemmung ohne XPS'), code).not.toContain(code);
+    expect((await forced('10.906', 'Daemmung ohne XPS', glues)).assignments.get('Daemmung ohne XPS')).toBeUndefined();
+    // Lowercase words stay whole and keep the 4-letter boundary: `Biceps` (3 past) stays, `Doorsteps` (6) is glued.
     expect(listed('Glaswolle ohne EPS')).toContain('10.908');
+    expect(listed('Glaswolle ohne EPS')).not.toContain('10.903');
+    expect(tokens('XPSBox SwissporEPS PerimeterXPSPlatte Biceps')).toEqual(['xps', 'box', 'swisspor', 'eps', 'perimeter', 'xps', 'platte', 'biceps']);
   });
 
   it('drops what a negation excludes and leaves an unclear one unresolved (Astra round 2 on #13361)', async () => {

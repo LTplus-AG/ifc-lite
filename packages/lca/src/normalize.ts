@@ -91,13 +91,13 @@ interface Reading extends Negated {
 
 /**
  * Words a text implies (`Stahlbeton`, `bewehrt`: rebar). A denial or a fibre
- * right before an implying word cancels it across spaces or a hyphen or dash only:
+ * right before an implying word cancels it across spaces or one unspaced hyphen or dash only:
  * `nicht bewehrt` and `GFK-bewehrt`, never `nicht, bewehrt` or `nicht 200 bewehrt`.
  */
 function impliedIn(t: string, keys: readonly (typeof SYNONYM_KEYS)[number][]): string[] {
   // Words at even indices, separators between them; a negation becomes a boundary.
   const pieces = fold(t).replace(NEGATION, ',').split(/([^a-z]+)/);
-  const cancelled = (i: number) => i >= 2 && /^[\s\-\u00ad\u2010-\u2015\u2212]+$/u.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
+  const cancelled = (i: number) => i >= 2 && /^(?:[ \t\u00a0]+|[-\u00ad\u2010-\u2015\u2212])$/u.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
   return [...pieces.flatMap((w, i) => (i % 2 === 0 && !cancelled(i) ? IMPLIED_BY_WORD.get(w) ?? [] : [])), ...keys.flatMap((k) => k.implies)];
 }
 
@@ -241,8 +241,9 @@ export const nameNegations = (name: string): Negated => toNegated(readParts(name
 /** A name's `:` parts, and a test that keeps the words it does not exclude: `Stahlbeton ohne Bewehrung` has no rebar. */
 function readAffirmed(name: string): { texts: string[]; kept: (w: string) => boolean } {
   const reading = readParts(name);
-  const negatedWords = new Set(toNegated(reading).excluded);
-  return { texts: reading.texts, kept: (w) => !negatedWords.has(w) };
+  const negatedWords = toNegated(reading).excluded;
+  // Contained too: `ohne Stahl` takes the armierungsstahl of `Stahlbeton`.
+  return { texts: reading.texts, kept: (w) => !negatedWords.some((n) => w === n || within(w, n)) };
 }
 
 /** Words an authored name affirms in any `:` part, outside its negations: `Beton:mit Bewehrung` affirms bewehrung. */
@@ -257,25 +258,6 @@ const impliedBy = (t: string) => impliedIn(t, keysIn(t));
 export function nameImplies(name: string): string[] {
   const { texts, kept } = readAffirmed(name);
   return [...new Set(texts.flatMap(impliedBy))].filter(kept);
-}
-
-/**
- * Whether every part of a name that excludes `word` also implies `implied`,
- * negated or not: `Stahlbeton ohne Bewehrungsmatten` excludes and states
- * rebar; `Stahlbetonwand ohne Putz:Beton ohne Bewehrung` states it in one
- * part and excludes it in another. Parts are read as the reader joins them,
- * so a dangling `Stahlbeton ohne:Bewehrungsmatten` is one. Read on first use.
- */
-export function statesBeside(name: string): (word: string, implied: string) => boolean {
-  let parts: { excludes: Set<string>; implies: Set<string> }[] | undefined;
-  const reading = () => (parts ??= readParts(name).texts.map((t) => {
-    const r = read(t);
-    return { excludes: new Set([...r.excluded, ...r.synonyms].flatMap((x) => x.split(' '))), implies: new Set(impliedBy(t)) };
-  }));
-  return (word, implied) => {
-    const excluding = reading().filter((p) => p.excludes.has(word));
-    return excluding.length > 0 && excluding.every((p) => p.implies.has(implied));
-  };
 }
 
 function readParts(name: string): PartsReading {
@@ -324,8 +306,11 @@ function readParts(name: string): PartsReading {
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
 const isToken = (t: string): boolean => t.length >= 3 && !GENERIC.has(t);
 
+/** Case joins split a word before folding: `XPSBox`, `PerimeterXPSPlatte`, `SwissporEPS`; `Biceps` stays one. */
+const unglued = (text: string) => text.replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu})(?=\p{Lu}\p{Ll})/gu, '$1 ');
+
 export function tokens(text: string): string[] {
-  return affirmed(text).split(/[^a-z]+/).filter(isToken);
+  return affirmed(unglued(text)).split(/[^a-z]+/).filter(isToken);
 }
 
 function spaced(text: string): string {
@@ -366,7 +351,8 @@ function headSynonyms(item: string, head: string): string[] {
   const out = new Set<string>();
   for (const { needle, terms } of SYNONYM_KEYS) {
     const k = from.indexOf(needle);
-    if (k === -1 || k >= headEnd) continue;
+    // A one-word key must head the word: `Stahlbetonbewehrung`, not the modifier of `Bewehrungsmatten`.
+    if (k === -1 || k >= headEnd || (!needle.trim().includes(' ') && !headedBy(head, needle.trim()))) continue;
     for (const t of terms) out.add(t);
     from = from.slice(0, k) + ' '.repeat(needle.length) + from.slice(k + needle.length);
   }

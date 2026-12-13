@@ -8,7 +8,6 @@ use crate::program::openings::execute::Execution;
 use crate::csg::{tri_is_needle, ClippingProcessor, Plane, Triangle, TriangleVec};
 use crate::{Mesh, Point3, Vector3};
 
-
 /// Reusable buffers for triangle clipping operations
 ///
 /// This struct eliminates per-triangle allocations in clip_triangle_against_box
@@ -23,7 +22,6 @@ struct ClipBuffers {
 }
 
 impl ClipBuffers {
-    /// Create new empty buffers
     fn new() -> Self {
         Self {
             result: TriangleVec::new(),
@@ -42,7 +40,6 @@ impl ClipBuffers {
 }
 
 impl Execution {
-
     /// Cut a rectangular opening from a mesh using AABB clipping — the LEGACY
     /// Sutherland-Hodgman box clip, now retained ONLY as the issue-#635
     /// no-op fallback (a genuinely round/curved opening, or a grazing/coplanar
@@ -481,7 +478,6 @@ impl Execution {
             result.add_triangle(base, base + 1, base + 2);
             return;
         }
-        // Initialize remaining with the input triangle
         buffers.remaining.push(Triangle::new(*v0, *v1, *v2));
 
         // Clip-and-collect: collect "outside" parts, continue processing "inside" parts
@@ -617,3 +613,7 @@ impl Execution {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "aabb_clip_tests.rs"]
+mod tests;

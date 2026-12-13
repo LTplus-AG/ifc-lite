@@ -100,7 +100,8 @@ function splitConstituents(rows: MaterialMember[], mode: Mode): boolean {
             for (const row of missing) row.fraction = share;
         }
     }
-    // An all-explicit-zero set has no basis for allocating the volume.
+    // An explicit shortfall has no implicit member to receive the remainder.
+    if (mode === 'strict' && !missing.length && rows.reduce((sum, row) => sum + row.fraction, 0) < 1) return false;
     return normalize(rows, mode) && !exhausted;
 }
 
@@ -163,9 +164,15 @@ export function readMaterialDefinition(
                 continue;
             }
             const fields = record?.attributes ?? [];
-            const materialId = materialSlot === null ? ref : getReference(fields[materialSlot]);
-            const material = materialSlot === null ? record : materialId === undefined ? null : read(materialId);
-            if (materialId !== undefined && material?.type.toUpperCase() !== 'IFCMATERIAL') unresolved = true;
+            let materialId = materialSlot === null ? ref : getReference(fields[materialSlot]);
+            let material = materialSlot === null ? record : materialId === undefined ? null : read(materialId);
+            if (materialId !== undefined && material?.type.toUpperCase() !== 'IFCMATERIAL') {
+                unresolved = true;
+                if (mode === 'strict') {
+                    materialId = undefined;
+                    material = null;
+                }
+            }
             if (materialId === undefined && kind === 'constituent') unresolved = true;
             const fraction = kind === 'constituent' ? nonnegative(fields[3]) : undefined;
             if (kind === 'constituent' && fraction === undefined) needsWidths = true;

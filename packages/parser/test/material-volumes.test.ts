@@ -143,6 +143,41 @@ ${quantities('#22,#60,#61')}`);
         expect(refused.associations[0].shares.map(s => s.width)).toEqual([undefined, undefined]);
     });
 
+    // #13363 PRRT_kwDOQ3UF-87Dc3ve
+    it('leaves a shortfall in explicit fractions unallocated only for volume shares', async () => {
+        const store = await parse(`${constituents('0.', '0.25', '0.5').replace('#11,0.5', '#12,0.5')}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const result = extractMaterialVolumes(store, 10);
+        expect(result.associations[0].shares.map(s => [s.fraction, s.volume])).toEqual([[0, 0], [0.25, 2], [0.5, 4]]);
+        expect(result).toMatchObject({ complete: false, associations: [{ unresolved: true }] });
+        expect(collectMaterialLeaves(store, 50).map(m => m.weight)).toEqual([1 / 3, 2 / 3]);
+        const over = extractMaterialVolumes(await parse(constituents('0.75', '0.75')), 10);
+        expect(over.associations[0].shares.map(s => s.fraction)).toEqual([0.5, 0.5]);
+        expect(over.complete).toBe(true);
+    });
+
+    // #13363 PRRT_kwDOQ3UF-87Dc3vh
+    it('keeps the slot but hides non-material targets from strict shares', async () => {
+        const store = await parse(`${layers.replace('#12,100.', '#10,100.')}
+${constituents('0.5', '0.5').replace('#11,0.5', '#10,0.5')}
+#70=IFCMATERIALLIST((#11,#10));
+#71=IFCRELASSOCIATESMATERIAL('list',$,$,$,(#10),#70);
+#72=IFCMATERIALPROFILE('Top',$,#10,#74,$,$);
+#73=IFCMATERIALPROFILESET('Profiles',$,(#72),$);
+#74=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,20.);
+#75=IFCRELASSOCIATESMATERIAL('profiles',$,$,$,(#10),#73);`);
+        const result = extractMaterialVolumes(store, 10);
+        expect(result.complete).toBe(false);
+        expect(result.associations).toHaveLength(4);
+        for (const { definitionId, shares, unresolved } of result.associations) {
+            const index = definitionId === 35 || definitionId === 70 ? 1 : 0;
+            expect(unresolved).toBe(true);
+            expect(shares[index]).toMatchObject({ index, materialId: null });
+            expect(shares[index].materialName).toBeUndefined();
+        }
+    });
+
     it('splits equally without widths, normalizes over-allocation and never replaces explicit zeros', async () => {
         const equal = extractMaterialVolumes(await parse(constituents('0.25', '$', '$')), 10);
         expect(equal.associations[0].shares.map(s => [s.fraction, s.fractionSource])).toEqual([

@@ -924,11 +924,13 @@ unconvertible volumes return `null`. Measured zero stays zero.
 Each association splits the **same** element volume. Choose the association
 you need before summing its shares. Repeated materials keep their original
 positions. Layer thicknesses and constituent widths are in metres.
-Constituents with no `Fraction` share the remainder by matching complex
-quantity widths. Widths are taken per constituent name: a name with any
-usable occurrence width takes all its slots from the occurrence, and the
-type supplies only the names the occurrence lacks. Without widths for every
-such member, they split equally. Width and volume inheritance are independent.
+If every constituent has a `Fraction` and the sum is below one, each keeps
+its declared share and the remainder stays unallocated. Totals above one
+are normalized to one. Constituents with no `Fraction` share the remainder
+by matching complex quantity widths. If any occurrence width is usable for
+a name, all its slots come from the occurrence. The type supplies only the
+names the occurrence lacks. Without widths for every such member, they
+split equally. Width and volume inheritance are independent.
 Widths from a quantity set the journal deletes, or from a duplicate set the
 type merge rejects, do not count.
 Profiles and lists split equally. For `IfcMaterialProfileSetUsageTapering`,
@@ -940,13 +942,14 @@ for totals. `complete` is about the material split; an element with no
 volume quantity can still be complete. A measured zero counts.
 
 An association is `unresolved` if it lacks or skips member records, if a
-usage names something other than a set, if every explicit fraction is zero
-and none is missing, or if explicit fractions leave nothing for members with
-no fraction. A layer set with any unusable thickness is unresolved; with none
-usable, its layers receive equal shares. `complete` is also false while
-relationships are still loading, or when a quantity read was refused: a
-type read, a complex width read over its limit, or an edited quantity
-whose unit cannot be converted.
+usage names something other than a set, if all fractions are explicit
+and sum to less than one, or if explicit fractions leave nothing for members
+with no fraction. A layer set with any unusable thickness is unresolved.
+If none are usable, its layers receive equal shares.
+
+`complete` is also false while relationships are still loading. The reader reports
+the same gap for a refused type read, a complex width read over its limit,
+or an edited quantity whose unit cannot be converted.
 
 A material-only view may combine edited materials with source quantities,
 so `complete` is false. Server-parsed stores without source bytes provide

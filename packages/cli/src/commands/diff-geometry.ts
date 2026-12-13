@@ -33,16 +33,16 @@ export const GEOMETRY_HASH_TOLERANCE = 1e-3;
 /** Printed (CLI) or returned (adapters) when `--geometry` cannot run because
  *  the wasm runtime is not built on this host — the `.wasm` binary is
  *  gitignored and only present after a Rust-capable build. */
-export const WASM_RUNTIME_ABSENT_MESSAGE =
+const WASM_RUNTIME_ABSENT_MESSAGE =
   '--geometry requires the @ifc-lite/wasm runtime, which is not built on this host ' +
   '(packages/wasm/pkg/ifc-lite_bg.wasm is missing). Run `pnpm build:wasm:fetch` to fetch ' +
   'a prebuilt binary, or `pnpm build:wasm` with the Rust toolchain installed.';
 
-export interface WasmRuntime {
+interface WasmRuntime {
   api: WasmIfcAPI;
 }
 
-export type WasmRuntimeResult =
+type WasmRuntimeResult =
   | { ok: true; runtime: WasmRuntime }
   | { ok: false; message: string };
 
@@ -56,7 +56,7 @@ export type WasmRuntimeResult =
  * memoised — the caller owns the returned `IfcAPI` and must `.free()` it
  * (issue #4956, AGENTS.md "Geometry & WASM").
  */
-export async function loadWasmRuntime(): Promise<WasmRuntimeResult> {
+async function loadWasmRuntime(): Promise<WasmRuntimeResult> {
   let wasmPath: string;
   try {
     wasmPath = createRequire(import.meta.url).resolve('@ifc-lite/wasm/ifc-lite_bg.wasm');
@@ -114,7 +114,7 @@ interface PrePassResult {
   materialColors?: Uint8Array;
 }
 
-export interface GeometryAabb {
+interface GeometryAabb {
   readonly min: readonly [number, number, number];
   readonly max: readonly [number, number, number];
 }

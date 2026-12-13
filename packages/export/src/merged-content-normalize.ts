@@ -42,9 +42,9 @@ export interface ContentUnitFactors {
   readonly profileFactors?: ReadonlyMap<string, number>;
 }
 
-export const IDENTITY_UNIT_FACTORS: ContentUnitFactors = { length: 1, area: 1, volume: 1 };
+const IDENTITY_UNIT_FACTORS: ContentUnitFactors = { length: 1, area: 1, volume: 1 };
 
-export function factorsAreIdentity(factors: ContentUnitFactors | undefined): boolean {
+function factorsAreIdentity(factors: ContentUnitFactors | undefined): boolean {
   if (factors === undefined) return true;
   if (factors.length !== 1 || factors.area !== 1 || factors.volume !== 1) return false;
   if (factors.profileFactors) {

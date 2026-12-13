@@ -69,7 +69,7 @@ export interface IdsReportRuleSummary {
 }
 
 /** One uniqueness / aggregate group result, as `SetResult` reports it (without its member list). */
-export interface IdsReportSetRow {
+interface IdsReportSetRow {
   /** unique: the shared value; aggregate: fn + subject, e.g. `sum(Qto_….NetFloorArea)`. */
   label: string;
   /** The rendered groupBy key (parent name, storey name…), when the rule groups; `''` is a blank grouping value, not "ungrouped". */
@@ -89,7 +89,7 @@ export interface IdsReportCardinality {
 
 /** `compact`: one bar row per check / requirement. `long`: full requirement text, never truncated. */
 export type IdsReportVariant = 'compact' | 'long';
-export const IDS_REPORT_VARIANTS: readonly IdsReportVariant[] = ['compact', 'long'];
+const IDS_REPORT_VARIANTS: readonly IdsReportVariant[] = ['compact', 'long'];
 
 /**
  * A frozen snapshot of an IDS / information-validation report (#5125, #6372),

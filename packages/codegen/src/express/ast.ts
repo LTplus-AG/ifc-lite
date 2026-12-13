@@ -72,14 +72,14 @@ export interface Redeclaration {
   attribute: string;
 }
 
-export interface ExplicitAttribute {
+interface ExplicitAttribute {
   name: string;
   optional: boolean;
   type: TypeSpec;
   redeclares?: Redeclaration;
 }
 
-export interface DerivedAttribute {
+interface DerivedAttribute {
   name: string;
   type: TypeSpec;
   expr: Expr;

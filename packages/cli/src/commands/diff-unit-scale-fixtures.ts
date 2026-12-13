@@ -17,7 +17,7 @@ import { guid } from './diff-test-helpers.js';
  * the file's `IFCUNITASSIGNMENT` member (metre vs. millimetre `IFCSIUNIT`) and
  * `widthValue` is the raw author-unit number stored in the STEP record.
  */
-export function unitScaledPropertyModel(unitDef: string, widthValue: string): string {
+function unitScaledPropertyModel(unitDef: string, widthValue: string): string {
   return `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -69,7 +69,7 @@ export const UNIT_SCALE_MILLIMETRE_EDITED_MODEL = unitScaledPropertyModel(
  * report `unchanged` as `modified`, or vice versa, on re-export into a
  * differently-unit-declared project.
  */
-export function unitScaledCombinedModel(unitDef: string, qtyValue: string, widthValue: string): string {
+function unitScaledCombinedModel(unitDef: string, qtyValue: string, widthValue: string): string {
   return `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');

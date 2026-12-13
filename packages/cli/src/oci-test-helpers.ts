@@ -10,12 +10,12 @@
 import { createHash } from 'node:crypto';
 import * as http from 'node:http';
 
-export interface RecordedRequest {
+interface RecordedRequest {
   url: string;
   authorization?: string;
 }
 
-export interface TestLayer {
+interface TestLayer {
   bytes: Uint8Array;
   mediaType: string;
   title?: string;

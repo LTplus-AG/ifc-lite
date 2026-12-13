@@ -34,7 +34,6 @@ export type {
 } from './types.js';
 
 export { getAttributeXsdTypes } from './attribute-xsd-types.js';
-export { entitiesForVersion } from './entities-by-version.js';
 
 /**
  * `Pset_*` and `Qto_*` are reserved for buildingSMART-published property

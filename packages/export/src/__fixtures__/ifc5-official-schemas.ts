@@ -49,13 +49,13 @@ function loadSchemaFile(filename: string): Record<string, SchemaDefinition> {
 }
 
 /** IFC core schemas from ifc@v5a.ifcx */
-export const IFC_CORE_SCHEMAS: Record<string, SchemaDefinition> = loadSchemaFile('ifc@v5a.ifcx');
+const IFC_CORE_SCHEMAS: Record<string, SchemaDefinition> = loadSchemaFile('ifc@v5a.ifcx');
 
 /** IFC property schemas from prop@v5a.ifcx */
 export const IFC_PROP_SCHEMAS: Record<string, SchemaDefinition> = loadSchemaFile('prop@v5a.ifcx');
 
 /** USD schemas from usd@v1.ifcx */
-export const USD_SCHEMAS: Record<string, SchemaDefinition> = loadSchemaFile('usd@v1.ifcx');
+const USD_SCHEMAS: Record<string, SchemaDefinition> = loadSchemaFile('usd@v1.ifcx');
 
 /** All official schemas combined */
 export const ALL_OFFICIAL_SCHEMAS: Record<string, SchemaDefinition> = {

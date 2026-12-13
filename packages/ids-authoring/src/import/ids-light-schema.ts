@@ -131,12 +131,13 @@ export const IDS_LIGHT_DEFS: Record<string, JsonSchema> = {
     type: 'object',
     required: ['system'],
     additionalProperties: false,
-    properties: { system: str, value: str, uri: str, instructions: str },
+    // An empty value would match any: refused rather than dropped.
+    properties: { system: str, value: { type: 'string', minLength: 1 }, uri: str, instructions: str },
   },
   material: {
     type: 'object',
     additionalProperties: false,
-    properties: { value: str, uri: str, instructions: str },
+    properties: { value: { type: 'string', minLength: 1 }, uri: str, instructions: str },
   },
   rule: {
     type: 'object',

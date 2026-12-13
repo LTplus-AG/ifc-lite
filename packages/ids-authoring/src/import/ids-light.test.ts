@@ -396,6 +396,18 @@ describe('importIdsLight', () => {
     expect(state.doc.ids.info.date).toBeUndefined();
   });
 
+  it('keeps a boolean attribute\'s values, since an attribute keeps no data type (#13369)', () => {
+    const { state, notes } = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      attributes:\n        - name: Name\n          datatype: boolean\n          allowed_values: [true, false]\n');
+    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([]);
+    expect(state.doc.ids.specifications[0].requirements[0].facet).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
+  });
+
+  it('refuses an empty classification or material value, which would match any (#13369)', () => {
+    for (const facet of ['classifications: [{ system: Uniclass, value: "" }]', 'requiredMaterials: [{ value: "" }]']) {
+      expect(importIdsLight(`ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      ${facet}\n`)).toMatchObject({ ok: false, errors: [{ ref: expect.stringMatching(/\.value$/) }] });
+    }
+  });
+
   it('names an untitled file after itself, with a note', () => {
     const out = importIdsLight('ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n', { ref: 'specs/walls.yaml' });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));

@@ -198,7 +198,8 @@ function ruleSpec(rule: IdsLightRule, ref: string, versions: IFCVersion[], notes
   (rule.attributes ?? []).forEach((a, i) => {
     const at = `${ref}.attributes[${i}]`;
     if (a.uri) notes.push({ ref: at, message: 'attribute facets carry no uri; dropped' });
-    const value = valueOf(a, a.datatype, at, notes);
+    // An attribute keeps no data type, so a boolean is read by its values: both still restrict it.
+    const value = valueOf(a, a.datatype === 'boolean' ? undefined : a.datatype, at, notes);
     requirements.push(requirementFacet({ type: 'attribute', name: eq(a.name), ...(value ? { value } : {}) }, a));
   });
   for (const [key, quantity] of [['properties', false], ['quantities', true]] as const) {

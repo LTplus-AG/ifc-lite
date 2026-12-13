@@ -51,8 +51,9 @@ export type RowIssue =
   /** A negative or non-finite quantity or quantity factor. */
   | 'invalid-quantity'
   /**
-   * The row's impacts, or the running totals with them added, exceed the
-   * number range. Which row trips the totals depends on share order.
+   * The row's impacts, or the running totals or its material's summed
+   * quantity with it added, exceed the number range. Which row trips a
+   * running sum depends on share order.
    */
   | 'overflow';
 

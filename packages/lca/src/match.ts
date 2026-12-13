@@ -82,8 +82,6 @@ interface Indexed {
   nameTokens: string[];
   groupTokens: string[];
   numbers: ReadonlySet<string>;
-  /** Words plus numbers: `Hochbaubeton C25/30` is longer than `Hochbaubeton`. */
-  length: number;
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -94,7 +92,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
     entries = dataset.materials.map((material) => {
       const nameTokens = [...tokens(material.name.de), ...tokens(material.name.fr)];
       const nameNumbers = new Set([...numbers(material.name.de), ...numbers(material.name.fr)]);
-      return { material, nameTokens, groupTokens: tokens(material.group.de), numbers: nameNumbers, length: nameTokens.length + nameNumbers.size };
+      return { material, nameTokens, groupTokens: tokens(material.group.de), numbers: nameNumbers };
     });
     index.set(dataset, entries);
   }
@@ -120,12 +118,14 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   return scored
     .filter((s) => s.score > 0)
     // Ties go to the shorter, more generic name: "Hochbaubeton (ohne Bewehrung)"
-    // over a niche variant. Siblings left tied (EPS 100 / EPS 200, pile
-    // diameters) go to the one sharing the query's numbers.
+    // over a niche variant. Siblings with the same words (EPS 100 / EPS 200,
+    // pile diameters) go to the one sharing the query's numbers, then to the
+    // one with fewer numbers: plain "Hochbaubeton" over "Hochbaubeton C25/30".
     .sort((a, b) =>
       b.score - a.score ||
-      a.e.length - b.e.length ||
+      a.e.nameTokens.length - b.e.nameTokens.length ||
       b.sharedNumbers - a.sharedNumbers ||
+      a.e.numbers.size - b.e.numbers.size ||
       (a.e.material.code < b.e.material.code ? -1 : 1))
     .slice(0, topK)
     .map((s) => ({ code: s.e.material.code, score: s.score }));

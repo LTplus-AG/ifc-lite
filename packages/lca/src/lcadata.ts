@@ -29,7 +29,9 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
       if (!response.ok) {
         // Release the connection; an unread body holds it in Node until GC.
         // swallow-ok: a body that cannot cancel (old polyfills, locked stream) must not hide the status error.
-        await response.body?.cancel?.().catch(() => undefined);
+        await Promise.resolve()
+          .then(() => response.body?.cancel?.())
+          .catch(() => undefined);
         throw new DatasetError(`lcadata.ch answered ${response.status} for ${url}`);
       }
       // Read, then parse: an abort or a dropped connection keeps its own error.

@@ -28,10 +28,11 @@ const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
 /**
  * Folded text with negated descriptors removed: `ohne Bewehrung`, `sans
  * armature` and `without rebar` describe what a material lacks, so they must
- * not count as a match for it. A negation covers the one word after it.
+ * not count as a match for it. A negation runs to the next delimiter
+ * (`,` `;` `(` `)` `/` or a spaced ` - `).
  */
 function affirmed(text: string): string {
-  return fold(text).replace(/\b(ohne|sans|without)\b[^a-z0-9]*[a-z]*/g, ' ');
+  return fold(text).replace(/\b(ohne|sans|without)\b(?:(?! - )[^,;()/])*/g, ' ');
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
@@ -41,9 +42,17 @@ export function tokens(text: string): string[] {
     .filter((t) => t.length >= 3 && !GENERIC.has(t));
 }
 
-/** Distinct numbers in a name (`EPS200` and `EPS 200` both give `200`; `12.5` and `12,5` give `12.5`). */
+/**
+ * Distinct numbers in a name, a length unit kept (`25cm`, `900mm`) so a
+ * thickness never equals a grade (`C25/30`). Spacing does not matter
+ * (`EPS200` and `EPS 200` give `200`); `m2`, `m3` and `co2` are units, not
+ * numbers; `12,5` reads as `12.5`.
+ */
 export function numbers(text: string): string[] {
-  return [...new Set((affirmed(text).match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => n.replace(',', '.')))];
+  const found = affirmed(text)
+    .replace(/\b(m[23]|co2)\b/g, ' ')
+    .matchAll(/(\d+(?:[.,]\d+)?)(?:\s*(mm|cm|m)\b)?/g);
+  return [...new Set([...found].map(([, n, unit]) => `${n.replace(',', '.')}${unit ?? ''}`))];
 }
 
 /**

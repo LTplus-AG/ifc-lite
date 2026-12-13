@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
-import { cleanMaterialName, groupHintsFor, synonymTokensFor } from '../src/normalize.js';
+import { cleanMaterialName, groupHintsFor, numbers, synonymTokensFor } from '../src/normalize.js';
 import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -68,6 +68,14 @@ describe('lexicalMatch', () => {
     expect(best.score).toBeCloseTo(0.9);
   });
 
+  it('reads numbers with their length unit, so a thickness is not a grade (#13361 review)', () => {
+    expect(numbers('Beton 25 cm')).toEqual(['25cm']);
+    expect(numbers('Beton C25/30')).toEqual(['25', '30']);
+    expect(numbers('EPS200')).toEqual(numbers('EPS 200'));
+    expect(numbers('XPS 30 kg/m3, CO2-reduziert')).toEqual(['30']);
+    expect(numbers('Gipsplatte 12,5 mm')).toEqual(['12.5mm']);
+  });
+
   it('breaks a word tie on the numbers in the name (#13361 review)', () => {
     const eps = material(ds, '10.004');
     const grade = (code: string, name: string) => ({ ...eps, code, name: { de: name, fr: name } });
@@ -75,6 +83,10 @@ describe('lexicalMatch', () => {
     expect(lexicalMatch({ name: 'EPS 200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
     expect(lexicalMatch({ name: 'EPS 100', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.901');
     expect(lexicalMatch({ name: 'EPS200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
+    // Siblings with more numbers still win when they share them.
+    const board = material(ds, '03.006');
+    const boards = [grade('03.901', 'Gipskartonplatte 12.5'), grade('03.902', 'Gipskartonplatte 2x12.5')].map((m) => ({ ...m, group: board.group }));
+    expect(lexicalMatch({ name: 'Gipskartonplatte 2x12.5', ifcType: 'IfcWall' }, { ...ds, materials: [...ds.materials, ...boards] }, 1)[0].code).toBe('03.902');
     // A number never beats the generic-name rule: `Beton 25cm` keeps the plain entry over a C25/30 variant.
     const concrete = material(ds, '01.002');
     const variant = { ...concrete, code: '01.902', name: { de: `${concrete.name.de} C25/30`, fr: `${concrete.name.fr} C25/30` } };
@@ -126,6 +138,8 @@ describe('matchMaterials', () => {
     expect(await assigned('Bewehrungsstahl')).toBe('01.050');
     expect(await assigned('Beton ohne Bewehrung')).toBe('01.002');
     expect(await assigned('Mauerwerk ohne Putz - Kalksandstein')).toBe('02.002');
+    expect(await assigned('Beton ohne 2% Bewehrung')).toBe('01.002');
+    expect(await assigned('Beton ohne Daemmung und Bewehrung')).toBe('01.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
   });

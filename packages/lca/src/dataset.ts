@@ -51,7 +51,10 @@ export interface LcaMaterial {
   readonly biogenicCarbon: number;
 }
 
-/** Deeply readonly. {@link parseDataset} also freezes it, so an index keyed by a parsed edition never goes stale. */
+/**
+ * Deeply readonly; {@link parseDataset} also freezes it. Matching caches an
+ * index per dataset object, so do not mutate a hand-built one once matched.
+ */
 export interface LcaDataset {
   readonly schema: typeof DATASET_SCHEMA;
   readonly source: string;

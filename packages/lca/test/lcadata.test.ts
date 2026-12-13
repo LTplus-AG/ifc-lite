@@ -45,6 +45,12 @@ describe('lcadataSource', () => {
       return Promise.resolve(response);
     };
     await expect(lcadataSource({ fetch: locked }).load()).rejects.toThrow(/answered 403/);
+    const throwing: typeof fetch = () => {
+      const response = new Response('denied', { status: 403 });
+      if (response.body) response.body.cancel = () => { throw new Error('sync cancel'); };
+      return Promise.resolve(response);
+    };
+    await expect(lcadataSource({ fetch: throwing }).load()).rejects.toThrow(/answered 403/);
   });
 
   it('keeps an abort during the body download as the abort, not bad data', async () => {

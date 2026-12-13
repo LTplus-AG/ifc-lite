@@ -69,9 +69,9 @@ describe('PR mapping', () => {
   });
 
   it('counts a truncated, all-resolved thread page as one unresolved thread (fail closed)', () => {
-    const pr = rawPr(1, { reviewThreads: { pageInfo: { hasNextPage: true }, nodes: [{ isResolved: true }] } });
+    const pr = rawPr(1, { reviewThreads: { totalCount: 2, pageInfo: { hasNextPage: true, endCursor: 'a' }, nodes: [{ id: 'a', isResolved: true }] } });
     expect(toPrState(pr).unresolvedThreads).toBe(1);
-    const open = rawPr(1, { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [{ isResolved: false }, { isResolved: false }] } });
+    const open = rawPr(1, { reviewThreads: { totalCount: 2, pageInfo: { hasNextPage: false, endCursor: 'b' }, nodes: [{ id: 'a', isResolved: false }, { id: 'b', isResolved: false }] } });
     expect(toPrState(open).unresolvedThreads).toBe(2);
   });
 

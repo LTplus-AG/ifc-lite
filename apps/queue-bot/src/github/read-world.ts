@@ -51,6 +51,7 @@ import {
   type RawWorldPage,
 } from './read-world-query.js';
 import { LabelProvenance, type LabelEventCache } from './label-provenance.js';
+import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
 import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
@@ -147,7 +148,6 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
-
   const commands = await collectCommands(client, api, raws, opts.cursor, seenAt);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [
@@ -158,13 +158,13 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const switches = await readSwitches(client, api, policy);
   await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
 
+  await completeReviewThreads(client, repo, eligiblePrs, prs);
   const compare = workflowComparisonBudget(client, api);
   for (const pr of prs) {
     const key = String(pr.number);
     const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
     if (approval) heads[key].workflowApproval = approval;
   }
-
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
 }

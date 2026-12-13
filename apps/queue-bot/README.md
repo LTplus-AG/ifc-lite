@@ -105,6 +105,8 @@ ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows
 
 Readiness reads what Mergify gates on today (`.mergify.yml` `merge_protections_settings.auto_merge_conditions`): `PR review signal` green, zero unresolved review threads, and `PR viewer selection` neither failing nor pending. `CLA` and `PR review signal` are `readiness.required_pr_checks`; both are also required by the `main` ruleset.
 
+For eligible PRs with more than 100 review threads, the reader follows GitHub cursors while the pages are clear. It reserves requests for queue actions and spends at most ten extra review requests per tick across all PRs. Admission requires a complete set of distinct thread IDs at the same head and a consistent total count. An open thread, a failed read or an incomplete walk keeps the PR waiting.
+
 `readiness.require_review_posted_at_head` (optional, default `false`) additionally waits for the `Review posted` check run (job `review-posted` in `.github/workflows/claude-review.yml`) to be green on the PR's current head. It is off on ifc-lite because Mergify does not require it either; turn it on to make the queue stricter than Mergify. The check is bound to the head because it is read from the head commit's `statusCheckRollup` and a rollup for any other commit is ignored.
 
 Verified read-only against ifc-lite PRs #12207, #12190 and #12193 (2026-12-01): `Review posted`, `PR review signal` and `Claude review` are check runs on the head sha from `github-actions`. Two findings changed the reader:

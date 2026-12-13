@@ -2700,3 +2700,37 @@ it('tracks id-less removedNames and claimedNames in renameHiddenIds and checks t
   expect(memberHiddenFn(undefined, 4, 'A', hiddenByClaim, 'Width')).toBe(true);
   expect(memberHiddenFn(idlessClaim, 4, 'A', hiddenByClaim, 'Width')).toBe(false);
 });
+
+it('refuses atomically before or without leaving a lone destination write when paired source removal cannot be recorded (#13362 code review round 20 finding 3)', () => {
+  // 1. Extractor stops exposing P.A on owner 2 once P.B is written in the draft: post-write guard must throw and roll back both owners atomically.
+  const atomicView = new MutablePropertyView(null, 'model');
+  atomicView.setOnDemandExtractor((id, current) => {
+    if (id === 2 && current?.getPropertyMutation(2, 'P', 'B')) return [];
+    return [{ name: 'P', properties: [{ name: 'A', value: 'x', type: PropertyValueType.String }] }];
+  });
+  const beforeAtomic = snapshot(atomicView);
+  expect(() => atomicView.renameProperty([1, 2], member('P', 'A'), member('P', 'B'))).toThrow(/removal/);
+  expect(snapshot(atomicView)).toEqual(beforeAtomic);
+  expect(atomicView.getMutations()).toEqual([]);
+
+  // 2. Extractor disagrees between resolvePropertyPath (call 1) and pre-write readPropertyValue (call 3): must refuse before entering destination write.
+  let armed = false;
+  let owner2Calls = 0;
+  let enteredDestinationWrite = false;
+  const preWriteView = new MutablePropertyView(null, 'model');
+  preWriteView.setOnDemandExtractor((id) => {
+    if (id === 1) return [{ name: 'P', properties: [{ name: 'A', value: 'x', type: PropertyValueType.String }] }];
+    if (id !== 2) return [];
+    if (!armed) return [{ name: 'P', properties: [{ name: 'A', value: 'x', type: PropertyValueType.String }] }];
+    owner2Calls += 1;
+    if (owner2Calls <= 2) return [{ name: 'P', properties: [{ name: 'A', value: 'x', type: PropertyValueType.String }] }];
+    if (owner2Calls >= 4) enteredDestinationWrite = true;
+    return [];
+  });
+  const beforePreWrite = snapshot(preWriteView);
+  armed = true;
+  expect(() => preWriteView.renameProperty([1, 2], member('P', 'A'), member('P', 'B'))).toThrow(/cannot be removed/);
+  armed = false;
+  expect(enteredDestinationWrite).toBe(false);
+  expect(snapshot(preWriteView)).toEqual(beforePreWrite);
+});

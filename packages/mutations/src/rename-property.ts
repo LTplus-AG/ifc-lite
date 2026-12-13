@@ -5,7 +5,7 @@
 import type { Property } from '@ifc-lite/data';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, hasForeignRenameRow, readPropertiesForEntity,
-  readPropertyMutation, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
+  readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
 import { hasUnidentifiableHiddenSibling, memberId, survivingBaseMember } from './rename-member-visibility.js';
 import { hiddenIdsForSet, targetedMutation } from './same-name-set-claims.js';
@@ -135,6 +135,10 @@ export function renamePropertyOverlay(
   if (hasUnidentifiableHiddenSibling(baseSets, property.name, sourcePrior, sourceHiddenIds)) {
     throw new Error(`Cannot rename "${source.name}.${property.name}" on #${id}: surviving base property has no expressId to distinguish it from a previously removed sibling`);
   }
+  ctx.refusePredefinedSet(id, source.name, 'delete from', property.name);
+  if (readPropertyValue(ctx, id, source.name, property.name) === undefined) {
+    throw new Error(`Cannot rename "${source.name}.${property.name}" on #${id}: source property cannot be removed`);
+  }
   const original = origin(property);
   // Write first so a one-member in-session set keeps its identity when
   // renaming in place. Replacing a previously deleted set needs a new row.
@@ -151,5 +155,8 @@ export function renamePropertyOverlay(
     ctx, id, source.name, property.name, false, vacated ? 'vacated' : 'member',
     source.name === to.psetName ? to.propName : undefined,
   );
-  if (removal) removal.renamedPath = renamedPath;
+  if (!removal) {
+    throw new Error(`Cannot rename "${source.name}.${property.name}" on #${id}: failed to record source removal`);
+  }
+  removal.renamedPath = renamedPath;
 }

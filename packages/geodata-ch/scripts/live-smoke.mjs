@@ -73,7 +73,10 @@ await step('terrain 400 m box at 2 m (2 m product)', async () => {
 });
 
 await step('terrain across a tile seam at 0.5 m vs 1 m', async () => {
-  const seam = { minX: 2_600_980, minY: 1_199_490, maxX: 2_601_020, maxY: 1_199_510 };
+  // Nodes on 0.5 m source-pixel centres: each 1 m node then lands on a 1 m overview sample (the upper-left
+  // source pixel of its block) and each 0.5 m node on a source pixel, so shared nodes must match exactly.
+  // A misregistered level or tile shows at full size: the half-pixel overview shift was 1.6 m here (#13371).
+  const seam = { minX: 2_600_980.25, minY: 1_199_489.75, maxX: 2_601_020.25, maxY: 1_199_509.75 };
   const fine = await geo.elevationGrid(seam, { resolution: 0.5 });
   const coarse = await geo.elevationGrid(seam, { resolution: 1 });
   expect(fine.noDataCount === 0 && coarse.noDataCount === 0, 'NaN at the seam');
@@ -82,7 +85,7 @@ await step('terrain across a tile seam at 0.5 m vs 1 m', async () => {
   for (let r = 0; r < coarse.height; r++)
     for (let c = 0; c < coarse.width; c++)
       maxDiff = Math.max(maxDiff, Math.abs(coarse.values[r * coarse.width + c] - fine.values[2 * r * fine.width + 2 * c]));
-  expect(maxDiff < 0.5, `grids disagree by ${maxDiff.toFixed(3)} m at shared nodes across the seam`);
+  expect(maxDiff < 0.001, `grids disagree by ${maxDiff.toFixed(3)} m at shared nodes across the seam`);
   return `levels ${fine.sources[0].gsd} m / ${coarse.sources[0].gsd} m, max |Δ| at shared nodes ${maxDiff.toFixed(3)} m`;
 });
 

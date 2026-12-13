@@ -101,7 +101,11 @@ terrain) implements the same interfaces. Only Switzerland is implemented here.
   pixel corner of the source raster averages the four surrounding source
   pixels at native resolution with equal weight, so a finer spacing than the
   source is interpolation, not new detail. `sources[].gsd` is the real
-  resolution of the raster level that was read.
+  resolution of the raster level that was read. swissALTI3D's overviews are
+  nearest neighbour: each overview pixel holds the upper-left source pixel of
+  its block, so its value is placed at that source pixel's centre, not at the
+  overview pixel's own centre. An overview is a sparser set of the same
+  samples, not an average.
 - **WGS84 only for query boxes and tile extents.** The STAC API wants a WGS84
   `bbox`, so swisstopo's published *approximate* LV95↔WGS84 formulas build a
   padded box, and the extent of a swissBUILDINGS3D tile

@@ -8,24 +8,29 @@ import type { BBox } from '../src/contracts.js';
 import type { StacItem } from '../src/stac.js';
 import { elevationGrid, selectTiles } from '../src/terrain.js';
 import { fixture, json, mockFetch, rangeResponse, testClient } from './helpers/mock-fetch.js';
-import { writeTiledGeoTiff, type GeoTiffLevel } from './helpers/tiled-geotiff.js';
+import { writeTiledGeoTiff } from './helpers/tiled-geotiff.js';
 
 /** The test terrain: an inclined plane, so bilinear interpolation of pixel-centre samples is exact. */
 const plane = (x: number, y: number): number => 500 + 0.01 * (x - 2_600_000) + 0.02 * (y - 1_199_000);
 
-/** A 1 km tile at 62.5 m (16 px) with a 125 m overview (8 px), values = `f` at pixel centres. */
+/**
+ * A 1 km tile at 62.5 m (16 px), values = `f` at pixel centres, with a 125 m overview (8 px) built as
+ * swissALTI3D's are: nearest neighbour, each overview pixel the upper-left source pixel of its 2 × 2 block
+ * (live tiles at every level match this exactly, #13371).
+ */
 function tile(e: number, n: number, f: (x: number, y: number) => number, holes: Array<[number, number]> = []): ArrayBuffer {
-  const level = (px: number): GeoTiffLevel => {
-    const size = 1000 / px;
-    const values = new Float32Array(size * size);
-    for (let r = 0; r < size; r++) {
-      for (let c = 0; c < size; c++) values[r * size + c] = f(e + (c + 0.5) * px, n + 1000 - (r + 0.5) * px);
-    }
-    if (px === 62.5) for (const [c, r] of holes) values[r * size + c] = -9999;
-    return { width: size, height: size, values };
-  };
+  const px = 62.5;
+  const size = 1000 / px;
+  const full = new Float32Array(size * size);
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) full[r * size + c] = f(e + (c + 0.5) * px, n + 1000 - (r + 0.5) * px);
+  }
+  for (const [c, r] of holes) full[r * size + c] = -9999;
+  const half = size / 2;
+  const overview = new Float32Array(half * half);
+  for (let r = 0; r < half; r++) for (let c = 0; c < half; c++) overview[r * half + c] = full[2 * r * size + 2 * c];
   return writeTiledGeoTiff({
-    levels: [level(62.5), level(125)],
+    levels: [{ width: size, height: size, values: full }, { width: half, height: half, values: overview }],
     tileSize: 16,
     originX: e,
     originY: n + 1000,
@@ -126,7 +131,16 @@ describe('elevationGrid', () => {
     );
     const grid = await elevationGrid(testClient(server.fetch), BOX, { resolution: 250 });
     expect(grid.sources.every((s) => s.gsd === 125)).toBe(true);
-    expect(grid.values[0]).toBeCloseTo(plane(BOX.minX, BOX.maxY), 3);
+    // An overview pixel holds its upper-left source pixel, not its own centre: read as the centre, every
+    // node lands 31.25 m off on both axes, about 0.9 m on this plane (#13371).
+    expect(grid.noDataCount).toBe(0);
+    for (let row = 0; row < grid.height; row++) {
+      for (let col = 0; col < grid.width; col++) {
+        const x = grid.origin.x + col * grid.resolution;
+        const y = grid.origin.y - row * grid.resolution;
+        expect(grid.values[row * grid.width + col], `node ${x},${y}`).toBeCloseTo(plane(x, y), 3);
+      }
+    }
   });
 
   it('pins an acquisition year when asked', async () => {

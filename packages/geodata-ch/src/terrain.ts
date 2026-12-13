@@ -188,7 +188,10 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
   }
 
   const g = opened.length > 0 ? await pickLevel(opened[0].tiff, resolution) : gsd;
-  const mosaic = createMosaic(bbox, g);
+  // swissALTI3D overviews are nearest neighbour from the upper-left source pixel, so every level's
+  // values sit at the full-resolution pixel centre of its block, half a source pixel in (#13371).
+  const fullPixel = opened.length > 0 ? (await opened[0].tiff.getImage(0)).getResolution()[0] : gsd;
+  const mosaic = createMosaic(bbox, g, fullPixel / 2);
   if (mosaic.width * mosaic.height > maxSourcePixels) {
     throw new RangeError(
       `reading ${mosaic.width}×${mosaic.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,

@@ -43,7 +43,7 @@ function sourceInverse(store: IfcDataStore): Map<number, number[]> {
  * Build one lookup per synchronous planning request.
  */
 export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView): (id: number) => readonly number[] {
-  const baseline = sourceInverse(store);
+  let baseline: Map<number, number[]> | undefined;
   const encoder = new TextEncoder();
   const cached = new Map<number, readonly number[]>();
   let legacyEdited: number[] | undefined;
@@ -51,7 +51,9 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
   return (id) => {
     const found = cached.get(id);
     if (found) return found;
-    const parents: number[] = [], original = new Set(baseline.get(id));
+    // Newly allocated ids can only be referenced by creations or slot edits.
+    const sourceParents = view.hasNewEntity(id) ? undefined : (baseline ??= sourceInverse(store)).get(id);
+    const parents: number[] = [], original = new Set(sourceParents);
     const candidates = new Set([
       ...original, ...(view.getAttributeOverrideReferenceCandidates?.(id)
         ?? (legacyEdited ??= view.getEffectiveChanges().map(change => change.entityId))),

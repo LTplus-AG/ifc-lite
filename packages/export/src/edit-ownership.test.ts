@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { readFile } from 'node:fs/promises';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { editOwnershipRefusal, effectiveReferencers } from './edit-ownership.js';
@@ -151,4 +151,21 @@ it('#9411 stored mutable placement arrays keep ownership buckets current (outdat
   const fromGetter = view.getNewEntity(child.expressId)!.attributes;
   fromGetter[0] = '#65';
   expect(editOwnershipRefusal(store, view, [1235], allowed)).toBeNull();
+});
+
+it('#13360 Y3 resolves created targets without scanning the source index', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const target = editor.addEntity('IfcLocalPlacement', [null, '#1231']).expressId;
+  const parent = editor.addEntity('IfcLocalPlacement', [`#${target}`, '#1231']).expressId;
+  editor.setPositionalAttribute(1222, 5, `#${target}`);
+  const scans = vi.spyOn(store.entityIndex.byId, Symbol.iterator);
+  try {
+    expect(new Set(effectiveReferencers(store, view)(target))).toEqual(new Set([1222, parent]));
+    expect(scans).not.toHaveBeenCalled();
+  } finally {
+    scans.mockRestore();
+  }
 });

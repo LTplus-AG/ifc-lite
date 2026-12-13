@@ -8,7 +8,7 @@ import { effectiveMetadataRecord, type MetadataReadView } from './effective-meta
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
-import { appendSetsFromSecondSource, secondSourceGroups, setIdentityKey } from './property-set-merge.js';
+import { appendSetsFromSecondSource, claimingSecondSource, secondSourceGroups, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
 import { resolveUnitByRef } from './project-units.js';
@@ -143,11 +143,7 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     const typeQsetIds = store.onDemandQuantityMap?.get(typeId);
     if (typeQsetIds && typeQsetIds.length > 0) {
         appendSetsFromSecondSource(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
-            (ids) => ids.flatMap(id => {
-                const sets = extractQsetsFromIds(store, extractor, [id], groups?.second);
-                for (const set of sets) groups?.claim({ setId: id, name: set.name, globalId: set.globalId });
-                return sets;
-            }));
+            claimingSecondSource(groups, (ids, visit) => extractQsetsFromIds(store, extractor, ids, visit)));
     }
 
     const typeName = typeof typeEntity?.attributes[2] === 'string' ? typeEntity.attributes[2] : typeRef.type;

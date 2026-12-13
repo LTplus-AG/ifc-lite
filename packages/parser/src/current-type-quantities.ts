@@ -11,7 +11,7 @@ import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type C
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
 import { readQuantitySetRecord, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
-import { appendSetsFromSecondSource, secondSourceGroups, setIdentityKey } from './property-set-merge.js';
+import { appendSetsFromSecondSource, claimingSecondSource, secondSourceGroups, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
 
@@ -252,11 +252,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const ownQuantities = readSets([...ownSetIds]);
     const quantities = [...ownQuantities];
     for (const set of quantities) keys.add(setIdentityKey(set));
-    appendSetsFromSecondSource(quantities, ownSetIds, keys, relatedDefinitions, ids => ids.flatMap(id => {
-        const sets = readSets([id], groups?.second);
-        for (const set of sets) groups?.claim({ setId: id, name: set.name, globalId: set.globalId });
-        return sets;
-    }));
+    appendSetsFromSecondSource(quantities, ownSetIds, keys, relatedDefinitions, claimingSecondSource(groups, readSets));
     if (names.size && journal.getQuantitiesForEntity) {
         const base = quantities.map(set => ({ name: set.name, globalId: set.globalId,
             quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));

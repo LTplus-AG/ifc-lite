@@ -239,6 +239,18 @@ export function secondSourceGroups(visit: ComplexVisitor, firstSourceKeys: Reado
             if ((source.name || source.globalId) && firstSourceKeys.has(setIdentityKey(source))) return;
             if (claim(source)) visit(name, children, source);
         },
-        claim: source => { claim(source); },
+        claim,
     };
+}
+
+/** The second-source read for {@link appendSetsFromSecondSource}: each flat set it returns claims its identity. */
+export function claimingSecondSource<T extends { name: string; globalId?: string }>(
+    groups: ReturnType<typeof secondSourceGroups> | undefined,
+    read: (ids: number[], visit?: ComplexVisitor) => T[],
+): (ids: number[]) => T[] {
+    return ids => ids.flatMap(id => {
+        const sets = read([id], groups?.second);
+        for (const set of sets) groups?.claim({ setId: id, name: set.name, globalId: set.globalId });
+        return sets;
+    });
 }

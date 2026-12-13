@@ -617,6 +617,7 @@ describe('matchMaterials', () => {
     // A split only adds words: the rejoined compound keeps its keys unless negated (/code-review on b5ddcd6a14).
     expect(nameImplies('StahlBeton')).toContain('armierungsstahl');
     expect(synonymTokensFor('WärmeDämmung')).toEqual(synonymTokensFor('Wärmedämmung'));
+    expect(synonymTokensFor('Wa\u0308rmeDa\u0308mmung')).toEqual(synonymTokensFor('Wärmedämmung'));
     expect(nameImplies('Beton ohne StahlBeton')).not.toContain('armierungsstahl');
     expect(nameAffirms('StahlbetonOhneBewehrung')).not.toContain('armierungsstahl');
     expect(nameNegations('Stahlbeton ohne Bewehrungsstähle').excluded).toContain('armierungsstahl');
@@ -628,7 +629,12 @@ describe('matchMaterials', () => {
       expect(lexicalMatch({ name: 'Daemmung ohne XPS ohne EPS' }, plates, 30).map((c) => c.code), code).not.toContain(code);
     }
     // The negation reader splits the same way.
-    expect(nameNegations('Daemmung ohne SwissporEPS').excluded).toContain('swisspor');
+    expect(nameNegations('Daemmung ohne SwissporEPS').excluded).toContain('swisspor eps');
+    expect(nameNegations('Daemmung ohne SwissporEPS').swallowed).toEqual([]);
+    // A negated case-joined word is one head and keeps its keys (/code-review on 908f8392f4).
+    expect(nameNegations('Holz ohne StahlBeton').excluded).toEqual(expect.arrayContaining(['stahlbeton', 'hochbaubeton']));
+    expect(nameNegations('Holz ohne StahlBeton').excluded).not.toContain('stahl');
+    expect(nameNegations('Beton ohne WärmeDämmung').excluded).toEqual(expect.arrayContaining(['glaswolle', 'steinwolle']));
     expect(nameNegations('StahlbetonOhneBewehrung').excluded).toContain('bewehrung');
     // Synonym keys and implied words read the same split.
     expect(synonymTokensFor('FassadeEPDM')).toEqual(synonymTokensFor('Fassade EPDM'));

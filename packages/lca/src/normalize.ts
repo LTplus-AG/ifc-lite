@@ -128,8 +128,16 @@ function headedBy(t: string, w: string): boolean {
 }
 const INFLECTIONS = new Set(['', 'e', 'en', 'n', 's', 'es', 'er', 'ern']);
 
+const CASE_JOIN = /\p{L}\p{Lu}/u;
+/** The folded pieces of each word {@link folded} splits at a case join (`StahlBeton`: `stahl`, `beton`). */
+function caseJoins(name: string): string[][] {
+  if (!CASE_JOIN.test(name)) return [];
+  return name.normalize('NFC').split(/[^\p{L}\p{N}]+/u).map((w) => spaced(folded(w)).split(' ')).filter((p) => p.length > 1);
+}
+
 function read(text: string): Reading {
   const flat = folded(text);
+  const joins = caseJoins(text);
   const excluded = new Set<string>();
   const synonyms: string[] = [];
   const swallowed: string[] = [];
@@ -153,7 +161,10 @@ function read(text: string): Reading {
     const sansless = opener === 'ni';
     if (sansless) unclear = true;
     for (let i = 1; i < parts.length; i += 2) {
-      const [head, ...rest] = tokens(parts[i + 1]);
+      const words = tokens(parts[i + 1]);
+      // A case-joined word is one head (`ohne StahlBeton`), excluded whole and as its pieces.
+      const join = joins.find((p) => p.every((t, j) => words[j] === t));
+      const [head, ...rest] = join ? [join.join(''), ...words.slice(join.length)] : words;
       if (head === undefined) {
         // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name
         // lacks something, except the end of a range (`ohne Bewehrung 10 und 20`).
@@ -168,8 +179,8 @@ function read(text: string): Reading {
       const shortFirst = first !== head && first?.length === 2 && !GENERIC.has(first);
       if (rest.length > 0 || shortFirst || !sureBreak(parts[i], opener)) unclear = true;
       if (sansless) continue;
-      for (const t of [head, ...(Object.hasOwn(SPELLED_OUT, head) ? SPELLED_OUT[head] : [])]) excluded.add(t);
-      synonyms.push(...headSynonyms(parts[i + 1], head));
+      for (const t of [head, ...(join ? [join.join(' ')] : []), ...(Object.hasOwn(SPELLED_OUT, head) ? SPELLED_OUT[head] : [])]) excluded.add(t);
+      synonyms.push(...headSynonyms(join ? head : parts[i + 1], head));
     }
   }
   return { excluded: [...excluded], swallowed, unclear, open, dangling, tail, synonyms };
@@ -336,13 +347,10 @@ const isLetter = (ch: string) => ch >= 'a' && ch <= 'z';
  * expects. A case-joined word left whole by negation also counts rejoined
  * after a `|`, so `StahlBeton` still meets the `stahlbeton` key.
  */
-const CASE_JOIN = /\p{L}\p{Lu}/u;
 function padded(name: string): string {
   const words = spaced(affirmed(name));
-  if (!CASE_JOIN.test(name)) return ` ${words} `;
   const kept = new Set(words.split(' '));
-  const parts = name.split(/[^\p{L}\p{N}]+/u).map((w) => spaced(folded(w)).split(' '));
-  const rejoined = parts.filter((p) => p.length > 1 && p.every((t) => kept.has(t))).map((p) => p.join(''));
+  const rejoined = caseJoins(name).filter((p) => p.every((t) => kept.has(t))).map((p) => p.join(''));
   return ` ${[words, ...rejoined].join(' | ')} `;
 }
 

@@ -67,13 +67,13 @@ function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view:
   }
   let line: string;
   try {
-    const named = new Map((view.getAttributeMutationsForEntity?.(id) ?? []).map((m) => [m.name, m.value]));
+    const named = new Map(view.getAttributeMutationsForEntity(id).map((m) => [m.name, m.value]));
     line = nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, named);
   } catch (error) {
     // swallow-ok: error is preserved on unwritable and rethrown by refuseUnwritableMembers whenever the member is not deleted or untouched in a delta export
     const record = source();
     const editName = attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name');
-    const createdName = view.getNewEntity?.(id)?.attributes[0];
+    const createdName = view.getNewEntity(id)?.attributes[0];
     const fallbackName = editName !== undefined
       ? (typeof editName === 'string' ? editName : '')
       : typeof record?.attributes[0] === 'string'
@@ -119,7 +119,7 @@ export function refuseUnwritableMembers(
       const setName = movedTo ?? destination(sourceName);
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
       // A moved member's source tombstone does not delete its live destination or another member sharing that path.
-      const removal = name ? view.getPropertyMutation?.(entityId, setName, name) : undefined;
+      const removal = name ? view.getPropertyMutation(entityId, setName, name) : undefined;
       if (!movedTo && removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
       if (deltaOnly) {
         let ids = reused.get(setName);
@@ -139,7 +139,8 @@ export function refuseUnwritableMembers(
  * and the base of `entityId`'s sets (`sourceBase`, else the view's own) with
  * the rows of every set whose membership, or one of whose members, the
  * session edited or deleted rebuilt from those members. A set whose name the
- * base lists twice is left out, so it reuses nothing.
+ * base lists twice is left out, so it reuses nothing. Requires a full
+ * `MutablePropertyView` (including `getPropertyMutationsForSet`).
  */
 export function liveSetMembers(
   ctx: PropertySetContext,
@@ -154,11 +155,11 @@ export function liveSetMembers(
   const unwritable = new Map<string, UnwritableMember[]>();
   const extractor = ctx.entityExtractor;
   if (!extractor) return { base: sourceBase, live, unwritable };
-  const readBase = typeof view.getBasePropertiesForEntity === 'function' ? () => view.getBasePropertiesForEntity(entityId) : null;
-  const deleted = (id: number) => typeof view.isDeleted === 'function' && view.isDeleted(id);
-  // A created member, or one the session retyped or edited by name or position. Probed: callers pass partial, duck-typed views.
-  const edited = (id: number) => !!view.getNewEntity?.(id) || !!view.getEntityTypeMutation?.(id)
-    || (view.getAttributeMutationsForEntity?.(id).length ?? 0) > 0 || (view.getPositionalMutationsForEntity?.(id)?.size ?? 0) > 0;
+  const readBase = () => view.getBasePropertiesForEntity(entityId);
+  const deleted = (id: number) => view.isDeleted(id);
+  // A created member, or one the session retyped or edited by name or position.
+  const edited = (id: number) => !!view.getNewEntity(id) || !!view.getEntityTypeMutation(id)
+    || view.getAttributeMutationsForEntity(id).length > 0 || (view.getPositionalMutationsForEntity(id)?.size ?? 0) > 0;
   const metadataView = asMetadataReadView(view);
   let budget = complexBudget;
   const memberRows = (setId: number, members: readonly LiveMember[]) => {
@@ -231,19 +232,17 @@ export function liveSetMembers(
       if (removedIds.has(members[i].id)) members[i] = { ...members[i], removed: true };
     }
     if (touched) {
-      const current = base ?? sourceBase ?? readBase?.();
-      if (!current) continue;
+      const current = base ?? sourceBase ?? readBase();
       const at = current.findIndex((set) => !set.predefined && set.name === setName);
       const present = at >= 0;
       if (present && current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
       if (!present && !(
         members.length > 0
-        && typeof view.getForEntity === 'function'
         && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
       )) continue;
       const properties = memberRows(setId, members);
       const viewSets = sourceBase
-        ? (readBase?.() ?? []).filter((set) => !set.predefined && set.name === setName)
+        ? readBase().filter((set) => !set.predefined && set.name === setName)
         : [];
       const memberIds = new Set(members.map((m) => m.id));
       // Prefer readBase for overlay-created owners only when its rows belong to this set (or omit expressIds altogether).
@@ -292,8 +291,8 @@ export function liveSetMembers(
       }
     }
     // The Rust writer offers only source sets, so a created set keeps row-aligned positions while marking its created members non-reusable.
-    live.set(setName, view.getNewEntity?.(setId)
-      ? members.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
+    live.set(setName, view.getNewEntity(setId)
+      ? members.map((m) => (view.getNewEntity(m.id) ? { ...m, reusable: false } : m))
       : members);
   }
   return { base: base ?? sourceBase, live, unwritable };

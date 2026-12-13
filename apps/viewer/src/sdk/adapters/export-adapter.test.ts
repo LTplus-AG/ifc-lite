@@ -1265,3 +1265,36 @@ test('followsArgDelimiter skips STEP comments before a literal during resync (#1
     assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `comment after open paren ignores #9999 (edited=${scheduleIsEdited})`);
   }
 });
+
+test('followsArgDelimiter skips nested-opener comments after unclean literals containing */ and /* (#13370 code review round 4 finding 4)', () => {
+  const cases = [
+    {
+      label: 'repro with */ and /* in unclean literal before nested-opener comment',
+      line: "#5=IFCTASK('it's */ x /* y', /* a /* b */ 'see;#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      expectStripped: false,
+    },
+    {
+      label: 'consecutive comments after unclean literal with */ and /*',
+      line: "#5=IFCTASK('it's */ x /* y', /* a */ /* b /* c */ 'see;#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      expectStripped: false,
+    },
+    {
+      label: 'multiline fake head literal after */ and /* in unclean literal and nested-opener comment',
+      line: "#5=IFCTASK('it's */ x /* y', /* a /* b */ 'see\n#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      expectStripped: true,
+    },
+  ];
+  for (const { label, line, expectStripped } of cases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
+    for (const scheduleIsEdited of [false, true]) {
+      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+      assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `${label} ignores #9999 (edited=${scheduleIsEdited})`);
+    }
+    if (expectStripped) {
+      const stripped = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(!stripped.includes('#5=IFCTASK'), `${label} strips #5`);
+      assert.ok(!stripped.includes('#9999='), `${label} leaves no #9999 fragment`);
+      assert.ok(stripped.includes('#12=IFCWALL'), `${label} keeps #12`);
+    }
+  }
+});

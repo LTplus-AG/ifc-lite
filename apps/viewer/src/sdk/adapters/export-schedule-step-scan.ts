@@ -87,32 +87,23 @@ function literalClosedCleanlyBounded(text: string, end: number, lastCloser: numb
   return literalClosedCleanly(text, end);
 }
 
-function delimBeforeTrivia(text: string, from: number, quotePos: number, nearest: boolean, lastCloser: number): boolean {
-  let k = quotePos;
-  for (;;) {
-    while (k > from && isStepSpaceCode(text.charCodeAt(k - 1))) k--;
-    if (k - from < 4 || text.charCodeAt(k - 2) !== 0x2a || text.charCodeAt(k - 1) !== 0x2f) break;
-    let open: number;
-    if (nearest) {
-      open = text.lastIndexOf('/*', k - 4);
-      if (open < from) break;
-    } else {
-      const prev = text.lastIndexOf('*/', k - 4);
-      const floor = prev >= from ? prev + 2 : from;
-      open = text.indexOf('/*', floor);
-      if (open === -1 || open + 2 > k - 2) break;
-    }
-    k = open;
-  }
-  if (k <= from) return false;
-  const code = text.charCodeAt(k - 1);
-  return (code === 0x2c /* , */ || code === 0x28 /* ( */) && skipTriviaBounded(text, k, lastCloser) === quotePos;
-}
-
 /** True when `quotePos` follows a `,` or `(` argument delimiter modulo STEP trivia within `[from, quotePos)`. */
 function followsArgDelimiter(text: string, from: number, quotePos: number, lastCloser: number): boolean {
-  return delimBeforeTrivia(text, from, quotePos, true, lastCloser)
-    || delimBeforeTrivia(text, from, quotePos, false, lastCloser);
+  let q = quotePos;
+  while (q > from && isStepSpaceCode(text.charCodeAt(q - 1))) q--;
+  if (q <= from) return false;
+  const lead = text.charCodeAt(q - 1);
+  if (lead === 0x2c /* , */ || lead === 0x28 /* ( */) return true;
+  if (q - from < 5 || text.charCodeAt(q - 2) !== 0x2a /* * */ || lead !== 0x2f /* / */) return false;
+  const lastOpener = text.lastIndexOf('/*', q - 4);
+  if (lastOpener <= from) return false;
+  for (let k = lastOpener - 1; k >= from; k--) {
+    const code = text.charCodeAt(k);
+    if ((code === 0x2c /* , */ || code === 0x28 /* ( */) && skipTriviaBounded(text, k + 1, lastCloser) === quotePos) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** `lastCloser` is `text.lastIndexOf('*\/')`, computed once per text. */
@@ -153,12 +144,14 @@ function resyncHeadAfterTrivia(text: string, from: number, lastCloser: number): 
 /** Recover the next declaration or ENDSEC boundary after an undoubled apostrophe. */
 function resyncStatement(text: string, from: number, lastCloser: number): { end: number; next: number } {
   let p = from;
+  let windowStart = from;
   while (p < text.length) {
     const c = text.charCodeAt(p);
-    if (c === 0x27 /* ' */ && followsArgDelimiter(text, from, p, lastCloser)) {
+    if (c === 0x27 /* ' */ && followsArgDelimiter(text, windowStart, p, lastCloser)) {
       const end = stepStringLiteralEnd(text, p);
       if (end >= 0 && literalClosedCleanlyBounded(text, end, lastCloser) === 1) {
         p = end;
+        windowStart = end;
         continue;
       }
     }

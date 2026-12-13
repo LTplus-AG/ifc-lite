@@ -71,8 +71,13 @@ describe('vegetation layer', () => {
     layer.features.forEach((f, n) => {
       const line = (shapes[n].geometry as { coordinates: number[][][] }).coordinates[0];
       const pts = worldOf(f);
-      // Every ribbon vertex is within half the width of the line: no spike.
-      for (const p of pts) expect(Math.min(...line.slice(1).map((q, i) => segDist(p, line[i], q)))).toBeLessThanOrEqual(0.5 + 1e-6);
+      const dists = (p: number[]) => line.slice(1).map((q, i) => segDist(p, line[i], q));
+      for (const p of pts) {
+        // Within half the width of the line (no spike), and either a bevel apex on the line or exactly
+        // half the width from some segment (the ribbon never narrows).
+        expect(Math.min(...dists(p))).toBeLessThanOrEqual(0.5 + 1e-5);
+        expect(Math.min(...dists(p)) < 1e-5 || dists(p).some((d) => Math.abs(d - 0.5) < 1e-5)).toBe(true);
+      }
       // Every triangle is counter-clockwise from above with real area: no fold, no zero-width sliver.
       const ix = f.mesh!.indices;
       for (let i = 0; i < ix.length; i += 3) {
@@ -80,6 +85,36 @@ describe('vegetation layer', () => {
         expect((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).toBeGreaterThan(1e-6);
       }
     });
+  });
+
+  it('fills the outside of a bend', async () => {
+    const { layer } = await vegetation({ features: [hedge(18, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x, CENTRE.y], [CENTRE.x, CENTRE.y + 10]], 20)] });
+    const f = layer.features[0];
+    const pts = worldOf(f);
+    const ix = f.mesh!.indices;
+    const cross = (a: number[], b: number[], p: number[]) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    const covered = (p: number[]) => {
+      for (let i = 0; i < ix.length; i += 3) {
+        const [a, b, c] = [pts[ix[i]], pts[ix[i + 1]], pts[ix[i + 2]]];
+        if (cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0) return true;
+      }
+      return false;
+    };
+    // The outer corner of a left turn east-then-north lies south-east of the bend point.
+    expect(covered([CENTRE.x + 0.2, CENTRE.y - 0.2])).toBe(true);
+  });
+
+  it('leaves out hedges outside the site when there is no terrain to drape on', async () => {
+    const geodata = {
+      ...stubGeodata({ features: [hedge(19, [[CENTRE.x + 40, CENTRE.y], [CENTRE.x + 60, CENTRE.y]]), hedge(20, [[CENTRE.x - 5, CENTRE.y], [CENTRE.x + 5, CENTRE.y]], 10)] }),
+      elevationGrid: async () => {
+        throw new Error('down');
+      },
+    };
+    const doc = await buildSiteContext({ centre: CENTRE, radius: RADIUS, layers: ['vegetation'], resolution: 0.5, geodata });
+    const layer = doc.layers[0];
+    expect(layer.features.map((f) => [f.id, f.mesh])).toEqual([['vegetation:20', null]]);
+    expect(layer.issues.map((i) => i.code)).toContain('vegetation-not-draped');
   });
 
   it('counts a line of identical vertices as unusable instead of dropping it silently', async () => {
@@ -106,7 +141,7 @@ describe('vegetation layer', () => {
       noData: (x) => x > CENTRE.x,
       features: [hedge(10, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]], 20)],
     });
-    const issue = layer.issues.find((i) => i.code === 'vegetation-undraped-vertices');
+    const issue = layer.issues.find((i) => i.code === 'vegetation-undraped-segments');
     expect(issue?.count).toBeGreaterThan(0);
     expect(layer.complete).toBe(false);
     for (const [x] of worldOf(layer.features[0])) expect(x).toBeLessThanOrEqual(CENTRE.x);

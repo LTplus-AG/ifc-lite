@@ -76,11 +76,11 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
 
 /**
  * A ribbon along open polylines: one quad per densified segment, offset by
- * that segment's own normal. Joins are butt joins, so a bend overlaps a
- * little on the inside and leaves a small gap outside, but the width never
- * changes and no triangle folds over, however sharp the turn or short the
- * segment. A segment with an edge point outside `bbox` is skipped; one over
- * missing terrain is counted as undraped.
+ * that segment's own normal, and a bevel triangle on the outside of each
+ * bend between two drawn quads. The inside of a bend overlaps a little, but
+ * the width never changes and no triangle folds over, however sharp the
+ * turn or short the segment. A segment with an edge point outside `bbox` is
+ * skipped; one over missing terrain is counted as undraped.
  */
 function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, origin: [number, number, number]) {
   const half = RIBBON_WIDTH / 2;
@@ -88,10 +88,15 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, ori
   const idx: number[] = [];
   let segments = 0;
   let undraped = 0;
+  const push = ([x, y]: Pt, z: number) => pos.push(x - origin[0], y - origin[1], z + DRAPE_OFFSET - origin[2]) / 3 - 1;
   for (const pts of paths.flatMap((path) => densifyNear(path, bbox, half))) {
+    // The previous segment's quad, when it was drawn: its first vertex and its normal.
+    let prev: { base: number; n: Pt } | null = null;
     for (let i = 0; i + 1 < pts.length; i++) {
-      const [nx, ny] = leftNormal(pts[i], pts[i + 1]);
-      const corners = [pts[i], pts[i + 1]].flatMap(([x, y]) => [[x + nx * half, y + ny * half], [x - nx * half, y - ny * half]]);
+      const n = leftNormal(pts[i], pts[i + 1]);
+      const corners = [pts[i], pts[i + 1]].flatMap(([x, y]): Pt[] => [[x + n[0] * half, y + n[1] * half], [x - n[0] * half, y - n[1] * half]]);
+      const last = prev;
+      prev = null;
       if (!corners.every(([x, y]) => inBox(bbox, x, y))) continue;
       segments++;
       const heights = corners.map(([x, y]) => sampleTerrain(grid, x, y));
@@ -100,9 +105,17 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid, bbox: BBox, ori
         continue;
       }
       const base = pos.length / 3;
-      corners.forEach(([x, y], k) => pos.push(x - origin[0], y - origin[1], heights[k] + DRAPE_OFFSET - origin[2]));
+      corners.forEach((c, k) => push(c, heights[k]));
       // base: start left, +1 start right, +2 end left, +3 end right. Counter-clockwise seen from above.
       idx.push(base + 1, base + 3, base + 2, base + 1, base + 2, base);
+      prev = { base, n };
+      // Bevel the outside of the bend at pts[i]: the right side on a left turn, the left side on a right turn.
+      const turn = last ? last.n[0] * n[1] - last.n[1] * n[0] : 0;
+      const z = last && Math.abs(turn) > 1e-9 ? sampleTerrain(grid, pts[i][0], pts[i][1]) : NaN;
+      if (last && Number.isFinite(z)) {
+        const apex = push(pts[i], z);
+        idx.push(...(turn > 0 ? [apex, last.base + 3, base + 1] : [apex, base, last.base + 2]));
+      }
     }
   }
   if (idx.length === 0) return { mesh: null, segments, undraped };
@@ -173,7 +186,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     const origin: [number, number, number] = [Math.round(cx), Math.round(cy), h0];
     const ribbon = grid ? buildLineRibbon(paths, grid, bbox, origin) : null;
     // A line with no ribbon segment inside the site has nothing to show.
-    if (ribbon && ribbon.segments === 0) continue;
+    if (ribbon ? ribbon.segments === 0 : !paths.some((path) => densifyNear(path, bbox, 0).length > 0)) continue;
     segments += ribbon?.segments ?? 0;
     undraped += ribbon?.undraped ?? 0;
     const length = typeof f.properties.length === 'number' ? f.properties.length : null;
@@ -188,7 +201,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     });
   }
   if (undraped > 0) {
-    issues.push({ code: 'vegetation-undraped-vertices', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long) inside the site lie over missing terrain; the ribbons break there`, count: undraped });
+    issues.push({ code: 'vegetation-undraped-segments', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long) inside the site lie over missing terrain; the ribbons break there`, count: undraped });
     complete = false;
   }
   if (unsupported > 0) {

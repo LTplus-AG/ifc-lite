@@ -140,6 +140,10 @@ function fallbackCreatedReferences(
     const token = tokens[targetIndex];
     return token === undefined || failedTokens?.has(token) ? '$' : token;
   };
+  const tokenMentionsId = (token: string): boolean => {
+    const bytes = encoder.encode(token);
+    return collectRefsInByteRange(bytes, 0, bytes.length).includes(id);
+  };
   // An override that cannot serialize conservatively counts as referencing id when its raw value mentions id.
   const mentionsId = (
     index: number,
@@ -150,8 +154,7 @@ function fallbackCreatedReferences(
       const token = serialize();
       if (token === null) return false;
       coveredSlots.add(index);
-      const bytes = encoder.encode(token);
-      return collectRefsInByteRange(bytes, 0, bytes.length).includes(id);
+      return tokenMentionsId(token);
     } catch {
       // swallow-ok: an unwritable override conservatively counts as referencing id when its raw value mentions id
       return rawValueMentionsId(value, id);
@@ -179,8 +182,7 @@ function fallbackCreatedReferences(
       if (rawValueMentionsId(failed, id)) return true;
       continue;
     }
-    const bytes = encoder.encode(token);
-    if (collectRefsInByteRange(bytes, 0, bytes.length).includes(id)) return true;
+    if (tokenMentionsId(token)) return true;
   }
   return undecided && fromOverrideIndex;
 }

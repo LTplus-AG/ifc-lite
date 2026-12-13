@@ -241,16 +241,20 @@ function orient(a: Position, b: Position, c: Position): number {
  * of `ab`. An end of `ab` touching `cd` is left to the callers, which test every feature vertex
  * with `pointInArea` first, so both directions take the same tolerance (#13372).
  */
-function segmentsIntersect(a: Position, b: Position, c: Position, d: Position): boolean {
+function featureEdgeHitsQueryEdge(a: Position, b: Position, c: Position, d: Position): boolean {
   if (orient(a, b, c) !== orient(a, b, d) && orient(c, d, a) !== orient(c, d, b)) return true;
-  return nearSegment(c, a, b) || nearSegment(d, a, b);
+  // The box test first: most pairs are far apart, and it is cheaper than the projection.
+  const onAb = (p: Position): boolean =>
+    p[0] >= Math.min(a[0], b[0]) - ON_EDGE && p[0] <= Math.max(a[0], b[0]) + ON_EDGE &&
+    p[1] >= Math.min(a[1], b[1]) - ON_EDGE && p[1] <= Math.max(a[1], b[1]) + ON_EDGE && nearSegment(p, a, b);
+  return onAb(c) || onAb(d);
 }
 
 function pathCrossesRings(path: Position[], rings: Position[][]): boolean {
   for (let i = 1; i < path.length; i++) {
     for (const ring of rings) {
       for (let j = 1; j < ring.length; j++) {
-        if (segmentsIntersect(path[i - 1], path[i], ring[j - 1], ring[j])) return true;
+        if (featureEdgeHitsQueryEdge(path[i - 1], path[i], ring[j - 1], ring[j])) return true;
       }
     }
   }

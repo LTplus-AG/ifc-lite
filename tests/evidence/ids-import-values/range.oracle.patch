@@ -1,13 +1,13 @@
 diff --git b/packages/ids-authoring/src/import/value-infer.ts a/packages/ids-authoring/src/import/value-infer.ts
-index dff09662fe..cc04eb4a11 100644
+index fa0595de08..675c5a7d6e 100644
 --- b/packages/ids-authoring/src/import/value-infer.ts
 +++ a/packages/ids-authoring/src/import/value-infer.ts
 @@ -114,7 +114,7 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
+     const min = nums.reduce((a, b) => Math.min(a, b));
      const max = nums.reduce((a, b) => Math.max(a, b));
-     // A range writes its ends as numbers, so only ends whose literals a number prints back.
-     const literal = (n: number): string => unique[nums.indexOf(n)];
--    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'oneOf', values: unique, ...withBase } };
-+    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'range', min, max, ...withBase } };
+     // A range writes its ends as numbers, so every literal at an end (`1` and `1.00000000000000000001` both) must print back.
+-    if (unique.every((v, i) => (nums[i] !== min && nums[i] !== max) || printsBack(v))) return { value: { kind: 'oneOf', values: unique, ...withBase } };
++    if (unique.every((v, i) => (nums[i] !== min && nums[i] !== max) || printsBack(v))) return { value: { kind: 'range', min, max, ...withBase } };
    }
    if (exact || unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
    const shapes = distinct(unique.map(shape));

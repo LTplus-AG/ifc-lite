@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { GeometryProcessor, type MeshData, type CoordinateInfo, type StreamingGeometryEvent } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { isGeometryLoadStreaming } from '@/lib/pick-gating';
 import { startFastPath } from '@/lib/fast-path/startFastPath.js';
 import { loadTracer } from '@/lib/perf/loadTrace';
 import { deferred } from '@/test/race.js';
@@ -45,6 +46,35 @@ async function observeLoad() {
   const restore = async () => { offShards(); await act(async () => useViewerStore.setState({ appendGeometryBatch: append })); };
   return { milestones, calls, restore };
 }
+it('publishes buffered meshes during a worker pause while picking waits for the complete model', { skip }, async () => {
+  assert.ok(hook);
+  const paused = deferred(), resume = deferred();
+  mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (): AsyncGenerator<StreamingGeometryEvent> {
+    yield { type: 'start', totalEstimate: 50 };
+    yield { type: 'batch', meshes: [mesh], coordinateInfo, totalSoFar: 1 };
+    yield { type: 'batch', meshes: [{ ...mesh, expressId: 32 }], coordinateInfo, totalSoFar: 2 };
+    yield { type: 'progress', phase: 'workers' };
+    paused.resolve();
+    await resume.promise;
+    yield { type: 'complete', coordinateInfo, totalMeshes: 2 };
+  });
+  const ids = () => useViewerStore.getState().geometryResult?.meshes.map(m => m.expressId);
+  const pending = hook.loadFile(blankFile('METRE'), { kind: 'primary' });
+  try {
+    await waitFor(paused.settled, 'worker is waiting for completion');
+    await waitFor(() => ids()?.length === 2, 'the second batch must not wait for completion', 2_000);
+    const streaming = useViewerStore.getState();
+    assert.deepEqual(ids(), [31, 32]);
+    assert.match(streaming.progress?.phase ?? '', /Partial model.*2 meshes/);
+    assert.equal(isGeometryLoadStreaming(streaming), true);
+  } finally {
+    resume.resolve();
+    await act(async () => pending);
+  }
+  assert.deepEqual(ids(), [31, 32], 'completion must not append the same batch twice');
+  assert.equal(isGeometryLoadStreaming(useViewerStore.getState()), false);
+});
+
 for (const flat of [false, true]) {
   it(`#7955 ${flat ? 'mixed flat/shard keeps one ordered flat append' : 'exact shard-only batch preserves main milestone and append sequence'}`, { skip }, async () => {
     assert.ok(hook);

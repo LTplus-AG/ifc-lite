@@ -48,6 +48,7 @@ export function ProductEditor() {
   const history = store && undoFor.get(store);
   const [copies, setCopies] = useState<string[]>([]);
   const [retry, setRetry] = useState(0);
+  const [retryDraft, setRetryDraft] = useState(false);
   const generation = useRef(0);
   // Each visit needs its own validation, even if we return to A while B is pending.
   const visit = useMemo(() => ({ store, side, loading, busy, retry }), [store, side, loading, busy, retry]);
@@ -61,6 +62,7 @@ export function ProductEditor() {
         if (disposed || id !== generation.current) return;
         setDraft(undefined);
         setProblem('');
+        setRetryDraft(false);
         setValidated(visit);
         setBase(result);
         setValue(String(result.count ?? 4));
@@ -103,6 +105,7 @@ export function ProductEditor() {
   function change(text: string) {
     if (!side || !layers || !base || !authorized) return;
     const id = ++generation.current;
+    setRetryDraft(false);
     setValue(text);
     setDraft(undefined);
     setProblem('');
@@ -116,10 +119,10 @@ export function ProductEditor() {
         if (generation.current === id && current()) setDraft(result);
       },
       (e) => {
-        if (generation.current === id)
-          setProblem(
-            message(e).includes('gapOpen') ? 'The splitters block airflow. Reduce the count.' : message(e),
-          );
+        if (generation.current !== id || !current()) return;
+        const blocked = message(e).includes('gapOpen');
+        setRetryDraft(!blocked);
+        setProblem(blocked ? 'The splitters block airflow. Reduce the count.' : message(e));
       },
     );
   }
@@ -270,6 +273,9 @@ export function ProductEditor() {
         </>
       )}
       {problem && <p role="alert">{problem}</p>}
+      {problem && authorized && retryDraft && (
+        <Button size="sm" onClick={() => change(value)}>Retry evaluation</Button>
+      )}
       {problem && !authorized && (
         <Button size="sm" onClick={() => setRetry((n) => n + 1)}>Retry evaluation</Button>
       )}

@@ -110,7 +110,28 @@ try {
     await panel.getByRole('button', { name: 'Retry evaluation' }).click();
     await see('SPL80-04');
     console.log('PASS worker initialization retry');
-    console.log('base');
+    // #13347: fail one draft transfer without invalidating the authorized base.
+    await page.evaluate(() => {
+      const send = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message?.side === 'A' && message.n === 5 && Array.isArray(message.layers)) {
+          Worker.prototype.postMessage = send;
+          throw new Error('Draft transfer interrupted');
+        }
+        return send.call(this, message, ...args);
+      };
+    });
+    await count.fill('5');
+    await see('Draft transfer interrupted');
+    const retry = panel.getByRole('button', { name: 'Retry evaluation' });
+    await retry.click();
+    await see('cooling down');
+    assert.equal(await count.inputValue(), '5');
+    // Exercise the actual cooldown without changing the viewer's clock.
+    await new Promise((resolve) => setTimeout(resolve, 30000));
+    await retry.click();
+    await see('SPL80-05');
+    console.log('PASS interrupted draft retries the same input after cooldown');
     await count.fill('2');
     await see('Warning');
     await count.fill('10');

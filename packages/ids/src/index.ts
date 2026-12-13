@@ -184,6 +184,7 @@ export {
 // IDS import (#5225) so an imported pattern means what the checker reads.
 export { translateXsdRegex, type TranslateResult } from './constraints/xsd-regex.js';
 export { isValidXsdDateTimeLiteral } from './constraints/xsd-datetime.js';
+export { isValidLexicalForXsType } from './constraints/xsd-lexical.js';
 
 // Matching and non-matching example strings for an XSD pattern, verified
 // against `matchConstraint` (pattern explanations, synthetic test fixtures).

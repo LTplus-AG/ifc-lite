@@ -17,11 +17,11 @@
  * out instead of being filed under a made-up `Pset_Common`.
  */
 
-import { isValidXsdDateTimeLiteral, type IFCVersion, type PartOfRelation } from '@ifc-lite/ids';
+import { isValidLexicalForXsType, isValidXsdDateTimeLiteral, type IFCVersion, type PartOfRelation } from '@ifc-lite/ids';
 import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
 import { words } from '../gate/rank.js';
 import { AUTHOR } from '../gate/structural.js';
-import { literalOk, XSD_DOUBLE } from '../gate/values.js';
+import { XSD_DOUBLE } from '../gate/values.js';
 import { validateJson } from '../ops/json-schema-lite.js';
 import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
 import {
@@ -88,8 +88,8 @@ const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'tr
 
 /**
  * `kept`: the facet keeps its data type. An attribute or a prohibited property keeps none, so its values are read
- * under the datatype but written with no xs:boolean base: both booleans still restrict it. `kept` decides only the
- * written base; whether a bad literal is dropped or leaves the requirement out depends on its presence and datatype.
+ * under the datatype but written with no xs:boolean base: both booleans still restrict it. A literal the datatype
+ * rejects could still match such a facet, so it leaves the requirement out rather than being dropped.
  */
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[], kept: boolean): ValueInput | undefined {
   // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
@@ -98,11 +98,14 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const base = typedBoolean && !kept ? undefined : read;
   const parts: ConstraintDraft[] = [];
   // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
-  const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).trim().toLowerCase()] ?? v) : v));
-  // A literal its base cannot hold (`maybe` under a boolean) would make an IDS no value passes.
+  // Under a typed base a literal is written trimmed, as XSD reads it.
+  const trim = read !== undefined && read !== 'xs:string';
+  const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).trim().toLowerCase()] ?? v) : trim && typeof v === 'string' ? v.trim() : v));
+  // A literal its base cannot hold (`maybe` under a boolean, a bare `INF`) would make an IDS no value
+  // passes; it is checked as the IDS audit checks it.
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
-  for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
+  for (const v of new Set(words)) (read === undefined || isValidLexicalForXsType(String(v), read) ? typed : bad).push(v);
   // A facet written with no data type (an attribute, a prohibited property) could still hold the bad
   // literal, so dropping it would narrow the check; and dropping every literal of a written datatype
   // changes what the requirement asks. The bad value is returned, so the import leaves it out.

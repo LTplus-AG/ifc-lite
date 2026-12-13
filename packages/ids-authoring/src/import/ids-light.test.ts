@@ -597,6 +597,43 @@ describe('buildImport', () => {
     expect(area).not.toHaveProperty('value');
   });
 
+  it('writes a typed literal trimmed, and only as the IDS audit reads its base (#13369)', async () => {
+    const out = importIdsLight(`ids:
+  title: T
+  ifcVersion: IFC4
+  rules:
+    - entity: IfcWall
+      properties:
+        - name: X_Set.Inspected
+          datatype: date
+          allowed_values: [" 2024-01-01 ", "2025-01-01"]
+        - name: X_Set.Count
+          datatype: integer
+          allowed_values: [" 1 ", "2"]
+        - name: X_Set.Ratio
+          datatype: number
+          allowed_values: ["INF", "1.5", "2.5"]
+        - name: X_Set.Flag
+          datatype: boolean
+          presence: prohibited
+          allowed_values: [" true "]
+`, { newId: counterIds(0xe3) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes).toEqual([
+      { ref: 'ids.rules[0].properties[2]', message: '"INF" is not a valid xs:double literal; dropped' },
+      { ref: 'ids.rules[0].properties[3]', message: 'a prohibited property has no datatype; dropped' },
+    ]);
+    const xml = writeIdsXml(out.state.doc.ids);
+    expect((await auditIDSDocument(xml)).issues.filter((i) => i.severity === 'error')).toEqual([]);
+    const values = parseIDS(xml).specifications[0].requirements.map((r) => (r.facet as IDSPropertyFacet).value);
+    expect(values).toMatchObject([
+      { type: 'enumeration', values: ['2024-01-01', '2025-01-01'] },
+      { type: 'enumeration', values: ['1', '2'] },
+      { type: 'enumeration', values: ['1.5', '2.5'] },
+      { type: 'simpleValue', value: 'true' },
+    ]);
+  });
+
   it('treats a value that is not a boolean like any other bad literal (#13369)', () => {
     const out = importIdsLight(`ids:
   title: T

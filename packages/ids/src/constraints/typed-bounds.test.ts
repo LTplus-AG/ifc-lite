@@ -22,6 +22,7 @@ import { auditIDSDocument } from '../audit/index.js';
 import { validateIDS } from '../validation/validator.js';
 import { createDataAccessor } from '../bridge/data-accessor.js';
 import type { IDSBoundsConstraint } from '../types.js';
+import { compareOrdered } from './xsd-order.js';
 
 const idsWith = (base: string, facets: string): string => `<?xml version="1.0" encoding="UTF-8"?>
 <ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
@@ -352,5 +353,8 @@ describe('#13369 — signed and extended years order like any other', () => {
     expect(matchConstraint(boundsOf('xs:date', '<xs:maxExclusive value="100000000-01-01"/>'), '99999999-06-30')).toBe(true);
     const { issues } = await auditIDSDocument(idsWith('xs:date', '<xs:minInclusive value="100000000-01-01"/><xs:maxInclusive value="2025-01-01"/>'));
     expect(issues.map((i) => i.code)).toContain('E_RESTRICTION_RANGE');
+    expect(compareOrdered('99999999-01-01Z', '100000000-06-15Z', 'xs:date')).toBe(-1);
+    const inverted = await auditIDSDocument(idsWith('xs:date', '<xs:minInclusive value="1000000001-01-01"/><xs:maxInclusive value="1000000000-01-01"/>'));
+    expect(inverted.issues.map((i) => i.code)).toContain('E_RESTRICTION_RANGE');
   });
 });

@@ -216,10 +216,10 @@ describe('IdsStudioPanel (IDS-030 … IDS-032)', () => {
       (ui.querySelector('[data-tour="ids-studio-panel"] > div') as HTMLElement).dispatchEvent(event);
     };
     // No title: the import names the document after the file, with a note.
-    drop(new File(['ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n'], 'doors.yaml'));
+    drop(new File(['ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n'], 'doors:01.yaml'));
     await waitFor(() => doc() !== undefined, 'the dropped file opens');
     const past = useViewerStore.getState().idsStudioState?.history.past ?? [];
-    assert.deepEqual(past.map((entry) => entry.source), [{ by: 'import', format: 'yaml', ref: 'doors.yaml' }], 'the import is the one history entry');
+    assert.deepEqual(past.map((entry) => entry.source), [{ by: 'import', format: 'yaml', ref: 'doors:01.yaml' }], 'the import is the one history entry');
     const notes = getToasts().find((item) => item.message.includes('Imported with notes'));
     const action = notes && (Array.isArray(notes.action) ? notes.action[0] : notes.action);
     assert.ok(action, 'the notes toast offers to copy them');
@@ -232,7 +232,11 @@ describe('IdsStudioPanel (IDS-030 … IDS-032)', () => {
       Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true });
       action.onClick();
       await waitFor(() => downloadedNames().length === 2, 'the notes download when the clipboard refuses');
-      assert.deepEqual(downloadedNames(), ['doors-import-notes.txt', 'doors-import-notes.txt']);
+      Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: () => { throw new Error('no document focus'); } }, configurable: true });
+      action.onClick();
+      await waitFor(() => downloadedNames().length === 3, 'the notes download when the clipboard throws');
+      // The file name is a safe one: no `:` from the source name.
+      assert.deepEqual(downloadedNames(), Array(3).fill('doors-01-import-notes.txt'));
     } finally {
       if (clipboard) Object.defineProperty(window.navigator, 'clipboard', clipboard);
       else delete (window.navigator as { clipboard?: unknown }).clipboard;

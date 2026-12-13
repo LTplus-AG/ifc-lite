@@ -88,11 +88,17 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   it('gives a minimum building volume ratio as well as the maximum (Brütten, recorded 2026-12-13)', async () => {
-    // Astra review of #13358 at dd42012bc7: the typed limits dropped baumassenziffer_min.
+    // The live answer records both baumassenziffer_min and _max.
     const brutten = fixture<Collection>('zh-wfs-nutzungsplanung-2692751-1258341.json');
     const r = await zoningAt(mockFetch(wfs(brutten)).fetch, 2_692_751, 1_258_341);
     expect(r.zones.map((z) => [z.code, z.limits])).toEqual([['G', { minBuildingVolumeRatio: 2.8, maxBuildingVolumeRatio: 3.5 }]]);
   });
+
+  /** The WFS for each layer in turn, with `edit` applied to that layer's answer. */
+  const onEachLayer = (edit: (c: Collection) => unknown) => [
+    ['ms:nutzungsplanung', wfs(edit(ZONES))],
+    ['ms:laermempfindlichkeitsstufen', wfs(ZONES, edit(NOISE))],
+  ] as const;
 
   it('throws when either layer declares any CRS but EPSG:2056, instead of testing its coordinates', async () => {
     const named = (name: unknown) => ({ type: 'name', properties: { name } });
@@ -113,8 +119,9 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     ];
     for (const crs of declarations) {
       // The message names the layer and quotes what the server declared.
-      await expect(zoningAt(mockFetch(wfs({ ...ZONES, crs })).fetch, X, Y)).rejects.toThrow(`ms:nutzungsplanung: the WFS declared a CRS other than EPSG:2056: ${JSON.stringify(crs)}`);
-      await expect(zoningAt(mockFetch(wfs(ZONES, { ...NOISE, crs })).fetch, X, Y)).rejects.toThrow(`ms:laermempfindlichkeitsstufen: the WFS declared a CRS other than EPSG:2056: ${JSON.stringify(crs)}`);
+      for (const [layer, server] of onEachLayer((c) => ({ ...c, crs }))) {
+        await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(`${layer}: the WFS declared a CRS other than EPSG:2056: ${JSON.stringify(crs)}`);
+      }
     }
     // A long declaration is cut to 200 characters in the message.
     const long = named('x'.repeat(1000));
@@ -217,16 +224,10 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     expect(r.untestedFeatures).toEqual({ zones: 9, noiseSensitivity: 2 });
   });
 
-  // Each case on each layer, as the CRS test does (Astra review of #13358 at dd42012bc7).
-  const onEachLayer = (zones: (c: Collection) => unknown, noise: (c: Collection) => unknown) => [
-    ['ms:nutzungsplanung', wfs(zones(ZONES))],
-    ['ms:laermempfindlichkeitsstufen', wfs(ZONES, noise(NOISE))],
-  ] as const;
-
   it('throws when the WFS returned fewer features than it matched', async () => {
     for (const numberMatched of [500, '500']) {
       const more = (c: Collection) => ({ ...c, numberMatched });
-      for (const [layer, server] of onEachLayer(more, more)) {
+      for (const [layer, server] of onEachLayer(more)) {
         await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(new RegExp(`^${layer}: the WFS matched 500 features but returned \\d+`));
       }
     }
@@ -234,7 +235,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
 
   it('throws when a full page comes back without numberMatched, as GIS-ZH answers a capped query', async () => {
     const full = (c: Collection) => ({ type: 'FeatureCollection', features: Array.from({ length: 100 }, () => c.features[0]) });
-    for (const [layer, server] of onEachLayer(full, full)) {
+    for (const [layer, server] of onEachLayer(full)) {
       await expect(zoningAt(mockFetch(server).fetch, X, Y)).rejects.toThrow(new RegExp(`^${layer}: the WFS returned 100 features, the most asked for, without numberMatched`));
     }
   });

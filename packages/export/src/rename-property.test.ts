@@ -669,3 +669,29 @@ it('keeps renamed #4 removed in STEP after plain deleteProperty of passthrough #
   expect.soft(sets.find(s => s.name === 'A')).toBeUndefined();
   expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
+
+it('requires getPropertyMutationsForSet when collecting rename tombstones across intermediate Name edits (#13362 code review round 10 finding 3)', async () => {
+  const single = fixture.replace("#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);\n", '').replace('(#4,#6)', '(#4)');
+  const { store, view, write, writeView } = await setup('', single);
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.setAttribute(4, 'Name', 'Mid');
+  view.renameProperty([1], path('A', 'Mid'), path('B', 'Size'));
+  view.setAttribute(4, 'Name', 'Final');
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain("'Final'");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')).toBeUndefined();
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 35 }]);
+
+  const withoutSetIndex = new Proxy(view, {
+    get(target, key) {
+      if (key === 'getPropertyMutationsForSet') return undefined;
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  expect(() => writeView(withoutSetIndex)).toThrow(TypeError);
+});

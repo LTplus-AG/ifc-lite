@@ -223,17 +223,9 @@ export function liveSetMembers(
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
     const removedIds = new Set<number>();
-    const addRemoved = (mut: { operation: string; renameRemoval?: string; removedId?: number; removedIds?: readonly number[] } | undefined) => {
-      if (!mut?.renameRemoval) return;
+    for (const [, mut] of view.getPropertyMutationsForSet(entityId, setName)) {
+      if (!mut.renameRemoval) continue;
       for (const id of removedIdsOf(mut) ?? []) removedIds.add(id);
-    };
-    if (typeof view.getPropertyMutationsForSet === 'function') {
-      for (const [, mut] of view.getPropertyMutationsForSet(entityId, setName)) addRemoved(mut);
-    } else if (renamed && typeof view.getPropertyMutation === 'function') {
-      for (const m of members) {
-        addRemoved(view.getPropertyMutation(entityId, setName, m.name));
-        if (m.sourceName) addRemoved(view.getPropertyMutation(entityId, setName, m.sourceName));
-      }
     }
     for (let i = 0; i < members.length; i++) {
       if (removedIds.has(members[i].id)) members[i] = { ...members[i], removed: true };

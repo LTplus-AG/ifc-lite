@@ -970,3 +970,33 @@ it('agrees between view and export when a member is natively renamed away from a
   expect(withoutBackExportA).toEqual(withoutBackViewA);
   expect(extractPropertiesOnDemand(parsed2, 1).find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
+
+it('does not throw on export when an unwritable member is hidden by SET deleteAll (#13362 code review round 15 finding 3)', async () => {
+  // 1. Hidden unwritable #6 under SET+deleteAll is skipped cleanly.
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  view.deleteProperty(1, 'A', 'Width');
+  view.setProperty(1, 'A', 'Width', 'fresh');
+  view.setPositionalAttribute(6, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('fresh'),$)");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect(sets.filter(s => s.name === 'A').flatMap(s => s.properties)).toEqual([
+    expect.objectContaining({ name: 'Width', value: 'fresh' }),
+  ]);
+  expect(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+
+  // 2. Control: an unwritable edit on a live member (#4 in Q.Width) still throws.
+  const control = await setup();
+  control.view.setOnDemandExtractor(id => extractPropertiesOnDemand(control.store, id, control.view));
+  control.view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  control.view.setAttribute(6, 'Name', 'Width');
+  control.view.deleteProperty(1, 'A', 'Width');
+  control.view.setProperty(1, 'A', 'Width', 'fresh');
+  control.view.setPositionalAttribute(4, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  expect(control.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});

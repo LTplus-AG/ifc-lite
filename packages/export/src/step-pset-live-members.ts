@@ -113,6 +113,7 @@ export function refuseUnwritableMembers(
 ): void {
   if (!hostWillBeEmitted || unwritable.size === 0) return;
   const reused = new Map<string, Set<number>>();
+  const removedBySet = new Map<string, Set<number> | undefined>();
   for (const [sourceName, entries] of unwritable) {
     for (const { id, name, error } of entries) {
       const movedTo = moved?.get(id);
@@ -120,7 +121,11 @@ export function refuseUnwritableMembers(
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
       // A moved member's source tombstone does not delete its live destination or another member sharing that path.
       const removal = name ? view.getPropertyMutation(entityId, setName, name) : undefined;
-      if (!movedTo && removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
+      if (!movedTo) {
+        if (removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
+        if (!removedBySet.has(setName)) removedBySet.set(setName, renameRemovedIds(view.getPropertyMutationsForSet(entityId, setName)));
+        if (memberHiddenByRemoval(removal, id, setName, removedBySet.get(setName))) continue;
+      }
       if (deltaOnly) {
         let ids = reused.get(setName);
         if (!ids) {

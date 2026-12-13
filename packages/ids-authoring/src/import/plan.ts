@@ -133,11 +133,6 @@ const optionalityOf = (f: ImportFacet): RequirementOptionality => f.optionality 
 const valueProblem = (facet: IDSFacet): string | undefined =>
   ('value' in facet && facet.value ? checkConstraint(facet.value)[0]?.message : undefined);
 
-/** Leaves a specification out: without the applicability facet it names, it would apply more widely. */
-class LeftOut extends Error {
-  constructor(message: string, readonly ref: string) { super(message); }
-}
-
 /** A literal value. */
 export const eq = (value: string): ValueInput => ({ kind: 'equals', value });
 
@@ -245,11 +240,13 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   let specCount = 0;
   for (const s of plan.specs) {
     try {
-      const refused: ImportNote[] = [];
-      for (const f of s.applicability) {
-        const problem = valueProblem(facetFromDraft(f.draft));
-        if (problem) throw new LeftOut(problem, f.ref ?? s.ref);
+      // Without an applicability facet it names, a specification would apply more widely: it is left out.
+      const bad = s.applicability.map((f) => ({ f, problem: valueProblem(facetFromDraft(f.draft)) })).find((x) => x.problem);
+      if (bad) {
+        notes.push({ ref: bad.f.ref ?? s.ref, message: `left out: ${bad.problem}` });
+        continue;
       }
+      const refused: ImportNote[] = [];
       // Leaving a requirement out only drops a check, where dropping its value could change what it asks.
       const requirements = s.requirements.filter((f) => {
         const facet = facetFromDraft(f.draft);
@@ -272,8 +269,8 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
       ops.push(...batch);
       specCount++;
     } catch (err) {
-      if (!(err instanceof OpApplyError) && !(err instanceof DraftError) && !(err instanceof LeftOut)) throw err;
-      notes.push({ ref: err instanceof LeftOut ? err.ref : s.ref, message: `left out: ${err.message}` });
+      if (!(err instanceof OpApplyError) && !(err instanceof DraftError)) throw err;
+      notes.push({ ref: s.ref, message: `left out: ${err.message}` });
     }
   }
   if (plan.specs.length > 0 && specCount === 0) return { ok: false, errors: notes };

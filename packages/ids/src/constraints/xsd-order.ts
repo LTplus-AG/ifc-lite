@@ -135,7 +135,7 @@ function toInstant(text: string, base: XsdDateTimeBase): Instant | undefined {
   const [, y, mo, d, h = '0', mi = '0', s = '0', frac = '', tz] = m;
   // Past 8 digits a year's seconds pass 2^53 and lose whole seconds, so its dates go unordered.
   // A BCE year keeps its number, so its leap years are the ones the validator reads.
-  if (y.replace('-', '').length > 8) return undefined;
+  if (y.length - (y[0] === '-' ? 1 : 0) > 8) return undefined;
   let seconds =
     daysFromCivil(Number(y), Number(mo), Number(d)) * 86400 +
     Number(h) * 3600 + Number(mi) * 60 + Number(s);

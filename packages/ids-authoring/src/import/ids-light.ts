@@ -101,9 +101,14 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const notBoolean = typedBoolean ? (words?.filter((v) => v !== 'true' && v !== 'false') ?? []) : [];
   if (notBoolean.length > 0) notes.push({ ref, message: `${notBoolean.map((v) => `"${v}"`).join(', ')} ${notBoolean.length === 1 ? 'is' : 'are'} not a boolean; allowed_values dropped` });
   // A literal its base cannot hold would make an IDS no value passes; it is dropped on its own.
-  const typed = notBoolean.length === 0 ? words?.filter((v) => literalOk(read, String(v))) : undefined;
-  for (const v of words ?? []) if (typed && !typed.includes(v)) notes.push({ ref, message: `"${v}" is not a valid ${read} literal; dropped` });
-  const allowed = typed?.length ? [...new Set(typed)] : undefined;
+  const typed: (string | number)[] = [];
+  if (notBoolean.length === 0) {
+    for (const v of words ?? []) {
+      if (literalOk(read, String(v))) typed.push(v);
+      else notes.push({ ref, message: `"${v}" is not a valid ${read} literal; dropped` });
+    }
+  }
+  const allowed = typed.length ? [...new Set(typed)] : undefined;
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });

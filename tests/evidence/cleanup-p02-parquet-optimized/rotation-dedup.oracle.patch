@@ -1,0 +1,11 @@
+--- a/apps/server/src/services/parquet_optimized/dedup.rs
++++ b/apps/server/src/services/parquet_optimized/dedup.rs
+@@ -165,7 +165,7 @@ pub(super) fn deduplicate_scene<'a>(
+         for (col, value) in instances.finishes.iter_mut().zip(mesh.finish_wire()) {
+             col.push(value);
+         }
+-        instances.emitted_non_identity_rotation |= false;
++        instances.emitted_non_identity_rotation |= rotation_yup != IDENTITY_ROTATION;
+         for (col, value) in instances.rotation.iter_mut().zip(rotation_yup.iter()) {
+             col.push(*value);
+         }

@@ -462,13 +462,21 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
                 expect(extractMaterialVolumes(store, id, view)).toMatchObject({ elementVolume: null, complete: false });
             }
             expect(readCurrentTypeQuantities(store, 10, view).status).toBe('unavailable');
-            // One read with complex children and one flat retry, not one per occurrence.
-            expect(reads.mock.calls.filter(([id]) => id === 31)).toHaveLength(2);
+            // One read per mode (visiting, its retry without complex members, plain), not one per occurrence.
+            expect(reads.mock.calls.filter(([id]) => id === 31)).toHaveLength(3);
             view.setPositionalAttribute(33, 2, 4);
             expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
         } finally {
             reads.mockRestore();
         }
+    });
+
+    it('keeps the plain type read refusing complex members while volumes read through them', async () => {
+        const store = await parse(model);
+        const view = new MutablePropertyView(null, 'm');
+        expect(readCurrentTypeQuantities(store, 10, view)).toMatchObject({ status: 'unavailable', reason: expect.stringContaining('unsupported') });
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
+        expect(readCurrentTypeQuantities(store, 10, view).status).toBe('unavailable');
     });
 
     it('can collect widths after an earlier occurrence needed only the type volume', async () => {
@@ -500,7 +508,8 @@ ${quantities('#22')}`);
 ${filler}`);
         const view = new MutablePropertyView(null, 'm');
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: false });
-        expect(readCurrentTypeQuantities(store, 10, view)).toMatchObject({ status: 'available' });
+        // The public flat read keeps the #7353 contract: a complex member is unsupported.
+        expect(readCurrentTypeQuantities(store, 10, view)).toMatchObject({ status: 'unavailable' });
     });
 
     it('does not take widths from a deleted type set or a rejected duplicate', async () => {

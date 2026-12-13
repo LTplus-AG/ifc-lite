@@ -42,8 +42,11 @@ interface CurrentInventory {
     revision: number;
     source: IfcDataStore['source'];
     relationships: CurrentTypeRelationships;
-    /** complexRefusal marks a type whose flat read stands but whose complex children were refused. */
-    quantities: Map<number, { result: CurrentTypeQuantityResult; groups?: Parameters<ComplexVisitor>[]; complexRefusal?: string }>;
+    /** Flat reads keep the #7353 contract: a complex member is unsupported. */
+    quantities: Map<number, CurrentTypeQuantityResult>;
+    /** Reads that visit complex groups admit them. complexRefusal marks a refused
+     * visiting read whose simple members, kept as result, may still stand. */
+    visited: Map<number, { result: CurrentTypeQuantityResult; groups?: Parameters<ComplexVisitor>[]; complexRefusal?: string }>;
 }
 const inventories = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, CurrentInventory>>();
 
@@ -64,7 +67,7 @@ function inventory(store: IfcDataStore, view: MetadataReadView): CurrentInventor
     const revision = view.getMutationRevision();
     const old = views.get(view);
     if (old?.revision === revision && old.source === store.source) return old;
-    const result: CurrentInventory = { revision, source: store.source, relationships: relationshipsOrRefusal(store, view), quantities: new Map() };
+    const result: CurrentInventory = { revision, source: store.source, relationships: relationshipsOrRefusal(store, view), quantities: new Map(), visited: new Map() };
     views.set(view, result);
     return result;
 }
@@ -104,19 +107,27 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
     const current = inventory(store, view);
     const typeId = current.relationships.typesOf(entityId)[0];
     if (typeId === undefined) return available(null);
-    let entry = current.quantities.get(typeId);
-    // A flat read can be upgraded once. A refusal holds for the entire revision.
-    if (!entry || (onComplex && !entry.groups && !entry.complexRefusal && entry.result.status === 'available')) {
-        const groups: Parameters<ComplexVisitor>[] | undefined = onComplex ? [] : undefined;
-        const result = refusalOf(() => readTypeQuantities(store, typeId, view, current, groups && ((...args) => groups.push(args))));
-        // Complex children add reads and limits of their own. Their refusal
-        // must not take away a flat answer that holds without them.
-        entry = result.status === 'available' || !onComplex ? { result, groups: result.status === 'available' ? groups : undefined }
-            : { result: entry?.result ?? refusalOf(() => readTypeQuantities(store, typeId, view, current)), complexRefusal: result.reason ?? 'Native complex type quantities are unavailable' };
-        current.quantities.set(typeId, entry);
+    // Each answer, refusal included, holds for the revision.
+    const flat = () => {
+        let result = current.quantities.get(typeId);
+        if (!result) current.quantities.set(typeId, result = refusalOf(() => readTypeQuantities(store, typeId, view, current)));
+        return result;
+    };
+    if (!onComplex) return flat();
+    let entry = current.visited.get(typeId);
+    if (!entry) {
+        const groups: Parameters<ComplexVisitor>[] = [];
+        const result = refusalOf(() => readTypeQuantities(store, typeId, view, current, (...args) => groups.push(args)));
+        // Complex children add reads and limits of their own. Their refusal must not
+        // take away the simple members, read here without them.
+        entry = result.status === 'available' ? { result, groups } : {
+            result: refusalOf(() => readTypeQuantities(store, typeId, view, current, undefined, true)),
+            complexRefusal: result.reason ?? 'Native complex type quantities are unavailable',
+        };
+        current.visited.set(typeId, entry);
     }
-    if (onComplex && entry.groups) for (const group of entry.groups) onComplex(...group);
-    return onComplex && entry.complexRefusal ? { ...entry.result, status: 'unavailable', reason: entry.complexRefusal } : entry.result;
+    for (const group of entry.groups ?? []) onComplex(...group);
+    return entry.complexRefusal ? { ...entry.result, status: 'unavailable', reason: entry.complexRefusal } : entry.result;
 }
 
 /** Set names the journal deletes on one entity. History rows carry them; the views expose no direct query. */
@@ -131,7 +142,9 @@ export function deletedQuantitySets(
         .map(row => row.psetName as string));
 }
 
-function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView, current: CurrentInventory, onComplex?: ComplexVisitor): CurrentTypeQuantityResult {
+/** admitComplex skips complex members instead of refusing them; the public flat read keeps the #7353 refusal. */
+function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView, current: CurrentInventory,
+    onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined): CurrentTypeQuantityResult {
     const type = effectiveMetadataRecord(store, typeId, view);
     if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return unavailable('Native assigned type is unavailable or unsupported');
     const extractor = new EntityExtractor(store.source);
@@ -201,7 +214,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
             if (view.isDeleted(ref)) continue;
             const quantity = readEntity(ref);
             // Complex groups have HasQuantities in the simple quantity's Unit slot.
-            if (quantity?.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY') continue;
+            if (admitComplex && quantity?.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY') continue;
             if (!quantity || QUANTITY_TYPE_MAP[quantity.type.toUpperCase()] === undefined) throw new CurrentQuantityRefusal('Native type quantity class is unavailable or unsupported');
             const unit = quantity.attributes[2];
             if (unit !== null && (typeof unit !== 'number' || !Number.isSafeInteger(unit) || unit <= 0)) throw new CurrentQuantityRefusal('Native quantity unit reference is unreadable');

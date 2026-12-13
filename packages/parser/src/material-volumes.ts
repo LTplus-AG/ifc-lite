@@ -14,6 +14,8 @@ import { resolveOwningIfcProjectId } from './owning-project.js';
 import { extractProjectUnits, ProjectUnits } from './project-units.js';
 import { quantitySiScale, type CollectedQuantity, type CollectedQuantitySet } from './quantity-collect.js';
 
+const ignoreComplex = () => {};
+
 export interface MaterialVolumeShare extends MaterialMember {
     /** Cubic metres, or null if the element has no convertible volume. */
     volume: number | null;
@@ -151,10 +153,12 @@ export function extractMaterialVolumes(
         member.kind === 'constituent' && member.memberName !== undefined && !hasWidth(collector.widths.get(widthKey(member.memberName)))));
     if (hasSource && (!volume || missingWidths)) {
         const inherited = missingWidths ? widthCollector(units) : undefined;
+        // Always visit: a visiting read admits complex members, which the plain read refuses (#7353).
+        const visit = inherited?.visit ?? ignoreComplex;
         // An edited occurrence can carry its own type relationship; fall back to its saved base.
-        let type = readTypeQuantitiesForElement(store, metadata ? entityId : baseId, metadata, inherited?.visit, cache.typeQuantities);
+        let type = readTypeQuantitiesForElement(store, metadata ? entityId : baseId, metadata, visit, cache.typeQuantities);
         if (metadata && baseId !== entityId && !type.quantities && !type.refused) {
-            type = readTypeQuantitiesForElement(store, baseId, metadata, inherited?.visit, cache.typeQuantities);
+            type = readTypeQuantitiesForElement(store, baseId, metadata, visit, cache.typeQuantities);
         }
         refused ||= type.refused;
         volume ??= volumeFrom(type.quantities?.quantities ?? [], units);

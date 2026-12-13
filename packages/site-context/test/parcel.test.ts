@@ -53,7 +53,7 @@ describe('parcel ribbon', () => {
   });
 
   it('keeps two triangles per quad, in order, even where a quad has no area seen from above', async () => {
-    // Astra review of #13364 at 815ef6f993: the viewer's outline (parcel-outline.ts quadPairs) reads six
+    // The viewer's outline (parcel-outline.ts quadPairs) reads six
     // indices per quad. A vertex 15 cm after a corner puts that quad's two left vertices on one point.
     const parcel = squareParcel(2_600_005, 1_199_995, 5);
     const ring = parcel.geometry.coordinates[0] as number[][];

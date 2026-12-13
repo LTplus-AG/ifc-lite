@@ -165,7 +165,7 @@ describe('vegetation layer', () => {
     expect(layer.issues.map((i) => i.code)).not.toContain('vegetation-undraped-segments');
     const tipVertex = worldOf(layer.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
     expect(tipVertex?.[2]).toBeCloseTo(plane(p[0], p[1]) + 0.1, 3);
-    // Over terrain the tip takes its own height on the slope, 1 cm off the bend's (Astra review at 815ef6f993).
+    // Over terrain the tip takes its own height on the slope, 1 cm off the bend's.
     const { layer: draped } = await vegetation({ features: [hedge(26, [[x - 10, p[1]], p, [p[0], y + 10]], 20)] });
     const drapedTip = worldOf(draped.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
     expect(Math.abs(plane(tip[0], tip[1]) - plane(p[0], p[1]))).toBeGreaterThan(0.01);
@@ -181,7 +181,7 @@ describe('vegetation layer', () => {
     expect(Math.max(...gaps)).toBeLessThanOrEqual(DENSIFY_STEP + 1e-6);
   });
 
-  // Overflow and hang cases from the CodeRabbit and Claude reviews of #13364.
+  // Overflow and hang cases.
   it('clips a long segment to the site and leaves out features with absurd coordinates', async () => {
     const { x, y } = CENTRE;
     const { layer } = await vegetation({
@@ -260,7 +260,6 @@ describe('vegetation layer', () => {
     expect(doc.originHeight?.terrainHeight).toBe(600);
   });
 
-  // Astra review of #13364 at 765dcc323f.
   it('shares one centre vertex at a bend, so a slope across the turn leaves no vertical gap', async () => {
     const { x, y } = CENTRE;
     const { layer } = await vegetation({ height: (_x, wy) => 500 + 0.6 * Math.abs(wy - y), features: [hedge(32, [[x - 5, y], [x, y], [x, y + 5]], 10)] });

@@ -10128,6 +10128,7 @@
     "parsePath: function",
     "parseSourceHeader: function",
     "parseStepValue: function",
+    "positionalMetadataValue: function",
     "propertyDefinitionRefsOfValue: function",
     "propertyDefinitionsInModel: function",
     "quantitySiScale: function",

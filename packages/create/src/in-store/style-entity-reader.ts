@@ -33,7 +33,12 @@ export function refList(value: unknown): number[] {
 }
 
 /** Read one live entity as the next export will write it (#5249). */
-export function createStyleEntityReader(store: IfcDataStore, editor: StoreEditor): (id: number) => StyleEntity | null {
+export function createStyleEntityReader(
+  store: IfcDataStore,
+  editor: StoreEditor,
+  // Copy operations need authored reference strings and typed markers intact.
+  decodePositional: (value: unknown) => unknown = value => value,
+): (id: number) => StyleEntity | null {
   const view = editor.getMutationView();
   const version = store.schemaVersion === 'IFC2X3' ? 'IFC2X3'
     : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';
@@ -60,14 +65,15 @@ export function createStyleEntityReader(store: IfcDataStore, editor: StoreEditor
       });
     }
     const source = ref && extractor ? extractor.extractEntity(ref) : null;
-    const entity = created ?? source;
+    const entity = created ? { type: created.type, attributes: created.attributes.map(decodePositional) } : source;
     if (!entity) return null;
     const retype = view.getEntityTypeMutation(id)?.newType;
     return resolveEffectiveEntityRecord(entity, {
       retype,
       named: named
         .map(({ name, value }) => [name, namedMetadataValue(value, retype ?? entity.type, name, version)] as const),
-      positional: view.getPositionalMutationsForEntity(id) ?? [],
+      positional: [...(view.getPositionalMutationsForEntity(id) ?? [])]
+        .map(([index, value]) => [index, decodePositional(value)] as const),
     }, version, snapshot);
   };
 }

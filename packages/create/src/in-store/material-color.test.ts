@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
+import { stepString } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, MutablePropertyView, restoreOverlay, snapshotOverlay, StoreEditor } from '@ifc-lite/mutations';
 import { EntityExtractor } from '@ifc-lite/parser';
@@ -55,6 +56,24 @@ describe('setMaterialColorInStore', () => {
     expect(before).toBe(0.7);
     setMaterialColorInStore(editor, store, 40, '#abc');
     expect(appearance((await open(save())).store, 40).shading.attributes[1]).toBe(before);
+  });
+
+  it.each(['source', 'created'])('#13360 round 2 finding 2 keeps omissions and literal text on a mixed %s style', async kind => {
+    const { editor, store, save } = await fixture('IFC4');
+    if (kind === 'source') {
+      editor.setPositionalAttribute(25, 2, '$');
+      editor.setPositionalAttribute(24, 1, '$');
+      editor.setPositionalAttribute(24, 2, stepString('$'));
+    } else {
+      const item = editor.addEntity('IfcStyledItem', [null, ['#27', '#28'], '$']);
+      const rep = editor.addEntity('IfcStyledRepresentation', ['#7', '$', stepString('$'), [`#${item.expressId}`]]);
+      editor.setPositionalAttribute(22, 2, [`#${rep.expressId}`]);
+    }
+    const before = appearance((await open(save())).store, 20);
+    expect([before.items[0][2], ...before.reps[0].slice(1, 3)]).toEqual([null, null, '$']);
+    setMaterialColorInStore(editor, store, 20, '#abc');
+    const after = appearance((await open(save())).store, 20);
+    expect([after.items[1][2], ...after.reps[1].slice(1, 3)]).toEqual([null, null, '$']);
   });
 
   it('#13360 review 3 carries named Side and Transparency edits into the new style', async () => {

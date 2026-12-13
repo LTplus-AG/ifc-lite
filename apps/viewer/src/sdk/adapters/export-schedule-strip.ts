@@ -85,6 +85,7 @@ export function stripScheduleEntities(stepContent: string): string {
   // unreadable declaration still reserves its id during injection.
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
+  const unsplitCandidates: StepEntityStatement[] = [];
   const collectStatement = (stmt: StepEntityStatement): void => {
     if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
@@ -97,9 +98,8 @@ export function stripScheduleEntities(stepContent: string): string {
       const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
       if (split === undefined) {
         if (isScheduleStripType(stmt.typeUpper)) {
-          throw new Error(
-            `Cannot rewrite schedule safely because record #${stmt.idKey} has ambiguous text (an unescaped apostrophe hides a record boundary).`,
-          );
+          if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
+          unsplitCandidates.push(stmt);
         }
         continue;
       }
@@ -114,6 +114,13 @@ export function stripScheduleEntities(stepContent: string): string {
     // No "always" schedule entities. There can't be any schedule-related
     // relationship entities either; nothing to strip.
     return stepContent;
+  }
+
+  if (unsplitCandidates.length > 0) {
+    const stmt = unsplitCandidates[0];
+    throw new Error(
+      `Cannot rewrite schedule safely because record #${stmt.idKey} has ambiguous text (an unescaped apostrophe hides a record boundary).`,
+    );
   }
 
   // Pass 2: collect statement edits. Most schedule records are deleted;

@@ -1892,3 +1892,37 @@ test('stripScheduleEntities refuses unsplit resynced always-schedule heads on ed
   );
   assert.match(editedOut, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, 'schedule rewrite still emits new schedule after non-schedule unsplit wall');
 });
+
+test('stripScheduleEntities skips unsplit relation refusal when file has no schedule entities (#13370 code review round 8 finding 2)', () => {
+  const cases = [
+    [
+      'unsplit IfcRelAssignsToControl with embedded boundary marker',
+      "#40=IFCRELASSIGNSTOCONTROL('Owner's ctrl',#10,/* c */'see;#9999=IFCWALL(1)',$,(#11),$,#20);",
+    ],
+    [
+      'unsplit IfcRelAssignsToControl swallowing non-ASCII trailing wall',
+      "#40=IFCRELASSIGNSTOCONTROL('Owner's ctrl,',#10,$,$,(#11),$,#20);#2=ÄWALL(',',1);",
+    ],
+  ] as const;
+
+  for (const [label, relLine] of cases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${relLine}\n#12=IFCWALL`);
+
+    const generatedOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(generatedOut.includes(relLine), `${label}: generated edited export keeps #40 untouched`);
+    assert.match(generatedOut, /#41=IFCWORKSCHEDULE\('[^']+',#10,/, `${label}: reserves #40 without inflating maxId`);
+
+    const clearedOut = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+    assert.equal(clearedOut, source, `${label}: cleared edited export returns source untouched`);
+
+    const spliced = spliceScheduleIntoExport(
+      { content: source },
+      'model-1',
+      STUB_STORE,
+      { scheduleData: makeGeneratedSchedule(), scheduleIsEdited: true, scheduleSourceModelId: 'model-1', loadedModelCount: 1 },
+    );
+    assert.equal(typeof spliced.content, 'string');
+    assert.ok((spliced.content as string).includes(relLine), `${label}: spliceScheduleIntoExport keeps #40 untouched`);
+    assert.match(spliced.content as string, /#41=IFCWORKSCHEDULE\('[^']+',#10,/, `${label}: spliceScheduleIntoExport emits schedule`);
+  }
+});

@@ -16,6 +16,11 @@ interface RenameReplay {
   remaining: number;
 }
 
+function formatRenamePath({ from, to }: NonNullable<Mutation['renamedPath']>): string {
+  const format = (p: PropertyPath) => (p.propName === undefined ? p.psetName : `${p.psetName}.${p.propName}`);
+  return `${format(from)} -> ${format(to)}`;
+}
+
 /** A complete rename has two adjacent records per owner. Histories may
  * group by owner, so buffer only edits following a pending owner pair.
  * Unrelated records stay in input order. */
@@ -27,7 +32,10 @@ export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameRepla
     const prior = last.get(row.entityId);
     last.set(row.entityId, row);
     const path = row.renamedPath;
-    if (!path?.operation) continue;
+    if (!path) continue;
+    if (!path.operation) {
+      throw new Error(`Incomplete rename history for ${formatRenamePath(path)}: missing operation id`);
+    }
     const key = path.operation;
     let group = groups.get(key);
     if (!group) groups.set(key, group = { path, owners: [], vacated: [], waiting: [], remaining: 0 });
@@ -40,7 +48,13 @@ export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameRepla
   }
   for (const [key, group] of groups) {
     const { owners } = group;
-    if (owners.length * 2 !== group.remaining || new Set(owners).size !== owners.length) groups.delete(key);
+    const duplicate = new Set(owners).size !== owners.length;
+    if (owners.length * 2 !== group.remaining || duplicate) {
+      const reason = duplicate
+        ? `duplicate owner in operation "${key}"`
+        : `expected a paired write and removal per owner in operation "${key}"`;
+      throw new Error(`Incomplete rename history for ${formatRenamePath(group.path)}: ${reason}`);
+    }
     group.remaining = owners.length;
   }
   if (!groups.size) return mutations;

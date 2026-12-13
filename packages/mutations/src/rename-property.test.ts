@@ -360,21 +360,32 @@ describe('property paths on the effective overlay', () => {
     expect(replayed.propertyPathStatus(1, set('Dimensions'))).toBe('missing-property-set');
   });
 
-  // #13362 code review B. A split rename cannot collapse across its own owner's edit.
-  it('replays a split rename in record order without aborting import', () => {
+  // #13362 review 4906533123. Incomplete, split, or duplicate-owner rename groups must refuse rather than replay halves.
+  it('refuses incomplete, split, or duplicate-owner rename groups and leaves the view unchanged (#13362 review 4906533123)', () => {
     const view = fixture();
     view.renameProperty([1], member('Common', 'Width'), member('Common', 'Size'));
     const [write, removal] = view.getMutations();
     const edit = view.setProperty(1, 'Common', 'Size', 42, PropertyValueType.Real);
-    const replayed = fixture();
-    replayed.applyMutations([write, edit, removal]);
-    expect(replayed.getPropertyValue(1, 'Common', 'Size')).toBe(42);
-    expect(replayed.getPropertyValue(1, 'Common', 'Width')).toBeNull();
-    expect(replayed.getMutations().map(m => m.type)).toEqual([write.type, edit.type, removal.type]);
+    const priorEdit = fixture().setProperty(1, 'Common', 'Code', 'kept');
+
+    for (const batch of [
+      [write, edit, removal],
+      [priorEdit, write],
+      [removal],
+      [write, removal, write, removal],
+      [{ ...write, renamedPath: { ...write.renamedPath!, operation: '' } }],
+    ]) {
+      const replayed = fixture();
+      const before = snapshot(replayed);
+      expect(() => replayed.applyMutations(batch)).toThrow(/Incomplete rename history/);
+      expect(snapshot(replayed)).toEqual(before);
+      expect(replayed.getPropertyValue(1, 'Common', 'Width')).toBe(35);
+      expect(replayed.getPropertyValue(1, 'Common', 'Size')).toBeNull();
+    }
   });
 
-  // #13362 code review C. The sender moved its only member, the recipient has siblings.
-  it('limits an incomplete move removal to its source member', () => {
+  // #13362 code review C / review 4906533123. The sender moved its only member, the recipient has siblings.
+  it('limits a replayed move removal to its source member and refuses the standalone half', () => {
     const view = fixture();
     view.renameProperty([2], member('Other', 'Width'), member('Dimensions', 'Width'));
     const replayed = new MutablePropertyView(null, 'model');
@@ -383,9 +394,15 @@ describe('property paths on the effective overlay', () => {
       { name: 'Height', type: PropertyValueType.Real, value: 20 },
     ] }]);
     const [, removal] = view.getMutations();
-    replayed.applyMutations([removal]);
+    expect(() => replayed.applyMutations([removal])).toThrow(/Incomplete rename history/);
+    expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBe(0);
+    expect(replayed.getPropertyValue(2, 'Other', 'Height')).toBe(20);
+    expect(replayed.getMutations()).toEqual([]);
+
+    replayed.applyMutations(view.getMutations());
     expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBeNull();
     expect(replayed.getPropertyValue(2, 'Other', 'Height')).toBe(20);
+    expect(replayed.getPropertyValue(2, 'Dimensions', 'Width')).toBe(0);
   });
 
   it('retains siblings exposed after moving the last visible member (#13362 C)', () => {
@@ -719,24 +736,32 @@ it('keeps a base set vacated when its last visible member was added in session (
   expect(view.getPropertyValue(2, 'Moved', 'Added')).toBe('moved');
 });
 
-it('keeps an incomplete move removal vacated across replay (#13362 K)', () => {
+it('refuses an incomplete move removal and keeps complete move removals vacated across replay (#13362 K / review 4906533123)', () => {
   const view = fixture();
   view.renameProperty([2], member('Other', 'Width'), member('Moved', 'Width'));
   const replayed = fixture();
-  replayed.applyMutations(view.getMutations().filter(m => m.type === 'DELETE_PROPERTY'));
+  const before = snapshot(replayed);
+  expect(() => replayed.applyMutations(view.getMutations().filter(m => m.type === 'DELETE_PROPERTY')))
+    .toThrow(/Incomplete rename history/);
+  expect(snapshot(replayed)).toEqual(before);
+
+  replayed.applyMutations(view.getMutations());
   expect(replayed.propertyPathStatus(2, set('Other'))).toBe('missing-property-set');
   replayed.renameProperty([2], set('Common'), set('Other'));
   expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBe(35);
 });
 
-it('uses the recorded set deletion target even with an unpaired move hint (#13362 O)', () => {
+it('refuses a set deletion carrying an unpaired rename hint without changing the view (#13362 O / review 4906533123)', () => {
   const view = fixture();
   view.renameProperty([2], member('Other', 'Width'), member('Moved', 'Width'));
   const replayed = fixture();
+  const before = snapshot(replayed);
   const deletion = fixture().deletePropertySet(2, 'Common');
-  replayed.applyMutations([{ ...deletion, renamedPath: view.getMutations()[0].renamedPath }]);
+  expect(() => replayed.applyMutations([{ ...deletion, renamedPath: view.getMutations()[0].renamedPath }]))
+    .toThrow(/Incomplete rename history/);
+  expect(snapshot(replayed)).toEqual(before);
   expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBe(0);
-  expect(replayed.propertyPathStatus(2, set('Common'))).toBe('missing-property-set');
+  expect(replayed.propertyPathStatus(2, set('Common'))).toBe('present');
 });
 
 it('captures a vacated destination before masking it for set replacement (#13362 P)', () => {

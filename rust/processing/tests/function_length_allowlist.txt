@@ -27,8 +27,6 @@
    185 rust/geometry/src/mesh_orient.rs orient_mesh_outward_verdict
    181 rust/geometry/src/processors/tessellated/triangulate.rs PolygonalFaceSetProcessor::triangulate_polygon
    182 rust/geometry/src/profiles/simplify.rs simplify_smooth_curve_polyline
-   224 rust/geometry/src/router/voids/aabb_clip.rs Execution::clip_triangle_against_box
-   168 rust/geometry/src/router/voids/aabb_clip.rs Execution::triangle_intersects_box
    161 rust/geometry/src/router/voids/prism_cut/caps.rs build_face_cap
    233 rust/geometry/src/router/voids/prism_cut/cut.rs cut_prism
    185 rust/geometry/src/router/voids/prism_cut/detect.rs detect_prism

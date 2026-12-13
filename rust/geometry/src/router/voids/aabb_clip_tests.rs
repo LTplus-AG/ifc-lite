@@ -77,7 +77,7 @@ fn flush_wall_roundoff_scales_with_position_and_triangle_area_13373() {
 
 #[test]
 fn oblique_separation_keeps_the_original_triangle_intact_13373() {
-    // Both bounding boxes overlap the unit cube. The first triangle is
+    // Both bounding boxes overlap [-1, 1]³. The first triangle is
     // separated only by its plane x+y+z=4. The second needs an edge cross
     // axis (x+y >= 2.5). Passing either to the clipper would subdivide it.
     for corners in [

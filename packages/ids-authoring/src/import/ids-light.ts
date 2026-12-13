@@ -37,7 +37,7 @@ import {
   type IdsLightRequirement,
   type IdsLightRule,
 } from './ids-light-schema.js';
-import { buildImport, eq, exceedsEntries, MAX_IMPORT_BYTES, MAX_IMPORT_ENTRIES, notXmlAt, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
+import { buildImport, eq, exceedsEntries, exceedsUtf8Bytes, MAX_IMPORT_BYTES, MAX_IMPORT_ENTRIES, notXmlAt, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
 
 const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
   boolean: 'xs:boolean',
@@ -219,8 +219,8 @@ const isAllowedValues = (node: unknown): boolean => isPair(node) && isScalar(nod
 
 /** Parse YAML or JSON text (JSON is YAML) and check it against the IDS-Light schema. */
 export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { ok: false; errors: ImportNote[] } {
-  // Text is bounded by its length, which bounds the work; the viewer bounds a file by its size before decoding it.
-  if (text.length > MAX_IMPORT_BYTES) return { ok: false, errors: [TOO_LARGE] };
+  // The advertised limit is UTF-8 bytes; the viewer also bounds a file by its size before decoding it.
+  if (exceedsUtf8Bytes(text, MAX_IMPORT_BYTES)) return { ok: false, errors: [TOO_LARGE] };
   let value: unknown;
   const lines = new LineCounter();
   let shared: ImportNote | undefined;

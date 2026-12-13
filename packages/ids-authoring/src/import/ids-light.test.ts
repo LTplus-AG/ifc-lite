@@ -386,6 +386,12 @@ describe('importIdsLight', () => {
     expect(performance.now() - started).toBeLessThan(1500);
     const big = `ids:\n  ifcVersion: IFC4\n  description: "${'x'.repeat(MAX_IMPORT_BYTES)}"\n  rules:\n    - entity: IfcWall\n`;
     expect(importIdsLight(big)).toEqual({ ok: false, errors: [{ ref: 'input', message: 'larger than 1 MB; an import reads at most that' }] });
+    // The limit is UTF-8 bytes: 600,000 é are 1.2 MB though only 600,000 characters (#13369).
+    const accented = `ids:\n  ifcVersion: IFC4\n  description: "${'é'.repeat(600_000)}"\n  rules:\n    - entity: IfcWall\n`;
+    expect(importIdsLight(accented)).toEqual({ ok: false, errors: [{ ref: 'input', message: 'larger than 1 MB; an import reads at most that' }] });
+    // Just under the limit in bytes still reads; a surrogate pair is 4 bytes.
+    const under = `ids:\n  ifcVersion: IFC4\n  description: "${'😀'.repeat(200_000)}"\n  rules:\n    - entity: IfcWall\n`;
+    expect(importIdsLight(under).ok).toBe(true);
   });
 
   it('bounds rules, facets and values once aliases are expanded, before the plan (#13369)', () => {

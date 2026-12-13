@@ -49,6 +49,24 @@ export interface ImportFacet {
 
 /** Input larger than this is refused before it is read. */
 export const MAX_IMPORT_BYTES = 1 << 20;
+/**
+ * Whether `text` is longer than `max` bytes in UTF-8, without encoding it. A character
+ * is at least one byte, so text of more than `max` characters is decided at once.
+ */
+export function exceedsUtf8Bytes(text: string, max: number): boolean {
+  if (text.length > max) return true;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    // A surrogate pair is one 4-byte character; a lone half counts as the 3 bytes of U+FFFD.
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      bytes += 4;
+      i++;
+    } else bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+    if (bytes > max) return true;
+  }
+  return false;
+}
 export const TOO_LARGE: ImportNote = { ref: 'input', message: `larger than ${MAX_IMPORT_BYTES >> 20} MB; an import reads at most that` };
 /** Applying ops costs more as the document grows; aliases can fan a small file out to many facets. */
 const MAX_IMPORT_FACETS = 2000;

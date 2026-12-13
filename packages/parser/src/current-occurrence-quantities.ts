@@ -48,7 +48,7 @@ export function readCurrentEntityQuantities(
     // members may still stand once the complex children are left out.
     const readOrRefuse = (visit?: ComplexVisitor) => {
         try {
-            return readOccurrenceQuantities(store, ids, view, visit, deleted);
+            return readOccurrenceQuantities(store, ids, view, visit, deleted, () => { refused = true; });
         } catch (error) {
             if (!(error instanceof OccurrenceQuantityReadError || error instanceof MissingQuantityChild)) throw error;
             refused = true;
@@ -102,26 +102,30 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
         return unit;
     };
     let members = 0;
-    const charge = (read: (remaining: number) => number[]) => {
+    const charge = (refs: unknown, read: () => number[], refuseSet?: () => void) => {
+        // Malformed lists still consume the shared budget. Only a bad top-level
+        // list can be isolated to its set without losing other flat quantities.
+        if (Array.isArray(refs)) members += refs.length;
+        if (members > MAX_MEMBERS) throw new OccurrenceQuantityReadError('Native quantity references exceed the read limit');
         try {
-            const ids = read(MAX_MEMBERS - members);
-            members += ids.length;
-            return ids;
+            return read();
         } catch (error) {
             if (!(error instanceof CurrentQuantityRefusal)) throw error;
-            throw new OccurrenceQuantityReadError(error.message);
+            if (!refuseSet) throw new OccurrenceQuantityReadError(error.message);
+            refuseSet();
+            return [];
         }
     };
     return {
         readEntity, resolveUnit,
-        memberRefs: (refs: unknown) => charge(remaining => refIds(refs, remaining, true)),
-        childRefs: (refs: unknown[]) => charge(remaining => nativeChildRefs(store, view, refs, remaining)),
+        memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => refIds(refs, MAX_MEMBERS), refuseSet),
+        childRefs: (refs: unknown[]) => charge(refs, () => nativeChildRefs(store, view, refs, MAX_MEMBERS)),
     };
 }
 
 export function readOccurrenceQuantities(
     store: IfcDataStore, qsetIds: readonly number[], view?: MetadataReadView, onComplex?: ComplexVisitor,
-    deleted?: ReadonlySet<string>,
+    deleted?: ReadonlySet<string>, refuseSet?: () => void,
 ): CollectedQuantitySet[] {
     if (view && qsetIds.length > MAX_SETS) {
         throw new OccurrenceQuantityReadError('Native occurrence quantity sets exceed the read limit');
@@ -139,7 +143,7 @@ export function readOccurrenceQuantities(
         const name = record.attributes[2];
         if (typeof name === 'string' && deleted?.has(name)) continue;
         const attributes = [...record.attributes];
-        if (native) attributes[5] = native.memberRefs(attributes[5]);
+        if (native) attributes[5] = native.memberRefs(attributes[5], refuseSet);
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, native?.readEntity, native?.resolveUnit,
             onComplex && ((_source, publish) => publish(onComplex)), native?.childRefs);
         if (set) result.push(set);

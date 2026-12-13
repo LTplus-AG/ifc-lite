@@ -593,6 +593,19 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
     // #13363 review regressions
     const occurrenceModel = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";
 
+    it('V1 retains valid occurrence sets beside empty or malformed members', async () => {
+        const store = await parse(`${occurrenceModel}
+#70=IFCELEMENTQUANTITY('d',$,'Other',$,$,(#33));
+#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);`);
+        for (const refs of [[], null, ['#33x']]) {
+            const view = new MutablePropertyView(null, 'm');
+            view.setPositionalAttribute(70, 5, refs);
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, complete: !refs?.length });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
     it('CR1 ignores oversized children of a deleted occurrence set', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Deleted',$,$,(#71,#72));

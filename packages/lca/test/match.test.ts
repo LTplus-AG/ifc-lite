@@ -291,7 +291,9 @@ describe('matchMaterials', () => {
       expect(nameNegations(name), name).toEqual(nameNegations('Beton ohne Bewehrung'));
     }
     expect(cleanMaterialName('(1234567 7654321)')).toBe('(1234567 7654321)');
-    expect(nameNegations('Beton (ohne Putz [1234567) Kalksandstein')).toMatchObject({ swallowed: [], unclear: false });
+    expect(nameNegations('Beton (ohne Putz [1234567) Kalksandstein')).toEqual({ excluded: ['putz'], swallowed: [], unclear: false });
+    // A mismatched pair alone stays; the negation then lost its object, so the name is never assigned.
+    expect(nameNegations('Beton ohne [1234567) Bewehrung').unclear).toBe(true);
     // A bracket that encloses more than the id stays (/code-review on bb3346b4ff).
     for (const name of ['Beton (ohne Putz 1234567) Kalksandstein', 'Beton ohne Putz (1234567 Kalksandstein)', 'Beton (ohne Putz (1234567)) Kalksandstein']) {
       expect(nameNegations(name), name).toMatchObject({ swallowed: [], unclear: false });

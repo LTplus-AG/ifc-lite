@@ -219,7 +219,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const deletedSets = deletedQuantitySets(journal, typeId, rows);
     const keys = new Set<string>();
     const groups = onComplex && secondSourceGroups(onComplex, keys);
-    const readSets = (ids: number[], visit = groups?.first) => ids.flatMap(id => {
+    const readSets = (ids: number[], visit = onComplex) => ids.flatMap(id => {
         if (view.isDeleted(id)) return [];
         const record = readEntity(id);
         if (!record) throw new CurrentQuantityRefusal('Native type quantity definition is unreadable');

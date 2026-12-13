@@ -132,7 +132,7 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
             for (const id of hasPropertySets) if (typeof id === 'number') ownSetIds.add(id);
-            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], groups?.first)) {
+            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], onComplex)) {
                 seenQsetKeys.add(setIdentityKey(qset));
                 allQsets.push(qset);
             }

@@ -44,9 +44,11 @@ export interface QuantityJournalView extends MetadataReadView {
 export function applyQuantityEdit(
     original: CollectedQuantity | undefined, q: QuantitySet['quantities'][number],
     journal: QuantityJournalView, entityId: number, setName: string,
-): CollectedQuantity {
-    const removed = original?.explicitUnitUnresolved && journal.getQuantityMutation?.(entityId, setName, q.name)?.unitRemoved;
-    const retained = !removed && q.unit === original?.explicitUnit ? original : undefined;
+): CollectedQuantity | undefined {
+    const removed = q.unit === undefined && (original?.explicitUnitUnresolved || original?.explicitUnit !== undefined)
+        && journal.getQuantityMutation?.(entityId, setName, q.name)?.unitRemoved;
+    if (!removed && q.unit !== original?.explicitUnit) return undefined;
+    const retained = removed ? undefined : original;
     return { ...retained, name: q.name, type: q.type, value: q.value };
 }
 
@@ -350,7 +352,9 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
                     const expected = measure ? measureUnit(measure) : undefined;
                     if (!expected || expected.kind !== 'typed' || expected.unitType !== explicitUnitTypes.get(JSON.stringify([set.globalId, q.name]))) throw new CurrentQuantityRefusal('Current quantity journal unit dimension is incompatible');
                 }
-                return applyQuantityEdit(original, q, journal, typeId, set.name);
+                const edited = applyQuantityEdit(original, q, journal, typeId, set.name);
+                if (!edited) throw new CurrentQuantityRefusal('Current quantity unit removal is unconfirmed');
+                return edited;
             }) };
         });
         const replacements = new Map(updated.filter(set => set.globalId).map(set => [set.globalId, set]));

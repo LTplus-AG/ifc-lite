@@ -659,6 +659,14 @@ ${quantities('#22,#23')}`);
         }
     });
 
+    it('#13363 switches an occurrence from cubic millimetres to project units', async () => {
+        const store = await parse(occurrenceModel.replace('#4,8.', '#6,8000000000.'));
+        const view = viewWithQuantities(store);
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeCloseTo(8);
+        view.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 9, QuantityType.Volume, null);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 9, complete: true });
+    });
+
     it('V1 retains valid occurrence sets beside empty or malformed members', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Other',$,$,(#33));

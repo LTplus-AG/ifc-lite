@@ -96,7 +96,10 @@ export function readCurrentEntityQuantities(
                         : q.value !== original.value;
                     if (!edited) return [original];
                 }
-                if (original.type === q.type && original.explicitUnit === q.unit) return [applyQuantityEdit(original, q, view, entityId, set.name)];
+                if (original.type === q.type) {
+                    const edited = applyQuantityEdit(original, q, view, entityId, set.name);
+                    if (edited) return [edited];
+                }
             } else if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];
             refused = true;
             return [];

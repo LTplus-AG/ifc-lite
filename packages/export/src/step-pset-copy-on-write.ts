@@ -188,11 +188,17 @@ export class SharedSetDetachments {
 export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
+function removedIdsOf(m: { operation: string; removedId?: number; removedIds?: readonly number[] } | undefined): readonly number[] | undefined {
+  if (m?.operation !== 'DELETE') return undefined;
+  return m.removedIds?.length ? m.removedIds : (m.removedId !== undefined ? [m.removedId] : undefined);
+}
+
 /** A tombstone that names a different member's id leaves `id` alive (shared storage key). */
 export function removesOtherMember(
-  mutation: { operation: string; removedId?: number } | undefined, id: number,
+  mutation: { operation: string; removedId?: number; removedIds?: readonly number[] } | undefined, id: number,
 ): boolean {
-  return mutation?.operation === 'DELETE' && mutation.removedId !== undefined && mutation.removedId !== id;
+  const ids = removedIdsOf(mutation);
+  return ids !== undefined && !ids.includes(id);
 }
 
 /** Apply a rename's removal to the extractor's row, even when another
@@ -203,8 +209,10 @@ export function overlayMemberName(
   if (!sourceName) return name;
   const orig = view.getPropertyMutation(entityId, setName, sourceName);
   const curr = view.getPropertyMutation(entityId, setName, name);
-  const origApplies = !!orig?.renameRemoval && (orig.removedId === undefined || orig.removedId === id);
-  const currForeign = !!curr?.renameRemoval && curr.removedId !== id;
+  const origIds = removedIdsOf(orig);
+  const currIds = removedIdsOf(curr);
+  const origApplies = !!orig?.renameRemoval && (origIds === undefined || origIds.includes(id));
+  const currForeign = !!curr?.renameRemoval && !currIds?.includes(id);
   if (origApplies || currForeign) return sourceName;
   return name;
 }

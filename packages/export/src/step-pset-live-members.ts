@@ -250,7 +250,10 @@ export function liveSetMembers(
         }
         for (const propName of names) {
           const mut = view.getPropertyMutation(entityId, setName, propName);
-          if (mut?.operation === 'DELETE' && mut.renameRemoval && mut.removedId !== undefined) removedIds.add(mut.removedId);
+          if (mut?.operation === 'DELETE' && mut.renameRemoval) {
+            if (mut.removedIds?.length) for (const id of mut.removedIds) removedIds.add(id);
+            else if (mut.removedId !== undefined) removedIds.add(mut.removedId);
+          }
         }
       }
       const retainedProperties: Property[] = [];

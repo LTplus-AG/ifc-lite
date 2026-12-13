@@ -8,7 +8,7 @@
 
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
-import { computeSetClaims, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
+import { computeSetClaims, mutatedMembersForInstance, nextRemovedIdentity, survivingBaseMember, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import {
   generateMutationId, propertyKey,
   type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
@@ -117,18 +117,15 @@ export function readPropertyValue(
   propName: string,
 ): PropertyValue | undefined {
   const mutation = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
-  if (mutation) {
-    return mutation.operation === 'DELETE' ? undefined : (mutation.value ?? null);
-  }
+  if (mutation && mutation.operation !== 'DELETE') return mutation.value ?? null;
 
-  const newPset = ctx.newPsets.get(entityId)?.get(psetName);
-  if (newPset) {
-    const prop = newPset.properties.find(p => p.name === propName);
+  if (!mutation) {
+    const prop = ctx.newPsets.get(entityId)?.get(psetName)?.properties.find(p => p.name === propName);
     if (prop) return prop.value ?? null;
   }
 
   if (ctx.deletedPsets.has(`${entityId}:${psetName}`)) return undefined;
-  const prop = editableMember(ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName);
+  const prop = survivingBaseMember(ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName, mutation);
   return prop ? (prop.value ?? null) : undefined;
 }
 
@@ -254,12 +251,13 @@ export function removePropertyOverlay(
     ? undefined
     : editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
 
-  const baseMember: (Property & { expressId?: number }) | undefined = editableMember(
-    ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined), propName,
+  const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
+  const baseMember = survivingBaseMember(
+    ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined), propName, prior,
   );
   const removal = renameRemoval && { renameRemoval };
   if (baseMember || renameRemoval === 'vacated') {
-    const identity = renameRemoval && baseMember?.expressId !== undefined && { removedId: baseMember.expressId };
+    const identity = renameRemoval ? nextRemovedIdentity(prior, baseMember?.expressId) : undefined;
     ctx.setPropertyMutation(entityId, key, { operation: 'DELETE', ...removal, ...identity }, [psetName, propName]);
   } else {
     ctx.deletePropertyMutation(entityId, key);

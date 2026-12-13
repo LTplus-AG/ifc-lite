@@ -1016,3 +1016,46 @@ it('guards OrderedOverlayMap.place and delete against absent keys (#13362 review
   expect(map2.delete('absent')).toBe(false);
   expect(Array.from(map2.keys())).toEqual(['1:A:Two', '1:A:Three', '1:A:One']);
 });
+
+it.each(['original-first', 'survivor-first'] as const)(
+  'reads, deletes, and renames a natively renamed member sharing a key with another member tombstone (%s, #13362 code review round 9 finding 1)',
+  order => {
+    const setupSharedKey = () => {
+      let member11Name = 'Z';
+      const view = new MutablePropertyView(null, 'model');
+      view.setOnDemandExtractor(() => {
+        const first = { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String };
+        const second = { expressId: 11, name: member11Name, value: 'from11', type: PropertyValueType.String };
+        return [{ name: 'P', properties: order === 'original-first' ? [first, second] : [second, first] }];
+      });
+      view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+      expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+      expect(view.deleteProperty(1, 'P', 'X')).toBeNull();
+      member11Name = 'X';
+      return view;
+    };
+
+    const forDelete = setupSharedKey();
+    expect(forDelete.getForEntity(1).find(s => s.name === 'P')?.properties).toMatchObject([{ name: 'X', value: 'from11' }]);
+    expect(forDelete.getPropertyValue(1, 'P', 'X')).toBe('from11');
+    const deleted = forDelete.deleteProperty(1, 'P', 'X');
+    expect(deleted).toMatchObject({ type: 'DELETE_PROPERTY', oldValue: 'from11' });
+    expect(forDelete.getForEntity(1).find(s => s.name === 'P')).toBeUndefined();
+    expect(forDelete.getPropertyValue(1, 'P', 'X')).toBeNull();
+    expect(forDelete.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+    undo(forDelete);
+    expect(forDelete.getPropertyValue(1, 'P', 'X')).toBe('from11');
+    expect(forDelete.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+
+    const forRename = setupSharedKey();
+    forRename.renameProperty([1], member('P', 'X'), member('P', 'Y'));
+    expect(forRename.getForEntity(1).find(s => s.name === 'P')?.properties).toMatchObject([{ name: 'Y', value: 'from11' }]);
+    expect(forRename.getForEntity(1).find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'X', value: 'from10' }]);
+    expect(forRename.getPropertyValue(1, 'P', 'X')).toBeNull();
+    expect(forRename.getPropertyValue(1, 'P', 'Y')).toBe('from11');
+    expect(forRename.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+    const provenance = forRename.getPropertyMutation(1, 'P', 'Y')?.renamedFrom;
+    expect(provenance?.sourceId).toBe(11);
+    expect(provenance?.edited).toBeUndefined();
+  },
+);

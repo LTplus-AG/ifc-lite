@@ -535,3 +535,23 @@ it('does not delete A:B.C or flatten its list when deleteProperty targets A.B:C 
   expect.soft(removalOut).toContain("IFCPROPERTYSINGLEVALUE('B:C','Nominal',IFCLENGTHMEASURE(35.),#3)");
   expect.soft(removalOut).not.toContain("'A:B'");
 });
+
+it('exports moved and subsequently renamed members cleanly when a native rename reuses a tombstone key (#13362 code review round 9 finding 1)', async () => {
+  const { store, view, write } = await setup();
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  expect(view.getPropertyValue(1, 'A', 'Width')).toBe('NEW');
+  view.renameProperty([1], path('A', 'Width'), path('A', 'Label'));
+  view.setAttribute(4, 'Name', 'Ghost');
+  view.setAttribute(6, 'Name', 'Phase');
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYENUMERATEDVALUE('Label',$,(IFCLABEL('NEW')),#5)");
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain("'Ghost'");
+  expect.soft(out).not.toContain("'Phase'");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.find(s => s.name === 'A')?.properties).toMatchObject([{ name: 'Label', value: 'NEW', structure: 'enumerated' }]);
+  expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});

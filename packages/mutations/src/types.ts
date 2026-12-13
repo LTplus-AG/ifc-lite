@@ -148,6 +148,8 @@ export interface PropertyMutation {
   renameRemoval?: 'member' | 'vacated';
   /** Native member hidden by this removal, independent of subsequent Name edits. */
   removedId?: number;
+  /** Native member ids hidden when multiple distinct members are rename-removed at one key. */
+  removedIds?: number[];
   /** Original path and effective row. Edited values reuse source metadata, never the old value. */
   renamedFrom?: { psetName: string; sourceId?: number; property: Property; edited?: boolean; unitChanged?: boolean };
   /** Operation type */

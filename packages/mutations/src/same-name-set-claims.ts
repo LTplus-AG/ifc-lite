@@ -24,6 +24,10 @@
  * qset paths themselves drifted before this file existed.
  */
 
+import type { Property, PropertySet } from '@ifc-lite/data';
+import { editableMember } from './base-property-sets.js';
+import type { PropertyMutation } from './types.js';
+
 export interface SetClaims<S> {
   /** Exact set name, then member name, to the first owning instance. */
   readonly claimingInstanceForMember: Map<string, Map<string, S>>;
@@ -67,6 +71,52 @@ export function targetedMutation<Mut>(
   return target && target[0] !== setName ? undefined : mutations.get(key);
 }
 
+type DeleteIdentity = { operation: 'SET' | 'DELETE'; removedId?: number; removedIds?: readonly number[] };
+
+/** Native member ids explicitly hidden by a rename DELETE row, or undefined when all members at the key are hidden. */
+export function removedMemberIds(mutation: DeleteIdentity | undefined): readonly number[] | undefined {
+  if (mutation?.operation !== 'DELETE') return undefined;
+  if (mutation.removedIds?.length) return mutation.removedIds;
+  return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
+}
+
+/** True when a DELETE row names specific other member id(s) and therefore leaves `expressId` alive. */
+export function deletePassesThroughMember(mutation: DeleteIdentity | undefined, expressId: number | undefined): boolean {
+  if (expressId === undefined) return false;
+  const ids = removedMemberIds(mutation);
+  return ids !== undefined && !ids.includes(expressId);
+}
+
+/** Base member claimed for `propName` that survives a foreign `removedId` tombstone, or undefined if hidden/absent. */
+export function survivingBaseMember(
+  sets: readonly PropertySet[],
+  propName: string,
+  mutation: DeleteIdentity | undefined,
+): (Property & { expressId?: number }) | undefined {
+  if (mutation?.operation !== 'DELETE') return editableMember(sets, propName);
+  if (!removedMemberIds(mutation)) return undefined;
+  for (const set of sets) {
+    if (set.predefined) continue;
+    const match = set.properties.find(
+      p => p.name === propName && deletePassesThroughMember(mutation, (p as Property & { expressId?: number }).expressId),
+    );
+    if (match) return match as Property & { expressId?: number };
+  }
+  return undefined;
+}
+
+/** Record removed native member id(s) on a rename DELETE, preserving prior distinct ids at the same key. */
+export function nextRemovedIdentity(
+  prior: DeleteIdentity | undefined,
+  expressId: number | undefined,
+): Pick<PropertyMutation, 'removedId' | 'removedIds'> | undefined {
+  if (expressId === undefined) return undefined;
+  const existing = removedMemberIds(prior);
+  if (!existing) return { removedId: expressId };
+  const ids = existing.includes(expressId) ? existing : [...existing, expressId];
+  return ids.length === 1 ? { removedId: ids[0] } : { removedIds: [...ids] };
+}
+
 /**
  * The mutated member list for ONE base set instance: its own members with
  * SET/DELETE applied only where this instance is the claiming one for that
@@ -82,7 +132,7 @@ export function targetedMutation<Mut>(
 export function mutatedMembersForInstance<
   S extends { name: string },
   M extends { name: string; expressId?: number },
-  Mut extends { operation: 'SET' | 'DELETE'; removedId?: number },
+  Mut extends { operation: 'SET' | 'DELETE'; removedId?: number; removedIds?: readonly number[] },
   Out extends { name: string },
 >(
   entityId: number,
@@ -113,7 +163,7 @@ export function mutatedMembersForInstance<
     const mutation = forSet(key);
     if (mutation) {
       if (mutation.operation === 'DELETE') {
-        if (mutation.removedId !== undefined && member.expressId !== undefined && mutation.removedId !== member.expressId) {
+        if (deletePassesThroughMember(mutation, member.expressId)) {
           mutatedMembers.push(passthrough(member));
         }
         continue;

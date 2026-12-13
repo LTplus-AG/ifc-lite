@@ -103,12 +103,16 @@ export function renamePropertyOverlay(
   const origin = (property: Property): PropertyMutation['renamedFrom'] => {
     const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, source.name, property.name);
     if (prior?.renamedFrom) return prior.renamedFrom;
-    const member = baseMembers.get(property.name);
+    const propId = (property as Property & { expressId?: number }).expressId;
+    const member = ((propId !== undefined
+      ? baseSet?.properties.find(p => (p as Property & { expressId?: number }).expressId === propId)
+      : undefined) ?? baseMembers.get(property.name)) as (Property & { expressId?: number }) | undefined;
     if (!member) return undefined;
+    const edited = prior?.operation === 'SET';
     return {
       psetName: source.name, property,
       ...(member.expressId !== undefined && { sourceId: member.expressId }),
-      ...(prior && { edited: true, unitChanged: prior.unit !== undefined }),
+      ...(edited && { edited: true, unitChanged: prior.unit !== undefined }),
     };
   };
   if (from.propName === undefined || to.propName === undefined) {

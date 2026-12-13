@@ -38,6 +38,17 @@ describe.each(HEADS)('record head %s (#13370)', (head) => {
     expect(styles.apply(`${head}IFCSTYLEDITEM(#9,(#2),$);`)).toBe(`${head}IFCSTYLEDITEM(#9,(#3,#4),$);`);
   });
 
+  it('keeps the trivia before the ; of a flattened record', () => {
+    const styles = StyleFlatten.fromRecords(['#2=IFCPRESENTATIONSTYLEASSIGNMENT((#3,#4));']);
+    expect(styles.apply(`${head}IFCSTYLEDITEM(#9,(#2),$) /* end */;`)).toBe(`${head}IFCSTYLEDITEM(#9,(#3,#4),$) /* end */;`);
+  });
+
+  it('names internal property sets from the first argument alone, whatever the later slots hold', async () => {
+    const store = await parse(`${head}IFCWALL('0XciGbSFPUkgAKmWK4M6tc',$,$,$,$,$,$,$,1.E);`);
+    const ctx = { dataStore: store, mutationView: null, isReadableSourceRef: () => true } as unknown as PropertySetContext;
+    expect(internalPropertySetIds(ctx, 7, 'IfcLite_StoreyAttachment')).not.toBeNull();
+  });
+
   it('reads a structural member axis through a commented head', () => {
     const axes = new StructuralAxes();
     axes.note('#80=IFCDIRECTION((0.,1.,0.));');

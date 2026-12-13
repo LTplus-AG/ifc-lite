@@ -1,0 +1,11 @@
+--- a/packages/collab/src/doc/entity-structured.ts
++++ b/packages/collab/src/doc/entity-structured.ts
+@@ -90,7 +90,7 @@
+   role: string,
+ ): void {
+   doc.transact(() => {
+-    void fromParentPath;
++    removeChild(doc, fromParentPath, role);
+     setChild(doc, toParentPath, role, childPath);
+   });
+ }

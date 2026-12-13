@@ -8,7 +8,7 @@
  * category hints. Ported from the llm-lca-material-match preprocessing.
  */
 
-import { cleaning, COUNTS, fold, KEYWORDS, scope, trimEndWhile } from './clean.js';
+import { cleaning, COUNTS, fold, ITEM_WORDS, KEYWORDS, scope, trimEndWhile } from './clean.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
@@ -46,7 +46,7 @@ const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])$
  * (`und ohne`, French `ni`) starts a sure item, a plain conjunction an
  * unclear one.
  */
-const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${KEYWORDS}|sans|ni|nor|noch|und|oder|and|or|et|ou)(?![a-z])`);
+const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${ITEM_WORDS})(?![a-z])`);
 const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|nor|noch)$`);
 const sureBreak = (sep: string, opener: string) => (sep === 'ni' ? opener === 'sans' : SURE_BREAK.test(sep));
 
@@ -130,9 +130,7 @@ function read(text: string): Reading {
       if (rest.length > 0 || shortFirst || !sureBreak(parts[i], opener)) unclear = true;
       if (sansless) continue;
       for (const t of [head, ...(SPELLED_OUT[head] ?? [])]) excluded.add(t);
-      // Synonyms of the negated word, not of words it swallowed.
-      const ofRest = new Set(synonymTokensFor(rest.join(' ')));
-      synonyms.push(...synonymTokensFor(parts[i + 1]).filter((t) => !ofRest.has(t)));
+      synonyms.push(...headSynonyms(parts[i + 1], head));
     }
   }
   return { excluded: [...excluded], swallowed, unclear, open, dangling, synonyms };
@@ -167,9 +165,11 @@ export function nameNegations(name: string): Negated {
   const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   const synonyms = readings.flatMap((r) => r.synonyms);
-  // Parts joined by a dangling keyword affirm only as one text (`Holz ohne: Steel` affirms no steel).
-  const joined: string[] = [];
+  // Parts joined by a dangling keyword affirm only as one text (`Holz ohne: Steel` affirms no steel),
+  // and a carried part affirms nothing even when it carries on (`A ohne:B ohne:C` affirms no B).
+  const joined: { from: number; text: string }[] = [];
   const inJoin = new Set<number>();
+  const carried = new Set<number>();
   let unclear = clean.unclear || readings.some((r) => r.unclear);
   // Backwards, so `next` is the first part after j that counts (a stripped `#1234567` leaves `#`).
   for (let j = parts.length - 1, next = parts.length; j >= 0; j--) {
@@ -184,8 +184,9 @@ export function nameNegations(name: string): Negated {
         const c = read(both);
         for (const t of c.excluded) excluded.add(t);
         synonyms.push(...c.synonyms);
-        joined.push(both);
+        joined.push({ from: j, text: both });
         inJoin.add(j).add(next);
+        carried.add(next);
         // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
         unclear ||= c.unclear || (c.dangling && !readings[next].dangling);
       }
@@ -193,7 +194,7 @@ export function nameNegations(name: string): Negated {
     if (COUNTS.test(parts[j])) next = j;
   }
   // What any part affirms spares a negated synonym in every part (`Wall:Dichtungsbahn:ohne EPDM`).
-  const affirmed = () => affirmedBy([...parts.filter((_, i) => !inJoin.has(i)), ...joined]);
+  const affirmed = () => affirmedBy([...parts.filter((_, i) => !inJoin.has(i)), ...joined.filter((x) => !carried.has(x.from)).map((x) => x.text)]);
   return { excluded: withSynonyms(excluded, synonyms, affirmed), swallowed: clean.swallowed, unclear };
 }
 
@@ -218,6 +219,7 @@ const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   concrete: ['Beton', 'Hochbaubeton'],
   'cast in situ': ['Ortbeton', 'Hochbaubeton'],
   steel: ['Stahl', 'Stahlprofil'],
+  rebar: ['Armierungsstahl'],
   insulation: ['Daemmung', 'Waermedaemmung'],
   'rigid insulation': ['Polystyrol extrudiert', 'XPS', 'EPS'],
   'semi-rigid insulation': ['Glaswolle', 'Steinwolle'],
@@ -282,6 +284,24 @@ const WHOLE_WORD_MAX = 4;
 const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .sort(([a], [b]) => b.length - a.length)
   .map(([key, terms]) => [key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms.flatMap(tokens)] as const);
+
+/**
+ * Synonym tokens of the longest key that starts in the negated head word
+ * (`cast in situ`, or `stahlbeton` inside a compound), so a word the
+ * negation only swallowed adds none (`ohne Putz / cast in situ`).
+ */
+function headSynonyms(item: string, head: string): string[] {
+  const text = ` ${spaced(affirmed(item))} `;
+  const at = text.search(new RegExp(String.raw`(?<![a-z])${head}`));
+  if (at < 0) return [];
+  const from = text.slice(at - 1);
+  const headEnd = from.indexOf(' ', 1);
+  for (const [needle, terms] of SYNONYM_KEYS) {
+    const k = from.indexOf(needle);
+    if (k !== -1 && k < headEnd) return terms;
+  }
+  return [];
+}
 
 /** Tokens of the German KBOB terms implied by a cleaned name (folded here). */
 export function synonymTokensFor(name: string): string[] {

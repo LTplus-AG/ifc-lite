@@ -307,6 +307,27 @@ describe('matchMaterials', () => {
     expect((await matched('Beton ohne Stahl')).listed).not.toContain('01.050');
   });
 
+  it('reads a negated synonym from its head and carries over conjunctions (Neon r4 on #13361)', async () => {
+    // Synonyms start at the negated head: the swallowed `cast in situ` adds none, `timber` keeps `holz` next to `wood`.
+    expect(nameNegations('Beton ohne Putz / cast in situ').excluded).toEqual(['putz']);
+    expect(nameNegations('Beton ohne Timber / Wood').excluded).toEqual(expect.arrayContaining(['timber', 'holz']));
+    expect(nameNegations('Beton ohne cast in situ').excluded).toEqual(expect.arrayContaining(['ortbeton']));
+    // A part ending on a conjunction inside a negation carries it into the next part, so that part is never kept.
+    for (const name of ['Wall:Polystyrol sans XPS ni:Glaswolle', 'Wall:Polystyrol ohne XPS noch:Glaswolle', 'Wall:Polystyrol ohne XPS und:Glaswolle']) {
+      expect(cleanMaterialName(name), name).not.toBe('Glaswolle');
+      expect((await matched(name)).listed, name).not.toContain('10.001');
+    }
+    // A carried part affirms nothing, even when it carries on itself.
+    expect(nameNegations('Kalksandstein ohne:Brick ohne:Beton').excluded).toEqual(expect.arrayContaining(['brick', 'backstein']));
+    expect((await matched('Kalksandstein ohne:Brick ohne:Beton')).listed).not.toContain('02.001');
+    // `rebar` names reinforcement, so a model matcher cannot return it for `without rebar`.
+    expect(negated('Concrete without rebar').excluded).toContain('armierungsstahl');
+    // A line break inside a `:` part still negates, and every case of kein counts.
+    expect(cleanMaterialName('Wall:Polystyrol:ohne\nGlaswolle')).toBe('Wall:Polystyrol:ohne Glaswolle');
+    expect(negated('Beton mit keinem Stahl').excluded).toContain('stahl');
+    expect(negated('Beton keines Stahls').excluded).toContain('stahls');
+  });
+
   it('drops what a negation excludes and leaves an unclear one unresolved (Astra round 2 on #13361)', async () => {
     const EPS = '10.005';
     // An excluded descriptor removes every entry it names, synonyms and abbreviations included.

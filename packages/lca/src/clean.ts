@@ -31,15 +31,22 @@ const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${fr
 export const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 /** A keyword negation and its scope, as the negation reader reads it (the `ni … ni` form aside): no stem there names the part's material. */
 const NEGATED = new RegExp(String.raw`(?<![a-z])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|sans(?![a-z])${scope(true)})`, 'gs');
-/** A part ending on its keyword negates the next part that has a word (`Mauerwerk ohne: Beton`). */
-const DANGLING = new RegExp(String.raw`(?<![a-z])(?:${KEYWORDS}|sans)[^a-z0-9]*$`);
+/** Words that open the next item of a negation, shared with the negation reader. */
+export const ITEM_WORDS = `${KEYWORDS}|sans|ni|nor|noch|und|oder|and|or|et|ou`;
+/** A negation ending on its keyword or a conjunction negates the next part that has a word (`Mauerwerk ohne: Beton`, `sans XPS ni:Glaswolle`). */
+const DANGLING = new RegExp(String.raw`(?<![a-z])(?:${ITEM_WORDS})[^a-z0-9]*$`);
+const dangles = (part: string) => {
+  let end = -1;
+  for (const m of part.matchAll(NEGATED)) end = m.index + m[0].length;
+  return end === part.length && DANGLING.test(part);
+};
 
 /** Which `:` parts (folded) a dangling keyword in the part before negates; mark-only parts in between are skipped. */
 function carriedParts(folded: readonly string[]): boolean[] {
-  let dangles = false;
+  let carries = false;
   return folded.map((p) => {
-    const negated = dangles;
-    if (COUNTS.test(p)) dangles = DANGLING.test(p);
+    const negated = carries;
+    if (COUNTS.test(p)) carries = dangles(p);
     return negated;
   });
 }

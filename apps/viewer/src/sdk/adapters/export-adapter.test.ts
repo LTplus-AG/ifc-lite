@@ -1249,7 +1249,7 @@ test('followsArgDelimiter skips STEP comments before a literal during resync (#1
       for (const schedule of [makeGeneratedSchedule(), null] as const) {
         assert.throws(
           () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
-          /Cannot rewrite schedule safely.*#5.*ambiguous.*unescaped apostrophe/i,
+          /Cannot rewrite the schedule: record #5 \(IFCTASK\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
           `${label} refuses unsplit #5 when scheduleIsEdited=true (schedule=${schedule === null ? 'null' : 'generated'})`,
         );
       }
@@ -1307,7 +1307,7 @@ test('followsArgDelimiter skips nested-opener comments after unclean literals co
       for (const schedule of [makeGeneratedSchedule(), null] as const) {
         assert.throws(
           () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
-          /Cannot rewrite schedule safely.*#5.*ambiguous.*unescaped apostrophe/i,
+          /Cannot rewrite the schedule: record #5 \(IFCTASK\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
           `${label} refuses unsplit #5 when scheduleIsEdited=true (schedule=${schedule === null ? 'null' : 'generated'})`,
         );
       }
@@ -1326,7 +1326,7 @@ test('resynced unframed schedule tasks and relations strip on clean splits and r
 
   assert.throws(
     () => injectScheduleIntoStep(unsplitMultiSource, null, STUB_STORE, { scheduleIsEdited: true }),
-    /Cannot rewrite schedule safely.*#5.*ambiguous.*unescaped apostrophe/i,
+    /Cannot rewrite the schedule: record #5 \(IFCTASK\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
     'cleared export refuses unsplit unframed task #5',
   );
 
@@ -1380,7 +1380,7 @@ test('resynced unframed schedule tasks and relations strip on clean splits and r
   ] as const) {
     assert.throws(
       () => injectScheduleIntoStep(unsplitSingleSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      /Cannot rewrite schedule safely.*#5.*ambiguous.*unescaped apostrophe/i,
+      /Cannot rewrite the schedule: record #5 \(IFCTASK\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
       `${label} refuses unsplit unframed #5 instead of duplicating or leaving stale task`,
     );
   }
@@ -1392,7 +1392,7 @@ test('resynced unframed schedule tasks and relations strip on clean splits and r
   for (const schedule of [null, makeGeneratedSchedule()] as const) {
     assert.throws(
       () => injectScheduleIntoStep(unsplitRelSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      /Cannot rewrite schedule safely.*#6.*ambiguous.*unescaped apostrophe/i,
+      /Cannot rewrite the schedule: record #6 \(IFCRELASSIGNSTOPROCESS\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
       `refuses unsplit resynced relation #6 on edited/cleared export (schedule=${schedule === null ? 'null' : 'generated'})`,
     );
   }
@@ -1600,7 +1600,7 @@ test('stripScheduleEntities refuses unsplit resynced schedule spans while keepin
   for (const schedule of [null, makeGeneratedSchedule()] as const) {
     assert.throws(
       () => injectScheduleIntoStep(nonAsciiWallSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      /Cannot rewrite schedule safely.*#5.*ambiguous.*unescaped apostrophe/i,
+      /Cannot rewrite the schedule: record #5 \(IFCTASK\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
       `unsplit span with non-ASCII trailing wall refuses rewrite on #5 (schedule=${schedule === null ? 'null' : 'generated'})`,
     );
   }
@@ -1611,7 +1611,7 @@ test('stripScheduleEntities refuses unsplit resynced schedule spans while keepin
   for (const schedule of [null, makeGeneratedSchedule()] as const) {
     assert.throws(
       () => injectScheduleIntoStep(unsplitNonAsciiRelSrc, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      /Cannot rewrite schedule safely.*#6.*ambiguous.*unescaped apostrophe/i,
+      /Cannot rewrite the schedule: record #6 \(IFCRELASSIGNSTOPROCESS\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
       `non-ASCII trailing wall referencing #5: refuses unsplit relation #6 (schedule=${schedule === null ? 'null' : 'generated'})`,
     );
   }
@@ -1669,7 +1669,7 @@ test('stripScheduleEntities frames clean-split prefixes so pruned relations prun
   for (const schedule of [null, makeGeneratedSchedule()] as const) {
     assert.throws(
       () => injectScheduleIntoStep(unsplitAssignsSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      /Cannot rewrite schedule safely.*#30.*ambiguous.*unescaped apostrophe/i,
+      /Cannot rewrite the schedule: record #30 \(IFCRELASSIGNSTOPRODUCT\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
       `unsplit IfcRelAssignsToProduct refuses rewrite (schedule=${schedule === null ? 'null' : 'generated'})`,
     );
   }
@@ -1750,15 +1750,16 @@ test('stripScheduleEntities refuses unsplit resynced schedule relations and leav
   ] as const;
 
   for (const [label, idKey, line] of relationCases) {
+    const typeUpper = label.startsWith('unsafe-integer ') ? label.slice('unsafe-integer '.length) : label;
     const source = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${line}\n#12=IFCWALL`);
     for (const schedule of [null, makeGeneratedSchedule()] as const) {
       assert.throws(
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
         (err: unknown) => {
           assert.ok(err instanceof Error);
-          assert.match(err.message, /Cannot rewrite schedule safely/);
-          assert.ok(err.message.includes(`#${idKey}`), `error names #${idKey}: ${err.message}`);
-          assert.match(err.message, /unescaped apostrophe/i);
+          assert.match(err.message, /Cannot rewrite the schedule: record #/);
+          assert.ok(err.message.includes(`#${idKey} (${typeUpper})`), `error names #${idKey} (${typeUpper}): ${err.message}`);
+          assert.match(err.message, /unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./);
           assert.ok(!err.message.includes('#1e+20'), 'never formats unsafe-integer id in scientific notation');
           return true;
         },
@@ -1805,7 +1806,7 @@ test('stripScheduleEntities refuses unsplit resynced schedule relations and leav
         STUB_STORE,
         { scheduleData: makeGeneratedSchedule(), scheduleIsEdited: true, scheduleSourceModelId: 'model-1', loadedModelCount: 1 },
       ),
-      /Cannot rewrite schedule safely.*#31.*unescaped apostrophe/i,
+      /Cannot rewrite the schedule: record #31 \(IFCRELASSIGNSTOPROCESS\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
       `spliceScheduleIntoExport propagates refusal for ${typeof content === 'string' ? 'string' : 'Uint8Array'}`,
     );
   }
@@ -1842,9 +1843,9 @@ test('stripScheduleEntities refuses unsplit resynced always-schedule heads on ed
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
         (err: unknown) => {
           assert.ok(err instanceof Error);
-          assert.match(err.message, /Cannot rewrite schedule safely/);
-          assert.ok(err.message.includes(`#${idKey}`), `error names #${idKey}: ${err.message}`);
-          assert.match(err.message, /unescaped apostrophe/i);
+          assert.match(err.message, /Cannot rewrite the schedule: record #/);
+          assert.ok(err.message.includes(`#${idKey} (${label})`), `error names #${idKey} (${label}): ${err.message}`);
+          assert.match(err.message, /unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./);
           return true;
         },
         `${label} refuses when scheduleIsEdited=true (schedule=${schedule === null ? 'null' : 'generated'})`,
@@ -1966,7 +1967,7 @@ test('stripScheduleEntities keeps unsplit non-schedule relations untouched and r
   const caseBSource = SAMPLE_STEP.replace('#12=IFCWALL', `${forwardRefRel}\n${framedTask}\n#12=IFCWALL`);
   assert.throws(
     () => injectScheduleIntoStep(caseBSource, makeParsedTask5Schedule(), STUB_STORE, { scheduleIsEdited: true }),
-    /Cannot rewrite schedule safely.*#31.*unescaped apostrophe/i,
+    /Cannot rewrite the schedule: record #31 \(IFCRELASSIGNSTOPROCESS\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
     'forward-referencing unsplit relation #31 before #5 still refuses',
   );
 
@@ -1975,7 +1976,7 @@ test('stripScheduleEntities keeps unsplit non-schedule relations untouched and r
   const caseCSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${parityTrapRel}\n#12=IFCWALL`);
   assert.throws(
     () => injectScheduleIntoStep(caseCSource, null, STUB_STORE, { scheduleIsEdited: true }),
-    /Cannot rewrite schedule safely.*#30.*unescaped apostrophe/i,
+    /Cannot rewrite the schedule: record #30 \(IFCRELSEQUENCE\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
     'unsplit relation #30 referencing #5 before trailing literal still refuses despite apostrophe parity',
   );
 
@@ -1986,7 +1987,7 @@ test('stripScheduleEntities keeps unsplit non-schedule relations untouched and r
     () => injectScheduleIntoStep(caseDSource, null, STUB_STORE, { scheduleIsEdited: true }),
     (err: unknown) => {
       assert.ok(err instanceof Error);
-      assert.match(err.message, /#5/);
+      assert.match(err.message, /Cannot rewrite the schedule: record #5 \(IFCTASK\) has an unescaped apostrophe in a string, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./);
       assert.ok(!err.message.includes('#40'), `should refuse #5, not non-schedule #40: ${err.message}`);
       return true;
     },

@@ -124,7 +124,7 @@ export function stripScheduleEntities(stepContent: string): string {
       referencesAnyId(stepContent.slice(stmt.start, stmt.end), scheduleIds)
     ) {
       throw new Error(
-        `Cannot rewrite schedule safely because record #${stmt.idKey} has ambiguous text (an unescaped apostrophe hides a record boundary).`,
+        `Cannot rewrite the schedule: record #${stmt.idKey} (${stmt.typeUpper}) has an unescaped apostrophe in a string, so its extent is ambiguous. Fix the source file or discard schedule edits to export.`,
       );
     }
   }

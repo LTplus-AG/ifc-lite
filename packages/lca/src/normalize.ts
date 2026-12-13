@@ -21,7 +21,6 @@ export function fold(text: string): string {
 }
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
-const LETTER = /\p{L}/u;
 /**
  * A part with a word or a `;` counts when a negation runs across `:`. Bare
  * brackets do not: they are what a stripped id leaves (`(1234567)`).
@@ -121,7 +120,7 @@ function read(text: string): Reading {
         // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name
         // lacks something, except the end of a range (`ohne Bewehrung 10 und 20`).
         const item = parts[i + 1];
-        const rangeEnd = !LETTER.test(item) && i > 1 && !sureBreak(parts[i], opener) && /\d\s*$/.test(parts[i - 1]);
+        const rangeEnd = RANGE_END.test(item) && i > 1 && !sureBreak(parts[i], opener) && /\d\s*$/.test(parts[i - 1]);
         if (WORD_CHAR.test(item) && !rangeEnd) unclear = true;
         continue;
       }
@@ -136,6 +135,9 @@ function read(text: string): Reading {
   }
   return { excluded: [...excluded], swallowed, unclear, open, dangling };
 }
+
+/** The second number of a range, with an optional length unit: `20`, `20 mm`. */
+const RANGE_END = /^\s*\d+(?:[.,]\d+)?\s*(?:mm|cm|dm|m)?\s*$/;
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
 export function negated(name: string): Negated {
@@ -166,7 +168,7 @@ export function nameNegations(name: string): Negated {
   const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   let unclear = clean.unclear || readings.some((r) => r.unclear);
-  // Backwards, so `next` is the first part after j that counts (stripped ids can leave `#` or `-`).
+  // Backwards, so `next` is the first part after j that counts (stripped ids can leave `#`, `-` or bare brackets).
   for (let j = parts.length - 1, next = parts.length; j >= 0; j--) {
     const r = readings[j];
     if (r.dangling && next === parts.length) unclear = true;
@@ -175,9 +177,10 @@ export function nameNegations(name: string): Negated {
       else if (r.dangling) {
         // Read the two parts as one, so `ohne Putz und:Farbe` splits as in one
         // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
-        const c = negated(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
+        const c = read(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
         for (const t of c.excluded) excluded.add(t);
-        unclear ||= c.unclear;
+        // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
+        unclear ||= c.unclear || (c.dangling && !readings[next].dangling);
       }
     }
     if (COUNTS.test(parts[j])) next = j;
@@ -217,6 +220,26 @@ export function numbers(text: string): NameNumber[] {
   });
 }
 
+/**
+ * Without element ids (6+ digits) and RGB triples, and the brackets around
+ * them, so the name reads as if they were never there: `Beton ohne (1234567)
+ * Bewehrung` reads `Beton ohne Bewehrung`. Scans instead of `[(]*\d{6,}`,
+ * which is quadratic on a long run of brackets.
+ */
+function dropIds(text: string): string {
+  const pieces = text.replace(/\b\d{6,}\b|\b\d{1,3}-\d{1,3}-\d{1,3}\b/g, '\0').split('\0');
+  const opening = (ch: string) => ch === '(' || ch === '[' || /\s/.test(ch);
+  const closing = (ch: string) => ch === ')' || ch === ']' || /\s/.test(ch);
+  return pieces
+    .map((p, i) => {
+      let start = 0;
+      if (i > 0) while (start < p.length && closing(p[start])) start++;
+      const rest = p.slice(start);
+      return i < pieces.length - 1 ? trimEndWhile(rest, opening) : rest;
+    })
+    .join(' ');
+}
+
 /** `text` without a trailing run of `ch`. A scan: `/_+$/` is quadratic on a long inner run. */
 export function trimEnd(text: string, ch: string): string {
   return trimEndWhile(text, (c) => c === ch);
@@ -244,8 +267,7 @@ function cleaning(name: string): { text: string; parts: string[]; kept: number }
   q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');
   // Underscores first: `\b` does not separate `_` from a digit.
   q = q.replace(/_/g, ' ');
-  q = q.replace(/\b\d{6,}\b/g, '');
-  q = q.replace(/\b\d{1,3}-\d{1,3}-\d{1,3}\b/g, '');
+  q = dropIds(q);
   const parts = q.split(':');
   const kept = parts.length > 1 ? parts.findIndex((p) => {
     const folded = fold(p);

@@ -98,7 +98,7 @@ describe('lexicalMatch', () => {
 
   it('cleans and matches a long authored name in linear time (Astra round 2 on #13361)', () => {
     const n = 40_000;
-    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`, 'nix '.repeat(n / 4), 'ohne:'.repeat(n / 5), `Beton:${'ohne:'.repeat(n / 10)}${'Putz '.repeat(n / 10)}`]) {
+    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`, 'nix '.repeat(n / 4), 'ohne:'.repeat(n / 5), `${'('.repeat(n)}1234567${')'.repeat(n)}`, `Beton:${'ohne:'.repeat(n / 10)}${'Putz '.repeat(n / 10)}`]) {
       const started = performance.now();
       lexicalMatch({ name }, ds);
       expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
@@ -279,8 +279,16 @@ describe('matchMaterials', () => {
     // A word after a range is still negated; empty brackets end a negation inside a part,
     // bare-bracket parts are skipped, and a carry into a bare conjunction is unclear (/code-review on 08942cf6f6).
     expect(nameNegations('Beton ohne Putz 10 und PU').unclear).toBe(true);
-    expect(nameNegations('Beton ohne Bewehrung (1234567) Kalksandstein')).toMatchObject({ swallowed: [], unclear: false });
-    expect(numbers(cleanMaterialName('Beton ohne Bewehrung (1234567) 200mm'))).toEqual([{ value: '200', mm: '200' }]);
+    // A name reads as if its ids were never there, brackets included (/code-review on 529706624a).
+    for (const name of ['Beton ohne Bewehrung (1234567) Kalksandstein', 'Beton ohne (1234567) Bewehrung', 'Beton ohne Putz [1234567] und Farbe', 'Beton ((1234567)) ohne Putz']) {
+      expect(nameNegations(name), name).toEqual(nameNegations(name.replace(/\s*[([]+\d+[)\]]+/, '')));
+    }
+    expect(cleanMaterialName('(1234567)')).toBe('(1234567)');
+    // A range end may carry a unit; a chain of carries is clear.
+    for (const name of ['Beton ohne Bewehrung 10 und 20 mm', 'Beton ohne Bewehrung 10 und 20cm']) expect(negated(name).unclear, name).toBe(false);
+    const chain = nameNegations('Beton ohne:Putz ohne:Farbe');
+    expect([...chain.excluded].sort()).toEqual(['farbe', 'putz']);
+    expect(chain.unclear).toBe(false);
     expect(nameNegations('Kalksandstein ohne Putz:((1234567)):Beton').unclear).toBe(true);
     for (const name of ['Beton ohne:und', 'Beton ohne:noch']) expect(nameNegations(name).unclear, name).toBe(true);
     expect(negated('Beton ohne Bewehrung 10 und 20').unclear).toBe(false);

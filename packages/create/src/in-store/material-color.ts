@@ -57,6 +57,9 @@ function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: Rea
  * this session. All associations stay intact. Geometry styles still take
  * precedence. Replace the appearance at the definition boundary because even
  * a whole styled representation can be shared with another material.
+ *
+ * `removedSourceLayerIds` is present only when the edit emptied and removed
+ * presentation layers of the loaded model (AssignedItems is SET [1:?]).
  */
 export function setMaterialColorInStore(
   editor: StoreEditor,

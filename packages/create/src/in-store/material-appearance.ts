@@ -95,9 +95,11 @@ export function emitMaterialAppearance(
     const removedSourceLayerIds = reconcileLayerMembership(
       editor, replace.store, replace.read, layers, existing.representations, copies,
     );
-    return removedSourceLayerIds.length
-      ? { definitionRepresentationId: existing.id, surfaceStyleId, removedSourceLayerIds }
-      : { definitionRepresentationId: existing.id, surfaceStyleId };
+    return {
+      definitionRepresentationId: existing.id,
+      surfaceStyleId,
+      ...(removedSourceLayerIds.length && { removedSourceLayerIds }),
+    };
   }
   const definition = editor.addEntity('IfcMaterialDefinitionRepresentation', [null, null, representations, ref(materialId)]);
   return { definitionRepresentationId: definition.expressId, surfaceStyleId };

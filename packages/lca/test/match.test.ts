@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
-import { cleanMaterialName, groupHintsFor, nameNegations, negated, numbers, synonymTokensFor, tokens } from '../src/normalize.js';
+import { cleanMaterialName } from '../src/clean.js';
+import { groupHintsFor, nameNegations, negated, numbers, synonymTokensFor, tokens } from '../src/normalize.js';
 import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -285,6 +286,14 @@ describe('matchMaterials', () => {
       expect(nameNegations(name), name).toEqual(nameNegations(name.replace(/\s*[([]+\d+[)\]]+/, '')));
     }
     expect(cleanMaterialName('(1234567)')).toBe('(1234567)');
+    // A bracket that encloses more than the id stays (/code-review on bb3346b4ff).
+    for (const name of ['Beton (ohne Putz 1234567) Kalksandstein', 'Beton ohne Putz (1234567 Kalksandstein)', 'Beton (ohne Putz (1234567)) Kalksandstein']) {
+      expect(nameNegations(name), name).toMatchObject({ swallowed: [], unclear: false });
+    }
+    // Range ends may carry trailing marks, and either number a unit.
+    for (const name of ['Beton ohne Bewehrung 10 und 20.', 'Beton ohne Bewehrung 10 und 20 %', 'Beton ohne Bewehrung 10 mm und 20 mm', 'Beton ohne Bewehrung 10 und 20 dm']) {
+      expect(negated(name).unclear, name).toBe(false);
+    }
     // A range end may carry a unit; a chain of carries is clear.
     for (const name of ['Beton ohne Bewehrung 10 und 20 mm', 'Beton ohne Bewehrung 10 und 20cm']) expect(negated(name).unclear, name).toBe(false);
     const chain = nameNegations('Beton ohne:Putz ohne:Farbe');

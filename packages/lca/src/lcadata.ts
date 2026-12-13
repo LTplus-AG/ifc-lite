@@ -5,7 +5,7 @@
 /** lcadata.ch adapter: KBOB editions served as `lcadata/dataset@1` documents. */
 
 import { DatasetError, parseDataset, type LcaDataSource } from './dataset.js';
-import { trimEnd } from './normalize.js';
+import { trimEnd } from './clean.js';
 
 export interface LcadataOptions {
   /** Edition key such as `2009-1-2022-v8.02`, or `latest`. Pin one for reproducible results. */

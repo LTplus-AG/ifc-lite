@@ -1,0 +1,78 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Cleanup of authored material names: case and accent folding, authoring-tool noise, `:` wrappers. */
+
+/** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
+export function fold(text: string): string {
+  // One NFD pass handles precomposed and decomposed input alike: a vowel plus
+  // a combining diaeresis becomes the German `ae`/`oe`/`ue`, other marks drop.
+  return text
+    .normalize('NFD')
+    .toLowerCase()
+    .replace(/([aou])̈/g, '$1e')
+    .replace(/ß/g, 'ss')
+    .replace(/[̀-ͯ]/g, '');
+}
+
+const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
+const ID = /\b\d{6,}\b|\b\d{1,3}-\d{1,3}-\d{1,3}\b/;
+const PAIRS: Readonly<Record<string, string>> = { '(': ')', '[': ']' };
+
+/**
+ * Without element ids (6+ digits) and RGB triples, and the bracket pairs
+ * that enclose them, so the name reads as if they were never there:
+ * `Beton ohne (1234567) Bewehrung` reads `Beton ohne Bewehrung`. A bracket
+ * that also encloses other text stays: `(ohne Putz 1234567)` keeps both.
+ */
+function dropIds(text: string): string {
+  const pieces = text.split(ID);
+  for (let i = 0; i + 1 < pieces.length; i++) {
+    const before = pieces[i].trimEnd();
+    const after = pieces[i + 1].trimStart();
+    let k = 0;
+    while (k < before.length && k < after.length && PAIRS[before[before.length - 1 - k]] === after[k]) k++;
+    pieces[i] = before.slice(0, before.length - k);
+    pieces[i + 1] = after.slice(k);
+  }
+  return pieces.join(' ');
+}
+
+/** `text` without a trailing run of `ch`. A scan: `/_+$/` is quadratic on a long inner run. */
+export function trimEnd(text: string, ch: string): string {
+  return trimEndWhile(text, (c) => c === ch);
+}
+
+export function trimEndWhile(text: string, drop: (ch: string) => boolean): string {
+  let end = text.length;
+  while (end > 0 && drop(text[end - 1])) end--;
+  return text.slice(0, end);
+}
+
+/**
+ * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
+ * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+
+ * digits, RGB triples like `140-100-70`, and the `Floor:...:id` wrapper.
+ */
+export function cleanMaterialName(name: string): string {
+  return cleaning(name).text;
+}
+
+/** The cleaned name, the `:` parts it came from, and which of them it kept (-1: all). */
+export function cleaning(name: string): { text: string; parts: string[]; kept: number } {
+  let q = trimEnd(name.trim().replace(/^_+/, ''), '_').trim();
+  q = q.replace(/[_ ]wg$/i, '');
+  q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');
+  // Underscores first: `\b` does not separate `_` from a digit.
+  q = q.replace(/_/g, ' ');
+  q = dropIds(q);
+  const parts = q.split(':');
+  const kept = parts.length > 1 ? parts.findIndex((p) => {
+    const folded = fold(p);
+    return MATERIAL_STEMS.some((s) => folded.includes(s));
+  }) : -1;
+  if (kept !== -1) q = parts[kept];
+  q = q.replace(/\s+/g, ' ').trim();
+  return { text: q || name, parts, kept };
+}

@@ -8,25 +8,15 @@
  * hints. Ported from the llm-lca-material-match preprocessing.
  */
 
-/** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
-export function fold(text: string): string {
-  // One NFD pass handles precomposed and decomposed input alike: a vowel plus
-  // a combining diaeresis becomes the German `ae`/`oe`/`ue`, other marks drop.
-  return text
-    .normalize('NFD')
-    .toLowerCase()
-    .replace(/([aou])̈/g, '$1e')
-    .replace(/ß/g, 'ss')
-    .replace(/[̀-ͯ]/g, '');
-}
+import { cleaning, fold, trimEndWhile } from './clean.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** A part with a word or a `;` counts when a negation runs across `:`; marks alone (`#`) do not. */
 const COUNTS = /[\p{L}\p{N};]/u;
-/** The second number of a range, with an optional length unit: `20`, `20 mm`. */
-const RANGE_END = /^\s*\d+(?:[.,]\d+)?(?:\s*(?:mm|cm|m))?\s*$/;
-
-const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
+const UNIT_SUFFIX = /(?:mm|cm|dm|m)$/;
+const nonWord = (ch: string) => !WORD_CHAR.test(ch);
+/** `text` without trailing marks and a length unit: `10 mm.` gives `10`. */
+const unitless = (text: string) => trimEndWhile(text, nonWord).replace(UNIT_SUFFIX, '').trim();
 
 /**
  * Words that name no material (`ab Werk`, articles, units): matching on them
@@ -119,7 +109,7 @@ function read(text: string): Reading {
         // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name
         // lacks something, except the end of a range (`ohne Bewehrung 10 und 20`).
         const item = parts[i + 1];
-        const rangeEnd = RANGE_END.test(item) && i > 1 && !sureBreak(parts[i], opener) && /\d\s*$/.test(parts[i - 1]);
+        const rangeEnd = i > 1 && !sureBreak(parts[i], opener) && /^\d+(?:[.,]\d+)?$/.test(unitless(item)) && /\d$/.test(unitless(parts[i - 1]));
         if (WORD_CHAR.test(item) && !rangeEnd) unclear = true;
         continue;
       }
@@ -173,7 +163,7 @@ export function nameNegations(name: string): Negated {
       else if (r.dangling) {
         // Read the two parts as one, so `ohne Putz und:Farbe` splits as in one
         // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
-        const c = read(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
+        const c = read(`${trimEndWhile(parts[j], nonWord)} ${parts[next]}`);
         for (const t of c.excluded) excluded.add(t);
         // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
         unclear ||= c.unclear || (c.dangling && !readings[next].dangling);
@@ -214,69 +204,6 @@ export function numbers(text: string): NameNumber[] {
     const value = canonical(n);
     return unit ? { value, mm: canonical(n * MM_PER[unit]) } : { value };
   });
-}
-
-/**
- * Without element ids (6+ digits) and RGB triples, and the brackets around
- * them, so the name reads as if they were never there: `Beton ohne (1234567)
- * Bewehrung` reads `Beton ohne Bewehrung`. Scans instead of `[(]*\d{6,}`,
- * which is quadratic on a long run of brackets.
- */
-function dropIds(text: string): string {
-  const pieces = text.split(/\b\d{6,}\b|\b\d{1,3}-\d{1,3}-\d{1,3}\b/);
-  return pieces
-    .map((p, i) => {
-      const rest = i > 0 ? trimStartWhile(p, closing) : p;
-      return i < pieces.length - 1 ? trimEndWhile(rest, opening) : rest;
-    })
-    .join(' ');
-}
-
-const opening = (ch: string) => ch === '(' || ch === '[' || /\s/.test(ch);
-const closing = (ch: string) => ch === ')' || ch === ']' || /\s/.test(ch);
-
-function trimStartWhile(text: string, drop: (ch: string) => boolean): string {
-  let start = 0;
-  while (start < text.length && drop(text[start])) start++;
-  return text.slice(start);
-}
-
-/** `text` without a trailing run of `ch`. A scan: `/_+$/` is quadratic on a long inner run. */
-export function trimEnd(text: string, ch: string): string {
-  return trimEndWhile(text, (c) => c === ch);
-}
-
-function trimEndWhile(text: string, drop: (ch: string) => boolean): string {
-  let end = text.length;
-  while (end > 0 && drop(text[end - 1])) end--;
-  return text.slice(0, end);
-}
-
-/**
- * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
- * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+
- * digits, RGB triples like `140-100-70`, and the `Floor:...:id` wrapper.
- */
-export function cleanMaterialName(name: string): string {
-  return cleaning(name).text;
-}
-
-/** The cleaned name, the `:` parts it came from, and which of them it kept (-1: all). */
-function cleaning(name: string): { text: string; parts: string[]; kept: number } {
-  let q = trimEnd(name.trim().replace(/^_+/, ''), '_').trim();
-  q = q.replace(/[_ ]wg$/i, '');
-  q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');
-  // Underscores first: `\b` does not separate `_` from a digit.
-  q = q.replace(/_/g, ' ');
-  q = dropIds(q);
-  const parts = q.split(':');
-  const kept = parts.length > 1 ? parts.findIndex((p) => {
-    const folded = fold(p);
-    return MATERIAL_STEMS.some((s) => folded.includes(s));
-  }) : -1;
-  if (kept !== -1) q = parts[kept];
-  q = q.replace(/\s+/g, ' ').trim();
-  return { text: q || name, parts, kept };
 }
 
 /** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */

@@ -50,12 +50,6 @@
    154 rust/landxml/src/parser/finalize.rs TinHandler::finish_surface
    263 rust/landxml/src/terrain.rs adapt_faceless_tin
    331 rust/processing/src/analytic_export/walk.rs extract_with_source_cache
-   150 rust/processing/src/appearance/authored.rs prepare
-   159 rust/processing/src/appearance/evaluated.rs prepare
-   163 rust/processing/src/appearance/mapping.rs map_item
-   180 rust/processing/src/appearance/mod.rs plan_with_source
-   250 rust/processing/src/appearance/pdf_fill.rs plan_pdf_fill_annotation_with_clip
-   158 rust/processing/src/appearance/transfer_points.rs PointSurface::observe
    181 rust/processing/src/pdf_vector/interpret_ops.rs Interpreter::operation
    165 rust/processing/src/simplify_session.rs simplify_element
    296 rust/processing/src/symbolic/items.rs extract_symbolic_item_inner

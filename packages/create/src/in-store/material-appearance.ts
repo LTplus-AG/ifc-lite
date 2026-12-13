@@ -72,6 +72,11 @@ function assertWritableSourceRecord(
   }
 }
 
+type RetainedItem = { keep: number } | { source: number; styles: Array<number | number[]>; name: IfcAttributeValue };
+type RetainedRep = { keep: number } | {
+  source: number; context: number; identifier: IfcAttributeValue; type: IfcAttributeValue; items: RetainedItem[];
+};
+
 /** A material has one definition. Keep unrelated representations and styles. */
 export function emitMaterialAppearance(
   editor: StoreEditor,
@@ -94,21 +99,21 @@ export function emitMaterialAppearance(
   };
   const replacedReps: number[] = [];
   const replacedItems: number[] = [];
+  const retainedPlans: RetainedRep[] = [];
   if (replace) {
-    const { read } = replace;
-    const remember = (style: StyleEntity) => { previous ??= surfaceAppearance(read, style); };
+    const remember = (style: StyleEntity) => { previous ??= surfaceAppearance(replace.read, style); };
     for (const id of replace.existing.representations) {
-      const retained = withoutSurfaceStyles(
-        editor, read, id, contextId, remember, copied,
-        repId => replacedReps.push(repId),
-        itemId => replacedItems.push(itemId),
-      );
-      if (retained !== null) representations.push(ref(retained));
+      const plan = planWithoutSurfaceStyles(replace.read, id, contextId, remember, id => replacedReps.push(id), id => replacedItems.push(id));
+      if (plan !== null) retainedPlans.push(plan);
     }
   }
+  const layers = replace ? readPresentationLayers(replace.store, editor.getMutationView(), replace.read) : [];
+  const detached = existing && replace
+    ? prepareLayerReconciliation(editor, replace.store, replace.read, layers, existing.id, existing.representations, retainedPlans, replacedReps, replacedItems)
+    : new Set<number>();
+  for (const plan of retainedPlans) representations.push(ref(emitRetainedRepresentation(editor, plan, copied)));
   // A material name such as '#42' must stay text, not become a reference.
   const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
-  const layers = replace ? readPresentationLayers(replace.store, editor.getMutationView(), replace.read) : [];
   const itemGroups = groupReplacedItemsByLayer(replacedItems, layers);
   const items = (itemGroups.length ? itemGroups : [[]]).map(group => {
     const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
@@ -121,13 +126,9 @@ export function emitMaterialAppearance(
     editor.setPositionalAttribute(existing.id, 2, representations);
     for (const id of replacedReps) copied(id, representation.expressId);
     const removedSourceLayerIds = reconcileLayerMembership(
-      editor, replace.store, replace.read, layers, existing.representations, copies,
+      editor, layers, detached, copies,
     );
-    return {
-      definitionRepresentationId: existing.id,
-      surfaceStyleId,
-      ...(removedSourceLayerIds.length && { removedSourceLayerIds }),
-    };
+    return { definitionRepresentationId: existing.id, surfaceStyleId, ...(removedSourceLayerIds.length && { removedSourceLayerIds }) };
   }
   const definition = editor.addEntity('IfcMaterialDefinitionRepresentation', [null, null, representations, ref(materialId)]);
   return { definitionRepresentationId: definition.expressId, surfaceStyleId };
@@ -182,68 +183,82 @@ function groupReplacedItemsByLayer(
   return [...groups.values()];
 }
 
+function styledRepItems(rep: StyleEntity | null): number[] {
+  return rep?.type.toUpperCase() === 'IFCSTYLEDREPRESENTATION' ? refList(rep.attributes[3]) : [];
+}
+
+// Verify affected source layers can be written before emitting any entities, and
+// compute detached representations/items that will lose all non-layer parents.
+function prepareLayerReconciliation(
+  editor: StoreEditor, store: IfcDataStore, read: ReadEntity,
+  layers: readonly PresentationLayer[], definitionId: number, oldReps: readonly number[],
+  retainedPlans: readonly RetainedRep[], replacedReps: readonly number[], replacedItems: readonly number[],
+): Set<number> {
+  if (!layers.length) return new Set();
+  const keptReps = new Set<number>();
+  const keptItemsInCopiedReps = new Set<number>();
+  const willHaveCopy = new Set<number>([...replacedReps, ...replacedItems]);
+  for (const plan of retainedPlans) {
+    if ('keep' in plan) { keptReps.add(plan.keep); continue; }
+    willHaveCopy.add(plan.source);
+    for (const item of plan.items) {
+      if ('keep' in item) keptItemsInCopiedReps.add(item.keep);
+      else willHaveCopy.add(item.source);
+    }
+  }
+  const candidates = new Set<number>(willHaveCopy);
+  for (const repId of oldReps) {
+    candidates.add(repId);
+    for (const itemId of styledRepItems(read(repId))) candidates.add(itemId);
+  }
+  if (layers.every(layer => !layer.assigned.some(id => candidates.has(id)))) return new Set();
+  const view = editor.getMutationView();
+  const layerIds = new Set(layers.map(layer => layer.expressId));
+  const incoming = effectiveReferencers(store, view);
+  const detachedReps = new Set<number>();
+  const detached = new Set<number>();
+  for (const repId of new Set(oldReps)) {
+    const rep = read(repId);
+    if (!rep) { detached.add(repId); continue; }
+    if (!keptReps.has(repId) && incoming(repId).every(parent => layerIds.has(parent) || parent === definitionId)) {
+      detachedReps.add(repId);
+      detached.add(repId);
+    }
+    for (const itemId of styledRepItems(rep)) { if (!read(itemId)) detached.add(itemId); }
+  }
+  for (const repId of detachedReps) {
+    for (const itemId of styledRepItems(read(repId))) {
+      if (detached.has(itemId) || keptItemsInCopiedReps.has(itemId)) continue;
+      if (incoming(itemId).every(parent => layerIds.has(parent) || detachedReps.has(parent))) detached.add(itemId);
+    }
+  }
+  for (const { expressId, assigned } of layers) {
+    const changed = assigned.some(id => detached.has(id) || willHaveCopy.has(id));
+    if (changed && assigned.some(id => !detached.has(id) || willHaveCopy.has(id))) {
+      assertWritableSourceRecord(store, editor, expressId, store.schemaVersion);
+    }
+  }
+  return detached;
+}
+
 // Carry layer membership from replaced representations/items to their copies
 // and detach records that no non-layer entity references anymore.
 // AssignedItems is SET [1:?], so an emptied layer cannot export '()'; remove
 // emptied session-created layers quietly and report emptied source layers in
 // removedSourceLayerIds (this only occurs when every member was broken/deleted).
 function reconcileLayerMembership(
-  editor: StoreEditor, store: IfcDataStore, read: ReadEntity,
-  layers: readonly PresentationLayer[], oldReps: readonly number[], copies: Map<number, number[]>,
+  editor: StoreEditor, layers: readonly PresentationLayer[], detached: ReadonlySet<number>, copies: Map<number, number[]>,
 ): number[] {
   if (!layers.length) return [];
   const view = editor.getMutationView();
-  const layerIds = new Set(layers.map(layer => layer.expressId));
-  const candidates = new Set<number>(copies.keys());
-  for (const repId of oldReps) {
-    candidates.add(repId);
-    const rep = read(repId);
-    if (rep?.type.toUpperCase() === 'IFCSTYLEDREPRESENTATION') {
-      for (const itemId of refList(rep.attributes[3])) candidates.add(itemId);
-    }
-  }
-  if (layers.every(layer => !layer.assigned.some(id => candidates.has(id)))) return [];
-  const incoming = effectiveReferencers(store, view);
-  const detachedReps = new Set<number>();
-  const detached = new Set<number>();
-  for (const repId of new Set(oldReps)) {
-    const rep = read(repId);
-    if (!rep) {
-      detached.add(repId);
-      continue;
-    }
-    if (incoming(repId).every(parent => layerIds.has(parent))) {
-      detachedReps.add(repId);
-      detached.add(repId);
-    }
-    if (rep.type.toUpperCase() !== 'IFCSTYLEDREPRESENTATION') continue;
-    for (const itemId of refList(rep.attributes[3])) {
-      if (!read(itemId)) detached.add(itemId);
-    }
-  }
-  for (const repId of detachedReps) {
-    const rep = read(repId);
-    if (rep?.type.toUpperCase() !== 'IFCSTYLEDREPRESENTATION') continue;
-    for (const itemId of refList(rep.attributes[3])) {
-      if (detached.has(itemId)) continue;
-      if (incoming(itemId).every(parent => layerIds.has(parent) || detachedReps.has(parent))) {
-        detached.add(itemId);
-      }
-    }
-  }
-  const updates: Array<{ expressId: number; assigned: string[] }> = [];
-  const removals: number[] = [];
+  const removedSourceLayerIds: number[] = [];
   for (const { expressId, assigned } of layers) {
     const next: number[] = [];
     const seen = new Set<number>();
     let changed = false;
     for (const id of assigned) {
-      if (detached.has(id)) {
-        changed = true;
-      } else if (!seen.has(id)) {
-        seen.add(id);
-        next.push(id);
-      }
+      if (detached.has(id)) changed = true;
+      else if (!seen.has(id)) { seen.add(id); next.push(id); }
       for (const copy of copies.get(id) ?? []) {
         if (seen.has(copy)) continue;
         seen.add(copy);
@@ -252,86 +267,80 @@ function reconcileLayerMembership(
       }
     }
     if (!changed) continue;
-    if (next.length) {
-      updates.push({ expressId, assigned: next.map(ref) });
-    } else {
-      removals.push(expressId);
+    if (next.length) editor.setPositionalAttribute(expressId, 2, next.map(ref));
+    else {
+      if (!view.hasNewEntity(expressId)) removedSourceLayerIds.push(expressId);
+      editor.removeEntity(expressId);
     }
-  }
-  for (const { expressId } of updates) {
-    assertWritableSourceRecord(store, editor, expressId, store.schemaVersion);
-  }
-  for (const { expressId, assigned } of updates) {
-    editor.setPositionalAttribute(expressId, 2, assigned);
-  }
-  const removedSourceLayerIds: number[] = [];
-  for (const expressId of removals) {
-    if (!view.hasNewEntity(expressId)) removedSourceLayerIds.push(expressId);
-    editor.removeEntity(expressId);
   }
   return removedSourceLayerIds;
 }
 
-/** Copy only mixed branches. Never mutate or delete potentially shared source records. */
-function withoutSurfaceStyles(
-  editor: StoreEditor, read: ReadEntity, id: number, contextId: number, remember: (style: StyleEntity) => void,
-  copied: (source: number, copy: number) => void,
-  replacedRep: (source: number) => void,
-  replacedItem: (source: number) => void,
-): number | null {
+/** Plan retained branches read-only so writability checks can run before any write. */
+function planWithoutSurfaceStyles(
+  read: ReadEntity, id: number, contextId: number, remember: (style: StyleEntity) => void,
+  replacedRep: (source: number) => void, replacedItem: (source: number) => void,
+): RetainedRep | null {
   const rep = read(id);
   if (!rep) return null;
-  if (rep.type.toUpperCase() !== 'IFCSTYLEDREPRESENTATION') return id;
+  if (rep.type.toUpperCase() !== 'IFCSTYLEDREPRESENTATION') return { keep: id };
   const [context, identifier, type, items] = rep.attributes;
   // A deleted context must not be kept; the copy falls back to the live body context.
   const own = asRef(context);
   const liveContext = own !== null && read(own) ? own : null;
-  const kept: string[] = [];
+  const kept: RetainedItem[] = [];
   let changed = liveContext === null;
   let repHadSurface = false;
   for (const itemId of materialRefs(items)) {
     const item = read(itemId);
     if (!item) { changed = true; continue; }
     if (item.type.toUpperCase() !== 'IFCSTYLEDITEM' || asRef(item.attributes[0]) !== null) {
-      kept.push(ref(itemId));
+      kept.push({ keep: itemId });
       continue;
     }
     const styles = materialRefs(item.attributes[1]);
     let itemHadSurface = false;
-    const onSurface = (style: StyleEntity) => {
-      itemHadSurface = true;
-      remember(style);
-    };
-    const others = styles.map(style => retainNonSurfaceStyle(editor, read, style, onSurface)).filter(style => style !== null);
-    if (itemHadSurface) {
-      repHadSurface = true;
-      replacedItem(itemId);
-    }
-    if (styles.length === others.length && styles.every((style, i) => style === others[i])) {
-      kept.push(ref(itemId));
+    const others = styles
+      .map(style => retainNonSurfaceStyle(read, style, s => { itemHadSurface = true; remember(s); }))
+      .filter(style => style !== null);
+    if (itemHadSurface) { repHadSurface = true; replacedItem(itemId); }
+    if (styles.length === others.length && others.every((style, i) => style === styles[i])) {
+      kept.push({ keep: itemId });
       continue;
     }
     changed = true;
-    if (others.length) {
-      const copy = editor.addEntity('IfcStyledItem', [null, others.map(ref), materialText(item.attributes[2])]);
-      copied(itemId, copy.expressId);
-      kept.push(ref(copy.expressId));
-    }
+    if (others.length) kept.push({ source: itemId, styles: others, name: materialText(item.attributes[2]) });
   }
   if (repHadSurface) replacedRep(id);
-  if (!changed) return id;
+  if (!changed) return { keep: id };
   if (!kept.length) return null;
-  const copy = editor.addEntity('IfcStyledRepresentation', [
-    ref(liveContext ?? contextId), materialText(identifier), materialText(type), kept,
-  ]);
-  copied(id, copy.expressId);
+  return {
+    source: id, context: liveContext ?? contextId,
+    identifier: materialText(identifier), type: materialText(type), items: kept,
+  };
+}
+
+function emitRetainedRepresentation(
+  editor: StoreEditor, plan: RetainedRep, copied: (source: number, copy: number) => void,
+): number {
+  if ('keep' in plan) return plan.keep;
+  const kept = plan.items.map(item => {
+    if ('keep' in item) return ref(item.keep);
+    const styles = item.styles.map(style => Array.isArray(style)
+      ? ref(editor.addEntity('IfcPresentationStyleAssignment', [style.map(ref)]).expressId) : ref(style));
+    const copy = editor.addEntity('IfcStyledItem', [null, styles, item.name]);
+    copied(item.source, copy.expressId);
+    return ref(copy.expressId);
+  });
+  const copy = editor.addEntity('IfcStyledRepresentation', [ref(plan.context), plan.identifier, plan.type, kept]);
+  copied(plan.source, copy.expressId);
   return copy.expressId;
 }
 
 // IFC2X3 requires an assignment. Some IFC4 writers still wrap styles too.
 function retainNonSurfaceStyle(
-  editor: StoreEditor, read: ReadEntity, id: number, remember: (style: StyleEntity) => void,
-): number | null {
+  read: ReadEntity, id: number, remember: (style: StyleEntity) => void,
+): number | number[] | null {
   const style = read(id);
   if (!style) return null;
   if (style.type.toUpperCase() === 'IFCSURFACESTYLE') { remember(style); return null; }
@@ -345,8 +354,7 @@ function retainNonSurfaceStyle(
     return false;
   });
   if (others.length === members.length) return id;
-  if (!others.length) return null;
-  return editor.addEntity('IfcPresentationStyleAssignment', [others.map(ref)]).expressId;
+  return others.length ? others : null;
 }
 
 // Slots 2..6 hold IfcColourOrFactor (IfcColourRgb or IfcNormalisedRatioMeasure);

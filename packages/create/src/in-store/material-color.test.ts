@@ -9,6 +9,8 @@ import { StepExporter } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, MutablePropertyView, restoreOverlay, snapshotOverlay, StoreEditor } from '@ifc-lite/mutations';
 import { EntityExtractor } from '@ifc-lite/parser';
 import { appearance, fixture, glassFixture, open } from './material-color.oracle.js';
+import { emitMaterialAppearance } from './material-appearance.js';
+import { createStyleEntityReader } from './style-entity-reader.js';
 import { IfcAPI, initSync } from '@ifc-lite/wasm';
 import {
   addMaterialToStore, addWallToStore, applyStylesInStore, assignMaterialInStore, readRelatedLists,
@@ -1040,6 +1042,34 @@ END-ISO-10303-21;`;
       expect(() => setMaterialColorInStore(editor, store, 40, '#0f0')).toThrow(/#45.*does not scan/);
       expect(state()).toEqual(before);
     }
+  });
+
+  it('#13360 code review round 12 finding 1 checks layer writability before any write in emitMaterialAppearance', async () => {
+    const { editor, store, view } = await fixture('IFC4', [
+      "#40=IFCMATERIAL('Mat',$,$);",
+      '#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);',
+      "#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));",
+      '#43=IFCSTYLEDITEM($,(#27,#28),$);',
+      '#45=IFCPRESENTATIONLAYERASSIGNMENT(.0.,$,(#42),$);',
+    ].join('\n'));
+    const nextId = view.peekNextExpressId();
+    const revision = view.getMutationRevision();
+    expect(() => emitMaterialAppearance(
+      editor,
+      store.schemaVersion,
+      40,
+      'Mat',
+      { red: 0, green: 1, blue: 0 },
+      7,
+      { existing: { id: 41, representations: [42] }, read: createStyleEntityReader(store, editor, 'exported'), store },
+    )).toThrow(/#45.*does not scan/);
+    expect(view.getNewEntityCount()).toBe(0);
+    expect(view.getNewEntities()).toHaveLength(0);
+    expect(view.peekNextExpressId()).toBe(nextId);
+    expect(view.getMutationCount()).toBe(0);
+    expect(view.getMutationRevision()).toBe(revision);
+    expect(view.getPositionalMutationsForEntity(41)).toBeNull();
+    expect(view.getPositionalMutationsForEntity(45)).toBeNull();
   });
 });
 

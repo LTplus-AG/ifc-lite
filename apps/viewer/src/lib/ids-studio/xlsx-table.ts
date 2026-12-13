@@ -37,8 +37,8 @@ function inflateBounded(Inflate: typeof import('fflate').Inflate, data: Uint8Arr
   });
   try {
     for (let p = 0; p < data.length && size <= budget; p += INFLATE_SLICE) inflate.push(data.subarray(p, p + INFLATE_SLICE), p + INFLATE_SLICE >= data.length);
-  } catch {
-    throw broken();
+  } catch (cause) {
+    throw Object.assign(broken(), { cause });
   }
   if (size > budget) throw tooBig();
   const out = new Uint8Array(size);

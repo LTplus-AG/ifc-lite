@@ -75,7 +75,7 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     ];
     const gated = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows }, true);
     expect(requirements(gated).map((r) => ('dataType' in r.facet ? r.facet.dataType?.value : undefined))).toEqual([undefined, undefined, undefined, 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE']);
-    expect(gated.notes.map((n) => n.message).filter((m) => m.startsWith('data type'))).toEqual(['free text', 'none', 'IFCNONEXISTENTMEASURE'].map((t) => `data type "${t}" is not a known IFC data type; ignored`));
+    expect(gated.notes.map((n) => n.message).filter((m) => m.startsWith('data type'))).toEqual(['free text', 'none', 'IFCNONEXISTENTMEASURE'].map((t) => `data type "${t}" is not an IFC type of IFC4; ignored`));
     expect(await auditErrors(gated)).toEqual([]);
     // Without the tables the IDS measure map decides: prose is no type, a measure it knows reads as xs:double.
     const plain = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows: [rows[0], ['IfcWall', 'Acme_X.P', 'IfcPressureMeasure', '100'], ['IfcWall', 'Acme_X.P', 'IfcPressureMeasure', '200']] });
@@ -86,7 +86,7 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     expect(requirements(plain)[0].facet).not.toHaveProperty('dataType');
     // IFC2X3 has no IfcTime: it is noted, not turned into IfcTimeMeasure (a number), and the times stay values.
     const time = imported({ headers: ['Entity', 'Property', 'DataType', 'Value', 'IFC Version'], rows: [['IfcWall', 'Acme_X.Start', 'IfcTime', '08:00:00;12:00:00', 'IFC2X3']] }, true);
-    expect(time.notes).toContainEqual({ ref: 'row 2', message: 'data type "IfcTime" is not a known IFC data type; ignored' });
+    expect(time.notes).toContainEqual({ ref: 'row 2', message: 'data type "IfcTime" is not an IFC type of IFC2X3; ignored' });
     expect(requirements(time)[0].facet).toMatchObject({ value: { type: 'enumeration', values: ['08:00:00', '12:00:00'] } });
   });
 
@@ -100,6 +100,7 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     // An exponent or a minus zero the number writes exactly still spans a range, or lists numbers.
     expect(inferValue(['1e3', '2E3', '-0'], 'xs:double')).toEqual({ value: { kind: 'range', min: -0, max: 2000, base: 'xs:double' } });
     expect(inferValue(['1e3', '2'], undefined, true)).toEqual({ value: { kind: 'oneOf', values: [1000, 2] } });
+    expect(inferValue(['1e-400', '5'], 'xs:double')).toEqual({ value: { kind: 'oneOf', values: ['1e-400', '5'], base: 'xs:double' } });
     expect(inferValue(['1,0'], 'xs:integer')).toEqual({ reason: '"1,0" is not a number, as the data type needs', bad: true });
   });
 

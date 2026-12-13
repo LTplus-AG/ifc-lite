@@ -44,7 +44,8 @@ const IFC_TYPE_NAME = /^IFC[A-Z]+$/;
 
 /**
  * `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables; undefined for
- * a name neither knows. Only a name written without `Ifc` gains the prefix or `MEASURE`, so `IfcTime` stays itself.
+ * a name neither knows. `MEASURE` is added only where the tables know the result and the name is no type of its
+ * own in any schema: `IfcLength` is `IFCLENGTHMEASURE`, but `IfcTime` (an IFC4 type) is never `IFCTIMEMEASURE`.
  * Without the tables the IDS measure map decides, approximately: `Label` is `IFCLABEL` and `free text` no type,
  * but any `Ifc…Measure` passes and types the map lacks do not.
  */
@@ -55,7 +56,7 @@ function dataTypeName(raw: string, gate: GateContext | undefined, versions: read
   const known = (t: string): boolean => (gate ? versions.some((v) => gate.tables[v].dataTypes.has(t)) : IFC_TYPE_NAME.test(t) && ifcMeasureToXsdTypes(t, versions[0]).length > 0);
   if (upper.startsWith('IFC')) {
     if (known(upper)) return upper;
-    // `IfcLength` is short for `IfcLengthMeasure`, but `IfcTime` names a type of its own in IFC4, kept even where absent.
+    // Where its version lacks it, `IfcTime` is not rewritten: it is noted and ignored.
     const elsewhere = gate && Object.values(gate.tables).some((t) => t.dataTypes.has(upper));
     return gate && !elsewhere && known(`${upper}MEASURE`) ? `${upper}MEASURE` : undefined;
   }
@@ -156,7 +157,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
     const types = new Map<string, string>();
     for (const cell of new Set(lead.map((r) => r.cell('dataType')).filter((v) => v !== ''))) {
       const name = dataTypeName(cell, gate, versions);
-      if (!name) notes.push({ ref, message: `data type "${cell}" is not a known IFC data type; ignored` });
+      if (!name) notes.push({ ref, message: `data type "${cell}" is not ${gate ? `an IFC type of ${versions.join(', ')}` : 'a known IFC data type'}; ignored` });
       else if (!types.has(name)) types.set(name, cell);
     }
     const [firstType, ...others] = [...types];
@@ -346,7 +347,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       // Values keep sheet order; the required rows lead, so their data type, URI and instructions are kept.
       const banned = g.rows.filter((_, i) => read[i] === 'prohibited');
       const allowed = g.rows.filter((_, i) => read[i] !== 'prohibited');
-      const lead = [...allowed.filter((r) => read[g.rows.indexOf(r)] === 'required'), ...allowed.filter((r) => read[g.rows.indexOf(r)] === 'optional')];
+      const lead = [...g.rows.filter((_, i) => read[i] === 'required'), ...g.rows.filter((_, i) => read[i] === 'optional')];
       const allowedAs: RequirementOptionality = read.includes('required') ? 'required' : 'optional';
       const ref = at(g.rows[0].n);
       if (allowedAs === 'required' && read.includes('optional')) notes.push({ ref, message: 'rows of one requirement say required and optional; read as required, allowing the optional rows\' values too' });
@@ -355,7 +356,9 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       const parts: [RequirementOptionality, Row[]][] = [[allowedAs, allowed], ['prohibited', banned]];
       for (const [optionality, rows] of parts.filter(([, rows]) => rows.length > 0)) {
         asked++;
-        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, at(rows[0].n), notes, rows === allowed ? lead : rows);
+        // The allowed part is cited at the row its data type, URI and instructions come from.
+        const from = rows === allowed ? lead : rows;
+        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, at(from[0].n), notes, from);
         if (r) requirements.push(r);
       }
     }

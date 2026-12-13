@@ -1162,3 +1162,30 @@ test('stripping a schedule task with a stray apostrophe and a later literal hold
   assert.ok(!stripped.includes('#5=IFCTASK'), 'task #5 must be stripped so no duplicate IfcTask remains');
   assert.ok(stripped.includes('#12=IFCWALL'), 'following wall must survive');
 });
+
+test('resyncStatement ends at non-ASCII and user-defined record heads while rejecting bare non-call text in literals (#13370 code review round 3 finding 3)', () => {
+  const heads = [
+    { label: 'non-ASCII keyword', line: '#6=ÄWALL(1);' },
+    { label: 'user-defined ! keyword', line: '#6=!USERDEF(1);' },
+    { label: 'NBSP before keyword', line: "#6=\u00a0IFCWALL('g',$);" },
+    { label: 'NBSP after keyword', line: "#6=IFCWALL\u00a0('g',$);" },
+    { label: 'non-ASCII keyword with comment before paren', line: '#6=ÄWALL/* c */(1);' },
+  ];
+  for (const { label, line } of heads) {
+    const body = `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);\n#5=IFCWALL('it's',$);\n${line}`;
+    const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
+    for (const scheduleIsEdited of [false, true]) {
+      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+      assert.match(out, /#7=IFCWORKSCHEDULE\(/, `${label} must reserve #6 (edited=${scheduleIsEdited})`);
+    }
+  }
+
+  for (const scheduleIsEdited of [false, true]) {
+    const fakeHeadInUncleanLiteral = SAMPLE_STEP.replace(
+      '#12=IFCWALL',
+      "#5=IFCWALL('it's; #9999=x',$);\n#12=IFCWALL",
+    );
+    const out = injectScheduleIntoStep(fakeHeadInUncleanLiteral, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+    assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `fake #9999=x inside unclean literal is ignored (edited=${scheduleIsEdited})`);
+  }
+});

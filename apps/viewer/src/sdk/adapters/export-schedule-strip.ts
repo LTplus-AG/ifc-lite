@@ -215,16 +215,19 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
   return { maxId, ownerHistoryId };
 }
 
-function isDigitCode(code: number): boolean {
-  return code >= 0x30 && code <= 0x39;
+const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x39;
+
+const isStepSpaceCode = (code: number): boolean => code === 0x20 || (code >= 0x09 && code <= 0x0d);
+
+function isTypeLeadCode(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
+    || code === 0x5f /* _ */ || code === 0x21 /* ! */ || code >= 0x80;
 }
 
-function isStepSpaceCode(code: number): boolean {
-  return code === 0x20 || (code >= 0x09 && code <= 0x0d);
-}
-
-function isKeywordCode(code: number): boolean {
-  return isDigitCode(code) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f;
+function isTypeTokenCode(code: number): boolean {
+  return !isStepSpaceCode(code) && code !== 0x28 /* ( */ && code !== 0x29 /* ) */
+    && code !== 0x27 /* ' */ && code !== 0x2c /* , */ && code !== 0x3b /* ; */
+    && code !== 0x3d /* = */;
 }
 
 /** Skip STEP trivia without repeated `indexOf('*\/')` scans past `lastCloser`. */
@@ -261,9 +264,13 @@ function matchesResyncHead(text: string, q: number, lastCloser: number): boolean
     const afterEq = skipTriviaBounded(text, eq + 1, lastCloser);
     if (afterEq < 0) return false;
     if (text.charCodeAt(afterEq) === 0x28 /* ( */) return true;
-    let kw = afterEq;
-    while (kw < text.length && isKeywordCode(text.charCodeAt(kw))) kw++;
-    if (kw === afterEq) return false;
+    if (!isTypeLeadCode(text.charCodeAt(afterEq))) return false;
+    let kw = afterEq + 1;
+    while (
+      kw < text.length
+      && isTypeTokenCode(text.charCodeAt(kw))
+      && !(text.charCodeAt(kw) === 0x2f && text.charCodeAt(kw + 1) === 0x2a)
+    ) kw++;
     const open = skipTriviaBounded(text, kw, lastCloser);
     return open >= 0 && text.charCodeAt(open) === 0x28 /* ( */;
   }

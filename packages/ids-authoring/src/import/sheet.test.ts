@@ -98,6 +98,7 @@ describe('importSheet', () => {
       { ref: 'row 4', message: 'IFC version "IFC5" not recognised; ignored' },
       { ref: 'row 5', message: 'no entity; row left out' },
       { ref: 'row 2', message: 'cardinality "sometimes" not recognised; read as required' },
+      { ref: 'row 4', message: 'no IFC version read for specification "Rooms"; using IFC4' },
     ]);
     const [doors, windows, rooms] = state.doc.ids.specifications;
     expect(doors).toMatchObject({ name: 'Fire doors', ifcVersions: ['IFC4X3_ADD2'] });

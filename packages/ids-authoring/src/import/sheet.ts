@@ -158,7 +158,7 @@ const DEFAULT_VERSIONS: IFCVersion[] = ['IFC4'];
 interface Row { n: number; cell: (f: SheetField) => string }
 
 /** What a specification name gives every specification under it (one per entity). */
-interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; specs: number; noted: Set<string> }
+interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; specs: number; noted: Set<string>; unread?: ImportNote }
 
 interface RequirementGroup { facet: SheetFacet; pset: string; name: string; system: string; rows: Row[] }
 
@@ -293,7 +293,10 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     if (rawVersion) {
       const read = rawVersion.toUpperCase().replace(/[\s_]/g, '');
       const version = lookup(VERSIONS, read);
-      if (!version) note(`version:${read}`, `IFC version "${rawVersion}" not recognised; ignored`);
+      if (!version) {
+        note(`version:${read}`, `IFC version "${rawVersion}" not recognised; ignored`);
+        h.unread ??= { ref: at(n), message: `no IFC version read for specification "${h.name}"; using ${DEFAULT_VERSIONS.join(', ')}` };
+      }
       else if (!h.version) {
         h.version = version;
         h.rawVersion = rawVersion;
@@ -335,6 +338,11 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
   for (const s of specs.values()) {
     const requirements: ImportFacet[] = [];
     const versions = s.head.version ? [s.head.version] : DEFAULT_VERSIONS;
+    // The default is decided once every row is read: say so where it applies, once per name.
+    if (!s.head.version && s.head.unread && !s.head.noted.has('default')) {
+      s.head.noted.add('default');
+      notes.push(s.head.unread);
+    }
     for (const g of s.groups.values()) {
       const r = requirementOf(g, versions, options.gate, at(g.rows[0].n), notes, marks);
       if (r) requirements.push(r);

@@ -75,7 +75,7 @@ function unsplitRefusal(idKey: string | number, typeUpper: string): RegExp {
 /** Matches the refusal for a comment-marked resynced record `#idKey` of type `typeUpper`. */
 function commentMarkerRefusal(idKey: string | number, typeUpper: string): RegExp {
   return new RegExp(
-    `Cannot rewrite the schedule: record #${idKey} \\(${typeUpper}\\) has a comment marker in an unescaped-apostrophe record, so its extent is ambiguous\\. Fix the source file or discard schedule edits to export\\.`,
+    `Cannot rewrite the schedule: record #${idKey} \\(${typeUpper}\\) contains /\\* or \\*/ in an unescaped-apostrophe record, so its extent is ambiguous\\. Fix the source file or discard schedule edits to export\\.`,
   );
 }
 
@@ -2512,7 +2512,7 @@ test('stripScheduleEntities reports comment-marker refusals separately from apos
       (err: unknown) => {
         assert.ok(err instanceof Error);
         assert.match(err.message, unsplitRefusal(idKey, typeUpper));
-        assert.doesNotMatch(err.message, /comment marker/);
+        assert.doesNotMatch(err.message, /\/\* or \*\//);
         return true;
       },
       `apostrophe-only #${idKey} (${typeUpper}) keeps existing apostrophe refusal`,

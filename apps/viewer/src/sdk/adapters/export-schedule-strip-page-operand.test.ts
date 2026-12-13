@@ -74,14 +74,14 @@ test('resynced spans with comment markers or schedule references refuse when sch
     () => stripScheduleEntities(STEP(PLAIN_HEADER, [
       "#33=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#22,#42,$,$,.FINISH_START.);",
     ])),
-    /Cannot rewrite the schedule: record #33 \(IFCRELSEQUENCE\) has a comment marker in an unescaped-apostrophe record, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
+    /Cannot rewrite the schedule: record #33 \(IFCRELSEQUENCE\) contains \/\* or \*\/ in an unescaped-apostrophe record, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
     'resynced #33 with comment marker refuses when schedule entities exist',
   );
   assert.throws(
     () => stripScheduleEntities(STEP(PLAIN_HEADER, [
       "#34=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#41,#42,$,$,.FINISH_START.);",
     ])),
-    /Cannot rewrite the schedule: record #34 \(IFCRELSEQUENCE\) has a comment marker in an unescaped-apostrophe record, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
+    /Cannot rewrite the schedule: record #34 \(IFCRELSEQUENCE\) contains \/\* or \*\/ in an unescaped-apostrophe record, so its extent is ambiguous\. Fix the source file or discard schedule edits to export\./,
     'resynced #34 with comment marker refuses when schedule entities exist',
   );
   assert.throws(

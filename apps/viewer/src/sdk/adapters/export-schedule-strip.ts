@@ -94,7 +94,7 @@ function isScheduleStripType(typeUpper: string): boolean {
 function throwResyncRefusal(stmt: StepEntityStatement, raw: string): never {
   const typeLabel = stmt.typeUpper || 'complex instance';
   const reason = hasCommentMarker(raw)
-    ? 'has a comment marker in an unescaped-apostrophe record'
+    ? 'contains /* or */ in an unescaped-apostrophe record'
     : 'has an unescaped apostrophe in a string';
   throw new Error(
     `Cannot rewrite the schedule: record #${stmt.idKey} (${typeLabel}) ${reason}, so its extent is ambiguous. Fix the source file or discard schedule edits to export.`,

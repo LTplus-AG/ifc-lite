@@ -201,6 +201,15 @@ ${globalRules.join('\n')}
  * kept FUNCTION calls. EXPRESS schemas declare helpers (IfcVectorSum) that no
  * rule uses; emitting them leaves a `noUnusedLocals` violation in generated code.
  */
+/**
+ * The emitted text with every double-quoted string literal emptied. Rule `source`
+ * and `label` fields, attribute names and enum initialisers are all JSON strings;
+ * an identifier inside one is not a reference, so it must not keep a declaration.
+ */
+function codeOnly(text: string): string {
+  return text.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+}
+
 function reachableFunctionSources(
   fns: ReadonlyArray<{ name: string; source: string | undefined }>,
   roots: readonly string[],
@@ -210,7 +219,7 @@ function reachableFunctionSources(
   const kept = new Set<string>();
   const queue: string[] = [...roots];
   while (queue.length) {
-    const text = queue.pop()!;
+    const text = codeOnly(queue.pop()!);
     for (const f of compiled) {
       if (kept.has(f.name) || !callPattern(f.name).test(text)) continue;
       kept.add(f.name);
@@ -225,7 +234,7 @@ function reachableConstants(all: ReadonlyMap<string, string>, sources: readonly 
   const kept = new Set<string>();
   const queue = [...sources];
   while (queue.length) {
-    const text = queue.pop()!;
+    const text = codeOnly(queue.pop()!);
     for (const [name, init] of all) {
       if (kept.has(name) || !new RegExp(`\\b${name}\\b`).test(text)) continue;
       kept.add(name);

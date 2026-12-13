@@ -369,9 +369,20 @@ TYPE More = SELECT BASED_ON Sel WITH (B); END_TYPE; END_SCHEMA;`);
 
   it('omits a FUNCTION no rule reaches, with the enum literals only it uses', () => {
     const unused = 'FUNCTION Unused (X : MiniEnum) : BOOLEAN; RETURN (X = A); END_FUNCTION;';
-    const { files } = generateValidators(mini('W : EXISTS(Name)', unused));
+    const { files, coverage } = generateValidators(mini('W : EXISTS(Name)', unused));
+    expect(coverage.counts.function).toEqual({ total: 1, compiled: 1 });
+    expect(coverage.unsupported).toEqual([]);
     expect(files['rules.ts']).not.toContain('fn_Unused');
     expect(files['rules.ts']).not.toMatch(/\bE_A\b/);
+  });
+
+  it('does not keep a pruned declaration alive through a rule label, source text or attribute string', () => {
+    const unused = 'FUNCTION Unused (X : MiniEnum) : BOOLEAN; RETURN (X = A); END_FUNCTION;';
+    const { files, coverage } = generateValidators(mini("E_A : EXISTS(Name) AND Name <> 'fn_Unused('", unused));
+    expect(coverage.unsupported).toEqual([]);
+    expect(files['rules.ts']).toContain('"E_A"');
+    expect(files['rules.ts']).not.toContain('function fn_Unused');
+    expect(files['rules.ts']).not.toMatch(/const E_A = /);
   });
 
   it('keeps a FUNCTION a rule reaches only through another FUNCTION, with its enum literals', () => {

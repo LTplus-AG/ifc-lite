@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
+import { applyMutationsBatch, type MutationApplyTarget } from './apply-mutations.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { MutablePropertyView, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from './index.js';
 import * as mutationsApi from './index.js';
@@ -2791,4 +2792,50 @@ it('keeps destination row removedIds in hiddenIdsForSet when renaming into a key
   expect(idless.getForEntity(1).find(s => s.name === 'P')?.properties).toMatchObject([
     { name: 'B', value: 'fromX' },
   ]);
+});
+
+it('uses 5-arg applyMutationsBatch without removeProperty callback and rejects standalone renameRemoval via applyMutations (#13362 code review round 20 finding 6)', () => {
+  const deleteProperty = vi.fn();
+  const ensureQuantityDeletion = vi.fn();
+  const target: MutationApplyTarget = {
+    setProperty: vi.fn(),
+    deleteProperty,
+    deletePropertySet: vi.fn(),
+    deleteQuantitySet: vi.fn(),
+    deleteQuantity: vi.fn(() => null),
+    setQuantity: vi.fn(),
+    createQuantitySet: vi.fn(),
+    setPositionalAttribute: vi.fn(),
+    setEntityType: vi.fn(),
+    setAttribute: vi.fn(),
+    createPropertySet: vi.fn(),
+    deleteEntity: vi.fn(),
+  };
+  const delProp = {
+    id: 'm1',
+    type: 'DELETE_PROPERTY' as const,
+    timestamp: 1,
+    modelId: 'm',
+    entityId: 1,
+    psetName: 'P',
+    propName: 'A',
+    renameRemoval: 'member' as const,
+  };
+  const delQuant = {
+    id: 'm2',
+    type: 'DELETE_QUANTITY' as const,
+    timestamp: 2,
+    modelId: 'm',
+    entityId: 1,
+    psetName: 'Q',
+    propName: 'Length',
+  };
+  applyMutationsBatch(target, [delProp, delQuant], () => false, () => {}, ensureQuantityDeletion);
+  expect(deleteProperty).toHaveBeenCalledTimes(1);
+  expect(deleteProperty).toHaveBeenCalledWith(1, 'P', 'A');
+  expect(ensureQuantityDeletion).toHaveBeenCalledTimes(1);
+  expect(ensureQuantityDeletion).toHaveBeenCalledWith(delQuant, 'Q', 'Length', true);
+
+  const view = new MutablePropertyView(null, 'm');
+  expect(() => view.applyMutations([delProp])).toThrow(/missing renamedPath/);
 });

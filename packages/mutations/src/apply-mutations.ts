@@ -78,7 +78,6 @@ export function applyMutationsBatch(
   mutations: Mutation[],
   hasNewEntity: (entityId: number) => boolean,
   markQuantitySetDeleted: (entityId: number, qsetName: string) => void,
-  removeProperty: (id: number, set: string, name: string, removal: Mutation['renameRemoval']) => void,
   ensureQuantityDeletion: (
     mutation: Mutation,
     qsetName: string,
@@ -172,10 +171,7 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY':
         if (mutation.psetName && mutation.propName) {
-          // Only a partial move needs a special removal marker. Ordinary
-          // deletions must record the same inverse as an interactive edit.
-          if (mutation.renameRemoval) removeProperty(mutation.entityId, mutation.psetName, mutation.propName, mutation.renameRemoval);
-          else target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
+          target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
         }
         break;
 

@@ -168,7 +168,8 @@ export function collectQuantitiesFromRefs(
         const qtyEntityRef = sourceEntityRef(store, qtyRef);
         // Related sets buffer visits before any child budget is charged. Decode
         // each source group once, but still publish and charge every occurrence.
-        // Flat reads (including retries) need only the indexed type.
+        // No-visitor reads decode the group header and check child refs before
+        // claiming set identity; plain flat reads and retries skip decoding.
         if (!readEntity && qtyEntityRef?.type.toUpperCase() === COMPLEX_QUANTITY_TYPE) {
             if (!visitComplex) continue;
             let group = context?.sourceGroups?.get(qtyRef);

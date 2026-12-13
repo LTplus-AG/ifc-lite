@@ -1825,3 +1825,54 @@ test('stripScheduleEntities refuses malformed unmatched statements in DATA and H
   assert.ok(!out.includes('#20=IFCTASK'), 'well-formed HEADER allows schedule strip');
   assert.ok(out.includes("FILE_NAME('model.ifc','2024-01-01',('Author'),('Org'),'Pre','Orig','Auth');"), 'well-formed HEADER preserved');
 });
+
+test('stripScheduleEntities refuses a literal spanning a record boundary while allowing benign semicolons in strings (#13370 refusal review finding 4)', () => {
+  const malformedCases = [
+    {
+      label: 'valid-position literal spanning IFCTASK and trailing IFCWALL',
+      snippet: "#5=IFCWALL('5'',$);\n#6=IFCTASK(',',#10,',',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#7=IFCWALL(',',');",
+    },
+    {
+      label: 'minimal valid-position literal swallowing IFCTASK across newline',
+      snippet: "#5=IFCWALL('5'',$);\n#6=IFCTASK(',',');",
+    },
+    {
+      label: 'valid-position literal swallowing IFCTASK on same line',
+      snippet: "#5=IFCWALL('5'',$);#6=IFCTASK(',',');",
+    },
+    {
+      label: 'valid-position literal swallowing IFCTASK with STEP comments around id and =',
+      snippet: "#5=IFCWALL('5'',$); /* c */ #6 /* id */ = IFCTASK(',',');",
+    },
+  ];
+  for (const { label, snippet } of malformedCases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${snippet}\n#12=IFCWALL`);
+    assert.throws(
+      () => injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }),
+      malformedRecordRefusal('5', 'IFCWALL'),
+      `${label}: edited strip refuses`,
+    );
+    assert.throws(
+      () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+      malformedRecordRefusal('5', 'IFCWALL'),
+      `${label}: edited rewrite refuses`,
+    );
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays unchanged`,
+    );
+  }
+
+  const benignStep = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    [
+      "#11=IFCWALL('w',#10,'item 1; #22 note; #abc=1; 2;1',$,$,$,$,$,$);",
+      "#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      '#12=IFCWALL',
+    ].join('\n'),
+  );
+  const stripped = injectScheduleIntoStep(benignStep, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!stripped.includes('#20=IFCTASK'), 'benign semicolons in string still allow stripping #20=IFCTASK');
+  assert.ok(stripped.includes("'item 1; #22 note; #abc=1; 2;1'"), 'benign semicolons in string preserved');
+});

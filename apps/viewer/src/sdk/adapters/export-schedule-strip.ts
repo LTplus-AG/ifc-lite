@@ -11,6 +11,7 @@
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly } from '@ifc-lite/export';
 import {
+  isDigitCode,
   isStepSpaceCode,
   normalizeExpressIdKey,
   scheduleSourceIds,
@@ -111,10 +112,50 @@ function throwEarlyStop(stop: StepScanStop): never {
 }
 
 /**
+ * True when a string literal's interior `text[start..end)` contains a `;`
+ * followed (modulo STEP trivia) by `#digits=`. Such a boundary cannot appear
+ * inside a valid record without swallowing the following declaration.
+ */
+function hasLiteralRecordBoundary(text: string, start: number, end: number): boolean {
+  let nextCloser = -1;
+  let searchedFrom = end;
+  const skipTriviaToEnd = (from: number): number => {
+    let p = from;
+    for (;;) {
+      while (p < end && isStepSpaceCode(text.charCodeAt(p))) p++;
+      if (p + 1 >= end || text.charCodeAt(p) !== 0x2f /* / */ || text.charCodeAt(p + 1) !== 0x2a /* * */) {
+        return p;
+      }
+      const search = p + 2;
+      if (search < searchedFrom || (nextCloser >= 0 && search > nextCloser)) {
+        const hit = text.indexOf('*/', search);
+        nextCloser = hit >= 0 && hit + 2 <= end ? hit : -1;
+        searchedFrom = search;
+      }
+      if (nextCloser < 0) return -1;
+      p = nextCloser + 2;
+    }
+  };
+
+  for (let p = start; p < end; p++) {
+    if (text.charCodeAt(p) !== 0x3b /* ; */) continue;
+    let q = skipTriviaToEnd(p + 1);
+    if (q < 0 || q >= end || text.charCodeAt(q) !== 0x23 /* # */) continue;
+    q++;
+    const digitsStart = q;
+    while (q < end && isDigitCode(text.charCodeAt(q))) q++;
+    if (q === digitsStart) continue;
+    q = skipTriviaToEnd(q);
+    if (q >= 0 && q < end && text.charCodeAt(q) === 0x3d /* = */) return true;
+  }
+  return false;
+}
+
+/**
  * True when `text[start..end)` contains an apostrophe outside a valid
  * literal-start position (after `(`, `,`, or a wrapped `''` continuation
- * across a line break, modulo STEP trivia) or a literal that does not close
- * cleanly.
+ * across a line break, modulo STEP trivia), a literal that does not close
+ * cleanly, or a literal spanning a `; #digits=` record boundary.
  */
 function hasMalformedApostrophe(text: string, start: number, end: number): boolean {
   let i = start;
@@ -131,6 +172,7 @@ function hasMalformedApostrophe(text: string, start: number, end: number): boole
       if (!afterDelim) return true;
       const litEnd = stepStringLiteralEnd(text, i);
       if (litEnd < 0 || litEnd > end || literalClosedCleanly(text, litEnd) !== 1) return true;
+      if (hasLiteralRecordBoundary(text, i + 1, litEnd - 1)) return true;
       let wrap = litEnd;
       while (wrap < end && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
       afterDelim = wrap > litEnd && wrap < end && text.charCodeAt(wrap) === 0x27;

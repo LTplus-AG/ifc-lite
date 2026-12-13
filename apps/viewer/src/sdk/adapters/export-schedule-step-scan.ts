@@ -130,7 +130,7 @@ function maxReservedIdFrom(text: string, from: number, lastCloser: number): numb
   return maxId;
 }
 
-const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x39;
+export const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x39;
 
 export const isStepSpaceCode = (code: number): boolean => code === 0x20 || (code >= 0x09 && code <= 0x0d);
 

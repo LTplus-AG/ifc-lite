@@ -2304,6 +2304,65 @@ ${complexLine}
         }
     });
 
+    // #13363 code review round 10 finding 2: use point type-mutation lookup when available instead of copying the map.
+    it('#13363 code review round 10 finding 2 uses point type mutation lookup when available', async () => {
+        const corruptEntity = (store: IfcDataStore, entityId: number): IfcDataStore => {
+            const ref = store.entityIndex.byId.get(entityId);
+            if (!ref) throw new Error(`Missing EntityRef for #${entityId}`);
+            const byId = new Map(store.entityIndex.byId);
+            byId.set(entityId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
+            return {
+                ...store,
+                getEntity: id => id === entityId ? null : store.getEntity(id),
+                entityIndex: { ...store.entityIndex, byId },
+            };
+        };
+
+        const store = corruptEntity(await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#40=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),(#40,#32));`), 40);
+
+        const view = new MutablePropertyView(null, 'm');
+        view.setEntityType(40, 'IfcElementQuantity', null, 'IfcPropertySet');
+        expect(quantitySetInventoryDiffers(store, [10], view, [32])).toBe(true);
+
+        const getTypeMutationsSpy = vi.spyOn(view, 'getTypeMutations');
+        const getEntityTypeMutationSpy = vi.spyOn(view, 'getEntityTypeMutation');
+        try {
+            expect(quantitySetInventoryDiffers(store, [10], view, [32])).toBe(true);
+            expect(getTypeMutationsSpy).not.toHaveBeenCalled();
+            expect(getEntityTypeMutationSpy).toHaveBeenCalledWith(40);
+        } finally {
+            getTypeMutationsSpy.mockRestore();
+            getEntityTypeMutationSpy.mockRestore();
+        }
+
+        const uneditedView = new MutablePropertyView(null, 'm');
+        expect(quantitySetInventoryDiffers(store, [10], uneditedView, [32])).toBe(false);
+        const uneditedMapSpy = vi.spyOn(uneditedView, 'getTypeMutations');
+        try {
+            expect(quantitySetInventoryDiffers(store, [10], uneditedView, [32])).toBe(false);
+            expect(uneditedMapSpy).not.toHaveBeenCalled();
+        } finally {
+            uneditedMapSpy.mockRestore();
+        }
+
+        const fallbackView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getAttributeOverrideEntityIds: () => [],
+            getTombstones: () => new Set(),
+            getTypeMutations: () => new Map([[40, { newType: 'IfcElementQuantity' }]]),
+        };
+        expect(quantitySetInventoryDiffers(store, [10], fallbackView, [32])).toBe(true);
+    });
+
     // #13363 code review round 8 finding 4: decode errors on retryTypeRows are caught and treated conservatively as dangling.
     it('#13363 code review round 8 finding 4 treats getEntity throws on retryTypeRows as conservatively dangling', async () => {
         const base = await parse(`${occurrenceModel}

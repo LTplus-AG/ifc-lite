@@ -22,6 +22,7 @@ export interface MetadataReadView extends EffectiveEntityOverlay {
   getAttributeOverrideEntityIds?(): number[];
   getEffectiveChanges?(): ReadonlyArray<{ entityId: number; kind: string }>;
   resolveBaseEntityId?(expressId: number): number;
+  getEntityTypeMutation?(expressId: number): { readonly newType: string } | null | undefined;
 }
 
 const records = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, { revision: number; source: IfcDataStore['source']; rows: Map<number, EffectiveEntityRecord | null>; names: SchemaEntityNameSnapshot }>>();
@@ -40,9 +41,15 @@ function sourceFreeMetadataType(store: IfcDataStore, expressId: number): string 
     : getEntityRefFromStore(store, expressId)?.type ?? tableType;
 }
 
+function entityTypeMutation(view: MetadataReadView, expressId: number): string | undefined {
+  return view.getEntityTypeMutation
+    ? view.getEntityTypeMutation(expressId)?.newType
+    : view.getTypeMutations?.().get(expressId)?.newType;
+}
+
 /** Current IFC type of a source entity: a pending retype wins over the indexed type. */
 export function retypedSourceType(store: IfcDataStore, expressId: number, view: MetadataReadView): string | undefined {
-  return view.getTypeMutations?.().get(expressId)?.newType ?? getEntityRefFromStore(store, expressId)?.type;
+  return entityTypeMutation(view, expressId) ?? getEntityRefFromStore(store, expressId)?.type;
 }
 
 /** sourceRecord is the immutable source snapshot already decoded during
@@ -62,7 +69,7 @@ export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, 
     type: sourceFreeMetadataType(store, expressId), attributes: [],
   }));
   if (!base) return null;
-  const retype = view?.getTypeMutations?.().get(expressId)?.newType;
+  const retype = view ? entityTypeMutation(view, expressId) : undefined;
   const result = resolveEffectiveEntityRecord(base, {
     retype,
     named: view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [],

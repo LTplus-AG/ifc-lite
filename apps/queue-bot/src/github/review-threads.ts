@@ -11,6 +11,17 @@ import { reviewState, type RawPr } from './read-world-query.js';
 import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 
 const PAGE_SIZE = 100;
+const REQUEST_CAP = 10;
+
+/** Persist only scheduling and cursor hints, never a review verdict. */
+export interface ReviewProgress {
+  at: number;
+  total: number;
+  cursors?: string[];
+}
+type Heads = Record<string, { sha: string; review?: ReviewProgress }>;
+type Schedule = { prior?: Heads; heads: Heads; now: number };
+
 type Connection = RawPr['reviewThreads'];
 type Snapshot = Pick<RawPr, 'headRefOid' | 'reviewThreads'> & Record<`prior${number}`, Connection>;
 type Page = { repository: { pullRequest: Snapshot | null } | null };
@@ -57,26 +68,36 @@ function verifyPages(current: Snapshot, cursors: string[], total: number) {
 
 export async function completeReviewThreads(
   client: GitHubClient, repo: RepoRef, eligible: readonly RawPr[], states: PrState[], policy: QueuePolicy,
+  { prior, heads, now }: Schedule,
 ): Promise<void> {
   if (!policy.readiness.requireZeroUnresolvedThreads) return;
   const byNumber = new Map(states.map((state) => [state.number, state]));
-  let remaining = 10;
-  for (const pr of eligible) {
+  // Give unserved PRs the next turn, including when the budget runs out on failures.
+  const last = (pr: RawPr) => prior?.[pr.number]?.review?.at ?? 0;
+  let remaining = REQUEST_CAP;
+  for (const pr of [...eligible].sort((a, b) => last(a) - last(b))) {
     const first = pr.reviewThreads;
     const state = byNumber.get(pr.number);
     if (!state || !first.pageInfo.hasNextPage || !readiness({ ...state, reviewThreadsIncomplete: false }, policy).ready) continue;
+    const previous = prior?.[pr.number];
+    const cached = previous?.sha === pr.headRefOid && previous.review?.total === first.totalCount
+      ? previous.review : undefined;
+    const head = heads[pr.number];
+    if (cached) head.review = cached;
+    const hint = cached?.cursors;
+    const reuse = hint !== undefined && hint[0] === first.pageInfo.endCursor && hint.length <= REQUEST_CAP;
+    const cursors = reuse ? hint.slice(0, -1) : [];
+    let after = reuse ? hint.at(-1) : first.pageInfo.endCursor;
     let unread = first.totalCount - first.nodes.length;
-    const cursors: string[] = [];
-    let after = first.pageInfo.endCursor;
-    while (after && !cursors.includes(after) && unread > 0) {
+    while (after && !cursors.includes(after) && unread > 0 && cursors.length < REQUEST_CAP) {
       const available = Math.min(remaining, client.remainingBudget - QUEUE_ACTION_REQUEST_RESERVE);
-      if (available <= 0) return;
-      if (unread > available * PAGE_SIZE) break;
+      if (available <= 0 || (!reuse && unread > available * PAGE_SIZE)) break;
       remaining--;
+      head.review = { at: now, total: first.totalCount };
       cursors.push(after);
-      const final = unread <= PAGE_SIZE;
+      const snapshot = reuse || unread <= PAGE_SIZE;
       const response = await client.request<{ data?: Page; errors?: unknown[] }>('POST', '/graphql', {
-        body: pageQuery(repo, pr.number, cursors, final), retry: false,
+        body: pageQuery(repo, pr.number, cursors, snapshot), retry: false,
       }).catch((error: unknown) => {
         if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
         return null; // Ordinary read failures leave this PR pending for the next tick.
@@ -84,17 +105,29 @@ export async function completeReviewThreads(
       const current = response?.data?.data?.repository?.pullRequest;
       if (response?.data?.errors?.length || current?.headRefOid !== pr.headRefOid) break;
       const page = current.reviewThreads;
+      // Count drift invalidates clearance, but cannot erase an observed open thread.
+      const pages = snapshot ? [...cursors.map((_, i) => current[`prior${i}`]), page] : [page];
+      const open = new Set<string>();
+      for (const part of pages) {
+        for (const thread of part?.nodes ?? []) if (thread?.isResolved === false) open.add(thread.id);
+      }
+      if (open.size) {
+        state.unresolvedThreads = open.size;
+        break;
+      }
       if (!page?.nodes?.length || page.totalCount !== first.totalCount || !page.pageInfo) break;
-      if (final) {
-        Object.assign(state, verifyPages(current, cursors, first.totalCount));
+      if (page.pageInfo.hasNextPage === false) {
+        if (!snapshot) break;
+        const verdict = verifyPages(current, cursors, first.totalCount);
+        if (verdict && !verdict.reviewThreadsIncomplete) {
+          Object.assign(state, verdict);
+          if (cursors.length > 1 && cursors.every(c => c.length <= 256)) head.review.cursors = cursors;
+        }
         break;
       }
-      const verdict = reviewState(page);
-      if (verdict.unresolvedThreads) {
-        Object.assign(state, verdict);
-        break;
-      }
-      if (!page.pageInfo.hasNextPage) break;
+      // A short page can still have a successor. Stale cached chains are
+      // discarded and rediscovered from the first page on the next tick.
+      if (reuse || page.pageInfo.hasNextPage !== true) break;
       unread -= page.nodes.length;
       after = page.pageInfo.endCursor;
     }

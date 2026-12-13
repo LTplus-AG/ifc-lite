@@ -1189,3 +1189,40 @@ test('resyncStatement ends at non-ASCII and user-defined record heads while reje
     assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `fake #9999=x inside unclean literal is ignored (edited=${scheduleIsEdited})`);
   }
 });
+
+test('followsArgDelimiter skips STEP comments before a literal during resync (#13370 code review round 3 finding 4)', () => {
+  const taskCases = [
+    {
+      label: 'comment after comma before single-line fake head literal',
+      line: "#5=IFCTASK('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    },
+    {
+      label: 'nested-opener comment after comma before multiline fake head literal',
+      line: "#5=IFCTASK('it's',#10, /* a /* b */ 'see\n#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    },
+    {
+      label: 'fake opener inside prior unclean literal before real comment and fake head literal',
+      line: "#5=IFCTASK('it's /* fake', /* real */ 'see;#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    },
+  ];
+  for (const { label, line } of taskCases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
+    for (const scheduleIsEdited of [false, true]) {
+      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+      assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `${label} ignores #9999 (edited=${scheduleIsEdited})`);
+    }
+    const stripped = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(!stripped.includes('#5=IFCTASK'), `${label} strips #5 completely`);
+    assert.ok(!stripped.includes('#9999=IFCWALL'), `${label} leaves no #9999 fragment behind`);
+    assert.ok(stripped.includes('#12=IFCWALL'), `${label} preserves #12`);
+  }
+
+  const parenSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#5=IFCWALL('it's',(/* c */'see\n#9999=IFCWALL(1)'));\n#12=IFCWALL",
+  );
+  for (const scheduleIsEdited of [false, true]) {
+    const out = injectScheduleIntoStep(parenSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+    assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `comment after open paren ignores #9999 (edited=${scheduleIsEdited})`);
+  }
+});

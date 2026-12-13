@@ -13,17 +13,6 @@
 1 rust/core/src/model_bounds.rs
 5 rust/core/src/schema_gen.rs
 2 rust/export/src/merged/spatial.rs
-1 rust/export/src/schema_owner_history.rs
-2 rust/export/src/schema_style_flatten.rs
-1 rust/export/src/source_header.rs
-9 rust/export/src/step_log/base.rs
-3 rust/export/src/step_log/base_complex.rs
-2 rust/export/src/step_log/collect.rs
-1 rust/export/src/step_log/extract.rs
-2 rust/export/src/step_log/georef.rs
-1 rust/export/src/step_log/pass.rs
-11 rust/export/src/step_log/property_value.rs
-5 rust/export/src/step_log/units.rs
 2 rust/geometry/src/alignment_sampling.rs
 8 rust/geometry/src/alignment_sampling_curve.rs
 1 rust/geometry/src/alignment_sampling_placement.rs

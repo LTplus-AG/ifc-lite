@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use ifc_lite_core::slot;
 use serde_json::Value;
 
 use ifc_lite_core::limits::{
@@ -35,7 +36,7 @@ impl BaseSets<'_, '_> {
             // as core indexes it), the record `entity` reads.
             for &pid in self.src.of_type("IFCPROPERTYSET") {
                 let Some((_, attrs)) = self.src.entity(pid) else { continue };
-                let Some(JsVal::Arr(items)) = attrs.get(4) else { continue };
+                let Some(JsVal::Arr(items)) = attrs.get(slot::IfcPropertySet::HAS_PROPERTIES.index()) else { continue };
                 for (index, item) in items.iter().enumerate() {
                     let JsVal::Num(n) = item else { continue };
                     // The record head names the type; only a complex
@@ -76,9 +77,9 @@ impl BaseSets<'_, '_> {
     /// mirrored by the TypeScript one, so both exporters write the same value
     /// for the same file.
     fn complex_value(&self, attrs: &[JsVal], depth: usize, budget: &mut ComplexPropertyBudget) -> (Value, Vec<String>) {
-        let usage = attrs.get(2).and_then(JsVal::as_str).unwrap_or("").to_string();
+        let usage = attrs.get(slot::IfcComplexProperty::USAGE_NAME.index()).and_then(JsVal::as_str).unwrap_or("").to_string();
         let empty_usage = || if usage.is_empty() { Value::Null } else { Value::String(usage.clone()) };
-        let Some(JsVal::Arr(members)) = attrs.get(3) else { return (empty_usage(), Vec::new()) };
+        let Some(JsVal::Arr(members)) = attrs.get(slot::IfcComplexProperty::HAS_PROPERTIES.index()) else { return (empty_usage(), Vec::new()) };
         if members.is_empty() {
             return (empty_usage(), Vec::new());
         }

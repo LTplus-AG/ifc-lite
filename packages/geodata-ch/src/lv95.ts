@@ -310,9 +310,10 @@ const ON_EDGE = 1e-6;
  */
 function pointNearRings(x: number, y: number, rings: Position[][]): boolean {
   for (const ring of rings) {
-    for (let j = 1; j < ring.length; j++) {
-      const [ax, ay] = [ring[j - 1][0] - x, ring[j - 1][1] - y];
-      const [dx, dy] = [ring[j][0] - ring[j - 1][0], ring[j][1] - ring[j - 1][1]];
+    // Wraps like pointInRings, so an unclosed ring's last-to-first edge counts too.
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [ax, ay] = [ring[j][0] - x, ring[j][1] - y];
+      const [dx, dy] = [ring[i][0] - ring[j][0], ring[i][1] - ring[j][1]];
       const len2 = dx * dx + dy * dy;
       const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
       if (Math.hypot(ax + t * dx, ay + t * dy) <= ON_EDGE) return true;

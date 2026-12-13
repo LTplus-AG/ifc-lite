@@ -99,6 +99,10 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     const m = mockFetch(wfs({ type: 'FeatureCollection', features: [left, right] }));
     const r = await zoningAt(m.fetch, X + 0.15, Y + 0.2);
     expect(r.zones.map((z) => z.code).sort()).toEqual(['L', 'R']);
+    // The left triangle as an unclosed ring whose last-to-first edge is the shared one.
+    const unclosed = { ...left, geometry: { type: 'Polygon', coordinates: [[b, [X, Y + 0.3], a]] } };
+    const m2 = mockFetch(wfs({ type: 'FeatureCollection', features: [unclosed, right] }));
+    expect((await zoningAt(m2.fetch, X + 0.15, Y + 0.2)).zones.map((z) => z.code).sort()).toEqual(['L', 'R']);
   });
 
   it('counts features it could not test instead of dropping them silently', async () => {

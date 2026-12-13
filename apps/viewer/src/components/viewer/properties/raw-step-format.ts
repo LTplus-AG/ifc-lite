@@ -21,7 +21,7 @@
  *   (a,b,c)            → JS array, recursively
  */
 
-import { decodeStepStringLiteral, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
 import type { IfcAttributeValue } from '@ifc-lite/mutations';
 import { asSourceBytes, STEP_TRIVIA, type IfcSourceBytes } from '@ifc-lite/parser';
 
@@ -33,7 +33,7 @@ import { asSourceBytes, STEP_TRIVIA, type IfcSourceBytes } from '@ifc-lite/parse
  * properties panel loses its token list for exactly the entities #3789
  * describes.
  */
-const RAW_ENTITY_RE = new RegExp(`^#\\d+${STEP_TRIVIA}=${STEP_TRIVIA}[A-Z0-9_]+${STEP_TRIVIA}\\(([\\s\\S]*)\\)\\s*;?\\s*$`, 'i');
+const RAW_ENTITY_RE = new RegExp(`^#\\d+${STEP_TRIVIA}=${STEP_TRIVIA}[A-Z0-9_]+${STEP_TRIVIA}\\(([\\s\\S]*)\\)${STEP_TRIVIA}(?:;${STEP_TRIVIA})?$`, 'i');
 
 /**
  * A typed-value token's leading `TYPE(` — used by {@link isInlineEditableToken}
@@ -43,49 +43,11 @@ const RAW_ENTITY_RE = new RegExp(`^#\\d+${STEP_TRIVIA}=${STEP_TRIVIA}[A-Z0-9_]+$
 const TYPED_VALUE_HEAD_RE = new RegExp(`^[A-Z][A-Z0-9_]*${STEP_TRIVIA}\\(`, 'i');
 
 /**
- * Tokenize the inside of a STEP entity body (`,`-separated arguments)
- * with awareness of nested parens and quoted strings. Same semantics
- * as `splitTopLevelArgs` in `@ifc-lite/export` (kept inline here to
- * avoid leaking a private util across the package boundary).
- */
-function splitTopLevelArgs(text: string): string[] {
-  const parts: string[] = [];
-  let current = '';
-  let depth = 0;
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "'") {
-      // The whole literal joins the token at once. `stepStringLiteralEnd` knows
-      // `''` and a PAGE directive's apostrophe operand (`'Para \S\' 5'`, #7589);
-      // a string that never closes takes the rest of the text.
-      const end = stepStringLiteralEnd(text, i);
-      const stop = end < 0 ? text.length : end;
-      current += text.slice(i, stop);
-      i = stop - 1;
-    } else if (ch === '(') {
-      depth++;
-      current += ch;
-    } else if (ch === ')') {
-      depth--;
-      current += ch;
-    } else if (ch === ',' && depth === 0) {
-      parts.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  if (current.trim() || parts.length > 0) parts.push(current.trim());
-  return parts;
-}
-
-/**
  * Read raw positional argument tokens directly from the STEP source
  * buffer for an entity. Returns `null` if the entity body can't be
  * parsed (mismatched parens, no source bytes, …).
  *
- * Each token is the verbatim on-disk literal — `#42` for refs,
+ * Tokens retain their on-disk literals with comments treated as whitespace — `#42` for refs,
  * `.AREA.` for enums, `'My Column'` for strings, `1.5` for numbers.
  * This is the most faithful representation for the "Raw STEP" view
  * and it side-steps the need to round-trip references through the
@@ -106,7 +68,8 @@ export function extractRawStepTokens(
   // ref slice doesn't include it.
   const match = text.match(RAW_ENTITY_RE);
   if (!match) return null;
-  return splitTopLevelArgs(match[1]);
+  const tokens = splitStepTopLevel(match[1]);
+  return tokens.length === 1 && tokens[0] === '' ? [] : tokens;
 }
 
 /**

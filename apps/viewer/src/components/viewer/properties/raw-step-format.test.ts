@@ -343,3 +343,10 @@ describe('serializeStepToken / parseRawStepInput round-trip', () => {
     assert.deepStrictEqual(parsedValue(serializeStepToken(value)), value);
   });
 });
+
+it('ignores punctuation in STEP comments while preserving quoted text (#13370)', () => {
+  for (const tail of ['', ' /* end */']) {
+    const buf = bytesOf(`#1/**/=X(/*,*/'a',#1,'/*,*/')${tail};`);
+    assert.deepEqual(extractRawStepTokens(buf, 0, buf.length), ["'a'", '#1', "'/*,*/'"]);
+  }
+});

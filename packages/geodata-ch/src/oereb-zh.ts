@@ -151,7 +151,7 @@ export interface ZurichZoningAtPoint extends Sourced {
   untestedFeatures: { zones: number; noiseSensitivity: number };
 }
 
-/** A WFS feature as the mappers read it, with its usable polygon members only. */
+/** A WFS feature that holds the point, as the mappers read it. */
 interface Hit {
   props: Record<string, unknown>;
   geometry: AreaGeometry | null;
@@ -171,25 +171,40 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-/** A ring that can enclose a point: finite positions, at least three of them distinct from the closing one. */
-function isRing(r: unknown): boolean {
-  if (!Array.isArray(r) || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return false;
-  const closed = r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1];
-  return r.length - (closed ? 1 : 0) >= 3;
+/** A ring as usable data: `ok`, `flat` (finite but zero area, so it holds nothing), or `broken`. */
+function ringState(r: unknown): 'ok' | 'flat' | 'broken' {
+  if (!Array.isArray(r) || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return 'broken';
+  if (r.length < 3) return 'broken';
+  // Shoelace area relative to the first vertex, so LV95 magnitudes cancel before rounding.
+  const [x0, y0] = r[0];
+  let twice = 0;
+  for (let i = 1; i + 1 < r.length; i++) twice += (r[i][0] - x0) * (r[i + 1][1] - y0) - (r[i + 1][0] - x0) * (r[i][1] - y0);
+  return Math.abs(twice) / 2 < 1e-9 ? 'flat' : 'ok';
 }
 
 /**
- * The polygon members that can be tested against a point, and whether any member was empty or broken. A
- * member with a broken hole is not usable either: testing its shell alone could put the point in the hole.
+ * Whether one polygon member holds the point: `unknown` when its shell is not a usable ring, or the point
+ * is inside the shell and a hole is broken (it might lie in that hole). Holes with no area are ignored.
  */
-function areaGeometry(g: Geometry | null | undefined): { geometry: AreaGeometry | null; broken: boolean } {
-  const polygonOk = (rings: unknown): rings is Position[][] => Array.isArray(rings) && rings.length > 0 && rings.every(isRing);
-  if (g?.type === 'Polygon') return polygonOk(g.coordinates) ? { geometry: g, broken: false } : { geometry: null, broken: true };
-  if (g?.type !== 'MultiPolygon') return { geometry: null, broken: false };
-  const members = Array.isArray(g.coordinates) ? g.coordinates.filter(polygonOk) : [];
-  const broken = !Array.isArray(g.coordinates) || g.coordinates.length === 0 || members.length < g.coordinates.length;
-  if (members.length === 0) return { geometry: null, broken };
-  return { geometry: members.length === g.coordinates.length ? g : { type: 'MultiPolygon', coordinates: members }, broken };
+function memberHolds(rings: unknown, x: number, y: number): 'hit' | 'miss' | 'unknown' {
+  if (!Array.isArray(rings) || rings.length === 0 || ringState(rings[0]) !== 'ok') return 'unknown';
+  const shell = rings[0] as Position[];
+  if (!pointInArea(x, y, { type: 'Polygon', coordinates: [shell] })) return 'miss';
+  const holes = rings.slice(1);
+  if (holes.some((h) => ringState(h) === 'broken')) return 'unknown';
+  const usable = holes.filter((h) => ringState(h) === 'ok') as Position[][];
+  return pointInArea(x, y, { type: 'Polygon', coordinates: [shell, ...usable] }) ? 'hit' : 'miss';
+}
+
+/**
+ * Whether a WFS feature holds the point: a hit when any member does, `unknown` when none does but one could
+ * not be tested (or the geometry is not a Polygon/MultiPolygon at all), else a miss.
+ */
+function featureHolds(g: Geometry | null | undefined, x: number, y: number): 'hit' | 'miss' | 'unknown' {
+  const members = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : null;
+  if (!Array.isArray(members) || members.length === 0) return 'unknown';
+  const results = members.map((m) => memberHolds(m, x, y));
+  return results.includes('hit') ? 'hit' : results.includes('unknown') ? 'unknown' : 'miss';
 }
 
 function zurichWfsUrl(typeName: string, x: number, y: number): string {
@@ -218,13 +233,10 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
   if (matched === undefined && features.length >= MAX_FEATURES) {
     throw new Error(`${typeName}: the WFS returned ${features.length} features, the most asked for, without numberMatched; more may exist (${url})`);
   }
-  const all = features.map((f) => {
-    const { geometry, broken } = areaGeometry(f?.geometry);
-    return { props: f?.properties ?? {}, geometry, hit: geometry !== null && pointInArea(x, y, geometry), broken };
-  });
-  // A hit on a usable member counts even when another member is broken; a miss is only a miss when nothing was broken.
-  const hits = all.filter((f) => f.hit).map(({ props, geometry }) => ({ props, geometry }));
-  return { url, hits, untested: all.filter((f) => !f.hit && (f.geometry === null || f.broken)).length };
+  const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: f?.geometry, holds: featureHolds(f?.geometry, x, y) }));
+  // A hit keeps the geometry the service returned, whole.
+  const hits = all.filter((f) => f.holds === 'hit').map(({ props, geometry }) => ({ props, geometry: geometry as AreaGeometry }));
+  return { url, hits, untested: all.filter((f) => f.holds === 'unknown').length };
 }
 
 function toZone({ props: p, geometry }: Hit): ZurichZone {

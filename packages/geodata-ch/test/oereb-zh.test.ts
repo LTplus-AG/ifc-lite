@@ -139,6 +139,17 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     expect(r.untestedFeatures.zones).toBe(1);
   });
 
+  it('ignores a hole with no area, and counts a miss outside a shell even when its hole is broken', async () => {
+    const flatHole = { properties: { typ_gde_abkuerzung: 'F' }, geometry: { type: 'Polygon', coordinates: [square(X, Y, 5).coordinates[0], [[X + 2, Y], [X + 3, Y], [X + 2, Y]]] } };
+    const farBrokenHole = { properties: { typ_gde_abkuerzung: 'G' }, geometry: { type: 'Polygon', coordinates: [square(X + 50, Y, 5).coordinates[0], [[X + 50, Y]]] } };
+    // A shell whose area is zero because of a repeated vertex: corrupt, so untested.
+    const flatShell = { properties: { typ_gde_abkuerzung: 'S' }, geometry: { type: 'Polygon', coordinates: [[[X - 1, Y], [X - 1, Y], [X + 1, Y], [X - 1, Y]]] } };
+    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [flatHole, farBrokenHole, flatShell] }));
+    const r = await zoningAt(m.fetch, X, Y);
+    expect(r.zones.map((z) => z.code)).toEqual(['F']);
+    expect(r.untestedFeatures.zones).toBe(1);
+  });
+
   it('throws when the WFS returned fewer features than it matched', async () => {
     for (const numberMatched of [5, '5']) {
       const m = mockFetch(wfs({ ...ZONES, numberMatched }));

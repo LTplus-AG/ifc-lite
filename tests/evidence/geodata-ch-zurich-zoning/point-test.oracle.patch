@@ -1,11 +1,11 @@
 --- a/packages/geodata-ch/src/oereb-zh.ts
 +++ b/packages/geodata-ch/src/oereb-zh.ts
-@@ -220,7 +220,7 @@
-   }
-   const all = features.map((f) => {
-     const { geometry, broken } = areaGeometry(f?.geometry);
--    return { props: f?.properties ?? {}, geometry, hit: geometry !== null, broken };
-+    return { props: f?.properties ?? {}, geometry, hit: geometry !== null && pointInArea(x, y, geometry), broken };
-   });
-   // A hit on a usable member counts even when another member is broken; a miss is only a miss when nothing was broken.
-   const hits = all.filter((f) => f.hit).map(({ props, geometry }) => ({ props, geometry }));
+@@ -203,7 +203,7 @@
+ function featureHolds(g: Geometry | null | undefined, x: number, y: number): 'hit' | 'miss' | 'unknown' {
+   const members = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : null;
+   if (!Array.isArray(members) || members.length === 0) return 'unknown';
+-  const results = members.map(() => 'hit' as const);
++  const results = members.map((m) => memberHolds(m, x, y));
+   return results.includes('hit') ? 'hit' : results.includes('unknown') ? 'unknown' : 'miss';
+ }
+ 

@@ -71,24 +71,26 @@ export function createStyleEntityReader(
   const readSourceRecord = (
     id: number,
     ref: { byteOffset: number; byteLength: number; type: string },
+    cacheable: boolean,
   ) => {
     const revision = view.getMutationRevision();
     if (revision !== cacheRevision) {
       sourceRecords.clear();
       cacheRevision = revision;
     }
-    let cached = sourceRecords.get(id);
-    if (!cached) {
-      cached = effectiveSourceRecord(
-        view,
-        id,
-        store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength),
-        ref.type,
-        version,
-      );
-      sourceRecords.set(id, cached);
+    if (cacheable) {
+      const cached = sourceRecords.get(id);
+      if (cached) return cached;
     }
-    return cached;
+    const evaluated = effectiveSourceRecord(
+      view,
+      id,
+      store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength),
+      ref.type,
+      version,
+    );
+    if (cacheable) sourceRecords.set(id, evaluated);
+    return evaluated;
   };
   return (id) => {
     if (!editor.hasEntity(id)) return null;
@@ -111,7 +113,7 @@ export function createStyleEntityReader(
     if (rendering || transparency || hasPendingSourceEdit) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
-        const sourceRecord = readSourceRecord(id, ref);
+        const sourceRecord = readSourceRecord(id, ref, !(positional && positional.size > 0));
         if (sourceRecord.unreadable) return extractor ? extractor.extractEntity(ref) : null;
         record = sourceRecord;
       } else {

@@ -4,7 +4,7 @@
 
 import { serializeEntityArgs } from '@ifc-lite/export';
 import { expect, it, vi } from 'vitest';
-import { fixture } from './material-color.oracle.js';
+import { fixture, glassFixture } from './material-color.oracle.js';
 import { asRef, createStyleEntityReader, indexExistingStyles } from './style-entity-reader.js';
 
 it('#13360 Y4 decodes IFC5 named edits with the IFC4X3 reader schema', async () => {
@@ -222,4 +222,14 @@ it('#13360 code review round 10 finding 3 memoizes edited source record evaluati
   } finally {
     typeChecks.mockRestore();
   }
+});
+
+it('#13360 code review round 11 finding 2 does not memoize source records with positional edits', async () => {
+  const { editor, store } = await glassFixture('IFC4');
+  const values = [0.2];
+  editor.setPositionalAttribute(46, 2, values);
+  const read = createStyleEntityReader(store, editor, 'exported');
+  expect(read(46)?.attributes[2]).toEqual([0.2]);
+  values.push(0.4);
+  expect(read(46)?.attributes[2]).toEqual([0.2, 0.4]);
 });

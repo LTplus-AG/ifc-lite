@@ -2721,6 +2721,119 @@ ${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32)
         }
     });
 
+    // #13363 code review round 13 finding 1: enforce combined child ref budget immediately without a visitor.
+    it('#13363 code review round 13 finding 1 enforces combined child ref budget immediately without a visitor', async () => {
+        const setCount = 10;
+        const perSetChildren = 600;
+        const lines: string[] = [
+            "#13=IFCWALL('w13',$,'Wall13',$,$,$,$,$,$);",
+            "#14=IFCWALL('w14',$,'Wall14',$,$,$,$,$,$);",
+            "#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10,#13,#14),#11);",
+        ];
+        for (let i = 0; i < setCount; i++) {
+            const setId = 200 + i;
+            const groupId = 300 + i;
+            const memberId = 400 + i;
+            const baseChild = 1000 + i * perSetChildren;
+            const childRefs: string[] = [];
+            for (let j = 0; j < perSetChildren; j++) {
+                const childId = baseChild + j;
+                childRefs.push(`#${childId}`);
+                lines.push(`#${childId}=IFCQUANTITYLENGTH('Width_${i}_${j}',$,$,125.,$);`);
+            }
+            lines.push(i === setCount - 1
+                ? `#${memberId}=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);`
+                : `#${memberId}=IFCQUANTITYCOUNT('Count_${i}',$,$,1.,$);`);
+            lines.push(`#${groupId}=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${childRefs.join(',')}),'Part',$,$);`);
+            lines.push(`#${setId}=IFCELEMENTQUANTITY('g${i}',$,'Qto_${i}',$,$,(#${memberId},#${groupId}));`);
+        }
+        const allSets = Array.from({ length: setCount }, (_, i) => `#${200 + i}`).join(',');
+        const cachedPrefixPlusNext = [0, 1, 2, 3, 4, 5, 7].map(i => `#${200 + i}`).join(',');
+        lines.push(`#501=IFCRELDEFINESBYPROPERTIES('r10',$,$,$,(#10),(${allSets}));`);
+        lines.push(`#502=IFCRELDEFINESBYPROPERTIES('r13',$,$,$,(#13),#206);`);
+        lines.push(`#503=IFCRELDEFINESBYPROPERTIES('r14',$,$,$,(#14),(${cachedPrefixPlusNext}));`);
+        const body = lines.join('\n');
+
+        // Source path
+        const sourceStore = await parse(body);
+        const sourceDecode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(extractMaterialVolumes(sourceStore, 10)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(sourceDecode.mock.calls.filter(([ref]) => ref.expressId >= 1000).length).toBeLessThanOrEqual(4_096);
+            expect(sourceDecode.mock.calls.filter(([ref]) => ref.expressId >= 1000)).toHaveLength(3_600);
+            expect(sourceDecode.mock.calls.filter(([ref]) => ref.expressId >= 300 && ref.expressId < 400).length).toBeLessThanOrEqual(7);
+            expect(extractMaterialVolumes(sourceStore, 13)).toMatchObject({ complete: true });
+        } finally {
+            sourceDecode.mockRestore();
+        }
+        const sourceCachedDecode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(extractMaterialVolumes(sourceStore, 14)).toMatchObject({ complete: false });
+            expect(sourceCachedDecode.mock.calls.filter(([ref]) => ref.expressId >= 1000)).toHaveLength(0);
+        } finally {
+            sourceCachedDecode.mockRestore();
+        }
+
+        const corruptSourceStore = corruptEntity(await parse(body), 1000 + 6 * perSetChildren);
+        const corruptSourceDecode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(extractMaterialVolumes(corruptSourceStore, 10)).toMatchObject({ elementVolume: 8, complete: false });
+            expect(corruptSourceDecode.mock.calls.filter(([ref]) => ref.expressId >= 1000).length).toBeLessThanOrEqual(4_096);
+            expect(extractMaterialVolumes(corruptSourceStore, 13)).toMatchObject({ complete: false });
+        } finally {
+            corruptSourceDecode.mockRestore();
+        }
+
+        // Native view path
+        const view = new MutablePropertyView(null, 'm');
+        const viewLookup = vi.spyOn(view, 'getPositionalMutationsForEntity');
+        try {
+            expect(extractMaterialVolumes(sourceStore, 10, view)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(viewLookup.mock.calls.filter(([id]) => id >= 1000).length).toBeLessThanOrEqual(4_096);
+            expect(viewLookup.mock.calls.filter(([id]) => id >= 1000)).toHaveLength(3_600);
+            expect(extractMaterialVolumes(sourceStore, 13, view)).toMatchObject({ complete: true });
+        } finally {
+            viewLookup.mockRestore();
+        }
+        const viewCachedLookup = vi.spyOn(view, 'getPositionalMutationsForEntity');
+        try {
+            expect(extractMaterialVolumes(sourceStore, 14, view)).toMatchObject({ complete: false });
+            expect(viewCachedLookup.mock.calls.filter(([id]) => id >= 1000)).toHaveLength(0);
+        } finally {
+            viewCachedLookup.mockRestore();
+        }
+
+        const corruptNativeView = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(corruptSourceStore, 10, corruptNativeView)).toMatchObject({ elementVolume: 8, complete: false });
+        expect(extractMaterialVolumes(corruptSourceStore, 13, corruptNativeView)).toMatchObject({ complete: false });
+
+        // Native totalMembers() seeding
+        const set1ChildRefs = Array(4_085).fill('#62').join(',');
+        const set2MemberLines = Array.from({ length: 9 }, (_, i) => `#${701 + i}=IFCQUANTITYCOUNT('C${i}',$,$,1.,$);`).join('\n');
+        const set2MemberRefs = Array.from({ length: 9 }, (_, i) => `#${701 + i}`).join(',');
+        const set2ChildLines = Array.from({ length: 5 }, (_, i) => `#${7001 + i}=IFCQUANTITYLENGTH('W${i}',$,$,125.,$);`).join('\n');
+        const set2ChildRefs = Array.from({ length: 5 }, (_, i) => `#${7001 + i}`).join(',');
+        const totalMembersStore = await parse(`#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#20=IFCELEMENTQUANTITY('g1',$,'Qto_1',$,$,(#22,#60));
+#21=IFCELEMENTQUANTITY('g2',$,'Qto_2',$,$,(${set2MemberRefs},#61));
+#24=IFCRELDEFINESBYPROPERTIES('r',$,$,$,(#10),(#20,#21));
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${set1ChildRefs}),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${set2ChildRefs}),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+${set2MemberLines}
+${set2ChildLines}`);
+        expect(extractMaterialVolumes(totalMembersStore, 10)).toMatchObject({ elementVolume: 8, complete: true });
+        const totalView = new MutablePropertyView(null, 'm');
+        const totalLookup = vi.spyOn(totalView, 'getPositionalMutationsForEntity');
+        try {
+            expect(extractMaterialVolumes(totalMembersStore, 10, totalView)).toMatchObject({ elementVolume: 8, complete: false });
+            expect(totalLookup.mock.calls.filter(([id]) => id >= 7001 && id <= 7005)).toHaveLength(0);
+        } finally {
+            totalLookup.mockRestore();
+        }
+    });
+
     // #13363 code review round 10 finding 2: use point type-mutation lookup when available instead of copying the map.
     it('#13363 code review round 10 finding 2 uses point type mutation lookup when available', async () => {
         const store = corruptEntity(await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);

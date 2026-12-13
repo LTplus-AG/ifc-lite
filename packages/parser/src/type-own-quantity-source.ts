@@ -132,14 +132,21 @@ function sourceTypeQuantities(
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets
     // live alongside property sets in this IfcPropertySetDefinition list.
-    if (typeEntity) {
+    if (!typeEntity) {
+        onMissingMember?.();
+    } else {
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
-            for (const id of hasPropertySets) if (typeof id === 'number') ownSetIds.add(id);
+            for (const id of hasPropertySets) {
+                if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ownSetIds.add(id);
+                else onMissingMember?.();
+            }
             for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
                 seenQsetKeys.add(setIdentityKey(qset));
                 allQsets.push(qset);
             }
+        } else if (hasPropertySets !== null) {
+            onMissingMember?.();
         }
     }
 

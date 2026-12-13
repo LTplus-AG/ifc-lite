@@ -973,6 +973,45 @@ ${quantities('#70')}`);
         }
     });
 
+    // #13363 code review 4: invalid HasPropertySets entries or non-list non-null values report incomplete on source and view.
+    it('#13363 reports malformed type HasPropertySets on source and view', async () => {
+        const psetWithNull = await parse(`${model.replace('(#32)', '(#35,$)')}
+#35=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,());
+#36=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#32);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(psetWithNull, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+
+        const qsetWithNull = await parse(model.replace('(#32)', '(#32,$)'));
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(qsetWithNull, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+        expect(readCurrentTypeQuantities(qsetWithNull, 10, new MutablePropertyView(null, 'm')).status).toBe('unavailable');
+
+        for (const invalidSlot of ["'bad'", '#32']) {
+            const nonList = await parse(model.replace('(#32)', invalidSlot));
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(nonList, 10, view)).toMatchObject({
+                    elementVolume: null, volumeSource: null, complete: false,
+                });
+            }
+        }
+
+        for (const emptySlot of ['$', '()']) {
+            const validEmpty = await parse(`${model.replace('(#32)', emptySlot)}
+#36=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#32);`);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const result = extractMaterialVolumes(validEmpty, 10, view);
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            }
+        }
+    });
+
     // #13363 review 4904788914: null HasQuantities on a complex group refuses width coverage without failing intact non-Width groups.
     it.each(['occurrence', 'type'])('#13363 refuses null HasQuantities on a %s complex group while keeping normal fallback', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

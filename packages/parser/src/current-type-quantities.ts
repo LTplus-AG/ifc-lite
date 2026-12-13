@@ -233,7 +233,8 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         units.set(id, unit);
         return unit;
     };
-    const definitions = refIds(type.attributes[type.names.indexOf('HasPropertySets')], MAX_TYPE_DEFINITIONS);
+    const definitions = refIds(type.attributes[type.names.indexOf('HasPropertySets')], MAX_TYPE_DEFINITIONS, false,
+        admitComplex ? () => { onMissingMember?.(); } : undefined);
     const relatedDefinitions = current.relationships.definitionsOf(typeId);
     if (hasDanglingDefinedTarget(store, typeId, view)) {
         if (admitComplex) onMissingMember?.();

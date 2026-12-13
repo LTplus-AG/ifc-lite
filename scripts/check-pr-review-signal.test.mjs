@@ -25,6 +25,7 @@ import { evaluate } from './check-pr-review-signal.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
 const GATE = join(HERE, 'check-pr-review-signal.mjs');
+const GITHUB_READS = join(HERE, 'lib/review-signal-github.mjs');
 const CONFIG = join(HERE, 'pr-review-signal.config.json');
 const TEST_YML = join(REPO_ROOT, '.github/workflows/test.yml');
 
@@ -762,7 +763,8 @@ function fakeGh(tag) {
       // THE HEAD COMMIT READ (#3729), projected exactly as the gate's `--jq`
       // asks: a stub answering `[]` here is the shape that let
       // `fetchHeadCommittedAt` sit in the file unreached. `git/commits`, not
-      // `commits` — see the gate for the 242,817-vs-2,585-byte measurement.
+      // `commits` — see `fetchHeadCommittedAt` in lib/review-signal-github.mjs
+      // for the 242,817-vs-2,585-byte measurement.
       `  *"/git/commits/${sha} "*) printf '%s' '{"committedAt":"${COMMITTED_AT}"}' ;;`,
       "  *) printf '%s' '[]' ;;",
       'esac',
@@ -1232,7 +1234,7 @@ test('WIRING: both API walks are paginated AND flattened through the refusing he
   // with an inline `pages.flatMap((p) => p.check_runs ?? [])` survived the
   // whole suite: the helper's refusal is tested, its USE was not. Both walks
   // are covered, because the same hole existed on the reviews side.
-  const src = readFileSync(GATE, 'utf8');
+  const src = readFileSync(GITHUB_READS, 'utf8');
   const fn = (name) => {
     const at = src.indexOf(`function ${name}(`);
     assert.ok(at > 0, `${name} exists`);

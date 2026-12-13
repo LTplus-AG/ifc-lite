@@ -163,6 +163,17 @@ ZG, SH and JU, so it is not used. 25 cantons are **verified** on 2026-11-15.
 but it timed out from the checking host. Every entry carries its own
 verification state and date.
 
+## Zurich zoning
+
+`zurichZoningAtPoint(x, y)` reads the canton of Zurich's ÖREB cadastre WFS
+(`ms:nutzungsplanung`, `ms:laermempfindlichkeitsstufen`, checked 2026-12-13)
+and returns every zone and noise sensitivity level whose polygon contains the
+point: code, name, cantonal type, legal status, and the limits the
+municipality recorded. The cadastre also stores 0 where a zone sets no value,
+so 0 means "0 or not set". Features it cannot test against the point are
+counted in `untestedFeatures`. A truncated WFS answer throws, and so does one
+in another CRS. This is cadastre content, not a legally binding extract.
+
 ## Licence and attribution
 
 Read on 2026-11-15 unless a row gives another date. `attributionFor(id)` / `DATASETS` expose the same data at
@@ -178,6 +189,7 @@ runtime, and each result carries its entries in `attribution`.
 | Hail hazard maps (MeteoSwiss), read 2026-12-13 | `© MeteoSwiss` | Opendata OPEN: open use. The SIA 261/1 (2020) hail-zone map stays normative | geocat [10-year](https://www.geocat.ch/geonetwork/srv/eng/catalog.search#/metadata/57bfd8dd-5385-4bab-956d-3757d53027f5), [20-year](https://www.geocat.ch/geonetwork/srv/eng/catalog.search#/metadata/ef2ec7f4-0c37-4fa0-8794-aac151342ed2), [50-year](https://www.geocat.ch/geonetwork/srv/eng/catalog.search#/metadata/6a87d3b6-aec7-4905-94b9-894fb20bb6af), [100-year](https://www.geocat.ch/geonetwork/srv/eng/catalog.search#/metadata/f4339ba8-1421-4fb9-8d41-3650bb873a84) |
 | Flood statistics (FOEN), read 2026-12-13 | `© FOEN` | Opendata OPEN: open use | geocat 74936192-7935-4686-86ad-c7c795d31b44 |
 | ÖREB availability register | `© swisstopo` | "Keine Einschränkung" | geocat fb60594e-2b16-45af-9bc0-b444035070f5 |
+| Zurich ÖREB cadastre WFS | `© Geoinformation Kanton Zürich (GIS-ZH)` | **Not verified.** The WFS capabilities say Fees `none` and AccessConstraints `none`; no terms page was read | WFS capabilities, 2026-12-13 |
 | Cadastral web map (parcels) | `© Cadastral surveying (CS) and the cantons` | **Not verified.** Geocat points to `http://www.cadastre.ch/cwm`, which returned 404. The cantons own the data; check the canton's terms before redistributing parcel geometry | geocat cf93dfb6-ffff-43ce-bd9b-271baba2d217 |
 
 The swisstopo terms also name datasets that need a different source line than

@@ -278,6 +278,24 @@ describe('geometryIntersectsPolygon', () => {
     expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [10.001, 5] }, sq)).toBe(false);
   });
 
+  it('counts a point on an edge between LV95 survey vertices as touching', () => {
+    // Its exact orientation rounds to 3.5e-11, not 0 (#13358 review).
+    const [x, y] = [2_681_000, 1_253_000];
+    const tri = { type: 'Polygon' as const, coordinates: [[[x + 0.1, y + 0.1], [x + 0.2, y + 0.3], [x, y + 0.3], [x + 0.1, y + 0.1]]] };
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.15, y + 0.2] }, tri)).toBe(true);
+  });
+
+  it('counts a point that rounds just past the polygon\'s bounding box onto its edge as touching (#13358)', () => {
+    const [x, y] = [2_681_000, 1_253_000];
+    const rect = { type: 'Polygon' as const, coordinates: [[[x, y + 0.3], [x + 0.3, y + 0.3], [x + 0.3, y + 0.6], [x, y + 0.6], [x, y + 0.3]]] };
+    // x + 0.1 + 0.2 rounds one ulp past the right edge, and y + 0.4 - 0.1 one ulp below the bottom one.
+    expect(x + 0.1 + 0.2).toBeGreaterThan(x + 0.3);
+    expect(y + 0.4 - 0.1).toBeLessThan(y + 0.3);
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.1 + 0.2, y + 0.45] }, rect)).toBe(true);
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.15, y + 0.4 - 0.1] }, rect)).toBe(true);
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.3 + 1e-5, y + 0.45] }, rect)).toBe(false);
+  });
+
   const sq = { type: 'Polygon' as const, coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] };
   const holed = { type: 'Polygon' as const, coordinates: [sq.coordinates[0], [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]] };
   it('handles points, lines crossing without a vertex inside, containment both ways, and holes', () => {

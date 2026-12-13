@@ -1,13 +1,13 @@
 diff --git b/packages/ids-authoring/src/import/value-infer.ts a/packages/ids-authoring/src/import/value-infer.ts
-index ac11c6041f..18e87a9671 100644
+index dff09662fe..cc04eb4a11 100644
 --- b/packages/ids-authoring/src/import/value-infer.ts
 +++ a/packages/ids-authoring/src/import/value-infer.ts
-@@ -111,7 +111,7 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
+@@ -114,7 +114,7 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
      const max = nums.reduce((a, b) => Math.max(a, b));
      // A range writes its ends as numbers, so only ends whose literals a number prints back.
      const literal = (n: number): string => unique[nums.indexOf(n)];
 -    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'oneOf', values: unique, ...withBase } };
 +    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'range', min, max, ...withBase } };
    }
-   if (listed || unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
+   if (exact || unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
    const shapes = distinct(unique.map(shape));

@@ -40,7 +40,7 @@ export function resolvedServerMaterials(rows: readonly MaterialAssociation[]): M
       const missingEnd = tapered && (startCount === 0 || startCount === ordered.length);
       const gap = (r: MaterialAssociation, index: number) => r.layer_index !== index - end(r) * startCount;
       const partial = expected !== ordered.length || missingEnd || ordered.some(gap);
-      if (partial && (first.kind === 'IfcMaterialList' || first.kind === 'IfcMaterial')) continue;
+      if (partial && first.kind === 'IfcMaterial') continue;
       const source = (r: MaterialAssociation, i: number) => gap(r, i) ? { sourceIndex: r.layer_index + 1 } : {};
       // A nonempty name proves presence even in older payloads. An empty
       // name without the presence bit could mean authored '' or STEP null.
@@ -54,7 +54,8 @@ export function resolvedServerMaterials(rows: readonly MaterialAssociation[]): M
             category: first.material_category ?? first.category };
           break;
         case 'IfcMaterialList':
-          info = { type: 'MaterialList', materials: ordered.map((r) => ({
+          info = { type: 'MaterialList', materials: ordered.map((r, i) => ({
+            ...source(r, i),
             name: hasMaterialName(r) ? r.material_name : `Material #${r.material_id}`,
             ...(r.material_category ? { category: r.material_category } : {}),
           })) };

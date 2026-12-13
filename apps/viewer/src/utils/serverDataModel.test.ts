@@ -818,13 +818,15 @@ it('forwards server material values with own-before-type precedence and distinct
   assert.equal(checkMaterialFacet(unknown, 5, createDataAccessor(store)).failure?.type, 'MATERIAL_VALUE_MISMATCH');
   assert.equal(checkMaterialFacet({ ...unknown, value: { ...unknown.value, value: 'Named member' } }, 5, createDataAccessor(store)).passed, true);
   assert.equal(checkMaterialFacet(unknown, 6, createDataAccessor(store)).failure?.type, 'MATERIAL_UNRESOLVED');
+  // #13351: a partial list keeps its readable member like the browser reader does.
+  assert.deepEqual(extractAllMaterialsOnDemand(store, 6), [{ type: 'MaterialList', materials: [{ name: 'Known only' }], unresolved: true }]);
   assert.equal(checkMaterialFacet({ type: 'material' }, 7, createDataAccessor(store)).passed, true);
   assert.equal(checkMaterialFacet(unknown, 7, createDataAccessor(store)).failure?.type, 'MATERIAL_VALUE_MISMATCH');
   assert.equal(checkMaterialFacet(unknown, 8, createDataAccessor(store)).failure?.type, 'MATERIAL_UNRESOLVED');
   assert.equal(store.resolvedMaterials?.get(100)?.get(300)?.type, 'MaterialLayerSet');
 });
 
-it('keeps both taper endpoints, source positions and incomplete groups on a server-only store', () => {
+it('keeps both taper endpoints, source positions and incomplete groups on a server-only store (#13351)', () => {
   const profile = {
     element_id: 1, association_id: 7, definition_id: 30, kind: 'IfcMaterialProfileSet' as const,
     layer_index: 0, member_count: 2, material_name: 'Steel', profile_type: 'IfcRectangleProfileDef',
@@ -859,6 +861,10 @@ it('keeps both taper endpoints, source positions and incomplete groups on a serv
   assert.equal(skipped.layers?.[0].sourceIndex, 2);
   assert.equal(skipped.layers?.[0].materialName, 'Steel');
   assert.equal(load([start, start]).unresolved, true);
+  // #13351: IFCMATERIALLIST(($,#11)) keeps the readable second member at position 2.
+  const list = load([{ element_id: 1, association_id: 7, definition_id: 30, kind: 'IfcMaterialList', layer_index: 1,
+    member_count: 2, material_name: 'Steel', material_name_present: true, material_category: 'Metal' }]);
+  assert.deepEqual(list, { type: 'MaterialList', materials: [{ sourceIndex: 2, name: 'Steel', category: 'Metal' }], unresolved: true });
 });
 
 it('matches raw and server blank, missing, and air-gap material semantics (#5296)', async () => {

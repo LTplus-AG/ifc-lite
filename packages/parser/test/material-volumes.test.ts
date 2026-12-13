@@ -959,14 +959,26 @@ ${quantities('#70')}`);
         });
 
         const typedSetOnOcc = await parse(`${occurrenceModel.replace('NetVolume', 'GrossVolume')}
-#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),IFCPROPERTYSETDEFINITIONSET((#999,#32)));`);
+#71=IFCELEMENTQUANTITY('qt2',$,'Qto_Extra',$,$,(#72));
+#72=IFCQUANTITYVOLUME('NetVolume',$,#4,11.,$);
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),IFCPROPERTYSETDEFINITIONSET((#999,#71)));`);
         for (const current of [undefined, new MutablePropertyView(null, 'm')]) {
             expect(extractMaterialVolumes(typedSetOnOcc, 10, current)).toMatchObject({
-                elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+                elementVolume: 11, volumeSource: 'NetVolume', complete: false,
             });
         }
+        const cleanedTypedTarget = new MutablePropertyView(null, 'm');
+        cleanedTypedTarget.setPositionalAttribute(70, 5, [71]);
+        expect(extractMaterialVolumes(typedSetOnOcc, 10, cleanedTypedTarget)).toMatchObject({
+            elementVolume: 11, volumeSource: 'NetVolume', complete: true,
+        });
+        const detachedRelOnly = new MutablePropertyView(null, 'm');
+        detachedRelOnly.deleteEntity(70);
+        expect(hasDanglingDefinedTarget(typedSetOnOcc, 10, detachedRelOnly)).toBe(false);
+        expect(extractMaterialVolumes(typedSetOnOcc, 10, detachedRelOnly).complete).toBe(false);
         const detachedTypedSet = new MutablePropertyView(null, 'm');
         detachedTypedSet.deleteEntity(70);
+        detachedTypedSet.deleteEntity(71);
         expect(extractMaterialVolumes(typedSetOnOcc, 10, detachedTypedSet)).toMatchObject({
             elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
         });

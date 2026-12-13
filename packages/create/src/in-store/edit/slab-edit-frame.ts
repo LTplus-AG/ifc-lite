@@ -42,23 +42,7 @@ function direction(read: Read, id: unknown, fallback: [number, number, number]):
 }
 
 /**
- * Null when the element is not a vertical extrusion of its plan outline;
- * otherwise the NATIVE-unit height of the extrusion's bottom above the
- * element placement's origin.
- */
-export function slabExtrusionBase(
-  dataStore: IfcDataStore,
-  view: MutablePropertyView,
-  editor: StoreEditor,
-  elementAxisPlacementId: number,
-  solidAttrs: readonly unknown[],
-  depth: number,
-): number | null {
-  return slabExtrusionFrame(dataStore, view, editor, elementAxisPlacementId, solidAttrs, depth)?.base ?? null;
-}
-
-/**
- * {@link slabExtrusionBase} plus the direction the depth runs: `up` is true
+ * The NATIVE-unit extrusion base (`base`) plus the direction the depth runs: `up` is true
  * when the extrusion grows upward from the solid's profile plane (the layout
  * the builders write and AC20's `Bodenplatte` has), false when the solid or
  * its extrusion direction is flipped so it grows downward from it. Push /

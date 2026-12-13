@@ -457,8 +457,7 @@ two pieces' geometry:
 
 `linear-element-edit.ts`:
 - `resolveLinearElementChain`, `readLinearBodyMeasures`,
-  `computeLinearElementSplitGeometry`, `projectOntoLinearAxis`,
-  `shrinkLinearElementDepth` for beam/column/member.
+  `computeLinearElementSplitGeometry`, `projectOntoLinearAxis` for beam/column/member.
 
 `metadata-clone.ts` (new):
 - `cloneElementMetadata(dataStore, view, editor, sourceExpressId, targetExpressIds)` —

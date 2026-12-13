@@ -39,7 +39,7 @@ export interface ReachTarget {
 }
 
 export type ReachMode = 'trim' | 'extend';
-export type ReachEnd = 'start' | 'end';
+type ReachEnd = 'start' | 'end';
 
 /** Why a target cannot reach the boundary; the command turns each into a sentence. */
 export type ReachRefusal =

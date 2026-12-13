@@ -7,12 +7,12 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import { assertActivitySchema, assertAppliedLoad, emitActivity, validateLoad, type ActivityAnchor, type ActivityParams, type ActivityResult } from './_structural-activity.js';
 import type { StructuralPlanarForceParams } from './structural-surface-action.js';
 
-export interface StructuralSingleForceParams { Name?: string; ForceX?: number; ForceY?: number; ForceZ?: number; MomentX?: number; MomentY?: number; MomentZ?: number }
-export interface StructuralSingleDisplacementParams {
+interface StructuralSingleForceParams { Name?: string; ForceX?: number; ForceY?: number; ForceZ?: number; MomentX?: number; MomentY?: number; MomentZ?: number }
+interface StructuralSingleDisplacementParams {
   Name?: string; DisplacementX?: number; DisplacementY?: number; DisplacementZ?: number;
   RotationalDisplacementRX?: number; RotationalDisplacementRY?: number; RotationalDisplacementRZ?: number;
 }
-export interface StructuralLinearForceParams {
+interface StructuralLinearForceParams {
   Name?: string; LinearForceX?: number; LinearForceY?: number; LinearForceZ?: number;
   LinearMomentX?: number; LinearMomentY?: number; LinearMomentZ?: number;
 }

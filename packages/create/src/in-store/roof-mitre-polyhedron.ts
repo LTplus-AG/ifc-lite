@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 /** Convex cells used to measure mitred roof parts before emitting their IFC clips. */
 export type Point = [number, number, number];
-export type Polygon = Point[];
+type Polygon = Point[];
 export type Polyhedron = Polygon[];
 /** Keep n·p >= k. Normals are unit vectors. */
 export interface Cut { n: Point; k: number }

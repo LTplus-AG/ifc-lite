@@ -25,7 +25,7 @@ import type { LandXmlIfcAlignment, LandXmlIfcSource, LandXmlIfcUnits } from './s
  * stays `unknown[]` (narrowing a published input type is a breaking change), so
  * each record is checked against this shape at run time instead.
  */
-export interface LandXmlIfcStationEquation {
+interface LandXmlIfcStationEquation {
   sourceId: string;
   /** Where, in the alignment's continuous stationing (`staStart` + distance along). */
   staInternal: number;
@@ -128,7 +128,7 @@ function mapAll(
 }
 
 /** Map one WRITTEN alignment's station equations, all or none (§14.2). */
-export function mapStationEquations(
+function mapStationEquations(
   record: LandXmlIfcAlignment, alignment: MappedAlignment, units: LandXmlIfcUnits,
 ): StationEquationMapping {
   const records = record.stationEquations ?? [];

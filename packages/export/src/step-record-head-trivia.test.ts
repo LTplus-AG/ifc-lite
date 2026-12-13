@@ -13,7 +13,7 @@ import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
 import { StepExporter } from './step-exporter.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
-import * as recordFrame from './step-record-frame.js';
+import { literalClosedCleanly } from './step-record-frame.js';
 
 // #13370: ISO 10303-21 allows a comment on either side of an entity's `=`.
 const HEADS = ['#7 /* id */=', '#7=/* type */'];
@@ -137,8 +137,7 @@ it('reads property ids in a set whose text contains an undoubled apostrophe and 
 it('keeps public skipStepTrivia and literalClosedCleanly to two arguments (#13370 code review round 2 finding 6)', () => {
   expect(skipStepTrivia.length).toBe(2);
   expect(Reflect.apply(skipStepTrivia, undefined, ['/* c */ x', 0, 0])).toBe(8);
-  if ('literalClosedCleanly' in recordFrame && typeof recordFrame.literalClosedCleanly === 'function') {
-    expect(recordFrame.literalClosedCleanly.length).toBe(2);
-    expect(Reflect.apply(recordFrame.literalClosedCleanly, undefined, ["'a' /* c */ ,", 3, 0])).toBe(1);
-  }
+  expect(literalClosedCleanly).toBeTypeOf('function');
+  expect(literalClosedCleanly.length).toBe(2);
+  expect(Reflect.apply(literalClosedCleanly, undefined, ["'a' /* c */ ,", 3, 0])).toBe(1);
 });

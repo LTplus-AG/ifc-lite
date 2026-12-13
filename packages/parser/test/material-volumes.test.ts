@@ -726,6 +726,27 @@ ${quantities('#22')}`);
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
     });
 
+    it('#13363 bounds all deleted unit candidates together', async () => {
+        for (const [candidates, complete] of [[3, true], [5, false]] as const) {
+            const big = Array.from({ length: candidates }, (_, i) => `#${40 + i}=IFCELEMENTQUANTITY('old${i}',$,'Dimensions',$,$,(${Array(4000).fill('#24').join(',')}));
+#${60 + i}=IFCRELDEFINESBYPROPERTIES('o${i}',$,$,$,(#10),#${40 + i});`).join('\n');
+            const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#23=IFCQUANTITYLENGTH('Width',$,#3,10.,$);
+#24=IFCQUANTITYLENGTH('Length',$,$,1.,$);
+${big}
+#25=IFCELEMENTQUANTITY('usable',$,'Dimensions',$,$,(#23));
+#27=IFCRELDEFINESBYPROPERTIES('r3',$,$,$,(#10),#25);
+${quantities('#22')}`);
+            const view = viewWithQuantities(store);
+            view.deleteQuantitySet(10, 'Dimensions');
+            view.createQuantitySet(10, 'Dimensions', [
+                { name: 'Width', value: 20, quantityType: QuantityType.Length, unit: 'mm' },
+            ]);
+            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete });
+        }
+    });
+
     it('#13363 X1 keeps a valueless occurrence NetVolume editable without measuring it as zero', async () => {
         const store = await valueless(occurrenceModel);
         expect(store.getQuantities(10)).toMatchObject([{ globalId: 'qt', quantities: [{ name: 'NetVolume', value: 0 }] }]);

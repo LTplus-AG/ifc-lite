@@ -18,6 +18,8 @@ import { applyQuantityEdit, deletedQuantitySets, nativeChildRefs, type QuantityJ
 const MAX_SETS = 256;
 const MAX_MEMBERS = 4_096;
 const MAX_UNIT_READS = 512;
+// Deleted unit candidates each get MAX_MEMBERS; together they stay bounded.
+const MAX_CANDIDATE_MEMBERS = 4 * MAX_MEMBERS;
 
 /** Read flat occurrence quantities from the on-demand index or stored table. */
 export function readEntityQuantities(
@@ -104,7 +106,7 @@ export function readCurrentEntityQuantities(
 }
 
 /** Native quantities and their nested members share one unit cache and read budget (#7379).
- * `startSet` gives the next set a fresh member budget; unit reads stay shared. */
+ * `startSet` gives the next set a fresh member budget within one overall cap; unit reads stay shared. */
 function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: MetadataReadView) {
     const readEntity: QuantityEntityReader = id => {
         const record = effectiveMetadataRecord(store, id, view);
@@ -129,11 +131,12 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
         return unit;
     };
     let members = 0;
+    let total = 0;
     const charge = (refs: unknown, read: () => number[], refuseSet?: () => void) => {
         // Malformed lists still consume the shared budget. Only a bad top-level
         // list can be isolated to its set without losing other flat quantities.
-        if (Array.isArray(refs)) members += refs.length;
-        if (members > MAX_MEMBERS) throw new OccurrenceQuantityReadError('Native quantity references exceed the read limit');
+        if (Array.isArray(refs)) { members += refs.length; total += refs.length; }
+        if (members > MAX_MEMBERS || total > MAX_CANDIDATE_MEMBERS) throw new OccurrenceQuantityReadError('Native quantity references exceed the read limit');
         try {
             return read();
         } catch (error) {

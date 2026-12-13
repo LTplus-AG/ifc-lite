@@ -163,12 +163,13 @@ function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: 
 export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const [{ Inflate, zipSync }, { SaxesParser }] = await Promise.all([import('fflate'), import('saxes')]);
   // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes, the last whose directory
-  // ends at it, or at a 56-byte zip64 end record that ends at the locator (20 bytes, pointing at that record) just
-  // before it. A comment may hold the signature, and bytes may follow the record.
+  // ends at it, or at a 56-byte zip64 end record that ends at the locator (20 bytes, pointing at that record, of at
+  // most one disk) just before it. A comment may hold the signature, and bytes may follow the record. Disk numbers
+  // are not read, as JSZip does not read them: the copy written for exceljs has none of its own.
   const directoryEnd = (at: number): number | undefined => {
     const from = u32(bytes, at + 16);
     const end = from + u32(bytes, at + 12);
-    const zip64 = end + 76 === at && u32(bytes, end) === 0x06064b50 && u32(bytes, at - 20) === 0x07064b50 && u32(bytes, at - 12) === end && u32(bytes, at - 8) === 0 && u32(bytes, at - 16) === 0 && u32(bytes, at - 4) === 1;
+    const zip64 = end + 76 === at && u32(bytes, end) === 0x06064b50 && u32(bytes, at - 20) === 0x07064b50 && u32(bytes, at - 12) === end && u32(bytes, at - 8) === 0 && u32(bytes, at - 4) <= 1;
     return u16(bytes, at + 10) > 0 && (end === at || zip64) && u32(bytes, from) === 0x02014b50 ? end : undefined;
   };
   let eocd = -1;
@@ -178,8 +179,6 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   }
   if (eocd < 0 || dirEnd === undefined) throw broken();
   const count = u16(bytes, eocd + 10);
-  // One disk: disk 0, holding the directory and all its records.
-  if (u16(bytes, eocd + 4) !== 0 || u16(bytes, eocd + 6) !== 0 || u16(bytes, eocd + 8) !== count) throw broken();
   // Zip64 values (a count, size or offset of all ones) are never needed under the 1 MB import cap. A writer that
   // forces them into every entry is not read.
   if (count === 0xffff || u32(bytes, eocd + 12) === 0xffffffff || u32(bytes, eocd + 16) === 0xffffffff) throw broken();

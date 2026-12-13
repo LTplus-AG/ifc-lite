@@ -110,12 +110,10 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     set16(fewer, eocd(fewer) + 8, 1);
     set16(fewer, eocd(fewer) + 10, 1);
     await assert.rejects(boundedXlsx(fewer), /not a zip it can read/);
-    // A disk count other than the total, or a disk other than the first.
-    for (const field of [8, 4, 6]) {
-      const disk = two();
-      set16(disk, eocd(disk) + field, field === 8 ? 5 : 3);
-      await assert.rejects(boundedXlsx(disk), /not a zip it can read/, `field ${field}`);
-    }
+    // Disk numbers are not read, as JSZip does not read them.
+    const disk = two();
+    for (const field of [4, 6, 8]) set16(disk, eocd(disk) + field, 3);
+    assert.equal(Object.keys(unzipSync(await boundedXlsx(disk))).length, 2);
     for (const forge of forged) {
       const z = zip();
       forge(z);
@@ -214,7 +212,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     zip64.set(zip.subarray(end), end + 76);
     assert.deepEqual(Object.keys(unzipSync(await boundedXlsx(zip64))), ['xl/styles.xml']);
     // Any other gap is not a directory the record names: no record, no locator, or a locator pointing elsewhere.
-    for (const [from, to, byte] of [[end, end + 4, 0], [end + 56, end + 60, 0], [end + 64, end + 68, 0], [end + 68, end + 69, 1], [end + 60, end + 61, 1], [end + 72, end + 73, 2], [end, end + 76, 0]]) {
+    for (const [from, to, byte] of [[end, end + 4, 0], [end + 56, end + 60, 0], [end + 64, end + 68, 0], [end + 68, end + 69, 1], [end + 72, end + 73, 2], [end, end + 76, 0]]) {
       const gap = zip64.slice();
       gap.fill(byte, from, to);
       await assert.rejects(boundedXlsx(gap), /not a zip it can read/, `${from - end}..${to - end}`);

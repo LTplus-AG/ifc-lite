@@ -53,7 +53,9 @@ export { scheduleSourceIds };
  * refuses with an Error instead of guessing (keeping a schedule-at-stake
  * ambiguity leaves stale relations or duplicate GlobalIds, while dropping it
  * could delete swallowed non-schedule records). Unsplit non-schedule relations
- * with no schedule references stay untouched.
+ * with no schedule references and no swallowed always-schedule heads stay
+ * untouched when free of block-comment markers (or when `scheduleIds` is
+ * empty).
  */
 const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASK',

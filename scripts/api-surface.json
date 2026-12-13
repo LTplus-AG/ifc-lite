@@ -8019,6 +8019,7 @@
     "describeEntity: function",
     "describeFacet: function",
     "describePset: function",
+    "detectSheetColumns: function",
     "diffDocuments: function",
     "diffIds: function",
     "diffToOps: function",

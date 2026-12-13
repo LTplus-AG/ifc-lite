@@ -15,6 +15,7 @@
 import { parseIDS } from '@ifc-lite/ids';
 import {
   attachSidecar,
+  detectSheetColumns,
   fromIdsDocument,
   importIdsLight,
   findHeaderRow,
@@ -31,6 +32,9 @@ import {
 import { detectDelimiter, splitCsvRows } from '@/components/viewer/schedule/import/csv';
 import { decodeScheduleFileBytes } from '@/components/viewer/schedule/import/decode-text';
 import { loadStudioContexts } from './context';
+import { xlsxTable } from './xlsx-table';
+
+export { xlsxTable } from './xlsx-table';
 
 type StudioFileFormat = 'ids' | 'idsz' | 'yaml' | 'xlsx' | 'csv';
 
@@ -71,44 +75,23 @@ const DELIMITERS = [',', ';', '\t', '|'];
 
 /**
  * CSV bytes (UTF-8, or UTF-16 as Excel's "Unicode Text" writes it) as a table.
- * The delimiter is the one whose split of the top lines finds a header row,
- * so a title or legend above the header cannot decide it.
+ * Each delimiter splits the top lines; the one whose header row names the most
+ * columns wins, then the one finding it highest, then the first listed. A title
+ * or legend with a stray comma above a `;` header cannot decide it.
  */
 function csvTable(bytes: ArrayBuffer, name: string): SheetTable {
   const text = decodeScheduleFileBytes(bytes);
   const head = text.slice(0, 64 * 1024);
-  const delimiter = DELIMITERS.find((d) => findHeaderRow(splitCsvRows(head, d)) >= 0) ?? detectDelimiter(head.split(/\r?\n/, 1)[0] ?? '');
+  let best: { delimiter: string; fields: number; row: number } | undefined;
+  for (const delimiter of DELIMITERS) {
+    const grid = splitCsvRows(head, delimiter);
+    const row = findHeaderRow(grid);
+    if (row < 0) continue;
+    const fields = Object.keys(detectSheetColumns(grid[row])).length;
+    if (!best || fields > best.fields || (fields === best.fields && row < best.row)) best = { delimiter, fields, row };
+  }
+  const delimiter = best?.delimiter ?? detectDelimiter(head.split(/\r?\n/, 1)[0] ?? '');
   return sheetTableFromGrid(splitCsvRows(text, delimiter), name);
-}
-
-/** A cell as text; a date, typed or computed by a formula, as an ISO date (exceljs `text` gives `Date.toString()`). */
-function cellText(cell: { value: unknown; result?: unknown; text: string }): string {
-  const date = [cell.value, cell.result].find((v): v is Date => v instanceof Date);
-  if (!date) return cell.text;
-  const iso = date.toISOString();
-  return iso.endsWith('T00:00:00.000Z') ? iso.slice(0, 10) : iso.replace(/\.000Z$/, 'Z');
-}
-
-/** The first worksheet as text cells, dates as ISO dates. exceljs loads only when a sheet is opened. */
-export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = import('exceljs')): Promise<SheetTable> {
-  const ExcelJS = (await exceljs).default;
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(bytes);
-  const ws = wb.worksheets[0];
-  if (!ws) throw new Error('the workbook has no worksheet');
-  const grid: string[][] = [];
-  const numbers: number[] = [];
-  const columns = ws.columnCount; // a getter that scans every row: read it once
-  ws.eachRow({ includeEmpty: false }, (row) => {
-    // Only cells that exist: `getCell` would create every empty one.
-    const cells = new Array<string>(columns).fill('');
-    row.eachCell({ includeEmpty: false }, (cell, c) => {
-      cells[c - 1] = cellText(cell);
-    });
-    grid.push(cells);
-    numbers.push(row.number);
-  });
-  return sheetTableFromGrid(grid, name, numbers);
 }
 
 const stem = (fileName: string): string => fileName.replace(/\.[^.]+$/, '');

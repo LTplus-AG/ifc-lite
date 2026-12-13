@@ -58,7 +58,7 @@ const ALLOWLIST: &str = include_str!("module_size_allowlist.txt");
 /// would rewrite the digest and fail CI for no reason.
 const ALLOWLIST_DIGESTS: &[(&str, u64)] = &[
     ("apps/server", 16466925837099922276),
-    ("rust/core", 12047162731621104476),
+    ("rust/core", 2684268156704846519),
     ("rust/export", 10001806295860525734),
     ("rust/geometry", 7754761934997782777),
     ("rust/processing", 17280176202079189016),

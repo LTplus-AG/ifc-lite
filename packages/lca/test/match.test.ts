@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
@@ -409,6 +410,9 @@ describe('matchMaterials', () => {
     // A carry that dangles on a conjunction keeps its object negated (/code-review on 9a52983495); a plain `und` list stays unclear, as in one part.
     expect(await assignedTo('Beton ohne:Putz ohne Farbe noch:Bewehrung')).toEqual({ code: '01.002' });
     expect(await assignedTo('Beton ohne:Putz ohne Farbe und:Bewehrung')).toBeUndefined();
+    // A carried keyword's trailing mark is no delimiter (Neon r8 on #13361).
+    for (const name of ['Beton ohne:Putz ohne,:Bewehrung', 'Beton ohne:Putz ohne -:Bewehrung']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
+    expect(nameNegations('Beton ohne:Putz ohne,:EPDM, Dichtungsbahn').excluded).not.toContain('dichtungsbahn');
     // An affirmed Dichtungsbahn spares the synonym a negated EPDM implies.
     for (const name of ['Dichtungsbahn ohne:EPDM', 'Beton ohne:Putz ohne:EPDM, Dichtungsbahn']) expect(nameNegations(name).excluded, name).not.toContain('dichtungsbahn');
   });
@@ -426,6 +430,8 @@ describe('matchMaterials', () => {
     for (const name of ['Beton ohne Stahl:Stahl', 'Steel Frame:Beton ohne Steel']) expect(nameNegations(name).unclear, name).toBe(true);
     // An inflected compound head spares too (/code-review on e7a31f998b).
     expect(nameNegations('Kunststoffdichtungsbahnen ohne EPDM').excluded).not.toContain('dichtungsbahn');
+    // A word too short for a compound spares nothing it ends (Neon r8 on #13361).
+    expect(nameNegations('Steps ohne rigid insulation').excluded).toContain('eps');
     const compound = { ...material(ds, '10.001'), code: '09.901', name: { de: 'Kunststoffdichtungsbahn', fr: 'Kunststoffdichtungsbahn' } };
     expect(lexicalMatch({ name: 'Kunststoffdichtungsbahn ohne EPDM' }, { ...ds, materials: [...ds.materials, compound] }, 20).map((c) => c.code)).toContain('09.901');
     // A name that negates a word it affirms spares nothing and never assigns.
@@ -434,6 +440,20 @@ describe('matchMaterials', () => {
       expect(n.excluded, name).toContain(word);
       expect(n.unclear, name).toBe(true);
     }
+  });
+
+  it('never assigns an entry whose numbers all differ from the name (thread DiVzh on #13361)', async () => {
+    const eps = (code: string, de: string) => ({ ...material(ds, '10.004'), code, name: { de, fr: de } });
+    const grades = { ...ds, materials: [...ds.materials, eps('10.910', 'EPS 100 Dämmplatte'), eps('10.911', 'EPS 200')] };
+    expect(lexicalMatch({ name: 'EPS 200 Dämmplatte' }, grades, 1)[0]?.code).toBe('10.911');
+    const offered = async (materialName: string, code: string, dataset = grades) =>
+      (await forced(code, materialName, dataset)).assignments.get(materialName);
+    expect(await offered('EPS 200 Dämmplatte', '10.910')).toBeUndefined();
+    expect(await offered('EPS 200 Dämmplatte', '10.911')).toEqual({ code: '10.911' });
+    // An entry without numbers, or one that shares a length, never conflicts.
+    expect(await offered('Beton C25/30', '01.002')).toEqual({ code: '01.002' });
+    const slab = { ...material(ds, '01.002'), code: '01.925', name: { de: 'Beton 20 cm', fr: 'Béton 20 cm' } };
+    expect(await offered('Beton C25/30 200 mm', '01.925', { ...ds, materials: [...ds.materials, slab] })).toEqual({ code: '01.925' });
   });
 
   it('pins the lack and glue boundaries (Neon r6 on #13361)', async () => {
@@ -716,6 +736,10 @@ describe('matchMaterials', () => {
     const pending = matchMaterials(many, ds, { matcher: { match: () => new Promise(() => {}) }, signal: stuck.signal });
     stuck.abort(new Error('cancelled while stuck'));
     await expect(pending).rejects.toThrow('cancelled while stuck');
+    // The abort listener goes once the batch settles (Neon r8 on #13361).
+    let seen: AbortSignal | undefined;
+    await matchMaterials(many, ds, { matcher: { match: (_q, _d, _k, signal) => ((seen = signal), Promise.resolve([])) } });
+    expect(seen && getEventListeners(seen, 'abort')).toEqual([]);
     // Also when the matcher aborts the caller's signal as the batch starts.
     const early = new AbortController();
     const aborting: Matcher = { match: () => (early.abort(new Error('aborted at start')), new Promise(() => {})) };

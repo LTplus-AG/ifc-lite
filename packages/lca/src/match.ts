@@ -51,6 +51,8 @@ const WEIGHTS = {
    * a half-matching hinted one (0.8 with the group bonus).
    */
   offHint: 0.9,
+  /** Factor for an entry whose numbers all differ from the name's (`EPS 100` for `EPS 200`): it ranks below one that agrees, and is never assigned. */
+  numberConflict: 0.6,
 } as const;
 
 
@@ -117,6 +119,20 @@ function admitted(e: Indexed, excluded: readonly string[][]): boolean {
  */
 const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((words) => words.every((w) => affirmed.some((t) => names(t, w))));
 
+/**
+ * Both name numbers and share neither a number group nor a length: `EPS 100`
+ * for `EPS 200`, `C30/37` for `C25/30`. An entry without numbers never
+ * conflicts; `Beton 20 cm` agrees with `Beton C25/30 200 mm` on its length.
+ */
+const conflicts = (e: Indexed, groups: readonly string[], lengths: readonly string[]): boolean =>
+  groups.length > 0 && e.groupKeys.size > 0 && !groups.some((k) => e.groupKeys.has(k)) && !lengths.some((mm) => e.lengths.has(mm));
+
+/** The number groups and lengths of an authored name, as {@link conflicts} takes them. */
+function numberKeys(name: string): [string[], string[]] {
+  const cleaned = cleanMaterialName(name);
+  return [valueGroups(cleaned), [...new Set(lengthsIn(numbers(cleaned)))]];
+}
+
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
 function indexed(dataset: LcaDataset): Indexed[] {
@@ -149,8 +165,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  const queryLengths = [...new Set(lengthsIn(numbers(cleaned)))];
-  const queryGroups = valueGroups(cleaned);
+  const [queryGroups, queryLengths] = numberKeys(query.name);
 
   const excludedWords = termWords(excluded);
   const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
@@ -158,7 +173,8 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
     const sharedGroups = queryGroups.filter((k) => e.groupKeys.has(k)).length;
-    return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
+    const agreeing = conflicts(e, queryGroups, queryLengths) ? WEIGHTS.numberConflict : 1;
+    return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) * agreeing };
   });
   return scored
     .filter((s) => s.score > 0)
@@ -289,7 +305,8 @@ export async function matchMaterials(
     });
     const best = m.candidates[0];
     const top = best && byCode.get(best.code);
-    if (top && !unclear && best.score >= minScore && !lacksAffirmed(top, nameAffirms(m.materialName))) {
+    const assignable = top && !unclear && best.score >= minScore && !conflicts(top, ...numberKeys(m.materialName));
+    if (assignable && !lacksAffirmed(top, nameAffirms(m.materialName))) {
       assignments.set(m.materialName, { code: best.code });
     }
   }

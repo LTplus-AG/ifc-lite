@@ -259,7 +259,7 @@ function readParts(name: string): PartsReading {
         for (const t of c.excluded) excluded.add(t);
         synonyms.push(...c.synonyms);
         // Carried itself, the part affirms only past its own keyword: `Putz ohne:Farbe, Bewehrung` affirms Bewehrung.
-        joined.set(j, { both, tail: `${r.tail} ${parts[next]}` });
+        joined.set(j, { both, tail: `${trimEndWhile(r.tail, nonWord)} ${parts[next]}` });
         carried.add(next);
         // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
         unclear ||= c.unclear || (c.dangling && !readings[next].dangling);

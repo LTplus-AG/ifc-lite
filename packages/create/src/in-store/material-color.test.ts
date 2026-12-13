@@ -513,6 +513,19 @@ END-ISO-10303-21;`;
       vi.resetModules();
     }
   });
+
+  it('#13360 code review 4 falls back when a retyped created rendering has unscannable authored args', async () => {
+    const { editor, store, save } = await glassFixture('IFC4');
+    const shading = editor.addEntity('IfcSurfaceStyleShading', ['#30', 0.7, '.0.']).expressId;
+    editor.setEntityType(shading, 'IfcSurfaceStyleRendering');
+    editor.setPositionalAttribute(45, 2, [`#${shading}`]);
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    const reopened = (await open(save())).store;
+    const { rgb, shading: exported } = appearance(reopened, 40);
+    expect(exported.type).toBe('IFCSURFACESTYLERENDERING');
+    expect(exported.attributes[1]).toBe(0.7);
+    expect(rgb[0]).toBeCloseTo(170 / 255, 6);
+  });
 });
 
 it('#13360 Y2 rejects non-string material text before creating a row', async () => {

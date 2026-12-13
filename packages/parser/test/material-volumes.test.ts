@@ -2363,6 +2363,31 @@ ${complexLine}
         expect(quantitySetInventoryDiffers(store, [10], fallbackView, [32])).toBe(true);
     });
 
+    // #13363 code review round 10 finding 3: a stray retype on a missing EntityRef must not hide an unreadable set id.
+    it('#13363 code review round 10 finding 3 keeps quantitySetInventoryDiffers conservative on stray retypes for missing refs', async () => {
+        const store = await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#75=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#32);`);
+
+        const view = new MutablePropertyView(null, 'm');
+        view.setEntityType(999, 'IfcPropertySet', null, 'IfcElementQuantity');
+        expect(quantitySetInventoryDiffers(store, [10], view, [32, 999])).toBe(true);
+
+        const fallbackView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+            getAttributeOverrideEntityIds: () => [],
+            getTombstones: () => new Set(),
+            getTypeMutations: () => new Map([[999, { newType: 'IfcPropertySet' }]]),
+        };
+        expect(quantitySetInventoryDiffers(store, [10], fallbackView, [32, 999])).toBe(true);
+    });
+
     // #13363 code review round 8 finding 4: decode errors on retryTypeRows are caught and treated conservatively as dangling.
     it('#13363 code review round 8 finding 4 treats getEntity throws on retryTypeRows as conservatively dangling', async () => {
         const base = await parse(`${occurrenceModel}

@@ -49,7 +49,9 @@ function entityTypeMutation(view: MetadataReadView, expressId: number): string |
 
 /** Current IFC type of a source entity: a pending retype wins over the indexed type. */
 export function retypedSourceType(store: IfcDataStore, expressId: number, view: MetadataReadView): string | undefined {
-  return entityTypeMutation(view, expressId) ?? getEntityRefFromStore(store, expressId)?.type;
+  const ref = getEntityRefFromStore(store, expressId);
+  if (!ref) return undefined;
+  return entityTypeMutation(view, expressId) ?? ref.type;
 }
 
 /** sourceRecord is the immutable source snapshot already decoded during

@@ -127,20 +127,15 @@ function fallbackCreatedReferences(
     index: number,
     serialize: () => string | null,
     value: Parameters<typeof authoredEntityRefs>[0],
-    coversOnNull: boolean,
   ): boolean => {
     try {
       const token = serialize();
-      if (token === null) {
-        if (coversOnNull) coveredSlots.add(index);
-        return false;
-      }
+      if (token === null) return false;
       coveredSlots.add(index);
       const bytes = encoder.encode(token);
       return collectRefsInByteRange(bytes, 0, bytes.length).includes(id);
     } catch {
       // swallow-ok: an unwritable override only marks membership undecided when its own value can mention id
-      if (coversOnNull) coveredSlots.add(index);
       if (authoredEntityRefs(value).includes(id)) return true;
       if (rawValueMentionsId(value, id)) undecided = true;
       return false;
@@ -148,50 +143,36 @@ function fallbackCreatedReferences(
   };
   if (positional) {
     for (const [index, value] of positional) {
-      if (index >= 0 && mentionsId(index, () => serializePositionalOverride(effectiveType, index, value, '$', realSlots, schema), value, true)) {
-        return true;
-      }
+      if (index < 0) continue;
+      // A positional override replaces the authored slot even when it serializes to nothing or fails.
+      coveredSlots.add(index);
+      if (mentionsId(index, () => serializePositionalOverride(effectiveType, index, value, '$', realSlots, schema), value)) return true;
     }
   }
-  if (named && named.length > 0 && attrNames) {
+  if (named && attrNames) {
     for (const { name, value } of named) {
       const index = attrNames.indexOf(name);
       if (index < 0 || positional?.has(index)) continue;
-      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, '$', realSlots), value, false)) return true;
+      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, '$', realSlots), value)) return true;
     }
   }
-  const sourceAttrNames = retyped && attrNames && attrNames.length > 0
-    ? getAttributeNamesAcrossSchemas(row.type)
-    : null;
-  const mapByName = Boolean(retyped && sourceAttrNames && sourceAttrNames.length > 0 && attrNames && attrNames.length > 0);
+  // A retyped row's authored slots map to the new type by attribute name; slots an override already decided are skipped.
+  const sourceNames = retyped ? getAttributeNamesAcrossSchemas(row.type) : [];
+  const byName = sourceNames.length > 0 && !!attrNames?.length;
   for (let i = 0; i < row.attributes.length; i++) {
-    let targetIndex = i;
-    if (mapByName) {
-      const sourceName = sourceAttrNames![i];
-      if (!sourceName) continue;
-      targetIndex = attrNames!.indexOf(sourceName);
-      if (targetIndex < 0) continue;
-    }
-    if (coveredSlots.has(targetIndex)) continue;
+    const target = byName ? attrNames!.indexOf(sourceNames[i] ?? '') : i;
+    if (target < 0 || coveredSlots.has(target)) continue;
     if (authoredEntityRefs(row.attributes[i]).includes(id)) return true;
   }
   return undecided && fromOverrideIndex;
 }
 
+/** Looser than authoredEntityRefs: also finds `#id` embedded in a raw token string. */
 function rawValueMentionsId(value: unknown, id: number): boolean {
-  const visited = new Set<unknown[]>();
-  const pending: unknown[] = [value];
-  while (pending.length) {
-    const current = pending.pop();
-    if (Array.isArray(current)) {
-      if (visited.has(current)) continue;
-      visited.add(current);
-      for (const child of current) pending.push(child);
-    } else if (typeof current === 'string') {
-      for (const match of current.matchAll(/#([0-9]+)/g)) {
-        if (Number(match[1]) === id) return true;
-      }
-    }
+  if (Array.isArray(value)) return value.some(child => rawValueMentionsId(child, id));
+  if (typeof value !== 'string') return false;
+  for (const match of value.matchAll(/#([0-9]+)/g)) {
+    if (Number(match[1]) === id) return true;
   }
   return false;
 }

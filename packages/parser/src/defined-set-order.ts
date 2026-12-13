@@ -108,20 +108,25 @@ function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?:
     if (seen.has(relId)) continue;
     seen.add(relId);
     if (getEntityRefFromStore(store, relId)?.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
-    if (view) {
-      if (view.isDeleted(relId)) continue;
-      const edited = isRelationEdited(view, relId, retypes);
-      if (edited) {
-        if (listEdits) continue;
-        if (relationHasDanglingTarget(store, relId, ownerId, view)) return true;
-        continue;
+    try {
+      if (view) {
+        if (view.isDeleted(relId)) continue;
+        const edited = isRelationEdited(view, relId, retypes);
+        if (edited) {
+          if (listEdits) continue;
+          if (relationHasDanglingTarget(store, relId, ownerId, view)) return true;
+          continue;
+        }
       }
+      if (!knownSubject) {
+        const entity = store.getEntity(relId);
+        if (!Array.isArray(entity?.attributes[4]) || !entity.attributes[4].some(member => strictRef(member) === ownerId)) continue;
+      }
+      if (sourceRelationHasDanglingTarget(store, relId, view)) return true;
+    } catch {
+      // swallow-ok: treat a decode failure on an unindexed relationship row as conservatively dangling
+      return true;
     }
-    if (!knownSubject) {
-      const entity = store.getEntity(relId);
-      if (!Array.isArray(entity?.attributes[4]) || !entity.attributes[4].some(member => strictRef(member) === ownerId)) continue;
-    }
-    if (sourceRelationHasDanglingTarget(store, relId, view)) return true;
   }
   return false;
 }

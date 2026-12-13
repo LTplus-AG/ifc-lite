@@ -2109,6 +2109,31 @@ ${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
         }
     });
 
+    // #13363 code review round 8 finding 4: decode errors on retryTypeRows are caught and treated conservatively as dangling.
+    it('#13363 code review round 8 finding 4 treats getEntity throws on retryTypeRows as conservatively dangling', async () => {
+        const base = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),#32);`);
+        const retryStore: IfcDataStore = {
+            ...base,
+            selectionRelationshipIndex: {
+                ...base.selectionRelationshipIndex!,
+                retryTypeRows: [75],
+            },
+            getEntity: id => {
+                if (id === 75) throw new Error('corrupt retry row');
+                return base.getEntity(id);
+            },
+        };
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(hasDanglingDefinedTarget(retryStore, 10, view)).toBe(true);
+            expect(extractMaterialVolumes(retryStore, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: false,
+            });
+        }
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

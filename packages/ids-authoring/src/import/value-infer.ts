@@ -25,12 +25,13 @@ const MAX_ENUM = 10;
 /** A finite xs:double (`1e400`, `INF` are not). */
 const isNumber = (v: string): boolean => XSD_DOUBLE.test(v) && Number.isFinite(Number(v));
 /**
- * Whether a number literal reads back from its number unchanged, up to a sign, leading and trailing zeros
- * (`1.50` does; `1e21`, `0.10000000000000000001` and integers past 2^53 do not).
+ * Whether a number literal's number writes it without loss: no exponent in the output, no integer past 2^53, and
+ * at most 15 significant digits (`1.50`, `1e3`, `-0` do; `1e21`, `0.10000000000000000001` do not).
  */
 function printsBack(v: string): boolean {
-  const canon = v.replace(/^\+/, '').replace(/^(-?)0+(?=\d)/, '$1').replace(/^(-?)\./, '$10.').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
-  return canon === String(Number(v));
+  const n = Number(v);
+  if (/e/i.test(String(n)) || (Number.isInteger(n) && !Number.isSafeInteger(n))) return false;
+  return v.replace(/^[+-]/, '').replace(/e.*$/i, '').replace('.', '').replace(/^0+/, '').replace(/0+$/, '').length <= 15;
 }
 
 /** A number as a person writes a quantity: no leading zero before another digit. */

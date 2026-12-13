@@ -37,15 +37,16 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
       rows: [
         ['IfcWall', 'material', '', 'Asbestos', 'prohibited', '', ''],
         ['IfcWall', 'material', '', 'Concrete', '', '', ''],
-        // An optional row first: the required row's URI and instructions are kept.
+        // An optional row first: the required row's URI and instructions are kept, the values in sheet order.
         ['IfcWall', 'property', 'Pset_X.Fire', 'EI60', 'optional', 'https://example.org/optional', 'Optional note'],
         ['IfcWall', 'property', 'Pset_X.Fire', 'EI30', 'required', 'https://example.org/required', 'Required note'],
+        ['IfcWall', 'property', 'Pset_X.Fire', 'EI90', 'optional', '', ''],
       ],
     });
     expect(requirements(out).map((r) => [r.facet.type, r.optionality, 'value' in r.facet ? r.facet.value : undefined])).toEqual([
       ['material', 'required', { type: 'simpleValue', value: 'Concrete' }],
       ['material', 'prohibited', { type: 'simpleValue', value: 'Asbestos' }],
-      ['property', 'required', { type: 'enumeration', values: ['EI30', 'EI60'] }],
+      ['property', 'required', { type: 'enumeration', values: ['EI60', 'EI30', 'EI90'] }],
     ]);
     expect(out.notes).toContainEqual({ ref: 'row 2', message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' });
     expect(requirements(out)[2]).toMatchObject({ facet: { uri: 'https://example.org/required' }, instructions: 'Required note' });
@@ -63,15 +64,17 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     expect(await auditErrors(out)).toEqual([]);
   });
 
-  it('writes only data types the schema knows, and adds MEASURE only to a name written without Ifc', async () => {
+  it('writes only data types the schema knows; IfcLength is IfcLengthMeasure, IfcTime stays itself', async () => {
     const rows = [
       ['IfcWall', 'Acme_X.A', 'free text', 'x'],
       ['IfcWall', 'Acme_X.B', 'none', 'x'],
       ['IfcWall', 'Acme_X.C', 'IFCNONEXISTENTMEASURE', '1'],
       ['IfcWall', 'Acme_X.D', 'Length', '1'],
+      // Short for IfcLengthMeasure, which the tables know.
+      ['IfcWall', 'Acme_X.E', 'IfcLength', '1'],
     ];
     const gated = imported({ headers: ['Entity', 'Property', 'DataType', 'Value'], rows }, true);
-    expect(requirements(gated).map((r) => ('dataType' in r.facet ? r.facet.dataType?.value : undefined))).toEqual([undefined, undefined, undefined, 'IFCLENGTHMEASURE']);
+    expect(requirements(gated).map((r) => ('dataType' in r.facet ? r.facet.dataType?.value : undefined))).toEqual([undefined, undefined, undefined, 'IFCLENGTHMEASURE', 'IFCLENGTHMEASURE']);
     expect(gated.notes.map((n) => n.message).filter((m) => m.startsWith('data type'))).toEqual(['free text', 'none', 'IFCNONEXISTENTMEASURE'].map((t) => `data type "${t}" is not a known IFC data type; ignored`));
     expect(await auditErrors(gated)).toEqual([]);
     // Without the tables the IDS measure map decides: prose is no type, a measure it knows reads as xs:double.
@@ -94,6 +97,9 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     expect(inferValue(['9007199254740993', '9007199254740995'], 'xs:integer')).toEqual({ value: { kind: 'oneOf', values: ['9007199254740993', '9007199254740995'], base: 'xs:integer' } });
     expect(inferValue(['0.10000000000000000001', '0.3'], 'xs:double')).toEqual({ value: { kind: 'oneOf', values: ['0.10000000000000000001', '0.3'], base: 'xs:double' } });
     expect(inferValue(['1.50', '+2', '007'], 'xs:double')).toEqual({ value: { kind: 'range', min: 1.5, max: 7, base: 'xs:double' } });
+    // An exponent or a minus zero the number writes exactly still spans a range, or lists numbers.
+    expect(inferValue(['1e3', '2E3', '-0'], 'xs:double')).toEqual({ value: { kind: 'range', min: -0, max: 2000, base: 'xs:double' } });
+    expect(inferValue(['1e3', '2'], undefined, true)).toEqual({ value: { kind: 'oneOf', values: [1000, 2] } });
     expect(inferValue(['1,0'], 'xs:integer')).toEqual({ reason: '"1,0" is not a number, as the data type needs', bad: true });
   });
 

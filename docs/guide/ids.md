@@ -55,7 +55,7 @@ IDS Studio also opens two formats that are not IDS:
   with `;` or a line break; a comma stays part of the value, since numbers
   may use a decimal comma. A title or legend above the header row is skipped.
   An `.xlsx` that unpacks to more than 32 MB, holds more than 1,000 parts,
-  two million cells or 8 million characters of cell text, is refused.
+  2,000,000 cells or 8,000,000 characters of cell text, is refused.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.
 Anything the import changed, left out or flagged is listed as notes: what

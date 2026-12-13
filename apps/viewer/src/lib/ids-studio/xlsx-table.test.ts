@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { Zip, ZipDeflate, zipSync } from 'fflate';
 import { importStudioFile } from './import';
-import { cellValueText, xlsxTable } from './xlsx-table';
+import { boundedXlsx, cellValueText, xlsxTable } from './xlsx-table';
 
 async function bytesOf(wb: ExcelJS.Workbook): Promise<ArrayBuffer> {
   const buf = await wb.xlsx.writeBuffer();
@@ -56,6 +56,17 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.ok(grown < 120 * 1024 * 1024, `grew ${Math.round(grown / 1048576)} MB`);
   });
 
+  it('refuses a part named __proto__, and reports a broken deflate stream as a broken zip', async () => {
+    // fflate cannot name a part `__proto__`: write `PROTO_XXX` and rename it in the local header and directory.
+    const named = zipSync({ PROTO_XXX: new Uint8Array(200_000), 'a.xml': new Uint8Array(1) }, { level: 0 });
+    const text = new TextDecoder('latin1').decode(named);
+    for (let at = text.indexOf('PROTO_XXX'); at >= 0; at = text.indexOf('PROTO_XXX', at + 1)) named.set(new TextEncoder().encode('__proto__'), at);
+    await assert.rejects(boundedXlsx(named), /not a zip it can read/);
+    const zip = zipSync({ 'xl/worksheets/sheet1.xml': new Uint8Array(4096).fill(65) });
+    zip[30 + 'xl/worksheets/sheet1.xml'.length] = 0b111; // the first deflate block: final, of the reserved type
+    await assert.rejects(boundedXlsx(zip), /not a zip it can read/);
+  });
+
   it('refuses more than 1000 parts', async () => {
     const parts = Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [`p${i}.xml`, new Uint8Array(1)]));
     await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'parts'), /more than 1000 parts/);
@@ -69,7 +80,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     for (let i = 0; i < 20; i++) ws.addRow(['IfcWall', 'Description', long]);
     const bytes = await bytesOf(wb);
     assert.ok(bytes.byteLength < 64 * 1024);
-    await assert.rejects(xlsxTable(bytes, 'strings'), /more than 8 M characters/);
+    await assert.rejects(xlsxTable(bytes, 'strings'), /more than 8,000,000 characters/);
   });
 
   it('keeps a row only as wide as its last cell, and refuses a sheet past the cell limit', async () => {

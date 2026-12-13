@@ -20,10 +20,11 @@ export const MAX_XLSX_CELLS = 2_000_000;
  * Characters of cell text the table may hold: one shared string may fill many cells. It bounds the table built,
  * not exceljs's load, which the inflate budget bounds.
  */
-export const MAX_XLSX_TEXT = 8 * 1024 * 1024;
+export const MAX_XLSX_TEXT = 8_000_000;
 /** Compressed bytes fed to the inflater at a time; deflate gives at most ~1032× that per slice. */
 const INFLATE_SLICE = 4096;
 
+const broken = (): Error => new Error('the xlsx file is not a zip it can read');
 const tooBig = (): Error => new Error(`the xlsx file unpacks to more than ${MAX_XLSX_INFLATED / (1024 * 1024)} MB`);
 
 /** Deflated `data` inflated a slice at a time; throws once the output passes `budget` bytes. */
@@ -34,7 +35,11 @@ function inflateBounded(Inflate: typeof import('fflate').Inflate, data: Uint8Arr
     size += chunk.length;
     if (size <= budget) chunks.push(chunk);
   });
-  for (let p = 0; p < data.length && size <= budget; p += INFLATE_SLICE) inflate.push(data.subarray(p, p + INFLATE_SLICE), p + INFLATE_SLICE >= data.length);
+  try {
+    for (let p = 0; p < data.length && size <= budget; p += INFLATE_SLICE) inflate.push(data.subarray(p, p + INFLATE_SLICE), p + INFLATE_SLICE >= data.length);
+  } catch {
+    throw broken();
+  }
   if (size > budget) throw tooBig();
   const out = new Uint8Array(size);
   let n = 0;
@@ -53,9 +58,8 @@ const u32 = (b: Uint8Array, at: number): number => (u16(b, at) | (u16(b, at + 2)
  * running byte budget, re-zipped without compression. exceljs reads only that copy, so it sees nothing
  * this did not count: no local header or overlapping entry can hide bytes from the budget.
  */
-async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
+export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const { Inflate, zipSync } = await import('fflate');
-  const broken = (): Error => new Error('the xlsx file is not a zip it can read');
   // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes.
   let eocd = -1;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff); at--) {
@@ -79,8 +83,9 @@ async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
     const local = u32(bytes, at + 42);
     const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
     at += 46 + nameLength + u16(bytes, at + 30) + u16(bytes, at + 32);
-    // Encrypted, or a method other than stored (0) or deflate (8): not an xlsx exceljs reads.
-    if (flags & 1 || (method !== 0 && method !== 8)) throw broken();
+    // Encrypted, or a method other than stored (0) or deflate (8): not an xlsx exceljs reads. A part named
+    // `__proto__` would become the prototype of zipSync's part maps, each byte a part: no xlsx has one.
+    if (flags & 1 || (method !== 0 && method !== 8) || name === '__proto__') throw broken();
     if (local + 30 > bytes.length || u32(bytes, local) !== 0x04034b50) throw broken();
     const from = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
     if (from + size > bytes.length) throw broken();
@@ -143,7 +148,7 @@ export async function xlsxTable(bytes: ArrayBuffer, name: string, exceljs = impo
       if (value !== '') found.push([c, value]);
       text += value.length;
     });
-    if (text > MAX_XLSX_TEXT) throw new Error(`the worksheet holds more than ${MAX_XLSX_TEXT / (1024 * 1024)} M characters of text (row ${row.number})`);
+    if (text > MAX_XLSX_TEXT) throw new Error(`the worksheet holds more than ${MAX_XLSX_TEXT.toLocaleString('en')} characters of text (row ${row.number})`);
     const width = found.reduce((w, [c]) => Math.max(w, c), 0);
     cells += width;
     if (cells > MAX_XLSX_CELLS) throw new Error(`the worksheet holds more than ${MAX_XLSX_CELLS.toLocaleString('en')} cells (row ${row.number})`);

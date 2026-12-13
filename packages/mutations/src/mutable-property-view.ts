@@ -30,7 +30,7 @@ import {
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
   hasEntityOverlayChanges, readAttributeMutationsByEntity, readAttributeMutationsForEntity,
-  unstashEntityOverlay, writeEntityTypeOverlay, writePositionalAttributeOverlay,
+  snapshotAttributeValue, unstashEntityOverlay, writeEntityTypeOverlay, writePositionalAttributeOverlay,
   type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
 
@@ -226,7 +226,7 @@ export class MutablePropertyView extends MutableOverlayState {
     return this.withDeferredAllocatorNotification(() => {
       const expressId = ++this.nextAllocatedId;
       const creationId = generateMutationId();
-      const entity: NewEntity = { expressId, type: type.trim(), attributes: attributes.slice(), creationId };
+      const entity: NewEntity = { expressId, type: type.trim(), attributes: snapshotAttributeValue(attributes), creationId };
       this.newEntities.set(expressId, entity);
       this.indexAttributeOverride(expressId);
       this.markOverlayChanged(expressId);

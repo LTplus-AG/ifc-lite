@@ -55,6 +55,30 @@ export interface EntityOverlayStateRefs {
   resetExpressIdAllocator: () => void;
 }
 
+/** Recursively copy nested arrays on write; leave non-array objects as-is, preserving aliases, cycles and sparse holes. */
+export function snapshotAttributeValue<T>(value: T, seen?: Map<unknown[], unknown[]>): T {
+  if (!Array.isArray(value)) return value;
+  const existing = seen?.get(value);
+  if (existing !== undefined) return existing as T;
+  const copy: unknown[] = new Array(value.length);
+  let visited = seen;
+  if (visited) visited.set(value, copy);
+  for (let i = 0; i < value.length; i++) {
+    if (!Object.hasOwn(value, i)) continue;
+    const item = value[i];
+    if (Array.isArray(item)) {
+      if (!visited) {
+        visited = new Map<unknown[], unknown[]>();
+        visited.set(value, copy);
+      }
+      copy[i] = snapshotAttributeValue(item, visited);
+    } else {
+      copy[i] = item;
+    }
+  }
+  return copy as T;
+}
+
 /** Set a positional STEP argument override on an entity by zero-based index. */
 export function writePositionalAttributeOverlay(
   ctx: EntityOverlayStateRefs,
@@ -71,8 +95,9 @@ export function writePositionalAttributeOverlay(
     entityMap = new Map();
     ctx.positionalAttrMutations.set(entityId, entityMap);
   }
+  const stored = snapshotAttributeValue(value);
   const oldValue = entityMap.has(index) ? entityMap.get(index)! : null;
-  entityMap.set(index, value);
+  entityMap.set(index, stored);
   ctx.indexAttributeOverride(entityId);
   ctx.markOverlayChanged(entityId);
 
@@ -84,7 +109,7 @@ export function writePositionalAttributeOverlay(
     entityId,
     attributeName: `@${index}`,
     oldValue: oldValue as PropertyValue,
-    newValue: value as PropertyValue,
+    newValue: snapshotAttributeValue(stored) as PropertyValue,
   };
   if (!skipHistory) ctx.mutationHistory.push(mutation);
   return mutation;

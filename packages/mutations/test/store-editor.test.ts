@@ -329,4 +329,48 @@ describe('StoreEditor', () => {
     expect(editor.getEntityType(1)).toBe('IfcWall');
     expect(editor.getEntityType(8)).toBe('IfcPropertySingleValue');
   });
+
+  it('snapshots nested arrays on write in addEntity and setPositionalAttribute (#13360 review 4906226989)', () => {
+    const store = makeStore(5);
+    const view = new MutablePropertyView(null, 'm1');
+    const editor = new StoreEditor(store, view);
+
+    const innerStyles = ['#27'];
+    const styles = [innerStyles];
+    const marker = { literal: '#9' };
+    const created = editor.addEntity('IfcStyledItem', [null, styles, marker]);
+
+    innerStyles.push('#28');
+    styles.push(['#29']);
+
+    const readAttrs = view.readNewEntity(created.expressId)?.attributes;
+    expect(readAttrs).toEqual([null, [['#27']], marker]);
+    expect(readAttrs?.[2]).toEqual(marker);
+    const getAttrs = view.getNewEntity(created.expressId)?.attributes;
+    expect(getAttrs).toEqual([null, [['#27']], marker]);
+    expect(getAttrs?.[2]).toBe(marker);
+    expect(Array.from(view.getNewEntitiesReferencing(28))).toEqual([]);
+    expect(Array.from(view.getNewEntitiesReferencing(29))).toEqual([]);
+    expect(Array.from(view.getNewEntitiesReferencing(27)).map(e => e.expressId)).toEqual([created.expressId]);
+
+    const posInner = ['#27'];
+    const posOuter = [posInner, marker];
+    editor.setPositionalAttribute(1, 1, posOuter);
+
+    posInner.push('#28');
+    posOuter.push(['#29']);
+
+    const storedPos = view.getPositionalMutationsForEntity(1)?.get(1) as unknown[];
+    expect(storedPos).toEqual([['#27'], marker]);
+    expect(storedPos[1]).toBe(marker);
+    expect(view.getAttributeOverrideReferenceCandidates(28)).not.toContain(1);
+    expect(view.getAttributeOverrideReferenceCandidates(29)).not.toContain(1);
+    expect(view.getAttributeOverrideReferenceCandidates(27)).toContain(1);
+
+    const mutationInner = ['#30'];
+    const mutation = view.setPositionalAttribute(2, 1, [mutationInner]);
+    (mutation.newValue as string[][])[0].push('#31');
+    expect(view.getPositionalMutationsForEntity(2)?.get(1)).toEqual([['#30']]);
+    expect(view.getAttributeOverrideReferenceCandidates(31)).not.toContain(2);
+  });
 });

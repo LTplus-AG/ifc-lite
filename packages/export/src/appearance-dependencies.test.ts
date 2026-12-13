@@ -113,8 +113,10 @@ describe('effective appearance dependency replay guard #4243', () => {
     const f = await fixture();
     const cyclic: IfcAttributeValue[] = []; cyclic.push(cyclic);
     f.view.setPositionalAttribute(10, 0, cyclic, true);
+    const stored = f.view.getPositionalMutationsForEntity(10)?.get(0);
+    expect(Array.isArray(stored) && stored[0] === stored && stored !== cyclic).toBe(true);
     expect(() => f.capture()).toThrow(/safety budget/);
-    expect(f.view.getPositionalMutationsForEntity(10)?.get(0)).toBe(cyclic);
+    expect(f.view.getPositionalMutationsForEntity(10)?.get(0)).toBe(stored);
   });
 });
 

@@ -157,6 +157,33 @@ impl EdgeLedger {
         slot
     }
 
+    /// Count (single-use edges, distinct edges) for pre-welded triangles.
+    /// This compact form of `VertexKey::Index` with `Degenerate::SkipEdge`
+    /// needs only a packed pair of indices and the first two occurrences.
+    /// Winding and excess uses have no bearing on a single-use boundary.
+    pub(crate) fn indexed_boundary_counts(
+        triangles: impl Iterator<Item = [u32; 3]>,
+    ) -> (usize, usize) {
+        let mut uses = FxHashMap::<u64, u8>::default();
+        let mut open = 0;
+        for [a, b, c] in triangles {
+            for (x, y) in [(a, b), (b, c), (c, a)] {
+                if x == y {
+                    continue;
+                }
+                let key = ((x.min(y) as u64) << 32) | (x.max(y) as u64);
+                let count = uses.entry(key).or_default();
+                match *count {
+                    0 => open += 1,
+                    1 => open -= 1,
+                    _ => continue,
+                }
+                *count += 1;
+            }
+        }
+        (open, uses.len())
+    }
+
     /// Recover consecutive, strictly paired shells from a merged triangle stream.
     /// A face order without complete closed runs is ineligible for this recovery.
     pub(crate) fn closed_shell_ranges(mesh: &Mesh) -> Option<Vec<std::ops::Range<usize>>> {

@@ -229,7 +229,6 @@
    526 scripts/check-ci-path-coverage.mjs
    572 scripts/check-collab-room-model-target.mjs
    535 scripts/check-generated.mjs
-   430 scripts/check-git-lfs.mjs
    560 scripts/check-isolate-expansion-routing.mjs
    957 scripts/check-issue-queue.mjs
    512 scripts/check-module-size.mjs

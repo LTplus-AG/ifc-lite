@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { getInheritanceChain } from './ifc-schema.js';
 import { getReference } from './attribute-helpers.js';
 import { isMaterialMemberOf } from './material-definitions.js';
 import type { MaterialRecordReader } from './material-overlay.js';
@@ -58,6 +59,12 @@ type ConstituentWidths = ReadonlyMap<string, readonly (number | undefined)[]>;
 export const memberKey = (name: string) => name.trim().toLowerCase();
 
 const FRACTION_EPSILON = 1e-9;
+
+function usageTarget(typeUpper: string) {
+    if (typeUpper === 'IFCMATERIALLAYERSETUSAGE') return 'IFCMATERIALLAYERSET';
+    if (typeUpper === 'IFCMATERIALPROFILESETUSAGE') return 'IFCMATERIALPROFILESET';
+    return undefined;
+}
 
 function nonnegative(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -122,16 +129,16 @@ export function readMaterialDefinition(
         if (!definition) return unavailable;
         const typeUpper = definition.type.toUpperCase();
         const attrs = definition.attributes;
-        const usage = mode === 'strict'
-            ? isMaterialMemberOf(typeUpper, 'IFCMATERIALLAYERSETUSAGE') || isMaterialMemberOf(typeUpper, 'IFCMATERIALPROFILESETUSAGE')
-            : typeUpper === 'IFCMATERIALLAYERSETUSAGE' || typeUpper === 'IFCMATERIALPROFILESETUSAGE';
-        if (usage) {
+        // Both modes dispatch the same usage kinds. Strict reads also admit schema subtypes.
+        const expected = usageTarget(typeUpper) ?? (mode === 'strict'
+            ? getInheritanceChain(typeUpper).map(type => usageTarget(type.toUpperCase())).find(Boolean)
+            : undefined);
+        if (expected) {
             // Tapering uses ForProfileSet. ForProfileEndSet describes the other
             // end of the same element and must not contribute a second set.
             const next = getReference(attrs[0]);
             if (next === undefined) return unavailable;
             // ForLayerSet and ForProfileSet must name a set, never a bare material.
-            const expected = isMaterialMemberOf(typeUpper, 'IFCMATERIALLAYERSETUSAGE') ? 'IFCMATERIALLAYERSET' : 'IFCMATERIALPROFILESET';
             if (mode === 'strict' && read(next)?.type.toUpperCase() !== expected) return unavailable;
             id = next;
             continue;

@@ -445,8 +445,8 @@ test('MATERIAL MEMBERS: RED when a definition kind is removed from the member la
   assert.match(out, /\[materialMembers\] the Rust server .* handles `IFCMATERIALLIST` but the TS parser \(packages\/parser\/src\/material-members\.ts\) does not/);
 });
 
-test('MATERIAL MEMBERS: the decoder cannot cover a kind the member reader dropped', () => {
-  const ts = replaceOnce(real.TS_MATERIAL_MEMBERS, `: typeUpper === 'IFCMATERIALLAYERSETUSAGE'`, `: typeUpper === '__REMOVED__'`);
+test('MATERIAL MEMBERS: #13363 removing strict layer usage dispatch fails parity', () => {
+  const ts = replaceOnce(real.TS_MATERIAL_MEMBERS, `'IFCMATERIALLAYERSETUSAGE'`, `'__REMOVED__'`);
   const { status, out } = runOn({ TS_MATERIAL_MEMBERS: ts });
   assert.equal(status, 1, out);
   assert.match(out, /\[materialMembers\] the Rust server .* handles `IFCMATERIALLAYERSETUSAGE`/);

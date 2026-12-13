@@ -30,7 +30,7 @@ const QUERY_HALF_SIDE = 0.5;
  */
 const MAX_FEATURES = 100;
 /** How a GeoJSON `crs` may name EPSG:2056; GIS-ZH sends the URN (checked 2026-12-13). */
-const EPSG_2056_NAMES = new Set(['EPSG:2056', 'urn:ogc:def:crs:EPSG::2056']);
+const EPSG_2056_NAMES = new Set([LV95, 'urn:ogc:def:crs:EPSG::2056']);
 
 type AreaGeometry = PolygonGeometry | MultiPolygonGeometry;
 

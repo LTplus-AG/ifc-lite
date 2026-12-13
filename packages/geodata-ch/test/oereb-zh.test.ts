@@ -137,11 +137,11 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   it('keeps both zones for a point on their shared boundary, and reads MultiPolygons', async () => {
     // The hit is in the MultiPolygon's second member, then in its first.
     const members = [square(X - 50, Y, 5).coordinates, square(X - 5, Y, 5).coordinates];
+    const east = { properties: { typ_gde_abkuerzung: 'B' }, geometry: square(X + 5, Y, 5) };
     for (const coordinates of [members, [...members].reverse()]) {
       const west = { properties: { typ_gde_abkuerzung: 'A' }, geometry: { type: 'MultiPolygon', coordinates } };
-      const east = { properties: { typ_gde_abkuerzung: 'B' }, geometry: square(X + 5, Y, 5) };
-      const m = mockFetch(wfs({ type: 'FeatureCollection', features: [west, east] }));
-      expect((await zoningAt(m.fetch, X, Y)).zones.map((z) => z.code)).toEqual(['A', 'B']);
+      const { fetch } = mockFetch(wfs({ type: 'FeatureCollection', features: [west, east] }));
+      expect((await zoningAt(fetch, X, Y)).zones.map((z) => z.code)).toEqual(['A', 'B']);
     }
   });
 

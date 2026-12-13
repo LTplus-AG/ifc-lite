@@ -519,6 +519,10 @@ describe('matchMaterials', () => {
     // Either language's name counts (01.974, 01.975).
     for (const code of ['01.970', '01.971', '01.974', '01.975']) expect(await offered(code), code).toBeUndefined();
     for (const code of ['01.002', '01.972', '01.973']) expect(await offered(code), code).toEqual({ code });
+    // A name that states rebar itself keeps the reinforced entries when it leaves out one rebar product.
+    for (const kept of ['Stahlbeton ohne Bewehrungsmatten', 'Beton bewehrt, ohne Bewehrungskorb']) {
+      expect(lexicalMatch({ name: kept }, reinforced, 50).map((c) => c.code), kept).toEqual(expect.arrayContaining(['01.970', '01.971']));
+    }
   });
 
   it('weighs every number of a kind against the entry (Neon r9 on #13361)', async () => {

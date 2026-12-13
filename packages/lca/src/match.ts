@@ -110,11 +110,15 @@ const glued = (t: string, w: string): boolean => ABBREVIATIONS.has(w) && t.lengt
 const names = (t: string, w: string): boolean => t === w || within(t, w) || glued(t, w);
 
 /**
- * Whether no excluded term has all its words in the entry, alone, in a
- * compound or implied: `Beton ohne Bewehrung` excludes `Stahlbeton`.
+ * Whether an entry has no term the name excludes with all its words, alone,
+ * in a compound or implied: `Beton ohne Bewehrung` excludes `Stahlbeton`. A
+ * name that states the implied word itself excludes nothing by implication:
+ * `Stahlbeton ohne Bewehrungsmatten` keeps reinforced entries.
  */
-function admitted(e: Indexed, excluded: readonly string[][]): boolean {
-  return !excluded.some((words) => words.every((w) => e.implies.has(w) || e.nameTokens.some((t) => names(t, w))));
+function admitting(name: string, excluded: readonly string[]): (e: Indexed) => boolean {
+  const terms = termWords(excluded);
+  const { stated } = nameImplies(name);
+  return (e) => !terms.some((words) => words.every((w) => (e.implies.has(w) && !stated.has(w)) || e.nameTokens.some((t) => names(t, w))));
 }
 
 /**
@@ -162,7 +166,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
         material,
         nameTokens,
         lacks: termWords([...lackedTerms(material.name.de), ...lackedTerms(material.name.fr)]),
-        implies: new Set([...nameImplies(material.name.de), ...nameImplies(material.name.fr)]),
+        implies: new Set([...nameImplies(material.name.de).kept, ...nameImplies(material.name.fr).kept]),
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),
@@ -190,8 +194,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   // `C30/37` over `C30`; a grade triple, so `C30 XC4` ranks `C30/37` over `C25/30 XC4`.
   const groupWeights = queryGroups.map((k) => [k, kindOf(k) === 'grade' ? 3 : 1] as const);
 
-  const excludedWords = termWords(excluded);
-  const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
+  const scored = indexed(dataset).filter(admitting(query.name, excluded)).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
@@ -322,10 +325,10 @@ export async function matchMaterials(
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
     const { excluded, unclear } = nameNegations(m.materialName);
-    const excludedWords = termWords(excluded);
+    const admits = admitting(m.materialName, excluded);
     m.candidates = m.candidates.filter((c) => {
       const e = byCode.get(c.code);
-      return e !== undefined && admitted(e, excludedWords);
+      return e !== undefined && admits(e);
     });
     const best = m.candidates[0];
     const top = best && byCode.get(best.code);

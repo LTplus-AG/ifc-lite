@@ -251,10 +251,15 @@ export function nameAffirms(name: string): string[] {
   return [...affirmedBy(texts, kept)];
 }
 
-/** Only the words a name implies, outside its negations: armierungsstahl for `Stahlbeton` or `Beton, bewehrt`. */
-export function nameImplies(name: string): string[] {
+/**
+ * The words a name implies (armierungsstahl for `Stahlbeton` or `Beton,
+ * bewehrt`): `stated` by its own words, and `kept` outside its negations.
+ * `Stahlbeton ohne Bewehrung` states rebar but keeps none.
+ */
+export function nameImplies(name: string): { stated: ReadonlySet<string>; kept: string[] } {
   const { texts, kept } = readAffirmed(name);
-  return [...new Set(texts.flatMap((t) => impliedIn(t, keysIn(t))).filter(kept))];
+  const stated = new Set(texts.flatMap((t) => impliedIn(t, keysIn(t))));
+  return { stated, kept: [...stated].filter(kept) };
 }
 
 function readParts(name: string): PartsReading {

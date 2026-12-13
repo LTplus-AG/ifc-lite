@@ -1341,3 +1341,115 @@ it('exports removedMemberIds and deletePassesThroughMember from @ifc-lite/mutati
   expect(mutationsApi.deletePassesThroughMember({ operation: 'DELETE' }, 11)).toBe(false);
   expect(mutationsApi.deletePassesThroughMember({ operation: 'SET', removedId: 10 }, 11)).toBe(false);
 });
+
+it('clears restored sourceId and renameRemoval when renaming a property back to its original key (#13362 code review round 11 finding 2)', () => {
+  // Case A: round-trip rename within the same set restores position and edits in place.
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      properties: [
+        { expressId: 10, name: 'X', value: 'x', type: PropertyValueType.String },
+        { expressId: 12, name: 'W', value: 'w', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+  view.renameProperty([1], member('P', 'X'), member('P', 'Y'));
+  view.renameProperty([1], member('P', 'Y'), member('P', 'X'));
+
+  expect(view.getForEntity(1).find(s => s.name === 'P')?.properties.map(p => p.name)).toEqual(['X', 'W']);
+  const restored = view.getPropertyMutation(1, 'P', 'X');
+  expect(restored?.renameRemoval).toBeUndefined();
+  expect(restored?.removedId).toBeUndefined();
+  expect(restored?.removedIds).toBeUndefined();
+  expect(restored?.renamedFrom?.sourceId).toBe(10);
+
+  view.setProperty(1, 'P', 'X', 'edited');
+  expect(view.getForEntity(1).find(s => s.name === 'P')?.properties).toMatchObject([
+    { name: 'X', value: 'edited' },
+    { name: 'W', value: 'w' },
+  ]);
+
+  undo(view);
+  expect(view.getForEntity(1).find(s => s.name === 'P')?.properties).toMatchObject([
+    { name: 'X', value: 'x' },
+    { name: 'W', value: 'w' },
+  ]);
+  undo(view);
+  expect(view.getForEntity(1).find(s => s.name === 'P')?.properties).toMatchObject([
+    { name: 'W', value: 'w' },
+    { name: 'Y', value: 'x' },
+  ]);
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    renameRemoval: 'member',
+    removedId: 10,
+  });
+
+  // Case B: multiple removed ids at one key; restoring one drops only its id and keeps the remaining id.
+  let secondName = 'Z';
+  const multi = new MutablePropertyView(null, 'model');
+  multi.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      properties: [
+        { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String },
+        { expressId: 11, name: secondName, value: 'from11', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+  multi.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  secondName = 'X';
+  multi.renameProperty([1], member('P', 'X'), member('R', 'X'));
+  expect(multi.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    renameRemoval: 'vacated',
+    removedIds: [10, 11],
+  });
+  multi.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+  const partialRestore = multi.getPropertyMutation(1, 'P', 'X');
+  expect(partialRestore).toMatchObject({
+    operation: 'SET',
+    renameRemoval: 'vacated',
+    removedId: 11,
+  });
+  expect(partialRestore?.removedIds).toBeUndefined();
+  expect(multi.getForEntity(1).find(s => s.name === 'P')?.properties).toMatchObject([
+    { name: 'X', value: 'from10' },
+  ]);
+
+  // Case C: createPropertySetOverlay branch without maskBase clears restored sourceId and empty renameRemoval.
+  const replaced = new MutablePropertyView(null, 'model');
+  replaced.setOnDemandExtractor(() => [
+    { name: 'P', properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }] },
+    { name: 'Other', properties: [{ expressId: 20, name: 'Z', value: 'from20', type: PropertyValueType.String }] },
+  ]);
+  replaced.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  replaced.renameProperty([1], set('Other'), set('P'));
+  replaced.renameProperty([1], member('P', 'Z'), member('R', 'Z'));
+  replaced.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+  const recreated = replaced.getPropertyMutation(1, 'P', 'X');
+  expect(recreated?.renameRemoval).toBeUndefined();
+  expect(recreated?.removedId).toBeUndefined();
+  expect(recreated?.removedIds).toBeUndefined();
+
+  // Case D: moving a different source set's member (sharing sourceId) into P.X keeps P.X's removedId.
+  const sharedAtom = new MutablePropertyView(null, 'model');
+  sharedAtom.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      properties: [
+        { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String },
+        { expressId: 12, name: 'W', value: 'from12', type: PropertyValueType.String },
+      ],
+    },
+    { name: 'Q', properties: [{ expressId: 10, name: 'Y', value: 'from10', type: PropertyValueType.String }] },
+  ]);
+  sharedAtom.renameProperty([1], member('P', 'X'), member('R', 'X'));
+  sharedAtom.renameProperty([1], member('Q', 'Y'), member('P', 'X'));
+  expect(sharedAtom.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'SET',
+    renameRemoval: 'member',
+    removedId: 10,
+  });
+});

@@ -206,7 +206,7 @@ export function writePropertyOverlay(
 
   ctx.setPropertyMutation(entityId, key, {
     operation: 'SET',
-    ...preservedRenameRemoval(prior),
+    ...preservedRenameRemoval(prior, renamedFrom?.psetName === psetName ? renamedFrom.sourceId : undefined),
     ...(renamedFrom && { renamedFrom }),
     value,
     valueType,
@@ -332,7 +332,7 @@ export function createPropertySetOverlay(
     const renamedFrom = rename?.origins.get(prop.name);
     ctx.setPropertyMutation(entityId, key, {
       operation: 'SET',
-      ...preservedRenameRemoval(prior),
+      ...preservedRenameRemoval(prior, renamedFrom?.psetName === psetName ? renamedFrom.sourceId : undefined),
       ...(renamedFrom && { renamedFrom }),
       value: prop.value,
       valueType: prop.type ?? PropertyValueType.String,

@@ -713,3 +713,23 @@ it('does not treat a SET row carrying preserved renameRemoval as a foreign tombs
   ]);
   expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
+
+it('preserves member order and edits restored member in place in STEP after round-trip rename (#13362 code review round 11 finding 2)', async () => {
+  const { view, write } = await setup();
+  view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
+  view.renameProperty([1], path('A', 'Size'), path('A', 'Width'));
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'A','Original description',(#4,#6))");
+  const { store: parsed } = await setup('', out);
+  expect.soft(extractPropertiesOnDemand(parsed, 1).find(s => s.name === 'A')?.properties.map(p => p.name)).toEqual(['Width', 'Status']);
+
+  view.setProperty(1, 'A', 'Width', 40, PropertyValueType.Real);
+  const edited = write();
+  expect.soft(edited).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\)/);
+  const { store: parsedEdited } = await setup('', edited);
+  expect.soft(extractPropertiesOnDemand(parsedEdited, 1).find(s => s.name === 'A')?.properties).toMatchObject([
+    { name: 'Width', value: 40 },
+    { name: 'Status', value: 'NEW' },
+  ]);
+});

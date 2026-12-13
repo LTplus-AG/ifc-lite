@@ -128,8 +128,14 @@ function removedIdentity(
 /** Carry prior rename-removal metadata onto a SET row so removed native ids stay hidden. */
 export function preservedRenameRemoval(
   prior: Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined,
+  restoredId?: number,
 ): Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined {
-  const identity = removedIdentity(removedMemberIds(prior));
+  const existing = removedMemberIds(prior);
+  const remaining = restoredId !== undefined && existing
+    ? existing.filter(id => id !== restoredId)
+    : existing;
+  if (existing && !remaining?.length) return undefined;
+  const identity = removedIdentity(remaining);
   if (!prior?.renameRemoval && !identity) return undefined;
   return { ...(prior?.renameRemoval && { renameRemoval: prior.renameRemoval }), ...identity };
 }

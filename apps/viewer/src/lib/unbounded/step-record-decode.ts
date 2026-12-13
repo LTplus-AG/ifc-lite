@@ -79,6 +79,22 @@ function findRecordTerminatorBytes(bytes: Uint8Array, start: number): number {
   return -1;
 }
 
+/** Preserve the original bytes through the first DATA statement, ignoring header literals and comments. */
+export function readStepPreamble(head: Uint8Array): Uint8Array {
+  let pos = 0;
+  while (pos < head.length) {
+    const start = skipStepTriviaBytes(head, pos);
+    const end = findRecordTerminatorBytes(head, start);
+    if (end < 0) break;
+    if (UTF8_DECODER.decode(head.subarray(start, start + 4)).toUpperCase() === 'DATA') {
+      const next = skipStepTriviaBytes(head, start + 4);
+      if (next === end || head[next] === 40) return head.slice(0, end + 1);
+    }
+    pos = end + 1;
+  }
+  throw new Error('No complete STEP DATA statement in the scout window');
+}
+
 /** Decode a STEP string literal (`'...'`), un-doubling `''` before running `decodeIfcString`. */
 export function unescapeStepString(raw: string): string {
   let s = raw.trim();

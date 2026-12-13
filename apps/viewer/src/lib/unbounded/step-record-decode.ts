@@ -136,6 +136,8 @@ export interface StepScanStateResult {
   endedInQuote: boolean;
   endedPagePrefix?: Uint8Array;
   endedInComment: boolean;
+  /** A PAGE operand cannot open a literal. The scan may have started inside one. */
+  unquotedPageOperand: boolean;
 }
 
 /**
@@ -148,6 +150,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
   const len = bytes.length;
   let i = 0;
   let inQuote = Boolean(opts.initialInQuote);
+  let unquotedPageOperand = false;
   const prior = inQuote ? opts.initialPagePrefix : undefined;
   let inComment = Boolean(opts.initialInComment);
   let atRecordBoundary = opts.initialAtRecordBoundary ?? (!inQuote && !inComment);
@@ -168,7 +171,13 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
       continue;
     }
     if (ch === 47 && i + 1 < len && bytes[i + 1] === 42) { inComment = true; i += 2; continue; }
-    if (ch === 39) { inQuote = true; atRecordBoundary = false; i++; continue; }
+    if (ch === 39) {
+      if (isPageOperand(bytes, i, opts.initialPagePrefix)) unquotedPageOperand = true;
+      inQuote = true;
+      atRecordBoundary = false;
+      i++;
+      continue;
+    }
     if (ch === 59 /* ; */) { atRecordBoundary = true; i++; continue; }
     if (isStepSpaceCode(ch)) { i++; continue; }
 
@@ -217,7 +226,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
               if (endSemi !== -1) {
                 const body = UTF8_DECODER.decode(bytes.subarray(p, endSemi));
                 const stop = opts.onRecord({ expressId: idVal, upperType, body, localOffset: start });
-                if (stop === true) return { schema, endedInQuote: inQuote, endedInComment: inComment };
+                if (stop === true) return { schema, endedInQuote: inQuote, endedInComment: inComment, unquotedPageOperand };
                 i = endSemi + 1;
                 atRecordBoundary = true;
                 continue;
@@ -231,7 +240,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
     i++;
   }
   return {
-    schema, endedInQuote: inQuote, endedInComment: inComment,
+    schema, endedInQuote: inQuote, endedInComment: inComment, unquotedPageOperand,
     endedPagePrefix: inQuote ? pageTail(bytes, prior) : undefined,
   };
 }

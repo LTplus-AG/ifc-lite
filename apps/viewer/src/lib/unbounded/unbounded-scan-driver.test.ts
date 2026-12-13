@@ -62,9 +62,10 @@ async function startScan(cleanupError?: Error) {
   function send(data: ScanReply) {
     worker.onmessage?.(new MessageEvent('message', { data }));
   }
-  function batch(bytesScanned = 4) {
+  function batch(bytesScanned = 4, product = false) {
     const keys = Uint32Array.of(31);
-    send({ kind: 'scanBatch', batch: { propKeys: keys, propVals: Uint32Array.of(52) }, bytesScanned, totalEntities: 7 });
+    const tile = product ? { tileKeys: Uint32Array.of(19), tileProductIds: Uint32Array.of(4) } : {};
+    send({ kind: 'scanBatch', batch: { propKeys: keys, propVals: Uint32Array.of(52), ...tile }, bytesScanned, totalEntities: 7 });
     return keys.byteLength;
   }
   function complete(overrides?: Partial<ScanCompletePayload>) {
@@ -82,27 +83,33 @@ async function startScan(cleanupError?: Error) {
 describe('cold scan publication (#13165)', () => {
   it('returns credit only on ACK and drains final writes before transferring the v2 payload', async () => {
     const h = await startScan();
-    assert.equal(h.batch(), 0);
+    assert.equal(h.batch(4, true), 0);
     assert.deepEqual(h.calls, ['begin test', 'scanFull']);
     h.writes[0]!.ack();
     await Promise.resolve();
     assert.equal(h.calls.at(-1), 'credit');
     h.batch();
     h.batch();
-    h.complete();
+    const tile: ScanCompletePayload['tiles'][number] = {
+      tileId: 19, productCount: 1, sampleProductId: 4, rgba8: 0x123456ff,
+      min: [-3, 1, 0.5], max: [4, 7, 8],
+    };
+    h.complete({ totalProducts: 1, tiles: [tile], boundsMinYup: tile.min, boundsMaxYup: tile.max });
     h.writes[2]!.ack();
     await Promise.resolve();
     assert.equal(h.commits.length, 0);
     h.writes[1]!.ack();
     const result = await h.promise;
-    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'credit', 'tile 0', 'commit', 'terminate']);
+    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'credit', 'terminate', 'tile 0', 'commit']);
     const saved = h.commits[0]!;
     assert.equal(saved.manifestBase.truncatedRecordCount, 2);
     assert.equal(saved.manifestBase.oversizedIdCount, 1);
     assert.equal(saved.manifestBase.preambleBase64, btoa('DATA;'));
     assert.deepEqual(saved.manifestBase.knownRepMapIds, [500]);
     assert.deepEqual(deserializeBlocksFromBuffer(saved.blocksBuf), result.blocks);
-    assert.deepEqual(deserializeTilesMeta(saved.tilesMetaBuf), result.tiles);
+    assert.equal(saved.manifestBase.totalProducts, 1);
+    assert.equal(saved.manifestBase.tileCount, 1);
+    assert.deepEqual(deserializeTilesMeta(saved.tilesMetaBuf), [tile]);
     assert.deepEqual(deserializeSpatialTree(saved.spatialTreeBuf!), result.spatialTree);
   });
 
@@ -116,7 +123,7 @@ describe('cold scan publication (#13165)', () => {
       h.complete(bytes ? {} : { totalEntities: 0, blocks: new EntityBlockIndex().finalize() });
       await assert.rejects(h.promise, /Incomplete IFC scan/);
       assert.equal(h.commits.length, 0);
-      assert.deepEqual(h.calls, ['begin test', 'scanFull', 'invalidate test', 'terminate']);
+      assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
     }
   });
 
@@ -149,7 +156,7 @@ describe('cold scan publication (#13165)', () => {
       assert.deepEqual(error.errors, [h.controller.signal.reason, locked]);
       return true;
     });
-    assert.equal(h.calls.at(-1), 'terminate');
+    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
   });
 
   it('invalidates on a late rejected append even after receiving scanComplete', async () => {
@@ -158,7 +165,7 @@ describe('cold scan publication (#13165)', () => {
     h.complete();
     h.writes[0]!.reject(new Error('quota exhausted'));
     await assert.rejects(h.promise, /quota exhausted/);
-    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'invalidate test', 'terminate']);
+    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
   });
 
   it('refuses excess batches without sending a credit after failure', async () => {
@@ -168,7 +175,7 @@ describe('cold scan publication (#13165)', () => {
     assert.equal(h.writes.length, SCAN_CREDITS);
     for (const write of h.writes) write.ack();
     await Promise.resolve();
-    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'invalidate test', 'terminate']);
+    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
   });
 
   it('releases the worker on cancellation or deserialization errors with no warm publication', async () => {
@@ -181,7 +188,7 @@ describe('cold scan publication (#13165)', () => {
       h.writes[0]!.ack();
       await Promise.resolve();
       assert.equal(h.worker.onmessage, null);
-      assert.deepEqual(h.calls, ['begin test', 'scanFull', 'invalidate test', 'terminate']);
+      assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
     }
   });
 });

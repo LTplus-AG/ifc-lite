@@ -205,14 +205,16 @@ function scanTailUnitRecords(
 ): void {
   const firstPass = new Map<number, DecodedStepRecord>();
   const st = scanStepRecordsBytesWithState(tailBytes, {
+    initialPagePrefix: precedingBytes,
     targetTypes: UNIT_RECORD_TYPES,
     onRecord: (rec) => { firstPass.set(rec.expressId, rec); },
   });
-  if (!st.endedInQuote) {
+  // A PAGE operand mistaken for an opening quote can balance the closing
+  // quote at EOF, leaving records from inside the literal in the first pass.
+  if (!st.endedInQuote && !st.unquotedPageOperand) {
     for (const [k, v] of firstPass) out.set(k, v);
     return;
   }
-  // Tail slice began inside a quoted STEP string (odd apostrophe parity to EOF); rescan from inQuote=true.
   const retry = new Map<number, DecodedStepRecord>();
   const st2 = scanStepRecordsBytesWithState(tailBytes, {
     targetTypes: UNIT_RECORD_TYPES,

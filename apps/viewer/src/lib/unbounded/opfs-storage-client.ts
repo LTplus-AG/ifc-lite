@@ -111,7 +111,18 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   async finalizeCold(payload: FinalizeColdPayload, transfers: Transferable[] = []): Promise<void> {
     await this.request({ ...payload, kind: 'finalizeCold' }, transfers);
   }
-  async invalidate(key: string): Promise<void> { await this.request({ kind: 'invalidate', key }); }
+  async invalidate(key: string, timeoutMs?: number): Promise<void> {
+    // Invalidation is queued behind prior writes. If the queue stalls, stop
+    // the worker and reject the pending request instead of claiming cleanup.
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+      this.stop(new DOMException('OPFS rollback unconfirmed after timeout', 'TimeoutError'));
+    }, timeoutMs);
+    try {
+      await this.request({ kind: 'invalidate', key });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async lookupGuid(hashHi: number, hashLo: number) {
     return (await this.request({ kind: 'lookupGuid', hashHi, hashLo })).ids;

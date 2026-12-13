@@ -125,6 +125,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
   failRemoveOnName: Error | null = null;
   failGetKeyDirError: Error | null = null;
   gateGetKeyDir: Promise<void> | null = null;
+  afterManifestWrite?: () => Promise<void>;
   syncSupported = true;
 
   async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
@@ -166,6 +167,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
         this.opLog.push(`writeSmall:${name}`);
         const bytes = data instanceof Uint8Array ? data.slice() : new Uint8Array(data).slice();
         dirFiles.set(name, bytes);
+        if (name === 'manifest.json') await this.afterManifestWrite?.();
       },
       removeEntry: async (name: string): Promise<void> => {
         if (this.failRemoveOnName) throw this.failRemoveOnName;
@@ -516,21 +518,7 @@ function storageTransport(host: MemoryOpfsHost) {
 }
 
 describe('OpfsStorageClient (#13165)', () => {
-  it('invalidates a published manifest before cancellation shuts down storage (#13165 r4906046461)', async () => {
-    const host = new MemoryOpfsHost();
-    const controller = new AbortController();
-    const key = 'abort-at-publication';
-    const storage = storageTransport(host);
-    const opfs = new OpfsStorageClient(controller.signal, storage);
-    const deliver = storage.onmessage!;
-    storage.onmessage = event => {
-      // The real dispatcher has committed, but the driver has not received its ACK.
-      if (!controller.signal.aborted && host.dirs.get(key)?.has('manifest.json')) {
-        controller.abort();
-        return; // The driver must not depend on a late finalize reply for cleanup.
-      }
-      deliver(event);
-    };
+  function publishEmptyScan(host: MemoryOpfsHost, controller: AbortController, opfs: OpfsStorageClient, key: string) {
     const blocks = new EntityBlockIndex().finalize();
     const empty = new Uint32Array();
     const file = new File(['DATA;ENDSEC;END-ISO-10303-21;'], 'empty.ifc');
@@ -552,15 +540,68 @@ describe('OpfsStorageClient (#13165)', () => {
       },
       terminate() { host.opLog.push('scanner terminated'); },
     };
-    await assert.rejects(driveFullBackgroundScan({
-      file, worker, opfs, signal: controller.signal, fingerprint: key,
+    return driveFullBackgroundScan({
+      file, worker, opfs, rollbackTimeoutMs: 250, signal: controller.signal, fingerprint: key,
       scout: {
         schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
         blocks, preamble: new TextEncoder().encode('DATA;'), firstProductIds: empty, repMapIds: empty,
         voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty,
         window0BoundsMin: [0, 0, 0], window0BoundsMax: [0, 0, 0],
       },
-    }), { name: 'AbortError' });
+    });
+  }
+
+  it('terminates the scanner and reports unconfirmed rollback behind a stalled finalize (#13434)', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const host = new MemoryOpfsHost();
+    const controller = new AbortController();
+    const storage = storageTransport(host);
+    const opfs = new OpfsStorageClient(controller.signal, storage);
+    host.afterManifestWrite = () => {
+      controller.abort();
+      return new Promise<void>(() => { /* Stall the real dispatcher's finalize before its ACK. */ });
+    };
+    let queued!: () => void;
+    const invalidating = new Promise<void>(resolve => { queued = resolve; });
+    const post = storage.postMessage;
+    storage.postMessage = (message, transfers) => {
+      post(message, transfers);
+      if (message.kind === 'invalidate') queued();
+    };
+    const scan = publishEmptyScan(host, controller, opfs, 'stalled');
+    await invalidating;
+    assert.equal(host.opLog.filter(event => event === 'scanner terminated').length, 1);
+    t.mock.timers.tick(249);
+    assert.ok(!host.opLog.includes('terminate'));
+    t.mock.timers.tick(1);
+    assert.equal(host.opLog.at(-1), 'terminate');
+    await assert.rejects(scan, (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors[0], controller.signal.reason);
+      assert.equal(error.errors[1].name, 'TimeoutError');
+      assert.match(error.errors[1].message, /rollback unconfirmed/i);
+      return true;
+    });
+    assert.equal(host.opLog.filter(event => event === 'terminate').length, 1);
+    await assert.rejects(opfs.beginCold('other'), { name: 'TimeoutError' });
+  });
+
+  it('invalidates a published manifest before cancellation shuts down storage (#13165 r4906046461)', async () => {
+    const host = new MemoryOpfsHost();
+    const controller = new AbortController();
+    const key = 'abort-at-publication';
+    const storage = storageTransport(host);
+    const opfs = new OpfsStorageClient(controller.signal, storage);
+    const deliver = storage.onmessage!;
+    storage.onmessage = event => {
+      // The real dispatcher has committed, but the driver has not received its ACK.
+      if (!controller.signal.aborted && host.dirs.get(key)?.has('manifest.json')) {
+        controller.abort();
+        return; // The driver must not depend on a late finalize reply for cleanup.
+      }
+      deliver(event);
+    };
+    await assert.rejects(publishEmptyScan(host, controller, opfs, key), { name: 'AbortError' });
     assert.ok(host.opLog.includes('writeSmall:manifest.json'));
     assert.equal(host.dirs.get(key)?.has('manifest.json'), false);
     assert.ok(host.openHandles.every(handle => handle.closed));
@@ -633,8 +674,9 @@ describe('OpfsStorageClient (#13165)', () => {
     const calls = [client.beginCold('blocked'), client.lookupEntityRels(1), client.close()];
     await Promise.resolve();
     abort.abort();
-    client.dispose();
+    assert.deepEqual(host.opLog, ['terminate']);
     await Promise.all(calls.map(call => assert.rejects(call, { name: 'AbortError' })));
+    client.dispose();
     assert.deepEqual(host.opLog, ['terminate']);
     const cancelled = new OpfsStorageClient(abort.signal, storageTransport(host));
     await assert.rejects(cancelled.beginCold('other'), { name: 'AbortError' });

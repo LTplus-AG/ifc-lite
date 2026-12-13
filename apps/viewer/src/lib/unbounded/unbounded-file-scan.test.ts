@@ -92,6 +92,18 @@ describe('STEP window protocol (#13165)', () => {
     assert.equal(detectUnitsFromHeadTail(enc.encode(header), tail, start.subarray(-3)).lengthScale, 0.001);
   });
 
+  it('rejects a decoy unit before PAGE operands even when the first pass ends outside quotes (#13434)', () => {
+    const decoy = ';#42=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.);';
+    const suffix = decoy + "\\S\\' \\S\\' ');" + '#43=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);' + end;
+    const head = enc.encode(header);
+    assert.equal(detectUnitsFromHeadTail(head, enc.encode(suffix)).lengthScale, 0.001);
+    // The retry must also consume a PAGE apostrophe split across the read boundary.
+    const bytes = enc.encode("\\S\\'" + suffix);
+    for (const split of [1, 2, 3]) {
+      assert.equal(detectUnitsFromHeadTail(head, bytes.subarray(split), bytes.subarray(0, split)).lengthScale, 0.001);
+    }
+  });
+
   it('transfers aliased columns exactly once without detaching unrelated buffers', () => {
     const ids = Uint32Array.of(1, 42);
     const other = Uint32Array.of(18);

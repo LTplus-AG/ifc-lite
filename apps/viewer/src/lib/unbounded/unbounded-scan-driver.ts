@@ -29,6 +29,8 @@ interface ScanOptions {
   fingerprint: string;
   opfs: Pick<OpfsStorageClient, 'beginCold' | 'appendScan' | 'writeCachedTile' | 'finalizeCold' | 'invalidate' | 'deferAbortForRollback'>;
   signal: AbortSignal;
+  /** Time allowed to drain pending OPFS writes and confirm invalidation. */
+  rollbackTimeoutMs?: number;
   takeWindow0Blob?: () => ArrayBuffer | null;
   onProgress?: (phase: string, percent: number) => void;
 }
@@ -172,11 +174,17 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
   let opened = false;
   let releaseAbort: (() => void) | undefined;
   try {
-    signal.throwIfAborted();
-    await opfs.beginCold(fingerprint);
-    opened = true;
-    releaseAbort = opfs.deferAbortForRollback(signal);
-    const result = await collectScan(options);
+    let result: ScanCompletePayload;
+    try {
+      signal.throwIfAborted();
+      await opfs.beginCold(fingerprint);
+      opened = true;
+      releaseAbort = opfs.deferAbortForRollback(signal);
+      result = await collectScan(options);
+    } finally {
+      // Neither finalization nor rollback needs the scanner's WASM memory.
+      worker.terminate();
+    }
     signal.throwIfAborted();
     options.onProgress?.('Merging external OPFS indices…', 96);
     signal.throwIfAborted();
@@ -191,7 +199,7 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
   } catch (error) {
     if (opened) {
       try {
-        await opfs.invalidate(fingerprint);
+        await opfs.invalidate(fingerprint, options.rollbackTimeoutMs ?? 10_000);
       } catch (cleanupError) {
         throw new AggregateError([error, cleanupError], 'IFC scan and invalidation failed');
       }
@@ -199,6 +207,5 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
     throw error;
   } finally {
     releaseAbort?.();
-    worker.terminate();
   }
 }

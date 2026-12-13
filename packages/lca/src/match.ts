@@ -51,8 +51,6 @@ const WEIGHTS = {
    * a half-matching hinted one (0.8 with the group bonus).
    */
   offHint: 0.9,
-  /** Factor for an entry whose numbers all differ from the name's (`EPS 100` for `EPS 200`): it ranks below one that agrees, and is never assigned. */
-  numberConflict: 0.6,
 } as const;
 
 
@@ -121,33 +119,22 @@ function admitted(e: Indexed, excluded: readonly string[][]): boolean {
  */
 const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((words) => words.every((w) => affirmed.some((t) => names(t, w))));
 
-interface NumberKeys { groups: string[]; lengths: string[] }
-
-/** The number groups and lengths of a cleaned authored name. */
-function numberKeys(cleaned: string): NumberKeys {
-  return { groups: valueGroups(cleaned), lengths: [...new Set(lengthsIn(numbers(cleaned)))] };
-}
-
 /** What a number key measures: a grade (`25/30`), a percentage (`25%`) or a bare value (`200`). */
 const kindOf = (key: string): 'grade' | 'percent' | 'bare' => (key.includes('/') ? 'grade' : key.endsWith('%') ? 'percent' : 'bare');
 
 /**
- * How many of the name's number groups and lengths an entry shares. A
- * conflict is a kind of number both name and entry state with no value in
- * common: `EPS 100` for `EPS 200`, `C30/37` for `C25/30 XC4`, even at a shared
- * length. Kinds apart never conflict (`RC 25` or `C25/30` for `25 %`, `C30`
- * for `C30/37`), nor do lengths, since an authored length is the modelled
- * thickness rather than a product variant (`Beton 20 cm` for `Beton 30 cm`).
+ * A kind of number both the name's groups and the entry state, with no value
+ * in common: `EPS 100` for `EPS 200`, `C30/37` for `C25/30 XC4`, even at a
+ * shared length. Kinds apart never conflict (`RC 25` or `C25/30` for `25 %`,
+ * `C30` for `C30/37`), nor do lengths, since an authored length is the
+ * modelled thickness rather than a product variant (`Beton 20 cm` for `Beton 30 cm`).
  */
-function agreement(e: Indexed, keys: NumberKeys): { sharedGroups: number; sharedLengths: number; conflict: boolean } {
-  const sharedGroups = keys.groups.filter((k) => e.groupKeys.has(k)).length;
-  const sharedLengths = keys.lengths.filter((mm) => e.lengths.has(mm)).length;
+function conflicts(e: Indexed, groups: readonly string[]): boolean {
   const values = [...e.values];
   const stated = new Set(values.map(kindOf));
   // A one-number grade reads as bare: `C30` agrees with `30/37`.
   const agrees = (q: string): boolean => e.values.has(q) || (kindOf(q) === 'bare' && values.some((v) => v.startsWith(`${q}/`)));
-  const conflict = keys.groups.some((k) => stated.has(kindOf(k)) && !keys.groups.some((q) => kindOf(q) === kindOf(k) && agrees(q)));
-  return { sharedGroups, sharedLengths, conflict };
+  return groups.some((k) => stated.has(kindOf(k)) && !groups.some((q) => kindOf(q) === kindOf(k) && agrees(q)));
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -183,14 +170,16 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  const keys = numberKeys(cleaned);
+  const queryLengths = [...new Set(lengthsIn(numbers(cleaned)))];
+  const queryGroups = valueGroups(cleaned);
 
   const excludedWords = termWords(excluded);
   const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
-    const { sharedGroups, sharedLengths, conflict } = agreement(e, keys);
-    return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) * (conflict ? WEIGHTS.numberConflict : 1) };
+    const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
+    const sharedGroups = queryGroups.filter((k) => e.groupKeys.has(k)).length;
+    return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored
     .filter((s) => s.score > 0)
@@ -325,7 +314,7 @@ export async function matchMaterials(
     const top = best && byCode.get(best.code);
     if (
       top && !unclear && best.score >= minScore &&
-      !agreement(top, numberKeys(cleanMaterialName(m.materialName))).conflict &&
+      !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
       !lacksAffirmed(top, nameAffirms(m.materialName))
     ) {
       assignments.set(m.materialName, { code: best.code });

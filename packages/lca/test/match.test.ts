@@ -4,7 +4,7 @@
 
 import { getEventListeners } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { calculate, matchMaterials, type LcaDataset, type Matcher, type MaterialQuantity } from '../src/index.js';
+import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName } from '../src/clean.js';
 import { IMPLIES, SYNONYMS } from '../src/synonyms.js';
@@ -445,9 +445,17 @@ describe('matchMaterials', () => {
   it('never assigns an entry whose numbers all differ from the name (thread DiVzh on #13361)', async () => {
     const eps = (code: string, de: string) => ({ ...material(ds, '10.004'), code, name: { de, fr: de } });
     const grades = { ...ds, materials: [...ds.materials, eps('10.910', 'EPS 100 Dämmplatte'), eps('10.911', 'EPS 200')] };
-    expect(lexicalMatch({ name: 'EPS 200 Dämmplatte' }, grades, 1)[0]?.code).toBe('10.911');
     const offered = async (materialName: string, code: string, dataset = grades) =>
       (await forced(code, materialName, dataset)).assignments.get(materialName);
+    // The lexical matcher ranks EPS 100 Dämmplatte first; the name stays unresolved with EPS 200 listed.
+    const lexical = await matchMaterials([{ elementId: 1, materialName: 'EPS 200 Dämmplatte', quantities: { kg: 1 } }], grades);
+    expect(lexical.assignments.size).toBe(0);
+    expect(lexical.matches[0]?.candidates.map((c) => c.code)).toContain('10.911');
+    // A conflict never hands the name to another material that ranked below it.
+    const fibre = { ...grades, materials: [...grades.materials.filter((m) => m.code !== '10.911'), eps('10.920', 'Holzfaser Dämmplatte')] };
+    const promoted = await matchMaterials([{ elementId: 1, materialName: 'EPS 200 Dämmplatte', quantities: { kg: 1 } }], fibre);
+    expect(promoted.matches[0]?.candidates.map((c) => c.code)).toContain('10.920');
+    expect(promoted.assignments.size).toBe(0);
     expect(await offered('EPS 200 Dämmplatte', '10.910')).toBeUndefined();
     expect(await offered('EPS 200 Dämmplatte', '10.911')).toEqual({ code: '10.911' });
     // An entry's length is no class: `200 mm` does not answer the class of `EPS 200`.
@@ -460,16 +468,14 @@ describe('matchMaterials', () => {
     // Lengths alone never conflict: a grade or a thickness against a thickness.
     expect(await offered('Beton C25/30', '01.925', slabs)).toEqual({ code: '01.925' });
     expect(await offered('Beton 20 cm', '01.926', slabs)).toEqual({ code: '01.926' });
-    const scoreOf = (name: string, dataset: LcaDataset, code: string) => lexicalMatch({ name }, dataset, 50).find((c) => c.code === code)?.score ?? 0;
-    expect(scoreOf('Beton C25/30', slabs, '01.925')).toBeGreaterThan(0);
-    expect(scoreOf('Beton C25/30', slabs, '01.925')).toBe(scoreOf('Beton', slabs, '01.925'));
     // A shared length does not settle a grade that differs.
     const graded = { ...ds, materials: [...ds.materials, { ...slab, code: '01.950', name: { de: 'Beton C30/37 20 cm', fr: 'Béton C30/37 20 cm' } }] };
     expect(await offered('Beton C25/30 200 mm', '01.950', graded)).toBeUndefined();
-    // A bare number agrees with the same percentage.
+    // A bare number and a percentage are kinds apart and never conflict.
     const recycled = { ...ds, materials: [...ds.materials, { ...slab, code: '01.952', name: { de: 'Recyclingbeton 25 %', fr: 'Béton recyclé 25 %' } }] };
     expect(await offered('Recyclingbeton RC 25', '01.952', recycled)).toEqual({ code: '01.952' });
-    expect(scoreOf('Recyclingbeton RC 25', recycled, '01.952')).toBe(scoreOf('Recyclingbeton', recycled, '01.952'));
+    expect(await offered('Recyclingbeton RC 50', '01.952', recycled)).toEqual({ code: '01.952' });
+    expect(await offered('Recyclingbeton 50 %', '01.952', recycled)).toBeUndefined();
     // Only the same kind of number conflicts: a grade against a grade, a bare value against a bare value.
     expect(await offered('Recyclingbeton C25/30', '01.952', recycled)).toEqual({ code: '01.952' });
     const exposed = { ...ds, materials: [...ds.materials, { ...slab, code: '01.953', name: { de: 'Beton C30/37 XC4', fr: 'Béton C30/37 XC4' } }] };

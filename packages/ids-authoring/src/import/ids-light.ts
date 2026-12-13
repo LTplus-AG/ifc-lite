@@ -86,7 +86,8 @@ function guessQuantity(base: string): IdsLightDatatype | undefined {
 /** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */
 const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'true', '0': 'false' };
 
-function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[]): ValueInput | undefined {
+/** `kept`: the facet keeps its data type (a property), so a boolean's two values allow any; an attribute keeps none. */
+function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[], kept = true): ValueInput | undefined {
   // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
   const base = datatype ? (XSD_BASE[datatype] ?? 'xs:string') : undefined;
   const parts: ConstraintDraft[] = [];
@@ -99,8 +100,8 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
-    else if (typedBoolean) notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
-    else parts.push({ kind: 'oneOf', values: allowed, base });
+    else if (typedBoolean && kept) notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+    else parts.push({ kind: 'oneOf', values: allowed, ...(typedBoolean ? {} : { base }) });
   }
   if (r.pattern !== undefined) {
     // Beside an allowed value the pattern would make an enumeration, which xs:boolean does not allow.
@@ -198,8 +199,7 @@ function ruleSpec(rule: IdsLightRule, ref: string, versions: IFCVersion[], notes
   (rule.attributes ?? []).forEach((a, i) => {
     const at = `${ref}.attributes[${i}]`;
     if (a.uri) notes.push({ ref: at, message: 'attribute facets carry no uri; dropped' });
-    // An attribute keeps no data type, so a boolean is read by its values: both still restrict it.
-    const value = valueOf(a, a.datatype === 'boolean' ? undefined : a.datatype, at, notes);
+    const value = valueOf(a, a.datatype, at, notes, false);
     requirements.push(requirementFacet({ type: 'attribute', name: eq(a.name), ...(value ? { value } : {}) }, a));
   });
   for (const [key, quantity] of [['properties', false], ['quantities', true]] as const) {

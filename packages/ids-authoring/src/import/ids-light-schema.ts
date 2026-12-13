@@ -104,6 +104,7 @@ export const IFC_TYPE: Record<IdsLightDatatype, string> = {
 };
 
 const str: JsonSchema = { type: 'string' };
+/** An empty name, value, type or pattern would match any or none: refused rather than dropped. */
 const nonEmpty: JsonSchema = { type: 'string', minLength: 1 };
 const list = (ref: string): JsonSchema => ({ type: 'array', minItems: 1, items: { $ref: `#/$defs/${ref}` } });
 
@@ -117,7 +118,7 @@ export const IDS_LIGHT_DEFS: Record<string, JsonSchema> = {
       datatype: { enum: IDS_LIGHT_DATATYPES },
       presence: { enum: IDS_LIGHT_PRESENCE },
       allowed_values: { type: 'array', minItems: 1, items: { type: ['string', 'number', 'boolean'] } },
-      pattern: str,
+      pattern: nonEmpty,
       uri: str,
       instructions: str,
     },
@@ -126,14 +127,13 @@ export const IDS_LIGHT_DEFS: Record<string, JsonSchema> = {
     type: 'object',
     required: ['entity'],
     additionalProperties: false,
-    properties: { entity: { type: 'string', minLength: 3 }, predefinedType: str, relation: { enum: IDS_LIGHT_RELATIONS }, instructions: str },
+    properties: { entity: { type: 'string', minLength: 3 }, predefinedType: nonEmpty, relation: { enum: IDS_LIGHT_RELATIONS }, instructions: str },
   },
   classification: {
     type: 'object',
     required: ['system'],
     additionalProperties: false,
-    // An empty value would match any: refused rather than dropped.
-    properties: { system: str, value: nonEmpty, uri: str, instructions: str },
+    properties: { system: nonEmpty, value: nonEmpty, uri: str, instructions: str },
   },
   material: {
     type: 'object',
@@ -147,7 +147,7 @@ export const IDS_LIGHT_DEFS: Record<string, JsonSchema> = {
     properties: {
       name: str,
       entity: { type: 'string', minLength: 3 },
-      predefinedType: str,
+      predefinedType: nonEmpty,
       partOf: list('partOf'),
       classifications: list('classification'),
       materials: list('material'),

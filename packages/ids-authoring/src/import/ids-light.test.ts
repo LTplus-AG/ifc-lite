@@ -397,14 +397,22 @@ describe('importIdsLight', () => {
   });
 
   it('keeps a boolean attribute\'s values, since an attribute keeps no data type (#13369)', () => {
-    const { state, notes } = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      attributes:\n        - name: Name\n          datatype: boolean\n          allowed_values: [true, false]\n');
-    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([]);
-    expect(state.doc.ids.specifications[0].requirements[0].facet).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
+    const { state, notes } = imported('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      attributes:\n        - name: Name\n          datatype: boolean\n          allowed_values: [true, false]\n        - name: Tag\n          datatype: boolean\n          allowed_values: [1]\n        - name: LongName\n          datatype: boolean\n          allowed_values: [yes]\n');
+    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([{ ref: 'ids.rules[0].attributes[2]', message: '"yes" is not a boolean; allowed_values dropped' }]);
+    const [both, one, bad] = state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    expect(both).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
+    expect(both).not.toMatchObject({ value: { base: 'xs:boolean' } });
+    expect(one).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
+    expect(bad).not.toHaveProperty('value');
   });
 
-  it('refuses an empty classification or material value, which would match any (#13369)', () => {
-    for (const facet of ['classifications: [{ system: Uniclass, value: "" }]', 'requiredMaterials: [{ value: "" }]']) {
-      expect(importIdsLight(`ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      ${facet}\n`)).toMatchObject({ ok: false, errors: [{ ref: expect.stringMatching(/\.value$/) }] });
+  it('refuses an empty value, type, system or pattern, which would match any or none (#13369)', () => {
+    for (const [facet, field] of [
+      ['classifications: [{ system: Uniclass, value: "" }]', 'value'], ['requiredMaterials: [{ value: "" }]', 'value'],
+      ['classifications: [{ system: "" }]', 'system'], ['predefinedType: ""', 'predefinedType'],
+      ['partOf: [{ entity: IfcSpace, predefinedType: "" }]', 'predefinedType'], ['properties: [{ name: P.A, pattern: "" }]', 'pattern'],
+    ]) {
+      expect(importIdsLight(`ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      ${facet}\n`)).toMatchObject({ ok: false, errors: [{ ref: expect.stringMatching(new RegExp(`\\.${field}$`)) }] });
     }
   });
 

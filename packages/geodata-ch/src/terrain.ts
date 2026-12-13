@@ -234,7 +234,8 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
     for (const tile of boxCoverage.tiles) {
       if (!cogAsset(tile.item, gsd)) missingSet.add(tile.key);
     }
-    missing.splice(0, missing.length, ...missingSet);
+    missing.length = 0;
+    for (const key of missingSet) missing.push(key);
   }
   const sources: ElevationGrid['sources'] = [];
 

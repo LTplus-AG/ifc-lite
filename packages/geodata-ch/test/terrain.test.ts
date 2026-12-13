@@ -296,6 +296,20 @@ describe('elevationGrid', () => {
     expect(grid.hasData).toBe(false);
   });
 
+  it('does not overflow call arguments when an uncovered coarse box spans the full LV95 envelope (#13371)', async () => {
+    const server = terrainServer({}, []);
+    const grid = await elevationGrid(
+      testClient(server.fetch),
+      { minX: 2_420_100, minY: 1_030_100, maxX: 2_899_900, maxY: 1_349_900 },
+      { resolution: 1_000_000 },
+    );
+    expect(grid.width).toBe(1);
+    expect(grid.height).toBe(1);
+    expect(grid.missingTiles.length).toBe(480 * 320);
+    expect(grid.hasData).toBe(false);
+    expect(grid.noDataCount).toBe(1);
+  });
+
   it('turns NoData pixels into NaN only where they contribute', async () => {
     // Pixel (col 8, row 8) of tile 2600-1199 covers x 2600500–2600562.5, y 1199437.5–1199500.
     const server = terrainServer(

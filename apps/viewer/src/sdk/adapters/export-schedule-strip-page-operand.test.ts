@@ -68,3 +68,14 @@ test('a comma inside a comment is not an attribute boundary: the nest keeps its 
   assert.match(out, /#30=IFCRELNESTS\([^;]*#40,\(#31\)\);/);
   assert.doesNotMatch(out, /#22/);
 });
+
+test('unterminated comment exposed by a stray apostrophe still scans remaining refs while closed comments stay skipped (#13370 code review 5)', () => {
+  const out = stripScheduleEntities(STEP(PLAIN_HEADER, [
+    "#33=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#22,#42,$,$,.FINISH_START.);",
+    "#34=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#41,#42,$,$,.FINISH_START.);",
+    "#35=IFCRELSEQUENCE('r',#10,/* #22 */'ok',$,#41,#42,$,$,.FINISH_START.);",
+  ]));
+  assert.doesNotMatch(out, /#33=/, 'sequence with #22 after unterminated comment must be stripped');
+  assert.match(out, /#34=/, 'sequence with no schedule ref after unterminated comment must be kept');
+  assert.match(out, /#35=/, 'sequence mentioning #22 only inside a closed comment must be kept');
+});

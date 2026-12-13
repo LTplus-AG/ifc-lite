@@ -322,13 +322,7 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
         // Includes doubled quotes and PAGE directive operands (#7589).
         const quoteStart = i - 1;
         const end = stepStringLiteralEnd(text, quoteStart);
-        if (end < 0) {
-          const resync = resyncStatement(text, quoteStart + 1, triviaState);
-          stmtEnd = resync.end;
-          i = resync.next;
-          break;
-        }
-        const closed = literalClosedCleanly(text, end, triviaState);
+        const closed = end < 0 ? 0 : literalClosedCleanly(text, end, triviaState);
         if (closed < 0) {
           i = text.length;
           break;
@@ -375,12 +369,15 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
 /** True iff any `#N` token in `rest` has N in the given set. */
 function referencesAnyId(rest: string, ids: ReadonlySet<number>): boolean {
   const refRegex = /'|\/\*|#(\d+)/g;
+  let noCommentCloser = false;
   let m: RegExpExecArray | null;
   while ((m = refRegex.exec(rest)) !== null) {
     if (m[0] === '/*') {
-      const end = rest.indexOf('*/', refRegex.lastIndex);
-      if (end < 0) return false;
-      refRegex.lastIndex = end + 2;
+      if (!noCommentCloser) {
+        const end = rest.indexOf('*/', refRegex.lastIndex);
+        if (end >= 0) refRegex.lastIndex = end + 2;
+        else noCommentCloser = true; // unclosed: keep scanning raw, matching unclosed strings
+      }
       continue;
     }
     if (m[1] === undefined) {

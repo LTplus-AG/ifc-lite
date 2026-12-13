@@ -206,6 +206,7 @@ The embed viewer (`apps/viewer-embed`) does not take a configuration yet: it sta
 - `collab.sessions` also needs a collaboration server configured in the build (`VITE_COLLAB_ENABLED`).
 - Turning off `files.oci-registry` or `files.sources` hides the OCI Registry setting and blocks registry links in the viewer. Where both are available, users can turn on OCI Registry in **Settings → Feature Flags**.
 - `edit.placement` moves whole models and edits their georeferencing. Georeferencing is model data, so its editing also needs `edit.model`; repositioning a model does not.
+- Disable `promo.year-one-film` to hide the birthday film on the empty start screen. It also requires `help.product-links` and `privacy.third-party`. The viewer contacts Vercel Blob only when someone plays the film.
 - `privacy.third-party` off stops the hosted icon font (the model tree then shows one generic icon per class), map tiles, bSDD (the Properties tab, the semantic profile search and the AI agent's bSDD tools), the 3D world context, the Swiss site context and surface runoff sections of the Georeference panel (they fetch from geo.admin.ch), and the projection and terrain lookups that ask epsg.io, cdn.proj.org and Open-Meteo.
 - `export.files` covers saving the model as a file, including script and extension downloads. Reports and other files that panels save (lists, BCF, IDS reports, drawings) are not covered yet.
 - `files.samples` off also removes the guided tours that load the sample project when no model is open. The ribbon tour needs no model and stays.

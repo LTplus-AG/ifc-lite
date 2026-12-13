@@ -241,7 +241,7 @@ export function createListDataProvider(
     getMaterialComponentSets: id => extractAllMaterialsOnDemand(store, id, view).flatMap(componentSets),
     getMaterialLayerSets(entityId) {
       return extractAllMaterialsOnDemand(store, entityId, view)
-        .flatMap(({ name, layers }) => layers ? [{ name, layers }] : []);
+        .flatMap(({ name, layers, unresolved }) => layers ? [{ name, layers, unresolved }] : []);
     },
 
     getClassifications(entityId: number): ListClassificationRef[] {

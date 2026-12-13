@@ -6,6 +6,7 @@ import type { CellValue, ColumnDefinition, ListDataProvider, ListRow } from './t
 
 export interface MaterialComponentSet {
   name?: string;
+  unresolved?: boolean;
   kind: 'Layer' | 'Profile' | 'Constituent' | 'List' | 'Material' | 'Unresolved';
   members: readonly {
     materialName?: string; name?: string; category?: string; materialCategory?: string;
@@ -20,17 +21,20 @@ const MAX_LAYER_CELLS = 5_000_000;
 
 export function expandMaterialLayers(
   elements: ListRow[], provider: ListDataProvider, columns: ColumnDefinition[], mode: true | 'components',
-): ListRow[] {
+): { rows: ListRow[]; incompleteMaterials: boolean } {
   if (mode === 'components' ? !provider.getMaterialComponentSets : !provider.getMaterialLayerSets) {
     throw new Error(mode === 'components' ? 'This list provider cannot read material components.'
       : 'This list provider cannot read material layers.');
   }
   const rows: ListRow[] = [];
+  let incompleteMaterials = false;
   for (const { entityId, modelId, values } of elements) {
     const sets: readonly MaterialComponentSet[] = mode === 'components'
       ? provider.getMaterialComponentSets!(entityId)
-      : provider.getMaterialLayerSets!(entityId).map(set => ({ name: set.name, kind: 'Layer', members: set.layers }));
+      : provider.getMaterialLayerSets!(entityId).map(set => ({ name: set.name, kind: 'Layer', members: set.layers, unresolved: set.unresolved }));
     for (const [s, set] of sets.entries()) {
+      // Keep coverage separate from cells so grouping or hiding Kind cannot hide missing members.
+      if (set.unresolved || set.kind === 'Unresolved') incompleteMaterials = true;
       if ((rows.length + set.members.length) * Math.max(1, columns.length) > MAX_LAYER_CELLS) {
         throw new Error('Material layer list too large. Narrow the scope or select fewer columns.');
       }
@@ -40,7 +44,9 @@ export function expandMaterialLayers(
             switch (column.propertyName) {
               case 'MaterialKind': return set.kind;
               case 'LayerSetName': return member.setName ?? set.name ?? null;
-              case 'MaterialCategory': return member.materialCategory ?? member.category ?? null;
+              case 'MaterialCategory':
+                // A profile, layer or constituent's own category describes its role.
+                return member.materialCategory ?? (set.kind === 'Material' || set.kind === 'List' ? member.category ?? null : null);
               case 'ProfileName': return member.profileName ?? null;
               case 'ProfileType': return member.profileType ?? null;
               case 'ProfilePosition': return member.position ?? null;
@@ -53,12 +59,12 @@ export function expandMaterialLayers(
           }
           // Never attribute a parent measure to a layer or multiply it in a subtotal.
           if (column.source === 'quantity' || column.source === 'geometry'
-            || (typeof values[j] === 'number' && column.source !== 'attribute')) return null;
+            || typeof values[j] === 'number') return null;
           return values[j];
         });
         rows.push({ entityId, modelId, layer: { set: s + 1, index: i + 1 }, values: cells });
       }
     }
   }
-  return rows;
+  return { rows, incompleteMaterials };
 }

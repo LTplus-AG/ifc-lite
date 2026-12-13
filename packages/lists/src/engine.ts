@@ -61,7 +61,8 @@ export function executeList(
     rows[i] = { entityId, modelId, values };
   }
 
-  if (definition.materialLayers) rows = expandMaterialLayers(rows, provider, definition.columns, definition.materialLayers);
+  let incompleteMaterials = false;
+  if (definition.materialLayers) ({ rows, incompleteMaterials } = expandMaterialLayers(rows, provider, definition.columns, definition.materialLayers));
   if (definition.sortBy) {
     const colIndex = definition.columns.findIndex(c => c.id === definition.sortBy!.columnId);
     if (colIndex >= 0) {
@@ -85,6 +86,7 @@ export function executeList(
     columns,
     rows,
     totalCount: rows.length,
+    ...(incompleteMaterials && { incompleteMaterials }),
     executionTime: performance.now() - startTime,
     groups,
     summary,

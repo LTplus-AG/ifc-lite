@@ -128,6 +128,8 @@ In the Lists editor, choose **Columns → One row per material layer**. Add an e
 
 Filters select whole elements before expansion. An occurrence assignment takes precedence over the type. Only elements with readable layer sets contribute rows. Repeated materials stay in IFC order, and zero thickness is distinct from a missing value. Count refers to layers. Element quantities, geometry values and numeric property values stay blank on these rows, so calculate element totals in a separate list.
 
+When a layer set contains a broken reference, readable layers still contribute to the count and thickness sum. The viewer marks the result as partial and warns that totals may be incomplete. This warning stays visible in grouped schedules and XLSX, PDF and CSV exports, even without the Kind column. Providers can mark a layer set with `unresolved: true`. Check `result.incompleteMaterials` before using totals, including when no layers could be read.
+
 For `@ifc-lite/lists`, set `materialLayers: true` and provide `getMaterialLayerSets(expressId)`. Each set contains an ordered `layers` array with optional `materialName`, `name` and `thickness` in metres. Columns with source `material` support `Material`, `LayerSetName`, `LayerIndex`, `LayerName` and `LayerThickness`. The viewer converts thickness from metres to the chosen display unit. Each result row carries one-based `layer.set` and `layer.index` alongside the unchanged `modelId` and `entityId`. A provider without layer support raises an error. Narrow the scope if expansion exceeds five million cells per model.
 
 ## Material component schedules
@@ -143,6 +145,8 @@ Choose **Columns → One row per material component** for a mixed model. This sw
 | Unreadable assignment | An Unresolved row alongside any readable members |
 
 In Archicad exports, a door can use a material list while a wall uses a layer set. In some Revit exports, an occurrence's complex quantity with discrimination `Layer` carries a child length called `Width` or `Thickness`. A single unambiguous name match to a constituent supplies its thickness. The reader honors an explicit unit before the project unit. Duplicate matches stay blank. The element's overall width, fractions and profile dimensions never supply a material thickness.
+
+**Material category** comes from the referenced `IfcMaterial`. It stays blank if only the profile, layer or constituent has a category.
 
 Schedules follow IFC material relationships and their type fallback. They do not infer materials from visual styles, arbitrary property strings or solid geometry. A source without the underlying records may have less detail. Layer offsets do not change nominal thickness. No material volume is estimated.
 

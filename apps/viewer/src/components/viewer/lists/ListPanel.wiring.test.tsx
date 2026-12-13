@@ -23,9 +23,9 @@ import '@/test/setup-dom.js';
 
 import { afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { StringTable, EntityTableBuilder } from '@ifc-lite/data';
-import type { IfcDataStore } from '@ifc-lite/parser';
-import { render, renderCommits, cleanup, click, advance, waitFor } from '@/test/render.js';
+import { StringTable, EntityTableBuilder, IfcTypeEnum } from '@ifc-lite/data';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { render, renderCommits, cleanup, click, type, advance, waitFor } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import type { ListDefinition } from '@/lib/lists';
 import { PanelHostHeaderContext } from '@/components/ui/panel-host-header';
@@ -102,14 +102,14 @@ function definitionWithNoMatch(): ListDefinition {
   } as unknown as ListDefinition;
 }
 
-function seedStore(definitions: ListDefinition[]) {
+function seedStore(definitions: ListDefinition[], store = buildStore()) {
   useViewerStore.setState({
     models: new Map([[MODEL_ID, {
       id: MODEL_ID,
       name: MODEL_ID,
       visible: true,
       idOffset: 0,
-      ifcDataStore: buildStore(),
+      ifcDataStore: store,
     } as never]]),
     activeModelId: MODEL_ID,
     listDefinitions: definitions,
@@ -188,10 +188,15 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     seedStore([definition]);
     useViewerStore.setState({ pendingListDraft: definition });
     const container = render(<ListPanel />);
+    const name = container.querySelector<HTMLInputElement>('input[value="Empty List"]');
+    assert.ok(name);
+    type(name, 'Renamed components');
     const save = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Save');
     assert.ok(save);
     click(save);
-    assert.deepEqual(useViewerStore.getState().listDefinitions[0].grouping?.sumColumnIds, definition.grouping?.sumColumnIds);
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.equal(saved.name, 'Renamed components');
+    assert.deepEqual(saved.grouping?.sumColumnIds, ['LayerIndex', 'Fraction', 'LayerThickness']);
   });
 
   it('toggles an imported thickness by field and clears its original sum without duplicating it', () => {
@@ -268,6 +273,55 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     assert.equal(workbook.worksheets[0].getCell('A5').value, 'Wall A');
     assert.equal(useViewerStore.getState().listResult, prior);
     assert.equal(prior.rows[0].values[0], 'existing result');
+  });
+
+  it('keeps readable layers and warns on incomplete workbook schedules grouped without Kind', async test => {
+    const file = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,$);
+#10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
+#11=IFCMATERIAL('Board',$,$);
+#12=IFCMATERIALLAYER(#11,0.025,$,'Face',$,$,$);
+#13=IFCMATERIALLAYERSET((#12,#999),'Stack',$);
+#14=IFCRELASSOCIATESMATERIAL('0Mat000000000000000014',$,$,$,(#10),#13);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer);
+    const blobs: Blob[] = [];
+    test.mock.method(URL, 'createObjectURL', (blob: Blob) => { blobs.push(blob); return 'blob:http://localhost/1'; });
+    test.mock.method(HTMLAnchorElement.prototype, 'click', () => {});
+    const lists: ListDefinition[] = ['Layers', 'Components'].map(name => ({
+      ...definitionWithNoMatch(), id: name, name, entityTypes: [IfcTypeEnum.IfcWall], materialLayers: name === 'Layers' ? true : 'components',
+      columns: [
+        { id: 'wall', source: 'attribute', propertyName: 'Name' },
+        { id: 't', source: 'material', propertyName: 'LayerThickness' },
+      ],
+      grouping: { view: 'schedule', columnId: 'wall', sumColumnIds: ['t'] },
+    }));
+    seedStore(lists, store);
+    const container = render(<ListPanel />);
+    for (const label of ['Export workbook', '–Layers', '–Components', 'Download XLSX (2)']) {
+      const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
+      assert.ok(button, label);
+      click(button);
+    }
+    await waitFor(() => blobs.length > 0, 'incomplete workbook');
+    const ExcelJS = (await import('exceljs')).default;
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await blobs[0].arrayBuffer());
+    assert.deepEqual(book.worksheets.map(sheet => sheet.name), ['Layers', 'Components']);
+    for (const sheet of book.worksheets) {
+      assert.equal(sheet.getCell('A5').value, 'Panel');
+      assert.equal(sheet.getCell('B5').value, sheet.name === 'Layers' ? 1 : 2);
+      assert.equal(sheet.getCell('C5').value, 0.025);
+      assert.match(String(sheet.getCell('A2').value), /unresolved material/i);
+    }
+    const run = container.querySelector('button[aria-label="Run list Layers"]');
+    assert.ok(run);
+    click(run);
+    await waitFor(() => Boolean(useViewerStore.getState().listResult), 'layer results');
+    assert.match(container.textContent ?? '', /Some material assignments could not be read/);
   });
 
   it('#12041 shows the saved list editor title inside a host that labels the Lists tab', () => {

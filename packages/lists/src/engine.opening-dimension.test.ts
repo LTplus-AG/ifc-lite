@@ -15,7 +15,8 @@
 import { describe, it, expect } from 'vitest';
 import { IfcTypeEnum } from '@ifc-lite/data';
 import type { QuantitySet } from '@ifc-lite/data';
-import { executeList } from './engine.js';
+import { executeList, summariseListRows } from './engine.js';
+import { expandMaterialLayers } from './material-layers.js';
 import type { ListDataProvider, ListDefinition } from './types.js';
 
 const attributes = new Map<string, number | null>([
@@ -90,7 +91,22 @@ it('does not multiply an opening height across three material layers', () => {
   door.getMaterialLayerSets = () => [{ layers: [{}, {}, {}] }];
   const def = list(IfcTypeEnum.IfcDoor, 'Qto_DoorBaseQuantities', 'Height');
   def.columns.push({ id: 'native', source: 'attribute', propertyName: 'OverallHeight' });
-  expect(executeList(def, door).rows[0].values[0]).toBe(2.1);
+  def.grouping = { columnId: 'native', sumColumnIds: ['Height', 'native'] };
+  expect(executeList(def, door).summary?.sums.Height).toBe(2.1);
   const result = executeList({ ...def, materialLayers: true }, door);
+  expect(result.groups).toMatchObject([{ count: 3, sums: { Height: 0, native: 0 } }]);
+  expect(result.summary).toEqual({ count: 3, sums: { Height: 0, native: 0 } });
   expect(result.rows.map(row => row.values)).toEqual([[null, null], [null, null], [null, null]]);
+});
+
+it('also suppresses numeric attributes supplied directly to material expansion', () => {
+  const door = provider();
+  door.getMaterialLayerSets = () => [{ layers: [{}, {}, {}] }];
+  const def = list(IfcTypeEnum.IfcDoor, 'Qto_DoorBaseQuantities');
+  def.columns.push({ id: 'h', source: 'attribute', propertyName: 'OverallHeight' });
+  def.grouping = { columnId: 'h', sumColumnIds: ['h'] };
+  const { rows } = expandMaterialLayers([{ modelId: 'm', entityId: 1, values: [2.1] }], door, def.columns, true);
+  const { groups, summary } = summariseListRows(def, rows);
+  expect(groups).toMatchObject([{ count: 3, sums: { h: 0 } }]);
+  expect(summary).toEqual({ count: 3, sums: { h: 0 } });
 });

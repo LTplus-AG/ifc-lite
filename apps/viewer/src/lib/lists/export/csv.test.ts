@@ -21,6 +21,19 @@ const rows3: ListRow[] = ([
   ['P02', 'Level 0', 'IfcWall', 8],
 ] as [string, string, string, number][]).map(([b, s, t, a], i) => ({ entityId: i + 1, modelId: 'm', values: [b, s, t, a] }));
 
+it('signals unresolved materials in flat and grouped CSV without adding data rows', () => {
+  for (const view of [undefined, 'nested', 'schedule'] as const) {
+    const model = buildExportModel({
+      title: 'Partial', generatedAt: '', columns: cols3, rows: rows3.slice(0, 1), incompleteMaterials: true,
+      numericCols: [false, false, false, true], columnWidths: [],
+      grouping: view ? { view, columnId: 'building', sumColumnIds: ['area'] } : undefined,
+    });
+    const lines = toCsv(model).split('\r\n');
+    assert.match(lines[0], /unresolved material/i);
+    assert.match(lines[1], /,10$/);
+  }
+});
+
 // Bonsai's own CSV mirrors its schedule table (Building | Storey | Type |
 // Count | Area), not a per-element flat table — this is the exact arrangement
 // steverugi asked for in issue #1790's round-2 comment.

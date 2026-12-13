@@ -14,6 +14,7 @@ export const pack25De = {
   'lists.resultChrome.filtered': { one: '{count} gefundene Zeile ist durch Sichtbarkeits- oder Suchfilter ausgeblendet.', other: '{count} gefundene Zeilen sind durch Sichtbarkeits- oder Suchfilter ausgeblendet.' },
   'lists.resultChrome.noPopulation': 'Der explizite Umfang der Liste enthält keine Entitäten',
   'lists.resultChrome.noVisibleRows': 'Passende Zeilen sind durch die aktuellen Filter ausgeblendet',
+  'lists.resultChrome.incompleteMaterials': 'Einige Materialzuweisungen konnten nicht gelesen werden. Anzahlen und Summen können unvollständig sein.',
   'lists.resultChrome.incompleteEvaluation': 'Aus der unvollständigen oder nicht aufgezeichneten Auswertung sind keine Zeilen verfügbar',
   'lists.resultChrome.noReturnedRows': 'Passende Zeilen können nicht angezeigt werden',
   'lists.resultChrome.rowsUnavailable': { one: '{count} gefundene Zeile kann nicht angezeigt werden', other: '{count} gefundene Zeilen können nicht angezeigt werden' },

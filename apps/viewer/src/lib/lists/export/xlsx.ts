@@ -5,7 +5,7 @@
 import type { Workbook } from 'exceljs';
 import type { CellValue } from '@ifc-lite/lists';
 import { clampXlsxCellText, sanitizeSheetName } from '@ifc-lite/export';
-import { displayCell, neutralizeSpreadsheetFormula, totalsRowCells, type ExportModel, type ExportColumn } from './model';
+import { displayCell, exportMetadata, neutralizeSpreadsheetFormula, totalsRowCells, type ExportModel, type ExportColumn } from './model';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const NUM_FMT = '#,##0.####';
@@ -65,9 +65,14 @@ function appendSheet(wb: Workbook, model: ExportModel, name: string) {
   ws.addRow([clampXlsxCellText(neutralizeSpreadsheetFormula(model.title || 'List'))]);
   ws.mergeCells(1, 1, 1, ncol);
   ws.getCell(1, 1).font = { bold: true, size: 14 };
-  ws.addRow([clampXlsxCellText(`${model.totals.count.toLocaleString()} rows · ${model.generatedAt}`)]);
+  ws.addRow([clampXlsxCellText(exportMetadata(model))]);
   ws.mergeCells(2, 1, 2, ncol);
   ws.getCell(2, 1).font = { italic: true, size: 9, color: { argb: 'FF94A3B8' } };
+  if (model.warning) {
+    ws.getCell(2, 1).font = { bold: true, size: 10, color: { argb: 'FF92400E' } };
+    ws.getCell(2, 1).alignment = { wrapText: true };
+    ws.getRow(2).height = 60;
+  }
   ws.addRow([]);
 
   // Header. Column labels can be user-authored (custom pset/regex columns), so

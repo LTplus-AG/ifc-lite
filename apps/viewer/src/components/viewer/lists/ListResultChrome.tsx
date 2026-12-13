@@ -22,6 +22,7 @@ export function ListResultChrome({ result, visibleCount, filters, actions, child
   const unavailableRows = Math.max(0, result.totalCount - result.rows.length);
   const filteredRows = Math.max(0, result.rows.length - visibleCount);
   const incomplete = [
+    ...(result.incompleteMaterials ? [t('lists.resultChrome.incompleteMaterials')] : []),
     ...(!definition || !models ? [t('lists.resultChrome.provenanceUnavailable')] : []),
     ...(models?.omittedModels.map(name => t('lists.resultChrome.modelUnavailable', { name })) ?? []),
     ...(models?.unavailableSnapshotModels ? [t('lists.resultChrome.snapshotModelsUnavailable', { count: models.unavailableSnapshotModels })] : []),
@@ -31,7 +32,7 @@ export function ListResultChrome({ result, visibleCount, filters, actions, child
   return <ResultView source={source} className="flex-1 min-h-0"
     header={<ResultSource source={source} models={models?.models ?? []}
       population={t(definition?.materialLayers === 'components' ? 'lists.componentCount' : definition?.materialLayers ? 'lists.layerCount' : 'lists.resultChrome.matched', { count: result.totalCount })} />}
-    coverage={<ResultCoverage status={!definition || !models ? 'uncertain' : stale ? 'stale' : models.omittedModels.length || models.unavailableSnapshotModels || unavailableRows ? 'partial' : 'complete'}
+    coverage={<ResultCoverage status={!definition || !models ? 'uncertain' : stale ? 'stale' : models.omittedModels.length || models.unavailableSnapshotModels || unavailableRows || result.incompleteMaterials ? 'partial' : 'complete'}
       counts={t('lists.resultChrome.visible', { count: visibleCount })} incomplete={incomplete} />}
     summary={<span className="text-xs text-muted-foreground">{t('lists.panel.resultsSummary', {
       count: result.totalCount, countDisplay: formatLocaleCount(result.totalCount, locale), ms: result.executionTime.toFixed(0),
@@ -43,7 +44,7 @@ export function ListResultChrome({ result, visibleCount, filters, actions, child
 export function ListResultEmptyState({ result }: { result: ListResult }) {
   const { t } = useTranslation();
   const models = listRunModels(result);
-  const unevaluated = !listRunDefinition(result) || !models || models.omittedModels.length > 0 || models.unavailableSnapshotModels > 0;
+  const unevaluated = result.incompleteMaterials || !listRunDefinition(result) || !models || models.omittedModels.length > 0 || models.unavailableSnapshotModels > 0;
   const kind = result.rows.length > 0 ? 'filtered' : result.totalCount > 0 ? 'partial'
     : models?.emptyPopulation ? 'no-population' : unevaluated ? 'partial' : 'no-findings';
   return <ResultState kind={kind} title={t(kind === 'filtered' ? 'lists.resultChrome.noVisibleRows'

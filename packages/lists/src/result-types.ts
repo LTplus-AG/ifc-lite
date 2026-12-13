@@ -6,6 +6,8 @@
 import type { ColumnDefinition } from './types.js';
 
 export interface ListResult {
+  /** A material assignment was only partially readable, even if no member survived. */
+  incompleteMaterials?: boolean;
   columns: ColumnDefinition[];
   rows: ListRow[];
   /** Total result rows before pagination (one per layer in material layer mode) */

@@ -77,7 +77,7 @@ export const analyticsListOperations = [
   } satisfies JSONSchemaType<{ id: string; format: 'csv' | 'xlsx' | 'pdf' }>, async (i, c) => {
     const value = definition(i.id); const result = await executeNativeList(value, c); checkpoint(c);
     const s = useViewerStore.getState(); const { modelUnits } = prepareListProviders(s, resolveRenderFrame(s.models, s.geometryResult));
-    const model = buildExportModel({ title: value.name, columns: result.columns, rows: result.rows, grouping: value.grouping,
+    const model = buildExportModel({ incompleteMaterials: result.incompleteMaterials, title: value.name, columns: result.columns, rows: result.rows, grouping: value.grouping,
       numericCols: detectNumericColumns(result.columns, result.rows), columnWidths: [], generatedAt: new Date().toLocaleString(), modelUnits, unitDisplayOverrides: s.unitDisplayOverrides });
     const artifact = await createListArtifact(i.format, model); checkpoint(c);
     return c.artifacts.create({ filename: artifact.filename, mimeType: artifact.blob.type, data: artifact.blob });

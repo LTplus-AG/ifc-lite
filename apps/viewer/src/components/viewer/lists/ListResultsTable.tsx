@@ -234,6 +234,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
   // Export honours the on-screen columns, grouping, sums, and totals.
   const handleExport = useCallback((format: ExportFormat) => {
     const model = buildExportModel({
+      incompleteMaterials: result.incompleteMaterials,
       title: listName?.trim() || t('lists.resultsTable.defaultTitle'),
       columns,
       rows: sortedRows,
@@ -249,7 +250,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
       console.error('[Lists] export failed:', error);
       toast.error(t('lists.resultsTable.exportFailed', { message: error instanceof Error ? error.message : 'Unknown error' }));
     });
-  }, [listName, columns, sortedRows, grouping, sortCol, sortDir, numericCols, columnWidths, modelUnits, unitDisplayOverrides, t]);
+  }, [result.incompleteMaterials, listName, columns, sortedRows, grouping, sortCol, sortDir, numericCols, columnWidths, modelUnits, unitDisplayOverrides, t]);
   // Every rendered line's member rows, in the virtualizer's index space: a
   // group header selects its whole subtree, a schedule row its tuple (#6368).
   const selectionLines = useMemo<ListRow[][]>(

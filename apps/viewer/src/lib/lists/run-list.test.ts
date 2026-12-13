@@ -344,7 +344,7 @@ DATA;
 #23=IFCMATERIALCONSTITUENT('Facing',$,#21,0.25,$);
 #24=IFCMATERIALCONSTITUENTSET('Panel',$,(#23));
 #25=IFCRECTANGLEPROFILEDEF(.AREA.,'R100',$,0.1,0.2);
-#26=IFCMATERIALPROFILE('Web',$,#20,#25,$,$);
+#26=IFCMATERIALPROFILE('Web',$,#20,#25,$,'Core');
 #27=IFCMATERIALPROFILESET('Begin',$,(#26),$);
 #28=IFCMATERIALPROFILESET('Finish',$,(#26),$);
 #29=IFCMATERIALPROFILESETUSAGETAPERING(#27,5,$,#28,5);
@@ -380,5 +380,12 @@ END-ISO-10303-21;`;
     ['Profile', 'Steel', 1, null, null, 'R100', null],
   ]);
   assert.equal(new Set(rows.map(r => JSON.stringify(r.layer))).size, rows.length);
+  const categories = (data: ListDataProvider) => executeList({
+    ...def, columns: [{ id: 'category', source: 'material', propertyName: 'MaterialCategory' }],
+  }, data).rows.map(row => row.values[0]);
+  assert.deepEqual(categories(provider), [null, 'Metal', null, 'Metal', null, 'Metal', 'Metal', null, 'Metal']);
+  const missing = source.replace("'Steel',$,'Metal'", "'Steel',$,$");
+  const noCategory = await new IfcParser().parseColumnar(new TextEncoder().encode(missing).buffer);
+  assert.deepEqual(categories(createListDataProvider(noCategory)), Array(9).fill(null));
   assert.equal(executeList({ ...def, materialLayers: true }, provider).rows.length, 1);
 });

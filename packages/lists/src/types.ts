@@ -92,6 +92,8 @@ export interface ListDataProvider {
   getMaterialComponentSets?(expressId: number): readonly import('./material-layers.js').MaterialComponentSet[];
   /** Ordered occurrence layer sets, falling back to the defining type. Thickness is in metres. */
   getMaterialLayerSets?(expressId: number): readonly {
+    /** Some references could not be read. Keep the remaining layers in order. */
+    unresolved?: boolean;
     name?: string;
     layers: readonly { materialName?: string; name?: string; thickness?: number }[];
   }[];

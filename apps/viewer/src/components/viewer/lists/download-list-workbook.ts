@@ -33,6 +33,7 @@ export async function downloadListWorkbook(
       }
       const { columns, rows } = result;
       yield buildExportModel({
+        incompleteMaterials: result.incompleteMaterials,
         title: definition.name, columns, rows, grouping: definition.grouping, generatedAt,
         numericCols: detectNumericColumns(columns, rows),
         columnWidths: columns.map((col, i) => autoColumnWidth(col.label ?? col.propertyName, rows, i)),

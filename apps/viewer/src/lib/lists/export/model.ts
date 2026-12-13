@@ -46,7 +46,13 @@ export interface ExportGroup {
   path: string[];
 }
 
+export function exportMetadata(model: ExportModel): string {
+  const coverage = model.warning ? model.warning + ' · ' : '';
+  return `${coverage}${model.totals.count.toLocaleString()} rows · ${model.generatedAt}`;
+}
+
 export interface ExportModel {
+  warning?: string;
   title: string;
   generatedAt: string;
   columns: ExportColumn[];
@@ -74,6 +80,7 @@ export interface ExportModel {
 }
 
 export interface BuildModelInput {
+  incompleteMaterials?: boolean;
   title: string;
   columns: ColumnDefinition[];
   /** Rows already filtered + sorted exactly as shown on screen. */
@@ -220,7 +227,8 @@ export function buildExportModel(input: BuildModelInput): ExportModel {
 
   const { groups, schedule } = buildGroupedExport({ columns: exportCols, rows: flatRows, groupColumnIds, sumColumnIds, formatLabel: displayCell, sort: sort ?? null, scheduleView: grouping?.view === 'schedule' });
 
-  return { title, generatedAt, columns: exportCols, groups, rows: flatRows, groupColumnId, groupColumnIds, sumColumnIds, totals, schedule };
+  const warning = input.incompleteMaterials ? 'Unresolved material assignments. Totals may be incomplete.' : undefined;
+  return { title, generatedAt, warning, columns: exportCols, groups, rows: flatRows, groupColumnId, groupColumnIds, sumColumnIds, totals, schedule };
 }
 
 /** Document-only group ordering (#6489), using cached converted rows without rerunning IFC evaluation. */

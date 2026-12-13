@@ -1257,6 +1257,14 @@ describe('material layer schedules', () => {
     expect(executeList({ ...definition, materialLayers: false }, provider).rows).toHaveLength(2);
   });
 
+  it('reports an unreadable layer set even when no readable layer survives', () => {
+    const provider = createMockProvider();
+    provider.getMaterialLayerSets = () => [{ unresolved: true, layers: [] }];
+    expect(executeList(definition, provider)).toMatchObject({ incompleteMaterials: true, rows: [], totalCount: 0 });
+    provider.getMaterialLayerSets = () => [];
+    expect(executeList(definition, provider).incompleteMaterials).toBeUndefined();
+  });
+
   it('refuses unsupported providers and excessive expansion instead of reporting a partial total', () => {
     const provider = createMockProvider();
     expect(() => executeList(definition, provider)).toThrow(/cannot read material layers/);

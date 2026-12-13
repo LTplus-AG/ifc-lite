@@ -112,5 +112,6 @@ export async function runListFederated(
   // silently killed the export unit conversion.
   const columns = mergeResultColumns(parts, definition.columns);
 
-  return { columns, rows, totalCount: rows.length, executionTime, groups, summary };
+  const incompleteMaterials = parts.some(part => part.incompleteMaterials);
+  return { columns, rows, totalCount: rows.length, executionTime, groups, summary, ...(incompleteMaterials && { incompleteMaterials }) };
 }

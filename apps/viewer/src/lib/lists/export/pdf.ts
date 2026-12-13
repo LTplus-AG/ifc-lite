@@ -4,7 +4,7 @@
 
 import type { CellValue } from '@ifc-lite/lists';
 import { toStandardFontText } from '@/lib/document/standard-font-text';
-import { displayCell, groupHeaderLabel, totalsRowCells, type ExportModel } from './model';
+import { displayCell, exportMetadata, groupHeaderLabel, totalsRowCells, type ExportModel } from './model';
 
 /** Quality tabular PDF report: title + meta, dark header, grouped sections
  *  (bold group rows carrying per-group count + subtotals), right-aligned
@@ -26,7 +26,7 @@ export async function toPdf(model: ExportModel): Promise<Blob> {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(14);
   doc.text(pdfText(model.title || 'List'), 40, 42);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(130);
-  doc.text(pdfText(`${model.totals.count.toLocaleString()} rows · ${model.generatedAt}`), 40, 58);
+  doc.text(pdfText(exportMetadata(model)), 40, 58);
   doc.setTextColor(0);
 
   const head = [cols.map((c) => pdfText(c.label))];

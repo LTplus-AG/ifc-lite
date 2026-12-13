@@ -14,6 +14,7 @@ export const pack09En = {
   'lists.resultChrome.filtered': { one: '{count} matched row is hidden by visibility or search filters.', other: '{count} matched rows are hidden by visibility or search filters.' },
   'lists.resultChrome.noPopulation': 'The list’s explicit scope contains no entities',
   'lists.resultChrome.noVisibleRows': 'Matching rows are hidden by the current filters',
+  'lists.resultChrome.incompleteMaterials': 'Some material assignments could not be read. Counts and totals may be incomplete.',
   'lists.resultChrome.incompleteEvaluation': 'No rows are available from the incomplete or unrecorded evaluation',
   'lists.resultChrome.noReturnedRows': 'Matching rows are not available to display',
   'lists.resultChrome.rowsUnavailable': { one: '{count} matched row is not available to display', other: '{count} matched rows are not available to display' },

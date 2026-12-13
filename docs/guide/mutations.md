@@ -691,7 +691,7 @@ The SDK and sandbox expose `bim.store.joinWalls(modelId, aExpressId, bExpressId,
 
 #### Connecting two elements
 
-`addRelConnectsElementsToStore(editor, dataStore, anchor, { RelatingElement, RelatedElement, Name?, Description? })` writes a plain `IfcRelConnectsElements` between two live `IfcElement`s (a beam fixed to a column, a panel to its frame) and returns its express id. It refuses when any live `IfcRelConnectsElements` or subtype (path elements, realizing elements) already links the pair in either direction, including one authored earlier in the session; delete or edit that relationship instead. `anchor` is a `RelConnectsAnchor` (owner history, optional GUID source); the schema is the store's, and an anchor naming a different one is refused. IFC2X3 needs its mandatory owner history, and an owner history id that is not a live `IfcOwnerHistory` is refused.
+`addRelConnectsElementsToStore(editor, dataStore, anchor, { RelatingElement, RelatedElement, Name?, Description? })` writes an `IfcRelConnectsElements` between two live `IfcElement`s and returns its express id. It refuses when any live `IfcRelConnectsElements` or subtype already links the pair in either direction, including one authored earlier in the session. The schema is the store's; an anchor naming another schema, or an owner history that is not a live `IfcOwnerHistory`, is refused. IFC2X3 requires the owner history.
 
 #### Type objects and materials
 

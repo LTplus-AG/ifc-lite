@@ -3,25 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `IfcRelConnectsElements`: a plain physical connection between two elements
- * (a beam bolted to a column, a panel fixed to a frame), with no joint
- * geometry. The sibling `rel-connects-path.ts` writes the path-element
- * subtype for wall joins.
- *
- *   GlobalId, OwnerHistory?, Name?, Description?, ConnectionGeometry?,
- *   RelatingElement, RelatedElement
- *
- * This op never adds a second connection: it refuses when any live
- * `IfcRelConnectsElements` (or subtype) already links the pair, in either
- * direction, so a pair joined by `IfcRelConnectsPathElements` or
- * `IfcRelConnectsWithRealizingElements` counts as connected.
- * Changing an existing connection is an attribute edit, not a second
- * relationship. (`addRelConnectsPathElementsToStore` does not check; wall
- * joins replace their own relationships.)
- *
- * The schema is the store's; an anchor naming a different one is refused.
- *
- * Pure: writes through the editor only.
+ * `IfcRelConnectsElements`: a plain connection between two elements, with no
+ * joint geometry. Refuses when any live `IfcRelConnectsElements` or subtype
+ * already links the pair in either direction; edit that one instead.
+ * (`addRelConnectsPathElementsToStore` does not check: wall joins replace
+ * their own relationships.)
  */
 
 import { stepString } from '@ifc-lite/data';
@@ -49,6 +35,9 @@ const RELATED_SLOT = 6;
 
 const OP = 'addRelConnectsElementsToStore';
 
+/** IfcLabel / IfcText: '#42' or '$' stay text, not a reference or unset. */
+const text = (value: string | undefined) => (value === undefined ? undefined : stepString(value));
+
 /** Write an `IfcRelConnectsElements` between two live elements and return its express id. */
 export function addRelConnectsElementsToStore(
   editor: StoreEditor,
@@ -56,7 +45,6 @@ export function addRelConnectsElementsToStore(
   anchor: RelConnectsAnchor,
   params: RelConnectsElementsParams,
 ): number {
-  // One schema for validation, the duplicate scan and the write: the store's.
   const storeSchema = (store.schemaVersion ?? 'IFC4') as SpatialAnchorSchema;
   if (anchor.schema && anchor.schema !== storeSchema) {
     throw new Error(`${OP}: anchor schema ${anchor.schema} does not match the ${storeSchema} store`);
@@ -76,9 +64,8 @@ export function addRelConnectsElementsToStore(
   const attributes = schemaAttributes(registry, 'IfcRelConnectsElements', {
     GlobalId: generateIfcGuid(anchor.guidRandom),
     OwnerHistory: ownerHistoryRef(ownerHistoryId),
-    // IfcLabel / IfcText: '#42' or '$' stay text, not a reference or unset.
-    Name: params.Name === undefined ? undefined : stepString(params.Name),
-    Description: params.Description === undefined ? undefined : stepString(params.Description),
+    Name: text(params.Name),
+    Description: text(params.Description),
     RelatingElement: `#${relating}`,
     RelatedElement: `#${related}`,
   }, OP);

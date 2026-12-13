@@ -175,11 +175,14 @@ export function applyMutationsBatch(
   }
 
   const renames = target.renameProperty ? renameOperations(mutations) : new Map<string, RenameReplay>();
+  // Dependent edits on a skipped CREATE_ENTITY are skipped unless the caller
+  // restored its payload via restoreNewEntity before replaying the batch.
+  const orphaned = (id: number) => skippedCreateIds.has(id) && !hasNewEntity(id);
 
   // Pass 2: apply mutations against the now-complete skip set.
   for (const mutation of replayOrder(mutations, renames)) {
     if (!('type' in mutation)) {
-      const owners = mutation.writes.map(m => m.entityId).filter(id => !skippedCreateIds.has(id) || hasNewEntity(id));
+      const owners = mutation.writes.map(m => m.entityId).filter(id => !orphaned(id));
       if (owners.length && target.renameProperty) {
         try {
           target.renameProperty(owners, mutation.path.from, mutation.path.to);
@@ -190,15 +193,7 @@ export function applyMutationsBatch(
       }
       continue;
     }
-    // Skip dependent edits on a skipped CREATE_ENTITY unless the caller
-    // restored its payload via restoreNewEntity before replaying the batch.
-    if (
-      mutation.type !== 'CREATE_ENTITY' &&
-      skippedCreateIds.has(mutation.entityId) &&
-      !hasNewEntity(mutation.entityId)
-    ) {
-      continue;
-    }
+    if (mutation.type !== 'CREATE_ENTITY' && orphaned(mutation.entityId)) continue;
     switch (mutation.type) {
       case 'SESSION_EDIT':
         // Imported IFC changes cannot replay a host-owned native layout.

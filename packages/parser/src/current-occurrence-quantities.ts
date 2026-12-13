@@ -156,7 +156,11 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
     return {
         readEntity, resolveUnit,
         startSet: () => { members = 0; },
-        memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => refIds(refs, MAX_QUANTITY_REFERENCES), refuseSet),
+        memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => {
+            // Quantities is mandatory. Preserve the flat reader's distinction between null and [].
+            if (refs === null) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
+            return refIds(refs, MAX_QUANTITY_REFERENCES);
+        }, refuseSet),
         childRefs: (refs: unknown[]) => charge(refs, () => nativeChildRefs(store, view, refs, MAX_QUANTITY_REFERENCES)),
     };
 }
@@ -173,7 +177,10 @@ export function readOccurrenceQuantities(
     // Each deleted candidate can supply the replacement independently. They
     // share a unit cache and dependency limit, separate from the live sets.
     const sources = view && unitSources?.size ? nativeReaders(store, extractor, view) : undefined;
-    const context = native ?? sourceQuantityRead();
+    const onMissingMember = (id: number) => {
+        if (!view?.isDeleted(id)) refuseSet?.();
+    };
+    const context = native ? { childRefs: native.childRefs, onMissingMember } : sourceQuantityRead(onMissingMember);
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;
@@ -192,7 +199,7 @@ export function readOccurrenceQuantities(
             if (removed) reader?.startSet();
             if (reader) attributes[5] = reader.memberRefs(attributes[5], removed ? undefined : refuseSet);
             const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, reader?.readEntity, reader?.resolveUnit,
-                visit && ((_source, publish) => publish(visit)), context);
+                visit && ((_source, publish) => publish(visit)), removed ? undefined : context);
             if (set) result.push(set);
         } catch (error) {
             // swallow-ok: an unreadable deleted candidate only matters if no replacement source matches.

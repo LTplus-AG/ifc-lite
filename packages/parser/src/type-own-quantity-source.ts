@@ -92,8 +92,10 @@ export function readTypeQuantitiesForElement(
     if (!entry || (onComplex && !entry.groups)) {
         const groups: Parameters<ComplexVisitor>[] | undefined = onComplex ? [] : undefined;
         try {
-            const quantities = sourceTypeQuantities(store, typeId, groups && ((...args) => groups.push(args)));
-            entry = { quantities, groups, refused: false };
+            let refused = false;
+            const quantities = sourceTypeQuantities(store, typeId, groups && ((...args) => groups.push(args)),
+                () => { refused = true; });
+            entry = { quantities, groups, refused };
         } catch (error) {
             if (!(error instanceof MissingQuantityChild)) throw error;
             entry = { quantities: sourceTypeQuantities(store, typeId), groups: [], refused: true };
@@ -115,7 +117,9 @@ export function extractTypeEntityOwnQuantities(
     return sourceTypeQuantities(store, typeId)?.quantities ?? [];
 }
 
-function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: ComplexVisitor): TypeQuantityInfo | null {
+function sourceTypeQuantities(
+    store: IfcDataStore, typeId: number, onComplex?: ComplexVisitor, onMissingMember?: () => void,
+): TypeQuantityInfo | null {
     const typeRef = getEntityRefFromStore(store, typeId);
     if (!typeRef || !store.source?.length || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) return null;
     const extractor = new EntityExtractor(store.source);
@@ -124,7 +128,7 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     const seenQsetKeys = new Set<string>();
     const { ownedGroups, visitOwn } = ownedGroupReader(onComplex);
     const ownSetIds = new Set<number>();
-    const context = sourceQuantityRead();
+    const context = sourceQuantityRead(onMissingMember);
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets
     // live alongside property sets in this IfcPropertySetDefinition list.

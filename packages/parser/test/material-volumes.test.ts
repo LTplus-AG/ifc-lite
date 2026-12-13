@@ -10,7 +10,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
     collectMaterialLeaves, EntityExtractor, extractMaterialVolumes, extractQuantitiesOnDemand,
     extractTypeEntityOwnQuantities, IfcParser, type IfcDataStore,
-    readCurrentTypeQuantities, resolveAllMaterialDefIds,
+    OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
 
@@ -707,6 +707,31 @@ ${quantities('#22,#23')}`);
         }, 10)).toEqual(expected);
     });
 
+    it('#13363 distinguishes a null native Quantities list from an empty list', async () => {
+        const store = await parse(occurrenceModel);
+        const view = new MutablePropertyView(null, 'm');
+        view.setPositionalAttribute(32, 5, null);
+        expect(() => extractQuantitiesOnDemand(store, 10, view)).toThrow(OccurrenceQuantityReadError);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: null, complete: false });
+        view.setPositionalAttribute(32, 5, []);
+        expect(extractQuantitiesOnDemand(store, 10, view)).toEqual([]);
+    });
+
+    it.each(['source occurrence', 'native occurrence', 'source type'])(
+        '#13363 retains GrossVolume but reports a missing top-level member on a %s', async owner => {
+            const body = owner === 'source type' ? model : occurrenceModel;
+            const store = await parse(body.replace('NetVolume', 'GrossVolume').replace('#33,#60', '#33,#999,#60'));
+            const view = owner === 'native occurrence' ? new MutablePropertyView(null, 'm') : undefined;
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'GrossVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            if (view) {
+                view.deleteEntity(999);
+                expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
+            }
+        },
+    );
+
     it('V1 retains valid occurrence sets beside empty or malformed members', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Other',$,$,(#33));
@@ -715,7 +740,7 @@ ${quantities('#22,#23')}`);
             const view = new MutablePropertyView(null, 'm');
             view.setPositionalAttribute(70, 5, refs);
             const result = extractMaterialVolumes(store, 10, view);
-            expect(result).toMatchObject({ elementVolume: 8, complete: !refs?.length });
+            expect(result).toMatchObject({ elementVolume: 8, complete: refs?.length === 0 });
             expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
         }
     });

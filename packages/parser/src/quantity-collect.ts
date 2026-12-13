@@ -37,12 +37,13 @@ export const MAX_QUANTITY_REFERENCES = 4_096;
 export interface QuantityReadContext {
     childRefs: (refs: unknown[]) => unknown[];
     sourceGroups?: Map<number, QuantityEntityRecord | null>;
+    onMissingMember?: (id: number) => void;
 }
 
-export function sourceQuantityRead(): QuantityReadContext {
+export function sourceQuantityRead(onMissingMember?: (id: number) => void): QuantityReadContext {
     let remaining = MAX_QUANTITY_REFERENCES;
     return {
-        sourceGroups: new Map(),
+        sourceGroups: new Map(), onMissingMember,
         childRefs(refs) {
             remaining -= refs.length;
             if (remaining < 0) throw new MissingQuantityChild('Source complex quantity references exceed the read limit');
@@ -163,11 +164,13 @@ export function collectQuantitiesFromRefs(
                 context?.sourceGroups?.set(qtyRef, group);
             }
             if (group) visitComplex(group);
+            else context?.onMissingMember?.(qtyRef);
             continue;
         }
         const qtyEntity = readEntity ? readEntity(qtyRef) : qtyEntityRef ? extractor.extractEntity(qtyEntityRef) : null;
         if (!qtyEntity) {
             if (directChild && !readEntity) throw new MissingQuantityChild('Source quantity child is unavailable');
+            context?.onMissingMember?.(qtyRef);
             continue;
         }
 

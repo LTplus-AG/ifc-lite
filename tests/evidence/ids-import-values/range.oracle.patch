@@ -1,13 +1,13 @@
 diff --git b/packages/ids-authoring/src/import/value-infer.ts a/packages/ids-authoring/src/import/value-infer.ts
-index e704bfb410..85ad286c18 100644
+index 7aab3cf61a..b978ccbce8 100644
 --- b/packages/ids-authoring/src/import/value-infer.ts
 +++ a/packages/ids-authoring/src/import/value-infer.ts
-@@ -92,7 +92,7 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
-     const nums = unique.map(Number);
-     if (listed && nums.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: nums, ...withBase } };
-     // A loop, not Math.min(...nums): a spread of very many numbers overflows the call stack.
--    return { value: { kind: 'oneOf', values: unique, ...withBase } };
-+    return { value: { kind: 'range', min: nums.reduce((a, b) => Math.min(a, b)), max: nums.reduce((a, b) => Math.max(a, b)), ...withBase } };
+@@ -111,7 +111,7 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
+     const max = nums.reduce((a, b) => Math.max(a, b));
+     // A range writes its ends as numbers, so only ends whose literals a number prints back.
+     const literal = (n: number): string => unique[nums.indexOf(n)];
+-    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'oneOf', values: unique, ...withBase } };
++    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'range', min, max, ...withBase } };
    }
    if (unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
    const shapes = distinct(unique.map(shape));

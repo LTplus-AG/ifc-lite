@@ -297,8 +297,9 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         const onMissing = onMissingMember && ((missingId?: number, reason?: string) => {
             if (missingId === undefined || !view.isDeleted(missingId)) onMissingMember(reason);
         });
+        const hasChild = (childId: number) => view.isDeleted(childId) || Boolean(view.readNewEntity ? view.readNewEntity(childId) : view.getNewEntity(childId));
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit,
-            deleted ? undefined : visit, { childRefs, onMissingMember: onMissing, onIncompleteSet, onComplexSet: deleted ? undefined : onComplexSet });
+            deleted ? undefined : visit, { childRefs, hasChild, onMissingMember: onMissing, onIncompleteSet, onComplexSet: deleted ? undefined : onComplexSet });
         // Keep native identities for the journal check only. A complex-only
         // definition has no flat rows, but deleting it still edits the relationship source.
         const [globalId, , name] = attributes;

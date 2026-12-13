@@ -2281,6 +2281,66 @@ ${complexLine}
         }
     });
 
+    // #13363 code review round 11 finding 1: validComplexGroup also requires resolving positive integer child refs without decoding children.
+    it('#13363 code review round 11 finding 1 requires valid existing complex child refs before claiming set identity without a visitor', async () => {
+        const makeBody = (complexLine: string, owned: boolean) => `#30=IFCWALLTYPE('t',$,'Type',$,$,${owned ? '(#32)' : '$'},$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(#60));
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+${complexLine}
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#50=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,('bad'));${owned ? '' : "\n#52=IFCRELDEFINESBYPROPERTIES('rp1',$,$,$,(#30),#32);"}
+#51=IFCRELDEFINESBYPROPERTIES('rp2',$,$,$,(#30),#50);`;
+
+        for (const owned of [true, false]) {
+            for (const complexLine of [
+                "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('bad'),'Part',$,$);",
+                "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#999),'Part',$,$);",
+                "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#0),'Part',$,$);",
+                "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('#62x'),'Part',$,$);",
+            ]) {
+                const store = await parse(makeBody(complexLine, owned));
+                for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                    expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
+                        elementVolume: null,
+                        volumeSource: null,
+                        complete: false,
+                    });
+                }
+            }
+
+            const literalRefStore = await parse(makeBody("#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('#62'),'Part',$,$);", owned));
+            expect(extractMaterialVolumes(literalRefStore, 10)).toMatchObject({
+                elementVolume: null,
+                volumeSource: null,
+                complete: false,
+            });
+        }
+
+        const validStore = await parse(makeBody("#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);", true));
+        const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(extractMaterialVolumes(validStore, 10)).toMatchObject({
+                elementVolume: null,
+                volumeSource: null,
+                complete: true,
+            });
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 62)).toHaveLength(0);
+        } finally {
+            decode.mockRestore();
+        }
+
+        const createdChildView = new MutablePropertyView(null, 'm');
+        createdChildView.setExpressIdWatermark(1000);
+        const child = createdChildView.createEntity('IFCQUANTITYLENGTH', ['Width', null, null, 125, null]);
+        createdChildView.setPositionalAttribute(60, 2, [child.expressId]);
+        expect(extractMaterialVolumes(validStore, 10, createdChildView)).toMatchObject({
+            elementVolume: null,
+            volumeSource: null,
+            complete: true,
+        });
+    });
+
     // #13363 code review round 10 finding 2: use point type-mutation lookup when available instead of copying the map.
     it('#13363 code review round 10 finding 2 uses point type mutation lookup when available', async () => {
         const store = corruptEntity(await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);

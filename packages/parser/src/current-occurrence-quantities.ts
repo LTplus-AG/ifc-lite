@@ -191,7 +191,8 @@ export function readOccurrenceQuantities(
     const onMissingMember = (id?: number) => {
         if (id === undefined || !view?.isDeleted(id)) refuseSet?.();
     };
-    const context = native ? { childRefs: native.childRefs, onMissingMember } : sourceQuantityRead(onMissingMember);
+    const hasChild = view && ((childId: number) => view.isDeleted(childId) || Boolean(view.readNewEntity ? view.readNewEntity(childId) : view.getNewEntity(childId)));
+    const context = native ? { childRefs: native.childRefs, hasChild, onMissingMember } : sourceQuantityRead(onMissingMember);
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;

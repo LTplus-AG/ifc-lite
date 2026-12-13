@@ -15,7 +15,7 @@ import { QuantityType } from '@ifc-lite/data';
 import type { EntityRef } from './types.js';
 import type { EntityExtractor } from './entity-extractor.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
-import { isUnrepresentableNumericValue } from './attribute-helpers.js';
+import { getReference, isUnrepresentableNumericValue } from './attribute-helpers.js';
 import { resolveUnitByRef } from './project-units.js';
 
 export { quantitySiScale } from './quantity-scale.js';
@@ -38,6 +38,7 @@ export const MAX_QUANTITY_REFERENCES = 4_096;
 
 export interface QuantityReadContext {
     childRefs: (refs: unknown[]) => unknown[];
+    hasChild?: (id: number) => boolean;
     sourceGroups?: Map<number, QuantityEntityRecord | null>;
     onMissingMember?: (id?: number, reason?: string) => void;
     onIncompleteSet?: (source: ComplexSource, reason?: string) => void;
@@ -83,6 +84,11 @@ export interface CollectedQuantity {
 export interface QuantityLookupStore {
     entityIndex: { byId: { get(id: number): EntityRef | undefined } };
     deferredEntityIndex?: { get(id: number): EntityRef | undefined };
+}
+
+function sourceEntityRef(store: QuantityLookupStore, id: number): EntityRef | undefined {
+    // @raw-entity-enumeration-ok quantity parsing follows one source member reference in the supplied set
+    return store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id);
 }
 
 /**
@@ -159,8 +165,7 @@ export function collectQuantitiesFromRefs(
             continue;
         }
 
-        // @raw-entity-enumeration-ok quantity parsing follows one source member reference in the supplied set
-        const qtyEntityRef = store.entityIndex.byId.get(qtyRef) ?? store.deferredEntityIndex?.get(qtyRef);
+        const qtyEntityRef = sourceEntityRef(store, qtyRef);
         // Related sets buffer visits before any child budget is charged. Decode
         // each source group once, but still publish and charge every occurrence.
         // Flat reads (including retries) need only the indexed type.
@@ -316,9 +321,25 @@ export function readQuantitySet(
     return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex, context);
 }
 
-function validComplexGroup(group: QuantityEntityRecord): { name: string; refs: unknown[] } | null {
-    const [name, , refs] = group.attributes;
-    return typeof name === 'string' && Array.isArray(refs) && refs.length > 0 ? { name, refs } : null;
+function childRefId(value: unknown, allowTokens: boolean): number | null {
+    const id = typeof value === 'number' ? value
+        : allowTokens && typeof value === 'string' && /^#\d+$/.test(value) ? getReference(value) : undefined;
+    return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function validComplexGroup(
+    store: QuantityLookupStore,
+    group: QuantityEntityRecord,
+    allowTokens: boolean,
+    hasChild?: (id: number) => boolean,
+): { name: string; refs: unknown[] } | null {
+    const [name, , refs] = group.attributes || [];
+    if (typeof name !== 'string' || !Array.isArray(refs) || refs.length === 0) return null;
+    for (const ref of refs) {
+        const id = childRefId(ref, allowTokens);
+        if (id === null || (!sourceEntityRef(store, id) && !hasChild?.(id))) return null;
+    }
+    return { name, refs };
 }
 
 /** Shared collection for one effective native quantity-set record (#7353). */
@@ -343,10 +364,11 @@ export function readQuantitySetRecord(
     const report = context?.onIncompleteSet;
     const members = context && report ? { ...context, onMissingMember: (_id?: number, reason?: string) => report(source, reason) } : context;
     const reportComplex = !onComplex ? context?.onComplexSet : undefined;
+    const allowTokens = Boolean(readEntity);
     // Receivers are idempotent per set, so repeated complex members need no guard.
     const visitComplex = onComplex
         ? (group: QuantityEntityRecord) => {
-            const valid = validComplexGroup(group);
+            const valid = validComplexGroup(store, group, allowTokens, context?.hasChild);
             if (!valid) { members?.onMissingMember?.(); return; }
             onComplex(source, visit => {
                 const children = context ? context.childRefs(valid.refs) : valid.refs;
@@ -355,7 +377,7 @@ export function readQuantitySetRecord(
             });
         }
         : reportComplex && ((group: QuantityEntityRecord) => {
-            if (validComplexGroup(group)) reportComplex(source);
+            if (validComplexGroup(store, group, allowTokens, context?.hasChild)) reportComplex(source);
         });
     const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });
 

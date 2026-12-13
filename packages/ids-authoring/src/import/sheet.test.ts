@@ -239,12 +239,12 @@ describe('sheet layout', () => {
     const one = facets([['IfcWall', 'Pset_WallCommon.IsExternal', 'Boolean', 'TRUE', 'required'], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCBOOLEAN', '0', 'required']]);
     expect(one.facets.map(value)).toEqual([{ type: 'simpleValue', value: 'true' }, { type: 'simpleValue', value: 'false' }]);
     expect(one.notes).toEqual([]);
-    // Both values on a kept boolean type allow anything; a word that is no boolean is noted.
+    // Both values on a kept boolean type allow anything; a word the written type rejects leaves the requirement out.
     const both = facets([['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCBOOLEAN', 'TRUE;FALSE', 'required'], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCBOOLEAN', 'yes', 'required']]);
-    expect(both.facets.map(value)).toEqual([undefined, undefined]);
+    expect(both.facets.map(value)).toEqual([undefined]);
     expect(both.notes).toEqual([
       { ref: 'row 2', message: 'a boolean allows any of its values; no value constraint' },
-      { ref: 'row 3', message: '"yes" is not a boolean; no value constraint' },
+      { ref: 'row 3', message: 'left out: "yes" is not a boolean' },
     ]);
     // A prohibited property keeps no type, so both values still restrict it.
     const prohibited = facets([['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCBOOLEAN', 'true;false', 'prohibited']]);
@@ -346,6 +346,40 @@ describe('sheet layout', () => {
     expect(binary.notes).toEqual([]);
   });
 
+  it('leaves out what a dropped value would widen; placeholders are no value; names match by case', () => {
+    const out = ok({
+      headers: ['Entity', 'Facet', 'PropertySet', 'Property', 'DataType', 'Value', 'Required'],
+      rows: [
+        // Dropping `maybe` would prohibit IsExternal outright.
+        ['IfcWall', 'property', 'Pset_WallCommon', 'IsExternal', 'Boolean', 'maybe', 'prohibited'],
+        // `-` and `n/a` mark no value, so FireRating lists only the two ratings.
+        ['IfcWall', 'property', 'Pset_WallCommon', 'FireRating', '', 'EI30;-', 'required'],
+        ['IfcWall', 'property', 'Pset_WallCommon', 'FireRating', '', 'n/a', 'required'],
+        ['IfcWall', 'property', 'Pset_WallCommon', 'FireRating', '', 'EI60', 'required'],
+        // IDS names match by case: two properties.
+        ['IfcWall', 'property', 'Pset_Custom', 'Code', '', 'A', 'required'],
+        ['IfcWall', 'property', 'Pset_Custom', 'code', '', 'B', 'required'],
+        // A material names no property.
+        ['IfcWall', 'material', '', 'Concrete', '', '', 'required'],
+        // Left out for its missing set, with no note about its value.
+        ['IfcWall', 'property', '', 'Width', 'Length', 'abc', 'required'],
+      ],
+    });
+    expect(out.notes).toEqual([
+      { ref: 'row 2', message: 'left out: "maybe" is not a boolean' },
+      { ref: 'row 8', message: 'a material names no property; the property columns are ignored' },
+      { ref: 'row 9', message: 'a property needs a property set and a name; left out' },
+    ]);
+    const facets = reqs(out).map((r) => r.facet);
+    expect(facets.map((f) => (f.type === 'property' ? (f as IDSPropertyFacet).baseName : f.type))).toEqual([
+      { type: 'simpleValue', value: 'FireRating' },
+      { type: 'simpleValue', value: 'Code' },
+      { type: 'simpleValue', value: 'code' },
+      'material',
+    ]);
+    expect(facets[0]).toMatchObject({ value: { type: 'enumeration', values: ['EI30', 'EI60'] } });
+  });
+
   it('lists numbers listed in one cell, and reads a decimal comma for a numeric type', () => {
     // With the schema tables, which know the measure is numeric.
     const out = imported({
@@ -369,10 +403,10 @@ describe('sheet layout', () => {
       { type: 'enumeration', values: ['30', '60', '90'] },
       { type: 'bounds', minInclusive: 0.25, maxInclusive: 0.3 },
       { type: 'bounds', minInclusive: 100, maxInclusive: 300 },
-      undefined,
       { type: 'bounds', minInclusive: 0.18, maxInclusive: 1.18 },
     ]);
-    expect(out.notes).toContainEqual({ ref: 'row 7', message: '"1,000" is not a number, as the data type needs; no value constraint' });
+    // A value its written type rejects leaves the requirement out, as for IDS-Light.
+    expect(out.notes).toContainEqual({ ref: 'row 7', message: 'left out: "1,000" is not a number, as the data type needs' });
     // Without a data type, listed numbers are still numbers.
     const untyped = ok({ headers: ['Entity', 'Property', 'Value'], rows: [['IfcWall', 'Pset_X.Rating', '30;60;90']] });
     // No type named: any data type passes; the numbers still compare as numbers.

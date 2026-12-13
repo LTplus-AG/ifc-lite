@@ -30,7 +30,8 @@ const COMMA_NUMBER = /^[+-]?\d+,\d+$/;
 /** A comma that must be a decimal: three digits after it may be a thousands group (`1,000`), unless before it is 0 (`0,180`). */
 const DECIMAL_COMMA = /^[+-]?(0,\d+|\d+,(\d{1,2}|\d{4,}))$/;
 
-type InferredValue = { value: ConstraintDraft } | { value?: undefined; reason: string };
+/** `bad`: a value the type cannot hold, as opposed to values with no constraint to write. */
+type InferredValue = { value: ConstraintDraft } | { value?: undefined; reason: string; bad?: true };
 
 /**
  * Values under a boolean type: `TRUE` and `1` are true. One value is a simple value; XSD allows no
@@ -40,7 +41,7 @@ type InferredValue = { value: ConstraintDraft } | { value?: undefined; reason: s
 export function booleanValues(values: readonly string[], kept: boolean): InferredValue {
   const words = distinct(values.map((v) => BOOLEAN.get(v.trim().toLowerCase()) ?? v.trim()));
   const odd = words.filter((v) => v !== 'true' && v !== 'false');
-  if (odd.length > 0) return { reason: `${odd.map((v) => `"${v}"`).join(', ')} ${odd.length === 1 ? 'is' : 'are'} not a boolean` };
+  if (odd.length > 0) return { reason: `${odd.map((v) => `"${v}"`).join(', ')} ${odd.length === 1 ? 'is' : 'are'} not a boolean`, bad: true };
   if (words.length === 0) return { reason: 'no values' };
   if (words.length === 1) return { value: { kind: 'equals', value: words[0] } };
   return kept ? { reason: 'a boolean allows any of its values' } : { value: { kind: 'oneOf', values: words } };
@@ -74,7 +75,7 @@ export function inferValue(values: readonly string[], numeric?: boolean, listed 
   const unique = distinct(trimmed.map(decimal).filter((v) => v !== ''));
   if (unique.length === 0) return { reason: 'no values' };
   const odd = numeric ? unique.find((v) => !isNumber(v)) : undefined;
-  if (odd !== undefined) return { reason: `"${odd}" is not a number, as the data type needs` };
+  if (odd !== undefined) return { reason: `"${odd}" is not a number, as the data type needs`, bad: true };
   if (unique.length === 1) {
     return { value: { kind: 'equals', value: unique[0] } };
   }

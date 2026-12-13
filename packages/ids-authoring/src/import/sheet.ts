@@ -179,26 +179,37 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
   // Attribute, classification and material values are names and codes: never a range.
   const numeric = g.facet !== 'property' ? false : base === undefined ? undefined : NUMERIC_BASES.has(base);
   const prohibited = optionality === 'prohibited';
-  // A cell may list several values, one per line or separated by semicolons.
-  const cells = g.rows.map((r) => r.cell('value').split(/[;\n]/).filter((v) => v.trim() !== ''));
-  const inferred = base === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), numeric, cells.some((c) => c.length > 1));
-  if (inferred.value === undefined && inferred.reason !== 'no values') notes.push({ ref, message: `${inferred.reason}; no value constraint` });
-  const { value } = inferred;
   const uri = first('uri');
-  let draft: FacetDraft;
-  if (g.facet === 'property') {
-    if (!g.pset || !g.name) {
-      notes.push({ ref, message: 'a property needs a property set and a name; left out' });
+  if (g.facet === 'property' && (!g.pset || !g.name)) {
+    notes.push({ ref, message: 'a property needs a property set and a name; left out' });
+    return undefined;
+  }
+  if (g.facet === 'attribute' && !g.name) {
+    notes.push({ ref, message: 'an attribute needs a name; left out' });
+    return undefined;
+  }
+  if ((g.facet === 'material' || g.facet === 'classification') && (g.pset || g.name)) {
+    notes.push({ ref, message: `a ${g.facet} names no property; the property columns are ignored` });
+  }
+  // A cell may list several values, one per line or separated by semicolons; `-` or `n/a` is no value.
+  const cells = g.rows.map((r) => r.cell('value').split(/[;\n]/).filter((v) => v.trim() !== '' && !isPlaceholder(v.trim())));
+  const inferred = base === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), numeric, cells.some((c) => c.length > 1));
+  if (inferred.value === undefined && inferred.reason !== 'no values') {
+    // As for IDS-Light: dropping the value of a prohibited facet, or a value a written type rejects,
+    // changes what the requirement asks, so it is left out.
+    if (prohibited || (inferred.bad && raw)) {
+      notes.push({ ref, message: `left out: ${inferred.reason}` });
       return undefined;
     }
+    notes.push({ ref, message: `${inferred.reason}; no value constraint` });
+  }
+  const { value } = inferred;
+  let draft: FacetDraft;
+  if (g.facet === 'property') {
     // No type named: any data type passes, as for IDS-Light. A prohibited property must not exist, so IDS gives it none.
     if (prohibited && raw) notes.push({ ref, message: 'a prohibited property has no datatype; dropped' });
     draft = { type: 'property', propertySet: eq(g.pset), baseName: eq(g.name), ...(named && !prohibited ? { dataType: eq(named) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   } else if (g.facet === 'attribute') {
-    if (!g.name) {
-      notes.push({ ref, message: 'an attribute needs a name; left out' });
-      return undefined;
-    }
     draft = { type: 'attribute', name: eq(g.name), ...(value ? { value } : {}) };
   } else if (g.facet === 'classification') {
     draft = { type: 'classification', ...(g.system ? { system: eq(g.system) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
@@ -322,7 +333,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     if (mark) seen[mark] = true;
     else if (card && !isPlaceholder(card)) seen.word = true;
     if (mark === 'cross') firstCross ??= n;
-    const gkey = JSON.stringify([facet, pset, name, system]).toLowerCase();
+    // IDS names match case-sensitively, so `Code` and `code` are two requirements.
+    const gkey = JSON.stringify([facet, pset, name, system]);
     const group = spec.groups.get(gkey) ?? { facet, pset, name, system, rows: [] };
     group.rows.push({ n, cell });
     spec.groups.set(gkey, group);

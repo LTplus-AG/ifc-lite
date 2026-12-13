@@ -66,74 +66,10 @@
  * would not have hung — which is why trying to reproduce the failure with a
  * symlinked workspace package fails, as an earlier attempt found.
  *
- * THE RULE, and its exact scope: for every `resolve` hook found, this collects
- * the `if (...)` conditions in its body and, per condition, finds
- *
- *   - BARE targets  — a comparison against the specifier parameter whose other
- *                  side is a string with no URI scheme (`specifier === '@/x'`,
- *                  or `specifier === TARGET` where `TARGET` is a top-level
- *                  string const), collected with its SENSE: `===` and `!==` are
- *                  both bare targets and mean opposite things. A scheme-carrying
- *                  literal (`'node:fs'`, `'file://…'`) is not a bare target:
- *                  Node does not rewrite those.
- *   - URL-CAPABLE signals — the condition tests something that survives
- *                  normalisation: a `.url` property, a regex `.test(`,
- *                  `.endsWith(`, `.includes(`, `.match(`, a `file://` literal,
- *                  or `pathToFileURL` / `fileURLToPath`.
- *
- * The one measured fact is asymmetric: an equality against an alias-covered
- * specifier can never be TRUE. Everything else is boolean algebra over it. So
- * each condition is evaluated in BOTH directions — can it still be true, can it
- * still be false — and the flag depends on which side of the branch the hook's
- * real work sits on:
- *
- *   - CANNOT BE TRUE  ⇒ the consequent never runs. Flagged.
- *   - CANNOT BE FALSE ⇒ everything BELOW the `if` never runs, which matters only
- *                       when the branch is a bare pass-through (`return
- *                       nextResolve(specifier, context);`). Flagged then, and
- *                       only then.
- *
- * That second case is the `!==` spelling, and it is the commoner hook shape of
- * the two — "not my specifier, hand it on":
- *
- *   `if (specifier !== ALIASED) return nextResolve(…)`  everything below is dead
- *   `if (specifier !== ALIASED) { …wrap here… }`        nothing is dead
- *
- * Same operator, same specifier, opposite verdicts. The OPERATOR does not decide
- * and the CONSEQUENT does, which is why only the canonical pass-through shape is
- * flagged: an always-taken branch that does the wrapping itself is a working
- * hook, and a gate that reds working hooks gets disabled.
- *
- * Both directions are computed over the condition's `||`/`&&`/`!` STRUCTURE, not
- * by scanning it flat, because the connectives do opposite things to a dead
- * equality:
- *
- *   `specifier === ALIASED || resolved.url.includes(X)`   matches via the right
- *   `specifier === ALIASED && resolved.url.includes(X)`   can NEVER match
- *
- * A flat scan clears both. An OR can be true when EITHER side can and false only
- * when BOTH can; an AND is the mirror; `!` swaps the two. A leaf can never be
- * true exactly when it is an equality against an alias-covered specifier with
- * nothing URL-capable in it, and never false exactly when it is the matching
- * inequality. That keeps the `&&` self-wrap guard the fixed hooks use
- * (`(specifier === TARGET || <url test>) && !context.parentURL?.startsWith(MARKER)`)
- * green while flagging the `&&` form that cannot fire — and it retires a false
- * positive an earlier revision had on `!(specifier === ALIASED)`, which reads as
- * a dead equality flat but is the negation of one, so it always holds.
- *
- * The URL-capable escape is what keeps the remedy green. That remedy is the one
- * both fixed hooks use: call `nextResolve` first and match the resolved URL,
- * keeping the specifier arm as an `||` IN THE SAME CONDITION for the older
- * async-only loader path. Alias coverage and the URL escape are both
- * load-bearing and both pinned by tests: alias coverage is what separates the
- * two incidents from `cesium`, in the `!==` direction as well as the `===` one.
- *
- * Note the rule is PER ARM, not per hook. A dead alias arm is not excused by a
- * URL-capable arm sitting beside it, because the hook still hangs on that one
- * specifier whatever its other arms match. That is affordable only because the
- * alias predicate is narrow: `vite-module-hooks-impl.mjs`'s bare `cesium` arm
- * and its `~icons/` prefix arm — both verified working, per the CI run above —
- * are cleared on their own merits rather than by a per-hook escape hatch.
+ * THE RULE, the per-condition analysis and why it is evaluated in both
+ * directions, is documented with the code in `lib/loader-hook-condition.mjs`.
+ * In short: an `if` arm is flagged when tsconfig `paths` makes its comparison
+ * against the specifier unable to come out the way the hook needs.
  *
  * WHAT THIS CANNOT SEE. It is a lexical check on one function body; it does not
  * load a hook, register it, or observe a single resolution. Specifically:
@@ -162,7 +98,7 @@
  *      in fact have matched.
  *   3. A DYNAMIC MATCH TARGET IS INVISIBLE. `specifier === buildTarget()`, or a
  *      target read from a config object or an env var, is classified as neither:
- *      the const map below only follows top-level string literals. Such a hook
+ *      the const map (`stringConsts`) only follows top-level string literals. Such a hook
  *      is neither flagged nor vouched for. A BACKTICK target falls here too:
  *      both the const map and the operand pattern accept `'` and `"` only, so
  *      `` specifier === `@/lib/x` `` reads as dynamic even though it is a
@@ -218,6 +154,16 @@ import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { blankComments, blankStrings } from './lib/loader-hook-blank.mjs';
 import { aliasCovers, scanTree } from './lib/loader-hook-tree.mjs';
+import {
+  HOOK_MARKER,
+  HOOK_USE,
+  RESOLVE_DECL,
+  bodyAt,
+  ifConditions,
+  isPassThrough,
+  stringConsts,
+} from './lib/loader-hook-resolve-scan.mjs';
+import { analyze, classifyCondition } from './lib/loader-hook-condition.mjs';
 
 const rootArgIndex = process.argv.indexOf('--root');
 const ROOT =
@@ -235,321 +181,10 @@ const SEARCH_ROOTS = ['apps', 'packages', 'scripts'];
 /** The repo-root tsconfig, whose `paths` table every package config inherits. */
 const ROOT_TSCONFIG = 'tsconfig.json';
 
-/**
- * The marker that says "this file implements loader hooks": the third parameter
- * Node passes to a `resolve` hook. Naming that parameter is how a hook is a
- * hook, so this is structural rather than a remembered filename pattern — a hook
- * added under a new name, in a new package, is covered on the day it is written.
- */
-const HOOK_MARKER = 'nextResolve';
-
-/**
- * The marker must appear as real CODE — as a parameter or a call — not merely as
- * text. Built with `new RegExp` rather than written as a literal so this file's
- * own source does not contain the pattern it searches for; the same reason the
- * scan runs over a string-blanked view. Without both, this guard reports itself
- * and every test that embeds a hook's source as a fixture.
- */
-const HOOK_USE = new RegExp(String.raw`\b${HOOK_MARKER}\b\s*[(,)]`);
-
 /** Errors are collected so one run reports everything, then exits once. */
 const failures = [];
 function fail(lines) {
   failures.push(lines);
-}
-
-/** Delimit the brace-balanced body that starts at the `{` at or after `from`. */
-function bodyAt(clean, from) {
-  const open = clean.indexOf('{', from);
-  if (open === -1) return null;
-  let depth = 0;
-  for (let i = open; i < clean.length; i += 1) {
-    if (clean[i] === '{') depth += 1;
-    else if (clean[i] === '}') {
-      depth -= 1;
-      if (depth === 0) return { start: open, end: i + 1, text: clean.slice(open, i + 1) };
-    }
-  }
-  return null;
-}
-
-/** `function resolve(a, b, c) {` and `const resolve = async (a, b, c) => {`, exported or not. */
-const RESOLVE_DECL =
-  /(?:^|\n)\s*(?:export\s+)?(?:async\s+)?function\s+resolve\s*\(([^)]*)\)\s*\{|(?:^|\n)\s*(?:export\s+)?(?:const|let|var)\s+resolve\s*=\s*(?:async\s+)?\(([^)]*)\)\s*=>\s*\{/g;
-
-/** Top-level `const NAME = 'literal';` — how `specifier === TARGET` is resolved to text. */
-function stringConsts(clean) {
-  const map = new Map();
-  const re = /(?:^|\n)\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(['"])((?:\\.|(?!\2).)*)\2\s*;/g;
-  for (const m of clean.matchAll(re)) map.set(m[1], m[3]);
-  return map;
-}
-
-/**
- * The statement the `if` guards, starting at `from`: a brace-balanced block, or
- * everything up to the first depth-zero `;`. Read from the string-INTACT view,
- * so a `;` inside a string literal can truncate it — which only ever makes the
- * text fail `isPassThrough` below, i.e. errs toward not flagging.
- */
-function consequentAt(text, from) {
-  let i = from;
-  while (i < text.length && /\s/.test(text[i])) i += 1;
-  if (text[i] === '{') {
-    let depth = 0;
-    for (let j = i; j < text.length; j += 1) {
-      if (text[j] === '{') depth += 1;
-      else if (text[j] === '}') {
-        depth -= 1;
-        if (depth === 0) return text.slice(i, j + 1);
-      }
-    }
-    return text.slice(i);
-  }
-  let depth = 0;
-  for (let j = i; j < text.length; j += 1) {
-    const ch = text[j];
-    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
-    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
-    else if (ch === ';' && depth === 0) return text.slice(i, j + 1);
-  }
-  return text.slice(i);
-}
-
-/**
- * Every `if (...)` inside a body: its condition, and the statement it guards.
- *
- * The consequent is needed because a NEGATED equality's sense depends on what
- * the branch does, not on the operator — see `isPassThrough`.
- */
-function ifConditions(bodyText) {
-  const conditions = [];
-  for (const m of bodyText.matchAll(/\bif\s*\(/g)) {
-    const open = m.index + m[0].length - 1;
-    let depth = 0;
-    for (let i = open; i < bodyText.length; i += 1) {
-      if (bodyText[i] === '(') depth += 1;
-      else if (bodyText[i] === ')') {
-        depth -= 1;
-        if (depth === 0) {
-          conditions.push({
-            condition: bodyText.slice(open + 1, i),
-            consequent: consequentAt(bodyText, i + 1),
-          });
-          break;
-        }
-      }
-    }
-  }
-  return conditions;
-}
-
-/**
- * Is this consequent a bare PASS-THROUGH — `return nextResolve(specifier,
- * context);`, block-wrapped or not, and nothing else?
- *
- * This is what makes an early return an early return. `if (specifier !==
- * ALIASED) return nextResolve(...)` hands every OTHER specifier straight on, so
- * the hook's real work sits BELOW the guard and runs only when the specifier IS
- * the aliased one — which never happens. `if (specifier !== ALIASED) { …wrap
- * here… }` puts the work on the branch that always runs and is not dead at all.
- * One operator, opposite verdicts; the consequent is what separates them.
- *
- * Built from `HOOK_MARKER` rather than written out, for the same reason
- * `HOOK_USE` is: this file must not contain the pattern it searches for.
- */
-const PASS_THROUGH = new RegExp(
-  String.raw`^\{?\s*return\s+(?:await\s+)?${HOOK_MARKER}\s*\([^()]*\)\s*;?\s*\}?$`,
-);
-function isPassThrough(consequent) {
-  return PASS_THROUGH.test(consequent.replace(/\s+/g, ' ').trim());
-}
-
-/** A literal carrying a URI scheme (`node:fs`, `file://…`) is not rewritten by Node. */
-const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-
-const URL_CAPABLE_SIGNALS = [
-  { re: /\.url\b/, why: 'tests a resolved `.url`' },
-  { re: /\.test\s*\(/, why: 'tests a regex' },
-  { re: /\.endsWith\s*\(/, why: 'tests a suffix' },
-  { re: /\.includes\s*\(/, why: 'tests a substring' },
-  { re: /\.match\s*\(/, why: 'tests a regex' },
-  { re: /file:\/\//, why: 'names a `file://` URL' },
-  { re: /\b(?:pathToFileURL|fileURLToPath)\s*\(/, why: 'converts between path and URL' },
-];
-
-/**
- * Classify one `if (...)` condition: the bare-only match targets it contains,
- * split by the SENSE of the comparison, and the URL-capable signals it carries.
- *
- * `bare` holds equality targets (`specifier === ALIASED`), `bareNegated` holds
- * inequality targets (`specifier !== ALIASED`). The two are collected apart
- * because the mechanism makes an aliased equality permanently FALSE, which makes
- * the matching inequality permanently TRUE — dead in opposite directions, and
- * `analyze` needs to know which.
- *
- * The two operator patterns are disjoint by construction: `===?` cannot match at
- * the `!` of `!==`, and `!==?` requires it.
- */
-function classifyCondition(condition, specifierParam, consts) {
-  const bare = [];
-  const bareNegated = [];
-  const ident = specifierParam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const operand = String.raw`(['"]((?:\\.|[^'"])*)['"]|[A-Za-z_$][\w$]*)`;
-  const forms = [
-    { into: bare, re: new RegExp(String.raw`\b${ident}\b\s*===?\s*${operand}`, 'g') },
-    { into: bare, re: new RegExp(String.raw`${operand}\s*===?\s*\b${ident}\b`, 'g') },
-    { into: bareNegated, re: new RegExp(String.raw`\b${ident}\b\s*!==?\s*${operand}`, 'g') },
-    { into: bareNegated, re: new RegExp(String.raw`${operand}\s*!==?\s*\b${ident}\b`, 'g') },
-  ];
-  for (const { into, re } of forms) {
-    for (const m of condition.matchAll(re)) {
-      const raw = m[1];
-      const text = raw.startsWith("'") || raw.startsWith('"') ? m[2] : consts.get(raw);
-      // An identifier that is not a known top-level string const is a dynamic
-      // target: neither flagged nor vouched for (limitation 2 in the header).
-      if (text === undefined) continue;
-      if (HAS_SCHEME.test(text)) continue;
-      into.push(text);
-    }
-  }
-  const urlSignals = URL_CAPABLE_SIGNALS.filter((s) => s.re.test(condition)).map((s) => s.why);
-  return { bare, bareNegated, urlSignals };
-}
-
-/**
- * Split `text` at its DEPTH-ZERO occurrences of `op` (`||` or `&&`), ignoring
- * anything inside parentheses, brackets, braces or a string/template literal.
- * Returns a single-element array when the operator does not appear at the top
- * level, so callers can treat "no split" and "leaf" identically.
- */
-function splitTopLevel(text, op) {
-  const parts = [];
-  let depth = 0;
-  let quote = '';
-  let start = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === '\\') { i += 1; continue; }
-      if (ch === quote) quote = '';
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; continue; }
-    if (ch === '(' || ch === '[' || ch === '{') { depth += 1; continue; }
-    if (ch === ')' || ch === ']' || ch === '}') { depth -= 1; continue; }
-    if (depth === 0 && text.startsWith(op, i)) {
-      parts.push(text.slice(start, i));
-      i += op.length - 1;
-      start = i + 1;
-    }
-  }
-  parts.push(text.slice(start));
-  return parts;
-}
-
-/** `(...)` wrapping the WHOLE expression, so it can be recursed into. */
-function unwrapParens(text) {
-  let t = text.trim();
-  while (t.startsWith('(') && t.endsWith(')') && splitTopLevel(t, '||').length === 1 && splitTopLevel(t, '&&').length === 1) {
-    const inner = t.slice(1, -1).trim();
-    // Only strip when the parens really are the outermost pair, i.e. the inner
-    // text is itself balanced — `(a) && (b)` must not become `a) && (b`.
-    let depth = 0;
-    let balanced = true;
-    for (const ch of inner) {
-      if (ch === '(') depth += 1;
-      else if (ch === ')') { depth -= 1; if (depth < 0) { balanced = false; break; } }
-    }
-    if (!balanced || depth !== 0) break;
-    t = inner;
-  }
-  return t;
-}
-
-/** Does a top-level comparison operator appear in `text`? */
-function hasTopLevelComparison(text) {
-  return splitTopLevel(text, '==').length > 1 || splitTopLevel(text, '!=').length > 1;
-}
-
-/**
- * Can this condition still be TRUE, can it still be FALSE, and which
- * alias-covered targets are responsible?
- *
- * BOTH directions are needed, because a hook can park its real work on either
- * side of the branch and the mechanism kills only one of them:
- *
- *   `if (specifier === ALIASED) …`                the consequent never runs
- *   `if (specifier !== ALIASED) return next…`     everything BELOW never runs
- *
- * The equality against an alias-covered specifier is the single asymmetric fact
- * — measured, per the header: it can never hold. Everything else follows from
- * ordinary boolean algebra, evaluated over the condition's STRUCTURE rather than
- * as one flat string, because `||` and `&&` do opposite things to a dead arm:
- *
- *   `specifier === ALIASED || resolved.url.includes(X)`  matches via the right
- *   `specifier === ALIASED && resolved.url.includes(X)`  can NEVER match
- *
- * A flat "does this condition mention anything URL-capable" test clears both,
- * which lets an `&&` chain hide exactly the dead arm this guard exists to find.
- * An OR can be true when EITHER side can and false only when BOTH can; an AND is
- * the mirror; `!` swaps the two. The `||` remedy both fixed hooks use therefore
- * stays green — its left half can never be true, its right half can — and
- * `specifier === 'cesium' && …` stays green too, because `cesium` is not
- * alias-covered and so is not dead in either direction.
- *
- * Deciding the FALSE direction is also what retires an old false positive:
- * `!(specifier === ALIASED)` reads as a dead equality to a flat scan, but the
- * negation of something that can never be true can always be true, so it is
- * live — which it is.
- */
-function analyze(condition, specifierParam, consts, aliasKeys) {
-  const text = unwrapParens(condition);
-  const UNKNOWN = { canBeTrue: true, canBeFalse: true, targets: [] };
-
-  const ors = splitTopLevel(text, '||');
-  if (ors.length > 1) {
-    const parts = ors.map((p) => analyze(p, specifierParam, consts, aliasKeys));
-    return {
-      canBeTrue: parts.some((p) => p.canBeTrue),
-      canBeFalse: parts.every((p) => p.canBeFalse),
-      targets: parts.flatMap((p) => p.targets),
-    };
-  }
-
-  const ands = splitTopLevel(text, '&&');
-  if (ands.length > 1) {
-    const parts = ands.map((p) => analyze(p, specifierParam, consts, aliasKeys));
-    return {
-      canBeTrue: parts.every((p) => p.canBeTrue),
-      canBeFalse: parts.some((p) => p.canBeFalse),
-      targets: parts.flatMap((p) => p.targets),
-    };
-  }
-
-  // A leading `!` negates the WHOLE operand only when no comparison follows it
-  // at the top level — `!x === y` parses as `(!x) === y`, so that shape is left
-  // to the leaf classifier rather than mis-negated.
-  if (text.startsWith('!') && !hasTopLevelComparison(text.slice(1))) {
-    const inner = analyze(text.slice(1), specifierParam, consts, aliasKeys);
-    return { canBeTrue: inner.canBeFalse, canBeFalse: inner.canBeTrue, targets: inner.targets };
-  }
-
-  const { bare, bareNegated, urlSignals } = classifyCondition(text, specifierParam, consts);
-  // A leaf can carry both an equality and something URL-capable — through a
-  // ternary or a nested call, the only shapes the `||`/`&&` split leaves whole.
-  // `context.parentURL ? real.url.endsWith(X) : specifier === ALIASED` is live
-  // via its consequent, so the URL signal clears the leaf.
-  if (urlSignals.length > 0) return UNKNOWN;
-  const covered = (targets) =>
-    targets.map((target) => ({ target, key: aliasCovers(aliasKeys, target) })).filter((t) => t.key !== null);
-  const deadEqualities = covered(bare);
-  const deadInequalities = covered(bareNegated);
-  // Both senses in one leaf means the leaf is some expression this does not
-  // model. Claim nothing rather than pick one.
-  if (deadEqualities.length > 0 && deadInequalities.length > 0) return UNKNOWN;
-  if (deadEqualities.length > 0) return { canBeTrue: false, canBeFalse: true, targets: deadEqualities };
-  if (deadInequalities.length > 0) return { canBeTrue: true, canBeFalse: false, targets: deadInequalities };
-  return UNKNOWN;
 }
 
 const { files, aliasKeys } = scanTree(ROOT, SEARCH_ROOTS, ROOT_TSCONFIG, fail);
@@ -650,7 +285,7 @@ for (const abs of files) {
     // nothing beside it in the same BRANCH of the condition survives
     // normalisation — so a hook stays flagged even if a SIBLING arm is
     // URL-capable, and a bare arm on a non-aliased specifier (`cesium`) stays
-    // green because it is not dead. `conditionLiveness` walks the condition's
+    // green because it is not dead. `analyze` walks the condition's
     // `||`/`&&` structure rather than scanning it flat, so an `&&` cannot
     // launder a dead equality past a URL-capable conjunct it is joined to.
     const deadTargets = [];

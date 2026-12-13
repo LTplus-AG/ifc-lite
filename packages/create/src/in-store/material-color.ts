@@ -60,10 +60,12 @@ function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: Rea
  * a whole styled representation can be shared with another material.
  *
  * Replaced representations are grouped by effective context (the body
- * context when theirs is gone) and layer set. Each group keeps the side,
- * rendering and, unless the new colour sets alpha, transparency of its first
- * style with shading or rendering, or of its first side-only style when it
- * has none. Groups with equal appearance share one surface style. With no
+ * context when theirs is gone), layer set and effective appearance set.
+ * Within each representation, replaced styled items are grouped by layer set
+ * and effective appearance. Each styled item keeps the side, rendering and,
+ * unless the new colour sets alpha, transparency of its first style with
+ * shading or rendering, or of its first side-only style when it has none.
+ * Styled item groups with equal appearance share one surface style. With no
  * replaced representation, one new `.BOTH.` style goes on the body context.
  * `surfaceStyleId` is the first emitted style.
  *

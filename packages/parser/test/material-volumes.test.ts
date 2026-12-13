@@ -950,11 +950,12 @@ ${quantities('#22')}`);
     });
 
     it('V3 preserves native units after journal recreation without a deletion query', async () => {
-        const store = await parse(occurrenceModel.replace("IFCELEMENTQUANTITY('qt'", 'IFCELEMENTQUANTITY($'));
+        const store = await parse(occurrenceModel.replace('#4,8.', '#6,8000000000.')
+            .replace("IFCELEMENTQUANTITY('qt'", 'IFCELEMENTQUANTITY($'));
         const view = viewWithQuantities(store);
         view.deleteQuantitySet(10, 'Qto_WallBaseQuantities');
         view.createQuantitySet(10, 'Qto_WallBaseQuantities', [
-            { name: 'NetVolume', value: 12, quantityType: QuantityType.Volume, unit: 'm³' },
+            { name: 'NetVolume', value: 12e9, quantityType: QuantityType.Volume, unit: 'mm³' },
         ]);
         Object.defineProperty(view, 'isQuantitySetDeleted', { value: undefined });
         const result = extractMaterialVolumes(store, 10, view);

@@ -84,6 +84,7 @@ export function createStyleEntityReader(
     : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';
   const snapshot = createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(version));
   const extractor = store.source.byteLength > 0 ? new EntityExtractor(store.source) : null;
+  const encoder = new TextEncoder();
   let cacheRevision = view.getMutationRevision();
   const sourceRecords = new Map<number, ReturnType<typeof effectiveSourceRecord>>();
   const readSourceRecord = (
@@ -146,11 +147,11 @@ export function createStyleEntityReader(
           record = null;
         }
       }
-      if (rendering) {
+      if (rendering || (ref && mode === 'exported')) {
         if (!record) throw new Error(`Cannot read created IfcSurfaceStyleRendering #${id} as exported STEP`);
-        const bytes = new TextEncoder().encode(record.text);
+        const bytes = encoder.encode(record.text);
         return new EntityExtractor(bytes).extractEntity({
-          expressId: id, type, byteOffset: 0, byteLength: bytes.byteLength, lineNumber: 0,
+          expressId: id, type: type ?? '', byteOffset: 0, byteLength: bytes.byteLength, lineNumber: 0,
         });
       }
       // A rejected REAL edit keeps the original token.

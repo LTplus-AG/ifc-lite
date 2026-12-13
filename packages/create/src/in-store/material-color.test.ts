@@ -1773,6 +1773,24 @@ END-ISO-10303-21;`;
       expect(reopened.getEntity(52)!.attributes[2]).toEqual([items[1].itemId]);
     }
   });
+
+  it('#13360 Neon r6 item 5 ignores truncated source definitions with skipped out-of-range material slot edits (PRRT_kwDOQ3UF-87Dj5yV)', async () => {
+    const { editor, store, save } = await fixture('IFC4', [
+      "#40=IFCMATERIAL('Unstyled',$,$);",
+      '#50=IFCMATERIALDEFINITIONREPRESENTATION($,$,());',
+    ].join('\n'));
+    editor.setPositionalAttribute(50, 3, '#20');
+    setMaterialColorInStore(editor, store, 20, '#0f0');
+
+    editor.setPositionalAttribute(50, 3, '#40');
+    const created = setMaterialColorInStore(editor, store, 40, '#00f');
+    expect(created.definitionRepresentationId).not.toBe(50);
+
+    const reopened = (await open(save())).store;
+    expect(reopened.getEntity(50)?.attributes).toEqual([null, null, []]);
+    expect(appearance(reopened, 20).rgb).toEqual([0, 1, 0]);
+    expect(appearance(reopened, 40).rgb).toEqual([0, 0, 1]);
+  });
 });
 
 it('#13360 passes through non-string Description and Category in addMaterialToStore while keeping STEP-like strings literal', async () => {

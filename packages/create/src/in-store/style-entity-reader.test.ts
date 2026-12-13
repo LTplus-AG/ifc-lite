@@ -313,3 +313,27 @@ it('#13360 code review round 15 finding 2 skips effectiveCreatedRecord for creat
     serializer.mockRestore();
   }
 });
+
+it('#13360 Neon r6 item 5 skips out-of-range edits on truncated source records in exported mode while keeping created padding (PRRT_kwDOQ3UF-87Dj5yV)', async () => {
+  const { editor, store, save } = await fixture('IFC4', '#50=IFCMATERIALDEFINITIONREPRESENTATION($,$,());');
+  const exported = createStyleEntityReader(store, editor, 'exported');
+
+  editor.setPositionalAttribute(50, 3, '#20');
+  expect(exported(50)?.attributes).toHaveLength(3);
+  expect(exported(50)?.attributes[3]).toBeUndefined();
+
+  editor.setPositionalAttribute(50, 0, 'Short');
+  expect(exported(50)?.attributes).toEqual(['Short', null, []]);
+
+  editor.setAttribute(50, 'RepresentedMaterial', '#20');
+  expect(exported(50)?.attributes).toEqual(['Short', null, []]);
+
+  // Created truncated records still pad when exported and read in exported mode.
+  const created = editor.addEntity('IfcMaterialDefinitionRepresentation', [null, null, []]).expressId;
+  editor.setPositionalAttribute(created, 3, '#20');
+  expect(exported(created)?.attributes).toEqual([null, null, [], 20]);
+
+  const reopened = (await open(save())).store;
+  expect(reopened.getEntity(50)?.attributes).toEqual(['Short', null, []]);
+  expect(reopened.getEntity(created)?.attributes).toEqual([null, null, [], 20]);
+});

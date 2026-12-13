@@ -107,7 +107,6 @@ describe('attribution and layer descriptors', () => {
         { type: 'WMTS', tileMatrixSet: '2056_26', format: 'image/png' },
         { type: 'WMS', layers: id, format: 'image/png' },
       ]);
-      expect(l?.services).toHaveLength(2);
     }
     expect(DATASETS.hailHazard.text).toBe('© MeteoSwiss');
   });

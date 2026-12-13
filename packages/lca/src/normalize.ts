@@ -37,6 +37,8 @@ const GENERIC = new Set([
 
 /** Terms spelling out an excluded abbreviation (KBOB `Polystyrol extrudiert, JACKODUR EVO`); `ohne EPS` keeps `Perlite expansée`. */
 const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: ['polystyrol extrudiert', 'polystyrene extrude'], eps: ['polystyrol expandiert', 'polystyrene expanse'] };
+/** Abbreviations product names glue into compounds (`XPSDämmplatte`), too short for plain containment. */
+export const ABBREVIATIONS: ReadonlySet<string> = new Set(Object.keys(SPELLED_OUT));
 
 /** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} only calls it unclear. */
 const FRENCH = String.raw`sans|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
@@ -286,6 +288,8 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .sort(([a], [b]) => b.length - a.length)
   .map(([key, terms]) => [key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms.flatMap(tokens)] as const);
 
+const isLetter = (ch: string | undefined) => ch !== undefined && ch >= 'a' && ch <= 'z';
+
 /** Affirmed words, one space apart and at both ends, as {@link SYNONYM_KEYS} expects. */
 const padded = (name: string) => ` ${spaced(affirmed(name))} `;
 
@@ -297,10 +301,13 @@ const padded = (name: string) => ` ${spaced(affirmed(name))} `;
  */
 function headSynonyms(item: string, head: string): string[] {
   const text = padded(item);
-  const at = text.search(new RegExp(String.raw`(?<![a-z])${head}`));
+  // The head as a whole word, found without building a regex from the name.
+  let at = text.indexOf(head);
+  while (at !== -1 && (isLetter(text[at - 1]) || isLetter(text[at + head.length]))) at = text.indexOf(head, at + 1);
   if (at < 0) return [];
   let from = text.slice(at - 1);
-  const headEnd = from.indexOf(' ', 1);
+  // A key must start inside the head word; a digit-glued `Putz200Concrete` ends it at `putz`.
+  const headEnd = 1 + head.length;
   const out = new Set<string>();
   for (const [needle, terms] of SYNONYM_KEYS) {
     const k = from.indexOf(needle);

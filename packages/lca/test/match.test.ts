@@ -334,6 +334,40 @@ describe('matchMaterials', () => {
     expect(negated('Beton keines Stahls').excluded).toContain('stahls');
   });
 
+  it('bounds a negated head to its word, at any length (Neon r5 on #13361)', async () => {
+    // A 40k-character head neither throws nor builds a regex from the name.
+    expect(() => negated(`Beton ohne ${'a'.repeat(40_000)}`)).not.toThrow();
+    // A digit ends the head: what follows was swallowed and adds no synonyms.
+    expect(nameNegations('Beton ohne Putz200cast in situ').excluded).toEqual(['putz']);
+    expect(nameNegations('Beton ohne Putz10mmStahlbeton').excluded).toEqual(['putz']);
+    expect((await matched('Beton ohne Putz200Concrete')).listed).toContain('01.002');
+    expect(negated('Beton ohne 2hout').excluded).not.toContain('holz');
+    // `;` closes the negation, so the part after `und:` is affirmed; a French `, ni:` carries.
+    expect(cleanMaterialName('Wall:Mauer ohne XPS; und:Glaswolle')).toBe('Glaswolle');
+    expect(cleanMaterialName('Wall:Mauerwerk sans armature, ni:Beton')).not.toBe('Beton');
+    expect((await matched('Wall:Mauerwerk sans armature, ni:Beton')).listed).not.toContain('01.002');
+  });
+
+  it('excludes an abbreviation glued into a product name (Neon r5 on #13361)', async () => {
+    const glued = { ...material(ds, '10.004'), code: '10.904', name: { de: 'Polystyrol XPSDämmplatte', fr: 'Polystyrène XPSpanneau' } };
+    const withGlued = { ...ds, materials: [...ds.materials, glued] };
+    const listed = (name: string) => lexicalMatch({ name }, withGlued, 20).map((c) => c.code);
+    expect(listed('Polystyrol ohne XPS')).not.toContain('10.904');
+    // Only a known abbreviation reaches into a compound: `Ton` is no part of `Beton`.
+    expect(listed('Beton ohne Ton')).toContain('01.002');
+  });
+
+  it('never auto-assigns an entry that lacks what the name affirms (Neon r5 on #13361)', async () => {
+    // `Hochbaubeton (ohne Bewehrung)` is listed for reinforced concrete, since KBOB books the rebar apart, but not assigned.
+    const concrete: Matcher = { match: () => Promise.resolve([{ code: '01.002', score: 1 }]) };
+    const run = (materialName: string) => matchMaterials([{ elementId: 1, materialName, quantities: { kg: 1 } }], ds, { matcher: concrete });
+    const reinforced = await run('Beton mit Bewehrung');
+    expect(reinforced.assignments.get('Beton mit Bewehrung')).toBeUndefined();
+    expect(reinforced.matches[0].candidates.map((c) => c.code)).toEqual(['01.002']);
+    expect((await run('Beton')).assignments.get('Beton')).toEqual({ code: '01.002' });
+    expect(await assigned('Hochbaubeton')).toBe('01.002');
+  });
+
   it('drops what a negation excludes and leaves an unclear one unresolved (Astra round 2 on #13361)', async () => {
     const EPS = '10.005';
     // An excluded descriptor removes every entry it names, synonyms and abbreviations included.

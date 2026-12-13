@@ -117,6 +117,14 @@ describe('calculate', () => {
     // Nor a negative factor on a 0 quantity, from a map built without applyOverrides (#13356).
     const none: MaterialQuantity = { elementId: 9, materialName: 'Beton', quantities: { m3: 0 } };
     expect(calculate([none], ds, new Map([['Beton', { code: '01.002', quantityFactor: -1 }]])).rows[0].issue).toBe('invalid-quantity');
+    // A 0 factor zeroes a ranged density too; a negative quantity stays invalid (Neon r5 on #13361).
+    const ranged: MaterialQuantity = { elementId: 10, materialName: 'Backstein', quantities: { m3: 1 } };
+    const zeroRange = calculate([ranged], ds, new Map([['Backstein', { code: brick.code, quantityFactor: 0 }]]));
+    expect(zeroRange.rows[0].quantity).toEqual({ unit: 'kg', value: 0 });
+    expect(zeroRange.rows[0].issue).toBeUndefined();
+    expect(zeroRange.incompleteRows).toBe(0);
+    const negativeRange = { ...ranged, quantities: { m3: -1 } };
+    expect(calculate([negativeRange], ds, new Map([['Backstein', { code: brick.code, quantityFactor: 0 }]])).rows[0].issue).toBe('invalid-quantity');
   });
 
   it('labels a material group by its key, whatever spelling came first (#13361 review)', () => {

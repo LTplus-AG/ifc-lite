@@ -12,7 +12,7 @@
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
-import { groupHintsFor, nameNegations, synonymTokensFor, tokens } from './normalize.js';
+import { ABBREVIATIONS, groupHintsFor, nameNegations, negated, synonymTokensFor, tokens } from './normalize.js';
 import { numbers, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
@@ -84,6 +84,8 @@ function coverage(query: readonly string[], candidate: readonly string[]): numbe
 interface Indexed {
   material: LcaMaterial;
   nameTokens: string[];
+  /** Words the entry's name negates (`bewehrung` in `Hochbaubeton (ohne Bewehrung)`). */
+  lacks: string[];
   groupTokens: string[];
   /** The lengths in the name, in mm. */
   lengths: ReadonlySet<string>;
@@ -101,10 +103,20 @@ const lengthsIn = (found: NameNumber[]): string[] => found.flatMap((n) => (n.mm 
 
 const termWords = (excluded: readonly string[]): string[][] => excluded.map((x) => x.split(' '));
 
+/** Whether token `t` names word `w`: alone, in a compound, or as a known abbreviation at its start or end (`xps` in `xpsdaemmplatte`). */
+const names = (t: string, w: string): boolean => t === w || within(t, w) || (ABBREVIATIONS.has(w) && (t.startsWith(w) || t.endsWith(w)));
+
 /** Whether no excluded term has all its words in the entry, alone or in a compound. */
 function admitted(e: Indexed, excluded: readonly string[][]): boolean {
-  return !excluded.some((words) => words.every((w) => e.nameTokens.some((t) => t === w || within(t, w))));
+  return !excluded.some((words) => words.every((w) => e.nameTokens.some((t) => names(t, w))));
 }
+
+/**
+ * Whether the entry's own name lacks a word the authored name affirms:
+ * `Hochbaubeton (ohne Bewehrung)` for `Beton mit Bewehrung`. Still listed,
+ * since KBOB books rebar apart, but never assigned.
+ */
+const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((w) => affirmed.some((t) => names(t, w)));
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
@@ -117,6 +129,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
       return {
         material,
         nameTokens,
+        lacks: [...negated(material.name.de).excluded, ...negated(material.name.fr).excluded],
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),
@@ -259,7 +272,9 @@ export async function matchMaterials(
       return e !== undefined && admitted(e, excludedWords);
     });
     const best = m.candidates[0];
-    if (best && best.score >= minScore && !unclear) assignments.set(m.materialName, { code: best.code });
+    const affirmed = tokens(cleanMaterialName(m.materialName));
+    const sure = best && !unclear && !lacksAffirmed(byCode.get(best.code)!, affirmed);
+    if (sure && best.score >= minScore) assignments.set(m.materialName, { code: best.code });
   }
   return { matches, assignments };
 }

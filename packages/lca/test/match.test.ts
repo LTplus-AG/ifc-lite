@@ -353,7 +353,9 @@ describe('matchMaterials', () => {
     const withGlued = { ...ds, materials: [...ds.materials, glued] };
     const listed = (name: string) => lexicalMatch({ name }, withGlued, 20).map((c) => c.code);
     expect(listed('Polystyrol ohne XPS')).not.toContain('10.904');
-    // Only a known abbreviation reaches into a compound: `Ton` is no part of `Beton`.
+    // Only a known abbreviation glued to a word: `Ton` is no part of `Beton`, `eps` no part of `Steps`.
+    const steps = { ...material(ds, '10.001'), code: '10.906', name: { de: 'Glaswolle Steps', fr: 'Laine de verre Steps' } };
+    expect(lexicalMatch({ name: 'Glaswolle ohne EPS' }, { ...ds, materials: [...ds.materials, steps] }, 20).map((c) => c.code)).toContain('10.906');
     expect(listed('Beton ohne Ton')).toContain('01.002');
   });
 
@@ -365,6 +367,13 @@ describe('matchMaterials', () => {
     expect(reinforced.assignments.get('Beton mit Bewehrung')).toBeUndefined();
     expect(reinforced.matches[0].candidates.map((c) => c.code)).toEqual(['01.002']);
     expect((await run('Beton')).assignments.get('Beton')).toEqual({ code: '01.002' });
+    // A synonym affirms too (/code-review on 8d4ac361f0).
+    expect((await run('Concrete with rebar')).assignments.get('Concrete with rebar')).toBeUndefined();
+    // A spelled-out lack needs all its words: `ohne XPS` lacks `polystyrol extrudiert`.
+    const noXps: Matcher = { match: () => Promise.resolve([{ code: '10.905', score: 1 }]) };
+    const plain = { ...material(ds, '10.001'), code: '10.905', name: { de: 'Daemmung (ohne XPS)', fr: 'Isolation (sans XPS)' } };
+    const xpsRun = await matchMaterials([{ elementId: 1, materialName: 'Polystyrol extrudiert', quantities: { kg: 1 } }], { ...ds, materials: [...ds.materials, plain] }, { matcher: noXps });
+    expect(xpsRun.assignments.get('Polystyrol extrudiert')).toBeUndefined();
     expect(await assigned('Hochbaubeton')).toBe('01.002');
   });
 

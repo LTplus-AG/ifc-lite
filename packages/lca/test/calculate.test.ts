@@ -125,6 +125,8 @@ describe('calculate', () => {
     expect(zeroRange.incompleteRows).toBe(0);
     const negativeRange = { ...ranged, quantities: { m3: -1 } };
     expect(calculate([negativeRange], ds, new Map([['Backstein', { code: brick.code, quantityFactor: 0 }]])).rows[0].issue).toBe('invalid-quantity');
+    // A negative factor on a ranged density is invalid, not a range to pick (/code-review on 8d4ac361f0).
+    expect(calculate([ranged], ds, new Map([['Backstein', { code: brick.code, quantityFactor: -1 }]])).rows[0].issue).toBe('invalid-quantity');
   });
 
   it('labels a material group by its key, whatever spelling came first (#13361 review)', () => {

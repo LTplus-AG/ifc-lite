@@ -178,7 +178,8 @@ function resolve(
   if (!material) return 'unknown-code';
   const converted = toDeclaredUnit(quantitiesFor(share, assignment), material, options);
   const factor = assignment.quantityFactor ?? 1;
-  // A range is reported only for a valid quantity, and 0 times any density in it is 0.
+  // A range is reported only for a valid quantity: an invalid factor is still the issue, and 0 times any density is 0.
+  if (converted === 'mass-range' && !nonNegative(factor)) return 'invalid-quantity';
   if (converted === 'mass-range' && factor === 0) return { value: 0, material };
   if (typeof converted !== 'number') return converted;
   // Check both inputs, not only the product: -1 * 0 and 0 * -1 are -0, which passes `>= 0`.

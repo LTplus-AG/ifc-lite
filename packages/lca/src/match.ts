@@ -84,8 +84,8 @@ function coverage(query: readonly string[], candidate: readonly string[]): numbe
 interface Indexed {
   material: LcaMaterial;
   nameTokens: string[];
-  /** Words the entry's name negates (`bewehrung` in `Hochbaubeton (ohne Bewehrung)`). */
-  lacks: string[];
+  /** Terms the entry's name negates, as words (`bewehrung` in `Hochbaubeton (ohne Bewehrung)`). */
+  lacks: string[][];
   groupTokens: string[];
   /** The lengths in the name, in mm. */
   lengths: ReadonlySet<string>;
@@ -103,8 +103,11 @@ const lengthsIn = (found: NameNumber[]): string[] => found.flatMap((n) => (n.mm 
 
 const termWords = (excluded: readonly string[]): string[][] => excluded.map((x) => x.split(' '));
 
-/** Whether token `t` names word `w`: alone, in a compound, or as a known abbreviation at its start or end (`xps` in `xpsdaemmplatte`). */
-const names = (t: string, w: string): boolean => t === w || within(t, w) || (ABBREVIATIONS.has(w) && (t.startsWith(w) || t.endsWith(w)));
+/** A known abbreviation glued to the start or end of a word (`xps` in `xpsdaemmplatte`, not `eps` in `steps`). */
+const glued = (t: string, w: string): boolean => ABBREVIATIONS.has(w) && t.length - w.length >= MIN_CONTAINED && (t.startsWith(w) || t.endsWith(w));
+
+/** Whether token `t` names word `w`: alone, in a compound, or as a glued abbreviation. */
+const names = (t: string, w: string): boolean => t === w || within(t, w) || glued(t, w);
 
 /** Whether no excluded term has all its words in the entry, alone or in a compound. */
 function admitted(e: Indexed, excluded: readonly string[][]): boolean {
@@ -112,11 +115,19 @@ function admitted(e: Indexed, excluded: readonly string[][]): boolean {
 }
 
 /**
- * Whether the entry's own name lacks a word the authored name affirms:
- * `Hochbaubeton (ohne Bewehrung)` for `Beton mit Bewehrung`. Still listed,
- * since KBOB books rebar apart, but never assigned.
+ * Whether the entry's own name lacks a term the authored name affirms, every
+ * word of it: `Hochbaubeton (ohne Bewehrung)` for `Beton mit Bewehrung` or
+ * `Concrete with rebar`. Still listed, since KBOB books rebar apart, but
+ * never assigned.
  */
-const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((w) => affirmed.some((t) => names(t, w)));
+const lacksAffirmed = (e: Indexed, affirmed: ReadonlySet<string>): boolean =>
+  e.lacks.some((words) => words.every((w) => affirmed.has(w) || [...affirmed].some((t) => glued(t, w))));
+
+/** The cleaned name's words and the KBOB tokens its synonyms imply. */
+function affirmedWords(name: string): Set<string> {
+  const cleaned = cleanMaterialName(name);
+  return new Set([...tokens(cleaned), ...synonymTokensFor(cleaned)]);
+}
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
@@ -129,7 +140,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
       return {
         material,
         nameTokens,
-        lacks: [...negated(material.name.de).excluded, ...negated(material.name.fr).excluded],
+        lacks: termWords([...negated(material.name.de).excluded, ...negated(material.name.fr).excluded]),
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),
@@ -273,7 +284,7 @@ export async function matchMaterials(
     });
     const best = m.candidates[0];
     const top = best && byCode.get(best.code);
-    if (top && !unclear && best.score >= minScore && !lacksAffirmed(top, tokens(cleanMaterialName(m.materialName)))) {
+    if (top && !unclear && best.score >= minScore && !lacksAffirmed(top, affirmedWords(m.materialName))) {
       assignments.set(m.materialName, { code: best.code });
     }
   }

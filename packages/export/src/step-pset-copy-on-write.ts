@@ -188,15 +188,16 @@ export class SharedSetDetachments {
 export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
+/** True when a rename moved this member's source row away. */
+export function renameVacated(view: MutablePropertyView, entityId: number, setName: string, sourceName: string | undefined): boolean {
+  return !!sourceName && !!view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval;
+}
+
 /**
  * Source members by property name, for every live member whose property
  * the session left unedited, in set order, preserving row alignment (`null`
  * at non-reusable positions) so created/source name collisions keep exact rows.
  */
-export function renameVacated(view: MutablePropertyView, entityId: number, setName: string, sourceName: string | undefined): boolean {
-  return !!sourceName && !!view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval;
-}
-
 export function unmodifiedSourceMembers(
   view: MutablePropertyView,
   entityId: number,

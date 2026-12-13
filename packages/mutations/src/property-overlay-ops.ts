@@ -155,14 +155,14 @@ export function writePropertyOverlay(
   const oldDataType = prior?.dataType;
 
   const basePsets = ctx.getBasePropertiesForEntity(entityId);
-  const psetExistsInBase = !ctx.deletedPsets.has(`${entityId}:${psetName}`) && basePsets.some(p => p.name === psetName);
+  const setMasked = ctx.deletedPsets.has(`${entityId}:${psetName}`);
+  const psetExistsInBase = !setMasked && basePsets.some(p => p.name === psetName);
   const psetExistsInNew = ctx.newPsets.get(entityId)?.has(psetName);
 
-  const maskedInSession = ctx.deletedPsets.has(`${entityId}:${psetName}`) || prior?.operation === 'DELETE';
-  const propExistedBefore =
-    oldValue !== null ||
-    (!maskedInSession && basePsets.some(p => p.name === psetName && p.properties.some(prop => prop.name === propName))) ||
-    (!maskedInSession && !!ctx.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName));
+  const maskedInSession = setMasked || prior?.operation === 'DELETE';
+  const propExistedBefore = oldValue !== null || (!maskedInSession && (
+    basePsets.some(p => p.name === psetName && p.properties.some(prop => prop.name === propName)) ||
+    !!ctx.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName)));
 
   // A subsequent value edit still needs the original member's Unit and enumeration.
   if (!renamedFrom && prior?.renamedFrom) {

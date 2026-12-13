@@ -590,6 +590,16 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
 #62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
 #63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`;
 
+    it('#13363 retains a type volume unit refusal across a Height edit', async () => {
+        const store = await parse(model.replace('#4,8.', '#3,8000000000.').replace('#33,#60', '#33,#64,#60') +
+            "\n#64=IFCQUANTITYLENGTH('Height',$,$,3000.,$);");
+        const view = viewWithQuantities(store, [31]);
+        const before = extractMaterialVolumes(store, 10, view);
+        expect(before.elementVolume).toBeNull();
+        view.setQuantity(31, 'Qto_WallBaseQuantities', 'Height', 3500, QuantityType.Length);
+        expect(extractMaterialVolumes(store, 10, view)).toEqual(before);
+    });
+
     it('#13363 uses the project containing the alias through a storey', async () => {
         const store = await parse(`${spatial}
 #81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,#80);

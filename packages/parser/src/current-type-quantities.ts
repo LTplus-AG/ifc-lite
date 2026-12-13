@@ -338,9 +338,9 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
                     const measure = attribute ? getAttributeTypeForSchema(ifcType, attribute, store.schemaVersion) : undefined;
                     const expected = measure ? measureUnit(measure) : undefined;
                     if (!expected || expected.kind !== 'typed' || expected.unitType !== explicitUnitTypes.get(JSON.stringify([set.globalId, q.name]))) throw new CurrentQuantityRefusal('Current quantity journal unit dimension is incompatible');
-                    return { ...original, type: q.type, value: q.value };
                 }
-                return { name: q.name, type: q.type, value: q.value };
+                // The journal has no unit string for a refused native unit.
+                return { ...(q.unit === original?.explicitUnit ? original : undefined), name: q.name, type: q.type, value: q.value };
             }) };
         });
         const replacements = new Map(updated.filter(set => set.globalId).map(set => [set.globalId, set]));

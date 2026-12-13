@@ -234,7 +234,7 @@ it('#13360 code review round 6 finding 1 scans positional and named overrides on
   editor.setAttribute(brokenUndecided, 'Name', `#${unrelated}`);
   expect(() => effectiveCreatedRecord(view, brokenUndecided, store.schemaVersion)).toThrow();
   expect(view.getAttributeOverrideReferenceCandidates(unrelated)).toContain(brokenUndecided);
-  expect(effectiveReferencers(store, view)(unrelated)).toContain(brokenUndecided);
+  expect(effectiveReferencers(store, view)(unrelated)).not.toContain(brokenUndecided);
 
   const brokenPartial = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
   editor.setPositionalAttribute(brokenPartial, 1, [`#${posTarget}`]);
@@ -244,4 +244,31 @@ it('#13360 code review round 6 finding 1 scans positional and named overrides on
   }) as MutablePropertyView;
   expect(effectiveReferencers(store, partialView)(posTarget)).toContain(brokenPartial);
   expect(effectiveReferencers(store, partialView)(unrelated)).not.toContain(brokenPartial);
+});
+
+it('#13360 code review round 7 finding 4 scopes undecided fallback to failing overrides matching target id', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const colour = editor.addEntity('IfcColourRgb', [null, 1, 0, 0]).expressId;
+  const posTarget = editor.addEntity('IfcSurfaceStyle', ['Pos', '.BOTH.', [`#${colour}`]]).expressId;
+  const unrelated = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
+
+  const e1 = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(e1, 0, [Number.NaN]);
+  editor.setAttribute(e1, 'Name', `#${unrelated}`);
+  expect(effectiveReferencers(store, view)(unrelated)).not.toContain(e1);
+
+  const e2 = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(e2, 0, [`#${posTarget}`, Number.NaN]);
+  editor.setAttribute(e2, 'Name', `#${unrelated}`);
+  expect(effectiveReferencers(store, view)(posTarget)).toContain(e2);
+  expect(effectiveReferencers(store, view)(unrelated)).not.toContain(e2);
+
+  const e3 = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(e3, 0, [`#0${posTarget}`, Number.NaN]);
+  editor.setAttribute(e3, 'Name', `#${unrelated}`);
+  expect(effectiveReferencers(store, view)(posTarget)).toContain(e3);
+  expect(effectiveReferencers(store, view)(unrelated)).not.toContain(e3);
 });

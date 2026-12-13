@@ -128,9 +128,9 @@ function fallbackCreatedReferences(
       const bytes = encoder.encode(token);
       return collectRefsInByteRange(bytes, 0, bytes.length).includes(id);
     } catch {
-      // swallow-ok: an unwritable override leaves reference membership undecided
+      // swallow-ok: an unwritable override only marks membership undecided when its own value can mention id
       if (authoredEntityRefs(value).includes(id)) return true;
-      undecided = true;
+      if (rawValueMentionsId(value, id)) undecided = true;
       return false;
     }
   };
@@ -148,6 +148,24 @@ function fallbackCreatedReferences(
     }
   }
   return undecided && fromOverrideIndex;
+}
+
+function rawValueMentionsId(value: unknown, id: number): boolean {
+  const visited = new Set<unknown[]>();
+  const pending: unknown[] = [value];
+  while (pending.length) {
+    const current = pending.pop();
+    if (Array.isArray(current)) {
+      if (visited.has(current)) continue;
+      visited.add(current);
+      for (const child of current) pending.push(child);
+    } else if (typeof current === 'string') {
+      for (const match of current.matchAll(/#([0-9]+)/g)) {
+        if (Number(match[1]) === id) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** In-place writes may only affect the requested products. A shared geometry

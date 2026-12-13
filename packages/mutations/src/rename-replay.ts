@@ -8,90 +8,62 @@ import type { Mutation, PropertyPath } from './types.js';
  * all tagged with one `renamedPath.operation`. Replaying them separately would
  * write a fresh member and lose the source record's Unit, subtype and
  * references, so the operation repeats as one rename across its owners. */
-interface RenameReplay { path: NonNullable<Mutation['renamedPath']>; writes: Mutation[]; removals: Mutation[] }
+interface RenameReplay {
+  path: NonNullable<Mutation['renamedPath']>;
+  owners: number[];
+  waiting: Mutation[];
+  remaining: number;
+}
 
-function renameOperations(mutations: readonly Mutation[]): Map<string, RenameReplay> {
-  const operations = new Map<string, RenameReplay>();
-  for (const mutation of mutations) {
-    const path = mutation.renamedPath;
+/** A complete rename has two adjacent records per owner. Histories may
+ * group by owner, so buffer only edits following a pending owner pair.
+ * Unrelated records stay in input order. */
+export function replayOrder(mutations: Mutation[]): Array<Mutation | RenameReplay> {
+  const groups = new Map<string, RenameReplay>();
+  const first = new Set<Mutation>();
+  const last = new Map<number, Mutation>();
+  for (const row of mutations) {
+    const prior = last.get(row.entityId);
+    last.set(row.entityId, row);
+    const path = row.renamedPath;
     if (!path?.operation) continue;
-    let operation = operations.get(path.operation);
-    if (!operation) operations.set(path.operation, operation = { path, writes: [], removals: [] });
-    const removal = mutation.type === 'DELETE_PROPERTY' || mutation.type === 'DELETE_PROPERTY_SET';
-    (removal ? operation.removals : operation.writes).push(mutation);
+    const key = path.operation;
+    let group = groups.get(key);
+    if (!group) groups.set(key, group = { path, owners: [], waiting: [], remaining: 0 });
+    group.remaining++;
+    if (prior?.renamedPath?.operation !== key || prior.type.startsWith('DELETE') === row.type.startsWith('DELETE')) continue;
+    first.add(prior);
+    group.owners.push(row.entityId);
   }
-  // Only complete operations replay as renames: one write and one removal per owner.
-  for (const [key, { writes, removals }] of operations) {
-    const owners = (list: Mutation[]) => list.map(m => m.entityId).sort((a, b) => a - b).join();
-    if (!writes.length || owners(writes) !== owners(removals) || new Set(writes.map(m => m.entityId)).size !== writes.length) {
-      operations.delete(key);
+  for (const [key, group] of groups) {
+    const { owners } = group;
+    if (owners.length * 2 !== group.remaining || new Set(owners).size !== owners.length) groups.delete(key);
+    group.remaining = owners.length;
+  }
+  if (!groups.size) return mutations;
+
+  const blocked = new Map<number, RenameReplay>();
+  const ordered: Array<Mutation | RenameReplay> = [];
+  const pending = mutations.slice().reverse();
+  while (pending.length) {
+    const row = pending.pop()!;
+    const group = row.renamedPath && groups.get(row.renamedPath.operation);
+    if (group && first.has(row)) continue;
+    const prior = blocked.get(row.entityId);
+    if (prior) {
+      prior.waiting.push(row);
+    } else if (!group) {
+      ordered.push(row);
+    } else {
+      blocked.set(row.entityId, group);
+      if (--group.remaining) continue;
+      ordered.push(group);
+      for (const id of group.owners) blocked.delete(id);
+      while (group.waiting.length) pending.push(group.waiting.pop()!);
     }
   }
-  return operations;
-}
-
-type Step = Mutation | RenameReplay;
-
-// Each owner imposes a sequence of steps. Delay a grouped rename until all
-// preceding edits have run, and only delay later steps that depend on it.
-export function replayOrder(mutations: Mutation[]): Step[] {
-  const renames = renameOperations(mutations);
-  while (renames.size) {
-    const ordered = orderSteps(mutations, renames);
-    if (ordered) return ordered;
-    // A cycle was broken by demoting its renames to individual records.
-    // Rebuild the owner sequences with those records in their original slots.
-  }
-  return mutations;
-}
-
-function orderSteps(mutations: Mutation[], renames: Map<string, RenameReplay>): Step[] | undefined {
-  const previous = new Map<number, Step>();
-  const dependencies = new Map<Step, Step[]>();
-  const position = new Map<Step, number>();
-  for (const [index, mutation] of mutations.entries()) {
-    const step = (mutation.renamedPath && renames.get(mutation.renamedPath.operation)) ?? mutation;
-    const prior = previous.get(mutation.entityId);
-    if (prior === step) continue; // The second half of this owner's rename.
-    if (!dependencies.has(step)) {
-      dependencies.set(step, []);
-      position.set(step, index);
-    }
-    if (prior) dependencies.get(step)!.push(prior);
-    previous.set(mutation.entityId, step);
-  }
-
-  // Iterative postorder keeps long journals off the call stack. Equal
-  // positions retain dependency order in the stable sort below.
-  const ordered: Step[] = [];
-  const visiting = new Set<Step>();
-  const count = renames.size;
-  for (const step of dependencies.keys()) {
-    const stack = [step];
-    while (stack.length) {
-      const current = stack[stack.length - 1];
-      visiting.add(current);
-      const prior = dependencies.get(current)!.at(-1);
-      if (!prior) {
-        ordered.push(current);
-        visiting.delete(current);
-        dependencies.delete(current);
-        stack.pop();
-      } else if (visiting.has(prior)) {
-        for (const item of stack.slice(stack.lastIndexOf(prior))) {
-          if (!('type' in item)) renames.delete(item.path.operation);
-        }
-        dependencies.get(current)!.pop();
-      } else if (dependencies.has(prior)) {
-        stack.push(prior);
-      } else {
-        position.set(current, Math.max(position.get(current)!, position.get(prior)!));
-        dependencies.get(current)!.pop();
-      }
-    }
-  }
-  if (renames.size !== count) return undefined;
-  return ordered.sort((a, b) => position.get(a)! - position.get(b)!);
+  if (blocked.size) throw new Error('Inconsistent rename order across owners');
+  return ordered;
 }
 
 /** A failed group leaves no destination for later edits. Protect the same

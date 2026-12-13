@@ -62,6 +62,7 @@ export interface MutationApplyTarget {
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
   ): unknown;
   deleteEntity(expressId: number): unknown;
+  propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
   renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
 }
 
@@ -116,20 +117,19 @@ export function applyMutationsBatch(
   // Pass 2: apply mutations against the now-complete skip set.
   for (const mutation of target.renameProperty ? replayOrder(mutations) : mutations) {
     if (!('type' in mutation)) {
-      const owners = mutation.writes.map(m => m.entityId).filter(id => !orphaned(id));
+      const owners = mutation.owners.filter(id => !orphaned(id));
       if (owners.length && target.renameProperty) {
         const { from, to } = mutation.path;
         if (owners.some(id => skipped.overlaps(id, from) || skipped.overlaps(id, to))) {
           skipped.add(owners, to);
           continue;
         }
-        try {
-          target.renameProperty(owners, from, to);
-        } catch (error) {
-          // swallow-ok: report and skip the whole rejected group. Plain writes would overwrite a conflicting destination.
+        if (target.propertyPathStatus && owners.some(id => target.propertyPathStatus!(id, from) !== 'present')) {
           skipped.add(owners, to);
-          console.warn('[applyMutations] Skipped rename', error);
+          console.warn('[applyMutations] Skipped rename with missing source', from);
+          continue;
         }
+        target.renameProperty(owners, from, to);
       }
       continue;
     }

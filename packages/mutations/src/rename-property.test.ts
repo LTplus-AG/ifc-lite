@@ -245,18 +245,13 @@ describe('property paths on the effective overlay', () => {
   });
 
   // #13362: a rejected group cannot safely be replayed as its individual writes.
-  it('skips a conflicting replay without overwriting either owner', () => {
+  it('propagates a conflicting replay without overwriting either owner', () => {
     const view = fixture();
     view.renameProperty([1, 2], member('Common', 'Width'), member('Other', 'Size'));
     const replayed = fixture('Size'); // Owner 2 already has Other.Size on the destination base.
     const before = snapshot(replayed);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      replayed.importMutations(view.exportMutations());
-      expect(snapshot(replayed)).toEqual(before);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('rename'),
-        expect.objectContaining({ message: expect.stringContaining('already exists') }));
-    } finally { warn.mockRestore(); }
+    expect(() => replayed.importMutations(view.exportMutations())).toThrow(/already exists/);
+    expect(snapshot(replayed)).toEqual(before);
   });
 
   // #13362: owners can be serialized separately even for a shared operation.
@@ -295,6 +290,12 @@ describe('property paths on the effective overlay', () => {
     try {
       expect(() => bare.importMutations(view.exportMutations())).not.toThrow();
       expect(warn).toHaveBeenCalled();
+      expect(bare.getMutations()).toEqual([]);
+      bare.setOnDemandExtractor(id => view.getBasePropertiesForEntity(id));
+      for (const id of [1, 2]) {
+        expect(bare.getPropertyValue(id, 'Common', 'Width')).toBe(35);
+        expect(bare.propertyPathStatus(id, set('Dimensions'))).toBe('missing-property-set');
+      }
     } finally {
       warn.mockRestore();
     }

@@ -46,7 +46,8 @@ IDS Studio also opens two formats that are not IDS:
   `TBD`) counts as blank, except that in the `Property`, `Specification`,
   description and instructions cells only a no-value mark (`-`, `.`, `n/a`,
   `TBD`, ...) or bare punctuation does, so a name like `NA` is kept; a
-  `Value` cell reads each value's no-value marks, keeping `?` or `NA`. Cardinality
+  `Value` cell reads each value's no-value marks, keeping `?` or `NA`, except
+  on a row that names only its entity, where bare punctuation is no value too. Cardinality
   reads words, check marks and multiplicities (`0..1`, `1..*`). A `DataType` must name an IFC type
   the schema knows (`Label`, `Length`, `IfcPositiveLengthMeasure`); any other
   is noted and ignored. A `URI` must be an `http`, `https`, `ftp` or `urn`

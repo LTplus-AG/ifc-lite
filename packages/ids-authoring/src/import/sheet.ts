@@ -94,7 +94,7 @@ interface Row { n: number; cell: (f: SheetField) => string }
 
 /** Keyword cells blank any placeholder (`-`, `?`, `n/a`, `TBD`): no IFC entity, predefined type or set is named so. */
 const KEYWORD_FIELDS = new Set<SheetField>(['entity', 'predefinedType', 'propertySet', 'facet', 'system', 'cardinality', 'dataType', 'uri', 'ifcVersion']);
-/** Name and text cells blank only what `isNoName` reads. A value cell reads its marks per value (`valuesOf`). */
+/** Name and text cells blank only what `isNoName` reads. Value cells are read in `requirementOf`. */
 const NAME_FIELDS = new Set<SheetField>(['property', 'specification', 'description', 'instructions']);
 
 /** The values a cell lists, one per line or separated by semicolons. */
@@ -323,7 +323,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const facet: SheetFacet = word ?? (pset ? 'property' : system ? 'classification' : 'attribute');
     // Once per word and reading in each specification, as the other notes about its rows.
     if (rawFacet && !word) note(`facet:${rawFacet}:${facet}`, `facet "${cell('facet')}" not recognised; read as ${facet}`);
-    // A row naming only the entity adds the specification and no requirement.
+    // A row naming only the entity adds the specification and no requirement, and its mark does not decide blanks.
     if (!rawFacet && !pset && !name && !system && valuesOf(cell).every(isNoName)) return;
     const card = cell('cardinality');
     const mark = markOf(card);

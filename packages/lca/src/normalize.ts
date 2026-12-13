@@ -26,11 +26,11 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
 const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
 
 /**
- * Where a negation ends: `;()`, a newline, `,` before a non-digit (`2,5`
- * continues it), or a spaced dash between words (`Putz - Kalksandstein`;
- * `10 - 20 cm` continues it). Other punctuation (`.` `/` `+` `&` `:`) continues it.
+ * Where a negation ends: `;()`, or `,` or a spaced dash between words
+ * (`Putz - Kalksandstein`). Next to a number either could be a decimal or
+ * a range (`2,5`, `10 - 20`), so there, like every other mark, it continues.
  */
-const DELIMITER = String.raw`[;()\n]|,(?!\d)|(?<=[a-z])\s+[-–—]\s+(?=[a-z])`;
+const DELIMITER = String.raw`[;()]|(?<=[a-z])(?:\s*,|\s+[-–—])\s*(?=[a-z])`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:ohne|sans|without)(?![a-z])(?:(?!${DELIMITER}).)*`, 'g');
 
 /**
@@ -72,7 +72,8 @@ export function numbers(text: string): NameNumber[] {
     .matchAll(/(\d+(?:[.,]\d+)?)(?:\s*(mm|cm|m)\b)?/g);
   return [...found].map(([, raw, unit]) => {
     const n = Number(raw.replace(',', '.'));
-    return unit ? { value: canonical(n), mm: canonical(n * MM_PER[unit]) } : { value: canonical(n) };
+    const value = canonical(n);
+    return unit ? { value, mm: canonical(n * MM_PER[unit]) } : { value };
   });
 }
 

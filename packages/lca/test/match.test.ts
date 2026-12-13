@@ -98,7 +98,7 @@ describe('lexicalMatch', () => {
 
   it('cleans and matches a long authored name in linear time (Astra round 2 on #13361)', () => {
     const n = 40_000;
-    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`, 'nix '.repeat(n / 4)]) {
+    for (const name of [`x${'_'.repeat(n)}x`, `x${' '.repeat(n)}x`, `Beton ${'/'.repeat(n)}x`, `${'1'.repeat(n)}-`, `x,${' '.repeat(n)}x`, 'nix '.repeat(n / 4), 'ohne:'.repeat(n / 5)]) {
       const started = performance.now();
       lexicalMatch({ name }, ds);
       expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
@@ -233,6 +233,17 @@ describe('matchMaterials', () => {
     expect(nameNegations('Mauerwerk ohne Putz: Stahlbeton').excluded).toEqual(['putz']);
     expect(nameNegations('Holz ohne Putz:Glass').excluded).toEqual(['putz']);
     expect(nameNegations('Stahlbeton:Beton ohne Putz:Stahlbeton')).toMatchObject({ excluded: ['putz'], unclear: false });
+    // Empty parts (stripped ids, colours) are skipped on the way to the next part (/code-review on 90a43272c7).
+    for (const name of ['Kalksandstein ohne Putz:1234567:Beton', 'Kalksandstein ohne Putz: :Beton']) expect(nameNegations(name).unclear, name).toBe(true);
+    for (const name of ['Floor:Mauerwerk ohne Putz:123456', 'Floor:Kalksandstein ohne Putz:140-100-70']) expect(nameNegations(name).unclear, name).toBe(false);
+    // A dangling keyword reads the next part as its object: synonyms, short words and `ni` alike.
+    expect(nameNegations('Holz ohne: Steel').excluded).toEqual(expect.arrayContaining(['steel', 'stahl']));
+    expect(nameNegations('Beton ohne: PU Schaum').unclear).toBe(true);
+    expect(nameNegations('Beton:Isolation ni EPS ni:XPS').excluded).toEqual([]);
+    expect(negated('Beton ohne PU Schaum').unclear).toBe(true);
+    expect(negated("Béton sans l'armature").unclear).toBe(false);
+    // With no part kept, a negation's synonyms do not reach the next part.
+    expect(nameNegations('Mauerwerk ohne Putz:Concrete').excluded).toEqual(['putz']);
     // An unclear negation in a dropped part still blocks.
     for (const name of ['Daemmung EPS:ohne PU', 'Beton:ohne Putz und Farbe']) expect(nameNegations(name).unclear, name).toBe(true);
     // Lexical ranking applies the wrapper exclusion before taking the top K.

@@ -234,9 +234,19 @@ export function liveSetMembers(
         && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
       )) continue;
       const properties = memberRows(setId, members);
-      const extracted = (sourceBase
-        ? readBase?.().find((set) => !set.predefined && set.name === setName)?.properties
-        : undefined) ?? (present ? current[at].properties : undefined);
+      const viewSets = sourceBase
+        ? (readBase?.() ?? []).filter((set) => !set.predefined && set.name === setName)
+        : [];
+      const memberIds = new Set(members.map((m) => m.id));
+      // Prefer readBase for overlay-created owners only when its rows belong to this set (or omit expressIds altogether).
+      const matchedView = viewSets.find((set) => set.properties.some((row) => {
+        const rowId = (row as Property & { expressId?: number }).expressId;
+        return rowId !== undefined && memberIds.has(rowId);
+      })) ?? (viewSets.length === 1 && viewSets[0].properties.length > 0
+        && viewSets[0].properties.every((row) => (row as Property & { expressId?: number }).expressId === undefined)
+        ? viewSets[0]
+        : undefined);
+      const extracted = matchedView?.properties ?? (present ? current[at].properties : undefined);
       let extractedById: Map<number, string> | undefined;
       const removedIds = new Set<number>();
       if (renamed && typeof view.getPropertyMutation === 'function') {

@@ -555,3 +555,42 @@ it('exports moved and subsequently renamed members cleanly when a native rename 
   expect.soft(sets.find(s => s.name === 'A')?.properties).toMatchObject([{ name: 'Label', value: 'NEW', structure: 'enumerated' }]);
   expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
+
+it('falls back to sourceBase when aliased readBase members do not match the copied set ids (#13362 code review round 9 finding 3)', async () => {
+  const { store, view, write } = await setup(`#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);
+#10=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);
+#11=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'A','Copied',(#9,#10));`);
+  new StoreEditor(store, view);
+  view.setOnDemandExtractor((id, current = view) => extractPropertiesOnDemand(store, id, current));
+  const wall2 = view.createEntity('IfcWall', ['1aaaaaaaaaaaaaaaaaaaaa', null, 'Wall2', null, null, null, null, null, '.NOTDEFINED.']).expressId;
+  view.setEntityAlias(wall2, 1);
+  view.createEntity('IfcRelDefinesByProperties', ['1bbbbbbbbbbbbbbbbbbbbb', null, null, null, [`#${wall2}`], '#11']);
+  view.setAttribute(9, 'Name', 'Breadth');
+  view.setAttribute(10, 'Name', 'Width');
+  view.renameProperty([wall2], path('A', 'Width'), path('A', 'Size'));
+  view.deleteProperty(wall2, 'A', 'Status');
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Breadth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).toContain("IFCPROPERTYENUMERATEDVALUE('Width',$,(IFCLABEL('NEW')),#5)");
+  const { store: parsed } = await setup('', out);
+  expect(extractPropertiesOnDemand(parsed, wall2).find(s => s.name === 'A')?.properties)
+    .toMatchObject([{ name: 'Breadth', value: 35 }, { name: 'Width', value: 'NEW', structure: 'enumerated' }, { name: 'Size', value: 35 }]);
+});
+
+it('keeps readBase-first order on an aliased duplicated entity sharing the source set (#13362 code review round 9 finding 3)', async () => {
+  const { store, view, write } = await setup();
+  new StoreEditor(store, view);
+  view.setOnDemandExtractor((id, current = view) => extractPropertiesOnDemand(store, id, current));
+  const wall2 = view.createEntity('IfcWall', ['1aaaaaaaaaaaaaaaaaaaaa', null, 'Wall2', null, null, null, null, null, '.NOTDEFINED.']).expressId;
+  view.setEntityAlias(wall2, 1);
+  view.createEntity('IfcRelDefinesByProperties', ['1bbbbbbbbbbbbbbbbbbbbb', null, null, null, [`#${wall2}`], '#7']);
+  view.setAttribute(4, 'Name', 'Breadth');
+  view.setAttribute(6, 'Name', 'Width');
+  view.renameProperty([wall2], path('A', 'Width'), path('A', 'Size'));
+  const out = write();
+  const { store: parsed } = await setup('', out);
+  expect.soft(extractPropertiesOnDemand(parsed, 1).find(s => s.name === 'A')?.properties)
+    .toMatchObject([{ name: 'Breadth', value: 35 }, { name: 'Width', value: 'NEW', structure: 'enumerated' }]);
+  expect(extractPropertiesOnDemand(parsed, wall2).find(s => s.name === 'A')?.properties)
+    .toMatchObject([{ name: 'Breadth', value: 35 }, { name: 'Size', value: 'NEW', structure: 'enumerated' }]);
+});

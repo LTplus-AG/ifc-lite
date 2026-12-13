@@ -514,14 +514,14 @@ describe('matchMaterials', () => {
     const reinforced = concrete(['01.970', 'Stahlbeton'], ['01.971', 'Beton, bewehrt'], ['01.972', 'Beton, nicht bewehrt'], ['01.973', 'Stahlbeton (ohne Bewehrung)'], ['01.974', 'Beton', 'Reinforced concrete'], ['01.975', 'Stahlbeton', 'Concrete']);
     const name = 'Beton ohne Bewehrung';
     const listed = lexicalMatch({ name }, reinforced, 50).map((c) => c.code);
-    const offered = async (code: string) => (await forced(code, name, reinforced)).assignments.get(name);
+    const offered = async (code: string, authored = name) => (await forced(code, authored, reinforced)).assignments.get(authored);
     for (const code of ['01.970', '01.971']) expect(listed).not.toContain(code);
     // Either language's name counts (01.974, 01.975).
     for (const code of ['01.970', '01.971', '01.974', '01.975']) expect(await offered(code), code).toBeUndefined();
     // A wrapper label states nothing for the material part (`Family:Type`).
-    for (const code of ['01.970', '01.971']) expect((await forced(code, 'Stahlbetonwand:Beton ohne Bewehrung', reinforced)).assignments.get('Stahlbetonwand:Beton ohne Bewehrung'), code).toBeUndefined();
+    for (const code of ['01.970', '01.971']) expect(await offered(code, 'Stahlbetonwand:Beton ohne Bewehrung'), code).toBeUndefined();
     // A word inside the implied one excludes too, as it does inside a name's own words.
-    for (const code of ['01.970', '01.971', '01.974']) expect((await forced(code, 'Beton ohne Stahl', reinforced)).assignments.get('Beton ohne Stahl'), code).toBeUndefined();
+    for (const code of ['01.970', '01.971', '01.974']) expect(await offered(code, 'Beton ohne Stahl'), code).toBeUndefined();
     for (const code of ['01.002', '01.972', '01.973']) expect(await offered(code), code).toEqual({ code });
     // A name that states rebar itself keeps the reinforced entries when it leaves out one rebar product.
     for (const kept of ['Stahlbeton ohne Bewehrungsmatten', 'Stahlbeton ohne:Bewehrungsmatten', 'Beton bewehrt, ohne Bewehrungskorb']) {

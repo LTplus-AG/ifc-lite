@@ -13,7 +13,7 @@ import { materialKey, type Assignment, type MaterialQuantity } from './calculate
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
 import { groupHintsFor } from './hints.js';
-import { ABBREVIATIONS, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, synonymTokensFor, tokens, within } from './normalize.js';
+import { ABBREVIATIONS, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, statedImplies, synonymTokensFor, tokens, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
@@ -117,9 +117,12 @@ const names = (t: string, w: string): boolean => t === w || within(t, w) || glue
  */
 function admitting(name: string, excluded: readonly string[]): (e: Indexed) => boolean {
   const terms = termWords(excluded);
-  const { stated } = nameImplies(name);
-  const implied = (e: Indexed, w: string) => [...e.implies].some((t) => !stated.has(t) && names(t, w));
-  return (e) => !terms.some((words) => words.every((w) => implied(e, w) || e.nameTokens.some((t) => names(t, w))));
+  const stated = statedImplies(name);
+  return (e) => {
+    const implied = [...e.implies].filter((t) => !stated.has(t));
+    const holds = (w: string) => implied.some((t) => names(t, w)) || e.nameTokens.some((t) => names(t, w));
+    return !terms.some((words) => words.every(holds));
+  };
 }
 
 /**
@@ -167,7 +170,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
         material,
         nameTokens,
         lacks: termWords([...lackedTerms(material.name.de), ...lackedTerms(material.name.fr)]),
-        implies: new Set([...nameImplies(material.name.de).kept, ...nameImplies(material.name.fr).kept]),
+        implies: new Set([...nameImplies(material.name.de), ...nameImplies(material.name.fr)]),
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),

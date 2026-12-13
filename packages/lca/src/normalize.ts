@@ -251,18 +251,22 @@ export function nameAffirms(name: string): string[] {
   return [...affirmedBy(texts, kept)];
 }
 
-/**
- * The words a name implies (armierungsstahl for `Stahlbeton` or `Beton,
- * bewehrt`): `stated` by a part that also excludes something, and
- * `kept` across its parts outside its negations. `Stahlbeton ohne Bewehrung`
- * states rebar but keeps none; `Stahlbetonwand:Beton ohne Bewehrung` states none.
- */
-export function nameImplies(name: string): { stated: ReadonlySet<string>; kept: string[] } {
+const impliedBy = (t: string) => impliedIn(t, keysIn(t));
+
+/** The words a name implies outside its negations: armierungsstahl for `Stahlbeton` or `Beton, bewehrt`, none for `Stahlbeton ohne Bewehrung`. */
+export function nameImplies(name: string): string[] {
   const { texts, kept } = readAffirmed(name);
-  const implied = (t: string) => impliedIn(t, keysIn(t));
-  // Texts as the reader joins them, so a dangling `Stahlbeton ohne:Bewehrungsmatten` is one.
-  const excluding = texts.filter((t) => read(t).excluded.length > 0);
-  return { stated: new Set(excluding.flatMap(implied)), kept: [...new Set(texts.flatMap(implied))].filter(kept) };
+  return [...new Set(texts.flatMap(impliedBy))].filter(kept);
+}
+
+/**
+ * The words a name implies in a part that also excludes something, negated
+ * or not: rebar for `Stahlbeton ohne Bewehrungsmatten`, none for
+ * `Stahlbetonwand:Beton ohne Bewehrung`. Parts are read as the reader joins
+ * them, so a dangling `Stahlbeton ohne:Bewehrungsmatten` is one.
+ */
+export function statedImplies(name: string): ReadonlySet<string> {
+  return new Set(readParts(name).texts.filter((t) => read(t).excluded.length > 0).flatMap(impliedBy));
 }
 
 function readParts(name: string): PartsReading {

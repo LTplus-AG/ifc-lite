@@ -8,7 +8,7 @@
 
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
-import { computeSetClaims, mutatedMembersForInstance, nextDeleteMutation, preservedRenameRemoval, survivingBaseMember, targetedMutation, targetsSet } from './same-name-set-claims.js';
+import { computeSetClaims, memberHiddenByRemoval, mutatedMembersForInstance, nextDeleteMutation, preservedRenameRemoval, survivingBaseMember, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import {
   generateMutationId, propertyKey,
   type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
@@ -61,7 +61,8 @@ export function readPropertiesForEntity(
     : ctx.getBasePropertiesForEntity(entityId);
 
   const claims = computeSetClaims(basePsets, pset => pset.properties,
-    pset => !pset.predefined && !ctx.deletedPsets.has(`${entityId}:${pset.name}`));
+    pset => !pset.predefined && !ctx.deletedPsets.has(`${entityId}:${pset.name}`),
+    (pset, prop) => memberHiddenByRemoval(readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, pset.name, prop.name), (prop as Property & { expressId?: number }).expressId));
 
   for (const pset of basePsets) {
     if (ctx.deletedPsets.has(`${entityId}:${pset.name}`)) continue;

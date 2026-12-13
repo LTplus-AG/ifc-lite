@@ -33,28 +33,34 @@ export interface SetClaims<S> {
   readonly claimingInstanceForMember: Map<string, Map<string, S>>;
   /** `setName` -> the first base set instance carrying that name. */
   readonly firstInstanceOfSetName: Map<string, S>;
+  /** Instances eligible to claim edits (and subject to rename-removal filtering). */
+  readonly eligibleSets?: ReadonlySet<S>;
 }
 
-export function computeSetClaims<S extends { name: string }>(
+export function computeSetClaims<S extends { name: string }, M extends { name: string } = { name: string }>(
   sets: readonly S[],
-  membersOf: (set: S) => readonly { name: string }[],
+  membersOf: (set: S) => readonly M[],
   /** A set that answers false never claims edits (existing or new members). */
   claimsMembers: (set: S) => boolean = () => true,
+  isRemovedMember: (set: S, member: M) => boolean = () => false,
 ): SetClaims<S> {
   const claimingInstanceForMember = new Map<string, Map<string, S>>();
   const firstInstanceOfSetName = new Map<string, S>();
+  const eligibleSets = new Set<S>();
   for (const set of sets) {
     if (!claimsMembers(set)) continue;
+    eligibleSets.add(set);
     if (!firstInstanceOfSetName.has(set.name)) {
       firstInstanceOfSetName.set(set.name, set);
     }
     let owners = claimingInstanceForMember.get(set.name);
     if (!owners) claimingInstanceForMember.set(set.name, owners = new Map());
     for (const member of membersOf(set)) {
+      if (isRemovedMember(set, member)) continue;
       if (!owners.has(member.name)) owners.set(member.name, set);
     }
   }
-  return { claimingInstanceForMember, firstInstanceOfSetName };
+  return { claimingInstanceForMember, firstInstanceOfSetName, eligibleSets };
 }
 
 /** Whether `key` is currently written for a member of `setName`. */
@@ -108,6 +114,16 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
   if (!mutation) return undefined;
   if (mutation.removedIds?.length) return mutation.removedIds;
   return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
+}
+
+/** True when `mutation`'s rename-removed ids hide `expressId` (exact negation of `survivingBaseMember`). */
+export function memberHiddenByRemoval(
+  mutation: RemovedIds | undefined,
+  expressId: number | undefined,
+): boolean {
+  const removed = removedMemberIds(mutation);
+  if (!removed) return false;
+  return expressId === undefined ? mutation?.operation === 'DELETE' : removed.includes(expressId);
 }
 
 /** True when a DELETE row names specific other member id(s) and therefore leaves `expressId` alive. */
@@ -228,21 +244,27 @@ export function mutatedMembersForInstance<
   buildNew: (name: string, mutation: Mut) => Out,
   targets?: ReadonlyMap<string, readonly [string, string]>,
 ): Out[] {
-  const { claimingInstanceForMember, firstInstanceOfSetName } = claims;
+  const { claimingInstanceForMember, firstInstanceOfSetName, eligibleSets } = claims;
 
   const owners = claimingInstanceForMember.get(set.name);
+  const isEligible = !eligibleSets || eligibleSets.has(set);
   const forSet = (key: string) => targetedMutation(mutations, targets, key, set.name);
   const mutatedMembers: Out[] = [];
-  const deferredSets = new Map<string, Mut>();
   for (const member of members) {
+    if (!isEligible) {
+      mutatedMembers.push(passthrough(member));
+      continue;
+    }
+    const key = memberKey(entityId, set.name, member.name);
+    const mutation = forSet(key);
+    if (memberHiddenByRemoval(mutation, member.expressId)) continue;
+
     const isClaimingInstance = owners?.get(member.name) === set;
     if (!isClaimingInstance) {
       mutatedMembers.push(passthrough(member));
       continue;
     }
 
-    const key = memberKey(entityId, set.name, member.name);
-    const mutation = forSet(key);
     if (mutation) {
       if (mutation.operation === 'DELETE') {
         if (deletePassesThroughMember(mutation, member.expressId)) {
@@ -250,19 +272,9 @@ export function mutatedMembersForInstance<
         }
         continue;
       }
-      if (member.expressId !== undefined && removedMemberIds(mutation)?.includes(member.expressId)) {
-        deferredSets.set(member.name, mutation);
-        continue;
-      }
       mutatedMembers.push(applySet(member, mutation));
     } else {
       mutatedMembers.push(passthrough(member));
-    }
-  }
-
-  for (const [memberName, mutation] of deferredSets) {
-    if (!mutatedMembers.some(m => m.name === memberName)) {
-      mutatedMembers.push(buildNew(memberName, mutation));
     }
   }
 

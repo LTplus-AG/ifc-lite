@@ -1453,3 +1453,110 @@ it('clears restored sourceId and renameRemoval when renaming a property back to 
     removedId: 10,
   });
 });
+
+it('routes SET, DELETE, and rename to the surviving member across same-named base set instances (#13362 code review round 11 finding 3)', () => {
+  const makeTwoInstances = (withSiblings = false) => {
+    let exposeSecond = false;
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      {
+        name: 'P',
+        globalId: 'type-p',
+        properties: withSiblings
+          ? [
+              { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String },
+              { expressId: 12, name: 'Keep', value: 'k', type: PropertyValueType.String },
+            ]
+          : [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+      },
+      ...(exposeSecond
+        ? [
+            {
+              name: 'P',
+              globalId: 'occ-p',
+              properties: withSiblings
+                ? [
+                    { expressId: 11, name: 'X', value: 'from11', type: PropertyValueType.String },
+                    { expressId: 13, name: 'Other', value: 'o', type: PropertyValueType.String },
+                  ]
+                : [{ expressId: 11, name: 'X', value: 'from11', type: PropertyValueType.String }],
+            },
+          ]
+        : []),
+    ]);
+    view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+    exposeSecond = true;
+    return view;
+  };
+
+  // Subtest 1: setProperty on single-member instances routes to surviving #11 with one X.
+  const view1 = makeTwoInstances(false);
+  const edit = view1.setProperty(1, 'P', 'X', 'v');
+  expect(edit.type).toBe('UPDATE_PROPERTY');
+  expect(edit.oldValue).toBe('from11');
+  const pSets1 = view1.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets1).toHaveLength(1);
+  expect(pSets1[0].properties).toEqual([
+    { name: 'X', type: PropertyValueType.String, value: 'v', dataType: undefined },
+  ]);
+  expect(view1.getPropertyValue(1, 'P', 'X')).toBe('v');
+  expect(view1.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+  undo(view1);
+  expect(view1.getForEntity(1).filter(s => s.name === 'P')).toMatchObject([
+    { properties: [{ name: 'X', value: 'from11' }] },
+  ]);
+  expect(view1.getPropertyValue(1, 'P', 'X')).toBe('from11');
+
+  // Subtest 2: setProperty with siblings on both instances edits #11 in occ-p and leaves type-p untouched.
+  const view2 = makeTwoInstances(true);
+  view2.setProperty(1, 'P', 'X', 'v');
+  const pSets2 = view2.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets2).toHaveLength(2);
+  expect(pSets2.find(s => s.globalId === 'type-p')?.properties).toMatchObject([{ name: 'Keep', value: 'k' }]);
+  expect(pSets2.find(s => s.globalId === 'occ-p')?.properties).toMatchObject([
+    { name: 'X', value: 'v' },
+    { name: 'Other', value: 'o' },
+  ]);
+  expect(pSets2.flatMap(s => s.properties).filter(p => p.name === 'X')).toHaveLength(1);
+
+  // Subtest 3: deleteProperty removes surviving #11 in sibling instance and restores on undo.
+  const view3 = makeTwoInstances(false);
+  const del = view3.deleteProperty(1, 'P', 'X');
+  expect(del?.oldValue).toBe('from11');
+  expect(view3.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(view3.getPropertyValue(1, 'P', 'X')).toBeNull();
+  undo(view3);
+  expect(view3.getPropertyValue(1, 'P', 'X')).toBe('from11');
+  expect(view3.getForEntity(1).filter(s => s.name === 'P')).toMatchObject([
+    { properties: [{ name: 'X', value: 'from11' }] },
+  ]);
+
+  // Subtest 4a: direct renameProperty on survivor resolves sourceId 11 and leaves no lingering X.
+  const view4a = makeTwoInstances(false);
+  view4a.renameProperty([1], member('P', 'X'), member('P', 'Y'));
+  const pSets4a = view4a.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets4a).toHaveLength(1);
+  expect(pSets4a[0].properties).toMatchObject([{ name: 'Y', value: 'from11' }]);
+  expect(view4a.getPropertyMutation(1, 'P', 'Y')?.renamedFrom?.sourceId).toBe(11);
+  expect(view4a.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(view4a.getPropertyValue(1, 'P', 'Y')).toBe('from11');
+  expect(view4a.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+
+  // Subtest 4b: edit then rename resolves sourceId 11 with edited: true, and recreating X emits one X.
+  const view4b = makeTwoInstances(false);
+  view4b.setProperty(1, 'P', 'X', 'v');
+  view4b.renameProperty([1], member('P', 'X'), member('P', 'Y'));
+  expect(view4b.getPropertyMutation(1, 'P', 'Y')?.renamedFrom).toMatchObject({
+    psetName: 'P',
+    sourceId: 11,
+    edited: true,
+  });
+  const pSets4b = view4b.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets4b).toHaveLength(1);
+  expect(pSets4b[0].properties).toMatchObject([{ name: 'Y', value: 'v' }]);
+
+  view4b.setProperty(1, 'P', 'X', 'brand-new');
+  const xMembers = view4b.getForEntity(1).filter(s => s.name === 'P').flatMap(s => s.properties).filter(p => p.name === 'X');
+  expect(xMembers).toHaveLength(1);
+  expect(xMembers[0].value).toBe('brand-new');
+});

@@ -98,14 +98,14 @@ export function renamePropertyOverlay(
   }
   const renamedPath = { from: { ...from }, to: { ...to }, operation };
   const target = find(to.psetName);
-  const baseSet = ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : base.find(set => set.name === source.name);
+  const baseSets = ctx.deletedPsets.has(`${id}:${source.name}`) ? [] : base.filter(set => set.name === source.name && !set.predefined);
   const origin = (property: Property): PropertyMutation['renamedFrom'] => {
     const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, id, source.name, property.name);
     if (prior?.renamedFrom) return prior.renamedFrom;
     const propId = (property as Property & { expressId?: number }).expressId;
     const member = ((propId !== undefined
-      ? baseSet?.properties.find(p => (p as Property & { expressId?: number }).expressId === propId)
-      : undefined) ?? (baseSet ? survivingBaseMember([baseSet], property.name, prior) : undefined)) as (Property & { expressId?: number }) | undefined;
+      ? baseSets.flatMap(set => set.properties).find(p => (p as Property & { expressId?: number }).expressId === propId)
+      : undefined) ?? survivingBaseMember(baseSets, property.name, prior)) as (Property & { expressId?: number }) | undefined;
     if (!member) return undefined;
     const edited = prior?.operation === 'SET';
     return {
@@ -120,7 +120,7 @@ export function renamePropertyOverlay(
     if (origins.size !== source.properties.length) throw new Error(`Duplicate property names in "${source.name}" on #${id}`);
     deletePropertySetOverlay(ctx, id, source.name).renamedPath = renamedPath;
     createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
-      name: source.renamedFrom ?? baseSet?.name, origins, maskBase: base.some(set => set.name === to.psetName),
+      name: source.renamedFrom ?? baseSets[0]?.name, origins, maskBase: base.some(set => set.name === to.psetName),
     }).renamedPath = renamedPath;
     return;
   }

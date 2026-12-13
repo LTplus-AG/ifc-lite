@@ -733,3 +733,24 @@ it('preserves member order and edits restored member in place in STEP after roun
     { name: 'Status', value: 'NEW' },
   ]);
 });
+
+it('exports a single edited survivor when removed and surviving members sit in different same-named base sets (#13362 code review round 11 finding 3)', async () => {
+  const single = fixture.replace("#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);\n", '').replace('(#4,#6)', '(#4)');
+  const { store, view, write } = await setup(
+    "#9=IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('from9'),$);\n#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R',$,(#9));\n#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+    single,
+  );
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(10, 'Name', 'A');
+  view.setProperty(1, 'A', 'Width', 'v');
+
+  const out = write();
+  expect.soft(out).not.toContain("'from9'");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect.soft(sets.filter(s => s.name === 'A').flatMap(s => s.properties)).toEqual([
+    expect.objectContaining({ name: 'Width', value: 'v' }),
+  ]);
+  expect.soft(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});

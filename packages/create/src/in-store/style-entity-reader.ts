@@ -36,6 +36,13 @@ function isOverlayScanError(error: unknown): boolean {
   return error instanceof Error && (error as { code?: unknown }).code === 'STEP_OVERLAY_INVALID_ARGS';
 }
 
+// Mirrors serializeNamedAttribute's REAL-slot check: empty clears to '$',
+// finite numbers write REAL, and anything else is rejected by the writer.
+function isRejectedTransparencyEdit(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed !== '' && !Number.isFinite(Number(trimmed));
+}
+
 /** Read one live entity as the next export will write it (#5249). */
 export function createStyleEntityReader(
   store: IfcDataStore,
@@ -62,7 +69,8 @@ export function createStyleEntityReader(
     // A bare authored 1 can be a factor, while a parsed 1 can be a reference.
     // Let the writer qualify SELECTs before decoding the rendering for recolouring.
     const rendering = mode === 'exported' && type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
-    if (rendering || named.some(edit => edit.name === 'Transparency')) {
+    const transparency = named.find(edit => edit.name === 'Transparency');
+    if (rendering || transparency) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
         record = effectiveSourceRecord(view, id,
@@ -71,8 +79,9 @@ export function createStyleEntityReader(
         try {
           record = effectiveCreatedRecord(view, id, version);
         } catch (error) {
-          if (rendering || !isOverlayScanError(error)) throw error;
-          // swallow-ok: authored reads and non-rendering records whose authored args fail to scan resolve via metadata without SELECT ambiguity
+          const rejectedTransparency = transparency !== undefined && isRejectedTransparencyEdit(transparency.value);
+          if (rendering || rejectedTransparency || !isOverlayScanError(error)) throw error;
+          // swallow-ok: authored reads and non-rendering records whose authored args fail to scan resolve via metadata when Transparency is writer-valid
           record = null;
         }
       }

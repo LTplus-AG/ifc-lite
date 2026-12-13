@@ -93,3 +93,21 @@ it('#13360 code review round 7 finding 3 keeps authored metadata fallback for un
   editor.setAttribute(badRendering, 'Transparency', '0.4');
   expect(() => createStyleEntityReader(store, editor)(badRendering)).toThrow(/Cannot write NaN/);
 });
+
+it('#13360 code review round 8 finding 2 refuses unscannable renderings with a rejected Transparency edit in authored mode', async () => {
+  const { editor, store } = await fixture('IFC4');
+  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+  const authored = createStyleEntityReader(store, editor);
+  expect(authored(rendering)?.attributes.slice(0, 4)).toEqual(['#30', 0.7, 1, '.0.']);
+
+  for (const bad of ['n/a', 'Infinity', '-Infinity', 'NaN', '$']) {
+    editor.setAttribute(rendering, 'Transparency', bad);
+    expect(() => authored(rendering), `Transparency=${bad}`).toThrow(/invalid STEP argument list/);
+  }
+
+  // Round 7 fallback remains intact for writer-accepted Transparency edits.
+  editor.setAttribute(rendering, 'Transparency', '0.4');
+  expect(authored(rendering)?.attributes.slice(0, 4)).toEqual(['#30', 0.4, 1, '.0.']);
+  editor.setAttribute(rendering, 'Transparency', '');
+  expect(authored(rendering)?.attributes.slice(0, 4)).toEqual(['#30', null, 1, '.0.']);
+});

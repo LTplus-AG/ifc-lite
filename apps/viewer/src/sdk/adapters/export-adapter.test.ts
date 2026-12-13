@@ -977,3 +977,12 @@ last');
     assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
   });
 }
+
+for (const head of ['#77/**/=', '#77=/**/']) {
+  test(`deleting the schedule removes ${head}IFCTASK and its relation (#13370)`, () => {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${head}IFCTASK('task',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);
+#78=IFCRELASSIGNSTOPROCESS('rel',#10,$,$,(#11),$,#77,$);
+#12=IFCWALL`);
+    assert.equal(injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }), SAMPLE_STEP);
+  });
+}

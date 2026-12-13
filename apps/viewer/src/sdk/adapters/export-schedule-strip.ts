@@ -59,18 +59,13 @@ const SOMETIMES_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 export function stripScheduleEntities(stepContent: string): string {
-  // Pass 1: collect schedule-entity IDs by tokenizing declarations.
-  //
-  // We walk the STEP content at the STATEMENT level (terminated by `;`
-  // outside string literals), not line-by-line. Line-based splitting
-  // breaks when a writer spans an entity across multiple lines —
-  // valid STEP allows whitespace and newlines anywhere outside string
-  // literals. Statement-based walking handles multi-line entities
-  // transparently.
-  const statements = tokenizeStepStatements(stepContent);
+  // Keep complete entity statements for the second pass. A complex or
+  // unreadable declaration still reserves its id during injection.
+  const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<number>();
-  for (const stmt of statements) {
-    if (stmt.kind !== 'entity') continue;
+  for (const stmt of stepDeclarations(stepContent)) {
+    if (stmt.attrEnd < 0 || !stmt.typeUpper) continue;
+    statements.push(stmt);
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.id);
   }
 
@@ -85,11 +80,7 @@ export function stripScheduleEntities(stepContent: string): string {
   const edits: Array<{ start: number; end: number; replacement: string }> = [];
   let cursor = 0;
   for (const stmt of statements) {
-    if (stmt.kind !== 'entity') {
-      // Non-entity text (header, section markers, whitespace) — always keep.
-      continue;
-    }
-    const action = classifyScheduleStatement(stmt, scheduleIds);
+    const action = classifyScheduleStatement(stmt, stepContent.slice(stmt.attrStart, stmt.attrEnd), scheduleIds);
     if (action === 'drop') {
       let end = stmt.end;
       // Also consume a trailing newline so we don't leave blank lines
@@ -98,12 +89,7 @@ export function stripScheduleEntities(stepContent: string): string {
       if (stepContent[end] === '\n') end++;
       edits.push({ start: stmt.start, end, replacement: '' });
     } else if (action !== 'keep') {
-      const original = stepContent.slice(stmt.start, stmt.end);
-      edits.push({
-        start: stmt.start,
-        end: stmt.end,
-        replacement: original.replace(stmt.attributesText, action.attributesText),
-      });
+      edits.push({ start: stmt.attrStart, end: stmt.attrEnd, replacement: action.attributesText });
     }
   }
 
@@ -122,16 +108,17 @@ type StripAction = 'keep' | 'drop' | { attributesText: string };
 
 /** Per-statement classification: keep, drop, or rewrite this record. */
 function classifyScheduleStatement(
-  stmt: { typeUpper: string; id: number; attributesText: string },
+  stmt: StepEntityStatement,
+  attributesText: string,
   scheduleIds: ReadonlySet<number>,
 ): StripAction {
   if (scheduleIds.has(stmt.id)) return 'drop'; // Always-schedule entity itself.
   if (SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper)) {
     // Relationship entity; strip only if it references a schedule id.
-    return referencesAnyId(stmt.attributesText, scheduleIds) ? 'drop' : 'keep';
+    return referencesAnyId(attributesText, scheduleIds) ? 'drop' : 'keep';
   }
   const layout = PRUNED_RELATION_LAYOUTS.get(stmt.typeUpper);
-  if (layout) return classifyPrunedRelation(stmt.attributesText, scheduleIds, layout);
+  if (layout) return classifyPrunedRelation(attributesText, scheduleIds, layout);
   return 'keep';
 }
 
@@ -203,164 +190,80 @@ function splitReferenceAggregate(value: string): Array<{ id: number; text: strin
 }
 
 interface StepEntityStatement {
-  kind: 'entity';
-  /** Byte offset of the `#` in `#ID=…`. */
   start: number;
-  /** Byte offset just past the terminating `;`. */
   end: number;
   id: number;
   typeUpper: string;
-  /** The parenthesised attribute list text including the outer parens. */
-  attributesText: string;
-}
-
-/**
- * Tokenize `stepContent` into entity statements. Skips HEADER / DATA
- * section markers and whitespace; returns only `#ID=TYPE(…);` records.
- * Respects `'…'` string literals (STEP uses `''` to escape a quote).
- */
-function tokenizeStepStatements(stepContent: string): StepEntityStatement[] {
-  const out: StepEntityStatement[] = [];
-  const len = stepContent.length;
-  let i = 0;
-  while (i < len) {
-    // Skip whitespace.
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t' || stepContent[i] === '\n' || stepContent[i] === '\r')) i++;
-    if (i >= len) break;
-    // Only interested in `#N=…;` records. Anything else — header keywords,
-    // section markers, end markers — gets scanned to the next `;` and
-    // discarded as non-entity text.
-    if (stepContent[i] !== '#') {
-      // Scan to next `;` (STEP statements are `;`-terminated).
-      i = scanToStatementEnd(stepContent, i);
-      continue;
-    }
-    const declStart = i;
-    i++; // past '#'
-    // Read id digits.
-    const idStart = i;
-    while (i < len && stepContent.charCodeAt(i) >= 0x30 && stepContent.charCodeAt(i) <= 0x39) i++;
-    if (i === idStart) {
-      // `#` not followed by a digit — not an entity reference. Skip to `;`.
-      i = scanToStatementEnd(stepContent, declStart + 1);
-      continue;
-    }
-    const id = parseInt(stepContent.slice(idStart, i), 10);
-    // Allow whitespace before `=`.
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t')) i++;
-    if (stepContent[i] !== '=') {
-      // `#N` without `=` — reference inside an attribute list; bail.
-      i = scanToStatementEnd(stepContent, declStart + 1);
-      continue;
-    }
-    i++; // past '='
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t')) i++;
-    // Type name: uppercase letters, digits, underscore.
-    const typeStart = i;
-    while (i < len) {
-      const c = stepContent[i];
-      if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || (c >= 'a' && c <= 'z')) i++;
-      else break;
-    }
-    if (i === typeStart) {
-      i = scanToStatementEnd(stepContent, declStart + 1);
-      continue;
-    }
-    const typeUpper = stepContent.slice(typeStart, i).toUpperCase();
-    // Optional whitespace before attribute list.
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t' || stepContent[i] === '\n' || stepContent[i] === '\r')) i++;
-    // Attribute list starts with `(`. Read until matching `)`, respecting
-    // string literals and nested parens.
-    const attrStart = i;
-    if (stepContent[i] !== '(') {
-      i = scanToStatementEnd(stepContent, declStart + 1);
-      continue;
-    }
-    i++; // past '('
-    let depth = 1;
-    while (i < len && depth > 0) {
-      const c = stepContent[i];
-      if (c === "'") {
-        // The shared literal-end rule (`''`, PAGE-directive operand, #7589).
-        // A string that never closes runs to the end, as before.
-        const strEnd = stepStringLiteralEnd(stepContent, i);
-        i = strEnd < 0 ? len : strEnd;
-        continue;
-      }
-      if (c === '(') { depth++; i++; continue; }
-      if (c === ')') { depth--; i++; continue; }
-      i++;
-    }
-    const attrEnd = i;
-    // Expect `;` terminator (optionally preceded by whitespace).
-    while (i < len && (stepContent[i] === ' ' || stepContent[i] === '\t')) i++;
-    if (stepContent[i] !== ';') {
-      // Malformed — scan to next `;` and skip this record.
-      i = scanToStatementEnd(stepContent, attrEnd);
-      continue;
-    }
-    i++; // past ';'
-    const end = i;
-    out.push({
-      kind: 'entity',
-      start: declStart,
-      end,
-      id,
-      typeUpper,
-      attributesText: stepContent.slice(attrStart, attrEnd),
-    });
-  }
-  return out;
+  attrStart: number;
+  /** One past the closing parenthesis, or -1 for an incomplete record. */
+  attrEnd: number;
 }
 
 /** Reserve all declared ids, including complex instances. Only read owners at statement boundaries. */
 export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId: number | undefined } {
-  const head = new RegExp(`${STEP_TRIVIA}#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}([A-Z0-9_]*)`, 'iy');
   let maxId = 0;
   let ownerHistoryId: number | undefined;
-  for (let i = 0; i < text.length; i = scanToStatementEnd(text, i)) {
-    head.lastIndex = i;
-    const match = head.exec(text);
-    if (!match) continue;
-    const id = Number(match[1]);
-    if (!Number.isFinite(id)) continue;
+  for (const { id, typeUpper } of stepDeclarations(text)) {
     maxId = Math.max(maxId, id);
-    if (match[2].toUpperCase() === 'IFCOWNERHISTORY') ownerHistoryId ??= id;
+    if (typeUpper === 'IFCOWNERHISTORY') ownerHistoryId ??= id;
   }
   return { maxId, ownerHistoryId };
 }
 
-/** Advance past the next `;` outside strings and comments. Never walks backwards. */
-function scanToStatementEnd(s: string, from: number): number {
-  const len = s.length;
-  let i = from;
-  while (i < len) {
-    const c = s[i];
-    if (c === "'") {
-      // Header strings too (FILE_NAME, FILE_DESCRIPTION): a PAGE directive's
-      // apostrophe operand must not end the literal (#7589).
-      const end = stepStringLiteralEnd(s, i);
-      if (end < 0) return len;
-      i = end;
-      continue;
+/** Walk complete statements, including header text, so only a real declaration can supply an id. */
+function* stepDeclarations(text: string): Generator<StepEntityStatement> {
+  const head = new RegExp(`(${STEP_TRIVIA})#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}([A-Z0-9_]*)${STEP_TRIVIA}`, 'iy');
+  const tail = new RegExp(`${STEP_TRIVIA};`, 'y');
+  let i = 0;
+  while (i < text.length) {
+    const start = i;
+    head.lastIndex = i;
+    const match = head.exec(text);
+    if (match) i = head.lastIndex;
+    const attrStart = i;
+    let attrEnd = -1;
+    let depth = 0;
+    while (i < text.length) {
+      const c = text[i++];
+      if (c === "'") {
+        // Includes doubled quotes and PAGE directive operands (#7589).
+        const end = stepStringLiteralEnd(text, i - 1);
+        if (end < 0) return;
+        i = end;
+      } else if (c === '/' && text[i] === '*') {
+        const end = text.indexOf('*/', i + 1);
+        if (end < 0) return;
+        i = end + 2;
+      } else if (c === ';') break;
+      else if (c === '(') depth++;
+      else if (c === ')' && --depth === 0 && text[attrStart] === '(') {
+        tail.lastIndex = i;
+        if (tail.test(text)) {
+          attrEnd = i;
+          i = tail.lastIndex;
+          break;
+        }
+      }
     }
-    if (c === '/' && s[i + 1] === '*') {
-      const end = s.indexOf('*/', i + 2);
-      if (end < 0) return len;
-      i = end + 2;
-      continue;
+    if (!match) continue;
+    const id = Number(match[2]);
+    if (Number.isFinite(id)) {
+      yield { start: start + match[1].length, end: i, id, typeUpper: match[3].toUpperCase(), attrStart, attrEnd };
     }
-    if (c === ';') return i + 1;
-    i++;
   }
-  return len;
 }
 
 /** True iff any `#N` token in `rest` has N in the given set. */
 function referencesAnyId(rest: string, ids: ReadonlySet<number>): boolean {
-  const refRegex = /'|#(\d+)/g;
+  const refRegex = /'|\/\*|#(\d+)/g;
   let m: RegExpExecArray | null;
   while ((m = refRegex.exec(rest)) !== null) {
+    if (m[0] === '/*') {
+      const end = rest.indexOf('*/', refRegex.lastIndex);
+      if (end < 0) return false;
+      refRegex.lastIndex = end + 2;
+      continue;
+    }
     if (m[1] === undefined) {
       // A string literal: its `#9` text is not a reference (#7589).
       const end = stepStringLiteralEnd(rest, m.index);

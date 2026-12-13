@@ -30,6 +30,7 @@ export interface MutationApplyTarget {
     skipHistory?: boolean,
     dataType?: string,
   ): unknown;
+  deleteProperty(entityId: number, psetName: string, propName: string): unknown;
   deletePropertySet(entityId: number, psetName: string): unknown;
   deleteQuantitySet(entityId: number, qsetName: string): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
@@ -167,7 +168,10 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY':
         if (mutation.psetName && mutation.propName) {
-          removeProperty(mutation.entityId, mutation.psetName, mutation.propName, mutation.renameRemoval);
+          // Only a partial move needs a special removal marker. Ordinary
+          // deletions must record the same inverse as an interactive edit.
+          if (mutation.renameRemoval) removeProperty(mutation.entityId, mutation.psetName, mutation.propName, mutation.renameRemoval);
+          else target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
         }
         break;
 

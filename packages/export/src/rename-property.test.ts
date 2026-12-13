@@ -315,3 +315,15 @@ it.each(['move first', 'edits first', 'move first, live', 'edits first, live'])(
     expect(parsed.getPropertyValue(1, 'A', 'Width')).toBe('NEW');
   }
 });
+
+it('undoes a replayed deletion without flattening a moved list (#13362)', async () => {
+  const { view, fresh, writeView } = await setup('', fixture.replace(/#4=.+;/, "#4=IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('A'),IFCLABEL('B')),$);"));
+  view.renameProperty([1], path('A', 'List'), path('B', 'List'));
+  view.deleteProperty(1, 'B', 'List');
+  const replay = fresh();
+  replay.importMutations(view.exportMutations());
+  undoRecordedMutationOperations(replay, 1, (draft, m) => {
+    draft.setProperty(1, 'B', 'List', m.oldValue!, m.valueType, undefined, true, m.oldDataType);
+  });
+  expect(writeView(replay)).toContain("IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('A'),IFCLABEL('B')),$)");
+});

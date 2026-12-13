@@ -64,7 +64,7 @@ const RELATION: Record<NonNullable<IdsLightPartOf['relation']>, PartOfRelation> 
 /** Quantities without a datatype: guessed from the name, as the IDS-Light editor does. */
 function guessQuantity(base: string): IdsLightDatatype {
   const b = base.toLowerCase();
-  if (b.includes('width') || b.includes('thickness') || b.includes('length')) return 'length';
+  if (['width', 'thickness', 'length', 'height', 'depth', 'perimeter'].some((w) => b.includes(w))) return 'length';
   if (b.includes('area')) return 'area';
   if (b.includes('volume')) return 'volume';
   return 'number';

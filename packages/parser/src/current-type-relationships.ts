@@ -72,13 +72,13 @@ export class CurrentQuantityRefusal extends Error {}
  * admit public StoreEditor '#id' tokens; partial tokens are rejected before the
  * shared reference decoder is called.
  */
-export function strictRef(value: unknown): number | null {
+export function strictRef(value: unknown, allowTokens = true): number | null {
     const id = typeof value === 'number' ? value
-        : typeof value === 'string' && /^#\d+$/.test(value) ? getReference(value) : undefined;
+        : allowTokens && typeof value === 'string' && /^#\d+$/.test(value) ? getReference(value) : undefined;
     return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required = false, onInvalid?: () => void): number[] {
+export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required = false, onInvalid?: () => void, allowTokens = true): number[] {
     if (value === null || (Array.isArray(value) && value.length === 0)) {
         if (required) throw new CurrentQuantityRefusal('Native required quantity references are unreadable');
         return [];
@@ -87,7 +87,7 @@ export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required =
     if (!Array.isArray(value)) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
     const ids: number[] = [];
     for (const valueId of value) {
-        const id = strictRef(valueId);
+        const id = strictRef(valueId, allowTokens);
         if (id === null) {
             if (!onInvalid) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
             onInvalid();

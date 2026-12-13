@@ -7,7 +7,7 @@ import { QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { effectiveMetadataRecord, retypedSourceType, viewKnowsEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, hasViewAttributeValue, retypedSourceType, viewKnowsEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
@@ -182,8 +182,10 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
 
 // Only native reads have a revision-cached record lookup and tombstones.
 // A missing live child must refuse the visit so the caller can retry flat.
-export function nativeChildRefs(store: IfcDataStore, view: MetadataReadView, refs: unknown[], remaining: number): number[] {
-    const ids = refIds(refs, remaining);
+export function nativeChildRefs(
+    store: IfcDataStore, view: MetadataReadView, refs: unknown[], remaining: number, allowTokens = false,
+): number[] {
+    const ids = refIds(refs, remaining, false, undefined, allowTokens);
     for (const id of ids) {
         if (!view.isDeleted(id) && !effectiveMetadataRecord(store, id, view)) {
             throw new CurrentQuantityRefusal('Native complex quantity child is unreadable');
@@ -233,8 +235,10 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         quantityReferences += refs.length;
         if (quantityReferences > MAX_QUANTITY_REFERENCES) throw new CurrentQuantityRefusal('Native type quantity references exceed the read limit');
     };
-    const childRefs = (refs: unknown[]) => {
-        const ids = nativeChildRefs(store, view, refs, MAX_QUANTITY_REFERENCES - quantityReferences);
+    const allowChildTokens = (groupId: number) => hasViewAttributeValue(view, groupId, 2, 'HasQuantities');
+    const childRefs = (refs: unknown[], groupId?: number) => {
+        const ids = nativeChildRefs(store, view, refs, MAX_QUANTITY_REFERENCES - quantityReferences,
+            groupId !== undefined && allowChildTokens(groupId));
         charge(ids);
         return ids;
     };
@@ -299,7 +303,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         });
         const hasChild = (childId: number) => viewKnowsEntity(view, childId);
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit,
-            deleted ? undefined : visit, { childRefs, hasChild, onMissingMember: onMissing, onIncompleteSet, onComplexSet: deleted ? undefined : onComplexSet });
+            deleted ? undefined : visit, { childRefs, hasChild, allowChildTokens, onMissingMember: onMissing, onIncompleteSet, onComplexSet: deleted ? undefined : onComplexSet });
         // Keep native identities for the journal check only. A complex-only
         // definition has no flat rows, but deleting it still edits the relationship source.
         const [globalId, , name] = attributes;

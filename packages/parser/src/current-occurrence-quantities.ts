@@ -6,7 +6,7 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { effectiveMetadataRecord, viewKnowsEntity, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, hasViewAttributeValue, viewKnowsEntity, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
     MAX_QUANTITY_REFERENCES, sourceQuantityRead,
@@ -164,15 +164,17 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
             return [];
         }
     };
+    const allowChildTokens = (groupId: number) => hasViewAttributeValue(view, groupId, 2, 'HasQuantities');
     return {
-        readEntity, resolveUnit,
+        readEntity, resolveUnit, allowChildTokens,
         startSet: () => { members = 0; },
         memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => {
             // Quantities is mandatory. Preserve the flat reader's distinction between null and [].
             if (refs === null) throw new CurrentQuantityRefusal('Native quantity references are unreadable');
             return refIds(refs, MAX_QUANTITY_REFERENCES, false, refuseSet);
         }, refuseSet),
-        childRefs: (refs: unknown[]) => charge(refs, () => nativeChildRefs(store, view, refs, MAX_QUANTITY_REFERENCES)),
+        childRefs: (refs: unknown[], groupId?: number) => charge(refs, () => nativeChildRefs(
+            store, view, refs, MAX_QUANTITY_REFERENCES, groupId !== undefined && allowChildTokens(groupId))),
     };
 }
 
@@ -193,7 +195,9 @@ export function readOccurrenceQuantities(
     };
     const hasChild = view && ((childId: number) => viewKnowsEntity(view, childId));
     const onComplexSet = !onComplex && checkComplex ? () => {} : undefined;
-    const context = native ? { childRefs: native.childRefs, hasChild, onMissingMember, onComplexSet } : { ...sourceQuantityRead(onMissingMember), onComplexSet };
+    const context = native
+        ? { childRefs: native.childRefs, hasChild, allowChildTokens: native.allowChildTokens, onMissingMember, onComplexSet }
+        : { ...sourceQuantityRead(onMissingMember), onComplexSet };
     const readSet = native?.readEntity ?? ((id: number) => {
         const ref = getEntityRefFromStore(store, id);
         return ref ? extractor.extractEntity(ref) : null;

@@ -61,6 +61,18 @@ export function viewKnowsEntity(view: MetadataReadView, expressId: number): bool
   return view.isDeleted(expressId) || Boolean(viewNewEntity(view, expressId));
 }
 
+/** True when `slot` / `attrName` on `expressId` comes from a view edit or created row rather than source bytes. */
+export function hasViewAttributeValue(
+  view: MetadataReadView,
+  expressId: number,
+  slot: number,
+  attrName: string,
+): boolean {
+  if (viewNewEntity(view, expressId)) return true;
+  if (view.getPositionalMutationsForEntity(expressId)?.has(slot)) return true;
+  return view.getAttributeMutationsForEntity(expressId).some(edit => edit.name === attrName);
+}
+
 /** True when an edit replaces the `RelatingPropertyDefinition` of a defines-by-properties relationship. */
 export function hasDefinitionTargetEdit(
   store: IfcDataStore,

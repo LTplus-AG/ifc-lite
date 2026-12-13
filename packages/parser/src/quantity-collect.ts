@@ -37,8 +37,9 @@ export class MissingQuantityChild extends Error {}
 export const MAX_QUANTITY_REFERENCES = 4_096;
 
 export interface QuantityReadContext {
-    childRefs: (refs: unknown[]) => unknown[];
+    childRefs: (refs: unknown[], groupId?: number) => unknown[];
     hasChild?: (id: number) => boolean;
+    allowChildTokens?: (groupId: number) => boolean;
     sourceGroups?: Map<number, QuantityEntityRecord | null>;
     onMissingMember?: (id?: number, reason?: string) => void;
     onIncompleteSet?: (source: ComplexSource, reason?: string) => void;
@@ -365,20 +366,20 @@ export function readQuantitySetRecord(
     const report = context?.onIncompleteSet;
     const members = context && report ? { ...context, onMissingMember: (_id?: number, reason?: string) => report(source, reason) } : context;
     const reportComplex = !onComplex ? context?.onComplexSet : undefined;
-    const allowTokens = Boolean(readEntity);
+    const allowTokens = (group: QuantityEntityRecord) => context?.allowChildTokens?.(group.expressId) ?? false;
     // Receivers are idempotent per set, so repeated complex members need no guard.
     const visitComplex = onComplex
         ? (group: QuantityEntityRecord) => {
-            const valid = validComplexGroup(store, group, allowTokens, context?.hasChild);
+            const valid = validComplexGroup(store, group, allowTokens(group), context?.hasChild);
             if (!valid) { members?.onMissingMember?.(); return; }
             onComplex(source, visit => {
-                const children = context ? context.childRefs(valid.refs) : valid.refs;
+                const children = context ? context.childRefs(valid.refs, group.expressId) : valid.refs;
                 // Stop at direct children even if the model contains cyclic groups.
                 visit(valid.name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source);
             });
         }
         : reportComplex && ((group: QuantityEntityRecord) => {
-            if (validComplexGroup(store, group, allowTokens, context?.hasChild)) reportComplex(source);
+            if (validComplexGroup(store, group, allowTokens(group), context?.hasChild)) reportComplex(source);
             else members?.onMissingMember?.();
         });
     const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });

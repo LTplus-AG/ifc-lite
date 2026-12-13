@@ -2391,6 +2391,79 @@ ${complexLine}
         }
     });
 
+    // #13363 code review round 12 finding 1: accept '#id' string tokens in HasQuantities only from view edits or created rows.
+    it('#13363 code review round 12 finding 1 rejects source string ref tokens in HasQuantities with a view', async () => {
+        const makeBody = (kind: 'type-owned' | 'type-related' | 'occurrence', needsWidths: boolean) => {
+            const mat = needsWidths ? constituents('$', '$') : "#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);";
+            const widths = needsWidths
+                ? "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('#62'),'Part',$,$);\n#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);\n#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);"
+                : "#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,('#62'),'Part',$,$);\n#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);";
+            const qrefs = needsWidths ? '#33,#60,#61' : '#33,#60';
+            if (kind === 'occurrence') {
+                return `${mat}
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(${qrefs}));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#35=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#32);
+${widths}`;
+            }
+            return `${mat}
+#30=IFCWALLTYPE('t',$,'Type',$,$,${kind === 'type-owned' ? '(#32)' : '$'},$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('g',$,'Qto_A',$,$,(${qrefs}));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+${kind === 'type-related' ? "#35=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32);\n" : ''}${widths}`;
+        };
+
+        for (const kind of ['type-owned', 'type-related', 'occurrence'] as const) {
+            for (const needsWidths of [false, true]) {
+                const store = await parse(makeBody(kind, needsWidths));
+                const renamedView = new MutablePropertyView(null, 'm');
+                renamedView.setPositionalAttribute(60, 0, 'Renamed');
+                for (const view of [undefined, new MutablePropertyView(null, 'm'), renamedView]) {
+                    expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
+                        elementVolume: 8,
+                        volumeSource: 'NetVolume',
+                        complete: false,
+                    });
+                }
+                if (kind !== 'occurrence') {
+                    expect(readCurrentTypeQuantities(store, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+                        status: 'unavailable',
+                        value: null,
+                    });
+                }
+
+                // A view edit to HasQuantities itself accepts '#id' tokens.
+                const editedView = new MutablePropertyView(null, 'm');
+                editedView.setPositionalAttribute(60, 2, ['#62']);
+                const editedResult = extractMaterialVolumes(store, 10, editedView);
+                expect(editedResult).toMatchObject({
+                    elementVolume: 8,
+                    volumeSource: 'NetVolume',
+                    complete: true,
+                });
+                if (needsWidths) {
+                    expect(editedResult.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+                }
+
+                // A view-created complex group also accepts '#id' tokens.
+                const createdView = new MutablePropertyView(null, 'm');
+                createdView.setExpressIdWatermark(1000);
+                const created = createdView.createEntity('IFCPHYSICALCOMPLEXQUANTITY', ['Skin', null, ['#62'], 'Part', null, null]);
+                createdView.setPositionalAttribute(32, 5, needsWidths ? [33, created.expressId, 61] : [33, created.expressId]);
+                const createdResult = extractMaterialVolumes(store, 10, createdView);
+                expect(createdResult).toMatchObject({
+                    elementVolume: 8,
+                    volumeSource: 'NetVolume',
+                    complete: true,
+                });
+                if (needsWidths) {
+                    expect(createdResult.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+                }
+            }
+        }
+    });
+
     // #13363 code review round 10 finding 2: use point type-mutation lookup when available instead of copying the map.
     it('#13363 code review round 10 finding 2 uses point type mutation lookup when available', async () => {
         const store = corruptEntity(await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);

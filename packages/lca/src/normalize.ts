@@ -8,7 +8,7 @@
  * category hints. Ported from the llm-lca-material-match preprocessing.
  */
 
-import { cleaning, COUNTS, fold, KEYWORDS, trimEndWhile } from './clean.js';
+import { cleaning, COUNTS, fold, KEYWORDS, scope, trimEndWhile } from './clean.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 /** Length units, read as numbers in numbers.ts. */
@@ -38,14 +38,6 @@ const GENERIC = new Set([
 /** Terms spelling out an excluded abbreviation (KBOB `Polystyrol extrudiert, JACKODUR EVO`); `ohne EPS` keeps `Perlite expansée`. */
 const SPELLED_OUT: Readonly<Record<string, readonly string[]>> = { xps: ['polystyrol extrudiert', 'polystyrene extrude'], eps: ['polystyrol expandiert', 'polystyrene expanse'] };
 
-/**
- * Where a negation ends: `;()`, or `,` or a spaced dash between words
- * (`Putz - Kalksandstein`). Next to a number either could be a decimal or
- * a range (`2,5`, `10 - 20`), so there, like every other mark, it continues.
- * A French negation also continues over `, ni` (`sans armature, ni acier`).
- */
-const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
-const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 /** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} only calls it unclear. */
 const FRENCH = String.raw`sans|ni(?![a-z])(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'gs');
@@ -161,10 +153,10 @@ export function negated(name: string): Negated {
  *   when no part follows (`Beton ohne:#`).
  */
 export function nameNegations(name: string): Negated {
-  const { text, parts, kept } = cleaning(name);
+  const { text, parts, kept, carried } = cleaning(name);
   if (parts.length === 1) return negated(text);
-  // Read whole, so a keyword before `:` still negates what follows (`Holz ohne: Steel`).
-  const implied = lazily(() => affirmedBy(parts.join(':')));
+  // What each part affirms protects its synonyms in every part, except a part a dangling keyword negates (`Holz ohne: Steel`).
+  const implied = lazily(() => new Set(parts.flatMap((p, i) => (carried[i] ? [] : [...affirmedBy(p)]))));
   const readings = parts.map((p) => read(p, implied));
   // With no part kept, the cleaned text is the whole name: what it swallows
   // across `:` counts. Its exclusions there do not, beyond the dangling carry below.

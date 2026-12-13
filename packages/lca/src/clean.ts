@@ -21,10 +21,28 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
 export const COUNTS = /[\p{L}\p{N};]/u;
 /** Negation keywords, shared with the negation reader. */
 export const KEYWORDS = 'ohne|without|senza|kein|keine|keinen|keiner|keinem|keines';
-/** A negation to where the reader's scope ends (`;()` or a comma): no stem there names the part's material. */
-const NEGATED_TAIL = new RegExp(String.raw`(?<![a-z])(?:${KEYWORDS}|sans)(?![a-z])[^;(),]*`, 'g');
+/**
+ * Where a negation ends: `;()`, or `,` or a spaced dash between words
+ * (`Putz - Kalksandstein`). Next to a number either could be a decimal or
+ * a range (`2,5`, `10 - 20`), so there, like every other mark, it continues.
+ * A French negation also continues over `, ni` (`sans armature, ni acier`).
+ */
+const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
+export const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
+/** A negation and its scope, as the negation reader reads it: no stem there names the part's material. */
+const NEGATED = new RegExp(String.raw`(?<![a-z])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|sans(?![a-z])${scope(true)})`, 'gs');
 /** A part ending on its keyword negates the next part that has a word (`Mauerwerk ohne: Beton`). */
 const DANGLING = new RegExp(String.raw`(?<![a-z])(?:${KEYWORDS}|sans)[^a-z0-9]*$`);
+
+/** Which `:` parts (folded) a dangling keyword in the part before negates; mark-only parts in between are skipped. */
+function carriedParts(folded: readonly string[]): boolean[] {
+  let dangles = false;
+  return folded.map((p) => {
+    const negated = dangles;
+    if (COUNTS.test(p)) dangles = DANGLING.test(p);
+    return negated;
+  });
+}
 /** A run of element ids (6+ digits) and RGB triples. */
 const IDS = /(?:(?:\b\d{6,}\b|\b\d{1,3}-\d{1,3}-\d{1,3}\b)\s*)+/;
 const isSpace = (ch: string) => /\s/.test(ch);
@@ -88,6 +106,8 @@ interface Cleaned {
   parts: string[];
   /** Index of the part kept as the name, or -1 when it kept them all. */
   kept: number;
+  /** Per part, whether a dangling keyword in an earlier part negates it. */
+  carried: boolean[];
 }
 
 export function cleaning(name: string): Cleaned {
@@ -99,14 +119,12 @@ export function cleaning(name: string): Cleaned {
   q = dropIds(q);
   const parts = q.split(':');
   const folded = parts.length > 1 ? parts.map(fold) : [];
-  const kept = parts.length > 1 ? folded.findIndex((p, i) => {
-    let before = i - 1;
-    while (before >= 0 && !COUNTS.test(folded[before])) before--;
-    if (before >= 0 && DANGLING.test(folded[before])) return false;
-    const affirmed = p.replace(NEGATED_TAIL, '');
+  const carried = carriedParts(folded);
+  const kept = folded.findIndex((p, i) => {
+    const affirmed = carried[i] ? '' : p.replace(NEGATED, '');
     return MATERIAL_STEMS.some((s) => affirmed.includes(s));
-  }) : -1;
+  });
   if (kept !== -1) q = parts[kept];
   q = q.replace(/\s+/g, ' ').trim();
-  return { text: q || name, parts, kept };
+  return { text: q || name, parts, kept, carried };
 }

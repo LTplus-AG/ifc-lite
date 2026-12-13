@@ -282,12 +282,16 @@ describe('matchMaterials', () => {
     expect(await assigned('Wall:Waermedaemmung ohne Kaschierung\nund EPS')).toBeUndefined();
     // What one `:` part affirms holds in the others.
     expect((await matched('Wall:Dichtungsbahn:ohne EPDM')).listed).toContain('09.003');
+    expect(nameNegations('Kalksandstein ohne Putz:Dichtungsbahn ohne EPDM').excluded).toEqual(['putz', 'epdm']);
     // A negated `:` part is never kept as the material.
     expect((await matched('Wall:Polystyrol:ohne Glaswolle')).listed.length).toBeGreaterThan(0);
     expect((await matched('Mauerwerk ohne: Beton')).listed).not.toContain('01.002');
     expect((await matched('Mauerwerk ohne:#1234567:Beton')).listed).not.toContain('01.002');
     // A negation ends at `;`, so the material after it still names the part.
     expect(cleanMaterialName('Wall:Ohne Putz; Beton:Exterior')).toBe('Ohne Putz; Beton');
+    expect(cleanMaterialName('Wall:Ohne Putz - Beton:Exterior')).toBe('Ohne Putz - Beton');
+    // A decimal comma does not end it.
+    expect(cleanMaterialName('Wall:Ohne 2,5 cm Daemmung:Exterior')).not.toBe('Ohne 2,5 cm Daemmung');
     // Every German declension of kein; French `pas` stays a noun (`pas de vis`).
     expect(await assigned('Beton mit keiner Bewehrung')).toBe('01.002');
     expect(negated('Vis acier pas de vis').excluded).toEqual([]);

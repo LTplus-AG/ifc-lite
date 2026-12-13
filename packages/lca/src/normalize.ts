@@ -21,8 +21,11 @@ export function fold(text: string): string {
 }
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
+const LETTER = /\p{L}/u;
+/** Marks that always end a negation. */
+const ENDS = ';()';
 /** A part with a word, or a mark that ends a negation, counts when a negation runs across `:`. */
-const COUNTS = /[\p{L}\p{N};()]/u;
+const COUNTS = new RegExp(String.raw`[\p{L}\p{N}${ENDS}]`, 'u');
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 
@@ -44,7 +47,7 @@ const GENERIC = new Set([
  * a range (`2,5`, `10 - 20`), so there, like every other mark, it continues.
  * A French negation also continues over `, ni` (`sans armature, ni acier`).
  */
-const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
+const delimiter = (french: boolean) => String.raw`[${ENDS}]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
 const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
 const KEYWORDS = 'ohne|without|senza|kein|keine|keinen';
 /** `ni` opens a negation only as `ni X ni Y`. Without `sans` it may still be nickel, so {@link negated} only calls it unclear. */
@@ -112,7 +115,9 @@ function read(text: string): Reading {
       if (head === undefined) {
         // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name
         // lacks something. A bare number only as the first item: `ohne Bewehrung 10 und 20` is a range.
-        if ((i === 1 ? WORD_CHAR : /\p{L}/u).test(parts[i + 1])) unclear = true;
+        // An empty first item that a mark closed (`ohne; Putz`) lost its object.
+        const item = parts[i + 1];
+        if (i === 1 ? WORD_CHAR.test(item) || !open : LETTER.test(item)) unclear = true;
         continue;
       }
       swallowed.push(...rest);
@@ -136,15 +141,15 @@ export function negated(name: string): Negated {
 /**
  * Negations of an authored name, read per `:` part, since cleaning may drop
  * a wrapper part (`Floor:Beton:ohne EPS`). A negation still open at the end
- * of a part may continue into the next part with a letter or digit
- * (stripped ids and colours leave parts without):
+ * of a part may continue into the next part with a letter, a digit or one of
+ * `;()` (stripped ids and colours leave parts without):
  * - with its object already in the part, it is unclear when it runs into the
  *   matched text (`Kalksandstein ohne Putz: Beton`, or any part when cleaning
  *   kept the whole name), and ignored before a dropped wrapper
  *   (`Wall:Beton ohne Bewehrung:Exterior`);
  * - ending on its keyword, the next part is its object (`Beton ohne:
  *   Bewehrung`, also when no part was kept); unclear when that is the part
- *   cleaning kept, or when it excludes nothing (`ohne:200`).
+ *   cleaning kept, or when it excludes nothing (`ohne:200`, `ohne:;Putz`).
  */
 export function nameNegations(name: string): Negated {
   const { text, parts, kept } = cleaning(name);
@@ -165,8 +170,7 @@ export function nameNegations(name: string): Negated {
         // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
         const c = read(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
         for (const t of c.excluded) excluded.add(t);
-        // Nothing excluded (`ohne:;Putz`): the object is lost, so never assign.
-        unclear ||= c.unclear || c.excluded.length === 0;
+        unclear ||= c.unclear;
       }
     }
     if (COUNTS.test(parts[j])) next = j;
@@ -216,7 +220,6 @@ function trimEndWhile(text: string, drop: (ch: string) => boolean): string {
   while (end > 0 && drop(text[end - 1])) end--;
   return text.slice(0, end);
 }
-
 
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,

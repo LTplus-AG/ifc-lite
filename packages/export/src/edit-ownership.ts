@@ -6,9 +6,9 @@ import { getAttributeNamesAcrossSchemas, getInheritanceChainAcrossSchemas, type 
 import { type MutablePropertyView } from '@ifc-lite/mutations';
 import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
 import { collectRefsInByteRange } from './reference-collector.js';
-import { authoredEntityRefs } from './effective-index.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
+import { retypeArgTokens } from './retype.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 
@@ -117,28 +117,34 @@ function fallbackCreatedReferences(
   const named = hasNamed ? view.getAttributeMutationsForEntity(expressId) : null;
   const undecided = !hasPositional || !hasNamed;
   const schema = (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
-  const effectiveType = view.getEntityTypeMutation?.(expressId)?.newType ?? row.type;
+  const retype = view.getEntityTypeMutation?.(expressId) ?? null;
+  const effectiveType = retype?.newType ?? row.type;
   const realSlots = getRealTypedSlots(effectiveType, schema);
-  const retyped = effectiveType.toUpperCase() !== row.type.toUpperCase();
-  const attrNames = (named && named.length > 0) || retyped ? getAttributeNamesAcrossSchemas(effectiveType) : null;
+  const attrNames = named && named.length > 0 ? getAttributeNamesAcrossSchemas(effectiveType) : null;
   const coveredSlots = new Set<number>();
-  const sourceNames = retyped ? getAttributeNamesAcrossSchemas(row.type) : [];
-  const byName = sourceNames.length > 0 && !!attrNames?.length;
-  const authoredToken = (targetIndex: number): string => {
-    const sourceIndex = byName ? sourceNames.indexOf(attrNames![targetIndex] ?? '') : targetIndex;
-    if (sourceIndex < 0 || sourceIndex >= row.attributes.length) return '$';
+  let failedTokens: Map<string, unknown> | undefined;
+  const rawTokens = row.attributes.map((value, i) => {
     try {
-      return serializeAttributeSlot(row.type, sourceIndex, row.attributes[sourceIndex], schema);
+      return serializeAttributeSlot(row.type, i, value, schema);
     } catch {
-      // swallow-ok: an unwritable authored slot carries no usable current token; fall back to '$'
-      return '$';
+      // swallow-ok: an unwritable authored slot carries no usable current token; keep its raw value for ref fallback
+      const marker = `\0failed:${i}`;
+      (failedTokens ??= new Map()).set(marker, value);
+      return marker;
     }
+  });
+  const tokens = retype
+    ? retypeArgTokens(rawTokens, row.type, effectiveType, retype.predefinedType, schema).tokens
+    : rawTokens;
+  const authoredToken = (targetIndex: number): string => {
+    const token = tokens[targetIndex];
+    return token === undefined || failedTokens?.has(token) ? '$' : token;
   };
   // An override that cannot serialize conservatively counts as referencing id when its raw value mentions id.
   const mentionsId = (
     index: number,
     serialize: () => string | null,
-    value: Parameters<typeof authoredEntityRefs>[0],
+    value: unknown,
   ): boolean => {
     try {
       const token = serialize();
@@ -164,11 +170,17 @@ function fallbackCreatedReferences(
       if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots), value)) return true;
     }
   }
-  // A retyped row's authored slots map to the new type by attribute name; slots an override already decided are skipped.
-  for (let i = 0; i < row.attributes.length; i++) {
-    const target = byName ? attrNames!.indexOf(sourceNames[i] ?? '') : i;
-    if (target < 0 || coveredSlots.has(target)) continue;
-    if (authoredEntityRefs(row.attributes[i]).includes(id)) return true;
+  // Scan the exporter-ordered authored tokens for slots no override decided.
+  for (let i = 0; i < tokens.length; i++) {
+    if (coveredSlots.has(i)) continue;
+    const token = tokens[i];
+    const failed = failedTokens?.get(token);
+    if (failed !== undefined) {
+      if (rawValueMentionsId(failed, id)) return true;
+      continue;
+    }
+    const bytes = encoder.encode(token);
+    if (collectRefsInByteRange(bytes, 0, bytes.length).includes(id)) return true;
   }
   return undecided && fromOverrideIndex;
 }

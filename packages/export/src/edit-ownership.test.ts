@@ -373,3 +373,37 @@ it('#13360 code review round 8 finding 5 scans object-valued failing overrides f
   expect(() => effectiveCreatedRecord(view, noRefObject, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(unrelated)).not.toContain(noRefObject);
 });
+
+it('#13360 code review round 9 finding 1 derives fallback retyped tokens via retypeArgTokens in the store schema', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  expect(store.schemaVersion).toBe('IFC4');
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const target = editor.addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', null, '.METRE.']).expressId;
+  const posRef = editor.addEntity('IfcSIUnit', ['*', '.AREAUNIT.', null, '.SQUARE_METRE.']).expressId;
+  const byNameRef = editor.addEntity('IfcSIUnit', ['*', '.VOLUMEUNIT.', null, '.CUBIC_METRE.']).expressId;
+
+  // In IFC4, IfcQuantityNumber is IFC4X3-only, so retypeArgTokens keeps slots positional.
+  // IfcPropertySingleValue has [Name, Description, NominalValue, Unit]; IfcQuantityNumber has Unit at index 2.
+  const clean = editor.addEntity('IfcPropertySingleValue', ['P', null, null, 'abc']).expressId;
+  editor.setEntityType(clean, 'IfcQuantityNumber');
+  editor.setAttribute(clean, 'Unit', `#${target}`);
+  expect(effectiveCreatedRecord(view, clean, store.schemaVersion)?.text).toContain(`,$,#${target},'abc'`);
+  expect(effectiveReferencers(store, view)(target)).toContain(clean);
+
+  // Unscannable twin: positional slot 2 is '$', while by-name Unit (source slot 3) is quoted 'abc'.
+  const broken = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', null, 'abc']).expressId;
+  editor.setEntityType(broken, 'IfcQuantityNumber');
+  editor.setAttribute(broken, 'Unit', `#${target}`);
+  expect(() => effectiveCreatedRecord(view, broken, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(target)).toContain(broken);
+
+  // Authored-slot scan must also follow exporter positional tokens when target class is unknown in schema.
+  const authoredPos = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', `#${posRef}`, `#${byNameRef}`]).expressId;
+  editor.setEntityType(authoredPos, 'IfcQuantityNumber');
+  editor.setAttribute(authoredPos, 'Unit', '$');
+  expect(() => effectiveCreatedRecord(view, authoredPos, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(posRef)).not.toContain(authoredPos);
+  expect(effectiveReferencers(store, view)(byNameRef)).toContain(authoredPos);
+});

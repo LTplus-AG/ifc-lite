@@ -26,12 +26,12 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
 const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
 
 /**
- * Where a negation ends: `;()`, a newline, `,` or `/` before a non-digit
- * (`2,5` and `C25/30` continue it), or a spaced dash that is not a range
- * (`10 - 20`). Other punctuation (`.` `+` `&` `:` `-`) continues it.
+ * Where a negation ends: `;()`, a newline, `,` before a non-digit (`2,5`
+ * continues it), or a spaced dash between words (`Putz - Kalksandstein`;
+ * `10 - 20 cm` continues it). Other punctuation (`.` `/` `+` `&` `:`) continues it.
  */
-const DELIMITER = String.raw`[;()\n]|[,/](?!\d)|\s[-–—]\s(?!\d)|(?<!\d)\s[-–—]\s`;
-const NEGATION = new RegExp(String.raw`\b(?:ohne|sans|without)\b(?:(?!${DELIMITER}).)*`, 'g');
+const DELIMITER = String.raw`[;()\n]|,(?!\d)|(?<=[a-z])\s+[-–—]\s+(?=[a-z])`;
+const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:ohne|sans|without)(?![a-z])(?:(?!${DELIMITER}).)*`, 'g');
 
 /**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,

@@ -82,7 +82,14 @@ describe('lexicalMatch', () => {
     expect(tokens('Beton ohne zus. Bewehrung & Putz')).toEqual(['beton']);
     expect(tokens('Beton ohne-10cm Bewehrung')).toEqual(['beton']);
     expect(tokens('Beton ohne, EPS')).toEqual(['beton', 'eps']);
-    expect(tokens('Beton ohne Bewehrung 25 - Kalksandstein')).toEqual(['beton', 'kalksandstein']);
+    expect(tokens('Beton ohne Bewehrung 25 - Kalksandstein')).toEqual(['beton']);
+    expect(tokens('Beton ohne 10cm - 20cm Bewehrung')).toEqual(['beton']);
+    expect(tokens('Beton ohne 10 -  20 cm Bewehrung')).toEqual(['beton']);
+    expect(tokens('Mauerwerk ohne Putz/Gips')).toEqual(['mauerwerk']);
+    expect(tokens('Mauerwerk ohne Putz: Kalksandstein')).toEqual(['mauerwerk']);
+    expect(tokens('Beton ohne10cm Bewehrung')).toEqual(['beton']);
+    expect(tokens('Beton_ohne_Bewehrung')).toEqual(['beton']);
+    expect(tokens('Sansevieria')).toEqual(['sansevieria']);
     expect(numbers('Gipsplatte 12.50')).toEqual([{ value: '12.5' }]);
   });
 

@@ -178,8 +178,8 @@ describe('elevationGrid', () => {
 
   it('excludes zero-weight adjacent tiles when a single node lands on an overview sample near a tile edge (#13371)', async () => {
     // Only sampled node (2_600_906.25, 1_199_093.75) is the bottom-right 125 m overview sample of 2600-1199,
-    // while bbox maxX/minY include a partial trailing step that does not emit another node.
-    const box: BBox = { minX: 2_600_906.25, minY: 1_199_080, maxX: 2_600_920, maxY: 1_199_093.75 };
+    // while bbox maxX/minY include a trailing partial step crossing into 2601-1199 / 2600-1198 without a node.
+    const box: BBox = { minX: 2_600_906.25, minY: 1_198_980, maxX: 2_601_010, maxY: 1_199_093.75 };
     const ownUrl = 'https://cog.test/swissalti3d_2025_2600-1199_2.tif';
 
     // Case A: adjacent tiles absent from STAC must not appear in missingTiles.

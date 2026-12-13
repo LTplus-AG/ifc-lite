@@ -188,8 +188,9 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
     minY: bbox.maxY - (shape.height - 1) * resolution,
     maxY: bbox.maxY,
   };
-  // One tile at the box (preferring tiles directly under `bbox` before falling back to a `gsd`-padded
-  // box around `sampledBBox` so a single-node edge still finds one) tells the level and source pixel size.
+  // One tile at the sampled span (preferring tiles directly under `sampledBBox` before falling back
+  // to a `gsd`-padded box around `sampledBBox` so a single-node seam still finds one) tells the level
+  // and source pixel size.
   const near = {
     minX: sampledBBox.minX - gsd,
     minY: sampledBBox.minY - gsd,
@@ -197,7 +198,7 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
     maxY: sampledBBox.maxY + gsd,
   };
   const probeTile =
-    selectTiles(items, bbox, options.year).tiles.find((t) => cogAsset(t.item, gsd)) ??
+    selectTiles(items, sampledBBox, options.year).tiles.find((t) => cogAsset(t.item, gsd)) ??
     selectTiles(items, near, options.year).tiles.find((t) => cogAsset(t.item, gsd));
   const probe = probeTile ? await open(cogAsset(probeTile.item, gsd)!) : null;
   const g = probe ? await pickLevel(probe, resolution) : gsd;

@@ -14,8 +14,7 @@
 import type { Attribution } from './contracts.js';
 
 const VERIFIED = '2026-11-15';
-/** The hail and flood-statistics entries were read later. */
-const VERIFIED_HAZARDS = '2026-12-13';
+const VERIFIED_HAIL_FLOOD = '2026-12-13';
 
 const SWISSTOPO_OGD = {
   licence: 'swisstopo OGD: open use, commercial use allowed, source reference mandatory',
@@ -113,14 +112,14 @@ export const DATASETS = {
       FSDI_FAIR_USE,
       'The map of hail zones in Annex G1 of SIA 261/1 (2020) remains the normative one; MeteoSwiss notes the standard is being revised',
     ],
-    termsVerifiedOn: VERIFIED_HAZARDS,
+    termsVerifiedOn: VERIFIED_HAIL_FLOOD,
   },
   floodStatistics: {
     datasetId: 'floodStatistics',
     text: '© FOEN',
     ...OPENDATA_OPEN,
     restrictions: [FSDI_FAIR_USE],
-    termsVerifiedOn: VERIFIED_HAZARDS,
+    termsVerifiedOn: VERIFIED_HAIL_FLOOD,
   },
 } satisfies Record<string, Attribution>;
 

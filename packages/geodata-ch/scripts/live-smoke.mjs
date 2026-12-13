@@ -119,12 +119,9 @@ await step('building register points in a polygon', async () => {
 });
 
 /**
- * Every layer of a capabilities document by id, in one forward pass with a layer stack. A layer's head is its
- * text up to its first child `<Layer>` or its `</Layer>`; its id is the first `<Name>` (WMS) or
- * `<ows:Identifier>` (WMTS) there before any `<Style>`. An id listed twice resolves to its first copy in
- * document order. For WMS the text checked is the head
- * joined with all its ancestors' heads, since WMS 1.3.0 layers inherit `<CRS>` from their parents
- * (geo.admin.ch groups such as ch.swisstopo.swissimage list none of their own; 2026-12-13).
+ * Each layer's own text (up to its first child `<Layer>`) by id; WMS lists some ids twice, and the first
+ * copy wins. WMS text also holds its ancestors' text, since WMS 1.3.0 layers inherit `<CRS>` (the
+ * ch.swisstopo.swissimage group lists none of its own; 2026-12-13).
  */
 function capabilitiesLayers(xml, type) {
   const idRe = type === 'WMTS' ? /<ows:Identifier>([^<]*)<\/ows:Identifier>/ : /<Name>([^<]*)<\/Name>/;
@@ -136,10 +133,9 @@ function capabilitiesLayers(xml, type) {
     if (m[0][1] !== '/') {
       if (top) head(top, m.index);
       stack.push({ start: m.index + m[0].length, head: undefined });
-      if (!m[0].endsWith('/>')) continue;
+      continue;
     }
     const l = stack.pop();
-    if (!l) continue;
     const own = head(l, m.index);
     const style = own.indexOf('<Style');
     const id = idRe.exec(style < 0 ? own : own.slice(0, style))?.[1];
@@ -152,26 +148,23 @@ function capabilitiesLayers(xml, type) {
 
 await step('map layer descriptors match the live capabilities', async () => {
   const layers = geo.mapLayers();
-  const urls = [...new Set(layers.flatMap((l) => l.services.map((s) => s.capabilitiesUrl)))];
+  const docTypes = new Map(layers.flatMap((l) => l.services.map((s) => [s.capabilitiesUrl, s.type])));
   const docs = new Map(
     await Promise.all(
-      urls.map(async (u) => {
+      [...docTypes].map(async ([u, type]) => {
         const res = await fetch(u, { signal: AbortSignal.timeout(30_000) });
         expect(res.ok, `GET ${u} answered HTTP ${res.status}`);
         const xml = await res.text();
         // A cut-off document fails even when every layer was found: no XML client could read it.
         expect(/<\/(?:WMS_)?Capabilities>\s*$/.test(xml), `GET ${u}: the document looks truncated (no root close tag at the end)`);
-        return [u, xml];
+        return [u, capabilitiesLayers(xml, type)];
       }),
     ),
   );
-  const parsed = new Map();
   const problems = [];
   for (const l of layers) {
     for (const s of l.services) {
-      const key = `${s.type} ${s.capabilitiesUrl}`;
-      if (!parsed.has(key)) parsed.set(key, capabilitiesLayers(docs.get(s.capabilitiesUrl), s.type));
-      const block = parsed.get(key).get(l.id);
+      const block = docs.get(s.capabilitiesUrl).get(l.id);
       if (block === undefined) problems.push(`${s.type} ${l.id}: not in capabilities`);
       else if (s.type === 'WMTS') {
         if (!block.includes(`<TileMatrixSet>${s.tileMatrixSet}</TileMatrixSet>`)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
@@ -183,7 +176,7 @@ await step('map layer descriptors match the live capabilities', async () => {
     }
   }
   expect(problems.length === 0, problems.join('; '));
-  return `${layers.length} layers match (${urls.length} capabilities documents fetched outside the client)`;
+  return `${layers.length} layers match (${docs.size} capabilities documents fetched outside the client)`;
 });
 
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed, ${geo.requestCount} network requests`);

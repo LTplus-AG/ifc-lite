@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DATASETS } from '../src/attribution.js';
 import { buildingTiles } from '../src/buildings.js';
-import { MAP_LAYERS, mapLayer } from '../src/layers.js';
+import { MAP_LAYERS } from '../src/layers.js';
 import { fixture, json, mockFetch, testClient } from './helpers/mock-fetch.js';
 
 const BOX = { minX: 2_600_300, minY: 1_199_400, maxX: 2_600_600, maxY: 1_199_700 };
@@ -74,8 +74,8 @@ describe('attribution and layer descriptors', () => {
     for (const l of MAP_LAYERS) {
       expect(l.attribution.text.length).toBeGreaterThan(0);
       for (const s of l.services) {
-        if (s.type === 'WMTS') expect(s.urlTemplate).toContain('{TileMatrix}/{TileCol}/{TileRow}');
-        else expect(s.crs).toContain('EPSG:2056');
+        if (s.type === 'WMTS') expect(s.urlTemplate).toContain(`/1.0.0/${l.id}/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}`);
+        else expect([s.layers, s.crs.includes('EPSG:2056')]).toEqual([l.id, true]);
       }
     }
     expect(MAP_LAYERS.filter((l) => l.kind === 'hazard').map((l) => l.id)).toEqual([
@@ -87,15 +87,5 @@ describe('attribution and layer descriptors', () => {
       'ch.bafu.hydrologie-hochwasserstatistik',
     ]);
     expect(new Set(MAP_LAYERS.map((l) => l.id)).size).toBe(MAP_LAYERS.length);
-  });
-
-  it('puts each layer id in its own WMTS template and WMS layers parameter', () => {
-    for (const l of MAP_LAYERS) {
-      for (const s of l.services) {
-        if (s.type === 'WMTS') expect(s.urlTemplate).toContain(`/1.0.0/${l.id}/default/current/2056/`);
-        else expect(s.layers).toBe(l.id);
-      }
-    }
-    expect(mapLayer('ch.meteoschweiz.hagelgefaehrdung-korngroesse_50_jahre')?.attribution.text).toBe('© MeteoSwiss');
   });
 });

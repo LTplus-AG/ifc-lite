@@ -12,12 +12,7 @@
  * https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities
  * (layer names; a GetMap of the overland-flow layer in EPSG:2056 answered
  * 200 image/png). Attribution text follows api3's `layersConfig`.
- *
- * The hail and flood-statistics layers were checked the same way on
- * 2026-12-13: each is in both capabilities documents (WMTS set 2056_26,
- * image/png; WMS in all four `WMS_CRS`), and a WMS GetMap and a WMTS tile in
- * EPSG:2056 answered 200 image/png. `ch.bafu.gefahren-basiskarte`, which older hazard viewers list,
- * is in neither document on that date and is not described here.
+ * The hail and flood-statistics layers were checked the same way on 2026-12-13 (see README).
  */
 
 import { attributionFor, type DatasetId } from './attribution.js';
@@ -45,6 +40,11 @@ function wms(layer: string, format: 'image/jpeg' | 'image/png'): MapServiceDescr
   return { type: 'WMS', url: WMS_BASE, version: '1.3.0', layers: layer, crs: WMS_CRS, format, capabilitiesUrl: WMS_CAPABILITIES };
 }
 
+/** A PNG layer as WMTS and WMS. */
+function png(id: string, tileMatrixSet: string): MapServiceDescriptor[] {
+  return [wmts(id, 'png', tileMatrixSet), wms(id, 'image/png')];
+}
+
 function layer(
   id: string,
   title: string,
@@ -69,21 +69,14 @@ export const MAP_LAYERS: readonly MapLayerDescriptor[] = [
   layer('ch.swisstopo.swissalti3d-reliefschattierung', 'swissALTI3D hillshade', 'basemap', 'relief', [
     wmts('ch.swisstopo.swissalti3d-reliefschattierung', 'png', '2056_26'),
   ]),
-  layer('ch.bafu.gefaehrdungskarte-oberflaechenabfluss', 'Overland flow hazard map', 'hazard', 'surfaceRunoff', [
-    wmts('ch.bafu.gefaehrdungskarte-oberflaechenabfluss', 'png', '2056_27'),
-    wms('ch.bafu.gefaehrdungskarte-oberflaechenabfluss', 'image/png'),
-  ]),
+  layer('ch.bafu.gefaehrdungskarte-oberflaechenabfluss', 'Overland flow hazard map', 'hazard', 'surfaceRunoff',
+    png('ch.bafu.gefaehrdungskarte-oberflaechenabfluss', '2056_27')),
   ...HAIL_RETURN_PERIODS.map((years) => {
     const id = `ch.meteoschweiz.hagelgefaehrdung-korngroesse_${years}_jahre`;
-    return layer(id, `Hail hazard: hailstone size, ${years}-year return period`, 'hazard', 'hailHazard', [
-      wmts(id, 'png', '2056_26'),
-      wms(id, 'image/png'),
-    ]);
+    return layer(id, `Hail hazard: hailstone size, ${years}-year return period`, 'hazard', 'hailHazard', png(id, '2056_26'));
   }),
-  layer('ch.bafu.hydrologie-hochwasserstatistik', 'Flood statistics (gauging stations)', 'hazard', 'floodStatistics', [
-    wmts('ch.bafu.hydrologie-hochwasserstatistik', 'png', '2056_26'),
-    wms('ch.bafu.hydrologie-hochwasserstatistik', 'image/png'),
-  ]),
+  layer('ch.bafu.hydrologie-hochwasserstatistik', 'Flood statistics (gauging stations)', 'hazard', 'floodStatistics',
+    png('ch.bafu.hydrologie-hochwasserstatistik', '2056_26')),
 ];
 
 export function mapLayer(id: string): MapLayerDescriptor | undefined {

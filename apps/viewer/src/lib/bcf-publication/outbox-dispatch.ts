@@ -17,7 +17,7 @@
  * second 401 is recorded as a definite `auth` failure.
  */
 
-import type { BcfApiClient, BcfCommentWriteDto, BcfRequestOptions, BcfTopicDto, BcfTopicWriteDto, BcfViewpointDto } from '@ifc-lite/bcf-api';
+import type { BcfApiClient, BcfRequestOptions, BcfTopicDto } from '@ifc-lite/bcf-api';
 import { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
 export { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
 import { confirmedOwnedFields, normalizeServerUrl, sameOwnedFields } from './outbox-plan.js';
@@ -76,11 +76,17 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
   const projectId = record.target.projectId;
   const receipt = (remoteGuid: string, topicActions?: string[] | null): OutboxReceipt =>
     ({ remoteGuid, at, evidence: 'response', ...(Array.isArray(topicActions) ? { topicActions: [...topicActions] } : {}) });
+  const { payload } = entry;
+  const invalidPayload = (field: string): Prepared => ({
+    refuse: { code: 'rejected', message: `The queued BCF payload needs a string ${field}.`, at },
+  });
   // A topic write's receipt keeps what the server stored, the baseline of the next update's conflict check.
   const topicReceipt = (written: BcfTopicDto): OutboxReceipt => ({ ...receipt(written.guid, written.authorization?.topic_actions),
-    fields: confirmedOwnedFields(written as unknown as Record<string, unknown>, entry.payload) });
+    fields: confirmedOwnedFields(written, entry.payload) });
   if (entry.operation === 'createTopic') {
-    return { send: async options => topicReceipt(await client.createTopic(projectId, entry.payload as unknown as BcfTopicWriteDto, options)) };
+    if (typeof payload.title !== 'string') return invalidPayload('title');
+    const write = { ...payload, title: payload.title };
+    return { send: async options => topicReceipt(await client.createTopic(projectId, write, options)) };
   }
   const topic = remoteTopic(record, entry);
   if (!topic.guid) return { refuse: { code: 'rejected', message: 'The server topic of this entry is unknown.', at } };
@@ -92,19 +98,23 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
     const remote = await client.getTopic(projectId, topicGuid, request);
     const refusal = denied('update', remote.authorization?.topic_actions);
     if (refusal) return refusal;
-    if (!entry.force && !sameOwnedFields(remote as unknown as Record<string, unknown>, entry.baseline)) return { block: 'remote-conflict' };
-    return { send: async options => topicReceipt(await client.updateTopic(projectId, topicGuid, entry.payload as unknown as BcfTopicWriteDto, options)) };
+    if (!entry.force && !sameOwnedFields(remote, entry.baseline)) return { block: 'remote-conflict' };
+    if (typeof payload.title !== 'string') return invalidPayload('title');
+    const write = { ...payload, title: payload.title };
+    return { send: async options => topicReceipt(await client.updateTopic(projectId, topicGuid, write, options)) };
   }
   if (entry.operation === 'createComment') {
     const refusal = denied('createComment', topic.actions);
     if (refusal) return refusal;
-    return { send: async options => receipt((await client.createComment(projectId, topicGuid,
-      entry.payload as unknown as BcfCommentWriteDto, options)).guid) };
+    if (typeof payload.comment !== 'string') return invalidPayload('comment');
+    const write = { ...payload, comment: payload.comment };
+    return { send: async options => receipt((await client.createComment(projectId, topicGuid, write, options)).guid) };
   }
   const refusal = denied('createViewpoint', topic.actions);
   if (refusal) return refusal;
-  return { send: async options => receipt((await client.createViewpoint(projectId, topicGuid,
-    entry.payload as unknown as BcfViewpointDto, options)).guid) };
+  if (typeof payload.guid !== 'string') return invalidPayload('guid');
+  const write = { ...payload, guid: payload.guid };
+  return { send: async options => receipt((await client.createViewpoint(projectId, topicGuid, write, options)).guid) };
 }
 
 export function sameTarget(record: BcfPublication, connection: Pick<PublicationConnection, 'serverUrl' | 'userId'>): boolean {

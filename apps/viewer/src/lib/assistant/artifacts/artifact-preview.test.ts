@@ -150,8 +150,11 @@ test('a property only the type carries is inherited by its occurrences, in the i
   assert.deepEqual(result.samples.map((row) => [row.ifcClass, row.name]), [['IfcSlab', 'floor']]);
 });
 
-test('a review belongs to one model revision', async () => {
+test('#12980 an artifact review survives a cache write and belongs to one model revision', async () => {
+  const { updateModel } = useViewerStore.getState();
+  updateModel(ARCH, { cacheState: 'writing' });
   const result = await preview({ kind: 'filter.proposal', name: 'Walls', groups: [walls] });
+  updateModel(ARCH, { cacheState: 'none' });
   assert.equal(isPreviewCurrent(result, useViewerStore.getState()), true);
   useViewerStore.setState({ mutationVersion: 1 });
   assert.equal(isPreviewCurrent(result, useViewerStore.getState()), false, 'an edit after the run makes its numbers stale');

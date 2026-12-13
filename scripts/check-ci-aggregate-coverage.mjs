@@ -139,6 +139,9 @@ export const UNJUDGED_BY_DESIGN = {
   // would have been reused. The native-adapter job it shadows stays judged.
   'native-adapter-reuse-dry': 'shadow-only dry run of the native-adapter reuse decision; gates nothing, the native adapter itself stays in the aggregate',
   'native-adapter-reuse-shadow': 'report-only shadow of native-adapter verdict reuse; the native adapter itself stays in the aggregate',
+  // Moved here from its own optional workflow (#13305) to reuse build-output;
+  // it stays optional, as it was in no ruleset or queue gate before.
+  'sdk-canary': 'optional SDK canary bundles; was a separate non-required workflow, moved here only to reuse build-output',
 };
 
 /**

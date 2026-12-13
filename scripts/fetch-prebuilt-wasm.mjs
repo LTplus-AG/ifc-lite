@@ -15,7 +15,7 @@
  */
 
 import { execSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tarballNameFromPackOutput } from './lib/npm-pack-output.mjs';
@@ -33,12 +33,14 @@ const tarball = `@ifc-lite/wasm@${version}`;
 
 const wasmOut = join(rootDir, 'packages/wasm/pkg');
 const wasmFile = join(wasmOut, 'ifc-lite_bg.wasm');
+const installedJs = join(wasmOut, 'ifc-lite.js');
 
 const force = process.argv.includes('--force');
 const committedDts = join(wasmOut, 'ifc-lite.d.ts');
 // Independent payloads (diff, rhino, geoparquet) beside the engine, each declared by its
 // package export and installed only when this checkout's package declares it.
 const payloads = [
+  { exportKey: './extras', dir: 'pkg-extras', stem: 'ifc-lite-extras', requiredWhenStitched: true },
   { exportKey: './diff', dir: 'pkg-diff', stem: 'ifc-lite-diff' },
   { exportKey: './rhino', dir: 'pkg-rhino', stem: 'ifc-lite-rhino' },
   { exportKey: './geoparquet', dir: 'pkg-geoparquet', stem: 'ifc-lite-geoparquet' },
@@ -49,30 +51,37 @@ const payloads = [
   const output = `packages/wasm/${payload.dir}`;
   return { ...payload, out: join(rootDir, output), destination: { stem: payload.stem, output } };
 });
+// Stitched core delegates extras exports to `../pkg-extras/ifc-lite-extras.js`,
+// so `./extras` is required whenever the core JS is stitched (never optional).
+const isStitchedCoreJs = (js) =>
+  /\bexport\s+function\s+initExtras\b/.test(js) || js.includes('../pkg-extras/ifc-lite-extras.js');
 // Left in a payload's directory when this version's tarball did not publish
 // it, so the early exit below does not re-fetch on every run until it does.
-// Only while the payload is still absent: a built one is checked as usual.
+// Only while the payload is still absent and not required by stitched core.
 const UNPUBLISHED = '.unpublished';
-const skippedAtThisVersion = (p) => !existsSync(join(p.out, `${p.stem}_bg.wasm`))
-  && existsSync(join(p.out, UNPUBLISHED))
-  && readFileSync(join(p.out, UNPUBLISHED), 'utf8').trim() === version;
-const installedPayloads = payloads.filter((p) => !skippedAtThisVersion(p));
+const resolveInstalledPayloads = () => {
+  const installedCoreStitched = isStitchedCoreJs(readFileSync(installedJs, 'utf8'));
+  const skippedAtThisVersion = (p) => !(p.requiredWhenStitched && installedCoreStitched)
+    && !existsSync(join(p.out, `${p.stem}_bg.wasm`))
+    && !existsSync(join(p.out, `${p.stem}.js`))
+    && existsSync(join(p.out, UNPUBLISHED))
+    && readFileSync(join(p.out, UNPUBLISHED), 'utf8').trim() === version;
+  return payloads.filter((p) => !skippedAtThisVersion(p));
+};
+const runtimeFilePresent = (path) => {
+  const info = statSync(path, { throwIfNoEntry: false });
+  return info?.isFile() && info.size > 0;
+};
+const installedPayloads = !force && runtimeFilePresent(wasmFile) && runtimeFilePresent(installedJs)
+  ? resolveInstalledPayloads()
+  : null;
 
-
-if (existsSync(wasmFile) && installedPayloads.every((p) => existsSync(join(p.out, `${p.stem}_bg.wasm`))) && !force) {
-  console.log(`Prebuilt WASM already present at ${wasmFile}`);
+if (installedPayloads?.every((p) =>
+  runtimeFilePresent(join(p.out, `${p.stem}_bg.wasm`)) && runtimeFilePresent(join(p.out, `${p.stem}.js`)))) {
   // An installed runtime may have been fetched before this check existed, or
   // by an older checkout, or built before the Rust sources moved on. Check it
   // like a fresh fetch, but never delete it: its origin is unknown and it may
   // be a source build.
-  const installedJs = join(wasmOut, 'ifc-lite.js');
-  if (!existsSync(installedJs)) {
-    console.error(
-      `\n${wasmFile} is present but ${installedJs} is missing, so the runtime is incomplete.\n` +
-        `Rebuild from source (pnpm build:wasm) or re-fetch with: node scripts/fetch-prebuilt-wasm.mjs --force`,
-    );
-    process.exit(1);
-  }
   const parity = parityAgainstCommittedDts(readFileSync(installedJs, 'utf8'));
   if (parity.missing.length > 0) {
     console.error(
@@ -85,23 +94,30 @@ if (existsSync(wasmFile) && installedPayloads.every((p) => existsSync(join(p.out
     );
     process.exit(1);
   }
+  let complete = true;
   try {
     const assets = wasmRuntimeAssets(wasmOut);
     assertWasmRuntimeDestinations(rootDir, assets);
     for (const payload of installedPayloads) {
       const installed = checkedPayloadRuntime(payload, payload.out);
       assertWasmRuntimeDestinations(rootDir, installed.assets, payload.destination);
-      writeFileSync(join(payload.out, '.npmignore'), '\n');
     }
+  } catch (error) {
+    if (error.cause?.code !== 'ENOENT') {
+      console.error(`\nThe installed WASM runtime is incomplete: ${error.message}\n` +
+        'The installed runtime was left untouched. Rebuild or re-fetch with --force.');
+      process.exit(1);
+    }
+    complete = false;
+    console.warn(`The installed WASM runtime is incomplete: ${error.message}. Fetching a complete runtime.`);
+  }
+  if (complete) {
+    for (const payload of installedPayloads) writeFileSync(join(payload.out, '.npmignore'), '\n');
     writeFileSync(join(wasmOut, '.npmignore'), '\n');
+    warnExtra(parity.extra);
+    console.log(`Prebuilt WASM already present at ${wasmFile}`);
+    process.exit(0);
   }
-  catch (error) {
-    console.error(`\nThe installed WASM runtime is incomplete: ${error.message}\n` +
-      'The installed runtime was left untouched. Rebuild or re-fetch with --force.');
-    process.exit(1);
-  }
-  warnExtra(parity.extra);
-  process.exit(0);
 }
 
 console.log(`Fetching ${tarball} from npm…`);
@@ -139,28 +155,36 @@ const pkgDir = join(extractDir, 'package/pkg');
 // "already present" early exit to accept, and under --force the previously
 // installed runtime survives a failed fetch.
 
-// A payload this checkout declares but the published package does not (one
-// added since the last publish) cannot come from npm: skip it, say so, and
-// install the rest rather than nothing. A tarball without a manifest or an
-// `exports` map counts as publishing everything, so the checks below still
-// name what is missing.
-const publishedManifest = join(extractDir, 'package/package.json');
-const publishedExports = existsSync(publishedManifest)
-  ? JSON.parse(readFileSync(publishedManifest, 'utf8')).exports ?? null
-  : null;
-const isPublished = (p) => !publishedExports || Boolean(publishedExports[p.exportKey]);
-const fetchable = payloads.filter(isPublished);
-const unpublished = payloads.filter((p) => !isPublished(p));
-for (const payload of unpublished) {
-  console.warn(`Warning: ${tarball} does not publish ${payload.exportKey} yet; ${payload.dir} is not installed. ` +
-    'Using it, or bundling a package that imports it (@ifc-lite/geometry, the viewer), needs a source build: pnpm build:wasm.');
-}
-let fetchedParity, runtimeFiles;
+// The optional geometry-core engine ships in tarballs built with BUILD_CORE=1.
+const fetchedCore = join(extractDir, 'package/pkg-core');
+const geometryCoreOutput = 'packages/wasm/pkg-core';
+let fetchedParity, runtimeFiles, geometryCoreAssets;
 const fetchedPayloads = [];
+const unpublished = [];
 try {
   runtimeFiles = wasmRuntimeAssets(pkgDir);
-  fetchedParity = parityAgainstCommittedDts(readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8'));
-  for (const payload of fetchable) {
+  if (existsSync(join(fetchedCore, 'ifc-lite_bg.wasm'))) {
+    geometryCoreAssets = wasmRuntimeAssets(fetchedCore);
+  }
+  const coreJs = readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8');
+  fetchedParity = parityAgainstCommittedDts(coreJs);
+  const stitched = isStitchedCoreJs(coreJs);
+  // A payload this checkout declares but the published package does not (one
+  // added since the last publish) cannot come from npm: skip it, say so, and
+  // install the rest rather than nothing. A tarball without a manifest or an
+  // `exports` map counts as publishing everything, so the checks below still
+  // name what is missing.
+  const publishedManifest = join(extractDir, 'package/package.json');
+  const publishedExports = existsSync(publishedManifest)
+    ? JSON.parse(readFileSync(publishedManifest, 'utf8')).exports ?? null
+    : null;
+  for (const payload of payloads) {
+    if (publishedExports && !publishedExports[payload.exportKey] && !(payload.requiredWhenStitched && stitched)) {
+      unpublished.push(payload);
+      console.warn(`Warning: ${tarball} does not publish ${payload.exportKey} yet; ${payload.dir} is not installed. ` +
+        'Using it, or bundling a package that imports it (@ifc-lite/geometry, the viewer), needs a source build: pnpm build:wasm.');
+      continue;
+    }
     const source = join(extractDir, 'package', payload.dir);
     fetchedPayloads.push({ payload, source, ...checkedPayloadRuntime(payload, source) });
   }
@@ -185,6 +209,9 @@ if (fetchedParity.missing.length > 0) {
 
 try {
   assertWasmRuntimeDestinations(rootDir, runtimeFiles);
+  if (geometryCoreAssets) {
+    assertWasmRuntimeDestinations(rootDir, geometryCoreAssets, { output: geometryCoreOutput });
+  }
   for (const fetched of fetchedPayloads) {
     assertWasmRuntimeDestinations(rootDir, fetched.assets, fetched.payload.destination);
   }
@@ -202,15 +229,9 @@ for (const name of runtimeFiles) {
   copyFileSync(join(pkgDir, name), join(wasmOut, name));
 }
 
-// The geometry-core engine (`@ifc-lite/wasm/core`) ships only in released
-// tarballs that were built with BUILD_CORE=1. Install it when present so an
-// alias to the core entry works without a Rust toolchain too.
-const fetchedCore = join(extractDir, 'package/pkg-core');
-if (existsSync(join(fetchedCore, 'ifc-lite_bg.wasm'))) {
-  const coreOut = join(rootDir, 'packages/wasm/pkg-core');
-  const coreAssets = wasmRuntimeAssets(fetchedCore);
-  assertWasmRuntimeDestinations(rootDir, coreAssets, { output: 'packages/wasm/pkg-core' });
-  for (const name of coreAssets) {
+if (geometryCoreAssets) {
+  const coreOut = join(rootDir, geometryCoreOutput);
+  for (const name of geometryCoreAssets) {
     mkdirSync(dirname(join(coreOut, name)), { recursive: true });
     copyFileSync(join(fetchedCore, name), join(coreOut, name));
   }

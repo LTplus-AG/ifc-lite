@@ -238,6 +238,10 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
     const models = new Map(useViewerStore.getState().models);
     models.set('A', { ...models.get('A')!, maxExpressId: 4 }); useViewerStore.setState({ models });
     const canvas = document.createElement('canvas');
+    const container = document.createElement('div');
+    container.style.visibility = 'hidden';
+    container.append(canvas);
+    document.body.append(container);
     canvas.getBoundingClientRect = () => new DOMRect(10, 20, 400, 200);
     const options = { hiddenIds: new Set<number>(), isolatedIds: null, isStreaming: false };
     let started!: () => void, release!: () => void, defer = false;
@@ -247,6 +251,7 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
     let clipRevision = 0;
     const renderer = {
       getGPUDevice: () => ({}), getCamera: () => ({ getViewProjMatrix: () => ({ m: matrix }) }), getPickClipRevision: () => clipRevision, getPickGeometryRevision: () => 0,
+      raycastScene: () => null,
       async pick(x: number, y: number, nativeOptions: unknown) {
         assert.equal(x, 100); assert.equal(y, 100); assert.equal(nativeOptions, options);
         if (defer) { started(); await gate; }
@@ -255,6 +260,15 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
     } as unknown as Renderer;
     const unregister = registerAgentViewportHost({ canvas, renderer, getPickOptions: () => options });
     try {
+      // A prewarm canvas has layout and a device, but inherits hidden visibility (#12980).
+      for (const operation of ['viewport.pick', 'viewport.raycast']) {
+        const hidden = await inspect(operation, { x: 0.25, y: 0.5 });
+        assert.equal(hidden.errorCode, 'UNSUPPORTED_OPERATION', hidden.text);
+        assert.match(hidden.text, /live mounted viewport/);
+      }
+      container.style.visibility = 'visible';
+      const ray = data<{ result: { reason: string } }>(await inspect('viewport.raycast', { x: 0.25, y: 0.5 }));
+      assert.equal(ray.result.reason, 'no_hit');
       const picked = data<{ result: { ref_json: string } }>(await inspect('viewport.pick', { x: 0.25, y: 0.5 }));
       assert.deepEqual(JSON.parse(picked.result.ref_json), { modelId: 'A', expressId: 1 });
       assert.equal(useViewerStore.getState().selectedEntityId, null);
@@ -274,7 +288,7 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
       renderer.pick = async () => ({ expressId: 1 });
       const [a, b] = await Promise.all([inspect('viewport.pick', { x: 0.25, y: 0.5 }), inspect('viewport.pick', { x: 0.25, y: 0.5 })]);
       assert.equal(a.isError, false, a.text); assert.equal(b.isError, false, b.text);
-    } finally { unregister(); }
+    } finally { unregister(); container.remove(); }
   });
   it('audits every built-in panel, tool and export while retaining native boundaries', async () => {
     const { viewerOperationCoverage } = await loadCoverageAudit();

@@ -29,6 +29,9 @@ const WASM_JS = join(ROOT, 'packages/wasm/pkg/ifc-lite.js');
 const WASM_BIN = join(ROOT, 'packages/wasm/pkg/ifc-lite_bg.wasm');
 // The glue imports wasm-bindgen's inline JS from snippets/ next to it.
 const WASM_PKG = join(ROOT, 'packages/wasm/pkg');
+const WASM_EXTRAS_PKG = join(ROOT, 'packages/wasm/pkg-extras');
+const WASM_EXTRAS_JS = join(WASM_EXTRAS_PKG, 'ifc-lite-extras.js');
+const WASM_EXTRAS_BIN = join(WASM_EXTRAS_PKG, 'ifc-lite-extras_bg.wasm');
 // Git-tracked (unlike tests/models/*), so this runs on any checkout with a
 // built wasm runtime — no `pnpm fixtures` needed.
 const SAMPLE_IFC = join(ROOT, 'apps/landing/samples/hello-wall.ifc');
@@ -41,8 +44,8 @@ const HARNESS = `<!doctype html><html><head><meta charset="utf-8"><title>usd-exp
 <body><script type="module">
   (async () => {
     try {
-      const { default: init, IfcAPI } = await import('./ifc-lite.js');
-      await init();
+      const { default: init, initExtras, IfcAPI } = await import('./ifc-lite.js');
+      await Promise.all([init(), initExtras?.()]);
       const api = new IfcAPI();
       const res = await fetch('./hello-wall.ifc');
       const bytes = new Uint8Array(await res.arrayBuffer());
@@ -59,13 +62,25 @@ const HARNESS = `<!doctype html><html><head><meta charset="utf-8"><title>usd-exp
 async function serveRuntime(page: Page): Promise<void> {
   const wasmJs = readFileSync(WASM_JS);
   const wasmBin = readFileSync(WASM_BIN);
+  const wasmExtrasJs = readFileSync(WASM_EXTRAS_JS);
+  const wasmExtrasBin = readFileSync(WASM_EXTRAS_BIN);
   const ifc = readFileSync(SAMPLE_IFC);
   await page.route('**/*', (route) => {
     const url = route.request().url();
+    const pathname = new URL(url).pathname;
+    const extrasSnippet = pathname.match(/\/pkg-extras\/snippets\/(.+)$/);
+    if (extrasSnippet) {
+      try {
+        return route.fulfill({ contentType: 'text/javascript', body: readFileSync(join(WASM_EXTRAS_PKG, 'snippets', extrasSnippet[1])) });
+      } catch (error) {
+        console.warn(`usd harness: extras snippet ${extrasSnippet[1]} not served: ${error}`);
+        return route.fulfill({ status: 404, body: 'not found' });
+      }
+    }
     // Snippets first, so no suffix rule below can shadow one. URL parsing has
     // already collapsed any `..`, so the path stays in snippets/. Names are left
     // encoded: wasm-bindgen's are hex directories and inlineN.js.
-    const snippet = new URL(url).pathname.match(/\/snippets\/(.+)$/);
+    const snippet = pathname.match(/\/snippets\/(.+)$/);
     if (snippet) {
       try {
         return route.fulfill({ contentType: 'text/javascript', body: readFileSync(join(WASM_PKG, 'snippets', snippet[1])) });
@@ -79,6 +94,12 @@ async function serveRuntime(page: Page): Promise<void> {
     }
     if (url.endsWith('/usd-harness.html')) {
       return route.fulfill({ contentType: 'text/html', body: HARNESS });
+    }
+    if (pathname.endsWith('/pkg-extras/ifc-lite-extras.js')) {
+      return route.fulfill({ contentType: 'text/javascript', body: wasmExtrasJs });
+    }
+    if (pathname.endsWith('/pkg-extras/ifc-lite-extras_bg.wasm')) {
+      return route.fulfill({ contentType: 'application/wasm', body: wasmExtrasBin });
     }
     if (url.endsWith('/ifc-lite.js')) {
       return route.fulfill({ contentType: 'text/javascript', body: wasmJs });
@@ -98,7 +119,7 @@ test.describe('OpenUSD export (real wasm, real browser)', () => {
   // Skip cleanly when the wasm runtime isn't built (mirrors the wasm-contract
   // script); in CI the build-output artifact provides it.
   test.skip(
-    !existsSync(WASM_BIN) || !existsSync(SAMPLE_IFC),
+    !existsSync(WASM_BIN) || !existsSync(WASM_EXTRAS_BIN) || !existsSync(SAMPLE_IFC),
     'wasm runtime or sample IFC missing — build with scripts/build-wasm.sh',
   );
 

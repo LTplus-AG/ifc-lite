@@ -21,7 +21,16 @@ declare module 'apache-arrow' {
   /** Deserialize an Arrow IPC stream into a Table. */
   export function tableFromIPC(ipcStream: Uint8Array): ArrowTable;
 
+  export class Table implements ArrowTable {
+    constructor(batches: unknown[]);
+    batches: unknown[];
+    getChild(name: string): ArrowVector | null;
+    numRows: number;
+  }
+
   interface ArrowTable {
+    /** Record batches backing this table. */
+    batches: unknown[];
     /** Get a column (Vector) by name. Returns null if not found. */
     getChild(name: string): ArrowVector | null;
     /** Number of rows. */

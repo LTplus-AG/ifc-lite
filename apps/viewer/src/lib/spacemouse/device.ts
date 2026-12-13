@@ -307,7 +307,7 @@ export class SpaceMouseSession {
     this.detach();
     try {
       await this.device.close();
-    } catch { /* already closed / gone */ }
+    } catch { /* swallow-ok: HID device already closed or disconnected */ }
     this.options.onDisconnect?.();
   }
 }
@@ -342,7 +342,7 @@ async function openSession(devices: HIDDevice[], options: SpaceMouseSessionOptio
         try {
           await device.close();
         } catch {
-          /* already closed / gone */
+          /* swallow-ok: HID device already closed or disconnected */
         }
       }
     }

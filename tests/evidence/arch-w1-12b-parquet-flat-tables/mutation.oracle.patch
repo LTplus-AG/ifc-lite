@@ -1,0 +1,10 @@
+diff --git a/packages/server-client/src/parquet-arrow-ipc.ts b/packages/server-client/src/parquet-arrow-ipc.ts
+--- a/packages/server-client/src/parquet-arrow-ipc.ts
++++ b/packages/server-client/src/parquet-arrow-ipc.ts
+@@ -35,5 +35,5 @@ export function decodeParquetSectionToArrowTable(
+   if (!isArrowTableLike(table)) {
+     throw new TypeError('apache-arrow tableFromIPC returned an invalid table');
+   }
+-  return { getChild: (name: string) => table.getChild(name) };
++  return table;
+ }

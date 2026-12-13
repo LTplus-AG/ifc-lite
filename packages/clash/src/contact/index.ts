@@ -24,7 +24,7 @@ import {
   type SharedFaceCluster,
   type SharedFaceOptions,
 } from './shared-faces.js';
-import type { Mesh, Vec3 } from './types.js';
+import type { Mesh } from './types.js';
 
 export type { Mesh, Vec3, AABB } from './types.js';
 export type { SharedFaceCluster, SharedFaceOptions } from './shared-faces.js';

@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react';
 import { Palette } from 'lucide-react';
 import { DEFAULT_FLAVOR_ID, type Flavor } from '@ifc-lite/extensions';
 import { Separator } from '@/components/ui/separator';
+import { useChanged } from '@/hooks/useChanged';
 import { useOptionalExtensionHost, useViewerRuntimePresent } from '@/sdk/extension-host-context';
 import { useTranslation } from '@/i18n';
 import { localizedFlavorDescription, localizedFlavorName } from './localized-flavor-metadata';
@@ -29,17 +30,23 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
   const { t } = useTranslation();
   const host = useOptionalExtensionHost();
   const runtimePresent = useViewerRuntimePresent();
-  const [flavor, setFlavor] = useState<Flavor | undefined>();
+  const [loaded, setLoaded] = useState<{ host: NonNullable<typeof host>; flavor: Flavor | undefined } | null>(null);
+  if (useChanged([host])) setLoaded(null);
 
   useEffect(() => {
     if (!host) return;
     let cancelled = false;
+    let refreshSeq = 0;
     const refresh = async () => {
+      const seq = ++refreshSeq;
       try {
         const next = await host.flavors.getActive();
-        if (!cancelled) setFlavor(next);
+        if (!cancelled && seq === refreshSeq) setLoaded({ host, flavor: next });
       } catch (err) {
-        console.warn('[FlavorIndicator] getActive failed:', err);
+        if (!cancelled && seq === refreshSeq) {
+          console.warn('[FlavorIndicator] getActive failed:', err);
+          setLoaded(null);
+        }
       }
     };
     void refresh();
@@ -54,10 +61,11 @@ export function FlavorIndicator({ onClick }: FlavorIndicatorProps) {
 
   // Only surface in the status bar when a non-default custom flavor is active
   // so everyday sessions carry zero "Default" noise.
-  if ((!host && !runtimePresent) || !flavor || flavor.id === DEFAULT_FLAVOR_ID) return null;
+  const displayedFlavor = host && loaded?.host === host ? loaded.flavor : undefined;
+  if ((!host && !runtimePresent) || !displayedFlavor || displayedFlavor.id === DEFAULT_FLAVOR_ID) return null;
 
-  const name = localizedFlavorName(flavor, t);
-  const description = localizedFlavorDescription(flavor, t);
+  const name = localizedFlavorName(displayedFlavor, t);
+  const description = localizedFlavorDescription(displayedFlavor, t);
   const label = name;
   return (
     <>

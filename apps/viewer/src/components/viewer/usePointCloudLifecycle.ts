@@ -86,5 +86,3 @@ export function usePointCloudLifecycle(params: UsePointCloudLifecycleParams): vo
     renderer.requestRender();
   }, [models, isInitialized, rendererRef, setAssetCount, setClassCounts]);
 }
-
-export default usePointCloudLifecycle;

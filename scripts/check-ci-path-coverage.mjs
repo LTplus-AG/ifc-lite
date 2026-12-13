@@ -78,11 +78,11 @@ import {
   parseFilterBlock,
   splitJobs,
   gatingFilters,
-  parseWorkflowPrPaths,
   deriveInputs,
   matchesAny,
   gitignoreToGlobs,
 } from './lib/ci-path-coverage.mjs';
+import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 
 const rootFlag = process.argv.indexOf('--root');
 const ROOT =
@@ -201,12 +201,13 @@ for (const file of workflowFiles) {
   // they cannot read rather than returning a wider answer, so the throw IS the
   // check firing -- reporting it as an uncaught stack trace would leave the
   // reader to work out which of 26 workflows it came from.
-  let triggersOnPr;
+  let triggersOnPr, pathsIgnore;
   let prPaths;
   let jobs;
   try {
-    ({ triggersOnPr, paths: prPaths } = parseWorkflowPrPaths(text));
+    ({ triggersOnPr, paths: prPaths, pathsIgnore } = parseWorkflowPrPaths(text));
     if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
+    if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
     jobs = splitJobs(text).map((job) => ({ ...job, named: rel === FILTER_WORKFLOW ? gatingFilters(job.text, job.id) : null }));
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);

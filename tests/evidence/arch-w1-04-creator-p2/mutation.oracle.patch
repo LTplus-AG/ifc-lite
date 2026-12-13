@@ -1,0 +1,13 @@
+diff --git a/packages/create/src/ifc-creator-openings.ts b/packages/create/src/ifc-creator-openings.ts
+--- a/packages/create/src/ifc-creator-openings.ts
++++ b/packages/create/src/ifc-creator-openings.ts
+@@ -61,8 +61,8 @@ export function emitWallOpening(
+     `'${globalId}',${ctx.ownerRef},'${esc(name)}',$,$,#${openingPlacementId},#${prodShapeId},$${ctx.ifc4Only('.OPENING.')}`,
+   );
+ 
+   const relGlobalId = ctx.newGlobalId();
+-  void relGlobalId;
++  ctx.emit('IFCRELVOIDSELEMENT', `'${relGlobalId}',${ctx.ownerRef},$,$,#${hostId},#${openingId}`);
+   ctx.pushEntity(openingId, 'IfcOpeningElement', name);
+   return openingId;
+ }

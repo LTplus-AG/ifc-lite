@@ -2,9 +2,42 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { groupClashes, type ClashResult } from '@ifc-lite/clash';
+import { groupClashes, type Clash, type ClashGroup, type ClashResult, type ClashSortBy } from '@ifc-lite/clash';
 import { applyClashExclusions, type ClashExclusionRule } from '@/lib/clash/exclusions';
 import type { ClashSlice } from './clashSlice';
+
+/**
+ * Off-tick precomputed projection for `setClashResult`, validated against the
+ * current raw result, exclusion rule list reference, and cluster epsilon before
+ * committing atomically.
+ */
+export interface PrecomputedClashProjection {
+  readonly rawResult: ClashResult;
+  readonly rulesRef: readonly ClashExclusionRule[];
+  readonly clusterEpsilon: number;
+  readonly clashResult: ClashResult | null;
+  readonly clashGroups: ClashGroup[] | null;
+  readonly clashGroupsKind: 'derived' | 'manual' | null;
+  readonly clashExclusionCounts: Map<string, number>;
+  readonly clashSuppressedCount: number;
+}
+
+const presortedClashes = new WeakMap<readonly Clash[], Map<ClashSortBy, Clash[]>>();
+
+/** Cache a pre-sorted clash list produced off-tick so the first panel render is O(1). */
+export function cachePresortedClashes(clashes: readonly Clash[], by: ClashSortBy, sorted: Clash[]): void {
+  let map = presortedClashes.get(clashes);
+  if (!map) {
+    map = new Map();
+    presortedClashes.set(clashes, map);
+  }
+  map.set(by, sorted);
+}
+
+/** Return a pre-sorted clash list for `(clashes, by)` if prepared off-tick. */
+export function getPresortedClashes(clashes: readonly Clash[], by: ClashSortBy): Clash[] | undefined {
+  return presortedClashes.get(clashes)?.get(by);
+}
 
 /**
  * Everything derived from (raw result × exclusion rules): the filtered result,

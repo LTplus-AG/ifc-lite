@@ -19,7 +19,7 @@ import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
 import type { TranslationKey } from '@/i18n';
 import { EXPORT_COMMANDS, isExportCommandAvailable, type CsvExportType, type ExportCommandId } from './toolbar/export-commands';
-import { Camera, Download, EyeOff, FileJson, FilePen, FileSpreadsheet, Clapperboard, FileText, Globe2, ImageDown, Mountain, Puzzle } from 'lucide-react';
+import { Camera, Download, EyeOff, FileJson, FilePen, FileSpreadsheet, Clapperboard, FileText, Globe2, ImageDown, MoreHorizontal, Mountain, Puzzle } from 'lucide-react';
 import type { ExportIconSet } from './toolbar/export-commands';
 import type { ExportRequest } from './useExportRunner';
 import type { Command } from './commandPaletteSearch';
@@ -47,6 +47,7 @@ const PALETTE_EXPORT_ICONS: ExportIconSet = {
   pdf: FileText,
   'render-still': ImageDown,
   'render-video': Clapperboard,
+  more: MoreHorizontal,
   extension: Puzzle,
 };
 

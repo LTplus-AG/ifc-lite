@@ -27,6 +27,8 @@ export interface ServedCacheHit {
   identity: Promise<string | undefined>;
   cacheKey: string;
   expectedHash: string;
+  /** Optional custom purge callback (e.g. OPFS snapshot store); defaults to IndexedDB `deleteCached`. */
+  deleteEntry?: (key: string) => Promise<void>;
   /**
    * Aborts when any newer load starts (L9), from any loader instance: the
    * user has moved on, and a reload would yank them off it.
@@ -48,7 +50,7 @@ export async function revalidateServedCache(hit: ServedCacheHit, host: CacheReva
     if (freshHash === hit.expectedHash) return; // validated: byte-identical source
 
     console.warn(`[useIfc] source-decoupled cache was stale (full-hash mismatch) — reloading "${hit.file.name}"`);
-    await deleteCached(hit.cacheKey);
+    await (hit.deleteEntry ?? deleteCached)(hit.cacheKey);
     // A newer load superseded this one: the entry is purged; don't yank the
     // user off whatever they loaded next. While the stale model is still
     // shown (a newer federated add left it in place), say so instead.

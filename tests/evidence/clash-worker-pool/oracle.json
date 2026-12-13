@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "PR 5/7 introduces new viewer multi-worker WASM pool, spatial chunk packer, page reducer, and worker-to-main ArrayBuffer ping-pong modules; reverting all production modules stops the new unit test from loading, so the revert oracle verifies ChunkBufferPool reuse via this surgical mutation.",
+  "key": "apps/viewer/src/lib/clash/clash-chunk-pack.ts",
+  "mutation": "tests/evidence/clash-worker-pool/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/clash/clash-chunk-pack.test.ts"
+}

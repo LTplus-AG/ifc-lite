@@ -23,9 +23,13 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import type { Renderer } from '@ifc-lite/renderer';
 import { IfcServerClient, IfcServerError, type HealthResponse, type ParquetParseResponse, type ProcessedModelRef } from '@ifc-lite/server-client';
 import { useViewerStore } from '@/store';
+import { clearDirectSnapshotOwner, hasActiveDirectSnapshotOwner, registerDirectSnapshotOwner } from '@/components/viewer/sceneSnapshotOwnership.js';
+import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { waitFor } from '@/test/render.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { isModelLoadPending } from './modelLoadCanceller.js';
 import { deferred } from '@/test/race.js';
 import { propertyModelBuffer } from '../../../../packages/server-client/test/fixtures/property-model.js';
@@ -111,6 +115,40 @@ it('opens a stored result from a loopback server explicitly configured for an HT
   await act(async () => { await loadStored({ ...processedModel, name: 'stored.ifc' }); });
   assert.deepEqual(servers, [url]);
   assert.equal(model()?.loadState, 'complete');
+});
+
+it('#12980 releases the open GPU snapshot after admitting a processed replacement, before resetting the outgoing model', async () => {
+  const oldModel = fixtureModel('existing');
+  useViewerStore.setState(fixtureModels(oldModel));
+  const transitions: string[] = [];
+  const scene = {
+    hasDirectSnapshot: () => true,
+    clearDirectSnapshot: () => {
+      assert.equal(useViewerStore.getState().models.get(oldModel.id), oldModel);
+      transitions.push('release GPU');
+    },
+    setColdGeometryProvider: () => { transitions.push('reset provider'); },
+  };
+  setGlobalRendererRef({ current: { getScene: () => scene, isReady: () => false, requestRender() {} } as unknown as Renderer });
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 2, z: 2 } };
+  registerDirectSnapshotOwner({ modelId: oldModel.id, adoption: {}, typeToken: {}, fit: {
+    fitBounds: bounds, sceneBounds: bounds, orbitAnchorBounds: null,
+  } });
+  try {
+    await act(async () => { root.render(<Probe />); });
+    await act(async () => { await loadStored({ ...processedModel, name: 'stored.ifc' }, { kind: 'primary', modelId: 'replacement' }, {
+      beforePrimaryReset: () => {
+        assert.equal(hasActiveDirectSnapshotOwner(), true);
+        transitions.push('admit');
+      },
+    }); });
+    assert.deepEqual(transitions, ['admit', 'release GPU', 'reset provider']);
+    assert.equal(hasActiveDirectSnapshotOwner(), false);
+    assert.equal(model()?.loadState, 'complete');
+  } finally {
+    clearDirectSnapshotOwner({ keepGpu: true });
+    setGlobalRendererRef(null);
+  }
 });
 
 it('opens the stored result from the reference alone and publishes its properties', async () => {

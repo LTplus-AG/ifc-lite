@@ -308,4 +308,46 @@ describe('IfcCreator placement datum', () => {
     expect(() => c.addIfcSpace(9999, { Position: [0, 0, 0], Width: 1, Depth: 1, Height: 1 }))
       .toThrow(/Unknown storeyId/);
   });
+
+  it('allows subclasses defining their own state field to call toIfc()', () => {
+    class ChildCreator extends IfcCreator {
+      state = { tag: 'custom' };
+    }
+    const child = new ChildCreator({ Name: 'subclass state fixture' });
+    const storey = child.addIfcBuildingStorey({ Name: 'S1', Elevation: 1.5 });
+    child.addIfcWall(storey, { Start: [0, 0, 0], End: [2, 0, 0], Thickness: 0.2, Height: 2.5, Name: 'subWall' });
+    const result = child.toIfc();
+    expect(child.state).toEqual({ tag: 'custom' });
+    expect(result.content).toContain('IFCWALL');
+    expect(productsByName(result.content).get('subWall')!.worldZ).toBeCloseTo(1.5, 9);
+  });
+
+  it('allows Proxy-wrapped IfcCreator instances to add elements and call toIfc()', () => {
+    const proxied = new Proxy(new IfcCreator({ Name: 'proxy fixture' }), {});
+    const storey = proxied.addIfcBuildingStorey({ Name: 'P1', Elevation: 2.25 });
+    proxied.addIfcWall(storey, { Start: [0, 0, 0], End: [3, 0, 0], Thickness: 0.2, Height: 2.8, Name: 'proxyWall' });
+    const result = proxied.toIfc();
+    expect(Object.keys(proxied)).toEqual([]);
+    expect(result.content).toContain('IFCWALL');
+    expect(productsByName(result.content).get('proxyWall')!.worldZ).toBeCloseTo(2.25, 9);
+  });
+
+  it('allows deep object-wrapping reactive-style Proxies to call getWorldPlacementId and toIfc()', () => {
+    const wrapReactive = <T extends object>(target: T): T => new Proxy(target, {
+      get(t, prop, receiver) {
+        const value: unknown = Reflect.get(t, prop, receiver);
+        if (typeof value === 'object' && value !== null) {
+          return wrapReactive(value);
+        }
+        return value;
+      },
+    });
+    const reactiveCreator = wrapReactive(new IfcCreator({ Name: 'reactive proxy fixture' }));
+    expect(reactiveCreator.getWorldPlacementId()).toBeGreaterThan(0);
+    const storey = reactiveCreator.addIfcBuildingStorey({ Name: 'R1', Elevation: 3.5 });
+    reactiveCreator.addIfcWall(storey, { Start: [0, 0, 0], End: [2, 0, 0], Thickness: 0.2, Height: 2.6, Name: 'reactiveWall' });
+    const result = reactiveCreator.toIfc();
+    expect(result.content).toContain('IFCWALL');
+    expect(productsByName(result.content).get('reactiveWall')!.worldZ).toBeCloseTo(3.5, 9);
+  });
 });

@@ -5,7 +5,9 @@
 import { useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
+import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { useSemanticSession } from '@/lib/semantic/session';
 import type { SemanticMappingProposal } from '@/lib/semantic/assist/mapping-proposal';
 import { reviewSemanticMapping, type MappingIssue, type TermMatch } from '@/lib/semantic/assist/mapping-review';
@@ -35,13 +37,13 @@ export function SemanticMappingReview({ proposal, origin, passages }: { proposal
   const id = useId();
   const profile = useSemanticSession(s => s.profile);
   const revisions = useSemanticSession(s => s.revisions);
-  const models = useViewerStore(s => s.models);
+  const modelInputs = useViewerStore(useShallow(selectModelEvidenceInputs));
   const mutationVersion = useViewerStore(s => s.mutationVersion);
   const status = useSemanticReviews(s => s.status);
   const review = useMemo(() => reviewSemanticMapping(proposal, { profile, revisions, passages }),
     // Model or edit changes re-count classes against the current revision.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [proposal, profile, revisions, passages, models, mutationVersion]);
+    [proposal, profile, revisions, passages, modelInputs, mutationVersion]);
   const [approval, setApproval] = useState<{ view: typeof review; indices: ReadonlySet<number> } | null>(null);
   const approved = approval?.view === review ? approval.indices : new Set<number>();
   const [savedReview, setSavedReview] = useState<typeof review | null>(null);

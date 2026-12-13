@@ -147,6 +147,7 @@ import { reportableItemId } from './pick-resolve.js';
 import { viewBasis } from './math.js';
 import type { Vec3 as Vec3Type } from './types.js';
 import { isRteAabbVisible, rteFrustum, sourceFrustumFromRte } from './rte-frustum.js';
+import { addClipJitter } from './relative-to-eye.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type {
     RenderOptions,
@@ -199,6 +200,7 @@ import { drawBatchIndices, partDraw, PartDraw, type LodPart } from './lod-parts.
 import { FullDetailBatches, fullDetailParts } from './full-detail-batches.js';
 import type { FrameStats } from './render-stats.js';
 import { SkyPass } from './sky-pass.js';
+import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import { skyShaderSource } from './shaders/sky.wgsl.js';
 import { resolveEnvironment } from './environment.js';
 import { ShadowPass, resolveShadowMapResolution } from './shadow-pass.js';
@@ -220,7 +222,8 @@ import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.j
 import { PartialBatchRequests } from './partial-batch-requests.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
 import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
-import type { RasterResolve } from './raster-resolve.js';
+import type { RasterResolve, RasterResolveOptions } from './raster-resolve.js';
+export type { RasterResolveOptions, RasterToneMapping } from './raster-resolve.js';
 import { createLazyDeviationComputer, createLazyPointCloudRenderer, mergePendingPointCloudOptions, pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
 import { preloadGpuCodecRuntime } from './gpu-codec-loader.js';
 import { appendPointCloudChunk as appendPointCloudChunkImpl, beginPointCloudStream as beginPointCloudStreamImpl, endPointCloudStream as endPointCloudStreamImpl, removePointCloudAsset as removePointCloudAssetImpl, removePointCloudChunk as removePointCloudChunkImpl, type PointCloudStreamHost } from './pointcloud/point-cloud-stream-lifecycle.js';
@@ -274,6 +277,7 @@ export class Renderer {
     // created on the first rendered frame.
     private postPasses: PostPassChain | null = null;
     private rasterResolve: RasterResolve | null = null;
+    private rasterResolveOptions: RasterResolveOptions = {};
     private readonly rasterHdr: boolean;
     /** GPU copies of the hovered entity for the hover outline (#5390); see hover-mesh-cache.ts. */
     private readonly hoverMeshes = new HoverMeshCache();
@@ -407,7 +411,7 @@ export class Renderer {
     /** BIM ↔ scan deviation: owns the compute pipeline + its BVH cache. Null under `@ifc-lite/renderer/core`. */
     private deviationComputer: DeviationComputer | null = pointCloudSupport()?.createDeviationComputer() ?? null;
     private readonly gaussianLayer = new GaussianSplatLayer({ lifetime: () => ({ ready: this.isReady(), lost: this.deviceLost, disposed: this.destroyed, generation: this.initGeneration }), // #8564
-        device: () => this.getGPUDevice(), adapter: () => this.device.getAdapter(), modelTranslation: (i) => this.scene.getModelTranslation(i), requestRender: () => this.requestRender(),
+        rasterHdr: () => this.rasterHdr, device: () => this.getGPUDevice(), adapter: () => this.device.getAdapter(), modelTranslation: (i) => this.scene.getModelTranslation(i), requestRender: () => this.requestRender(),
         extentChanged: (b) => this.camera.setDepthOnlyBounds(b && { min: { x: b.min[0], y: b.min[1], z: b.min[2] }, max: { x: b.max[0], y: b.max[1], z: b.max[2] } }) }); // depth range only; never model/fit bounds
     private readonly visualEnhancementResolver = new VisualEnhancementResolver();
 
@@ -663,7 +667,7 @@ export class Renderer {
         const canvasFormat = this.device.getFormat();
         const sceneFormat = resolveModule ? 'rgba16float' : canvasFormat;
         this.pipeline = new RenderPipeline(this.device, width, height, sceneFormat);
-        this.rasterResolve = resolveModule ? new resolveModule.RasterResolve(this.device.getDevice(), canvasFormat) : null;
+        this.rasterResolve = resolveModule ? new resolveModule.RasterResolve(this.device.getDevice(), canvasFormat, this.rasterResolveOptions) : null;
         // Re-apply any theme set before this (re)creation, or set by a prior
         // init() before a device-loss re-init, so it isn't lost (#5484).
         this.pipeline.selectionColorUniform.update(this.overlayTheme.selection);
@@ -1487,8 +1491,15 @@ export class Renderer {
      * load-complete telemetry snapshot (issue #1682 observability).
      */
     getFrameStats(): FrameStats | null { return this._lastFrameStats; }
+    setRasterResolveOptions(options: RasterResolveOptions): void {
+        for (const key of ['temporalAA', 'reflections'] as const) if (options[key] !== undefined) this.rasterResolveOptions[key] = options[key];
+        if (options.toneMapping !== undefined) this.rasterResolveOptions.toneMapping = options.toneMapping;
+        if (options.exposureEv !== undefined) this.rasterResolveOptions.exposureEv = options.exposureEv;
+        this.rasterResolve?.setOptions(options);
+        if (this.rasterResolve) this.requestRender();
+    }
     /** Screen-sized render targets currently allocated, by owner (render-target-bytes.ts). */
-    getRenderTargetBytes(): RenderTargetBytes { return renderTargetBytes({ main: [...(this.pipeline?.renderTargets() ?? []), this.rasterResolve?.texture ?? null], picker: this.picker?.renderTargets(),
+    getRenderTargetBytes(): RenderTargetBytes { return renderTargetBytes({ main: [...(this.pipeline?.renderTargets() ?? []), ...(this.rasterResolve?.renderTargets() ?? [])], picker: this.picker?.renderTargets(),
         post: this.postPasses?.renderTargets(), shadowResolution: this.shadowPass?.getResolution() ?? null }); }
 
     /**
@@ -1618,8 +1629,9 @@ export class Renderer {
         }
 
         const device = this.device.getDevice();
-        const viewProj = this.camera.getViewProjMatrix().m;
-        const relativeToEyeFrame = this.camera.getRelativeToEyeFrame();
+        const [jx, jy] = this.rasterResolve?.jitter() ?? [0, 0], clipX = 2 * jx / width, clipY = 2 * jy / height; // TAA jitter: pixels → clip
+        const cameraViewProj = this.camera.getViewProjMatrix().m, viewProj = jx || jy ? addClipJitter(new Float32Array(cameraViewProj), clipX, clipY) : cameraViewProj;
+        const cameraFrame = this.camera.getRelativeToEyeFrame(), relativeToEyeFrame = jx || jy ? cameraFrame.withRasterJitter(clipX, clipY) : cameraFrame;
         const depthSnapshot = this.depthProbe ? relativeToEyeFrame.snapshot() : null; // #8769: this frame's camera, for probeSurface
         // Culling must share the translation-free RTE frame used by every GPU
         // pass. `sourceFrustum` is the f64 plane equivalent for the immutable
@@ -1947,7 +1959,9 @@ export class Renderer {
             beginRendererGpuTiming(this, device, encoder);
 
             // GPU-driven instancing: upload state edits, then each view culls + compacts on the GPU before the passes that read it.
-            const instancePool: GpuInstancePool | null = this.scene.getInstancedTemplates().length > 0 ? this.scene.getGpuInstancePool() : null;
+            const frameTemplates = this.scene.getInstancedTemplates();
+            const instancePool: GpuInstancePool | null = frameTemplates.length > 0 ? this.scene.getGpuInstancePool() : null;
+            const directTemplates = instancePool ? frameTemplates.filter((template) => template.poolGroup === undefined) : frameTemplates;
             if (instancePool) { this.scene.setGpuPoolHover(options.hoverOutline?.id ?? null, options.hoverOutline?.modelIndex); instancePool.flush(); }
             const colourCull = instancePool && poolCullParams(this.camera, rteCullCamera, rteCullFrustum.planes, resolveContributionThresholdPx(options.contributionCull, interacting), this.canvas.height / this.pixelRatio);
             const orthoPre = instancePool !== null && colourCull !== null && this.camera.getProjectionMode() === 'orthographic'; // its depth prepass is a separate, earlier command buffer
@@ -2027,7 +2041,7 @@ export class Renderer {
                             // individually-hidden element in a shared batch stops
                             // casting instead of throwing a phantom shadow.
                             batches: this.shadowOccluderBatches(options, device),
-                            instanced: instancePool ? [] : this.scene.getInstancedTemplates(),
+                            instanced: directTemplates,
                             textured: this.scene.getTexturedMeshes(),
                             // Individual meshes cast too (Renderer.addMesh() /
                             // no-batch fallback); the collector skips hydrated
@@ -2110,7 +2124,7 @@ export class Renderer {
             if (instancePool && colourCull && (!orthoPre || shadowsThisFrame)) instancePool.cull(encoder, colourCull, renderPassTimestampWrites(encoder, 'instance-cull')); // (again, after the shadow view)
             const resolvesScene = useMSAA && !splatFrame && !this.externalTileLayer;
             const colorAttachments: GPURenderPassColorAttachment[] = [
-                { view: useMSAA ? msaaView : sceneColorView, resolveTarget: resolvesScene ? sceneColorView : undefined, loadOp: 'clear', clearValue: clearColor, storeOp: resolvesScene ? 'discard' : 'store' },
+                { view: useMSAA ? msaaView : sceneColorView, resolveTarget: resolvesScene ? sceneColorView : undefined, loadOp: 'clear', clearValue: this.rasterResolve?.clearColor(clearColor) ?? clearColor, storeOp: resolvesScene ? 'discard' : 'store' },
                 { view: objectIdView, loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: needsObjectIdPass ? 'store' : 'discard' },
             ];
 
@@ -2151,7 +2165,7 @@ export class Renderer {
                         objectIdFormat: 'rgba8unorm',
                         depthFormat: this.pipeline.getDepthFormat(),
                         sampleCount: this.pipeline.getSampleCount(),
-                    }, skyShaderSource);
+                    }, rasterSceneShader(skyShaderSource, sceneFormat));
                 }
                 // The sky shader rebuilds a per-pixel view ray from this
                 // basis, so it must be the basis the frame's view matrix was
@@ -2481,7 +2495,7 @@ export class Renderer {
                 // path is unchanged). The per-instance matrix already folds the
                 // IFC Z-up→WebGL Y-up swap, so the uniform's model is unused here;
                 // we reuse the frame's viewProj + section + flags from `tpl`.
-                const instancedTemplates = this.scene.getInstancedTemplates();
+                const instancedTemplates = directTemplates;
                 // Cull templates ONCE per frame; the transparent instanced
                 // sub-pass below reuses this list. Frustum: the union of the
                 // occurrences' world AABBs off-screen ⇒ every occurrence is.
@@ -2495,7 +2509,7 @@ export class Renderer {
                 // this is where interactive frame cost lives (issue #1682).
                 let visibleInstanced: InstancedTemplateGPU[] | readonly InstancedTemplateGPU[] =
                     instancedTemplates;
-                if (instancedTemplates.length > 0 && !instancePool) {
+                if (instancedTemplates.length > 0) {
                     const kept: InstancedTemplateGPU[] = [];
                     for (const it of instancedTemplates) {
                         if (it.bounds) {
@@ -2532,7 +2546,8 @@ export class Renderer {
                     const draws = instancePool.draw(pass);
                     frameDrawCalls += draws;
                     frameInstancedDrawn += draws;
-                } else if (visibleInstanced.length > 0) {
+                }
+                if (visibleInstanced.length > 0) {
                     visibleInstancedRuns = uploadInstancedRteDeltas(device, visibleInstanced, relativeToEyeFrame.getCameraWorld());
                     // Opaque instanced pass. flags.x bit 2 marks "instanced pass" so the
                     // shader routes per-instance opacity: opaque (or selected) occurrences
@@ -2667,7 +2682,7 @@ export class Renderer {
                             renderBatch(subBatch, false); // one draw call for the whole subset
                         }
                     }
-                    if (transparentSubBatches.length > 0) holdGlass(true, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentSubBatches, transparentBatches, transparentMeshes, this.scene.hasTransparentInstances() ? visibleInstanced : []));
+                    if (transparentSubBatches.length > 0) holdGlass(true, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentSubBatches, transparentBatches, transparentMeshes, this.scene.hasTransparentInstances() ? (instancePool ? frameTemplates : visibleInstanced) : []));
                     for (const subBatch of transparentSubBatches) {
                         bindPipeline(pipeFor(subBatch, 'transparent'));
                         renderBatch(subBatch, true);
@@ -2695,7 +2710,7 @@ export class Renderer {
                 // shader's opacity routing so only translucent occurrences draw here.
                 const instancedTransparentPipeline = this.pipeline.getInstancedTransparentPipeline();
                 const instancedTransparent = (instancePool !== null || visibleInstanced.length > 0) && this.scene.hasTransparentInstances() && instancedTransparentPipeline !== null;
-                holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, transparentMeshes, instancedTransparent ? visibleInstanced : []));
+                holdGlass(transparentBatches.length + transparentMeshes.length > 0 || instancedTransparent, computeNativeTransparentSplitDepth(relativeToEyeFrame, transparentBatches, transparentMeshes, instancedTransparent ? (instancePool ? frameTemplates : visibleInstanced) : []));
                 if (instancedTransparent) {
                     this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4 | 0x8);
                     bindPipeline(instancedTransparentPipeline);
@@ -2703,7 +2718,7 @@ export class Renderer {
                     pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
                     bindSectionExclusions(pass, device, 2);
                     if (instancePool) frameDrawCalls += instancePool.draw(pass);
-                    else for (const [i, it] of visibleInstanced.entries()) {
+                    for (const [i, it] of visibleInstanced.entries()) {
                         pass.setVertexBuffer(0, it.vertexBuffer);
                         pass.setVertexBuffer(1, it.instanceBuffer);
                         pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, it.rteDeltas.buffer);
@@ -2873,7 +2888,7 @@ export class Renderer {
             // Created lazily on the first non-empty frame (empty frames skip compiling AO/edge/outline pipelines).
             const postEdl = this.edlOptions.enabled && drewPoints ? this.edlOptions : null;
             const hasSelectionOutline = selectionOutline !== null && (selectionOutline.selected.length > 0 || selectionOutline.hovered.length > 0 || selectionOutline.instanced !== null);
-            this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'));
+            this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'), this.rasterResolve.encodeTemporal(encoder, relativeToEyeFrame, this.pipeline.getDepthOnlyTextureView(), this.pipeline.getSampleCount(), newVisibilityVersion, this.scene.getPickGeometryRevision(), colorOverrideGen, options, environment));
             if (this.postPasses || frameDrawCalls > 0 || drewPoints || hasSelectionOutline) {
                 this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
                 this.postPasses.encode({
@@ -2897,7 +2912,7 @@ export class Renderer {
             };
             colorReadback = colorCapture && encodeRendererColorFrameCapture(device, encoder, colorCapture);
             flushMeshUniforms(device); // every batch uniform staged this frame, one write per arena page
-            submitRendererGpuTiming(this, device, encoder);
+            submitRendererGpuTiming(this, device, encoder); if (this.rasterResolve?.submitted()) this.requestRender();
             if (depthSnapshot) this.depthProbe?.frameSubmitted(depthSnapshot, this.canvasCssSize.read());
             if (glass) this.gaussianLayer.submitted();
             if (colorReadback && colorCapture) {
@@ -3193,13 +3208,12 @@ export class Renderer {
     /**
      * GPU-driven instancing (`gpu-instance-pool.ts`): occurrence tables, a
      * compute cull and indirect draws instead of per-template CPU culls and
-     * repacks. Off by default. Set before instanced shards stream in;
-     * templates already uploaded stay on the per-template path until the
-     * scene is cleared.
+     * repacks. Off by default. Set before instanced shards stream in. An optional
+     * minimum occurrence count delays engagement until the load reaches it.
      */
-    setGpuInstancing(enabled: boolean): boolean {
+    setGpuInstancing(enabled: boolean, minOccurrences = 0): boolean {
         this.requestRender();
-        return this.scene.setGpuInstancing(enabled); // false: refused while instanced geometry exists
+        return this.scene.setGpuInstancing(enabled, minOccurrences); // false: refused while instanced geometry exists
     }
 
     /** MEASURED external surface, not the 4400-line `Scene`: widening `SceneContents` is a published-API decision, not a detail — see `scene-contents.ts`. */

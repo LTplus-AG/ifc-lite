@@ -18,8 +18,8 @@ export type RibbonCommandButtonProps = Omit<
   'icon' | 'contentLabel' | 'contentSource' | 'contentId' | 'shortcut' | 'aria-label' | 'onClick'
 > & {
   commandId: SurfaceCommandId;
-  /** The ribbon may use its established SVG while the palette uses Lucide. */
-  icon?: RibbonContentButtonProps['icon'];
+  /** Ribbon commands must supply an established 1px house icon (`@/icons`). */
+  icon: RibbonContentButtonProps['icon'];
   /** Mounted hosts supply only the inputs their registered command needs. */
   commandContext?: RibbonCommandContext;
 } & (
@@ -90,7 +90,7 @@ export const RibbonCommandLargeButton = forwardRef<HTMLButtonElement, RibbonComm
     const handlers = commandHandlers(command, props, triggerOnly, commandContext);
     return <RibbonContentLargeButton {...props} ref={ref} data-command-id={command.id}
       data-command-trigger={triggerOnly || undefined}
-      icon={icon ?? command.icon} contentLabel={label} contentSource="registered" contentId={command.id} aria-label={label}
+      icon={icon} contentLabel={label} contentSource="registered" contentId={command.id} aria-label={label}
       tooltip={props.tooltip ?? tooltip} shortcut={command.shortcut} {...handlers} />;
   },
 );
@@ -102,7 +102,7 @@ export const RibbonCommandSmallButton = forwardRef<HTMLButtonElement, RibbonComm
     const handlers = commandHandlers(command, props, triggerOnly, commandContext);
     return <RibbonContentSmallButton {...props} ref={ref} data-command-id={command.id}
       data-command-trigger={triggerOnly || undefined}
-      icon={icon ?? command.icon} contentLabel={label} contentSource="registered" contentId={command.id} aria-label={label}
+      icon={icon} contentLabel={label} contentSource="registered" contentId={command.id} aria-label={label}
       tooltip={props.tooltip ?? tooltip} shortcut={command.shortcut} {...handlers} />;
   },
 );

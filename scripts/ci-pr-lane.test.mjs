@@ -392,7 +392,7 @@ test('fast lane defers scripts-tests and docs-site and stays aligned with ci-ful
 test('heavy non-required PR workflows skip the generated release PR changeset-release/main', () => {
   const checks = [
     ['server-binaries.yml', ['validate-server-binaries']],
-    ['sdk-canary.yml', ['canary']],
+    ['test.yml', ['sdk-canary']],
     ['export-schema-conformance.yml', ['validate', 'terrain-imagery']],
   ];
   for (const [file, jobKeys] of checks) {

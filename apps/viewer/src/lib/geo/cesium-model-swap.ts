@@ -85,7 +85,7 @@ export async function swapCesiumModel<T>(
   try {
     await whenReady(next);
   } catch {
-    // A model that never reports ready must not strand the old one on the
+    // swallow-ok: a model that never reports ready must not strand the old one on the
     // globe forever; dropping it here is the same outcome as before this
     // change, and the caller has already logged the failure.
   }

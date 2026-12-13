@@ -30,8 +30,9 @@ export function photorealExportRequest({ camera, sun, settings, size, alpha, cle
   // Without alpha the still is opaque: over the viewer colour at full opacity,
   // even when the viewport clears transparent (a world overlay) or has no colour.
   const opaque = [...(clearColor?.slice(0, 3) ?? [1, 1, 1]), 1];
-  const backdrop = (alpha && !animation) || settings.background === 'sky' ? null : photorealBackdrop('viewer', opaque);
-  return { view: { camera, sun, settings, ...size }, backdrop, ...(animation && { animation }) };
+  const frameSettings = animation?.background ? { ...settings, background: animation.background } : settings;
+  const backdrop = (alpha && !animation) || frameSettings.background === 'sky' ? null : photorealBackdrop('viewer', opaque);
+  return { view: { camera, sun, settings: frameSettings, ...size }, backdrop, ...(animation && { animation }) };
 }
 
 /** Resolves once `busy` reports false, polling every 50 ms. */

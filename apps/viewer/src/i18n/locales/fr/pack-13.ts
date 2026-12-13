@@ -38,7 +38,7 @@ export const pack13Fr = {
   "document.pageFooter.color": "Couleur du pied de page",
   "document.pageFooter.resetColor": "Réinitialiser la couleur du pied de page",
   "document.pageFooter.reset": "Réinitialiser le pied de page",
-  "document.print.footer": "Généré le {timestamp} · ifc-lite",
+  "document.print.footer": "Généré le {timestamp} · IFClite",
   "document.print.pageCounter": "Page {page} sur {total}",
   "document.print.passPercent": "{percent} % réussis",
   "document.print.partialCounts": "Vérifiés : {checked} · Réussis/échoués indisponibles (rapport partiel)",

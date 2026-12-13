@@ -9,6 +9,7 @@ import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument } from 'yaml';
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { UNJUDGED_BY_DESIGN } from './check-ci-aggregate-coverage.mjs';
 
 function filesBelow(root, accept) {
   if (!existsSync(root)) return [];
@@ -129,8 +130,7 @@ const permitsFailure = (value) => value !== undefined && value !== false;
 const configuredShell = (owner) => isRecord(owner?.defaults) && isRecord(owner.defaults.run) ? owner.defaults.run.shell : undefined;
 
 const REQUIRED_STEPS = new Map([
-  ['sdk-canary.yml', ['Run canary bundles']],
-  ['test.yml', ['Assert the census target contains runnable tests']],
+  ['test.yml', ['Assert the census target contains runnable tests', 'Run canary bundles']],
   ['determinism.yml', ['Assert native determinism targets contain runnable tests']],
   ['python-wheels.yml', ['Assert the complete wheel matrix arrived']],
 ]);
@@ -140,6 +140,12 @@ const REQUIRED_STEP_RUN = new Map([
   ['Assert native determinism targets contain runnable tests', 'node scripts/ci-assert-native-determinism-tests.mjs'],
   ['Assert the complete wheel matrix arrived', 'node scripts/ci-prepare-wheel-matrix.mjs'],
 ]);
+// Required steps that live in an advisory test.yml lane (UNJUDGED_BY_DESIGN):
+// that job alone may be continue-on-error, and only for this step. Keyed by
+// step so another required step moved into the lane is not exempted with it.
+const ADVISORY_STEP_OWNER = new Map([['Run canary bundles', 'sdk-canary']]);
+// UNJUDGED_BY_DESIGN too: if the aggregate starts judging the lane, the exemption ends.
+const advisoryOwner = (stepName, jobId) => ADVISORY_STEP_OWNER.get(stepName) === jobId && Object.hasOwn(UNJUDGED_BY_DESIGN, jobId);
 const REPORTER_NEEDS = new Map([
   ['determinism.yml', ['arm64-determinism', 'wasm32-mesh-determinism']],
   ['export-schema-conformance.yml', ['validate', 'terrain-imagery']],
@@ -187,10 +193,10 @@ export function auditRoot(root) {
       }
     }
     for (const stepName of REQUIRED_STEPS.get(name) ?? []) {
-      const owner = Object.values(jobs).find((job) => namedStep(job, stepName));
+      const [ownerId, owner] = Object.entries(jobs).find(([, job]) => namedStep(job, stepName)) ?? [];
       const step = namedStep(owner, stepName);
       const run = expression(step?.run);
-      if (!isRecord(owner) || permitsFailure(owner['continue-on-error'])
+      if (!isRecord(owner) || (permitsFailure(owner['continue-on-error']) && !advisoryOwner(stepName, ownerId))
         || !step || typeof step.run !== 'string' || run.trim() !== REQUIRED_STEP_RUN.get(stepName)
         || step.if !== undefined || permitsFailure(step['continue-on-error']) || step.shell !== undefined
         || configuredShell(workflow) !== undefined || configuredShell(owner) !== undefined) {

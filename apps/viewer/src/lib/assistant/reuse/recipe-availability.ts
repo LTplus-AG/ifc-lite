@@ -17,16 +17,18 @@
 
 import { loadBcfServerConfig } from '@/services/bcf-server-config';
 import { UNCONFIGURED_MODEL_ID } from '@/lib/llm/models';
+import { isPanelOffered } from '@/lib/panels/availability';
+import type { WorkspacePanelId } from '@/lib/panels/registry';
 import type { ViewerState } from '@/store';
 import { sourceActionAvailability } from '../adapters/actions';
-import { ADAPTERS } from '../adapters/registry';
+import { adapterFor, ADAPTERS } from '../adapters/registry';
 import type { AssistantSource } from '../sources';
 import type { AssistantRecipe, RecipeStep } from './recipe';
 
 export type HostRequirement =
   | 'evidence' | 'models' | 'twoModels' | 'clashResult' | 'validationReport' | 'compareResult' | 'flowGraph'
-  | 'assistantModel' | 'bcfServer' | 'savedFlow' | 'flowClean';
-export const GRANT_REQUIREMENTS: ReadonlySet<HostRequirement> = new Set(['assistantModel', 'bcfServer', 'savedFlow']);
+  | 'assistantModel' | 'bcfServer' | 'savedFlow' | 'flowClean' | 'panelAvailable';
+export const GRANT_REQUIREMENTS: ReadonlySet<HostRequirement> = new Set(['assistantModel', 'bcfServer', 'savedFlow', 'panelAvailable']);
 
 export interface HostSnapshot {
   modelCount: number;
@@ -39,6 +41,22 @@ export interface HostSnapshot {
   bcfServer: boolean;
   savedFlowIds: ReadonlySet<string>;
   flowClean: boolean;
+}
+
+function stepTargetPanels(step: RecipeStep): WorkspacePanelId[] {
+  switch (step.kind) {
+    case 'analysis': return [adapterFor(step.source).actions.open.panel];
+    case 'ask': {
+      const panel = adapterFor(step.source).actions.open.panel;
+      return panel === 'assistant' ? ['assistant'] : ['assistant', panel];
+    }
+    case 'review':
+      if (step.action === 'clash.groups' || step.action === 'bcf.drafts') return ['clash'];
+      if (step.action === 'flow.patch') return ['flow'];
+      return ['assistant'];
+    case 'publish': return ['bcf'];
+    case 'flow': return ['flow'];
+  }
 }
 
 /** Reads what the host offers now. The BCF connection is read from its native storage. */
@@ -59,16 +77,16 @@ export function readHostSnapshot(state: ViewerState, bcfConfigured = loadBcfServ
 
 export function stepRequirements(step: RecipeStep): HostRequirement[] {
   switch (step.kind) {
-    case 'analysis': return step.source === 'compare' ? ['twoModels']
-      : ['flow', 'flowRun', 'script', 'document'].includes(step.source) ? [] : ['models'];
-    case 'ask': return ['assistantModel', 'evidence'];
+    case 'analysis': return step.source === 'compare' ? ['twoModels', 'panelAvailable']
+      : ['flow', 'flowRun', 'script', 'document'].includes(step.source) ? ['panelAvailable'] : ['models', 'panelAvailable'];
+    case 'ask': return ['assistantModel', 'evidence', 'panelAvailable'];
     case 'review':
-      if (step.action === 'clash.groups' || step.action === 'bcf.drafts') return ['clashResult'];
-      if (step.action === 'flow.patch') return ['flowGraph'];
-      if (step.action === 'report.draft') return [];
-      return ['models'];
-    case 'publish': return ['bcfServer'];
-    case 'flow': return ['savedFlow', 'flowClean'];
+      if (step.action === 'clash.groups' || step.action === 'bcf.drafts') return ['clashResult', 'panelAvailable'];
+      if (step.action === 'flow.patch') return ['flowGraph', 'panelAvailable'];
+      if (step.action === 'report.draft') return ['panelAvailable'];
+      return ['models', 'panelAvailable'];
+    case 'publish': return ['bcfServer', 'panelAvailable'];
+    case 'flow': return ['savedFlow', 'flowClean', 'panelAvailable'];
   }
 }
 
@@ -78,6 +96,7 @@ function met(requirement: HostRequirement, step: RecipeStep, host: HostSnapshot)
     case 'models': return host.modelCount > 0;
     case 'twoModels': return host.modelCount >= 2;
     case 'savedFlow': return step.kind === 'flow' && host.savedFlowIds.has(step.flowId);
+    case 'panelAvailable': return stepTargetPanels(step).every(panel => isPanelOffered(panel));
     default: return host[requirement];
   }
 }

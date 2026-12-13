@@ -14,6 +14,7 @@ import { restoreOverridesForGhosting } from '@/lib/clash/ghost-color-overrides';
 import { focusClashGroup } from '@/lib/clash/group-focus';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { clashRefModelIsCurrent } from '@/lib/clash/federation-identity';
+import { resolveClashElementOnDemand } from '@/lib/clash/clash-focus-resolve';
 interface SelectionRef {
   modelId: string;
   expressId: number;
@@ -79,8 +80,8 @@ export function createClashFocus(options: {
     state.setClashHighlightColors(colors);
     state.setPendingColorUpdates(colors);
     let contactDrawn = false;
-    const elA = elementsByIdentity.current.get(elementIdentity(clash.a));
-    const elB = elementsByIdentity.current.get(elementIdentity(clash.b));
+    const elA = a && (elementsByIdentity.current.get(elementIdentity(clash.a)) ?? resolveClashElementOnDemand(clash.a));
+    const elB = b && (elementsByIdentity.current.get(elementIdentity(clash.b)) ?? resolveClashElementOnDemand(clash.b));
     if (elA && elB) {
       try {
         const clusters = contactClusters(
@@ -167,9 +168,26 @@ export function createClashFocus(options: {
     if (!current) return;
     const globalIds = new Set<number>();
     const refs: SelectionRef[] = [];
+    const seenRefKey = new Set<string>();
+    const modelCurrentCache = new Map<string, boolean>();
+    const fastRefOf = (el: ClashElementRef): SelectionRef | null => {
+      let valid = modelCurrentCache.get(el.model);
+      if (valid === undefined) {
+        valid = clashRefModelIsCurrent(state.clashRawResult, el.model, state.models);
+        modelCurrentCache.set(el.model, valid);
+      }
+      if (!valid) return refOf(el);
+      const resolved = state.models.has(el.model)
+        ? state.resolveGlobalIdInModel(el.model, el.ref)
+        : state.fromGlobalId(el.ref);
+      return resolved ?? refOf(el);
+    };
     for (const clash of current.clashes) {
       for (const el of [clash.a, clash.b]) {
-        const ref = refOf(el);
+        const key = `${el.model}\0${el.ref}`;
+        if (seenRefKey.has(key)) continue;
+        seenRefKey.add(key);
+        const ref = fastRefOf(el);
         if (ref) {
           globalIds.add(el.ref);
           refs.push(ref);
@@ -178,10 +196,15 @@ export function createClashFocus(options: {
     }
     if (globalIds.size === 0) return;
     releaseOwnedClashVisibility(state);
+    const colors = new Map<number, [number, number, number, number]>();
+    for (const id of globalIds) colors.set(id, CLASH_COLOR_A);
+    const pending = state.lensAppliedColors?.size
+      ? new Map<number, [number, number, number, number]>([...state.lensAppliedColors, ...colors])
+      : colors;
     state.setSelectedEntityIds([...globalIds]);
     state.addEntitiesToSelection(refs);
-    state.setClashHighlightColors(null);
-    state.setPendingColorUpdates(state.lensAppliedColors ?? new Map());
+    state.setClashHighlightColors(colors);
+    state.setPendingColorUpdates(pending);
     state.setClashOverlapBox(null);
     state.setClashContactLines(null);
     state.clearClashSolid();

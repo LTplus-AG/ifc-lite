@@ -14,13 +14,18 @@ function numberKey(value: number): string {
   return Object.is(value, -0) ? '-0' : String(value);
 }
 
-function explicit(frame: RtcFrame): OverlayRtcContext {
+function explicit(frame: RtcFrame): Extract<OverlayRtcContext, { mode: 'explicit' }> {
   const snapshot = { ...frame };
   return {
     mode: 'explicit',
     key: `explicit:${numberKey(snapshot.x)},${numberKey(snapshot.y)},${numberKey(snapshot.z)},${snapshot.needsShift}`,
     frame: snapshot,
   };
+}
+
+/** RTC provenance when the source geometry's frame is already known. */
+export function overlayRtcContextForFrame(frame: RtcFrame | undefined): Exclude<OverlayRtcContext, { mode: 'pending' }> {
+  return frame ? explicit(frame) : { mode: 'standalone', key: 'standalone', frame: undefined };
 }
 
 /** Resolve RTC provenance for the model that owns `store`, never a sibling. */
@@ -33,7 +38,7 @@ export function overlayRtcContextFor(store: object): OverlayRtcContext {
     if (model.loadState && model.loadState !== 'complete' && model.loadState !== 'error') {
       return { mode: 'pending' };
     }
-    return { mode: 'standalone', key: 'standalone', frame: undefined };
+    return overlayRtcContextForFrame(undefined);
   }
 
   if (state.ifcDataStore === store) {
@@ -41,5 +46,5 @@ export function overlayRtcContextFor(store: object): OverlayRtcContext {
     if (frame) return explicit(frame);
     if (state.loading) return { mode: 'pending' };
   }
-  return { mode: 'standalone', key: 'standalone', frame: undefined };
+  return overlayRtcContextForFrame(undefined);
 }

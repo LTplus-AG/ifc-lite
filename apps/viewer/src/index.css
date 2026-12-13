@@ -202,6 +202,13 @@
     --viewer-icon-accent: currentColor;
     scrollbar-width: thin;
   }
+
+  /* Fallback stroke guard: structural chevrons and any nested Lucide glyph inside
+     ribbon chrome match the lighter 1px house icon weight rather than 2px default. */
+  .shell-ribbon-band svg.lucide,
+  .shell-ribbon-strip svg.lucide {
+    stroke-width: 1.25;
+  }
 }
 
 /* The active state over a surface that must keep its own fill (#8802 R4):

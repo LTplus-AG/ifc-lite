@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { colorTransferWgsl, rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import { PIPELINE_CONSTANTS } from './constants.js';
 import { tryPackRteDrawableDelta } from './relative-to-eye.js';
 import type { ReferenceImageInput } from './reference-image-types.js';
@@ -8,6 +9,7 @@ import type { ReferenceImageInput } from './reference-image-types.js';
 const REFERENCE_UNIFORM_FLOATS = 48;
 
 const SHADER = `
+${colorTransferWgsl}
 struct Uniforms {
   viewProj: mat4x4<f32>,
   rteViewProj: mat4x4<f32>,
@@ -32,7 +34,7 @@ struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f3
   let pixel = textureSample(raster, rasterSampler, v.uv);
   let alpha = pixel.a * u.settings.x;
   if (alpha < 0.001) { discard; }
-  return vec4<f32>(pixel.rgb * alpha, alpha);
+  return vec4<f32>(rasterDisplayColor(pixel.rgb) * alpha, alpha);
 }`;
 
 export interface ReferenceGpuImage {
@@ -51,7 +53,7 @@ export class ReferenceImagePipeline {
   private pipeline: GPURenderPipeline;
   private sampler: GPUSampler;
   constructor(private device: GPUDevice, format: GPUTextureFormat, sampleCount: number) {
-    const module = device.createShaderModule({ label: 'reference-image', code: SHADER });
+    const module = device.createShaderModule({ label: 'reference-image', code: rasterSceneShader(SHADER, format) });
     this.pipeline = device.createRenderPipeline({ label: 'reference-image', layout: 'auto',
       vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 20, attributes: [
         { shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x2' },

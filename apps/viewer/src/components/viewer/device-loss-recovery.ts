@@ -28,7 +28,10 @@ export interface DeviceRecoveryCallbacks {
   failed(result: Extract<DeviceRecoveryResult, { ok: false }>, attempts: DeviceRecoveryAttempts): void;
 }
 
-const RETRYABLE = new Set(['device-init-failed', 'scene-restore-failed']);
+// The loader can finish before the final async batch consolidation. A loss
+// in that gap refuses the CPU snapshot before requesting a replacement GPU.
+// Retry through the same guard once, never restore a half-built scene.
+const RETRYABLE = new Set(['device-init-failed', 'scene-restore-failed', 'scene-not-settled']);
 
 export const RECOVERY_BUDGET_MAX = 3;
 export const RECOVERY_BUDGET_WINDOW_MS = 60_000;

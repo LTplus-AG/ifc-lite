@@ -62,21 +62,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Bump to orphan every existing entry (e.g. after a drift report). */
 export const KEY_VERSION = 'v1';
-export const OUTPUT_DIRS = [
-  'packages/wasm/pkg',
-  'packages/wasm/pkg-diff',
-  'packages/wasm/pkg-rhino',
-  'packages/wasm/pkg-geoparquet',
-  'packages/wasm/pkg-ifcx-param',
-  'packages/wasm/pkg-semantic',
-  'packages/wasm/pkg-render-optics',
-  'packages/wasm/pkg-diff-decode-test',
-];
-const MANIFEST_DIR = '.ci-wasm-cache';
-export const MANIFEST = `${MANIFEST_DIR}/manifest.json`;
-export const CACHE_PATHS = [...OUTPUT_DIRS, MANIFEST_DIR];
 const WASM_BUNDLES = [
   ['packages/wasm/pkg', 'ifc-lite'],
+  ['packages/wasm/pkg-extras', 'ifc-lite-extras'],
   ['packages/wasm/pkg-diff', 'ifc-lite-diff'],
   ['packages/wasm/pkg-rhino', 'ifc-lite-rhino'],
   ['packages/wasm/pkg-geoparquet', 'ifc-lite-geoparquet'],
@@ -84,6 +72,10 @@ const WASM_BUNDLES = [
   ['packages/wasm/pkg-semantic', 'ifc-lite-semantic'],
   ['packages/wasm/pkg-render-optics', 'ifc-lite-render-optics'],
 ];
+export const OUTPUT_DIRS = [...WASM_BUNDLES.map(([dir]) => dir), 'packages/wasm/pkg-diff-decode-test'];
+const MANIFEST_DIR = '.ci-wasm-cache';
+export const MANIFEST = `${MANIFEST_DIR}/manifest.json`;
+export const CACHE_PATHS = [...OUTPUT_DIRS, MANIFEST_DIR];
 /** A record without these is not a build, whatever else it holds. */
 export const REQUIRED_OUTPUTS = [
   ...WASM_BUNDLES.flatMap(([dir, name]) => [`${dir}/${name}_bg.wasm`, `${dir}/${name}.js`, `${dir}/${name}.d.ts`]),

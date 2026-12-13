@@ -26,6 +26,6 @@ fresh worker. The timed-out definition, or a worker that failed to start,
 fails at once for `retryAfterMs` (default 30 seconds) and is retried by the
 same evaluator after that. A new evaluator skips the cooldown, so keep
 reusing the existing one.
-The M0.5 evaluator supports the `ifcx-param` 0.2.1 extrusion slice. A stale
+The M0.5 evaluator supports the `ifcx-param` 0.3.0 extrusion slice. A stale
 group with shared generated children keeps its stored bake and reports a
 pending diagnostic.

@@ -6,7 +6,6 @@
  * BinaryCacheReader - reads .ifc-lite binary cache files
  */
 
-import type { StringTable } from '@ifc-lite/data';
 import {
   SectionType,
   type CacheHeaderInfo,

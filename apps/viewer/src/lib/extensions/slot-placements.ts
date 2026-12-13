@@ -48,8 +48,8 @@ export const SLOT_PLACEMENTS: Readonly<Record<string, SlotPlacement>> = {
   // EntityContextMenuItems.tsx
   'contextMenu.entity': RENDERED,
   'contextMenu.canvas': RENDERED,
-  // Manifest flows are supported, but registry contributions have no renderer.
-  flowLibrary: NOT_RENDERED,
+  // Contributed flows are rendered in FlowLibrary.tsx (via listContributedFlows / slot contributions).
+  flowLibrary: RENDERED,
   'toolbar.left': NOT_RENDERED,
   'toolbar.center': NOT_RENDERED,
   'contextMenu.tree': NOT_RENDERED,

@@ -1,0 +1,12 @@
+diff --git a/scripts/wasm-contract/harness.mjs b/scripts/wasm-contract/harness.mjs
+--- a/scripts/wasm-contract/harness.mjs
++++ b/scripts/wasm-contract/harness.mjs
+@@ -84,7 +84,7 @@
+         await Promise.all(pendingAsyncTests.splice(0));
+       }
+       executed = passed + failed;
+-      if (false && executed < minExecuted) {
++      if (executed < minExecuted) {
+         errorLog(`❌ Contract floor violated: executed ${executed} test(s), expected at least ${minExecuted}`);
+         failed++;
+         floorViolated = true;

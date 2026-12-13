@@ -146,15 +146,15 @@ export async function switchFlavor(
         await opts.callbacks.setEnabled(ext.id, false);
         touched.push(ext);
         disabled.push(ext.id);
-      } catch (err) {
+      } catch {
         // Don't push the failing entry to touched — rollback would
         // re-call the same op that just failed. If deactivate threw
         // mid-flight, set the prior enabled=true to make sure the
         // ledger lines up, then roll back the items that did succeed.
         try {
           await opts.callbacks.setEnabled(ext.id, ext.enabled);
-        } catch {
-          // Best effort.
+        } catch (rollbackErr) {
+          console.warn(`[flavor-switcher] rollback setEnabled failed for ${ext.id}:`, rollbackErr);
         }
         failures.push(ext.id);
         await rollback(opts.callbacks, touched, ext.id);
@@ -172,13 +172,13 @@ export async function switchFlavor(
         if (!ok) throw new Error('reload returned false');
         touched.push(ext);
         enabled.push(ext.id);
-      } catch (err) {
+      } catch {
         // Reset the persisted enabled flag back to what it was so the
         // ledger matches reality, then roll back the previous touches.
         try {
           await opts.callbacks.setEnabled(ext.id, ext.enabled);
-        } catch {
-          // Best effort.
+        } catch (rollbackErr) {
+          console.warn(`[flavor-switcher] rollback setEnabled failed for ${ext.id}:`, rollbackErr);
         }
         failures.push(ext.id);
         await rollback(opts.callbacks, touched, ext.id);
@@ -190,7 +190,7 @@ export async function switchFlavor(
   // Step 3: commit the new active-flavor pointer.
   try {
     await opts.callbacks.setActiveFlavor(activeFlavorPointer(opts.target));
-  } catch (err) {
+  } catch {
     // A refused write that would have stored exactly what is stored already
     // changed nothing, so it must not undo the toggles that landed above.
     // Switching to the flavor that is already the active one — a re-apply

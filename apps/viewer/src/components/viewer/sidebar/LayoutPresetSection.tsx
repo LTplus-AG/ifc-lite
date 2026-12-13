@@ -14,6 +14,9 @@ import { useTranslation, type TranslationKey, type UseTranslationResult } from '
 import { resolveLiveMessage, type LiveTranslationMessage } from '@/i18n/live-message';
 import { LAYOUT_PRESETS, type LayoutPresetChange, type LayoutPresetDef } from '@/lib/panels/layout-presets';
 import { isWorkspacePanelId, panelTitleKey } from '@/lib/panels/registry';
+import { isPanelOffered } from '@/lib/panels/availability';
+import { useViewerStore } from '@/store';
+import { useAssistantPlacement } from '@/lib/assistant/placement';
 import { applyLayoutPreset, previewLayoutPreset, restoreLayoutBeforePreset, useLayoutPreset } from '@/store/layoutPreset';
 
 const RESERVED_LABEL: Record<string, TranslationKey> = { review: 'layoutPresets.reserved.review' };
@@ -53,7 +56,17 @@ function PresetRow({ preset, onAnnounce }: { preset: LayoutPresetDef; onAnnounce
   const [previewing, setPreviewing] = useState(false);
   const previewId = useId();
   const title = t(preset.titleKey);
-  // Recomputed on every render while open, so the preview tracks the live layout.
+  // Subscribe to live layout state while previewing so floating, collapsing, or
+  // moving panels updates the preview immediately.
+  useViewerStore((s) => s.sidebarMode);
+  useViewerStore((s) => s.sidebarOrder);
+  useViewerStore((s) => s.sidebarHiddenIds);
+  useViewerStore((s) => s.sidebarPinnedIds);
+  useViewerStore((s) => s.sidebarActivePanel);
+  useViewerStore((s) => s.sidebarSecondaryPanel);
+  useViewerStore((s) => s.floatingPanels);
+  useViewerStore((s) => s.poppedOutIds);
+  useAssistantPlacement((s) => s.placement);
   const plan = previewing ? previewLayoutPreset(preset.id) : null;
   return (
     <div className="mx-1 rounded-md px-2 py-1.5 space-y-1.5">
@@ -96,6 +109,10 @@ export function LayoutPresetSection() {
   const [announcement, setAnnouncement] = useState<LiveTranslationMessage | null>(null);
   const ref = useRef<HTMLElement>(null);
   const hadRecord = useRef(hasRecord);
+  const availablePresets = LAYOUT_PRESETS.filter(
+    (preset) => preset.rail.some((id) => isWorkspacePanelId(id) && isPanelOffered(id))
+      || (isWorkspacePanelId(preset.primary) && isPanelOffered(preset.primary)),
+  );
   // Restore removes its own button; keep keyboard focus in the section instead of losing it.
   useEffect(() => {
     const restored = hadRecord.current && !hasRecord;
@@ -105,10 +122,11 @@ export function LayoutPresetSection() {
       ref.current?.querySelector<HTMLElement>('[data-layout-preset-apply]')?.focus();
     }
   }, [hasRecord]);
+  if (availablePresets.length === 0 && !hasRecord) return null;
   return (
     <section ref={ref} aria-label={t('layoutPresets.heading')} className="border-b border-border py-1">
       <h3 className="px-3 pt-1 pb-0.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t('layoutPresets.heading')}</h3>
-      {LAYOUT_PRESETS.map((preset) => <PresetRow key={preset.id} preset={preset} onAnnounce={setAnnouncement} />)}
+      {availablePresets.map((preset) => <PresetRow key={preset.id} preset={preset} onAnnounce={setAnnouncement} />)}
       {hasRecord && (
         <div className="mx-1 px-2 pb-1.5">
           <button type="button" aria-describedby="layout-preset-restore-hint"

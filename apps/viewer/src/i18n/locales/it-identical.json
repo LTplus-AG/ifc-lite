@@ -776,7 +776,7 @@
     "reason": "influx.title: InfluxDB 2 is the database product and version name."
   },
   "keyboardShortcuts.about.appName": {
-    "value": "ifc-lite",
+    "value": "IFClite",
     "reason": "keyboardShortcuts.about.appName: ifc-lite is the application/product name and keeps its spelling."
   },
   "keyboardShortcuts.about.githubLink": {
@@ -924,7 +924,7 @@
     "reason": "manualValidation.report.sourceLabel: Checklist is an established Italian borrowing for the manual check report source."
   },
   "mcp.mcpLanding.brand": {
-    "value": "ifc-lite",
+    "value": "IFClite",
     "reason": "mcp.mcpLanding.brand: ifc-lite is the application/product name and keeps its spelling."
   },
   "mcp.mcpLanding.bsddWallBadge": {

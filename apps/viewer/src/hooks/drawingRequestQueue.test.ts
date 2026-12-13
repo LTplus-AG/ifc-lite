@@ -4,7 +4,25 @@
 
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createDrawingRequestQueue } from './drawingRequestQueue.js';
+import * as drawingQueue from './drawingRequestQueue.js';
+
+const { createDrawingRequestQueue } = drawingQueue;
+
+it('runs a replacement drawing even when the extras dependency never settles (#12992)', { timeout: 1_000 }, async () => {
+  const queue = createDrawingRequestQueue();
+  const stalledExtras = new Promise<boolean>(() => { /* A stalled shared module load. */ });
+  const requests: string[] = [];
+  const projection = queue.request(async (isCurrent, signal) => {
+    assert.ok(signal, 'the queue must let supersession interrupt a dependency wait');
+    requests.push('projection waiting');
+    await drawingQueue.waitForDrawingDependency(stalledExtras, signal);
+    if (isCurrent()) requests.push('projection published');
+  });
+  assert.deepEqual(requests, ['projection waiting']);
+  const cut = queue.request(async () => { requests.push('cut published'); });
+  await Promise.all([projection, cut]);
+  assert.deepEqual(requests, ['projection waiting', 'cut published']);
+});
 
 it('preserves newer drawing work when the in-flight request fails (#3921)', async () => {
   const queue = createDrawingRequestQueue();

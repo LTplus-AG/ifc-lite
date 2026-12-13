@@ -9,7 +9,7 @@
  * synchronous wasm call, so each request carries the whole job.
  */
 
-import { ensureWasm } from '@/lib/wasm/ensure-wasm';
+import { ensureViewerWasmExtras } from '@/lib/wasm/ensure-wasm';
 import { runScanDetectJob, type ScanDetectJob, type ScanDetectResult, type ScanDetectStage } from '@/lib/scan-to-bim/detect-job';
 
 export interface ScanDetectWorkerRequest {
@@ -29,7 +29,7 @@ self.onmessage = async (event: MessageEvent<ScanDetectWorkerRequest>) => {
   const request = event.data;
   if (request?.type !== 'detect') return;
   try {
-    await ensureWasm();
+    await ensureViewerWasmExtras();
     const result = runScanDetectJob(request.job, (stage) => post({ type: 'progress', id: request.id, stage }));
     post({ type: 'complete', id: request.id, result });
   } catch (error) {

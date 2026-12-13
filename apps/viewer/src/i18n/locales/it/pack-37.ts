@@ -184,6 +184,8 @@ export const pack37It = {
   'ribbon.author.importData': 'Importa dati (CSV)',
   'ribbon.author.customizeGroup': 'Personalizza',
   'ribbon.author.extensionsTooltip': 'Estensioni e profili',
+  'ribbon.author.profiles': 'Profili',
+  'ribbon.author.profilesTooltip': 'Profili e personalizzazione dell’area di lavoro',
   'roomLayout.tool.label': 'Cosa fa un clic sulla disposizione',
   'roomLayout.tool.shape': 'Sposta · Taglia',
   'roomLayout.tool.remove': 'Unisci · Rimuovi',

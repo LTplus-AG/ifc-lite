@@ -181,7 +181,7 @@ async function decodeAndPublish(
   }
   // A primary capture, or one opened into an empty scene, has no other framing.
   if (ctx.target.kind === 'primary' || useViewerStore.getState().models.size === 1) {
-    try { frameModels([ctx.modelId]); } catch { /* bounds pending: the user can fit later */ }
+    try { frameModels([ctx.modelId]); } catch { /* swallow-ok: bounds pending; user can fit later */ }
   }
   ctx.settleLoadUi(LOAD_COMPLETE);
   return ctx.isCurrent() ? 'completed' : 'cancelled';
@@ -190,7 +190,7 @@ async function decodeAndPublish(
 /** Wait out initialization only; loss and disposal are reported, not awaited. */
 async function settledReadiness(renderer: Renderer): Promise<GaussianReadiness> {
   if (renderer.getGaussianReadiness().state === 'initializing') {
-    try { await renderer.whenReady(); } catch { /* reported by the readiness below */ }
+    try { await renderer.whenReady(); } catch { /* swallow-ok: failure reported by getGaussianReadiness() below */ }
   }
   return renderer.getGaussianReadiness();
 }

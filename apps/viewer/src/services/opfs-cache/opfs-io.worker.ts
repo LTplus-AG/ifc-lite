@@ -12,6 +12,7 @@
 import { availableQuotaBytes, PER_ENTRY_MAX_BYTES, QUOTA_HEADROOM_BYTES } from '../ifc-cache.js';
 import {
   OPFS_CACHE_ROOT_DIR,
+  OPFS_GENERATION_LOCK_PREFIX,
   OPFS_MANIFEST_FILE,
   OPFS_SNAPSHOT_FORMAT_VERSION,
   selectOpfsEvictionVictims,
@@ -26,8 +27,10 @@ export type OpfsWorkerRequest =
   | { id: number; kind: 'init' }
   | { id: number; kind: 'readFiles'; dirName: string; files: string[] }
   | { id: number; kind: 'writeEntry'; entry: OpfsManifestEntry; files: EntryFile[] }
-  | { id: number; kind: 'touchEntry' | 'deleteEntry'; key: string }
-  | { id: number; kind: 'clearAll' };
+  | { id: number; kind: 'touchEntry'; key: string }
+  | { id: number; kind: 'deleteEntry'; key: string; expectedDirName?: string }
+  | { id: number; kind: 'clearAll' }
+  | { id: number; kind: 'reclaimGeneration'; dirName: string };
 
 type WithoutId<Request> = Request extends OpfsWorkerRequest ? Omit<Request, 'id'> : never;
 export type OpfsWorkerCall = WithoutId<OpfsWorkerRequest>;
@@ -200,6 +203,20 @@ function emptyManifest(): OpfsManifest {
   return { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries: {} };
 }
 
+async function retainedGenerations(): Promise<Set<string>> {
+  const { held = [] } = await navigator.locks.query();
+  return new Set(held.flatMap(({ name }) => name?.startsWith(OPFS_GENERATION_LOCK_PREFIX)
+    ? [name.slice(OPFS_GENERATION_LOCK_PREFIX.length)] : []));
+}
+
+async function resetManifest(root: FileSystemDirectoryHandle): Promise<FileSystemDirectoryHandle> {
+  const retained = await retainedGenerations();
+  if (!retained.size) return clearRootDirectory();
+  await reclaimOrphanDirectories(root, emptyManifest(), retained);
+  await writeManifestFile(root, emptyManifest());
+  return root;
+}
+
 async function loadOrResetManifest(): Promise<{ root: FileSystemDirectoryHandle; manifest: OpfsManifest }> {
   const root = await getRootDir();
   const primaryBuf = await readFileBuffer(root, OPFS_MANIFEST_FILE);
@@ -214,7 +231,7 @@ async function loadOrResetManifest(): Promise<{ root: FileSystemDirectoryHandle;
   const manifest = emptyManifest();
   if (primaryBuf?.byteLength || backupBuf?.byteLength) {
     // Invalid manifests have no safe mapping to their snapshot directories.
-    const cleared = await clearRootDirectory();
+    const cleared = await resetManifest(root);
     changes?.postMessage(null);
     await writeManifestFile(cleared, manifest);
     return { root: cleared, manifest };
@@ -237,13 +254,13 @@ async function removeDirQuiet(root: FileSystemDirectoryHandle, dirName: string):
   }
 }
 
-async function reclaimOrphanDirectories(root: OpfsDirectoryWithValues, manifest: OpfsManifest): Promise<void> {
+async function reclaimOrphanDirectories(root: OpfsDirectoryWithValues, manifest: OpfsManifest, retained: ReadonlySet<string>): Promise<void> {
   try {
     const handles = root.values?.();
     if (!handles) return;
     const referenced = new Set(Object.values(manifest.entries).map(entry => entry.dirName));
     for await (const handle of handles) {
-      if (handle.kind === 'directory' && SNAPSHOT_DIR_NAME.test(handle.name) && !referenced.has(handle.name)) {
+      if (handle.kind === 'directory' && SNAPSHOT_DIR_NAME.test(handle.name) && !referenced.has(handle.name) && !retained.has(handle.name)) {
         await removeDirQuiet(root, handle.name);
       }
     }
@@ -253,14 +270,14 @@ async function reclaimOrphanDirectories(root: OpfsDirectoryWithValues, manifest:
 }
 
 async function removeEntries(
-  root: FileSystemDirectoryHandle, manifest: OpfsManifest, victims: readonly OpfsManifestEntry[],
+  root: FileSystemDirectoryHandle, manifest: OpfsManifest, victims: readonly OpfsManifestEntry[], retained: ReadonlySet<string>,
 ): Promise<OpfsManifest> {
   const entries = { ...manifest.entries };
   for (const victim of victims) delete entries[victim.key];
   const next = { ...manifest, entries };
   await writeManifestFile(root, next);
   changes?.postMessage(null);
-  for (const victim of victims) await removeDirQuiet(root, victim.dirName);
+  for (const victim of victims) if (!retained.has(victim.dirName)) await removeDirQuiet(root, victim.dirName);
   return next;
 }
 
@@ -270,18 +287,20 @@ async function writeEntry(
   const bytes = files.reduce((sum, file) => sum + file.buffer.byteLength, 0);
   if (bytes !== entry.totalBytes || bytes > PER_ENTRY_MAX_BYTES) return { manifest, written: false };
 
+  const retained = await retainedGenerations();
   const required = bytes + QUOTA_HEADROOM_BYTES;
   let available = await availableQuotaBytes();
   if (available < required) {
     // The origin lock protects this manifest and excludes in-progress writes
     // while we retry deletions and reclaim abandoned snapshot directories.
-    await reclaimOrphanDirectories(root, manifest);
+    await reclaimOrphanDirectories(root, manifest, retained);
     available = await availableQuotaBytes();
   }
   if (available < required) {
-    const victims = selectOpfsEvictionVictims(Object.values(manifest.entries), required - available, entry.key);
+    const evictable = Object.values(manifest.entries).filter(candidate => !retained.has(candidate.dirName));
+    const victims = selectOpfsEvictionVictims(evictable, required - available, entry.key);
     if (!victims) return { manifest, written: false };
-    manifest = await removeEntries(root, manifest, victims);
+    manifest = await removeEntries(root, manifest, victims, retained);
     if (await availableQuotaBytes() < required) return { manifest, written: false };
   }
 
@@ -296,7 +315,7 @@ async function writeEntry(
     throw err;
   }
   changes?.postMessage(null);
-  if (previous && previous.dirName !== entry.dirName) await removeDirQuiet(root, previous.dirName);
+  if (previous && previous.dirName !== entry.dirName && !retained.has(previous.dirName)) await removeDirQuiet(root, previous.dirName);
   return { manifest: next, written: true };
 }
 
@@ -319,20 +338,30 @@ async function readSnapshot(req: Extract<OpfsWorkerRequest, { kind: 'readFiles' 
 async function processRequest(req: OpfsWorkerRequest): Promise<void> {
   if (req.kind === 'readFiles') return readSnapshot(req);
   if (req.kind === 'clearAll') {
-    await clearRootDirectory();
+    await resetManifest(await getRootDir());
     changes?.postMessage(null);
     postReply({ id: req.id, kind: 'manifest', ok: true, manifest: emptyManifest() });
     return;
   }
 
   const { root, manifest } = await loadOrResetManifest();
+  if (req.kind === 'reclaimGeneration') {
+    if (SNAPSHOT_DIR_NAME.test(req.dirName) && !Object.values(manifest.entries).some(entry => entry.dirName === req.dirName)
+        && !(await retainedGenerations()).has(req.dirName)) {
+      await removeDirQuiet(root, req.dirName);
+    }
+    postReply({ id: req.id, kind: 'done', ok: true });
+    return;
+  }
   let result: OpfsManifestReply = { manifest };
   if (req.kind === 'writeEntry') {
     result = await writeEntry(root, manifest, req.entry, req.files);
   } else if (req.kind !== 'init' && Object.hasOwn(manifest.entries, req.key)) {
     const entry = manifest.entries[req.key];
     if (req.kind === 'deleteEntry') {
-      result = { manifest: await removeEntries(root, manifest, [entry]) };
+      if (!req.expectedDirName || req.expectedDirName === entry.dirName) {
+        result = { manifest: await removeEntries(root, manifest, [entry], await retainedGenerations()) };
+      }
     } else {
       const entries = { ...manifest.entries, [req.key]: { ...entry, lastAccessedAt: Math.max(entry.lastAccessedAt, Date.now()) } };
       result = { manifest: { ...manifest, entries } };

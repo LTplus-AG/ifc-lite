@@ -52,4 +52,22 @@ export const colorTransferWgsl = `
           let g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
           return mix(c * (newPeak / peak), vec3<f32>(newPeak), g);
         }
+        const rasterSceneLinear = false;
+
+        fn rasterDisplayColor(color: vec3<f32>) -> vec3<f32> {
+          if (rasterSceneLinear) { return srgbToLinear(color); }
+          return color;
+        }
+
+        fn rasterSceneColor(color: vec3<f32>) -> vec3<f32> {
+          if (rasterSceneLinear) { return color; }
+          return linearToSrgb(clamp(neutralCompress(color), vec3<f32>(0.0), vec3<f32>(1.0)));
+        }
 `;
+
+/** Specialize scene shading for the HDR attachment without changing SDR pipelines. */
+export function rasterSceneShader(source: string, format: GPUTextureFormat | undefined): string {
+  return format === 'rgba16float'
+    ? source.replace('const rasterSceneLinear = false;', 'const rasterSceneLinear = true;')
+    : source;
+}

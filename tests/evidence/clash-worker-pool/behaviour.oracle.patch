@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/lib/clash/clash-chunk-pack.ts b/apps/viewer/src/lib/clash/clash-chunk-pack.ts
+--- a/apps/viewer/src/lib/clash/clash-chunk-pack.ts
++++ b/apps/viewer/src/lib/clash/clash-chunk-pack.ts
+@@ -49,7 +49,7 @@ export class ChunkBufferPool {
+         bestIdx = i;
+       }
+     }
+-    if (bestIdx >= 0 && false) {
++    if (bestIdx >= 0) {
+       const buf = this.buffers[bestIdx];
+       this.buffers.splice(bestIdx, 1);
+       return buf;

@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import { guardedMeshShader, unbiasedMeshShader, OPAQUE_VISIBILITY_GROUP } from './shaders/opaque-visibility.wgsl.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
 import { setOpaqueVisibilityCommands } from './opaque-visibility-commands.js';
@@ -60,11 +61,11 @@ export class OpaqueVisibilityPass {
 
   constructor(private readonly device: GPUDevice, private readonly samples: number, private readonly sectionBinding?: () => GPUBindGroup) {}
 
-  create(descriptor: GPURenderPipelineDescriptor, source = mainShaderSource): GPURenderPipeline {
+  create(descriptor: GPURenderPipelineDescriptor, source = rasterSceneShader(mainShaderSource, Array.from(descriptor.fragment?.targets ?? [])[0]?.format)): GPURenderPipeline {
     return this.register(this.device.createRenderPipeline(descriptor), descriptor, source);
   }
 
-  async createAsync(descriptor: GPURenderPipelineDescriptor, source = mainShaderSource): Promise<GPURenderPipeline> {
+  async createAsync(descriptor: GPURenderPipelineDescriptor, source = rasterSceneShader(mainShaderSource, Array.from(descriptor.fragment?.targets ?? [])[0]?.format)): Promise<GPURenderPipeline> {
     return this.register(await this.device.createRenderPipelineAsync(descriptor), descriptor, source);
   }
 

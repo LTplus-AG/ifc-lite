@@ -218,11 +218,9 @@ function renderTitleBlockFields(
   // Render each field
   for (const [row, fields] of fieldsByRow) {
     const rowY = rowYPositions[row];
-    const rowH = scaledRowHeights[row];
 
     for (const field of fields) {
       const col = field.col ?? 0;
-      const colSpan = field.colSpan ?? 1;
       const fieldX = gridStartX + col * colWidth + 1.5;
 
       // Scale font sizes if row is compressed

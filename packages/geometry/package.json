@@ -22,6 +22,11 @@
       "import": "./dist/compact.js",
       "default": "./dist/compact.js"
     },
+    "./compact-shell": {
+      "types": "./dist/compact-shell.d.ts",
+      "import": "./dist/compact-shell.js",
+      "default": "./dist/compact-shell.js"
+    },
     "./scout": {
       "types": "./dist/scout.d.ts",
       "import": "./dist/scout.js",

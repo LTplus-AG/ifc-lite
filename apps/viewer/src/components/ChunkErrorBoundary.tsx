@@ -55,6 +55,7 @@ const CHUNK_LABEL_KEYS = {
   'Gantt panel': 'workspacePanels.bottom.gantt',
   'Lists panel': 'lists.panel.title',
   'Extensions panel': 'extensionsFlavors.extensionsPanel.heading',
+  'Profiles': 'extensionsFlavors.flavorDialog.title',
   'Command palette': 'commandPalette.ariaLabel',
   'File tab': 'ribbon.tab.file',
   'View tab': 'ribbon.tab.view',

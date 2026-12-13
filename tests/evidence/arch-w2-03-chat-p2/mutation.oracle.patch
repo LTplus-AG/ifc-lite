@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/chat/ChatComposer.tsx
++++ b/apps/viewer/src/components/viewer/chat/ChatComposer.tsx
+@@ -69,7 +69,7 @@
+         <div className="px-3 py-1.5 bg-destructive/10 text-destructive text-xs border-t flex items-center justify-between gap-2">
+           <span>{error}</span>
+           <div className="flex items-center gap-2">
+-            {false && canContinue && (
++            {canContinue && (
+               <Button variant="outline" size="sm" className="h-5 px-2 text-xs" onClick={onContinue}>
+                 {t('chat.panel.continueButton')}
+               </Button>

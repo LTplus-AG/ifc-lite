@@ -28,7 +28,7 @@ const GHOST_TAIL =
   '          var color = baseColor * irradiance;\n' +
   '          var ghost: FragmentOutput;\n' +
   '          ghost.color = vec4<f32>(\n' +
-  '            linearToSrgb(clamp(neutralCompress(color), vec3<f32>(0.0), vec3<f32>(1.0))),\n' +
+  '            rasterSceneColor(color),\n' +
   '            input.color.a * TRANSLUCENT_OPACITY_SCALE,\n' +
   '          );\n' +
   '          ghost.objectIdEncoded = encodeId24(input.entityId);\n' +

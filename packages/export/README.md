@@ -17,6 +17,7 @@ import { GeometryProcessor } from '@ifc-lite/geometry';
 
 const gp = new GeometryProcessor();
 await gp.init();
+await gp.ensureExtras();
 
 // From already-produced meshes (no re-mesh) …
 const glb = gp.exportGlbFromMeshes(result.meshes, /* includeMetadata */ true);

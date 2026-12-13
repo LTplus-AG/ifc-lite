@@ -81,7 +81,7 @@ export const retainedGeometryEn = {
   'retainedGeometry.panel.manifestDigest': 'Manifest sha256 {digest}',
   'retainedGeometry.panel.licence.smlib': 'SMLib licence',
   'retainedGeometry.panel.licence.smlibNotices': 'SMLib third-party notices',
-  'retainedGeometry.panel.licence.ifcLite': 'ifc-lite licence',
+  'retainedGeometry.panel.licence.ifcLite': 'IFClite licence',
   'retainedGeometry.panel.close': 'Close',
 
   'retainedGeometry.code.opening_strategy': 'Openings are not supported by the retained kernel yet.',

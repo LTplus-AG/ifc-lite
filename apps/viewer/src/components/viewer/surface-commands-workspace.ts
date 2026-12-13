@@ -8,6 +8,7 @@ import {
   Film, PanelRight, Puzzle, RotateCcw, Settings, SlidersHorizontal, Sun,
 } from 'lucide-react';
 import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
+import { isFeatureEnabled } from '@/lib/features';
 import { openSettings } from '@/lib/settings/open-settings';
 import { resetLayout } from '@/store/layoutReset';
 import { useViewerStore } from '@/store';
@@ -64,10 +65,14 @@ export const WORKSPACE_SURFACE_COMMANDS = [
   },
   {
     id: 'extensions:flavors', labelKey: 'commandPalette.panel.flavors.label',
+    ribbonLabelKey: 'ribbon.author.profiles', ribbonTooltipKey: 'ribbon.author.profilesTooltip',
     searchLabel: 'Manage flavors…',
     keywords: 'flavor profile switch export import merge customization',
-    category: 'Panels', icon: Palette, surfaces: paletteOnly, enabled: alwaysEnabled,
-    run: () => { useViewerStore.getState().setFlavorDialogRequested(true); },
+    category: 'Panels', icon: Palette, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
+    run: () => {
+      if (!isFeatureEnabled('automate.extensions')) return;
+      useViewerStore.getState().setFlavorDialogRequested(true);
+    },
   },
   {
     id: 'sidebar:toggle', labelKey: 'commandPalette.sidebar.toggle.label',
@@ -85,7 +90,8 @@ export const WORKSPACE_SURFACE_COMMANDS = [
   {
     id: 'sidebar:customize', labelKey: 'commandPalette.sidebar.customize.label',
     keywords: 'sidebar customize reorder hide show panels edit arrange',
-    category: 'Panels', icon: SlidersHorizontal, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Panels', icon: SlidersHorizontal, surfaces: paletteOnly,
+    enabled: () => !useViewerStore.getState().isMobile,
     run: () => {
       const state = useViewerStore.getState();
       state.setSidebarMode('expanded');
@@ -102,7 +108,8 @@ export const WORKSPACE_SURFACE_COMMANDS = [
     // Presets are previewed and applied in the Customize popover, never applied from the palette directly (#6926).
     id: 'sidebar:layout-presets', labelKey: 'layoutPresets.paletteLabel',
     keywords: 'layout preset coordinator review workspace arrange clash bcf assistant restore',
-    category: 'Panels', icon: LayoutTemplate, surfaces: paletteOnly, enabled: alwaysEnabled,
+    category: 'Panels', icon: LayoutTemplate, surfaces: paletteOnly,
+    enabled: () => !useViewerStore.getState().isMobile,
     run: () => {
       const state = useViewerStore.getState();
       state.setSidebarMode('expanded');

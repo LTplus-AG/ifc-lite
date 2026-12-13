@@ -169,5 +169,3 @@ export function usePointCloudSync(params: UsePointCloudSyncParams): void {
     renderer.requestRender();
   }, [edlEnabled, edlStrength, isInitialized, rendererRef]);
 }
-
-export default usePointCloudSync;

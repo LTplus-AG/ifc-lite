@@ -14,6 +14,7 @@
  */
 
 import type { ViewerState } from '@/store';
+import { sameModelEvidence } from '@/lib/model-evidence-inputs';
 import type { FilterGroup } from '@ifc-lite/rules';
 import type { ListDefinition } from '@ifc-lite/lists';
 import type { Lens } from '@ifc-lite/lens';
@@ -67,7 +68,7 @@ export function artifactCapturedScope(artifact: PreviewArtifact): import('@ifc-l
 }
 
 /** `scope`: a chart's `chartScopeKey`, what a visible or basket chart counts beyond the models; `null` otherwise. */
-export interface PreviewRevision { models: object; mutationVersion: number; scope: string | object | null;
+export interface PreviewRevision { models: ViewerState['models']; mutationVersion: number; scope: string | object | null;
   analysis?: { source: AnalysisChartSource; inputs: readonly unknown[]; fingerprint: string }; }
 
 export const SAMPLE_LIMIT = 8;
@@ -91,7 +92,7 @@ export function isPreviewCurrent(preview: ArtifactPreview, state: RevisionState)
     try { if (analysisChartDataset(analysis.source, state).fingerprint !== analysis.fingerprint) return false; }
     catch (error) { console.warn('[Assistant] Analysis chart source is unavailable', error); return false; }
   }
-  return preview.revision.models === state.models && preview.revision.mutationVersion === state.mutationVersion
+  return sameModelEvidence(preview.revision.models, state.models) && preview.revision.mutationVersion === state.mutationVersion
     && preview.revision.scope === artifactScopeKey(preview.artifact, state);
 }
 

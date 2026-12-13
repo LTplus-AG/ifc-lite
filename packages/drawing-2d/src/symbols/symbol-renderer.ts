@@ -12,7 +12,6 @@ import type {
   SlidingDoorParameters,
   WindowFrameParameters,
   StairArrowParameters,
-  Point2D,
 } from '../types.js';
 
 /**
@@ -71,7 +70,6 @@ export class SymbolRenderer {
 
     // Door swing arc
     const arcRadius = width;
-    const startAngle = 0;
     const endAngle = swingAngle * swingDirection;
 
     const startX = 0;

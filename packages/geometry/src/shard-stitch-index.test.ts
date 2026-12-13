@@ -5,7 +5,12 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { deflateSync } from 'fflate';
-import * as stitch from './shard-stitch.js';
+import * as blockedSource from './blocked-source.js';
+import * as lz4Block from './lz4-block.js';
+import * as shardFileScan from './shard-file-scan.js';
+import * as shardStitchIndex from './shard-stitch-index.js';
+
+const stitch = { ...blockedSource, ...lz4Block, ...shardFileScan, ...shardStitchIndex };
 
 describe('buildSortedSabIndex', () => {
   it('returns input views zero-copy when ids are already strictly ascending', () => {

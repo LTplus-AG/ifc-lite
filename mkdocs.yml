@@ -275,6 +275,7 @@ nav:
     - Coordinate Handling: architecture/coordinate-handling.md
     - Federation: architecture/federation.md
     - Ingest and federation cleanup: architecture/architecture-cleanup-hillclimb.md
+    - Codebase Architecture Overhaul RFC: architecture/codebase-overhaul-rfc.md
     - Tiled Federation Streaming (Proposed): architecture/tiled-federation.md
     - Collaboration: architecture/collaboration.md
     - Clash Detection: architecture/clash-detection.md

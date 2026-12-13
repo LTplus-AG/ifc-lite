@@ -33,7 +33,8 @@ export interface GlbFromGeometryOptions {
 }
 
 /** The slice of `GeometryProcessor` this helper drives — a test seam (see glb.test.ts). */
-export type GlbProcessor = Pick<GeometryProcessor, 'init' | 'exportGlbFromMeshes' | 'dispose'>;
+export type GlbProcessor = Pick<GeometryProcessor, 'init' | 'exportGlbFromMeshes' | 'dispose'>
+  & Partial<Pick<GeometryProcessor, 'ensureExtras'>>;
 
 /**
  * Build a GLB from a `GeometryResult` (or a pre-filtered mesh list) via the Rust
@@ -50,6 +51,7 @@ export async function exportGlbFromGeometry(
   const gp = createProcessor();
   try {
     await gp.init();
+    await gp.ensureExtras?.();
     // The meshes are in the viewer's shifted render frame; hand the exporter the
     // frame so the GLB root puts them back at their IFC world position (#7734).
     const glb = gp.exportGlbFromMeshes(

@@ -14,11 +14,10 @@
  * the result is ear-clipped.
  */
 
+import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import type { AnnotationPickGlyph } from './annotation-picking.js';
 import { haloGlyphQuad, SymbolicTextAtlas } from './symbolic-text-atlas.js';
-import {
-  SYMBOLIC_TEXT_WGSL,
-} from './shaders/symbolic-overlay.wgsl.js';
+import { SYMBOLIC_TEXT_WGSL } from './shaders/symbolic-overlay.wgsl.js';
 import type { PickClipState } from './pick-types.js';
 import { pointClipped } from './scene-raycaster.js';
 import { PIPELINE_CONSTANTS } from './constants.js';
@@ -156,7 +155,7 @@ export class SymbolicTextPipeline {
 
     const module = this.device.createShaderModule({
       label: 'symbolic-text-shader',
-      code: SYMBOLIC_TEXT_WGSL,
+      code: rasterSceneShader(SYMBOLIC_TEXT_WGSL, this.format),
     });
 
     this.pipeline = this.device.createRenderPipeline({

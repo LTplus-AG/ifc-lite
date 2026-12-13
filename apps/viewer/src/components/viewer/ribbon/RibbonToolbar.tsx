@@ -13,8 +13,8 @@
  * `useRibbonContextualTab`), which the user can turn off in View.
  */
 
-import React, { Suspense } from 'react';
-import { ChevronDown, ChevronUp, Terminal } from 'lucide-react';
+import { Suspense } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -39,7 +39,7 @@ import { RibbonBand } from './RibbonBand';
 import { RibbonSwitchNotice } from './RibbonSwitchNotice';
 import { useRibbonContextualTab } from './useRibbonContextualTab';
 import { RibbonCommandSmallButton } from './command-button';
-import { Settings } from '@/icons';
+import { CommandPaletteIcon, EditElement, Settings } from '@/icons';
 import { emitOpenCommandPalette } from '@/lib/tours/events';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
@@ -92,7 +92,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
       {fileCommands.fileInputs}
 
       {/* ── Tab strip ── */}
-      <div className="flex h-8 items-center gap-0.5 px-2">
+      <div className="shell-ribbon-strip flex h-8 items-center gap-0.5 px-2">
         <BrandWordmark className="mr-2 shrink-0 border-r border-divider pr-3" />
         <TabsList
           aria-label={t('ribbon.tabsAriaLabel')}
@@ -171,6 +171,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
 
         <div className="ml-1 flex shrink-0 items-center gap-1 border-l border-divider pl-2">
           <RibbonCommandSmallButton commandId="tool:edit-mode"
+            icon={EditElement}
             active={inModel} aria-pressed={inModel} aria-disabled={!canEdit || undefined}
             tooltip={unboundedStreaming ? t('mutationPermission.unboundedReadOnly') : canEdit ? undefined : t('ribbon.author.editLockedTooltip')}
             className="h-7 w-auto shrink-0 whitespace-nowrap border border-divider px-2 text-xs" />
@@ -183,7 +184,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
                 className="h-7 gap-1 whitespace-nowrap border border-divider px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
                 onClick={emitOpenCommandPalette}
               >
-                <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <CommandPaletteIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <kbd className="font-mono text-2xs">{t('ribbon.commandsShortcut')}</kbd>
               </Button>
             </TooltipTrigger>

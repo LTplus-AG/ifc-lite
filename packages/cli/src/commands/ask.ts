@@ -19,61 +19,42 @@
 import { createHeadlessContext } from '../loader.js';
 import { printJson, fatal, hasFlag, firstNonBlank } from '../output.js';
 import { filterBuildingElements } from '@ifc-lite/sdk/headless';
+import {
+  extractFirstMaterialName, formatErrorMessage,
+  type CliAskBim, type CliAskEntity, type CliAskStore, type CliEntityRef,
+} from './cli-bim-types.js';
+
+interface RecipeResult {
+  answer: string;
+  [key: string]: unknown;
+}
 
 interface Recipe {
   name: string;
   patterns: RegExp[];
   description: string;
-  execute: (bim: any, store: any, match?: RegExpMatchArray) => any;
+  execute: (bim: CliAskBim, store: CliAskStore, match?: RegExpMatchArray) => RecipeResult;
+}
+
+function countTypeRecipe(name: string, type: string, plural: string, patterns: RegExp[]): Recipe {
+  return {
+    name,
+    patterns,
+    description: `Count all ${type} entities`,
+    execute: (bim) => {
+      const count = bim.query().byType(type).count();
+      return { answer: `${count} ${plural}`, count, type };
+    },
+  };
 }
 
 export const RECIPES: Recipe[] = [
   // --- Counting recipes ---
-  {
-    name: 'count-walls',
-    patterns: [/how many walls/i, /wall count/i, /number of walls/i, /count.*walls/i],
-    description: 'Count all IfcWall entities',
-    execute: (bim) => {
-      const count = bim.query().byType('IfcWall').count();
-      return { answer: `${count} walls`, count, type: 'IfcWall' };
-    },
-  },
-  {
-    name: 'count-doors',
-    patterns: [/how many doors/i, /door count/i, /number of doors/i, /count.*doors/i],
-    description: 'Count all IfcDoor entities',
-    execute: (bim) => {
-      const count = bim.query().byType('IfcDoor').count();
-      return { answer: `${count} doors`, count, type: 'IfcDoor' };
-    },
-  },
-  {
-    name: 'count-windows',
-    patterns: [/how many windows/i, /window count/i, /number of windows/i, /count.*windows/i],
-    description: 'Count all IfcWindow entities',
-    execute: (bim) => {
-      const count = bim.query().byType('IfcWindow').count();
-      return { answer: `${count} windows`, count, type: 'IfcWindow' };
-    },
-  },
-  {
-    name: 'count-columns',
-    patterns: [/how many columns/i, /column count/i, /number of columns/i, /count.*columns/i],
-    description: 'Count all IfcColumn entities',
-    execute: (bim) => {
-      const count = bim.query().byType('IfcColumn').count();
-      return { answer: `${count} columns`, count, type: 'IfcColumn' };
-    },
-  },
-  {
-    name: 'count-slabs',
-    patterns: [/how many slabs/i, /slab count/i, /number of slabs/i, /count.*slabs/i, /how many floors/i],
-    description: 'Count all IfcSlab entities',
-    execute: (bim) => {
-      const count = bim.query().byType('IfcSlab').count();
-      return { answer: `${count} slabs`, count, type: 'IfcSlab' };
-    },
-  },
+  countTypeRecipe('count-walls', 'IfcWall', 'walls', [/how many walls/i, /wall count/i, /number of walls/i, /count.*walls/i]),
+  countTypeRecipe('count-doors', 'IfcDoor', 'doors', [/how many doors/i, /door count/i, /number of doors/i, /count.*doors/i]),
+  countTypeRecipe('count-windows', 'IfcWindow', 'windows', [/how many windows/i, /window count/i, /number of windows/i, /count.*windows/i]),
+  countTypeRecipe('count-columns', 'IfcColumn', 'columns', [/how many columns/i, /column count/i, /number of columns/i, /count.*columns/i]),
+  countTypeRecipe('count-slabs', 'IfcSlab', 'slabs', [/how many slabs/i, /slab count/i, /number of slabs/i, /count.*slabs/i, /how many floors/i]),
   {
     name: 'count-all',
     patterns: [/how many elements/i, /total elements/i, /element count/i, /how many entities/i, /total entities/i],
@@ -170,7 +151,8 @@ export const RECIPES: Recipe[] = [
     description: 'Sum volumes across all elements',
     execute: (bim) => {
       let total = 0;
-      for (const e of filterBuildingElements<any>(bim.query().toArray())) {
+      const typed = bim.query().toArray().filter((e): e is CliAskEntity & { type: string } => typeof e.type === 'string');
+      for (const e of filterBuildingElements(typed)) {
         total += getQuantity(bim, e.ref, ['GrossVolume', 'NetVolume']);
       }
       return { answer: `${round(total)} m3 total volume`, value: round(total), unit: 'm3' };
@@ -184,7 +166,7 @@ export const RECIPES: Recipe[] = [
     description: 'List all building storeys',
     execute: (bim) => {
       const storeys = bim.storeys();
-      const names = storeys.map((s: any) => s.name).filter(Boolean);
+      const names = storeys.map(s => s.name).filter(Boolean);
       return {
         answer: `${storeys.length} storeys: ${names.join(', ') || '(unnamed)'}`,
         count: storeys.length,
@@ -199,8 +181,9 @@ export const RECIPES: Recipe[] = [
     execute: (bim) => {
       const counts = new Map<string, number>();
       for (const e of bim.query().toArray()) {
+        if (e.ref === undefined) continue;
         const mat = bim.materials(e.ref);
-        const name = mat?.materials?.[0] ?? mat?.name;
+        const name = firstNonBlank(extractFirstMaterialName(mat), mat?.name);
         if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
       }
       const materials = [...counts.entries()]
@@ -264,7 +247,7 @@ export const RECIPES: Recipe[] = [
       let maxName = '(none)';
       let maxCount = 0;
       for (const s of storeys) {
-        const contained = bim.contains(s.ref);
+        const contained = s.ref !== undefined ? bim.contains(s.ref) : [];
         if (contained.length > maxCount) {
           maxCount = contained.length;
           maxName = firstNonBlank(s.name) ?? '(unnamed)';
@@ -281,7 +264,7 @@ export const RECIPES: Recipe[] = [
     description: 'Check for duplicate GlobalIds',
     execute: (bim) => {
       const entities = bim.query().toArray();
-      const ids = entities.map((e: any) => e.globalId).filter(Boolean);
+      const ids = entities.map(e => e.globalId).filter((id): id is string => Boolean(id));
       const counts = new Map<string, number>();
       for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
       const duplicates = [...counts.entries()].filter(([, c]) => c > 1);
@@ -328,75 +311,13 @@ export const RECIPES: Recipe[] = [
     name: 'largest-element',
     patterns: [/largest wall/i, /biggest wall/i, /largest slab/i, /biggest slab/i, /largest (\w+)/i, /biggest (\w+)/i],
     description: 'Find the largest element by area or volume',
-    execute: (bim, _store, match) => {
-      const typeHint = match?.[1]?.toLowerCase() ?? 'wall';
-      const typeMap: Record<string, string> = {
-        wall: 'IfcWall', slab: 'IfcSlab', window: 'IfcWindow', door: 'IfcDoor',
-        column: 'IfcColumn', beam: 'IfcBeam', roof: 'IfcRoof', pile: 'IfcPile',
-      };
-      const ifcType = typeMap[typeHint] ?? ('Ifc' + typeHint.charAt(0).toUpperCase() + typeHint.slice(1));
-      const areaNames = ifcType === 'IfcWall'
-        ? ['GrossSideArea', 'NetSideArea']
-        : ['GrossArea', 'NetArea', 'Area', 'GrossSideArea'];
-
-      const entities = filterBuildingElements<any>(bim.query().byType(ifcType).toArray());
-      let maxEntity: any = null;
-      let maxValue = 0;
-      for (const e of entities) {
-        const val = getQuantity(bim, e.ref, areaNames) || getQuantity(bim, e.ref, ['GrossVolume', 'NetVolume']);
-        if (val > maxValue) {
-          maxValue = val;
-          maxEntity = e;
-        }
-      }
-      if (!maxEntity) {
-        return { answer: `No ${ifcType} entities found`, count: 0 };
-      }
-      return {
-        answer: `Largest ${ifcType}: "${firstNonBlank(maxEntity.name) ?? '(unnamed)'}" with ${round(maxValue)} (m2 or m3)`,
-        name: maxEntity.name,
-        globalId: maxEntity.globalId,
-        value: round(maxValue),
-        type: ifcType,
-      };
-    },
+    execute: (bim, _store, match) => findExtremeElement(bim, match?.[1]?.toLowerCase() ?? 'wall', 'largest'),
   },
   {
     name: 'smallest-element',
     patterns: [/smallest wall/i, /smallest slab/i, /smallest (\w+)/i],
     description: 'Find the smallest element by area or volume',
-    execute: (bim, _store, match) => {
-      const typeHint = match?.[1]?.toLowerCase() ?? 'wall';
-      const typeMap: Record<string, string> = {
-        wall: 'IfcWall', slab: 'IfcSlab', window: 'IfcWindow', door: 'IfcDoor',
-        column: 'IfcColumn', beam: 'IfcBeam',
-      };
-      const ifcType = typeMap[typeHint] ?? ('Ifc' + typeHint.charAt(0).toUpperCase() + typeHint.slice(1));
-      const areaNames = ifcType === 'IfcWall'
-        ? ['GrossSideArea', 'NetSideArea']
-        : ['GrossArea', 'NetArea', 'Area', 'GrossSideArea'];
-
-      const entities = filterBuildingElements<any>(bim.query().byType(ifcType).toArray());
-      let minEntity: any = null;
-      let minValue = Infinity;
-      for (const e of entities) {
-        const val = getQuantity(bim, e.ref, areaNames) || getQuantity(bim, e.ref, ['GrossVolume', 'NetVolume']);
-        if (val > 0 && val < minValue) {
-          minValue = val;
-          minEntity = e;
-        }
-      }
-      if (!minEntity) {
-        return { answer: `No ${ifcType} entities with quantities found`, count: 0 };
-      }
-      return {
-        answer: `Smallest ${ifcType}: "${firstNonBlank(minEntity.name) ?? '(unnamed)'}" with ${round(minValue)} (m2 or m3)`,
-        name: minEntity.name,
-        globalId: minEntity.globalId,
-        value: round(minValue),
-        type: ifcType,
-      };
-    },
+    execute: (bim, _store, match) => findExtremeElement(bim, match?.[1]?.toLowerCase() ?? 'wall', 'smallest'),
   },
 ];
 
@@ -475,15 +396,16 @@ export async function askCommand(args: string[]): Promise<void> {
     } else {
       process.stdout.write(result.answer + '\n');
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = formatErrorMessage(err);
     if (jsonOutput) {
-      printJson({ error: err.message, recipe: recipe.name, question });
+      printJson({ error: message, recipe: recipe.name, question });
       // Match the non-JSON path's verdict: a build pipeline reading only the
       // exit code must not see success on a question that could not be
       // answered (same shape as the `ids --json` always-exit-0 defect).
       process.exitCode = 1;
     } else {
-      fatal(`Recipe "${recipe.name}" failed: ${err.message}`);
+      fatal(`Recipe "${recipe.name}" failed: ${message}`);
     }
   }
 }
@@ -491,9 +413,9 @@ export async function askCommand(args: string[]): Promise<void> {
 /**
  * Get exterior walls and their total area. Returns whether IsExternal data exists at all.
  */
-function getExteriorWalls(bim: any): { exteriorWalls: any[]; area: number; hasIsExternalData: boolean } {
+function getExteriorWalls(bim: CliAskBim): { exteriorWalls: CliAskEntity[]; area: number; hasIsExternalData: boolean } {
   const walls = bim.query().byType('IfcWall').toArray();
-  const exteriorWalls: any[] = [];
+  const exteriorWalls: CliAskEntity[] = [];
   let area = 0;
   let hasIsExternalData = false;
 
@@ -511,7 +433,8 @@ function getExteriorWalls(bim: any): { exteriorWalls: any[]; area: number; hasIs
   return { exteriorWalls, area, hasIsExternalData };
 }
 
-function getQuantity(bim: any, ref: any, names: string[]): number {
+function getQuantity(bim: CliAskBim, ref: CliEntityRef | undefined, names: string[]): number {
+  if (ref === undefined) return 0;
   try {
     const qsets = bim.quantities(ref);
     for (const qset of qsets) {
@@ -522,24 +445,61 @@ function getQuantity(bim: any, ref: any, names: string[]): number {
       }
     }
   } catch {
-    // No quantities available
+    // swallow-ok: entity lacks readable quantity sets in this recipe aggregate; treat as 0
   }
   return 0;
 }
 
-function getPropValue(bim: any, ref: any, psetName: string, propName: string): any {
+function getPropValue(bim: CliAskBim, ref: CliEntityRef | undefined, psetName: string, propName: string): unknown {
+  if (ref === undefined) return undefined;
   try {
     const psets = bim.properties(ref);
     for (const pset of psets) {
       if (pset.name === psetName) {
-        const prop = pset.properties?.find((p: any) => p.name === propName);
+        const prop = pset.properties?.find(p => p.name === propName);
         if (prop) return prop.value;
       }
     }
   } catch {
-    // Property not available
+    // swallow-ok: entity lacks readable property sets in this recipe lookup; treat as missing
   }
   return undefined;
+}
+
+const EXTREME_TYPE_MAP: Record<string, string> = {
+  wall: 'IfcWall', slab: 'IfcSlab', window: 'IfcWindow', door: 'IfcDoor',
+  column: 'IfcColumn', beam: 'IfcBeam', roof: 'IfcRoof', pile: 'IfcPile',
+};
+
+function findExtremeElement(bim: CliAskBim, typeHint: string, mode: 'largest' | 'smallest'): RecipeResult {
+  const ifcType = EXTREME_TYPE_MAP[typeHint] ?? ('Ifc' + typeHint.charAt(0).toUpperCase() + typeHint.slice(1));
+  const areaNames = ifcType === 'IfcWall'
+    ? ['GrossSideArea', 'NetSideArea']
+    : ['GrossArea', 'NetArea', 'Area', 'GrossSideArea'];
+
+  const typed = bim.query().byType(ifcType).toArray().filter((e): e is CliAskEntity & { type: string } => typeof e.type === 'string');
+  const entities = filterBuildingElements(typed);
+  let bestEntity: CliAskEntity | null = null;
+  let bestValue = mode === 'largest' ? 0 : Infinity;
+  for (const e of entities) {
+    const val = getQuantity(bim, e.ref, areaNames) || getQuantity(bim, e.ref, ['GrossVolume', 'NetVolume']);
+    if (mode === 'largest' ? val > bestValue : val > 0 && val < bestValue) {
+      bestValue = val;
+      bestEntity = e;
+    }
+  }
+  if (!bestEntity) {
+    const suffix = mode === 'largest' ? 'found' : 'with quantities found';
+    return { answer: `No ${ifcType} entities ${suffix}`, count: 0 };
+  }
+  const label = mode === 'largest' ? 'Largest' : 'Smallest';
+  return {
+    answer: `${label} ${ifcType}: "${firstNonBlank(bestEntity.name) ?? '(unnamed)'}" with ${round(bestValue)} (m2 or m3)`,
+    name: bestEntity.name,
+    globalId: bestEntity.globalId,
+    value: round(bestValue),
+    type: ifcType,
+  };
 }
 
 function round(n: number): number {

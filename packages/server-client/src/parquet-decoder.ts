@@ -17,6 +17,7 @@ import {
   type ArrowTableLike,
 } from './parquet-tables.js';
 import { buildSharedShapesFromTables, type SharedShapeGeometry } from './parquet-shared-shapes.js';
+import { decodeParquetSectionToArrowTable } from './parquet-arrow-ipc.js';
 
 // Ambient types in vendor-types.d.ts cover the apache-arrow APIs used here.
 // parquet-wasm ships its own types, one set per build.
@@ -72,22 +73,6 @@ async function loadParquet(): Promise<ParquetModule> {
   }
 
   return parquet;
-}
-
-/**
- * Decoded mesh metadata from Parquet.
- */
-interface MeshMetadata {
-  express_id: number;
-  ifc_type: string;
-  vertex_start: number;
-  vertex_count: number;
-  index_start: number;
-  index_count: number;
-  color_r: number;
-  color_g: number;
-  color_b: number;
-  color_a: number;
 }
 
 /**
@@ -157,19 +142,13 @@ export async function readFlatTables(data: ArrayBuffer): Promise<FlatTables> {
   offset += 4;
   const indexParquetData = new Uint8Array(data, offset, indexParquetLen);
 
-  // Parse Parquet tables
-  const meshTable = parquet.readParquet(meshParquetData);
-  const vertexTable = parquet.readParquet(vertexParquetData);
-  const indexTable = parquet.readParquet(indexParquetData);
+  // Convert Parquet sections into unmodified Arrow tables (`vendor-types.d.ts`
+  // covers `tableFromIPC` and `Table`).
+  const arrow = await import('apache-arrow');
 
-  // Convert to Arrow tables for easier access. apache-arrow's browser
-  // export map hides the `.d.ts` from TS5's strict resolver — `any`
-  // here mirrors what the rest of server-client does.
-  const arrow: any = await import('apache-arrow');
-
-  const meshArrow = arrow.tableFromIPC(meshTable.intoIPCStream());
-  const vertexArrow = arrow.tableFromIPC(vertexTable.intoIPCStream());
-  const indexArrow = arrow.tableFromIPC(indexTable.intoIPCStream());
+  const meshArrow = decodeParquetSectionToArrowTable(parquet, arrow, meshParquetData);
+  const vertexArrow = decodeParquetSectionToArrowTable(parquet, arrow, vertexParquetData);
+  const indexArrow = decodeParquetSectionToArrowTable(parquet, arrow, indexParquetData);
   return { meshArrow, vertexArrow, indexArrow };
 }
 
@@ -217,9 +196,7 @@ export async function decodeOptimizedParquetGeometry(
 ): Promise<MeshData[]> {
   // Initialize WASM module (only runs once)
   const parquet = await ensureParquetInit();
-  // apache-arrow's browser export map hides the `.d.ts` from TS5's
-  // strict resolver — fall back to `any` for the dynamic import.
-  const arrow: any = await import('apache-arrow');
+  const arrow = await import('apache-arrow');
 
   const view = new DataView(data);
   let offset = 0;
@@ -264,19 +241,12 @@ export async function decodeOptimizedParquetGeometry(
   offset += vertexLen;
   const indexData = new Uint8Array(data, offset, indexLen);
 
-  // Parse Parquet tables
-  const instanceTable = parquet.readParquet(instanceData);
-  const meshTable = parquet.readParquet(meshData);
-  const materialTable = parquet.readParquet(materialData);
-  const vertexTable = parquet.readParquet(vertexData);
-  const indexTable = parquet.readParquet(indexData);
-
-  // Convert to Arrow
-  const instanceArrow = arrow.tableFromIPC(instanceTable.intoIPCStream());
-  const meshArrow = arrow.tableFromIPC(meshTable.intoIPCStream());
-  const materialArrow = arrow.tableFromIPC(materialTable.intoIPCStream());
-  const vertexArrow = arrow.tableFromIPC(vertexTable.intoIPCStream());
-  const indexArrow = arrow.tableFromIPC(indexTable.intoIPCStream());
+  // Convert Parquet sections into unmodified Arrow tables
+  const instanceArrow = decodeParquetSectionToArrowTable(parquet, arrow, instanceData);
+  const meshArrow = decodeParquetSectionToArrowTable(parquet, arrow, meshData);
+  const materialArrow = decodeParquetSectionToArrowTable(parquet, arrow, materialData);
+  const vertexArrow = decodeParquetSectionToArrowTable(parquet, arrow, vertexData);
+  const indexArrow = decodeParquetSectionToArrowTable(parquet, arrow, indexData);
 
   // As above: the column contract lives in `parquet-tables.ts`.
   return buildMeshesFromOptimizedTables({

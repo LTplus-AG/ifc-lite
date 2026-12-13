@@ -139,7 +139,7 @@ export function ZoneLabel({ text }: { text: string }) {
       // better than collapsing the pill to nothing.
       if (width > 0) setMeasured(width);
     } catch {
-      // Firefox throws on getBBox for an unrendered element rather than
+      // swallow-ok: Firefox throws on getBBox for an unrendered element rather than
       // returning zeroes. The estimate covers it.
     }
   }, [text]);

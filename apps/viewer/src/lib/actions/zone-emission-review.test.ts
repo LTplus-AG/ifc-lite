@@ -4,6 +4,8 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { test, afterEach, type TestContext } from 'node:test';
+import { act, createElement } from 'react';
+import { cleanup, render } from '@/test/render';
 import type { Renderer } from '@ifc-lite/renderer';
 import { effectiveMetadataRecord } from '@ifc-lite/parser';
 import { generateIfcGuid } from '@ifc-lite/encoding';
@@ -13,7 +15,8 @@ import { recordModellingEdit } from '@/store/slices/mutation-modelling-records';
 import { Scene } from '../../../../../packages/renderer/src/scene';
 import { useViewerStore } from '@/store';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
-import { recomputeZoneAssignmentsNow } from '@/hooks/useZoneAssignmentSync';
+import { recomputeZoneAssignmentsNow, useZoneAssignmentSync } from '@/hooks/useZoneAssignmentSync';
+import { zoneEvaluationOwnerId } from '@/lib/zones/evaluation-owner';
 import { ensureWasm } from '@/test/scan-slab-fixture';
 import { seedZoneExport } from '@/test/zone-export-fixture';
 import { parseIfc } from '@/test/authoring-sample-fixture';
@@ -85,12 +88,38 @@ test('#7322 stale evaluation cannot be certified from old timing after same-ID s
   assert.throws(() => geometry.commit('stale actual Scene bounds'), /evaluation|changed/);
   assert.equal(geometry.sourcesCurrent(), false, 'a scene bounds change with the same store state');
 });
-test('#10792 the admission probe keeps a review through a same-content zone set copy, as validate() does', async t => {
+test('#10792 #12980 a same-content zone set copy and a cache write keep a review current', async t => {
   if (!await seed(t)) return;
+  const { updateModel } = useViewerStore.getState();
+  updateModel('bonsai', { cacheState: 'writing' });
   const review = prepareZoneEmission(useViewerStore, proposal());
   useViewerStore.setState(s => ({ zoneSets: s.zoneSets.map(set => ({ ...set })) })); // e.g. a rehydrate: same content, new objects
+  updateModel('bonsai', { cacheState: 'none' });
   assert.equal(review.sourcesCurrent(), true);
-  review.commit('after a same-content set copy');
+  review.commit('after unchanged zone evidence');
+});
+test('#12980 a mounted zone assignment sync keeps the current evaluation through cache completion', async t => {
+  if (!await seed(t)) return;
+  const { updateModel } = useViewerStore.getState();
+  updateModel('bonsai', { cacheState: 'writing' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  function ZoneSync() { useZoneAssignmentSync(); return null; }
+  render(createElement(ZoneSync));
+  try {
+    act(() => { t.mock.timers.tick(200); });
+    const owner = zoneEvaluationOwnerId(useViewerStore.getState());
+    assert.ok(owner);
+
+    act(() => updateModel('bonsai', { cacheState: 'none' }));
+    act(() => { t.mock.timers.tick(200); });
+    assert.equal(zoneEvaluationOwnerId(useViewerStore.getState()), owner);
+
+    act(() => useViewerStore.setState(s => ({ geometryUpdateTick: s.geometryUpdateTick + 1 })));
+    act(() => { t.mock.timers.tick(200); });
+    assert.notEqual(zoneEvaluationOwnerId(useViewerStore.getState()), owner);
+  } finally {
+    cleanup();
+  }
 });
 test('#7322 absent evaluation or explicit wrong set/storey refuses rather than choosing a default', async t => {
   const f = await seed(t); if (!f) return;

@@ -10,10 +10,8 @@
  * `zonesSlice`.
  *
  * Recomputes when:
- *  - the federation's model set changes (a model was added/removed) —
- *    `models` gets a fresh Map reference on every mutation
- *    (`modelSlice.ts`), so referential inequality is exactly "federation
- *    changed";
+ *  - the model inputs change, including when a model is added or removed.
+ *    Snapshot-cache progress does not affect zone membership;
  *  - `geometryUpdateTick` bumps — geometry for a model can finish uploading
  *    to the `Scene` AFTER the model entry itself appears (streamed/async
  *    load), so relying on `models` alone would compute against incomplete
@@ -27,12 +25,15 @@
  */
 
 import { useEffect, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { recordZoneEvaluationOwner } from '@/lib/zones/evaluation-owner';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { assignElementsToZoneSets, type ElementAABB } from '../lib/zones/index.js';
 
 const RECOMPUTE_DEBOUNCE_MS = 200;
+const NO_MODEL_INPUTS: readonly unknown[] = [];
 
 /** Gather a world-space AABB for every entity the renderer's `Scene` has
  *  mesh data for — this already includes every loaded model (the scene is
@@ -84,7 +85,7 @@ export function recomputeZoneAssignmentsNow(): void {
 /** Mount once (e.g. in `ViewportContainer`) to keep `zoneAssignments` live
  *  as models load/unload and zones are authored. Renders nothing. */
 export function useZoneAssignmentSync(): void {
-  const models = useViewerStore((s) => s.models);
+  const modelInputs = useViewerStore(useShallow(s => s.zoneSets.length ? selectModelEvidenceInputs(s) : NO_MODEL_INPUTS));
   const geometryUpdateTick = useViewerStore((s) => s.geometryUpdateTick);
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -98,5 +99,5 @@ export function useZoneAssignmentSync(): void {
     return () => {
       if (timerRef.current !== null) clearTimeout(timerRef.current);
     };
-  }, [models, geometryUpdateTick, zoneSets]);
+  }, [modelInputs, geometryUpdateTick, zoneSets]);
 }

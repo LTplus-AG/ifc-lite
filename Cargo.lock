@@ -1955,9 +1955,9 @@ dependencies = [
 
 [[package]]
 name = "ifcx-param"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b447dfd6b97bea4c089e4bf1d12c6576f20edd2a3e6d6b6788832f3aa5283b20"
+checksum = "21d7176291adca72e66938a1622b1d334676137c8d8f2d8f1937c1cf18e9ac45"
 dependencies = [
  "unicode-normalization",
 ]

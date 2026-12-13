@@ -37,7 +37,6 @@ export class LazStreamingSource implements StreamingPointSource {
   private mod: LazPerfModule | null = null;
   private laszip: LasZipInstance | null = null;
   private header: LasHeader | null = null;
-  private fileBytes: Uint8Array | null = null;
   private filePtr = 0;
   private pointPtr = 0;
   private pointBuffer: Uint8Array | null = null;
@@ -67,7 +66,7 @@ export class LazStreamingSource implements StreamingPointSource {
     // All allocations happen against locals first; only commit them to
     // `this.*` after every step succeeds. On failure (abort, parse,
     // wasm load), the catch frees the partial state so a retry doesn't
-    // hit the early-return at line 1 with a half-open instance.
+    // hit the early return with a half-open instance.
     let mod: LazPerfModule | undefined;
     let filePtr = 0;
     let pointPtr = 0;
@@ -82,6 +81,9 @@ export class LazStreamingSource implements StreamingPointSource {
       abortIfAborted(signal);
 
       filePtr = mod._malloc(bytes.byteLength);
+      if (!filePtr) throw new Error('LazStreamingSource: could not allocate compressed file buffer');
+      // LASZip borrows the heap copy. The temporary JS buffer can be collected
+      // after open() even while this source is still streaming.
       mod.HEAPU8.set(bytes, filePtr);
 
       laszip = new mod.LASZip();
@@ -89,6 +91,7 @@ export class LazStreamingSource implements StreamingPointSource {
 
       const pointSize = laszip.getPointLength();
       pointPtr = mod._malloc(pointSize);
+      if (!pointPtr) throw new Error('LazStreamingSource: could not allocate point buffer');
       const pointBuffer = new Uint8Array(pointSize);
 
       let rgbScale = 1;
@@ -104,12 +107,12 @@ export class LazStreamingSource implements StreamingPointSource {
         const max = sampleMaxRgbChannel(tempBuf, header);
         rgbScale = max > 0 && max <= 255 ? 65535 / 255 : 1;
         laszip.delete();
+        laszip = undefined;
         laszip = new mod.LASZip();
         laszip.open(filePtr, bytes.byteLength);
       }
 
       // Commit — every allocation succeeded.
-      this.fileBytes = bytes;
       this.mod = mod;
       this.filePtr = filePtr;
       this.laszip = laszip;
@@ -121,13 +124,7 @@ export class LazStreamingSource implements StreamingPointSource {
       return this.toInfo(header);
     } catch (err) {
       // Partial allocations — free what we got before throwing.
-      try { laszip?.delete(); } catch { /* cleanup — safe to ignore */ }
-      if (mod && pointPtr) {
-        try { mod._free(pointPtr); } catch { /* cleanup — safe to ignore */ }
-      }
-      if (mod && filePtr) {
-        try { mod._free(filePtr); } catch { /* cleanup — safe to ignore */ }
-      }
+      releaseLaszipResources(laszip, mod, pointPtr, filePtr);
       throw err;
     }
   }
@@ -169,25 +166,15 @@ export class LazStreamingSource implements StreamingPointSource {
   }
 
   close(): void {
-    try {
-      this.laszip?.delete();
-    } catch {
-      /* cleanup — safe to ignore */
-    }
-    if (this.mod && this.pointPtr) {
-      try { this.mod._free(this.pointPtr); } catch { /* cleanup — safe to ignore */ }
-    }
-    if (this.mod && this.filePtr) {
-      try { this.mod._free(this.filePtr); } catch { /* cleanup — safe to ignore */ }
-    }
+    const { laszip, mod, pointPtr, filePtr } = this;
     this.laszip = null;
     this.mod = null;
     this.header = null;
-    this.fileBytes = null;
     this.pointBuffer = null;
     this.filePtr = 0;
     this.pointPtr = 0;
     this.cursor = 0;
+    releaseLaszipResources(laszip, mod, pointPtr, filePtr);
   }
 
   private toInfo(header: LasHeader): PointSourceInfo {
@@ -208,5 +195,27 @@ export class LazStreamingSource implements StreamingPointSource {
 function abortIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError');
+  }
+}
+
+function releaseLaszipResources(
+  laszip: LasZipInstance | null | undefined,
+  mod: LazPerfModule | null | undefined,
+  pointPtr: number,
+  filePtr: number,
+): void {
+  try {
+    laszip?.delete();
+  } catch (error) {
+    console.warn('[pointcloud/LAZ] Could not delete LASZip reader:', error);
+  }
+  if (!mod) return;
+  for (const [ptr, buffer] of [[pointPtr, 'point buffer'], [filePtr, 'compressed file buffer']] as const) {
+    if (!ptr) continue;
+    try {
+      mod._free(ptr);
+    } catch (error) {
+      console.warn(`[pointcloud/LAZ] Could not free ${buffer}:`, error);
+    }
   }
 }

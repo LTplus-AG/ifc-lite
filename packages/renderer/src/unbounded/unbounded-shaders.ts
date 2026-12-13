@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { colorTransferWgsl } from '../shaders/color-transfer.wgsl.js';
+
 /**
  * WGSL shaders for the unbounded streaming tile layer:
  *   1. Flat 20 B/vertex (`f32x3` tile-local pos + `snorm16x2` oct-normal + `u32` localProdIdx)
@@ -45,6 +47,7 @@ fn isClipped(eyePos: vec3<f32>, sectionExempt: bool) -> bool {
 `;
 
 const COMMON_COLOR_HELPERS = /* wgsl */ `
+${colorTransferWgsl}
 fn decodeOctNormal(packed: u32) -> vec3<f32> {
   let sx = f32(i32(packed << 16u) >> 16u) / 32767.0;
   let sy = f32(i32(packed) >> 16u) / 32767.0;
@@ -77,9 +80,9 @@ fn shadeArchitectural(baseRgb: vec3<f32>, normal: vec3<f32>, selected: bool) -> 
   let nfill = max(dot(n, fill), 0.0);
   let hemi = 0.5 + 0.5 * n.y;
   let light = 0.32 + 0.16 * hemi + 0.52 * ndl + 0.18 * nfill;
-  let col = baseRgb * light;
+  let col = rasterDisplayColor(baseRgb) * light;
   if (selected) {
-    return mix(col, vec3<f32>(0.15, 0.65, 1.0), 0.45);
+    return mix(col, rasterDisplayColor(vec3<f32>(0.15, 0.65, 1.0)), 0.45);
   }
   return col;
 }

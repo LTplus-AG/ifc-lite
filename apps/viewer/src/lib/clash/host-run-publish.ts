@@ -101,9 +101,34 @@ export function notifyClashRunComplete(result: ClashResult, context: ClashRunHos
 /** The latest published run, for "Submit to host". */
 let lastPublished: { result: ClashResult; context: ClashRunHostContext } | null = null;
 export const lastPublishedClashRun = () => lastPublished;
+/** Release retained host-publish references on Clear / model unload (Finding #11). */
+export function clearLastPublishedClashRun(): void { lastPublished = null; }
 
-const captureContext = (context: ClashRunHostContext): ClashRunHostContext =>
-  ({ ...context, presets: [...context.presets], exclusionRules: [...context.exclusionRules], ...(context.reviews ? { reviews: new Map(context.reviews) } : {}) });
+const captureContext = (context: ClashRunHostContext): ClashRunHostContext => {
+  // Capture ONLY `{ id, name }` per model (never full FederatedModel records with geometry & stores!).
+  const lightModels = new Map<string, ModelLike>();
+  for (const [id, m] of context.models) lightModels.set(id, { id: m.id, name: m.name });
+  // Preserve lazy `exclusions` and `elementTypes` getters if supplied by the worker runner.
+  const exclDesc = Object.getOwnPropertyDescriptor(context, 'exclusions');
+  const typesDesc = Object.getOwnPropertyDescriptor(context, 'elementTypes');
+  const captured: ClashRunHostContext = {
+    models: lightModels,
+    presets: [...context.presets],
+    exclusions: exclDesc?.get ? new Set<string>() : context.exclusions,
+    exclusionRules: [...context.exclusionRules],
+    tagInputs: context.tagInputs,
+    rules: context.rules,
+    elementTypes: typesDesc?.get ? [] : context.elementTypes,
+    ...(context.reviews ? { reviews: new Map(context.reviews) } : {}),
+  };
+  if (exclDesc?.get) {
+    Object.defineProperty(captured, 'exclusions', { enumerable: true, configurable: true, get: exclDesc.get });
+  }
+  if (typesDesc?.get) {
+    Object.defineProperty(captured, 'elementTypes', { enumerable: true, configurable: true, get: typesDesc.get });
+  }
+  return captured;
+};
 
 /** Deliver one published run to the given registrations (every-run at publish, on-submit when the user submits). */
 export function deliverPublished(

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Worker-side file-backed shard scanner for 200 MiB+ IFC files.
+ * Worker-side file-backed shard scanner for IFC files.
  *
  * Reads a worker's aligned `[rangeStart, rangeEnd)` slice directly from a
  * `File` in 16 MiB sub-windows via `FileReaderSync` (no contiguous 1 GB
@@ -19,23 +19,29 @@
 
 import { compressLz4Block, createLz4CompressScratch } from './lz4-block.js';
 import {
+  FILE_SHARD_ALIGN_BYTES,
+  FILE_SHARD_BLOCK_SIZE,
+  alignFileShardRanges,
+} from './shard-file-ranges.js';
+import {
   SHARD_WINDOW_MARGIN_BYTES,
   SHARD_WINDOW_MAX_MARGIN_BYTES,
-  isWindowScanComplete,
+  windowScanVerdict,
   mergeSubWindowShards,
   rebaseShardColumns,
   type ShardScanApi,
   type ShardScanColumns,
 } from './shard-window-scan.js';
 
-export { mergeSubWindowShards };
+export {
+  FILE_SHARD_ALIGN_BYTES,
+  FILE_SHARD_BLOCK_SIZE,
+  alignFileShardRanges,
+  mergeSubWindowShards,
+};
 
-/** Align shard splits to 1 MiB — exact multiple of 64 KiB blocks and 1 MiB SHA chunks. */
-export const FILE_SHARD_ALIGN_BYTES = 1024 * 1024;
 /** 16 MiB sub-window caps peak WASM linear memory per worker during shard scan. */
 export const FILE_SHARD_SUB_WINDOW_BYTES = 16 * 1024 * 1024;
-/** 64 KiB block size matching `@ifc-lite/parser` `BlockStore`. */
-export const FILE_SHARD_BLOCK_SIZE = 64 * 1024;
 /** Maximum file size whose record start offsets fit in `Uint32Array` (exact 4 GiB has max offset `0xffff_ffff`). */
 const MAX_U32_INDEXED_FILE_BYTES = 0x1_0000_0000;
 
@@ -52,25 +58,6 @@ export interface FileShardScanResult extends ShardScanColumns {
   blockSizes: Uint32Array;
   storedMask: Uint8Array;
   sha256ChunkHexes: string[];
-}
-
-/** Partition `[0, fileSize)` into non-empty ranges aligned to 1 MiB boundaries. */
-export function alignFileShardRanges(fileSize: number, count: number): Array<[number, number]> {
-  if (fileSize <= 0) return [[0, 0]];
-  const fullUnits = Math.floor(fileSize / FILE_SHARD_ALIGN_BYTES);
-  const req = Number.isFinite(count) ? Math.floor(count) : 1;
-  const effCount = Math.max(1, Math.min(req, Math.max(1, fullUnits)));
-  if (effCount === 1) return [[0, fileSize]];
-  const ranges: Array<[number, number]> = [];
-  let prev = 0;
-  for (let i = 0; i < effCount; i++) {
-    const end = i + 1 === effCount
-      ? fileSize
-      : Math.floor(((i + 1) * fullUnits) / effCount) * FILE_SHARD_ALIGN_BYTES;
-    ranges.push([prev, end]);
-    prev = end;
-  }
-  return ranges;
 }
 
 function bytesToHex(buf: ArrayBuffer): string {
@@ -197,10 +184,10 @@ export async function scanFileShard(
       let confirmed: ShardScanColumns | null = null;
       if (scanFrom >= readFrom) {
         const win = raw.subarray(scanFrom - readFrom, readTo - readFrom);
-        const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom);
-        if (readTo === fileSize || isWindowScanComplete(win, shard, scanCursor - scanFrom)) {
-          confirmed = rebaseShardColumns(shard, scanFrom);
-        }
+        const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom, true);
+        const verdict = windowScanVerdict(win, shard, scanCursor - scanFrom, readTo === fileSize);
+        if (verdict === 'refuse') return null;
+        if (verdict === 'accept') confirmed = rebaseShardColumns(shard, scanFrom);
       }
       if (!confirmed) {
         for (
@@ -210,12 +197,13 @@ export async function scanFileShard(
         ) {
           const retryTo = Math.min(fileSize, blockEnd + margin);
           const win = await readRange(scanFrom, retryTo);
-          const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom);
-          if (retryTo === fileSize || isWindowScanComplete(win, shard, scanCursor - scanFrom)) {
+          const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom, true);
+          const verdict = windowScanVerdict(win, shard, scanCursor - scanFrom, retryTo === fileSize);
+          if (verdict === 'accept') {
             confirmed = rebaseShardColumns(shard, scanFrom);
             break;
           }
-          if (margin >= SHARD_WINDOW_MAX_MARGIN_BYTES) return null;
+          if (verdict === 'refuse' || margin >= SHARD_WINDOW_MAX_MARGIN_BYTES) return null;
         }
       }
       subShards.push(confirmed);

@@ -119,6 +119,8 @@ describe('stitchShards refusal attribution', () => {
     expect(stitched!.typeStrings).toBeDefined();
     const resolved = Array.from(stitched!.typeIndices!, (idx) => stitched!.typeStrings![idx]);
     expect(resolved).toEqual(['IFCPROJECT', 'IFCWALL', 'IFCWALL', 'IFCSLAB']);
+    // Unified, not appended: the name both shards share appears once.
+    expect(stitched!.typeStrings!.filter((t) => t === 'IFCWALL')).toHaveLength(1);
 
     // Overflow (> 65536 distinct type names across shards) drops typeIndices cleanly without truncation
     const manyA = Array.from({ length: 40_000 }, (_, i) => `TYPE_A_${i}`);

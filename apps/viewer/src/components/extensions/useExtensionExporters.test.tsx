@@ -155,7 +155,7 @@ function StubIcon(props: React.SVGProps<SVGSVGElement>) {
   return <svg {...props} />;
 }
 const STUB_ICONS = Object.fromEntries(
-  [...EXPORT_COMMAND_IDS, 'extension'].map((id) => [id, StubIcon]),
+  [...EXPORT_COMMAND_IDS, 'extension', 'more'].map((id) => [id, StubIcon]),
 ) as ExportIconSet;
 
 /** The ribbon's File > Export group. */

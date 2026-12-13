@@ -25,6 +25,7 @@
  */
 
 import type { StateCreator } from 'zustand';
+import { safeStorageGetJson, safeStorageSet } from '@/utils/safeStorage';
 import { isLightingPresetId, LIGHTING_PRESETS, type LightingPresetId } from '@/lib/lighting-presets';
 
 export interface EnvironmentSlice {
@@ -120,32 +121,24 @@ interface PersistedEnvironment {
 }
 
 function loadPersisted(): PersistedEnvironment {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === 'object' && parsed !== null ? (parsed as PersistedEnvironment) : {};
-  } catch {
-    return {};
-  }
+  const parsed = safeStorageGetJson(STORAGE_KEY);
+  return typeof parsed === 'object' && parsed !== null ? (parsed as PersistedEnvironment) : {};
 }
 
 function persist(state: Pick<EnvironmentSlice, 'envPreset' | 'envSkyEnabled' | 'envSkyEnabledSetByUser' | 'envExposure' | 'envHardness' | 'envSoftness' | 'envShadowsEnabled' | 'envSunAngle' | 'envShadowResolution' | 'envSunTimeEnabled' | 'envSunTime'>): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      preset: state.envPreset,
-      skyEnabled: state.envSkyEnabled,
-      skyEnabledSetByUser: state.envSkyEnabledSetByUser,
-      exposure: state.envExposure,
-      hardness: state.envHardness,
-      softness: state.envSoftness,
-      shadowsEnabled: state.envShadowsEnabled,
-      sunAngle: state.envSunAngle,
-      shadowResolution: state.envShadowResolution,
-      sunTimeEnabled: state.envSunTimeEnabled,
-      sunTime: state.envSunTime,
-    } satisfies PersistedEnvironment));
-  } catch { /* storage unavailable */ }
+  safeStorageSet(STORAGE_KEY, JSON.stringify({
+    preset: state.envPreset,
+    skyEnabled: state.envSkyEnabled,
+    skyEnabledSetByUser: state.envSkyEnabledSetByUser,
+    exposure: state.envExposure,
+    hardness: state.envHardness,
+    softness: state.envSoftness,
+    shadowsEnabled: state.envShadowsEnabled,
+    sunAngle: state.envSunAngle,
+    shadowResolution: state.envShadowResolution,
+    sunTimeEnabled: state.envSunTimeEnabled,
+    sunTime: state.envSunTime,
+  } satisfies PersistedEnvironment));
 }
 
 function clampExposure(value: number): number {

@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
 
 // The dialog (and the flavor storage, import and diff code under it) loads on
@@ -28,5 +29,9 @@ export function FlavorDialogHost() {
     if (requested && offered) setRequested(false);
   }, [requested, setRequested, offered]);
   if (!mounted || !offered) return null;
-  return <FlavorDialog open={open} onClose={() => setOpen(false)} />;
+  return (
+    <ChunkErrorBoundary label="Profiles">
+      <FlavorDialog open={open} onClose={() => setOpen(false)} />
+    </ChunkErrorBoundary>
+  );
 }

@@ -55,6 +55,29 @@ interface UseManualClashGroupsOptions {
   showGroups: () => void;
 }
 
+const EMPTY_CLASHES: Clash[] = [];
+
+/** Order-independent 96-bit fingerprint of a string set (avoids O(N log N) sort + multi-MB join on 50k+ clashes). */
+function orderIndependentIdFingerprint(ids: readonly string[]): string {
+  let xorA = 0;
+  let sumA = 0;
+  let xorB = 0;
+  for (let i = 0; i < ids.length; i += 1) {
+    const s = ids[i];
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    for (let j = 0; j < s.length; j += 1) {
+      const c = s.charCodeAt(j);
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ (c + j), 0x85ebca6b) >>> 0;
+    }
+    xorA = (xorA ^ h1) >>> 0;
+    sumA = (sumA + h1) >>> 0;
+    xorB = (xorB ^ h2) >>> 0;
+  }
+  return `${ids.length}:${xorA.toString(16)}:${sumA.toString(16)}:${xorB.toString(16)}`;
+}
+
 function getDialogProps(dialog: ManualGroupDialog | null, selectedCount: number, sections: ManualClashSection[]): DialogProps {
   if (!dialog) return { initialName: '', memberCount: 0 };
   if (dialog.mode === 'create') return { initialName: dialog.initialName, memberCount: selectedCount };
@@ -81,7 +104,7 @@ export function useManualClashGroups({
   // change no membership, so the population is keyed by its id SET, not by
   // the array instance or its order.
   const visibleIds = useMemo(() => visibleClashes.map((clash) => clash.id), [visibleClashes]);
-  const populationKey = useMemo(() => [...visibleIds].sort().join('\n'), [visibleIds]);
+  const populationKey = useMemo(() => orderIndependentIdFingerprint(visibleIds), [visibleIds]);
   const selection = useResultSelection({
     populationTotal: visibleIds.length,
     resolvePopulation: useCallback(async () => visibleIds, [visibleIds]),
@@ -104,11 +127,16 @@ export function useManualClashGroups({
     [definitions, clashes],
   );
   const sections = useMemo<ManualClashSection[]>(() => {
-    const visibleIds = new Set(visibleClashes.map((clash) => clash.id));
+    if (resolved.length === 0) {
+      return visibleClashes.length > 0
+        ? [{ key: 'manual-ungrouped', label: 'Ungrouped', items: visibleClashes as Clash[] }]
+        : [];
+    }
+    const visibleIdSet = new Set(visibleClashes.map((clash) => clash.id));
     const groupedIds = new Set(resolved.flatMap((group) => group.members.map((member) => member.id)));
     const grouped = resolved
       .map(({ definition, members }) => {
-        const items = sortClashes(members.filter((member) => visibleIds.has(member.id)), sortBy);
+        const items = sortClashes(members.filter((member) => visibleIdSet.has(member.id)), sortBy);
         const severity = items.reduce<ClashSeverity>(
           (best, item) => SEVERITY_ORDER.indexOf(item.severity) < SEVERITY_ORDER.indexOf(best) ? item.severity : best,
           'info',
@@ -132,7 +160,7 @@ export function useManualClashGroups({
     [resolved],
   );
   const selected = useMemo(
-    () => (clashes ?? []).filter((clash) => checkedIds.has(clash.id)),
+    () => (checkedIds.size === 0 ? EMPTY_CLASHES : (clashes ?? []).filter((clash) => checkedIds.has(clash.id))),
     [clashes, checkedIds],
   );
 

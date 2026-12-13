@@ -42,7 +42,7 @@ export class PositionedPly {
 
   finish(): Blob {
     if (!this.schema || !this.count) throw new Error('The source contains no exportable points.');
-    const header = ['ply', 'format binary_little_endian 1.0', 'comment IFC-Lite positioned export; project coordinates; Z up',
+    const header = ['ply', 'format binary_little_endian 1.0', 'comment IFClite positioned export; project coordinates; Z up',
       `element vertex ${this.count}`, ...this.schema.map(field => `property ${field.type} ${field.name}`), 'end_header', ''].join('\n');
     return new Blob([header, ...this.parts], { type: 'application/octet-stream' });
   }

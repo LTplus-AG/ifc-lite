@@ -62,7 +62,7 @@ export class AutomergeHistorySidecar implements HistorySidecar {
     if (opts.serialised && opts.serialised.byteLength > 0) {
       this.doc = A.load<AutomergeShape>(opts.serialised);
       // Recompute counter so newly-recorded ids don't collide.
-      const ids = Object.keys((this.doc as unknown as AutomergeShape).entries ?? {});
+      const ids = Object.keys(this.doc.entries ?? {});
       this.counter = ids.length;
     } else {
       this.doc = A.from<AutomergeShape>({
@@ -109,11 +109,11 @@ export class AutomergeHistorySidecar implements HistorySidecar {
         d.byBranch[branch] = [];
       }
       // Automerge rejects `undefined` — only set defined fields.
-      const entry: Record<string, unknown> = { entryId, at, branch, snapshotJson };
+      const entry: AutomergeEntry = { entryId, at, branch, snapshotJson };
       if (input.authorClientId !== undefined) entry.authorClientId = input.authorClientId;
       if (input.label !== undefined) entry.label = input.label;
       if (diffJson !== undefined) entry.diffJson = diffJson;
-      d.entries[entryId] = entry as unknown as AutomergeEntry;
+      d.entries[entryId] = entry;
       d.byBranch[branch].push(entryId);
     });
 
@@ -129,7 +129,7 @@ export class AutomergeHistorySidecar implements HistorySidecar {
   }
 
   async entries(branch?: string): Promise<HistoryEntry[]> {
-    const shape = this.doc as unknown as AutomergeShape;
+    const shape = this.doc;
     if (branch) {
       const ids = shape.byBranch[branch] ?? [];
       return ids
@@ -154,7 +154,7 @@ export class AutomergeHistorySidecar implements HistorySidecar {
   }
 
   async diff(fromEntryId: string, toEntryId: string): Promise<HistoryDiff> {
-    const shape = this.doc as unknown as AutomergeShape;
+    const shape = this.doc;
     const from = shape.entries[fromEntryId];
     const to = shape.entries[toEntryId];
     if (!from || !to) {
@@ -190,14 +190,14 @@ export class AutomergeHistorySidecar implements HistorySidecar {
   }
 
   async branches(): Promise<BranchInfo[]> {
-    const shape = this.doc as unknown as AutomergeShape;
+    const shape = this.doc;
     return Object.values(shape.branches).sort((a, b) =>
       a.createdAt.localeCompare(b.createdAt),
     );
   }
 
   async branch(name: string, fromEntryId?: string): Promise<BranchInfo> {
-    const shape = this.doc as unknown as AutomergeShape;
+    const shape = this.doc;
     if (shape.branches[name]) {
       throw new Error(`@ifc-lite/collab: branch "${name}" already exists`);
     }
@@ -215,9 +215,9 @@ export class AutomergeHistorySidecar implements HistorySidecar {
       createdAt: new Date().toISOString(),
     };
     this.doc = A.change(this.doc, `branch ${name}`, (d) => {
-      const stored: Record<string, unknown> = { name, createdAt: info.createdAt };
+      const stored: BranchInfo = { name, createdAt: info.createdAt };
       if (resolvedFork !== undefined) stored.forkedFromEntryId = resolvedFork;
-      d.branches[name] = stored as unknown as BranchInfo;
+      d.branches[name] = stored;
       d.byBranch[name] = [];
     });
     return info;
@@ -228,7 +228,7 @@ export class AutomergeHistorySidecar implements HistorySidecar {
     into: string,
     mergedSnapshot: IfcxFile,
   ): Promise<HistoryEntry> {
-    const shape = this.doc as unknown as AutomergeShape;
+    const shape = this.doc;
     // Validate the source branch up front (matches MemoryHistorySidecar).
     if (!shape.branches[branch]) {
       throw new Error(`@ifc-lite/collab: source branch "${branch}" not found`);
@@ -244,7 +244,7 @@ export class AutomergeHistorySidecar implements HistorySidecar {
     const label = `merge ${branch} → ${into}`;
     this.doc = A.change(this.doc, `merge ${branch} → ${into}`, (d) => {
       // Automerge rejects `undefined` — only set defined fields.
-      const entry: Record<string, unknown> = {
+      const entry: AutomergeEntry = {
         entryId,
         at,
         branch: into,
@@ -253,7 +253,7 @@ export class AutomergeHistorySidecar implements HistorySidecar {
         mergedFromBranch: branch,
       };
       if (sourceTipId !== undefined) entry.mergedFromEntryId = sourceTipId;
-      d.entries[entryId] = entry as unknown as AutomergeEntry;
+      d.entries[entryId] = entry;
       d.byBranch[into].push(entryId);
     });
     return revive({

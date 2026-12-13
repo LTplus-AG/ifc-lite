@@ -66,7 +66,7 @@ impl ColumnsDiscovery {
         if class == ScanClass::MaterialLayerSet {
             self.has_layer_set = true;
         }
-        if let Some(ty) = ifc_lite_core::type_product_ifc_type(kw) {
+        if let Some(ty) = ifc_lite_core::type_product_ifc_type(kw).filter(|_| !is_disabled(disabled, kw)) {
             self.type_candidate_spans.push((id, start, end, ty));
         }
         if let Some(ty) = job {
@@ -187,7 +187,7 @@ pub(super) fn discover_from_columns(
             }
             continue;
         }
-        if class & PREPASS_CLASS_FLAG_TYPE_CANDIDATE != 0 {
+        if class & PREPASS_CLASS_FLAG_TYPE_CANDIDATE != 0 && !is_disabled(disabled_types, kw) {
             if let Some(ty) = ifc_lite_core::type_product_ifc_type(kw) {
                 d.type_candidate_spans.push((id, start, end, ty));
             }

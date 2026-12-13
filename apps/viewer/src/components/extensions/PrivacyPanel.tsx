@@ -23,6 +23,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Download, Eraser, ScrollText, Save, Shield } from 'lucide-react';
+import { isFeatureEnabled } from '@/lib/features';
 import {
   clampOverlay,
   extractMemoryProposals,
@@ -49,40 +50,77 @@ export function PrivacyPanel() {
   const { confirmDialog } = useDialogs();
   const host = useExtensionHost();
   const [logSize, setLogSize] = useState(() => ({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() }));
-  if (useChanged([host])) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
   const [activeFlavor, setActiveFlavor] = useState<Flavor | undefined>();
   const [overlayDraft, setOverlayDraft] = useState('');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [proposals, setProposals] = useState<MemoryProposal[]>([]);
+  if (useChanged([host])) {
+    setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
+    setActiveFlavor(undefined);
+    setOverlayDraft('');
+    setDirty(false);
+    setBusy(false);
+    setProposals([]);
+  }
   const chatMessages = useViewerStore((s) => s.chatMessages);
   // `refresh` is captured once by the long-lived `flavors.onChange`
   // listener, so it must read `dirty` through a ref — a closed-over
   // `dirty` would freeze at `false` and clobber the user's edits when
   // a later flavor change fires.
+  const extensionsEnabled = isFeatureEnabled('automate.extensions');
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const draftRef = useRef(overlayDraft);
+  draftRef.current = overlayDraft;
+  const editingTargetRef = useRef<{ host: typeof host; flavorId: string | undefined } | null>(null);
+  const targetEpochRef = useRef(0);
+  const activeSaveRef = useRef(0);
 
   useEffect(() => {
     let live = true;
-    const refresh = () => host.flavors.getActive().then(flavor => {
-      if (!live) return;
-      setActiveFlavor(flavor);
-      if (flavor && !dirtyRef.current) setOverlayDraft(flavor.promptOverlay?.content ?? '');
-    }, err => {
-      console.warn('[PrivacyPanel] refresh failed:', err);
-    }).finally(() => {
-      // Hydration loads persisted events without notifying subscribers. Re-read after it can
-      // have finished, even if loading the active flavor rejected.
-      if (live) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
-    });
+    let refreshSeq = 0;
+    editingTargetRef.current = null;
+    dirtyRef.current = false;
+    targetEpochRef.current += 1;
+    activeSaveRef.current += 1;
+    const refresh = () => {
+      const seq = ++refreshSeq;
+      return host.flavors.getActive().then(flavor => {
+        if (!live || seq !== refreshSeq) return;
+        setActiveFlavor(flavor);
+        const nextId = flavor?.id;
+        const sameTarget = editingTargetRef.current?.host === host && editingTargetRef.current.flavorId === nextId;
+        if (!sameTarget) {
+          editingTargetRef.current = { host, flavorId: nextId };
+          targetEpochRef.current += 1;
+          setOverlayDraft(flavor?.promptOverlay?.content ?? '');
+          setDirty(false);
+          setBusy(false);
+          setProposals([]);
+        } else if (flavor && !dirtyRef.current) {
+          setOverlayDraft(flavor.promptOverlay?.content ?? '');
+        }
+      }, err => {
+        if (!live || seq !== refreshSeq) return;
+        console.warn('[PrivacyPanel] refresh failed:', err);
+      }).finally(() => {
+        // Hydration loads persisted events without notifying subscribers. Re-read after it can
+        // have finished, even if loading the active flavor rejected.
+        if (live && seq === refreshSeq) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
+      });
+    };
     void refresh();
+    const offHost = host.onChange(() => void refresh());
     const offFlavor = host.flavors.onChange(() => void refresh());
     const offLog = host.actionLog.subscribe(() => {
       if (live) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
     });
     return () => {
       live = false;
+      targetEpochRef.current += 1;
+      activeSaveRef.current += 1;
+      offHost();
       offFlavor();
       offLog();
     };
@@ -98,6 +136,7 @@ export function PrivacyPanel() {
   const handleClearLog = async () => {
     if (!await confirmDialog({ description: t('extensionsPanels.privacyPanel.clearLogConfirm'), destructive: true })) return;
     host.actionLog.clear();
+    host.miner.setEvents([]);
     // Wipe the IDB mirror too — otherwise reload would resurrect the
     // events the user just asked to forget.
     void host.clearPersistedActionLog().catch((err) => {
@@ -140,15 +179,33 @@ export function PrivacyPanel() {
       toast.error(t('extensionsPanels.privacyPanel.noActiveFlavorError'));
       return;
     }
+    const saveHost = host;
+    const saveFlavorId = activeFlavor.id;
+    const saveEpoch = targetEpochRef.current;
+    const saveId = ++activeSaveRef.current;
+    const submittedDraft = overlayDraft;
     setBusy(true);
     try {
-      const clamped = clampOverlay(overlayDraft, { maxTokens: 4000 });
-      await host.flavors.put(
-        { ...activeFlavor, promptOverlay: clamped.overlay },
+      const clamped = clampOverlay(submittedDraft, { maxTokens: 4000 });
+      const saved = await saveHost.flavors.update(
+        saveFlavorId,
+        (latest) => ({ ...latest, promptOverlay: clamped.overlay, updatedAt: new Date().toISOString() }),
         'overlay edit',
       );
-      setOverlayDraft(clamped.overlay.content);
-      setDirty(false);
+      if (
+        activeSaveRef.current !== saveId
+        || targetEpochRef.current !== saveEpoch
+        || editingTargetRef.current?.host !== saveHost
+        || editingTargetRef.current.flavorId !== saveFlavorId
+      ) return;
+      if (!saved) {
+        toast.error(t('extensionsPanels.privacyPanel.noActiveFlavorError'));
+        return;
+      }
+      if (draftRef.current === submittedDraft) {
+        setOverlayDraft(clamped.overlay.content);
+        setDirty(false);
+      }
       if (clamped.truncated) {
         toast.info(t('extensionsPanels.privacyPanel.overlayClampedToast', {
           tokens: formatLocaleNumber(locale, clamped.estimatedTokens),
@@ -163,14 +220,16 @@ export function PrivacyPanel() {
         error: err instanceof Error ? err.message : String(err),
       }));
     } finally {
-      setBusy(false);
+      if (activeSaveRef.current === saveId) setBusy(false);
     }
   };
 
   return (
     <div className="space-y-4">
       <AnalyticsConsentSection />
-      <div className="flex items-center justify-between border-b px-4 py-3">
+      {extensionsEnabled && (
+        <>
+          <div className="flex items-center justify-between border-b px-4 py-3">
         <div className="flex items-center gap-2">
           <Shield className="h-4 w-4" />
           <h2 className="text-sm font-semibold">{t('extensionsPanels.privacyPanel.title')}</h2>
@@ -312,6 +371,8 @@ export function PrivacyPanel() {
             )}
           </section>
       </div>
+        </>
+      )}
     </div>
   );
 }

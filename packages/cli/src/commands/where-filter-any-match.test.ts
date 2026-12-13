@@ -26,7 +26,7 @@ import { applyWhereFilter, parseWhereFilter } from './query.js';
  * wallD: neither set matches (REI30, REI45).
  * wallE: FIRST set already matches (REI60, REI90) — must keep working.
  */
-const PROPS: Record<string, unknown[]> = {
+const PROPS: Record<string, Array<{ name: string; properties: Array<{ name: string; value: unknown }> }>> = {
   wallC: [
     { name: 'Pset_WallCommon', properties: [{ name: 'FireRating', value: 'REI30' }] },
     { name: 'Pset_WallCommon', properties: [{ name: 'FireRating', value: 'REI60' }] },
@@ -42,7 +42,7 @@ const PROPS: Record<string, unknown[]> = {
 };
 
 /** Same shape, on the quantity side ("Also make sure --where on a qset ..."). */
-const QUANTITIES: Record<string, unknown[]> = {
+const QUANTITIES: Record<string, Array<{ name: string; quantities: Array<{ name: string; value: unknown }> }>> = {
   qtyC: [
     { name: 'Qto_WallBaseQuantities', quantities: [{ name: 'Width', value: 5 }] },
     { name: 'Qto_WallBaseQuantities', quantities: [{ name: 'Width', value: 9 }] },

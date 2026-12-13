@@ -161,7 +161,8 @@ export async function sendAssistant(prompt: string, model: string, proxyUrl: str
         if (profile) { outputSchema = profile.schema; system += `\n${profile.guidance}`; }
       }
     }
-    system = `${system}\n${generationLanguageInstruction({ ...state.language, generation: options.generationLanguage ?? preferences?.language ?? state.language.generation })}`;
+    const resolvedGeneration = options.generationLanguage ?? (state.languageExplicit ? state.language.generation : (preferences?.language ?? state.language.generation));
+    system = `${system}\n${generationLanguageInstruction({ ...state.language, generation: resolvedGeneration })}`;
     system += preferenceGuidance(preferences ? { ...preferences, language: undefined } : null);
     // Reserve ordinary facts, then admit only complete pins in the actual request.
     const systemFor = (payload: string) => `${systemPrefix}${payload}${system}`;

@@ -430,5 +430,3 @@ export function useAnnotation2D({
     isDraggingRef,
   };
 }
-
-export default useAnnotation2D;

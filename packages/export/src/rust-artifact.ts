@@ -4,7 +4,12 @@
 
 import type { GeometryProcessor } from '@ifc-lite/geometry';
 
-/** Run the same filterable Rust export for CLI and MCP callers. */
+/**
+ * Run the same filterable Rust export for CLI and MCP callers.
+ *
+ * Browser callers must `await processor.ensureExtras()` (or `await initExtras()`)
+ * before invoking this synchronous helper.
+ */
 export function exportRustArtifact(
   processor: Pick<GeometryProcessor, 'exportGlb' | 'exportObj' | 'exportJsonld'>,
   format: 'glb' | 'obj' | 'jsonld',

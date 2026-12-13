@@ -28,6 +28,9 @@ it('exports the placed triangle instead of remeshing unplaced IFC bytes with def
     mergeLayers: false, modelPlacement: importPlacements(emptyPlacementState(), new Map([['m', { translation: [2, 3, 4], locked: false }]])) });
   let exported: MeshData[] | undefined;
   mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
+  if (typeof GeometryProcessor.prototype.ensureExtras === 'function') {
+    mock.method(GeometryProcessor.prototype, 'ensureExtras', async () => undefined);
+  }
   mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);
   const fromBytes = mock.method(GeometryProcessor.prototype, 'exportGlb', () => new Uint8Array([1]));
   mock.method(GeometryProcessor.prototype, 'exportGlbFromMeshes', (meshes: MeshData[]) => { exported = meshes; return new Uint8Array([1]); });

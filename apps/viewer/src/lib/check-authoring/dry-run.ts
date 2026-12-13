@@ -15,6 +15,7 @@ import type { RuleSetFile } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
 import { captureAnalysisStamp, isAnalysisStale, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { isNativeWorkflowBusy } from '../flow/run-session';
+import { sameModelEvidence } from '@/lib/model-evidence-inputs';
 import { evaluatorModelsFromState, definedModelTagIdsOf } from '../model-tags/evaluator-models';
 import { runIdsCheck } from '../validation/run-ids-check';
 import { runInformationCheck } from '../validation/run-information-check';
@@ -52,7 +53,7 @@ export interface DryRun {
   /** Exact JSON of the checked definition; any edit makes the run stale. */
   subject: string;
   stamp: AnalysisStamp;
-  models: ReadonlyMap<string, unknown>;
+  models: ReturnType<typeof useViewerStore.getState>['models'];
   checkedModels: string[];
   /** Loaded models without parsed data, which nothing could check. */
   skippedModels: string[];
@@ -119,5 +120,5 @@ export async function dryRunRules(ruleSet: RuleSetFile, signal?: AbortSignal): P
 export function isDryRunCurrent(run: DryRun | null, subject: unknown): run is DryRun {
   if (!run || run.checkedModels.length === 0) return false;
   const state = useViewerStore.getState();
-  return run.subject === JSON.stringify(subject) && run.models === state.models && !isAnalysisStale(run.stamp, state);
+  return run.subject === JSON.stringify(subject) && sameModelEvidence(run.models, state.models) && !isAnalysisStale(run.stamp, state);
 }

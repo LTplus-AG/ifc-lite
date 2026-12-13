@@ -9,6 +9,7 @@
  * state, and draws from inside the caller's RGBA-blended render pass.
  */
 
+import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import { uploadFillPartition } from './symbolic-fill-upload.js';
 import { SYMBOLIC_FILL_CLIPPED_WGSL, SYMBOLIC_FILL_UNIFORM_FLOATS } from './shaders/symbolic-overlay.wgsl.js';
 import { MAX_CAP_CLIP_PLANES, packExtraClip } from './extra-clip-planes.js';
@@ -85,7 +86,7 @@ export class SymbolicFillPipeline {
 
     const module = this.device.createShaderModule({
       label: 'symbolic-fill-shader',
-      code: SYMBOLIC_FILL_CLIPPED_WGSL,
+      code: rasterSceneShader(SYMBOLIC_FILL_CLIPPED_WGSL, this.format),
     });
 
     this.pipeline = this.device.createRenderPipeline({

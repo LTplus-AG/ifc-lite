@@ -4,72 +4,83 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Ratchet: `.github/workflows/sdk-canary.yml`'s `paths:` filter must cover
- * every workspace package the job actually builds.
+ * Ratchet: the path filters that gate test.yml's `sdk-canary` lane must cover
+ * every workspace package that lane runs.
  *
- * THE DEFECT (#3452). The canary job runs
- * `pnpm turbo build --filter=@ifc-lite/extensions --filter=@ifc-lite/cli`,
- * which -- because `build` depends on `^build` in turbo.json -- builds the
- * FULL transitive workspace-dependency closure of both packages, in
- * topological order. The workflow's `on.pull_request.paths` named only
- * `packages/extensions/**` and `packages/cli/**`: two of the packages the
- * job actually builds from. A PR touching any other package in the closure
- * (`parser`, `sdk`, `wasm`, `mcp`, `collab`, ... -- 27 more, at the time this
- * was written) triggered no run at all: not a failure, no row, indistinguishable
- * from a pass to anyone reading the check list.
+ * THE DEFECT (#3452). The canary runs the CLI and the extensions SDK, built
+ * with the FULL transitive workspace-dependency closure of both (turbo's
+ * `build` depends on `^build`). The trigger once named only
+ * `packages/extensions/**` and `packages/cli/**`: two of about thirty packages
+ * the canaries actually run. A PR touching any other package in the closure
+ * (`parser`, `sdk`, `wasm`, ...) triggered no run at all: not a failure, no row,
+ * indistinguishable from a pass to anyone reading the check list.
  *
- * `scripts/check-ci-path-coverage.mjs` cannot see this class: it only
- * recognises gates invoked as a literal `node scripts/*.mjs` in a `run:`
- * step, and this job's steps are `pnpm turbo build` and
- * `node packages/cli/dist/index.js ext test`. This gate exists to cover
- * exactly the case that one documents as its own blind spot.
+ * `scripts/check-ci-path-coverage.mjs` cannot see this class: it follows path
+ * literals in gate scripts, and this lane's input is a package graph, not a
+ * path. This gate exists to cover exactly that blind spot.
  *
- * WHAT THIS DOES. Parses the `--filter=<pkg>` build targets out of the
- * workflow's own build step, walks the REAL `dependencies` +
- * `devDependencies` workspace graph (both -- turbo's internal package graph,
- * derived from the pnpm workspace, does not distinguish them, so a
- * `devDependency`-only package still gets built before its dependent) from
- * each target to the full transitive closure, and checks every package's
- * directory against the workflow's `on.pull_request.paths`. Anything in the
- * closure that no glob covers is a NAMED violation.
+ * WHAT THIS DOES. Takes the packages the lane runs (`SDK_CANARY_PACKAGES` in
+ * ci-run-sdk-canaries.mjs), walks the REAL `dependencies` + `devDependencies`
+ * workspace graph (both -- turbo's package graph does not distinguish them) to
+ * the full transitive closure, and checks every package's directory against the
+ * filters the lane's `if:` names. Anything uncovered is a NAMED violation.
+ * The workflow's own `on.pull_request` trigger is checked first: a `paths:`
+ * that misses a closure package, or a `paths-ignore:` that matches one, means
+ * Test never starts for that PR, whatever the job filter says.
+ * While the lane is gated on `frontend` (which carries `packages/**`) this
+ * always passes; it fires again if the lane gets a narrower filter.
  *
- * DELIBERATELY NOT A HAND-MAINTAINED LIST. The obvious fix -- write out the
- * ~29-package closure as literal `paths:` entries -- rots exactly the way the
- * 2-of-20 list already did: nothing forces the next dependency edit to update
- * it. This derives the closure from the same `package.json` files the build
- * itself reads, so the two cannot drift apart without this gate noticing.
- * A hand-edited list is still the OUTPUT (see the `paths:` block this PR
- * writes into the workflow) -- it is verified on every run rather than
- * trusted once. Also note `@ifc-lite/viewer-core` (a `packages/cli`
- * dependency) lives in `packages/viewer`, not `packages/viewer-core` -- the
- * package NAME and its directory diverge here, which is exactly the kind of
- * detail a hand-maintained list silently gets wrong and a derived one cannot.
- *
- * FAILS CLOSED. A missing workflow, an unparseable trigger, no `--filter=`
- * targets found, a closure package with no `packages/<dir>` on disk, or a
- * dependency name the workspace scan never saw -- each is a NAMED failure,
- * never a silent pass.
+ * FAILS CLOSED. A missing workflow or lane, an unparseable filter block, a
+ * filter the lane names that does not exist, a closure package with no
+ * `packages/<dir>` on disk, or a dependency name the workspace scan never saw --
+ * each is a NAMED failure, never a silent pass.
  *
  * Run via `node scripts/check-sdk-canary-coverage.mjs` (CI Node tests job).
- * `--root <dir>` points it at a mutated copy of the tree; that is how
- * `check-sdk-canary-coverage.test.mjs` proves it fires.
+ * `--root <dir>` points it at a mutated copy of the tree and `--targets a,b`
+ * replaces the package list; that is how `check-sdk-canary-coverage.test.mjs`
+ * proves it fires.
  */
 
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
-import { matchesAny, parseWorkflowPrPaths } from './lib/ci-path-coverage.mjs';
+import { gatingFilters, matchesAny, parseFilterBlock, splitJobs } from './lib/ci-path-coverage.mjs';
+import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
+import { jobCondition } from './lib/workflow-job-condition.mjs';
 import { listWorkspacePackages } from './lib/list-workspace-packages.mjs';
+import { SDK_CANARY_PACKAGES } from './ci-run-sdk-canaries.mjs';
 
-const rootFlag = process.argv.indexOf('--root');
-const ROOT =
-  rootFlag !== -1 && process.argv[rootFlag + 1]
-    ? process.argv[rootFlag + 1]
-    : join(dirname(fileURLToPath(import.meta.url)), '..');
+// Strict: a flag with no value or an unknown flag throws instead of falling back.
+const { values: args } = parseArgs({ options: { root: { type: 'string' }, targets: { type: 'string' } } });
+const ROOT = args.root || join(dirname(fileURLToPath(import.meta.url)), '..');
+const TARGETS = args.targets?.split(',').filter(Boolean) ?? SDK_CANARY_PACKAGES;
 
-const WORKFLOW = '.github/workflows/sdk-canary.yml';
+const WORKFLOW = '.github/workflows/test.yml';
+const JOB = 'sdk-canary';
 const abs = (p) => join(ROOT, p);
+
+/**
+ * Can an ignore glob match any file under `<rel>/`? Compared on the glob's
+ * literal prefix (up to the first wildcard), so `packages/cli/src/**` counts
+ * for `packages/cli`, and so does a wildcard that starts above it (a bare `*.md`
+ * reaches every directory).
+ * Over-reporting is the safe side: a src-only PR that never starts Test is a hole.
+ */
+function ignoreReaches(glob, rel) {
+  const literal = glob.split(/[*?[{]/)[0];
+  return literal.startsWith(`${rel}/`) || `${rel}/`.startsWith(literal);
+}
+
+/**
+ * Globs match FILE paths, and any file in a package can break the canary. Probe
+ * synthetic paths no filter would list by name, at depths 1, 2 and 4: only a
+ * glob set covering the whole subtree (`packages/**`, `packages/<pkg>/**`)
+ * matches all three. `packages/*`, named files or a fixed-depth `*` chain do not.
+ */
+const PROBES = ['probe.__any__', '__p__/probe.__any__', '__p__/a/b/probe.__any__'];
+const coversSubtree = (rel, globs) => PROBES.every((probe) => matchesAny(`${rel}/${probe}`, globs));
 
 class CheckFailure extends Error {}
 function fail(message) {
@@ -83,28 +94,9 @@ function main() {
   } catch (err) {
     fail(`cannot read ${WORKFLOW}: ${err.code || err.message}.`);
   }
+  if (TARGETS.length === 0) fail('no canary packages to check. Refusing to check coverage of an empty target set as if it were correct.');
 
-  // 1. The build targets: the `--filter=<pkg>` values on the turbo build
-  //    step. This is the SAME command GitHub Actions will run, read literally
-  //    rather than assumed, so a future change to which packages get built
-  //    (e.g. dropping `--filter=@ifc-lite/extensions`) changes what this gate
-  //    checks without anyone having to remember to update it here too.
-  const buildStep = text.match(/run:\s*pnpm turbo build\b([^\n]*)/);
-  if (!buildStep) {
-    fail(
-      `${WORKFLOW}: no \`pnpm turbo build\` step found. This gate cannot determine ` +
-        'which packages the canary job actually builds.',
-    );
-  }
-  const targets = [...buildStep[1].matchAll(/--filter=(\S+)/g)].map((m) => m[1]);
-  if (targets.length === 0) {
-    fail(
-      `${WORKFLOW}: the turbo build step has no --filter=<pkg> arguments. ` +
-        'Refusing to check coverage of an empty target set as if it were correct.',
-    );
-  }
-
-  // 2. The real workspace dependency graph: every packages/* package, keyed
+  // The real workspace dependency graph: every packages/* package, keyed
   //    by its package.json `name`, with the union of its `dependencies` and
   //    `devDependencies` that use the `workspace:` protocol.
   const { packages } = listWorkspacePackages(ROOT, fail, ['packages']);
@@ -121,9 +113,9 @@ function main() {
     byName.set(name, { rel: pkg.rel, workspaceDeps });
   }
 
-  // 3. BFS the transitive closure from every build target.
+  // BFS the transitive closure from every build target.
   const closure = new Set();
-  const queue = [...targets];
+  const queue = [...TARGETS];
   while (queue.length > 0) {
     const name = queue.pop();
     if (closure.has(name)) continue;
@@ -131,7 +123,7 @@ function main() {
     const info = byName.get(name);
     if (!info) {
       fail(
-        `${WORKFLOW} builds "${name}", which is not a package name found under packages/*. ` +
+        `${WORKFLOW}:${JOB} runs "${name}", which is not a package name found under packages/*. ` +
           'Either the workspace moved it or this gate\'s package scan is stale -- either way ' +
           'the closure below would be short, not empty, so refusing rather than proceeding.',
       );
@@ -139,55 +131,82 @@ function main() {
     for (const dep of info.workspaceDeps) queue.push(dep);
   }
 
-  // 4. The trigger. `triggersOnPr: false` or `paths: null` both mean "every
-  //    path reaches this job" -- the same convention check-ci-path-coverage
-  //    uses -- so there is nothing to check; a job with no path filter cannot
-  //    have this defect.
-  let triggersOnPr;
-  let paths;
+  // Every closure package with its directory, sorted, for both checks below.
+  const members = [...closure].sort().map((name) => ({ name, rel: byName.get(name).rel }));
+
+  // The workflow trigger: if Test never starts for a PR, no lane runs.
+  let trigger;
   try {
-    ({ triggersOnPr, paths } = parseWorkflowPrPaths(text));
+    trigger = parseWorkflowPrPaths(text);
   } catch (err) {
-    fail(`cannot read the triggers of ${WORKFLOW}: ${err.message}`);
+    fail(`cannot read the pull_request trigger of ${WORKFLOW}: ${err.message}`);
   }
-  if (!triggersOnPr || paths === null) {
-    console.log(
-      `✅ check-sdk-canary-coverage: ${WORKFLOW} has no path filter (or none on pull_request) -- ` +
-        'every path reaches it, so the closure cannot be uncovered.',
+  if (!trigger.triggersOnPr) fail(`${WORKFLOW} has no pull_request trigger, so the \`${JOB}\` lane never runs on a PR.`);
+  const blocked = members.filter(
+    ({ rel }) => (trigger.paths && !coversSubtree(rel, trigger.paths)) || trigger.pathsIgnore?.some((glob) => ignoreReaches(glob, rel)),
+  );
+  if (blocked.length > 0) {
+    fail(
+      `${WORKFLOW}'s on.pull_request paths/paths-ignore keep Test from starting for ` +
+        `${blocked.map((m) => `${m.name} (${m.rel}/**)`).join(', ')}, ` +
+        `which the \`${JOB}\` lane runs. Widen the trigger or drop the ignore.`,
     );
-    return;
   }
 
-  // 5. The mechanical diff: every closure package's directory must be
-  //    covered by some glob in `paths`.
-  const violations = [];
-  for (const name of [...closure].sort()) {
-    const info = byName.get(name);
-    if (!matchesAny(info.rel, paths)) {
-      violations.push({ name, rel: info.rel });
-    }
+  // The lane: the union of the `changes` filters the lane's `if:` names.
+  //    A lane with no filter in its `if:` runs on every path, so nothing can be
+  //    uncovered -- the same convention check-ci-path-coverage uses.
+  const job = splitJobs(text).find((j) => j.id === JOB);
+  if (!job) fail(`${WORKFLOW} has no \`${JOB}\` job. This gate reads that job by name; if it moved, move it here too.`);
+  let filters;
+  try {
+    filters = parseFilterBlock(text);
+  } catch (err) {
+    fail(`cannot read the path filters of ${WORKFLOW}: ${err.message}`);
   }
+  // A positive term on a filter the changes job does not define: name it.
+  for (const name of gatingFilters(job.text, JOB) ?? []) {
+    if (!filters.has(name)) fail(`${WORKFLOW}:${JOB} is gated on filter \`${name}\`, which the changes job does not define.`);
+  }
+  // The lane's if: must be a flat `&&` chain of `<context> ==|!= '<literal>'`
+  // comparisons with exactly one filter term, `needs.changes.outputs.<f> == 'true'`.
+  // Allowlisted by construction: a negation, `||`, parens, fromJSON(...), a
+  // second filter or a negated filter all fail, rather than one regex each.
+  const cond = jobCondition(job.text, JOB) ?? '';
+  const mentioned = [...cond.matchAll(/needs\.changes\.outputs\.([A-Za-z0-9_]+)/g)].filter((m) => filters.has(m[1]));
+  if (mentioned.length === 0) {
+    console.log(`✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} is not path-filtered -- every path reaches it.`);
+    return;
+  }
+  const atoms = cond.split('&&').map((c) => c.trim().match(/^([A-Za-z_][\w.-]*)\s*(==|!=)\s*'([^']*)'$/));
+  const filterAtoms = atoms.filter((a) => a && a[1].startsWith('needs.changes.outputs.') && filters.has(a[1].slice('needs.changes.outputs.'.length)));
+  const gate = filterAtoms[0];
+  if (atoms.some((a) => !a) || filterAtoms.length !== 1 || filterAtoms.length !== mentioned.length || gate[2] !== '==' || gate[3] !== 'true') {
+    fail(`${WORKFLOW}:${JOB}'s if: must be a flat && chain of simple comparisons with exactly one filter term, \`needs.changes.outputs.<filter> == 'true'\`; got: ${cond}`);
+  }
+  const gating = [gate[1].slice('needs.changes.outputs.'.length)];
+  const paths = filters.get(gating[0]);
+
+  // The mechanical diff: the filter must match files in every closure package.
+  const violations = members.filter(({ rel }) => !coversSubtree(rel, paths));
 
   if (violations.length > 0) {
     console.error(
-      `\n❌ check-sdk-canary-coverage: ${WORKFLOW} builds ${closure.size} package(s) ` +
-        `(transitively, from ${targets.join(', ')}) but its \`paths:\` filter covers only ` +
+      `\n❌ check-sdk-canary-coverage: ${WORKFLOW}:${JOB} runs ${closure.size} package(s) ` +
+        `(transitively, from ${TARGETS.join(', ')}) but its filters (${gating.join(', ')}) cover only ` +
         `${closure.size - violations.length} of them.\n`,
     );
     for (const v of violations) {
-      console.error(`  • ${v.name} (${v.rel}/**) can trigger a build that never runs.`);
+      console.error(`  • ${v.name} (${v.rel}/**) can break the canary without triggering it.`);
     }
-    console.error(
-      '\nA change to any of the packages above breaks the canary job without the job ever\n' +
-        `running. Add each missing directory to ${WORKFLOW}'s \`paths:\`.\n`,
-    );
+    console.error(`\nAdd each missing directory to a filter that gates ${WORKFLOW}:${JOB}.\n`);
     process.exitCode = 1;
     return;
   }
 
   console.log(
-    `✅ check-sdk-canary-coverage: ${WORKFLOW}'s \`paths:\` covers all ${closure.size} ` +
-      `package(s) transitively built from ${targets.join(', ')}.`,
+    `✅ check-sdk-canary-coverage: ${WORKFLOW}:${JOB}'s filters (${gating.join(', ')}) cover all ` +
+      `${closure.size} package(s) transitively built from ${TARGETS.join(', ')}.`,
   );
 }
 

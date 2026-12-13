@@ -360,7 +360,7 @@ export const EXPORT_COMMAND_IDS: readonly ExportCommandId[] = EXPORT_COMMANDS.ma
  * An icon per export command, supplied by the ribbon's icon set, plus the
  * one icon every extension-contributed exporter row shares.
  */
-export type ExportIconSet = Record<ExportCommandId | 'extension', React.ElementType>;
+export type ExportIconSet = Record<ExportCommandId | 'extension' | 'more', React.ElementType>;
 
 /** Split a registry-ordered list into its visual groups, preserving order. */
 export function groupExportCommands<T>(items: readonly T[], groupOf: (item: T, index: number) => number): T[][] {

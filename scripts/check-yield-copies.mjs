@@ -78,7 +78,7 @@ export const PATTERNS = [
  */
 export const EXCEPTIONS = [
   {
-    file: 'packages/viewer/src/viewer-html.ts',
+    file: 'packages/viewer/src/viewer-html-runtime.ts',
     text: 'await new Promise(r => setTimeout(r, 0));',
     reason: 'inside the standalone HTML page the CLI `view` command serves; that page cannot import a package',
   },

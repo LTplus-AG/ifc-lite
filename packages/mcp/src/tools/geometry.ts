@@ -38,12 +38,6 @@ function unitSymbol(store: IfcDataStore, unitType: string, fallback: string): st
   return units.resolvedForUnitType(unitType)?.symbol ?? fallback;
 }
 
-interface IdInput {
-  model_id?: string;
-  global_id?: string;
-  express_id?: number;
-}
-
 function resolveExpressIds(m: ReturnType<typeof resolveModel>, input: Record<string, unknown>): number[] {
   const ids: number[] = [];
   if (Array.isArray(input.express_ids)) ids.push(...(input.express_ids as number[]));

@@ -90,7 +90,7 @@ export const skyShaderSource = `
           color += (disc * 6.0 + glow) * max(sky.sunIntensity, 0.0) * sunVisible * sunTint;
 
           color *= sky.exposure;
-          color = linearToSrgb(clamp(neutralCompress(color), vec3<f32>(0.0), vec3<f32>(1.0)));
+          color = rasterSceneColor(color);
 
           var out: FragmentOutput;
           out.color = vec4<f32>(color, 1.0);

@@ -42,8 +42,8 @@ for (const context of [
 ]) test(`#7500 starting a model load preserves the ${context.errorCode} invitation`, () => {
   const ui = render(<ErrorReportHost />);
   act(() => offerErrorReport(context, true));
-  assert.ok(ui.textContent?.includes('Your chance to help IFC Lite'));
+  assert.ok(ui.textContent?.includes('Your chance to help IFClite'));
   act(clearLoadReport);
-  assert.ok(ui.textContent?.includes('Your chance to help IFC Lite'));
-  assert.ok([...ui.querySelectorAll('button')].some(button => button.textContent === 'Help improve IFC Lite'));
+  assert.ok(ui.textContent?.includes('Your chance to help IFClite'));
+  assert.ok([...ui.querySelectorAll('button')].some(button => button.textContent === 'Help improve IFClite'));
 });

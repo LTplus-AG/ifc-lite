@@ -7,6 +7,7 @@ import {
   PREPASS_OVERLAP_GATE_MIN_BYTES,
   PoolSetupBroadcast,
   holdsPoolUntilPrepassEnds,
+  prepareWholeFileFallback,
 } from './prepass-overlap-gate.js';
 
 const MB = 1024 * 1024;
@@ -74,6 +75,21 @@ describe('PoolSetupBroadcast (#10264)', () => {
     ]);
   });
 
+  it('starts holding mid-load: earlier setups stay posted, later ones wait for release (#13010 sparse fallback)', () => {
+    const { workers, seen } = fakePool(1);
+    const b = new PoolSetupBroadcast(workers, false);
+    b.broadcast(setupNamed(seen, 'stream-start'));
+    b.hold();
+    b.hold();
+    b.broadcast(setupNamed(seen, 'set-entity-index'));
+    expect(b.holding).toBe(true);
+    expect(seen).toEqual(['w0:stream-start']);
+    b.replayTo({ name: 'r0' } as unknown as Worker); // a replacement gets the posted setups only
+    expect(seen).toEqual(['w0:stream-start', 'r0:stream-start']);
+    b.release();
+    expect(seen).toEqual(['w0:stream-start', 'r0:stream-start', 'w0:set-entity-index']);
+  });
+
   it('passes setups through after release, and a second release posts nothing again', () => {
     const { workers, seen } = fakePool(1);
     const b = new PoolSetupBroadcast(workers, true);
@@ -125,5 +141,33 @@ describe('PoolSetupBroadcast (#10264)', () => {
     b.clear();
     b.replayTo({ name: 'w0' } as unknown as Worker);
     expect(seen).toEqual([]);
+  });
+});
+
+describe('prepareWholeFileFallback (#13010)', () => {
+  const pool = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `w${i}` }) as unknown as Worker);
+
+  it('trims the idle tail to the whole-file plan and holds a large 1-worker pool', () => {
+    const workers = pool(6);
+    const setups = new PoolSetupBroadcast(workers, false);
+    const terminated: string[] = [];
+    const n = prepareWholeFileFallback(workers, setups, 1000 * MB, 1, (w) => terminated.push((w as unknown as { name: string }).name));
+    expect(n).toBe(5);
+    expect(workers.map((w) => (w as unknown as { name: string }).name)).toEqual(['w0']);
+    expect(terminated).toEqual(['w1', 'w2', 'w3', 'w4', 'w5']);
+    expect(setups.holding).toBe(true);
+  });
+
+  it('keeps a pool already within the plan, and holds only what the gate holds', () => {
+    const workers = pool(2);
+    const setups = new PoolSetupBroadcast(workers, false);
+    expect(prepareWholeFileFallback(workers, setups, 1000 * MB, 4, () => { throw new Error('nothing to trim'); })).toBe(0);
+    expect(workers).toHaveLength(2);
+    expect(setups.holding).toBe(false);
+
+    const small = pool(3);
+    const smallSetups = new PoolSetupBroadcast(small, false);
+    expect(prepareWholeFileFallback(small, smallSetups, 100 * MB, 1, () => {})).toBe(2);
+    expect(smallSetups.holding, 'below 512 MiB the gate never holds').toBe(false);
   });
 });

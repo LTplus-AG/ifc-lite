@@ -53,7 +53,7 @@ interface FragmentRun {
   readonly meshes: readonly MeshData[];
   /** Each mesh's colour salt in the entity lane when uploaded: an in-place recolour that keeps its bucket still changes it. */
   readonly salts: Uint8Array;
-  /** The vertex bytes it uploaded, kept only while a snapshot capture needs every final batch's bytes. */
+  /** CPU vertex records kept only for snapshot capture. */
   readonly bytes?: ArrayBuffer | Float32Array;
 }
 
@@ -85,7 +85,7 @@ export class StreamAssembly {
   private readonly runs = new Map<MeshData, FragmentRun>();
   /** The fragments each pending finalize retires, oldest first: a synchronous finalize can run inside an async one's window. */
   private readonly finalizing: ReadonlySet<BatchedMesh>[] = [];
-  /** A fragment's uploaded vertex bytes while a capture is armed, until `record` takes them. */
+  /** A fragment's CPU vertex records while a capture is armed, until `record` takes them. */
   private readonly kept = new WeakMap<BatchedMesh, ArrayBuffer | Float32Array>();
 
   visitMeshes(visit: (mesh?: MeshData, bytes?: ArrayBuffer | Float32Array, salts?: Uint8Array) => void): void {
@@ -224,7 +224,7 @@ export class StreamAssembly {
         }
       }
       perfTally('render.finalize.assembled', vertexCount, 'vertices');
-      // The capture stores what the GPU copy holds: the same bytes, concatenated on the CPU.
+      // Mirror the GPU copy order with CPU records, preserving pre-oct16 f32 normals.
       options.onMerged?.({ vertexData: concatBytes(runs, vertexBytes, stride, !!quantized), indices: indices!,
         ...(lod1IndexBuffer ? { lod1Indices: lodIndices! } : {}) });
 
@@ -302,7 +302,7 @@ function encodingMiss(runs: readonly FragmentRun[], options: AssembleOptions): s
   return null;
 }
 
-/** Each run's kept vertex bytes, in run order: what `assemble` copies on the GPU. */
+/** Each run's kept CPU vertex bytes, in the same order as the GPU copies. */
 function concatBytes(runs: readonly FragmentRun[], vertexBytes: number, stride: number, quantized: boolean): ArrayBuffer | Float32Array {
   const out = new Uint8Array(vertexBytes);
   let offset = 0;

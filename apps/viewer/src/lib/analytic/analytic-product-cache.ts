@@ -62,7 +62,7 @@ export abstract class AnalyticProductCache<Result, Product> {
     if (missing.length > 0) {
       const active = entry;
       const batch = this.extract(model, missing).then((result) => {
-        if (this.epoch !== epoch || this.entries.get(model.id) !== active) return;
+        if (result === null || this.epoch !== epoch || this.entries.get(model.id) !== active) return;
         for (const [id, product] of this.products(result, missing)) active.products.set(id, product);
       });
       entry.inFlight = batch;
@@ -75,10 +75,23 @@ export abstract class AnalyticProductCache<Result, Product> {
     }));
   }
 
-  protected async ready(): Promise<GeometryProcessor> {
+  protected async decode(
+    model: AnalyticSourceModel, decode: (processor: GeometryProcessor, bytes: Uint8Array) => Result | null,
+  ): Promise<Result | null> {
+    const epoch = this.epoch;
+    const processor = await this.ready();
+    if (this.epoch !== epoch) return null;
+    const result = await withAnalyticSource(model,
+      (bytes) => this.epoch === epoch ? decode(processor, bytes) : null);
+    if (this.epoch !== epoch) return null;
+    if (!result) throw new Error(`model ${model.id} has no usable IFC source or analytic decoder`);
+    return result;
+  }
+
+  private async ready(): Promise<GeometryProcessor> {
     if (!this.initialization) {
       const processor = new GeometryProcessor({ preferNative: false });
-      const initialization = processor.init().then(() => processor);
+      const initialization = processor.init().then(() => processor.ensureExtras()).then(() => processor);
       this.initialization = initialization;
       void initialization.catch((error: unknown) => {
         if (this.initialization === initialization) this.initialization = null;
@@ -89,7 +102,7 @@ export abstract class AnalyticProductCache<Result, Product> {
     return this.initialization;
   }
 
-  protected abstract extract(model: AnalyticSourceModel, ids: readonly number[]): Promise<Result>;
+  protected abstract extract(model: AnalyticSourceModel, ids: readonly number[]): Promise<Result | null>;
   protected abstract products(result: Result, ids: readonly number[]): Map<number, Product>;
 }
 

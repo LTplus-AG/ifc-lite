@@ -82,7 +82,7 @@ export function ToggleChip({ icon: Icon, label, tip, on, disabled, showLabel, on
               on ? 'border-active bg-active text-background' : 'border-muted-foreground/60',
             )}
           >
-            {on && <Check className="!size-2.5" strokeWidth={3.5} />}
+            {on && <Check className="!size-2.5" strokeWidth={2} />}
           </span>
         ) : (
           <Icon className="shrink-0" />

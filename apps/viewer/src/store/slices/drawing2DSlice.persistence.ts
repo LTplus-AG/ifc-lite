@@ -66,6 +66,7 @@ import { validElementTags } from '@/lib/drawing/tag-persistence';
 import { getDefaultDrawing2DState } from './drawing2DSlice.js';
 import type { SectionConfig } from '@ifc-lite/drawing-2d';
 import { isManualProjectionDepth, isConstructionProjectionPreference } from '@/lib/drawing/projection-depth';
+import { safeStorageRemove } from '@/utils/safeStorage';
 
 /** The store fields this module persists/restores/clears, as a plain patch. */
 export type Drawing2DMarkupPatch = Pick<
@@ -246,13 +247,9 @@ function writeEntryRaw(modelHash: string, entry: PersistedDrawing2DEntry): boole
 }
 
 function removeEntryRaw(modelHash: string): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.removeItem(keyFor(modelHash));
-  } catch {
-    // Best-effort eviction; a failure here just means that entry lingers
-    // past MAX_ENTRIES until the next successful write, not data loss.
-  }
+  // Best-effort eviction; a failure here just means that entry lingers
+  // past MAX_ENTRIES until the next successful write, not data loss.
+  safeStorageRemove(keyFor(modelHash));
 }
 
 /**

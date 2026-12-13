@@ -8,6 +8,7 @@
 use super::*;
 // The exporters route through the quality-carrying entry point now, so the
 // plain one is named here rather than inherited from the parent module.
+use ifc_lite_geometry::Matrix4;
 use ifc_lite_processing::process_geometry;
 use ifc_lite_processing::TessellationQuality;
 

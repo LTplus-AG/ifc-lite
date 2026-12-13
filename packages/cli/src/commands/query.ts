@@ -245,7 +245,7 @@ export async function queryCommand(args: string[]): Promise<void> {
     if (storeys.length > 0) {
       const keys = storeyTreeKeys(storeys);
       for (const [i, storey] of storeys.entries()) {
-        tree[keys[i]] = bim.contains(storey.ref).map((e: any) => ({
+        tree[keys[i]] = bim.contains(storey.ref).map(e => ({
           type: e.type,
           name: e.name,
           globalId: e.globalId,
@@ -256,7 +256,7 @@ export async function queryCommand(args: string[]): Promise<void> {
       const buildings = bim.query().byType('IfcBuilding').toArray();
       for (const building of buildings) {
         const contained = bim.contains(building.ref);
-        tree[building.name || `Building #${building.ref.expressId}`] = contained.map((e: any) => ({
+        tree[building.name || `Building #${building.ref.expressId}`] = contained.map(e => ({
           type: e.type,
           name: e.name,
           globalId: e.globalId,
@@ -320,7 +320,7 @@ export async function queryCommand(args: string[]): Promise<void> {
     const storeyIds = resolveStoreyIds(bim, storeyFilter);
     // Post-filter: only keep entities that are in this storey
     const baseEntities = q.toArray();
-    let storeyEntities = baseEntities.filter((e: any) => storeyIds.has(e.ref.expressId));
+    let storeyEntities = baseEntities.filter(e => storeyIds.has(e.ref.expressId));
 
     // B3: Apply --where filter to storey-filtered entities (with quantity support)
     if (propFilter) {

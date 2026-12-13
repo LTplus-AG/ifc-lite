@@ -9,6 +9,7 @@
  * no dependency on the desktop side-by-side layout preset that grew it.
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { X } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { capturePointer } from '@/lib/pointer-capture';
 import { useViewerStore } from '@/store';
@@ -260,9 +261,7 @@ export function MobilePanelHeader({ title, onClose, className }: { title: ReactN
           aria-label={t('common.close')}
           data-panel-close=""
         >
-          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-          </svg>
+          <X className="h-5 w-5" aria-hidden="true" />
         </button>
       )}
     </div>

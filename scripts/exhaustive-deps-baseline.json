@@ -34,7 +34,6 @@
   "apps/viewer/src/components/viewer/CesiumOverlay.tsx": 1,
   "apps/viewer/src/components/viewer/ChangesPanel.tsx": 1,
   "apps/viewer/src/components/viewer/charts/useChartDatasets.ts": 2,
-  "apps/viewer/src/components/viewer/ChatPanel.tsx": 4,
   "apps/viewer/src/components/viewer/ClashBcfExportDialog.tsx": 2,
   "apps/viewer/src/components/viewer/ClashPanel.tsx": 2,
   "apps/viewer/src/components/viewer/CommandPalette.tsx": 10,

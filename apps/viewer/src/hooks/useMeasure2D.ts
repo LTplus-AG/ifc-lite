@@ -343,5 +343,3 @@ export function useMeasure2D({
     handleMouseEnter,
   };
 }
-
-export default useMeasure2D;

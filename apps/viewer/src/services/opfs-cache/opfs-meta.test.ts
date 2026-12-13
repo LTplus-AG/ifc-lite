@@ -4,6 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { MeshData } from '@ifc-lite/geometry';
 import {
   EntityTableBuilder,
   IfcTypeEnum,
@@ -134,6 +135,43 @@ const emptyGeometry: OpfsGeometrySummary = {
 };
 
 describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
+  it('round-trips one enclosing AABB for disjoint flat pieces of the same entity (#12980)', () => {
+    const store = makeTestStore();
+    const piece: MeshData = {
+      expressId: 100,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      normals: new Float32Array(9),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [1, 1, 1, 1],
+    };
+    const meshes: MeshData[] = [
+      { ...piece, geometryAabb: { min: [1, 20, -9], max: [2, 24, -5] } },
+      { ...piece, geometryAabb: { min: [8, -4, 0], max: [9, -3, 4] } },
+      {
+        ...piece,
+        origin: [15, 0, 0],
+        compact: {
+          origin: [5, 0, 0], row: 0,
+          payload: {
+            bounds: Float64Array.of(5, 0, 0, 6, 1, 0),
+            records: new Uint8Array(36), indices: Uint16Array.of(0, 1, 2),
+            table: Uint32Array.of(0, 0, 3, 0, 3, 10, 3), windows: new Float64Array(3), cells: new Int32Array(3),
+          },
+        },
+        get positions(): Float32Array { return assert.fail('compact placement bounds should not decode vertices'); },
+      },
+    ];
+    const buffer = encodeOpfsMeta(store, { ...emptyGeometry, meshCount: meshes.length, maxExpressId: 100 },
+      { analysis: { meshes, instanced: {} } });
+    const decoded = decodeOpfsMeta(buffer, store.source, () => {}, true);
+    assert.ok(decoded?.analysis);
+    const rows = [...decoded.analysis.flat];
+    assert.deepEqual(rows.map(row => row.expressId), [100]);
+    assert.deepEqual(rows[0].geometryAabb, { min: [1, -4, -9], max: [9, 24, 4] });
+    assert.deepEqual(rows[0].placementAabb, { min: [1, -4, -9], max: [16, 24, 4] });
+    assert.deepEqual(meshes[0].geometryAabb, { min: [1, 20, -9], max: [2, 24, -5] });
+  });
+
   it('round-trips meta.bin with LazyUtf8StringTable, byType CSR, SpatialHierarchy, georef, and FlatSymbolic', () => {
     const store = makeTestStore();
     const symbolic: FlatSymbolic = {
@@ -192,7 +230,7 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
           hasLargeCoordinates: false,
         },
       },
-      { meshedExpressIds: new Uint32Array([100]), symbolicFlat: symbolic },
+      { meshedExpressIds: new Uint32Array([100]), symbolicFlat: symbolic, symbolicFlatComplete: true },
     );
 
     const decoded = decodeOpfsMeta(metaBuf, store.source, () => {}, true);
@@ -212,13 +250,16 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
     assert.deepEqual(decoded.dataStore.spatialHierarchy?.byStorey.get(10), [100]);
     assert.deepEqual([...(decoded.meshedExpressIds ?? [])], [100]);
     assert.deepEqual(decoded.symbolicFlat, symbolic);
+    assert.equal(decoded.symbolicFlatComplete, true);
 
     // #12771 / #12979: preserve a hatch background when present and accept older sections without it.
     const legacy = { ...symbolic, fillFlags: new Uint8Array([1]) };
     delete legacy.fillBackground;
     const roundTripSymbolic = (symbolicFlat: FlatSymbolic) =>
       decodeOpfsMeta(encodeOpfsMeta(store, emptyGeometry, { symbolicFlat }), store.source, () => {}, true);
-    assert.deepEqual(roundTripSymbolic(legacy)?.symbolicFlat, legacy);
+    const decodedLegacy = roundTripSymbolic(legacy);
+    assert.deepEqual(decodedLegacy?.symbolicFlat, legacy);
+    assert.equal(decodedLegacy?.symbolicFlatComplete, undefined);
     assert.equal(roundTripSymbolic({ ...symbolic, fillBackground: new Float32Array(3) }), null);
   });
 

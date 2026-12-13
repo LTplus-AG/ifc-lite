@@ -136,4 +136,4 @@ export { readGeometryDiagnostics, filterWorstHosts } from './geometry-diagnostic
 export { exportEnergyArtifact } from './energy-artifact.js';
 export { exportRustArtifact } from './rust-artifact.js';
 export { skipStepTrivia } from './step-slot-grammar.js';
-export { frameArgs, literalClosedCleanly, stepRecordFrame, type StepRecordFrame, type StepRecordHead } from './step-record-frame.js';
+export { frameArgs, literalClosedCleanly, stepRecordFrame } from './step-record-frame.js';

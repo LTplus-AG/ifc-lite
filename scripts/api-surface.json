@@ -6249,8 +6249,6 @@
     "StepExportResult: interface",
     "StepExporter: class",
     "StepRecord: interface",
-    "StepRecordFrame: interface",
-    "StepRecordHead: interface",
     "StepTargetSchema: type",
     "Subset: interface",
     "SubsetSelectionError: class",

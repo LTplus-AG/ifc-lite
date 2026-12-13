@@ -69,34 +69,30 @@ test('a comma inside a comment is not an attribute boundary: the nest keeps its 
   assert.doesNotMatch(out, /#22/);
 });
 
-test('resynced spans with comment markers or schedule references refuse when schedule entities exist while clean comments and non-referencing resynced records work (#13370 code review 5, updated round 10, round 12 finding 1)', () => {
-  assert.throws(
-    () => stripScheduleEntities(STEP(PLAIN_HEADER, [
-      "#33=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#22,#42,$,$,.FINISH_START.);",
-    ])),
-    /Cannot rewrite the schedule: record #33 \(IFCRELSEQUENCE\) contains \/\* or \*\/ in an unescaped-apostrophe record\. Fix the source file or discard schedule edits to export\./,
-    'resynced #33 with comment marker refuses when schedule entities exist',
-  );
-  assert.throws(
-    () => stripScheduleEntities(STEP(PLAIN_HEADER, [
-      "#34=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#41,#42,$,$,.FINISH_START.);",
-    ])),
-    /Cannot rewrite the schedule: record #34 \(IFCRELSEQUENCE\) contains \/\* or \*\/ in an unescaped-apostrophe record\. Fix the source file or discard schedule edits to export\./,
-    'resynced #34 with comment marker refuses when schedule entities exist',
-  );
-  assert.throws(
-    () => stripScheduleEntities(STEP(PLAIN_HEADER, [
-      "#33=IFCRELSEQUENCE('r',#10,'Note's x',$,#22,#42,$,$,.FINISH_START.);",
-    ])),
-    /Cannot rewrite the schedule: record #33 \(IFCRELSEQUENCE\) mentions schedule record #22 in an unescaped-apostrophe record\. Fix the source file or discard schedule edits to export\./,
-    'resynced #33 referencing #22 refuses instead of dropping or dangling',
+test('any malformed apostrophe record refuses edited stripping while comments and escaped apostrophes in well-formed records still work', () => {
+  const refusalFor = (id: number) => new RegExp(
+    `Cannot rewrite the schedule: record #${id} \\(IFCRELSEQUENCE\\) has an unescaped apostrophe, so the file cannot be parsed reliably\\. Fix the source file or discard schedule edits to export\\.`,
   );
 
+  for (const [id, line] of [
+    [33, "#33=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#22,#42,$,$,.FINISH_START.);"],
+    [34, "#34=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#41,#42,$,$,.FINISH_START.);"],
+    [33, "#33=IFCRELSEQUENCE('r',#10,'Note's x',$,#22,#42,$,$,.FINISH_START.);"],
+    [34, "#34=IFCRELSEQUENCE('r',#10,'Note's x',$,#41,#42,$,$,.FINISH_START.);"],
+  ] as const) {
+    assert.throws(
+      () => stripScheduleEntities(STEP(PLAIN_HEADER, [line])),
+      refusalFor(id),
+      `malformed #${id} refuses with the single unescaped-apostrophe error`,
+    );
+  }
+
   const out = stripScheduleEntities(STEP(PLAIN_HEADER, [
-    "#34=IFCRELSEQUENCE('r',#10,'Note's x',$,#41,#42,$,$,.FINISH_START.);",
     "#35=IFCRELSEQUENCE('r',#10,/* #22 */'ok',$,#41,#42,$,$,.FINISH_START.);",
+    "#36=IFCRELSEQUENCE('r',#10,'Note''s #22',$,#41,#42,$,$,.FINISH_START.);",
   ]));
   assert.doesNotMatch(out, /#22=/, 'task #22 must be stripped');
-  assert.match(out, /#34=/, 'resynced sequence with no schedule ref must be kept');
-  assert.match(out, /#35=/, 'non-resynced sequence mentioning #22 only inside a closed comment must be kept');
+  assert.doesNotMatch(out, /#23=/, 'workschedule #23 must be stripped');
+  assert.match(out, /#35=/, 'sequence mentioning #22 only inside a closed comment must be kept');
+  assert.match(out, /#36=/, 'sequence with escaped apostrophe and #22 inside string must be kept');
 });

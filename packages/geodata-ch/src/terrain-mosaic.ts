@@ -42,7 +42,7 @@ export function gridShape(bbox: BBox, resolution: number): { width: number; heig
 }
 
 /** Allocate the smallest mosaic whose pixels cover bilinear support for every node in `bbox`. */
-export function createMosaic(bbox: BBox, g: number, centre = g / 2): Mosaic {
+export function createMosaic(bbox: BBox, g: number, centre: number): Mosaic {
   const i0 = Math.floor((bbox.minX - centre) / g);
   const i1 = Math.floor((bbox.maxX - centre) / g) + 1;
   const j0 = Math.floor((-bbox.maxY - centre) / g);

@@ -89,6 +89,21 @@ await step('terrain across a tile seam at 0.5 m vs 1 m', async () => {
   return `levels ${fine.sources[0].gsd} m / ${coarse.sources[0].gsd} m, max |Δ| at shared nodes ${maxDiff.toFixed(3)} m`;
 });
 
+await step('terrain across a tile seam at 2 m vs 4 m (2 m product and its overview)', async () => {
+  // As above for the 2 m product: nodes on 2 m pixel centres, so each 4 m node lands on an overview sample.
+  const seam = { minX: 2_600_961, minY: 1_199_467, maxX: 2_601_041, maxY: 1_199_507 };
+  const fine = await geo.elevationGrid(seam, { resolution: 2 });
+  const coarse = await geo.elevationGrid(seam, { resolution: 4 });
+  expect(fine.noDataCount === 0 && coarse.noDataCount === 0, 'NaN at the seam');
+  expect(fine.sources.length === 2 && coarse.sources[0].gsd === 4, `expected 2 tiles and the 4 m overview, got ${JSON.stringify(coarse.sources.map((s) => s.gsd))}`);
+  let maxDiff = 0;
+  for (let r = 0; r < coarse.height; r++)
+    for (let c = 0; c < coarse.width; c++)
+      maxDiff = Math.max(maxDiff, Math.abs(coarse.values[r * coarse.width + c] - fine.values[2 * r * fine.width + 2 * c]));
+  expect(maxDiff < 0.001, `grids disagree by ${maxDiff.toFixed(3)} m at shared nodes across the seam`);
+  return `levels ${fine.sources[0].gsd} m / ${coarse.sources[0].gsd} m, max |Δ| at shared nodes ${maxDiff.toFixed(3)} m`;
+});
+
 await step('terrain vs the official point height service', async () => {
   const g = await geo.elevationGrid({ minX: 2_600_400, minY: 1_199_500, maxX: 2_600_410, maxY: 1_199_510 }, { resolution: 0.5 });
   const res = await fetch('https://api3.geo.admin.ch/rest/services/height?easting=2600400&northing=1199510&sr=2056', {

@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The fail-closed error shared by `pr-review-signal.mjs` and the modules split
- * out of it. The named `reason` tags are listed in the header of
- * `scripts/lib/pr-review-signal.mjs`.
+ * The fail-closed error thrown by the `pr-review-signal-*.mjs` modules and
+ * re-exported from `pr-review-signal.mjs`. The named `reason` tags are listed
+ * in the header of `scripts/lib/pr-review-signal.mjs`.
  */
 
 /** Thrown for every fail-closed condition; `reason` is the machine-readable tag. */

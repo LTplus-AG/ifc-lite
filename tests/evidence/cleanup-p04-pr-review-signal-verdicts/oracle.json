@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "A named reviewer passing with no description must fail closed as UNREADABLE_DESCRIPTION, or an unreadable verdict is read as a fine one.",
+  "key": "scripts/lib/pr-review-signal-verdicts.mjs",
+  "mutation": "tests/evidence/cleanup-p04-pr-review-signal-verdicts/unreadable-description.oracle.patch",
+  "test": "scripts/lib/pr-review-signal.test.mjs"
+}

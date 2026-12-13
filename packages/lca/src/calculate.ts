@@ -91,19 +91,23 @@ function massValue(material: LcaMaterial, options: CalculateOptions): number | '
   }
 }
 
-/** Express a share's quantities in the material's declared unit. */
+/**
+ * Express a share's quantities in the material's declared unit. For a
+ * per-kg factor, geometry times the material's own mass basis wins over a
+ * supplied `kg`: that mass belongs to whatever material the share was
+ * authored with, which an override may have replaced.
+ */
 export function toDeclaredUnit(
   quantities: MaterialQuantity['quantities'],
   material: LcaMaterial,
   options: CalculateOptions = {},
 ): number | 'unit-mismatch' | 'mass-range' {
+  const geometric = material.massPer && GEOMETRIC_UNIT[material.massPer.unit];
+  const forward = material.unit === 'kg' && geometric ? quantities[geometric] : undefined;
   const direct = quantities[material.unit];
-  if (direct !== undefined) return direct;
-  if (!material.massPer) return 'unit-mismatch';
-  const geometric = GEOMETRIC_UNIT[material.massPer.unit];
+  if (forward === undefined && direct !== undefined) return direct;
   // kg from a geometric quantity multiplies by the mass basis; the reverse divides.
-  const forward = material.unit === 'kg' ? quantities[geometric] : undefined;
-  const backward = material.unit === geometric ? quantities.kg : undefined;
+  const backward = geometric && material.unit === geometric ? quantities.kg : undefined;
   if (forward === undefined && backward === undefined) return 'unit-mismatch';
   const mass = massValue(material, options);
   if (mass === 'range') return 'mass-range';
@@ -138,6 +142,8 @@ function resolve(
   if (!material) return 'unknown-code';
   const converted = toDeclaredUnit(share.quantities, material, options);
   if (typeof converted !== 'number') return converted;
+  // Check the quantity itself too: a 0 factor would turn -1 into -0 and hide it.
+  if (!(Number.isFinite(converted) && converted >= 0)) return 'invalid-quantity';
   const value = converted * (assignment.quantityFactor ?? 1);
   return Number.isFinite(value) && value >= 0 ? { value, material } : 'invalid-quantity';
 }

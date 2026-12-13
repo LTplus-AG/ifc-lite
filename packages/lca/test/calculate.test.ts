@@ -18,6 +18,11 @@ describe('toDeclaredUnit', () => {
   it('uses a quantity already in the declared unit', () => {
     expect(toDeclaredUnit({ m2: 12, m3: 1 }, glazing)).toBe(12);
   });
+
+  it("prefers geometry times the material's own mass over a supplied kg", () => {
+    expect(toDeclaredUnit({ kg: 7850, m3: 1 }, timber)).toBe(470);
+    expect(toDeclaredUnit({ kg: 7850 }, timber)).toBe(7850);
+  });
   it('converts volume to mass through kg/m3 and mass back to volume', () => {
     expect(toDeclaredUnit({ m3: 2 }, concrete)).toBe(4600);
     const perM3 = { ...concrete, unit: 'm3' as const };
@@ -88,6 +93,9 @@ describe('calculate', () => {
     expect(r.totals.gwp.total).toBeCloseTo(2300 * concrete.impacts.gwp.total);
     const inf = calculate([bad[2]], ds, new Map([['Beton', { code: '01.002', quantityFactor: Number.POSITIVE_INFINITY }]]));
     expect(inf.rows[0].issue).toBe('invalid-quantity');
+    // A 0 factor must not launder -1 into -0.
+    const zeroed = calculate([bad[1]], ds, new Map([['Beton', { code: '01.002', quantityFactor: 0 }]]));
+    expect(zeroed.rows[0].issue).toBe('invalid-quantity');
   });
 
   it('orders materials by GWP, largest first', () => {
@@ -105,6 +113,12 @@ describe('what-if overrides', () => {
     expect(base.totals.gwp.total).not.toBeCloseTo(what.totals.gwp.total);
     // The base map is not mutated.
     expect(assignments.get('Beton')).toEqual({ code: '01.002' });
+  });
+
+  it('a swap uses the new material mass when the share also carries kg', () => {
+    const steel: MaterialQuantity[] = [{ elementId: 1, materialName: 'Stahl', quantities: { m3: 1, kg: 7850 } }];
+    const swapped = applyOverrides(new Map([['Stahl', { code: '06.004' }]]), [{ materialName: 'Stahl', code: '07.003', quantityFactor: 1.4 }]);
+    expect(calculate(steel, ds, swapped).rows[0].quantity?.value).toBeCloseTo(658);
   });
 
   it('later overrides win and an unknown code is reported, not dropped', () => {

@@ -61,6 +61,11 @@ describe('lexicalMatch', () => {
     expect(top('D\u0061\u0308mmung - weich', 'IfcWall')).toBe('10.001');
   });
 
+  it('treats the element type as a hint, not a filter', () => {
+    // IfcWall hints exclude metals (group 06), yet the exact steel entry still wins.
+    expect(top('Stahlprofil, blank', 'IfcWall')).toBe('06.004');
+  });
+
   it('returns nothing for a name with no usable tokens', () => {
     expect(lexicalMatch({ name: '12 - 3' }, ds)).toEqual([]);
   });
@@ -146,6 +151,16 @@ describe('matchMaterials', () => {
     expect(signals.every((s) => s.aborted)).toBe(true);
     const { matches } = await matchMaterials(many, ds, { concurrency: Number.NaN });
     expect(matches).toHaveLength(4);
+
+    // A matcher that ignores the signal still cannot hand back assignments after cancellation.
+    const late = new AbortController();
+    const deaf: Matcher = {
+      match: () => {
+        late.abort(new Error('cancelled mid-flight'));
+        return Promise.resolve([{ code: '07.003', score: 0.9 }]);
+      },
+    };
+    await expect(matchMaterials(many.slice(0, 1), ds, { matcher: deaf, signal: late.signal })).rejects.toThrow('cancelled mid-flight');
 
     const cancelled = new AbortController();
     cancelled.abort(new Error('user cancelled'));

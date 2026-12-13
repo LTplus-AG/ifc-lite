@@ -43,6 +43,8 @@ const WEIGHTS = {
   synonym: 0.9,
   /** Bonus for matching the material group heading. */
   group: 0.1,
+  /** Factor for entries outside the element type's plausible groups: a hint, not a filter. */
+  offHint: 0.8,
 } as const;
 
 /** Containment needs at least this many characters on the shorter side. */
@@ -92,9 +94,6 @@ function indexed(dataset: LcaDataset): Indexed[] {
   return entries;
 }
 
-/** Below this many hinted entries the element-type hint is too narrow and is dropped. */
-const MIN_HINTED = 10;
-
 /** Rank dataset entries for one authored name. Synchronous; {@link lexicalMatcher} wraps it. */
 export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
   const cleaned = cleanMaterialName(query.name);
@@ -102,16 +101,12 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const expanded = synonymTokensFor(fold(cleaned));
   if (direct.length === 0 && expanded.length === 0) return [];
 
-  let pool = indexed(dataset);
   const hints = groupHintsFor(query.ifcType);
-  if (hints.length > 0) {
-    const hinted = pool.filter((e) => hints.some((h) => e.material.code.startsWith(`${h}.`)));
-    if (hinted.length >= MIN_HINTED) pool = hinted;
-  }
 
-  const scored = pool.map((e) => {
+  const scored = indexed(dataset).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
-    return { e, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) };
+    const hinted = hints.length === 0 || hints.some((h) => e.material.code.startsWith(`${h}.`));
+    return { e, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored
     .filter((s) => s.score > 0)
@@ -195,6 +190,8 @@ export async function matchMaterials(
   };
   const workers = Math.max(1, Math.min(Math.floor(concurrency) || 1, queries.length));
   await Promise.all(Array.from({ length: workers }, worker));
+  // A matcher that ignores the signal can still resolve after cancellation.
+  signal.throwIfAborted();
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
     const best = m.candidates[0];

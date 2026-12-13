@@ -118,14 +118,16 @@ await step('building register points in a polygon', async () => {
   return `${r.features.length} GWR entries in ${r.requests} queries`;
 });
 
-/** The capabilities block of one layer: the WMTS `<Layer>` around its identifier, or the WMS layer from its `<Name>`. */
+/**
+ * The capabilities block of one layer: the WMTS `<Layer>` around its identifier, or the WMS layer from its `<Name>`.
+ * Leaf layers only: the geo.admin.ch WMS lists `<CRS>` on each leaf (2026-12-13), so inherited CRS is not followed;
+ * if that changes, this step fails rather than passing.
+ */
 function capabilitiesBlock(xml, service, id) {
-  if (service.type === 'WMTS') {
-    const i = xml.indexOf(`<ows:Identifier>${id}</ows:Identifier>`);
-    return i < 0 ? null : xml.slice(xml.lastIndexOf('<Layer>', i), xml.indexOf('</Layer>', i));
-  }
-  const i = xml.indexOf(`<Name>${id}</Name>`);
-  return i < 0 ? null : xml.slice(i, xml.indexOf('</Layer>', i));
+  const i = xml.indexOf(service.type === 'WMTS' ? `<ows:Identifier>${id}</ows:Identifier>` : `<Name>${id}</Name>`);
+  const end = i < 0 ? -1 : xml.indexOf('</Layer>', i);
+  if (end < 0) return null;
+  return xml.slice(service.type === 'WMTS' ? xml.lastIndexOf('<Layer>', i) : i, end);
 }
 
 await step('map layer descriptors match the live capabilities', async () => {

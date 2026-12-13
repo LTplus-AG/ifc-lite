@@ -27,7 +27,7 @@
  *      from that run's own measurement. This is what refreshes a PR after its
  *      author merges main or pushes.
  *   2. `--sweep`: every push to main (.github/workflows/base-stale.yml)
- *      re-evaluates every open, non-draft PR labelled `queue` or `mergify-trial`.
+ *      re-evaluates every open, non-draft PR labelled `queue`.
  *   3. `--pr N`: the label being added (the moment a PR asks for the queue),
  *      or a manual dispatch.
  * An unlabelled PR is therefore judged against the main of its last run until

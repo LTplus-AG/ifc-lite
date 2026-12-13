@@ -8,7 +8,7 @@
 # type fails apps/queue-bot's tests.
 version: 1
 base: main
-labels: { queue: [queue, mergify-trial], hold: "queue:hold", hotfix: "queue:hotfix", halt: "grok-bot:halt" }
+labels: { queue: [queue], hold: "queue:hold", hotfix: "queue:hotfix", halt: "grok-bot:halt" }
 control_issue: 0            # set in G-6
 maintainers: [louistrue]    # may confirm gated actions (workflow changes)
 readiness:

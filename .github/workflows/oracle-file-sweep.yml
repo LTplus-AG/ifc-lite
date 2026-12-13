@@ -76,7 +76,7 @@ jobs:
             gh pr create --repo "$REPO" --base main --head "$SWEEP_BRANCH" \
               --title 'chore: remove merged oracle files' \
               --body 'Automated from `.github/workflows/oracle-file-sweep.yml`. Delete-only: these `oracle.json` and `*.oracle.patch` files are read only while the PR that adds them is open.' \
-              --label unqueued --label revert-oracle-exempt --label mergify-trial
+              --label unqueued --label revert-oracle-exempt --label queue
           fi
 
   report-scheduled-failure:

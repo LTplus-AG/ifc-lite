@@ -35,6 +35,7 @@
  */
 
 export const QUEUE_VAR = 'QUEUE_ENABLED';
+// Inventory both sides of a handback. Mergify can still see trial-only PRs on rollback.
 export const DEFAULT_QUEUE_LABELS = ['queue', 'mergify-trial'];
 
 export class HandbackError extends Error {}

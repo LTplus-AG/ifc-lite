@@ -514,14 +514,10 @@ describe('matchMaterials', () => {
     const reinforced = concrete(['01.970', 'Stahlbeton'], ['01.971', 'Beton, bewehrt'], ['01.972', 'Beton, nicht bewehrt'], ['01.973', 'Stahlbeton (ohne Bewehrung)'], ['01.974', 'Beton', 'Reinforced concrete'], ['01.975', 'Stahlbeton', 'Concrete']);
     const name = 'Beton ohne Bewehrung';
     const listed = lexicalMatch({ name }, reinforced, 50).map((c) => c.code);
-    expect(listed).not.toContain('01.970');
-    expect(listed).not.toContain('01.971');
     const offered = async (code: string) => (await forced(code, name, reinforced)).assignments.get(name);
-    expect(await offered('01.970')).toBeUndefined();
-    expect(await offered('01.971')).toBeUndefined();
-    // Either language's name counts.
-    expect(await offered('01.974')).toBeUndefined();
-    expect(await offered('01.975')).toBeUndefined();
+    for (const code of ['01.970', '01.971']) expect(listed).not.toContain(code);
+    // Either language's name counts (01.974, 01.975).
+    for (const code of ['01.970', '01.971', '01.974', '01.975']) expect(await offered(code), code).toBeUndefined();
     for (const code of ['01.002', '01.972', '01.973']) expect(await offered(code), code).toEqual({ code });
   });
 

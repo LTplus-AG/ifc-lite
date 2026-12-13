@@ -1,0 +1,138 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { AppendScanPayload, FinalizeColdPayload, WarmCheckResult } from './opfs-storage-host.js';
+import type { OpfsStorageController } from './opfs-storage-session.js';
+import type { OpfsWorkerRequest } from './opfs-worker-dispatch.js';
+import type { UnboundedOpfsLookup } from './unbounded-data-store.js';
+
+type Kind = OpfsWorkerRequest['kind'];
+type Command = { [K in Kind]: Omit<Extract<OpfsWorkerRequest, { kind: K }>, 'id'> }[Kind];
+type Result<K extends Kind> = Awaited<ReturnType<OpfsStorageController[K]>>;
+type Replies = {
+  probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
+  checkWarm: Omit<WarmCheckResult, 'transfers'>;
+  beginCold: Result<'beginCold'>;
+  lookupGuid: { ids: number[] };
+  lookupEntityRels: Result<'lookupEntityRels'>;
+  readTileProducts: { productIds: Uint32Array };
+  findTileForProduct: { tileId: number | null };
+  lookupTileSideData: Result<'lookupTileSideData'>;
+  readCachedTile: { buffer: ArrayBuffer | null };
+  writeCachedTile: { written: boolean };
+};
+type Reply<K extends Kind> = K extends keyof Replies ? Replies[K] : void;
+interface StorageWorker {
+  postMessage(message: OpfsWorkerRequest, transfers: Transferable[]): void;
+  onmessage: ((event: MessageEvent) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+  onmessageerror: ((event: MessageEvent) => void) | null;
+  terminate(): void;
+}
+type Pending = { resolve: (payload: object) => void; reject: (error: Error) => void };
+
+/** One dedicated worker per session. Pass the client directly to UnboundedDataStore. */
+export class OpfsStorageClient implements UnboundedOpfsLookup {
+  private readonly pending = new Map<number, Pending>();
+  private nextId = 1;
+  private failure?: Error;
+  private closing?: Promise<void>;
+  private readonly abort = () => this.dispose();
+
+  constructor(
+    private readonly signal?: AbortSignal,
+    private readonly worker: StorageWorker = new Worker(
+      new URL('./opfs-storage.worker.ts', import.meta.url), { type: 'module' },
+    ),
+  ) {
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string }>) => {
+      const { id, ok, error, ...payload } = data;
+      const request = this.pending.get(id);
+      if (!request) return;
+      this.pending.delete(id);
+      if (ok) request.resolve(payload);
+      else request.reject(new Error(error ?? 'OPFS worker request failed'));
+    };
+    worker.onerror = event => this.stop(new Error(event.message || 'OPFS worker failed'));
+    worker.onmessageerror = () => this.stop(new Error('Could not deserialize OPFS worker reply'));
+    if (signal?.aborted) this.dispose();
+    else signal?.addEventListener('abort', this.abort, { once: true });
+  }
+
+  private request<C extends Command>(command: C, transfers: Transferable[] = []): Promise<Reply<C['kind']>> {
+    if (this.failure) return Promise.reject(this.failure);
+    if (this.closing) return Promise.reject(new Error('OPFS client closing'));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      // The dispatcher echoes only the id. Correlate the payload with the originating command here.
+      this.pending.set(id, { resolve: payload => resolve(payload as Reply<C['kind']>), reject });
+      try {
+        this.worker.postMessage({ ...command, id }, transfers);
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error);
+      }
+    });
+  }
+
+  probeSyncAccessHandle() { return this.request({ kind: 'probeSyncAccessHandle' }); }
+  checkWarm(key: string, fileSize: number, lastModified: number) {
+    return this.request({ kind: 'checkWarm', key, fileSize, lastModified });
+  }
+  beginCold(key: string) { return this.request({ kind: 'beginCold', key }); }
+
+  /** Only explicitly transferred buffers are relinquished by the caller. */
+  async appendScan(batch: AppendScanPayload, transfers: Transferable[] = []): Promise<void> {
+    await this.request({ ...batch, kind: 'appendScan' }, transfers);
+  }
+  async finalizeCold(payload: FinalizeColdPayload, transfers: Transferable[] = []): Promise<void> {
+    await this.request({ ...payload, kind: 'finalizeCold' }, transfers);
+  }
+  async invalidate(key: string): Promise<void> { await this.request({ kind: 'invalidate', key }); }
+
+  async lookupGuid(hashHi: number, hashLo: number) {
+    return (await this.request({ kind: 'lookupGuid', hashHi, hashLo })).ids;
+  }
+  lookupEntityRels(expressId: number) { return this.request({ kind: 'lookupEntityRels', expressId }); }
+  async readTileProducts(tileId: number) {
+    return (await this.request({ kind: 'readTileProducts', tileId })).productIds;
+  }
+  async findTileForProduct(productId: number, hintTileId?: number) {
+    return (await this.request({ kind: 'findTileForProduct', productId, hintTileId })).tileId;
+  }
+  lookupTileSideData(sortedIds: Uint32Array, transfers: Transferable[] = []) {
+    return this.request({ kind: 'lookupTileSideData', sortedIds }, transfers);
+  }
+  async readCachedTile(tileId: number) {
+    return (await this.request({ kind: 'readCachedTile', tileId })).buffer;
+  }
+  /** Transfers ownership of the encoded tile to the worker. */
+  async writeCachedTile(tileId: number, buffer: ArrayBuffer, flushManifest = false) {
+    return (await this.request({ kind: 'writeCachedTile', tileId, buffer, flushManifest }, [buffer])).written;
+  }
+  async flushManifest(): Promise<void> { await this.request({ kind: 'flushManifest' }); }
+
+  /** Drain queued operations and wait for the worker to release its sync handles. */
+  close(): Promise<void> {
+    return this.closing ??= this.request({ kind: 'close' }).then(() => {
+      this.stop(new Error('OPFS client closed'));
+    }, error => {
+      this.stop(error);
+      throw error;
+    });
+  }
+
+  /** Immediate session cancellation, including a blocked close. Does not roll back completed writes. */
+  dispose(): void { this.stop(new DOMException('OPFS session cancelled', 'AbortError')); }
+
+  private stop(error: Error): void {
+    if (this.failure) return;
+    this.failure = error;
+    this.signal?.removeEventListener('abort', this.abort);
+    this.worker.onmessage = this.worker.onerror = this.worker.onmessageerror = null;
+    this.worker.terminate();
+    for (const request of this.pending.values()) request.reject(error);
+    this.pending.clear();
+  }
+}

@@ -75,6 +75,54 @@ ${quantities('#22')}`, '#5,#7');
         }
     });
 
+    // #13363 review 4905356630: an unresolvable unused LENGTHUNIT must not discard a resolved VOLUMEUNIT.
+    it('#13363 review 4905356630 keeps resolved project VOLUMEUNIT when unused LENGTHUNIT is unresolvable', async () => {
+        const ctxLength = `#7=IFCCONTEXTDEPENDENTUNIT(#8,.LENGTHUNIT.,'local length');
+#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);`;
+
+        const plain = await parse(`${ctxLength}
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+${quantities('#22')}`, '#7,#4');
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(plain, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([8]);
+        }
+
+        const unitlessConstituents = await parse(`${constituents('$', '$')}
+${ctxLength}
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,0.125,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,0.375,$);
+${quantities('#22,#60,#61')}`, '#7,#4');
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(unitlessConstituents, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+        }
+
+        const layerModel = await parse(`${layers}
+${ctxLength}
+${quantities('#22')}`, '#7,#4');
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(layerModel, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 4, 2]);
+            expect(result.associations[0].shares.every(s => s.width === undefined)).toBe(true);
+        }
+
+        const noVolumeUnit = await parse(`${ctxLength}
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+${quantities('#22')}`, '#7');
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(noVolumeUnit, 10, view)).toMatchObject({
+                elementVolume: null, volumeSource: null, complete: false,
+            });
+        }
+    });
+
     it('#13363 ignores a broken area conversion when resolving project volumes and widths', async () => {
         const store = await parse(`${constituents('$', '$')}
 #7=IFCCONVERSIONBASEDUNIT($,.AREAUNIT.,'square feet',#999);

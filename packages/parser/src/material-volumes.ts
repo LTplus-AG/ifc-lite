@@ -49,10 +49,17 @@ function hasMetadata(view: MaterialReadView): view is MetadataReadView {
         view.getAttributeMutationsForEntity && view.getMutationRevision);
 }
 
+interface ResolvedMaterialUnits {
+    volumeUnits: ProjectUnits | null;
+    volumeRefused: boolean;
+    lengthUnits: ProjectUnits | null;
+    lengthRefused: boolean;
+}
+
 interface VolumeCache {
     source: IfcDataStore['source'];
     revision: number | undefined;
-    units: Map<number | undefined, { units: ProjectUnits | null; refused: boolean }>;
+    units: Map<number | undefined, ResolvedMaterialUnits>;
     ownership?: RelatedLookup;
     projects?: Map<string, number[]>;
     definitions: Map<number, MaterialDefinition>;
@@ -117,9 +124,10 @@ function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedL
     } };
 }
 
-const materialUnitTypes = new Set(['LENGTHUNIT', 'VOLUMEUNIT']);
+const volumeUnitTypes = new Set(['VOLUMEUNIT']);
+const lengthUnitTypes = new Set(['LENGTHUNIT']);
 
-function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: VolumeCache, view?: MetadataReadView) {
+function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: VolumeCache, view?: MetadataReadView): ResolvedMaterialUnits {
     if (view && !cache.projects) {
         const ids = liveProjectIds(store, view, MAX_PROJECTS);
         cache.projects = new Map([['IFCPROJECT', ids]]);
@@ -137,12 +145,22 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
             && !graph?.getRelated(id, RelationshipType.Aggregates, 'inverse').length) {
             project = resolveOwningIfcProjectId(index, graph, baseId);
         }
-        if (project === undefined) return { units: null, refused: true };
+        if (project === undefined) return { volumeUnits: null, volumeRefused: true, lengthUnits: null, lengthRefused: true };
     }
     const cached = cache.units.get(project);
     if (cached) return cached;
-    const current = readCurrentProjectUnits(store, view, project, materialUnitTypes);
-    const result = { units: current.value, refused: current.status === 'unavailable' };
+    const volumeCurrent = readCurrentProjectUnits(store, view, project, volumeUnitTypes);
+    const hasExplicitVolume = volumeCurrent.status === 'available'
+        && volumeCurrent.value?.resolvedForUnitType('VOLUMEUNIT') !== undefined;
+    const lengthCurrent = readCurrentProjectUnits(store, view, project, lengthUnitTypes);
+    const volumeUnits = volumeCurrent.status === 'unavailable' ? null
+        : hasExplicitVolume ? volumeCurrent.value
+        : lengthCurrent.status === 'available' ? lengthCurrent.value : null;
+    const volumeRefused = volumeCurrent.status === 'unavailable'
+        || (!hasExplicitVolume && lengthCurrent.status === 'unavailable');
+    const lengthUnits = lengthCurrent.status === 'available' ? lengthCurrent.value : null;
+    const lengthRefused = lengthCurrent.status === 'unavailable';
+    const result: ResolvedMaterialUnits = { volumeUnits, volumeRefused, lengthUnits, lengthRefused };
     cache.units.set(project, result);
     return result;
 }
@@ -196,8 +214,9 @@ export function extractMaterialVolumes(
     const metadata = view && hasMetadata(view) ? view : undefined;
     const cache = volumeCache(store, view);
     const hasSource = Boolean(store.source?.length);
-    const { units, refused: unitsRefused } = hasSource ? projectUnits(store, entityId, baseId, cache, metadata)
-        : { units: null, refused: false };
+    const { volumeUnits, volumeRefused, lengthUnits, lengthRefused } = hasSource
+        ? projectUnits(store, entityId, baseId, cache, metadata)
+        : { volumeUnits: null, volumeRefused: false, lengthUnits: null, lengthRefused: false };
     const state = materialAssignmentState(store, entityId, view);
     const definitions = state.defIds.map(id => {
         const cached = cache.definitions.get(id);
@@ -207,20 +226,21 @@ export function extractMaterialVolumes(
         cache.definitions.set(id, definition);
         return definition;
     });
-    const collector = hasSource && definitions.some(def => def.needsWidths) ? widthCollector(units) : undefined;
+    const collector = hasSource && definitions.some(def => def.needsWidths) ? widthCollector(lengthUnits) : undefined;
     const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, metadata, collector?.visit) : null;
+    const hasLayers = definitions.some(def => def.members.some(member => member.kind === 'layer'));
     // Occurrence reads use the saved inventory. Report both attached and detached sets.
-    let refused = unitsRefused || (occurrence?.refused ?? false) || (hasSource && metadata !== undefined
-        && quantitySetInventoryDiffers(store, [entityId, baseId], metadata, occurrence?.ids ?? []));
+    let refused = volumeRefused || (hasLayers && lengthRefused) || (occurrence?.refused ?? false)
+        || (hasSource && metadata !== undefined && quantitySetInventoryDiffers(store, [entityId, baseId], metadata, occurrence?.ids ?? []));
     const refuse = () => { refused = true; };
-    let volume = occurrence ? volumeFrom(occurrence.sets, units, refuse) : null;
+    let volume = occurrence ? volumeFrom(occurrence.sets, volumeUnits, refuse) : null;
     // Width precedence is per constituent name: a name with any declared
     // occurrence width (usable or refused) takes all its slots from
     // the occurrence, and the type supplies only names the occurrence lacks.
     const missingWidths = collector && definitions.some(def => def.needsWidths && def.members.some(member =>
         member.kind === 'constituent' && member.fraction === undefined && member.memberName !== undefined && !hasWidth(collector.widths.get(memberKey(member.memberName)))));
     if (hasSource && (!volume || missingWidths)) {
-        const inherited = missingWidths ? widthCollector(units) : undefined;
+        const inherited = missingWidths ? widthCollector(lengthUnits) : undefined;
         // Always visit: a visiting read admits complex members, which the plain read refuses (#7353).
         const visit = inherited?.visit ?? ignoreComplex;
         // An edited occurrence can carry its own type relationship; fall back to its saved base.
@@ -230,7 +250,7 @@ export function extractMaterialVolumes(
             type = readTypeQuantitiesForElement(store, baseId, metadata, visit, cache.typeQuantities);
         }
         refused ||= type.refused;
-        volume ??= volumeFrom(type.quantities?.quantities ?? [], units, refuse);
+        volume ??= volumeFrom(type.quantities?.quantities ?? [], volumeUnits, refuse);
         // Discard unmatched occurrence slots before pairing duplicate names from the type.
         if (collector && inherited) for (const [key, slots] of inherited.widths) {
             if (hasWidth(collector.widths.get(key))) continue;
@@ -238,7 +258,7 @@ export function extractMaterialVolumes(
         }
     }
     const elementVolume = volume?.elementVolume ?? null;
-    const lengthScale = units?.unitForMeasure('IfcLengthMeasure')?.siScale;
+    const lengthScale = lengthUnits?.unitForMeasure('IfcLengthMeasure')?.siScale;
     const associations = definitions.map((definition, index): MaterialVolumeAssociation => {
         const { members, unresolved, widthRefused } = weightMaterialMembers(definition, lengthScale, collector?.widths);
         refused ||= widthRefused;

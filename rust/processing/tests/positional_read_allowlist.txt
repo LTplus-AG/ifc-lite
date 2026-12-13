@@ -37,11 +37,6 @@
 9 rust/geometry/src/material_layer_index.rs
 2 rust/geometry/src/placement/grid.rs
 2 rust/geometry/src/placement/validate.rs
-2 rust/geometry/src/processors/advanced_face/bounds.rs
-5 rust/geometry/src/processors/advanced_face/conics.rs
-6 rust/geometry/src/processors/advanced_face/curves.rs
-10 rust/geometry/src/processors/advanced_face/edge_loop.rs
-9 rust/geometry/src/processors/advanced_face/polyline.rs
 2 rust/geometry/src/processors/boolean/operand.rs
 1 rust/geometry/src/processors/boolean/polygonal_boundary.rs
 1 rust/geometry/src/processors/csg_primitive.rs

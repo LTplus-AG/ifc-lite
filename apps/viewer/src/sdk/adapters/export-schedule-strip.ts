@@ -12,6 +12,7 @@
  */
 
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { STEP_TRIVIA } from '@ifc-lite/parser';
 
 /**
  * Remove every schedule-related entity declaration from the STEP body.
@@ -312,7 +313,24 @@ function tokenizeStepStatements(stepContent: string): StepEntityStatement[] {
   return out;
 }
 
-/** Advance past the next `;` outside string literals. Never walks backwards. */
+/** Reserve all declared ids, including complex instances. Only read owners at statement boundaries. */
+export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId: number | undefined } {
+  const head = new RegExp(`${STEP_TRIVIA}#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}([A-Z0-9_]*)`, 'iy');
+  let maxId = 0;
+  let ownerHistoryId: number | undefined;
+  for (let i = 0; i < text.length; i = scanToStatementEnd(text, i)) {
+    head.lastIndex = i;
+    const match = head.exec(text);
+    if (!match) continue;
+    const id = Number(match[1]);
+    if (!Number.isFinite(id)) continue;
+    maxId = Math.max(maxId, id);
+    if (match[2].toUpperCase() === 'IFCOWNERHISTORY') ownerHistoryId ??= id;
+  }
+  return { maxId, ownerHistoryId };
+}
+
+/** Advance past the next `;` outside strings and comments. Never walks backwards. */
 function scanToStatementEnd(s: string, from: number): number {
   const len = s.length;
   let i = from;
@@ -324,6 +342,12 @@ function scanToStatementEnd(s: string, from: number): number {
       const end = stepStringLiteralEnd(s, i);
       if (end < 0) return len;
       i = end;
+      continue;
+    }
+    if (c === '/' && s[i + 1] === '*') {
+      const end = s.indexOf('*/', i + 2);
+      if (end < 0) return len;
+      i = end + 2;
       continue;
     }
     if (c === ';') return i + 1;

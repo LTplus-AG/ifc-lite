@@ -1,10 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { serializeScheduleToStep, STEP_TRIVIA, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
-import { stripScheduleEntities } from './export-schedule-strip.js';
-
-const OWNER_HISTORY_HEAD = new RegExp(`(?:^|\\n)\\s*#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}IFCOWNERHISTORY\\b`, 'i');
+import { serializeScheduleToStep, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
+import { scheduleSourceIds, stripScheduleEntities } from './export-schedule-strip.js';
 
 /**
  * Splice an in-memory `ScheduleExtraction` into a STEP file's DATA section.
@@ -64,8 +62,7 @@ export function injectScheduleIntoStep(
   // ── Rewrite path: strip + re-emit the full schedule ─────────────
   if (edited) {
     const stripped = stripScheduleEntities(stepContent);
-    const maxId = findMaxExpressId(stripped);
-    const ownerHistoryId = findFirstOwnerHistoryId(stripped) ?? undefined;
+    const { maxId, ownerHistoryId } = scheduleSourceIds(stripped);
 
     const result = serializeScheduleToStep(scheduleData, {
       nextId: maxId + 1,
@@ -98,8 +95,7 @@ export function injectScheduleIntoStep(
     workCalendars: generatedWorkCalendars,
   };
 
-  const maxId = findMaxExpressId(stepContent);
-  const ownerHistoryId = findFirstOwnerHistoryId(stepContent) ?? undefined;
+  const { maxId, ownerHistoryId } = scheduleSourceIds(stepContent);
 
   const result = serializeScheduleToStep(partitioned, {
     nextId: maxId + 1,
@@ -126,26 +122,6 @@ function spliceBeforeEndSec(stepContent: string, lines: string[]): string {
   const head = stepContent.slice(0, endSecIdx);
   const tail = stepContent.slice(endSecIdx);
   return `${head}${lines.join('\n')}\n${tail}`;
-}
-
-/** Scan the STEP body for the highest `#N=` declaration. Returns 0 when none. */
-function findMaxExpressId(stepContent: string): number {
-  let max = 0;
-  // Pattern: line starts with `#NNN=` (newline-anchored to avoid matching
-  // refs inside attribute lists).
-  const regex = new RegExp(`(?:^|\\n)\\s*#(\\d+)${STEP_TRIVIA}=`, 'g');
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(stepContent)) !== null) {
-    const n = parseInt(m[1], 10);
-    if (Number.isFinite(n) && n > max) max = n;
-  }
-  return max;
-}
-
-/** Find the first IfcOwnerHistory's express ID in the STEP file, if any. */
-function findFirstOwnerHistoryId(stepContent: string): number | null {
-  const m = stepContent.match(OWNER_HISTORY_HEAD);
-  return m ? parseInt(m[1], 10) : null;
 }
 
 /** Trigger a browser file download. Unlike the shared helper this throws

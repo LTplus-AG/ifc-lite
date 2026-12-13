@@ -963,3 +963,17 @@ it('#11247 returns STEP synchronously from a standalone adapter without preparat
     useViewerStore.getState().resetViewerState();
   }
 });
+
+for (const scheduleIsEdited of [false, true]) {
+  test(`schedule ids ignore declaration text in strings and comments (#13370, edited=${scheduleIsEdited})`, () => {
+    const source = SAMPLE_STEP.replace('#10=IFCOWNERHISTORY', `#2=IFCTEXT('first
+#999/**/=IFCOWNERHISTORY($);
+last');
+/* comment ;
+#998=IFCOWNERHISTORY($);
+*/
+#10=/**/IFCOWNERHISTORY`);
+    const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
+    assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/);
+  });
+}

@@ -52,6 +52,7 @@ export function createStyleEntityReader(
       store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id)
     );
     const named = view.getAttributeMutationsForEntity(id);
+    const retype = view.getEntityTypeMutation(id)?.newType;
     // A rejected REAL edit keeps the original token. Read the exporter's decision.
     if (named.some(edit => edit.name === 'Transparency')) {
       const record = ref ? effectiveSourceRecord(view, id,
@@ -60,14 +61,13 @@ export function createStyleEntityReader(
       if (!record) return null;
       const bytes = new TextEncoder().encode(record.text);
       return new EntityExtractor(bytes).extractEntity({
-        expressId: id, type: view.getEntityTypeMutation(id)?.newType ?? created?.type ?? ref!.type,
+        expressId: id, type: retype ?? created?.type ?? ref!.type,
         byteOffset: 0, byteLength: bytes.length, lineNumber: 1,
       });
     }
     const source = ref && extractor ? extractor.extractEntity(ref) : null;
     const entity = created ? { type: created.type, attributes: created.attributes.map(decodePositional) } : source;
     if (!entity) return null;
-    const retype = view.getEntityTypeMutation(id)?.newType;
     return resolveEffectiveEntityRecord(entity, {
       retype,
       named: named

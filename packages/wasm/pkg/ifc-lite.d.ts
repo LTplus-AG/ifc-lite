@@ -794,14 +794,12 @@ export class IfcAPI {
      */
     sparseExpand(ids: Uint32Array | number[], max_depth: number): Uint32Array;
     /**
-     * Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
-     * records whose `expressId` appears in `wanted_ids` directly into the
-     * active `SparseSource` arena. Precondition: `chunk` must begin at a STEP
-     * record boundary (not mid-comment or mid-record); whole-file input and
-     * record-boundary slices are valid. Returns newly installed record count,
-     * or throws if `sparseBegin` was not called.
+     * Install matching records from a complete STEP slice (at most 4 MiB).
+     * Pass the absolute byte offset of chunk[0] as low and high u32 words.
+     * Both ends must be record boundaries. A cut or oversized slice throws
+     * before installation. Returns the number of new records, excluding duplicates.
      */
-    sparseInstallFiltered(chunk: Uint8Array | number[], wanted_ids: Uint32Array | number[]): number;
+    sparseInstallFiltered(chunk: Uint8Array | number[], wanted_ids: Uint32Array | number[], offset_lo: number, offset_hi: number): number;
     /**
      * Install records from one contiguous read. `spans` is flat
      * `[id, offset, length]` triples into `chunk`.
@@ -2077,7 +2075,7 @@ export interface InitOutput {
     readonly ifcapi_sparseEndTile: (a: number) => void;
     readonly ifcapi_sparseExpand: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseInstall: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly ifcapi_sparseInstallFiltered: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly ifcapi_sparseInstallFiltered: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly ifcapi_sparseInvalidateDerived: (a: number) => void;
     readonly ifcapi_sparseMarkAbsent: (a: number, b: number, c: number) => void;
     readonly ifcapi_sparsePrepass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;

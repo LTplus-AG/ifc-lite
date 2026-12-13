@@ -75,7 +75,10 @@ describe('attribution and layer descriptors', () => {
       expect(l.attribution.text.length).toBeGreaterThan(0);
       for (const s of l.services) {
         if (s.type === 'WMTS') expect(s.urlTemplate).toContain(`/1.0.0/${l.id}/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}`);
-        else expect([s.layers, s.crs.includes('EPSG:2056')]).toEqual([l.id, true]);
+        else {
+          expect(s.layers).toBe(l.id);
+          expect(s.crs).toContain('EPSG:2056');
+        }
       }
     }
     expect(MAP_LAYERS.filter((l) => l.kind === 'hazard').map((l) => l.id)).toEqual([

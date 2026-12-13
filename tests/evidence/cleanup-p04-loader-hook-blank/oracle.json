@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "blankStrings must blank string contents, or a test fixture that embeds a hook's source as a string is scanned as a real loader hook.",
+  "key": "scripts/lib/loader-hook-blank.mjs",
+  "mutation": "tests/evidence/cleanup-p04-loader-hook-blank/string-contents.oracle.patch",
+  "test": "scripts/check-loader-hook-specifier-match.test.mjs"
+}

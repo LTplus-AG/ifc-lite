@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { serializeStepValue } from '@ifc-lite/export';
+import { serializeStepValue } from '@ifc-lite/export/step-records';
 import { stepString } from '@ifc-lite/data';
 import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';

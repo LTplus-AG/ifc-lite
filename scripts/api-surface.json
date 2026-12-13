@@ -6328,6 +6328,11 @@
     "MergeModelInput: interface",
     "MergedExporter: class"
   ],
+  "@ifc-lite/export/step-records": [
+    "effectiveCreatedRecord: function",
+    "effectiveSourceRecord: function",
+    "serializeStepValue: function"
+  ],
   "@ifc-lite/extensions": [
     "ACTION_INTENTS: const",
     "AUTHORITY_HEADER_KEY: const",

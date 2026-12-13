@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { effectiveCreatedRecord, effectiveSourceRecord } from '@ifc-lite/export';
+import { effectiveCreatedRecord, effectiveSourceRecord } from '@ifc-lite/export/step-records';
 import { iterateEffectiveEntityIds, type StoreEditor } from '@ifc-lite/mutations';
 import { EntityExtractor, namedMetadataValue, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 

@@ -190,8 +190,9 @@ pub struct ClassificationAssociation {
 }
 
 /// A material (or one material layer) associated with an element, flattened
-/// from `IfcRelAssociatesMaterial`.
+/// from `IfcRelAssociatesMaterial`. Non-exhaustive so a later field is additive.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct MaterialAssociation {
     /// Element the material is assigned to.
     pub element_id: u32,

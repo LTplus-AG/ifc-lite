@@ -195,15 +195,32 @@ function removedIdentity(
 
 /** Carry prior rename-removal metadata onto a SET row so removed native ids stay hidden. */
 export function preservedRenameRemoval(
-  prior: Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined,
+  prior: Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds' | 'deleteAll'> | undefined,
   /** The row's new origin; when it renames back into `target.psetName`, its source id is no longer removed. */
   renamedFrom?: PropertyMutation['renamedFrom'],
   /** The row's own pset and property name; a rename back onto itself clears the removal. */
   target?: { readonly psetName: string; readonly propName: string },
+  /** Unmasked base sets; when `prior.deleteAll` is set, carry other same-named base member ids onto the SET. */
+  baseSets?: readonly PropertySet[],
 ): Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined {
   const sameSet = renamedFrom !== undefined && renamedFrom.psetName === target?.psetName;
   const restoredId = sameSet ? renamedFrom.sourceId : undefined;
-  const existing = removedMemberIds(prior);
+  let existing = removedMemberIds(prior);
+  if (prior?.deleteAll && baseSets && target) {
+    const ids = new Set(existing ?? []);
+    for (const set of baseSets) {
+      if (set.predefined || set.name !== target.psetName) continue;
+      for (const prop of set.properties) {
+        if (prop.name !== target.propName) continue;
+        const id = (prop as Property & { expressId?: number }).expressId;
+        if (id === undefined) {
+          throw new Error(`Cannot write "${target.psetName}.${target.propName}": a previously deleted base property has no expressId to keep it hidden`);
+        }
+        ids.add(id);
+      }
+    }
+    if (ids.size) existing = [...ids];
+  }
   const remaining = restoredId !== undefined && existing
     ? existing.filter(id => id !== restoredId)
     : existing;

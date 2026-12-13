@@ -782,3 +782,36 @@ it('exports a SET row under the hidden member instance when no survivor claims t
   );
   expect.soft(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'X', value: 35 }]);
 });
+
+it('keeps deleted siblings absent in STEP export after deleteAll and rename back (#13362 code review round 13 finding 3)', async () => {
+  const single = fixture
+    .replace("#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);\n", '')
+    .replace('(#4,#6)', '(#4)');
+  const { store, view, write } = await setup(
+    [
+      "#9=IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('from9'),$);",
+      "#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R1',$,(#9));",
+      "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+      "#12=IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('from12'),$);",
+      "#13=IFCPROPERTYSET('0fffffffffffffffffffff',$,'R2',$,(#12));",
+      "#14=IFCRELDEFINESBYPROPERTIES('0ggggggggggggggggggggg',$,$,$,(#1),#13);",
+    ].join('\n'),
+    single,
+  );
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(10, 'Name', 'A');
+  view.setAttribute(13, 'Name', 'A');
+  view.deleteProperty(1, 'A', 'Width');
+  view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+
+  const out = write();
+  expect.soft(out).not.toContain("'from9'");
+  expect.soft(out).not.toContain("'from12'");
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  const aSets = sets.filter(s => s.name === 'A');
+  expect(aSets).toHaveLength(1);
+  expect(aSets[0].properties).toMatchObject([{ name: 'Width', value: 35 }]);
+  expect(sets.find(s => s.name === 'Q')).toBeUndefined();
+});

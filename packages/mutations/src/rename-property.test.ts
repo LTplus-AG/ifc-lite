@@ -1941,3 +1941,112 @@ it('refuses renameProperty on an id-less sibling visible only past a removed sib
   expect(control.getPropertyValue(1, 'R', 'X')).toBe('fresh');
   expect(control.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
 });
+
+it('carries deleted sibling ids across deleteAll when renaming back or setting (#13362 code review round 13 finding 3)', () => {
+  // 1. Rename back after deleteAll keeps deleted concrete siblings (#11, #12) hidden.
+  let exposeOthers = false;
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'inst1',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+    ...(exposeOthers
+      ? [
+          {
+            name: 'P',
+            globalId: 'inst2',
+            properties: [{ expressId: 11, name: 'X', value: 'from11', type: PropertyValueType.String }],
+          },
+          {
+            name: 'P',
+            globalId: 'inst3',
+            properties: [{ expressId: 12, name: 'X', value: 'from12', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeOthers = true;
+  view.deleteProperty(1, 'P', 'X');
+  view.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+
+  const pSets = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets).toHaveLength(1);
+  expect(pSets).toMatchObject([{ globalId: 'inst1', properties: [{ name: 'X', value: 'from10' }] }]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('from10');
+  expect(view.getPropertyValue(1, 'Q', 'X')).toBeNull();
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'SET',
+    renameRemoval: 'vacated',
+    removedIds: [11, 12],
+  });
+
+  // Subsequent delete hides #10 too; undo restores only #10, then restores deleteAll.
+  view.deleteProperty(1, 'P', 'X');
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+
+  undo(view);
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toMatchObject([
+    { globalId: 'inst1', properties: [{ name: 'X', value: 'from10' }] },
+  ]);
+  undo(view);
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    deleteAll: true,
+    removedId: 10,
+  });
+  expect(view.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+
+  // 2. Plain setProperty after deleteAll keeps #10, #11, and #12 hidden while exposing one fresh X.
+  view.setProperty(1, 'P', 'X', 'fresh');
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'SET',
+    renameRemoval: 'vacated',
+    removedIds: [10, 11, 12],
+  });
+  const afterSet = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(afterSet).toHaveLength(1);
+  expect(afterSet.flatMap(s => s.properties)).toEqual([
+    { name: 'X', type: PropertyValueType.String, value: 'fresh', unit: undefined, dataType: undefined },
+  ]);
+  view.deleteProperty(1, 'P', 'X');
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+
+  // 3. Mixed concrete + id-less sibling hidden by deleteAll refuses rename back cleanly.
+  let exposeMixed = false;
+  const mixed = new MutablePropertyView(null, 'model');
+  mixed.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'inst1',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+    ...(exposeMixed
+      ? [
+          {
+            name: 'P',
+            globalId: 'inst2',
+            properties: [{ expressId: 11, name: 'X', value: 'from11', type: PropertyValueType.String }],
+          },
+          {
+            name: 'P',
+            globalId: 'inst3',
+            properties: [{ name: 'X', value: 'idless', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+  ]);
+  mixed.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeMixed = true;
+  mixed.deleteProperty(1, 'P', 'X');
+
+  expect(() => mixed.renameProperty([1], member('Q', 'X'), member('P', 'X'))).toThrow(/P.*X/);
+  expect(mixed.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(mixed.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+});

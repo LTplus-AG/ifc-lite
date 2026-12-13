@@ -6,7 +6,7 @@ import { effectiveReferencers } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
 import { positionalMetadataValue, type IfcDataStore } from '@ifc-lite/parser';
 import type { SurfaceStyleColor } from './_emit-helpers.js';
-import { emitMaterialAppearance, parseMaterialColor, type ReadEntity } from './material-appearance.js';
+import { emitMaterialAppearance, materialRefs, parseMaterialColor, type ReadEntity } from './material-appearance.js';
 import { resolveBodyContextId } from './resolve-anchor.js';
 import { schemaRegistry } from './schema-attributes.js';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
@@ -76,7 +76,7 @@ export function setMaterialColorInStore(
   const definitions = definitionsOf(store, view, read, materialId);
   if (definitions.length > 1) throw new Error(`${op}: IfcMaterial #${materialId} has multiple definition representations`);
   const id = definitions[0];
-  const existing = id === undefined ? undefined : { id, representations: refList(read(id)?.attributes[2]) };
+  const existing = id === undefined ? undefined : { id, representations: materialRefs(read(id)?.attributes[2]) };
   const contextId = resolveBodyContextId(store, view);
   if (contextId === null) throw new Error(`${op}: Color needs a geometric representation context, and the model has none`);
   // The reader has already unwrapped literal markers.

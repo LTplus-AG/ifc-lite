@@ -27,6 +27,13 @@ export function parseMaterialColor(color: SurfaceStyleColor | string, op: string
   return { red: channel(0), green: channel(2), blue: channel(4), alpha: digits.length === 8 ? channel(6) : undefined };
 }
 
+export function materialRefs(value: unknown): number[] {
+  if (value != null && !Array.isArray(value)) {
+    throw new Error('setMaterialColorInStore: expected a reference list. Use a positional array for material styles.');
+  }
+  return refList(value);
+}
+
 export type ReadEntity = (id: number) => StyleEntity | null;
 type Definition = { id: number; representations: number[] };
 const ref = (id: number) => `#${id}`;
@@ -81,14 +88,14 @@ function withoutSurfaceStyles(
   const liveContext = own !== null && read(own) ? own : null;
   const kept: string[] = [];
   let changed = liveContext === null;
-  for (const itemId of refList(items)) {
+  for (const itemId of materialRefs(items)) {
     const item = read(itemId);
     if (!item) { changed = true; continue; }
     if (item.type.toUpperCase() !== 'IFCSTYLEDITEM' || asRef(item.attributes[0]) !== null) {
       kept.push(ref(itemId));
       continue;
     }
-    const styles = refList(item.attributes[1]);
+    const styles = materialRefs(item.attributes[1]);
     const others = styles.map(style => retainNonSurfaceStyle(editor, read, style, remember)).filter(style => style !== null);
     if (styles.length === others.length && styles.every((style, i) => style === others[i])) {
       kept.push(ref(itemId));
@@ -115,7 +122,7 @@ function retainNonSurfaceStyle(
   if (!style) return null;
   if (style.type.toUpperCase() === 'IFCSURFACESTYLE') { remember(style); return null; }
   if (style.type.toUpperCase() !== 'IFCPRESENTATIONSTYLEASSIGNMENT') return id;
-  const members = refList(style.attributes[0]);
+  const members = materialRefs(style.attributes[0]);
   const others = members.filter(member => {
     const entry = read(member);
     if (!entry) return false;
@@ -141,7 +148,7 @@ function renderingSelect(read: ReadEntity, value: unknown): IfcAttributeValue {
 
 function surfaceAppearance(read: ReadEntity, style: StyleEntity): SurfaceAppearance | undefined {
   const side = label(style.attributes[1]) ?? '.BOTH.';
-  for (const id of refList(style.attributes[2])) {
+  for (const id of materialRefs(style.attributes[2])) {
     const shading = read(id);
     const type = shading?.type.toUpperCase();
     if (!shading || (type !== 'IFCSURFACESTYLESHADING' && type !== 'IFCSURFACESTYLERENDERING')) continue;

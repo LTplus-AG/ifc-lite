@@ -86,6 +86,15 @@ describe('setMaterialColorInStore', () => {
     expect(reopened.getEntity(surfaceStyleId)).toBeNull();
   });
 
+  it('#13360 round 2 finding R1 refuses a named Styles list exported as text', async () => {
+    const { editor, store, save } = await fixture('IFC4');
+    editor.setAttribute(25, 'Styles', '(#27,#28)');
+    const before = save();
+    expect((await open(before)).store.getEntity(25)?.attributes[1]).toBe('(#27,#28)');
+    expect(() => setMaterialColorInStore(editor, store, 20, '#abc')).toThrow(/reference list/);
+    expect(save()).toEqual(before);
+  });
+
   it('#13360 review 3 carries named Side and Transparency edits into the new style', async () => {
     const { editor, store, save } = await fixture('IFC4');
     editor.setAttribute(27, 'Side', 'NEGATIVE');

@@ -12,15 +12,31 @@ import type { Mutation } from './types.js';
 type MapField = { [K in keyof OverlaySnapshot]: OverlaySnapshot[K] extends Map<infer _Key, infer _Value> ? K : never }[keyof OverlaySnapshot];
 type SetField = { [K in keyof OverlaySnapshot]: OverlaySnapshot[K] extends Set<infer _Value> ? K : never }[keyof OverlaySnapshot];
 interface Entry { key: unknown; present: boolean; value?: unknown; nested?: ValueInverse; orderBefore?: number | null }
-type CollectionInverse = { kind: 'map'; entries: Entry[] }
-  | { kind: 'set'; entries: Array<{ key: unknown; present: boolean }> };
+type CollectionInverse = ({ kind: 'map'; entries: Entry[] }
+  | { kind: 'set'; entries: Array<{ key: unknown; present: boolean }> }) & { keyOrder?: unknown[] };
 type ValueInverse = CollectionInverse | { kind: 'object'; entries: Entry[] }
   | { kind: 'array'; entries: Entry[]; length: number };
+
+/** New keys disappear on undo. Only the suffix starting at the first
+ * missing or moved old key needs to be reappended after restoring values. */
+export function priorKeyOrder(old: Map<unknown, unknown> | Set<unknown>, next: Map<unknown, unknown> | Set<unknown>): unknown[] | undefined {
+  if (old instanceof NewEntityMap) return undefined; // uses successor anchors
+  const keys = old.keys();
+  let prior = keys.next();
+  for (const key of next.keys()) {
+    if (!old.has(key)) continue;
+    if (!Object.is(key, prior.value)) break;
+    prior = keys.next();
+  }
+  return prior.done ? undefined : [prior.value, ...keys];
+}
 
 function entryInverse(key: unknown, present: boolean, old: unknown, next: unknown, depth: number): Entry {
   if (depth > 64) throw new Error('Compound inverse nesting exceeds its supported depth');
   if ((old instanceof Map && next instanceof Map) || (old instanceof Set && next instanceof Set)) {
-    return { key, present, nested: collectionInverse(old, next, depth + 1) };
+    const nested = collectionInverse(old, next, depth + 1);
+    nested.keyOrder = priorKeyOrder(old, next);
+    return { key, present, nested };
   }
   const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object'
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -86,28 +102,44 @@ function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse
       else target.delete(entry.key);
     }
   } else throw new Error('Overlay collection changed before undo');
+  for (const key of inverse.keyOrder ?? []) {
+    if (!target.has(key)) continue;
+    if (target instanceof Map) {
+      const value: unknown = target.get(key);
+      target.delete(key);
+      target.set(key, value);
+    } else {
+      target.delete(key);
+      target.add(key);
+    }
+  }
 }
 export interface CompoundInverse {
-  maps: Array<{ field: MapField; entries: Entry[] }>;
-  sets: Array<{ field: SetField; entries: Array<{ key: unknown; present: boolean }> }>;
+  maps: Array<{ field: MapField; entries: Entry[]; keyOrder?: unknown[] }>;
+  sets: Array<{ field: SetField; keyOrder?: unknown[]; entries: Array<{ key: unknown; present: boolean }> }>;
   historyLength: number;
   history: Array<{ index: number; mutation: Mutation; beforeId?: string | null; update?: true }>;
 }
 
-export function captureCompoundInverse(before: OverlaySnapshot, after: OverlaySnapshot): CompoundInverse {
+export function captureCompoundInverse(
+  before: OverlaySnapshot, after: OverlaySnapshot,
+  sparseOrders?: ReadonlyMap<keyof OverlaySnapshot, unknown[] | undefined>,
+): CompoundInverse {
   const inverse: CompoundInverse = { maps: [], sets: [], historyLength: before.mutationHistory.length, history: [] };
   for (const field of Object.keys(before) as Array<keyof OverlaySnapshot>) {
     const old = before[field], next = after[field];
+    if (!(old instanceof Map || old instanceof Set) || !(next instanceof Map || next instanceof Set)) continue;
+    const keyOrder = sparseOrders?.has(field) ? sparseOrders.get(field) : priorKeyOrder(old, next);
     if (old instanceof Map && next instanceof Map) {
       const inverseMap = collectionInverse(old as Map<unknown, unknown>, next as Map<unknown, unknown>);
       if (inverseMap.kind !== 'map') throw new Error('Expected an overlay map');
       const entries = inverseMap.entries;
-      if (entries.length) inverse.maps.push({ field: field as MapField, entries });
+      if (entries.length || keyOrder) inverse.maps.push({ field: field as MapField, entries, keyOrder });
     } else if (old instanceof Set && next instanceof Set) {
       const a = old as Set<unknown>, b = next as Set<unknown>;
       const entries = [...new Set([...a, ...b])].filter(key => a.has(key) !== b.has(key))
         .map(key => ({ key, present: a.has(key) }));
-      if (entries.length) inverse.sets.push({ field: field as SetField, entries });
+      if (entries.length || keyOrder) inverse.sets.push({ field: field as SetField, entries, keyOrder });
     }
   }
   const remaining = new Map(after.mutationHistory.map(m => [m.id, m]));
@@ -118,18 +150,14 @@ export function captureCompoundInverse(before: OverlaySnapshot, after: OverlaySn
 }
 
 export function restoreCompoundInverse(state: OverlaySnapshot, inverse: CompoundInverse, writtenCount: number): void {
-  for (const { field, entries } of inverse.maps) {
+  for (const { field, entries, keyOrder } of inverse.maps) {
     const map = state[field] as Map<unknown, unknown>;
-    restoreCollection(map, { kind: 'map', entries });
+    restoreCollection(map, { kind: 'map', entries, keyOrder });
     if (map instanceof NewEntityMap) map.restoreBefore(new Map(entries
       .filter(entry => entry.orderBefore !== undefined).map(entry => [entry.key as number, entry.orderBefore ?? null] as const)));
   }
-  for (const { field, entries } of inverse.sets) {
-    const set = state[field] as Set<unknown>;
-    for (const entry of entries) {
-      if (entry.present) set.add(entry.key);
-      else set.delete(entry.key);
-    }
+  for (const { field, entries, keyOrder } of inverse.sets) {
+    restoreCollection(state[field], { kind: 'set', entries, keyOrder });
   }
   state.mutationHistory = state.mutationHistory.slice(0, -writtenCount);
   // Indexed removals record their live successor at removal time. Reverse

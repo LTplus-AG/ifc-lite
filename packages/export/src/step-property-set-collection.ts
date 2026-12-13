@@ -18,15 +18,17 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
 import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, getElementQuantityName } from './step-property-set-readers.js';
-import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceSetMap } from './step-pset-copy-on-write.js';
+import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js';
+import { collectRenameSources } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
 export interface PropertyMutationGroups {
+  readonly renamedOwners: ReadonlySet<number>;
   readonly entityPropMutations: Map<number, Set<string>>;
   readonly entityQuantMutations: Map<number, Set<string>>;
   readonly relDefinesByEntity: Map<number, Array<{ relId: number; psetId: number }>>;
@@ -180,43 +182,43 @@ export function collectPropertyAndQuantitySetMutations(
     const overlayBase = pass.isOverlayCreated(entityId)
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
     const sourceBase = overlayBase?.properties.length ? overlayBase.properties : undefined;
-    // Each regenerated row and what it reuses come from one live source member, by id (#12585).
     const { base, live, unwritable } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase, complexBudget);
-    // Get the FULL mutated property sets for this entity (merged base + mutations)
     const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
     // A predefined set (`IfcDoorLiningProperties`, …) is never regenerated as an ordinary `IfcPropertySet`, even beside an ordinary namesake.
     const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name) && !pset.predefined);
     // The copy references the source member of every property the session left alone, so it keeps its IFC class (#5794).
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
-    // Keyed by set NAME, which is what the regenerated sets carry; a name two
-    // distinct source sets share on this element cannot say whose member a
-    // property is, so it reuses nothing and is regenerated as before.
-    const sourceMembers = new Map<string, Map<string, Array<number | null>>>();
+    const renames = groups.renamedOwners.has(entityId) ? collectRenameSources(mutationView, entityId, relevantPsets, live) : undefined;
+    const sourceMembers = renames?.reused ?? new Map<string, Map<string, Array<SourceMember | null>>>();
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
     const sourceUnits = new Map<string, Map<string, Array<number | null>>>();
-    // The same rule names the set the copy replaces, whose GlobalId it may keep (#12616); null once two do.
     const replaces: SourceSetMap = new Map();
-    // The Description the regenerated set keeps from its source, under the same one-set-per-name rule.
     const sourceText = new Map<string, SourceSetText>();
-    for (const [psetName, psetId, relId] of sourceSetOffers) {
+    for (const [sourceName, psetId, relId] of sourceSetOffers) {
+      const psetName = renames?.renamedSets.get(sourceName) ?? sourceName;
       if (!regeneratedPsetNames.has(psetName)) continue;
       const noted = noteSourceSet(replaces, psetName, psetId, relId);
       if (noted === 'first') {
-        const members = live.get(psetName) ?? [];
-        sourceMembers.set(psetName, unmodifiedSourceMembers(mutationView, entityId, psetName, members));
-        sourceEnums.set(psetName, editedSourceEnumerations(ctx, mutationView, entityId, psetName, members));
-        sourceUnits.set(psetName, editedSourceMemberUnits(mutationView, entityId, psetName, members));
+        const members = live.get(sourceName) ?? [];
+        const untouched = unmodifiedSourceMembers(mutationView, entityId, psetName, members);
+        for (const [name, rows] of sourceMembers.get(psetName) ?? []) untouched.set(name, rows);
+        sourceMembers.set(psetName, untouched);
         const text = sourceSetText(ctx, psetId, false, !pass.willBeEmitted(entityId));
         if (text) sourceText.set(psetName, text);
       } else if (noted === 'conflict') {
         sourceMembers.set(psetName, new Map());
-        sourceEnums.set(psetName, new Map());
-        sourceUnits.set(psetName, new Map());
         // Two sets of one name that say the same thing agree on it; only a disagreement leaves the copy without either.
         if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false, !pass.willBeEmitted(entityId)))) sourceText.delete(psetName);
       }
     }
-    refuseUnwritableMembers(mutationView, entityId, regeneratedPsetNames, unwritable, sourceMembers, pass.willBeEmitted(entityId), options.deltaOnly === true);
+    for (const set of relevantPsets) {
+      const members = renames?.metadata.get(set.name) ?? live.get(set.renamedFrom ?? set.name);
+      if (!members || replaces.get(set.name) === null) continue;
+      sourceEnums.set(set.name, editedSourceEnumerations(ctx, mutationView, entityId, set.name, members));
+      sourceUnits.set(set.name, editedSourceMemberUnits(mutationView, entityId, set.name, members));
+    }
+    refuseUnwritableMembers(mutationView, entityId, regeneratedPsetNames, unwritable, sourceMembers,
+      pass.willBeEmitted(entityId), options.deltaOnly === true, renames?.renamedSets);
     if (relevantPsets.length > 0) {
       pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText });
     }

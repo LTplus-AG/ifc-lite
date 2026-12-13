@@ -22,7 +22,7 @@ import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPse
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { attributeEdit } from './step-pset-copy-on-write.js';
+import { attributeEdit, type SourceMembers } from './step-pset-copy-on-write.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
 const PROPERTY_NAME_SLOT = 0;
@@ -96,15 +96,17 @@ export function refuseUnwritableMembers(
   entityId: number,
   regeneratedPsetNames: ReadonlySet<string>,
   unwritable: ReadonlyMap<string, readonly UnwritableMember[]>,
-  sourceMembers: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>,
+  sourceMembers: SourceMembers,
   hostWillBeEmitted: boolean,
   deltaOnly: boolean,
+  renamedSets?: ReadonlyMap<string, string>,
 ): void {
   if (!hostWillBeEmitted || unwritable.size === 0) return;
-  for (const [setName, entries] of unwritable) {
+  for (const [sourceName, entries] of unwritable) {
+    const setName = renamedSets?.get(sourceName) ?? sourceName;
     if (!regeneratedPsetNames.has(setName)) continue;
     const reused = deltaOnly ? new Set(
-      [...(sourceMembers.get(setName)?.values() ?? [])].flat().filter((id): id is number => id !== null),
+      [...(sourceMembers.get(setName)?.values() ?? [])].flat().flatMap(member => member ? [member.id] : []),
     ) : null;
     for (const { id, name, error } of entries) {
       const mutation = name !== '' ? view.getPropertyMutation?.(entityId, setName, name) : undefined;

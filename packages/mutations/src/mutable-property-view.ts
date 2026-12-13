@@ -6,13 +6,15 @@
 
 import { registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
+import { recordCompoundMutation } from './compound-recording.js';
+import { renamePropertyOverlay, resolvePropertyPath } from './rename-property.js';
 import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
 import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type Property, type QuantitySet } from '@ifc-lite/data';
 import { normalizeExtractedSets, predefinedSetRefusal } from './base-property-sets.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
-import type { IfcAttributeValue, PropertyValue, PropertyMutation, EntityTypeMutation, Mutation, NewEntity, EffectiveChange } from './types.js';
+import type { IfcAttributeValue, PropertyValue, PropertyMutation, PropertyPath, EntityTypeMutation, Mutation, NewEntity, EffectiveChange } from './types.js';
 import { propertyKey, quantityKey, attributeKey, generateMutationId } from './types.js';
 import { changesForEntity } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
@@ -20,7 +22,7 @@ import { applyMutationsBatch } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
-  readPropertyValue, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext,
+  readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
 import {
   createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp,
@@ -160,8 +162,29 @@ export class MutablePropertyView extends MutableOverlayState {
     return [];
   }
 
-  getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[]): PropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider); }
+  getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[]): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider); }
   getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return readPropertyValue(this.overlayContext(), entityId, psetName, propName); }
+  /** Check an effective rename source, including empty sets and null-valued members. */
+  propertyPathStatus(entityId: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property' {
+    return resolvePropertyPath(this.overlayContext(), entityId, path).status;
+  }
+  /** Rename sets or rename/move members on all selected owners as one undo operation. */
+  renameProperty(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): void {
+    for (const path of [from, to]) {
+      if (!path.psetName.trim() || (path.propName !== undefined && !path.propName.trim())) {
+        throw new Error('Property set and property names must not be blank');
+      }
+    }
+    const ids = new Set(entityIds);
+    if (!ids.size) throw new Error('Select at least one property owner');
+    recordCompoundMutation(this, draft => {
+      const ctx = draft.overlayContext();
+      for (const id of ids) {
+        if (draft.isDeleted(id)) throw new Error(`Property owner #${id} is deleted`);
+        renamePropertyOverlay(ctx, id, from, to);
+      }
+    });
+  }
   setProperty(
     entityId: number, psetName: string, propName: string, value: PropertyValue,
     valueType: PropertyValueType = PropertyValueType.String, unit?: string, skipHistory: boolean = false, dataType?: string,

@@ -44,6 +44,24 @@ const value = view.getPropertyValue(entityId, 'Pset_WallCommon', 'FireRating');
 // Returns 'REI 120'
 ```
 
+### Renaming sets and moving properties
+
+`MutablePropertyView.renameProperty(entityIds, from, to)` takes two `PropertyPath` objects. Omit `propName` from both to rename a set. Include it on both to rename a property or move it to a different set. Each call is one operation for `undoRecordedMutationOperations`, even across multiple owners.
+
+```typescript
+import { MutablePropertyView } from '@ifc-lite/mutations';
+
+const view = new MutablePropertyView(propertyTable, 'my-model');
+view.renameProperty([42, 43], { psetName: 'Specs' }, { psetName: 'Safety' });
+view.renameProperty([42, 43],
+  { psetName: 'Safety', propName: 'Rating' },
+  { psetName: 'Compliance', propName: 'FireRating' });
+```
+
+Use `view.propertyPathStatus(entityId, from)` to filter owners before a rename. It returns `present`, `missing-property-set`, or `missing-property` and throws if the path is ambiguous. Empty sets and properties with null values count as present.
+
+The operation reads effective values, including earlier edits. It creates a missing destination set and removes an emptied source. A missing or ambiguous source or an occupied destination aborts the whole selection. STEP export separates selected owners from others sharing the set. For type properties, supply the type object's express ID and an extractor that reads its directly owned sets.
+
 ### Changing a property's declared IFC type
 
 The fifth argument is the property's `PropertyValueType`. Most of its members

@@ -16,12 +16,15 @@ export function sameOverlayValue(left: unknown, right: unknown): boolean {
     matches.add(b);
     if (a instanceof Map && b instanceof Map) {
       if (a.size !== b.size) return false;
+      const keys = b.keys();
       for (const [key, value] of a) {
-        if (!b.has(key)) return false;
+        if (!Object.is(key, keys.next().value)) return false;
         pending.push([value, b.get(key)]);
       }
     } else if (a instanceof Set && b instanceof Set) {
-      if (a.size !== b.size || [...a].some(value => !b.has(value))) return false;
+      if (a.size !== b.size) return false;
+      const keys = b.keys();
+      for (const key of a) if (!Object.is(key, keys.next().value)) return false;
     } else {
       if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
       if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return false;

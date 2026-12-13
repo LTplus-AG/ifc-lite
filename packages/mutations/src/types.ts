@@ -7,7 +7,7 @@
  */
 
 import type { MutationType } from './mutation-type.js';
-import type { PropertyValueType, PropertySet, QuantitySet, IfcAttributeValue as CanonicalIfcAttributeValue } from '@ifc-lite/data';
+import type { Property, PropertyValueType, PropertySet, QuantitySet, IfcAttributeValue as CanonicalIfcAttributeValue } from '@ifc-lite/data';
 
 /** Canonical STEP values live in data, avoiding the parser -> mutations cycle.
  * Sharing the alias also keeps write-only literal/REAL/SELECT markers in sync. */
@@ -15,6 +15,9 @@ export type IfcAttributeValue = CanonicalIfcAttributeValue;
 
 /** Property value types supported by mutations */
 export type PropertyValue = string | number | boolean | null | PropertyValue[];
+
+/** Omit propName to address a whole IfcPropertySet. */
+export interface PropertyPath { psetName: string; propName?: string }
 
 export type { MutationType } from './mutation-type.js';
 
@@ -37,6 +40,8 @@ export interface Mutation {
   sessionKind?: string;
 
   // Property/Quantity specific fields
+  /** Hint for exporters to consult the live overlay for renamed sets and members. */
+  propertyRename?: boolean;
   /** Property set or quantity set name */
   psetName?: string;
   /** Property or quantity name */
@@ -133,6 +138,8 @@ export interface ChangeSet {
  * Property mutation for overlay tracking
  */
 export interface PropertyMutation {
+  /** Original path and effective row. Edited values reuse source metadata, never the old value. */
+  renamedFrom?: { psetName: string; property: Property; edited?: boolean; unitChanged?: boolean };
   /** Operation type */
   operation: 'SET' | 'DELETE';
   /** New value (for SET operations) */

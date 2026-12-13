@@ -8,13 +8,13 @@ import { forkHistory, finishHistory, materializeHistory } from './indexed-mutati
 import { NewEntityMap } from './new-entity-map.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { captureCompoundInverse, type CompoundInverse } from './compound-inverse.js';
+import { captureCompoundInverse, priorKeyOrder, type CompoundInverse } from './compound-inverse.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import type { NewEntity } from './types.js';
 import { restoreEntityOrder } from './restore-entity-order.js';
 import { cloneOverlay } from './clone-overlay.js';
 
-type Change = { before: unknown; after: unknown; apply(): void };
+type Change = { before: unknown; after: unknown; removed: boolean; apply(): void };
 const materializers = new WeakMap<object, () => object>();
 
 function materializeCollection(value: unknown): unknown {
@@ -167,7 +167,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
       if (has(key)) after.set(key, structuredClone(next!));
     }
     const order = ordering ? [...keys()] as number[] : undefined;
-    return { before, after, apply() {
+    return { before, after, removed: removed.size > 0, apply() {
       for (const key of removed) base.delete(key);
       for (const [key, next] of after) base.set(key, structuredClone(next));
       if (base instanceof NewEntityMap && order) base.restoreOrder(order);
@@ -182,7 +182,7 @@ function sparseSet<T>(base: Set<T>): { value: Set<T>; changes(): Change } {
   const value = new Proxy(new Set<T>(), { get(target, name) {
     if (name === 'size') return base.size - removed.size + added.size;
     if (name === 'has') return has;
-    if (name === 'add') return (key: T) => { if (!has(key)) { if (base.has(key)) removed.delete(key); else added.add(key); } return value; };
+    if (name === 'add') return (key: T) => { if (!has(key)) added.add(key); return value; };
     if (name === 'delete') return (key: T) => { const had = has(key); if (base.has(key)) removed.add(key); added.delete(key); return had; };
     if (name === 'clear') return () => { for (const key of base) removed.add(key); added.clear(); };
     if (name === Symbol.iterator || name === 'keys' || name === 'values') return values;
@@ -191,7 +191,7 @@ function sparseSet<T>(base: Set<T>): { value: Set<T>; changes(): Change } {
     return Reflect.get(target, name, target);
   } });
   materializers.set(value, () => new Set(values()));
-  return { value, changes: () => ({ before: new Set(removed), after: new Set(added), apply() {
+  return { value, changes: () => ({ before: new Set(removed), after: new Set(added), removed: removed.size > 0, apply() {
     for (const key of removed) base.delete(key);
     for (const key of added) base.add(key);
   } }) };
@@ -228,7 +228,16 @@ export function sparseOverlay(original: OverlaySnapshot) {
       Object.assign(beforeSmall, { [change.key]: original[change.key] });
       Object.assign(afterSmall, { [change.key]: after[change.key] });
     }
-    const inverse: CompoundInverse | undefined = record ? captureCompoundInverse(beforeSmall, afterSmall) : undefined;
+    // Sparse maps list touched rows in access order. Only a deletion can
+    // disturb existing key order, and only the complete maps know that order.
+    const orders = new Map<keyof OverlaySnapshot, unknown[] | undefined>();
+    if (record) for (const change of changes) {
+      const base = original[change.key], next = after[change.key];
+      if (next !== state[change.key]) continue;
+      orders.set(change.key, change.removed && (base instanceof Map || base instanceof Set)
+        && (next instanceof Map || next instanceof Set) ? priorKeyOrder(base, next) : undefined);
+    }
+    const inverse: CompoundInverse | undefined = record ? captureCompoundInverse(beforeSmall, afterSmall, orders) : undefined;
     if (inverse) for (const { field, entries } of inverse.maps) {
       const base = original[field];
       const next = after[field];

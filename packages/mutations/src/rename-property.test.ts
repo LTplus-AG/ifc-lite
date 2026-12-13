@@ -1,0 +1,190 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it, vi } from 'vitest';
+import { PropertyValueType } from '@ifc-lite/data';
+import { cooperativeOverlay } from './cooperative-overlay-access.js';
+import { MutablePropertyView, undoRecordedMutationOperations } from './index.js';
+
+const set = (psetName: string) => ({ psetName });
+const member = (psetName: string, propName: string) => ({ psetName, propName });
+
+function fixture() {
+  const view = new MutablePropertyView(null, 'model');
+  const shared = {
+    name: 'Common', globalId: 'shared', properties: [
+      { name: 'Width', type: PropertyValueType.Real, value: 35, unit: 'mm', unitSiScale: 0.001, dataType: 'IFCLENGTHMEASURE' },
+      { name: 'Unset', type: PropertyValueType.String, value: null },
+    ],
+  };
+  view.setOnDemandExtractor(id => [shared, ...(id === 2 ? [{
+    name: 'Other', properties: [{ name: 'Width', type: PropertyValueType.Real, value: 0 }],
+  }] : [])]);
+  return view;
+}
+
+function snapshot(view: MutablePropertyView) {
+  return structuredClone({
+    rows: [1, 2].map(id => view.getForEntity(id)),
+    changes: view.getEffectiveChanges(), history: view.getMutations(),
+  });
+}
+
+function undo(view: MutablePropertyView) {
+  undoRecordedMutationOperations(view, 1, () => { throw new Error('Expected a single compound operation'); });
+}
+
+describe('property paths on the effective overlay', () => {
+  it('renames across selected owners in one step and restores previous edits and history', () => {
+    const view = fixture();
+    view.setProperty(1, 'Common', 'Added', 'earlier');
+    view.setProperty(2, 'Common', 'Width', 20, PropertyValueType.Real);
+    const before = snapshot(view);
+    view.renameProperty([1, 2, 1], set('Common'), set('Dimensions'));
+    expect(view.getPropertyValue(1, 'Common', 'Added')).toBeNull();
+    expect(view.getPropertyValue(1, 'Dimensions', 'Added')).toBe('earlier');
+    expect(view.getPropertyValue(2, 'Dimensions', 'Width')).toBe(20);
+    expect(view.getForEntity(2).map(s => s.name)).toEqual(['Other', 'Dimensions']);
+    undo(view);
+    expect(snapshot(view)).toEqual(before);
+  });
+
+  it('moves a typed property to a missing set, then renames and undoes each step', () => {
+    const view = fixture();
+    const before = snapshot(view);
+    view.renameProperty([1], member('Common', 'Width'), member('Other', 'Width'));
+    const moved = snapshot(view);
+    expect(moved.rows[0][1].properties).toEqual([before.rows[0][0].properties[0]]);
+    expect(moved.rows[1]).toEqual(before.rows[1]);
+    view.renameProperty([1], member('Other', 'Width'), member('Other', 'Size'));
+    expect(view.getPropertyValue(1, 'Other', 'Width')).toBeNull();
+    expect(view.getForEntity(1)[1].properties[0]).toMatchObject({ name: 'Size', unitSiScale: 0.001, value: 35 });
+    undo(view);
+    expect(snapshot(view)).toEqual(moved);
+    undo(view);
+    expect(snapshot(view)).toEqual(before);
+  });
+
+  it('undo restores the order of in-session sets and members alongside untouched siblings', () => {
+    const view = fixture();
+    for (const name of ['First', 'Second']) {
+      view.setProperty(1, name, 'Code', name);
+      view.setProperty(1, 'Common', name, name);
+    }
+    const before = snapshot(view);
+    view.renameProperty([1], set('First'), set('New'));
+    undo(view);
+    expect(snapshot(view)).toEqual(before);
+    view.renameProperty([1], member('Common', 'First'), member('Common', 'New'));
+    undo(view);
+    expect(snapshot(view)).toEqual(before);
+  });
+
+  it('retains only the reordered suffix after 1,000 unrelated edits (#6232)', () => {
+    const view = fixture();
+    for (let id = 10; id < 1010; id++) view.setProperty(id, 'Common', 'Width', id, PropertyValueType.Real);
+    view.setProperty(1, 'Common', 'Unset', 'specified');
+    view.setProperty(1, 'Common', 'Width', 40, PropertyValueType.Real);
+    // Observe the inverse recorded by the actual rename transaction.
+    const transaction = vi.spyOn(cooperativeOverlay(view), 'transact');
+    try {
+      view.renameProperty([1], set('Common'), set('Other'));
+      const result = transaction.mock.results[0];
+      if (result.type !== 'return' || !result.value.inverse) throw new Error('Missing rename inverse');
+      const { maps, sets } = result.value.inverse;
+      expect([...maps, ...sets].flatMap(change => change.keyOrder ?? []).length).toBeLessThan(10);
+      expect(maps.find(change => change.field === 'propertyMutations')?.keyOrder)
+        .toEqual(['1:Common:Unset', '1:Common:Width']);
+    } finally { transaction.mockRestore(); }
+  });
+
+  it('restores the order of prior edits deleted and re-added in base order', () => {
+    const view = fixture();
+    view.setProperty(1, 'Common', 'Unset', 'specified');
+    view.setProperty(1, 'Common', 'Width', 40, PropertyValueType.Real);
+    const order = () => {
+      const state = cooperativeOverlay(view).capture();
+      return [[...state.propertyMutations.keys()], [...state.propertyKeysByEntity.get(1) ?? []]];
+    };
+    const before = order();
+    expect(before[0]).toEqual(['1:Common:Unset', '1:Common:Width']);
+    view.renameProperty([1], set('Common'), set('Other'));
+    undo(view);
+    expect(order()).toEqual(before);
+  });
+
+  it('checks rename sources against effective paths, including null values and masked sets', () => {
+    const view = fixture();
+    const path = member('Common', 'Unset');
+    expect(view.propertyPathStatus(1, path)).toBe('present');
+    view.renameProperty([1], path, member('Common', 'Renamed'));
+    expect(view.propertyPathStatus(1, path)).toBe('missing-property');
+    view.renameProperty([1], set('Common'), set('Other'));
+    expect(view.propertyPathStatus(1, path)).toBe('missing-property-set');
+    expect(view.propertyPathStatus(1, member('Other', 'Renamed'))).toBe('present');
+  });
+
+  it.each(['empty', 'emptied'])('renames an %s base set and lets it receive properties', kind => {
+    const view = fixture();
+    if (kind === 'empty') view.setOnDemandExtractor(() => [{ name: 'Common', properties: [] }]);
+    else {
+      view.deleteProperty(1, 'Common', 'Width');
+      view.deleteProperty(1, 'Common', 'Unset');
+    }
+    expect(view.propertyPathStatus(1, set('Common'))).toBe('present');
+    expect(view.propertyPathStatus(1, member('Common', 'Width'))).toBe('missing-property');
+    const before = snapshot(view);
+    view.renameProperty([1], set('Common'), set('Other'));
+    expect(view.getForEntity(1)).toMatchObject([{ name: 'Other', properties: [] }]);
+    undo(view);
+    expect(snapshot(view)).toEqual(before);
+  });
+
+  it('keeps explicit unit scale and offset on edited members moved into a new set', () => {
+    const view = fixture();
+    view.setOnDemandExtractor(() => [{ name: 'Common', properties: [
+      { name: 'Temp', type: PropertyValueType.Real, value: 32, unit: '°F', unitSiScale: 5 / 9, unitSiOffset: 255.372 },
+    ] }]);
+    view.setProperty(1, 'Common', 'Temp', 50, PropertyValueType.Real);
+    view.renameProperty([1], member('Common', 'Temp'), member('Other', 'Air'));
+    expect(view.getForEntity(1)[0].properties[0]).toMatchObject({ value: 50, unitSiScale: 5 / 9, unitSiOffset: 255.372 });
+  });
+
+  it('moves an unset member into an existing set without losing its siblings', () => {
+    const view = fixture();
+    view.renameProperty([2], member('Common', 'Unset'), member('Other', 'Unset'));
+    expect(view.getForEntity(2).map(s => s.properties.map(p => p.name))).toEqual([['Width'], ['Width', 'Unset']]);
+  });
+
+  it('rejects conflicts, including null values, without partially editing earlier owners', () => {
+    const view = fixture();
+    const before = snapshot(view);
+    for (const [from, to] of [
+      [set('Common'), set('Other')],
+      [member('Common', 'Width'), member('Other', 'Width')],
+      [member('Common', 'Width'), member('Common', 'Unset')],
+    ]) {
+      expect(() => view.renameProperty([1, 2], from, to)).toThrow(/already exists/);
+      expect(snapshot(view)).toEqual(before);
+    }
+  });
+
+  it('rejects mixed set and member paths before looking up the source', () => {
+    const view = fixture();
+    const path = member('Absent', 'Width');
+    expect(() => view.renameProperty([1], path, set('Other'))).toThrow(/both sides/);
+    expect(() => view.renameProperty([1], set('Absent'), path)).toThrow(/both sides/);
+  });
+
+  it('rejects missing, ambiguous and predefined sources', () => {
+    const view = fixture();
+    expect(() => view.renameProperty([1], member('Common', 'Absent'), member('Common', 'X'))).toThrow(/not found/);
+    const [shared] = view.getForEntity(1);
+    view.setOnDemandExtractor(() => [shared, shared]);
+    expect(() => view.renameProperty([1], set('Common'), set('Other'))).toThrow(/ambiguous/i);
+    view.setOnDemandExtractor(() => [{ ...shared, predefined: true }]);
+    expect(() => view.renameProperty([1], set('Common'), set('Other'))).toThrow(/predefined/);
+    expect(view.getMutationCount()).toBe(0);
+  });
+});

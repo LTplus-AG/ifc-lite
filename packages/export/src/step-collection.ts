@@ -123,6 +123,7 @@ export function collectModifications(
     }
 
     // Group mutations by entity, separating property vs quantity mutations
+    const renamedOwners = new Set<number>();
     const entityPropMutations = new Map<number, Set<string>>();
     const entityQuantMutations = new Map<number, Set<string>>();
     for (const mutation of mutations) {
@@ -133,6 +134,7 @@ export function collectModifications(
       if (mutation.type === 'UPDATE_ATTRIBUTE') continue;
 
       if (!mutation.psetName) continue;
+      if (mutation.propertyRename) renamedOwners.add(mutation.entityId);
 
       const isQuantity = mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY'
         || mutation.type === 'DELETE_QUANTITY' || mutation.type === 'DELETE_QUANTITY_SET';
@@ -166,7 +168,7 @@ export function collectModifications(
     collectPropertyAndQuantitySetMutations(
       pass,
       options,
-      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relatedByRel },
+      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relatedByRel, renamedOwners },
       ctx.propertySetContext(),
     );
 

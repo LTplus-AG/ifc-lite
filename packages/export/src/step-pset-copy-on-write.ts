@@ -184,8 +184,12 @@ export class SharedSetDetachments {
   }
 }
 
+/** Reuse by destination name. A different source name requires a renamed copy. */
+export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
+export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
+
 /**
- * Source member ids by property name, for every live member whose property
+ * Source members by property name, for every live member whose property
  * the session left unedited, in set order, preserving row alignment (`null`
  * at non-reusable positions) so created/source name collisions keep exact rows.
  */
@@ -194,17 +198,17 @@ export function unmodifiedSourceMembers(
   entityId: number,
   setName: string,
   members: readonly LiveMember[],
-): Map<string, Array<number | null>> {
-  const found = new Map<string, Array<number | null>>();
+): Map<string, Array<SourceMember | null>> {
+  const found = new Map<string, Array<SourceMember | null>>();
   if (typeof view.getPropertyMutation !== 'function') return found;
   for (const { id, name, reusable } of members) {
     if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    const entry = reusable === false ? null : id;
-    const ids = found.get(name);
-    if (ids) ids.push(entry);
+    const entry = reusable === false ? null : { id, name };
+    const rows = found.get(name);
+    if (rows) rows.push(entry);
     else found.set(name, [entry]);
   }
-  for (const [name, ids] of found) if (ids.every((id) => id === null)) found.delete(name);
+  for (const [name, rows] of found) if (rows.every(row => row === null)) found.delete(name);
   return found;
 }
 
@@ -314,7 +318,8 @@ export function editedSourceMemberUnits(
   if (typeof view.getPropertyMutation !== 'function') return units;
   for (const { name, record, reusable } of members) {
     const mutation = view.getPropertyMutation(entityId, setName, name);
-    if (mutation === undefined || mutation.unit !== undefined) continue;
+    if (!mutation) continue;
+    if (mutation.renamedFrom ? mutation.renamedFrom.unitChanged : mutation.unit !== undefined) continue;
     const type = record.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
@@ -336,8 +341,10 @@ export function editedSourceMemberUnits(
 export function retainReusedSourceMembers(pass: ExportPass): void {
   for (const { sourceMembers } of pass.newPropertySets) {
     for (const members of sourceMembers?.values() ?? []) {
-      for (const ids of members.values()) {
-        for (const memberId of ids) if (memberId !== null) pass.skipPropertySetIds.delete(memberId);
+      for (const [name, rows] of members) {
+        // A renamed copy references its own new id. retainSharedAtoms still
+        // protects the original when another surviving set references it.
+        for (const row of rows) if (row?.name === name) pass.skipPropertySetIds.delete(row.id);
       }
     }
   }

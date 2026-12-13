@@ -24,7 +24,8 @@ export interface ValueProblem {
 
 const NUMERIC_BASES = new Set(['xs:double', 'xs:decimal', 'xs:float', 'xs:integer']);
 const XSD_DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
-export const XSD_DOUBLE = /^([+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?|[+-]?INF|NaN)$/;
+// Infinity carries its sign (`+INF`, `-INF`), as the IDS audit's xs:double lexical check reads it.
+export const XSD_DOUBLE = /^([+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?|[+-]INF|NaN)$/;
 const XSD_INTEGER = /^[+-]?\d+$/;
 
 function numericLiteralOk(base: string, value: string): boolean {

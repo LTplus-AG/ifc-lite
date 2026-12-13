@@ -109,11 +109,19 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   // passes; it is checked as the IDS audit checks it.
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
-  for (const v of new Set(r.allowed_values?.map(wordOf))) (read === undefined || isValidLexicalForXsType(String(v), read) ? typed : bad).push(v);
-  // A facet written with no data type (an attribute, a prohibited property) could still hold the bad
-  // literal, so dropping it would narrow the check; and dropping every literal of a written datatype
-  // changes what the requirement asks. The bad value is returned, so the import leaves it out.
-  if (bad.length > 0 && (!kept || (typed.length === 0 && r.datatype !== undefined))) return { kind: 'oneOf', values: bad, base: read };
+  // `1` and `"1"` are one literal.
+  const seen = new Set<string>();
+  for (const v of r.allowed_values?.map(wordOf) ?? []) {
+    if (seen.has(String(v))) continue;
+    seen.add(String(v));
+    (read === undefined || isValidLexicalForXsType(String(v), read) ? typed : bad).push(v);
+  }
+  // A facet written with no base (a boolean attribute or prohibited property) could still hold the bad
+  // literal, so dropping it would narrow the check; dropping one from a prohibited facet narrows what
+  // it prohibits; and dropping every literal of a written datatype changes what the requirement asks.
+  // The bad value is returned, so the import leaves the requirement out.
+  const prohibited = r.presence === 'prohibited';
+  if (bad.length > 0 && (base === undefined || prohibited || (typed.length === 0 && r.datatype !== undefined))) return { kind: 'oneOf', values: bad, base: read };
   // Otherwise each bad literal is dropped, and so is every value that missed a guessed datatype.
   const why = r.datatype === undefined ? ', the type its name suggests' : '';
   for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal${why}; dropped` });

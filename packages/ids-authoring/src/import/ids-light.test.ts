@@ -617,11 +617,20 @@ describe('buildImport', () => {
           datatype: boolean
           presence: prohibited
           allowed_values: [" true "]
+        - name: X_Set.Limit
+          datatype: number
+          presence: prohibited
+          allowed_values: [1, INF]
+        - name: X_Set.Twice
+          datatype: integer
+          allowed_values: [1, " 1 "]
 `, { newId: counterIds(0xe3) });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
     expect(out.notes).toEqual([
       { ref: 'ids.rules[0].properties[2]', message: '"INF" is not a valid xs:double literal; dropped' },
       { ref: 'ids.rules[0].properties[3]', message: 'a prohibited property has no datatype; dropped' },
+      { ref: 'ids.rules[0].properties[4]', message: 'a prohibited property has no datatype; dropped' },
+      { ref: 'ids.rules[0].properties[4]', message: 'left out: "INF" is not a valid xs:double literal' },
     ]);
     const xml = writeIdsXml(out.state.doc.ids);
     expect((await auditIDSDocument(xml)).issues.filter((i) => i.severity === 'error')).toEqual([]);
@@ -631,7 +640,14 @@ describe('buildImport', () => {
       { type: 'enumeration', values: ['1', '2'] },
       { type: 'enumeration', values: ['1.5', '2.5'] },
       { type: 'simpleValue', value: 'true' },
+      // A number and the same text are one value.
+      { type: 'simpleValue', value: '1' },
     ]);
+    // Under a written base `x` matches no attribute value, so dropping it narrows nothing.
+    const tag = importIdsLight('ids:\n  title: T\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcWall\n      attributes:\n        - name: Tag\n          datatype: integer\n          allowed_values: [1, 2, x]\n');
+    if (!tag.ok) throw new Error(JSON.stringify(tag.errors));
+    expect(tag.notes).toEqual([{ ref: 'ids.rules[0].attributes[0]', message: '"x" is not a valid xs:integer literal; dropped' }]);
+    expect(tag.state.doc.ids.specifications[0].requirements[0].facet).toMatchObject({ value: { type: 'enumeration', values: ['1', '2'] } });
   });
 
   it('treats a value that is not a boolean like any other bad literal (#13369)', () => {

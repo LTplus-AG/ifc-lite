@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
-import { buildExportFilename, downloadFile, stripExtension } from '@/lib/export/download';
+import { downloadFile, sanitizeFilename, stripExtension } from '@/lib/export/download';
 import { importStudioFile } from '@/lib/ids-studio/import';
 import { cn } from '@/lib/utils';
 import { StudioDrafts } from './StudioDrafts';
@@ -42,14 +42,21 @@ export function StudioEmptyState() {
       // Without clipboard access the notes are saved as a file, so none is lost behind the first.
       const save = (error: unknown) => {
         console.warn('[ids-studio] could not copy import notes; saving them as a file', error);
-        const name = buildExportFilename(`${stripExtension(file.name)}-import-notes`, 'txt');
+        // The stem is budgeted first, so a long source name keeps the `-import-notes` suffix.
+        const name = `${sanitizeFilename(stripExtension(file.name), { maxLength: 40 })}-import-notes.txt`;
         downloadFile(text, name, 'text/plain;charset=utf-8');
         toast.info(t('idsStudio.empty.notesSaved', { file: name }));
       };
       toast.info(t('idsStudio.empty.importNotes', { count: notes.length, first: notes[0] }), {
         label: t('idsStudio.empty.copyNotes'),
-        // A missing clipboard or one that throws at once rejects the same promise.
-        onClick: () => void Promise.resolve().then(() => navigator.clipboard.writeText(text)).catch(save),
+        // Written inside the click, as Safari requires; a missing clipboard or one that throws at once is a refusal too.
+        onClick: () => {
+          try {
+            void navigator.clipboard.writeText(text).catch(save);
+          } catch (error) {
+            save(error);
+          }
+        },
       });
     }
   };

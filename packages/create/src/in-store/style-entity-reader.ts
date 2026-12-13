@@ -36,6 +36,8 @@ function isOverlayScanError(error: unknown): boolean {
   return error instanceof Error && (error as { code?: unknown }).code === 'STEP_OVERLAY_INVALID_ARGS';
 }
 
+const UNREADABLE_SOURCE_RECORD_PREFIX = "the record's argument list does not scan";
+
 // Mirrors serializeNamedAttribute's REAL-slot check: empty clears to '$',
 // finite numbers write REAL, and anything else is rejected by the writer.
 function isRejectedTransparencyEdit(value: string): boolean {
@@ -65,16 +67,22 @@ export function createStyleEntityReader(
     );
     const retype = view.getEntityTypeMutation(id)?.newType;
     let named = view.getAttributeMutationsForEntity(id);
+    const positional = view.getPositionalMutationsForEntity(id);
     const type = retype ?? created?.type ?? ref?.type;
     // A bare authored 1 can be a factor, while a parsed 1 can be a reference.
     // Let the writer qualify SELECTs before decoding the rendering for recolouring.
     const rendering = mode === 'exported' && type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
     const transparency = named.find(edit => edit.name === 'Transparency');
-    if (rendering || transparency) {
+    const hasPendingSourceEdit = Boolean(
+      ref && extractor && (retype !== undefined || named.length > 0 || (positional && positional.size > 0)),
+    );
+    if (rendering || transparency || hasPendingSourceEdit) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
         record = effectiveSourceRecord(view, id,
           store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength), ref.type, version);
+        const unreadable = record.notWritten.find(reason => reason.startsWith(UNREADABLE_SOURCE_RECORD_PREFIX));
+        if (unreadable) throw new Error(`Cannot read edited source entity #${id}: ${unreadable}`);
       } else {
         try {
           record = effectiveCreatedRecord(view, id, version);
@@ -103,7 +111,7 @@ export function createStyleEntityReader(
       retype,
       named: named
         .map(({ name, value }) => [name, namedMetadataValue(value, retype ?? entity.type, name, version)] as const),
-      positional: [...(view.getPositionalMutationsForEntity(id) ?? [])]
+      positional: [...(positional ?? [])]
         .map(([index, value]) => [index, decodePositional(value)] as const),
     }, version, snapshot);
   };

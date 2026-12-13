@@ -111,3 +111,37 @@ it('#13360 code review round 8 finding 2 refuses unscannable renderings with a r
   editor.setAttribute(rendering, 'Transparency', '');
   expect(authored(rendering)?.attributes.slice(0, 4)).toEqual(['#30', null, 1, '.0.']);
 });
+
+it('#13360 code review round 9 finding 3 refuses edited unreadable source records while keeping unedited reads', async () => {
+  const { editor, store } = await fixture('IFC4', [
+    '#50=IFCSURFACESTYLESHADING(#30,.0.);',
+    '#51=IFCSURFACESTYLERENDERING(#30,0.7,IFCNORMALISEDRATIOMEASURE(0.8),$,$,$,#30,IFCSPECULAREXPONENT(5.),.0.);',
+    '#52=IFCSTYLEDITEM($,(#27),.0.);',
+  ].join('\n'));
+  const authored = createStyleEntityReader(store, editor);
+  const exported = createStyleEntityReader(store, editor, 'exported');
+
+  // Unedited unreadable source records keep today's behaviour.
+  expect(authored(50)?.attributes[0]).toBe(30);
+  expect(exported(50)?.attributes[0]).toBe(30);
+  expect(authored(51)?.attributes.slice(0, 2)).toEqual([30, 0.7]);
+  expect(exported(51)?.attributes.slice(0, 2)).toEqual([30, 0.7]);
+  expect(authored(52)?.attributes[1]).toEqual([27]);
+
+  // Pending edits on an unreadable source record are dropped by the exporter and must be refused here.
+  editor.setAttribute(50, 'Transparency', '0.4');
+  expect(() => authored(50)).toThrow(/argument list does not scan/);
+  expect(() => exported(50)).toThrow(/argument list does not scan/);
+
+  editor.setAttribute(51, 'Transparency', '0.4');
+  expect(() => authored(51)).toThrow(/argument list does not scan/);
+  expect(() => exported(51)).toThrow(/argument list does not scan/);
+
+  editor.setAttribute(52, 'Name', 'Renamed');
+  expect(() => authored(52)).toThrow(/argument list does not scan/);
+
+  // A scannable source record whose rejected REAL value contains the same phrase still keeps the source token.
+  editor.setAttribute(29, 'Transparency', "the record's argument list does not scan");
+  expect(authored(29)?.attributes[1]).toBe(0);
+  expect(exported(29)?.attributes[1]).toBe(0);
+});

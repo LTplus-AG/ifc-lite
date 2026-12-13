@@ -22,6 +22,13 @@ const uuid = ref('Uuid');
 const versions: JsonSchema = { type: 'array', items: ref('IfcVersion'), minItems: 1 };
 const scope: JsonSchema = { type: 'array', items: uuid };
 
+/** The sidecar's provenance entry (`Provenance`). */
+const PROVENANCE: JsonSchema = { oneOf: [
+  obj({ by: { const: 'user' }, userId: str, at: str, opId: uuid }, ['by', 'at', 'opId']),
+  obj({ by: { const: 'ai' }, runId: uuid, model: str, at: str, opId: uuid }, ['by', 'runId', 'model', 'at', 'opId']),
+  obj({ by: { const: 'import' }, format: { enum: ['ids', 'xlsx', 'csv', 'yaml', 'bsdd', 'template', 'infer'] }, ref: str, at: str, opId: uuid }, ['by', 'format', 'at', 'opId']),
+] };
+
 const PAYLOADS: Record<OpKind, JsonSchema> = {
   'doc.setInfo': obj(
     {
@@ -183,6 +190,8 @@ const PAYLOADS: Record<OpKind, JsonSchema> = {
     ['nodeId', 'suppression'],
   ),
   'meta.unsuppress': obj({ nodeId: uuid, rule: str, keepEmpty: { type: 'boolean' } }, ['nodeId', 'rule']),
+  'meta.provenance.add': obj({ nodeId: uuid, entry: PROVENANCE, index }, ['nodeId', 'entry']),
+  'meta.provenance.remove': obj({ nodeId: uuid, index, keepEmpty: { type: 'boolean' } }, ['nodeId', 'index']),
   'bulk.renameProperty': obj(
     { fromPset: nonEmpty, fromName: nonEmpty, toPset: nonEmpty, toName: nonEmpty, scope },
     ['fromPset', 'fromName', 'toPset', 'toName'],

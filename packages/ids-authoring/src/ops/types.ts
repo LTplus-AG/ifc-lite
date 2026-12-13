@@ -27,7 +27,7 @@ import type {
 import type { FacetFieldName } from '../document/fields.js';
 import type { CustomPsetDecl, FacetNodes, Section, SpecNodes, UserDefinedTypeDecl } from '../document/types.js';
 import type { Uuid } from '../uuid.js';
-import type { MetaSuppressOp, MetaUnsuppressOp, MetaCommentAddOp, MetaCommentReplyOp, MetaCommentRemoveReplyOp, MetaCommentResolveOp, MetaCommentRemoveThreadOp, MetaCommentRestoreThreadOp, MetaTestAddOp, MetaTestRemoveOp, MetaTestRestoreOp, MetaTestSetExpectationOp } from './sidecar-ops.js';
+import type { MetaSuppressOp, MetaUnsuppressOp, MetaProvenanceAddOp, MetaProvenanceRemoveOp, MetaCommentAddOp, MetaCommentReplyOp, MetaCommentRemoveReplyOp, MetaCommentResolveOp, MetaCommentRemoveThreadOp, MetaCommentRestoreThreadOp, MetaTestAddOp, MetaTestRemoveOp, MetaTestRestoreOp, MetaTestSetExpectationOp } from './sidecar-ops.js';
 
 export type * from './sidecar-ops.js';
 
@@ -385,7 +385,9 @@ export type PrimitiveOp =
   | MetaTestRestoreOp
   | MetaTestSetExpectationOp
   | MetaSuppressOp
-  | MetaUnsuppressOp;
+  | MetaUnsuppressOp
+  | MetaProvenanceAddOp
+  | MetaProvenanceRemoveOp;
 
 export type CompoundOp = BulkRenamePropertyOp | BulkRetargetEntityOp | BulkApplyTemplateOp | BulkFromBsddClassOp;
 

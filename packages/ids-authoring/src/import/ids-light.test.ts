@@ -19,6 +19,8 @@ import type { LintContext } from '../lint/types.js';
 import { apply } from '../reducer/apply.js';
 import { importIdsLight, parseIdsLight } from './ids-light.js';
 import { buildImport, eq, MAX_IMPORT_BYTES, type ImportSpec } from './plan.js';
+import { readIdsz, writeIdsz } from '../sidecar/idsz.js';
+import { attachSidecar, createSidecar } from '../sidecar/sidecar.js';
 
 let lint: LintContext;
 beforeAll(async () => {
@@ -146,6 +148,22 @@ describe('importIdsLight', () => {
     expect(state.history.past).toHaveLength(1);
     expect(state.history.past[0].source).toEqual({ by: 'import', format: 'yaml', ref: 'test.yaml' });
     expect(undo(state).doc.ids.specifications).toEqual([]);
+  });
+
+  it('records where each specification came from, and an .idsz bundle keeps it (#13369)', () => {
+    const out = importIdsLight(BASIC, { ref: 'doors.yaml', newId: counterIds(0x9e0), at: '2026-12-13T10:00:00.000Z' });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    const { doc } = out.state;
+    const specs = doc.ids.specifications;
+    expect(Object.keys(doc.meta.provenance).sort()).toEqual(specs.map((s) => s.id).sort());
+    expect(doc.meta.provenance[specs[0].id]).toEqual([{ by: 'import', format: 'yaml', ref: 'doors.yaml', at: '2026-12-13T10:00:00.000Z', opId: expect.any(String) }]);
+    // Through the bundle and back.
+    const xml = writeIdsXml(doc.ids);
+    const bundled = readIdsz(writeIdsz({ xml, sidecar: createSidecar(doc, xml) }));
+    const reopened = attachSidecar(parseIDS(xml), bundled.sidecar!);
+    expect(reopened.doc.meta.provenance[specs[0].id]?.[0]).toMatchObject({ by: 'import', format: 'yaml', ref: 'doors.yaml' });
+    // One undo empties the provenance with the rest.
+    expect(undo(out.state).doc.meta.provenance).toEqual({});
   });
 
   it('choosing a relation on an any-relation partOf writes it, and undo brings "any" back', () => {

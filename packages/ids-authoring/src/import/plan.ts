@@ -21,7 +21,7 @@
 
 import { auditRequirementCardinality, notXmlChar, type IDSAuditIssue, type IFCVersion, type RequirementOptionality } from '@ifc-lite/ids';
 import { createStudioDocument } from '../document/from-ids.js';
-import type { Section } from '../document/types.js';
+import type { Provenance, Section } from '../document/types.js';
 import { checkOps } from '../gate/check.js';
 import type { GateContext } from '../gate/context.js';
 import { checkConstraint } from '../gate/values.js';
@@ -184,11 +184,12 @@ function facetOp(spec: Uuid, section: Section, f: ImportFacet, newId: () => Uuid
   };
 }
 
-function specOps(s: ImportSpec, newId: () => Uuid): PrimitiveOp[] {
+function specOps(s: ImportSpec, newId: () => Uuid, provenance: Omit<Extract<Provenance, { by: 'import' }>, 'opId'>): PrimitiveOp[] {
   const specId = newId();
+  const addId = newId();
   const ops: PrimitiveOp[] = [{
     kind: 'spec.add',
-    opId: newId(),
+    opId: addId,
     payload: {
       specId,
       name: s.name,
@@ -197,6 +198,8 @@ function specOps(s: ImportSpec, newId: () => Uuid): PrimitiveOp[] {
   }];
   for (const f of s.applicability) ops.push(facetOp(specId, 'applicability', f, newId));
   for (const f of s.requirements) ops.push(facetOp(specId, 'requirements', f, newId));
+  // Where the specification came from, kept in the sidecar so an .idsz bundle carries it.
+  ops.push({ kind: 'meta.provenance.add', opId: newId(), payload: { nodeId: specId, entry: { ...provenance, opId: addId } } });
   return ops;
 }
 
@@ -223,6 +226,8 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   // touch no other specification, and a small document keeps every check cheap.
   // The whole batch is applied once, by `commit`.
   const empty = apply(base, ops).doc;
+  const at = options.at ?? new Date().toISOString();
+  const provenance = { by: 'import' as const, format: options.format, ...(options.ref ? { ref: options.ref } : {}), at };
   let specCount = 0;
   for (const s of plan.specs) {
     try {
@@ -234,7 +239,7 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
         if (issues[0]) refused.push({ ref: f.ref ?? s.ref, message: `left out: ${issues[0].message}` });
         return !issues[0];
       });
-      const batch = specOps({ ...s, applicability, requirements }, newId);
+      const batch = specOps({ ...s, applicability, requirements }, newId, provenance);
       apply(empty, batch);
       if (options.gate) {
         for (const issue of checkOps(batch, empty, options.gate).issues) {
@@ -252,6 +257,6 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   }
   if (plan.specs.length > 0 && specCount === 0) return { ok: false, errors: notes };
   const source: HistorySource = { by: 'import', format: options.format, ...(options.ref ? { ref: options.ref } : {}) };
-  const { state } = commit(createStudioState(base), ops, { source, ...(options.at ? { at: options.at } : {}), label: `Import ${options.format}` });
+  const { state } = commit(createStudioState(base), ops, { source, at, label: `Import ${options.format}` });
   return { ok: true, state, notes, specCount };
 }

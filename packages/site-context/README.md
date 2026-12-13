@@ -233,7 +233,8 @@ the request. `complete` turns false, with an issue, when:
   there are no hedges on the site;
 - there was no terrain to drape on (`vegetation-not-draped`);
 - ribbon segments or bend joins lie over missing terrain and are left out
-  (`vegetation-undraped-segments`); no height is filled in;
+  (`vegetation-undraped-segments`, whose `count` is segments and joins
+  together); no height is filled in;
 - a feature was not a usable line (`vegetation-unsupported-geometry`);
 - the triangle budget ran out (`vegetation-triangle-cap`).
 

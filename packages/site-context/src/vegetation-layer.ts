@@ -21,9 +21,9 @@
  * missing terrain are left out and counted as undraped. "Draped" means each
  * quad's corners and centre-line ends sit `DRAPE_OFFSET` above the terrain
  * with flat triangles between, so relief finer than half of `RIBBON_WIDTH`
- * can show through. The layer stops
- * after a budget of densified steps that allows at most `MAX_LAYER_TRIANGLES`
- * triangles, also without terrain, and says so.
+ * can show through. The layer stops after a budget of densified steps that
+ * allows at most `MAX_LAYER_TRIANGLES` triangles, also without terrain, and
+ * says so.
  */
 
 import { VECTOR_LAYERS, type BBox, type Feature } from '@ifc-lite/geodata-ch';
@@ -327,9 +327,10 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     issues.push({ code: 'vegetation-not-draped', severity: 'warning', message: 'no terrain grid to drape on; the hedges carry their data but no geometry' });
     complete = false;
   }
-  const lost = undraped + undrapedJoins;
-  if (lost > 0) {
-    issues.push({ code: 'vegetation-undraped-segments', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long) and ${undrapedJoins} bend joins inside the site lie over missing terrain; the ribbons break there`, count: lost });
+  if (undraped + undrapedJoins > 0) {
+    const joins = undrapedJoins === 0 ? '' : ` and ${undrapedJoins} bend join${undrapedJoins === 1 ? '' : 's'}`;
+    // count: the pieces left out, segments and joins together.
+    issues.push({ code: 'vegetation-undraped-segments', severity: 'warning', message: `${undraped} of ${segments} ribbon segments (at most ${DENSIFY_STEP} m long)${joins} inside the site lie over missing terrain; the ribbons break there`, count: undraped + undrapedJoins });
     complete = false;
   }
   if (unsupported > 0) {

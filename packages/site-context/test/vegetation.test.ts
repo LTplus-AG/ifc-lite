@@ -165,15 +165,19 @@ describe('vegetation layer', () => {
     for (const { line, tip, node } of cases) {
       const { layer } = await vegetation({ noData: (nx, ny) => Math.hypot(nx - node[0], ny - node[1]) < 0.1, features: [hedge(26, line, 20)] });
       expect(worldOf(layer.features[0]).some((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3), `tip ${tip}`).toBe(false);
-      expect(layer.issues.find((i) => i.code === 'vegetation-undraped-segments')?.message).toMatch(/1 bend join/);
+      // Only the join: no segment is lost with it.
+      const issue = layer.issues.find((i) => i.code === 'vegetation-undraped-segments');
+      expect(issue?.message).toMatch(/^0 of \d+ ribbon segments \(at most [\d.]+ m long\) and 1 bend join inside/);
+      expect(issue?.count).toBe(1);
       expect(layer.complete).toBe(false);
     }
-    // Over terrain the tip takes its own height on the slope, 1 cm off the bend's (#13364).
-    const { line, tip } = cases[0];
-    const { layer: draped } = await vegetation({ features: [hedge(26, line, 20)] });
-    const drapedTip = worldOf(draped.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
-    expect(Math.abs(plane(tip[0], tip[1]) - plane(p[0], p[1]))).toBeGreaterThan(0.01);
-    expect(drapedTip?.[2]).toBeCloseTo(plane(tip[0], tip[1]) + 0.1, 3);
+    // Over terrain each tip takes its own height on the slope, more than toBeCloseTo's 0.5 mm off the bend's (#13364).
+    for (const { line, tip } of cases) {
+      const { layer: draped } = await vegetation({ features: [hedge(26, line, 20)] });
+      const drapedTip = worldOf(draped.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
+      expect(Math.abs(plane(tip[0], tip[1]) - plane(p[0], p[1]))).toBeGreaterThan(0.002);
+      expect(drapedTip?.[2], `tip ${tip}`).toBeCloseTo(plane(tip[0], tip[1]) + 0.1, 3);
+    }
   });
 
   it('places centre-line vertices at most DENSIFY_STEP apart along a straight hedge', async () => {

@@ -121,7 +121,7 @@ interface StepBudget {
  * broken by the box has its last run joined to the front of its first, so its
  * start vertex becomes an ordinary bend.
  */
-function densifyNear(line: number[][], bbox: BBox, pad: number, budget: StepBudget): Array<{ pts: Pt[]; closed: boolean }> {
+export function densifyNear(line: number[][], bbox: BBox, pad: number, budget: StepBudget): Array<{ pts: Pt[]; closed: boolean }> {
   const runs: Pt[][] = [];
   // The first run starts at line[0], and the last segment was drawn to its end.
   let fromStart = false;
@@ -158,16 +158,18 @@ function densifyNear(line: number[][], bbox: BBox, pad: number, budget: StepBudg
   }
   flush();
   const [first, last] = [line[0], line[line.length - 1]];
-  const ring = fromStart && toEnd && line.length > 3 && first[0] === last[0] && first[1] === last[1];
+  const ring = fromStart && toEnd && line.length > 3 && Math.hypot(first[0] - last[0], first[1] - last[1]) < SAME_POINT;
+  // Only a ring drawn as one unbroken run is closed; a broken one, once joined, is open.
+  const closed = ring && runs.length === 1;
   if (ring && runs.length > 1) runs[0] = [...runs.pop()!, ...runs[0].slice(1)];
-  return runs.map((pts) => ({ pts, closed: ring && runs.length === 1 }));
+  return runs.map((pts) => ({ pts, closed }));
 }
 
 /** Turns sharper than this (radians) get a join; a smaller gap is under a millimetre wide. */
 const MIN_JOIN_ANGLE = 1e-3;
 
 /**
- * A ribbon along open polylines: one quad per densified segment, offset by
+ * A ribbon along polylines, open or closed: one quad per densified segment, offset by
  * that segment's own normal and split along its centre line, and a
  * two-triangle fan on the outside of each bend between two drawn quads, out
  * to half the width along the bisector (at a hairpin, straight ahead), when

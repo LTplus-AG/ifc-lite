@@ -133,6 +133,33 @@ describe('setMaterialColorInStore', () => {
     expect(bothLayer).toHaveLength(2);
   });
 
+  it('#13360 review round 4 finding 5 carries and reconciles IfcPresentationLayerWithStyle', async () => {
+    const { editor, store, save } = await fixture('IFC2X3', `
+#40=IFCMATERIAL('Mat');
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#44),$);
+#44=IFCPRESENTATIONSTYLEASSIGNMENT((#27));
+#48=IFCPRESENTATIONLAYERWITHSTYLE('StyledLayer',$,(#42,#43),$,.T.,.F.,.F.,(#28));`);
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    setMaterialColorInStore(editor, store, 40, '#123');
+    const reopened = (await open(save())).store;
+    const [finalRep] = appearance(reopened, 40).definition[2] as number[];
+    const [finalItem] = reopened.getEntity(finalRep)!.attributes[3] as number[];
+    const layer = reopened.getEntity(48)!;
+    expect(layer.type).toBe('IFCPRESENTATIONLAYERWITHSTYLE');
+    expect(layer.attributes[2]).toEqual(expect.arrayContaining([finalRep, finalItem]));
+    expect(layer.attributes[2]).toHaveLength(2);
+    expect(layer.attributes.slice(4)).toEqual(['.T.', '.F.', '.F.', [28]]);
+    const types = [...iterateEffectiveEntityIds(reopened, null)]
+      .filter(row => row.expressId > 48)
+      .map(row => row.type.toUpperCase());
+    expect(types.sort()).toEqual([
+      'IFCCOLOURRGB', 'IFCPRESENTATIONSTYLEASSIGNMENT', 'IFCSTYLEDITEM',
+      'IFCSTYLEDREPRESENTATION', 'IFCSURFACESTYLE', 'IFCSURFACESTYLESHADING',
+    ]);
+  });
+
   it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#13360 review 4904854980 detaches obsolete created chain from layers in %s', async schema => {
     const { editor, store, save } = await fixture(schema, `#40=IFCMATERIAL('Paint'${schema === 'IFC2X3' ? '' : ',$,$'});`);
     setMaterialColorInStore(editor, store, 40, '#f00');

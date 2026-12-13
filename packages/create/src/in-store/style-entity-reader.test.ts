@@ -34,9 +34,12 @@ it('#13360 Y6 recognises STEP references without encoding long names', () => {
 
 it('#13360 preflight keeps authored values when a Transparency edit is rejected', async () => {
   const { editor, store } = await fixture('IFC4');
-  const rendering = editor.addEntity('IfcSurfaceStyleRendering',
-    ['#30', 0.5, { typed: { type: 'IfcNormalisedRatioMeasure', value: 0.8 } }, null, null, null, null, null, '.FLAT.']).expressId;
-  const before = createStyleEntityReader(store, editor)(rendering)?.attributes;
+  const expectedAuthored = ['#30', 0.5, { typed: { type: 'IfcNormalisedRatioMeasure', value: 0.8 } }, null, null, null, null, null, '.FLAT.'];
+  const rendering = editor.addEntity('IfcSurfaceStyleRendering', expectedAuthored).expressId;
+  expect(createStyleEntityReader(store, editor)(rendering)?.attributes).toEqual(expectedAuthored);
   editor.setAttribute(rendering, 'Transparency', 'n/a');
-  expect(createStyleEntityReader(store, editor)(rendering)?.attributes).toEqual(before);
+  expect(createStyleEntityReader(store, editor)(rendering)?.attributes).toEqual(expectedAuthored);
+  expect(createStyleEntityReader(store, editor, 'exported')(rendering)?.attributes.slice(0, 3)).toEqual([
+    30, 0.5, ['IFCNORMALISEDRATIOMEASURE', 0.8],
+  ]);
 });

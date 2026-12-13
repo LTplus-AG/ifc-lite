@@ -18,7 +18,10 @@
  * most `DENSIFY_STEP` long) or bend join that would reach past the site box
  * is left out without an issue, so a hedge within half the ribbon width of
  * the edge is not shown. Segments inside the box over missing terrain are
- * counted as undraped.
+ * counted as undraped. "Draped" means each quad's four corners sit
+ * `DRAPE_OFFSET` above the terrain; the quad is flat between them, so relief
+ * finer than the 1 m ribbon (a crest along a hedge's centre line, say) can
+ * show through it.
  */
 
 import { VECTOR_LAYERS, type BBox, type Feature } from '@ifc-lite/geodata-ch';

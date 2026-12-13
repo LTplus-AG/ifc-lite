@@ -26,6 +26,7 @@ async function checkInflatedSize(bytes: Uint8Array): Promise<void> {
   let entries = 0;
   let failure: Error | undefined;
   const unzip = new Unzip((file) => {
+    if (failure) return;
     if (++entries > MAX_XLSX_ENTRIES) {
       failure ??= new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
       return;

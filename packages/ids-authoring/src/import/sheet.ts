@@ -24,7 +24,7 @@ import { buildImport, eq, notXmlAt, splitPsetName, type BuildImportOptions, type
 import { booleanValues, inferValue } from './value-infer.js';
 import { detectSheetColumns, isNoValue, isPlaceholder, lookup, markOf, optionalityOf, type MarkReading, type SheetField, type SheetTable } from './sheet-columns.js';
 
-export { detectSheetColumns, findHeaderRow, sheetTableFromGrid, type SheetColumns, type SheetField, type SheetTable } from './sheet-columns.js';
+export { detectSheetColumns, findHeaderRow, sheetTableFromGrid, type SheetTable } from './sheet-columns.js';
 
 /** XSD base of each IFC type an IDS-Light word names, known without schema tables. */
 const WORD_BASE = new Map(Object.entries(IFC_TYPE).map(([word, type]) => [type, lookup(XSD_BASE, word) ?? 'xs:string']));
@@ -127,7 +127,7 @@ function groupWritable(g: RequirementGroup, ref: string, notes: ImportNote[]): b
 /** One requirement from rows of one cardinality; undefined, with a note, when its values cannot be written. */
 function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[]): ImportFacet | undefined {
   const first = (f: SheetField, skip: (v: string) => boolean = () => false): string => g.rows.map((r) => r.cell(f)).find((v) => v !== '' && !skip(v)) ?? '';
-  let raw = '';
+  let typeWritten = false;
   let named: string | undefined;
   let base: string | undefined;
   if (g.facet === 'property') {
@@ -140,7 +140,8 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
     }
     const [firstType, ...others] = [...types];
     for (const [, cell] of others) notes.push({ ref, message: `data type "${cell}" differs from "${firstType[1]}"; the first is kept` });
-    if (firstType) [named, raw] = firstType;
+    typeWritten = types.size > 0;
+    named = firstType?.[0];
     named ??= gate ? standardDataType(g.pset, g.name, gate, versions) : undefined;
     base = named ? typeBase(named, gate, versions) : undefined;
   }
@@ -163,7 +164,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   if (inferred.value === undefined && inferred.reason !== 'no values') {
     // As for IDS-Light: dropping the value of a prohibited facet, or a value a written type rejects,
     // changes what the requirement asks, so it is left out.
-    if (prohibited || (inferred.bad && raw)) {
+    if (prohibited || (inferred.bad && typeWritten)) {
       notes.push({ ref, message: `left out: ${inferred.reason}` });
       return undefined;
     }
@@ -173,12 +174,12 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   let draft: FacetDraft;
   if (g.facet === 'property') {
     // No type named: any data type passes, as for IDS-Light. A prohibited property must not exist, so IDS gives it none.
-    if (prohibited && raw) notes.push({ ref, message: 'a prohibited property has no datatype; dropped' });
+    if (prohibited && typeWritten) notes.push({ ref, message: 'a prohibited property has no datatype; dropped' });
     draft = { type: 'property', propertySet: eq(g.pset), baseName: eq(g.name), ...(named && !prohibited ? { dataType: eq(named) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   } else if (g.facet === 'attribute') {
     draft = { type: 'attribute', name: eq(g.name), ...(value ? { value } : {}) };
   } else if (g.facet === 'classification') {
-    draft = { type: 'classification', ...(g.system ? { system: eq(g.system) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
+    draft = { type: 'classification', system: eq(g.system), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   } else {
     draft = { type: 'material', ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   }
@@ -319,7 +320,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       const allowed = g.rows.filter((_, i) => read[i] !== 'prohibited');
       const allowedAs: RequirementOptionality = read.includes('required') ? 'required' : 'optional';
       const ref = at(g.rows[0].n);
-      if (read.includes('required') && read.includes('optional')) notes.push({ ref, message: 'rows of one requirement say required and optional; read as required, allowing the optional rows\' values too' });
+      if (allowedAs === 'required' && read.includes('optional')) notes.push({ ref, message: 'rows of one requirement say required and optional; read as required, allowing the optional rows\' values too' });
       if (banned.length > 0 && allowed.length > 0) notes.push({ ref, message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' });
       const writable = groupWritable(g, ref, notes);
       const parts: [RequirementOptionality, Row[]][] = [[allowedAs, allowed], ['prohibited', banned]];

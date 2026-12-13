@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { useViewerStore } from '@/store';
 import { loadIdsStudioRuntime } from './runtime-loader';
-import { importStudioFile, xlsxTable } from './import';
+import { importStudioFile } from './import';
+import { xlsxTable } from './xlsx-table';
 
 const LIGHT = `ids:
   title: Doors

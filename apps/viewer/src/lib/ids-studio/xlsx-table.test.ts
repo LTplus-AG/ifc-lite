@@ -8,8 +8,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { zipSync } from 'fflate';
-import { importStudioFile, xlsxTable } from './import';
-import { cellValueText } from './xlsx-table';
+import { importStudioFile } from './import';
+import { cellValueText, xlsxTable } from './xlsx-table';
 
 async function bytesOf(wb: ExcelJS.Workbook): Promise<ArrayBuffer> {
   const buf = await wb.xlsx.writeBuffer();

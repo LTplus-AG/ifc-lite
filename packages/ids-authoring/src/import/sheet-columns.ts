@@ -48,13 +48,15 @@ const HEADERS: Record<SheetField, readonly string[]> = {
 
 const norm = (h: string): string => h.toLowerCase().replace(/[\s_.\-/]+/g, '');
 
+/** Each header spelling's field; a spelling names one field. */
+const FIELD_OF = new Map((Object.entries(HEADERS) as [SheetField, string[]][]).flatMap(([field, spellings]) => spellings.map((s) => [s, field] as const)));
+
 /** Recognise columns by header. The first column matching a field wins. */
 export function detectSheetColumns(headers: readonly string[]): SheetColumns {
   const columns: SheetColumns = {};
   headers.forEach((h, i) => {
-    const n = norm(h);
-    const field = (Object.keys(HEADERS) as SheetField[]).find((f) => HEADERS[f].includes(n) && columns[f] === undefined);
-    if (field) columns[field] = i;
+    const field = FIELD_OF.get(norm(h));
+    if (field && columns[field] === undefined) columns[field] = i;
   });
   return columns;
 }
@@ -64,7 +66,7 @@ export function detectSheetColumns(headers: readonly string[]): SheetColumns {
  * A tick reads as required, an unticked box as optional. A cross is the contrast
  * to a tick (optional) in a column with ticks, and the tick itself (required) in one without.
  */
-export type Mark = 'tick' | 'unticked' | 'cross';
+type Mark = 'tick' | 'unticked' | 'cross';
 // `○` is a tick as Japanese and Korean sheets use it, so `×` next to it reads as no.
 const MARKS: Record<Mark, string[]> = {
   tick: ['x', 'y', 'yes', 'j', 'ja', 'oui', '✓', '✔', '√', '🗸', '☑', '☒', '✅', '○', '◯'],

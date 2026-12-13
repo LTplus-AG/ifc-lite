@@ -34,8 +34,6 @@ import { decodeScheduleFileBytes } from '@/components/viewer/schedule/import/dec
 import { loadStudioContexts } from './context';
 import { xlsxTable } from './xlsx-table';
 
-export { xlsxTable } from './xlsx-table';
-
 type StudioFileFormat = 'ids' | 'idsz' | 'yaml' | 'xlsx' | 'csv';
 
 export type ImportResult =

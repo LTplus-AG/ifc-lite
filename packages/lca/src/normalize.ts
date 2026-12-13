@@ -104,7 +104,11 @@ function read(text: string): Reading {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = match[0].split(ITEM_BREAK);
     open = match.index + match[0].length === folded.length;
-    dangling = open && !WORD_CHAR.test(parts[parts.length - 1]);
+    // The last keyword or conjunction has no object: carried from the next `:`
+    // part when open (`dangling`), lost when a mark closed it (`ohne; Putz`).
+    const objectless = !WORD_CHAR.test(parts[parts.length - 1]);
+    dangling = open && objectless;
+    if (objectless && !open) unclear = true;
     // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
     const opener = parts[1];
     const sansless = opener === 'ni';
@@ -113,13 +117,9 @@ function read(text: string): Reading {
       const [head, ...rest] = tokens(parts[i + 1]);
       if (head === undefined) {
         // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name
-        // lacks something, except the end of a range (`ohne Bewehrung 10 und 20`). A lone
-        // empty item closed by a mark (`ohne; Putz`) lost its object; an open one may be
-        // carried into the next `:` part, see `dangling`.
+        // lacks something, except the end of a range (`ohne Bewehrung 10 und 20`).
         const item = parts[i + 1];
-        const range = i > 1 && !sureBreak(parts[i], opener) && /\d\s*$/.test(parts[i - 1]);
-        const lost = i === 1 && parts.length === 3 && !open;
-        if ((WORD_CHAR.test(item) && !range) || lost) unclear = true;
+        if (WORD_CHAR.test(item) && !(i > 1 && !sureBreak(parts[i], opener) && /\d\s*$/.test(parts[i - 1]))) unclear = true;
         continue;
       }
       swallowed.push(...rest);
@@ -228,7 +228,8 @@ function trimEndWhile(text: string, drop: (ch: string) => boolean): string {
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
  * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+
- * digits, RGB triples like `140-100-70`, and the `Floor:...:id` wrapper.
+ * digits, RGB triples like `140-100-70` (and the brackets they leave
+ * empty), and the `Floor:...:id` wrapper.
  */
 export function cleanMaterialName(name: string): string {
   return cleaning(name).text;

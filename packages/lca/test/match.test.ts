@@ -275,6 +275,7 @@ describe('matchMaterials', () => {
       expect(nameNegations(name).unclear, name).toBe(true);
     }
     expect(negated('Beton ohne noch Putz; Holz').unclear).toBe(false);
+    expect(negated('Beton ohne Putz und; Holz').unclear).toBe(true);
     expect(negated('Beton ohne Bewehrung 10 und 20').unclear).toBe(false);
     for (const name of ['Beton ohne:200:Putz', 'Kalksandstein ohne:200:Beton']) expect(nameNegations(name).unclear, name).toBe(true);
     expect(negated('Beton senza gli inerti')).toEqual({ excluded: ['inerti'], swallowed: [], unclear: false });

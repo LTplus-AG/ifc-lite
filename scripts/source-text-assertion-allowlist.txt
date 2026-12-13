@@ -85,9 +85,13 @@ scripts/review/validate-findings.test.mjs  # 100 hits. Genuine: L1226-1253 read 
 #     is: `{ code: r.status, output: \`${r.stdout}${r.stderr}\` }`. The
 #     predicates that fire are on that behavioural output, not on the file
 #     text the taint traces back to.
-#   - check-rust-semver, release-crates-order and release-tag-commit:
-#     genuinely read a script's source, Cargo.toml or a workflow YAML and
-#     assert on the text with a regex, the shape this gate exists to flag.
+#   - check-rust-semver and release-tag-commit: genuinely read a script's
+#     source, Cargo.toml or a workflow YAML and assert on the text with a
+#     regex, the shape this gate exists to flag. release-crates-order was here
+#     until #13376 imported CRATES instead of parsing crates-io.mjs; its
+#     Cargo.toml dependency and license-field checks are still regex-based,
+#     outside SOURCE_LITERAL (below), and its LICENSE copies are compared byte
+#     for byte.
 #     check-agents-md-size, release-version-changed and sync-versions were
 #     listed too, but their assertions run mostly on files the code under
 #     test wrote into a temp tree; their rows name the exceptions.
@@ -103,7 +107,6 @@ scripts/check-issue-queue.test.mjs  # 70 hits (stale; row held by its owning PR)
 scripts/check-pr-review-signal.test.mjs  # 109 hits (stale; row held by its owning PR)
 scripts/check-review-posted.test.mjs  # 13 hits (stale; row held by its owning PR)
 scripts/check-rust-semver.test.mjs  # 12 hits, all genuine: L676-682 assert on STEPS entries regex-parsed out of release-all.mjs at L673 (not importable: the module runs its publish loop on import); L693-711 pin release.yml, test.yml and setup-rust-semver wiring; L610 reads a Cargo.toml name.
-scripts/release-crates-order.test.mjs  # 17 hits. Genuine: L47-53 regex-parse CRATES out of crates-io.mjs although it is exported (L144/147 use the parsed list); L71-100 and L188-196 hand-parse Cargo.toml dependencies and licences. Importing CRATES would remove the file's only source literal and unflag it with the Cargo.toml predicates unconverted (see the SOURCE_LITERAL note above).
 scripts/release-tag-commit.test.mjs  # 8 hits, mixed. Genuine: L263 scans every `git tag` line in release.yml for a missing commit-ish, a guard on lines not yet written. L197-205 lift release.yml's bash to execute it; L96 and L172/173 are on git and stderr output.
 scripts/release-version-changed.test.mjs  # 6 hits, behavioural: L352-358 run regexes over the real release.yml only to locate the VERSION_CHANGED lines in release.yml so the test can run them under bash with stub scripts; L386/406 assert on the GITHUB_OUTPUT file they write.
 scripts/sync-versions.test.mjs  # 20 hits, behavioural: builds a temp workspace from the real [workspace.dependencies] names and asserts on the manifests and lockfiles sync-versions.js rewrites, and on `out`. L234 checks the independently parsed name list still includes ifcx-kernel (#13017).

@@ -88,6 +88,8 @@ interface Indexed {
   lengths: ReadonlySet<string>;
   /** {@link valueGroups} keys of the name, lengths included, so `Bohrpfahl 900` finds `900 mm`. */
   groupKeys: ReadonlySet<string>;
+  /** Whether the name has a number that is no length: a grade, a class, a value. */
+  valued: boolean;
   numberCount: number;
 }
 
@@ -128,14 +130,16 @@ function numberKeys(cleaned: string): NumberKeys {
 
 /**
  * How many of the name's number groups and lengths an entry shares. Both
- * naming numbers while sharing neither is a conflict: `EPS 100` for `EPS 200`,
- * `C30/37` for `C25/30`. An entry without numbers never conflicts; `Beton 20 cm`
- * agrees with `Beton C25/30 200 mm` on its length.
+ * naming a grade, class or value while sharing no number is a conflict:
+ * `EPS 100` for `EPS 200`, `C30/37` for `C25/30`. Lengths alone never
+ * conflict, since an authored length is the modelled thickness rather than a
+ * product variant: `Beton 20 cm` stays open to `Beton C25/30` and `Beton 30 cm`.
+ * A shared length settles it (`Beton C25/30 200 mm` for `Beton 20 cm`).
  */
 function agreement(e: Indexed, keys: NumberKeys): { sharedGroups: number; sharedLengths: number; conflict: boolean } {
   const sharedGroups = keys.groups.filter((k) => e.groupKeys.has(k)).length;
   const sharedLengths = keys.lengths.filter((mm) => e.lengths.has(mm)).length;
-  return { sharedGroups, sharedLengths, conflict: keys.groups.length > 0 && e.groupKeys.size > 0 && sharedGroups === 0 && sharedLengths === 0 };
+  return { sharedGroups, sharedLengths, conflict: keys.groups.length > 0 && e.valued && sharedGroups === 0 && sharedLengths === 0 };
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -153,6 +157,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
         groupTokens: tokens(material.group.de),
         lengths: new Set(lengthsIn(nameNumbers)),
         groupKeys: new Set([...valueGroups(material.name.de, true), ...valueGroups(material.name.fr, true)]),
+        valued: valueGroups(material.name.de).length + valueGroups(material.name.fr).length > 0,
         numberCount: new Set(nameNumbers.map((n) => n.value)).size,
       };
     });
@@ -254,7 +259,9 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * type among its shares as the hint, and auto-assign the best candidate when
  * it clears `minScore`. A name whose negation may have swallowed an affirmed
  * word (`ohne Putz: Kalksandstein`) is listed but never assigned, whatever
- * the matcher: unresolved beats a wrong factor. Results keep first-seen name order.
+ * the matcher, and so is one whose best candidate conflicts with its numbers
+ * (`EPS 100` for `EPS 200`) or lacks a word the name affirms: unresolved beats
+ * a wrong factor. Results keep first-seen name order.
  */
 export async function matchMaterials(
   shares: readonly MaterialQuantity[],

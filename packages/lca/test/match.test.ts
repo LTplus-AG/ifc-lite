@@ -453,7 +453,13 @@ describe('matchMaterials', () => {
     // An entry without numbers, or one that shares a length, never conflicts.
     expect(await offered('Beton C25/30', '01.002')).toEqual({ code: '01.002' });
     const slab = { ...material(ds, '01.002'), code: '01.925', name: { de: 'Beton 20 cm', fr: 'Béton 20 cm' } };
-    expect(await offered('Beton C25/30 200 mm', '01.925', { ...ds, materials: [...ds.materials, slab] })).toEqual({ code: '01.925' });
+    const slabs = { ...ds, materials: [...ds.materials, slab, { ...slab, code: '01.926', name: { de: 'Beton 30 cm', fr: 'Béton 30 cm' } }] };
+    expect(await offered('Beton C25/30 200 mm', '01.925', slabs)).toEqual({ code: '01.925' });
+    // Lengths alone never conflict: a grade or a thickness against a thickness.
+    expect(await offered('Beton C25/30', '01.925', slabs)).toEqual({ code: '01.925' });
+    expect(await offered('Beton 20 cm', '01.926', slabs)).toEqual({ code: '01.926' });
+    expect(lexicalMatch({ name: 'Beton C25/30' }, slabs, 30).find((c) => c.code === '01.925')?.score)
+      .toBe(lexicalMatch({ name: 'Beton' }, slabs, 30).find((c) => c.code === '01.925')?.score);
   });
 
   it('pins the lack and glue boundaries (Neon r6 on #13361)', async () => {
@@ -740,6 +746,12 @@ describe('matchMaterials', () => {
     let seen: AbortSignal | undefined;
     await matchMaterials(many, ds, { matcher: { match: (_q, _d, _k, signal) => ((seen = signal), Promise.resolve([])) } });
     expect(seen && getEventListeners(seen, 'abort')).toEqual([]);
+    // And on the combined signal when the caller passes one.
+    const caller = new AbortController();
+    await matchMaterials(many, ds, { signal: caller.signal, matcher: { match: (_q, _d, _k, signal) => ((seen = signal), Promise.resolve([])) } });
+    expect(seen).not.toBe(caller.signal);
+    expect(seen && getEventListeners(seen, 'abort')).toEqual([]);
+    expect(getEventListeners(caller.signal, 'abort')).toEqual([]);
     // Also when the matcher aborts the caller's signal as the batch starts.
     const early = new AbortController();
     const aborting: Matcher = { match: () => (early.abort(new Error('aborted at start')), new Promise(() => {})) };

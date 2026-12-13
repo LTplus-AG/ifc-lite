@@ -8,11 +8,13 @@
  *   pnpm --filter @ifc-lite/geodata-ch build
  *   pnpm --filter @ifc-lite/geodata-ch smoke:live
  *
- * About 60 requests at the client's default 5 requests/second per host.
+ * About 60 requests at the client's default 5 requests/second per host, plus
+ * the WMS and WMTS capabilities documents, fetched directly (not counted).
  * Exits non-zero on the first failed expectation.
  */
 
 import { createSwissGeodata, VECTOR_LAYERS } from '../dist/index.js';
+import { capabilitiesLayers, serviceProblems } from './capabilities.mjs';
 
 const geo = createSwissGeodata();
 const results = [];
@@ -115,6 +117,24 @@ await step('building register points in a polygon', async () => {
   const r = await geo.features(VECTOR_LAYERS.buildingRegister, tri);
   expect(r.features.length > 0 && !r.truncated, `${r.features.length} GWR entries, truncated ${r.truncated}`);
   return `${r.features.length} GWR entries in ${r.requests} queries`;
+});
+
+await step('map layer descriptors match the live capabilities', async () => {
+  const layers = geo.mapLayers();
+  const docTypes = new Map(layers.flatMap((l) => l.services.map((s) => [s.capabilitiesUrl, s.type])));
+  const docs = new Map(
+    await Promise.all(
+      [...docTypes].map(async ([u, type]) => {
+        const res = await fetch(u, { signal: AbortSignal.timeout(30_000) });
+        expect(res.ok, `GET ${u} answered HTTP ${res.status}`);
+        // A cut-off document throws even when every layer was found: no XML client could read it.
+        return [u, capabilitiesLayers(await res.text(), type)];
+      }),
+    ),
+  );
+  const problems = layers.flatMap((l) => l.services.flatMap((s) => serviceProblems(l.id, s, docs.get(s.capabilitiesUrl).get(l.id))));
+  expect(problems.length === 0, problems.join('; '));
+  return `${layers.length} layers match (${docs.size} capabilities documents fetched outside the client)`;
 });
 
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed, ${geo.requestCount} network requests`);

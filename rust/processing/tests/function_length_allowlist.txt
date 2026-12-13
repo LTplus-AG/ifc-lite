@@ -26,11 +26,6 @@
    158 rust/export/src/gltf.rs write_bounded_glb
    260 rust/export/src/merged/mod.rs export_merged_models
    259 rust/processing/src/data_model/rows/mod.rs stream_rows
-   269 rust/export/src/rebar_schedule_build.rs build_rebar_schedule_impl
-   230 rust/export/src/step.rs emit
-   178 rust/export/src/step_log/write.rs emit
-   155 rust/export/src/step_map_rigid_contexts.rs representation_contexts
-   186 rust/export/src/usd.rs export_usd
    231 rust/geometry/src/instancing/group.rs collate_refs_impl
    166 rust/geometry/src/instancing/wire.rs encode_refs_with_finishes
    185 rust/geometry/src/mesh_orient.rs orient_mesh_outward_verdict

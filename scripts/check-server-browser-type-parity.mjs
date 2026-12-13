@@ -156,7 +156,7 @@ const RUST_QTY = 'rust/processing/src/data_model/quantity.rs';
 const TS_QTY_MAP = 'packages/parser/src/columnar-parser-indexes.ts';
 const TS_QTY_COLLECT = 'packages/parser/src/quantity-collect.ts';
 const RUST_MATERIALS = 'rust/processing/src/data_model/materials.rs';
-const TS_MATERIALS = 'packages/parser/src/material-resolver.ts';
+const TS_MATERIALS = 'packages/parser/src/material-definitions.ts';
 const HIERARCHY_SCHEMA_DIST = 'packages/parser/dist/relationship-schema-slots.js';
 
 export { ALLOWLIST };

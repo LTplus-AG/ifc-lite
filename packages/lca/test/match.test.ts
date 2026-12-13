@@ -75,7 +75,9 @@ describe('lexicalMatch', () => {
     expect(numbers('XPS 30 kg/m3, CO2-reduziert, Platte 120m2')).toEqual([{ value: '30' }, { value: '120' }]);
     expect(numbers('Gipsplatte 12,5 mm')).toEqual([{ value: '12.5', mm: '12.5' }]);
     expect(numbers('Gipsplatte 12.50')).toEqual([{ value: '12.5' }]);
-    // A negation ends at `;()`, or at `,` or a spaced dash between words.
+  });
+
+  it('ends a negation only at ;() or a comma or spaced dash between words (#13356)', () => {
     expect(numbers('Daemmung ohne Kaschierung, EPS 200')).toEqual([{ value: '200' }]);
     expect(numbers('Beton C25/30 (ohne Bewehrung 10 cm)')).toEqual([{ value: '25' }, { value: '30' }]);
     expect(tokens('Beton ohne, EPS')).toEqual(['beton', 'eps']);
@@ -85,6 +87,7 @@ describe('lexicalMatch', () => {
     expect(tokens('Beton ohne zus. Bewehrung & Putz')).toEqual(['beton']);
     expect(tokens('Beton ohne Bewehrung 25 - Kalksandstein')).toEqual(['beton']);
     expect(tokens('Beton ohne 10cm - 20cm Bewehrung')).toEqual(['beton']);
+    expect(tokens('Mauerwerk ohne Putz -Kalksandstein')).toEqual(['mauerwerk']);
     expect(tokens('Mauerwerk ohne Putz/Gips')).toEqual(['mauerwerk']);
     expect(tokens('Mauerwerk ohne Putz: Kalksandstein')).toEqual(['mauerwerk']);
     expect(tokens('Beton ohne10cm Bewehrung')).toEqual(['beton']);
@@ -166,6 +169,9 @@ describe('matchMaterials', () => {
     expect(await assigned('Mauerwerk ohne Putz — Kalksandstein')).toBe('02.002');
     expect(await assigned('Daemmung ohne Kaschierung, EPS')).toBe('10.005');
     expect(await assigned('Beton sans l’armature')).toBe('01.002');
+    expect(await assigned('Beton ohne-Bewehrung')).toBe('01.002');
+    expect(await assigned('Beton ohne Daemmung und Bewehrung')).toBe('01.002');
+    expect(await assigned('Beton ohne 2,5% Bewehrung')).toBe('01.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
   });

@@ -30,7 +30,7 @@ const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
  * (`Putz - Kalksandstein`). Next to a number either could be a decimal or
  * a range (`2,5`, `10 - 20`), so there, like every other mark, it continues.
  */
-const DELIMITER = String.raw`[;()]|(?<=[a-z])(?:\s*,|\s+[-–—])\s*(?=[a-z])`;
+const DELIMITER = String.raw`[;()]|(?<=[a-z])(?:\s*,\s*|\s+[-–—]\s+)(?=[a-z])`;
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:ohne|sans|without)(?![a-z])(?:(?!${DELIMITER}).)*`, 'g');
 
 /**

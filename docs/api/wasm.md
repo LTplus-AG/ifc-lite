@@ -495,6 +495,9 @@ session with `sparseBegin` and release it with `sparseEnd` in a `finally` block.
    offset in IFC Z-up coordinates and the tile origin in viewer Y-up
    coordinates. Pass `undefined` for `plane_angle_to_radians` to use installed
    project units. Without those records the default is radians.
+   Use `setSkipVoids(true)` to ignore `IfcRelVoidsElement` cuts from both
+   installed records and caller-supplied opening lists. Authored boolean cuts
+   remain. Call `setSkipVoids(false)` to restore relationship cuts on the next mesh.
    List known `IfcRepresentationMap` IDs in `known_rep_map_ids` to preserve
    instancing even for one occurrence. Pass cached prototype hashes as
    consecutive `[hashLo, hashHi]` pairs in `built_proto_hashes`.

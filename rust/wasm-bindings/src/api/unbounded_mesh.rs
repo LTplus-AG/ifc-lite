@@ -184,13 +184,19 @@ impl IfcAPI {
             decoder,
             ResolveOptions { collect_indexed_colour_full: true, defer_attached_styles: false },
         );
-        for (host, openings) in ifc_lite_processing::prepass::voids_from_flat(void_keys, void_counts, void_values) {
-            let dst = resolved.void_index.entry(host).or_default();
-            let mut seen: FxHashSet<u32> = dst.iter().copied().collect();
-            for op in openings {
-                if seen.insert(op) { dst.push(op); }
+        let void_index = if self.skip_voids() {
+            // Gross hosts ignore both sources of relationship cuts, keeping authored booleans.
+            Arc::default()
+        } else {
+            for (host, openings) in ifc_lite_processing::prepass::voids_from_flat(void_keys, void_counts, void_values) {
+                let dst = resolved.void_index.entry(host).or_default();
+                let mut seen: FxHashSet<u32> = dst.iter().copied().collect();
+                for op in openings {
+                    if seen.insert(op) { dst.push(op); }
+                }
             }
-        }
+            Arc::new(resolved.void_index)
+        };
         for (gid, color) in ifc_lite_processing::prepass::style_colors_from_flat(style_ids, style_colors) {
             resolved.geometry_style_index.insert(gid, GeometryStyleInfo::from_color(color));
         }
@@ -203,7 +209,7 @@ impl IfcAPI {
         crate::api::content_lifetime::discard(&self.content.cached_texture_index);
         let texture_index = self.get_or_build_texture_index(content, decoder);
         let ctx = self.content.production_model.snapshot(OwnedMeshProductionData {
-            void_index: Arc::new(resolved.void_index),
+            void_index,
             geometry_style_index: Arc::new(resolved.geometry_style_index),
             indexed_colour_full: Arc::new(resolved.indexed_colour_full),
             element_material_colors: Arc::new(resolved.element_material_colors),

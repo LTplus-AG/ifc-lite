@@ -491,3 +491,113 @@ fn omitted_plane_angle_resolves_from_model_units_and_opening_merge_dedupes() {
     }
     retry_api.sparse_end_tile();
 }
+
+// #13170: measure the packed wall, not just the opening list passed to production.
+const WALL_WITH_OPENINGS: &str =
+    include_str!("../../../processing/tests/fixtures/issue_2019_wall_two_overlapping_openings.ifc");
+// Allow for the exact kernel's 1/65536 m snap grid over the wall's exposed area.
+const VOLUME_TOLERANCE: f64 = 32.0 / 65536.0;
+
+fn sparse_wall(source: &str, install_relationship: bool) -> IfcAPI {
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 65_536);
+    // Install the wall and opening solids A and B, but only the requested relationship.
+    let mut ids: Vec<u32> = (1..=70).collect();
+    if install_relationship {
+        ids.push(80); // #30 -> opening A (#50)
+    }
+    ids.push(130); // optional authored difference
+    api.sparse_install_filtered_raw(source.as_bytes(), &ids).unwrap();
+    api
+}
+
+fn packed_wall_volume(api: &IfcAPI, openings: &[u32]) -> f64 {
+    use crate::api::unbounded_mesh_pack::FLAT_VERTEX_BYTES;
+    let hosts: &[u32] = if openings.is_empty() { &[] } else { &[30] };
+    let counts = [openings.len() as u32];
+    let mesh = api
+        .mesh_unbounded_tile_sparse_raw(
+            &[30],
+            1.0,
+            [0.0; 3],
+            false,
+            [0.0; 3],
+            hosts,
+            &counts[..hosts.len()],
+            openings,
+            &[],
+            &[],
+            None,
+            &[],
+            &[],
+        )
+        .unwrap();
+    assert!(mesh.missing_product_ids.is_empty() && mesh.failed_product_ids.is_empty());
+    assert_eq!(mesh.product_ids, [30]);
+    assert_eq!(mesh.opaque_pages.len(), 1);
+    let page = &mesh.opaque_pages[0];
+    let positions: Vec<f32> = page
+        .vertices
+        .chunks_exact(FLAT_VERTEX_BYTES)
+        .flat_map(|vertex| vertex[..12].chunks_exact(4))
+        .map(|word| f32::from_le_bytes(word.try_into().unwrap()))
+        .collect();
+    let indices: Vec<u32> = page.indices.iter().copied().map(u32::from).collect();
+    ifc_lite_testkit::mesh::signed_volume(&positions, &indices).abs()
+}
+
+fn check_wall_toggle(install_relationship: bool, openings: &[u32]) {
+    let api = sparse_wall(WALL_WITH_OPENINGS, install_relationship);
+    let cut = packed_wall_volume(&api, openings);
+    // A removes 1 x 0.2 x 1.2 m³. Overlapping B extends the cut beyond A.
+    if openings.contains(&70) {
+        assert!(cut > 0.0 && cut < 2.16 - VOLUME_TOLERANCE, "combined cut: {cut}");
+    } else {
+        assert!((cut - 2.16).abs() < VOLUME_TOLERANCE, "single cut: {cut}");
+    }
+    api.set_skip_voids(true);
+    let gross = packed_wall_volume(&api, openings);
+    assert!((gross - 2.4).abs() < VOLUME_TOLERANCE, "gross wall: {gross}");
+    api.set_skip_voids(false);
+    let restored = packed_wall_volume(&api, openings);
+    assert!((restored - cut).abs() < VOLUME_TOLERANCE, "restored: {restored}, cut: {cut}");
+    api.sparse_end_tile();
+}
+
+#[test]
+fn sparse_gross_host_skips_arena_openings() {
+    check_wall_toggle(true, &[]);
+}
+
+#[test]
+fn sparse_gross_host_skips_caller_openings() {
+    check_wall_toggle(false, &[50]);
+}
+
+#[test]
+fn sparse_gross_host_skips_both_opening_sources() {
+    check_wall_toggle(true, &[70, 70]);
+}
+
+#[test]
+fn sparse_ordinary_host_merges_openings_once_in_order() {
+    let api = IfcAPI::new();
+    let source = b"#80=IFCRELVOIDSELEMENT('a',$,$,$,#30,#50);
+                   #81=IFCRELVOIDSELEMENT('b',$,$,$,#30,#60);";
+    let mut decoder = ifc_lite_core::EntityDecoder::new(source);
+    let style = api.resolve_tile_prepass(source, &mut decoder, &[30], &[4], &[60, 70, 70, 40], &[], &[]);
+    assert_eq!(style.ctx.borrowed().void_index[&30], [50, 60, 70, 40]);
+}
+
+#[test]
+fn sparse_gross_host_preserves_authored_boolean_difference() {
+    // Use A's solid as an explicit IfcBooleanResult, without any relationship cuts.
+    let source = WALL_WITH_OPENINGS
+        .replace("'SweptSolid',(#26)", "'CSG',(#130)")
+        .replace("ENDSEC;\nEND-ISO", "#130=IFCBOOLEANRESULT(.DIFFERENCE.,#26,#46);\nENDSEC;\nEND-ISO");
+    let api = sparse_wall(&source, false);
+    api.set_skip_voids(true);
+    let volume = packed_wall_volume(&api, &[]);
+    assert!((volume - 2.16).abs() < VOLUME_TOLERANCE, "authored difference: {volume}");
+    api.sparse_end_tile();
+}

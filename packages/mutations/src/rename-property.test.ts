@@ -389,6 +389,24 @@ describe('colliding property paths', () => {
     return view;
   }
 
+  it('refuses to overwrite another path’s tombstone (#13362 Q)', () => {
+    const view = colliding();
+    view.deleteProperty(1, 'A', 'B:C');
+    const before = snapshot(view);
+    expect(() => view.setProperty(1, 'A:B', 'C', 'v')).toThrow(/share a storage key/);
+    expect(snapshot(view)).toEqual(before);
+  });
+
+  it('refuses member and set deletes that would overwrite another edit (#13362 Q)', () => {
+    const view = colliding();
+    view.setProperty(1, 'A:B', 'C', 'v');
+    const before = snapshot(view);
+    expect(() => view.deletePropertySet(1, 'A')).toThrow(/share a storage key/);
+    expect(() => view.deleteProperty(1, 'A', 'B:C')).toThrow(/share a storage key/);
+    expect(() => view.createPropertySet(1, 'A', [{ name: 'B:C', value: 'v' }])).toThrow(/share a storage key/);
+    expect(snapshot(view)).toEqual(before);
+  });
+
   it('keeps a surviving member visible and unedited after deleting its namesake', () => {
     const view = colliding();
     view.deletePropertySet(1, 'A');
@@ -403,12 +421,13 @@ describe('colliding property paths', () => {
     expect(view.getForEntity(1)[0].properties.map(p => p.name)).toEqual(['Width', 'Unset']);
   });
 
-  it('does not inherit a different target’s rename on a later write', () => {
+  it('refuses a later write over a different target’s rename', () => {
     const view = colliding();
     view.deletePropertySet(1, 'A:B');
     view.deletePropertySet(1, 'A');
     view.renameProperty([1], member('X', 'y'), member('A', 'B:C'));
-    expect(view.setProperty(1, 'A:B', 'C', 'new').propertyRename).toBeUndefined();
+    expect(() => view.setProperty(1, 'A:B', 'C', 'new')).toThrow(/share a storage key/);
+    expect(view.getPropertyValue(1, 'A', 'B:C')).toBe('third');
   });
 });
 

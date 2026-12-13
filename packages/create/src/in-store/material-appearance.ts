@@ -32,10 +32,7 @@ export type Definition = { id: number; representations: number[] };
 const ref = (id: number) => `#${id}`;
 const label = (value: unknown) => typeof value === 'string' ? value : null;
 /** Copied IfcLabel text, kept as a literal so '#42' is never read as a reference. */
-const text = (value: unknown): IfcAttributeValue => {
-  if (typeof value === 'string') return stepString(value);
-  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? stepString(value.literal) : null;
-};
+const text = (value: unknown): IfcAttributeValue => typeof value === 'string' ? stepString(value) : null;
 
 /** A material has one definition. Keep unrelated representations and styles. */
 export function emitMaterialAppearance(
@@ -58,8 +55,7 @@ export function emitMaterialAppearance(
     }
   }
   // A material name such as '#42' must stay text, not become a reference.
-  const styleName = name === undefined ? undefined : stepString(name);
-  const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, styleName, previous);
+  const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
   const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
   const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', [ref(item.expressId)]]);
   representations.unshift(ref(representation.expressId));

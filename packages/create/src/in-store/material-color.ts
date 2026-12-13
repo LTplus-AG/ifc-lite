@@ -35,21 +35,18 @@ function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: Rea
     for (const { expressId } of iterateEffectiveEntityIds(store, view, [MDR])) {
       if (view.hasNewEntity(expressId)) continue;
       const target = asRef(read(expressId)?.attributes[3]);
-      if (target !== null) ids.set(target, [...(ids.get(target) ?? []), expressId]);
+      if (target === null) continue;
+      let list = ids.get(target);
+      if (!list) ids.set(target, list = []);
+      list.push(expressId);
     }
     index = { store, revision, ids };
     sourceIndexes.set(view, index);
   }
   const found = [...(index.ids.get(materialId) ?? [])];
-  // Created rows are indexed by authored type. A retype into the class must
-  // count too; `read` applies retypes, so one away from it is filtered out.
-  const created = new Set<number>();
-  for (const row of view.readNewEntitiesOfType(MDR)) created.add(row.expressId);
-  for (const id of view.getTypeMutations().keys()) if (view.hasNewEntity(id)) created.add(id);
-  for (const id of created) {
-    if (view.isDeleted(id)) continue;
-    const live = read(id);
-    if (live?.type.toUpperCase() === MDR.toUpperCase() && asRef(live.attributes[3]) === materialId) found.push(id);
+  // No source ids: only created rows, by effective type and without deleted ones.
+  for (const { expressId } of iterateEffectiveEntityIds(store, view, [MDR], [])) {
+    if (asRef(read(expressId)?.attributes[3]) === materialId) found.push(expressId);
   }
   return found;
 }
@@ -81,9 +78,8 @@ export function setMaterialColorInStore(
   const existing = id === undefined ? undefined : { id, representations: refList(read(id)?.attributes[2]) };
   const contextId = resolveBodyContextId(store, view);
   if (contextId === null) throw new Error(`${op}: Color needs a geometric representation context, and the model has none`);
-  const rawName = material.attributes[0];
-  const name = typeof rawName === 'string' ? rawName
-    : rawName && typeof rawName === 'object' && 'literal' in rawName && typeof rawName.literal === 'string' ? rawName.literal : undefined;
+  // The reader has already unwrapped literal markers.
+  const name = typeof material.attributes[0] === 'string' ? material.attributes[0] : undefined;
   const result = editor.runAtomic(draft => {
     const live = createStyleEntityReader(store, draft);
     const appearance = emitMaterialAppearance(draft, store.schemaVersion, materialId, name, parsed, contextId, existing, live);

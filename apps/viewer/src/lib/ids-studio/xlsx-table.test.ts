@@ -109,6 +109,14 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const fewer = two();
     set16(fewer, eocd(fewer) + 10, 1);
     await assert.rejects(boundedXlsx(fewer), /not a zip it can read/);
+    // A last record with a zip64 offset ends the search: no earlier record is read in its place.
+    const plain2 = zip();
+    const record = plain2.slice(eocd(plain2), eocd(plain2) + 22);
+    record.fill(0xff, 16, 20);
+    const shadowed = new Uint8Array(plain2.length + 22);
+    shadowed.set(plain2);
+    shadowed.set(record, plain2.length);
+    await assert.rejects(boundedXlsx(shadowed), /not a zip it can read/);
     // Disk numbers are not read, as JSZip does not read them, but for all ones, its zip64 mark.
     const disk = two();
     for (const field of [4, 6, 8]) set16(disk, eocd(disk) + field, 3);

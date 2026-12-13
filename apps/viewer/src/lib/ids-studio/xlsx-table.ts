@@ -164,9 +164,9 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const [{ Inflate, zipSync }, { SaxesParser }] = await Promise.all([import('fflate'), import('saxes')]);
   // The end-of-directory record: within the last 64 KB comment plus its own 22 bytes, the last whose directory
   // ends at it, or at a 56-byte zip64 end record that ends at the locator (20 bytes, pointing at that record, of at
-  // most one disk) just before it. A comment may hold the signature, and bytes may follow the record; bytes before
-  // the archive are not read. Disk numbers are not read but for all ones, JSZip's zip64 mark: the copy written for
-  // exceljs has none of its own.
+  // most one disk) just before it. A comment may hold the signature, and bytes may follow the record; an archive with
+  // bytes before it is refused (JSZip would read it). Disk numbers are not read, as the copy written for exceljs has
+  // none of its own; but a record with any field all ones, JSZip's zip64 mark, ends the search refused.
   const directoryEnd = (at: number): number | undefined => {
     const from = u32(bytes, at + 16);
     const end = from + u32(bytes, at + 12);
@@ -176,14 +176,13 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   let eocd = -1;
   let dirEnd: number | undefined;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff) && eocd < 0; at--) {
-    if (u32(bytes, at) === 0x06054b50 && (dirEnd = directoryEnd(at)) !== undefined) eocd = at;
+    if (u32(bytes, at) !== 0x06054b50) continue;
+    // Zip64 values are never needed under the 1 MB import cap; a writer that forces them into every entry is not read.
+    if ([4, 6, 8, 10].some((f) => u16(bytes, at + f) === 0xffff) || u32(bytes, at + 12) === 0xffffffff || u32(bytes, at + 16) === 0xffffffff) throw broken();
+    if ((dirEnd = directoryEnd(at)) !== undefined) eocd = at;
   }
   if (eocd < 0 || dirEnd === undefined) throw broken();
   const count = u16(bytes, eocd + 10);
-  // Zip64 values (a count, size or offset of all ones) are never needed under the 1 MB import cap. A writer that
-  // forces them into every entry is not read.
-  const ones = [4, 6, 8, 10].some((f) => u16(bytes, eocd + f) === 0xffff) || u32(bytes, eocd + 12) === 0xffffffff || u32(bytes, eocd + 16) === 0xffffffff;
-  if (ones) throw broken();
   if (count > MAX_XLSX_ENTRIES) throw new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
   const parts: Record<string, Uint8Array> = {};
   const decoder = new TextDecoder();

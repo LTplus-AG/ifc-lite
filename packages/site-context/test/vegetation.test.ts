@@ -144,21 +144,23 @@ describe('vegetation layer', () => {
     expect(worldOf(layer.features[0]).some((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3)).toBe(true);
   });
 
-  it('clips a huge segment to the site and leaves out a feature with a non-finite coordinate', async () => {
+  it('clips a long segment to the site and leaves out features with absurd coordinates', async () => {
     const { x, y } = CENTRE;
     const { layer } = await vegetation({
       features: [
-        hedge(24, [[x - 10, y], [x + 1e12, y]], 1e12),
+        hedge(24, [[x - 10, y], [x + 5e6, y]], 5e6),
         hedge(25, [[x - 10, y + 5], [x, y + 5], [x, Infinity]], 20),
-        // Finite, but the whole segment's length overflows to Infinity.
-        hedge(27, [[x - 10, y - 5], [x + 1.5e308, y - 5 + 1.5e308]], 0),
+        // Finite, but a difference of two such coordinates overflows to Infinity.
+        hedge(27, [[-1.5e308, y - 5], [1.5e308, y - 5]], 0),
       ],
     });
-    expect(layer.features.map((f) => f.id)).toEqual(['vegetation:24', 'vegetation:27']);
-    const xs = worldOf(layer.features[0]).map((p) => p[0]);
+    expect(layer.features.map((f) => f.id)).toEqual(['vegetation:24']);
+    const pts = worldOf(layer.features[0]);
+    expect(pts.every((p) => p.every(Number.isFinite))).toBe(true);
+    const xs = pts.map((p) => p[0]);
     expect(Math.max(...xs)).toBeLessThanOrEqual(x + RADIUS);
     expect(Math.min(...xs)).toBeLessThanOrEqual(x - 9.5);
-    expect(layer.issues.find((i) => i.code === 'vegetation-unsupported-geometry')?.count).toBe(1);
+    expect(layer.issues.find((i) => i.code === 'vegetation-unsupported-geometry')?.count).toBe(2);
   });
 
   it('counts a line of identical vertices as unusable instead of dropping it silently', async () => {

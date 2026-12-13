@@ -44,14 +44,19 @@ export interface VegetationLayerInput {
 /** Consecutive vertices closer than this (metres) count as one. */
 const SAME_POINT = 1e-6;
 
+/** LV95 coordinates are in the low millions of metres; anything this large is corrupt, not a far-away hedge. */
+const MAX_COORDINATE = 1e7;
+
 /**
  * The feature's lines without repeated consecutive vertices; a line left with one point is dropped. A
- * feature with a non-finite coordinate (JSON.parse reads `1e400` as Infinity) has no usable lines.
+ * feature with a coordinate that is not finite (JSON.parse reads `1e400` as Infinity) or beyond
+ * `MAX_COORDINATE` has no usable lines, so differences between its coordinates cannot overflow.
  */
 function lines(f: Feature): number[][][] {
   const g = f.geometry;
   const raw = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
-  if (raw.some((path) => path.some((p) => !Number.isFinite(p[0]) || !Number.isFinite(p[1])))) return [];
+  const usable = (v: number) => Number.isFinite(v) && Math.abs(v) <= MAX_COORDINATE;
+  if (raw.some((path) => path.some((p) => !usable(p[0]) || !usable(p[1])))) return [];
   return raw
     .map((path) => path.reduce<number[][]>((kept, p) => {
       const q = kept[kept.length - 1];
@@ -100,7 +105,8 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
     const [px, py] = line[i];
     const [qx, qy] = line[i + 1];
     const t = clipSegment(px, py, qx, qy, bbox, pad);
-    if (!t) {
+    // Missing the box, or only touching it at one point, leaves nothing to draw.
+    if (!t || t[1] <= t[0]) {
       flush();
       continue;
     }
@@ -109,10 +115,7 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
       flush();
       run.push(at(t[0]));
     }
-    // Measured on the clipped part: the whole segment's length can overflow for absurd coordinates.
-    const [sx, sy] = at(t[0]);
-    const [ex, ey] = at(t[1]);
-    const n = Math.max(1, Math.ceil(Math.hypot(ex - sx, ey - sy) / DENSIFY_STEP - 1e-9));
+    const n = Math.max(1, Math.ceil((Math.hypot(qx - px, qy - py) * (t[1] - t[0])) / DENSIFY_STEP - 1e-9));
     for (let k = 1; k <= n; k++) run.push(at(t[0] + ((t[1] - t[0]) * k) / n));
     if (t[1] < 1) flush();
   }
@@ -236,7 +239,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
   let unsupported = 0;
   for (const f of result.features) {
     const paths = lines(f);
-    // A line with no segment of non-zero length is as unusable as a point; so is a feature with a non-finite coordinate.
+    // A line with no segment of non-zero length is as unusable as a point; so is a feature with an absurd coordinate.
     if (paths.length === 0) {
       unsupported++;
       continue;
@@ -271,7 +274,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     complete = false;
   }
   if (unsupported > 0) {
-    issues.push({ code: 'vegetation-unsupported-geometry', severity: 'warning', message: `${unsupported} features were not lines of non-zero length with finite coordinates and are left out whole`, count: unsupported });
+    issues.push({ code: 'vegetation-unsupported-geometry', severity: 'warning', message: `${unsupported} features were not lines of non-zero length with plausible LV95 coordinates and are left out whole`, count: unsupported });
     complete = false;
   }
   issues.push({ code: 'vegetation-data-status', severity: 'info', message: `VECTOR25 hedges and trees were extracted from the 1:25 000 national map; data status ${DATA_STATUS}` });

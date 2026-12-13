@@ -845,16 +845,23 @@ ${quantities('#22')}`);
         });
     });
 
-    // #13363 review 4904788909: non-numeric member tokens in source lists still keep valid siblings and flag incomplete.
+    // #13363 review round 4 finding 2 (4904788909): non-numeric member tokens in quantity lists still report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;
-        const topLevel = extractMaterialVolumes(await parse(body.replace('#33,#60', '#33,$,#60')), 10);
+        const topStore = await parse(body.replace('#33,#60', '#33,$,#60'));
+        const topLevel = extractMaterialVolumes(topStore, 10);
         expect(topLevel).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
         expect(topLevel.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        expect(extractMaterialVolumes(topStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+            elementVolume: null, volumeSource: null, complete: false,
+        });
 
-        const nested = extractMaterialVolumes(await parse(body.replace('(#62)', '(#62,$)')), 10);
-        expect(nested).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
-        expect(nested.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+        const nestedStore = await parse(body.replace('(#62)', '(#62,$)'));
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const nested = extractMaterialVolumes(nestedStore, 10, view);
+            expect(nested).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(nested.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+        }
 
         if (owner === 'type') {
             const rejectedDuplicate = extractMaterialVolumes(await parse(`${model}

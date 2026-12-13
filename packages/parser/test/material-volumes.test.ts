@@ -1014,9 +1014,22 @@ ${quantities('#70')}`);
     it('#13363 returns null on flat unavailable type read while visiting keeps readable sets on dangling DefinesByProperties target', async () => {
         const store = await parse(`${model.replace('(#32)', '$').replace('(#33,#60,#61)', '(#33)')}
 #70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),(#999,#32));`, '#3,#4', 'IFC4X3');
-        const expected = extractTypeQuantitiesOnDemand(store, 10);
-        expect(expected?.quantities.map(q => q.name)).toEqual(['Qto_WallBaseQuantities']);
-        expect(expected?.quantities[0].quantities[0]).toMatchObject({ name: 'NetVolume', value: 8 });
+        const expected = {
+            typeName: 'Type',
+            typeId: 31,
+            quantities: [{
+                name: 'Qto_WallBaseQuantities',
+                globalId: 'qt',
+                quantities: [{
+                    name: 'NetVolume',
+                    type: QuantityType.Volume,
+                    value: 8,
+                    explicitUnit: 'm³',
+                    explicitUnitSiScale: 1,
+                }],
+            }],
+        };
+        expect(extractTypeQuantitiesOnDemand(store, 10)).toEqual(expected);
         expect(readTypeQuantitiesForElement(store, 10)).toEqual({ quantities: expected, refused: true });
 
         const view = new MutablePropertyView(null, 'm');

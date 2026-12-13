@@ -125,19 +125,21 @@ function addInto(target: Impacts, add: Impacts): void {
   }
 }
 
-function issueOr(
+/** The share's quantity in its factor's declared unit, or why there is none. */
+function resolve(
   share: MaterialQuantity,
   assignment: Assignment | undefined,
-  material: LcaMaterial | undefined,
+  byCode: ReadonlyMap<string, LcaMaterial>,
   options: CalculateOptions,
-): RowIssue | number {
+): RowIssue | { value: number; material: LcaMaterial } {
   if (share.unquantified) return share.unquantified;
   if (!assignment) return 'unassigned';
+  const material = byCode.get(assignment.code);
   if (!material) return 'unknown-code';
   const converted = toDeclaredUnit(share.quantities, material, options);
   if (typeof converted !== 'number') return converted;
   const value = converted * (assignment.quantityFactor ?? 1);
-  return Number.isFinite(value) && value >= 0 ? value : 'invalid-quantity';
+  return Number.isFinite(value) && value >= 0 ? { value, material } : 'invalid-quantity';
 }
 
 function row(
@@ -147,12 +149,12 @@ function row(
   options: CalculateOptions,
 ): LcaRow {
   const out: LcaRow = { elementId: share.elementId, materialName: share.materialName, code: assignment?.code ?? null, quantity: null, impacts: null };
-  const material = assignment ? byCode.get(assignment.code) : undefined;
-  const value = issueOr(share, assignment, material, options);
-  if (typeof value !== 'number' || !material) {
-    if (typeof value !== 'number') out.issue = value;
+  const resolved = resolve(share, assignment, byCode, options);
+  if (typeof resolved === 'string') {
+    out.issue = resolved;
     return out;
   }
+  const { value, material } = resolved;
   out.quantity = { value, unit: material.unit };
   out.impacts = mapImpacts((key) => {
     const f = material.impacts[key];

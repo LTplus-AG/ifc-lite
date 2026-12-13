@@ -108,7 +108,7 @@ describe('matchMaterials', () => {
     expect(peak).toBe(2);
   });
 
-  it('stops calling the matcher after the first failure and tolerates a non-numeric concurrency', async () => {
+  it('stops and aborts the matcher after the first failure and tolerates a non-numeric concurrency', async () => {
     const many: MaterialQuantity[] = ['A', 'B', 'C', 'D'].map((n, i) => ({ elementId: i, materialName: n, quantities: { m3: 1 } }));
     const called: string[] = [];
     const failing: Matcher = {
@@ -119,7 +119,23 @@ describe('matchMaterials', () => {
     };
     await expect(matchMaterials(many, ds, { matcher: failing, concurrency: 1 })).rejects.toThrow('429');
     expect(called).toEqual(['A']);
+
+    // A second worker's in-flight call sees the abort.
+    const signals: AbortSignal[] = [];
+    const slow: Matcher = {
+      match: (q, _d, _k, signal) => {
+        if (signal) signals.push(signal);
+        return q.name === 'A' ? Promise.reject(new Error('429')) : new Promise((r) => setTimeout(() => r([]), 20));
+      },
+    };
+    await expect(matchMaterials(many, ds, { matcher: slow, concurrency: 2 })).rejects.toThrow('429');
+    expect(signals.length).toBe(2);
+    expect(signals.every((s) => s.aborted)).toBe(true);
     const { matches } = await matchMaterials(many, ds, { concurrency: Number.NaN });
     expect(matches).toHaveLength(4);
+
+    const cancelled = new AbortController();
+    cancelled.abort(new Error('user cancelled'));
+    await expect(matchMaterials(many, ds, { signal: cancelled.signal })).rejects.toThrow('user cancelled');
   });
 });

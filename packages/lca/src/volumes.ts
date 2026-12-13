@@ -48,16 +48,9 @@ export function sharesFromVolumes(
       out.push({ ...base, materialName: null, quantities: {}, unquantified: el.complete ? 'unresolved' : 'incomplete' });
       continue;
     }
-    if (!first) {
-      // No material at all: keep the element visible as an unassigned share.
-      out.push(
-        el.elementVolume === null
-          ? { ...base, materialName: null, quantities: {}, unquantified: 'no-quantity' }
-          : { ...base, materialName: null, quantities: { m3: el.elementVolume } },
-      );
-      continue;
-    }
-    for (const share of first.shares) {
+    // No material at all: one unnamed share keeps the element visible as unassigned.
+    const shares = first ? first.shares : [{ volume: el.elementVolume }];
+    for (const share of shares) {
       const materialName = share.materialName ?? null;
       out.push(
         share.volume === null

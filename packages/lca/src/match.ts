@@ -25,7 +25,8 @@ export interface MatchCandidate {
 }
 
 export interface Matcher {
-  match(query: MatchQuery, dataset: LcaDataset, topK: number): Promise<readonly MatchCandidate[]>;
+  /** `signal` aborts when another match in the same batch failed or the caller cancelled. */
+  match(query: MatchQuery, dataset: LcaDataset, topK: number, signal?: AbortSignal): Promise<readonly MatchCandidate[]>;
 }
 
 /**
@@ -137,6 +138,7 @@ export interface MatchOptions {
   minScore?: number;
   /** Names matched at once. Keep low for rate-limited model matchers. Default 4. */
   concurrency?: number;
+  signal?: AbortSignal;
 }
 
 function mostFrequent(counts: ReadonlyMap<string, number>): string | undefined {
@@ -162,6 +164,9 @@ export async function matchMaterials(
   options: MatchOptions = {},
 ): Promise<{ matches: MaterialMatch[]; assignments: Map<string, Assignment> }> {
   const { matcher = lexicalMatcher, topK = 5, minScore = 0.5, concurrency = 4 } = options;
+  // Aborted on the first failure so in-flight model calls stop too.
+  const batch = new AbortController();
+  const signal = options.signal ? AbortSignal.any([options.signal, batch.signal]) : batch.signal;
   const typeCounts = new Map<string, Map<string, number>>();
   for (const s of shares) {
     const key = materialKey(s.materialName);
@@ -173,20 +178,21 @@ export async function matchMaterials(
   const queries = [...typeCounts].map(([name, counts]) => ({ name, ifcType: mostFrequent(counts) }));
   const matches: MaterialMatch[] = new Array(queries.length);
   let next = 0;
-  let failed = false;
   const worker = async () => {
-    // Stop pulling work once any worker failed: the caller already has the rejection.
-    while (!failed && next < queries.length) {
+    while (next < queries.length) {
+      signal.throwIfAborted();
       const i = next++;
       try {
-        matches[i] = { materialName: queries[i].name, candidates: await matcher.match(queries[i], dataset, topK) };
+        matches[i] = { materialName: queries[i].name, candidates: await matcher.match(queries[i], dataset, topK, signal) };
       } catch (err) {
-        failed = true;
+        // Stop the other workers: the caller already has the rejection.
+        next = queries.length;
+        batch.abort(err);
         throw err;
       }
     }
   };
-  const workers = Math.min(Math.max(1, Math.floor(concurrency) || 1), Math.max(1, queries.length));
+  const workers = Math.max(1, Math.min(Math.floor(concurrency) || 1, queries.length));
   await Promise.all(Array.from({ length: workers }, worker));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {

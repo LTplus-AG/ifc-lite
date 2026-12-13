@@ -10,14 +10,13 @@
 
 /** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
 export function fold(text: string): string {
+  // One NFD pass handles precomposed and decomposed input alike: a vowel plus
+  // a combining diaeresis becomes the German `ae`/`oe`/`ue`, other marks drop.
   return text
-    .normalize('NFC')
-    .toLowerCase()
-    .replace(/ä/g, 'ae')
-    .replace(/ö/g, 'oe')
-    .replace(/ü/g, 'ue')
-    .replace(/ß/g, 'ss')
     .normalize('NFD')
+    .toLowerCase()
+    .replace(/([aou])̈/g, '$1e')
+    .replace(/ß/g, 'ss')
     .replace(/[̀-ͯ]/g, '');
 }
 

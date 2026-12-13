@@ -23,10 +23,14 @@
  * unterminated comment ends the scan with nothing found.
  *
  * Scan forward so comment delimiters in strings and apparent openers inside
- * comments cannot obscure the real closing parenthesis (#13370).
+ * comments cannot obscure the real closing parenthesis (#13370). When a string
+ * literal cannot be paired cleanly at a parameter boundary (an undoubled
+ * apostrophe) and the forward scan fails, fall back to the backward anchor
+ * checked against `skipStepTrivia`, so malformed strings containing `;` keep
+ * their frame for diagnostics and member-id readers (#7682, #13370).
  */
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { skipStepTrivia } from './step-slot-grammar.js';
+import { isStepSpaceCode, skipStepTrivia } from './step-slot-grammar.js';
 
 /** `#id=TYPE(`: everything a record's head says, as string offsets. */
 export interface StepRecordHead {
@@ -121,32 +125,100 @@ export function stepRecordType(text: string): string | null {
   return head === null ? null : text.slice(head.typeStart, head.typeEnd).toUpperCase();
 }
 
+/**
+ * Whether a string literal closing at `end` is followed by a parameter
+ * separator (`,` or `)` after trivia) or a wrapped doubled-quote continuation
+ * per ISO 10303-21 clause 5.6. Returns -1 when trivia hits an unterminated
+ * comment (not a stray apostrophe).
+ */
+function literalClosedCleanly(text: string, end: number): -1 | 0 | 1 {
+  const after = text.charCodeAt(end);
+  if (after === 0x2c || after === 0x29) return 1;
+  let wrap = end;
+  while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
+  if (wrap > end && text.charCodeAt(wrap) === 0x27) return 1;
+  const next = skipStepTrivia(text, end);
+  if (next < 0) return -1;
+  const code = text.charCodeAt(next);
+  return code === 0x2c || code === 0x29 ? 1 : 0;
+}
+
+/** Where a trailing comment ending just before `end` (with `*​/`) starts. */
+function commentStart(text: string, end: number, nearest: boolean): number {
+  if (end < 2) return -1;
+  if (nearest) return text.lastIndexOf('/*', end - 2);
+  const prev = text.lastIndexOf('*/', end - 2);
+  const floor = prev === -1 ? 0 : prev + 2;
+  const hit = text.indexOf('/*', floor);
+  return hit !== -1 && hit + 2 <= end ? hit : -1;
+}
+
+/** Walk back over trivia ending just before `k`. */
+function triviaBack(text: string, k: number, nearest: boolean): number {
+  for (;;) {
+    while (k > 0 && isStepSpaceCode(text.charCodeAt(k - 1))) k--;
+    if (k < 4 || text[k - 2] !== '*' || text[k - 1] !== '/') return k;
+    const start = commentStart(text, k - 2, nearest);
+    if (start === -1) return k;
+    k = start;
+  }
+}
+
+function frameBack(text: string, head: StepRecordHead, nearest: boolean, allowMissingSemicolon: boolean): StepRecordFrame | null {
+  let semi = triviaBack(text, text.length, nearest) - 1;
+  if (semi < 0 || text[semi] !== ';') {
+    if (!allowMissingSemicolon) return null;
+    semi = text.length;
+  }
+  const close = triviaBack(text, semi, nearest) - 1;
+  if (close <= head.open || text[close] !== ')') return null;
+  const verified = skipStepTrivia(text, close + 1) === semi
+    && (semi === text.length || skipStepTrivia(text, semi + 1) === text.length);
+  return verified ? { head, close, semi } : null;
+}
+
+function backwardFrame(text: string, head: StepRecordHead, allowMissingSemicolon: boolean): StepRecordFrame | null {
+  return frameBack(text, head, true, allowMissingSemicolon)
+    ?? frameBack(text, head, false, allowMissingSemicolon);
+}
+
 /** Find a closing parenthesis followed only by trivia, the terminator and trivia. */
 export function stepRecordFrame(text: string, { allowMissingSemicolon = false } = {}): StepRecordFrame | null {
   const head = stepRecordHead(text);
   if (head === null) return null;
   let i = head.open + 1;
+  let uncleanLiteral = false;
   while (i < text.length) {
     const c = text.charCodeAt(i);
     if (c === 0x27 /* ' */) {
       // Leave malformed apostrophes to the slot reader for diagnostics (#7682).
       const end = stepStringLiteralEnd(text, i);
-      i = end < 0 ? i + 1 : end;
+      if (end < 0) {
+        uncleanLiteral = true;
+        break;
+      }
+      const closed = literalClosedCleanly(text, end);
+      if (closed < 0) break;
+      if (closed === 0) uncleanLiteral = true;
+      i = end;
     } else if (c === 0x2f /* / */ && text.charCodeAt(i + 1) === 0x2a /* * */) {
       i = skipStepTrivia(text, i);
-      if (i < 0) return null;
+      if (i < 0) break;
     } else if (c === 0x29 /* ) */) {
       const close = i;
       const semi = skipStepTrivia(text, i + 1);
-      if (semi < 0) return null;
+      if (semi < 0) break;
       if (semi === text.length) return allowMissingSemicolon ? { head, close, semi } : null;
-      if (text[semi] === ';') return skipStepTrivia(text, semi + 1) === text.length ? { head, close, semi } : null;
+      if (text[semi] === ';') {
+        if (skipStepTrivia(text, semi + 1) === text.length) return { head, close, semi };
+        break;
+      }
       i = semi;
     } else if (c === 0x3b /* ; */) {
-      return null;
+      break;
     } else i++;
   }
-  return null;
+  return uncleanLiteral ? backwardFrame(text, head, allowMissingSemicolon) : null;
 }
 
 /** The text between the argument list's parentheses. */

@@ -56,6 +56,18 @@
    "args": "'it's',$"
   },
   {
+   "text": "#1=IFCWALL('it's; x',$);",
+   "args": "'it's; x',$"
+  },
+  {
+   "text": "#5=IFCPROPERTYSET('g',$,'Wall's; spec',$,(#1,#2));",
+   "args": "'g',$,'Wall's; spec',$,(#1,#2)"
+  },
+  {
+   "text": "#1=X('a') /* note) /* x */;",
+   "args": "'a'"
+  },
+  {
    "text": "#1=IFCFOO();",
    "args": ""
   },
@@ -75,7 +87,9 @@
   "#5=IFCWALL($);x",
   "#5=IFCWALL($) /* unterminated ;",
   "#5=IFCWALL;",
-  "#5=IFCWALL($) ;"
+  "#5=IFCWALL($)\u00a0;",
+  "#1=IFCWALL('a');#2=IFCWALL('b');",
+  "#1=IFCWALL('a' /* unterminated ) ;"
  ],
  "unframed": [
   "#2=(IFCA('x')IFCB(1));",

@@ -3,14 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { asSourceBytes, CompactEntityIndexBuilder, IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { StructuralAxes } from './schema-converter-structural-axes.js';
 import { StructuralDiagnostics } from './schema-converter-structural-diagnostics.js';
 import { internalPropertySetIds } from './step-internal-pset-ids.js';
-import type { PropertySetContext } from './step-property-set-readers.js';
+import { getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
 import { StepExporter } from './step-exporter.js';
 
 // #13370: ISO 10303-21 allows a comment on either side of an entity's `=`.
@@ -110,4 +110,24 @@ it.each(['/**/', '/* owner\n GlobalId */'])('preserves internal property set and
   const ids = exportIds();
   expect(ids).toHaveLength(2);
   expect(exportIds()).toEqual(ids);
+});
+
+it('reads property ids in a set whose text contains an undoubled apostrophe and semicolon (#13370 code review 2)', () => {
+  const bytes = new TextEncoder().encode("#5=IFCPROPERTYSET('g',$,'Wall's; spec',$,(#1,#2));");
+  const builder = new CompactEntityIndexBuilder(1);
+  builder.add(5, 'IFCPROPERTYSET', 0, bytes.byteLength);
+  const store = {
+    fileSize: bytes.byteLength,
+    schemaVersion: 'IFC4',
+    entityCount: 1,
+    parseTime: 0,
+    source: asSourceBytes(bytes),
+    entityIndex: { byId: builder.build(), byType: new Map([['IFCPROPERTYSET', [5]]]) },
+  } as unknown as IfcDataStore;
+  const ctx = {
+    dataStore: store,
+    mutationView: null,
+    isReadableSourceRef: () => true,
+  } as unknown as PropertySetContext;
+  expect(getPropertyIdsInSet(ctx, 5)).toEqual([1, 2]);
 });

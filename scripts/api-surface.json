@@ -6314,7 +6314,6 @@
     "selectSubsetSeeds: function",
     "serializeEntityArgs: function",
     "serializeEntitySubgraph: function",
-    "serializeStepValue: function",
     "serializeSubset: function",
     "stripNodePathPrefix: function",
     "tableToCsv: function",

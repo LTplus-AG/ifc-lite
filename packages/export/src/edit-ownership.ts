@@ -120,7 +120,7 @@ function fallbackCreatedReferences(
   const retype = view.getEntityTypeMutation?.(expressId) ?? null;
   const effectiveType = retype?.newType ?? row.type;
   const realSlots = getRealTypedSlots(effectiveType, schema);
-  const attrNames = named && named.length > 0 ? getAttributeNamesAcrossSchemas(effectiveType) : null;
+  const attrNames = getAttributeNamesAcrossSchemas(effectiveType);
   const coveredSlots = new Set<number>();
   let failedTokens: Map<string, unknown> | undefined;
   const rawTokens = row.attributes.map((value, i) => {
@@ -136,6 +136,16 @@ function fallbackCreatedReferences(
   const tokens = retype
     ? retypeArgTokens(rawTokens, row.type, effectiveType, retype.predefinedType, schema).tokens
     : rawTokens;
+  let needsPad = Boolean(named?.some(({ name }) => attrNames.indexOf(name) >= tokens.length));
+  if (!needsPad && positional) {
+    for (const [index] of positional) {
+      if (index >= tokens.length && index < attrNames.length) {
+        needsPad = true;
+        break;
+      }
+    }
+  }
+  const effectiveLength = needsPad ? Math.max(tokens.length, attrNames.length) : tokens.length;
   const authoredToken = (targetIndex: number): string => {
     const token = tokens[targetIndex];
     return token === undefined || failedTokens?.has(token) ? '$' : token;
@@ -162,11 +172,11 @@ function fallbackCreatedReferences(
   };
   if (positional) {
     for (const [index, value] of positional) {
-      if (index < 0) continue;
+      if (index < 0 || index >= effectiveLength) continue;
       if (mentionsId(index, () => serializePositionalOverride(effectiveType, index, value, authoredToken(index), realSlots, schema), value)) return true;
     }
   }
-  if (named && attrNames) {
+  if (named && attrNames.length > 0) {
     for (const { name, value } of named) {
       const index = attrNames.indexOf(name);
       if (index < 0 || coveredSlots.has(index)) continue;

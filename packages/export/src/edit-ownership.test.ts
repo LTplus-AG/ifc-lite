@@ -429,3 +429,30 @@ it('#13360 code review round 9 finding 2 checks named override when same-slot po
   expect(() => effectiveCreatedRecord(view, cleared, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(target)).not.toContain(cleared);
 });
+
+it('#13360 review 4906227011 ignores out-of-range positional overrides in fallbackCreatedReferences', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const style = editor.addEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
+
+  const item = editor.addEntity('IfcStyledItem', [null, [`#${style}`], '.0.']).expressId;
+  editor.setPositionalAttribute(item, 99, ['#42']);
+  expect(() => effectiveCreatedRecord(view, item, store.schemaVersion)).toThrow();
+  expect(view.getAttributeOverrideReferenceCandidates(42)).toContain(item);
+  expect(effectiveReferencers(store, view)(42)).not.toContain(item);
+
+  const wall1 = editor.addEntity('IfcWall', ['guid1', null, '.0.']).expressId;
+  editor.setPositionalAttribute(wall1, 99, ['#42']);
+  expect(() => effectiveCreatedRecord(view, wall1, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(42)).not.toContain(wall1);
+
+  // IfcWall has declared arity 9: slot 6 pads and counts, while slot 9 stays out of range.
+  const wall2 = editor.addEntity('IfcWall', ['guid2', null, '.0.']).expressId;
+  editor.setPositionalAttribute(wall2, 6, '#42');
+  editor.setPositionalAttribute(wall2, 9, ['#43']);
+  expect(() => effectiveCreatedRecord(view, wall2, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(42)).toContain(wall2);
+  expect(effectiveReferencers(store, view)(43)).not.toContain(wall2);
+});

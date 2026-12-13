@@ -80,7 +80,11 @@ export interface LcaResult {
 }
 
 export interface CalculateOptions {
-  /** How to pick one mass from a published range. Without it, range conversions are reported. */
+  /**
+   * Which mass to take from a published range. It picks a mass, not an impact
+   * bound: `min` lowers kg from m3 but raises m3 from kg. Without it, range
+   * conversions are reported.
+   */
   massRange?: 'min' | 'mean' | 'max';
 }
 

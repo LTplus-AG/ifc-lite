@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
-import { cleanMaterialName, synonymTokensFor } from '../src/normalize.js';
+import { cleanMaterialName, groupHintsFor, synonymTokensFor } from '../src/normalize.js';
 import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -74,6 +74,12 @@ describe('lexicalMatch', () => {
     const graded = { ...ds, materials: [...ds.materials, grade('10.901', 'EPS 100'), grade('10.902', 'EPS 200')] };
     expect(lexicalMatch({ name: 'EPS 200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
     expect(lexicalMatch({ name: 'EPS 100', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.901');
+  });
+
+  it('reads element types in STEP case and ignores prototype keys (#13361 review)', () => {
+    expect(groupHintsFor('IFCWALLSTANDARDCASE')).toEqual(groupHintsFor('IfcWall'));
+    expect(groupHintsFor('IfcWall')).not.toEqual([]);
+    expect(groupHintsFor('constructor')).toEqual([]);
   });
 
   it('returns nothing for a name with no usable tokens', () => {

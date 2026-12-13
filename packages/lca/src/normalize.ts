@@ -173,10 +173,14 @@ const ELEMENT_TYPE_GROUPS: Readonly<Record<string, readonly string[]>> = {
   IfcPlate: ['03', '05', '06'],
 };
 
+/** Keyed upper-case: parser stores carry STEP names such as `IFCWALLSTANDARDCASE`. */
+const GROUPS_BY_TYPE = new Map(Object.entries(ELEMENT_TYPE_GROUPS).map(([type, groups]) => [type.toUpperCase(), groups]));
+
 /** Subtypes that share their supertype's hints, e.g. `IfcWallStandardCase` and `IfcStairFlight`. */
-const SUBTYPE_SUFFIX = /(StandardCase|ElementedCase|Flight)$/;
+const SUBTYPE_SUFFIX = /(STANDARDCASE|ELEMENTEDCASE|FLIGHT)$/;
 
 export function groupHintsFor(ifcType: string | undefined): readonly string[] {
   if (!ifcType) return [];
-  return ELEMENT_TYPE_GROUPS[ifcType] ?? ELEMENT_TYPE_GROUPS[ifcType.replace(SUBTYPE_SUFFIX, '')] ?? [];
+  const type = ifcType.toUpperCase();
+  return GROUPS_BY_TYPE.get(type) ?? GROUPS_BY_TYPE.get(type.replace(SUBTYPE_SUFFIX, '')) ?? [];
 }

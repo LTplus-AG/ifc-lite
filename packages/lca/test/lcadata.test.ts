@@ -38,6 +38,13 @@ describe('lcadataSource', () => {
     await expect(lcadataSource({ fetch: html }).load()).rejects.toBeInstanceOf(DatasetError);
   });
 
+  it('keeps an abort during the body download as the abort, not bad data', async () => {
+    const aborted = new DOMException('The operation was aborted.', 'AbortError');
+    const body = new ReadableStream({ start: (c) => c.error(aborted) });
+    const dropped: typeof fetch = () => Promise.resolve(new Response(body, { status: 200 }));
+    await expect(lcadataSource({ fetch: dropped }).load()).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
   it('sends no Authorization header without a key', async () => {
     const { fetch, seen } = fakeFetch(200, syntheticJson());
     await lcadataSource({ fetch }).load();

@@ -140,8 +140,8 @@ function material(value: unknown, where: string): LcaMaterial {
 }
 
 /**
- * Validate a `lcadata/dataset@1` document. Unknown fields are ignored; an
- * unknown schema major, a duplicate code, an unsupported unit or a missing
+ * Validate a `lcadata/dataset@1` document. Unknown fields are ignored; any
+ * other schema string, a duplicate code, an unsupported unit or a missing
  * or non-finite factor throws {@link DatasetError}.
  */
 export function parseDataset(json: unknown): LcaDataset {

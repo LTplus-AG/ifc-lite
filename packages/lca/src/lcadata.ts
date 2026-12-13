@@ -27,7 +27,9 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
       const response = await fetch(url, { headers, signal });
       if (!response.ok) throw new DatasetError(`lcadata.ch answered ${response.status} for ${url}`);
       const body: unknown = await response.json().catch((err: unknown) => {
-        throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${url}: ${err instanceof Error ? err.message : String(err)}`);
+        // Only a parse failure is bad data; an abort or a dropped connection keeps its own error.
+        if (!(err instanceof SyntaxError)) throw err;
+        throw new DatasetError(`lcadata.ch sent a body that is not JSON for ${url}: ${err.message}`);
       });
       const dataset = parseDataset(body);
       if (version !== 'latest' && dataset.version !== version) {

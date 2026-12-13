@@ -16,6 +16,7 @@ import {
   siteBBox,
 } from './frame.js';
 import { buildingsLayer } from './buildings-layer.js';
+import { errorMessage } from './layer-issues.js';
 import { footprintCentroid, parcelLayer } from './parcel-layer.js';
 import { terrainLayer } from './terrain-layer.js';
 import { vegetationLayer } from './vegetation-layer.js';
@@ -68,7 +69,7 @@ export async function buildSiteContext(options: BuildSiteContextOptions): Promis
       grid = await geodata.elevationGrid(bbox, { resolution, signal });
     } catch (err) {
       if (signal?.aborted) throw err;
-      gridError = err instanceof Error ? err.message : String(err);
+      gridError = errorMessage(err);
     }
     if (grid && !grid.hasData) {
       throw new SiteContextCoverageError(centre, `swissALTI3D has no data in the site box (missing tiles: ${grid.missingTiles.join(', ') || 'none listed'})`);

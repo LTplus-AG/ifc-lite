@@ -5,10 +5,15 @@
 /** Helpers the network-backed layers share for turning failures and terms into issues. */
 
 import type { Attribution } from '@ifc-lite/geodata-ch';
-import type { SiteContextIssue } from './types.js';
+import type { SiteContextIssue, SiteContextLayer } from './types.js';
 
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** A layer that could not be built: no features, one error. */
+export function failedLayer(kind: SiteContextLayer['kind'], code: string, message: string): SiteContextLayer {
+  return { kind, features: [], attribution: [], issues: [{ code, severity: 'error', message }], complete: false };
 }
 
 export function isAbort(err: unknown, signal?: AbortSignal): boolean {

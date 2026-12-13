@@ -24,16 +24,14 @@
  */
 
 import { VECTOR_LAYERS, type BBox, type Feature } from '@ifc-lite/geodata-ch';
-import { errorMessage, isAbort, termsIssues } from './layer-issues.js';
-import { DENSIFY_STEP, DRAPE_OFFSET, leftNormal } from './parcel-mesh.js';
+import { errorMessage, failedLayer, isAbort, termsIssues } from './layer-issues.js';
+import { boxCentre, DENSIFY_STEP, DRAPE_OFFSET, flatMesh, leftNormal, type Pt } from './parcel-mesh.js';
 import { sampleTerrain, type TerrainGrid } from './terrain-mesh.js';
-import type { SiteContextFeature, SiteContextGeodata, SiteContextIssue, SiteContextLayer, SiteContextMesh } from './types.js';
+import type { SiteContextFeature, SiteContextGeodata, SiteContextIssue, SiteContextLayer } from './types.js';
 
 /** Display width of a hedge ribbon in metres; VECTOR25 records no width. */
 const RIBBON_WIDTH = 1;
 const DATA_STATUS = '1998-2006';
-
-type Pt = [number, number];
 
 export interface VegetationLayerInput {
   geodata: SiteContextGeodata;
@@ -51,14 +49,14 @@ const MAX_COORDINATE = 1e7;
 
 /**
  * The feature's lines without repeated consecutive vertices; a line left with one point is dropped. A
- * feature with a coordinate that is not finite (JSON.parse reads `1e400` as Infinity) or beyond
- * `MAX_COORDINATE` has no usable lines, so differences between its coordinates cannot overflow.
+ * feature with a coordinate beyond `MAX_COORDINATE` (or NaN, or `1e400` read as Infinity) has no usable
+ * lines, so differences between its coordinates cannot overflow.
  */
 function lines(f: Feature): number[][][] {
   const g = f.geometry;
   const raw = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
   // Shapes are checked too: a malformed vertex counts the feature as unsupported instead of failing the layer.
-  const usable = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_COORDINATE;
+  const usable = (v: unknown) => typeof v === 'number' && Math.abs(v) <= MAX_COORDINATE;
   const vertexOk = (p: unknown) => Array.isArray(p) && usable(p[0]) && usable(p[1]);
   const pathOk = (path: unknown) => Array.isArray(path) && path.every(vertexOk);
   if (!Array.isArray(raw) || !raw.every(pathOk)) return [];
@@ -194,48 +192,19 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
       idx.push(apex, from, mid, apex, mid, to);
     }
   }
-  if (idx.length === 0) return { mesh: null, segments, undraped };
-  const positions = Float32Array.from(pos);
-  const normals = new Float32Array(positions.length);
-  for (let i = 2; i < normals.length; i += 3) normals[i] = 1;
-  const mesh: SiteContextMesh = { positions, normals, indices: Uint32Array.from(idx) };
-  return { mesh, segments, undraped };
+  return { mesh: idx.length === 0 ? null : flatMesh(pos, idx), segments, undraped };
 }
-
-function lineCentre(paths: number[][][]): Pt {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const path of paths) {
-    for (const [x, y] of path) {
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
-    }
-  }
-  return [(minX + maxX) / 2, (minY + maxY) / 2];
-}
-
-const failed = (code: string, message: string): SiteContextLayer => ({
-  kind: 'vegetation',
-  features: [],
-  attribution: [],
-  issues: [{ code, severity: 'error', message }],
-  complete: false,
-});
 
 export async function vegetationLayer(input: VegetationLayerInput): Promise<SiteContextLayer> {
   const { geodata, bbox, grid, h0, signal } = input;
   const layer = VECTOR_LAYERS.hedgesAndTrees;
-  if (!geodata.features) return failed('vegetation-unavailable', 'the geodata client given to the build has no features() lookup');
+  if (!geodata.features) return failedLayer('vegetation', 'vegetation-unavailable', 'the geodata client given to the build has no features() lookup');
   let result;
   try {
     result = await geodata.features(layer, bbox, { signal });
   } catch (err) {
     if (isAbort(err, signal)) throw err;
-    return failed('vegetation-fetch-failed', `hedges and trees could not be read: ${errorMessage(err)}`);
+    return failedLayer('vegetation', 'vegetation-fetch-failed', `hedges and trees could not be read: ${errorMessage(err)}`);
   }
   const issues: SiteContextIssue[] = [];
   let complete = true;
@@ -249,17 +218,15 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
   let unsupported = 0;
   for (const f of result.features) {
     const paths = lines(f);
-    // A line with no segment of non-zero length is as unusable as a point; so is a feature with an absurd coordinate.
     if (paths.length === 0) {
       unsupported++;
       continue;
     }
     // The line's centre, kept inside the site: only the part inside is drawn, and float32 positions
     // relative to a centre far outside would lose their precision.
-    const [cx, cy] = lineCentre(paths);
+    const [cx, cy] = boxCentre(paths);
     const origin: [number, number, number] = [roundInto(cx, bbox.minX, bbox.maxX), roundInto(cy, bbox.minY, bbox.maxY), h0];
     const ribbon = buildLineRibbon(paths, grid, bbox, origin);
-    // A line with no ribbon segment inside the site has nothing to show.
     if (ribbon.segments === 0) continue;
     segments += ribbon.segments;
     undraped += ribbon.undraped;

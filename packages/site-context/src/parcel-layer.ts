@@ -9,7 +9,7 @@
  */
 
 import type { Attribution, OerebExtractRef, SwissParcel } from '@ifc-lite/geodata-ch';
-import { errorMessage as message, isAbort, termsIssues } from './layer-issues.js';
+import { errorMessage, isAbort, termsIssues } from './layer-issues.js';
 import { buildParcelRibbon, parcelCentre } from './parcel-mesh.js';
 import type { TerrainGrid } from './terrain-mesh.js';
 import type { MapPoint, SiteContextFeature, SiteContextGeodata, SiteContextIssue, SiteContextLayer } from './types.js';
@@ -102,7 +102,7 @@ export async function parcelLayer(input: ParcelLayerInput): Promise<SiteContextL
       kind: 'parcel',
       features: [],
       attribution,
-      issues: [{ code: 'parcel-lookup-failed', severity: 'error', message: `parcel lookup failed: ${message(err)}` }],
+      issues: [{ code: 'parcel-lookup-failed', severity: 'error', message: `parcel lookup failed: ${errorMessage(err)}` }],
       complete: false,
     };
   }
@@ -133,7 +133,7 @@ export async function parcelLayer(input: ParcelLayerInput): Promise<SiteContextL
       else issues.push({ code: 'oereb-not-found', severity: 'info', message: `no ÖREB extract service is known for ${parcel.egrid}` });
     } catch (err) {
       if (isAbort(err, signal)) throw err;
-      issues.push({ code: 'oereb-lookup-failed', severity: 'warning', message: `ÖREB lookup for ${parcel.egrid} failed: ${message(err)}` });
+      issues.push({ code: 'oereb-lookup-failed', severity: 'warning', message: `ÖREB lookup for ${parcel.egrid} failed: ${errorMessage(err)}` });
       complete = false;
     }
     const { feature, ribbon } = parcelFeature(parcel, oereb, lookup, input);

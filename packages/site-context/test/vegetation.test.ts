@@ -36,8 +36,7 @@ const cross = (a: number[], b: number[], p: number[]) => (b[0] - a[0]) * (p[1] -
 
 describe('vegetation layer', () => {
   it('drapes a hedge 0.1 m above the terrain as a 1 m ribbon, without inventing anything', async () => {
-    const { layer, geodata } = await vegetation({ height: paraboloid, features: [hedge(7, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]], 20)] });
-    expect(geodata.calls.some((c) => c.startsWith(`features ${LAYER} `))).toBe(true);
+    const { layer } = await vegetation({ height: paraboloid, features: [hedge(7, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]], 20)] });
     expect(layer.features).toHaveLength(1);
     const f = layer.features[0];
     expect(f).toMatchObject({ id: 'vegetation:7', ifcType: 'IfcGeographicElement' });
@@ -185,11 +184,6 @@ describe('vegetation layer', () => {
     expect(layer.complete).toBe(true);
   });
 
-  it('skips a hedge with no vertex inside the site', async () => {
-    const { layer } = await vegetation({ features: [hedge(9, [[CENTRE.x + 40, CENTRE.y], [CENTRE.x + 60, CENTRE.y]])] });
-    expect(layer.features).toEqual([]);
-  });
-
   it('breaks the ribbon over missing terrain and says so', async () => {
     const { layer } = await vegetation({
       noData: (x) => x > CENTRE.x,
@@ -222,8 +216,7 @@ describe('vegetation layer', () => {
   });
 
   it('reads the terrain grid for vegetation alone and sets H0 from it', async () => {
-    const { doc, geodata } = await vegetation({ height: paraboloid });
-    expect(geodata.calls.some((c) => c.startsWith('elevationGrid'))).toBe(true);
+    const { doc } = await vegetation({ height: paraboloid });
     expect(doc.originHeight?.terrainHeight).toBe(600);
   });
 

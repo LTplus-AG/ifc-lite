@@ -16,6 +16,7 @@ import { baseFootprint, hullCentre, hullTouchesBox, matchFootprint, SUBJECT_MIN_
 import { buildBuildingMesh } from './buildings-mesh.js';
 import { ecefToLv95, HEIGHT_CHECK_TOLERANCE, isRoofColour, lv95Transformer, numberOrNull, siteRegion, textOrNull } from './buildings-convert.js';
 import { readerIssues } from './buildings-issues.js';
+import { errorMessage, failedLayer } from './layer-issues.js';
 import type { BuildingsOptions, JsonValue, MapPoint, SiteContextFeature, SiteContextIssue, SiteContextLayer } from './types.js';
 
 /** The custom property set the attributes go in (not a buildingSMART `Pset_`). */
@@ -43,14 +44,6 @@ interface Candidate {
   heightOff: number | null;
 }
 
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function failed(code: string, text: string): SiteContextLayer {
-  return { kind: 'buildings', features: [], attribution: [], issues: [{ code, severity: 'error', message: text }], complete: false };
-}
-
 export async function buildingsLayer(input: BuildingsLayerInput): Promise<SiteContextLayer> {
   const { centre, radius, signal } = input;
   const o = input.options ?? {};
@@ -75,7 +68,7 @@ export async function buildingsLayer(input: BuildingsLayerInput): Promise<SiteCo
     });
   } catch (err) {
     if (signal?.aborted) throw err;
-    return failed('buildings-fetch-failed', `buildings could not be read: ${message(err)}`);
+    return failedLayer('buildings', 'buildings-fetch-failed', `buildings could not be read: ${errorMessage(err)}`);
   }
 
   const issues: SiteContextIssue[] = readerIssues(res);

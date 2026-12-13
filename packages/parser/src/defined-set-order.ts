@@ -95,7 +95,7 @@ function unindexedRowDangles(
     }
     return sourceRelationHasDanglingTarget(store, relId, view);
   } catch {
-    // swallow-ok: treat a decode failure on an unindexed relationship row as conservatively dangling
+    // swallow-ok: one undecodable unindexed relationship row makes ownership unknowable for all owners, so report dangling conservatively
     return true;
   }
 }

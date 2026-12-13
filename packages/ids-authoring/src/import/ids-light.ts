@@ -17,7 +17,7 @@
  */
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
-import { isPair, isScalar, isSeq, parseDocument, visit, YAMLParseError } from 'yaml';
+import { isMap, isPair, isScalar, isSeq, parseDocument, visit, YAMLParseError } from 'yaml';
 import { AUTHOR, XS_DATE } from '../gate/structural.js';
 import { validateJson } from '../ops/json-schema-lite.js';
 import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
@@ -70,27 +70,22 @@ function guessQuantity(base: string): IdsLightDatatype {
   return 'number';
 }
 
+/** xs:boolean lexical forms. */
 const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'true', '0': 'false' };
-
-/** Allowed values as XSD boolean words, when every one reads as a boolean; an untyped number is not one. */
-function asBooleans(values: (string | number | boolean)[], typed: boolean): string[] | undefined {
-  const read = new Set<string>();
-  for (const v of values) {
-    const word = typed || typeof v !== 'number' ? BOOLEAN[String(v).toLowerCase()] : undefined;
-    if (word === undefined) return undefined;
-    read.add(word);
-  }
-  return [...read];
-}
 
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[]): ValueInput | undefined {
   // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
   const base = datatype ? (XSD_BASE[datatype] ?? 'xs:string') : undefined;
   const parts: ConstraintDraft[] = [];
-  const written = r.allowed_values && [...new Set(r.allowed_values)];
-  // YAML booleans arrive as written (`True`); they read as booleans only for a boolean or missing datatype.
   const typedBoolean = base === 'xs:boolean';
-  const allowed = written && (typedBoolean || !datatype) ? (asBooleans(written, typedBoolean) ?? written) : written;
+  // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
+  let words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).toLowerCase()] ?? v) : v));
+  const notBoolean = typedBoolean ? words?.find((v) => v !== 'true' && v !== 'false') : undefined;
+  if (notBoolean !== undefined) {
+    notes.push({ ref, message: `"${notBoolean}" is not a boolean; allowed_values dropped` });
+    words = undefined;
+  }
+  const allowed = words && [...new Set(words)];
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
@@ -205,14 +200,18 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
     const doc = parseDocument(text);
     if (doc.errors[0]) throw doc.errors[0];
     // Values are kept as written: YAML reads `007` as 7, `1.50` as 1.5 and `value: 21` as a number.
-    // Every field but `allowed_values` is text; an allowed value stays a number only when it reads back the same,
-    // and a boolean stays as written until its datatype is known.
+    // Every field but `allowed_values` is text. An allowed value stays a number only when it reads back the same,
+    // and a boolean only under a boolean or missing datatype: `True` is text for a string.
     visit(doc, {
       Scalar(key, node, path) {
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
         const pair = path[path.length - 2];
         const allowed = isSeq(path[path.length - 1]) && isPair(pair) && isScalar(pair.key) && pair.key.value === 'allowed_values';
-        if (!allowed || typeof node.value === 'boolean' || node.source !== String(node.value)) node.value = node.source;
+        if (allowed && typeof node.value === 'boolean') {
+          const rule = path[path.length - 3];
+          const datatype = isMap(rule) ? rule.get('datatype') : undefined;
+          if (datatype !== undefined && datatype !== 'boolean') node.value = node.source;
+        } else if (!allowed || node.source !== String(node.value)) node.value = node.source;
       },
     });
     value = doc.toJS();

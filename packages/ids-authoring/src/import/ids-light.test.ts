@@ -270,11 +270,16 @@ describe('importIdsLight', () => {
         - name: Pset_X.Lit
           datatype: boolean
           allowed_values: ['true', 1]
+        - name: Pset_X.Codes
+          allowed_values: ['0', '1', 'TRUE', True]
+        - name: Pset_X.Bad
+          datatype: boolean
+          allowed_values: [True, maybe]
 `);
     const spec = state.doc.ids.specifications[0];
     expect(spec.name).toBe('IfcDoor');
-    const [eBKP, code, external, exit, rating, flag, status, open, lit] = spec.requirements.map((r) => r.facet);
-    // No datatype: the values give the base; a YAML boolean stays a boolean.
+    const [eBKP, code, external, exit, rating, flag, status, open, lit, codes, bad] = spec.requirements.map((r) => r.facet);
+    // No datatype: the values give the base.
     expect(rating).toMatchObject({ value: { type: 'enumeration', values: ['30', '60'] } });
     expect((rating as IDSPropertyFacet).value).not.toMatchObject({ base: 'xs:string' });
     expect(flag).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
@@ -283,13 +288,19 @@ describe('importIdsLight', () => {
     // No datatype: both booleans still restrict the value. `1` is the boolean true.
     expect(open).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
     expect(lit).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
+    // No datatype: quoted text stays text; only a YAML boolean becomes its word.
+    expect(codes).toMatchObject({ value: { type: 'enumeration', values: ['0', '1', 'TRUE', 'true'] } });
+    expect(bad).not.toHaveProperty('value');
     expect(eBKP).toMatchObject({ value: { type: 'simpleValue', value: '021' } });
     expect(code).toMatchObject({ value: { type: 'enumeration', values: ['007', '010', '1.50'] } });
     // No datatype: no data type demanded.
     expect(code).not.toHaveProperty('dataType');
     expect(external).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });
     expect(exit).not.toHaveProperty('value');
-    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([{ ref: 'ids.rules[0].properties[2]', message: 'a boolean allows any of its values; allowed_values dropped' }]);
+    expect(notes.filter((n) => !n.message.startsWith('GATE-'))).toEqual([
+      { ref: 'ids.rules[0].properties[2]', message: 'a boolean allows any of its values; allowed_values dropped' },
+      { ref: 'ids.rules[0].properties[9]', message: '"maybe" is not a boolean; allowed_values dropped' },
+    ]);
   });
 
   it('names an untitled file after itself, with a note', () => {

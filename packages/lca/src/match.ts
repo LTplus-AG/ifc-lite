@@ -245,10 +245,14 @@ export async function matchMaterials(
   const byCode = new Map(indexed(dataset).map((e) => [e.material.code, e]));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
-    const { excluded, unclear } = negated(cleanMaterialName(m.materialName));
+    // Cleaning may drop a wrapper part, so the raw name's negations count too.
+    const raw = negated(m.materialName);
+    const clean = negated(cleanMaterialName(m.materialName));
+    const excluded = [...raw.excluded, ...clean.excluded];
+    const unclear = raw.unclear || clean.unclear;
     m.candidates = m.candidates.filter((c) => {
       const e = byCode.get(c.code);
-      return !e || admitted(e, excluded);
+      return e !== undefined && admitted(e, excluded);
     });
     const best = m.candidates[0];
     if (best && best.score >= minScore && !unclear) assignments.set(m.materialName, { code: best.code });

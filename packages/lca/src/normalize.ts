@@ -32,16 +32,22 @@ const GENERIC = new Set([
  * Where a negation ends: `;()`, or `,` or a spaced dash between words
  * (`Putz - Kalksandstein`). Next to a number either could be a decimal or
  * a range (`2,5`, `10 - 20`), so there, like every other mark, it continues.
+ * A French negation also continues over `, ni` (`sans armature, ni acier`).
  */
-const DELIMITER = String.raw`[;()]|(?<=[a-z])(?:\s*,\s*(?!ni(?![a-z]))|\s+[-–—]\s+)(?=[a-z])`;
-const KEYWORDS = 'ohne|sans|without|senza|kein|keine|keinen';
-const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS})(?![a-z])(?:(?!${DELIMITER}).)*`, 'g');
+const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
+const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
+const KEYWORDS = 'ohne|without|senza|kein|keine|keinen';
+/** `ni` opens a negation only as `ni X ni Y`; alone it may be nickel. */
+const FRENCH = String.raw`sans|ni(?=${scope(true)}?(?<![a-z])ni(?![a-z]))`;
+const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|(?:${FRENCH})(?![a-z])${scope(true)})`, 'g');
 /**
  * Splits a negation into items, keeping the separator: a repeated negation
- * (`und ohne`, `, ni`) starts a sure item, a plain conjunction an unclear one.
+ * (`und ohne`, French `ni`) starts a sure item, a plain conjunction an
+ * unclear one.
  */
-const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${KEYWORDS}|ni|nor|noch|und|oder|and|or|et|ou)(?![a-z])`);
-const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|ni|nor|noch)$`);
+const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${KEYWORDS}|sans|ni|nor|noch|und|oder|and|or|et|ou)(?![a-z])`);
+const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|sans|nor|noch)$`);
+const sureBreak = (sep: string, french: boolean) => (sep === 'ni' ? french : SURE_BREAK.test(sep));
 
 /**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
@@ -76,16 +82,13 @@ export function negated(name: string): Negated {
   for (const [span] of fold(name).matchAll(NEGATION)) {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = span.split(ITEM_BREAK);
-    let sure = false;
+    const french = parts[1] === 'sans' || parts[1] === 'ni';
     for (let i = 1; i < parts.length; i += 2) {
-      if (SURE_BREAK.test(parts[i])) sure = true;
       const [head, ...rest] = tokens(parts[i + 1]);
       if (head === undefined) continue;
       swallowed.push(...rest);
-      if (rest.length > 0 || !sure) unclear = true;
+      if (rest.length > 0 || !sureBreak(parts[i], french)) unclear = true;
       for (const t of [head, ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
-      // The next item needs its own negation to be sure.
-      sure = false;
     }
   }
   return { excluded: [...excluded], swallowed, unclear };

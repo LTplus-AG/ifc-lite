@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
-import { cleanMaterialName, groupHintsFor, numbers, synonymTokensFor, tokens } from '../src/normalize.js';
+import { cleanMaterialName, groupHintsFor, negated, numbers, synonymTokensFor, tokens } from '../src/normalize.js';
 import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -215,6 +215,13 @@ describe('matchMaterials', () => {
     expect((await matched('Beton ohne Bewehrung und ohne Daemmung')).code).toBe('01.002');
     // `Ni` is nickel; only `, ni` continues a French negation.
     expect((await matched('Stahl Ni Stahlprofil')).code).toBe('06.004');
+    // A short first item does not make the next one sure; `Ni` outside a French negation is nickel.
+    expect(negated('Daemmung ohne PU und Glaswolle').unclear).toBe(true);
+    expect(negated('Blech ohne Beschichtung und Ni Stahl').unclear).toBe(true);
+    expect(negated('Stahl ohne Lack, Ni Stahlprofil')).toEqual({ excluded: ['lack'], swallowed: [], unclear: false });
+    expect((await matched('Isolation, ni EPS ni XPS')).listed).not.toContain(EPS);
+    // A negation in a wrapper part that cleaning drops still counts.
+    expect((await matched('Mauerwerk ohne Putz Kalksandstein: Beton')).code).toBeUndefined();
     // A multi-word synonym key in a negation rules out what it maps to.
     expect((await matched('Polystyrol ohne rigid insulation')).listed).not.toContain('10.004');
     // The rule holds for any matcher and any threshold.
@@ -226,6 +233,9 @@ describe('matchMaterials', () => {
     const xps: Matcher = { match: () => Promise.resolve([{ code: '10.004', score: 1 }]) };
     const ruled = await matchMaterials([{ elementId: 1, materialName: 'Polystyrol (ohne XPS)', quantities: { kg: 1 } }], ds, { matcher: xps });
     expect(ruled.matches[0].candidates).toEqual([]);
+    // A code the edition does not have is never offered.
+    const invented: Matcher = { match: () => Promise.resolve([{ code: '10.999', score: 1 }]) };
+    expect((await matchMaterials([{ elementId: 1, materialName: 'Polystyrol', quantities: { kg: 1 } }], ds, { matcher: invented })).assignments.size).toBe(0);
     expect(ruled.assignments.size).toBe(0);
     // `Werk` (as in `ab Werk`) names no material, so `Mauerwerk` does not reach precast concrete.
     expect((await matched('Mauerwerk')).listed).not.toContain('01.041');
@@ -271,12 +281,12 @@ describe('matchMaterials', () => {
         // Later names finish first, so completion order differs from input order.
         await new Promise((r) => setTimeout(r, (names.length - names.indexOf(q.name)) * 3));
         running -= 1;
-        return [{ code: `code-${q.name}`, score: 0.9 }];
+        return [{ code: ds.materials[names.indexOf(q.name)].code, score: 0.9 }];
       },
     };
     const { matches } = await matchMaterials(many, ds, { matcher, concurrency: 2 });
     // Each name keeps its own candidates, not a neighbour's.
-    expect(matches.map((m) => [m.materialName, m.candidates[0].code])).toEqual(names.map((n) => [n, `code-${n}`]));
+    expect(matches.map((m) => [m.materialName, m.candidates[0].code])).toEqual(names.map((n, i) => [n, ds.materials[i].code]));
     expect(peak).toBe(2);
   });
 

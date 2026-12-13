@@ -2407,7 +2407,6 @@ it('does not attach removed sourceId or refuse falsely when a renamed member is 
 
   const moved = view.getPropertyMutation(1, 'R', 'X');
   expect(moved?.renamedFrom).toBeUndefined();
-  expect(moved?.renamedFrom?.sourceId).toBeUndefined();
   expect(view.getPropertyMutation(1, 'Q', 'Y')?.renamedFrom?.sourceId).toBe(10);
   expect(view.getPropertyValue(1, 'R', 'X')).toBe('v');
   expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();

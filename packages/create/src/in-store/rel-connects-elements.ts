@@ -61,6 +61,11 @@ export function addRelConnectsElementsToStore(
     throw new Error(`${OP}: anchor schema ${anchor.schema} does not match the ${storeSchema} store`);
   }
   const registry = schemaRegistry(storeSchema, OP);
+  const ownerHistoryId = anchor.ownerHistoryId;
+  if (ownerHistoryId != null
+    && (!editor.hasEntity(ownerHistoryId) || editor.getEntityType(ownerHistoryId)?.toUpperCase() !== 'IFCOWNERHISTORY')) {
+    throw new Error(`${OP}: #${ownerHistoryId} is not a live IfcOwnerHistory`);
+  }
   const { RelatingElement: relating, RelatedElement: related } = params;
   assertConnectableElements(editor, registry, relating, related, OP);
   const existing = findElementConnection(editor, store, registry, relating, related);
@@ -69,7 +74,7 @@ export function addRelConnectsElementsToStore(
   }
   const attributes = schemaAttributes(registry, 'IfcRelConnectsElements', {
     GlobalId: generateIfcGuid(anchor.guidRandom),
-    OwnerHistory: ownerHistoryRef(anchor.ownerHistoryId),
+    OwnerHistory: ownerHistoryRef(ownerHistoryId),
     Name: params.Name,
     Description: params.Description,
     RelatingElement: `#${relating}`,

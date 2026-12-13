@@ -51,14 +51,15 @@ ENDSEC;
 END-ISO-10303-21;`;
 }
 
-async function setup(schema: Schema = 'IFC4', ownerHistoryId: number | null = null, anchorSchema: Schema | undefined = schema) {
+async function setup(schema: Schema = 'IFC4', ownerHistoryId: number | null = null, anchorSchema: Schema | null = schema) {
+  // null means the anchor names no schema at all.
   const store: IfcDataStore = await new IfcParser().parseColumnar(
     new TextEncoder().encode(model(schema)).buffer as ArrayBuffer,
     { disableWorkerScan: true },
   );
   const view = new MutablePropertyView(null, 'm1');
   const editor = new StoreEditor(store, view);
-  const anchor = { ownerHistoryId, schema: anchorSchema };
+  const anchor = { ownerHistoryId, schema: anchorSchema ?? undefined };
   const connect = (relating: number, related: number, Description?: string) =>
     addRelConnectsElementsToStore(editor, store, anchor, { RelatingElement: relating, RelatedElement: related, Description });
   const exported = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true }).content);
@@ -118,9 +119,17 @@ describe('addRelConnectsElementsToStore', () => {
   });
 
   it('takes the schema from the store when the anchor names none, and refuses a mismatch', async () => {
-    const unnamed = await setup('IFC2X3', null, undefined);
+    const unnamed = await setup('IFC2X3', null, null);
     expect(() => unnamed.connect(100, 102)).toThrow(/OwnerHistory is mandatory/);
     const mismatched = await setup('IFC2X3', 2, 'IFC4');
     expect(() => mismatched.connect(100, 102)).toThrow(/anchor schema IFC4 does not match the IFC2X3 store/);
+  });
+
+  it('refuses an owner history that is deleted or not an IfcOwnerHistory', async () => {
+    const deleted = await setup('IFC2X3', 2);
+    deleted.editor.removeEntity(2);
+    expect(() => deleted.connect(100, 102)).toThrow(/#2 is not a live IfcOwnerHistory/);
+    const project = await setup('IFC2X3', 1);
+    expect(() => project.connect(100, 102)).toThrow(/#1 is not a live IfcOwnerHistory/);
   });
 });

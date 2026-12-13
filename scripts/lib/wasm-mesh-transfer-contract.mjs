@@ -31,7 +31,7 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `;
-export function transferFixture(api) {
+function transferFixture(api) {
   const points = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const registration = {
     sourceFrame: { assetSha256: 'a'.repeat(64), frameKey: 'controlled-source' },
@@ -49,7 +49,7 @@ export function transferFixture(api) {
     texelsPerMetre: 128, maxDistanceMetres: 0.01, minNormalDot: 0.9, ambiguityDistanceMetres: 0.001, maxBehindMetres: 0.005,
   };
 }
-export const transferPixels = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]);
+const transferPixels = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]);
 export function unpackTransfer(bytes) {
   assert.equal(new TextDecoder().decode(bytes.subarray(0, 4)), 'IFPA');
   const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, true);

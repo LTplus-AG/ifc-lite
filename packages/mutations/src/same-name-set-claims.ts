@@ -35,6 +35,8 @@ export interface SetClaims<S> {
   readonly firstInstanceOfSetName: Map<string, S>;
   /** Instances eligible to claim edits (and subject to rename-removal filtering). */
   readonly eligibleSets?: ReadonlySet<S>;
+  /** Exact set name, then member name, to the first instance whose member was hidden by removal. */
+  readonly hiddenOwnerForMember?: Map<string, Map<string, S>>;
 }
 
 export function computeSetClaims<S extends { name: string }, M extends { name: string } = { name: string }>(
@@ -47,6 +49,7 @@ export function computeSetClaims<S extends { name: string }, M extends { name: s
   const claimingInstanceForMember = new Map<string, Map<string, S>>();
   const firstInstanceOfSetName = new Map<string, S>();
   const eligibleSets = new Set<S>();
+  const hiddenOwnerForMember = new Map<string, Map<string, S>>();
   for (const set of sets) {
     if (!claimsMembers(set)) continue;
     eligibleSets.add(set);
@@ -56,11 +59,16 @@ export function computeSetClaims<S extends { name: string }, M extends { name: s
     let owners = claimingInstanceForMember.get(set.name);
     if (!owners) claimingInstanceForMember.set(set.name, owners = new Map());
     for (const member of membersOf(set)) {
-      if (isRemovedMember(set, member)) continue;
+      if (isRemovedMember(set, member)) {
+        let hidden = hiddenOwnerForMember.get(set.name);
+        if (!hidden) hiddenOwnerForMember.set(set.name, hidden = new Map());
+        if (!hidden.has(member.name)) hidden.set(member.name, set);
+        continue;
+      }
       if (!owners.has(member.name)) owners.set(member.name, set);
     }
   }
-  return { claimingInstanceForMember, firstInstanceOfSetName, eligibleSets };
+  return { claimingInstanceForMember, firstInstanceOfSetName, eligibleSets, hiddenOwnerForMember };
 }
 
 /** Whether `key` is currently written for a member of `setName`. */
@@ -116,14 +124,13 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
   return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
 }
 
-/** True when `mutation`'s rename-removed ids hide `expressId` (exact negation of `survivingBaseMember`). */
+/** True when `mutation`'s rename-removed ids explicitly hide `expressId`. */
 export function memberHiddenByRemoval(
   mutation: RemovedIds | undefined,
   expressId: number | undefined,
 ): boolean {
   const removed = removedMemberIds(mutation);
-  if (!removed) return false;
-  return expressId === undefined ? mutation?.operation === 'DELETE' : removed.includes(expressId);
+  return removed !== undefined && expressId !== undefined && removed.includes(expressId);
 }
 
 /** True when a DELETE row names specific other member id(s) and therefore leaves `expressId` alive. */
@@ -247,9 +254,10 @@ export function mutatedMembersForInstance<
   buildNew: (name: string, mutation: Mut) => Out,
   targets?: ReadonlyMap<string, readonly [string, string]>,
 ): Out[] {
-  const { claimingInstanceForMember, firstInstanceOfSetName, eligibleSets } = claims;
+  const { claimingInstanceForMember, firstInstanceOfSetName, eligibleSets, hiddenOwnerForMember } = claims;
 
   const owners = claimingInstanceForMember.get(set.name);
+  const hiddenOwners = hiddenOwnerForMember?.get(set.name);
   const isEligible = !eligibleSets || eligibleSets.has(set);
   const forSet = (key: string) => targetedMutation(mutations, targets, key, set.name);
   const mutatedMembers: Out[] = [];
@@ -270,7 +278,9 @@ export function mutatedMembersForInstance<
 
     if (mutation) {
       if (mutation.operation === 'DELETE') {
-        if (deletePassesThroughMember(mutation, member.expressId)) {
+        const hiddenOwner = hiddenOwners?.get(member.name);
+        if (deletePassesThroughMember(mutation, member.expressId)
+          || (!mutation.deleteAll && member.expressId === undefined && hiddenOwner !== undefined && hiddenOwner !== set)) {
           mutatedMembers.push(passthrough(member));
         }
         continue;

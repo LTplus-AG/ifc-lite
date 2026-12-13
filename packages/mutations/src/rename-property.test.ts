@@ -1560,3 +1560,72 @@ it('routes SET, DELETE, and rename to the surviving member across same-named bas
   expect(xMembers).toHaveLength(1);
   expect(xMembers[0].value).toBe('brand-new');
 });
+
+it('keeps id-less sibling members visible under concrete rename removals while hiding sole id-less claims (#13362 code review round 12 finding 1)', () => {
+  // 1. Two base sets named P: inst1 has X(#10), inst2 has id-less X.
+  let exposeSecond = false;
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'inst1',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+    ...(exposeSecond
+      ? [
+          {
+            name: 'P',
+            globalId: 'inst2',
+            properties: [{ name: 'X', value: 'idless', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeSecond = true;
+
+  const pSets = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets).toHaveLength(1);
+  expect(pSets[0]).toMatchObject({
+    globalId: 'inst2',
+    properties: [{ name: 'X', value: 'idless' }],
+  });
+  expect(view.getPropertyValue(1, 'Q', 'X')).toBe('from10');
+
+  // 2. Reversed order: id-less inst1 comes before inst2 with X(#10).
+  let exposeFirst = false;
+  const reversed = new MutablePropertyView(null, 'model');
+  reversed.setOnDemandExtractor(() => [
+    ...(exposeFirst
+      ? [
+          {
+            name: 'P',
+            globalId: 'inst1',
+            properties: [{ name: 'X', value: 'idless', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+    {
+      name: 'P',
+      globalId: 'inst2',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+  ]);
+
+  reversed.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeFirst = true;
+
+  const reversedPSets = reversed.getForEntity(1).filter(s => s.name === 'P');
+  expect(reversedPSets).toHaveLength(1);
+  expect(reversedPSets[0]).toMatchObject({
+    globalId: 'inst1',
+    properties: [{ name: 'X', value: 'idless' }],
+  });
+
+  // 3. Single base set P with an id-less X on the sole claiming instance stays hidden.
+  const fromTable = view.getForEntity(1, () => [
+    { name: 'P', globalId: '', properties: [{ name: 'X', value: 'from-table', type: PropertyValueType.String }] },
+  ]);
+  expect(fromTable.filter(s => s.name === 'P')).toEqual([]);
+});

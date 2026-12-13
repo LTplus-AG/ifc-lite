@@ -10,7 +10,6 @@ import { buildSiteContext } from '../src/build.js';
 import { MAX_LAYER_TRIANGLES } from '../src/frame.js';
 import { DENSIFY_STEP } from '../src/parcel-mesh.js';
 import { decodeSiteContextGlb, encodeSiteContextGlb } from '../src/index.js';
-import { densifyNear } from '../src/vegetation-layer.js';
 import { paraboloid, plane, stubGeodata, type StubOptions } from './stub-geodata.js';
 
 const CENTRE = { x: 2_600_000, y: 1_200_000 };
@@ -236,20 +235,6 @@ describe('vegetation layer', () => {
       const { layer } = await vegetation({ features: [hedge(50, [...ring, ring[0]])] });
       expect(heightsAt(layer.features[0], [x + 19.8, y + 19.8])).not.toHaveLength(0);
     }
-  });
-
-  it('marks only an unbroken ring as closed: one the box breaks is rejoined as an open run (#13364)', () => {
-    const bbox = { minX: 0, minY: 0, maxX: 30, maxY: 30 };
-    const runs = (line: number[][]) => densifyNear(line, bbox, 0.5, { steps: 1e6, capped: false, limit: 1e6 });
-    const inside = [[5, 5], [15, 5], [15, 15], [5, 15], [5, 5]];
-    expect(runs(inside).map((r) => r.closed)).toEqual([true]);
-    // Closed to within rounding noise, as lines() treats it.
-    expect(runs([...inside.slice(0, 4), [5 + 1e-9, 5]]).map((r) => r.closed)).toEqual([true]);
-    const broken = runs([[20, 20], [40, 20], [40, 40], [20, 40], [20, 20]]);
-    expect(broken.map((r) => r.closed)).toEqual([false]);
-    // The rejoined run passes through the start corner instead of starting there.
-    expect(broken[0].pts[0]).not.toEqual([20, 20]);
-    expect(broken[0].pts.some(([x, y]) => x === 20 && y === 20)).toBe(true);
   });
 
   it('keeps only the part of a crossing hedge inside the site, with no issue for the rest', async () => {

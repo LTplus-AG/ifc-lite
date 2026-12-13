@@ -94,7 +94,7 @@ interface Row { n: number; cell: (f: SheetField) => string }
 
 /** Keyword cells blank any placeholder (`-`, `?`, `n/a`, `TBD`): no IFC entity, predefined type or set is named so. */
 const KEYWORD_FIELDS = new Set<SheetField>(['entity', 'predefinedType', 'propertySet', 'facet', 'system', 'cardinality', 'dataType', 'uri', 'ifcVersion']);
-/** Name and text cells blank only what `isNoName` reads. Value cells are read in `requirementOf`. */
+/** Name and text cells blank only what `isNoName` reads. Value cells are read in `requirementOf`, and for an entity-only row in `planSheet`. */
 const NAME_FIELDS = new Set<SheetField>(['property', 'specification', 'description', 'instructions']);
 
 /** The values a cell lists, one per line or separated by semicolons. */

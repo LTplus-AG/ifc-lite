@@ -135,4 +135,5 @@ export { exportSectionedStep, type SectionExportPlane, type SectionExportOptions
 export { readGeometryDiagnostics, filterWorstHosts } from './geometry-diagnostics.js';
 export { exportEnergyArtifact } from './energy-artifact.js';
 export { exportRustArtifact } from './rust-artifact.js';
-export { frameArgs, stepRecordFrame, type StepRecordFrame, type StepRecordHead } from './step-record-frame.js';
+export { skipStepTrivia } from './step-slot-grammar.js';
+export { frameArgs, literalClosedCleanly, stepRecordFrame, type StepRecordFrame, type StepRecordHead } from './step-record-frame.js';

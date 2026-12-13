@@ -19,12 +19,8 @@
 //! are changed together and pinned by the shared parity vectors in
 //! `tests/fixtures/step_record_frame_vectors.json`.
 //!
-//! Scan forward so comment delimiters in strings and apparent openers inside
-//! comments cannot obscure the real closing parenthesis (#13370). When a string
-//! literal cannot be paired cleanly at a parameter boundary (an undoubled
-//! apostrophe) and the forward scan fails, fall back to the backward anchor
-//! checked against `skip_step_trivia`, so malformed strings containing `;` keep
-//! their frame for diagnostics (#7682, #13370).
+//! A forward scan finds the frame; a malformed string falls back to a backward
+//! anchor (see [`backward_frame`]).
 
 use ifc_lite_core::parser::{is_step_space, skip_step_trivia};
 use ifc_lite_core::step_encoding::step_string_literal_end;
@@ -192,6 +188,10 @@ fn frame_with(b: &[u8], head: RecordHead, opener: Opener) -> Option<RecordFrame>
     verified.then_some(RecordFrame { head, close, semi })
 }
 
+/// The frame anchored from the end of `b`, for a string literal that cannot be
+/// paired cleanly at a parameter boundary (an undoubled apostrophe) and defeats
+/// the forward scan: malformed strings containing `;` keep their frame for
+/// diagnostics (#7682, #13370). Checked against `skip_step_trivia`.
 fn backward_frame(b: &[u8], head: RecordHead) -> Option<RecordFrame> {
     frame_with(b, head, Opener::Nearest).or_else(|| frame_with(b, head, Opener::First))
 }
@@ -205,21 +205,16 @@ pub(crate) fn record_frame(text: &str) -> Option<RecordFrame> {
     while i < b.len() {
         match b[i] {
             // Leave malformed apostrophes to the slot reader for diagnostics (#7682).
-            b'\'' => match step_string_literal_end(b, i) {
-                None => {
-                    unclean_literal = true;
+            b'\'' => {
+                let Some(end) = step_string_literal_end(b, i) else {
+                    return backward_frame(b, head);
+                };
+                let Some(clean) = literal_closed_cleanly(b, end) else {
                     break;
-                }
-                Some(end) => match literal_closed_cleanly(b, end) {
-                    None => break,
-                    Some(clean) => {
-                        if !clean {
-                            unclean_literal = true;
-                        }
-                        i = end;
-                    }
-                },
-            },
+                };
+                unclean_literal |= !clean;
+                i = end;
+            }
             b'/' if b.get(i + 1) == Some(&b'*') => match skip_step_trivia(b, i) {
                 Some(next) => i = next,
                 None => break,

@@ -12,7 +12,7 @@
  */
 
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { stepRecordFrame } from '@ifc-lite/export';
+import { literalClosedCleanly, skipStepTrivia, stepRecordFrame } from '@ifc-lite/export';
 import { STEP_TRIVIA } from '@ifc-lite/parser';
 
 /**
@@ -215,83 +215,48 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
   return { maxId, ownerHistoryId };
 }
 
-interface TriviaMemo {
-  noCloserFrom: number;
-}
-
-function isStepSpaceCode(code: number): boolean {
-  return code === 0x20 || (code >= 0x09 && code <= 0x0d);
-}
-
 function isDigitCode(code: number): boolean {
   return code >= 0x30 && code <= 0x39;
 }
 
-function skipTriviaAt(text: string, from: number, state: TriviaMemo): number {
-  let p = from;
-  for (;;) {
-    while (p < text.length && isStepSpaceCode(text.charCodeAt(p))) p++;
-    if (text.charCodeAt(p) !== 0x2f || text.charCodeAt(p + 1) !== 0x2a) return p;
-    if (p + 2 >= state.noCloserFrom) return -1;
-    const end = text.indexOf('*/', p + 2);
-    if (end < 0) {
-      state.noCloserFrom = Math.min(state.noCloserFrom, p + 2);
-      return -1;
-    }
-    p = end + 2;
-  }
-}
-
-/** 1 when cleanly closed at `,`/`)`/wrapped `''`, 0 on stray apostrophe, -1 on unclosed comment. */
-function literalClosedCleanly(text: string, end: number, state: TriviaMemo): -1 | 0 | 1 {
-  const after = text.charCodeAt(end);
-  if (after === 0x2c || after === 0x29) return 1;
-  let wrap = end;
-  while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
-  if (wrap > end && text.charCodeAt(wrap) === 0x27) return 1;
-  const next = skipTriviaAt(text, end, state);
-  if (next < 0) return -1;
-  const code = text.charCodeAt(next);
-  return code === 0x2c || code === 0x29 ? 1 : 0;
-}
-
-function matchesResyncHead(text: string, q: number, state: TriviaMemo): boolean {
+/** `lastCloser` is `text.lastIndexOf('*\/')`, computed once per text. */
+function matchesResyncHead(text: string, q: number, lastCloser: number): boolean {
   const c = text.charCodeAt(q);
   if (c === 0x23 /* # */) {
     let d = q + 1;
     while (d < text.length && isDigitCode(text.charCodeAt(d))) d++;
     if (d === q + 1) return false;
-    const eq = skipTriviaAt(text, d, state);
+    const eq = skipStepTrivia(text, d, lastCloser);
     return eq >= 0 && text.charCodeAt(eq) === 0x3d /* = */;
   }
   if ((c === 0x45 || c === 0x65) && text.slice(q, q + 6).toUpperCase() === 'ENDSEC') {
-    const semi = skipTriviaAt(text, q + 6, state);
+    const semi = skipStepTrivia(text, q + 6, lastCloser);
     return semi >= 0 && text.charCodeAt(semi) === 0x3b /* ; */;
   }
   return false;
 }
 
+/** Where a declaration or ENDSEC head starts after spaces and tabs from `from`, or -1. */
+function resyncHeadAfterBlanks(text: string, from: number, lastCloser: number): number {
+  let q = from;
+  while (q < text.length && (text.charCodeAt(q) === 0x20 || text.charCodeAt(q) === 0x09)) q++;
+  return matchesResyncHead(text, q, lastCloser) ? q : -1;
+}
+
 /** Recover the next declaration or ENDSEC boundary after an undoubled apostrophe. */
-function resyncStatement(text: string, from: number, state: TriviaMemo): { end: number; next: number } {
+function resyncStatement(text: string, from: number, lastCloser: number): { end: number; next: number } {
   let p = from;
   while (p < text.length) {
     const c = text.charCodeAt(p);
     if (c === 0x0d || c === 0x0a) {
       const lineEnd = p;
       p += c === 0x0d && text.charCodeAt(p + 1) === 0x0a ? 2 : 1;
-      let q = p;
-      while (q < text.length && (text.charCodeAt(q) === 0x20 || text.charCodeAt(q) === 0x09)) q++;
-      if (matchesResyncHead(text, q, state)) return { end: lineEnd, next: q };
+      const head = resyncHeadAfterBlanks(text, p, lastCloser);
+      if (head >= 0) return { end: lineEnd, next: head };
     } else if (c === 0x3b /* ; */) {
       const afterSemi = p + 1;
-      let q = afterSemi;
-      while (q < text.length && (text.charCodeAt(q) === 0x20 || text.charCodeAt(q) === 0x09)) q++;
-      const nextCode = text.charCodeAt(q);
-      if (nextCode === 0x0d || nextCode === 0x0a) {
-        p = q;
-        continue;
-      }
-      if (matchesResyncHead(text, q, state)) return { end: afterSemi, next: q };
+      const head = resyncHeadAfterBlanks(text, afterSemi, lastCloser);
+      if (head >= 0) return { end: afterSemi, next: head };
       p = afterSemi;
     } else {
       p++;
@@ -304,7 +269,7 @@ function resyncStatement(text: string, from: number, state: TriviaMemo): { end: 
 function* stepDeclarations(text: string): Generator<StepEntityStatement> {
   const head = new RegExp(`(${STEP_TRIVIA})#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}([A-Z0-9_]*)${STEP_TRIVIA}`, 'iy');
   const tail = new RegExp(`${STEP_TRIVIA};`, 'y');
-  const triviaState: TriviaMemo = { noCloserFrom: text.length };
+  const lastCloser = text.lastIndexOf('*/');
   let i = 0;
   while (i < text.length) {
     const start = i;
@@ -314,7 +279,7 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
     const attrStart = i;
     const hasArgs = text[attrStart] === '(';
     let attrEnd = -1;
-    let stmtEnd = -1;
+    let resyncEnd: number | undefined;
     let depth = 0;
     while (i < text.length) {
       const c = text[i++];
@@ -322,25 +287,30 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
         // Includes doubled quotes and PAGE directive operands (#7589).
         const quoteStart = i - 1;
         const end = stepStringLiteralEnd(text, quoteStart);
-        const closed = end < 0 ? 0 : literalClosedCleanly(text, end, triviaState);
+        const closed = end < 0 ? 0 : literalClosedCleanly(text, end, lastCloser);
         if (closed < 0) {
           i = text.length;
           break;
         }
         if (closed === 0) {
-          const resync = resyncStatement(text, quoteStart + 1, triviaState);
-          stmtEnd = resync.end;
+          const resync = resyncStatement(text, quoteStart + 1, lastCloser);
+          resyncEnd = resync.end;
           i = resync.next;
+          if (match && hasArgs && match[3]) {
+            const declStart = start + match[1].length;
+            const frame = stepRecordFrame(text.slice(declStart, resyncEnd));
+            if (frame) attrEnd = declStart + frame.close + 1;
+          }
           break;
         }
         i = end;
       } else if (c === '/' && text[i] === '*') {
-        const end = text.indexOf('*/', i + 1);
-        if (end < 0) {
+        const next = skipStepTrivia(text, i - 1, lastCloser);
+        if (next < 0) {
           i = text.length;
           break;
         }
-        i = end + 2;
+        i = next;
       } else if (c === ';') break;
       else if (c === '(') depth++;
       else if (c === ')' && --depth === 0 && hasArgs) {
@@ -356,12 +326,7 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
     const id = Number(match[2]);
     if (Number.isFinite(id)) {
       const declStart = start + match[1].length;
-      const end = stmtEnd >= 0 ? stmtEnd : i;
-      if (stmtEnd >= 0 && hasArgs && match[3]) {
-        const frame = stepRecordFrame(text.slice(declStart, end));
-        if (frame) attrEnd = declStart + frame.close + 1;
-      }
-      yield { start: declStart, end, id, typeUpper: match[3].toUpperCase(), attrStart, attrEnd };
+      yield { start: declStart, end: resyncEnd ?? i, id, typeUpper: match[3].toUpperCase(), attrStart, attrEnd };
     }
   }
 }
@@ -369,15 +334,12 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
 /** True iff any `#N` token in `rest` has N in the given set. */
 function referencesAnyId(rest: string, ids: ReadonlySet<number>): boolean {
   const refRegex = /'|\/\*|#(\d+)/g;
-  let noCommentCloser = false;
+  const lastCloser = rest.lastIndexOf('*/');
   let m: RegExpExecArray | null;
   while ((m = refRegex.exec(rest)) !== null) {
     if (m[0] === '/*') {
-      if (!noCommentCloser) {
-        const end = rest.indexOf('*/', refRegex.lastIndex);
-        if (end >= 0) refRegex.lastIndex = end + 2;
-        else noCommentCloser = true; // unclosed: keep scanning raw, matching unclosed strings
-      }
+      // Unclosed: keep scanning raw, matching unclosed strings.
+      if (lastCloser >= refRegex.lastIndex) refRegex.lastIndex = rest.indexOf('*/', refRegex.lastIndex) + 2;
       continue;
     }
     if (m[1] === undefined) {

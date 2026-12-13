@@ -22,12 +22,8 @@
  * `./step-slot-grammar.ts`): ASCII whitespace only, and an
  * unterminated comment ends the scan with nothing found.
  *
- * Scan forward so comment delimiters in strings and apparent openers inside
- * comments cannot obscure the real closing parenthesis (#13370). When a string
- * literal cannot be paired cleanly at a parameter boundary (an undoubled
- * apostrophe) and the forward scan fails, fall back to the backward anchor
- * checked against `skipStepTrivia`, so malformed strings containing `;` keep
- * their frame for diagnostics and member-id readers (#7682, #13370).
+ * A forward scan finds the frame; a malformed string falls back to a backward
+ * anchor (see `backwardFrame`).
  */
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { isStepSpaceCode, skipStepTrivia } from './step-slot-grammar.js';
@@ -129,24 +125,28 @@ export function stepRecordType(text: string): string | null {
  * Whether a string literal closing at `end` is followed by a parameter
  * separator (`,` or `)` after trivia) or a wrapped doubled-quote continuation
  * per ISO 10303-21 clause 5.6. Returns -1 when trivia hits an unterminated
- * comment (not a stray apostrophe).
+ * comment (not a stray apostrophe). `lastCloser` is the optional bound of
+ * {@link skipStepTrivia}.
  */
-function literalClosedCleanly(text: string, end: number): -1 | 0 | 1 {
+export function literalClosedCleanly(text: string, end: number, lastCloser?: number): -1 | 0 | 1 {
   const after = text.charCodeAt(end);
   if (after === 0x2c || after === 0x29) return 1;
   let wrap = end;
   while (wrap < text.length && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
   if (wrap > end && text.charCodeAt(wrap) === 0x27) return 1;
-  const next = skipStepTrivia(text, end);
+  const next = skipStepTrivia(text, end, lastCloser);
   if (next < 0) return -1;
   const code = text.charCodeAt(next);
   return code === 0x2c || code === 0x29 ? 1 : 0;
 }
 
+/** Which comment opener a backward trivia walk pairs with a closer. */
+type Opener = 'nearest' | 'first';
+
 /** Where a trailing comment ending just before `end` (with `*​/`) starts. */
-function commentStart(text: string, end: number, nearest: boolean): number {
+function commentStart(text: string, end: number, opener: Opener): number {
   if (end < 2) return -1;
-  if (nearest) return text.lastIndexOf('/*', end - 2);
+  if (opener === 'nearest') return text.lastIndexOf('/*', end - 2);
   const prev = text.lastIndexOf('*/', end - 2);
   const floor = prev === -1 ? 0 : prev + 2;
   const hit = text.indexOf('/*', floor);
@@ -154,32 +154,39 @@ function commentStart(text: string, end: number, nearest: boolean): number {
 }
 
 /** Walk back over trivia ending just before `k`. */
-function triviaBack(text: string, k: number, nearest: boolean): number {
+function triviaBack(text: string, k: number, opener: Opener): number {
   for (;;) {
     while (k > 0 && isStepSpaceCode(text.charCodeAt(k - 1))) k--;
     if (k < 4 || text[k - 2] !== '*' || text[k - 1] !== '/') return k;
-    const start = commentStart(text, k - 2, nearest);
+    const start = commentStart(text, k - 2, opener);
     if (start === -1) return k;
     k = start;
   }
 }
 
-function frameBack(text: string, head: StepRecordHead, nearest: boolean, allowMissingSemicolon: boolean): StepRecordFrame | null {
-  let semi = triviaBack(text, text.length, nearest) - 1;
+function frameBack(text: string, head: StepRecordHead, opener: Opener, allowMissingSemicolon: boolean): StepRecordFrame | null {
+  let semi = triviaBack(text, text.length, opener) - 1;
   if (semi < 0 || text[semi] !== ';') {
     if (!allowMissingSemicolon) return null;
     semi = text.length;
   }
-  const close = triviaBack(text, semi, nearest) - 1;
+  const close = triviaBack(text, semi, opener) - 1;
   if (close <= head.open || text[close] !== ')') return null;
   const verified = skipStepTrivia(text, close + 1) === semi
     && (semi === text.length || skipStepTrivia(text, semi + 1) === text.length);
   return verified ? { head, close, semi } : null;
 }
 
+/**
+ * The frame anchored from the end of `text`, for a string literal that cannot
+ * be paired cleanly at a parameter boundary (an undoubled apostrophe) and
+ * defeats the forward scan: malformed strings containing `;` keep their frame
+ * for diagnostics and member-id readers (#7682, #13370). Checked against
+ * `skipStepTrivia`.
+ */
 function backwardFrame(text: string, head: StepRecordHead, allowMissingSemicolon: boolean): StepRecordFrame | null {
-  return frameBack(text, head, true, allowMissingSemicolon)
-    ?? frameBack(text, head, false, allowMissingSemicolon);
+  return frameBack(text, head, 'nearest', allowMissingSemicolon)
+    ?? frameBack(text, head, 'first', allowMissingSemicolon);
 }
 
 /** Find a closing parenthesis followed only by trivia, the terminator and trivia. */
@@ -193,13 +200,10 @@ export function stepRecordFrame(text: string, { allowMissingSemicolon = false } 
     if (c === 0x27 /* ' */) {
       // Leave malformed apostrophes to the slot reader for diagnostics (#7682).
       const end = stepStringLiteralEnd(text, i);
-      if (end < 0) {
-        uncleanLiteral = true;
-        break;
-      }
+      if (end < 0) return backwardFrame(text, head, allowMissingSemicolon);
       const closed = literalClosedCleanly(text, end);
       if (closed < 0) break;
-      if (closed === 0) uncleanLiteral = true;
+      uncleanLiteral ||= closed === 0;
       i = end;
     } else if (c === 0x2f /* / */ && text.charCodeAt(i + 1) === 0x2a /* * */) {
       i = skipStepTrivia(text, i);

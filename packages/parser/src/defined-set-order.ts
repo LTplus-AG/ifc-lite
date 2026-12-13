@@ -41,6 +41,11 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
   const owners = new Set<number>();
   const retypes = view.getTypeMutations?.();
   const candidates = new Set(selectionRelationshipEditIds(store, view));
+  // Skip other edited relationship classes before decoding their records.
+  for (const relId of candidates) {
+    const type = retypes?.get(relId)?.newType ?? getEntityRefFromStore(store, relId)?.type;
+    if (type && type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') candidates.delete(relId);
+  }
   for (const row of view.getNewEntities?.() ?? []) {
     const type = retypes?.get(row.expressId)?.newType ?? row.type;
     if (type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES') candidates.add(row.expressId);
@@ -71,7 +76,12 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
       .some(target => !getEntityRefFromStore(store, target));
   }
   if (editedDanglingOwners(store, view).has(ownerId)) return true;
-  if (typeof inverse?.getEdges !== 'function') return false;
+  if (typeof inverse?.getEdges !== 'function') {
+    // Without edges the relationship behind a target is unknown, so a dangling
+    // source target stays incomplete even if the view deleted or edited its relationship.
+    return (inverse?.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
+      .some(target => isDanglingTarget(store, target, view));
+  }
   const canListEdits = Boolean(view.getAttributeOverrideEntityIds || view.getEffectiveChanges);
   const retypes = view.getTypeMutations?.();
   return inverse.getEdges(ownerId, RelationshipType.DefinesByProperties).some(edge => {

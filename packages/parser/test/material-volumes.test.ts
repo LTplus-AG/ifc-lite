@@ -1157,7 +1157,7 @@ ${quantities('#70')}`);
     });
 
     // #13363 code review round 5 finding 4: missing getEdges on view reads does not ignore deleted or edited relationships.
-    it('#13363 ignores deleted and edited source relationships when inverse getEdges is absent', async () => {
+    it('#13363 keeps source dangling targets incomplete when inverse getEdges is absent', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),(#999,#32));`, '#3,#4', 'IFC4X3');
         const baseInverse = store.relationships.inverse;
@@ -1177,14 +1177,18 @@ ${quantities('#70')}`);
         };
 
         expect(hasDanglingDefinedTarget(legacyStore, 10)).toBe(true);
+        // An unedited view must agree with the source read.
+        expect(hasDanglingDefinedTarget(legacyStore, 10, new MutablePropertyView(null, 'm'))).toBe(true);
 
+        // Without edges the owning relationship is unknown, so deleting or
+        // cleaning it stays conservatively incomplete.
         const deletedView = new MutablePropertyView(null, 'm');
         deletedView.deleteEntity(70);
-        expect(hasDanglingDefinedTarget(legacyStore, 10, deletedView)).toBe(false);
+        expect(hasDanglingDefinedTarget(legacyStore, 10, deletedView)).toBe(true);
 
         const cleanedView = new MutablePropertyView(null, 'm');
         cleanedView.setPositionalAttribute(70, 5, [32]);
-        expect(hasDanglingDefinedTarget(legacyStore, 10, cleanedView)).toBe(false);
+        expect(hasDanglingDefinedTarget(legacyStore, 10, cleanedView)).toBe(true);
 
         const addedView = new MutablePropertyView(null, 'm');
         addedView.setPositionalAttribute(70, 5, [888, 32]);

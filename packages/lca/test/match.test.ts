@@ -119,11 +119,12 @@ describe('matchMaterials', () => {
         // Later names finish first, so completion order differs from input order.
         await new Promise((r) => setTimeout(r, (names.length - names.indexOf(q.name)) * 3));
         running -= 1;
-        return [{ code: '07.003', score: 0.9 }];
+        return [{ code: `code-${q.name}`, score: 0.9 }];
       },
     };
     const { matches } = await matchMaterials(many, ds, { matcher, concurrency: 2 });
-    expect(matches.map((m) => m.materialName)).toEqual(names);
+    // Each name keeps its own candidates, not a neighbour's.
+    expect(matches.map((m) => [m.materialName, m.candidates[0].code])).toEqual(names.map((n) => [n, `code-${n}`]));
     expect(peak).toBe(2);
   });
 

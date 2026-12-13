@@ -36,6 +36,9 @@ describe('sharesFromVolumes', () => {
       { entityId: 5, elementVolume: null, complete: true, associations: [] },
       { entityId: 6, elementVolume: 1, complete: true, associations: [{ unresolved: false, shares: [] }] },
     ]);
+    // The unnamed fallback shares keep the element volume, so assigning them later quantifies them.
+    expect(shares.find((s) => s.elementId === 4)?.quantities).toEqual({ m3: 2 });
+    expect(shares.find((s) => s.elementId === 6)?.quantities).toEqual({ m3: 1 });
     expect(shares.map((s) => [s.elementId, s.materialName, s.unquantified])).toEqual([
       [1, null, 'incomplete'],
       [2, null, 'unresolved'],

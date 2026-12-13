@@ -21,11 +21,11 @@ function withFirst(patch: (m: Record<string, unknown>) => Record<string, unknown
 
 describe('parseDataset', () => {
   it('accepts the contract, ignores unknown fields and lowercases UUIDs', () => {
-    const d = parseDataset(doc());
+    const d = parseDataset(withFirst((m) => ({ ...m, uuid: 'ABCDEFAB-1234-4ABC-8DEF-ABCDEFABCDEF' })));
     expect(d.version).toBe('synthetic-test-1');
     expect(d.materials).toHaveLength(16);
     expect('note' in d).toBe(false);
-    expect(d.materials[0].uuid).toBe(d.materials[0].uuid.toLowerCase());
+    expect(d.materials[0].uuid).toBe('abcdefab-1234-4abc-8def-abcdefabcdef');
   });
 
   it('rejects an unknown schema major instead of guessing', () => {

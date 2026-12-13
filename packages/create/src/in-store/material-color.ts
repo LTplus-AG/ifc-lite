@@ -25,7 +25,8 @@ const sourceIndexes = new WeakMap<MutablePropertyView, SourceDefinitionIndex>();
  * Source definitions only change through overrides, which advance the
  * revision, so their index is cached. Created definitions can be edited in
  * place through an escaped attribute array without a revision bump, so they
- * are read fresh on every call; a session creates few of them.
+ * are read fresh on every call. That is one pass over the created
+ * definitions, or over every created row once a created row is retyped.
  */
 function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: ReadEntity, materialId: number): number[] {
   const revision = view.getMutationRevision();

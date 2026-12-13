@@ -228,7 +228,7 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
     }
   });
 
-  // Review threads PRRT_kwDOQ3UF-87DbdD1 / PRRT_kwDOQ3UF-87Dbr-b: a created
+  // #13360 review threads PRRT_kwDOQ3UF-87DbdD1 / PRRT_kwDOQ3UF-87Dbr-b: a created
   // definition retargeted through its escaped attribute array advances no
   // revision, so it must not hide behind a cached index.
   it('sees a created definition retargeted in place, without a revision bump', async () => {
@@ -242,7 +242,7 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
     expect(() => setMaterialColorInStore(editor, store, 20, '#00f')).toThrow(/multiple definition/);
   });
 
-  // CodeRabbit CLI: created definitions are matched by effective type, not authored type.
+  // #13360 CodeRabbit CLI: created definitions are matched by effective type, not authored type.
   it('finds a created definition retyped into the class and ignores one retyped away', async () => {
     const { editor, store, view } = await fixture('IFC4', `
 #40=IFCMATERIAL('Other',$,$);`);
@@ -254,7 +254,7 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
     expect(setMaterialColorInStore(editor, store, 40, '#0f0').definitionRepresentationId).not.toBe(into);
   });
 
-  // Review threads PRRT_kwDOQ3UF-87DbdEd / PRRT_kwDOQ3UF-87Dbr-6: a label that
+  // #13360 review threads PRRT_kwDOQ3UF-87DbdEd / PRRT_kwDOQ3UF-87Dbr-6: a label that
   // looks like a reference stays text in the new style and in copied records.
   it('writes reference-like material and styled-item names as labels', async () => {
     const { editor, store, save } = await fixture('IFC4', `
@@ -269,7 +269,7 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
     expect(text).toMatch(/IFCSTYLEDREPRESENTATION\(#7,'#5','Material',/);
   });
 
-  // Review thread PRRT_kwDOQ3UF-87DbdFI: only an absent alpha keeps the old transparency.
+  // #13360 review thread PRRT_kwDOQ3UF-87DbdFI: only an absent alpha keeps the old transparency.
   it('refuses a null alpha instead of treating it as opaque', async () => {
     const { editor, store } = await fixture('IFC4');
     const color = { red: 1, green: 0, blue: 0 };

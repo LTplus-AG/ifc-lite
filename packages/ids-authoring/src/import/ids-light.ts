@@ -86,12 +86,16 @@ function guessQuantity(base: string): IdsLightDatatype | undefined {
 /** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */
 const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'true', '0': 'false' };
 
-/** `kept`: the facet keeps its data type (a property), so a boolean's two values allow any; an attribute keeps none. */
+/**
+ * `kept`: the facet keeps its data type (a property). An attribute keeps none, so its values are read
+ * under the datatype but written with no xs:boolean base: both booleans still restrict it.
+ */
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[], kept = true): ValueInput | undefined {
   // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
-  const base = datatype ? (XSD_BASE[datatype] ?? 'xs:string') : undefined;
+  const read = datatype ? (XSD_BASE[datatype] ?? 'xs:string') : undefined;
+  const typedBoolean = read === 'xs:boolean';
+  const base = typedBoolean && !kept ? undefined : read;
   const parts: ConstraintDraft[] = [];
-  const typedBoolean = base === 'xs:boolean';
   // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
   const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).toLowerCase()] ?? v) : v));
   const notBoolean = typedBoolean ? (words?.filter((v) => v !== 'true' && v !== 'false') ?? []) : [];
@@ -100,12 +104,12 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
-    else if (typedBoolean && kept) notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
-    else parts.push({ kind: 'oneOf', values: allowed, ...(typedBoolean ? {} : { base }) });
+    else if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+    else parts.push({ kind: 'oneOf', values: allowed, base });
   }
   if (r.pattern !== undefined) {
     // Beside an allowed value the pattern would make an enumeration, which xs:boolean does not allow.
-    if (typedBoolean && parts.length > 0) notes.push({ ref, message: 'a boolean takes one allowed value or a pattern; pattern dropped' });
+    if (base === 'xs:boolean' && parts.length > 0) notes.push({ ref, message: 'a boolean takes one allowed value or a pattern; pattern dropped' });
     else parts.push({ kind: 'pattern', pattern: r.pattern, base });
   }
   if (parts.length === 0) return undefined;

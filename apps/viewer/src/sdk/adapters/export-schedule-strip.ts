@@ -109,7 +109,7 @@ export function stripScheduleEntities(stepContent: string): string {
   // unreadable declaration still reserves its id during injection.
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
-  const unsplitSpans: Array<{ stmt: StepEntityStatement; raw: string; hasComment: boolean }> = [];
+  const unsplitSpans: Array<{ stmt: StepEntityStatement; raw: string }> = [];
   const collectStatement = (stmt: StepEntityStatement): void => {
     if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
@@ -119,13 +119,13 @@ export function stripScheduleEntities(stepContent: string): string {
     if (stmt.resynced) {
       const raw = stepContent.slice(stmt.start, stmt.end);
       if (hasCommentMarker(raw)) {
-        unsplitSpans.push({ stmt, raw, hasComment: true });
+        unsplitSpans.push({ stmt, raw });
         continue;
       }
       if (stmt.attrEnd < 0) {
         const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
         if (split === undefined) {
-          unsplitSpans.push({ stmt, raw, hasComment: false });
+          unsplitSpans.push({ stmt, raw });
           continue;
         }
         collectStatement({ ...stmt, end: split.prefixEnd, attrEnd: split.prefixAttrEnd });
@@ -150,8 +150,8 @@ export function stripScheduleEntities(stepContent: string): string {
     return stepContent;
   }
 
-  for (const { stmt, raw, hasComment } of unsplitSpans) {
-    if (hasComment || referencesAnyId(raw, scheduleIds)) {
+  for (const { stmt, raw } of unsplitSpans) {
+    if (hasCommentMarker(raw) || referencesAnyId(raw, scheduleIds)) {
       throwUnsplitRefusal(stmt);
     }
   }

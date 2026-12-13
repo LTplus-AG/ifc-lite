@@ -208,8 +208,9 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
   if (!Array.isArray(features)) throw new Error(`${typeName}: the WFS answer has no "features" array (${url})`);
   // Any declared CRS but EPSG:2056 (another name, or a linked one) would make every point test wrong.
   const crs = body?.crs;
-  if (crs != null && !(crs.type === 'name' && EPSG_2056_NAMES.has(String(crs.properties?.name)))) {
-    throw new Error(`${typeName}: the WFS declared a CRS other than ${LV95}: ${JSON.stringify(crs)} (${url})`);
+  const crsName = crs?.properties?.name;
+  if (crs != null && !(crs.type === 'name' && typeof crsName === 'string' && EPSG_2056_NAMES.has(crsName))) {
+    throw new Error(`${typeName}: the WFS declared a CRS other than ${LV95}: ${JSON.stringify(crs).slice(0, 200)} (${url})`);
   }
   const matched = num(body?.numberMatched);
   if (matched !== undefined && matched > features.length) {

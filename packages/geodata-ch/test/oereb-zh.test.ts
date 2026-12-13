@@ -82,8 +82,12 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   it('throws when either layer declares any CRS but EPSG:2056, instead of testing its coordinates', async () => {
-    const named = (name: string) => ({ type: 'name', properties: { name } });
+    const named = (name: unknown) => ({ type: 'name', properties: { name } });
     const declarations = [
+      // A name that only stringifies to an accepted one.
+      named(['EPSG:2056']),
+      // The pre-2008 GeoJSON draft form is not accepted either.
+      { type: 'EPSG', properties: { code: 2056 } },
       named('urn:ogc:def:crs:EPSG::21781'),
       named('urn:ogc:def:crs:EPSG::4326'),
       // Ends in 2056 but is not an EPSG:2056 identifier.
@@ -92,12 +96,18 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       { type: 'link', properties: { href: 'http://spatialreference.org/ref/epsg/4326/proj4/', type: 'proj4' } },
     ];
     for (const crs of declarations) {
-      await expect(zoningAt(mockFetch(wfs({ ...ZONES, crs })).fetch, X, Y)).rejects.toThrow(/ms:nutzungsplanung: the WFS declared a CRS other than EPSG:2056/);
-      await expect(zoningAt(mockFetch(wfs(ZONES, { ...NOISE, crs })).fetch, X, Y)).rejects.toThrow(/ms:laermempfindlichkeitsstufen: the WFS declared a CRS other than EPSG:2056/);
+      // The message names the layer and quotes what the server declared.
+      await expect(zoningAt(mockFetch(wfs({ ...ZONES, crs })).fetch, X, Y)).rejects.toThrow(`ms:nutzungsplanung: the WFS declared a CRS other than EPSG:2056: ${JSON.stringify(crs)}`);
+      await expect(zoningAt(mockFetch(wfs(ZONES, { ...NOISE, crs })).fetch, X, Y)).rejects.toThrow(`ms:laermempfindlichkeitsstufen: the WFS declared a CRS other than EPSG:2056: ${JSON.stringify(crs)}`);
     }
+    // A long declaration is cut to 200 characters in the message.
+    const long = named('x'.repeat(1000));
+    await expect(zoningAt(mockFetch(wfs({ ...ZONES, crs: long })).fetch, X, Y)).rejects.toThrow(`${JSON.stringify(long).slice(0, 200)} (`);
     // Both recognised forms of EPSG:2056 pass, as does no declaration.
     for (const crs of [named('EPSG:2056'), named('urn:ogc:def:crs:EPSG::2056'), undefined]) {
-      expect((await zoningAt(mockFetch(wfs({ ...ZONES, crs }, { ...NOISE, crs })).fetch, X, Y)).zones.map((z) => z.code)).toEqual(['W4']);
+      const r = await zoningAt(mockFetch(wfs({ ...ZONES, crs }, { ...NOISE, crs })).fetch, X, Y);
+      expect(r.zones.map((z) => z.code)).toEqual(['W4']);
+      expect(r.noiseSensitivity.map((n) => n.level)).toEqual(['ES_II']);
     }
   });
 

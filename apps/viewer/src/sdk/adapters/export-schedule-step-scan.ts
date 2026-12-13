@@ -17,6 +17,7 @@ export interface StepEntityStatement {
   start: number;
   end: number;
   id: number;
+  idKey: string;
   typeUpper: string;
   attrStart: number;
   /** One past the closing parenthesis, or -1 for an incomplete record. */
@@ -24,6 +25,8 @@ export interface StepEntityStatement {
   /** True when the statement was delimited by resync after an unclean apostrophe. */
   resynced: boolean;
 }
+
+export const normalizeExpressIdKey = (digits: string): string => digits.replace(/^0+(?=\d)/, '');
 
 /** Reserve all declared ids, including complex instances. Only read owners at statement boundaries. */
 export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId: number | undefined } {
@@ -39,8 +42,10 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
       break;
     }
     const { id, typeUpper } = next.value;
-    maxId = Math.max(maxId, id);
-    if (typeUpper === 'IFCOWNERHISTORY') ownerHistoryId ??= id;
+    if (isValidExpressId(id)) {
+      maxId = Math.max(maxId, id);
+      if (typeUpper === 'IFCOWNERHISTORY') ownerHistoryId ??= id;
+    }
   }
   return { maxId, ownerHistoryId };
 }
@@ -280,18 +285,16 @@ export function* stepDeclarations(text: string): Generator<StepEntityStatement, 
       }
     }
     if (!match) continue;
-    const id = Number(match[2]);
-    if (isValidExpressId(id)) {
-      const declStart = start + match[1].length;
-      yield {
-        start: declStart,
-        end: resyncEnd ?? i,
-        id,
-        typeUpper: match[3].toUpperCase(),
-        attrStart,
-        attrEnd,
-        resynced: resyncEnd !== undefined && hasArgs,
-      };
-    }
+    const declStart = start + match[1].length;
+    yield {
+      start: declStart,
+      end: resyncEnd ?? i,
+      id: Number(match[2]),
+      idKey: normalizeExpressIdKey(match[2]),
+      typeUpper: match[3].toUpperCase(),
+      attrStart,
+      attrEnd,
+      resynced: resyncEnd !== undefined && hasArgs,
+    };
   }
 }

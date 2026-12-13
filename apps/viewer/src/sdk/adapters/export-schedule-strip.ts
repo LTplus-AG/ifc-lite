@@ -13,7 +13,7 @@
 
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepTrivia, stepRecordFrame } from '@ifc-lite/export';
-import { isStepSpaceCode, scheduleSourceIds, stepDeclarations, type StepEntityStatement } from './export-schedule-step-scan.js';
+import { isStepSpaceCode, normalizeExpressIdKey, scheduleSourceIds, stepDeclarations, type StepEntityStatement } from './export-schedule-step-scan.js';
 
 export { scheduleSourceIds };
 
@@ -65,11 +65,11 @@ export function stripScheduleEntities(stepContent: string): string {
   // Keep complete entity statements for the second pass. A complex or
   // unreadable declaration still reserves its id during injection.
   const statements: StepEntityStatement[] = [];
-  const scheduleIds = new Set<number>();
+  const scheduleIds = new Set<string>();
   const collectStatement = (stmt: StepEntityStatement): void => {
     if (!stmt.typeUpper || stmt.attrEnd < 0) return;
     const always = ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper);
-    if (always) scheduleIds.add(stmt.id);
+    if (always) scheduleIds.add(stmt.idKey);
     // Only these types can be dropped or rewritten in pass 2.
     if (always || SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper) || PRUNED_RELATION_LAYOUTS.has(stmt.typeUpper)) {
       statements.push(stmt);
@@ -129,9 +129,9 @@ type StripAction = 'keep' | 'drop' | { attributesText: string };
 function classifyScheduleStatement(
   stmt: StepEntityStatement,
   attributesText: string,
-  scheduleIds: ReadonlySet<number>,
+  scheduleIds: ReadonlySet<string>,
 ): StripAction {
-  if (scheduleIds.has(stmt.id)) return 'drop'; // Always-schedule entity itself.
+  if (scheduleIds.has(stmt.idKey)) return 'drop'; // Always-schedule entity itself.
   if (SOMETIMES_SCHEDULE_TYPES.has(stmt.typeUpper)) {
     // Relationship entity; strip only if it references a schedule id.
     return referencesAnyId(attributesText, scheduleIds) ? 'drop' : 'keep';
@@ -217,7 +217,7 @@ const PRUNED_RELATION_LAYOUTS: ReadonlyMap<string, PrunedRelationLayout> = new M
 
 function classifyPrunedRelation(
   attributesText: string,
-  scheduleIds: ReadonlySet<number>,
+  scheduleIds: ReadonlySet<string>,
   layout: PrunedRelationLayout,
 ): StripAction {
   const attributes = splitTopLevelAttributes(attributesText);
@@ -245,18 +245,18 @@ function splitTopLevelAttributes(attributesText: string): string[] {
   return splitStepTopLevel(attributesText.slice(1, -1));
 }
 
-function parseStepRef(value: string): number | undefined {
+function parseStepRef(value: string): string | undefined {
   const match = /^#(\d+)$/.exec(value.trim());
-  return match ? parseInt(match[1], 10) : undefined;
+  return match ? normalizeExpressIdKey(match[1]) : undefined;
 }
 
-function splitReferenceAggregate(value: string): Array<{ id: number; text: string }> | undefined {
+function splitReferenceAggregate(value: string): Array<{ id: string; text: string }> | undefined {
   // STEP allows `/* … */` comments between tokens; a reference aggregate
   // holds no string literals, so stripping them here is safe.
   const trimmed = value.replace(/\/\*[\s\S]*?\*\//g, '').trim();
   if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return undefined;
   const members = trimmed.slice(1, -1).split(',');
-  const refs: Array<{ id: number; text: string }> = [];
+  const refs: Array<{ id: string; text: string }> = [];
   for (const member of members) {
     const text = member.trim();
     const id = parseStepRef(text);
@@ -267,7 +267,7 @@ function splitReferenceAggregate(value: string): Array<{ id: number; text: strin
 }
 
 /** True iff any `#N` token in `rest` has N in the given set. */
-function referencesAnyId(rest: string, ids: ReadonlySet<number>): boolean {
+function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
   const refRegex = /'|\/\*|#(\d+)/g;
   const lastCloser = rest.lastIndexOf('*/');
   let m: RegExpExecArray | null;
@@ -283,7 +283,7 @@ function referencesAnyId(rest: string, ids: ReadonlySet<number>): boolean {
       if (end >= 0) refRegex.lastIndex = end; // unclosed: keep scanning raw, the safe side
       continue;
     }
-    if (ids.has(parseInt(m[1], 10))) return true;
+    if (ids.has(normalizeExpressIdKey(m[1]))) return true;
   }
   return false;
 }

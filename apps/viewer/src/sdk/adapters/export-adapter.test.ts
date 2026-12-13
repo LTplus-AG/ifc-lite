@@ -1628,3 +1628,42 @@ test('stripScheduleEntities frames clean-split prefixes so pruned relations prun
     'unsplit IfcRelAssignsToProduct is conservatively kept whole so #41 is never lost',
   );
 });
+
+test('stepDeclarations yields unsafe-integer declarations for stripping while reserving only safe-integer maxId/ownerHistoryId (#13370 code review round 6 finding 5)', () => {
+  const unsafeTask = "#99999999999999999999=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const unsafeTaskRel = "#6=IFCRELASSIGNSTOPROCESS('r1',#10,$,$,(#11),$,#99999999999999999999,$);";
+  const unsafeWall = "#99999999999999999998=IFCWALL('w',#10,'W',$,$,$,$,$,$);";
+  const unsafeWallRel = "#7=IFCRELASSIGNSTOPROCESS('r2',#10,$,$,(#11),$,#99999999999999999998,$);";
+  const source = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    `${unsafeTask}\n${unsafeTaskRel}\n${unsafeWall}\n${unsafeWallRel}\n#12=IFCWALL`,
+  );
+
+  const stripped = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!stripped.includes('#99999999999999999999=IFCTASK'), 'strips unsafe-integer IFCTASK');
+  assert.ok(!stripped.includes('#6=IFCRELASSIGNSTOPROCESS'), 'drops relation referencing unsafe-integer IFCTASK');
+  assert.ok(stripped.includes(unsafeWall), 'preserves distinct unsafe-integer IFCWALL');
+  assert.ok(stripped.includes(unsafeWallRel), 'preserves relation referencing distinct unsafe-integer IFCWALL without IEEE-754 collision');
+
+  const rewritten = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!rewritten.includes('#99999999999999999999=IFCTASK'), 'rewritten export strips unsafe-integer IFCTASK');
+  assert.match(rewritten, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, 'unsafe-integer ids do not bump maxId past #12');
+
+  const unsafeOwnerStep = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('test'),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#99999999999999999999=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);
+#11=IFCWALL('wall-A-gid',$,'A',$,$,$,$,$,$);
+#12=IFCWALL('wall-B-gid',$,'B',$,$,$,$,$,$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+  const ownerOut = injectScheduleIntoStep(unsafeOwnerStep, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
+  assert.match(ownerOut, /#13=IFCWORKSCHEDULE\('[^']+',\$,/, 'unsafe-integer IFCOWNERHISTORY is ignored and emitted as $');
+  assert.ok(!ownerOut.includes('#1e+20'), 'never emits scientific-notation owner history id');
+});

@@ -36,11 +36,17 @@ export function globToRegExp(glob) {
   return built;
 }
 
-function compileGlob(glob) {
+// GitHub workflow paths quantify the previous literal. Keep these patterns
+// out of the paths-filter cache, where ? consumes a separate character.
+export function workflowPathRegExp(glob) {
+  return compileGlob(glob, true);
+}
+
+function compileGlob(glob, workflow = false) {
   if (typeof glob !== 'string' || glob.length === 0) {
     throw new Error('globToRegExp: empty glob');
   }
-  if (/[[\]{}()+@!|]/.test(glob)) {
+  if (/[[\]{}()@!|]/.test(glob) || (!workflow && glob.includes('+'))) {
     // Brace/extglob/character-class syntax is legal picomatch and none of the
     // filters use it. Refuse rather than mistranslate.
     throw new Error(`globToRegExp: unsupported glob syntax in ${JSON.stringify(glob)}`);
@@ -59,6 +65,13 @@ function compileGlob(glob) {
       } else {
         out += '[^/]*';
       }
+      continue;
+    }
+    if (workflow && (c === '?' || c === '+')) {
+      if (!i || /[/*?+\\]/.test(glob[i - 1])) {
+        throw new Error(`Unsupported workflow quantifier in ${JSON.stringify(glob)}. Use it after a literal character.`);
+      }
+      out += c;
       continue;
     }
     if (c === '?') {

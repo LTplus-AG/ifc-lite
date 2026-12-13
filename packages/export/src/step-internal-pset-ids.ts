@@ -4,7 +4,7 @@
 
 import { isValidIfcGuid, uuidToIfcGuid, uuidV5 } from '@ifc-lite/encoding';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
-import { readStepSlots } from './step-argument-parser.js';
+import { stepRecordHead } from './step-record-frame.js';
 
 /** Fixed namespace for persisted modelling records (#9352). Never change it. */
 const INTERNAL_SET_NAMESPACE = '58a2ea4c-2894-483e-88ea-c0e49265b807';
@@ -19,8 +19,14 @@ export function internalPropertySetIds(ctx: PropertySetContext, entityId: number
   const created = view?.readNewEntity?.(entityId) ?? view?.getNewEntity(entityId);
   const source = created ? null : entityLineText(ctx, entityId);
   const guid = positional?.has(0) ? positional.get(0) : named ? named.value : created?.attributes[0]
-    ?? (source ? /^\s*'([^']+)'/.exec(readStepSlots(source)?.slots[0] ?? '')?.[1] : null);
+    ?? (source ? sourceGuid(source) : null);
   if (typeof guid !== 'string' || !isValidIfcGuid(guid)) return null;
   const set = uuidToIfcGuid(uuidV5(INTERNAL_SET_NAMESPACE, `${guid}/${name}`));
   return { set, rel: uuidToIfcGuid(uuidV5(INTERNAL_SET_NAMESPACE, `${guid}/${name}/IfcRelDefinesByProperties`)) };
+}
+
+/** The quoted first argument of a source record; only the head and that argument are read, so a later slot the strict grammar refuses does not cost the record its stable ids. */
+function sourceGuid(source: string): string | undefined {
+  const head = stepRecordHead(source);
+  return head === null ? undefined : /^\s*'([^']+)'/.exec(source.slice(head.open + 1))?.[1];
 }

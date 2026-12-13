@@ -130,7 +130,7 @@ const CARDINALITY: Record<string, RequirementOptionality> = {
 };
 
 /**
- * A value cell that marks no value (`-`, `...`, `_`, `n/a`, `n.a.`, `tbd`, `tbc`). Narrower than a
+ * A value cell that marks no value (dash, dot or underscore runs, `n/a`, `n.a.`, `tbd`, `tbc`, `tba`). Narrower than a
  * placeholder: `NA`, `?` or `/` may be a code.
  */
 const isNoValue = (cell: string): boolean => /^([-–—]+|[.…]+|_+|n\s*\/\s*a|n\.\s*a\.?|tb[dca])$/i.test(cell);
@@ -197,11 +197,12 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
   if ((g.facet === 'material' || g.facet === 'classification') && (g.pset || g.name)) {
     notes.push({ ref, message: `a ${g.facet} names no property; the property columns are ignored` });
   }
-  // A cell may list several values, one per line or separated by semicolons; `-`, `n/a` or `tbd` is no value.
+  // A cell may list several values, one per line or separated by semicolons; a mark `isNoValue` reads is no value.
   const listed = g.rows.map((r) => r.cell('value').split(/[;\n]/).map((v) => v.trim()).filter((v) => v !== ''));
   // One mention per mark, in its first spelling.
   const seen = new Set<string>();
-  const blanks = listed.flat().filter((v) => isNoValue(v) && !seen.has(v.toLowerCase()) && !!seen.add(v.toLowerCase()));
+  const key = (v: string): string => v.toLowerCase().replace(/[\s.]+/g, '');
+  const blanks = listed.flat().filter((v) => isNoValue(v) && !seen.has(key(v)) && !!seen.add(key(v)));
   if (blanks.length > 0) notes.push({ ref, message: `${blanks.map((v) => `"${v}"`).join(', ')} read as no value` });
   const cells = listed.map((c) => c.filter((v) => !isNoValue(v)));
   const inferred = base === 'xs:boolean' ? booleanValues(cells.flat(), !prohibited) : inferValue(cells.flat(), numeric, cells.some((c) => c.length > 1));

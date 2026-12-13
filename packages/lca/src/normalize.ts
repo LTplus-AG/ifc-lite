@@ -299,7 +299,7 @@ function headSynonyms(item: string, head: string): string[] {
   const text = padded(item);
   const at = text.search(new RegExp(String.raw`(?<![a-z])${head}`));
   if (at < 0) return [];
-  let from = ` ${text.slice(at)}`;
+  let from = text.slice(at - 1);
   const headEnd = from.indexOf(' ', 1);
   const out = new Set<string>();
   for (const [needle, terms] of SYNONYM_KEYS) {

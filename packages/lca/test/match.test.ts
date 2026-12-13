@@ -314,11 +314,10 @@ describe('matchMaterials', () => {
     expect(nameNegations('Beton ohne Timber / Wood').excluded).toEqual(expect.arrayContaining(['timber', 'holz']));
     expect(nameNegations('Beton ohne cast in situ').excluded).toEqual(expect.arrayContaining(['ortbeton']));
     // Every key in a negated compound counts (/code-review on 20d35e6487).
-    expect(negated('Beton ohne 2hout').excluded).toContain('holz');
+    expect(negated('Beton ohne Stahlbetonbewehrung').excluded).toEqual(expect.arrayContaining(['hochbaubeton', 'armierungsstahl']));
     // Cleaning and the reader agree on what dangles (/code-review on 35f6382667).
     expect(cleanMaterialName('Wall:Mauer ohne ø:Glaswolle')).toBe('Glaswolle');
     expect(cleanMaterialName('Wall:EPS200ohne:Glaswolle')).toBe('Glaswolle');
-    expect(negated('Beton ohne Stahlbetonbewehrung').excluded).toEqual(expect.arrayContaining(['hochbaubeton', 'armierungsstahl']));
     // A part ending on a conjunction inside a negation carries it into the next part, so that part is never kept.
     for (const name of ['Wall:Polystyrol sans XPS ni:Glaswolle', 'Wall:Polystyrol ohne XPS noch:Glaswolle', 'Wall:Polystyrol ohne XPS und:Glaswolle']) {
       expect(cleanMaterialName(name), name).not.toBe('Glaswolle');

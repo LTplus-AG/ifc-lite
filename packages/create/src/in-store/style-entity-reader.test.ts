@@ -220,6 +220,20 @@ it('#13360 code review round 10 finding 3 memoizes edited source record evaluati
     expect(read(25)?.attributes[2]).toBe('Updated');
     expect(read(25)?.attributes[2]).toBe('Updated');
     expect(decodes).toHaveBeenCalledTimes(3);
+
+    decodes.mockClear();
+    editor.setPositionalAttribute(29, 1, 0.25);
+    for (let i = 0; i < 3; i++) {
+      expect(read(29)?.attributes[1]).toBe(0.25);
+    }
+    expect(decodes).toHaveBeenCalledTimes(4);
+
+    decodes.mockClear();
+    editor.setPositionalAttribute(29, 1, null);
+    for (let i = 0; i < 3; i++) {
+      expect(read(29)?.attributes[1]).toBeNull();
+    }
+    expect(decodes).toHaveBeenCalledTimes(4);
   } finally {
     decodes.mockRestore();
   }

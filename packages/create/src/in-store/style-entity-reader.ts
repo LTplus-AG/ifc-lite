@@ -53,6 +53,14 @@ function isRejectedTransparencyEdit(
   return trimmed !== '' && !Number.isFinite(Number(trimmed));
 }
 
+function hasMutablePositionalValue(positional: ReadonlyMap<number, unknown> | null | undefined): boolean {
+  if (!positional) return false;
+  for (const value of positional.values()) {
+    if (typeof value === 'object' && value !== null) return true;
+  }
+  return false;
+}
+
 /** Read one live entity as the next export will write it (#5249). */
 export function createStyleEntityReader(
   store: IfcDataStore,
@@ -113,7 +121,7 @@ export function createStyleEntityReader(
     if (rendering || transparency || hasPendingSourceEdit) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
-        const sourceRecord = readSourceRecord(id, ref, !(positional && positional.size > 0));
+        const sourceRecord = readSourceRecord(id, ref, !hasMutablePositionalValue(positional));
         if (sourceRecord.unreadable) return extractor ? extractor.extractEntity(ref) : null;
         record = sourceRecord;
       } else {

@@ -25,8 +25,13 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
 /** Words that name no material: matching on them would pair unrelated entries. */
 const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
 
-/** `ohne`/`sans`/`without` up to the next delimiter: `,;()/`, a spaced dash, or the end. */
-const NEGATION = /\b(?:ohne|sans|without)\b[^,;()/]*?(?=\s[-–]\s|[,;()/]|$)/g;
+/**
+ * Where a negation ends: `;()|:+&`, a newline, `,` `.` `/` unless a digit
+ * follows (`2,5`, `C25/30`), or a spaced dash that is not a range (`10 - 20`).
+ */
+const DELIMITER = String.raw`[;()|:+&\n]|[,./](?!\d)|(?<!\d)\s[-–—]\s`;
+/** `ohne-X` negates X alone; `ohne X ...` runs to the next delimiter. */
+const NEGATION = new RegExp(String.raw`\b(?:ohne|sans|without)(?:-[a-z]+|\s(?:(?!${DELIMITER}).)*)`, 'g');
 
 /**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,

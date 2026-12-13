@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
-import { cleanMaterialName, groupHintsFor, numbers, synonymTokensFor } from '../src/normalize.js';
+import { cleanMaterialName, groupHintsFor, numbers, synonymTokensFor, tokens } from '../src/normalize.js';
 import { material, synthetic } from './helpers.js';
 
 const ds = synthetic();
@@ -74,15 +74,17 @@ describe('lexicalMatch', () => {
     expect(numbers('EPS200')).toEqual(numbers('EPS 200'));
     expect(numbers('XPS 30 kg/m3, CO2-reduziert, Platte 120m2')).toEqual([{ value: '30' }, { value: '120' }]);
     expect(numbers('Gipsplatte 12,5 mm')).toEqual([{ value: '12.5', mm: '12.5' }]);
-    // A negation covers its phrase, not the words after it.
+    // A negation runs to the next delimiter; a digit after `,` or `/` keeps it going.
     expect(numbers('Daemmung ohne Kaschierung, EPS 200')).toEqual([{ value: '200' }]);
     expect(numbers('Beton C25/30 (ohne Bewehrung 10 cm)')).toEqual([{ value: '25' }, { value: '30' }]);
+    expect(numbers('Beton ohne 2,5% Bewehrung C25/30')).toEqual([]);
+    expect(tokens('ohne-Fugen-Beton')).toEqual(['beton']);
     expect(numbers('Gipsplatte 12.50')).toEqual([{ value: '12.5' }]);
   });
 
   it('strips a long negated phrase in linear time (/simplify on #13361)', () => {
     const started = performance.now();
-    expect(numbers(`Beton ohne ${'1.'.repeat(2000)})`)).toEqual([]);
+    expect(numbers(`Beton ohne ${'1.'.repeat(20_000)})`)).toEqual([]);
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
@@ -159,6 +161,10 @@ describe('matchMaterials', () => {
     expect(await assigned('Beton ohne zusaetzliche Bewehrung')).toBe('01.002');
     expect(await assigned('Beton ohne-Bewehrung')).toBe('01.002');
     expect(await assigned('Beton sans l’armature')).toBe('01.002');
+    expect(await assigned('Beton ohne 2,5% Bewehrung')).toBe('01.002');
+    expect(await assigned('Beton ohne 10 - 20 cm Bewehrung')).toBe('01.002');
+    expect(await assigned('Mauerwerk ohne Putz — Kalksandstein')).toBe('02.002');
+    expect(await assigned('Mauerwerk ohne Putz: Kalksandstein')).toBe('02.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
   });

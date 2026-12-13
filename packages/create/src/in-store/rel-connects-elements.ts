@@ -12,7 +12,7 @@
 
 import { stepString } from '@ifc-lite/data';
 import { generateIfcGuid } from '@ifc-lite/encoding';
-import { effectiveReferencers } from '@ifc-lite/export';
+import { effectiveReferencers, serializeStepValue } from '@ifc-lite/export';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore, SchemaRegistry } from '@ifc-lite/parser';
 import { ownerHistoryRef } from './_emit-helpers.js';
@@ -70,6 +70,10 @@ export function addRelConnectsElementsToStore(
   return editor.addEntity('IfcRelConnectsElements', attributes as Parameters<StoreEditor['addEntity']>[1]).expressId;
 }
 
+function endpoint(value: unknown): number | null {
+  return asRef(typeof value === 'string' ? serializeStepValue(value) : value);
+}
+
 /**
  * The live `IfcRelConnectsElements` (or subtype) linking `a` and `b` in either
  * direction, or null. Reads the overlay, so a connection authored earlier in
@@ -86,7 +90,7 @@ function findElementConnection(
     if (!type || !conformsTo(registry, type, 'IfcRelConnectsElements')) continue;
     const rel = reader.entity(relId);
     if (!rel) continue;
-    const ends = [asRef(rel.attributes[RELATING_SLOT]), asRef(rel.attributes[RELATED_SLOT])];
+    const ends = [endpoint(rel.attributes[RELATING_SLOT]), endpoint(rel.attributes[RELATED_SLOT])];
     if ((ends[0] === a && ends[1] === b) || (ends[0] === b && ends[1] === a)) return relId;
   }
   return null;

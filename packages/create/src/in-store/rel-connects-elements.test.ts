@@ -107,6 +107,19 @@ describe('addRelConnectsElementsToStore', () => {
     });
   });
 
+  it.each(['named', 'positional', 'created'])('refuses a duplicate with a padded %s reference', async kind => {
+    const { editor, connect, exported } = await setup();
+    const padded = ' #102 ';
+    if (kind === 'named') editor.setAttribute(200, 'RelatedElement', padded);
+    if (kind === 'positional') editor.setPositionalAttribute(200, 6, padded);
+    if (kind === 'created') {
+      editor.addEntity('IfcRelConnectsElements', ['0rel000000000000000002', null, null, null, null, '#100', padded]);
+    }
+    expect(exported()).toContain(',$,#100,#102);');
+    expect(() => connect(100, 102)).toThrow(/already connected/);
+    expect(() => connect(102, 100)).toThrow(/already connected/);
+  });
+
   it('refuses self-connections, non-elements and missing ids', async () => {
     const { connect } = await setup();
     expect(() => connect(100, 100)).toThrow(/cannot connect to itself/);

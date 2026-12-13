@@ -19,18 +19,26 @@ export interface PresentationLayer {
   assigned: number[];
 }
 
+export interface ReplacedItem {
+  id: number;
+  appearance?: SurfaceAppearance;
+}
+
+export interface ReplacedItemGroup {
+  ids: number[];
+  appearance?: SurfaceAppearance;
+}
+
 export interface ReplacedRep {
   id: number;
   context: number;
-  items: number[];
-  appearance?: SurfaceAppearance;
+  items: ReplacedItem[];
 }
 
 export interface ReplacedRepGroup {
   context: number;
   reps: number[];
-  items: number[];
-  appearance?: SurfaceAppearance;
+  items: ReplacedItem[];
 }
 
 export function mergeSurfaceAppearance(
@@ -107,9 +115,13 @@ export function appearanceKey(previous: SurfaceAppearance | undefined, color: Su
   return JSON.stringify([side, transparency, previous?.rendering ?? null]);
 }
 
-// Group replaced representations by (context, sorted presentation-layer set, effective appearance)
+function repAppearanceKey(items: readonly ReplacedItem[], color: SurfaceStyleColor): string {
+  return JSON.stringify([...new Set(items.map(item => appearanceKey(item.appearance, color)))].sort());
+}
+
+// Group replaced representations by (context, sorted presentation-layer set, effective appearance set)
 // so separate contexts (or fallback contexts), distinct layer assignments and distinct
-// effective appearances keep separate representations instead of losing styles.
+// effective item appearances keep separate representations instead of losing styles.
 export function groupReplacedRepresentations(
   replacedReps: readonly ReplacedRep[],
   layers: readonly PresentationLayer[],
@@ -117,46 +129,62 @@ export function groupReplacedRepresentations(
 ): ReplacedRepGroup[] {
   if (!replacedReps.length) return [];
   const repLayers = indexMemberLayers(layers);
-  const groups = new Map<string, { context: number; reps: Set<number>; items: Set<number>; appearance?: SurfaceAppearance }>();
+  const groups = new Map<string, { context: number; reps: Set<number>; items: Map<number, ReplacedItem> }>();
   for (const rep of replacedReps) {
-    const key = `${rep.context}|${layerSetKey(repLayers, rep.id)}|${appearanceKey(rep.appearance, color)}`;
+    const key = `${rep.context}|${layerSetKey(repLayers, rep.id)}|${repAppearanceKey(rep.items, color)}`;
     let group = groups.get(key);
     if (!group) {
-      group = { context: rep.context, reps: new Set<number>(), items: new Set<number>() };
+      group = { context: rep.context, reps: new Set<number>(), items: new Map<number, ReplacedItem>() };
       groups.set(key, group);
     }
     group.reps.add(rep.id);
-    for (const itemId of rep.items) group.items.add(itemId);
-    group.appearance = mergeSurfaceAppearance(group.appearance, rep.appearance);
+    for (const item of rep.items) {
+      const existing = group.items.get(item.id);
+      if (!existing) group.items.set(item.id, item);
+      else {
+        const merged = mergeSurfaceAppearance(existing.appearance, item.appearance);
+        if (merged !== existing.appearance) group.items.set(item.id, { id: item.id, appearance: merged });
+      }
+    }
   }
   return [...groups.values()].map(group => ({
     context: group.context,
     reps: [...group.reps],
-    items: [...group.items],
-    ...(group.appearance !== undefined && { appearance: group.appearance }),
+    items: [...group.items.values()],
   }));
 }
 
-// Group replaced items by their sorted presentation-layer set so each distinct
-// layer set gets its own IfcStyledItem. Single-layer items keep their own layer,
-// and an item already assigned to multiple layers keeps that same membership.
+// Group replaced items by (sorted presentation-layer set, effective appearance) so each
+// distinct layer membership and appearance gets its own IfcStyledItem.
 // In IFC4 and IFC4X3, IfcRepresentationItem.LayerAssignment is SET [0:1], so
 // keeping a multi-layer item in all of its layers intentionally carries the
 // source model's existing cardinality violation forward.
-export function groupReplacedItemsByLayer(
-  replacedItems: readonly number[],
+export function groupReplacedItems(
+  replacedItems: readonly ReplacedItem[],
   layers: readonly PresentationLayer[],
-): number[][] {
+  color: SurfaceStyleColor,
+): ReplacedItemGroup[] {
   if (!replacedItems.length) return [];
   const itemLayers = indexMemberLayers(layers);
-  const groups = new Map<string, number[]>();
-  for (const itemId of replacedItems) {
-    const key = layerSetKey(itemLayers, itemId);
+  const groups = new Map<string, { ids: number[]; seen: Set<number>; appearance?: SurfaceAppearance }>();
+  for (const item of replacedItems) {
+    const key = `${layerSetKey(itemLayers, item.id)}|${appearanceKey(item.appearance, color)}`;
     let group = groups.get(key);
-    if (!group) groups.set(key, group = []);
-    if (!group.includes(itemId)) group.push(itemId);
+    if (!group) {
+      group = { ids: [], seen: new Set<number>(), appearance: item.appearance };
+      groups.set(key, group);
+    } else {
+      group.appearance = mergeSurfaceAppearance(group.appearance, item.appearance);
+    }
+    if (!group.seen.has(item.id)) {
+      group.seen.add(item.id);
+      group.ids.push(item.id);
+    }
   }
-  return [...groups.values()];
+  return [...groups.values()].map(({ ids, appearance }) => ({
+    ids,
+    ...(appearance !== undefined && { appearance }),
+  }));
 }
 
 function styledRepItems(rep: StyleEntity | null): number[] {

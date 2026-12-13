@@ -8,9 +8,9 @@ import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
 import {
-  appearanceKey, assertWritableSourceRecord, groupReplacedItemsByLayer, groupReplacedRepresentations,
+  appearanceKey, assertWritableSourceRecord, groupReplacedItems, groupReplacedRepresentations,
   mergeSurfaceAppearance, prepareLayerReconciliation, readPresentationLayers, reconcileLayerMembership,
-  type ReadEntity, type ReplacedRep, type ReplacedRepGroup, type RetainedItem, type RetainedRep,
+  type ReadEntity, type ReplacedItem, type ReplacedItemGroup, type ReplacedRep, type ReplacedRepGroup, type RetainedItem, type RetainedRep,
 } from './material-appearance-layers.js';
 import { asRef, refList, type StyleEntity } from './style-entity-reader.js';
 
@@ -80,7 +80,7 @@ export function emitMaterialAppearance(
   }
   const layers = replace ? readPresentationLayers(replace.store, editor.getMutationView(), replace.read) : [];
   const replacedRepIds = replacedReps.map(rep => rep.id);
-  const replacedItemIds = replacedReps.flatMap(rep => rep.items);
+  const replacedItemIds = replacedReps.flatMap(rep => rep.items.map(item => item.id));
   const detached = existing && replace
     ? prepareLayerReconciliation(editor, replace.store, replace.read, schema, layers, existing.id, existing.representations, retainedPlans, replacedRepIds, replacedItemIds)
     : new Set<number>();
@@ -95,17 +95,18 @@ export function emitMaterialAppearance(
   let surfaceStyleId = 0;
   const replacementRefs: string[] = [];
   for (const group of replacementSpecs) {
-    const key = appearanceKey(group.appearance, color);
-    let emitted = emittedStyles.get(key);
-    if (!emitted) {
-      emitted = emitSurfaceStyle(editor, schema, color, styleName, group.appearance);
-      emittedStyles.set(key, emitted);
-      if (surfaceStyleId === 0) surfaceStyleId = emitted.surfaceStyleId;
-    }
-    const itemGroups = groupReplacedItemsByLayer(group.items, layers);
-    const items = (itemGroups.length ? itemGroups : [[]]).map(itemGroup => {
+    const itemGroups = groupReplacedItems(group.items, layers, color);
+    const itemSpecs: ReplacedItemGroup[] = itemGroups.length ? itemGroups : [{ ids: [] }];
+    const items = itemSpecs.map(itemGroup => {
+      const key = appearanceKey(itemGroup.appearance, color);
+      let emitted = emittedStyles.get(key);
+      if (!emitted) {
+        emitted = emitSurfaceStyle(editor, schema, color, styleName, itemGroup.appearance);
+        emittedStyles.set(key, emitted);
+        if (surfaceStyleId === 0) surfaceStyleId = emitted.surfaceStyleId;
+      }
       const item = editor.addEntity('IfcStyledItem', [null, [ref(emitted.styleRefId)], null]);
-      for (const id of itemGroup) copied(id, item.expressId);
+      for (const id of itemGroup.ids) copied(id, item.expressId);
       return item.expressId;
     });
     const representation = editor.addEntity('IfcStyledRepresentation', [ref(group.context), 'Style', 'Material', items.map(ref)]);
@@ -138,12 +139,7 @@ function planWithoutSurfaceStyles(
   const effectiveContext = liveContext ?? contextId;
   const kept: RetainedItem[] = [];
   let changed = liveContext === null;
-  const repReplacedItems: number[] = [];
-  let repAppearance: SurfaceAppearance | undefined;
-  const remember = (style: StyleEntity) => {
-    if (repAppearance !== undefined && repAppearance.transparency !== undefined) return;
-    repAppearance = mergeSurfaceAppearance(repAppearance, surfaceAppearance(read, style));
-  };
+  const repReplacedItems: ReplacedItem[] = [];
   for (const itemId of materialRefs(items)) {
     const item = read(itemId);
     if (!item) { changed = true; continue; }
@@ -153,10 +149,18 @@ function planWithoutSurfaceStyles(
     }
     const styles = materialRefs(item.attributes[1]);
     let itemHadSurface = false;
+    let itemAppearance: SurfaceAppearance | undefined;
+    const remember = (style: StyleEntity) => {
+      itemHadSurface = true;
+      if (itemAppearance !== undefined && itemAppearance.transparency !== undefined) return;
+      itemAppearance = mergeSurfaceAppearance(itemAppearance, surfaceAppearance(read, style));
+    };
     const others = styles
-      .map(style => retainNonSurfaceStyle(read, style, s => { itemHadSurface = true; remember(s); }))
+      .map(style => retainNonSurfaceStyle(read, style, remember))
       .filter(style => style !== null);
-    if (itemHadSurface) repReplacedItems.push(itemId);
+    if (itemHadSurface) {
+      repReplacedItems.push({ id: itemId, ...(itemAppearance !== undefined && { appearance: itemAppearance }) });
+    }
     if (styles.length === others.length && others.every((style, i) => style === styles[i])) {
       kept.push({ keep: itemId });
       continue;
@@ -165,7 +169,7 @@ function planWithoutSurfaceStyles(
     if (others.length) kept.push({ source: itemId, styles: others, name: materialText(item.attributes[2]) });
   }
   if (repReplacedItems.length) {
-    replacedRep({ id, context: effectiveContext, items: repReplacedItems, appearance: repAppearance });
+    replacedRep({ id, context: effectiveContext, items: repReplacedItems });
   }
   if (!changed) return { keep: id };
   if (!kept.length) return null;

@@ -1610,6 +1610,169 @@ END-ISO-10303-21;`;
     expect(reopenedCoalesced.getEntity(50)!.attributes[2]).toEqual(coalescedReps);
     expect(appearance(reopenedCoalesced, 40).shading.attributes[1]).toBe(0.5);
   });
+
+  it('#13360 Neon r6 item 4 preserves distinct per-item appearance across layers and within one representation (PRRT_kwDOQ3UF-87Dj5yO)', async () => {
+    const readRepItems = (reopened: Awaited<ReturnType<typeof open>>['store']) => {
+      const repIds = reopened.getEntity(41)!.attributes[2] as number[];
+      expect(repIds).toHaveLength(1);
+      const itemIds = reopened.getEntity(repIds[0])!.attributes[3] as number[];
+      return itemIds.map(itemId => {
+        const styleRefIds = reopened.getEntity(itemId)!.attributes[1] as number[];
+        expect(styleRefIds).toHaveLength(1);
+        const styleId = reopened.schemaVersion === 'IFC2X3'
+          ? (reopened.getEntity(styleRefIds[0])!.attributes[0] as number[])[0]
+          : styleRefIds[0];
+        const style = reopened.getEntity(styleId)!;
+        const shading = reopened.getEntity((style.attributes[2] as number[])[0])!;
+        const rgb = reopened.getEntity(Number(shading.attributes[0]))!.attributes.slice(1) as number[];
+        return { itemId, styleId, side: style.attributes[1], shading, rgb };
+      });
+    };
+
+    // Two styled items in one representation on distinct layers with distinct Side and transparency.
+    {
+      const { editor, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#47));
+#43=IFCSTYLEDITEM($,(#45),$);
+#45=IFCSURFACESTYLE('A',.BOTH.,(#46));
+#46=IFCSURFACESTYLESHADING(#30,0.2);
+#47=IFCSTYLEDITEM($,(#49),$);
+#49=IFCSURFACESTYLE('B',.POSITIVE.,(#50));
+#50=IFCSURFACESTYLESHADING(#30,0.7);
+#51=IFCPRESENTATIONLAYERASSIGNMENT('LayerA',$,(#43),$);
+#52=IFCPRESENTATIONLAYERASSIGNMENT('LayerB',$,(#47),$);`);
+      const first = setMaterialColorInStore(editor, store, 40, '#0f0');
+      const reopened1 = (await open(save())).store;
+      const items1 = readRepItems(reopened1);
+      expect(items1).toHaveLength(2);
+      expect(items1[0].styleId).toBe(first.surfaceStyleId);
+      expect(items1[0].side).toBe('.BOTH.');
+      expect(items1[0].shading.attributes[1]).toBe(0.2);
+      expect(items1[0].rgb).toEqual([0, 1, 0]);
+      expect(items1[1].styleId).not.toBe(items1[0].styleId);
+      expect(items1[1].side).toBe('.POSITIVE.');
+      expect(items1[1].shading.attributes[1]).toBe(0.7);
+      expect(items1[1].rgb).toEqual([0, 1, 0]);
+      expect(reopened1.getEntity(51)!.attributes[2]).toEqual([items1[0].itemId]);
+      expect(reopened1.getEntity(52)!.attributes[2]).toEqual([items1[1].itemId]);
+
+      setMaterialColorInStore(editor, store, 40, '#00f');
+      const reopened2 = (await open(save())).store;
+      for (const item of items1) {
+        expect(reopened2.getEntity(item.itemId)).toBeNull();
+        expect(reopened2.getEntity(item.styleId)).toBeNull();
+      }
+      const items2 = readRepItems(reopened2);
+      expect(items2).toHaveLength(2);
+      expect(items2[0].side).toBe('.BOTH.');
+      expect(items2[0].shading.attributes[1]).toBe(0.2);
+      expect(items2[0].rgb).toEqual([0, 0, 1]);
+      expect(items2[1].side).toBe('.POSITIVE.');
+      expect(items2[1].shading.attributes[1]).toBe(0.7);
+      expect(items2[1].rgb).toEqual([0, 0, 1]);
+      expect(reopened2.getEntity(51)!.attributes[2]).toEqual([items2[0].itemId]);
+      expect(reopened2.getEntity(52)!.attributes[2]).toEqual([items2[1].itemId]);
+    }
+
+    // Two styled items in one representation on the same (empty) layer set with distinct appearances stay separate.
+    {
+      const { editor, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#47));
+#43=IFCSTYLEDITEM($,(#45),$);
+#45=IFCSURFACESTYLE('A',.BOTH.,(#46));
+#46=IFCSURFACESTYLESHADING(#30,0.2);
+#47=IFCSTYLEDITEM($,(#49),$);
+#49=IFCSURFACESTYLE('B',.POSITIVE.,(#50));
+#50=IFCSURFACESTYLESHADING(#30,0.7);`);
+      setMaterialColorInStore(editor, store, 40, '#0f0');
+      const reopened = (await open(save())).store;
+      const items = readRepItems(reopened);
+      expect(items).toHaveLength(2);
+      expect(items.map(i => [i.side, i.shading.attributes[1]])).toEqual([
+        ['.BOTH.', 0.2],
+        ['.POSITIVE.', 0.7],
+      ]);
+    }
+
+    // Two styled items on different layers with identical appearance keep separate items sharing one style.
+    {
+      const { editor, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#47));
+#43=IFCSTYLEDITEM($,(#45),$);
+#45=IFCSURFACESTYLE('A',.POSITIVE.,(#46));
+#46=IFCSURFACESTYLESHADING(#30,0.3);
+#47=IFCSTYLEDITEM($,(#49),$);
+#49=IFCSURFACESTYLE('B',.POSITIVE.,(#50));
+#50=IFCSURFACESTYLESHADING(#30,0.3);
+#51=IFCPRESENTATIONLAYERASSIGNMENT('LayerA',$,(#43),$);
+#52=IFCPRESENTATIONLAYERASSIGNMENT('LayerB',$,(#47),$);`);
+      const res = setMaterialColorInStore(editor, store, 40, '#0f0');
+      const reopened = (await open(save())).store;
+      const items = readRepItems(reopened);
+      expect(items).toHaveLength(2);
+      expect(items[0].styleId).toBe(res.surfaceStyleId);
+      expect(items[1].styleId).toBe(res.surfaceStyleId);
+      expect(reopened.getEntity(51)!.attributes[2]).toEqual([items[0].itemId]);
+      expect(reopened.getEntity(52)!.attributes[2]).toEqual([items[1].itemId]);
+    }
+
+    // Shading/rendering over lighting precedence runs within each styled item independently.
+    {
+      const { editor, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#47));
+#43=IFCSTYLEDITEM($,(#44,#45),$);
+#44=IFCSURFACESTYLE('LitA',.NEGATIVE.,(#48));
+#45=IFCSURFACESTYLE('ShadedA',.POSITIVE.,(#46));
+#46=IFCSURFACESTYLESHADING(#30,0.2);
+#47=IFCSTYLEDITEM($,(#49),$);
+#48=IFCSURFACESTYLELIGHTING(#30,#30,#30,#30);
+#49=IFCSURFACESTYLE('LitB',.NEGATIVE.,(#48));`);
+      setMaterialColorInStore(editor, store, 40, '#0f0');
+      const reopened = (await open(save())).store;
+      const items = readRepItems(reopened);
+      expect(items).toHaveLength(2);
+      expect(items[0].side).toBe('.POSITIVE.');
+      expect(items[0].shading.attributes[1]).toBe(0.2);
+      expect(items[1].side).toBe('.NEGATIVE.');
+      expect(items[1].shading.attributes[1]).toBe(0);
+    }
+
+    // IFC2X3 multi-item representation across two presentation layers preserves both rendering appearances.
+    {
+      const { editor, store, save } = await fixture('IFC2X3', `
+#40=IFCMATERIAL('Mat');
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#47));
+#43=IFCSTYLEDITEM($,(#44),$);
+#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));
+#45=IFCSURFACESTYLE('A',.BOTH.,(#46));
+#46=IFCSURFACESTYLERENDERING(#30,0.2,$,$,$,$,$,$,.NOTDEFINED.);
+#47=IFCSTYLEDITEM($,(#48),$);
+#48=IFCPRESENTATIONSTYLEASSIGNMENT((#49));
+#49=IFCSURFACESTYLE('B',.POSITIVE.,(#50));
+#50=IFCSURFACESTYLERENDERING(#30,0.7,$,$,$,$,$,$,.NOTDEFINED.);
+#51=IFCPRESENTATIONLAYERASSIGNMENT('LayerA',$,(#43),$);
+#52=IFCPRESENTATIONLAYERASSIGNMENT('LayerB',$,(#47),$);`);
+      setMaterialColorInStore(editor, store, 40, '#0f0');
+      const reopened = (await open(save())).store;
+      const items = readRepItems(reopened);
+      expect(items).toHaveLength(2);
+      expect(items.map(i => [i.side, i.shading.attributes[1]])).toEqual([
+        ['.BOTH.', 0.2],
+        ['.POSITIVE.', 0.7],
+      ]);
+      expect(reopened.getEntity(51)!.attributes[2]).toEqual([items[0].itemId]);
+      expect(reopened.getEntity(52)!.attributes[2]).toEqual([items[1].itemId]);
+    }
+  });
 });
 
 it('#13360 passes through non-string Description and Category in addMaterialToStore while keeping STEP-like strings literal', async () => {

@@ -35,6 +35,11 @@ export { scheduleSourceIds };
  * product, which share those entities but aren't schedule-owned. The
  * serializer re-emits the task side of IfcRelAssignsToProduct (task
  * outputs, #6749), so leaving it would point at a deleted IfcTask.
+ *
+ * When a resynced span cannot be cleanly split and its head type is an
+ * always-schedule entity or a schedule relation, refuse with an Error instead
+ * of guessing (keeping it leaves stale relations or duplicate GlobalIds, while
+ * dropping it could delete swallowed non-schedule records).
  */
 const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASK',
@@ -65,25 +70,31 @@ function isScheduleRelationType(typeUpper: string): boolean {
   return SOMETIMES_SCHEDULE_TYPES.has(typeUpper) || PRUNED_RELATION_LAYOUTS.has(typeUpper);
 }
 
+function isScheduleStripType(typeUpper: string): boolean {
+  return ALWAYS_SCHEDULE_TYPES.has(typeUpper) || isScheduleRelationType(typeUpper);
+}
+
 function ambiguousScheduleRecordError(stmt: StepEntityStatement): Error {
   return new Error(
     `Cannot rewrite schedule safely because record #${stmt.idKey} has ambiguous text (an unescaped apostrophe hides a record boundary).`,
   );
 }
 
+/**
+ * Strip all schedule entities and schedule-only relations from STEP text,
+ * refusing any unsplittable resynced span headed by a schedule entity or
+ * schedule relation rather than guessing.
+ */
 export function stripScheduleEntities(stepContent: string): string {
   // Keep complete entity statements for the second pass. A complex or
   // unreadable declaration still reserves its id during injection.
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
   const collectStatement = (stmt: StepEntityStatement): void => {
-    if (!stmt.typeUpper) return;
-    const always = ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper);
-    if (always) scheduleIds.add(stmt.idKey);
+    if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
+    if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
     // Only these types can be dropped or rewritten in pass 2.
-    if (always || isScheduleRelationType(stmt.typeUpper)) {
-      statements.push(stmt);
-    }
+    statements.push(stmt);
   };
   for (const stmt of stepDeclarations(stepContent)) {
     if (!stmt.typeUpper) continue;
@@ -91,7 +102,7 @@ export function stripScheduleEntities(stepContent: string): string {
       if (!stmt.resynced) continue;
       const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
       if (split === undefined) {
-        if (isScheduleRelationType(stmt.typeUpper)) {
+        if (isScheduleStripType(stmt.typeUpper)) {
           throw ambiguousScheduleRecordError(stmt);
         }
         continue;

@@ -1,4 +1,8 @@
 {
+  "ribbon.view.ifcrender": {
+    "value": "IFCRender",
+    "reason": "IFCRender is the product name in all locales."
+  },
   "ribbon.view.render": {
     "value": "Render",
     "reason": "ribbon.view.render: “render” is the established Italian term for a computed image and for the command that makes one."

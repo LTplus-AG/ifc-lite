@@ -101,6 +101,9 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
   }
 
   if (pr.mergeable === 'dirty') return blocked('mergeable', 'merge conflict with main');
+  if (policy.readiness.requireZeroUnresolvedThreads && pr.reviewThreadsIncomplete) {
+    return blocked('unresolved-threads', 'review threads could not be read in full', true);
+  }
   if (pr.mergeable === 'unknown') return blocked('mergeable', 'GitHub is computing mergeability', true);
 
   return { ready: true };

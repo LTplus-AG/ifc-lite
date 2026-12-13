@@ -99,7 +99,11 @@ function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs =
       if (method === 'GET' && path === 'repos/o/r/commits/main') return { sha: 'a'.repeat(40) };
       if (method === 'GET' && path.startsWith('repos/o/r/issues?')) {
         const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
-        const all = Array.from({ length: labelled }, (_, i) => ({ number: 7 + i, title: `pr ${7 + i}`, labels: [{ name: 'queue' }], pull_request: {} }));
+        const label = new URL(path, 'https://api.github.com/').searchParams.get('labels');
+        const groups = Array.isArray(labelled) ? labelled : Array.from({ length: labelled }, () => ['queue']);
+        const all = groups
+          .map((names, i) => ({ number: 7 + i, title: `pr ${7 + i}`, labels: names.map(name => ({ name })), pull_request: {} }))
+          .filter(issue => issue.labels.some(item => item.name === label));
         return all.slice((page - 1) * 100, page * 100);
       }
       const pr = /^repos\/o\/r\/pulls\/(\d+)$/.exec(path);
@@ -375,6 +379,16 @@ test('a bypass mode change is a write, not a no-op', () => {
   assert.throws(() => planCutover([exemptQueue], QUEUE, { deniedAppIds: [QUEUE.actor_id] }), /deny list/);
   const alwaysMergify = { ...MERGIFY, bypass_mode: 'always' };
   assert.deepEqual(planRollback([alwaysMergify], QUEUE, [MERGIFY]), { noop: false, fence: [], restore: [MERGIFY] });
+});
+
+test('#13367 rollback snapshots and lists PRs from either queue exactly once', async () => {
+  const { w, io } = world({
+    bypass: [QUEUE], queueEnabled: 'true',
+    labelled: [['queue'], ['mergify-trial'], ['queue', 'mergify-trial'], ['unrelated']],
+  });
+  const report = await runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true });
+  assert.deepEqual(w.files[0].value.queueLabelled.map(p => p.pr), [7, 8, 9]);
+  assert.deepEqual(report.requeue.map(p => p.pr), [7, 8, 9]);
 });
 
 test('every page of queue-labelled PRs reaches the snapshot', async () => {

@@ -82,6 +82,15 @@ assert.throws(() => restore(fixture(evaluate), [next.file, JSON.stringify(omitte
 
 // Exercise both replay and chained edits without changing the native comparison count.
 const wasmMake = fixture(evaluate);
+// #13346: changing the caller's inputs cannot change the other side of a later edit.
+const supplied: { A?: number } = {};
+const captured = wasmMake.build(supplied);
+supplied.A = 5;
+const editB = edit(wasmMake, captured, 'B', 5);
+assert.deepEqual(editB.next.results.A, base.results.A);
+assert.equal(restore(wasmMake, [captured.file, editB.delta]).file, editB.next.file);
+assert.ok(Object.isFrozen(captured.counts));
+
 const layers = [base.file];
 let cursor = base;
 for (let i = 1; i < 32; i++) {
@@ -173,7 +182,41 @@ for (const scene of [layered, standalone]) {
   for (const side of ['A', 'B'] as const) {
     const mesh = scene.meshes.find((m) => m.expressId === scene.pathToId.get(paths[side]));
     assert.ok(mesh);
+    // #13346: both readers can agree on an empty or collapsed mesh. Check each
+    // against the stored triangles that section.py measures independently.
+    const stored = next.results[side].body.attributes['usd::usdgeom::mesh'] as {
+      points: number[][];
+      faceVertexIndices: number[];
+    };
+    const { positions, indices } = mesh;
+    assert.ok(positions.length >= 9 && indices.length >= 3, side + ' has no parsed triangles');
+    assert.equal(positions.length, stored.points.length * 3);
+    assert.equal(indices.length, stored.faceVertexIndices.length);
+    assert.equal(indices.length % 3, 0);
+    assert.ok(positions.every(Number.isFinite));
+    assert.ok(indices.every(i => Number.isInteger(i) && i >= 0 && i < positions.length / 3));
+    // #13346: the fixture translates B by 1.4 m along IFC Y. Compute the
+    // viewer's Y-up coordinates independently of either parser's transform.
+    const offset = side === 'A' ? 0 : 1.4;
+    for (const [i, index] of stored.faceVertexIndices.entries()) {
+      const [x, y, z] = stored.points[index];
+      const start = indices[i] * 3;
+      for (const [axis, expected] of [x, z, -(y + offset)].entries()) {
+        // Allow float32 rounding of both the local vertex and placement.
+        assert.ok(Math.abs(positions[start + axis] - expected) < 2e-7,
+          side + ' misplaced parsed triangle corner ' + i + ' axis ' + axis);
+      }
+    }
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+      const edge = (v: number) => [0, 1, 2].map(k => positions[v + k] - positions[a + k]);
+      const [x, y, z] = edge(b);
+      const [u, v, w] = edge(c);
+      assert.ok(Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u) > 0,
+        side + ' has a degenerate parsed triangle at index ' + i);
+    }
     const ref = standalone.meshes.find((m) => m.expressId === standalone.pathToId.get(paths[side]));
+    assert.ok(ref);
     assert.deepEqual(mesh.positions, ref.positions);
     assert.deepEqual(mesh.indices, ref.indices);
   }

@@ -284,9 +284,9 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['queueCheck', 'requestDecision', 'buildBatch'],
   },
   {
-    name: 'mergify-trial counts as a queue label during the overlap',
+    name: 'the retired trial label alone cannot start a batch',
     world: () => world({ prs: [pr(1, { labels: ['mergify-trial'] })], memory: memory((m) => admitted(m, p1)) }),
-    includes: [{ kind: 'buildBatch', prs: [1] }],
+    excludes: ['requestDecision', 'buildBatch'],
   },
   // --- ordering ----------------------------------------------------------
   {

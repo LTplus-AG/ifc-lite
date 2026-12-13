@@ -7,16 +7,13 @@ name: Release PR cadence
 # Queues the Version Packages PR (`changeset-release/main`) about twice a day
 # instead of on every regeneration, behind the repo variable CI_RELEASE_CADENCE.
 #
-# Every release-queue entry interrupts the checks running for the PRs already
-# queued (`allow_checks_interruption` in .mergify.yml). With the cadence on,
-# release.yml stops labelling the release PR on regeneration, and this workflow
-# adds `mergify-trial` once per window (09:00 and 17:00 UTC), unless there is
+# With the cadence on, release.yml leaves the label alone and this workflow
+# adds `queue` once per window (09:00 and 17:00 UTC), unless there is
 # no open release PR, it is a draft, a check on its head is red, its head
 # moved while the checks were read, or a person took the label off it in this
 # window (that holds until the next window). Once on, the label stays through every
 # regeneration until that release lands; nothing here or in release.yml takes
-# it off. The label is the whole mechanism (a queue condition); no
-# `@mergifyio` comments are posted. Only `mergify-trial` is ever touched.
+# it off. Queue-bot verifies the labelling actor before admission.
 #
 # Every 15 minutes, because scheduled events are best-effort (the two daily
 # crons of the first version fired once in 24 hours): each run asks whether

@@ -206,6 +206,8 @@ export const pack32De = {
   'ribbon.view.cameraGroup': 'Kamera',
   'ribbon.view.viewGroup': 'Ansicht',
   'ribbon.view.contextGroup': 'Kontext',
+  'ribbon.view.ifcrender': 'IFCRender',
+  'ribbon.view.ifcrenderTooltip': 'Architekturbild mit Google Gemini erstellen',
   'ribbon.view.render': 'Rendern',
   'ribbon.view.renderTooltip': 'Pfadverfolgtes Rendering der aktuellen Ansicht: globale Beleuchtung, weiche Sonnenschatten und Spiegelungen, mit der Sonne aus Beleuchtung. Aktualisiert sich live beim Navigieren. Erneut drücken zum Beenden.',
   'ribbon.view.renderFailed': 'Render-Modus fehlgeschlagen: {reason}',

@@ -113,7 +113,8 @@ export function fixture(engine: Engine, original = false, typeValues: Record<str
       throw new Error('Incomplete bake');
     return result;
   }
-  function build(counts: Counts) {
+  function build(input: Counts) {
+    const counts = Object.freeze({ ...input });
     const bodies = new Map<string, ProductNode>();
     const results = {} as Record<Side, Result>;
     const data: ProductNode[] = [project, definition, type];

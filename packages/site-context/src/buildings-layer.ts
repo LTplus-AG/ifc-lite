@@ -22,7 +22,7 @@ import type { BuildingsOptions, JsonValue, MapPoint, SiteContextFeature, SiteCon
 
 /** The custom property set the attributes go in (not a buildingSMART `Pset_`). */
 export const BUILDING_SET = 'IfcLite_SiteContextBuilding';
-export const DEFAULT_MAX_BUILDINGS = 5000;
+const DEFAULT_MAX_BUILDINGS = 5000;
 
 export interface BuildingsLayerInput {
   centre: MapPoint;

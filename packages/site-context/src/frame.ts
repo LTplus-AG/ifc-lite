@@ -8,7 +8,7 @@ import type { BBox } from '@ifc-lite/geodata-ch';
 import type { MapPoint } from './types.js';
 
 /** Largest radius accepted, in metres. A bigger site is a regional model, not site context. */
-export const MAX_RADIUS = 5000;
+const MAX_RADIUS = 5000;
 /** Largest terrain grid accepted, in nodes. 'auto' stays near 251 001. */
 export const MAX_TERRAIN_NODES = 4_000_000;
 /** Most triangles one mesh layer builds by default (buildings: `maxTriangles`). */
@@ -20,7 +20,7 @@ export const MAX_LAYER_TRIANGLES = 2_000_000;
  * `@ifc-lite/geodata-ch` validates against; a centre outside it is refused
  * before any request is sent.
  */
-export const LV95_COVERAGE: BBox = { minX: 2_420_000, minY: 1_030_000, maxX: 2_900_000, maxY: 1_350_000 };
+const LV95_COVERAGE: BBox = { minX: 2_420_000, minY: 1_030_000, maxX: 2_900_000, maxY: 1_350_000 };
 
 /** The centre is outside the provider's coverage. Nothing was fetched or built. */
 export class SiteContextCoverageError extends Error {
@@ -50,7 +50,7 @@ export function assertInCoverage(centre: MapPoint): void {
 }
 
 /** Auto resolutions are rounded up to this step so every node coordinate is exact in float32 and f64. */
-export const AUTO_RESOLUTION_STEP = 1 / 16;
+const AUTO_RESOLUTION_STEP = 1 / 16;
 
 /**
  * `max(0.5, extent / 500)` metres, rounded up to a multiple of 1/16 m. This

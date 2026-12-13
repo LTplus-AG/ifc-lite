@@ -29,7 +29,7 @@ function abortIfNeeded(signal?: AbortSignal): void {
 }
 
 /** H0: the terrain height at the node nearest the centre, else the mean of the grid, rounded to whole metres; `null` when the grid has no height at all. */
-export function originHeight(grid: Pick<ElevationGrid, 'origin' | 'resolution' | 'width' | 'height' | 'values'>, x: number, y: number): number | null {
+function originHeight(grid: Pick<ElevationGrid, 'origin' | 'resolution' | 'width' | 'height' | 'values'>, x: number, y: number): number | null {
   const col = Math.min(Math.max(Math.round((x - grid.origin.x) / grid.resolution), 0), grid.width - 1);
   const row = Math.min(Math.max(Math.round((grid.origin.y - y) / grid.resolution), 0), grid.height - 1);
   const h = grid.values[row * grid.width + col];

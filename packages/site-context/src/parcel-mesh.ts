@@ -51,7 +51,7 @@ export function leftNormal(p: Pt, q: Pt): Pt {
   return [-dy / len, dx / len];
 }
 
-export function parcelRings(geometry: PolygonGeometry | MultiPolygonGeometry): number[][][] {
+function parcelRings(geometry: PolygonGeometry | MultiPolygonGeometry): number[][][] {
   return geometry.type === 'Polygon' ? geometry.coordinates : geometry.coordinates.flat();
 }
 

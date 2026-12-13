@@ -58,7 +58,7 @@ const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
  * `coreNetworkRequest`. Only GET and POST exist there, and they are all the
  * `bcf.*` nodes need; any other method is refused before the network.
  */
-export function gatedBcfFetch(ctx: Ctx, nodeType: string, params: Readonly<Record<string, unknown>>): FetchLike {
+function gatedBcfFetch(ctx: Ctx, nodeType: string, params: Readonly<Record<string, unknown>>): FetchLike {
   const timeoutMs = boundOr(params.timeoutMs, DEFAULT_TIMEOUT_MS, 1);
   const maxBytes = boundOr(params.maxBytes, DEFAULT_MAX_BYTES, 0);
   return async (url, init) => {

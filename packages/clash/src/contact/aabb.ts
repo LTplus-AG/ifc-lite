@@ -36,8 +36,7 @@ export function intersects(a: AABB, b: AABB): boolean {
  * up to and including the whole mesh, when the poisoned node is the root. A
  * `<`/`>` comparison instead leaves the non-NaN operand untouched, so a NaN
  * triangle is simply excluded from the aggregate rather than poisoning it
- * (matches `aabbFromPositions` in this same file, and `compute_bounds` in
- * `rust/clash/src/bvh.rs`).
+ * (matches `compute_bounds` in `rust/clash/src/bvh.rs`).
  */
 export function unionAabb(a: AABB, b: AABB): AABB {
   return {
@@ -72,7 +71,7 @@ export function center(a: AABB): Vec3 {
 }
 
 /** Size (extent) of an AABB along each axis. */
-export function size(a: AABB): Vec3 {
+function size(a: AABB): Vec3 {
   return [a.max[0] - a.min[0], a.max[1] - a.min[1], a.max[2] - a.min[2]];
 }
 
@@ -86,39 +85,6 @@ export function contains(a: AABB, p: Vec3): boolean {
     p[2] >= a.min[2] &&
     p[2] <= a.max[2]
   );
-}
-
-/** Inflate the AABB by `eps` on every face. Negative values deflate. */
-export function inflate(a: AABB, eps: number): AABB {
-  return {
-    min: [a.min[0] - eps, a.min[1] - eps, a.min[2] - eps],
-    max: [a.max[0] + eps, a.max[1] + eps, a.max[2] + eps],
-  };
-}
-
-/** Build an AABB from a flat positions buffer (xyz, xyz, …). */
-export function aabbFromPositions(positions: ArrayLike<number>): AABB {
-  if (positions.length === 0 || positions.length % 3 !== 0) {
-    return EMPTY_AABB;
-  }
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let minZ = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let maxZ = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < positions.length; i += 3) {
-    const x = positions[i] as number;
-    const y = positions[i + 1] as number;
-    const z = positions[i + 2] as number;
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (z < minZ) minZ = z;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-    if (z > maxZ) maxZ = z;
-  }
-  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
 }
 
 /** Longest axis of the AABB: 0=x, 1=y, 2=z. */

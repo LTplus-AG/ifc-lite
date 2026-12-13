@@ -53,7 +53,7 @@ import {
   type Verdict,
 } from './candidate-rules.js';
 
-export { isExternal, type CandidateContext } from './candidate-base.js';
+export { type CandidateContext } from './candidate-base.js';
 export { LIGHT_WELL_NAME } from './candidate-rules.js';
 
 const FILLING_TYPES = ['IFCDOOR', 'IFCDOORSTANDARDCASE', 'IFCWINDOW', 'IFCWINDOWSTANDARDCASE'];
@@ -78,7 +78,7 @@ interface Covered {
  * candidates are listed (doors, windows, openings, light wells, stairs,
  * ramps, equipment).
  */
-export function coveredElements(ctx: CandidateContext): Covered[] {
+function coveredElements(ctx: CandidateContext): Covered[] {
   const r = ctx.reader;
   const out: Covered[] = [];
   const of = (type: string) => r.idsOfType(type).map((id) => r.entity(id)).filter((e): e is DecodedEntity => e !== null);

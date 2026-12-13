@@ -58,10 +58,10 @@ export interface MarginBasis {
   statement: string;
 }
 
-export const MARGIN_FLOOR = 0.5;
-export const CLASS_RESOLUTION = 0.25;
+const MARGIN_FLOOR = 0.5;
+const CLASS_RESOLUTION = 0.25;
 /** The georeferencing term when the caller states none: an estimated, not a surveyed, height reference. */
-export const DEFAULT_GEOREFERENCE_UNCERTAINTY = 0.5;
+const DEFAULT_GEOREFERENCE_UNCERTAINTY = 0.5;
 
 function nonNegative(name: string, value: number): number {
   if (!(value >= 0) || !Number.isFinite(value)) throw new RangeError(`${name} must be a finite number >= 0, got ${value}`);

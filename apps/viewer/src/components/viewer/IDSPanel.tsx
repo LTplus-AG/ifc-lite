@@ -20,6 +20,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { FileText, Trash2, Upload } from 'lucide-react';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useIDS } from '@/hooks/useIDS';
+import { resolveValidationTarget } from '@/hooks/ids/resolveValidationTarget';
 import { useViewerStore } from '@/store';
 import { endIdsRowFocusPresentation } from '@/lib/ids/visibility-ownership';
 import { IDSCorrectionDialog, getCorrectableRequirements } from './IDSCorrectionDialog';
@@ -72,7 +73,7 @@ export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
 
   // Validation runs against one model at a time. When a federation is loaded,
   // surface which model the results reflect and let the user switch (#1591).
-  const idsMultiModel = useViewerStore((s) => s.models.size > 1);
+  const activeModelId = useViewerStore((s) => s.activeModelId);
   // Full model list for the target-model picker (federation): lets the user
   // see which model the results reflect and switch to validate another one.
   const idsModels = useViewerStore((s) => s.models);
@@ -85,10 +86,6 @@ export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
     [idsModels],
   );
 
-  // The controlled picker binds to the landed report's model id, which only
-  // updates once a run completes. Hold the user's in-flight choice locally so
-  // the dropdown keeps showing the model being validated instead of snapping
-  // back to the previous one while `loading` (#1702 C3).
   // Leaving the panel ends the ROW focus presentation (#2867): an isolate- or
   // ghost-mode focus would otherwise leave the model isolated on, or faded
   // around, an element whose panel is gone — the same reason `ClashPanel` has
@@ -98,11 +95,6 @@ export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
   useEffect(() => () => {
     endIdsRowFocusPresentation(useViewerStore.getState());
   }, []);
-
-  const [pendingModelId, setPendingModelId] = useState<string | null>(null);
-  // Once a run settles (report landed or errored), fall back to the report's
-  // own model id so the picker reflects reality again.
-  if (useChanged([loading]) && !loading) setPendingModelId(null);
 
   // Which specification's "Correct Property" dialog is open, if any (#3929).
   const [correctionSpecId, setCorrectionSpecId] = useState<string | null>(null);
@@ -127,6 +119,8 @@ export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
       }
     }
     return out;
+    // Deleting an entity changes isDeleted without replacing the view or the report.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [report, getMutationView, mutationVersion]);
 
   // Handle file selection
@@ -165,6 +159,46 @@ export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
   const reportModelId = report?.modelInfo[0]?.modelId ?? null;
   const validating = loading && progress !== null;
 
+  // Before the first run, default to the same parsed model as useIDS.
+  // With a report, keep a different choice only while it runs (#1702).
+  // A refused switch may never enter loading at all.
+  const [chosenModelId, setChosenModelId] = useState<string | undefined>();
+  const sourceChanged = useChanged([document, report]);
+  if (chosenModelId && (sourceChanged || (report && !loading) || !idsModels.get(chosenModelId)?.ifcDataStore)) {
+    setChosenModelId(undefined);
+  }
+  const defaultTarget = resolveValidationTarget({ activeModelId, models: idsModels, legacyDataStore: null });
+  const targetModelId = chosenModelId ?? reportModelId ?? ('modelId' in defaultTarget ? defaultTarget.modelId : undefined);
+  const missingTarget = targetModelId && !idsModels.get(targetModelId)?.ifcDataStore;
+  const controls = (
+    <>
+      <DefinitionLibraryToolbar kind="ids" onImport={handleLoadIdsClick} />
+      {document && (idsModels.size > 1 || missingTarget) && idsModelList.length > 0 && (
+        <label className="flex min-w-0 items-center gap-2 px-3 pt-3 text-xs">
+          <span className="shrink-0">{t('idsPanel.validate')}</span>
+          <select
+            value={targetModelId}
+            onChange={event => {
+              const modelId = event.target.value;
+              setChosenModelId(modelId);
+              if (report) {
+                ids.clearIsolation();
+                void runValidation(modelId);
+              }
+            }}
+            disabled={loading}
+            aria-label={t('idsPanel.modelToValidate')}
+            className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-1.5 text-xs disabled:opacity-50"
+          >
+            {missingTarget && <option disabled value={targetModelId}>{t('idsPanel.modelToValidate')}</option>}
+            {idsModelList.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
+          </select>
+        </label>
+      )}
+      {document && <IDSTargetFilter modelId={targetModelId} />}
+    </>
+  );
+
   return (
     <AnalysisPanel
       icon={<FileText />}
@@ -195,28 +229,22 @@ export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
       staleFor={report}
     >
       <div className="flex-1 min-h-0 flex flex-col">
-        {!report && <DefinitionLibraryToolbar kind="ids" onImport={handleLoadIdsClick} />}
-        {document && <IDSTargetFilter modelId={pendingModelId ?? reportModelId ?? undefined} />}
-        <IDSPanelStates
-          ids={ids}
-          fileInputRef={fileInputRef}
-          onFileSelect={handleFileSelect}
-          onLoadClick={handleLoadIdsClick}
-        />
+        {!report && (
+          <div className="min-h-0 flex-1 overflow-auto">
+            {controls}
+            <IDSPanelStates
+              ids={ids}
+              targetModelId={targetModelId}
+              fileInputRef={fileInputRef}
+              onFileSelect={handleFileSelect}
+              onLoadClick={handleLoadIdsClick}
+            />
+          </div>
+        )}
         <IDSPanelResults
           results={ids}
-          summaryControls={
-            <>
-              <AnalysisPanelChrome />
-              <DefinitionLibraryToolbar kind="ids" onImport={handleLoadIdsClick} />
-            </>
-          }
-          runValidation={runValidation}
+          summaryControls={<><AnalysisPanelChrome />{controls}</>}
           auditReport={ids.auditReport}
-          multiModel={idsMultiModel}
-          models={idsModelList}
-          pendingModelId={pendingModelId}
-          setPendingModelId={setPendingModelId}
           validating={loading}
           onEntityClick={handleEntityClick}
           onCorrect={setCorrectionSpecId}

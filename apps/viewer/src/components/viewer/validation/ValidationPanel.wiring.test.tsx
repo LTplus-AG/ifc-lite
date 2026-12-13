@@ -270,6 +270,65 @@ describe('ValidationPanel wiring (#5138)', () => {
     assert.equal(useViewerStore.getState().idsDocument?.info.title, title);
   });
 
+  it('chooses the first IDS target and keeps reruns tied to the displayed report (#1702, #5816)', async () => {
+    const parsed = await parseWalls();
+    const xml = readFileSync(new URL('../../../../public/samples/building-architecture.ids', import.meta.url), 'utf8');
+    useViewerStore.setState({
+      idsDocument: parseIDS(xml),
+      models: new Map([
+        ['a', federatedModel('a', parsed)],
+        ['b', { ...federatedModel('b', parsed), idOffset: 1_000_000 }],
+        ['loading', { ...federatedModel('loading', parsed), ifcDataStore: null }],
+      ]),
+      activeModelId: 'b',
+    });
+    const ui = render(<ValidationPanel />);
+    function picker() {
+      const select = ui.querySelector<HTMLSelectElement>('select[aria-label="Model to validate"]');
+      assert.ok(select);
+      return select;
+    }
+    function choose(modelId: string) {
+      const select = picker();
+      act(() => {
+        select.value = modelId;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+    assert.deepEqual([...picker().options].map(option => option.value), ['a', 'b']);
+    assert.equal(picker().value, 'b');
+    choose('a');
+    assert.equal(useViewerStore.getState().idsLoading, false);
+    const run = ui.querySelector('[data-tour="ids-run"]');
+    assert.ok(run);
+    click(run);
+    assert.equal(picker().disabled, true);
+    await waitFor(() => useViewerStore.getState().idsValidationReport !== null);
+    const initialReport = useViewerStore.getState().idsValidationReport;
+    assert.equal(initialReport?.modelInfo[0].modelId, 'a');
+    assert.equal(useViewerStore.getState().activeModelId, 'b');
+    assert.match(ui.querySelector('[data-validation-results-pane]')?.textContent ?? '', /Walls are external/);
+    assert.ok(ui.querySelector('[data-validation-summary-pane] [aria-label="Objects to validate"]'));
+
+    choose('b');
+    assert.equal(picker().value, 'b');
+    assert.equal(picker().disabled, true);
+    const cancel = ui.querySelector('button[aria-label="Cancel validation"]');
+    assert.ok(cancel);
+    click(cancel);
+    assert.equal(picker().value, 'a');
+    assert.equal(useViewerStore.getState().idsValidationReport, initialReport);
+
+    const rerun = ui.querySelector('button[aria-label="Re-run validation"]');
+    assert.ok(rerun);
+    click(rerun);
+    await waitFor(() => useViewerStore.getState().idsValidationReport !== initialReport);
+    assert.equal(useViewerStore.getState().idsValidationReport?.modelInfo[0].modelId, 'a');
+    choose('b');
+    await waitFor(() => useViewerStore.getState().idsValidationReport?.modelInfo[0].modelId === 'b');
+    assert.equal(picker().value, 'b');
+  });
+
   it('opening and running a real two-rule rule set lands a source.kind: "rules" report the panel renders', async () => {
     localStorage.removeItem(VALIDATION_REPORTS_STORAGE_KEY);
     const store = await parseWalls();

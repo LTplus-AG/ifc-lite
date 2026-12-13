@@ -41,12 +41,13 @@ export function idsProgressState(
 
 interface IDSPanelStatesProps {
   ids: UseIDSResult;
+  targetModelId?: string;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   onFileSelect: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onLoadClick: () => void;
 }
 
-export function IDSPanelStates({ ids, fileInputRef, onFileSelect, onLoadClick }: IDSPanelStatesProps) {
+export function IDSPanelStates({ ids, targetModelId, fileInputRef, onFileSelect, onLoadClick }: IDSPanelStatesProps) {
   const { t, locale } = useTranslation();
   const { document, report, auditReport, auditing, loading, progress, runValidation, cancelValidation } = ids;
   const validating = loading && progress !== null;
@@ -92,7 +93,7 @@ export function IDSPanelStates({ ids, fileInputRef, onFileSelect, onLoadClick }:
       <AnalysisRunButton
         running={validating}
         busy={loading && !validating}
-        onRun={() => { void runValidation(); }}
+        onRun={() => { void runValidation(targetModelId); }}
         onCancel={cancelValidation}
         runLabel={t('idsPanel.runValidation')}
         cancelLabel={t('idsPanel.cancel')}

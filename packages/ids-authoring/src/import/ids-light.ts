@@ -88,7 +88,8 @@ const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'tr
 
 /**
  * `kept`: the facet keeps its data type. An attribute or a prohibited property keeps none, so its values are read
- * under the datatype but written with no xs:boolean base: both booleans still restrict it.
+ * under the datatype but written with no xs:boolean base: both booleans still restrict it. `kept` decides only the
+ * written base; whether a bad literal is dropped or leaves the requirement out depends on its presence and datatype.
  */
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[], kept: boolean): ValueInput | undefined {
   // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
@@ -99,15 +100,16 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
   const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).toLowerCase()] ?? v) : v));
   const notBoolean = typedBoolean ? (words?.filter((v) => v !== 'true' && v !== 'false') ?? []) : [];
-  if (notBoolean.length > 0) notes.push({ ref, message: `${notBoolean.map((v) => `"${v}"`).join(', ')} ${notBoolean.length === 1 ? 'is' : 'are'} not a boolean; allowed_values dropped` });
+  const prohibited = r.presence === 'prohibited';
+  if (notBoolean.length > 0 && !prohibited) notes.push({ ref, message: `${notBoolean.map((v) => `"${v}"`).join(', ')} ${notBoolean.length === 1 ? 'is' : 'are'} not a boolean; allowed_values dropped` });
   // A literal its base cannot hold would make an IDS no value passes; it is dropped on its own.
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
-  if (notBoolean.length === 0) for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
+  if (notBoolean.length === 0 || prohibited) for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
   // Dropping a bad literal from a prohibited facet narrows what it prohibits, and dropping every literal
   // of a written datatype changes what the requirement asks: the bad value is kept, so the import
   // leaves the requirement out.
-  if (bad.length > 0 && (r.presence === 'prohibited' || (typed.length === 0 && r.datatype !== undefined))) {
+  if (bad.length > 0 && (prohibited || (typed.length === 0 && r.datatype !== undefined))) {
     parts.push({ kind: 'oneOf', values: bad, base: read });
   } else {
     // Otherwise each bad literal is dropped, and so is every value that missed a guessed datatype.

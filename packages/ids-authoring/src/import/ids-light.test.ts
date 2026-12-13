@@ -533,21 +533,27 @@ describe('buildImport', () => {
         - name: Pset_Warranty.WarrantyEndDate
           datatype: date
           presence: prohibited
-          allowed_values: [2025-02-31]
+          allowed_values: [2025-02-31, 2024-01-01]
         - name: X_Dates.Inspected
           datatype: date
           allowed_values: [2024-01-01, 2025-06-30]
         - name: X_Dates.Count
           datatype: integer
           allowed_values: [abc]
+        - name: X_Flags.IsExternal
+          datatype: boolean
+          presence: prohibited
+          allowed_values: [true, maybe]
 `, { newId: counterIds(0xda7e) });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
     // A value with no literal left is not dropped: that would change what the requirement asks.
     expect(out.notes).toEqual([
       { ref: 'ids.rules[0].properties[0]', message: '"0000-01-01" is not a valid xs:date literal; dropped' },
       { ref: 'ids.rules[0].properties[1]', message: 'a prohibited property has no datatype; dropped' },
+      { ref: 'ids.rules[0].properties[4]', message: 'a prohibited property has no datatype; dropped' },
       { ref: 'ids.rules[0].properties[1]', message: 'left out: "2025-02-31" is not a valid xs:date literal' },
       { ref: 'ids.rules[0].properties[3]', message: 'left out: "abc" is not a valid xs:integer literal' },
+      { ref: 'ids.rules[0].properties[4]', message: 'left out: "maybe" is not a valid xs:boolean literal' },
     ]);
     const xml = writeIdsXml(out.state.doc.ids);
     expect((await auditIDSDocument(xml)).issues.filter((i) => i.severity === 'error')).toEqual([]);

@@ -54,6 +54,11 @@ export function computeSetClaims<S extends { name: string }>(
   return { claimingInstanceForMember, firstInstanceOfSetName };
 }
 
+/** Whether `key` is currently written for a member of `setName`. */
+export function targetsSet(targets: ReadonlyMap<string, readonly [string, string]>, key: string, setName: string): boolean {
+  return targets.get(key)?.[0] === setName;
+}
+
 /** A key reused after whole-set deletion belongs only to the set it now targets. */
 export function targetedMutation<Mut>(
   mutations: ReadonlyMap<string, Mut>, targets: ReadonlyMap<string, readonly [string, string]> | undefined,

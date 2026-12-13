@@ -8,6 +8,7 @@ import { cloneMaterializedOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { NewEntityMap } from './new-entity-map.js';
+import { targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
@@ -266,9 +267,12 @@ export class MutableOverlayState {
   protected captureSetOverlay(kind: SetOverlaySnapshot['kind'], entityId: number, setName: string): SetOverlaySnapshot {
     const prefix = `${entityId}:${setName}:`;
     const maskKey = `${entityId}:${setName}`;
+    const owns = kind === 'property'
+      ? (key: string) => targetsSet(this.propertyTargets, key, setName)
+      : (key: string) => key.startsWith(prefix);
     const rowsUnder = <M>(keys: Set<string> | undefined, rows: Map<string, M>) =>
       [...(keys ?? [])]
-        .filter(key => kind === 'property' ? this.propertyTargets.get(key)?.[0] === setName : key.startsWith(prefix))
+        .filter(owns)
         .map((key): [string, M] => [key, rows.get(key)!]);
     return structuredClone(kind === 'property'
       ? {
@@ -306,7 +310,7 @@ export class MutableOverlayState {
     else sets.delete(entityId);
     if (copy.kind === 'property') {
       for (const key of this.propertyKeysByEntity.get(entityId) ?? []) {
-        if (this.propertyTargets.get(key)?.[0] === setName) this.deletePropertyMutation(entityId, key);
+        if (targetsSet(this.propertyTargets, key, setName)) this.deletePropertyMutation(entityId, key);
       }
       for (const [key, row] of copy.entries) this.setPropertyMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
     } else {

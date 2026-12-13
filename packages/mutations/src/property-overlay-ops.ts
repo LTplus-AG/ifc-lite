@@ -8,7 +8,7 @@
 
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableOwner } from './base-property-sets.js';
-import { computeSetClaims, mutatedMembersForInstance, targetedMutation } from './same-name-set-claims.js';
+import { computeSetClaims, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import {
   generateMutationId, propertyKey,
   type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
@@ -369,10 +369,10 @@ export function deletePropertySetOverlay(
 
   // Clear both base overrides and members created in this session.
   for (const key of ctx.propertyKeysByEntity.get(entityId) ?? []) {
-    if (ctx.propertyTargets.get(key)?.[0] === psetName) ctx.deletePropertyMutation(entityId, key);
+    if (targetsSet(ctx.propertyTargets, key, psetName)) ctx.deletePropertyMutation(entityId, key);
   }
+  if (baseSets.length) ctx.deletedPsets.add(`${entityId}:${psetName}`);
   for (const pset of baseSets) {
-    ctx.deletedPsets.add(`${entityId}:${psetName}`);
     for (const prop of pset.properties) {
       ctx.setPropertyMutation(entityId, propertyKey(entityId, psetName, prop.name), { operation: 'DELETE' }, [psetName, prop.name]);
     }

@@ -121,14 +121,14 @@ export function readPropertyValue(
 ): PropertyValue | undefined {
   const mutation = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
   if (mutation && mutation.operation !== 'DELETE') return mutation.value ?? null;
-
   if (!mutation) {
     const prop = ctx.newPsets.get(entityId)?.get(psetName)?.properties.find(p => p.name === propName);
     if (prop) return prop.value ?? null;
   }
-
   if (ctx.deletedPsets.has(`${entityId}:${psetName}`)) return undefined;
-  const prop = survivingBaseMember(ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName), propName, mutation, setRemovedIds(ctx, entityId, psetName));
+  const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName);
+  if (!baseSets.some(pset => pset.properties.some(p => p.name === propName))) return undefined;
+  const prop = survivingBaseMember(baseSets, propName, mutation, setRemovedIds(ctx, entityId, psetName));
   return prop ? (prop.value ?? null) : undefined;
 }
 

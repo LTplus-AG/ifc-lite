@@ -15,7 +15,7 @@ import { materialAssignmentState, materialRecordReader, type MaterialReadView, t
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { selectionRelationshipOverlay } from './selection-relationship-overlay.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
-import { extractProjectUnits, ProjectUnits } from './project-units.js';
+import { ProjectUnits } from './project-units.js';
 import { missingMeasurements, quantitySiScale, type CollectedQuantity, type CollectedQuantitySet } from './quantity-collect.js';
 
 const ignoreComplex = () => {};
@@ -141,9 +141,8 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     }
     const cached = cache.units.get(project);
     if (cached) return cached;
-    const current = view && readCurrentProjectUnits(store, view, project, materialUnitTypes);
-    const result = current ? { units: current.value, refused: current.status === 'unavailable' }
-        : { units: extractProjectUnits(store.source, store.entityIndex, project), refused: false };
+    const current = readCurrentProjectUnits(store, view, project, materialUnitTypes);
+    const result = { units: current.value, refused: current.status === 'unavailable' };
     cache.units.set(project, result);
     return result;
 }
@@ -152,13 +151,7 @@ const emptyUnits = ProjectUnits.empty();
 
 function siValue(quantity: CollectedQuantity, units: ProjectUnits | null): number | undefined {
     if (missingMeasurements.has(quantity)) return undefined;
-    if (quantity.explicitUnitSiScale === undefined) {
-        if (!units) return undefined;
-        // A failed declaration must not inherit the default for an omitted unit.
-        if (quantity.type === QuantityType.Volume && !units.unitForMeasure('IfcVolumeMeasure')) return undefined;
-        if ((quantity.type === QuantityType.Length || !units.resolvedForUnitType('VOLUMEUNIT'))
-            && !units.unitForMeasure('IfcLengthMeasure')) return undefined;
-    }
+    if (!units && quantity.explicitUnitSiScale === undefined) return undefined;
     const scale = quantitySiScale(quantity, units ?? emptyUnits);
     const value = quantity.value * scale;
     return scale > 0 && Number.isFinite(value) && value >= 0 ? value : undefined;

@@ -67,7 +67,7 @@ describe('extractMaterialVolumes', () => {
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
 ${quantities('#22')}`, '#5,#7');
         for (const view of [null, new MutablePropertyView(null, 'm')]) {
-            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: null, volumeSource: null });
+            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: null, volumeSource: null, complete: false });
         }
     });
 
@@ -671,6 +671,26 @@ ${quantities('#22,#23')}`);
 
     // #13363 review regressions
     const occurrenceModel = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";
+
+    it('#13363 reports a context-dependent project length unit used by Width', async () => {
+        const store = await parse(`${occurrenceModel}
+#7=IFCCONTEXTDEPENDENTUNIT(#8,.LENGTHUNIT.,'local length');
+#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);`, '#7,#4');
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
+        }
+    });
+
+    it.each(['occurrence', 'type'])('#13363 reports a null source %s list alongside a valid set', async owner => {
+        const body = owner === 'type' ? model.replace('(#32)', '(#32,#70)') : occurrenceModel;
+        const store = await parse(`${body}
+#70=IFCELEMENTQUANTITY('d',$,'Other',$,$,$);
+${owner === 'occurrence' ? "#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);" : ''}`);
+        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, complete: false });
+        expect(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm')).complete).toBe(false);
+    });
 
     it.each(['Width', 'NetVolume'])('#13363 reports an unreadable explicit %s unit', async name => {
         const broken = name === 'Width' ? occurrenceModel.replace('#5,0.375', '#999,0.375')

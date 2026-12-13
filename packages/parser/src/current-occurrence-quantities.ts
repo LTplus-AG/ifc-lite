@@ -178,8 +178,8 @@ export function readOccurrenceQuantities(
     // Each deleted candidate can supply the replacement independently. They
     // share a unit cache and dependency limit, separate from the live sets.
     const sources = view && unitSources?.size ? nativeReaders(store, extractor, view) : undefined;
-    const onMissingMember = (id: number) => {
-        if (!view?.isDeleted(id)) refuseSet?.();
+    const onMissingMember = (id?: number) => {
+        if (id === undefined || !view?.isDeleted(id)) refuseSet?.();
     };
     const context = native ? { childRefs: native.childRefs, onMissingMember } : sourceQuantityRead(onMissingMember);
     const readSet = native?.readEntity ?? ((id: number) => {

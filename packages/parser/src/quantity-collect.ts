@@ -37,10 +37,10 @@ export const MAX_QUANTITY_REFERENCES = 4_096;
 export interface QuantityReadContext {
     childRefs: (refs: unknown[]) => unknown[];
     sourceGroups?: Map<number, QuantityEntityRecord | null>;
-    onMissingMember?: (id: number) => void;
+    onMissingMember?: (id?: number) => void;
 }
 
-export function sourceQuantityRead(onMissingMember?: (id: number) => void): QuantityReadContext {
+export function sourceQuantityRead(onMissingMember?: (id?: number) => void): QuantityReadContext {
     let remaining = MAX_QUANTITY_REFERENCES;
     return {
         sourceGroups: new Map(), onMissingMember,
@@ -146,7 +146,10 @@ export function collectQuantitiesFromRefs(
     } = {},
 ): CollectedQuantity[] {
     const quantities: CollectedQuantity[] = [];
-    if (!Array.isArray(refs)) return quantities;
+    if (!Array.isArray(refs)) {
+        context?.onMissingMember?.();
+        return quantities;
+    }
 
     for (const qtyRef of refs) {
         if (typeof qtyRef !== 'number') continue;

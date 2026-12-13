@@ -175,11 +175,14 @@ function num(v: unknown): number | undefined {
 }
 
 /**
- * A ring as usable data: `ok`, `flat` (finite, but every vertex on one line, so no area: dropped as a hole,
- * undecidable as a shell where the point lies on it), or `broken`.
+ * A ring as usable data: `ok`, `flat` (finite, but every vertex on one line or too few vertices, so no
+ * area: dropped as a hole, undecidable as a shell where the point lies on it), or `broken` (not finite
+ * positions at all).
  */
 function ringState(r: unknown): 'ok' | 'flat' | 'broken' {
-  if (!Array.isArray(r) || r.length < 3 || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return 'broken';
+  if (!Array.isArray(r) || r.length === 0 || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return 'broken';
+  // Fewer than three positions is a point or a line: no area, the same as a collinear ring.
+  if (r.length < 3) return 'flat';
   // Collinearity relative to the first vertex, so LV95 magnitudes cancel before rounding. Unlike the
   // signed area, this does not call a self-crossing ring with equal lobes flat.
   const [x0, y0] = r[0];

@@ -31,6 +31,13 @@ export interface Assignment {
   code: string;
   /** Scales the quantity for a what-if (e.g. 1.2 for a thicker timber section). */
   quantityFactor?: number;
+  /**
+   * The code this assignment swapped out (set by `applyOverrides`). A
+   * supplied `kg` is the old material's mass, so it is ignored: the mass
+   * comes from geometry and the new material's mass basis, or the row
+   * reports `unit-mismatch`.
+   */
+  replaces?: string;
 }
 
 export type RowIssue =
@@ -91,28 +98,34 @@ function massValue(material: LcaMaterial, options: CalculateOptions): number | '
   }
 }
 
-/**
- * Express a share's quantities in the material's declared unit. For a
- * per-kg factor, geometry times the material's own mass basis wins over a
- * supplied `kg`: that mass belongs to whatever material the share was
- * authored with, which an override may have replaced.
- */
+/** Express a share's quantities in the material's declared unit. */
 export function toDeclaredUnit(
   quantities: MaterialQuantity['quantities'],
   material: LcaMaterial,
   options: CalculateOptions = {},
 ): number | 'unit-mismatch' | 'mass-range' {
-  const geometric = material.massPer && GEOMETRIC_UNIT[material.massPer.unit];
-  const forward = material.unit === 'kg' && geometric ? quantities[geometric] : undefined;
   const direct = quantities[material.unit];
-  if (forward === undefined && direct !== undefined) return direct;
+  if (direct !== undefined) return direct;
+  if (!material.massPer) return 'unit-mismatch';
+  const geometric = GEOMETRIC_UNIT[material.massPer.unit];
   // kg from a geometric quantity multiplies by the mass basis; the reverse divides.
-  const backward = geometric && material.unit === geometric ? quantities.kg : undefined;
+  const forward = material.unit === 'kg' ? quantities[geometric] : undefined;
+  const backward = material.unit === geometric ? quantities.kg : undefined;
   if (forward === undefined && backward === undefined) return 'unit-mismatch';
   const mass = massValue(material, options);
   if (mass === 'range') return 'mass-range';
   if (mass === null) return 'unit-mismatch';
   return forward !== undefined ? forward * mass : (backward ?? 0) / mass;
+}
+
+const nonNegative = (n: number): boolean => Number.isFinite(n) && n >= 0;
+
+/** A swapped-in material keeps the share's geometry but not the old material's mass. */
+function quantitiesFor(share: MaterialQuantity, assignment: Assignment): MaterialQuantity['quantities'] {
+  if (assignment.replaces === undefined || share.quantities.kg === undefined) return share.quantities;
+  const geometryOnly = { ...share.quantities };
+  delete geometryOnly.kg;
+  return geometryOnly;
 }
 
 function mapImpacts(fn: (key: IndicatorKey) => Factors): Impacts {
@@ -140,12 +153,12 @@ function resolve(
   if (!assignment) return 'unassigned';
   const material = byCode.get(assignment.code);
   if (!material) return 'unknown-code';
-  const converted = toDeclaredUnit(share.quantities, material, options);
+  const converted = toDeclaredUnit(quantitiesFor(share, assignment), material, options);
   if (typeof converted !== 'number') return converted;
   // Check the quantity itself too: a 0 factor would turn -1 into -0 and hide it.
-  if (!(Number.isFinite(converted) && converted >= 0)) return 'invalid-quantity';
+  if (!nonNegative(converted)) return 'invalid-quantity';
   const value = converted * (assignment.quantityFactor ?? 1);
-  return Number.isFinite(value) && value >= 0 ? { value, material } : 'invalid-quantity';
+  return nonNegative(value) ? { value, material } : 'invalid-quantity';
 }
 
 function row(

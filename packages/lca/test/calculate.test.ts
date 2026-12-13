@@ -19,10 +19,6 @@ describe('toDeclaredUnit', () => {
     expect(toDeclaredUnit({ m2: 12, m3: 1 }, glazing)).toBe(12);
   });
 
-  it("prefers geometry times the material's own mass over a supplied kg", () => {
-    expect(toDeclaredUnit({ kg: 7850, m3: 1 }, timber)).toBe(470);
-    expect(toDeclaredUnit({ kg: 7850 }, timber)).toBe(7850);
-  });
   it('converts volume to mass through kg/m3 and mass back to volume', () => {
     expect(toDeclaredUnit({ m3: 2 }, concrete)).toBe(4600);
     const perM3 = { ...concrete, unit: 'm3' as const };
@@ -115,10 +111,17 @@ describe('what-if overrides', () => {
     expect(assignments.get('Beton')).toEqual({ code: '01.002' });
   });
 
-  it('a swap uses the new material mass when the share also carries kg', () => {
-    const steel: MaterialQuantity[] = [{ elementId: 1, materialName: 'Stahl', quantities: { m3: 1, kg: 7850 } }];
-    const swapped = applyOverrides(new Map([['Stahl', { code: '06.004' }]]), [{ materialName: 'Stahl', code: '07.003', quantityFactor: 1.4 }]);
-    expect(calculate(steel, ds, swapped).rows[0].quantity?.value).toBeCloseTo(658);
+  it("a swap drops the old material's supplied kg and keeps a measured one otherwise", () => {
+    const matched = new Map([['Stahl', { code: '06.004' }]]);
+    const steel = (quantities: MaterialQuantity['quantities']): MaterialQuantity[] => [{ elementId: 1, materialName: 'Stahl', quantities }];
+    const swapped = applyOverrides(matched, [{ materialName: 'Stahl', code: '07.003', quantityFactor: 1.4 }]);
+    expect(swapped.get('Stahl')?.replaces).toBe('06.004');
+    expect(calculate(steel({ m3: 1, kg: 7850 }), ds, swapped).rows[0].quantity?.value).toBeCloseTo(658);
+    expect(calculate(steel({ kg: 7850 }), ds, swapped).rows[0].issue).toBe('unit-mismatch');
+    // Same code, scaled only: the measured kg still describes this material.
+    const scaled = applyOverrides(matched, [{ materialName: 'Stahl', code: '06.004', quantityFactor: 2 }]);
+    expect(scaled.get('Stahl')?.replaces).toBeUndefined();
+    expect(calculate(steel({ m3: 1, kg: 7000 }), ds, scaled).rows[0].quantity?.value).toBe(14000);
   });
 
   it('later overrides win and an unknown code is reported, not dropped', () => {

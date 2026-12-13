@@ -15,7 +15,10 @@ export interface Override {
   quantityFactor?: number;
 }
 
-/** Layer overrides over the matched assignments. Later overrides win. */
+/**
+ * Layer overrides over the matched assignments. Later overrides win. An
+ * override that changes the code records the matched one in `replaces`.
+ */
 export function applyOverrides(
   base: ReadonlyMap<string, Assignment>,
   overrides: readonly Override[],
@@ -25,7 +28,10 @@ export function applyOverrides(
     if (o.quantityFactor !== undefined && !(Number.isFinite(o.quantityFactor) && o.quantityFactor >= 0)) {
       throw new RangeError(`quantityFactor for '${o.materialName}' must be a finite number >= 0`);
     }
-    out.set(materialKey(o.materialName), { code: o.code, quantityFactor: o.quantityFactor });
+    const key = materialKey(o.materialName);
+    const matched = base.get(key)?.code;
+    const replaces = matched !== undefined && matched !== o.code ? { replaces: matched } : {};
+    out.set(key, { code: o.code, quantityFactor: o.quantityFactor, ...replaces });
   }
   return out;
 }

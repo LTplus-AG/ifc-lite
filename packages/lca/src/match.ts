@@ -101,11 +101,11 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const expanded = synonymTokensFor(fold(cleaned));
   if (direct.length === 0 && expanded.length === 0) return [];
 
-  const hints = groupHintsFor(query.ifcType);
+  const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
 
   const scored = indexed(dataset).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
-    const hinted = hints.length === 0 || hints.some((h) => e.material.code.startsWith(`${h}.`));
+    const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     return { e, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored

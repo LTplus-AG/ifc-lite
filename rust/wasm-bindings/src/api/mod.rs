@@ -66,7 +66,6 @@ mod unbounded_scan;
 
 #[cfg(any(feature = "core", not(feature = "extras")))]
 use csg_diagnostics::{drain_and_log_csg_diagnostics, warn_refused_products};
-
 use wasm_bindgen::prelude::*;
 
 /// `TessellationQuality::Medium` as the atomic discriminant stored on

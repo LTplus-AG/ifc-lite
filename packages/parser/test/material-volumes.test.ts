@@ -647,6 +647,32 @@ ${quantities('#22')}`);
         }
     });
 
+    const spatial = `${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8000000000.,$);
+${quantities('#22')}
+#80=IFCUNITASSIGNMENT((#5,#6));
+#82=IFCRELAGGREGATES('a',$,$,$,#1,(#10));`;
+
+    it('CR7 resolves a newly created project alongside the saved project', async () => {
+        const store = await parse(spatial);
+        const view = new MutablePropertyView(null, 'm');
+        view.setExpressIdWatermark(1000);
+        const project = view.createEntity('IFCPROJECT', ['p2', null, 'Other', null, null, null, null, null, 80]);
+        view.setPositionalAttribute(82, 4, project.expressId);
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBeCloseTo(8);
+    });
+
+    it('Fp8 prefers alias ownership and inherits the base project when unplaced', async () => {
+        const store = await parse(spatial + "\n#81=IFCPROJECT('p2',$,'Other',$,$,$,$,$,#80);");
+        const view = new MutablePropertyView(null, 'm');
+        view.setExpressIdWatermark(1000);
+        const alias = view.createEntity('IFCWALL', ['w2', null, 'Wall', null, null, null, null, null, null]).expressId;
+        view.setEntityAlias(alias, 10);
+        expect(extractMaterialVolumes(store, alias, view).elementVolume).toBe(8e9);
+        view.createEntity('IFCRELAGGREGATES', ['a2', null, null, null, 81, [alias]]);
+        expect(extractMaterialVolumes(store, alias, view).elementVolume).toBeCloseTo(8);
+        expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(8e9);
+    });
 
     // #13363 PRRT_kwDOQ3UF-87Dc3v4
     it('refuses missing native children but allows tombstones and keeps NetVolume', async () => {

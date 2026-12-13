@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, QuantityType } from '@ifc-lite/data';
+import { edgeSurvives, iterateEffectiveEntities, QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { REL_TYPE_MAP } from './columnar-parser-indexes.js';
 import { hasCurrentType, quantitySetInventoryDiffers } from './current-type-quantities.js';
@@ -54,6 +54,7 @@ interface VolumeCache {
     revision: number | undefined;
     units: Map<number | undefined, ProjectUnits | null>;
     ownership?: RelatedLookup;
+    projects?: Map<string, number[]>;
     definitions: Map<number, MaterialDefinition>;
     typeQuantities: SourceTypeQuantityCache;
     read?: MaterialRecordReader;
@@ -116,10 +117,20 @@ function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedL
     } };
 }
 
-function projectUnits(store: IfcDataStore, id: number, cache: VolumeCache, view?: MetadataReadView) {
-    const project = resolveOwningIfcProjectId(store.entityIndex, view ? {
+function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: VolumeCache, view?: MetadataReadView) {
+    if (view && !cache.projects) {
+        const ids: number[] = [];
+        for (const row of iterateEffectiveEntities(store, view, ['IfcProject'])) {
+            ids.push(row.expressId);
+            if (ids.length > 256) break; // readCurrentProjectUnits refuses larger inventories.
+        }
+        cache.projects = new Map([['IFCPROJECT', ids]]);
+    }
+    const index = cache.projects ? { byId: store.entityIndex.byId, byType: cache.projects } : store.entityIndex;
+    const owner = (target: number) => resolveOwningIfcProjectId(index, view ? {
         getRelated: (...args) => (cache.ownership ??= currentOwnership(store, view)).getRelated(...args),
-    } : store.relationships, id);
+    } : store.relationships, target);
+    const project = owner(id) ?? (id !== baseId ? owner(baseId) : undefined);
     const cached = cache.units.get(project);
     if (cached !== undefined) return cached;
     const units = view ? readCurrentProjectUnits(store, view, project).value
@@ -180,7 +191,7 @@ export function extractMaterialVolumes(
     const metadata = view && hasMetadata(view) ? view : undefined;
     const cache = volumeCache(store, view);
     const hasSource = Boolean(store.source?.length);
-    const units = hasSource ? projectUnits(store, baseId, cache, metadata) : null;
+    const units = hasSource ? projectUnits(store, entityId, baseId, cache, metadata) : null;
     const state = materialAssignmentState(store, entityId, view);
     const definitions = state.defIds.map(id => {
         const cached = cache.definitions.get(id);

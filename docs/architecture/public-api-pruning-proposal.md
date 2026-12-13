@@ -8,7 +8,7 @@ All counts below are unique (package, name) pairs; a name exported under several
 
 1. **Consumers by specifier.** Any tracked file outside the owning package that mentions the module specifier (`@ifc-lite/<pkg>` or the exact subpath key) and names the symbol. A name exported under several subpaths of one package counts as one symbol.
 2. **Mentions by name.** Any tracked file outside the owning package (code, tests, docs, Rust, generated `.d.ts`, scripts) that names the symbol at all. This catches relative-path imports, `dist/` imports, Vite aliases and names that code generators emit by string.
-3. **Internal use.** Occurrences inside the owning package outside tests, with comments removed and excluding the declaration and `export { ... }` lists. A type that appears in the signature of a kept export is an internal use.
+3. **Internal use.** Occurrences inside the owning package outside tests, with comments removed and excluding the declaration and `export { ... }` lists. A type that appears in the signature of a kept export is an internal use, and so is , which keeps  alive under another name. Comments are stripped by a tokenizer that leaves string literals intact, and no tracked file is skipped for its size.
 
 | Tier | Definition | Proposed action |
 |---|---|---|
@@ -613,12 +613,15 @@ for f in files:
         except Exception:
             pass
 
+unreadable = []
+
 def read(f):
+    # No size cap: a large file that names a symbol is still a consumer. Unreadable files are
+    # counted and reported at the end instead of being dropped silently.
     try:
-        if os.path.getsize(f) > 3_000_000:
-            return None
         return open(f, encoding='utf8', errors='ignore').read()
-    except Exception:
+    except OSError:
+        unreadable.append(f)
         return None
 
 texts = {}
@@ -631,9 +634,24 @@ for f in files:
 
 DECL = r'^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(?:function\*?|class|const|let|var|interface|type|enum|namespace)\s+%s\b'
 
+# One left-to-right pass: a string literal is matched (and kept) before a comment marker inside
+# it can be, so `"/*"` or `"//"` in a string does not swallow the code after it. A comment is
+# removed, keeping its newlines so line structure survives.
+_TOKEN = re.compile(
+    r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|/\*.*?\*/|(?<!\S)//[^\n]*""",
+    re.S)
+_stripped = {}
+
 def strip_comments(text):
-    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
-    return re.sub(r"(^|\s)//[^\n]*", r"\1", text)
+    r = _stripped.get(id(text))
+    if r is None:
+        r = _TOKEN.sub(lambda m: m.group(1) if m.group(1) is not None else "\n" * m.group(0).count("\n"), text)
+        _stripped[id(text)] = r
+    return r
+
+def source_of_alias(name):
+    """`export { name as other }`: the export keeps `name` alive under another name."""
+    return re.compile(r'(?<![A-Za-z0-9_$])%s\s+as\s+(?!%s\b)[A-Za-z_$]' % (re.escape(name), re.escape(name)))
 
 def uses_in(text, name):
     """Occurrences of `name` in code (comments removed) that are neither its declaration nor part of an export list."""
@@ -648,12 +666,15 @@ def uses_in(text, name):
             if has:
                 if re.search(r'\bas\s+%s\b' % re.escape(name), line):
                     alias = True
-                continue
+                if source_of_alias(name).search(line):
+                    uses += 1
             continue
         if in_export:
             if has:
                 if re.search(r'\bas\s+%s\b' % re.escape(name), line):
                     alias = True
+                if source_of_alias(name).search(line):
+                    uses += 1
                 if '}' in line:
                     in_export = False
                 continue
@@ -733,7 +754,9 @@ for (pkg, name), rs in grp.items():
     else: t = 'A' if all(r['ownUse'] == 0 for r in rs) else 'B'
     for r in rs: r['tier'] = t
 json.dump(rows, open(sys.argv[1], 'w'))
-print(len(rows), 'symbols', len(texts), 'files read')
+print(len(rows), 'symbols', len(texts), 'files read', len(unreadable), 'unreadable')
+if unreadable:
+    sys.exit('unreadable tracked files (not scanned): ' + ', '.join(unreadable[:10]))
 ```
 
 </details>

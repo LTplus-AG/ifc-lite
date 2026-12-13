@@ -4,7 +4,7 @@
 
 import { serializeStepValue } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, type StoreEditor } from '@ifc-lite/mutations';
-import { EntityExtractor, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, namedMetadataValue, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 
 export interface StyleEntity {
   type: string;
@@ -46,9 +46,11 @@ export function createStyleEntityReader(store: IfcDataStore, editor: StoreEditor
     const source = ref && extractor ? extractor.extractEntity(ref) : null;
     const entity = created ?? source;
     if (!entity) return null;
+    const retype = view.getEntityTypeMutation(id)?.newType;
     return resolveEffectiveEntityRecord(entity, {
-      retype: view.getEntityTypeMutation(id)?.newType,
-      named: view.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const),
+      retype,
+      named: view.getAttributeMutationsForEntity(id)
+        .map(({ name, value }) => [name, namedMetadataValue(value, retype ?? entity.type, name, store.schemaVersion)] as const),
       positional: view.getPositionalMutationsForEntity(id) ?? [],
     }, store.schemaVersion, snapshot);
   };

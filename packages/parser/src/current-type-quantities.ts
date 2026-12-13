@@ -86,6 +86,16 @@ function readCurrentSafely(store: IfcDataStore, entityId: number, view: Metadata
     }
 }
 
+/** Whether the entity has a type in the current view. A refused relationship read counts as typed, so no caller substitutes another type for it. */
+export function hasCurrentType(store: IfcDataStore, entityId: number, view: MetadataReadView): boolean {
+    try {
+        return inventory(store, view).relationships.typesOf(entityId).length > 0;
+    } catch (error) {
+        if (error instanceof CurrentQuantityRefusal) return true;
+        throw error;
+    }
+}
+
 /** Status is unavailable if either the flat or the complex read was refused.
  * The value still carries a flat read that stood on its own. */
 export function readCurrentTypeQuantitiesVisiting(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex: ComplexVisitor): CurrentTypeQuantityResult {

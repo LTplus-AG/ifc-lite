@@ -36,14 +36,21 @@ export function readCurrentEntityQuantities(
 ): { sets: CollectedQuantitySet[]; refused: boolean } {
     const groups: Parameters<ComplexVisitor>[] = [];
     let refused = false;
-    let sets: CollectedQuantitySet[];
-    try {
-        sets = readEntityQuantities(store, baseId, view, onComplex && ((...group) => groups.push(group)));
-    } catch (error) {
-        if (!onComplex || !(error instanceof OccurrenceQuantityReadError)) throw error;
+    // A read past its limits is reported, not thrown. With a visitor, the flat
+    // members may still stand once the complex children are left out.
+    const readOrRefuse = (visit?: ComplexVisitor) => {
+        try {
+            return readEntityQuantities(store, baseId, view, visit);
+        } catch (error) {
+            if (!(error instanceof OccurrenceQuantityReadError)) throw error;
+            refused = true;
+            return null;
+        }
+    };
+    let sets = readOrRefuse(onComplex && ((...group) => groups.push(group)));
+    if (!sets) {
         groups.length = 0;
-        refused = true;
-        sets = readEntityQuantities(store, baseId, view);
+        sets = (onComplex && readOrRefuse()) || [];
     }
     const deleted = view && groups.length ? deletedQuantitySets(view, entityId) : undefined;
     for (const group of groups) if (!deleted?.has(group[2].name)) onComplex?.(...group);
@@ -53,8 +60,9 @@ export function readCurrentEntityQuantities(
         const native = sets.find(candidate => candidate.name === set.name && candidate.globalId === set.globalId);
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
             const original = native?.quantities.find(candidate => candidate.name === q.name);
-            if (original && original.type === q.type && original.explicitUnit === q.unit) return [{ ...original, value: q.value }];
-            if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];
+            if (original) {
+                if (original.type === q.type && original.explicitUnit === q.unit) return [{ ...original, value: q.value }];
+            } else if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];
             refused = true;
             return [];
         }) };

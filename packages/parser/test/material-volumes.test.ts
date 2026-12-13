@@ -414,6 +414,34 @@ ${quantities('#22')}`);
         expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, complete: true });
     });
 
+    // #13363 code review: a journal edit that changes the measure type is refused.
+    // An edit naming no unit keeps the native explicit unit, so it still converts.
+    it('refuses a journal edit that retypes a quantity and keeps the native unit otherwise', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,#6,8000000000.,$);
+${quantities('#22')}`);
+        const plain = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const retyped = new MutablePropertyView(null, 'm');
+        retyped.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 12, QuantityType.Area);
+        expect(extractMaterialVolumes(plain, 10, retyped)).toMatchObject({ elementVolume: null, complete: false });
+        const unitless = new MutablePropertyView(null, 'm');
+        unitless.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 9e9, QuantityType.Volume);
+        expect(extractMaterialVolumes(store, 10, unitless)).toMatchObject({ elementVolume: 9, complete: true });
+        expect(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'))).toMatchObject({ elementVolume: 8, complete: true });
+    });
+
+    // #13363 code review: an occurrence read past its limits is reported, not thrown, even with no widths needed.
+    it('reports an occurrence quantity read past its limits instead of throwing', async () => {
+        const sets = Array.from({ length: 257 }, (_, i) => `#${1000 + i}=IFCELEMENTQUANTITY('q${i}',$,'Set${i}',$,$,(#22));
+#${2000 + i}=IFCRELDEFINESBYPROPERTIES('r${i}',$,$,$,(#10),#${1000 + i});`).join('\n');
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${sets}`);
+        expect(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'))).toMatchObject({ elementVolume: null, complete: false });
+    });
+
     it('flags a material-only view that cannot establish current quantity metadata', async () => {
         const store = await parse(`${layers}
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
@@ -471,6 +499,7 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         }
     });
 
+    // #7353 viewer contract (hosted witness on #13363): the plain read refuses complex members.
     it('keeps the plain type read refusing complex members while volumes read through them', async () => {
         const store = await parse(model);
         const view = new MutablePropertyView(null, 'm');
@@ -541,6 +570,17 @@ ${filler}`);
         expect(extractMaterialVolumes(store, alias, view).elementVolume).toBe(8);
         view.createEntity('IFCRELDEFINESBYTYPE', ['r2', null, null, null, [alias], 90]);
         expect(extractMaterialVolumes(store, alias, view).elementVolume).toBe(20);
+    });
+
+    // #13363 code review: an alias whose own type has no quantities does not borrow the base's type volume.
+    it('does not fall back to the base type when the alias has a type without quantities', async () => {
+        const store = await parse(`${model}
+#93=IFCWALLTYPE('t3',$,'Empty',$,$,$,$,$,$,.STANDARD.);`);
+        const view = new MutablePropertyView(null, 'm');
+        const alias = view.createEntity('IFCWALL', ['w2', null, 'Wall', null, null, null, null, null, null]).expressId;
+        view.setEntityAlias(alias, 10);
+        view.createEntity('IFCRELDEFINESBYTYPE', ['r3', null, null, null, [alias], 93]);
+        expect(extractMaterialVolumes(store, alias, view).elementVolume).toBeNull();
     });
 
     it('decodes a shared source quantity set once and applies each project scale during replay', async () => {

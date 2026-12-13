@@ -4,6 +4,7 @@
 
 import { QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { hasCurrentType } from './current-type-quantities.js';
 import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './type-own-quantity-source.js';
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
 import { readCurrentProjectUnits } from './current-project-units.js';
@@ -156,7 +157,8 @@ export function extractMaterialVolumes(
         const visit = inherited?.visit ?? ignoreComplex;
         // An edited occurrence can carry its own type relationship; fall back to its saved base.
         let type = readTypeQuantitiesForElement(store, metadata ? entityId : baseId, metadata, visit, cache.typeQuantities);
-        if (metadata && baseId !== entityId && !type.quantities && !type.refused) {
+        // Only an alias with no type of its own; a current type with no quantities is an answer.
+        if (metadata && baseId !== entityId && !type.quantities && !type.refused && !hasCurrentType(store, entityId, metadata)) {
             type = readTypeQuantitiesForElement(store, baseId, metadata, visit, cache.typeQuantities);
         }
         refused ||= type.refused;

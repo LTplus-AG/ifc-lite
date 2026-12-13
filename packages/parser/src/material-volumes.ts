@@ -171,7 +171,7 @@ function widthCollector(units: ProjectUnits | null) {
     const widths = new Map<string, (number | undefined)[]>();
     const visit = (name: string, children: CollectedQuantity[]) => {
         const key = memberKey(name);
-        const width = children.find(q => q.type === QuantityType.Length && memberKey(q.name) === 'width');
+        const width = children.find(q => q.type === QuantityType.Length && memberKey(q.name) === 'width' && !missingMeasurements.has(q));
         const matches = widths.get(key) ?? [];
         matches.push(width && siValue(width, units));
         widths.set(key, matches);

@@ -691,6 +691,14 @@ ${quantities('#22,#23')}`);
         expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(9);
     });
 
+    it('#13363 Z2 skips a missing Width before a measured sibling', async () => {
+        const store = await parse(occurrenceModel.replace('(#62)', '(#64,#62)') +
+            "\n#64=IFCQUANTITYLENGTH('Width',$,$,$,$);");
+        for (const view of [undefined, viewWithQuantities(store)]) {
+            expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
     it('#13363 X1 keeps a valueless occurrence NetVolume editable without measuring it as zero', async () => {
         const store = await valueless(occurrenceModel);
         expect(store.getQuantities(10)).toMatchObject([{ globalId: 'qt', quantities: [{ name: 'NetVolume', value: 0 }] }]);

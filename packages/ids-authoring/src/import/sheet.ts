@@ -117,7 +117,7 @@ function isUri(text: string): boolean {
   if (/[\s\p{Cc}]/u.test(text) || /%(?![0-9A-Fa-f]{2})/.test(text) || text.indexOf('#') !== text.lastIndexOf('#')) return false;
   try {
     const u = new URL(text);
-    return URI_SCHEMES.has(u.protocol) && (text.match(/[[\]]/g) ?? []).join('') === (u.hostname.startsWith('[') ? '[]' : '') && !(u.protocol === 'urn:' && !u.pathname);
+    return URI_SCHEMES.has(u.protocol) && !/[[\]]/.test(text.replace(/^[a-z][\w+.-]*:\/\/(?:[^/?#@[\]]*@)?\[[^\]/?#@]*\](?::\d*)?(?=[/?#]|$)/i, '')) && !(u.protocol === 'urn:' && !u.pathname);
   } catch {
     return false;
   }

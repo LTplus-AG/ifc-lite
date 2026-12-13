@@ -84,7 +84,7 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
   });
 
   it('keeps only URIs xs:anyURI and the gate accept, with a safe scheme', async () => {
-    const bad = ['https://example.org/a%ZZ', 'https://example.org/a#b#c', 'https://example.org/a b', 'urn:foo bar', 'javascript:alert(1)', 'file:///etc/passwd', 'https://example.org/a[1]', 'urn:', 'https://a[b]@example.org/x', 'https://a[b]@[::1]/', 'https://[::1]@example.org/'];
+    const bad = ['https://example.org/a%ZZ', 'https://example.org/a#b#c', 'https://example.org/a b', 'urn:foo bar', 'javascript:alert(1)', 'file:///etc/passwd', 'https://example.org/a[1]', 'urn:', 'https://a[b]@example.org/x', 'https://a[b]@[::1]/', 'https://[::1]@example.org/', 'http:[::1]/a', 'http:/[::1]/a', 'http:\\\\[::1]\\a', 'http://a@b@[::1]/'];
     // Brackets around an IPv6 host are fine.
     const good = ['https://example.org/a%20b#c', 'urn:isbn:0451450523', 'https://[::1]:8080/p?q=1#f', 'https://u@[::1]/p'];
     const out = imported({

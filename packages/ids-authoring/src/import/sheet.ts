@@ -172,8 +172,11 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
       else if (!types.has(name)) types.set(name, { cell, row });
     }
     const [firstType, ...others] = [...types];
-    // A prohibited property keeps no data type, as noted below: none is "kept".
-    if (optionality !== 'prohibited') for (const [, t] of others) notes.push({ ref: cite(t.row), message: `data type "${t.cell}" differs from "${firstType[1].cell}"; the first is kept` });
+    // A prohibited property writes no data type (noted below), but the first still reads its values.
+    for (const [, t] of others) {
+      const kept = optionality === 'prohibited' ? `values are read as "${firstType[1].cell}"` : 'the first is kept';
+      notes.push({ ref: cite(t.row), message: `data type "${t.cell}" differs from "${firstType[1].cell}"; ${kept}` });
+    }
     typeRow = firstType?.[1].row;
     named = firstType?.[0];
     named ??= gate ? standardDataType(g.pset, g.name, gate, versions) : undefined;

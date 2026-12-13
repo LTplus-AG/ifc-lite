@@ -56,12 +56,15 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
       rows: [['IfcWall', 'Acme_X.P', 'IfcLengthMeasure', 'abc', 'optional'], ['IfcWall', 'Acme_X.P', 'IfcLengthMeasure', '5', 'required'], ['IfcWall', 'Acme_X.Q', '', 'x', 'required']],
     });
     expect(cited.notes).toContainEqual({ ref: 'row 2', message: 'left out: "abc" is not a number, as the data type needs' });
-    // A prohibited part keeps no data type, so no type is said to be kept.
+    // A prohibited part writes no data type, but the first still reads its values.
     const banned = imported({
       headers: ['Entity', 'Property', 'DataType', 'Value', 'Required'],
       rows: [['IfcWall', 'Acme_X.P', 'IfcLabel', 'A', 'prohibited'], ['IfcWall', 'Acme_X.P', 'IfcText', 'B', 'prohibited']],
     });
-    expect(banned.notes.filter((n) => n.ref !== 'title')).toEqual([{ ref: 'row 2', message: 'a prohibited property has no datatype; dropped' }]);
+    expect(banned.notes.filter((n) => n.ref !== 'title')).toEqual([
+      { ref: 'row 3', message: 'data type "IfcText" differs from "IfcLabel"; values are read as "IfcLabel"' },
+      { ref: 'row 2', message: 'a prohibited property has no datatype; dropped' },
+    ]);
     // A note about a data type or URI cites the row holding it.
     const typed = imported({
       headers: ['Entity', 'Property', 'DataType', 'Value', 'Required', 'URI'],

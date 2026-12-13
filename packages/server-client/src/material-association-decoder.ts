@@ -14,6 +14,10 @@ export function decodeMaterialAssociations(t: Pick<DecodedTable, 'getChild'>): M
   const layerIndices = t.getChild('layer_index')?.toArray() as Uint32Array;
   const materialNames = t.getChild('material_name')?.toArray() as (string | null)[];
   const materialNamePresence = t.getChild('material_name_present');
+  const positions = t.getChild('profile_position');
+  const profileIds = t.getChild('profile_id');
+  const profileTypes = t.getChild('profile_type');
+  const profileNames = t.getChild('profile_name');
   const materialIdsChild = t.getChild('material_id');
   const associationIds = t.getChild('association_id')?.toArray() as Uint32Array | undefined;
   const definitionIds = t.getChild('definition_id')?.toArray() as Uint32Array | undefined;
@@ -27,6 +31,7 @@ export function decodeMaterialAssociations(t: Pick<DecodedTable, 'getChild'>): M
   const categories = t.getChild('category')?.toArray() as (string | null)[];
   for (let i = 0; i < elementIds.length; i++) {
     const vent = ventChild?.get(i);
+    const position = positions?.get(i);
     materials.push({
       element_id: elementIds[i],
       association_id: associationIds?.[i],
@@ -35,6 +40,10 @@ export function decodeMaterialAssociations(t: Pick<DecodedTable, 'getChild'>): M
       kind: kinds?.[i] ?? undefined,
       set_name: setNames?.[i] ?? undefined,
       layer_index: layerIndices[i],
+      profile_position: position === 'Start' || position === 'End' ? position : undefined,
+      profile_id: (profileIds?.get(i) as number | null | undefined) ?? undefined,
+      profile_type: (profileTypes?.get(i) as string | null | undefined) ?? undefined,
+      profile_name: (profileNames?.get(i) as string | null | undefined) ?? undefined,
       material_name: materialNames?.[i] ?? '',
       material_name_present: materialNamePresence?.get(i) as boolean | undefined,
       material_id: (materialIdsChild?.get(i) as number | null | undefined) ?? undefined,

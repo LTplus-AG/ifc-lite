@@ -179,6 +179,7 @@ export function resolveMaterial(
                 profiles.push({
                     ...(index !== profiles.length && { sourceIndex: index + 1 }),
                     ...(isProfile ? {
+                        profileId,
                         profileType: normalizeIfcTypeName(shape.type),
                         profileName: typeof shape.attributes[1] === 'string' ? shape.attributes[1] : undefined,
                     } : {}),

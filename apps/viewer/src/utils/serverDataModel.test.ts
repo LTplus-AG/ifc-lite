@@ -824,6 +824,43 @@ it('forwards server material values with own-before-type precedence and distinct
   assert.equal(store.resolvedMaterials?.get(100)?.get(300)?.type, 'MaterialLayerSet');
 });
 
+it('keeps both taper endpoints, source positions and incomplete groups on a server-only store', () => {
+  const profile = {
+    element_id: 1, association_id: 7, definition_id: 30, kind: 'IfcMaterialProfileSet' as const,
+    layer_index: 0, member_count: 2, material_name: 'Steel', profile_type: 'IfcRectangleProfileDef',
+    material_category: 'Metal', category: 'Core',
+  };
+  const start = { ...profile, profile_position: 'Start' as const, set_name: 'A', profile_name: 'Web', profile_id: 81 };
+  const end = { ...profile, profile_position: 'End' as const, set_name: 'B', profile_name: 'Flange', profile_id: 82 };
+  const load = (materials: DataModel['materials']) => {
+    const model: DataModel = {
+      entities: ServerEntityIndex.fromRows([{ entity_id: 1, type_name: 'IFCBEAM', has_geometry: true }]),
+      propertySets: new Map(), quantitySets: new Map(), classifications: [], documents: [], materials,
+      relationships: [{ rel_type: 'IFCRELASSOCIATESMATERIAL', relating_id: 30, related_id: 1, rel_id: 7 }],
+      spatialHierarchy: materialTestHierarchy(1000),
+    };
+    const store = convertServerDataModel(model, parseResult, { size: 1 }, []);
+    return extractAllMaterialsOnDemand(store, 1)[0];
+  };
+  const complete = load([end, start]);
+  assert.equal(complete.unresolved, undefined);
+  assert.equal(complete.name, undefined);
+  assert.deepEqual(complete.profiles?.map(p => [p.position, p.setName, p.profileId, p.profileName, p.profileType]), [
+    ['Start', 'A', 81, 'Web', 'IfcRectangleProfileDef'],
+    ['End', 'B', 82, 'Flange', 'IfcRectangleProfileDef'],
+  ]);
+  assert.equal(complete.profiles?.[0].category, 'Core');
+  assert.equal(complete.profiles?.[0].materialCategory, 'Metal');
+  const partial = load([end]);
+  assert.equal(partial.unresolved, true);
+  assert.equal(partial.profiles?.[0].position, 'End');
+  const skipped = load([{ ...profile, kind: 'IfcMaterialLayerSet', layer_index: 1 }]);
+  assert.equal(skipped.unresolved, true);
+  assert.equal(skipped.layers?.[0].sourceIndex, 2);
+  assert.equal(skipped.layers?.[0].materialName, 'Steel');
+  assert.equal(load([start, start]).unresolved, true);
+});
+
 it('matches raw and server blank, missing, and air-gap material semantics (#5296)', async () => {
   const ifc = `ISO-10303-21;
 HEADER; FILE_SCHEMA(('IFC4')); ENDSEC;

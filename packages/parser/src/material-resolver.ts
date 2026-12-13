@@ -57,6 +57,7 @@ export interface MaterialProfileInfo {
     /** One-based source position when earlier unreadable entries were skipped. */
     sourceIndex?: number;
     /** Referenced IfcProfileDef, independent of the IfcMaterialProfile label. */
+    profileId?: number;
     profileName?: string;
     profileType?: string;
     /** Tapering assignments have two distinct sets, even when they share materials. */

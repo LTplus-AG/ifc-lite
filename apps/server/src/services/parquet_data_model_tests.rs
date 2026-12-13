@@ -72,42 +72,20 @@ fn serializes_and_reads_back_association_tables() {
             location: None,
         }],
         materials: vec![
-            MaterialAssociation {
-                element_id: 7,
-                association_id: 35,
-                definition_id: 34,
-                member_count: 2,
-                kind: "IfcMaterialLayerSet".into(),
-                member_name: Some("Core".into()),
-                material_category: Some("Mineral".into()),
-                fraction: Some(0.5),
-                set_name: Some("WallSet".into()),
-                layer_index: 0,
-                material_name: "Concrete".into(),
-                material_name_present: true,
-                material_id: Some(30),
-                thickness: Some(0.2),
-                is_ventilated: Some(false),
-                category: None,
-            },
-            MaterialAssociation {
-                element_id: 7,
-                association_id: 35,
-                definition_id: 34,
-                member_count: 2,
-                kind: "IfcMaterialLayerSet".into(),
-                member_name: None,
-                material_category: None,
-                fraction: None,
-                set_name: Some("WallSet".into()),
-                layer_index: 1,
-                material_name: "Insulation".into(),
-                material_name_present: true,
-                material_id: Some(31),
-                thickness: None,
-                is_ventilated: None,
-                category: Some("thermal".into()),
-            },
+            // Earlier rows have no profile columns. Deserialize them unchanged
+            // to exercise compatibility with saved data models.
+            serde_json::from_value::<MaterialAssociation>(serde_json::json!({
+                "element_id": 7, "association_id": 35, "definition_id": 34, "member_count": 2,
+                "kind": "IfcMaterialLayerSet", "member_name": "Core", "material_category": "Mineral",
+                "fraction": 0.5, "set_name": "WallSet", "layer_index": 0, "material_name": "Concrete",
+                "material_name_present": true, "material_id": 30, "thickness": 0.2, "is_ventilated": false,
+            })).unwrap(),
+            serde_json::from_value::<MaterialAssociation>(serde_json::json!({
+                "element_id": 7, "association_id": 35, "definition_id": 34, "member_count": 2,
+                "kind": "IfcMaterialLayerSet", "set_name": "WallSet", "layer_index": 1,
+                "material_name": "Insulation", "material_name_present": true, "material_id": 31,
+                "category": "thermal",
+            })).unwrap(),
         ],
         documents: vec![DocumentAssociation {
             element_id: 7,
@@ -443,4 +421,110 @@ fn a_data_model_section_past_the_u32_prefix_is_refused() {
         assert!(check_section_lengths(lengths.into_iter()).is_err(), "slot {slot} was not refused");
     }
     assert!(check_section_lengths([("entities", u32::MAX as usize)].into_iter()).is_ok());
+}
+
+#[test]
+fn material_dispatch_preserves_direct_members_and_both_taper_endpoints() {
+    let input = r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('material dispatch'),'2;1');
+FILE_NAME('dispatch.ifc','2026-12-13T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj00000000000000001',$,'Dispatch',$,$,$,$,(#2),#3);
+#2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#5,$);
+#3=IFCUNITASSIGNMENT((#6));
+#4=IFCCARTESIANPOINT((0.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#10=IFCMATERIAL('Steel',$,'Metal');
+#11=IFCMATERIAL('Board',$,'Timber');
+#12=IFCRECTANGLEPROFILEDEF(.AREA.,'StartShape',$,100.,50.);
+#13=IFCRECTANGLEPROFILEDEF(.AREA.,'EndShape',$,200.,50.);
+#20=IFCMATERIALLAYER(#11,25.,.F.,'Plain layer',$,$,$);
+#21=IFCMATERIALLAYERWITHOFFSETS(#10,30.,.F.,'Offset layer',$,$,$,.AXIS2.,(0.,0.));
+#22=IFCMATERIALPROFILE('Plain profile',$,#10,#12,$,'Core');
+#23=IFCMATERIALPROFILEWITHOFFSETS('Offset profile',$,#11,#13,$,'Face',(0.,0.));
+#24=IFCMATERIALCONSTITUENT('Part',$,#10,0.25,'Core');
+#25=IFCMATERIALPROFILESETUSAGETAPERING(#31,5,$,#32,5);
+#30=IFCMATERIALLAYERSET((#20,#21),'Layer set',$);
+#31=IFCMATERIALPROFILESET('Start set',$,(#22),$);
+#32=IFCMATERIALPROFILESET('End set',$,(#23),$);
+#33=IFCMATERIALCONSTITUENTSET('Parts',$,(#24));
+#34=IFCMATERIALPROFILESETUSAGE(#31,5,$);
+#35=IFCMATERIALLAYERSETUSAGE(#30,.AXIS2.,.POSITIVE.,0.,$);
+#36=IFCMATERIALLIST((#10,#11));
+#120=IFCWALL('0Wall00000000000000020',$,'Wall 20',$,$,$,$,$,$);
+#220=IFCRELASSOCIATESMATERIAL('0Mat000000000000000020',$,$,$,(#120),#20);
+#121=IFCWALL('0Wall00000000000000021',$,'Wall 21',$,$,$,$,$,$);
+#221=IFCRELASSOCIATESMATERIAL('0Mat000000000000000021',$,$,$,(#121),#21);
+#122=IFCWALL('0Wall00000000000000022',$,'Wall 22',$,$,$,$,$,$);
+#222=IFCRELASSOCIATESMATERIAL('0Mat000000000000000022',$,$,$,(#122),#22);
+#123=IFCWALL('0Wall00000000000000023',$,'Wall 23',$,$,$,$,$,$);
+#223=IFCRELASSOCIATESMATERIAL('0Mat000000000000000023',$,$,$,(#123),#23);
+#124=IFCWALL('0Wall00000000000000024',$,'Wall 24',$,$,$,$,$,$);
+#224=IFCRELASSOCIATESMATERIAL('0Mat000000000000000024',$,$,$,(#124),#24);
+#125=IFCWALL('0Wall00000000000000025',$,'Wall 25',$,$,$,$,$,$);
+#225=IFCRELASSOCIATESMATERIAL('0Mat000000000000000025',$,$,$,(#125),#25);
+#130=IFCWALL('0Wall00000000000000030',$,'Wall 30',$,$,$,$,$,$);
+#230=IFCRELASSOCIATESMATERIAL('0Mat000000000000000030',$,$,$,(#130),#30);
+#131=IFCWALL('0Wall00000000000000031',$,'Wall 31',$,$,$,$,$,$);
+#231=IFCRELASSOCIATESMATERIAL('0Mat000000000000000031',$,$,$,(#131),#31);
+#132=IFCWALL('0Wall00000000000000032',$,'Wall 32',$,$,$,$,$,$);
+#232=IFCRELASSOCIATESMATERIAL('0Mat000000000000000032',$,$,$,(#132),#32);
+#133=IFCWALL('0Wall00000000000000033',$,'Wall 33',$,$,$,$,$,$);
+#233=IFCRELASSOCIATESMATERIAL('0Mat000000000000000033',$,$,$,(#133),#33);
+#134=IFCWALL('0Wall00000000000000034',$,'Wall 34',$,$,$,$,$,$);
+#234=IFCRELASSOCIATESMATERIAL('0Mat000000000000000034',$,$,$,(#134),#34);
+#135=IFCWALL('0Wall00000000000000035',$,'Wall 35',$,$,$,$,$,$);
+#235=IFCRELASSOCIATESMATERIAL('0Mat000000000000000035',$,$,$,(#135),#35);
+#136=IFCWALL('0Wall00000000000000036',$,'Wall 36',$,$,$,$,$,$);
+#236=IFCRELASSOCIATESMATERIAL('0Mat000000000000000036',$,$,$,(#136),#36);
+#110=IFCWALL('0Wall00000000000000010',$,'Wall 10',$,$,$,$,$,$);
+#210=IFCRELASSOCIATESMATERIAL('0Mat000000000000000010',$,$,$,(#110),#10);
+ENDSEC;
+END-ISO-10303-21;
+"#;
+    let dm = crate::services::data_model::extract_data_model(&input.as_bytes());
+    let rows = |id| dm.materials.iter().filter(|m| m.definition_id == id).collect::<Vec<_>>();
+    for (id, names) in [
+        (20, vec!["Board"]), (21, vec!["Steel"]), (22, vec!["Steel"]),
+        (23, vec!["Board"]), (24, vec!["Steel"]), (25, vec!["Steel", "Board"]),
+        (30, vec!["Board", "Steel"]), (31, vec!["Steel"]), (32, vec!["Board"]),
+        (33, vec!["Steel"]), (34, vec!["Steel"]), (35, vec!["Board", "Steel"]),
+        (36, vec!["Steel", "Board"]), (10, vec!["Steel"]),
+    ] {
+        let members = rows(id);
+        assert_eq!(members.iter().map(|m| m.material_name.as_str()).collect::<Vec<_>>(), names);
+        assert!(members.iter().all(|m| m.member_count == names.len() as u32));
+    }
+    assert_eq!(rows(20)[0].thickness, Some(0.025));
+    assert_eq!(rows(21)[0].thickness, Some(0.03));
+    assert_eq!(rows(24)[0].fraction, Some(0.25));
+    let taper = rows(25);
+    assert_eq!(taper[1].layer_index, 0);
+    assert_eq!(taper[1].set_name.as_deref(), Some("End set"));
+    let payload = serialize_data_model_to_parquet(&dm).unwrap();
+    let table = read_section(&split_sections(&payload)[6]);
+    let ids = table.column_by_name("definition_id").unwrap().as_any().downcast_ref::<UInt32Array>().unwrap();
+    let ends: Vec<_> = (0..table.num_rows()).filter(|&i| ids.value(i) == 25).collect();
+    let strings = |field| table.column_by_name(field).unwrap().as_any().downcast_ref::<StringArray>().unwrap();
+    assert_eq!(strings("profile_position").value(ends[0]), "Start");
+    assert_eq!(strings("profile_position").value(ends[1]), "End");
+    assert_eq!(strings("profile_name").value(ends[1]), "EndShape");
+    assert_eq!(strings("profile_type").value(ends[1]), "IfcRectangleProfileDef");
+    let profiles = table.column_by_name("profile_id").unwrap().as_any().downcast_ref::<UInt32Array>().unwrap();
+    assert_eq!(profiles.value(ends[1]), 13);
+    // Optional cross-language check with the server-client decoder.
+    if let Ok(path) = std::env::var("IFCLITE_MATERIAL_DISPATCH_OUT") {
+        std::fs::write(path, payload).unwrap();
+    }
+    let broken = input.replace("TAPERING(#31,5,$,#32", "TAPERING(#31,5,$,#25")
+        .replace("((#20,#21)", "(($,#20,#21)");
+    let dm = crate::services::data_model::extract_data_model(&broken.as_bytes());
+    let start = dm.materials.iter().find(|m| m.definition_id == 25).unwrap();
+    assert_eq!(start.member_count, 2);
+    assert_eq!(start.set_name.as_deref(), Some("Start set"));
+    assert_eq!(dm.materials.iter().find(|m| m.definition_id == 30).unwrap().layer_index, 1);
 }

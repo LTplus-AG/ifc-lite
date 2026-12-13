@@ -184,7 +184,7 @@ function widthCollector(units: ProjectUnits | null) {
     return { widths, visit };
 }
 
-const hasWidth = (slots?: readonly WidthSlot[]) => !!slots?.some(value => typeof value === 'number');
+const hasWidth = (slots?: readonly WidthSlot[]) => !!slots?.some(value => value !== undefined);
 
 /** Each association independently apportions the full element volume.
  * IfcMaterialProfileSetUsageTapering uses ForProfileSet and ignores ForProfileEndSet. */
@@ -213,9 +213,9 @@ export function extractMaterialVolumes(
         && quantitySetInventoryDiffers(store, [entityId, baseId], metadata, occurrence?.ids ?? []));
     const refuse = () => { refused = true; };
     let volume = occurrence ? volumeFrom(occurrence.sets, units, refuse) : null;
-    // Width precedence is per constituent name: a name with any usable
-    // occurrence width takes all its slots from the occurrence, and the
-    // type supplies only names the occurrence lacks.
+    // Width precedence is per constituent name: a name with any declared
+    // occurrence width (usable or unit-refused) takes all its slots from
+    // the occurrence, and the type supplies only names the occurrence lacks.
     const missingWidths = collector && definitions.some(def => def.needsWidths && def.members.some(member =>
         member.kind === 'constituent' && member.fraction === undefined && member.memberName !== undefined && !hasWidth(collector.widths.get(memberKey(member.memberName)))));
     if (hasSource && (!volume || missingWidths)) {

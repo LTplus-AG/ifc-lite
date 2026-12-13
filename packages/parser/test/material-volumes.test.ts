@@ -709,15 +709,16 @@ ${owner === 'occurrence' ? "#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);"
         expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, complete: false });
     });
 
-    it('#13363 uses the type widths when the occurrence has only an unreadable Width', async () => {
+    // #13363 review round 4 finding 5: an occurrence Width with an unresolved explicit unit keeps its refusal instead of taking type widths.
+    it('#13363 keeps an occurrence Width unit refusal instead of replacing it with type widths', async () => {
         const store = await parse(`${model}
 #70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#71),'Part',$,$);
 #71=IFCQUANTITYLENGTH('Width',$,#999,12.,$);
 ${quantities('#70')}`);
         for (const view of [null, new MutablePropertyView(null, 'm')]) {
             const result = extractMaterialVolumes(store, 10, view);
-            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
-            expect(result.complete).toBe(true);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
         }
     });
 

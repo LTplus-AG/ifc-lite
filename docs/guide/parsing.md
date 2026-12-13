@@ -927,9 +927,10 @@ positions. Layer thicknesses and constituent widths are in metres.
 If every constituent has a `Fraction` and the sum is below one, each keeps
 its declared share and the remainder stays unallocated. Totals above one
 are normalized to one. Constituents with no `Fraction` share the remainder
-by matching complex quantity widths. If any occurrence width is usable for
-a name, all its slots come from the occurrence. The type supplies only the
-names the occurrence lacks. Without widths for every such member, they
+by matching complex quantity widths. If the occurrence declares any width
+for a name, including one with an unresolved explicit unit, all its slots
+come from the occurrence. The type supplies only the names the occurrence
+lacks. Without widths for every such member, they
 split equally. Width and volume inheritance are independent.
 Widths from a quantity set the journal deletes, or from a duplicate set the
 type merge rejects, do not count.

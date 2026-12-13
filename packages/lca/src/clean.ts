@@ -97,9 +97,10 @@ export function cleaning(name: string): Cleaned {
   q = q.replace(/_/g, ' ');
   q = dropIds(q);
   const parts = q.split(':');
-  const kept = parts.length > 1 ? parts.findIndex((p, i) => {
-    if (i > 0 && DANGLING.test(fold(parts[i - 1]))) return false;
-    const affirmed = fold(p).replace(NEGATED_TAIL, '');
+  const folded = parts.length > 1 ? parts.map(fold) : [];
+  const kept = parts.length > 1 ? folded.findIndex((p, i) => {
+    if (i > 0 && DANGLING.test(folded[i - 1])) return false;
+    const affirmed = p.replace(NEGATED_TAIL, '');
     return MATERIAL_STEMS.some((s) => affirmed.includes(s));
   }) : -1;
   if (kept !== -1) q = parts[kept];

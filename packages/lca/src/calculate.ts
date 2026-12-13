@@ -130,8 +130,8 @@ export function toDeclaredUnit(
   if (source === 0 || !nonNegative(source)) return source;
   if (mass === 'range') return 'mass-range';
   const value = forward !== undefined ? source * mass : source / mass;
-  // A valid quantity that converts to a non-finite one overflowed; an invalid one is the caller's to report.
-  return Number.isFinite(value) || !nonNegative(source) ? value : 'overflow';
+  // A valid quantity that converts to a non-finite one overflowed.
+  return Number.isFinite(value) ? value : 'overflow';
 }
 
 export const nonNegative = (n: number): boolean => Number.isFinite(n) && n >= 0;

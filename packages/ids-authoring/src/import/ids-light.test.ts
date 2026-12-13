@@ -557,6 +557,33 @@ describe('buildImport', () => {
     expect(facets[1].value).toMatchObject({ type: 'enumeration', values: ['2024-01-01', '2025-06-30'] });
   });
 
+  it('drops values that miss a guessed datatype, keeping the check, and notes an attribute where it is (#13369)', () => {
+    const out = importIdsLight(`ids:
+  title: T
+  ifcVersion: IFC4
+  rules:
+    - entity: IfcWall
+      quantities:
+        - name: Qto_WallBaseQuantities.NetSideArea
+          allowed_values: [big]
+      attributes:
+        - name: Name
+        - name: Tag
+          datatype: integer
+          allowed_values: [abc]
+`, { newId: counterIds(0xe1) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes).toEqual([
+      { ref: 'ids.rules[0].quantities[0]', message: '"big" is not a valid xs:double literal; dropped' },
+      { ref: 'ids.rules[0].attributes[1]', message: 'left out: "abc" is not a valid xs:integer literal' },
+    ]);
+    const facets = out.state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    expect(facets.map((f) => f.type).sort()).toEqual(['attribute', 'property']);
+    const area = facets.find((f) => f.type === 'property');
+    expect(area).toMatchObject({ baseName: { value: 'NetSideArea' } });
+    expect(area).not.toHaveProperty('value');
+  });
+
   it('leaves out a specification with no requirement left (#13369)', () => {
     const out = importIdsLight(`ids:
   title: T

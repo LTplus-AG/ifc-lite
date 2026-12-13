@@ -336,4 +336,11 @@ describe('#13369 — signed and extended years order like any other', () => {
     const { issues } = await auditIDSDocument(idsWith('xs:date', `<xs:maxExclusive value="${big}-12-31"/>`));
     expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
   });
+
+  it('a year too long to order exactly still orders against a year far from it', async () => {
+    const sentinel = boundsOf('xs:date', '<xs:maxExclusive value="100000000-01-01"/>');
+    expect(['2024-01-01', '-100000001-01-01', '100000001-01-01'].map((v) => matchConstraint(sentinel, v))).toEqual([true, true, false]);
+    const { issues } = await auditIDSDocument(idsWith('xs:date', '<xs:minInclusive value="100000000-01-01"/><xs:maxInclusive value="2025-01-01"/>'));
+    expect(issues.map((i) => i.code)).toContain('E_RESTRICTION_RANGE');
+  });
 });

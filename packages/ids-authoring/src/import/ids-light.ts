@@ -104,16 +104,17 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
   if (notBoolean.length === 0) for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
-  if (typed.length > 0) {
-    for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal; dropped` });
-    // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
-    if (typed.length === 1) parts.push({ kind: 'equals', value: typed[0] });
-    else if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
-    else parts.push({ kind: 'oneOf', values: typed, base });
-  } else if (bad.length > 0) {
+  if (bad.length > 0 && typed.length === 0 && r.datatype !== undefined) {
     // With no literal left, dropping the value would change what the requirement asks; the bad
     // value is kept so the import leaves the requirement out.
     parts.push({ kind: 'oneOf', values: bad, base: read });
+  } else {
+    // Otherwise each bad literal is dropped, and so is every value that missed a guessed datatype.
+    for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal; dropped` });
+    // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
+    if (typed.length === 1) parts.push({ kind: 'equals', value: typed[0] });
+    else if (typed.length > 1 && base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+    else if (typed.length > 1) parts.push({ kind: 'oneOf', values: typed, base });
   }
   if (r.pattern !== undefined) {
     // Beside an allowed value the pattern would make an enumeration, which xs:boolean does not allow.
@@ -212,7 +213,7 @@ function ruleSpec(rule: IdsLightRule, ref: string, versions: IFCVersion[], notes
     const at = `${ref}.attributes[${i}]`;
     if (a.uri) notes.push({ ref: at, message: 'attribute facets carry no uri; dropped' });
     const value = valueOf(a, a.datatype, at, notes, false);
-    requirements.push(requirementFacet({ type: 'attribute', name: eq(a.name), ...(value ? { value } : {}) }, a));
+    requirements.push(requirementFacet({ type: 'attribute', name: eq(a.name), ...(value ? { value } : {}) }, a, at));
   });
   for (const [key, quantity] of [['properties', false], ['quantities', true]] as const) {
     (rule[key] ?? []).forEach((p, i) => {

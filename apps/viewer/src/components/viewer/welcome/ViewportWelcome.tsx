@@ -107,7 +107,7 @@ export function ViewportWelcome(props: ViewportWelcomeCardProps) {
           <YearOneFilm wide={wide} intentHoldMs={INTENT_HOLD_MS} />
         </div>
       </div>
-      <WelcomeFooterChips tourAvailable={props.webgpu.supported && !props.webgpu.checking} />
+      <WelcomeFooterChips hasRecentFiles={props.recentFiles.length > 0} tourAvailable={props.webgpu.supported && !props.webgpu.checking} />
     </div>
   );
 }

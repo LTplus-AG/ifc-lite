@@ -12,6 +12,7 @@
  * Shared between the ribbon's file commands (writes) and CommandPalette (reads).
  */
 
+import { rememberInitialHistory } from './model-load-history.js';
 import { markLocalModelFiles } from './reload-resume.js';
 
 const KEY = 'ifc-lite:recent-files';
@@ -71,7 +72,9 @@ function recentKey(f: { name: string }): string {
 export function recordRecentFiles(files: RecentFileInput[]) {
   try {
     const incomingKeys = new Set(files.map(recentKey));
-    const existing = getRecentFiles().filter(f => !incomingKeys.has(recentKey(f)));
+    const previous = getRecentFiles();
+    if (files.length) rememberInitialHistory(previous.length > 0);
+    const existing = previous.filter(f => !incomingKeys.has(recentKey(f)));
     const entries: RecentFileEntry[] = files.map(f => ({
       name: f.name,
       size: f.size,

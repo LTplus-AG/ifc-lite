@@ -1,0 +1,82 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
+import { afterEach, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { hook, skip } from '@/test/blank-ifc-loader-harness';
+import { buildTriangleGlb } from '@/test/triangle-glb';
+import { cleanup, render, settle } from '@/test/render';
+import { useViewerStore } from '@/store';
+import { getRecentFiles, recordRecentFiles } from '@/lib/recent-files';
+import { createModelLoadActivity, installModelLoadCanceller } from '@/hooks/modelLoadCanceller';
+import { ViewportWelcome } from './ViewportWelcome';
+
+function welcome() {
+  return render(<ViewportWelcome
+    webgpu={{ supported: true, checking: false }}
+    recentFiles={getRecentFiles()}
+    onOpenClick={() => {}} onStartBlank={() => {}} loadFile={async () => {}}
+  />);
+}
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+function expectReturning(screen: HTMLElement) {
+  assert.doesNotMatch(screen.textContent ?? '', /Explore sample building|Select a wall|New here\?/i);
+  assert.match(screen.textContent ?? '', /Demo project/);
+  assert.match(screen.textContent ?? '', /Open model file/);
+  assert.ok(screen.querySelector('a[href="https://ifclite.dev"]'));
+}
+
+it('a completed load without a Recent entry ends onboarding even after closing the model', { skip }, async () => {
+  assert.ok(hook);
+  const screen = welcome();
+  assert.match(screen.textContent ?? '', /Explore sample building/);
+  assert.match(screen.textContent ?? '', /New here\?/);
+  const file = new File([buildTriangleGlb(7)], 'linked.glb');
+  await act(async () => hook!.loadFile(file, { kind: 'primary', modelId: 'linked' }));
+  assert.equal(useViewerStore.getState().models.get('linked')?.loadState, 'complete');
+  assert.deepEqual(getRecentFiles(), []);
+  expectReturning(screen);
+  cleanup();
+  useViewerStore.getState().resetViewerState();
+  useViewerStore.getState().clearAllModels();
+  expectReturning(welcome());
+});
+
+it('a failed or cancelled first pick keeps the invitation until a federated load succeeds', async () => {
+  recordRecentFiles([{ name: 'broken.ifc', size: 12 }]);
+  const failed = createModelLoadActivity('broken.ifc');
+  const finish = installModelLoadCanceller('primary', () => {}, () => null, failed);
+  failed.fail('invalid input');
+  finish();
+  const cancel = installModelLoadCanceller('primary', () => {}, () => null, createModelLoadActivity('next.ifc'));
+  useViewerStore.getState().activeLoadCanceller?.();
+  cancel();
+  const screen = welcome();
+  await settle();
+  assert.match(screen.textContent ?? '', /broken.ifc/);
+  assert.match(screen.textContent ?? '', /Explore sample building/);
+  act(() => {
+    const added = createModelLoadActivity('added.ifc');
+    const release = installModelLoadCanceller('federated', () => {}, () => null, added);
+    added.published = true;
+    release();
+  });
+  expectReturning(screen);
+});
+
+it('respects Recent entries saved before the completion flag existed', async () => {
+  localStorage.setItem('ifc-lite:recent-files', JSON.stringify([{ name: 'prior.ifc', size: 23, timestamp: 1 }]));
+  const screen = welcome();
+  await settle();
+  assert.match(screen.textContent ?? '', /prior.ifc/);
+  expectReturning(screen);
+});

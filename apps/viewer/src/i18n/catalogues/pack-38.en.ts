@@ -23,7 +23,7 @@ export const pack38En = {
   'viewportLighting.container.emptyState.recentFiles.locate': 'Locate…',
   'viewportLighting.container.emptyState.recentFiles.locateHint': 'Too large to keep in this browser. Choose the file again to open it.',
   'viewportLighting.container.emptyState.noModel.heading': 'No model handy?',
-  'viewportLighting.container.emptyState.noModel.demoHint': 'Select a wall to see its properties',
+  'viewportLighting.container.emptyState.noModel.demoHint': 'A small sample building',
   'viewportLighting.container.emptyState.noModel.layersHint': 'Stack .ifcx layers',
   'viewportLighting.container.emptyState.noModel.llmHint': 'Connect an agent via MCP',
   'viewportLighting.container.emptyState.scene.layerOf': 'Layer {index} of {count} · {file}',
@@ -51,7 +51,8 @@ export const pack38En = {
   'viewportLighting.container.emptyState.privacyDetailsHint': 'How your data stays on your device',
   // The demo-kit sample (#5840), loaded through the same `loadFile` as any
   // user file. Listed under "No model handy?", after the user's own file.
-  'viewportLighting.container.emptyState.loadDemo.button': 'Explore sample building',
+  'viewportLighting.container.emptyState.loadDemo.button': 'Demo project',
+  'viewportLighting.container.emptyState.loadDemo.explore': 'Explore sample building',
   'viewportLighting.container.emptyState.loadDemo.failed': 'The demo project could not be loaded. Check your connection and try again.',
   'viewportLighting.container.emptyState.layersDemo': 'Layers demo',
   "yearOneFilm.title": "Year one",

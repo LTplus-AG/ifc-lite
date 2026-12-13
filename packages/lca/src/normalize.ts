@@ -8,11 +8,9 @@
  * category hints. Ported from the llm-lca-material-match preprocessing.
  */
 
-import { cleaning, fold, KEYWORDS, trimEndWhile } from './clean.js';
+import { cleaning, COUNTS, fold, KEYWORDS, trimEndWhile } from './clean.js';
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
-/** A part with a word or a `;` counts when a negation runs across `:`; marks alone (`#`) do not. */
-const COUNTS = /[\p{L}\p{N};]/u;
 /** Length units, read as numbers in numbers.ts. */
 export const UNITS = 'mm|cm|dm|m';
 const UNIT_SUFFIX = new RegExp(`(?:${UNITS})$`);
@@ -94,8 +92,10 @@ interface Reading extends Negated {
 
 /** Words a name affirms, with the KBOB tokens their synonyms imply: a negated synonym never excludes them. */
 const affirmedBy = (text: string) => new Set([...tokens(text), ...synonymTokensFor(text)]);
+/** Built on first use: most names negate nothing. */
+const lazily = <T>(make: () => T): (() => T) => { let v: T | undefined; return () => (v ??= make()); };
 
-function read(text: string, implied = affirmedBy(text)): Reading {
+function read(text: string, implied = lazily(() => affirmedBy(text))): Reading {
   const folded = fold(text);
   const excluded = new Set<string>();
   const swallowed: string[] = [];
@@ -134,7 +134,7 @@ function read(text: string, implied = affirmedBy(text)): Reading {
       for (const t of [head, ...(SPELLED_OUT[head] ?? [])]) excluded.add(t);
       // Synonyms of the negated word, not of words it swallowed, and never one the part affirms (`Dichtungsbahn ohne EPDM`).
       const ofRest = new Set(synonymTokensFor(rest.join(' ')));
-      for (const t of synonymTokensFor(parts[i + 1])) if (!implied.has(t) && !ofRest.has(t)) excluded.add(t);
+      for (const t of synonymTokensFor(parts[i + 1])) if (!implied().has(t) && !ofRest.has(t)) excluded.add(t);
     }
   }
   return { excluded: [...excluded], swallowed, unclear, open, dangling };
@@ -164,7 +164,7 @@ export function nameNegations(name: string): Negated {
   const { text, parts, kept } = cleaning(name);
   if (parts.length === 1) return negated(text);
   // Read whole, so a keyword before `:` still negates what follows (`Holz ohne: Steel`).
-  const implied = affirmedBy(parts.join(':'));
+  const implied = lazily(() => affirmedBy(parts.join(':')));
   const readings = parts.map((p) => read(p, implied));
   // With no part kept, the cleaned text is the whole name: what it swallows
   // across `:` counts. Its exclusions there do not, beyond the dangling carry below.

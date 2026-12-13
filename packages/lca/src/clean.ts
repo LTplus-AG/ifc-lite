@@ -17,6 +17,8 @@ export function fold(text: string): string {
 }
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
+/** A part with a word or a `;` counts when a negation runs across `:`; marks alone (`#`) do not. */
+export const COUNTS = /[\p{L}\p{N};]/u;
 /** Negation keywords, shared with the negation reader. */
 export const KEYWORDS = 'ohne|without|senza|kein|keine|keinen|keiner|keinem|keines';
 /** A negation to where the reader's scope ends (`;()` or a comma): no stem there names the part's material. */
@@ -99,7 +101,7 @@ export function cleaning(name: string): Cleaned {
   const folded = parts.length > 1 ? parts.map(fold) : [];
   const kept = parts.length > 1 ? folded.findIndex((p, i) => {
     let before = i - 1;
-    while (before >= 0 && !/[a-z0-9;]/.test(folded[before])) before--;
+    while (before >= 0 && !COUNTS.test(folded[before])) before--;
     if (before >= 0 && DANGLING.test(folded[before])) return false;
     const affirmed = p.replace(NEGATED_TAIL, '');
     return MATERIAL_STEMS.some((s) => affirmed.includes(s));

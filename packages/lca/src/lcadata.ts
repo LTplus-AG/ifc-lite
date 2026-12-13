@@ -26,7 +26,11 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
       // Resolved per load, so a fetch installed after construction is used.
       const response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal });
-      if (!response.ok) throw new DatasetError(`lcadata.ch answered ${response.status} for ${url}`);
+      if (!response.ok) {
+        // Release the connection; an unread body holds it in Node until GC.
+        await response.body?.cancel();
+        throw new DatasetError(`lcadata.ch answered ${response.status} for ${url}`);
+      }
       // Read, then parse: an abort or a dropped connection keeps its own error.
       const text = await response.text();
       let body: unknown;

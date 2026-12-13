@@ -51,7 +51,7 @@ export function sharesFromVolumes(
     // No material, or an empty set: one unnamed share keeps the element visible as unassigned.
     const shares = first?.shares.length ? first.shares : [{ volume: el.elementVolume }];
     for (const share of shares) {
-      const materialName = share.materialName ?? null;
+      const materialName = share.materialName?.trim() ? share.materialName : null;
       out.push(
         share.volume === null
           ? { ...base, materialName, quantities: {}, unquantified: 'no-quantity' }

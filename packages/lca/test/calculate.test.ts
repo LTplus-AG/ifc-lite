@@ -151,6 +151,8 @@ describe('what-if overrides', () => {
     // Stacked in one call, it equals the last override alone (#13361 review).
     const stacked = applyOverrides(new Map(), [{ materialName: 'Stahl', code: '06.004' }, { materialName: 'Stahl', code: '07.003' }]);
     expect(stacked).toEqual(first);
+    // A blank name would land on the key every unnamed share groups under (#13361 review).
+    expect(() => applyOverrides(new Map(), [{ materialName: ' ', code: '01.002' }])).toThrow(RangeError);
   });
 
   it('layered overrides keep the original match; returning to it clears `replaces` (#13356)', () => {

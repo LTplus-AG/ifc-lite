@@ -32,6 +32,8 @@ export function applyOverrides(
       throw new RangeError(`quantityFactor for '${o.materialName}' must be a finite number >= 0`);
     }
     const key = materialKey(o.materialName);
+    // '' is where unnamed shares group; an override there would price every element without a material.
+    if (key === '') throw new RangeError('an override needs a material name');
     // Against the base, so stacked overrides on one material equal the last one alone.
     const prev = base.get(key);
     const original = prev?.replaces ?? prev?.code;

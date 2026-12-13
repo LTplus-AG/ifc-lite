@@ -74,9 +74,10 @@ describe('lexicalMatch', () => {
     const graded = { ...ds, materials: [...ds.materials, grade('10.901', 'EPS 100'), grade('10.902', 'EPS 200')] };
     expect(lexicalMatch({ name: 'EPS 200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
     expect(lexicalMatch({ name: 'EPS 100', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.901');
+    expect(lexicalMatch({ name: 'EPS200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
     // A number never beats the generic-name rule: `Beton 25cm` keeps the plain entry over a C25/30 variant.
     const concrete = material(ds, '01.002');
-    const variant = { ...concrete, code: '01.902', name: { de: `${concrete.name.de} C25/30`, fr: `${concrete.name.fr} C25/30` } };
+    const variant = { ...concrete, code: '01.902', name: { de: `${concrete.name.de} C25/30 NPK`, fr: `${concrete.name.fr} C25/30 NPK` } };
     expect(lexicalMatch({ name: 'Beton 25cm', ifcType: 'IfcSlab' }, { ...ds, materials: [...ds.materials, variant] }, 1)[0].code).toBe('01.002');
   });
 
@@ -84,6 +85,12 @@ describe('lexicalMatch', () => {
     expect(groupHintsFor('IFCWALLSTANDARDCASE')).toEqual(groupHintsFor('IfcWall'));
     expect(groupHintsFor('IfcWall')).not.toEqual([]);
     expect(groupHintsFor('constructor')).toEqual([]);
+  });
+
+  it('rejects a negative or fractional topK (#13361 review)', async () => {
+    const shares: MaterialQuantity[] = [{ elementId: 1, materialName: 'Beton', quantities: { m3: 1 } }];
+    await expect(matchMaterials(shares, ds, { topK: -1 })).rejects.toThrow(RangeError);
+    await expect(matchMaterials(shares, ds, { topK: 1.5 })).rejects.toThrow(RangeError);
   });
 
   it('returns nothing for a name with no usable tokens', () => {

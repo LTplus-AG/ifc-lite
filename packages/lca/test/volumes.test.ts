@@ -36,6 +36,9 @@ describe('sharesFromVolumes', () => {
       { entityId: 5, elementVolume: null, complete: true, associations: [] },
       { entityId: 6, elementVolume: 1, complete: true, associations: [{ unresolved: false, shares: [] }] },
     ]);
+    // A blank authored name is unnamed, as calculate groups it (#13361 review).
+    const blank = sharesFromVolumes([{ entityId: 7, elementVolume: 1, complete: true, associations: [{ unresolved: false, shares: [{ materialName: ' ', volume: 1 }] }] }]);
+    expect(blank[0].materialName).toBeNull();
     // The unnamed fallback shares keep the element volume, so assigning them later quantifies them.
     expect(shares.find((s) => s.elementId === 4)?.quantities).toEqual({ m3: 2 });
     expect(shares.find((s) => s.elementId === 6)?.quantities).toEqual({ m3: 1 });

@@ -174,6 +174,7 @@ export async function matchMaterials(
   options: MatchOptions = {},
 ): Promise<{ matches: MaterialMatch[]; assignments: Map<string, Assignment> }> {
   const { matcher = lexicalMatcher, topK = 5, minScore = 0.5, concurrency = 4 } = options;
+  if (!Number.isInteger(topK) || topK < 0) throw new RangeError(`topK must be an integer >= 0, got ${topK}`);
   // Aborted on the first failure so in-flight model calls stop too.
   const batch = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, batch.signal]) : batch.signal;

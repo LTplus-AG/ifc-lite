@@ -366,13 +366,16 @@ describe('matchMaterials', () => {
   const lacking = (name: string) => ({ ...material(ds, '02.001'), code: '02.905', name: { de: name, fr: name } });
   const lackRun = async (entry: string, materialName: string) =>
     (await forced('02.905', materialName, { ...ds, materials: [...ds.materials, lacking(entry)] })).assignments.get(materialName);
+  const plain = { ...material(ds, '10.001'), code: '10.905', name: { de: 'Daemmung (ohne XPS)', fr: 'Isolation (sans XPS)' } };
+  const xpsRun = async (materialName: string) => (await forced('10.905', materialName, { ...ds, materials: [...ds.materials, plain] })).assignments.get(materialName);
+  const assignedTo = async (materialName: string) => (await run(materialName)).assignments.get(materialName);
 
   it('never auto-assigns an entry that lacks what the name affirms (Neon r5 on #13361)', async () => {
     // `Hochbaubeton (ohne Bewehrung)` is listed for reinforced concrete, since KBOB books the rebar apart, but not assigned.
     const reinforced = await run('Beton mit Bewehrung');
     expect(reinforced.assignments.get('Beton mit Bewehrung')).toBeUndefined();
     expect(reinforced.matches[0].candidates.map((c) => c.code)).toEqual(['01.002']);
-    expect((await run('Beton')).assignments.get('Beton')).toEqual({ code: '01.002' });
+    expect(await assignedTo('Beton')).toEqual({ code: '01.002' });
     // A compound affirms the word it contains; a key with alternatives lacks none of them (/code-review on 3882c99b6a).
     expect(await lackRun('Backstein (ohne Putz)', 'Backstein mit Kalkputz')).toBeUndefined();
     expect(await lackRun('Mauerwerk (ohne Waermedaemmung)', 'Mauerwerk Polystyrol extrudiert')).toEqual({ code: '02.905' });
@@ -380,22 +383,19 @@ describe('matchMaterials', () => {
     expect(negated('Beton ohne constructor').excluded).toEqual(['constructor']);
     expect(await lackRun('Backstein (ohne constructor)', 'Backstein')).toEqual({ code: '02.905' });
     // A synonym affirms too (/code-review on 8d4ac361f0).
-    expect((await run('Concrete with rebar')).assignments.get('Concrete with rebar')).toBeUndefined();
+    expect(await assignedTo('Concrete with rebar')).toBeUndefined();
     // A spelled-out lack needs all its words: `ohne XPS` lacks `polystyrol extrudiert`.
     expect(await xpsRun('Polystyrol extrudiert')).toBeUndefined();
     expect(await assigned('Hochbaubeton')).toBe('01.002');
   });
 
-  const plain = { ...material(ds, '10.001'), code: '10.905', name: { de: 'Daemmung (ohne XPS)', fr: 'Isolation (sans XPS)' } };
-  const xpsRun = async (materialName: string) => (await forced('10.905', materialName, { ...ds, materials: [...ds.materials, plain] })).assignments.get(materialName);
-
   it('reads what every `:` part affirms before assigning (Neon r6 on #13361)', async () => {
     for (const name of ['Beton:Bewehrung', 'Beton:mit Bewehrung', 'Wall:Beton:mit Bewehrung', 'Slab:Concrete with rebar:Beton', 'Beton ohne Putz:Bewehrung']) {
-      expect((await run(name)).assignments.get(name), name).toBeUndefined();
+      expect(await assignedTo(name), name).toBeUndefined();
     }
     // A part a dangling keyword carries into affirms nothing, nor does a negation.
     for (const name of ['Wall:Beton ohne:Bewehrung', 'Wall:Beton:ohne Bewehrung', 'Wall:Beton ohne Bewehrung:Exterior', 'Beton ohne (1234567) Bewehrung']) {
-      expect((await run(name)).assignments.get(name), name).toEqual({ code: '01.002' });
+      expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     }
   });
 
@@ -407,7 +407,7 @@ describe('matchMaterials', () => {
     // A glued abbreviation affirms what the entry lacks.
     expect(await xpsRun('Daemmung XPSDämmplatte')).toBeUndefined();
     // The French name lacks too.
-    expect((await run('Béton avec armature')).assignments.get('Béton avec armature')).toBeUndefined();
+    expect(await assignedTo('Béton avec armature')).toBeUndefined();
     expect(negated('Beton ohne Putz Wood').excluded).toEqual(['putz']);
     // Glued at either end, from 4 letters past the abbreviation.
     const xps = (code: string, de: string) => ({ ...material(ds, '10.004'), code, name: { de, fr: de } });

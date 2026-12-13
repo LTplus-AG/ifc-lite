@@ -149,12 +149,24 @@ export function lackedTerms(name: string): string[] {
   return [...excluded, ...excluded.flatMap((w) => (Object.hasOwn(SYNONYMS, w) && SYNONYMS[w].length === 1 ? [tokens(SYNONYMS[w][0]).join(' ')] : []))];
 }
 
-/** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
-export function negated(name: string): Negated {
-  const { excluded, swallowed, unclear, dangling, synonyms } = read(name);
-  // `Beton ohne`: nothing follows to carry the object from.
-  return { excluded: withSynonyms(excluded, synonyms, () => affirmedBy([name])), swallowed, unclear: unclear || dangling };
+interface PartsReading extends Negated {
+  synonyms: string[];
+  /** The texts that affirm: parts no dangling keyword carries into, a dangling part read as one with its object. */
+  texts: string[];
 }
+
+/** One text read alone. */
+function readAlone(text: string): PartsReading {
+  const r = read(text);
+  // `Beton ohne`: nothing follows to carry the object from.
+  return { ...r, unclear: r.unclear || r.dangling, texts: [text] };
+}
+
+// What any text affirms spares a negated synonym in every part (`Wall:Dichtungsbahn:ohne EPDM`).
+const toNegated = ({ excluded, synonyms, swallowed, unclear, texts }: PartsReading): Negated => ({ excluded: withSynonyms(excluded, synonyms, () => affirmedBy(texts)), swallowed, unclear });
+
+/** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
+export const negated = (name: string): Negated => toNegated(readAlone(name));
 
 /**
  * Negations of an authored name, read per `:` part, since cleaning may drop
@@ -169,28 +181,14 @@ export function negated(name: string): Negated {
  *   cleaning kept, when it excludes nothing (`ohne:200`, `ohne:;Putz`), or
  *   when no part follows (`Beton ohne:#`).
  */
-export function nameNegations(name: string): Negated {
-  const { excluded, synonyms, swallowed, unclear, texts } = readParts(name);
-  // What any part affirms spares a negated synonym in every part (`Wall:Dichtungsbahn:ohne EPDM`).
-  return { excluded: withSynonyms(excluded, synonyms, () => affirmedBy(texts)), swallowed, unclear };
-}
+export const nameNegations = (name: string): Negated => toNegated(readParts(name));
 
 /** Words an authored name affirms in any `:` part, outside its negations: `Beton:mit Bewehrung` affirms bewehrung. */
 export const nameAffirms = (name: string): string[] => [...affirmedBy(readParts(name).texts)];
 
-interface PartsReading extends Negated {
-  synonyms: string[];
-  /** The texts that affirm: parts no dangling keyword carries into, a dangling part read as one with its object. */
-  texts: string[];
-}
-
 function readParts(name: string): PartsReading {
   const { text, parts, kept } = cleaning(name);
-  if (parts.length === 1) {
-    const r = read(text);
-    // `Beton ohne`: nothing follows to carry the object from.
-    return { ...r, unclear: r.unclear || r.dangling, texts: [text] };
-  }
+  if (parts.length === 1) return readAlone(text);
   const readings = parts.map(read);
   // With no part kept, the cleaned text is the whole name: what it swallows
   // across `:` counts. Its exclusions there do not, beyond the dangling carry below.

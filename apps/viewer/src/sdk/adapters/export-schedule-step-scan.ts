@@ -71,6 +71,7 @@ function maxReservedIdFrom(text: string, from: number, lastCloser: number): numb
       const next = skipTriviaBounded(text, p, lastCloser);
       if (next >= 0) {
         p = next;
+        reserveAfterTrivia(p);
       } else {
         afterDelim = false;
         p++;

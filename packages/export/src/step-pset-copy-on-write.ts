@@ -203,7 +203,7 @@ export function unmodifiedSourceMembers(
   if (typeof view.getPropertyMutation !== 'function') return found;
   for (const { id, name, sourceName, reusable } of members) {
     if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    if (sourceName && view.getPropertyMutation(entityId, setName, sourceName) !== undefined) continue;
+    if (sourceName && view.getPropertyMutation(entityId, setName, sourceName)?.renameRemoval) continue;
     const entry = reusable === false ? null : { id, name };
     const rows = found.get(name);
     if (rows) rows.push(entry);

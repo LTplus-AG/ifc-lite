@@ -39,7 +39,7 @@ async function setup(extra = '') {
   const view = fresh();
   const writeView = (current: MutablePropertyView) => new TextDecoder().decode(new StepExporter(store, current)
     .export({ schema: 'IFC4', applyMutations: true }).content);
-  return { view, write: () => writeView(view), fresh, writeView };
+  return { store, view, write: () => writeView(view), fresh, writeView };
 }
 
 describe('renamed STEP property records', () => {
@@ -154,5 +154,42 @@ describe('renamed STEP property records', () => {
     replayed.importMutations(view.exportMutations());
     const normalize = (text: string) => text.replace(/^FILE_NAME.*$/m, '').replace(/'[0-9A-Za-z_$]{22}'/g, "'guid'");
     expect(normalize(writeView(replayed))).toBe(normalize(original));
+  });
+
+  // #13362 code review D. An unrelated rename enables source tracking for this owner.
+  it('retains the native measure when another property reuses its old name', async () => {
+    const { store, view, write } = await setup();
+    view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+    view.setAttribute(4, 'Name', 'Breadth');
+    view.setProperty(1, 'A', 'Width', 'new');
+    view.renameProperty([1], path('A', 'Status'), path('A', 'Phase'));
+    const out = write();
+    expect(out).toContain("IFCPROPERTYSINGLEVALUE('Breadth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+    expect(out).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('new'),$)");
+  });
+
+  it('retains the native measure when a different member at its old name is deleted', async () => {
+    const { store, view, write } = await setup(`#9=IFCPROPERTYSINGLEVALUE('Code',$,IFCLABEL('ABC'),$);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B',$,(#9));
+#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`);
+    view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+    view.setAttribute(4, 'Name', 'Breadth');
+    view.setAttribute(6, 'Name', 'Width');
+    view.deleteProperty(1, 'A', 'Width');
+    view.renameProperty([1], path('B', 'Code'), path('B', 'Label'));
+    const out = write();
+    expect(out).toContain("IFCPROPERTYSINGLEVALUE('Breadth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+    expect(out).not.toContain('IFCPROPERTYENUMERATEDVALUE(');
+  });
+
+  // #13362 code review E. The extractor can already see the native Name.
+  it('recovers an enumeration renamed from its current native name', async () => {
+    const { store, view, write } = await setup();
+    view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+    view.setAttribute(6, 'Name', 'State');
+    view.renameProperty([1], path('A', 'State'), path('B', 'Phase'));
+    const out = write();
+    expect(out).toContain("IFCPROPERTYENUMERATEDVALUE('Phase',$,(IFCLABEL('NEW')),#5)");
+    expect(out).not.toContain("'State'");
   });
 });

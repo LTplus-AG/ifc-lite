@@ -225,7 +225,7 @@ export function liveSetMembers(
       // The overlay removes the original path. Keep its id available for
       // reuse, without also emitting a second row under the native edit.
       const rows = renamed ? members.filter(m => !m.sourceName
-        || view.getPropertyMutation(entityId, setName, m.sourceName)?.operation !== 'DELETE') : members;
+        || !view.getPropertyMutation(entityId, setName, m.sourceName)?.renameRemoval) : members;
       const current = base ?? sourceBase ?? readBase?.();
       if (!current) continue;
       const at = current.findIndex((set) => !set.predefined && set.name === setName);

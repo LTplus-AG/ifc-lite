@@ -88,8 +88,8 @@ const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'tr
 
 /**
  * `kept`: the facet keeps its data type. An attribute or a prohibited property keeps none, so its values are read
- * under the datatype but written with no xs:boolean base: both booleans still restrict it. A literal the datatype
- * rejects could still match such a facet, so it leaves the requirement out rather than being dropped.
+ * under the datatype but written with no xs:boolean base: both booleans still restrict it. On a boolean such facet a
+ * literal the datatype rejects could still match, so it leaves the requirement out rather than being dropped.
  */
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[], kept: boolean): ValueInput | undefined {
   // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
@@ -109,13 +109,19 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   // passes; it is checked as the IDS audit checks it.
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
-  // `1` and `"1"` are one literal.
-  const seen = new Set<string>();
+  // `1` and `"1"` are one literal. With no datatype the values' types give the base, so the number
+  // form is kept whichever comes first.
+  const seen = new Map<string, number>();
   for (const v of r.allowed_values?.map(wordOf) ?? []) {
     const text = String(v);
-    if (seen.has(text)) continue;
-    seen.add(text);
-    (read === undefined || isValidLexicalForXsType(text, read) ? typed : bad).push(v);
+    const at = seen.get(text);
+    if (at !== undefined) {
+      if (read === undefined && typeof v === 'number') typed[at] = v;
+      continue;
+    }
+    const valid = read === undefined || isValidLexicalForXsType(text, read);
+    if (valid) seen.set(text, typed.push(v) - 1);
+    else { seen.set(text, -1); bad.push(v); }
   }
   // A facet written with no base (a boolean attribute or boolean prohibited property) could still hold the bad
   // literal, so dropping it would narrow the check; dropping one from a prohibited facet narrows what
@@ -124,7 +130,7 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const prohibited = r.presence === 'prohibited';
   if (bad.length > 0 && (base === undefined || prohibited || (typed.length === 0 && r.datatype !== undefined))) return { kind: 'oneOf', values: bad, base: read };
   // Otherwise each bad literal is dropped, and so is every value that missed a guessed datatype.
-  const why = r.datatype === undefined ? ', the type its name suggests' : '';
+  const why = r.datatype === undefined ? ', the type guessed for it' : '';
   for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal${why}; dropped` });
   // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
   if (typed.length === 1) parts.push({ kind: 'equals', value: typed[0] });
@@ -158,7 +164,8 @@ function typeByName(base: string, quantity: boolean): IdsLightDatatype | undefin
 }
 
 /** A number, or text the gate reads as an xs:double. */
-const isNumber = (v: string | number | boolean): boolean => typeof v === 'number' || (typeof v === 'string' && XSD_DOUBLE.test(v.trim()));
+// A bare `INF` still reads as a number here, so the list is typed and that one literal dropped with a note.
+const isNumber = (v: string | number | boolean): boolean => typeof v === 'number' || (typeof v === 'string' && (XSD_DOUBLE.test(v.trim()) || v.trim() === 'INF'));
 
 function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, notes: ImportNote[]): ImportFacet | undefined {
   const dot = r.name.indexOf('.');

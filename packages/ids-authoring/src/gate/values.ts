@@ -24,7 +24,7 @@ export interface ValueProblem {
 
 const NUMERIC_BASES = new Set(['xs:double', 'xs:decimal', 'xs:float', 'xs:integer']);
 const XSD_DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
-// Infinity carries its sign (`+INF`, `-INF`), as the IDS audit's xs:double lexical check reads it.
+// Infinity as the IDS audit reads xs:double (upstream XmlRegex): `+INF` or `-INF`, not a bare `INF`.
 export const XSD_DOUBLE = /^([+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?|[+-]INF|NaN)$/;
 const XSD_INTEGER = /^[+-]?\d+$/;
 

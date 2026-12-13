@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
-import { downloadFile, sanitizeFilename, stripExtension } from '@/lib/export/download';
+import { downloadFile, modelExportFilename } from '@/lib/export/download';
 import { importStudioFile } from '@/lib/ids-studio/import';
 import { cn } from '@/lib/utils';
 import { StudioDrafts } from './StudioDrafts';
@@ -42,8 +42,8 @@ export function StudioEmptyState() {
       // Without clipboard access the notes are saved as a file, so none is lost behind the first.
       const save = (error: unknown) => {
         console.warn('[ids-studio] could not copy import notes; saving them as a file', error);
-        // The stem is budgeted first, so a long source name keeps the `-import-notes` suffix.
-        const name = `${sanitizeFilename(stripExtension(file.name), { maxLength: 40 })}-import-notes.txt`;
+        // A long source name loses its tail, not the `-import-notes` suffix.
+        const name = modelExportFilename(file.name, 'txt', '-import-notes');
         downloadFile(text, name, 'text/plain;charset=utf-8');
         toast.info(t('idsStudio.empty.notesSaved', { file: name }));
       };

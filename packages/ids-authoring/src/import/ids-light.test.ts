@@ -585,7 +585,7 @@ describe('buildImport', () => {
 `, { newId: counterIds(0xe1) });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
     expect(out.notes).toEqual([
-      { ref: 'ids.rules[0].quantities[0]', message: '"big" is not a valid xs:double literal, the type its name suggests; dropped' },
+      { ref: 'ids.rules[0].quantities[0]', message: '"big" is not a valid xs:double literal, the type guessed for it; dropped' },
       { ref: 'ids.rules[0].attributes[1]', message: 'left out: "abc" is not a valid xs:integer literal' },
       // Dropping a prohibited value would narrow the prohibition, or prohibit the quantity itself.
       { ref: 'ids.rules[0].quantities[1]', message: 'left out: "big" is not a valid xs:double literal' },
@@ -648,6 +648,30 @@ describe('buildImport', () => {
     if (!tag.ok) throw new Error(JSON.stringify(tag.errors));
     expect(tag.notes).toEqual([{ ref: 'ids.rules[0].attributes[0]', message: '"x" is not a valid xs:integer literal; dropped' }]);
     expect(tag.state.doc.ids.specifications[0].requirements[0].facet).toMatchObject({ value: { type: 'enumeration', values: ['1', '2'] } });
+  });
+
+  it('reads untyped values by what they are, whatever the order or a bare INF (#13369)', () => {
+    const out = importIdsLight(`ids:
+  title: T
+  ifcVersion: IFC4
+  rules:
+    - entity: IfcWall
+      quantities:
+        - name: Qto_X.Weight
+          allowed_values: [1, INF]
+      attributes:
+        - name: Name
+          allowed_values: ["1", 1, 2]
+        - name: Tag
+          allowed_values: [1, "1", 2]
+`, { newId: counterIds(0xe4) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes).toEqual([{ ref: 'ids.rules[0].quantities[0]', message: '"INF" is not a valid xs:double literal, the type guessed for it; dropped' }]);
+    const [name, tag, weight] = out.state.doc.ids.specifications[0].requirements.map((r) => r.facet);
+    expect(weight).toMatchObject({ value: { type: 'simpleValue', value: '1' } });
+    // `"1"` and `1` are one value, read as a number however they are ordered.
+    expect((name as IDSPropertyFacet).value).toEqual((tag as IDSPropertyFacet).value);
+    expect(tag).toMatchObject({ value: { type: 'enumeration', values: ['1', '2'], base: 'xs:double' } });
   });
 
   it('treats a value that is not a boolean like any other bad literal (#13369)', () => {

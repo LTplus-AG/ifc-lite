@@ -31,6 +31,9 @@ const worldOf = (f: { origin: number[]; mesh: { positions: Float32Array } | null
   return out;
 };
 
+/** Twice the signed area of (a, b, p) seen from above: positive when counter-clockwise. */
+const cross = (a: number[], b: number[], p: number[]) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+
 describe('vegetation layer', () => {
   it('drapes a hedge 0.1 m above the terrain as a 1 m ribbon, without inventing anything', async () => {
     const { layer, geodata } = await vegetation({ height: paraboloid, features: [hedge(7, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]], 20)] });
@@ -52,7 +55,7 @@ describe('vegetation layer', () => {
     expect(layer.issues.map((i) => i.code)).toEqual(['vegetation-data-status']);
   });
 
-  it('never folds or spikes, at a hairpin, a short zigzag or a repeated vertex', async () => {
+  it('never folds or spikes and fills the outside of bends, at a corner, a hairpin, a zigzag or a repeated vertex', async () => {
     const x = CENTRE.x;
     const y = CENTRE.y;
     const shapes = [
@@ -83,17 +86,9 @@ describe('vegetation layer', () => {
       const ix = f.mesh!.indices;
       for (let i = 0; i < ix.length; i += 3) {
         const [a, b, c] = [pts[ix[i]], pts[ix[i + 1]], pts[ix[i + 2]]];
-        expect((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).toBeGreaterThan(1e-6);
+        expect(cross(a, b, c)).toBeGreaterThan(1e-6);
       }
     });
-  });
-
-  it('fills the outside of a bend and the end of a hairpin', async () => {
-    const { x, y } = CENTRE;
-    const { layer } = await vegetation({
-      features: [hedge(18, [[x - 10, y], [x, y], [x, y + 10]], 20), hedge(23, [[x - 10, y + 20], [x, y + 20], [x - 10, y + 20]], 20)],
-    });
-    const cross = (a: number[], b: number[], p: number[]) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
     const covered = (f: (typeof layer.features)[number], p: number[]) => {
       const pts = worldOf(f);
       const ix = f.mesh!.indices;
@@ -103,11 +98,11 @@ describe('vegetation layer', () => {
       }
       return false;
     };
-    // The outer corner of a left turn east-then-north lies south-east of the bend point.
+    // The outer corner of the left turn east-then-north lies south-east of the bend point.
     expect(covered(layer.features[0], [x + 0.2, y - 0.2])).toBe(true);
     expect(covered(layer.features[0], [x + 0.4, y - 0.1])).toBe(true);
-    // A line that doubles back gets a cap past its turning point.
-    expect(covered(layer.features[1], [x + 0.3, y + 20])).toBe(true);
+    // The line that doubles back gets a cap past its turning point.
+    expect(covered(layer.features[4], [x + 0.3, y + 20])).toBe(true);
   });
 
   it('keeps and drops the same hedges with or without terrain to drape on', async () => {

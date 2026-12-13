@@ -39,11 +39,13 @@ export interface VegetationLayerInput {
   signal?: AbortSignal;
 }
 
+/** The feature's lines without repeated consecutive vertices; a line left with one point is dropped. */
 function lines(f: Feature): number[][][] {
   const g = f.geometry;
-  if (g?.type === 'LineString') return [g.coordinates];
-  if (g?.type === 'MultiLineString') return g.coordinates;
-  return [];
+  const raw = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
+  return raw
+    .map((path) => path.filter((p, i) => i === 0 || p[0] !== path[i - 1][0] || p[1] !== path[i - 1][1]))
+    .filter((path) => path.length > 1);
 }
 
 const inBox = (b: BBox, x: number, y: number) => x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
@@ -60,7 +62,6 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
   for (let i = 0; i + 1 < line.length; i++) {
     const [px, py] = line[i];
     const [qx, qy] = line[i + 1];
-    if (px === qx && py === qy) continue;
     const near = Math.max(px, qx) >= bbox.minX - pad && Math.min(px, qx) <= bbox.maxX + pad &&
       Math.max(py, qy) >= bbox.minY - pad && Math.min(py, qy) <= bbox.maxY + pad;
     if (!near) {
@@ -82,7 +83,7 @@ const MIN_JOIN_ANGLE = 1e-3;
  * A ribbon along open polylines: one quad per densified segment, offset by
  * that segment's own normal, and a two-triangle fan on the outside of each
  * bend between two drawn quads, out to half the width along the bisector
- * (at a hairpin, straight ahead), when that tip is inside `bbox`. The inside of a bend overlaps a little,
+ * (at a hairpin, straight ahead), when that tip is inside `bbox` and draped. The inside of a bend overlaps a little,
  * but the width never changes and no triangle folds over, however sharp the
  * turn or short the segment. A segment with an edge point outside `bbox` is
  * skipped; one over missing terrain is counted as undraped. Without a grid
@@ -119,20 +120,17 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
       if (!last) continue;
       const cross = last.n[0] * n[1] - last.n[1] * n[0];
       if (Math.atan2(Math.abs(cross), last.n[0] * n[0] + last.n[1] * n[1]) <= MIN_JOIN_ANGLE) continue;
-      // The outside of a left turn (cross >= 0, also a hairpin) is the right side, else the left.
-      const s = cross >= 0 ? -1 : 1;
-      const [bx, by] = [s * (last.n[0] + n[0]), s * (last.n[1] + n[1])];
+      // Outward along the difference of the two directions (d = (n.y, -n.x)): the bisector, or straight on at a hairpin.
+      const [bx, by] = [last.n[1] - n[1], n[0] - last.n[0]];
       const len = Math.hypot(bx, by);
-      const [ux, uy] = len > 1e-9 ? [bx / len, by / len] : [last.n[1], -last.n[0]];
       const [px, py] = pts[i];
-      const tip: Pt = [px + ux * half, py + uy * half];
-      if (!inBox(bbox, tip[0], tip[1])) continue;
-      // Height at the bend: the terrain there, else the mean of the two start corners beside it.
-      const zp = sampleTerrain(grid, px, py);
-      const z = Number.isFinite(zp) ? zp : (heights[0] + heights[1]) / 2;
-      const zt = sampleTerrain(grid, tip[0], tip[1]);
-      const apex = push(pts[i], z);
-      const mid = push(tip, Number.isFinite(zt) ? zt : z);
+      const tip: Pt = [px + (bx / len) * half, py + (by / len) * half];
+      const zt = inBox(bbox, tip[0], tip[1]) ? sampleTerrain(grid, tip[0], tip[1]) : NaN;
+      if (!Number.isFinite(zt)) continue;
+      // The bend point is the middle of the quad's start edge, so it takes that edge's height.
+      const apex = push(pts[i], (heights[0] + heights[1]) / 2);
+      const mid = push(tip, zt);
+      // A left turn (cross >= 0, also a hairpin) opens on the right side, a right turn on the left.
       const [from, to] = cross >= 0 ? [last.base + 3, base + 1] : [base, last.base + 2];
       idx.push(apex, from, mid, apex, mid, to);
     }
@@ -193,7 +191,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
   for (const f of result.features) {
     const paths = lines(f);
     // A line with no segment of non-zero length is as unusable as a point.
-    if (!paths.some((path) => path.some((p, i) => i > 0 && (p[0] !== path[i - 1][0] || p[1] !== path[i - 1][1])))) {
+    if (paths.length === 0) {
       unsupported++;
       continue;
     }

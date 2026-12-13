@@ -31,24 +31,26 @@ function parseFlowList(tail, field, raw) {
   if (inner === '') return [];
   const items = [];
   for (let i = 0; i < inner.length; ) {
-    while (i < inner.length && /[\s,]/.test(inner[i])) i += 1;
-    if (i >= inner.length) break;
+    while (i < inner.length && /\s/.test(inner[i])) i += 1;
     const q = inner[i];
     if (q === "'" || q === '"') {
       i += 1;
       let val = '';
       for (; i < inner.length; i += 1) {
         if (q === "'" && inner[i] === "'" && inner[i + 1] === "'") { val += "'"; i += 1; continue; }
-        if (q === '"' && inner[i] === '\\' && i + 1 < inner.length) { val += inner[i + 1]; i += 1; continue; }
+        if (q === '"' && inner[i] === '\\') {
+          if (inner[i + 1] !== '"' && inner[i + 1] !== '\\') {
+            throw new Error(`parseWorkflowPrPaths: unsupported escape in on.pull_request.${field}: ${JSON.stringify(raw.trim())}`);
+          }
+          val += inner[i + 1];
+          i += 1;
+          continue;
+        }
         if (inner[i] === q) break;
         val += inner[i];
       }
       if (inner[i] !== q) throw new Error(`parseWorkflowPrPaths: unterminated string in on.pull_request.${field}: ${JSON.stringify(raw.trim())}`);
       i += 1;
-      while (i < inner.length && inner[i] === ' ') i += 1;
-      if (i < inner.length && inner[i] !== ',') {
-        throw new Error(`parseWorkflowPrPaths: expected ',' in on.pull_request.${field}: ${JSON.stringify(raw.trim())}`);
-      }
       if (!val) throw new Error(`parseWorkflowPrPaths: empty pattern in on.pull_request.${field}`);
       items.push(val);
     } else {
@@ -59,6 +61,17 @@ function parseFlowList(tail, field, raw) {
         throw new Error(`parseWorkflowPrPaths: invalid branch entry ${JSON.stringify(val)} in on.pull_request.${field}`);
       }
       items.push(val);
+    }
+    while (i < inner.length && /\s/.test(inner[i])) i += 1;
+    if (i < inner.length) {
+      if (inner[i] !== ',') {
+        throw new Error(`parseWorkflowPrPaths: expected ',' in on.pull_request.${field}: ${JSON.stringify(raw.trim())}`);
+      }
+      i += 1;
+      while (i < inner.length && /\s/.test(inner[i])) i += 1;
+      if (i >= inner.length) {
+        throw new Error(`parseWorkflowPrPaths: trailing ',' in on.pull_request.${field}: ${JSON.stringify(raw.trim())}`);
+      }
     }
   }
   return items;
@@ -188,10 +201,11 @@ export function parseWorkflowPrPaths(text) {
       const trimmed = raw.trim();
       if (trimmed === '') continue;
       const isBranchList = list === branches || list === branchesIgnore;
-      const entry = trimmed.match(/^-\s*'([^']+)'(?:\s+#.*)?$/)
-        || trimmed.match(/^-\s*"([^"]+)"(?:\s+#.*)?$/)
-        || (isBranchList && trimmed.match(/^-\s*([^\s#'"][^\s#]*)(?:\s+#.*)?$/));
-      if (!entry) {
+      const singleEntry = trimmed.match(/^-\s*'([^']+)'(?:\s+#.*)?$/);
+      const doubleEntry = trimmed.match(/^-\s*"((?:[^"\\]|\\["\\])+)"(?:\s+#.*)?$/);
+      const bareEntry = isBranchList ? trimmed.match(/^-\s*([^\s#'"][^\s#]*)(?:\s+#.*)?$/) : null;
+      const value = singleEntry?.[1] ?? (doubleEntry ? doubleEntry[1].replace(/\\(["\\])/g, '$1') : bareEntry?.[1]);
+      if (!value) {
         const field = list === branchesIgnore ? 'branches-ignore' : list === branches ? 'branches' : list === pathsIgnore ? 'paths-ignore' : 'paths';
         throw new Error(
           `parseWorkflowPrPaths: unparseable entry in on.pull_request.${field}: ` +
@@ -201,13 +215,13 @@ export function parseWorkflowPrPaths(text) {
       }
       // GitHub applies `paths:` in order and a `!` entry re-excludes; callers
       // test any-match, which would read the negation as coverage.
-      if (list === paths && entry[1].startsWith('!')) {
+      if (list === paths && value.startsWith('!')) {
         throw new Error(
-          `parseWorkflowPrPaths: on.pull_request.paths has a negated entry (${entry[1]}). ` +
+          `parseWorkflowPrPaths: on.pull_request.paths has a negated entry (${value}). ` +
             'Order-dependent negation is not evaluated, so refusing rather than reading it as coverage.',
         );
       }
-      list.push(entry[1]);
+      list.push(value);
     }
   }
   const triggersOnPr = seenPr

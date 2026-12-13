@@ -597,6 +597,21 @@ test('parseWorkflowPrPaths distinguishes no-paths from a paths list', () => {
   );
   assert.equal(parseWorkflowPrPaths("on:\n  pull_request:\n    branches: ['main'] # see [other]\n").triggersOnPr, true);
   assert.equal(parseWorkflowPrPaths("on:\n  pull_request:\n    branches: ['a''b']\n").triggersOnPr, false);
+  for (const invalid of [
+    'on:\n  pull_request:\n    branches-ignore: [,]',
+    'on:\n  pull_request:\n    branches: [main, , release]',
+    'on:\n  pull_request:\n    branches: [main,]',
+    String.raw`on:
+  pull_request:
+    branches-ignore: ["\u006dain"]`,
+    String.raw`on:
+  pull_request:
+    branches: ["ma\in"]`,
+    String.raw`on:
+  pull_request:
+    branches-ignore:
+      - "\u006dain"`,
+  ]) assert.throws(() => parseWorkflowPrPaths(`${invalid}\n`), /unsupported escape|unparseable entry|invalid branch entry|trailing ','/);
 });
 
 test('deriveInputs keeps only literals that resolve, and never escapes the repo', () => {

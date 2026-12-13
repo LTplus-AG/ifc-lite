@@ -8,7 +8,7 @@ All counts below are unique (package, name) pairs; a name exported under several
 
 1. **Consumers by specifier.** Any tracked file outside the owning package that mentions the module specifier (`@ifc-lite/<pkg>` or the exact subpath key) and names the symbol. A name exported under several subpaths of one package counts as one symbol.
 2. **Mentions by name.** Any tracked file outside the owning package (code, tests, docs, Rust, generated `.d.ts`, scripts) that names the symbol at all. This catches relative-path imports, `dist/` imports, Vite aliases and names that code generators emit by string.
-3. **Internal use.** Occurrences inside the owning package outside tests, with comments removed and excluding the declaration and `export { ... }` lists. A type that appears in the signature of a kept export is an internal use, and so is , which keeps  alive under another name. Comments are stripped by a tokenizer that leaves string literals intact, and no tracked file is skipped for its size.
+3. **Internal use.** Occurrences inside the owning package outside tests, with comments removed and excluding the declaration and `export { ... }` lists. A type that appears in the signature of a kept export is an internal use, and so is `export { foo as bar }`, which keeps `foo` alive under another name. Comments are stripped by a tokenizer that leaves string literals intact, and no tracked file is skipped for its size.
 
 | Tier | Definition | Proposed action |
 |---|---|---|

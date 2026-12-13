@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The shared back half of every foreign-format importer (IDS-Light YAML
- * first; the format enum reserves `xlsx` and `csv` too). A format adapter
+ * The shared back half of every foreign-format importer. A format adapter
  * turns its input into an `ImportPlan`;
  * `buildImport` turns the plan into ops and commits them to a fresh
  * document as ONE history entry whose source names the format. Nothing
@@ -25,7 +24,7 @@ import { checkOps } from '../gate/check.js';
 import type { GateContext } from '../gate/context.js';
 import { commit, createStudioState, type HistorySource, type StudioState } from '../history/history.js';
 import { DraftError } from '../ops/draft.js';
-import type { FacetDraft, InfoField, PrimitiveOp, SpecCardinality, ValueInput } from '../ops/types.js';
+import type { FacetDraft, InfoField, PrimitiveOp, ValueInput } from '../ops/types.js';
 import { apply, OpApplyError } from '../reducer/apply.js';
 import { uuidv7, type Uuid } from '../uuid.js';
 
@@ -50,8 +49,6 @@ export interface ImportSpec {
   ref: string;
   name: string;
   ifcVersions: IFCVersion[];
-  description?: string;
-  cardinality?: SpecCardinality;
   applicability: ImportFacet[];
   requirements: ImportFacet[];
 }
@@ -105,8 +102,6 @@ function specOps(s: ImportSpec, newId: () => Uuid): PrimitiveOp[] {
       specId,
       name: s.name,
       ifcVersions: s.ifcVersions,
-      ...(s.description ? { description: s.description } : {}),
-      ...(s.cardinality ? { cardinality: s.cardinality } : {}),
     },
   }];
   for (const f of s.applicability) ops.push(facetOp(specId, 'applicability', f, newId));

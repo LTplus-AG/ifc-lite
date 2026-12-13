@@ -23,7 +23,7 @@ import {
 import { decodeScheduleFileBytes } from '@/components/viewer/schedule/import/decode-text';
 import { loadStudioContexts } from './context';
 
-export type StudioFileFormat = 'ids' | 'idsz' | 'yaml';
+type StudioFileFormat = 'ids' | 'idsz' | 'yaml';
 
 export type ImportResult =
   | { ok: true; doc: StudioDocument; format: StudioFileFormat; binding?: 'exact' | 'reidentified' | 'fresh'; notes?: string[] }
@@ -52,10 +52,10 @@ export function importIdsz(bytes: Uint8Array, previous?: StudioDocument): Import
   }
 }
 
-function fromOutcome(outcome: ImportOutcome, format: StudioFileFormat): ImportResult {
+function fromOutcome(outcome: ImportOutcome): ImportResult {
   const line = (n: { ref: string; message: string }): string => `${n.ref}: ${n.message}`;
   if (!outcome.ok) return { ok: false, error: outcome.errors.map(line).join('; ') };
-  return { ok: true, doc: outcome.state.doc, format, notes: outcome.notes.map(line) };
+  return { ok: true, doc: outcome.state.doc, format: 'yaml', notes: outcome.notes.map(line) };
 }
 
 /** Read a picked or dropped file by its extension. */
@@ -71,7 +71,7 @@ export async function importStudioFile(file: File, previous?: StudioDocument): P
       return undefined;
     });
     const [bytes, gate] = await Promise.all([file.arrayBuffer(), gateLoad]);
-    return fromOutcome(importIdsLight(decodeScheduleFileBytes(bytes).replace(/^\ufeff/, ''), { ref: name, gate }), 'yaml');
+    return fromOutcome(importIdsLight(decodeScheduleFileBytes(bytes).replace(/^\ufeff/, ''), { ref: name, gate }));
   } catch (error) {
     return { ok: false, error: message(error) };
   }

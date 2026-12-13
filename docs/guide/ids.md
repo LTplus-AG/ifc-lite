@@ -28,9 +28,8 @@ format that is not IDS: one `rule` per specification. The rule's `entity`,
 `attributes`, `properties`, `quantities` and the `required*` lists are the
 requirements. Properties are written `PropertySet.Name`.
 
-The import builds the document through the authoring ops and opens it as a
-new Studio document, like opening an `.ids` file. What it changed or left
-out, and what the grounding gate flagged, is reported as notes.
+It opens as a new document, like an `.ids` file. Anything the import
+changed, left out or flagged is listed as notes.
 
 `allowed_values` are read under their rule's `datatype`: `True` is a boolean
 for a boolean or missing datatype and the text "True" for any other. YAML

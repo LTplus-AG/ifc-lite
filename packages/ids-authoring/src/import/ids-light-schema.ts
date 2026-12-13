@@ -10,21 +10,21 @@
 
 import type { JsonSchema } from '../ops/json-schema-lite.js';
 
-export const IDS_LIGHT_DATATYPES = [
+const IDS_LIGHT_DATATYPES = [
   'string', 'boolean', 'integer', 'number', 'length', 'area', 'volume', 'count', 'date', 'datetime', 'time',
   'thermaltransmittance', 'volumetricflowrate', 'power', 'electricvoltage',
 ] as const;
 export type IdsLightDatatype = (typeof IDS_LIGHT_DATATYPES)[number];
 
-export const IDS_LIGHT_RELATIONS = [
+const IDS_LIGHT_RELATIONS = [
   'IFCRELAGGREGATES', 'IFCRELASSIGNSTOGROUP', 'IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELNESTS',
   'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT',
 ] as const;
 
-export const IDS_LIGHT_PRESENCE = ['required', 'optional', 'prohibited'] as const;
+const IDS_LIGHT_PRESENCE = ['required', 'optional', 'prohibited'] as const;
 export type IdsLightPresence = (typeof IDS_LIGHT_PRESENCE)[number];
 
-export const IDS_LIGHT_VERSIONS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC4X3_ADD2'] as const;
+const IDS_LIGHT_VERSIONS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC4X3_ADD2'] as const;
 
 export interface IdsLightRequirement {
   name: string;

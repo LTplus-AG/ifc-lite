@@ -109,7 +109,7 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
 function requirementFacet(draft: FacetDraft, r: { presence?: IdsLightPresence; instructions?: string }): ImportFacet {
   return {
     draft,
-    optionality: r.presence ?? 'required',
+    ...(r.presence ? { optionality: r.presence } : {}),
     ...(r.instructions ? { instructions: r.instructions } : {}),
   };
 }
@@ -146,7 +146,6 @@ function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, n
   }, r);
 }
 
-/** No relation: any part-of relation counts. */
 const partOfDraft = (p: IdsLightPartOf): FacetDraft => ({
   type: 'partOf',
   ...(p.relation ? { relation: RELATION[p.relation] } : {}),
@@ -259,7 +258,7 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
 }
 
 /** Map a parsed IDS-Light document to an import plan. */
-export function planIdsLight(light: IdsLight): ImportPlan {
+function planIdsLight(light: IdsLight): ImportPlan {
   const { ids } = light;
   const notes: ImportNote[] = [];
   const info: ImportPlan['info'] = {};

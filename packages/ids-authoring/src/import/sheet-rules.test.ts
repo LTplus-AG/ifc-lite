@@ -91,7 +91,7 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     expect(out.notes).toEqual([
       { ref: 'row 2', message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' },
       { ref: 'row 4', message: 'data type "IfcText" differs from "IfcLabel"; the first is kept' },
-      { ref: 'row 6', message: 'rows of one requirement say required and optional; read as required' },
+      { ref: 'row 6', message: 'rows of one requirement say required and optional; read as required, allowing the optional rows\' values too' },
     ]);
     expect(out.state.doc.ids.specifications[0].requirements.map((r) => [r.facet.type, r.optionality])).toEqual([
       ['material', 'required'],
@@ -100,6 +100,22 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
       ['property', 'required'],
     ]);
     expect(facets(out)[3]).toMatchObject({ value: { type: 'enumeration', values: ['EI30', 'EI60'] } });
+    // Each part reads its own rows' data type and instructions; a non-IFC type name does not hide a later one.
+    const parts = imported({
+      headers: ['Entity', 'Property', 'DataType', 'Value', 'Required', 'Instructions'],
+      rows: [
+        ['IfcWall', 'Pset_X.Code', 'IfcInteger', 'abc', 'prohibited', ''],
+        ['IfcWall', 'Pset_X.Code', '', 'X1', 'required', 'Use X codes'],
+        ['IfcWall', 'Pset_X.Kind', 'xs:string', 'A', 'required', ''],
+        ['IfcWall', 'Pset_X.Kind', 'IfcLabel', 'B', 'required', ''],
+      ],
+    });
+    const reqs = parts.state.doc.ids.specifications[0].requirements;
+    expect(reqs.map((r) => [r.optionality, r.instructions ?? ''])).toEqual([['required', 'Use X codes'], ['required', '']]);
+    expect(reqs[0].facet).toMatchObject({ value: { type: 'simpleValue', value: 'X1' } });
+    expect(reqs[0].facet).not.toHaveProperty('dataType');
+    expect(reqs[1].facet).toMatchObject({ dataType: { value: 'IFCLABEL' } });
+    expect(parts.notes).toContainEqual({ ref: 'row 2', message: 'left out: "abc" is not a number, as the data type needs' });
   });
 
   it('leaves out a classification with no system, and a specification left with no requirement', () => {
@@ -134,6 +150,7 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     const bad = importSheet({ headers: ['Entity'], rows: [['IfcWall']], name: 'Walls\u0001Bad' }, { format: 'csv', ref: 'walls.csv', newId: counterIds(0x5ef1) });
     if (!bad.ok) throw new Error(JSON.stringify(bad.errors));
     expect(bad.state.doc.ids.info.title).toBe('walls');
+    expect(bad.notes).toContainEqual({ ref: 'sheet name', message: 'holds a character XML cannot carry; not used as the title' });
     const named = importSheet({ headers: ['Entity'], rows: [['IfcWall']] }, { format: 'csv', ref: 'walls\u0001.csv', newId: counterIds(0x5ef2) });
     if (!named.ok) throw new Error(JSON.stringify(named.errors));
     expect(named.state.doc.ids.info.title).toBe('Untitled');
@@ -161,6 +178,15 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     ]);
     expect(facets(out)[1]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Depth' } });
     expect(facets(out)[2]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Width' } });
+  });
+
+  it('keeps a dotted name whole beside a system, under an unknown facet word', () => {
+    const out = imported({
+      headers: ['Entity', 'Facet', 'Property', 'System', 'Value'],
+      rows: [['IfcWall', 'Classifications', 'Ss_25.10', 'Uniclass', 'Ss_25_10']],
+    });
+    expect(out.notes).toContainEqual({ ref: 'row 2', message: 'facet "Classifications" not recognised; read as classification' });
+    expect(facets(out)).toMatchObject([{ type: 'classification', system: { value: 'Uniclass' } }]);
   });
 
   it('leaves out a prohibited row whose value misses the type the schema tables give', () => {

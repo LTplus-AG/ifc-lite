@@ -35,10 +35,8 @@ function typeBase(dataType: string, gate: GateContext | undefined, versions: rea
   if (tabled) return tabled;
   const word = WORD_BASE.get(dataType);
   if (word) return word;
-  // `IfcTimeStamp` reads differently per version: a base only when every version gives the same one.
-  const mapped = new Set(versions.map((v) => ifcMeasureToXsdTypes(dataType, v)).map((t) => (t.length === 1 ? t[0] : '')));
-  const [only] = mapped;
-  return mapped.size === 1 && only ? only : undefined;
+  const mapped = ifcMeasureToXsdTypes(dataType, versions[0]);
+  return mapped.length === 1 ? mapped[0] : undefined;
 }
 
 /** An IFC type name as IDS writes it: letters only after `IFC`. */
@@ -101,54 +99,46 @@ function statedOptionality(r: Row, marks: MarkReading, ref: string, notes: Impor
   return read ?? 'required';
 }
 
-/** What a requirement's rows say once, whatever cardinalities they split into. */
-interface GroupFacts { raw: string; named?: string; base?: string; uri: string; instructions: string }
-
-/** The checks and data type of a requirement; undefined, with a note, when it cannot be written. */
-function groupFacts(g: RequirementGroup, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[]): GroupFacts | undefined {
-  const first = (f: SheetField, skip: (v: string) => boolean = () => false): string => g.rows.map((r) => r.cell(f)).find((v) => v !== '' && !skip(v)) ?? '';
-  if (g.facet === 'property' && (!g.pset || !g.name)) {
-    notes.push({ ref, message: 'a property needs a property set and a name; left out' });
-    return undefined;
-  }
-  if (g.facet === 'attribute' && !g.name) {
-    notes.push({ ref, message: 'an attribute needs a name; left out' });
-    return undefined;
-  }
-  // IDS requires a classification's system.
-  if (g.facet === 'classification' && !g.system) {
-    notes.push({ ref, message: 'a classification needs a system; left out' });
-    return undefined;
+/** Whether a requirement can be written at all, noted once whatever cardinalities its rows split into. */
+function groupWritable(g: RequirementGroup, ref: string, notes: ImportNote[]): boolean {
+  const missing = g.facet === 'property' && (!g.pset || !g.name) ? 'a property needs a property set and a name'
+    : g.facet === 'attribute' && !g.name ? 'an attribute needs a name'
+    // IDS requires a classification's system.
+    : g.facet === 'classification' && !g.system ? 'a classification needs a system' : undefined;
+  if (missing) {
+    notes.push({ ref, message: `${missing}; left out` });
+    return false;
   }
   if ((g.facet === 'material' || g.facet === 'classification') && (g.pset || g.name)) {
     notes.push({ ref, message: `a ${g.facet} names no property; the property columns are ignored` });
   }
+  return true;
+}
+
+/** One requirement from rows of one cardinality; undefined, with a note, when its values cannot be written. */
+function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[]): ImportFacet | undefined {
+  const first = (f: SheetField, skip: (v: string) => boolean = () => false): string => g.rows.map((r) => r.cell(f)).find((v) => v !== '' && !skip(v)) ?? '';
   let raw = '';
   let named: string | undefined;
   let base: string | undefined;
   if (g.facet === 'property') {
-    // Spellings of one type (`Label`, `IfcLabel`) are one type.
+    // Spellings of one type (`Label`, `IfcLabel`) are one type; a cell naming no IFC type is noted and passed over.
     const types = new Map<string, string>();
     for (const cell of g.rows.map((r) => r.cell('dataType')).filter((v) => v !== '' && !isPlaceholder(v))) {
       const name = dataTypeName(cell, gate, versions);
-      if (!types.has(name)) types.set(name, cell);
+      if (!IFC_TYPE_NAME.test(name)) notes.push({ ref, message: `data type "${cell}" is not an IFC type name; ignored` });
+      else if (!types.has(name)) types.set(name, cell);
     }
-    const [[written, cell] = [undefined, ''], second] = [...types];
-    if (second) notes.push({ ref, message: `data type "${second[1]}" differs from "${cell}"; the first is kept` });
-    if (written && !IFC_TYPE_NAME.test(written)) notes.push({ ref, message: `data type "${cell}" is not an IFC type name; ignored` });
-    else if (written) [raw, named] = [cell, written];
+    const [firstType, second] = [...types];
+    if (second) notes.push({ ref, message: `data type "${second[1]}" differs from "${firstType[1]}"; the first is kept` });
+    if (firstType) [named, raw] = firstType;
     named ??= gate ? standardDataType(g.pset, g.name, gate, versions) : undefined;
     base = named ? typeBase(named, gate, versions) : undefined;
   }
   const writtenUri = first('uri', isPlaceholder);
   const uri = writtenUri && isUri(writtenUri) ? writtenUri : '';
   if (writtenUri && !uri) notes.push({ ref, message: `"${writtenUri}" is not a URI; dropped` });
-  return { raw, named, base, uri, instructions: first('instructions') };
-}
-
-/** One requirement from rows of one cardinality; undefined, with a note, when its values cannot be written. */
-function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, facts: GroupFacts, ref: string, notes: ImportNote[]): ImportFacet | undefined {
-  const { raw, named, base, uri, instructions } = facts;
+  const instructions = first('instructions');
   const prohibited = optionality === 'prohibited';
   // A cell may list several values, one per line or separated by semicolons; a mark `isNoValue` reads is no value.
   const listed = g.rows.map((r) => r.cell('value').split(/[;\n]/).map((v) => v.trim()).filter((v) => v !== ''));
@@ -189,7 +179,9 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
 /** Map a table to an import plan. Returns errors when the entity column cannot be found. */
 function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportPlan | { errors: ImportNote[] } {
   const columns = detectSheetColumns(table.headers);
-  const at = (n: number): string => (table.name ? `${table.name}!row ${n}` : `row ${n}`);
+  // A sheet name XML cannot carry is neither the title nor part of a note's ref.
+  const sheetName = table.name && !notXmlAt(table.name) ? table.name : undefined;
+  const at = (n: number): string => (sheetName ? `${sheetName}!row ${n}` : `row ${n}`);
   const rowOf = (i: number): number => table.rowNumbers?.[i] ?? i + 2; // worksheet row, after the header row
   if (columns.entity === undefined) {
     return { errors: [{ ref: 'headers', message: `no column names the IFC entity (headers: ${table.headers.join(', ')})` }] };
@@ -267,8 +259,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const rawFacet = cell('facet').toLowerCase();
     let pset = cell('propertySet');
     let name = cell('property');
-    // Only a property names its set as `Set.Name`: `Concrete.C30` on a material row stays one name.
-    const split = pset || (rawFacet !== 'property' && (FACETS as readonly string[]).includes(rawFacet)) ? undefined : splitPsetName(name);
+    // Only a property names its set as `Set.Name`: `Concrete.C30` on a material row, or `Ss_25.10` beside a system, stays one name.
+    const split = pset || system || (rawFacet !== 'property' && (FACETS as readonly string[]).includes(rawFacet)) ? undefined : splitPsetName(name);
     if (split) [pset, name] = [split[0].trim(), split[1].trim()];
     const facet: SheetFacet = (FACETS as readonly string[]).includes(rawFacet)
       ? (rawFacet as SheetFacet)
@@ -294,9 +286,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     blank: (seen.tick || seen.unticked || seen.cross) && !seen.word ? 'optional' : 'required',
   };
   if (seen.tick && firstCross !== undefined) notes.push({ ref: at(firstCross), message: 'crosses next to ticks read as optional' });
-  // A name XML cannot carry is no title; the import then names the document as it would an untitled one.
-  const title = table.name && !notXmlAt(table.name) ? table.name : undefined;
-  const plan: ImportPlan = { info: title ? { title } : {}, specs: [], notes };
+  if (table.name && !sheetName) notes.push({ ref: 'sheet name', message: 'holds a character XML cannot carry; not used as the title' });
+  const plan: ImportPlan = { info: sheetName ? { title: sheetName } : {}, specs: [], notes };
   for (const s of specs.values()) {
     const requirements: ImportFacet[] = [];
     const versions = s.head.version ? [s.head.version] : DEFAULT_VERSIONS;
@@ -317,13 +308,13 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       const allowed = g.rows.filter((_, i) => read[i] !== 'prohibited');
       const allowedAs: RequirementOptionality = read.includes('required') ? 'required' : 'optional';
       const ref = at(g.rows[0].n);
-      if (read.includes('required') && read.includes('optional')) notes.push({ ref, message: 'rows of one requirement say required and optional; read as required' });
+      if (read.includes('required') && read.includes('optional')) notes.push({ ref, message: 'rows of one requirement say required and optional; read as required, allowing the optional rows\' values too' });
       if (banned.length > 0 && allowed.length > 0) notes.push({ ref, message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' });
-      const facts = groupFacts(g, versions, options.gate, ref, notes);
+      const writable = groupWritable(g, ref, notes);
       const parts: [RequirementOptionality, Row[]][] = [[allowedAs, allowed], ['prohibited', banned]];
       for (const [optionality, rows] of parts.filter(([, rows]) => rows.length > 0)) {
         asked++;
-        const r = facts && requirementOf({ ...g, rows }, optionality, facts, at(rows[0].n), notes);
+        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, at(rows[0].n), notes);
         if (r) requirements.push(r);
       }
     }

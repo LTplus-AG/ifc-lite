@@ -9,12 +9,19 @@
  */
 
 import { auditIDSDocument, writeIdsXml } from '@ifc-lite/ids';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { counterIds } from '../../test/corpus.js';
+import { createLintContext } from '../lint/context.js';
+import type { LintContext } from '../lint/types.js';
 import { importSheet, type SheetTable } from './sheet.js';
 
-const imported = (table: SheetTable) => {
-  const out = importSheet(table, { format: 'csv', newId: counterIds(0x5ef0) });
+let lint: LintContext;
+beforeAll(async () => {
+  lint = await createLintContext();
+});
+
+const imported = (table: SheetTable, gate = false) => {
+  const out = importSheet(table, { format: 'csv', newId: counterIds(0x5ef0), ...(gate ? { gate: lint.gate } : {}) });
   if (!out.ok) throw new Error(JSON.stringify(out.errors));
   return { ...out, notes: out.notes.filter((n) => n.ref !== 'title') };
 };
@@ -142,5 +149,20 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
       { ref: 'row 5', message: '"n.a." read as no value' },
     ]);
     expect(facets(out)[1]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Width' } });
+  });
+
+  it('leaves out a prohibited row whose value misses the type the schema tables give', () => {
+    const out = imported({
+      headers: ['Entity', 'Property', 'Value', 'Required'],
+      rows: [
+        ['IfcWall', 'Pset_WallCommon.IsExternal', 'maybe', 'prohibited'],
+        ['IfcWall', 'Pset_WallCommon.LoadBearing', 'maybe', 'required'],
+      ],
+    }, true);
+    // Required, the guessed type's miss only drops the value; prohibited, dropping it would prohibit the property.
+    expect(out.notes).toEqual([
+      { ref: 'row 2', message: 'left out: "maybe" is not a boolean' },
+      { ref: 'row 3', message: '"maybe" is not a boolean; no value constraint' },
+    ]);
   });
 });

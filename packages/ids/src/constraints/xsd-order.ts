@@ -25,7 +25,7 @@
  */
 
 import { isWhollyNumeric } from '@ifc-lite/encoding';
-import { isValidXsdDateTimeLiteral, type XsdDateTimeBase } from './xsd-datetime.js';
+import { isLeapYear, isValidXsdDateTimeLiteral, type XsdDateTimeBase } from './xsd-datetime.js';
 import { isValidLexicalForXsType } from './xsd-lexical.js';
 
 /** How a base orders its bounds. */
@@ -106,15 +106,16 @@ export function isOrderedValue(value: string, base: string | undefined): boolean
 
 /** Seconds on a UTC time line, the fraction kept as digits so it is exact. */
 interface Instant {
-  seconds: number;
+  /** Unset for a year past 8 digits, whose seconds since 1970 would pass 2^53. */
+  seconds?: number;
   fraction: string;
   zoned: boolean;
-  /** The year as written, and the seconds since it began: these order an inexact instant. */
+  /** The year as written, and for a year of 8 digits or more the seconds since it began: these order an inexact instant. */
   year: string;
-  within: number;
-  /** A year past 8 digits, whose seconds since 1970 would pass 2^53: `seconds` is not set. */
-  inexact: boolean;
+  within?: number;
 }
+
+type Timed = Pick<Instant, 'fraction' | 'zoned'> & { seconds: number };
 
 /** Days since 1970-01-01 in the proleptic Gregorian calendar (Hinnant). */
 function daysFromCivil(year: number, month: number, day: number): number {
@@ -138,27 +139,28 @@ function toInstant(text: string, base: XsdDateTimeBase): Instant | undefined {
   const m = DATE_TIME_PARTS.exec(base === 'xs:time' ? TIME_REFERENCE_DATE + text : text);
   if (!m) return undefined;
   const [, y, mo, d, h = '0', mi = '0', s = '0', frac = '', tz] = m;
-  const inexact = y.length - (y[0] === '-' ? 1 : 0) > 8;
+  const digits = y.length - (y[0] === '-' ? 1 : 0);
   let clock = Number(h) * 3600 + Number(mi) * 60 + Number(s);
   if (tz !== undefined && tz !== 'Z') {
     const offset = (Number(tz.slice(1, 3)) * 60 + Number(tz.slice(4, 6))) * 60;
     clock -= tz[0] === '+' ? offset : -offset;
   }
-  // The last four digits of a year keep its leap years, as the validator reads them.
-  const proxy = Number(y.slice(-4));
-  const within = (daysFromCivil(proxy, Number(mo), Number(d)) - daysFromCivil(proxy, 1, 1)) * 86400 + clock;
-  // A BCE year keeps its number, so its leap years are the ones the validator reads; XSD 1.0 has
-  // no year zero, so its 366 days are taken out and -0001-12-31 is the day before 0001-01-01.
-  const year = Number(y);
-  const seconds = inexact ? NaN : (daysFromCivil(year, Number(mo), Number(d)) + (year < 0 ? 366 : 0)) * 86400 + clock;
-  return { seconds, fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined, year: y, within, inexact };
+  const instant: Instant = { fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined, year: y };
+  if (digits >= 8) {
+    // The last four digits of a year keep its leap years, as the validator reads them.
+    const proxy = Number(y.slice(-4));
+    instant.within = (daysFromCivil(proxy, Number(mo), Number(d)) - daysFromCivil(proxy, 1, 1)) * 86400 + clock;
+  }
+  if (digits <= 8) {
+    // A BCE year keeps its number, so its leap years are the ones the validator reads; XSD 1.0 has
+    // no year zero, so its 366 days are taken out and -0001-12-31 is the day before 0001-01-01.
+    const year = Number(y);
+    instant.seconds = (daysFromCivil(year, Number(mo), Number(d)) + (year < 0 ? 366 : 0)) * 86400 + clock;
+  }
+  return instant;
 }
 
-/** Seconds in a year, by the leap rule on its last four digits. */
-function yearSeconds(year: string): number {
-  const proxy = Number(year.slice(-4));
-  return (daysFromCivil(proxy + 1, 1, 1) - daysFromCivil(proxy, 1, 1)) * 86400;
-}
+const yearSeconds = (year: string): number => (isLeapYear(year) ? 366 : 365) * 86400;
 
 function sign(n: number): -1 | 0 | 1 {
   return n < 0 ? -1 : n > 0 ? 1 : 0;
@@ -176,24 +178,26 @@ function compareAt(aSeconds: number, aFraction: string, bSeconds: number, bFract
 const ZONE_SPAN = 14 * 3600;
 
 function compareInstants(a: Instant, b: Instant): -1 | 0 | 1 | undefined {
-  if (!a.inexact && !b.inexact) return compareTimes(a, a.seconds, b, b.seconds);
+  if (a.seconds !== undefined && b.seconds !== undefined) return compareTimes(a as Timed, b as Timed);
   // Years more than one apart are ordered whatever the month, day and zone. Within one year, or
   // across the turn of adjacent ones, the seconds since the earlier year began order them.
   const gap = BigInt(a.year) - BigInt(b.year);
   if (gap > 1n || gap < -1n) return gap > 0n ? 1 : -1;
   const shift = gap === 1n ? yearSeconds(b.year) : gap === -1n ? -yearSeconds(a.year) : 0;
-  return compareTimes(a, a.within + shift, b, b.within);
+  // A year next to one past 8 digits has 8 digits or more, so both carry `within`.
+  if (a.within === undefined || b.within === undefined) return undefined;
+  return compareTimes({ ...a, seconds: a.within + shift }, { ...b, seconds: b.within });
 }
 
-function compareTimes(a: Instant, aSeconds: number, b: Instant, bSeconds: number): -1 | 0 | 1 | undefined {
-  if (a.zoned === b.zoned) return compareAt(aSeconds, a.fraction, bSeconds, b.fraction);
+function compareTimes(a: Timed, b: Timed): -1 | 0 | 1 | undefined {
+  if (a.zoned === b.zoned) return compareAt(a.seconds, a.fraction, b.seconds, b.fraction);
   // One side has no zone, so it stands for every instant within ±14:00 of
   // its clock reading; the order is decided only if it holds for all of them.
-  const [zoned, zonedSeconds, local, localSeconds, flip] = a.zoned ? [a, aSeconds, b, bSeconds, 1] : [b, bSeconds, a, aSeconds, -1];
-  if (compareAt(zonedSeconds, zoned.fraction, localSeconds - ZONE_SPAN, local.fraction) < 0) {
+  const [zoned, local, flip] = a.zoned ? [a, b, 1] : [b, a, -1];
+  if (compareAt(zoned.seconds, zoned.fraction, local.seconds - ZONE_SPAN, local.fraction) < 0) {
     return flip === 1 ? -1 : 1;
   }
-  if (compareAt(zonedSeconds, zoned.fraction, localSeconds + ZONE_SPAN, local.fraction) > 0) {
+  if (compareAt(zoned.seconds, zoned.fraction, local.seconds + ZONE_SPAN, local.fraction) > 0) {
     return flip === 1 ? 1 : -1;
   }
   return undefined;

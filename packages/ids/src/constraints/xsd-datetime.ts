@@ -64,7 +64,7 @@ const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
  * 400 divides 10000, so the last four digits decide it exactly, and a year
  * past 2^53 is read without losing precision.
  */
-function isLeapYear(year: string): boolean {
+export function isLeapYear(year: string): boolean {
   const y = Number(year.slice(-4));
   return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
 }

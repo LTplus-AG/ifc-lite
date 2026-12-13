@@ -219,14 +219,16 @@ function ruleSpec(rule: IdsLightRule, ref: string, versions: IFCVersion[], notes
     const value = valueOf(a, a.datatype, at, notes, false);
     requirements.push(requirementFacet({ type: 'attribute', name: eq(a.name), ...(value ? { value } : {}) }, a, at));
   });
+  // Only a property or quantity can be dropped here; `asked` counts it, so an emptied rule is left out.
+  let dropped = 0;
   for (const [key, quantity] of [['properties', false], ['quantities', true]] as const) {
     (rule[key] ?? []).forEach((p, i) => {
       const facet = propertyFacet(p, quantity, `${ref}.${key}[${i}]`, notes);
       if (facet) requirements.push(facet);
+      else dropped++;
     });
   }
-  const asked = [rule.requiredPartOf, rule.requiredClassifications, rule.requiredMaterials, rule.attributes, rule.properties, rule.quantities]
-    .reduce((n, list) => n + (list?.length ?? 0), 0);
+  const asked = requirements.length + dropped;
   return { ref, name: rule.name || rule.entity, ifcVersions: versions, applicability, requirements, asked };
 }
 

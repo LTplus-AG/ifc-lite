@@ -53,7 +53,9 @@ const layouts: Record<string, Layout> = {
     IFCMATERIALLIST: { kind: 'list', membersSlot: 0, memberType: 'IFCMATERIAL', materialSlot: null, nameSlot: null },
 };
 
-type ConstituentWidths = ReadonlyMap<string, readonly (number | undefined)[]>;
+// An absent Width leaves its slot undefined. A null slot has an unreadable unit.
+export type WidthSlot = number | null | undefined;
+type ConstituentWidths = ReadonlyMap<string, readonly WidthSlot[]>;
 
 /** Constituent names match case- and whitespace-insensitively, in weighting and width lookups alike. */
 export const memberKey = (name: string) => name.trim().toLowerCase();
@@ -207,6 +209,7 @@ export function weightMaterialMembers(
     definition: MaterialDefinition, lengthScale?: number, widths?: ConstituentWidths,
 ) {
     const positions = definition.needsWidths && widths?.size ? new Map<string, number>() : undefined;
+    let widthRefused = false;
     const members = definition.members.map((raw): MaterialMember => {
         const { kind, index, materialId, materialName, memberName } = raw;
         const row: MaterialMember = {
@@ -227,7 +230,9 @@ export function weightMaterialMembers(
                 const key = memberKey(memberName);
                 const position = positions.get(key) ?? 0;
                 positions.set(key, position + 1);
-                row.width = widths?.get(key)?.[position];
+                const width = widths?.get(key)?.[position];
+                if (width === null && raw.fraction === undefined) widthRefused = true;
+                row.width = width ?? undefined;
             }
         }
         return row;
@@ -241,5 +246,5 @@ export function weightMaterialMembers(
         }
     }
     const allocated = kind !== 'constituent' || splitConstituents(members, definition.mode);
-    return { members, unresolved: definition.unresolved || !allocated || (noThickness && definition.mode === 'strict') };
+    return { members, widthRefused, unresolved: definition.unresolved || !allocated || (noThickness && definition.mode === 'strict') };
 }

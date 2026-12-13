@@ -10,7 +10,7 @@ import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './ty
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
 import { liveProjectIds, MAX_PROJECTS, readCurrentProjectUnits } from './current-project-units.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
-import { memberKey, readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
+import { memberKey, readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember, type WidthSlot } from './material-members.js';
 import { materialAssignmentState, materialRecordReader, type MaterialReadView, type MaterialRecordReader } from './material-overlay.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { selectionRelationshipOverlay } from './selection-relationship-overlay.js';
@@ -173,20 +173,18 @@ function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null, re
 
 
 function widthCollector(units: ProjectUnits | null) {
-    const widths = new Map<string, (number | undefined)[]>();
-    const refusedNames = new Set<string>();
+    const widths = new Map<string, WidthSlot[]>();
     const visit = (name: string, children: CollectedQuantity[]) => {
         const key = memberKey(name);
         const width = children.find(q => q.type === QuantityType.Length && memberKey(q.name) === 'width' && !missingMeasurements.has(q));
-        if (width?.explicitUnitUnresolved) refusedNames.add(key);
         const matches = widths.get(key) ?? [];
-        matches.push(width && siValue(width, units));
+        matches.push(width?.explicitUnitUnresolved ? null : width && siValue(width, units));
         widths.set(key, matches);
     };
-    return { widths, visit, refusedNames };
+    return { widths, visit };
 }
 
-const hasWidth = (slots?: readonly (number | undefined)[]) => !!slots?.some(value => value !== undefined);
+const hasWidth = (slots?: readonly WidthSlot[]) => !!slots?.some(value => typeof value === 'number');
 
 /** Each association independently apportions the full element volume.
  * IfcMaterialProfileSetUsageTapering uses ForProfileSet and ignores ForProfileEndSet. */
@@ -236,15 +234,13 @@ export function extractMaterialVolumes(
         if (collector && inherited) for (const [key, slots] of inherited.widths) {
             if (hasWidth(collector.widths.get(key))) continue;
             collector.widths.set(key, slots);
-            if (inherited.refusedNames.has(key)) collector.refusedNames.add(key);
         }
     }
     const elementVolume = volume?.elementVolume ?? null;
     const lengthScale = units?.unitForMeasure('IfcLengthMeasure')?.siScale;
-    if (collector?.refusedNames.size && definitions.some(def => def.needsWidths && def.members.some(member =>
-        member.fraction === undefined && member.memberName !== undefined && collector.refusedNames.has(memberKey(member.memberName))))) refused = true;
     const associations = definitions.map((definition, index): MaterialVolumeAssociation => {
-        const { members, unresolved } = weightMaterialMembers(definition, lengthScale, collector?.widths);
+        const { members, unresolved, widthRefused } = weightMaterialMembers(definition, lengthScale, collector?.widths);
+        refused ||= widthRefused;
         const shares = members.map(member => ({
             ...member, volume: elementVolume === null ? null : elementVolume * member.fraction,
         }));

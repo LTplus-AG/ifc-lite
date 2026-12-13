@@ -708,6 +708,28 @@ ${owner === 'occurrence' ? "#71=IFCRELDEFINESBYPROPERTIES('d',$,$,$,(#10),#70);"
         expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, complete: false });
     });
 
+    it('#13363 uses the type widths when the occurrence has only an unreadable Width', async () => {
+        const store = await parse(`${model}
+#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#71),'Part',$,$);
+#71=IFCQUANTITYLENGTH('Width',$,#999,12.,$);
+${quantities('#70')}`);
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            expect(result.complete).toBe(true);
+        }
+    });
+
+    it('#13363 ignores the refused Width slot consumed by an explicit fraction', async () => {
+        const store = await parse(occurrenceModel.replace('#11,$,$);', '#11,0.25,$);').replace('$,125.', '#999,125.'));
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result.associations[0].shares.map(s => s.width)).toEqual([undefined, 0.375]);
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            expect(result.complete).toBe(true);
+        }
+    });
+
     it.each(['Width', 'NetVolume'])('#13363 reports an unreadable explicit %s unit', async name => {
         const broken = name === 'Width' ? occurrenceModel.replace('#5,0.375', '#999,0.375')
             : occurrenceModel.replace('#4,8.', '#999,8.');

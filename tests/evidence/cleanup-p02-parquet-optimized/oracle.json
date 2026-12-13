@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Rotated mapped-item deduplication must record non-identity instance rotations so the payload upgrades to wire version 3 with rotation columns.",
-  "key": "apps/server/src/services/parquet_optimized/dedup.rs",
-  "mutation": "tests/evidence/cleanup-p02-parquet-optimized/rotation-dedup.oracle.patch",
-  "test": "apps/server/src/services/parquet_optimized_tests.rs"
-}

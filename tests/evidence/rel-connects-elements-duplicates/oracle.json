@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "addRelConnectsElementsToStore refuses a pair already linked by any live IfcRelConnectsElements or subtype, in either direction.",
-  "key": "packages/create/src/in-store/rel-connects-elements.ts",
-  "mutation": "tests/evidence/rel-connects-elements-duplicates/duplicate-guard.oracle.patch",
-  "test": "packages/create/src/in-store/rel-connects-elements.test.ts"
-}

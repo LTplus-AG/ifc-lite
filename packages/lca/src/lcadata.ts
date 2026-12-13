@@ -18,13 +18,14 @@ export interface LcadataOptions {
 const LCADATA_BASE_URL = 'https://www.lcadata.ch';
 
 export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
-  const { version = 'latest', apiKey, baseUrl = LCADATA_BASE_URL, fetch = globalThis.fetch } = options;
+  const { version = 'latest', apiKey, baseUrl = LCADATA_BASE_URL } = options;
   const url = `${baseUrl.replace(/\/+$/, '')}/api/v1/datasets/kbob/${encodeURIComponent(version)}`;
   return {
     async load(signal) {
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      const response = await fetch(url, { headers, signal });
+      // Resolved per load, so a fetch installed after construction is used.
+      const response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal });
       if (!response.ok) throw new DatasetError(`lcadata.ch answered ${response.status} for ${url}`);
       const body: unknown = await response.json().catch((err: unknown) => {
         // Only a parse failure is bad data; an abort or a dropped connection keeps its own error.

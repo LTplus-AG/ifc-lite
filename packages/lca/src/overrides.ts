@@ -32,7 +32,8 @@ export function applyOverrides(
       throw new RangeError(`quantityFactor for '${o.materialName}' must be a finite number >= 0`);
     }
     const key = materialKey(o.materialName);
-    const prev = out.get(key);
+    // Against the base, so stacked overrides on one material equal the last one alone.
+    const prev = base.get(key);
     const original = prev?.replaces ?? prev?.code;
     const swap = original !== undefined && original !== o.code;
     out.set(key, { code: o.code, quantityFactor: o.quantityFactor, ...(swap ? { replaces: original } : {}) });

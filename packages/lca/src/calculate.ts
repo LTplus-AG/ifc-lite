@@ -212,7 +212,7 @@ export function calculate(
     rows.push(r);
     let group = groups.get(key);
     if (!group) {
-      group = { total: { materialName: r.materialName, code: r.code, elementIds: [], quantity: null, impacts: zero(), issueCount: 0 }, seen: new Set() };
+      group = { total: { materialName: key || null, code: r.code, elementIds: [], quantity: null, impacts: zero(), issueCount: 0 }, seen: new Set() };
       groups.set(key, group);
     }
     if (!group.seen.has(r.elementId)) {

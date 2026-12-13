@@ -93,7 +93,7 @@ function indexed(dataset: LcaDataset): Indexed[] {
       material,
       nameTokens: [...tokens(material.name.de), ...tokens(material.name.fr)],
       groupTokens: tokens(material.group.de),
-      numbers: new Set(numbers(material.name.de)),
+      numbers: new Set([...numbers(material.name.de), ...numbers(material.name.fr)]),
     }));
     index.set(dataset, entries);
   }
@@ -108,7 +108,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  const queryNumbers = numbers(cleaned);
+  const queryNumbers = [...new Set(numbers(cleaned))];
 
   const scored = indexed(dataset).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));

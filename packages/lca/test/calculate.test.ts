@@ -97,6 +97,12 @@ describe('calculate', () => {
     expect(calculate([none], ds, new Map([['Beton', { code: '01.002', quantityFactor: -1 }]])).rows[0].issue).toBe('invalid-quantity');
   });
 
+  it('labels a material group by its key, whatever spelling came first (#13361 review)', () => {
+    const blank = (materialName: string | null, elementId: number): MaterialQuantity => ({ elementId, materialName, quantities: { m3: 1 } });
+    expect(calculate([blank('  ', 1), blank(null, 2)], ds, new Map()).byMaterial[0].materialName).toBeNull();
+    expect(calculate([blank(' Beton ', 1)], ds, new Map()).byMaterial[0].materialName).toBe('Beton');
+  });
+
   it('orders materials by GWP, largest first', () => {
     // Smaller total first in the input, so only the sort can put Beton first (CodeRabbit on #13361).
     const two: MaterialQuantity[] = [
@@ -142,6 +148,9 @@ describe('what-if overrides', () => {
     // An override on an unassigned material is its first assignment.
     const first = applyOverrides(new Map(), [{ materialName: 'Stahl', code: '07.003' }]);
     expect(replacesOf(first)).toBeUndefined();
+    // Stacked in one call, it equals the last override alone (#13361 review).
+    const stacked = applyOverrides(new Map(), [{ materialName: 'Stahl', code: '06.004' }, { materialName: 'Stahl', code: '07.003' }]);
+    expect(stacked).toEqual(first);
   });
 
   it('layered overrides keep the original match; returning to it clears `replaces` (#13356)', () => {

@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { IfcParser, extractPropertiesOnDemand, extractTypeEntityOwnProperties } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
 
@@ -250,4 +250,14 @@ it('replays explicit metre units after a millimetre member move (#13362)', async
   for (const step of [write(), writeView(replay)]) {
     expect(step).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCLENGTHMEASURE\(40\.?0*\),#2\)/);
   }
+});
+
+it('undoes a value edit without flattening a moved list (#13362)', async () => {
+  const { view, write } = await setup('', fixture.replace(/#4=.+;/, "#4=IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('A'),IFCLABEL('B')),$);"));
+  view.renameProperty([1], path('A', 'List'), path('B', 'List'));
+  view.setProperty(1, 'B', 'List', 'changed');
+  undoRecordedMutationOperations(view, 1, (draft, m) => {
+    draft.setProperty(1, 'B', 'List', m.oldValue!, m.valueType, undefined, true, m.oldDataType);
+  });
+  expect(write()).toContain("IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('A'),IFCLABEL('B')),$)");
 });

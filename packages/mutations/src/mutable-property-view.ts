@@ -140,7 +140,6 @@ export class MutablePropertyView extends MutableOverlayState {
       },
     };
   }
-
   // --- Extractor & allocator configuration ---
   peekNextExpressId(): number { return this.nextAllocatedId + 1; }
   setPredefinedSetNames(lookup: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | null): void {
@@ -153,7 +152,6 @@ export class MutablePropertyView extends MutableOverlayState {
   hasPropertyBase(): boolean { return this.onDemandExtractor !== null || this.baseTable !== null; }
   hasQuantityBase(): boolean { return this.quantityExtractor !== null; }
   setAttributeExtractor(extractor: AttributeExtractor): void { this.attributeExtractor = extractor; }
-
   // --- Properties ---
   getBasePropertiesForEntity(entityId: number): PropertySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
@@ -190,14 +188,19 @@ export class MutablePropertyView extends MutableOverlayState {
   setProperty(
     entityId: number, psetName: string, propName: string, value: PropertyValue,
     valueType: PropertyValueType = PropertyValueType.String, unit?: string, skipHistory: boolean = false, dataType?: string,
-  ): Mutation { return writePropertyOverlay(this.overlayContext(), entityId, psetName, propName, value, valueType, unit, skipHistory, dataType); }
+  ): Mutation {
+    const write = (view: MutablePropertyView) => writePropertyOverlay(
+      view.overlayContext(), entityId, psetName, propName, value, valueType, unit, skipHistory, dataType);
+    // A raw value inverse cannot restore the source record and its edit flags.
+    return !skipHistory && this.getPropertyMutation(entityId, psetName, propName)?.renamedFrom
+      ? recordCompoundMutation(this, write) : write(this);
+  }
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null { return removePropertyOverlay(this.overlayContext(), entityId, psetName, propName, skipHistory); }
   createPropertySet(
     entityId: number, psetName: string,
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
   ): Mutation { return createPropertySetOverlay(this.overlayContext(), entityId, psetName, properties); }
   deletePropertySet(entityId: number, psetName: string): Mutation { return deletePropertySetOverlay(this.overlayContext(), entityId, psetName); }
-
   // --- Quantities ---
   private getBaseQuantitiesForEntity(entityId: number): QuantitySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
@@ -215,7 +218,6 @@ export class MutablePropertyView extends MutableOverlayState {
   deleteQuantity(entityId: number, qsetName: string, quantName: string, skipHistory: boolean = false): Mutation | null { return deleteQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, skipHistory); }
   deleteQuantitySet(entityId: number, qsetName: string): Mutation { return deleteQuantitySetOverlayOp(this.overlayContext(), entityId, qsetName); }
   removeQuantityMutation(entityId: number, qsetName: string, quantName?: string): void { removeQuantityMutationOverlay(this.overlayContext(), entityId, qsetName, quantName); }
-
   // --- Attributes, Positional & Retype ---
   setAttribute(entityId: number, attrName: string, value: string, oldValue?: string, skipHistory: boolean = false): Mutation {
     this.setAttributeMutation(entityId, attributeKey(entityId, attrName), { attribute: attrName, value, oldValue });
@@ -244,7 +246,6 @@ export class MutablePropertyView extends MutableOverlayState {
     if (this.typeMutations.delete(entityId)) this.markOverlayChanged(entityId);
     this.indexAttributeOverride(entityId);
   }
-
   // --- Entity Lifecycle & Queries ---
   createEntity(type: string, attributes: IfcAttributeValue[]): NewEntity {
     if (!type || typeof type !== 'string') throw new Error('createEntity: type is required');
@@ -359,7 +360,6 @@ export class MutablePropertyView extends MutableOverlayState {
     const data = JSON.parse(json, decodeNonFiniteNumbers);
     if (data.mutations && Array.isArray(data.mutations)) this.applyMutations(data.mutations);
   }
-
   // --- Internal context adapter ---
   private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false): void {
     const baseSets = this.getBasePropertiesForEntity(entityId);

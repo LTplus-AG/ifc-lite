@@ -58,9 +58,13 @@ function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: Rea
  * precedence. Replace the appearance at the definition boundary because even
  * a whole styled representation can be shared with another material.
  *
- * One surface style is emitted per distinct prior appearance (side, kept
- * transparency, rendering) across the context and layer groups.
- * `surfaceStyleId` is the first of these.
+ * Replaced representations are grouped by effective context (the body
+ * context when theirs is gone) and layer set. Each group keeps the side,
+ * rendering and, unless the new colour sets alpha, transparency of its first
+ * style with shading or rendering, or of its first side-only style when it
+ * has none. Groups with equal appearance share one surface style. With no
+ * replaced representation, one new `.BOTH.` style goes on the body context.
+ * `surfaceStyleId` is the first emitted style.
  *
  * `removedSourceLayerIds` is present only when the edit emptied and removed
  * presentation layers of the loaded model (AssignedItems is SET [1:?]).

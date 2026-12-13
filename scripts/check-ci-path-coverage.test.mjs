@@ -1237,6 +1237,33 @@ test('#13321 mirror evaluates prerequisite paths on the whole diff', () => {
   }
 });
 
+test('#13321 a quoted branch name does not declare a dependency', () => {
+  const workflow = WORKFLOW(DEFAULT_FILTERS, DEFAULT_STEPS).replace(
+    "needs.changes.outputs.frontend == 'true'", "needs.changes.outputs.frontend == 'true' || github.head_ref == 'needs.build'");
+  checkWorkflow(workflow, 0);
+  assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']), null);
+});
+
+test('#13321 result access syntax cannot bypass a skipped Rust prerequisite', () => {
+  for (const ref of ['needs.build.result', "needs['build'].result", "needs.build['result']", "needs['build']['result']"]) {
+    const workflow = gatedBuild("needs.changes.outputs.rust == 'true'",
+      `always() && ${ref} == 'success' && needs.changes.outputs.frontend == 'true'`);
+    assert.match(ciJobSkipReason(workflow, 'gated', ['src/x.ts']), /build/, ref);
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts', 'rust/a.rs']), null, ref);
+    checkWorkflow(workflow, 1);
+  }
+});
+
+test('#13321 the mirror evaluates result guards against actual skipped needs', () => {
+  for (const [term, runsOnSuccess] of [["!= 'failure'", true], ["== 'skipped'", false]]) {
+    const workflow = gatedBuild("needs.changes.outputs.rust == 'true'",
+      `always() && needs['build']['result'] ${term} && needs.changes.outputs.frontend == 'true'`);
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts']), null);
+    assert.equal(ciJobSkipReason(workflow, 'gated', ['src/x.ts', 'rust/a.rs']) === null, runsOnSuccess);
+    checkWorkflow(workflow, runsOnSuccess ? 0 : 1);
+  }
+});
+
 test('#13321 wrapped skip exceptions apply to both CI consumers', () => {
   const guard = "always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && needs.changes.outputs.frontend == 'true'";
   for (const term of [guard, guard.replace('always() && ', '')]) {

@@ -4,16 +4,7 @@
 
 import { directFilterExport, jobCondition, negatedReference, prOutput, pruneConstantAlternatives } from './workflow-job-condition.mjs';
 
-/**
- * Translate one `dorny/paths-filter` glob into a RegExp over repo-relative
- * POSIX paths.
- *
- * paths-filter matches with picomatch, so `*` does NOT cross `/` and `**`
- * does. `a/**` is written to also match `a` itself, because a filter entry of
- * that shape is universally meant as "this subtree", and a caller that asks
- * whether the DIRECTORY is covered must get `true` rather than being forced to
- * enumerate it.
- */
+// Lane globs use picomatch semantics. A subtree also covers its directory.
 const regexCache = new Map();
 
 export function globToRegExp(glob) {
@@ -170,7 +161,8 @@ export function checkedCondition(condition, id, filters, jobs, simplify = true) 
   let cond = condition.replace(
     /\bneeds\s*\[\s*'([\w-]+)'\s*\]/gi,
     (access, name) => name.toLowerCase() === 'changes' ? access : `needs.${name}`,
-  ).replace(OUTPUT_REFERENCE, 'needs.changes.outputs.$1');
+  ).replace(/\bneeds\s*\.\s*([\w-]+)\s*\[\s*'result'\s*\]/gi, 'needs.$1.result')
+    .replace(OUTPUT_REFERENCE, 'needs.changes.outputs.$1');
   // Bracket access can hide a filter from the dotted-name scan below.
   const bracketAccess = /\bneeds(?:\s*\.\s*changes(?:\s*\.\s*outputs)?)?\s*\[/i;
   if (bracketAccess.test(cond) || /\bneeds\.changes\.outputs\b(?!\.[\w-]+)/i.test(cond)) {
@@ -179,7 +171,8 @@ export function checkedCondition(condition, id, filters, jobs, simplify = true) 
   if (jobs) {
     const outputs = jobs.changes?.outputs ?? {};
     const needs = [jobs[id]?.needs ?? []].flat();
-    for (const [, dependency] of cond.matchAll(/\bneeds\s*\.\s*([\w-]+)/gi)) {
+    for (const [, dependency] of cond.matchAll(/'(?:''|[^'])*'|\bneeds\s*\.\s*([\w-]+)/gi)) {
+      if (!dependency) continue; // A quoted branch name can contain 'needs.build'.
       if (!needs.includes(dependency) || !Object.hasOwn(jobs, dependency)) {
         throw new PathConditionError(`${id} requires a direct dependency on ${dependency} and a matching job`);
       }

@@ -2,21 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * A job's whole `if:` expression, or `null` when the job has none.
- *
- * test.yml writes long conditions as `>-` block scalars, and the terms that
- * path-gate a job usually sit on the second line or later. Reading only the
- * key's own line returned `>-`, which names no filter, so the job read as
- * "runs on every path" (`revert-oracle` did, and its unreachable inputs went
- * unreported). Handled: block scalars (`>`, `|`, with chomping and indentation
- * indicators), plain scalars continued on deeper-indented lines, and quoted
- * scalars. Line folding does not matter here: the callers match terms with
- * `\s*` between tokens, so lines are joined with a space.
- *
- * FAILS CLOSED. An `if:` it cannot read throws: returning `null` or a partial
- * expression would claim the job runs on more paths than it does.
- */
+// Read the entire job guard, including folded, continued and quoted scalars.
+// Only an absent guard returns null. Partial guards can falsely grant coverage.
 const BLOCK = /^[>|](?:[1-9]?[-+]?|[-+][1-9])(?:\s+#.*)?$/;
 const indent = (l) => l.length - l.trimStart().length;
 
@@ -329,13 +316,15 @@ export function pathPredicate(expression, filters, outputs, exclusions, steps, o
       if (parts.length < 2) continue;
       const tests = parts.map(compile);
       return operator === '||'
-        ? match => tests.some(test => test(match))
-        : match => tests.every(test => test(match));
+        ? (match, skipped) => tests.some(test => test(match, skipped))
+        : (match, skipped) => tests.every(test => test(match, skipped));
     }
-    const result = text.match(/^needs\s*\.\s*[\w-]+\s*\.\s*result\s*(==|!=)\s*'([^']+)'$/i);
+    const result = text.match(/^needs\s*\.\s*([\w-]+)\s*\.\s*result\s*(==|!=)\s*'([^']+)'$/i);
     if (laneControls.has(text) || text === optIn) return () => true;
-    // Coverage must hold when prerequisites succeed, even under always().
-    if (result) return () => (result[2].toLowerCase() === 'success') === (result[1] === '==');
+    if (result) return (_, skipped) => {
+      const status = skipped?.has(result[1]) ? 'skipped' : 'success';
+      return (result[3].toLowerCase() === status) === (result[2] === '==');
+    };
     const constant = armValue(text, outputs) ?? booleanOnPR(text);
     if (constant !== undefined) return () => constant;
     if (/^needs\.changes\.outputs\.lane (?:==|!=) 'fast'$/.test(text)) {
@@ -364,9 +353,7 @@ function acceptsSkip(condition, id) {
   if (!condition) return false;
   const terms = conjuncts(unwrap(condition));
   if (terms.some(term => /^success\s*\(\s*\)$/i.test(term)) || !terms.some(term => /^(?:!cancelled|always)\(\)$/.test(term))) return false;
-  const statuses = terms.filter(term => term.includes(`needs.${id}.result`));
-  if (id === 'changes' && /needs\s*\.\s*changes\s*\.\s*outputs/i.test(condition)) return false;
-  return statuses.every(term => splitOperator(term, '||').some(arm => ungroup(arm) === `needs.${id}.result == 'skipped'`));
+  return id !== 'changes' || !/needs\s*\.\s*changes\s*\.\s*outputs/i.test(condition);
 }
 
 // Each prerequisite inherits the opt-in context of the job running the gate.
@@ -380,19 +367,30 @@ export function jobBlockers(jobs, declarations, filters, gatingFilters, exclusio
     const job = byId.get(id);
     if (!job || visiting.has(id)) throw new Error(`Missing or cyclic dependency: ${id}`);
     visiting.add(id);
-    const tests = [];
+    const dependencies = [];
     const guard = jobCondition(job.text, id);
     for (const dependency of [declarations[id].needs ?? []].flat()) {
-      const required = visit(dependency, optIn);
-      if (required && !acceptsSkip(guard, dependency)) tests.push(required);
+      const check = visit(dependency, optIn);
+      if (check) dependencies.push({ dependency, check, optional: acceptsSkip(guard, dependency) });
     }
     let test;
     const names = gatingFilters(job.text, id, filters, declarations, condition => {
       test = pathPredicate(condition, filters, declarations.changes?.outputs ?? {}, exclusions, declarations.changes?.steps, optIn);
     });
-    if (test) tests.push(match => test(match) ? null : { id, names });
     visiting.delete(id);
-    const blocker = tests.length ? match => tests.reduce((reason, check) => reason ?? check(match), null) : null;
+    const blocker = !dependencies.length && !test ? null : match => {
+      let skipped, reason;
+      for (const { dependency, check, optional } of dependencies) {
+        const blocked = check(match);
+        if (!blocked) continue;
+        if (!optional) return blocked;
+        (skipped ??= new Set()).add(dependency);
+        reason ??= blocked;
+      }
+      // The audit must also cover mixed diffs where every prerequisite succeeds.
+      if (skipped && exclusions && !test(match)) return { id, names };
+      return test && !test(match, skipped) ? reason ?? { id, names } : null;
+    };
     cache.set(key, blocker);
     return blocker;
   }

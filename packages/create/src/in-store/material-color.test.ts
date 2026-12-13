@@ -70,8 +70,9 @@ function appearance(store: IfcDataStore, materialId: number) {
   expect(defs).toHaveLength(1);
   const definition = attrs(defs[0].expressId);
   const links = (id: number, slot: number) => attrs(id)[slot] as number[];
-  const styles = links(defs[0].expressId, 2).flatMap(rep => links(rep, 3))
-    .flatMap(item => links(item, 1)).flatMap(style => {
+  const repIds = links(defs[0].expressId, 2);
+  const itemIds = repIds.flatMap(rep => links(rep, 3));
+  const styles = itemIds.flatMap(item => links(item, 1)).flatMap(style => {
       if (store.schemaVersion !== 'IFC2X3') return [style];
       expect(store.getEntity(style)?.type).toBe('IFCPRESENTATIONSTYLEASSIGNMENT');
       return links(style, 0);
@@ -80,7 +81,7 @@ function appearance(store: IfcDataStore, materialId: number) {
   expect(surfaces).toHaveLength(1);
   const shading = store.getEntity(links(surfaces[0], 2)[0])!;
   const rgb = attrs(Number(shading.attributes[0])).slice(1);
-  return { definition, styles, shading, rgb };
+  return { definition, styles, shading, rgb, reps: repIds.map(attrs), items: itemIds.map(attrs), surface: attrs(surfaces[0]) };
 }
 
 describe('setMaterialColorInStore', () => {
@@ -264,16 +265,10 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
 #53=IFCSTYLEDITEM($,(#27,#28),'#7');`);
     setMaterialColorInStore(editor, store, 50, '#00f');
     // Follow #50's definition in the reparsed export, so a retained source record cannot pass.
-    const reopened = (await open(save())).store;
-    const attrs = (id: number) => reopened.getEntity(id)!.attributes;
-    const [definition] = [...iterateEffectiveEntityIds(reopened, null, ['IfcMaterialDefinitionRepresentation'])]
-      .filter(({ expressId }) => attrs(expressId)[3] === 50);
-    const reps = (attrs(definition.expressId)[2] as number[]).map(attrs);
+    const { reps, items, surface } = appearance((await open(save())).store, 50);
     expect(reps.map(rep => rep[1])).toEqual(['Style', '#5']);
-    const items = reps.flatMap(rep => (rep[3] as number[]).map(attrs));
     expect(items.map(item => item[2])).toEqual([null, '#7']);
-    const surface = items[0][1] as number[];
-    expect(attrs(surface[0])[0]).toBe('#9');
+    expect(surface[0]).toBe('#9');
   });
 
   // #13360 review threads PRRT_kwDOQ3UF-87Dco9b / PRRT_kwDOQ3UF-87DcypK: a kept

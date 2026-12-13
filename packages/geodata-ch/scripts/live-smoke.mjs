@@ -118,16 +118,29 @@ await step('building register points in a polygon', async () => {
   return `${r.features.length} GWR entries in ${r.requests} queries`;
 });
 
+/** From a `<Layer` start to its first child `<Layer` or its `</Layer>`: what the layer itself states. */
+function layerHead(xml, start) {
+  const child = xml.indexOf('<Layer', start + 1);
+  const end = xml.indexOf('</Layer>', start);
+  return end < 0 ? null : xml.slice(start, child >= 0 && child < end ? child : end);
+}
+
 /**
- * The capabilities block of one layer: the WMTS `<Layer>` around its identifier, or the WMS layer from its `<Name>`.
- * Leaf layers only: the geo.admin.ch WMS lists `<CRS>` on each leaf (2026-12-13), so inherited CRS is not followed;
- * if that changes, this step fails rather than passing.
+ * The capabilities text of one layer, or why there is none: the layer's own head and, for WMS, the root
+ * layer's head, since WMS 1.3.0 layers inherit `<CRS>` from their parents (geo.admin.ch groups such as
+ * ch.swisstopo.swissimage list none of their own; 2026-12-13). Ancestors between the root and the layer
+ * are not read, so a CRS stated only there makes this step fail rather than pass.
  */
 function capabilitiesBlock(xml, service, id) {
   const i = xml.indexOf(service.type === 'WMTS' ? `<ows:Identifier>${id}</ows:Identifier>` : `<Name>${id}</Name>`);
-  const end = i < 0 ? -1 : xml.indexOf('</Layer>', i);
-  if (end < 0) return null;
-  return xml.slice(service.type === 'WMTS' ? xml.lastIndexOf('<Layer>', i) : i, end);
+  if (i < 0) return { error: 'not in capabilities' };
+  const start = xml.lastIndexOf('<Layer', i);
+  if (start < 0 || xml.lastIndexOf('</Layer>', i) > start) return { error: 'no <Layer> opens before its identifier' };
+  const head = layerHead(xml, start);
+  if (head === null) return { error: 'no </Layer> after its identifier; the document looks truncated' };
+  if (service.type === 'WMTS') return { block: head };
+  const root = layerHead(xml, xml.indexOf('<Layer'));
+  return { block: root === null || root === head ? head : root + head };
 }
 
 await step('map layer descriptors match the live capabilities', async () => {
@@ -145,8 +158,8 @@ await step('map layer descriptors match the live capabilities', async () => {
   const problems = [];
   for (const l of layers) {
     for (const s of l.services) {
-      const block = capabilitiesBlock(docs.get(s.capabilitiesUrl), s, l.id);
-      if (!block) problems.push(`${s.type} ${l.id}: not in capabilities`);
+      const { block, error } = capabilitiesBlock(docs.get(s.capabilitiesUrl), s, l.id);
+      if (error) problems.push(`${s.type} ${l.id}: ${error}`);
       else if (s.type === 'WMTS') {
         if (!block.includes(`<TileMatrixSet>${s.tileMatrixSet}</TileMatrixSet>`)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
         if (!block.includes(`<Format>${s.format}</Format>`)) problems.push(`${l.id}: no WMTS format ${s.format}`);

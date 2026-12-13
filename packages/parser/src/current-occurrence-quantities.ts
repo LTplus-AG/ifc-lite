@@ -141,11 +141,12 @@ export function readOccurrenceQuantities(
         const record = readSet(id);
         if (!record || (native && record.type.toUpperCase() !== 'IFCELEMENTQUANTITY')) continue;
         const name = record.attributes[2];
-        if (typeof name === 'string' && deleted?.has(name)) continue;
+        // A recreated set can still need its native units. Only suppress the old groups.
+        const visit = typeof name === 'string' && deleted?.has(name) ? undefined : onComplex;
         const attributes = [...record.attributes];
         if (native) attributes[5] = native.memberRefs(attributes[5], refuseSet);
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, native?.readEntity, native?.resolveUnit,
-            onComplex && ((_source, publish) => publish(onComplex)), native?.childRefs);
+            visit && ((_source, publish) => publish(visit)), native?.childRefs);
         if (set) result.push(set);
     }
     return result;

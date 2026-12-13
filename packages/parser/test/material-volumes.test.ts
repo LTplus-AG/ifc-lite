@@ -606,6 +606,19 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         }
     });
 
+    it('V3 preserves native units after journal recreation without a deletion query', async () => {
+        const store = await parse(occurrenceModel.replace("IFCELEMENTQUANTITY('qt'", 'IFCELEMENTQUANTITY($'));
+        const view = viewWithQuantities(store);
+        view.deleteQuantitySet(10, 'Qto_WallBaseQuantities');
+        view.createQuantitySet(10, 'Qto_WallBaseQuantities', [
+            { name: 'NetVolume', value: 12, quantityType: QuantityType.Volume, unit: 'm³' },
+        ]);
+        Object.defineProperty(view, 'isQuantitySetDeleted', { value: undefined });
+        const result = extractMaterialVolumes(store, 10, view);
+        expect(result).toMatchObject({ elementVolume: 12, complete: true });
+        expect(result.associations[0].shares.map(s => s.volume)).toEqual([6, 6]);
+    });
+
     it('CR1 ignores oversized children of a deleted occurrence set', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Deleted',$,$,(#71,#72));

@@ -763,3 +763,83 @@ fn inverse_expansion_restores_authored_wall_color_and_glass_alpha() {
     assert_ne!(forward[0], authored[0]);
     assert_ne!(forward[1] >> 24, authored[1] >> 24);
 }
+
+// #13165: look up material selects for the occurrence and its type. Only
+// install their relationship records after expansion so RelatedObjects
+// cannot pull another window into the tile.
+fn scanned_window_color(records: &str, window: u32) -> u32 {
+    use crate::api::unbounded_scan::{
+        wire::{COL_MAT_KEYS, COL_STYLE_KEYS, COL_STYLE_VALS, COL_TYPE_KEYS},
+        UnboundedStreamScanner,
+    };
+
+    let file = STYLED_AND_INSTANCED_IFC.replace("#26,0.6", "#26,0.75")
+        .replace("#32=IFCRELASSOCIATESMATERIAL('2123456789abcdefghijkl',$,$,$,(#24),#25);", records);
+    let mut scanner = UnboundedStreamScanner::new(false);
+    let out = scanner.process_chunk_internal(file.as_bytes(), 0, true);
+    assert!(!out.truncated_eof);
+    assert_eq!(out.truncated_record_count, 0);
+    let lookup = |column: usize, owner: u32| {
+        out.col(column).iter().zip(out.col(column + 1))
+            .filter_map(|(&key, &value)| (key == owner).then_some(value)).collect::<Vec<_>>()
+    };
+    let mut owners = vec![window];
+    owners.extend(lookup(COL_TYPE_KEYS, window));
+    let mut frontier = owners.clone();
+    let mut relations = Vec::new();
+    for &owner in &owners {
+        frontier.extend(lookup(COL_MAT_KEYS, owner));
+        relations.extend(lookup(COL_STYLE_KEYS, owner));
+    }
+    let (targets, referrers): (Vec<_>, Vec<_>) = out.col(COL_STYLE_KEYS).iter()
+        .zip(out.col(COL_STYLE_VALS))
+        .filter_map(|(&id, &record)| (!owners.contains(&id)).then_some((id, record)))
+        .unzip();
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 0);
+    api.sparse_set_inverse_edges(&targets, &referrers);
+    let sibling = if window == 24 { 53 } else { 24 };
+    for _ in 0..32 {
+        assert!(!frontier.contains(&sibling), "unexpected sibling in {frontier:?}");
+        let count = api.sparse_install_filtered_raw(file.as_bytes(), &frontier, 0).unwrap();
+        assert_eq!(count as usize, frontier.len());
+        frontier = api.sparse_expand(&frontier, u32::MAX);
+        if frontier.is_empty() {
+            let installed = api.sparse_install_filtered_raw(file.as_bytes(), &relations, 0).unwrap();
+            assert_eq!(installed as usize, relations.len());
+            return mesh_colors(&api, &[window])[0];
+        }
+    }
+    panic!("material fixture exceeded the dependency walk bound");
+}
+
+#[test]
+fn scanner_edges_recover_multi_hop_material_appearance() {
+    for selection in [
+        "#33=IFCMATERIALLIST((#25));",
+        "#33=IFCMATERIALLAYERSETUSAGE(#34,.AXIS2.,.POSITIVE.,0.,$);\
+         #34=IFCMATERIALLAYERSET((#35),$,$);#35=IFCMATERIALLAYER(#25,0.1,$,$,$,$,$);",
+        "#33=IFCMATERIALCONSTITUENTSET($,$,(#34));#34=IFCMATERIALCONSTITUENT($,$,#25,$,$);",
+    ] {
+        let records = format!("#32=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#24),#33);{selection}");
+        assert_eq!(scanned_window_color(&records, 24), u32::from_le_bytes([51, 128, 230, 64]), "{selection}");
+    }
+}
+
+#[test]
+fn scanner_edges_preserve_type_inheritance_and_occurrence_precedence() {
+    let inherited = "#32=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#33),#25);\
+                     #33=IFCWINDOWTYPE('t',$,'Type',$,$,$,$,$,$,$,$);\
+                     #34=IFCRELDEFINESBYTYPE('r',$,$,$,(#24,#53),#33);\
+                     #53=IFCWINDOW('s',$,'Sibling',$,$,#8,#23,$);";
+    let blue = u32::from_le_bytes([51, 128, 230, 64]);
+    assert_eq!(scanned_window_color(inherited, 24), blue);
+    let direct = "#35=IFCRELASSOCIATESMATERIAL('b',$,$,$,(#24),#36);#36=IFCMATERIAL('Tinted');\
+                  #37=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#38),#36);\
+                  #38=IFCSTYLEDREPRESENTATION($,'Style','Material',(#39));\
+                  #39=IFCSTYLEDITEM($,(#44),$);";
+    for combined in [format!("{inherited}{direct}"), format!("{direct}{inherited}")] {
+        assert_eq!(scanned_window_color(&combined, 24), u32::from_le_bytes([26, 204, 51, 255]));
+        assert_eq!(scanned_window_color(&combined, 53), blue);
+    }
+}

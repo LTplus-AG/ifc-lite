@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop VALID_ACTIONS membership check in handleApiRoute so unknown /api/command actions bypass 400 rejection and fail server-routes.test.ts (#13375).",
+  "key": "packages/viewer/src/server-api.ts",
+  "mutation": "tests/evidence/viewer-server-api/allow-unknown-action.oracle.patch",
+  "test": "packages/viewer/test/server-routes.test.ts"
+}

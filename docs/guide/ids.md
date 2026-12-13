@@ -20,13 +20,25 @@ Drafts live in this browser's user-content library and are included when you exp
 a library backup. Import that backup to recover drafts in another browser or
 profile. Clearing site data can remove local drafts.
 
-## Opening IDS-Light files
+## Opening IDS-Light and requirement sheets
 
-IDS Studio also opens **IDS-Light** (`.yaml`, `.yml`, `.json`), a compact
-format that is not IDS: one `rule` per specification. The rule's `entity`,
-`partOf`, `classifications` and `materials` are the applicability;
-`attributes`, `properties`, `quantities` and the `required*` lists are the
-requirements. Properties are written `PropertySet.Name`.
+IDS Studio also opens two formats that are not IDS:
+
+- **IDS-Light** (`.yaml`, `.yml`, `.json`): one `rule` per specification. The
+  rule's `entity`, `partOf`, `classifications` and `materials` are the
+  applicability; `attributes`, `properties`, `quantities` and the
+  `required*` lists are the requirements. Properties are written
+  `PropertySet.Name`.
+- **Requirement sheets** (`.xlsx` first worksheet, `.csv`): one row per
+  requirement, columns recognised by header (`Entity`, `PropertySet`,
+  `Property`, `DataType`, `Value`, `Cardinality`, and optionally
+  `Specification`, `Facet`, `System`, `URI`, `Instructions`, `IFC Version`).
+  Rows group into specifications by the specification column, or by entity.
+  Rows that name the same requirement merge, and their values decide its
+  constraint: one value, a numeric range, an enumeration of up to ten values,
+  or, past ten distinct values, a shared pattern such as `EI30`, `EI120`.
+  A cell may list several values, separated by semicolons or line breaks.
+  A title or legend above the header row is skipped.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.
 Anything the import changed, left out or flagged is listed as notes: what

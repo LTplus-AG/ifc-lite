@@ -84,7 +84,7 @@ export interface IdsLight {
   };
 }
 
-/** IDS-Light datatypes as IFC types. */
+/** IDS-Light datatypes as IFC types; sheets read the same words. */
 export const IFC_TYPE: Record<IdsLightDatatype, string> = {
   string: 'IFCLABEL',
   boolean: 'IFCBOOLEAN',

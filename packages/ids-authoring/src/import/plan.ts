@@ -140,6 +140,7 @@ export interface ImportSpec {
   ref: string;
   name: string;
   ifcVersions: IFCVersion[];
+  description?: string;
   applicability: ImportFacet[];
   requirements: ImportFacet[];
   /** Requirements the source asked for, counting any the planner already dropped; default `requirements.length`. */
@@ -198,6 +199,7 @@ function specOps(s: ImportSpec, newId: () => Uuid, provenance: ImportProvenance)
       specId,
       name: s.name,
       ifcVersions: s.ifcVersions,
+      ...(s.description ? { description: s.description } : {}),
     },
   }];
   for (const f of s.applicability) ops.push(facetOp(specId, 'applicability', f, newId));

@@ -19,7 +19,8 @@ schema tables of `@ifc-lite/data`.
 - **History**: transactions and undo/redo, plus a `PersistenceAdapter`
   interface.
 - **Sidecar**: `studio.json` and `.idsz` bundles.
-- **Import** of IDS-Light YAML/JSON (`importIdsLight`), committed through
+- **Import** of IDS-Light YAML/JSON (`importIdsLight`) and requirement sheets
+  (`importSheet`, from a header row plus string cells), committed through
   the ops as one history entry.
 - **Re-identification** of externally edited IDS files.
 - **Plain-language rendering** of facets in English, German, French, Italian

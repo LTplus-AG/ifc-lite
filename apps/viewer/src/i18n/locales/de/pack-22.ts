@@ -165,7 +165,7 @@ export const pack22De = {
   'idsStudio.empty.loaded': 'In der Datenvalidierung ist „{title}“ geladen.',
   'idsStudio.empty.editLoaded': 'Im Studio bearbeiten',
   'idsStudio.empty.openFile': 'IDS-Datei öffnen …',
-  'idsStudio.empty.openFileHint': 'Eine IDS-1.0-Datei (.ids, .xml), ein Studio-Paket (.idsz) oder eine IDS-Light-Datei (.yaml, .yml, .json).',
+  'idsStudio.empty.openFileHint': 'Eine IDS-1.0-Datei (.ids, .xml), ein Studio-Paket (.idsz), eine IDS-Light-Datei (.yaml, .yml, .json) oder eine Anforderungstabelle (.xlsx, .csv).',
   'idsStudio.empty.importNotes': 'Importiert mit Hinweisen ({count}). Erster: {first}',
   'idsStudio.empty.copyNotes': 'Hinweise kopieren',
   'idsStudio.empty.notesSaved': 'Die Zwischenablage ist nicht verfügbar; die Hinweise wurden als {file} gespeichert',

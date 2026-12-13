@@ -1,0 +1,13 @@
+diff --git b/packages/ids-authoring/src/import/value-infer.ts a/packages/ids-authoring/src/import/value-infer.ts
+index d7376c2ca3..b83cef5817 100644
+--- b/packages/ids-authoring/src/import/value-infer.ts
++++ a/packages/ids-authoring/src/import/value-infer.ts
+@@ -48,7 +48,7 @@ export function inferValue(values: readonly string[], numeric?: boolean): Inferr
+   }
+   if (numeric !== false && unique.every(numeric ? (v) => NUMBER.test(v) : isPlainNumber)) {
+     const nums = unique.map(Number);
+-    return { value: { kind: 'oneOf', values: unique } };
++    return { value: { kind: 'range', min: Math.min(...nums), max: Math.max(...nums) } };
+   }
+   if (unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique } };
+   const shapes = distinct(unique.map(shape));

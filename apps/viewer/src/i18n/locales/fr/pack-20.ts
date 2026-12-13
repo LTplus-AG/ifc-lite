@@ -169,7 +169,7 @@ export const pack20Fr = {
   'idsStudio.empty.loaded': 'La validation des données a chargé « {title} ».',
   'idsStudio.empty.editLoaded': 'Le modifier dans Studio',
   'idsStudio.empty.openFile': 'Ouvrir un fichier IDS…',
-  'idsStudio.empty.openFileHint': 'Un fichier IDS 1.0 (.ids, .xml), un paquet Studio (.idsz) ou un fichier IDS-Light (.yaml, .yml, .json).',
+  'idsStudio.empty.openFileHint': 'Un fichier IDS 1.0 (.ids, .xml), un paquet Studio (.idsz), un fichier IDS-Light (.yaml, .yml, .json) ou un tableau d’exigences (.xlsx, .csv).',
   'idsStudio.empty.importNotes': 'Importé avec des remarques ({count}). Première : {first}',
   'idsStudio.empty.copyNotes': 'Copier les remarques',
   'idsStudio.empty.notesSaved': 'Le presse-papiers n’est pas disponible ; les remarques ont été enregistrées dans {file}',

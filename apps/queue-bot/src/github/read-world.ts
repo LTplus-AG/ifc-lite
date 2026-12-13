@@ -158,13 +158,13 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const switches = await readSwitches(client, api, policy);
   await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
 
-  await completeReviewThreads(client, repo, eligiblePrs, prs);
   const compare = workflowComparisonBudget(client, api);
   for (const pr of prs) {
     const key = String(pr.number);
     const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
     if (approval) heads[key].workflowApproval = approval;
   }
+  await completeReviewThreads(client, repo, eligiblePrs, prs, policy);
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
 }

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { RateLimitError } from '../../src/github/errors.js';
 import { emptyMemory } from '../../src/core/world.js';
 import { readiness } from '../../src/core/readiness.js';
 import { readWorld } from '../../src/github/read-world.js';
@@ -20,21 +21,26 @@ function page(start: number, count: number, totalCount = 117, open = 0): RawPr['
 
 const pr = rawPr(13169, { reviewThreads: page(0, 100) });
 
-function response(reviewThreads: RawPr['reviewThreads'], headRefOid = pr.headRefOid): FakeResponse {
-  return { status: 200, body: { data: { repository: { pullRequest: { headRefOid, reviewThreads } } } } };
+function response(reviewThreads: RawPr['reviewThreads'], headRefOid = pr.headRefOid, prefix = Array.from(
+  { length: Math.floor(Number(reviewThreads.nodes[0]?.id) / 100) },
+  (_, i) => page(i * 100, 100, reviewThreads.totalCount),
+)): FakeResponse {
+  const aliases = Object.fromEntries(prefix.map((v, i) => [`prior${i}`, v]));
+  return { status: 200, body: { data: { repository: { pullRequest: { headRefOid, reviewThreads, ...aliases } } } } };
 }
 
-async function read(first: RawPr, pages: FakeResponse[], budget = 200, older?: RawPr) {
+async function read(first: RawPr, pages: FakeResponse[], budget = 200, older: RawPr[] = []) {
   const { gh, client } = harness();
   client.beginTick(budget);
-  const pullRequests = { nodes: [first, rawPr(2), ...(older ? [older] : [])], pageInfo: { hasNextPage: false } };
+  const pullRequests = { nodes: [first, rawPr(2), ...older], pageInfo: { hasNextPage: false } };
   gh.on('POST', '/graphql', { status: 200, body: { data: { repository: { pullRequests } } } }, ...pages);
   scriptRepo(gh);
   const { world } = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: Date.now(), cursor: { since: 0, seen: [] } });
-  if (older) expect(world.prs.find((p) => p.number === older.number)?.unresolvedThreads).toBe(1);
+  for (const other of older) expect(readiness(world.prs.find((p) => p.number === other.number)!, world.policy).ready).toBe(false);
   const target = world.prs.find((p) => p.number === first.number)!;
   expect(readiness(world.prs[0], world.policy).ready).toBe(true);
   return {
+    verdict: readiness(target, world.policy),
     ready: readiness(target, world.policy).ready,
     open: target.unresolvedThreads,
     requests: gh.calls('POST', '/graphql').slice(1).map((req) => (req.body as { variables: object }).variables),
@@ -46,6 +52,27 @@ describe('review thread pagination (#13169)', () => {
     const result = await read(pr, [response(page(100, 17))]);
     expect(result.ready).toBe(true);
     expect(result.requests).toEqual([{ owner: REPO.owner, name: REPO.repo, number: 13169, after: '100' }]);
+  });
+
+  it('rechecks earlier pages for threads reopened before the final page resolved (#13354)', async () => {
+    const last = page(100, 17);
+    const moved = { ...pr.reviewThreads, pageInfo: { hasNextPage: true, endCursor: 'shifted' } };
+    expect(await read(pr, [response(last, pr.headRefOid, [moved])])).toMatchObject({ verdict: { pending: true } });
+    const reopened = response(last, pr.headRefOid, [page(0, 100, 117, 1)]);
+    expect(await read(pr, [reopened])).toMatchObject({ ready: false, open: 1, verdict: { pending: false } });
+    expect(await read(pr, [response(last, pr.headRefOid, [])])).toMatchObject({ verdict: { pending: true } });
+    const first = { ...pr, reviewThreads: page(0, 100, 203) };
+    const changed = response(page(200, 3, 203), pr.headRefOid, [page(0, 100, 203), page(100, 100, 203, 1)]);
+    expect(await read(first, [response(page(100, 100, 203)), changed])).toMatchObject({ ready: false, open: 1 });
+  });
+
+  it('keeps review budget for ready PRs behind ten blocked PRs (#13354)', async () => {
+    const blocked = Array.from({ length: 10 }, (_, i) => rawPr(i + 3, {
+      reviewThreads: page(0, 100), reviewDecision: 'CHANGES_REQUESTED',
+    }));
+    expect(await read(pr, [response(page(100, 17))], 200, blocked)).toMatchObject({
+      ready: true, requests: [{ number: 13169 }],
+    });
   });
 
   it('advances multiple cursors and preserves actual open threads', async () => {
@@ -68,13 +95,25 @@ describe('review thread pagination (#13169)', () => {
     expect(await read({ ...pr, reviewThreads: first }, [])).toMatchObject({ ready: false, requests: [] });
   });
 
+  it('stops the tick on secondary rate limits before requesting another PR (#13354)', async () => {
+    const { gh, client } = harness();
+    const next = rawPr(13170, { reviewThreads: page(0, 100) });
+    const pullRequests = { nodes: [pr, next], pageInfo: { hasNextPage: false } };
+    gh.on('POST', '/graphql', { status: 200, body: { data: { repository: { pullRequests } } } },
+      { status: 403, headers: { 'retry-after': '60' }, body: { message: 'secondary rate limit' } });
+    scriptRepo(gh);
+    await expect(readWorld({ client, repo: REPO, memory: emptyMemory(), now: Date.now(), cursor: { since: 0, seen: [] } }))
+      .rejects.toBeInstanceOf(RateLimitError);
+    expect(gh.calls('POST', '/graphql')).toHaveLength(2);
+  });
+
   it('leaves the action reserve intact', async () => {
     expect(await read(pr, [response(page(100, 17))], 14)).toMatchObject({ ready: false, requests: [] });
   });
 
   it('skips an older PR too large to finish so #13169 can still clear in the same tick', async () => {
     const older = rawPr(100, { reviewThreads: page(0, 100, 2000) });
-    const result = await read(pr, [response(page(100, 17))], 200, older);
+    const result = await read(pr, [response(page(100, 17))], 200, [older]);
     expect(result).toMatchObject({ ready: true, requests: [{ number: 13169, after: '100' }] });
   });
 
@@ -99,6 +138,6 @@ describe('review thread pagination (#13169)', () => {
       { status: 200, body: { data, errors: [{ message: 'partial' }] } },
       { status: 200, body: { data: { repository: { pullRequest: null } } } },
       { status: 503, body: 'unavailable' },
-    ]) expect(await read(pr, [result])).toMatchObject({ ready: false, requests: [{ after: '100' }] });
+    ]) expect(await read(pr, [result])).toMatchObject({ verdict: { pending: true }, ready: false, requests: [{ after: '100' }] });
   });
 });

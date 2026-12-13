@@ -48,6 +48,8 @@ export interface PrState {
   /** The GitHub layer could not read every check context on the head: an unread one may be red. Optional for fixtures. */
   checksIncomplete?: boolean;
   unresolvedThreads: number;
+  /** Unread review pages hold a batch without asserting an open thread. */
+  reviewThreadsIncomplete?: boolean;
   /** True when GitHub's `reviewDecision` is `CHANGES_REQUESTED` (branch protection refuses merge with 405). */
   changesRequested?: boolean;
   reviewPostedAtHead: boolean;

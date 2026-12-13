@@ -260,12 +260,11 @@ export function foldChecks(pr: RawPr): Record<string, CheckState> {
   return foldContexts(commit.statusCheckRollup?.contexts.nodes ?? []);
 }
 
-export function unresolvedThreads(pr: RawPr): number {
-  const { nodes, pageInfo, totalCount } = pr.reviewThreads;
-  const open = nodes.filter((t) => t?.isResolved !== true).length;
-  if (open) return open;
-  return pageInfo.hasNextPage === false && nodes.length === totalCount &&
-    nodes.every((t) => t.id) && new Set(nodes.map((t) => t.id)).size === totalCount ? 0 : 1;
+export function reviewState({ nodes, pageInfo, totalCount }: RawPr['reviewThreads']) {
+  const unresolvedThreads = nodes.filter((t) => t?.isResolved === false).length;
+  const complete = pageInfo.hasNextPage === false && nodes.length === totalCount &&
+    nodes.every((t) => t?.id && typeof t.isResolved === 'boolean') && new Set(nodes.map((t) => t.id)).size === totalCount;
+  return { unresolvedThreads, reviewThreadsIncomplete: !complete };
 }
 
 /** Only the latest event for a currently applied queue label can authorize it. */
@@ -302,7 +301,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     mergeable: foldMergeable(pr.mergeable, pr.mergeStateStatus),
     checks,
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
-    unresolvedThreads: unresolvedThreads(pr),
+    ...reviewState(pr.reviewThreads),
     ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
     changesFiles: pr.files.nodes.map((f) => f.path),

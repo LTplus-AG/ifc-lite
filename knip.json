@@ -23,6 +23,9 @@
         "scripts/dev-chat-api.ts"
       ]
     },
+    "packages/ids": {
+      "ignoreDependencies": ["@xmldom/xmldom"]
+    },
     "packages/server-bin": {
       "entry": ["src/postinstall.ts"]
     },

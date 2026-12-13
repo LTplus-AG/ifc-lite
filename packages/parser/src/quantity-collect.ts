@@ -37,8 +37,8 @@ export const MAX_QUANTITY_REFERENCES = 4_096;
 export interface QuantityReadContext {
     childRefs: (refs: unknown[]) => unknown[];
     sourceGroups?: Map<number, QuantityEntityRecord | null>;
-    onMissingMember?: (id?: number) => void;
-    onIncompleteSet?: (source: ComplexSource) => void;
+    onMissingMember?: (id?: number, reason?: string) => void;
+    onIncompleteSet?: (source: ComplexSource, reason?: string) => void;
 }
 
 export function sourceQuantityRead(onMissingMember?: (id?: number) => void): QuantityReadContext {
@@ -336,7 +336,7 @@ export function readQuantitySetRecord(
     const source = { setId: qsetEntity.expressId, name: qsetName, globalId: qsetGlobalId };
     // Related sets report missing members only after the merge chooses that set.
     const report = context?.onIncompleteSet;
-    const members = context && report ? { ...context, onMissingMember: () => report(source) } : context;
+    const members = context && report ? { ...context, onMissingMember: (_id?: number, reason?: string) => report(source, reason) } : context;
     const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex, context: members });
 
     if (quantities.length === 0) return null;

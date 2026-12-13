@@ -236,26 +236,30 @@ export function appendRelatedQuantitySets<T extends { name: string; globalId?: s
     ownIds: ReadonlySet<number>,
     ownKeys: ReadonlySet<string>,
     candidateIds: readonly number[],
-    read: (ids: number[], visit?: GroupReader, incomplete?: (source: ComplexSource) => void) => T[],
+    read: (ids: number[], visit?: GroupReader, incomplete?: (source: ComplexSource, reason?: string) => void) => T[],
     visit?: ComplexVisitor,
     ownedGroups?: ReadonlySet<string>,
-    onMissingMember?: () => void,
+    onMissingMember?: (reason?: string) => void,
 ): void {
     if (!visit) return appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, read);
-    const pending: { flat?: T; groups: Parameters<GroupReader>[]; incomplete?: ComplexSource }[] = [];
-    const empty: ComplexSource[] = [];
+    const pending: { flat?: T; groups: Parameters<GroupReader>[]; incomplete?: ComplexSource; reason?: string }[] = [];
+    const empty: { source: ComplexSource; reason?: string }[] = [];
     appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, ids => ids.flatMap(id => {
         const groups: Parameters<GroupReader>[] = [];
         let incomplete: ComplexSource | undefined;
-        const sets = read([id], (...group) => groups.push(group), source => { incomplete = source; });
-        if (groups.length || (sets.length && incomplete)) pending.push({ flat: sets[0], groups, incomplete });
-        else if (incomplete) empty.push(incomplete);
+        let incompleteReason: string | undefined;
+        const sets = read([id], (...group) => groups.push(group), (source, reason) => {
+            incomplete ??= source;
+            incompleteReason ??= reason;
+        });
+        if (groups.length || (sets.length && incomplete)) pending.push({ flat: sets[0], groups, incomplete, reason: incompleteReason });
+        else if (incomplete) empty.push({ source: incomplete, reason: incompleteReason });
         return sets;
     }));
     if (!pending.length && !empty.length) return;
     const accepted = new Set(into);
     const claimed = new Set([...into.map(setIdentityKey), ...ownedGroups ?? []]);
-    for (const { flat, groups, incomplete } of pending) {
+    for (const { flat, groups, incomplete, reason } of pending) {
         if (flat && !accepted.has(flat)) continue;
         const source = incomplete ?? groups[0][0];
         if (!flat && (source.name || source.globalId)) {
@@ -263,9 +267,10 @@ export function appendRelatedQuantitySets<T extends { name: string; globalId?: s
             if (claimed.has(key)) continue;
             claimed.add(key);
         }
-        if (incomplete) onMissingMember?.();
+        if (incomplete) onMissingMember?.(reason);
         for (const [, publish] of groups) publish(visit);
     }
     // A broken set with no surviving members cannot claim a duplicate's identity.
-    if (empty.some(set => (!set.name && !set.globalId) || !claimed.has(setIdentityKey(set)))) onMissingMember?.();
+    const survivingEmpty = empty.find(({ source: set }) => (!set.name && !set.globalId) || !claimed.has(setIdentityKey(set)));
+    if (survivingEmpty) onMissingMember?.(survivingEmpty.reason);
 }

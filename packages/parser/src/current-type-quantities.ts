@@ -21,6 +21,8 @@ import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-proj
 
 const MAX_TYPE_DEFINITIONS = 256;
 const MAX_UNIT_READS = 512;
+const TOP_LEVEL_MEMBER_REFUSAL = 'Native type quantity references are unreadable';
+const COMPLEX_CHILD_REFUSAL = 'Native complex quantity children are unreadable';
 
 export interface CurrentTypeQuantityResult {
     status: 'available' | 'unavailable';
@@ -173,7 +175,7 @@ export function nativeChildRefs(store: IfcDataStore, view: MetadataReadView, ref
 /** admitComplex skips complex members instead of refusing them; the public flat read keeps the #7353 refusal. */
 function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView, current: CurrentInventory,
     onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined, onIncomplete?: (reason: string) => void): CurrentTypeQuantityResult {
-    const onMissingMember = onIncomplete ? () => onIncomplete('Native complex quantity children are unreadable') : undefined;
+    const onMissingMember = onIncomplete ? (reason?: string) => onIncomplete(reason ?? COMPLEX_CHILD_REFUSAL) : undefined;
     const type = effectiveMetadataRecord(store, typeId, view);
     if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return unavailable('Native assigned type is unavailable or unsupported');
     const extractor = new EntityExtractor(store.source);
@@ -228,7 +230,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const deletedSets = deletedQuantitySets(journal, typeId, rows);
     const keys = new Set<string>();
     const emptyRelated = new Map<string, { name: string; globalId: string; quantities: [] }>();
-    const readSets = (ids: number[], visit?: GroupReader, onIncompleteSet?: (source: ComplexSource) => void) => ids.flatMap(id => {
+    const readSets = (ids: number[], visit?: GroupReader, onIncompleteSet?: (source: ComplexSource, reason?: string) => void) => ids.flatMap(id => {
         if (view.isDeleted(id)) return [];
         const record = readEntity(id);
         if (!record) throw new CurrentQuantityRefusal('Native type quantity definition is unreadable');
@@ -265,10 +267,10 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         const deleted = typeof record.attributes[2] === 'string' && deletedSets.has(record.attributes[2]);
         if (hadInvalid && !deleted) {
             const source = { setId: id, name: typeof attributes[2] === 'string' ? attributes[2] : '', globalId: typeof attributes[0] === 'string' ? attributes[0] : undefined };
-            if (onIncompleteSet) onIncompleteSet(source); else onMissingMember?.();
+            if (onIncompleteSet) onIncompleteSet(source, TOP_LEVEL_MEMBER_REFUSAL); else onIncomplete?.(TOP_LEVEL_MEMBER_REFUSAL);
         }
-        const onMissing = onMissingMember && ((missingId?: number) => {
-            if (missingId === undefined || !view.isDeleted(missingId)) onMissingMember();
+        const onMissing = onMissingMember && ((missingId?: number, reason?: string) => {
+            if (missingId === undefined || !view.isDeleted(missingId)) onMissingMember(reason);
         });
         const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit,
             deleted ? undefined : visit, { childRefs, onMissingMember: onMissing, onIncompleteSet });

@@ -1536,6 +1536,52 @@ ${quantities('#70')}`);
         expect(complexResult.value?.quantities.map(q => q.name)).toEqual(['Qto_WallBaseQuantities']);
     });
 
+    // #13363 review round 5 finding 5: top-level null members in IfcElementQuantity.Quantities keep a top-level reason.
+    it('#13363 review round 5 finding 5 reports a top-level reason for null members in visiting type reads', async () => {
+        const ownedTopNull = await parse(model.replace('(#33,#60,#61)', '(#33,$)'));
+        const ownedResult = readCurrentTypeQuantitiesVisiting(ownedTopNull, 10, new MutablePropertyView(null, 'm'), () => {});
+        expect(ownedResult).toMatchObject({
+            status: 'unavailable',
+            reason: 'Native type quantity references are unreadable',
+            value: {
+                typeId: 31,
+                quantities: [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'NetVolume', value: 8 }] }],
+            },
+        });
+
+        const relatedTopNull = await parse(`${model.replace('(#32)', '$')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),#32);`.replace('(#33,#60,#61)', '(#33,$)'));
+        const relatedResult = readCurrentTypeQuantitiesVisiting(relatedTopNull, 10, new MutablePropertyView(null, 'm'), () => {});
+        expect(relatedResult).toMatchObject({
+            status: 'unavailable',
+            reason: 'Native type quantity references are unreadable',
+            value: {
+                typeId: 31,
+                quantities: [{ name: 'Qto_WallBaseQuantities', quantities: [{ name: 'NetVolume', value: 8 }] }],
+            },
+        });
+
+        const relatedEmptyNull = await parse(`${model.replace('(#33,#60,#61)', '(#33)')}
+#70=IFCELEMENTQUANTITY('other',$,'Other',$,$,($));
+#71=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),#70);`);
+        const emptyResult = readCurrentTypeQuantitiesVisiting(relatedEmptyNull, 10, new MutablePropertyView(null, 'm'), () => {});
+        expect(emptyResult).toMatchObject({
+            status: 'unavailable',
+            reason: 'Native type quantity references are unreadable',
+            value: { typeId: 31 },
+        });
+        expect(emptyResult.value?.quantities.map(q => q.name)).toEqual(['Qto_WallBaseQuantities']);
+
+        const relatedComplexNull = await parse(`${model.replace('(#32)', '$')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),#32);`.replace('(#62)', '$'));
+        const complexResult = readCurrentTypeQuantitiesVisiting(relatedComplexNull, 10, new MutablePropertyView(null, 'm'), () => {});
+        expect(complexResult).toMatchObject({
+            status: 'unavailable',
+            reason: 'Native complex quantity children are unreadable',
+            value: { typeId: 31 },
+        });
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

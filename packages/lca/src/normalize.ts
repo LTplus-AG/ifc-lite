@@ -349,6 +349,7 @@ const isLetter = (ch: string) => ch >= 'a' && ch <= 'z';
  */
 function padded(name: string): string {
   const words = spaced(affirmed(name));
+  if (!CASE_JOIN.test(name)) return ` ${words} `;
   const kept = new Set(words.split(' '));
   const rejoined = caseJoins(name).filter((p) => p.every((t) => kept.has(t))).map((p) => p.join(''));
   return ` ${[words, ...rejoined].join(' | ')} `;

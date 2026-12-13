@@ -188,10 +188,12 @@ describe('sheet layout', () => {
   };
   const reqs = (out: ReturnType<typeof ok>) => out.state.doc.ids.specifications[0].requirements;
 
-  it('refuses a cell XML cannot carry, naming its row and column (#13369)', () => {
+  it('refuses a read cell XML cannot carry, naming its row and column (#13369)', () => {
     const out = importSheet({ headers: ['Entity', 'Property', 'Value'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'EI\u000160']], name: 'Walls' }, { format: 'csv' });
     expect(out.ok).toBe(false);
     if (!out.ok) expect(out.errors).toEqual([{ ref: 'Walls!row 2, Value', message: expect.stringContaining('XML cannot carry') }]);
+    // A column nothing reads never reaches the IDS.
+    expect(importSheet({ headers: ['Entity', 'Property', 'Checked by'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'see\u0001note']] }, { format: 'csv' }).ok).toBe(true);
   });
 
   it('gives a prohibited property no data type, noting one the sheet named (#13369)', () => {

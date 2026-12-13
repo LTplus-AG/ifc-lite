@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
+import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName, groupHintsFor, synonymTokensFor } from '../src/normalize.js';
 import { material, synthetic } from './helpers.js';
@@ -105,6 +105,30 @@ describe('lexicalMatch', () => {
 });
 
 describe('matchMaterials', () => {
+  it('feeds calculate through the default lexical matcher (Astra on #13361)', async () => {
+    const authored: MaterialQuantity[] = [
+      { elementId: 1, materialName: 'Beton', quantities: { m3: 1 } },
+      { elementId: 2, materialName: 'Brettschichtholz', quantities: { m3: 1 } },
+    ];
+    const { assignments } = await matchMaterials(authored, ds);
+    const result = calculate(authored, ds, assignments);
+    expect(result.rows.map((r) => r.code)).toEqual(['01.002', '07.003']);
+    // 2300 kg x 0.1 + 470 kg x 0.3 kg CO2-eq/kg.
+    expect(result.totals.gwp.total).toBeCloseTo(371);
+    expect(result.incompleteRows).toBe(0);
+  });
+
+  it('never matches a material on what it lacks (Astra on #13361)', async () => {
+    const assigned = async (materialName: string) =>
+      (await matchMaterials([{ elementId: 1, materialName, quantities: { kg: 100 } }], ds)).assignments.get(materialName)?.code;
+    // "Hochbaubeton (ohne Bewehrung)" names no reinforcement, so rebar goes to the steel entry.
+    expect(await assigned('Bewehrung B500B')).toBe('01.050');
+    expect(await assigned('Bewehrungsstahl')).toBe('01.050');
+    expect(await assigned('Beton ohne Bewehrung')).toBe('01.002');
+    expect(await assigned('Ohne Material')).toBeUndefined();
+    expect(await assigned('Material')).toBeUndefined();
+  });
+
   const shares: MaterialQuantity[] = [
     { elementId: 1, ifcType: 'IfcWall', materialName: 'Holz', quantities: { m3: 1 } },
     { elementId: 2, ifcType: 'IfcDoor', materialName: 'Holz', quantities: { m3: 1 } },

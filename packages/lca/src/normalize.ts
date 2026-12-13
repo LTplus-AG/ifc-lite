@@ -22,11 +22,23 @@ export function fold(text: string): string {
 
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 
-/** Folded word tokens of 3+ characters, numbers dropped. `EPS200` reads as `EPS 200`. */
+/** Words that name no material: matching on them would pair unrelated entries. */
+const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux', 'default', 'standard', 'generic', 'unknown', 'unbekannt']);
+
+/**
+ * Folded text with negated descriptors removed: `ohne Bewehrung`, `sans
+ * armature` and `without rebar` describe what a material lacks, so they must
+ * not count as a match for it. A negation runs to the next delimiter.
+ */
+export function affirmed(text: string): string {
+  return fold(text).replace(/\b(ohne|sans|without)\b[^,;()/]*/g, ' ');
+}
+
+/** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
 export function tokens(text: string): string[] {
-  return fold(text)
+  return affirmed(text)
     .split(/[^a-z]+/)
-    .filter((t) => t.length >= 3);
+    .filter((t) => t.length >= 3 && !GENERIC.has(t));
 }
 
 /** Distinct numbers in a name (`EPS200` and `EPS 200` both give `200`; `12.5` and `12,5` give `12.5`). */
@@ -68,6 +80,8 @@ const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   gevel: ['Fassade'],
   ihwg: ['Hochbaubeton'],
   hout: ['Holz'],
+  // German
+  bewehrung: ['Armierungsstahl'],
   // English
   concrete: ['Beton', 'Hochbaubeton'],
   'cast in situ': ['Ortbeton', 'Hochbaubeton'],

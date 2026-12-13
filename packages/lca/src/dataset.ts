@@ -23,41 +23,42 @@ export const GEOMETRIC_UNIT = { 'kg/m3': 'm3', 'kg/m2': 'm2', 'kg/m': 'm' } as c
 type MassUnit = keyof typeof GEOMETRIC_UNIT;
 
 export interface Label {
-  de: string;
-  fr: string;
+  readonly de: string;
+  readonly fr: string;
 }
 
 /** Mass per volume, area or length. A range needs an explicit choice before it converts. */
-export type MassPer = { unit: MassUnit } & ({ value: number } | { min: number; max: number });
+export type MassPer = { readonly unit: MassUnit } & ({ readonly value: number } | { readonly min: number; readonly max: number });
 
 /** Factors per declared unit. `disposal` is already part of `total`; never add it again. */
 export interface Factors {
-  total: number;
-  production: number;
-  disposal: number;
+  readonly total: number;
+  readonly production: number;
+  readonly disposal: number;
 }
 
 export interface LcaMaterial {
   /** Provider code, unique within an edition, e.g. `01.002` or `01.002.19`. */
-  code: string;
+  readonly code: string;
   /** Provider UUID. Not unique: some editions share one across rows. */
-  uuid: string;
-  group: Label;
-  name: Label;
-  unit: DeclaredUnit;
-  massPer?: MassPer;
-  impacts: Readonly<Record<IndicatorKey, Factors>>;
+  readonly uuid: string;
+  readonly group: Label;
+  readonly name: Label;
+  readonly unit: DeclaredUnit;
+  readonly massPer?: MassPer;
+  readonly impacts: Readonly<Record<IndicatorKey, Factors>>;
   /** kg C per declared unit, reported beside GWP, never subtracted from it. */
-  biogenicCarbon: number;
+  readonly biogenicCarbon: number;
 }
 
+/** Deeply readonly, and frozen by {@link parseDataset}: an edition never changes, so indexes over it never go stale. */
 export interface LcaDataset {
-  schema: typeof DATASET_SCHEMA;
-  source: string;
+  readonly schema: typeof DATASET_SCHEMA;
+  readonly source: string;
   /** Immutable edition key. Store it with every assessment. */
-  version: string;
-  attribution: string;
-  materials: readonly LcaMaterial[];
+  readonly version: string;
+  readonly attribution: string;
+  readonly materials: readonly LcaMaterial[];
 }
 
 /** Anything that can hand over one dataset edition. */
@@ -156,13 +157,21 @@ export function parseDataset(json: unknown): LcaDataset {
     seen.add(parsed.code);
     return parsed;
   });
-  return {
+  return deepFreeze({
     schema: DATASET_SCHEMA,
     source: str(json, 'source', 'dataset'),
     version: str(json, 'version', 'dataset'),
     attribution: str(json, 'attribution', 'dataset'),
     materials,
-  };
+  });
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const v of Object.values(value)) deepFreeze(v);
+  }
+  return value;
 }
 
 /** A source over a bundled document, for tests and offline use. Validates on first load. */

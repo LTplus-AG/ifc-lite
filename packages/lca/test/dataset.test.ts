@@ -20,6 +20,15 @@ function withFirst(patch: (m: Record<string, unknown>) => Record<string, unknown
 }
 
 describe('parseDataset', () => {
+  it('freezes the parsed edition, so a cached index cannot go stale (Astra on #13361)', () => {
+    const ds = parseDataset(syntheticJson());
+    expect(() => {
+      (ds.materials[0].name as { de: string }).de = 'renamed';
+    }).toThrow(TypeError);
+    expect(Object.isFrozen(ds.materials)).toBe(true);
+    expect(Object.isFrozen(ds.materials[0].impacts.gwp)).toBe(true);
+  });
+
   it('accepts the contract, ignores unknown fields and lowercases UUIDs', () => {
     const d = parseDataset(withFirst((m) => ({ ...m, uuid: 'ABCDEFAB-1234-4ABC-8DEF-ABCDEFABCDEF' })));
     expect(d.version).toBe('synthetic-test-1');

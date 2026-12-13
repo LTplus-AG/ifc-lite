@@ -32,7 +32,8 @@ const whatIf = calculate(shares, dataset, applyOverrides(assignments, [
   published factor. Mass conversions use the dataset's `massPer`; a published
   range needs `massRange`. Nothing is estimated: a share that cannot be
   quantified or converted is a row with an `issue`, and `incompleteRows > 0`
-  marks the totals as a lower bound.
+  marks the totals as partial. They are not a lower bound: factors can be
+  negative.
 - **Overrides** (`applyOverrides`): swap a material's factor and scale its
   quantity. Undo and redo belong to the caller's state.
 

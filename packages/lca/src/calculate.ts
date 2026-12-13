@@ -48,7 +48,7 @@ export type RowIssue =
   | 'unit-mismatch'
   /** Conversion needs a single mass from a published range; pass `massRange`. */
   | 'mass-range'
-  /** A negative or non-finite quantity or quantity factor. */
+  /** A negative or non-finite quantity or quantity factor, or impacts too large to represent. */
   | 'invalid-quantity';
 
 export interface LcaRow {
@@ -75,7 +75,7 @@ export interface LcaResult {
   datasetVersion: string;
   rows: LcaRow[];
   byMaterial: MaterialTotal[];
-  /** Sum over calculated rows only. `incompleteRows > 0` means the total is a lower bound. */
+  /** Sum over calculated rows only. `incompleteRows > 0` means the totals are partial, not a bound: factors can be negative. */
   totals: Record<IndicatorKey, Factors>;
   incompleteRows: number;
 }
@@ -140,12 +140,14 @@ function mapImpacts(fn: (key: IndicatorKey) => Factors): Impacts {
   return out;
 }
 
-function addInto(target: Impacts, add: Impacts): void {
-  for (const key of INDICATOR_KEYS) {
-    target[key].total += add[key].total;
-    target[key].production += add[key].production;
-    target[key].disposal += add[key].disposal;
-  }
+/** `a + b`, or null when any sum is not finite: finite inputs can still overflow. */
+function added(a: Impacts, b: Impacts): Impacts | null {
+  const sum = mapImpacts((key) => ({
+    total: a[key].total + b[key].total,
+    production: a[key].production + b[key].production,
+    disposal: a[key].disposal + b[key].disposal,
+  }));
+  return INDICATOR_KEYS.every((k) => [sum[k].total, sum[k].production, sum[k].disposal].every(Number.isFinite)) ? sum : null;
 }
 
 /** The share's quantity in its factor's declared unit, or why there is none. */
@@ -204,7 +206,7 @@ export function calculate(
 ): LcaResult {
   const byCode = new Map(dataset.materials.map((m) => [m.code, m]));
   const rows: LcaRow[] = [];
-  const totals = zero();
+  let totals = zero();
   const groups = new Map<string, { total: MaterialTotal; seen: Set<number> }>();
   let incompleteRows = 0;
   for (const share of shares) {
@@ -220,15 +222,23 @@ export function calculate(
       group.seen.add(r.elementId);
       group.total.elementIds.push(r.elementId);
     }
-    if (!r.impacts || !r.quantity) {
-      group.total.issueCount += 1;
-      incompleteRows += 1;
-      continue;
+    if (r.impacts && r.quantity) {
+      const total = added(totals, r.impacts);
+      const groupImpacts = added(group.total.impacts, r.impacts);
+      const quantity = (group.total.quantity?.value ?? 0) + r.quantity.value;
+      if (total && groupImpacts && Number.isFinite(quantity)) {
+        totals = total;
+        group.total.impacts = groupImpacts;
+        group.total.quantity = { value: quantity, unit: r.quantity.unit };
+        continue;
+      }
+      // A product or a running sum overflowed: report it rather than total Infinity.
+      r.issue = 'invalid-quantity';
+      r.quantity = null;
+      r.impacts = null;
     }
-    addInto(group.total.impacts, r.impacts);
-    addInto(totals, r.impacts);
-    if (group.total.quantity) group.total.quantity.value += r.quantity.value;
-    else group.total.quantity = { ...r.quantity };
+    group.total.issueCount += 1;
+    incompleteRows += 1;
   }
   const byMaterial = [...groups.values()].map((g) => g.total).sort((a, b) => b.impacts.gwp.total - a.impacts.gwp.total);
   return { datasetVersion: dataset.version, rows, byMaterial, totals, incompleteRows };

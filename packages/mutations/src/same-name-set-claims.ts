@@ -292,18 +292,20 @@ export function mutatedMembersForInstance<
     }
   }
 
-  // New members (never present on any same-named base instance) land on
-  // the first instance of this set name only, and only when no OTHER
-  // same-named instance already owns that name in its own base members
-  // (that member isn't new at all, just claimed by the sibling above).
-  if (firstInstanceOfSetName.get(set.name) === set && entityMemberKeys) {
+  // SET rows with no surviving claimant land on the instance whose member was
+  // hidden by removal when one exists, or on the first instance of this set
+  // name for genuinely new members.
+  if (isEligible && entityMemberKeys) {
+    const isFirst = firstInstanceOfSetName.get(set.name) === set;
     const setPrefix = `${entityId}:${set.name}:`;
     for (const key of entityMemberKeys) {
       if (!key.startsWith(setPrefix)) continue;
       const mutation = forSet(key);
       if (!mutation || mutation.operation !== 'SET') continue;
       const memberName = key.slice(setPrefix.length);
-      if (owners?.has(memberName)) continue; // owned by a sibling instance's own member
+      if (owners?.has(memberName)) continue; // owned by a surviving member on some instance
+      const hiddenOwner = hiddenOwners?.get(memberName);
+      if (hiddenOwner ? hiddenOwner !== set : !isFirst) continue;
       if (!mutatedMembers.some(m => m.name === memberName)) {
         mutatedMembers.push(buildNew(memberName, mutation));
       }

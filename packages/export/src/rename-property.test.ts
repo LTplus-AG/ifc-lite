@@ -754,3 +754,31 @@ it('exports a single edited survivor when removed and surviving members sit in d
   ]);
   expect.soft(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
+
+it('exports a SET row under the hidden member instance when no survivor claims the name (#13362 code review round 12 finding 3)', async () => {
+  const source = fixture
+    .replace("#4=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);", "#4=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);")
+    .replace("#6=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);\n", '')
+    .replace("'A','Original description',(#4,#6)", "'R','Type',(#4)");
+  const { store, view, write } = await setup(
+    "#9=IFCPROPERTYSINGLEVALUE('X',$,IFCLENGTHMEASURE(35.),#3);\n#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'A','Occ',(#9));\n#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
+    source,
+  );
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'X'), path('Q', 'X'));
+  view.setAttribute(7, 'Name', 'A');
+  view.setProperty(1, 'A', 'X', 'v');
+
+  const out = write();
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  const aSets = sets.filter(s => s.name === 'A');
+  expect(aSets).toHaveLength(2);
+  expect(aSets.map(s => s.properties.map(p => ({ name: p.name, value: p.value })))).toEqual(
+    expect.arrayContaining([
+      [{ name: 'Keep', value: 'k' }],
+      [{ name: 'X', value: 'v' }],
+    ]),
+  );
+  expect.soft(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'X', value: 35 }]);
+});

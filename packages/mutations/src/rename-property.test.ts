@@ -1708,3 +1708,61 @@ it('hides every same-named base member when deleteAll is set (#13362 code review
   expect(withIdless.getPropertyValue(1, 'P', 'X')).toBeNull();
   expect(withIdless.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
 });
+
+it('places a SET row on the hidden member instance when no survivor claims the name (#13362 code review round 12 finding 3)', () => {
+  let exposeType = false;
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    ...(exposeType
+      ? [
+          {
+            name: 'P',
+            globalId: 'type-p',
+            properties: [{ expressId: 12, name: 'Keep', value: 'k', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+    {
+      name: 'P',
+      globalId: 'occ-p',
+      properties: [{
+        expressId: 10,
+        name: 'X',
+        value: 35,
+        type: PropertyValueType.Real,
+        unit: 'mm',
+        dataType: 'IFCLENGTHMEASURE',
+      }],
+    },
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeType = true;
+  view.setProperty(1, 'P', 'X', 'v');
+
+  const pSets = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets).toHaveLength(2);
+  expect(pSets.find(s => s.globalId === 'type-p')?.properties).toMatchObject([{ name: 'Keep', value: 'k' }]);
+  expect(pSets.find(s => s.globalId === 'occ-p')?.properties).toEqual([
+    { name: 'X', type: PropertyValueType.String, value: 'v', unit: undefined, dataType: undefined },
+  ]);
+
+  // A genuinely new property still lands on the first instance of the set name.
+  view.setProperty(1, 'P', 'BrandNew', 'n');
+  const pSetsWithNew = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSetsWithNew).toHaveLength(2);
+  expect(pSetsWithNew.find(s => s.globalId === 'type-p')?.properties).toMatchObject([
+    { name: 'Keep', value: 'k' },
+    { name: 'BrandNew', value: 'n' },
+  ]);
+  expect(pSetsWithNew.find(s => s.globalId === 'occ-p')?.properties).toEqual([
+    { name: 'X', type: PropertyValueType.String, value: 'v', unit: undefined, dataType: undefined },
+  ]);
+
+  // Undo both setProperty calls.
+  undoProperty(view);
+  undoProperty(view);
+  const afterUndo = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(afterUndo).toHaveLength(1);
+  expect(afterUndo[0]).toMatchObject({ globalId: 'type-p', properties: [{ name: 'Keep', value: 'k' }] });
+});

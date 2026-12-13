@@ -323,7 +323,7 @@ export function createLensDataProvider(
       // Primary association only — this accessor is single-valued by contract.
       // extractMaterialsOnDemand resolves just the primary def (cheaper than
       // resolving every association and discarding the rest).
-      const info = extractMaterialsOnDemand(store, resolved.expressId);
+      const info = extractMaterialsOnDemand(store, resolved.expressId, resolved.entry.mutationView);
       if (!info) return undefined;
       // Return the top-level material name, or first layer/constituent name
       if (info.name) return info.name;
@@ -340,7 +340,7 @@ export function createLensDataProvider(
       const store = resolved.entry.ifcDataStore;
       // Union across ALL associations (elements may carry several).
       const seen = new Set<string>();
-      for (const info of extractAllMaterialsOnDemand(store, resolved.expressId)) {
+      for (const info of extractAllMaterialsOnDemand(store, resolved.expressId, resolved.entry.mutationView)) {
         for (const n of lensMaterialNames(info)) seen.add(n);
       }
       return [...seen];

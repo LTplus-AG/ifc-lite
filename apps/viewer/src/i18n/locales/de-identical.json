@@ -999,6 +999,10 @@
     "value": "Material",
     "reason": "Same-spelling German label or established UI term (Material); placeholders retain runtime content."
   },
+  "lists.builder.layerMaterial": {
+    "value": "Material",
+    "reason": "Material is the German noun for the material of a layer, consistent with the material source label."
+  },
   "lists.builder.operatorAriaLabel": {
     "value": "Operator",
     "reason": "Same-spelling German label or established UI term (Operator); placeholders retain runtime content."

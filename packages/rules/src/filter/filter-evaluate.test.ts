@@ -10,6 +10,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { evaluateFilterRules, evaluateFilterRulesFederated, __internal } from './filter-evaluate.js';
 import { evaluateFilterGroupsFederated } from './filter-evaluate-groups.js';
 import { Rule } from './filter-rules.js';
+import { readSubject } from './read-subject.js';
 
 interface Row {
   expressId: number;
@@ -1404,6 +1405,15 @@ async function parseMaterialStore(): Promise<IfcDataStore> {
 }
 
 describe('evaluateFilterRules — material rule matches Category as well as Name (#4094)', () => {
+  it('reads edited material assignments without changing validation against the file', async () => {
+    const store = await parseMaterialStore();
+    const mutationView = new MutablePropertyView(store.properties ?? null, 'm1');
+    mutationView.setPositionalAttribute(70, 5, '#61');
+    const ctx = { store, expressId: WALL_BY_CATEGORY };
+    assert.deepStrictEqual(readSubject({ kind: 'material' }, { ...ctx, mutationView }).values, ['Structural Steel']);
+    assert.deepStrictEqual(readSubject({ kind: 'material' }, ctx).values, ['Fired Clay Brick']);
+  });
+
   it('the fixture really holds three walls with three distinct materials', async () => {
     const store = await parseMaterialStore();
     const ids = evaluateFilterRules('m1', store, [Rule.ifcType(['IfcWall'])], 'AND')

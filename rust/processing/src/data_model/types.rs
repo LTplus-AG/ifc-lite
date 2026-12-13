@@ -190,8 +190,9 @@ pub struct ClassificationAssociation {
 }
 
 /// A material (or one material layer) associated with an element, flattened
-/// from `IfcRelAssociatesMaterial`.
+/// from `IfcRelAssociatesMaterial`. Non-exhaustive so a later field is additive.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct MaterialAssociation {
     /// Element the material is assigned to.
     pub element_id: u32,
@@ -211,6 +212,16 @@ pub struct MaterialAssociation {
     pub set_name: Option<String>,
     /// 0-based member index within its set or list (0 for a single material).
     pub layer_index: u32,
+    /// Start or End for a tapered profile. Indices restart at each end.
+    #[serde(default)]
+    pub profile_position: Option<String>,
+    /// Referenced IfcProfileDef express id, ProfileName and entity type.
+    #[serde(default)]
+    pub profile_id: Option<u32>,
+    #[serde(default)]
+    pub profile_name: Option<String>,
+    #[serde(default)]
+    pub profile_type: Option<String>,
     /// Material name (`IfcMaterial.Name`).
     pub material_name: String,
     /// True when `IfcMaterial.Name` is an authored string, including an empty

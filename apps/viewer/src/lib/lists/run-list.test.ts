@@ -289,3 +289,190 @@ describe('runListFederated (#5142)', () => {
     );
   });
 });
+
+it('resolves layers once per occurrence, prefers overrides, and keeps equal express ids in two models separate', async () => {
+  const source = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCWALL('0Wall000000000000000010',$,'Wall A',$,$,$,$,$,$);
+#20=IFCWALL('0Wall000000000000000020',$,'Wall B',$,$,$,$,$,$);
+#30=IFCWALLTYPE('0Type000000000000000030',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#31=IFCRELDEFINESBYTYPE('0Type000000000000000031',$,$,$,(#10,#20),#30);
+#40=IFCMATERIAL('Board',$,$);
+#41=IFCMATERIALLAYER(#40,25.,$,'Face',$,$,$);
+#42=IFCMATERIALLAYER(#40,0.,$,'Film',$,$,$);
+#43=IFCMATERIALLAYERSET((#41,#42),'Stack',$);
+#44=IFCMATERIALLAYERSET((#41),'Single',$);
+#45=IFCMATERIALLAYERSETUSAGE(#44,.AXIS2.,.POSITIVE.,0.,$);
+#46=IFCRELASSOCIATESMATERIAL('0Mat000000000000000046',$,$,$,(#30),#43);
+#47=IFCRELASSOCIATESMATERIAL('0Mat000000000000000047',$,$,$,(#20),#45);
+ENDSEC;
+END-ISO-10303-21;`;
+  const pairs = await Promise.all(['a', 'b'].map(async modelId => {
+    const file = modelId === 'a' ? source : source.replace("'Board'", "'Stone'").replace('#40,25.', '#40,50.');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer);
+    return { modelId, store, provider: createListDataProvider(store, modelId) };
+  }));
+  const result = await runListFederated(definition({
+    materialLayers: true,
+    columns: ['Material', 'LayerIndex', 'LayerName', 'LayerThickness'].map(propertyName => ({
+      id: propertyName, source: 'material', propertyName,
+    })),
+  }), pairs, { models: new Map(pairs.map(p => [p.modelId, {}])), modelTags: new Map(), modelTagAssignments: new Map() });
+  assert.deepEqual(result.rows.map(r => [r.modelId, r.entityId, ...r.values]), [
+    ['a', 10, 'Board', 1, 'Face', 0.025],
+    ['a', 10, 'Board', 2, 'Film', 0],
+    ['a', 20, 'Board', 1, 'Face', 0.025],
+    ['b', 10, 'Stone', 1, 'Face', 0.05],
+    ['b', 10, 'Stone', 2, 'Film', 0],
+    ['b', 20, 'Stone', 1, 'Face', 0.05],
+  ]);
+});
+
+it('separates list members, direct material, fractions and both profile positions without fabricating thickness', async () => {
+  const source = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,$);
+#10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
+#20=IFCMATERIAL('Steel',$,'Metal');
+#21=IFCMATERIAL('Board',$,$);
+#22=IFCMATERIALLIST((#20,#21,#20));
+#23=IFCMATERIALCONSTITUENT('Facing',$,#21,0.25,$);
+#24=IFCMATERIALCONSTITUENTSET('Panel',$,(#23));
+#25=IFCRECTANGLEPROFILEDEF(.AREA.,'R100',$,0.1,0.2);
+#26=IFCMATERIALPROFILE('Web',$,#20,#25,$,'Core');
+#27=IFCMATERIALPROFILESET('Begin',$,(#26),$);
+#28=IFCMATERIALPROFILESET('Finish',$,(#26),$);
+#29=IFCMATERIALPROFILESETUSAGETAPERING(#27,5,$,#28,5);
+#30=IFCMATERIALLAYER($,0.005,.F.,'Air gap',$,$,$);
+#31=IFCMATERIALPROFILESETUSAGE(#27,5,$);
+#41=IFCRELASSOCIATESMATERIAL('0Mat000000000000000041',$,$,$,(#10),#21);
+#42=IFCRELASSOCIATESMATERIAL('0Mat000000000000000042',$,$,$,(#10),#22);
+#43=IFCRELASSOCIATESMATERIAL('0Mat000000000000000043',$,$,$,(#10),#24);
+#44=IFCRELASSOCIATESMATERIAL('0Mat000000000000000044',$,$,$,(#10),#29);
+#45=IFCRELASSOCIATESMATERIAL('0Mat000000000000000045',$,$,$,(#10),#30);
+#46=IFCRELASSOCIATESMATERIAL('0Mat000000000000000046',$,$,$,(#10),#31);
+#47=IFCRELASSOCIATESMATERIAL('0Mat000000000000000047',$,$,$,(#10),#31);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
+  const provider = createListDataProvider(store);
+  const def = definition({
+    materialLayers: 'components',
+    columns: ['MaterialKind', 'Material', 'LayerIndex', 'LayerThickness', 'Fraction', 'ProfileName', 'ProfilePosition'].map(propertyName => ({
+      id: propertyName, source: 'material', propertyName,
+    })),
+  });
+  const { rows } = executeList(migrateLegacyListDefinition(JSON.parse(JSON.stringify(def))), provider);
+  assert.deepEqual(rows.map(r => r.values), [
+    ['Material', 'Board', 1, null, null, null, null],
+    ['List', 'Steel', 1, null, null, null, null],
+    ['List', 'Board', 2, null, null, null, null],
+    ['List', 'Steel', 3, null, null, null, null],
+    ['Constituent', 'Board', 1, null, 0.25, null, null],
+    ['Profile', 'Steel', 1, null, null, 'R100', 'Start'],
+    ['Profile', 'Steel', 1, null, null, 'R100', 'End'],
+    ['Layer', 'Air gap', 1, 0.005, null, null, null],
+    ['Profile', 'Steel', 1, null, null, 'R100', null],
+  ]);
+  assert.equal(new Set(rows.map(r => JSON.stringify(r.layer))).size, rows.length);
+  const categories = (data: ListDataProvider) => executeList({
+    ...def, columns: [{ id: 'category', source: 'material', propertyName: 'MaterialCategory' }],
+  }, data).rows.map(row => row.values[0]);
+  assert.deepEqual(categories(provider), [null, 'Metal', null, 'Metal', null, 'Metal', 'Metal', null, 'Metal']);
+  const missing = source.replace("'Steel',$,'Metal'", "'Steel',$,$");
+  const noCategory = await new IfcParser().parseColumnar(new TextEncoder().encode(missing).buffer);
+  assert.deepEqual(categories(createListDataProvider(noCategory)), Array(9).fill(null));
+  assert.equal(executeList({ ...def, materialLayers: true }, provider).rows.length, 1);
+});
+
+describe('source layer numbering and incomplete assignments', () => {
+  async function wall(members: string, target?: string, set = `IFCMATERIALLAYERSET((${members}),'Stack',$)`) {
+    const relation = target ? `#14=IFCRELASSOCIATESMATERIAL('0Mat000000000000000014',$,$,$,(#10),${target});` : '';
+    const source = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,$);
+#10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
+#11=IFCMATERIAL('Board',$,$);
+#12=IFCMATERIALLAYER(#11,0.025,$,'Face',$,$,$);
+#13=${set};
+#20=IFCRECTANGLEPROFILEDEF(.AREA.,'Box',$,0.1,0.2);
+#21=IFCMATERIALPROFILE('Web',$,#11,#20,$,$);
+#22=IFCMATERIALCONSTITUENT('Facing',$,#11,0.25,$);
+${relation}
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
+    return createListDataProvider(store, 'test');
+  }
+
+  const schedule = (materialLayers: true | 'components') => definition({
+    materialLayers,
+    columns: ['MaterialKind', 'LayerIndex', 'LayerThickness'].map(propertyName => ({
+      id: propertyName, source: 'material', propertyName,
+    })),
+    grouping: { columnId: 'LayerIndex', sumColumnIds: ['LayerThickness'] },
+  });
+
+  it('retains original one-based positions in row identity, displayed numbers and group labels', async () => {
+    for (const [members, positions] of [
+      ['#999,#12', [2]], ['#12,#999,#12', [1, 3]], ['#12,#12', [1, 2]],
+    ] as const) {
+      const provider = await wall(members, '#13');
+      const partial = members.includes('#999');
+      for (const mode of [true, 'components'] as const) {
+        const result = executeList(schedule(mode), provider);
+        const layers = mode === true ? result.rows : result.rows.filter(row => row.values[0] === 'Layer');
+        assert.deepEqual(layers.map(row => [row.layer?.set, row.layer?.index, ...row.values]),
+          positions.map(i => [1, i, 'Layer', i, 0.025]), members);
+        assert.equal(!!result.incompleteMaterials, partial);
+        assert.equal(result.summary?.sums.LayerThickness, 0.025 * positions.length);
+        if (mode === true) assert.deepEqual(result.groups?.map(g => g.label), positions.map(String));
+        else assert.equal(result.rows.filter(row => row.values[0] === 'Unresolved').length, partial ? 1 : 0);
+      }
+    }
+  });
+
+  it('keeps positions, counts and coverage across invalid profile, constituent and list slots', async () => {
+    for (const [kind, set] of [
+      ['Profile', "IFCMATERIALPROFILESET('Beam',$,($,#21),$)"],
+      ['Constituent', "IFCMATERIALCONSTITUENTSET('Parts',$,(#999,#22))"],
+      ['List', 'IFCMATERIALLIST(($,#11))'],
+    ]) {
+      const result = executeList(schedule('components'), await wall('', '#13', set));
+      assert.equal(result.incompleteMaterials, true, kind);
+      assert.deepEqual(result.rows.map(row => [row.layer?.index, ...row.values]), [
+        [2, kind, 2, null], [1, 'Unresolved', 1, null],
+      ], kind);
+      assert.equal(result.summary?.sums.LayerThickness, 0);
+    }
+  });
+
+  it('adds no Unresolved component row for a readable empty set (#13351)', async () => {
+    for (const set of ["IFCMATERIALCONSTITUENTSET('Parts',$,())", "IFCMATERIALCONSTITUENTSET('Parts',$,$)", 'IFCMATERIALLIST(())']) {
+      const result = executeList(schedule('components'), await wall('', '#13', set));
+      assert.ok(!result.incompleteMaterials, set);
+      assert.equal(result.rows.filter(row => row.values[0] === 'Unresolved').length, 0, set);
+    }
+  });
+
+  it('reports a layer set missing its entire member aggregate as incomplete', async () => {
+    const result = executeList(schedule(true), await wall('', '#13', "IFCMATERIALLAYERSET($,'Stack',$)"));
+    assert.equal(result.incompleteMaterials, true);
+    assert.equal(result.totalCount, 0);
+  });
+
+  it('distinguishes a missing definition from a plain material or no assignment', async () => {
+    for (const target of ['#999', '#11', undefined]) {
+      const result = executeList(schedule(true), await wall('#12', target));
+      assert.equal(!!result.incompleteMaterials, target === '#999', String(target));
+      assert.equal(result.totalCount, 0);
+      assert.equal(result.summary?.sums.LayerThickness, 0);
+    }
+  });
+});

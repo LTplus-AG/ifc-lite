@@ -298,6 +298,11 @@ export interface MaterialAssociation {
   set_name?: string;
   /** 0-based member index within its set or list (0 for a single material). */
   layer_index: number;
+  /** Tapered profiles retain an independent member index at each endpoint. */
+  profile_position?: 'Start' | 'End';
+  profile_id?: number;
+  profile_type?: string;
+  profile_name?: string;
   material_name: string;
   /** Whether IfcMaterial.Name was present, including an authored empty string. */
   material_name_present?: boolean;

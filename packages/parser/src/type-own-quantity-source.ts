@@ -78,11 +78,10 @@ export type SourceTypeQuantityCache = Map<number, {
  * `refused` reports a current read that could not establish the type's quantities. */
 export function readTypeQuantitiesForElement(
     store: IfcDataStore, entityId: number, view?: MetadataReadView, onComplex?: ComplexVisitor,
-    cache?: SourceTypeQuantityCache, admitComplex = onComplex !== undefined,
+    cache?: SourceTypeQuantityCache, admitComplex = false,
 ): { quantities: TypeQuantityInfo | null; refused: boolean } {
     if (view && store.source?.length) {
-        const result = onComplex ? readCurrentTypeQuantitiesVisiting(store, entityId, view, onComplex)
-            : admitComplex ? readCurrentTypeQuantitiesVisiting(store, entityId, view)
+        const result = onComplex || admitComplex ? readCurrentTypeQuantitiesVisiting(store, entityId, view, onComplex)
             : readCurrentTypeQuantities(store, entityId, view);
         return { quantities: result.value, refused: result.status !== 'available' };
     }

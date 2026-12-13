@@ -74,7 +74,7 @@ export function readCurrentTypeQuantities(store: IfcDataStore, entityId: number,
     return readCurrentSafely(store, entityId, view);
 }
 
-function readCurrentSafely(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined) {
+function readCurrentSafely(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor, admitComplex = false) {
     try {
         return refusalOf(() => readCurrent(store, entityId, view, onComplex, admitComplex));
     } catch (error) {
@@ -133,7 +133,7 @@ function refusalOf(read: () => CurrentTypeQuantityResult): CurrentTypeQuantityRe
     }
 }
 
-function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined): CurrentTypeQuantityResult {
+function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex: ComplexVisitor | undefined, admitComplex: boolean): CurrentTypeQuantityResult {
     if (view.isDeleted(entityId)) return available(null);
     const current = inventory(store, view);
     const typeId = current.relationships.typesOf(entityId)[0];

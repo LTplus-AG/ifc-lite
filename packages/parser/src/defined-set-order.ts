@@ -79,6 +79,27 @@ function sourceRelationHasDanglingTarget(store: IfcDataStore, relId: number, vie
   return relating.ids.some(target => view ? isDanglingTarget(store, target, view) : (target <= 0 || !getEntityRefFromStore(store, target)));
 }
 
+function unindexedRowDangles(
+  store: IfcDataStore, relId: number, ownerId: number, knownSubject: boolean,
+  view: MetadataReadView | undefined, retypes: ReadonlyMap<number, unknown> | undefined, listEdits: boolean,
+): boolean {
+  try {
+    if (view) {
+      if (view.isDeleted(relId)) return false;
+      if (isRelationEdited(view, relId, retypes)) return !listEdits && relationHasDanglingTarget(store, relId, ownerId, view);
+    }
+    if (!store.source?.length) return false;
+    if (!knownSubject) {
+      const entity = store.getEntity(relId);
+      if (!Array.isArray(entity?.attributes[4]) || !entity.attributes[4].some(member => strictRef(member) === ownerId)) return false;
+    }
+    return sourceRelationHasDanglingTarget(store, relId, view);
+  } catch {
+    // swallow-ok: treat a decode failure on an unindexed relationship row as conservatively dangling
+    return true;
+  }
+}
+
 function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?: MetadataReadView): boolean {
   const listEdits = view ? canListEdits(view) : false;
   if (!store.source?.length && (!view || listEdits)) return false;
@@ -97,26 +118,7 @@ function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?:
     if (seen.has(relId)) continue;
     seen.add(relId);
     if (getEntityRefFromStore(store, relId)?.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
-    try {
-      if (view) {
-        if (view.isDeleted(relId)) continue;
-        const edited = isRelationEdited(view, relId, retypes);
-        if (edited) {
-          if (listEdits) continue;
-          if (relationHasDanglingTarget(store, relId, ownerId, view)) return true;
-          continue;
-        }
-      }
-      if (!store.source?.length) continue;
-      if (!knownSubject) {
-        const entity = store.getEntity(relId);
-        if (!Array.isArray(entity?.attributes[4]) || !entity.attributes[4].some(member => strictRef(member) === ownerId)) continue;
-      }
-      if (sourceRelationHasDanglingTarget(store, relId, view)) return true;
-    } catch {
-      // swallow-ok: treat a decode failure on an unindexed relationship row as conservatively dangling
-      return true;
-    }
+    if (unindexedRowDangles(store, relId, ownerId, knownSubject, view, retypes, listEdits)) return true;
   }
   return false;
 }

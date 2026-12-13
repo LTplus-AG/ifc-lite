@@ -12,7 +12,7 @@ import {
     MissingQuantityChild, readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
-import { CurrentQuantityRefusal } from './current-type-relationships.js';
+import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
 import { deletedQuantitySets, nativeChildRefs, type QuantityJournalView } from './current-type-quantities.js';
 
 const MAX_SETS = 256;
@@ -102,22 +102,20 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
         return unit;
     };
     let members = 0;
-    const charge = (refs: unknown) => {
-        if (!Array.isArray(refs) || (members += refs.length) > MAX_MEMBERS) {
-            throw new OccurrenceQuantityReadError('Native occurrence quantity members are unreadable or exceed the read limit');
-        }
-    };
-    const childRefs = (refs: unknown[]) => {
+    const references = (refs: unknown, nested: boolean) => {
         try {
-            const ids = nativeChildRefs(store, view, refs, MAX_MEMBERS - members);
-            charge(ids);
+            const remaining = MAX_MEMBERS - members;
+            const ids = nested && Array.isArray(refs) ? nativeChildRefs(store, view, refs, remaining)
+                : refIds(refs, remaining, true);
+            members += ids.length;
             return ids;
         } catch (error) {
             if (!(error instanceof CurrentQuantityRefusal)) throw error;
             throw new OccurrenceQuantityReadError(error.message);
         }
     };
-    return { readEntity, resolveUnit, charge, childRefs };
+    return { readEntity, resolveUnit, memberRefs: (refs: unknown) => references(refs, false),
+        childRefs: (refs: unknown[]) => references(refs, true) };
 }
 
 export function readOccurrenceQuantities(
@@ -139,8 +137,9 @@ export function readOccurrenceQuantities(
         if (!record || (native && record.type.toUpperCase() !== 'IFCELEMENTQUANTITY')) continue;
         const name = record.attributes[2];
         if (typeof name === 'string' && deleted?.has(name)) continue;
-        native?.charge(record.attributes[5]);
-        const set = readQuantitySetRecord(store, extractor, record, native?.readEntity, native?.resolveUnit,
+        const attributes = [...record.attributes];
+        if (native) attributes[5] = native.memberRefs(attributes[5]);
+        const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, native?.readEntity, native?.resolveUnit,
             onComplex && ((_source, publish) => publish(onComplex)), native?.childRefs);
         if (set) result.push(set);
     }

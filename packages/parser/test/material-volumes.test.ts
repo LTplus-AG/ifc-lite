@@ -653,6 +653,18 @@ ${quantities('#22,#61')}`);
         }
     });
 
+    // #13363 PRRT_kwDOQ3UF-87DdMId
+    it('reads edited occurrence quantity tokens and refuses partial references', async () => {
+        const store = await parse(occurrenceModel);
+        const view = new MutablePropertyView(null, 'm');
+        view.setPositionalAttribute(32, 5, ['#33', 60, '#61']);
+        const result = extractMaterialVolumes(store, 10, view);
+        expect(result).toMatchObject({ elementVolume: 8, complete: true });
+        expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        view.setPositionalAttribute(32, 5, ['#33x']);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: null, complete: false });
+    });
+
     it('Fqn visits each transported occurrence set once', async () => {
         const store = await parse(`${occurrenceModel.replace('(#33,#60,#61)', '(#33,#60)')}
 #36=IFCELEMENTQUANTITY('q2',$,'Other',$,$,(#61));

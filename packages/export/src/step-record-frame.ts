@@ -123,6 +123,12 @@ export function stepRecordId(text: string): number | null {
   return Number(text.slice(start, end));
 }
 
+/** The upper-cased type keyword of a record head (`#digits TRIVIA = KEYWORD (`), or null when `text` does not open as one. */
+export function stepRecordType(text: string): string | null {
+  const head = stepRecordHead(text);
+  return head === null ? null : text.slice(head.typeStart, head.typeEnd).toUpperCase();
+}
+
 /**
  * Where a trailing comment that ends just before `end` (with `*​/`) starts. A
  * comment cannot hold `*​/`, so it opens at one of the `/*` after the previous

@@ -3,16 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { withoutComments } from './step-comment-skip.js';
-import { SI_PREFIX_MULTIPLIERS, STEP_TRIVIA } from '@ifc-lite/parser';
+import { SI_PREFIX_MULTIPLIERS } from '@ifc-lite/parser';
 import { ifc4Registry } from './ifc4-registry.js';
 import { readStepSlots, splitStepListBody, unwrapStepListSlot, type StepRecordSlots } from './step-argument-parser.js';
+import { stepRecordId, stepRecordType } from './step-record-frame.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import { resolveExpressBase, toStepReal } from './step-serialization.js';
 import type { ExportPass } from './step-export-types.js';
 import { normalizeVerticalDatumToEgm2008, recordGeoreferencingEdit } from './step-vertical-datum-normalization.js';
 import type { StepCoordinateNormalizationOptions } from './step-coordinate-options.js';
-
-const MAP_UNIT_HEAD = new RegExp(`^#([0-9]+)${STEP_TRIVIA}=${STEP_TRIVIA}(\\w+)`);
 
 interface RecordEntry { id: number; index: number; record: StepRecordSlots }
 const ref = (token: string | undefined): number | undefined => {
@@ -52,14 +51,13 @@ function normalizeMapUnitsToMetres(pass: ExportPass, allocateId: () => number): 
   const schema = stepSourceSchema(pass.sourceSchema);
   for (let index = 0; index < pass.entities.length; index++) {
     const line = pass.entities[index];
-    const prefix = MAP_UNIT_HEAD.exec(line);
-    if (!prefix) continue;
-    const type = prefix[2].toUpperCase();
+    const type = stepRecordType(line);
+    if (type === null) continue;
     const targetSlot = attrIndex(type, 'TargetCRS', schema);
     if (targetSlot < 0 && !['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCMEASUREWITHUNIT', 'IFCPROJECTEDCRS', 'IFCPROJECT', 'IFCUNITASSIGNMENT', 'IFCWELLKNOWNTEXT'].includes(type)) continue;
     const record = readStepSlots(line);
     if (!record) { if (targetSlot >= 0) unreadableOperation = true; continue; }
-    const entry = { id: Number(prefix[1]), index, record };
+    const entry = { id: stepRecordId(line)!, index, record };
     records.set(entry.id, entry);
     if (targetSlot >= 0) {
       const target = ref(record.slots[targetSlot]?.trim());

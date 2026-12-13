@@ -13,7 +13,16 @@ import { StepExporter } from './step-exporter.js';
 
 // #13370: ISO 10303-21 allows a comment on either side of an entity's `=`.
 const HEADS = ['#7 /* id */=', '#7=/* type */'];
-const text = (content: string | Uint8Array): string => typeof content === 'string' ? content : new TextDecoder().decode(content);
+const decode = (content: string | Uint8Array): string => typeof content === 'string' ? content : new TextDecoder().decode(content);
+
+// Project, length unit #2 (given per case), assignment and model context.
+const project = (unit: string): string => `#1=IFCPROJECT('2iFPi1Pg90_94gtQu544_Z',$,'Project',$,$,$,$,(#10),#5);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,${unit},.METRE.);
+#5=IFCUNITASSIGNMENT((#2));
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#9=IFCAXIS2PLACEMENT3D(#6,$,$);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#9,$);
+`;
 
 async function parse(data: string): Promise<IfcDataStore> {
   const text = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4X3_ADD2'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;`;
@@ -47,28 +56,16 @@ describe.each(HEADS)('record head %s (#13370)', (head) => {
   });
 
   it('scales a map conversion with a commented head to metres', async () => {
-    const store = await parse(`#1=IFCPROJECT('2iFPi1Pg90_94gtQu544_Z',$,'Project',$,$,$,$,(#10),#5);
-#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
-#5=IFCUNITASSIGNMENT((#2));
-#6=IFCCARTESIANPOINT((0.,0.,0.));
-#9=IFCAXIS2PLACEMENT3D(#6,$,$);
-#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#9,$);
-#37=IFCPROJECTEDCRS('EPSG:32760',$,$,$,$,$,#2);
+    const store = await parse(`${project('.MILLI.')}#37=IFCPROJECTEDCRS('EPSG:32760',$,$,$,$,$,#2);
 ${head.replace('#7', '#38')}IFCMAPCONVERSION(#10,#37,729011225.8823584,9063960607.644705,3000.,0.,1.,$);`);
     const { content } = new StepExporter(store).export({ schema: 'IFC4X3', normalizeMapUnitsToMetres: true });
-    expect(text(content).split('\n').find(line => line.includes('IFCMAPCONVERSION'))).toContain(',729011.22588235');
+    expect(decode(content).split('\n').find(line => line.includes('IFCMAPCONVERSION'))).toContain(',729011.22588235');
   });
 
   it('normalizes a commented projected CRS head', async () => {
-    const store = await parse(`#1=IFCPROJECT('2iFPi1Pg90_94gtQu544_Z',$,'Project',$,$,$,$,(#10),#5);
-#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
-#5=IFCUNITASSIGNMENT((#2));
-#6=IFCCARTESIANPOINT((0.,0.,0.));
-#9=IFCAXIS2PLACEMENT3D(#6,$,$);
-#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#9,$);
-${head.replace('#7', '#37')}IFCPROJECTEDCRS('EPSG:32633','Description','WGS84','EVRS2007','Transverse Mercator','33N',$);
+    const store = await parse(`${project('$')}${head.replace('#7', '#37')}IFCPROJECTEDCRS('EPSG:32633','Description','WGS84','EVRS2007','Transverse Mercator','33N',$);
 #38=IFCMAPCONVERSION(#10,#37,504895.063,4509260.698,722.154,1.,0.,$);`);
     const { content } = new StepExporter(store).export({ schema: 'IFC4X3', normalizeVerticalDatumToEgm2008: true });
-    expect(text(content)).toContain("'EPSG:3855'");
+    expect(decode(content)).toContain("'EPSG:3855'");
   });
 });

@@ -25,8 +25,8 @@
  */
 
 export interface SetClaims<S> {
-  /** `${setName}:${memberName}` -> the base set instance that owns edits to it. */
-  readonly claimingInstanceForMember: Map<string, S>;
+  /** Exact set name, then member name, to the first owning instance. */
+  readonly claimingInstanceForMember: Map<string, Map<string, S>>;
   /** `setName` -> the first base set instance carrying that name. */
   readonly firstInstanceOfSetName: Map<string, S>;
 }
@@ -37,18 +37,17 @@ export function computeSetClaims<S extends { name: string }>(
   /** A set that answers false never claims edits (existing or new members). */
   claimsMembers: (set: S) => boolean = () => true,
 ): SetClaims<S> {
-  const claimingInstanceForMember = new Map<string, S>();
+  const claimingInstanceForMember = new Map<string, Map<string, S>>();
   const firstInstanceOfSetName = new Map<string, S>();
   for (const set of sets) {
     if (!claimsMembers(set)) continue;
     if (!firstInstanceOfSetName.has(set.name)) {
       firstInstanceOfSetName.set(set.name, set);
     }
+    let owners = claimingInstanceForMember.get(set.name);
+    if (!owners) claimingInstanceForMember.set(set.name, owners = new Map());
     for (const member of membersOf(set)) {
-      const claimKey = `${set.name}:${member.name}`;
-      if (!claimingInstanceForMember.has(claimKey)) {
-        claimingInstanceForMember.set(claimKey, set);
-      }
+      if (!owners.has(member.name)) owners.set(member.name, set);
     }
   }
   return { claimingInstanceForMember, firstInstanceOfSetName };
@@ -100,10 +99,11 @@ export function mutatedMembersForInstance<
 ): Out[] {
   const { claimingInstanceForMember, firstInstanceOfSetName } = claims;
 
+  const owners = claimingInstanceForMember.get(set.name);
   const forSet = (key: string) => targetedMutation(mutations, targets, key, set.name);
   const mutatedMembers: Out[] = [];
   for (const member of members) {
-    const isClaimingInstance = claimingInstanceForMember.get(`${set.name}:${member.name}`) === set;
+    const isClaimingInstance = owners?.get(member.name) === set;
     if (!isClaimingInstance) {
       mutatedMembers.push(passthrough(member));
       continue;
@@ -130,7 +130,7 @@ export function mutatedMembersForInstance<
       const mutation = forSet(key);
       if (!mutation || mutation.operation !== 'SET') continue;
       const memberName = key.slice(setPrefix.length);
-      if (claimingInstanceForMember.has(`${set.name}:${memberName}`)) continue; // owned by a sibling instance's own member
+      if (owners?.has(memberName)) continue; // owned by a sibling instance's own member
       if (!mutatedMembers.some(m => m.name === memberName)) {
         mutatedMembers.push(buildNew(memberName, mutation));
       }

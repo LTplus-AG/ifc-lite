@@ -28,8 +28,8 @@ END-ISO-10303-21;`;
 
 const path = (psetName: string, propName?: string) => ({ psetName, propName });
 
-async function setup(extra = '') {
-  const bytes = new TextEncoder().encode(fixture.replace('ENDSEC;\nEND-ISO', extra + '\nENDSEC;\nEND-ISO'));
+async function setup(extra = '', source = fixture) {
+  const bytes = new TextEncoder().encode(source.replace('ENDSEC;\nEND-ISO', extra + '\nENDSEC;\nEND-ISO'));
   const store = await new IfcParser().parseColumnar(bytes.buffer);
   const fresh = () => {
     const view = new MutablePropertyView(null, 'wall');
@@ -53,7 +53,7 @@ describe('renamed STEP property records', () => {
     const first = write();
     expect.soft(first).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
     expect.soft(first).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)");
-    expect.soft(first).toContain("'B','Original description'");
+    expect.soft(first).toContain("IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'B','Original description'");
     expect(first).not.toContain("'Deleted'");
     view.setProperty(1, 'B', 'Width', 40, PropertyValueType.Real);
     view.setProperty(1, 'B', 'Status', 'EXISTING');
@@ -209,4 +209,24 @@ it('detaches a shared type destination only from the renamed owner (#13362 N)', 
   expect(extractTypeEntityOwnProperties(result, 12)).toMatchObject([
     { name: 'B', properties: [{ name: 'Old', value: 'shared' }] },
   ]);
+});
+
+// #13362 adversarial review
+it.each([false, true])('moves a colliding member in STEP (other deleted=%s)', async deleted => {
+  const { view, write } = await setup(`#9=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('second'),$);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'A:B',$,(#9));
+#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`, fixture.replace("'Width'", "'B:C'"));
+  if (deleted) view.deleteProperty(1, 'A', 'B:C');
+  const move = () => view.renameProperty([1], path('A:B', 'C'), path('A', 'Result'));
+  if (deleted) {
+    const before = write();
+    expect(move).toThrow(/share a storage key/);
+    expect(write()).toBe(before);
+    return;
+  }
+  move();
+  const step = write();
+  expect(step).toContain("IFCPROPERTYSINGLEVALUE('B:C','Nominal'");
+  expect(step).toContain("IFCPROPERTYSINGLEVALUE('Result',$,IFCLABEL('second')");
+  expect(step).not.toContain("'A:B'");
 });

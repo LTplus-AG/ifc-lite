@@ -282,10 +282,12 @@ export function createPropertySetOverlay(
   entityId: number,
   psetName: string,
   properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
-  rename?: { name?: string; origins: Map<string, PropertyMutation['renamedFrom']> },
+  rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> },
 ): Mutation {
   ctx.refusePredefinedSet(entityId, psetName, 'replace');
   const before = ctx.captureSetOverlay('property', entityId, psetName);
+  // Mask a vacated base row only after capturing the original destination.
+  if (rename?.maskBase) ctx.deletedPsets.add(`${entityId}:${psetName}`);
   let entityPsets = ctx.newPsets.get(entityId);
   if (!entityPsets) {
     entityPsets = new Map();

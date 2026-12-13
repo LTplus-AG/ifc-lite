@@ -452,3 +452,15 @@ it('uses the recorded set deletion target even with an unpaired move hint (#1336
   expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBe(0);
   expect(replayed.propertyPathStatus(2, set('Common'))).toBe('missing-property-set');
 });
+
+it('captures a vacated destination before masking it for set replacement (#13362 P)', () => {
+  const view = fixture();
+  view.renameProperty([2], member('Other', 'Width'), member('Moved', 'Width'));
+  view.renameProperty([2], set('Common'), set('Other'));
+  const replacement = view.getMutations().at(-1)!.setOverlay!;
+  expect(replacement.before.masked).toBe(false);
+  expect(replacement.after.masked).toBe(true);
+  undo(view);
+  undo(view);
+  expect(view.getPropertyValue(2, 'Other', 'Width')).toBe(0);
+});

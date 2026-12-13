@@ -456,3 +456,37 @@ it('#13360 review 4906227011 ignores out-of-range positional overrides in fallba
   expect(effectiveReferencers(store, view)(42)).toContain(wall2);
   expect(effectiveReferencers(store, view)(43)).not.toContain(wall2);
 });
+
+it('#13360 mutant M11 re-lays out schema-resolved retyped tokens via retypeArgTokens in fallbackCreatedReferences', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  expect(store.schemaVersion).toBe('IFC4');
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const droppedRef = editor.addEntity('IfcSIUnit', ['*', '.AREAUNIT.', null, '.SQUARE_METRE.']).expressId;
+  const unitRef = editor.addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', null, '.METRE.']).expressId;
+  const target = editor.addEntity('IfcSIUnit', ['*', '.VOLUMEUNIT.', null, '.CUBIC_METRE.']).expressId;
+
+  // In IFC4, IfcPropertySingleValue [Name, Description, NominalValue, Unit] retyped to
+  // IfcQuantityLength [Name, Description, Unit, LengthValue, Formula] drops NominalValue
+  // (slot 2) and moves Unit (slot 3 -> slot 2).
+  const droppedAndMoved = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', `#${droppedRef}`, `#${unitRef}`]).expressId;
+  editor.setEntityType(droppedAndMoved, 'IfcQuantityLength');
+  editor.setAttribute(droppedAndMoved, 'Formula', 'x');
+  expect(() => effectiveCreatedRecord(view, droppedAndMoved, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(droppedRef)).not.toContain(droppedAndMoved);
+  expect(effectiveReferencers(store, view)(unitRef)).toContain(droppedAndMoved);
+
+  const clearedMoved = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', `#${droppedRef}`, `#${unitRef}`]).expressId;
+  editor.setEntityType(clearedMoved, 'IfcQuantityLength');
+  editor.setAttribute(clearedMoved, 'Unit', '$');
+  expect(() => effectiveCreatedRecord(view, clearedMoved, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(droppedRef)).not.toContain(clearedMoved);
+  expect(effectiveReferencers(store, view)(unitRef)).not.toContain(clearedMoved);
+
+  const quotedMoved = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', null, 'abc']).expressId;
+  editor.setEntityType(quotedMoved, 'IfcQuantityLength');
+  editor.setAttribute(quotedMoved, 'Unit', `#${target}`);
+  expect(() => effectiveCreatedRecord(view, quotedMoved, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(target)).not.toContain(quotedMoved);
+});

@@ -137,6 +137,9 @@ function walkDeclaredUnit(extractor: EntityExtractor, entityIndex: EntityByIdInd
   }
 }
 
+// Unit records whose UnitType is attribute 1. Anything else falls through to the strict walk.
+const TYPED_UNITS = new Set(['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCCONTEXTDEPENDENTUNIT', 'IFCDERIVEDUNIT']);
+
 const cleanEnum = (v: unknown): string | null =>
   typeof v === 'string' ? v.replace(/\./g, '').trim().toUpperCase() : null;
 
@@ -366,8 +369,9 @@ export function extractProjectUnits(
     if (readEntity && types) {
       const point = readEntity;
       const unit = point(unitRef);
-      const kind = cleanEnum(unit?.attributes[1]);
-      if (unit?.type.toUpperCase() === 'IFCMONETARYUNIT' || (kind && !types.has(kind))) continue;
+      const type = unit?.type.toUpperCase();
+      const kind = type && TYPED_UNITS.has(type) ? cleanEnum(unit?.attributes[1]) : null;
+      if (type === 'IFCMONETARYUNIT' || (kind && !types.has(kind))) continue;
       reader = id => id === unitRef ? unit : point(id);
     }
     const walk = newUnitWalk(!reader);

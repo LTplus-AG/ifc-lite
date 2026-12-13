@@ -5,6 +5,7 @@
 export interface CapabilitiesLayer {
   formats: Set<string>;
   tileMatrixSets: Set<string>;
+  tileTemplates: Set<string>;
   crs: Set<string>;
 }
 

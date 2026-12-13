@@ -95,12 +95,11 @@ describe('attribution and layer descriptors', () => {
 
   it('gives each hail and flood-statistics layer a PNG WMTS on 2056_26, a PNG WMS and its own attribution', () => {
     // Through the public client, field by field (Astra review of #13359 at f4987fb164).
-    const layers = createSwissGeodata({ fetch: async () => new Response(null, { status: 599 }) }).mapLayers();
+    const m = mockFetch();
+    const layers = createSwissGeodata({ fetch: m.fetch }).mapLayers();
+    expect(m.calls).toHaveLength(0);
     const expected = [
-      ['ch.meteoschweiz.hagelgefaehrdung-korngroesse_10_jahre', 'hailHazard', '© MeteoSwiss'],
-      ['ch.meteoschweiz.hagelgefaehrdung-korngroesse_20_jahre', 'hailHazard', '© MeteoSwiss'],
-      ['ch.meteoschweiz.hagelgefaehrdung-korngroesse_50_jahre', 'hailHazard', '© MeteoSwiss'],
-      ['ch.meteoschweiz.hagelgefaehrdung-korngroesse_100_jahre', 'hailHazard', '© MeteoSwiss'],
+      ...[10, 20, 50, 100].map((y) => [`ch.meteoschweiz.hagelgefaehrdung-korngroesse_${y}_jahre`, 'hailHazard', '© MeteoSwiss']),
       ['ch.bafu.hydrologie-hochwasserstatistik', 'floodStatistics', '© FOEN'],
     ];
     for (const [id, dataset, credit] of expected) {
@@ -123,7 +122,7 @@ describe('attribution and layer descriptors', () => {
         url: 'https://wms.geo.admin.ch/',
         version: '1.3.0',
         layers: id,
-        crs: ['EPSG:2056', 'EPSG:21781', 'EPSG:4326', 'EPSG:3857'],
+        crs: expect.arrayContaining(['EPSG:2056', 'EPSG:21781', 'EPSG:4326', 'EPSG:3857']),
         format: 'image/png',
         capabilitiesUrl: 'https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities',
       });

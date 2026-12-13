@@ -30,7 +30,28 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
     const wmsForeign = `<WMS_Capabilities xmlns="http://www.opengis.net/wms"><Capability><Layer><Name>root</Name><CRS>EPSG:2056</CRS>
       <ext:Layer xmlns:ext="urn:example"><Name>x</Name></ext:Layer><Style><Layer><Name>y</Name></Layer></Style></Layer></Capability></WMS_Capabilities>`;
     expect([...capabilitiesLayers(wmsForeign, 'WMS').keys()]).toEqual(['root']);
-    expect(() => capabilitiesLayers('<Other xmlns="urn:example" xmlns:ows="http://www.opengis.net/ows/1.1"><Contents>' + wmtsLayer('a') + '</Contents></Other>', 'WMTS')).toThrow(/not a WMTS/);
+  });
+
+  it('throws on a document that is not the expected capabilities', () => {
+    const inner = '<Contents>' + wmtsLayer('a') + '</Contents>';
+    const ows = 'xmlns:ows="http://www.opengis.net/ows/1.1"';
+    expect(() => capabilitiesLayers(`<Other xmlns="urn:example" ${ows}>${inner}</Other>`, 'WMTS')).toThrow(/^not WMTS capabilities: the root is <Other>/);
+    // The right name in the wrong namespace, or none.
+    expect(() => capabilitiesLayers(`<Capabilities xmlns="urn:example" ${ows}>${inner}</Capabilities>`, 'WMTS')).toThrow(/^not WMTS capabilities/);
+    expect(() => capabilitiesLayers('<WMS_Capabilities><Capability><Layer><Name>a</Name></Layer></Capability></WMS_Capabilities>', 'WMS')).toThrow(/^not WMS capabilities/);
+    expect(() => capabilitiesLayers('<WMS_Capabilities xmlns="http://www.opengis.net/wms"><Service/></WMS_Capabilities>', 'WMS')).toThrow(/^not WMS capabilities: no <Capability>/);
+  });
+
+  it('gives a WMTS layer its tile URL with the default time, and the CRS of its tile matrix sets', () => {
+    const inner = '<Format>image/png</Format><Dimension><ows:Identifier>Time</ows:Identifier><Default>current</Default></Dimension>'
+      + '<TileMatrixSetLink><TileMatrixSet>2056_26</TileMatrixSet></TileMatrixSetLink>'
+      + '<ResourceURL format="image/png" resourceType="tile" template="https://t/1.0.0/a/default/{Time}/2056/{TileMatrix}/{TileCol}/{TileRow}.png"/>'
+      + '<ResourceURL format="application/xml" resourceType="FeatureInfo" template="https://t/info"/>';
+    const sets = '<TileMatrixSet><ows:Identifier>2056_26</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG:2056</ows:SupportedCRS></TileMatrixSet>'
+      + '<TileMatrixSet><ows:Identifier>3857_18</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG::3857</ows:SupportedCRS></TileMatrixSet>';
+    const a = capabilitiesLayers(wmts(wmtsLayer('a', inner) + sets), 'WMTS').get('a');
+    expect([...a!.tileTemplates]).toEqual(['https://t/1.0.0/a/default/current/2056/{TileMatrix}/{TileCol}/{TileRow}.png']);
+    expect([...a!.crs]).toEqual(['EPSG:2056']);
   });
 
   it('ignores a layer that is commented out', () => {
@@ -62,7 +83,7 @@ describe('capabilitiesLayers (live-smoke descriptor check)', () => {
 
   it('throws on a document cut off mid-layer or after its last layer', () => {
     const full = wmts(wmtsLayer('a'));
-    expect(() => capabilitiesLayers(full.slice(0, full.indexOf('</Layer>') - 5), 'WMTS')).toThrow(/capabilities XML/);
-    expect(() => capabilitiesLayers(full.slice(0, full.lastIndexOf('</Layer>') + 8), 'WMTS')).toThrow(/capabilities XML/);
+    expect(() => capabilitiesLayers(full.slice(0, full.indexOf('</Layer>') - 5), 'WMTS')).toThrow(/capabilities XML: /);
+    expect(() => capabilitiesLayers(full.slice(0, full.lastIndexOf('</Layer>') + 8), 'WMTS')).toThrow(/capabilities XML: /);
   });
 });

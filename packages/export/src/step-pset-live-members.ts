@@ -22,7 +22,7 @@ import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPse
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { attributeEdit, overlayMemberName, removesOtherMember, type SourceMembers } from './step-pset-copy-on-write.js';
+import { attributeEdit, overlayMemberName, removedIdsOf, removesOtherMember, type SourceMembers } from './step-pset-copy-on-write.js';
 import { asMetadataReadView } from './step-overlay-property-base.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
@@ -250,9 +250,8 @@ export function liveSetMembers(
       let extractedById: Map<number, string> | undefined;
       const removedIds = new Set<number>();
       const addRemoved = (mut: { operation: string; renameRemoval?: string; removedId?: number; removedIds?: readonly number[] } | undefined) => {
-        if (mut?.operation !== 'DELETE' || !mut.renameRemoval) return;
-        if (mut.removedIds?.length) for (const id of mut.removedIds) removedIds.add(id);
-        else if (mut.removedId !== undefined) removedIds.add(mut.removedId);
+        if (!mut?.renameRemoval) return;
+        for (const id of removedIdsOf(mut) ?? []) removedIds.add(id);
       };
       if (typeof view.getPropertyMutationsForSet === 'function') {
         for (const [, mut] of view.getPropertyMutationsForSet(entityId, setName)) addRemoved(mut);

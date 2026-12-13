@@ -188,7 +188,8 @@ export class SharedSetDetachments {
 export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
-function removedIdsOf(m: { operation: string; removedId?: number; removedIds?: readonly number[] } | undefined): readonly number[] | undefined {
+/** Native member ids a rename DELETE row hides; undefined when it names none. */
+export function removedIdsOf(m: { operation: string; removedId?: number; removedIds?: readonly number[] } | undefined): readonly number[] | undefined {
   if (m?.operation !== 'DELETE') return undefined;
   return m.removedIds?.length ? m.removedIds : (m.removedId !== undefined ? [m.removedId] : undefined);
 }

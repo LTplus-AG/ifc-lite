@@ -12,7 +12,7 @@ import { readHostOpeningExtents } from './hosted-element.js';
 
 /** Safe longitudinal interval in the ORIGINAL placement frame, in metres.
  * Using both faces deliberately refuses a cut straddling an oblique end. */
-export function wallOpeningBodySpan(original: WallJoinTarget, next: WallJoinWall): [number, number] {
+function wallOpeningBodySpan(original: WallJoinTarget, next: WallJoinWall): [number, number] {
   const length = Math.hypot(original.wall.end[0] - original.wall.start[0], original.wall.end[1] - original.wall.start[1]);
   const ux = (original.wall.end[0] - original.wall.start[0]) / length;
   const uy = (original.wall.end[1] - original.wall.start[1]) / length;

@@ -25,7 +25,7 @@ export async function requiredModule<T>(load: () => Promise<T>, behaviour: strin
 }
 
 /** A function the change adds to an existing module: asserted present before it is called. */
-export function requiredFunction<F>(value: F | undefined, behaviour: string): F {
+function requiredFunction<F>(value: F | undefined, behaviour: string): F {
   expect(typeof value, behaviour).toBe('function');
   return value as F;
 }

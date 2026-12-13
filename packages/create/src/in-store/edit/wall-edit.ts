@@ -198,7 +198,7 @@ export function resolveWallEditChain(
  */
 export const MIN_WALL_SEGMENT_LENGTH = 0.05; // metres
 
-export interface WallSplitGeometry {
+interface WallSplitGeometry {
   /** Geometry that `addWallToStore` would consume for the "before-cut" half. */
   left: {
     Start: [number, number, number];

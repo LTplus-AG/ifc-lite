@@ -34,7 +34,7 @@ import { readFileRecord } from './step-record-attrs.js';
 export type CopyShape = 'shared' | 'own' | 'records';
 
 /** A shape bigger than this is not deep-copied (a pathological graph): the copy is refused. */
-export const MAX_CLONED_SHAPE_RECORDS = 50_000;
+const MAX_CLONED_SHAPE_RECORDS = 50_000;
 
 /** Records a copied shape keeps naming rather than copying. */
 const SHARED_SHAPE_RECORDS = new Set(['IFCGEOMETRICREPRESENTATIONCONTEXT', 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT', 'IFCREPRESENTATIONMAP']);

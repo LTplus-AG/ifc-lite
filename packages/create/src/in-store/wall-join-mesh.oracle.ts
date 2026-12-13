@@ -124,7 +124,7 @@ export function bodyQuad(wall: WallJoinWall): PlanPoint[] {
   return corners.map(([x, y]) => [wall.start[0] + x * d[0] - y * d[1], wall.start[1] + x * d[1] + y * d[0]]);
 }
 
-export function inConvex(quad: PlanPoint[], p: PlanPoint): boolean {
+function inConvex(quad: PlanPoint[], p: PlanPoint): boolean {
   return quad.every((a, i) => {
     const b = quad[(i + 1) % quad.length];
     return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= 0;

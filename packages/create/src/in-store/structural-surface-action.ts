@@ -16,8 +16,8 @@ export interface StructuralPlanarForceParams { Name?: string; PlanarForceX?: num
  * On IFC2X3, DeltaTConstant, DeltaTY and DeltaTZ write the corresponding
  * DeltaT_Constant, DeltaT_Y and DeltaT_Z slots without changing their values.
  */
-export interface StructuralTemperatureParams { Name?: string; DeltaTConstant?: number; DeltaTY?: number; DeltaTZ?: number }
-export type StructuralSurfaceLoad =
+interface StructuralTemperatureParams { Name?: string; DeltaTConstant?: number; DeltaTY?: number; DeltaTZ?: number }
+type StructuralSurfaceLoad =
   | ({ Type: 'IfcStructuralLoadPlanarForce' } & StructuralPlanarForceParams)
   | ({ Type: 'IfcStructuralLoadTemperature' } & StructuralTemperatureParams);
 export interface StructuralSurfaceActionInStoreParams extends ActivityParams, StructuralVaryingActionParams {

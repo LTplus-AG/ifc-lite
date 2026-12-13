@@ -15,7 +15,7 @@ export interface TrimAxisTarget {
   readonly axis: ReachTarget;
   readonly wall: WallJoinRead | null;
 }
-export type TrimPlanRefusal = ReachRefusal | 'wallBody' | 'hostedUnreadable' | 'hosted' | 'join';
+type TrimPlanRefusal = ReachRefusal | 'wallBody' | 'hostedUnreadable' | 'hosted' | 'join';
 export type TrimAxisPlan =
   | (Extract<ReachPlan, { ok: true }> & { readonly wall: WallJoinWall | null; readonly joinKind: 'L' | 'T' | 'butt' | null })
   | { readonly ok: false; readonly reason: TrimPlanRefusal; readonly count?: number; readonly detail?: string };

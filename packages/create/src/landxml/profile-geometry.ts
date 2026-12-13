@@ -71,7 +71,7 @@ export function evaluateVertical(segment: VerticalSegment, x: number): { height:
 }
 
 /** Height of the whole profile at a distance along, or `null` outside it. */
-export function profileHeightAt(segments: readonly VerticalSegment[], distAlong: number): number | null {
+function profileHeightAt(segments: readonly VerticalSegment[], distAlong: number): number | null {
   for (const segment of segments) {
     const x = distAlong - segment.startDistAlong;
     if (x >= -JOIN_EPSILON_M && x <= segment.horizontalLength + JOIN_EPSILON_M) {

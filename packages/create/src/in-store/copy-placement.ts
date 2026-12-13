@@ -39,7 +39,7 @@ const UNREADABLE_GRID_PLACEMENT = "It sits on a grid crossing whose position can
 /** A product pointing straight at its grid placement has no place of its own in it. */
 const AT_THE_PLACEMENT = { location: [0, 0, 0] as CopyVec3, axis: null, refDirection: null };
 
-export function storeyPlacementId(read: LiveRead, storeyId: number | null): number | null {
+function storeyPlacementId(read: LiveRead, storeyId: number | null): number | null {
   return storeyId === null ? null : asRef(read(storeyId)?.attributes[5]);
 }
 

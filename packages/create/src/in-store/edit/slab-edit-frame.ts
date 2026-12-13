@@ -46,7 +46,7 @@ function direction(read: Read, id: unknown, fallback: [number, number, number]):
  * otherwise the NATIVE-unit height of the extrusion's bottom above the
  * element placement's origin.
  */
-export function slabExtrusionBase(
+function slabExtrusionBase(
   dataStore: IfcDataStore,
   view: MutablePropertyView,
   editor: StoreEditor,

@@ -39,7 +39,7 @@ import type { MarkupAnchor, MarkupPoint2D } from './drawing-markup.js';
 
 export type DimensionMarkupOrientation = 'aligned' | 'horizontal' | 'vertical';
 
-export const DIMENSION_MARKUP_ORIENTATIONS: readonly DimensionMarkupOrientation[] = ['aligned', 'horizontal', 'vertical'];
+const DIMENSION_MARKUP_ORIENTATIONS: readonly DimensionMarkupOrientation[] = ['aligned', 'horizontal', 'vertical'];
 
 /** One straight drawn segment, drawing coords (metres). */
 export type DimensionMarkupSegment = readonly [MarkupPoint2D, MarkupPoint2D];

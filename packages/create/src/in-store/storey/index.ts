@@ -17,16 +17,16 @@ export {
 } from './storey-level-plan.js';
 export { applyStoreyLevelEdit, storeyLevelPlanSignature, type StoreyLevelResult } from './storey-level-apply.js';
 export {
-  planStoreyDependents, planAttachmentBindings, LANDING_TOLERANCE, MIN_FLIGHT_RISE,
-  type StoreyDependents, type WallHeightChange, type AttachedHeightChange, type StairRefit, type StoreyBinding,
+   planAttachmentBindings,  
+   type WallHeightChange, type AttachedHeightChange, type StairRefit, type StoreyBinding,
 } from './storey-dependents.js';
 export {
-  readTopAttachment, writeTopAttachment, clearTopAttachment, topAttachmentProblem, homeStoreyOf,
-  STOREY_ATTACHMENT_PSET, TOP_CONSTRAINT, TOP_BINDING, NEXT_STOREY_ABOVE, FIXED_HEIGHT, RELATIVE_BINDING, EXPLICIT_BINDING,
+  readTopAttachment, writeTopAttachment, clearTopAttachment, topAttachmentProblem, 
+  STOREY_ATTACHMENT_PSET,  TOP_BINDING, NEXT_STOREY_ABOVE, FIXED_HEIGHT, RELATIVE_BINDING, EXPLICIT_BINDING,
   type TopAttachment, type TopBinding,
 } from './storey-attachment.js';
 export { setTopConstraintInStore, applyNewElementTop, type TopConstraint } from './storey-top-constraint.js';
-export { attachedKind, type AttachedKind } from './storey-attached.js';
+;
 export { planStoreyDelete, applyStoreyDelete, storeyDeletePlanSignature, type StoreyDeleteMode, type StoreyDeletePlan } from './storey-delete.js';
 export { suggestStorey, DEFAULT_STOREY_HEIGHT, type StoreySuggestion } from './storey-suggest.js';
 export {

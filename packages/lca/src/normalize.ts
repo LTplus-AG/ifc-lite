@@ -20,6 +20,10 @@ export function fold(text: string): string {
     .replace(/[̀-ͯ]/g, '');
 }
 
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+/** A part with a word, or a mark that ends a negation, counts when a negation runs across `:`. */
+const COUNTS = /[\p{L}\p{N};()]/u;
+
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 
 /**
@@ -98,7 +102,7 @@ function read(text: string): Reading {
     // ['', keyword, text, separator, text, ...]: each text follows its separator.
     const parts = match[0].split(ITEM_BREAK);
     open = match.index + match[0].length === folded.length;
-    dangling = open && !/[a-z0-9]/.test(parts[parts.length - 1]);
+    dangling = open && !WORD_CHAR.test(parts[parts.length - 1]);
     // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
     const opener = parts[1];
     const sansless = opener === 'ni';
@@ -106,8 +110,9 @@ function read(text: string): Reading {
     for (let i = 1; i < parts.length; i += 2) {
       const [head, ...rest] = tokens(parts[i + 1]);
       if (head === undefined) {
-        // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name lacks something.
-        if (/[a-z0-9]/.test(parts[i + 1])) unclear = true;
+        // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name
+        // lacks something. A bare number only as the first item: `ohne Bewehrung 10 und 20` is a range.
+        if ((i === 1 ? WORD_CHAR : /\p{L}/u).test(parts[i + 1])) unclear = true;
         continue;
       }
       swallowed.push(...rest);
@@ -150,7 +155,7 @@ export function nameNegations(name: string): Negated {
   const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   let unclear = clean.unclear || readings.some((r) => r.unclear);
-  // Backwards, so `next` is the first part after j with a letter or digit.
+  // Backwards, so `next` is the first part after j that counts (stripped ids leave `[]`, `#`, `-`).
   for (let j = parts.length - 1, next = parts.length; j >= 0; j--) {
     const r = readings[j];
     if (r.open && next < parts.length) {
@@ -160,10 +165,11 @@ export function nameNegations(name: string): Negated {
         // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
         const c = read(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
         for (const t of c.excluded) excluded.add(t);
-        unclear ||= c.unclear;
+        // Nothing excluded (`ohne:;Putz`): the object is lost, so never assign.
+        unclear ||= c.unclear || c.excluded.length === 0;
       }
     }
-    if (WORD_CHAR.test(parts[j])) next = j;
+    if (COUNTS.test(parts[j])) next = j;
   }
   return { excluded: [...excluded], swallowed: clean.swallowed, unclear };
 }
@@ -211,7 +217,6 @@ function trimEndWhile(text: string, drop: (ch: string) => boolean): string {
   return text.slice(0, end);
 }
 
-const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /**
  * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,

@@ -261,6 +261,12 @@ describe('matchMaterials', () => {
     for (const name of ['Beton ohne,:Putz', 'Beton ohne -:Putz']) expect(nameNegations(name).excluded, name).toEqual(['putz']);
     // A negation that excludes nothing leaves the name unclear, carried or not.
     expect(negated('Beton ohne 200').unclear).toBe(true);
+    // A part with `;()` ends the carry; a lost object, a non-ASCII one, or a leading mark leaves it unclear (/code-review on 1dd3a3532a).
+    expect(nameNegations('Beton ohne:;:Putz')).toMatchObject({ excluded: [], unclear: true });
+    expect(nameNegations('Kalksandstein ohne Putz:;:Beton').unclear).toBe(false);
+    for (const name of ['Beton ohne:, Putz', 'Beton ohne:(Putz)', 'Beton ohne:;Putz', 'Beton ohne:Ø:Putz']) expect(nameNegations(name).unclear, name).toBe(true);
+    expect(negated('Beton ohne Ø').unclear).toBe(true);
+    expect(negated('Beton ohne Bewehrung 10 und 20').unclear).toBe(false);
     for (const name of ['Beton ohne:200:Putz', 'Kalksandstein ohne:200:Beton']) expect(nameNegations(name).unclear, name).toBe(true);
     expect(negated('Beton senza gli inerti')).toEqual({ excluded: ['inerti'], swallowed: [], unclear: false });
     // With no part kept, a negation's synonyms do not reach the next part, unless it dangles into it.

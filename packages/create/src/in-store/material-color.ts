@@ -4,7 +4,7 @@
 
 import { effectiveReferencers } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { effectiveMetadataRecord, type IfcDataStore } from '@ifc-lite/parser';
 import type { SurfaceStyleColor } from './_emit-helpers.js';
 import { emitMaterialAppearance, parseMaterialColor, type ReadEntity } from './material-appearance.js';
 import { resolveBodyContextId } from './resolve-anchor.js';
@@ -82,7 +82,11 @@ export function setMaterialColorInStore(
   // The reader has already unwrapped literal markers.
   const name = typeof material.attributes[0] === 'string' ? material.attributes[0] : undefined;
   const result = editor.runAtomic(draft => {
-    const live = createStyleEntityReader(store, draft);
+    const overlay = draft.getMutationView();
+    const readDraft = createStyleEntityReader(store, draft);
+    const live: ReadEntity = entityId => overlay.getAttributeMutationsForEntity(entityId).length
+      ? effectiveMetadataRecord(store, entityId, overlay)
+      : readDraft(entityId);
     const appearance = emitMaterialAppearance(draft, store.schemaVersion, materialId, name, parsed, contextId, existing && { existing, read: live });
     if (existing) removeDetachedAppearance(draft, store, live, existing.representations);
     return appearance;

@@ -115,6 +115,16 @@ describe('setMaterialColorInStore', () => {
     expect(appearance((await open(save())).store, 21).rgb).toEqual([0, 1, 0]);
   });
 
+  it('#13360 review 3 carries named Side and Transparency edits into the new style', async () => {
+    const { editor, store, save } = await fixture('IFC4');
+    editor.setAttribute(27, 'Side', 'NEGATIVE');
+    editor.setAttribute(29, 'Transparency', '0.75');
+    setMaterialColorInStore(editor, store, 20, '#0f0');
+    const { surface, shading } = appearance((await open(save())).store, 20);
+    expect.soft(surface[1]).toBe('.NEGATIVE.');
+    expect(shading.attributes[1]).toBe(0.75);
+  });
+
   for (const schema of ['IFC2X3', 'IFC4'] as const) {
     it(`${schema} replaces the shared surface twice without changing Tile or the curve`, async () => {
       const { editor, store, save } = await fixture(schema);

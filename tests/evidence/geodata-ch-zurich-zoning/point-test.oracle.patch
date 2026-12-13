@@ -1,11 +1,11 @@
 --- a/packages/geodata-ch/src/oereb-zh.ts
 +++ b/packages/geodata-ch/src/oereb-zh.ts
-@@ -199,7 +199,7 @@
-     throw new Error(`${typeName}: the WFS returned ${features.length} features, the most asked for, without numberMatched; more may exist (${url})`);
+@@ -220,7 +220,7 @@
    }
-   const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: areaGeometry(f?.geometry) }));
--  const hits = all.filter((f) => f.geometry !== null);
-+  const hits = all.filter((f) => f.geometry !== null && pointInArea(x, y, f.geometry));
-   return { url, hits, untested: all.filter((f) => f.geometry === null).length };
- }
- 
+   const all = features.map((f) => {
+     const { geometry, broken } = areaGeometry(f?.geometry);
+-    return { props: f?.properties ?? {}, geometry, hit: geometry !== null, broken };
++    return { props: f?.properties ?? {}, geometry, hit: geometry !== null && pointInArea(x, y, geometry), broken };
+   });
+   // A hit on a usable member counts even when another member is broken; a miss is only a miss when nothing was broken.
+   const hits = all.filter((f) => f.hit).map(({ props, geometry }) => ({ props, geometry }));

@@ -19,7 +19,7 @@
  */
 
 import { attributionFor } from './attribution.js';
-import type { Geometry, MultiPolygonGeometry, PolygonGeometry, Sourced } from './contracts.js';
+import type { Geometry, MultiPolygonGeometry, PolygonGeometry, Position, Sourced } from './contracts.js';
 import type { HttpClient } from './http.js';
 import { query } from './http.js';
 import { assertLv95Point, LV95, pointInArea } from './lv95.js';
@@ -144,11 +144,14 @@ export interface ZurichZoningAtPoint extends Sourced {
   noiseSensitivity: ZurichNoiseSensitivity[];
   /** The GetFeature URLs that were read. */
   requestUrls: string[];
-  /** Per list, features the WFS returned without Polygon/MultiPolygon geometry: they could not be tested against the point and are not in the list. */
+  /**
+   * Per list, features that could not be tested against the point and are not in the list: no
+   * Polygon/MultiPolygon geometry, or none that contains the point while some member is empty or broken.
+   */
   untestedFeatures: { zones: number; noiseSensitivity: number };
 }
 
-/** A WFS feature as the mappers read it; one without area geometry is counted in `untestedFeatures`. */
+/** A WFS feature as the mappers read it, with its usable polygon members only. */
 interface Hit {
   props: Record<string, unknown>;
   geometry: AreaGeometry | null;
@@ -168,17 +171,25 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-/** A ring that can enclose a point: at least three positions (a triangle, closed or not), each two finite numbers. */
+/** A ring that can enclose a point: finite positions, at least three of them distinct from the closing one. */
 function isRing(r: unknown): boolean {
-  return Array.isArray(r) && r.length >= 3 && r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  if (!Array.isArray(r) || !r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return false;
+  const closed = r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1];
+  return r.length - (closed ? 1 : 0) >= 3;
 }
 
-/** A polygon is testable when each member has rings and all of them are rings; anything else is untested, not empty. */
-function areaGeometry(g: Geometry | null | undefined): AreaGeometry | null {
-  const polygonOk = (rings: unknown) => Array.isArray(rings) && rings.length > 0 && rings.every(isRing);
-  if (g?.type === 'Polygon') return polygonOk(g.coordinates) ? g : null;
-  if (g?.type === 'MultiPolygon') return Array.isArray(g.coordinates) && g.coordinates.length > 0 && g.coordinates.every(polygonOk) ? g : null;
-  return null;
+/**
+ * The polygon members that can be tested against a point, and whether any member was empty or broken. A
+ * member with a broken hole is not usable either: testing its shell alone could put the point in the hole.
+ */
+function areaGeometry(g: Geometry | null | undefined): { geometry: AreaGeometry | null; broken: boolean } {
+  const polygonOk = (rings: unknown): rings is Position[][] => Array.isArray(rings) && rings.length > 0 && rings.every(isRing);
+  if (g?.type === 'Polygon') return polygonOk(g.coordinates) ? { geometry: g, broken: false } : { geometry: null, broken: true };
+  if (g?.type !== 'MultiPolygon') return { geometry: null, broken: false };
+  const members = Array.isArray(g.coordinates) ? g.coordinates.filter(polygonOk) : [];
+  const broken = !Array.isArray(g.coordinates) || g.coordinates.length === 0 || members.length < g.coordinates.length;
+  if (members.length === 0) return { geometry: null, broken };
+  return { geometry: members.length === g.coordinates.length ? g : { type: 'MultiPolygon', coordinates: members }, broken };
 }
 
 function zurichWfsUrl(typeName: string, x: number, y: number): string {
@@ -207,9 +218,13 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
   if (matched === undefined && features.length >= MAX_FEATURES) {
     throw new Error(`${typeName}: the WFS returned ${features.length} features, the most asked for, without numberMatched; more may exist (${url})`);
   }
-  const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: areaGeometry(f?.geometry) }));
-  const hits = all.filter((f) => f.geometry !== null && pointInArea(x, y, f.geometry));
-  return { url, hits, untested: all.filter((f) => f.geometry === null).length };
+  const all = features.map((f) => {
+    const { geometry, broken } = areaGeometry(f?.geometry);
+    return { props: f?.properties ?? {}, geometry, hit: geometry !== null && pointInArea(x, y, geometry), broken };
+  });
+  // A hit on a usable member counts even when another member is broken; a miss is only a miss when nothing was broken.
+  const hits = all.filter((f) => f.hit).map(({ props, geometry }) => ({ props, geometry }));
+  return { url, hits, untested: all.filter((f) => !f.hit && (f.geometry === null || f.broken)).length };
 }
 
 function toZone({ props: p, geometry }: Hit): ZurichZone {

@@ -53,10 +53,10 @@ ENDSEC;
 END-ISO-10303-21;`;
 }
 
-async function setup(schema: Schema = 'IFC4', ownerHistoryId: number | null = null, anchorSchema: Schema | null = schema) {
+async function setup(schema: Schema = 'IFC4', ownerHistoryId: number | null = null, anchorSchema: Schema | null = schema, source = model(schema)) {
   // null means the anchor names no schema at all.
   const store: IfcDataStore = await new IfcParser().parseColumnar(
-    new TextEncoder().encode(model(schema)).buffer as ArrayBuffer,
+    new TextEncoder().encode(source).buffer as ArrayBuffer,
     { disableWorkerScan: true },
   );
   const view = new MutablePropertyView(null, 'm1');
@@ -94,6 +94,12 @@ describe('addRelConnectsElementsToStore', () => {
     it('refuses a pair the source file already connects, in either direction', async () => {
       const { connect } = await setup(schema, ownerHistoryId);
       expect(() => connect(100, 101)).toThrow(/already connected by #200/);
+      expect(() => connect(101, 100)).toThrow(/already connected by #200/);
+    });
+
+    it.each(['=/* edge */', ' /* edge */='])('detects a connection with STEP trivia at #200%s', async assignment => {
+      const source = model(schema).replace('#200=', `#200${assignment}`);
+      const { connect } = await setup(schema, ownerHistoryId, schema, source);
       expect(() => connect(101, 100)).toThrow(/already connected by #200/);
     });
 

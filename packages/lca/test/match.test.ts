@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { calculate, matchMaterials, type Matcher, type MaterialQuantity } from '../src/index.js';
 import { lexicalMatch } from '../src/match.js';
 import { cleanMaterialName } from '../src/clean.js';
+import { IMPLIES, SYNONYMS } from '../src/synonyms.js';
 import { groupHintsFor, nameNegations, negated, synonymTokensFor, tokens } from '../src/normalize.js';
 import { numbers, valueGroups } from '../src/numbers.js';
 import { material, synthetic } from './helpers.js';
@@ -410,6 +411,7 @@ describe('matchMaterials', () => {
   });
 
   it('reads rebar in Stahlbeton, and spares a synonym in a compound but not the word itself (Neon r7 on #13361)', async () => {
+    expect(Object.keys(IMPLIES).filter((k) => !Object.hasOwn(SYNONYMS, k))).toEqual([]);
     expect(await assignedTo('Stahlbeton')).toBeUndefined();
     expect((await run('Stahlbeton')).matches[0].candidates.map((c) => c.code)).toEqual(['01.002']);
     expect(nameNegations('Kunststoffdichtungsbahn ohne EPDM').excluded).not.toContain('dichtungsbahn');

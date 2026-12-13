@@ -12,7 +12,7 @@
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
-import { ABBREVIATIONS, groupHintsFor, lackedTerms, nameAffirms, nameNegations, synonymTokensFor, tokens } from './normalize.js';
+import { ABBREVIATIONS, groupHintsFor, lackedTerms, MIN_CONTAINED, nameAffirms, nameNegations, synonymTokensFor, tokens, within } from './normalize.js';
 import { numbers, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
@@ -53,11 +53,6 @@ const WEIGHTS = {
   offHint: 0.9,
 } as const;
 
-/** Containment needs at least this many characters on the shorter side. */
-const MIN_CONTAINED = 4;
-
-/** `inner` is part of the compound `outer` (`beton` in `hochbaubeton`). */
-const within = (outer: string, inner: string): boolean => inner.length >= MIN_CONTAINED && outer.includes(inner);
 
 function tokenSimilarity(q: string, c: string): number {
   if (q === c) return 1;

@@ -92,20 +92,21 @@ interface Reading extends Negated {
 /** Words the texts affirm, with the KBOB tokens their synonyms imply and the words those keys imply (`Stahlbeton` has rebar). */
 const affirmedBy = (texts: readonly string[]) => new Set(texts.flatMap((t) => [...tokens(t), ...keysIn(t).flatMap((k) => [...k.terms, ...k.implies])]));
 
+/** Containment needs at least this many characters on the shorter side. */
+export const MIN_CONTAINED = 4;
+
+/** `inner` is part of the compound `outer` (`beton` in `hochbaubeton`). */
+export const within = (outer: string, inner: string): boolean => inner.length >= MIN_CONTAINED && outer.includes(inner);
+
 /**
  * The excluded words plus the negated synonyms the name does not affirm,
  * alone or in a compound: `Dichtungsbahn ohne EPDM` and
- * `Kunststoffdichtungsbahn ohne EPDM` keep Dichtungsbahn. A name that
- * affirms the negated word itself (`Steel without steel`) spares nothing.
+ * `Kunststoffdichtungsbahn ohne EPDM` keep Dichtungsbahn.
  */
-function withSynonyms(excluded: readonly string[], synonyms: readonly string[], affirmed: () => Set<string>, self: boolean): string[] {
-  const spared = synonyms.length > 0 && !self ? [...affirmed()] : [];
-  const affirms = (w: string) => spared.some((t) => t === w || (w.length >= MIN_COMPOUND && t.includes(w)));
-  return [...new Set([...excluded, ...synonyms.filter((t) => !affirms(t))])];
+function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], affirmed: () => Set<string>): string[] {
+  const spared = synonyms.length > 0 ? [...affirmed()] : [];
+  return [...new Set([...excluded, ...synonyms.filter((w) => !spared.some((t) => t === w || within(t, w)))])];
 }
-
-/** A compound affirms a word this long that it contains. */
-const MIN_COMPOUND = 4;
 
 function read(text: string): Reading {
   const folded = fold(text);
@@ -124,7 +125,9 @@ function read(text: string): Reading {
     // part when open (`dangling`), lost when a mark closed it (`ohne; Putz`).
     const objectless = !WORD_CHAR.test(parts[parts.length - 1]);
     dangling = open && objectless;
-    if (dangling) tail = folded.slice(match.index + match[0].length - parts[parts.length - 1].length - parts[parts.length - 2].length);
+    // The split keeps its separators, so the last one starts this far into the text.
+    const lastBreak = match.index + match[0].length - parts[parts.length - 1].length - parts[parts.length - 2].length;
+    if (dangling) tail = folded.slice(lastBreak);
     if (objectless && !open) unclear = true;
     // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
     const opener = parts[1];
@@ -184,8 +187,9 @@ function readAlone(text: string): PartsReading {
  */
 function toNegated({ excluded, synonyms, swallowed, unclear, texts }: PartsReading): Negated {
   const words = new Set(texts.flatMap(tokens));
+  // Negating a word it affirms (`Steel without steel`) spares nothing.
   const self = excluded.some((w) => words.has(w));
-  return { excluded: withSynonyms(excluded, synonyms, () => affirmedBy(texts), self), swallowed, unclear: unclear || self };
+  return { excluded: withSynonyms(excluded, synonyms, self ? () => new Set() : () => affirmedBy(texts)), swallowed, unclear: unclear || self };
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
@@ -220,8 +224,7 @@ function readParts(name: string): PartsReading {
   const synonyms = readings.flatMap((r) => r.synonyms);
   // Parts joined by a dangling keyword affirm only as one text (`Holz ohne: Steel` affirms no steel),
   // and a carried part affirms nothing even when it carries on (`A ohne:B ohne:C` affirms no B).
-  const joined = new Map<number, string>();
-  const tails = new Map<number, string>();
+  const joined = new Map<number, { both: string; tail: string }>();
   const carried = new Set<number>();
   let unclear = clean.unclear || readings.some((r) => r.unclear);
   // Backwards, so `next` is the first part after j that counts (a stripped `#1234567` leaves `#`).
@@ -237,9 +240,8 @@ function readParts(name: string): PartsReading {
         const c = read(both);
         for (const t of c.excluded) excluded.add(t);
         synonyms.push(...c.synonyms);
-        joined.set(j, both);
         // Carried itself, the part affirms only past its own keyword: `Putz ohne:Farbe, Bewehrung` affirms Bewehrung.
-        tails.set(j, `${r.tail} ${parts[next]}`);
+        joined.set(j, { both, tail: `${r.tail} ${parts[next]}` });
         carried.add(next);
         // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
         unclear ||= c.unclear || (c.dangling && !readings[next].dangling);
@@ -249,7 +251,7 @@ function readParts(name: string): PartsReading {
   }
   const texts = [
     ...parts.filter((_, i) => !joined.has(i) && !carried.has(i)),
-    ...[...joined].map(([from, both]) => (carried.has(from) ? (tails.get(from) ?? '') : both)),
+    ...[...joined].map(([from, { both, tail }]) => (carried.has(from) ? tail : both)),
   ];
   return { excluded: [...excluded], synonyms, swallowed: clean.swallowed, unclear, texts };
 }

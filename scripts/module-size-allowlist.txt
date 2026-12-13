@@ -194,7 +194,6 @@
    835 packages/parser/src/material-resolver.ts
    787 packages/parser/src/on-demand-extractors.ts
    494 packages/parser/src/source-bytes.ts
-   511 packages/plugin-api/src/types.ts
    423 packages/provenance/src/certificate.ts
    410 packages/provenance/src/commutation.ts
    429 packages/provenance/src/dag-engine.ts

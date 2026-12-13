@@ -261,6 +261,57 @@ describe('ListPanel — execution failure surfaces to the user (#4317)', () => {
     assert.deepEqual(saved.grouping, { columnId: 'parent', columnIds: ['parent'], sumColumnIds: [] });
   });
 
+  it('keeps an ordinary material Name column and its grouping across layer rows on and off', () => {
+    const name = { id: 'mat-name', source: 'material' as const, propertyName: 'Name', label: 'Material name' };
+    const definition: ListDefinition = {
+      ...definitionWithNoMatch(), columns: [{ ...name }],
+      grouping: { columnId: name.id, columnIds: [name.id], sumColumnIds: [] },
+    };
+    seedStore([definition]);
+    useViewerStore.setState({ pendingListDraft: definition });
+    const container = render(<ListPanel />);
+    const button = (text: string) => {
+      const match = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+      assert.ok(match, text);
+      return match;
+    };
+    click(button('One row per material layer'));
+    click(button('One row per material layer'));
+    click(button('Save'));
+    const saved = useViewerStore.getState().listDefinitions[0];
+    assert.ok(!saved.materialLayers);
+    assert.deepEqual(saved.columns.filter(column => column.id === name.id), [name]);
+    assert.deepEqual(saved.grouping, { columnId: name.id, columnIds: [name.id], sumColumnIds: [] });
+  });
+
+  it('counts layer rows as layers, not matched entities, for one wall with two layers', async () => {
+    const file = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('t','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj000000000000000001',$,'Demo',$,$,$,$,$,$);
+#10=IFCWALL('0Wall000000000000000010',$,'Panel',$,$,$,$,$,$);
+#11=IFCMATERIAL('Board',$,$);
+#12=IFCMATERIALLAYER(#11,0.025,$,'Face',$,$,$);
+#13=IFCMATERIALLAYER(#11,0.1,$,'Core',$,$,$);
+#14=IFCMATERIALLAYERSET((#12,#13),'Stack',$);
+#15=IFCRELASSOCIATESMATERIAL('0Mat000000000000000015',$,$,$,(#10),#14);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer);
+    seedStore([{
+      ...definitionWithNoMatch(), id: 'Layers', name: 'Layers', entityTypes: [IfcTypeEnum.IfcWall], materialLayers: true,
+      columns: [{ id: 'wall', source: 'attribute', propertyName: 'Name' }, { id: 't', source: 'material', propertyName: 'LayerThickness' }],
+    }], store);
+    const container = render(<ListPanel />);
+    const run = container.querySelector('button[aria-label="Run list Layers"]');
+    assert.ok(run);
+    click(run);
+    await waitFor(() => Boolean(useViewerStore.getState().listResult), 'layer results');
+    const text = container.textContent ?? '';
+    assert.match(text, /Layers · 2/);
+    assert.doesNotMatch(text, /matched entit/);
+  });
+
   it('numbers workbook sheets in selection order and closes without changing the active list', () => {
     seedStore(['Walls', 'Slabs'].map(name => ({ ...definitionWithNoMatch(), name, id: name })));
     const container = render(<ListPanel />);

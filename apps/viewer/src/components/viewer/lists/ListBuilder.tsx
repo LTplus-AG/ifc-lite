@@ -38,7 +38,7 @@ import { collectScopeTypes } from '@/lib/lists/scope-types';
 import { rebuildGrouping } from './list-table-utils';
 import { GroupingBody } from './ListGroupingBody';
 import { CapturedScopeControl } from '../result/CapturedScopeControl';
-import { canSumMaterialColumn, createMaterialIdResolver, materialColumns } from './material-columns';
+import { canSumMaterialColumn, createMaterialIdResolver, isLayerModeField, materialColumns } from './material-columns';
 import { Section, Chip } from './ListBuilder.parts';
 import { ListModelTagScopeEditor } from './ListModelTagScopeEditor';
 import { FilterGroupEditor, type FilterGroupEditorState } from '../FilterGroupEditor';
@@ -193,7 +193,7 @@ export function ListBuilder({ providers, stores, modelIds, initial, onSave, onCa
     const next = materialLayers === mode ? false : mode;
     const fields = next ? materialColumns(next === 'components', t) : [];
     for (const col of columns) {
-      if (col.source !== 'material' || col.propertyName === 'Material') continue;
+      if (col.source !== 'material' || !isLayerModeField(col.propertyName)) continue;
       const replacement = fields.find(field => field.propertyName === col.propertyName);
       if (!replacement) removeColumn(col.id);
       else setColumns(prev => prev.map(c => c.id === col.id ? { ...c, label: replacement.label } : c));

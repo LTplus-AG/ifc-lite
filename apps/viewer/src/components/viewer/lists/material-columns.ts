@@ -41,3 +41,7 @@ export function materialColumns(components: boolean, t: UseTranslationResult['t'
     column('material-category', 'MaterialCategory', t('lists.builder.materialCategory')),
   ] : fields;
 }
+
+const LAYER_MODE_FIELDS = new Set(materialColumns(true, (key => key) as UseTranslationResult['t']).map(field => field.propertyName));
+/** Fields that only layer rows populate. Ordinary material columns such as Name stay when the mode changes. */
+export function isLayerModeField(propertyName: string): boolean { return LAYER_MODE_FIELDS.has(propertyName); }

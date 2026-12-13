@@ -29,12 +29,16 @@ export function ListResultChrome({ result, visibleCount, filters, actions, child
     ...(unavailableRows ? [t('lists.resultChrome.rowsUnavailable', { count: unavailableRows })] : []),
     ...(filteredRows ? [t('lists.resultChrome.filtered', { count: filteredRows })] : []),
   ];
+  // Layer rows count layers or components, not matched elements.
+  const rowCount = definition?.materialLayers
+    ? t(definition.materialLayers === 'components' ? 'lists.componentCount' : 'lists.layerCount', { count: result.totalCount })
+    : null;
   return <ResultView source={source} className="flex-1 min-h-0"
     header={<ResultSource source={source} models={models?.models ?? []}
-      population={t(definition?.materialLayers === 'components' ? 'lists.componentCount' : definition?.materialLayers ? 'lists.layerCount' : 'lists.resultChrome.matched', { count: result.totalCount })} />}
+      population={rowCount ?? t('lists.resultChrome.matched', { count: result.totalCount })} />}
     coverage={<ResultCoverage status={!definition || !models ? 'uncertain' : stale ? 'stale' : models.omittedModels.length || models.unavailableSnapshotModels || unavailableRows || result.incompleteMaterials ? 'partial' : 'complete'}
       counts={t('lists.resultChrome.visible', { count: visibleCount })} incomplete={incomplete} />}
-    summary={<span className="text-xs text-muted-foreground">{t('lists.panel.resultsSummary', {
+    summary={<span className="text-xs text-muted-foreground">{rowCount ?? t('lists.panel.resultsSummary', {
       count: result.totalCount, countDisplay: formatLocaleCount(result.totalCount, locale), ms: result.executionTime.toFixed(0),
     })}</span>}
     filters={filters} actions={actions} rows={children} />;

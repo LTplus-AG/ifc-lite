@@ -1,0 +1,11 @@
+--- a/packages/create/src/in-store/rel-connects-elements.ts
++++ b/packages/create/src/in-store/rel-connects-elements.ts
+@@ -64,7 +64,7 @@ export function addRelConnectsElementsToStore(
+   const { RelatingElement: relating, RelatedElement: related } = params;
+   assertConnectableElements(editor, registry, relating, related, OP);
+   const existing = findElementConnection(editor, store, registry, relating, related);
+-  if (existing !== null && false) {
++  if (existing !== null) {
+     throw new Error(`${OP}: #${relating} and #${related} are already connected by #${existing}`);
+   }
+   const attributes = schemaAttributes(registry, 'IfcRelConnectsElements', {

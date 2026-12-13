@@ -136,15 +136,8 @@ function fallbackCreatedReferences(
   const tokens = retype
     ? retypeArgTokens(rawTokens, row.type, effectiveType, retype.predefinedType, schema).tokens
     : rawTokens;
-  let needsPad = Boolean(named?.some(({ name }) => attrNames.indexOf(name) >= tokens.length));
-  if (!needsPad && positional) {
-    for (const [index] of positional) {
-      if (index >= tokens.length && index < attrNames.length) {
-        needsPad = true;
-        break;
-      }
-    }
-  }
+  const needsPad = Boolean(named?.some(({ name }) => attrNames.indexOf(name) >= tokens.length))
+    || (positional ? [...positional.keys()].some(index => index >= tokens.length && index < attrNames.length) : false);
   const effectiveLength = needsPad ? Math.max(tokens.length, attrNames.length) : tokens.length;
   const authoredToken = (targetIndex: number): string => {
     const token = tokens[targetIndex];

@@ -86,16 +86,15 @@ interface Indexed {
   groupTokens: string[];
   /** The lengths in the name, in mm. */
   lengths: ReadonlySet<string>;
-  /** {@link valueGroups} keys of the name, lengths included. */
+  /** {@link valueGroups} keys of the name, lengths included, so `Bohrpfahl 900` finds `900 mm`. */
   groupKeys: ReadonlySet<string>;
   numberCount: number;
 }
 
 /**
  * A length in the query matches only the same length (`25cm` and `250 mm`,
- * never the `25` of `C25/30`); a bare query number matches by value, so
- * `Bohrpfahl 900` finds `900 mm`. Length matches rank first: in `Beton
- * C25/30 20 cm` the 20 cm decides, not the grade's 25.
+ * never the `25` of `C25/30`). Length matches rank first: in `Beton C25/30
+ * 20 cm` the 20 cm decides, not the grade's 25.
  */
 const lengthsIn = (found: NameNumber[]): string[] => found.flatMap((n) => (n.mm === undefined ? [] : [n.mm]));
 

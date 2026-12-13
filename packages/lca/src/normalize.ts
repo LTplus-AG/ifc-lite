@@ -251,10 +251,12 @@ export function valueGroups(text: string, lengths = false): string[] {
     const { value } = nameNumber(match);
     const bare = !unit && !percent;
     const gap = read.slice(end, match.index);
-    if (bare && grade && current.length === 1 && GRADE_JOIN.test(gap)) current.push(gap.includes('e') ? `e${value}` : value);
-    else if (bare && current.length === 2 && /^[-–—]$/.test(gap)) {
-      // A third dashed number makes a dimension run (`140-100-70`), not a grade.
-      for (const v of current) keys.add(v);
+    const dash = /^[-–—]$/.test(gap);
+    if (bare && grade && current.length === 1 && GRADE_JOIN.test(gap)) {
+      current.push(gap.includes('e') ? `e${value}` : value);
+      grade = dash; // once joined: whether a third dashed number makes a run of dimensions
+    } else if (bare && grade && current.length === 2 && dash) {
+      for (const v of current) keys.add(v); // `140-100-70` is no grade
       current = [value];
       grade = false;
     } else {

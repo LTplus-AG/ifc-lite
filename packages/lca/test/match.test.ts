@@ -95,6 +95,9 @@ describe('lexicalMatch', () => {
     // A spaced dash or a dimension run is no grade.
     expect(valueGroups('Beton C25 - 30')).toEqual(['25', '30']);
     expect(valueGroups('Kalksandstein B 140-100-70')).toEqual(['140', '100', '70']);
+    // A slashed grade stays whole before a dash (#13356).
+    expect(valueGroups('Beton C25/E30-40')).toEqual(['25/e30', '40']);
+    expect(valueGroups('Beton C25/30-40')).toEqual(['25/30', '40']);
     expect(valueGroups('Beton B 35/25')).toEqual(['35/25']);
     expect(valueGroups('Holz 18mm 60/120')).toEqual(['60', '120']);
     expect(valueGroups('Holz 40 mm 60/120')).toEqual(['60', '120']);

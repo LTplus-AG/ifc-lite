@@ -1,6 +1,6 @@
 --- a/packages/create/src/in-store/material-appearance.ts
 +++ b/packages/create/src/in-store/material-appearance.ts
-@@ -106,7 +106,7 @@
+@@ -110,7 +110,7 @@
      replacementRefs.push(ref(representation.expressId));
    }
    representations.unshift(...replacementRefs);

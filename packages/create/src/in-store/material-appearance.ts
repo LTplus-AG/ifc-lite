@@ -74,7 +74,11 @@ export function emitMaterialAppearance(
   const replacedReps: ReplacedRep[] = [];
   const retainedPlans: RetainedRep[] = [];
   if (replace) {
-    const remember = (style: StyleEntity) => { previous ??= surfaceAppearance(replace.read, style); };
+    const remember = (style: StyleEntity) => {
+      if (previous !== undefined && previous.transparency !== undefined) return;
+      const next = surfaceAppearance(replace.read, style);
+      if (previous === undefined || next.transparency !== undefined) previous = next;
+    };
     for (const id of replace.existing.representations) {
       const plan = planWithoutSurfaceStyles(replace.read, id, contextId, remember, rep => replacedReps.push(rep));
       if (plan !== null) retainedPlans.push(plan);
@@ -210,7 +214,7 @@ function renderingSelect(read: ReadEntity, value: unknown, allowColourRef: boole
   return id !== null && read(id)?.type.toUpperCase() === 'IFCCOLOURRGB' ? ref(id) : null;
 }
 
-function surfaceAppearance(read: ReadEntity, style: StyleEntity): SurfaceAppearance | undefined {
+function surfaceAppearance(read: ReadEntity, style: StyleEntity): SurfaceAppearance {
   const side = label(style.attributes[1]) ?? '.BOTH.';
   for (const id of materialRefs(style.attributes[2])) {
     const shading = read(id);
@@ -227,5 +231,5 @@ function surfaceAppearance(read: ReadEntity, style: StyleEntity): SurfaceAppeara
     }
     return appearance;
   }
-  return undefined;
+  return { side, transparency: undefined };
 }

@@ -1193,6 +1193,34 @@ END-ISO-10303-21;`;
     expect(reopened2.getEntity(48)!.attributes[2]).toEqual(items1b);
     expect(reopened2.getEntity(49)!.attributes[2]).toEqual(items2b);
   });
+
+  it('#13360 review 4906226996 keeps Side on a lighting-only surface style and prefers a later shaded style', async () => {
+    const litOnly = await fixture('IFC4', `
+#40=IFCMATERIAL('Lit',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#45),$);
+#45=IFCSURFACESTYLE('Lit',.NEGATIVE.,(#46));
+#46=IFCSURFACESTYLELIGHTING(#30,#30,#30,#30);`);
+    setMaterialColorInStore(litOnly.editor, litOnly.store, 40, '#0f0');
+    const reopenedLit = appearance((await open(litOnly.save())).store, 40);
+    expect(reopenedLit.surface[1]).toBe('.NEGATIVE.');
+    expect(reopenedLit.rgb).toEqual([0, 1, 0]);
+
+    const litThenShaded = await fixture('IFC4', `
+#40=IFCMATERIAL('LitAndShaded',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#45,#47),$);
+#45=IFCSURFACESTYLE('Lit',.NEGATIVE.,(#46));
+#46=IFCSURFACESTYLELIGHTING(#30,#30,#30,#30);
+#47=IFCSURFACESTYLE('Shaded',.POSITIVE.,(#48));
+#48=IFCSURFACESTYLESHADING(#30,0.7);`);
+    setMaterialColorInStore(litThenShaded.editor, litThenShaded.store, 40, '#0f0');
+    const reopenedBoth = appearance((await open(litThenShaded.save())).store, 40);
+    expect(reopenedBoth.surface[1]).toBe('.POSITIVE.');
+    expect(reopenedBoth.shading.attributes[1]).toBe(0.7);
+  });
 });
 
 it('#13360 Y2 rejects non-string material text before creating a row', async () => {

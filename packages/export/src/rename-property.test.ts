@@ -1535,3 +1535,39 @@ it('deduplicates retained removed members by viewName when one is natively renam
     .map(p => ({ name: p.name, value: p.value }));
   expect(exportA).toEqual(viewA);
 });
+
+it('does not refuse unwritable edits on an id-less member natively renamed and hidden by renameRemoval (#13362 code review round 20 finding 2)', async () => {
+  const { store, view, write } = await setup();
+  const idlessExtractor = (id: number) => extractPropertiesOnDemand(store, id).map(s => ({
+    ...s,
+    properties: s.properties.map(p => ({ ...p })),
+  }));
+  view.setOnDemandExtractor(idlessExtractor);
+  view.setAttribute(4, 'Name', 'Breadth');
+  view.setPositionalAttribute(4, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
+  view.deleteProperty(1, 'A', 'Size');
+
+  expect(view.getPropertyMutation(1, 'A', 'Width')).toEqual({
+    operation: 'DELETE',
+    renameRemoval: 'member',
+  });
+  const out = write();
+  expect(out).not.toContain("'Breadth'");
+  expect(out).not.toContain("'Size'");
+  expect(out).not.toMatch(/^#4=/m);
+  const { store: parsed } = await setup('', out);
+  expect(extractPropertiesOnDemand(parsed, 1).filter(s => s.name === 'A').flatMap(s => s.properties))
+    .toMatchObject([{ name: 'Status', value: 'NEW' }]);
+
+  // Control: while A.Size is still live, the unwritable edit on moved #4 must refuse export.
+  const control = await setup();
+  control.view.setOnDemandExtractor(id => extractPropertiesOnDemand(control.store, id).map(s => ({
+    ...s,
+    properties: s.properties.map(p => ({ ...p })),
+  })));
+  control.view.setAttribute(4, 'Name', 'Breadth');
+  control.view.setPositionalAttribute(4, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  control.view.renameProperty([1], path('A', 'Width'), path('A', 'Size'));
+  expect(control.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});

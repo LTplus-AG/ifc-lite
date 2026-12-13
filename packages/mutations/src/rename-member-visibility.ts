@@ -15,13 +15,19 @@ export type RemovedIds = { readonly operation?: 'SET' | 'DELETE'; readonly remov
 export type DeleteIdentity = RemovedIds & {
   readonly operation: 'SET' | 'DELETE';
   readonly deleteAll?: boolean;
-  readonly renamedFrom?: { readonly psetName: string; readonly sourceId?: number };
+  readonly renamedFrom?: {
+    readonly psetName: string;
+    readonly sourceId?: number;
+    readonly property?: { readonly name: string };
+  };
 };
 
-/** Native member ids hidden across a set by rename removals or live source claims. */
+/** Native member ids or id-less source names hidden across a set by rename removals or live source claims. */
 export interface RenameHiddenIds {
   readonly removed?: ReadonlySet<number>;
   readonly claimed?: ReadonlySet<number>;
+  readonly removedNames?: ReadonlySet<string>;
+  readonly claimedNames?: ReadonlySet<string>;
 }
 
 /** Native member ids explicitly hidden by a rename removal (preserved across edits and deletes at the same key). */
@@ -31,38 +37,53 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
   return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
 }
 
-/** Native member ids hidden by `renameRemoval` tombstones or live `renamedFrom.sourceId` claims in `setName`. */
+/** Native member ids or id-less source names hidden by `renameRemoval` tombstones or live `renamedFrom` claims in `setName`. */
 export function renameHiddenIds(
   rows: Iterable<readonly [string, DeleteIdentity & { readonly renameRemoval?: string }]>,
   setName: string,
 ): RenameHiddenIds | undefined {
   let removed: Set<number> | undefined;
   let claimed: Set<number> | undefined;
-  for (const [, mut] of rows) {
+  let removedNames: Set<string> | undefined;
+  let claimedNames: Set<string> | undefined;
+  for (const [propName, mut] of rows) {
     if (mut.renameRemoval) {
-      for (const id of removedMemberIds(mut) ?? []) (removed ??= new Set()).add(id);
+      const ids = removedMemberIds(mut);
+      if (ids) {
+        for (const id of ids) (removed ??= new Set()).add(id);
+      } else {
+        (removedNames ??= new Set()).add(propName);
+      }
     }
-    if (mut.operation === 'SET' && mut.renamedFrom?.sourceId !== undefined && mut.renamedFrom.psetName === setName) {
-      (claimed ??= new Set()).add(mut.renamedFrom.sourceId);
+    if (mut.operation === 'SET' && mut.renamedFrom?.psetName === setName) {
+      if (mut.renamedFrom.sourceId !== undefined) {
+        (claimed ??= new Set()).add(mut.renamedFrom.sourceId);
+      } else if (mut.renamedFrom.property !== undefined) {
+        (claimedNames ??= new Set()).add(mut.renamedFrom.property.name);
+      }
     }
   }
-  return removed || claimed ? { removed, claimed } : undefined;
+  return removed || claimed || removedNames || claimedNames
+    ? { removed, claimed, removedNames, claimedNames }
+    : undefined;
 }
 
 /**
- * True when `mutation` or set-level rename state hides `expressId` across every
- * same-named instance: `setHiddenIds.removed` hides explicitly removed ids,
- * `setHiddenIds.claimed` hides live-claimed `renamedFrom.sourceId`s under any
- * other native name so one source record backs at most one live member, and
- * `deleteAll` hides every base member at that key except a same-set SET row
- * restoring `expressId`. `survivingBaseMember` filters with this predicate and
- * additionally applies the DELETE claiming-instance rule via `deleteSurvivesOnInstance`.
+ * True when `mutation` or set-level rename state hides `expressId` (or id-less
+ * `sourceName`) across every same-named instance: `setHiddenIds.removed` /
+ * `removedNames` hide explicitly removed entries, `setHiddenIds.claimed` /
+ * `claimedNames` hide live-claimed `renamedFrom` entries under any other native
+ * name so one source record backs at most one live member, and `deleteAll` hides
+ * every base member at that key except a same-set SET row restoring `expressId`.
+ * `survivingBaseMember` filters with this predicate and additionally applies the
+ * DELETE claiming-instance rule via `deleteSurvivesOnInstance`.
  */
 export function memberHiddenByRemoval(
   mutation: DeleteIdentity | undefined,
   expressId: number | undefined,
   setName: string,
   setHiddenIds?: RenameHiddenIds,
+  sourceName?: string,
 ): boolean {
   if (expressId !== undefined && setHiddenIds?.removed?.has(expressId)) return true;
   const claimedHere = mutation?.operation === 'SET'
@@ -70,6 +91,14 @@ export function memberHiddenByRemoval(
     && mutation.renamedFrom?.sourceId === expressId
     && mutation.renamedFrom.psetName === setName;
   if (expressId !== undefined && setHiddenIds?.claimed?.has(expressId) && !claimedHere) return true;
+  if (sourceName !== undefined) {
+    if (setHiddenIds?.removedNames?.has(sourceName)) return true;
+    const claimedByNameHere = mutation?.operation === 'SET'
+      && mutation.renamedFrom?.sourceId === undefined
+      && mutation.renamedFrom?.psetName === setName
+      && mutation.renamedFrom.property?.name === sourceName;
+    if (setHiddenIds?.claimedNames?.has(sourceName) && !claimedByNameHere) return true;
+  }
   if (mutation?.deleteAll) return !claimedHere;
   const removed = removedMemberIds(mutation);
   return removed !== undefined && expressId !== undefined && removed.includes(expressId);

@@ -2682,3 +2682,21 @@ it('hides a live-claimed source record under any other native name in the set (#
   expect(memberHiddenFn(claimingSetMut, 10, 'P', hidden)).toBe(false);
   expect(memberHiddenFn(undefined, 11, 'P', hidden)).toBe(false);
 });
+
+it('tracks id-less removedNames and claimedNames in renameHiddenIds and checks them via memberHiddenByRemoval (#13362 code review round 20 finding 2)', () => {
+  const api = mutationsApi as Record<string, unknown>;
+  const renameHiddenIdsFn = api.renameHiddenIds as (rows: Array<[string, Record<string, unknown>]>, setName: string) => unknown;
+  const memberHiddenFn = api.memberHiddenByRemoval as (
+    mut: Record<string, unknown> | undefined, id: number | undefined, setName: string, hidden: unknown, sourceName?: string,
+  ) => boolean;
+
+  const idlessRemoval = { operation: 'DELETE', renameRemoval: 'member' };
+  const hiddenByRemoval = renameHiddenIdsFn([['Width', idlessRemoval]], 'A');
+  expect(memberHiddenFn(undefined, 4, 'A', hiddenByRemoval, 'Width')).toBe(true);
+  expect(memberHiddenFn(undefined, 4, 'A', hiddenByRemoval, 'Other')).toBe(false);
+
+  const idlessClaim = { operation: 'SET', renamedFrom: { psetName: 'A', property: { name: 'Width' } } };
+  const hiddenByClaim = renameHiddenIdsFn([['Size', idlessClaim]], 'A');
+  expect(memberHiddenFn(undefined, 4, 'A', hiddenByClaim, 'Width')).toBe(true);
+  expect(memberHiddenFn(idlessClaim, 4, 'A', hiddenByClaim, 'Width')).toBe(false);
+});

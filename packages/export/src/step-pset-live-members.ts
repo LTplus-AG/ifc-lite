@@ -16,7 +16,7 @@
  * member it came from. Twin of `rust/export/src/step_log/live_members.rs`.
  */
 
-import { deletePassesThroughMember, memberHiddenByRemoval, removedMemberIds, renameHiddenIds, type MutablePropertyView, type RenameHiddenIds } from '@ifc-lite/mutations';
+import { deletePassesThroughMember, memberHiddenByRemoval, renameHiddenIds, type MutablePropertyView, type RenameHiddenIds } from '@ifc-lite/mutations';
 import type { Property, PropertySet } from '@ifc-lite/data';
 import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
@@ -43,7 +43,21 @@ export interface LiveMember {
 }
 
 /** A member whose overlay edit the writer cannot serialize (`nativeSetLine`), retained so regeneration validates it unless deleted or reused untouched in a delta-only export. */
-export interface UnwritableMember { readonly id: number; readonly name: string; readonly error: unknown }
+export interface UnwritableMember {
+  readonly id: number;
+  readonly name: string;
+  readonly sourceName?: string;
+  readonly error: unknown;
+}
+
+function originalMemberName(
+  ctx: PropertySetContext, extractor: EntityExtractor, view: MutablePropertyView,
+  id: number, name: string, changed: boolean, renamed: boolean,
+): string | undefined {
+  if (!renamed || !changed || attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name') === undefined) return undefined;
+  const original = memberRecord(ctx, extractor, view, id, false);
+  return original.name && original.name !== name ? original.name : undefined;
+}
 
 interface MemberRead { readonly record: IfcEntity | null; readonly name: string; readonly error?: unknown }
 
@@ -115,7 +129,7 @@ export function refuseUnwritableMembers(
   const reused = new Map<string, Set<number>>();
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
   for (const [sourceName, entries] of unwritable) {
-    for (const { id, name, error } of entries) {
+    for (const { id, name, sourceName: memberSourceName, error } of entries) {
       const movedTo = moved?.get(id);
       const setName = movedTo ?? destination(sourceName);
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
@@ -124,7 +138,7 @@ export function refuseUnwritableMembers(
       if (!movedTo) {
         if (removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
         if (!hiddenBySet.has(setName)) hiddenBySet.set(setName, renameHiddenIds(view.getPropertyMutationsForSet(entityId, setName), setName));
-        if (memberHiddenByRemoval(removal, id, setName, hiddenBySet.get(setName))) continue;
+        if (memberHiddenByRemoval(removal, id, setName, hiddenBySet.get(setName), memberSourceName)) continue;
       }
       if (deltaOnly) {
         let ids = reused.get(setName);
@@ -194,7 +208,10 @@ export function liveSetMembers(
         for (const propId of offerMemberIds) {
           if (deleted(propId) || !edited(propId)) continue;
           const read = memberRecord(ctx, extractor, view, propId, true);
-          if (read.error !== undefined) conflictUnwritable.push({ id: propId, name: read.name, error: read.error });
+          if (read.error !== undefined) {
+            const sourceName = originalMemberName(ctx, extractor, view, propId, read.name, true, renamed);
+            conflictUnwritable.push({ id: propId, name: read.name, sourceName, error: read.error });
+          }
         }
       }
       if (conflictUnwritable.length > 0) unwritable.set(setName, conflictUnwritable);
@@ -218,35 +235,19 @@ export function liveSetMembers(
       const changed = edited(id);
       touched ||= changed;
       const read = memberRecord(ctx, extractor, view, id, changed);
-      if (read.error !== undefined) setUnwritable.push({ id, name: read.name, error: read.error });
+      const sourceName = originalMemberName(ctx, extractor, view, id, read.name, changed, renamed);
+      if (read.error !== undefined) setUnwritable.push({ id, name: read.name, sourceName, error: read.error });
       if (!read.record || read.name === '') continue;
-      let sourceName: string | undefined;
-      if (renamed && changed && attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name') !== undefined) {
-        const original = memberRecord(ctx, extractor, view, id, false);
-        if (original.name && original.name !== read.name) sourceName = original.name;
-      }
       members.push({ id, name: read.name, sourceName, record: read.record });
     }
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
     const setMutations = view.getPropertyMutationsForSet(entityId, setName);
     const mutationsByName = new Map(setMutations);
     const setHiddenIds = renameHiddenIds(setMutations, setName);
-    let claimedSourceNames: Set<string> | undefined;
-    for (const [, mut] of setMutations) {
-      if (mut.operation === 'SET' && mut.renamedFrom && mut.renamedFrom.sourceId === undefined && mut.renamedFrom.psetName === setName) {
-        (claimedSourceNames ??= new Set()).add(mut.renamedFrom.property.name);
-      }
-    }
     for (let i = 0; i < members.length; i++) {
       const member = members[i];
       const mut = mutationsByName.get(member.name);
-      const orig = member.sourceName !== undefined ? mutationsByName.get(member.sourceName) : undefined;
-      const claimedBySourceName = member.sourceName !== undefined
-        && claimedSourceNames?.has(member.sourceName)
-        && !(mut?.operation === 'SET' && mut.renamedFrom !== undefined && mut.renamedFrom.sourceId === undefined
-          && mut.renamedFrom.psetName === setName && mut.renamedFrom.property.name === member.sourceName);
-      const removedBySourceName = orig !== undefined && !!orig.renameRemoval && !removedMemberIds(orig);
-      if (memberHiddenByRemoval(mut, member.id, setName, setHiddenIds) || claimedBySourceName || removedBySourceName) {
+      if (memberHiddenByRemoval(mut, member.id, setName, setHiddenIds, member.sourceName)) {
         members[i] = { ...member, removed: true };
       }
     }

@@ -324,16 +324,6 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
     const hasArgs = text[attrStart] === '(';
     let attrEnd = -1;
     let resyncEnd: number | undefined;
-    const resyncFrom = (from: number): void => {
-      const resync = resyncStatement(text, from, lastCloser);
-      resyncEnd = resync.end;
-      i = resync.next;
-      if (match && hasArgs && match[3]) {
-        const declStart = start + match[1].length;
-        const frame = stepRecordFrame(text.slice(declStart, resyncEnd));
-        if (frame) attrEnd = declStart + frame.close + 1;
-      }
-    };
     let depth = 0;
     while (i < text.length) {
       const c = text[i++];
@@ -341,18 +331,23 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
         // Includes doubled quotes and PAGE directive operands (#7589).
         const quoteStart = i - 1;
         const end = stepStringLiteralEnd(text, quoteStart);
-        const closed = end < 0 ? 0 : literalClosedCleanlyBounded(text, end, lastCloser);
-        if (closed <= 0) {
-          resyncFrom(quoteStart + 1);
+        const closed = end < 0 ? -1 : literalClosedCleanlyBounded(text, end, lastCloser);
+        if (closed < 0) return;
+        if (closed === 0) {
+          const resync = resyncStatement(text, quoteStart + 1, lastCloser);
+          resyncEnd = resync.end;
+          i = resync.next;
+          if (match && hasArgs && match[3]) {
+            const declStart = start + match[1].length;
+            const frame = stepRecordFrame(text.slice(declStart, resyncEnd));
+            if (frame) attrEnd = declStart + frame.close + 1;
+          }
           break;
         }
         i = end;
       } else if (c === '/' && text[i] === '*') {
         const next = skipTriviaBounded(text, i - 1, lastCloser);
-        if (next < 0) {
-          resyncFrom(i + 1);
-          break;
-        }
+        if (next < 0) return;
         i = next;
       } else if (c === ';') break;
       else if (c === '(') depth++;

@@ -10,7 +10,7 @@ import { LEGACY_MODEL_ID } from './model-compat.js';
 import { LEGACY_MUTATION_MODEL_ID } from './mutation-view.js';
 import type { StoreApi } from './types.js';
 import type { ScheduleExtraction, IfcDataStore } from '@ifc-lite/parser';
-import { asSourceBytes } from '@ifc-lite/parser';
+import { asSourceBytes, scanIfcEntities } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
 import { LocalBackend } from '../local-backend.js';
 import { MutablePropertyView } from '@ifc-lite/mutations';
@@ -1063,19 +1063,23 @@ test('resync after an undoubled apostrophe accepts leading STEP comments before 
   }
 });
 
-test('stepDeclarations resyncs past unclosed comments without hiding following declarations (#13370 code review round 2 finding 3)', () => {
+test('stepDeclarations stops on unclosed comments and unterminated quotes to match the core scanner (#13370 code review round 3 finding 2)', async () => {
   const cases = [
     {
       label: 'unclosed comment after string literal (closed < 0)',
       body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
 #5=IFCWALL('Note' /* x',$);
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+      expectedIds: [1],
+      expectedScheduleHead: '#2=IFCWORKSCHEDULE(',
     },
     {
       label: 'unclosed comment inside declaration',
       body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
 #5=IFCWALL('g',$,/* unclosed comment);
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+      expectedIds: [1],
+      expectedScheduleHead: '#2=IFCWORKSCHEDULE(',
     },
     {
       label: 'unclosed comment outside declaration',
@@ -1083,13 +1087,34 @@ test('stepDeclarations resyncs past unclosed comments without hiding following d
 #5=IFCWALL('g',$,$);
 /* stray unclosed comment
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+      expectedIds: [1, 5],
+      expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'unclosed comment inside IFCOWNERHISTORY drops the incomplete owner record too',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,/* unclosed);`,
+      expectedIds: [1],
+      expectedScheduleHead: '#2=IFCWORKSCHEDULE(',
+    },
+    {
+      label: 'unterminated string literal with no closing quote',
+      body: `#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);
+#5=IFCWALL('unterminated,$);
+#900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
+      expectedIds: [1],
+      expectedScheduleHead: '#2=IFCWORKSCHEDULE(',
     },
   ];
-  for (const { label, body } of cases) {
+  for (const { label, body, expectedIds, expectedScheduleHead } of cases) {
     const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
+    const scan = await scanIfcEntities(new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
+    assert.deepEqual(scan.entityRefs.map(r => r.expressId), expectedIds, `${label}: core scanner parity`);
     for (const scheduleIsEdited of [false, true]) {
       const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
-      assert.match(out, /#901=IFCWORKSCHEDULE\('[^']+',#900,/, `${label} (edited=${scheduleIsEdited})`);
+      assert.ok(out.includes(expectedScheduleHead), `${label} allocates ${expectedScheduleHead} (edited=${scheduleIsEdited})`);
+      const scheduleLine = out.split('\n').find(line => line.startsWith(expectedScheduleHead));
+      assert.ok(scheduleLine && /IFCWORKSCHEDULE\('[^']+',\$,/.test(scheduleLine), `${label} leaves OwnerHistory as $ (edited=${scheduleIsEdited})`);
     }
   }
 });

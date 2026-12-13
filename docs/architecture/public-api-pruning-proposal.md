@@ -8,7 +8,7 @@ All counts below are unique (package, name) pairs; a name exported under several
 
 1. **Consumers by specifier.** Any scanned file outside the owning package that mentions the module specifier (`@ifc-lite/<pkg>` or the exact subpath key) and names the symbol. A name exported under several subpaths of one package counts as one symbol.
 2. **Mentions by name.** Any scanned file outside the owning package (code, tests, docs, Rust, generated `.d.ts`, scripts) that names the symbol at all. This catches relative-path imports, `dist/` imports, Vite aliases and names that code generators emit by string.
-3. **Internal use.** Occurrences inside the owning package outside tests, with comments removed and excluding the declaration and `export { ... }` lists. A type that appears in the signature of a kept export is an internal use, and so is `export { foo as bar }`, which keeps `foo` alive under another name. Comments are stripped by a tokenizer that leaves string literals intact, and no file is skipped for its size. Statements that share a line are scanned one at a time, so `export const foo = 1; export const bar = foo;` counts the initialiser of `bar` as a use of `foo`; the split is a heuristic that errs towards counting a use.
+3. **Internal use.** Occurrences inside the owning package outside tests, with comments removed and excluding the declaration and `export { ... }` lists. A type that appears in the signature of a kept export is an internal use, and so is `export { foo as bar }`, which keeps `foo` alive under another name. Comments are stripped by a tokenizer that leaves string literals intact, and no file is skipped for its size. Statements that share a line are scanned one at a time (the line is cut after every `;` and `}`), so `export const foo = 1; export const bar = foo;` counts the initialiser of `bar` as a use of `foo`.
 
 | Tier | Definition | Proposed action |
 |---|---|---|
@@ -16,6 +16,9 @@ All counts below are unique (package, name) pairs; a name exported under several
 | **B** | Same, except the package itself uses it. | Stop exporting a function or constant. A class, enum or `const`+type pair is also a type, so de-export it only after checking that no kept export names it in a signature (declaration emit fails with TS4023 otherwise); if one does, keep a type-only export. Types are not listed for de-export. |
 | **C** | Mentioned outside the package by name only, or documented in the package README or docs. | Keep unless a maintainer confirms the mention is unrelated. |
 | **M** | A re-export alias, or the same name exported by more than one package. | Prune only together with every alias. |
+
+**Known limits of the scan.** It is textual, not a type-checker, and every known error goes the same way. (1) A name that appears inside a string or template literal of its own package (an error message, a registry key) counts as an internal use, so such a symbol is listed as Tier B instead of Tier A. (2) A same-named private declaration in another file of the package counts as a use of the exported one (`findRoots` in `@ifc-lite/ifcx`). (3) A same-named identifier anywhere outside the package makes a symbol Tier C. Cases that could hide a real use are rare syntax the scan does not model: a `foo as bar` list split across lines, a `//` inside a regex literal, or a comment marker inside a `${...}` interpolation. An independent TypeScript-AST pass over all Tier A names found no real use or consumer for any of them. The failure that matters is a Tier A name with a real consumer; a symbol that should be Tier A but is listed as B or C only costs a missed deletion.
+
 
 A Tier A entry marked "own tests" is named by the owning package tests; check whether those are dedicated tests or assertions inside a test that also covers kept exports before deleting, because a shared fixture has to move rather than be deleted. An entry marked "alias" is a one-line `export type X = Y` or `export const X = Y` over another export; deleting it removes only the alias name and leaves `Y`. A scan like this has one-sided error by design: it can wrongly keep a symbol (a same-named identifier elsewhere counts as a mention) but should not wrongly list one. It cannot see npm consumers outside this repository, which is why nothing here is a delete order.
 
@@ -582,7 +585,7 @@ Deleting a Tier A symbol can leave a Tier B helper with no remaining caller (for
 
 ## Reproducing the scan
 
-The script reads every tracked file whose extension is in its `CODE` or `DOC` tuples (see the script below for the exact lists; model, image and binary files such as `.ifc`, `.png` and `.wasm` are not read), except the paths its `SKIP` pattern excludes (changelogs, lockfiles, the API snapshots, changesets, licence files and this document), and reads `scripts/api-surface.json`, and writes one JSON row per symbol and subpath key (`specConsumers`, `elsewhereCount`, `ownUse`, `alias`, `ownDoc`, `ownTest`). Tiers are derived from those rows as defined above, grouping a package's subpath keys by name. Run it from the repository root; it takes about ten minutes.
+The script reads every tracked file whose extension is in its `CODE` or `DOC` tuples (see the script below for the exact lists; model, image and binary files such as `.ifc`, `.png` and `.wasm` are not read), except the paths its `SKIP` pattern excludes (changelogs, lockfiles, the API snapshots, `test-durations.json`, changesets, licence and legal files, `THIRD_PARTY` notices and this document), and reads `scripts/api-surface.json`, and writes one JSON row per symbol and subpath key (`specConsumers`, `elsewhereCount`, `ownUse`, `alias`, `ownDoc`, `ownTest`). Tiers are derived from those rows as defined above, grouping a package's subpath keys by name. Run it from the repository root; it takes about ten minutes.
 
 <details><summary>api_usage.py</summary>
 
@@ -654,10 +657,10 @@ def source_of_alias(name):
     """`export { name as other }`: the export keeps `name` alive under another name."""
     return re.compile(r'(?<![A-Za-z0-9_$])%s\s+as\s+(?!%s\b)[A-Za-z_$]' % (re.escape(name), re.escape(name)))
 
-# Statements that share a line (`export const foo = 1; export const bar = foo;`, or `}; export const x = foo;`
-# after an export list) are scanned one at a time, so a use that follows a declaration or an export list on the
-# same line is still seen. The split is a heuristic: it breaks after `;` or `}` before a statement keyword.
-_SPLIT = re.compile(r'(?<=[;}])[ \t]+(?=(?:export|const|let|var|function|class|interface|type|enum|async|declare|import)\b)')
+# Statements that share a line (`export const foo = 1; export const bar = foo;`, `export { foo } from './x'; bar(foo);`)
+# are scanned one at a time, so a use that follows a declaration or an export list on the same line is still seen.
+# The line is cut after every `;` and `}`; a cut inside a string or regex only adds a segment, which can only add uses.
+_SPLIT = re.compile(r'(?<=[;}])')
 
 def statements(text):
     for line in text.split('\n'):
@@ -693,7 +696,12 @@ def uses_in(text, name):
             continue
         if not has:
             continue
-        if re.match(DECL % re.escape(name), line):
+        decl = re.match(DECL % re.escape(name), line)
+        if decl:
+            # `export const foo = 1, bar = foo;`: a later declarator of the same statement can use `foo`.
+            rest = line[decl.end():]
+            if re.search(r',\s*[A-Za-z_$][\w$]*\s*[=:]', rest) and re.search(r'(?<![A-Za-z0-9_$])%s(?![A-Za-z0-9_$])' % re.escape(name), rest):
+                uses += 1
             continue
         uses += 1
     return uses, alias

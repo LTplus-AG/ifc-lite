@@ -168,8 +168,17 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** A ring that can enclose a point: at least three positions (a triangle, closed or not), each two finite numbers. */
+function isRing(r: unknown): boolean {
+  return Array.isArray(r) && r.length >= 3 && r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+}
+
+/** A polygon is testable when each member has rings and all of them are rings; anything else is untested, not empty. */
 function areaGeometry(g: Geometry | null | undefined): AreaGeometry | null {
-  return g && (g.type === 'Polygon' || g.type === 'MultiPolygon') ? g : null;
+  const polygonOk = (rings: unknown) => Array.isArray(rings) && rings.length > 0 && rings.every(isRing);
+  if (g?.type === 'Polygon') return polygonOk(g.coordinates) ? g : null;
+  if (g?.type === 'MultiPolygon') return Array.isArray(g.coordinates) && g.coordinates.length > 0 && g.coordinates.every(polygonOk) ? g : null;
+  return null;
 }
 
 function zurichWfsUrl(typeName: string, x: number, y: number): string {

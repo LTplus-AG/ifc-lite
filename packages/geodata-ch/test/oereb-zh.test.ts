@@ -105,11 +105,18 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
   });
 
   it('counts features it could not test instead of dropping them silently', async () => {
-    const bad = [{ properties: { typ_gde_abkuerzung: 'X' }, geometry: null }, null];
+    const bad = [
+      { properties: { typ_gde_abkuerzung: 'X' }, geometry: null },
+      null,
+      // Empty or broken polygons cannot contain the point either; they are untested, not misses (#13358 review).
+      { properties: { typ_gde_abkuerzung: 'E' }, geometry: { type: 'Polygon', coordinates: [] } },
+      { properties: { typ_gde_abkuerzung: 'M' }, geometry: { type: 'MultiPolygon', coordinates: [] } },
+      { properties: { typ_gde_abkuerzung: 'R' }, geometry: { type: 'Polygon', coordinates: [[[X, Y], [X + 1, Y]]] } },
+    ];
     const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['W4']);
-    expect(r.untestedFeatures).toEqual({ zones: 2, noiseSensitivity: 0 });
+    expect(r.untestedFeatures).toEqual({ zones: 5, noiseSensitivity: 0 });
   });
 
   it('throws when the WFS returned fewer features than it matched', async () => {

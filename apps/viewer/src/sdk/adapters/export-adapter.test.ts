@@ -1630,3 +1630,66 @@ test('stripScheduleEntities handles well-formed files with STEP comments around 
   assert.ok(!rewritten.includes('#5 /* id */ ='), 'rewritten export strips original task');
   assert.match(rewritten, /#901=IFCWORKSCHEDULE\('[^']+',#10,/, 'rewritten export reserves #900 complex instance');
 });
+
+test('stripScheduleEntities scans 100k quote-free records before a quoted record in linear time (#13370 refusal review finding 1)', () => {
+  const quoteFreeCount = 100_000;
+  const quoteFreeLines: string[] = [];
+  for (let i = 1; i <= quoteFreeCount; i++) {
+    quoteFreeLines.push(`#${i}=IFCWALL(1);`);
+  }
+  const makeSynthetic = (tailRecord: string) => [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('test'),'2;1');",
+    "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    ...quoteFreeLines,
+    "#100001=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+    tailRecord,
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+    '',
+  ].join('\n');
+
+  const synthetic = makeSynthetic("#100002=IFCWALL('ok');");
+  const origIndexOf = String.prototype.indexOf;
+  let quoteIndexOfCalls = 0;
+  let quoteScannedChars = 0;
+  let stripped = '';
+  let elapsedMs = 0;
+
+  // eslint-disable-next-line no-extend-native
+  String.prototype.indexOf = function indexOfSpy(this: string, search: string, fromIndex?: number): number {
+    const start = fromIndex === undefined ? 0 : Math.max(0, Math.min(this.length, Math.trunc(Number(fromIndex) || 0)));
+    const hit = origIndexOf.call(this, search, fromIndex);
+    if (search === "'") {
+      quoteIndexOfCalls++;
+      quoteScannedChars += hit >= 0 ? hit - start + 1 : this.length - start;
+    }
+    return hit;
+  };
+  try {
+    const t0 = performance.now();
+    stripped = injectScheduleIntoStep(synthetic, null, STUB_STORE, { scheduleIsEdited: true });
+    elapsedMs = performance.now() - t0;
+  } finally {
+    String.prototype.indexOf = origIndexOf;
+  }
+
+  assert.ok(quoteIndexOfCalls < 100, `expected O(1) quote indexOf calls across 100k quote-free records, got ${quoteIndexOfCalls}`);
+  assert.ok(quoteScannedChars <= synthetic.length * 4, `expected linear quote scan <= ${synthetic.length * 4} chars, got ${quoteScannedChars}`);
+  assert.ok(elapsedMs < 3000, `expected linear-time strip under 3000ms, took ${elapsedMs.toFixed(1)}ms`);
+  assert.ok(!stripped.includes('#100001=IFCTASK'), 'trailing IFCTASK must be stripped');
+  assert.ok(stripped.includes('#1=IFCWALL(1);'), 'first quote-free record survives');
+  assert.ok(stripped.includes('#100000=IFCWALL(1);'), 'last quote-free record survives');
+  assert.ok(stripped.includes("#100002=IFCWALL('ok');"), 'trailing quoted record survives');
+
+  const malformed = makeSynthetic("#100002=IFCWALL('Owner's wall');");
+  assert.throws(
+    () => injectScheduleIntoStep(malformed, null, STUB_STORE, { scheduleIsEdited: true }),
+    malformedRecordRefusal('100002', 'IFCWALL'),
+    'malformed quoted record after 100k quote-free records still refuses',
+  );
+});

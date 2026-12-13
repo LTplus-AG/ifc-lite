@@ -93,8 +93,6 @@ function throwMalformedRecord(stmt: StepEntityStatement): never {
  * cleanly.
  */
 function hasMalformedApostrophe(text: string, start: number, end: number): boolean {
-  const firstQuote = text.indexOf("'", start);
-  if (firstQuote < 0 || firstQuote >= end) return false;
   let i = start;
   let afterDelim = false;
   while (i < end) {
@@ -128,10 +126,18 @@ function hasMalformedApostrophe(text: string, start: number, end: number): boole
 export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
+  let nextQuote = stepContent.indexOf("'");
+  const hasQuoteInRange = (start: number, end: number): boolean => {
+    if (nextQuote >= 0 && nextQuote < start) {
+      nextQuote = stepContent.indexOf("'", start);
+    }
+    return nextQuote >= 0 && nextQuote < end;
+  };
   for (const stmt of stepDeclarations(stepContent)) {
+    const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
     if (
       stmt.resynced ||
-      hasMalformedApostrophe(stepContent, stmt.attrStart, stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end)
+      (hasQuoteInRange(stmt.attrStart, rangeEnd) && hasMalformedApostrophe(stepContent, stmt.attrStart, rangeEnd))
     ) {
       throwMalformedRecord(stmt);
     }

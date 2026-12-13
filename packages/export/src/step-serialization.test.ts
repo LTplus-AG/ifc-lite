@@ -315,11 +315,11 @@ describe('typed indexed segments', () => {
   });
 });
 
-it('#13360 code review 3 exposes serializeStepValue only through step-records, not the export barrel', async () => {
+it('#13360 review round 4 finding 1 exports serializeStepValue from both the export barrel and step-records', async () => {
   const [barrel, stepRecords] = await Promise.all([
     import('./index.js'),
     import('./step-records.js'),
   ]);
-  expect(typeof stepRecords.serializeStepValue).toBe('function');
-  expect('serializeStepValue' in barrel).toBe(false);
+  expect(typeof barrel.serializeStepValue).toBe('function');
+  expect(stepRecords.serializeStepValue).toBe(barrel.serializeStepValue);
 });

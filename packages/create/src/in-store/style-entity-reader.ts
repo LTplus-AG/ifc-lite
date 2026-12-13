@@ -61,8 +61,7 @@ export function createStyleEntityReader(
     const type = retype ?? created?.type ?? ref?.type;
     // A bare authored 1 can be a factor, while a parsed 1 can be a reference.
     // Let the writer qualify SELECTs before decoding the rendering for recolouring.
-    const isRendering = type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
-    const rendering = mode === 'exported' && isRendering;
+    const rendering = mode === 'exported' && type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
     if (rendering || named.some(edit => edit.name === 'Transparency')) {
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
@@ -72,8 +71,8 @@ export function createStyleEntityReader(
         try {
           record = effectiveCreatedRecord(view, id, version);
         } catch (error) {
-          if (isRendering || !isOverlayScanError(error)) throw error;
-          // swallow-ok: non-rendering created records whose authored args fail to scan resolve via metadata without SELECT ambiguity
+          if (rendering || !isOverlayScanError(error)) throw error;
+          // swallow-ok: authored reads and non-rendering records whose authored args fail to scan resolve via metadata without SELECT ambiguity
           record = null;
         }
       }

@@ -70,7 +70,6 @@ it('#13360 code review round 6 finding 3 refuses unwritable renderings and non-s
   const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
   editor.setAttribute(rendering, 'Transparency', '0.4');
   expect(() => createStyleEntityReader(store, editor, 'exported')(rendering)).toThrow(/invalid STEP argument list/);
-  expect(() => createStyleEntityReader(store, editor)(rendering)).toThrow(/invalid STEP argument list/);
 
   const scanFailItem = editor.addEntity('IfcStyledItem', ['#10', ['#27'], '.0.']).expressId;
   editor.setAttribute(scanFailItem, 'Transparency', '0.5');
@@ -81,4 +80,16 @@ it('#13360 code review round 6 finding 3 refuses unwritable renderings and non-s
   const badItem = editor.addEntity('IfcStyledItem', ['#10', ['#27'], [Number.NaN]]).expressId;
   editor.setAttribute(badItem, 'Transparency', '0.5');
   expect(() => authored(badItem)).toThrow(/Cannot write NaN/);
+});
+
+it('#13360 code review round 7 finding 3 keeps authored metadata fallback for unscannable renderings', async () => {
+  const { editor, store } = await fixture('IFC4');
+  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+  editor.setAttribute(rendering, 'Transparency', '0.4');
+  expect(() => createStyleEntityReader(store, editor, 'exported')(rendering)).toThrow(/invalid STEP argument list/);
+  expect(createStyleEntityReader(store, editor)(rendering)?.attributes.slice(0, 4)).toEqual(['#30', 0.4, 1, '.0.']);
+
+  const badRendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, [Number.NaN]]).expressId;
+  editor.setAttribute(badRendering, 'Transparency', '0.4');
+  expect(() => createStyleEntityReader(store, editor)(badRendering)).toThrow(/Cannot write NaN/);
 });

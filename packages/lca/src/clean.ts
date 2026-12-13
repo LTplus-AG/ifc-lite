@@ -29,7 +29,7 @@ export const KEYWORDS = 'ohne|without|senza|kein|keine|keinen|keiner|keinem|kein
  */
 const delimiter = (french: boolean) => String.raw`[;()]|(?<=[a-z])(?:\s*,\s*${french ? '(?!ni(?![a-z]))' : ''}|\s+[-–—]\s+)(?=[a-z])`;
 export const scope = (french: boolean) => String.raw`(?:(?!${delimiter(french)}).)*`;
-/** A negation and its scope, as the negation reader reads it: no stem there names the part's material. */
+/** A keyword negation and its scope, as the negation reader reads it (the `ni … ni` form aside): no stem there names the part's material. */
 const NEGATED = new RegExp(String.raw`(?<![a-z])(?:(?:${KEYWORDS})(?![a-z])${scope(false)}|sans(?![a-z])${scope(true)})`, 'gs');
 /** A part ending on its keyword negates the next part that has a word (`Mauerwerk ohne: Beton`). */
 const DANGLING = new RegExp(String.raw`(?<![a-z])(?:${KEYWORDS}|sans)[^a-z0-9]*$`);
@@ -106,8 +106,6 @@ interface Cleaned {
   parts: string[];
   /** Index of the part kept as the name, or -1 when it kept them all. */
   kept: number;
-  /** Per part, whether a dangling keyword in an earlier part negates it. */
-  carried: boolean[];
 }
 
 export function cleaning(name: string): Cleaned {
@@ -121,10 +119,11 @@ export function cleaning(name: string): Cleaned {
   const folded = parts.length > 1 ? parts.map(fold) : [];
   const carried = carriedParts(folded);
   const kept = folded.findIndex((p, i) => {
-    const affirmed = carried[i] ? '' : p.replace(NEGATED, '');
+    // A part a dangling keyword negates reads as if the keyword stood before it (`ohne: Putz; Beton` keeps Beton).
+    const affirmed = (carried[i] ? `ohne ${p}` : p).replace(NEGATED, '');
     return MATERIAL_STEMS.some((s) => affirmed.includes(s));
   });
   if (kept !== -1) q = parts[kept];
   q = q.replace(/\s+/g, ' ').trim();
-  return { text: q || name, parts, kept, carried };
+  return { text: q || name, parts, kept };
 }

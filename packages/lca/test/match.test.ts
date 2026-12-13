@@ -291,7 +291,10 @@ describe('matchMaterials', () => {
     expect(cleanMaterialName('Wall:Ohne Putz; Beton:Exterior')).toBe('Ohne Putz; Beton');
     expect(cleanMaterialName('Wall:Ohne Putz - Beton:Exterior')).toBe('Ohne Putz - Beton');
     // A decimal comma does not end it.
-    expect(cleanMaterialName('Wall:Ohne 2,5 cm Daemmung:Exterior')).not.toBe('Ohne 2,5 cm Daemmung');
+    expect(cleanMaterialName('Wall:Ohne 2,5 cm Daemmung:Exterior')).toBe('Wall:Ohne 2,5 cm Daemmung:Exterior');
+    // Parts a dangling keyword joins affirm only as one text.
+    expect(nameNegations('Holz ohne Putz und:Steel').excluded).toEqual(expect.arrayContaining(['steel', 'stahl']));
+    expect(cleanMaterialName('Mauerwerk ohne: Putz; Beton')).toBe('Putz; Beton');
     // Every German declension of kein; French `pas` stays a noun (`pas de vis`).
     expect(await assigned('Beton mit keiner Bewehrung')).toBe('01.002');
     expect(negated('Vis acier pas de vis').excluded).toEqual([]);

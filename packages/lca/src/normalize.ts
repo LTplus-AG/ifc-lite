@@ -80,16 +80,22 @@ interface Reading extends Negated {
   open: boolean;
   /** That negation ends on its keyword (`Beton ohne`), so its object is in the next part. */
   dangling: boolean;
+  /** Synonym tokens of the negated words, excluded only where the name does not affirm them (see {@link withSynonyms}). */
+  synonyms: string[];
 }
 
-/** Words a name affirms, with the KBOB tokens their synonyms imply: a negated synonym never excludes them. */
-const affirmedBy = (text: string) => new Set([...tokens(text), ...synonymTokensFor(text)]);
-/** Built on first use: most names negate nothing. */
-const lazily = <T>(make: () => T): (() => T) => { let v: T | undefined; return () => (v ??= make()); };
+/** Words the texts affirm, with the KBOB tokens their synonyms imply. */
+const affirmedBy = (texts: readonly string[]) => new Set(texts.flatMap((t) => [...tokens(t), ...synonymTokensFor(t)]));
+/** The excluded words plus the negated synonyms the name does not affirm (`Dichtungsbahn ohne EPDM` keeps Dichtungsbahn). */
+function withSynonyms(excluded: Iterable<string>, synonyms: readonly string[], affirmed: () => Set<string>): string[] {
+  const spared = synonyms.length > 0 ? affirmed() : new Set<string>();
+  return [...new Set([...excluded, ...synonyms.filter((t) => !spared.has(t))])];
+}
 
-function read(text: string, implied = lazily(() => affirmedBy(text))): Reading {
+function read(text: string): Reading {
   const folded = fold(text);
   const excluded = new Set<string>();
+  const synonyms: string[] = [];
   const swallowed: string[] = [];
   let unclear = false;
   let open = false;
@@ -124,19 +130,19 @@ function read(text: string, implied = lazily(() => affirmedBy(text))): Reading {
       if (rest.length > 0 || shortFirst || !sureBreak(parts[i], opener)) unclear = true;
       if (sansless) continue;
       for (const t of [head, ...(SPELLED_OUT[head] ?? [])]) excluded.add(t);
-      // Synonyms of the negated word, not of words it swallowed, and never one the part affirms (`Dichtungsbahn ohne EPDM`).
+      // Synonyms of the negated word, not of words it swallowed.
       const ofRest = new Set(synonymTokensFor(rest.join(' ')));
-      for (const t of synonymTokensFor(parts[i + 1])) if (!implied().has(t) && !ofRest.has(t)) excluded.add(t);
+      synonyms.push(...synonymTokensFor(parts[i + 1]).filter((t) => !ofRest.has(t)));
     }
   }
-  return { excluded: [...excluded], swallowed, unclear, open, dangling };
+  return { excluded: [...excluded], swallowed, unclear, open, dangling, synonyms };
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
 export function negated(name: string): Negated {
-  const { excluded, swallowed, unclear, dangling } = read(name);
+  const { excluded, swallowed, unclear, dangling, synonyms } = read(name);
   // `Beton ohne`: nothing follows to carry the object from.
-  return { excluded, swallowed, unclear: unclear || dangling };
+  return { excluded: withSynonyms(excluded, synonyms, () => affirmedBy([name])), swallowed, unclear: unclear || dangling };
 }
 
 /**
@@ -153,15 +159,17 @@ export function negated(name: string): Negated {
  *   when no part follows (`Beton ohne:#`).
  */
 export function nameNegations(name: string): Negated {
-  const { text, parts, kept, carried } = cleaning(name);
+  const { text, parts, kept } = cleaning(name);
   if (parts.length === 1) return negated(text);
-  // What each part affirms protects its synonyms in every part, except a part a dangling keyword negates (`Holz ohne: Steel`).
-  const implied = lazily(() => new Set(parts.flatMap((p, i) => (carried[i] ? [] : [...affirmedBy(p)]))));
-  const readings = parts.map((p) => read(p, implied));
+  const readings = parts.map(read);
   // With no part kept, the cleaned text is the whole name: what it swallows
   // across `:` counts. Its exclusions there do not, beyond the dangling carry below.
-  const clean = kept === -1 ? read(text, implied) : readings[kept];
+  const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
+  const synonyms = readings.flatMap((r) => r.synonyms);
+  // Parts joined by a dangling keyword affirm only as one text (`Holz ohne: Steel` affirms no steel).
+  const joined: string[] = [];
+  const inJoin = new Set<number>();
   let unclear = clean.unclear || readings.some((r) => r.unclear);
   // Backwards, so `next` is the first part after j that counts (a stripped `#1234567` leaves `#`).
   for (let j = parts.length - 1, next = parts.length; j >= 0; j--) {
@@ -172,15 +180,21 @@ export function nameNegations(name: string): Negated {
       else if (r.dangling) {
         // Read the two parts as one, so `ohne Putz und:Farbe` splits as in one
         // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
-        const c = read(`${trimEndWhile(parts[j], nonWord)} ${parts[next]}`, implied);
+        const both = `${trimEndWhile(parts[j], nonWord)} ${parts[next]}`;
+        const c = read(both);
         for (const t of c.excluded) excluded.add(t);
+        synonyms.push(...c.synonyms);
+        joined.push(both);
+        inJoin.add(j).add(next);
         // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
         unclear ||= c.unclear || (c.dangling && !readings[next].dangling);
       }
     }
     if (COUNTS.test(parts[j])) next = j;
   }
-  return { excluded: [...excluded], swallowed: clean.swallowed, unclear };
+  // What any part affirms spares a negated synonym in every part (`Wall:Dichtungsbahn:ohne EPDM`).
+  const affirmed = () => affirmedBy([...parts.filter((_, i) => !inJoin.has(i)), ...joined]);
+  return { excluded: withSynonyms(excluded, synonyms, affirmed), swallowed: clean.swallowed, unclear };
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */

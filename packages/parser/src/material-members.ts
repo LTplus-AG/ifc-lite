@@ -4,7 +4,7 @@
 
 import { getInheritanceChain } from './ifc-schema.js';
 import { getReference } from './attribute-helpers.js';
-import { constituentMemberKey, type ConstituentWidthEntry } from './material-constituent-widths.js';
+import { constituentMemberKey, uniqueConstituentKeys, type ConstituentWidthEntry } from './material-constituent-widths.js';
 import { decodeConstituentFraction, isMaterialMemberOf, readTaperingProfileSetEndpoints } from './material-definitions.js';
 import type { MaterialRecordReader } from './material-overlay.js';
 
@@ -37,7 +37,10 @@ export interface MaterialDefinition {
     readonly count: number;
     readonly needsWidths: boolean;
     readonly unresolved: boolean;
+    readonly uniqueConstituentKeys: ReadonlySet<string>;
 }
+
+const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
 interface Layout {
     kind: Exclude<MaterialMember['kind'], 'material'>;
@@ -177,7 +180,8 @@ function decodeLayoutMembers(
             thickness, fraction,
         });
     }
-    return { members, count, needsWidths, unresolved, slotCount: slots.length };
+    const uniqueKeys = kind === 'constituent' ? uniqueConstituentKeys(members) : EMPTY_KEYS;
+    return { members, count, needsWidths, unresolved, slotCount: slots.length, uniqueConstituentKeys: uniqueKeys };
 }
 
 /** Decode only definition data. The same set can serve elements with different units and widths. */
@@ -185,7 +189,7 @@ export function readMaterialDefinition(
     read: MaterialRecordReader, definitionId: number, mode: Mode,
 ): MaterialDefinition {
     const visited = new Set<number>();
-    const unavailable: MaterialDefinition = { mode, members: [], count: 0, needsWidths: false, unresolved: true };
+    const unavailable: MaterialDefinition = { mode, members: [], count: 0, needsWidths: false, unresolved: true, uniqueConstituentKeys: EMPTY_KEYS };
     let id = definitionId;
     while (!visited.has(id)) {
         visited.add(id);
@@ -213,7 +217,7 @@ export function readMaterialDefinition(
                 indexOffset += part.slotCount;
                 if (part.unresolved || part.members.length === 0) unresolved = true;
             }
-            return { mode, members, count, needsWidths: false, unresolved };
+            return { mode, members, count, needsWidths: false, unresolved, uniqueConstituentKeys: EMPTY_KEYS };
         }
         // Both modes dispatch the same usage kinds. Strict reads also admit schema subtypes.
         const expected = usageTarget(typeUpper) ?? (mode === 'strict'
@@ -232,14 +236,14 @@ export function readMaterialDefinition(
         if (!layout) {
             // The usage index groups unknown definitions under their own id.
             if (mode === 'strict' && typeUpper !== 'IFCMATERIAL') return unavailable;
-            return { mode, count: 1, needsWidths: false, unresolved: false, members: [{
+            return { mode, count: 1, needsWidths: false, unresolved: false, uniqueConstituentKeys: EMPTY_KEYS, members: [{
                 kind: 'material', index: 0, materialId: id, materialName: name(attrs[0]),
                 category: typeUpper === 'IFCMATERIAL' ? name(attrs[2]) : undefined,
             }] };
         }
 
-        const { members, count, needsWidths, unresolved } = decodeLayoutMembers(read, definition, id, layout, mode);
-        return { mode, members, count, needsWidths, unresolved };
+        const { members, count, needsWidths, unresolved, uniqueConstituentKeys: uniqueKeys } = decodeLayoutMembers(read, definition, id, layout, mode);
+        return { mode, members, count, needsWidths, unresolved, uniqueConstituentKeys: uniqueKeys };
     }
     return unavailable;
 }
@@ -266,7 +270,7 @@ export function weightMaterialMembers(
             if (raw.fraction !== undefined) row.fractionSource = 'fraction';
             if (widths?.size) {
                 const key = constituentMemberKey(memberName, materialName);
-                const entry = key ? widths.get(key) : undefined;
+                const entry = key && definition.uniqueConstituentKeys.has(key) ? widths.get(key) : undefined;
                 if (entry === 'refused' && raw.fraction === undefined) widthRefused = true;
                 if (typeof entry === 'number') row.width = entry;
             }

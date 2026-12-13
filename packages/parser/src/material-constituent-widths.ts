@@ -23,15 +23,21 @@ const isConstituentWidthQuantityName = (name: unknown) => {
     return key === 'width' || key === 'thickness';
 };
 
-export function countConstituentKeys(
-    members: Iterable<{ name?: unknown; materialName?: unknown }>,
-): Map<string, number> {
-    const counts = new Map<string, number>();
+export function uniqueConstituentKeys(
+    members: Iterable<{ name?: unknown; memberName?: unknown; materialName?: unknown }>,
+): Set<string> {
+    const seen = new Set<string>();
+    const unique = new Set<string>();
     for (const member of members) {
-        const key = constituentMemberKey(member.name, member.materialName);
-        if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+        const key = constituentMemberKey(member.name ?? member.memberName, member.materialName);
+        if (!key) continue;
+        if (seen.has(key)) unique.delete(key);
+        else {
+            seen.add(key);
+            unique.add(key);
+        }
     }
-    return counts;
+    return unique;
 }
 
 export function selectSingleConstituentWidth<T>(
@@ -55,7 +61,7 @@ export type ConstituentWidthEntry = number | 'no-width' | 'refused';
  * Shared constituent Layer width collector: only a unique constituent matches a
  * unique Layer complex group by name, and duplicate groups refuse the slot.
  */
-export function createConstituentWidthCollector(counts: ReadonlyMap<string, number>) {
+export function createConstituentWidthCollector(allowedKeys: ReadonlySet<string>) {
     const entries = new Map<string, ConstituentWidthEntry>();
     const seenGroups = new Set<number>();
     const visitGroup = (
@@ -66,7 +72,7 @@ export function createConstituentWidthCollector(counts: ReadonlyMap<string, numb
     ): boolean => {
         if (groupId !== undefined && seenGroups.has(groupId)) return false;
         const key = constituentWidthKey(label);
-        if (!key || !isConstituentWidthDiscrimination(discrimination) || counts.get(key) !== 1) return false;
+        if (!key || !isConstituentWidthDiscrimination(discrimination) || !allowedKeys.has(key)) return false;
         if (groupId !== undefined) seenGroups.add(groupId);
         if (entries.has(key)) {
             entries.set(key, 'refused');
@@ -98,8 +104,14 @@ export function attachConstituentWidths(
 ): void {
     const ids = store.onDemandQuantityMap?.get(entityId);
     if (!ids?.length || ids.length > 256) return;
-    const members = materials.flatMap(info => info.constituents ?? []);
-    const collector = createConstituentWidthCollector(countConstituentKeys(members));
+    const perMaterial = materials
+        .filter(info => info.constituents?.length)
+        .map(info => ({ members: info.constituents!, unique: uniqueConstituentKeys(info.constituents!) }));
+    const allowedKeys = new Set<string>();
+    for (const { unique } of perMaterial) {
+        for (const key of unique) allowedKeys.add(key);
+    }
+    const collector = createConstituentWidthCollector(allowedKeys);
     const extractor = new EntityExtractor(store.source);
     let remaining = 4096;
     let projectScale: number | undefined;
@@ -145,8 +157,12 @@ export function attachConstituentWidths(
             if (budgetExceeded) return;
         }
     }
-    for (const member of members) {
-        const width = collector.entries.get(constituentMemberKey(member.name, member.materialName));
-        if (typeof width === 'number') member.thickness = width;
+    for (const { members, unique } of perMaterial) {
+        for (const member of members) {
+            const key = constituentMemberKey(member.name, member.materialName);
+            if (!key || !unique.has(key)) continue;
+            const width = collector.entries.get(key);
+            if (typeof width === 'number') member.thickness = width;
+        }
     }
 }

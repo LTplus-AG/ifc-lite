@@ -915,6 +915,117 @@ ${quantities('#22,#60,#61')}`);
         }
     });
 
+    it('counts constituent name uniqueness per definition across multiple associations in volumes and panel (#13363 merge review round 2 finding 3)', async () => {
+        const sharedName = await parse(`#13=IFCMATERIAL('Cladding',$,$);
+#40=IFCMATERIALCONSTITUENT('Concrete',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Insulation',$,#12,$,$);
+#42=IFCMATERIALCONSTITUENT('Insulation',$,#12,$,$);
+#43=IFCMATERIALCONSTITUENT('Cladding',$,#13,$,$);
+#50=IFCMATERIALCONSTITUENTSET('SetA',$,(#40,#41));
+#51=IFCMATERIALCONSTITUENTSET('SetB',$,(#42,#43));
+#52=IFCRELASSOCIATESMATERIAL('a1',$,$,$,(#10),#50);
+#53=IFCRELASSOCIATESMATERIAL('a2',$,$,$,(#10),#51);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Concrete',$,(#63),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Insulation',$,(#64),'Layer',$,$);
+#62=IFCPHYSICALCOMPLEXQUANTITY('Cladding',$,(#65),'Layer',$,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+#64=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+#65=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+${quantities('#22,#60,#61,#62')}`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(sharedName, 10, view);
+            expect(result.elementVolume).toBe(8);
+            expect(result.complete).toBe(true);
+            expect(result.associations).toHaveLength(2);
+            expect(result.associations.map(a => [a.definitionId, a.unresolved])).toEqual([[50, false], [51, false]]);
+            const setA = result.associations[0].shares;
+            expect(setA.map(s => s.fractionSource)).toEqual(['width-quantity', 'width-quantity']);
+            expect(setA[0].width).toBeCloseTo(0.1, 12);
+            expect(setA[1].width).toBeCloseTo(0.3, 12);
+            expect(setA[0].fraction).toBeCloseTo(0.25, 12);
+            expect(setA[1].fraction).toBeCloseTo(0.75, 12);
+            expect(setA[0].volume).toBeCloseTo(2, 12);
+            expect(setA[1].volume).toBeCloseTo(6, 12);
+
+            const setB = result.associations[1].shares;
+            expect(setB.map(s => s.fractionSource)).toEqual(['width-quantity', 'width-quantity']);
+            expect(setB[0].width).toBeCloseTo(0.3, 12);
+            expect(setB[1].width).toBeCloseTo(0.1, 12);
+            expect(setB[0].fraction).toBeCloseTo(0.75, 12);
+            expect(setB[1].fraction).toBeCloseTo(0.25, 12);
+            expect(setB[0].volume).toBeCloseTo(6, 12);
+            expect(setB[1].volume).toBeCloseTo(2, 12);
+
+            const panel = extractAllMaterialsOnDemand(sharedName, 10, view);
+            expect(panel).toHaveLength(2);
+            expect(panel[0].constituents?.[0].thickness).toBeCloseTo(0.1, 12);
+            expect(panel[0].constituents?.[1].thickness).toBeCloseTo(0.3, 12);
+            expect(panel[1].constituents?.[0].thickness).toBeCloseTo(0.3, 12);
+            expect(panel[1].constituents?.[1].thickness).toBeCloseTo(0.1, 12);
+        }
+
+        const mixedDuplicate = await parse(`#40=IFCMATERIALCONSTITUENT('Concrete',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Insulation',$,#12,$,$);
+#42=IFCMATERIALCONSTITUENT('Insulation',$,#12,$,$);
+#44=IFCMATERIALCONSTITUENT('Insulation',$,#11,$,$);
+#50=IFCMATERIALCONSTITUENTSET('SetA',$,(#40,#41));
+#51=IFCMATERIALCONSTITUENTSET('SetC',$,(#42,#44));
+#52=IFCRELASSOCIATESMATERIAL('a1',$,$,$,(#10),#50);
+#53=IFCRELASSOCIATESMATERIAL('a2',$,$,$,(#10),#51);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Concrete',$,(#63),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Insulation',$,(#64),'Layer',$,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+#64=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+${quantities('#22,#60,#61')}`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(mixedDuplicate, 10, view);
+            expect(result.elementVolume).toBe(8);
+            expect(result.complete).toBe(true);
+            expect(result.associations[0].shares.map(s => s.fractionSource)).toEqual(['width-quantity', 'width-quantity']);
+            expect(result.associations[0].shares[0].volume).toBeCloseTo(2, 12);
+            expect(result.associations[0].shares[1].volume).toBeCloseTo(6, 12);
+            expect(result.associations[1].shares.map(s => [s.width, s.fractionSource, s.volume])).toEqual([
+                [undefined, 'equal', 4],
+                [undefined, 'equal', 4],
+            ]);
+            const panel = extractAllMaterialsOnDemand(mixedDuplicate, 10, view);
+            expect(panel[0].constituents?.[0].thickness).toBeCloseTo(0.1, 12);
+            expect(panel[0].constituents?.[1].thickness).toBeCloseTo(0.3, 12);
+            expect(panel[1].constituents?.map(c => c.thickness)).toEqual([undefined, undefined]);
+        }
+
+        const typeInherited = await parse(`#13=IFCMATERIAL('Cladding',$,$);
+#40=IFCMATERIALCONSTITUENT('Concrete',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Insulation',$,#12,$,$);
+#42=IFCMATERIALCONSTITUENT('Insulation',$,#12,$,$);
+#43=IFCMATERIALCONSTITUENT('Cladding',$,#13,$,$);
+#50=IFCMATERIALCONSTITUENTSET('SetA',$,(#40,#41));
+#51=IFCMATERIALCONSTITUENTSET('SetB',$,(#42,#43));
+#52=IFCRELASSOCIATESMATERIAL('a1',$,$,$,(#10),#50);
+#53=IFCRELASSOCIATESMATERIAL('a2',$,$,$,(#10),#51);
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#70),$,$,$,.STANDARD.);
+#31=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+#70=IFCELEMENTQUANTITY('qt',$,'Qto_Type',$,$,(#61));
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Concrete',$,(#63),'Layer',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Insulation',$,(#64),'Layer',$,$);
+#62=IFCPHYSICALCOMPLEXQUANTITY('Cladding',$,(#65),'Layer',$,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+#64=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+#65=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+${quantities('#22,#60,#62')}`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(typeInherited, 10, view);
+            expect(result.complete).toBe(true);
+            expect(result.associations[0].shares[0].volume).toBeCloseTo(2, 12);
+            expect(result.associations[0].shares[1].volume).toBeCloseTo(6, 12);
+            expect(result.associations[1].shares[0].volume).toBeCloseTo(6, 12);
+            expect(result.associations[1].shares[1].volume).toBeCloseTo(2, 12);
+        }
+    });
+
     it('skips a malformed HasQuantities without losing the volume or consuming a width slot', async () => {
         const store = await parse(`${constituents('$', '$')}
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,4.,$);

@@ -11,7 +11,7 @@ import { readCurrentEntityQuantities } from './current-occurrence-quantities.js'
 import { liveProjectIds, MAX_PROJECTS, readCurrentProjectUnits } from './current-project-units.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import {
-    constituentMemberKey, countConstituentKeys, createConstituentWidthCollector,
+    constituentMemberKey, createConstituentWidthCollector,
     selectSingleConstituentWidth, type ConstituentWidthEntry,
 } from './material-constituent-widths.js';
 import { readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
@@ -192,8 +192,8 @@ function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null, re
 }
 
 
-function widthCollector(units: ProjectUnits | null, counts: ReadonlyMap<string, number>) {
-    const collector = createConstituentWidthCollector(counts);
+function widthCollector(units: ProjectUnits | null, allowedKeys: ReadonlySet<string>) {
+    const collector = createConstituentWidthCollector(allowedKeys);
     const visit: ComplexVisitor = (name, children, _source, discrimination, groupId) => {
         collector.visitGroup(name, discrimination, () => selectSingleConstituentWidth(
             children,
@@ -229,13 +229,12 @@ export function extractMaterialVolumes(
         cache.definitions.set(id, definition);
         return definition;
     });
-    const constituentCounts = countConstituentKeys(definitions.flatMap(def =>
-        def.members.filter(member => member.kind === 'constituent').map(member => ({
-            name: member.memberName,
-            materialName: member.materialName,
-        }))));
+    const eligibleWidthKeys = new Set<string>();
+    for (const def of definitions) {
+        for (const key of def.uniqueConstituentKeys) eligibleWidthKeys.add(key);
+    }
     const collector = hasSource && definitions.some(def => def.needsWidths)
-        ? widthCollector(lengthUnits, constituentCounts) : undefined;
+        ? widthCollector(lengthUnits, eligibleWidthKeys) : undefined;
     const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, metadata, collector?.visit) : null;
     const hasLayers = definitions.some(def => def.members.some(member => member.kind === 'layer'));
     // Occurrence reads use the saved inventory. Report both attached and detached sets.
@@ -249,10 +248,10 @@ export function extractMaterialVolumes(
     const missingWidths = collector && definitions.some(def => def.needsWidths && def.members.some(member => {
         if (member.kind !== 'constituent' || member.fraction !== undefined) return false;
         const key = constituentMemberKey(member.memberName, member.materialName);
-        return constituentCounts.get(key) === 1 && !hasDeclaredWidth(collector.widths.get(key));
+        return def.uniqueConstituentKeys.has(key) && !hasDeclaredWidth(collector.widths.get(key));
     }));
     if (hasSource && (!volume || missingWidths)) {
-        const inherited = missingWidths ? widthCollector(lengthUnits, constituentCounts) : undefined;
+        const inherited = missingWidths ? widthCollector(lengthUnits, eligibleWidthKeys) : undefined;
         // Admit complex members on flat type reads (the public flat API refuses them, #7353),
         // and visit complex groups only when constituent widths are needed.
         // An edited occurrence can carry its own type relationship; fall back to its saved base.

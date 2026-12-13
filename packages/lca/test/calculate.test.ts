@@ -175,6 +175,9 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
     const product = calculate([huge(1, 1e308)], ds, betonOnly);
     expect(product.rows[0]).toMatchObject({ issue: 'overflow', impacts: null });
     expect(product.incompleteRows).toBe(1);
+    // A valid quantity times a valid factor can overflow too.
+    const scaled = calculate([huge(1, 1e308)], ds, new Map([['Beton', { code: concrete.code, quantityFactor: 10 }]]));
+    expect(scaled.rows[0].issue).toBe('overflow');
     // Each row is finite (1e306 x 150 UBP), the second one's sum is not.
     const running = calculate([huge(1, 1e306), huge(2, 1e306)], ds, betonOnly);
     expect(running.rows.map((r) => r.issue)).toEqual([undefined, 'overflow']);

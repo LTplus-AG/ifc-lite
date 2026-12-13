@@ -82,6 +82,8 @@ interface Indexed {
   nameTokens: string[];
   groupTokens: string[];
   numbers: ReadonlySet<string>;
+  /** Words plus numbers: `Hochbaubeton C25/30` is longer than `Hochbaubeton`. */
+  length: number;
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -89,12 +91,11 @@ const index = new WeakMap<LcaDataset, Indexed[]>();
 function indexed(dataset: LcaDataset): Indexed[] {
   let entries = index.get(dataset);
   if (!entries) {
-    entries = dataset.materials.map((material) => ({
-      material,
-      nameTokens: [...tokens(material.name.de), ...tokens(material.name.fr)],
-      groupTokens: tokens(material.group.de),
-      numbers: new Set([...numbers(material.name.de), ...numbers(material.name.fr)]),
-    }));
+    entries = dataset.materials.map((material) => {
+      const nameTokens = [...tokens(material.name.de), ...tokens(material.name.fr)];
+      const nameNumbers = new Set([...numbers(material.name.de), ...numbers(material.name.fr)]);
+      return { material, nameTokens, groupTokens: tokens(material.group.de), numbers: nameNumbers, length: nameTokens.length + nameNumbers.size };
+    });
     index.set(dataset, entries);
   }
   return entries;
@@ -123,8 +124,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     // diameters) go to the one sharing the query's numbers.
     .sort((a, b) =>
       b.score - a.score ||
-      // Numbers count toward length: `Hochbaubeton C25/30` is a variant of `Hochbaubeton`.
-      a.e.nameTokens.length + a.e.numbers.size - (b.e.nameTokens.length + b.e.numbers.size) ||
+      a.e.length - b.e.length ||
       b.sharedNumbers - a.sharedNumbers ||
       (a.e.material.code < b.e.material.code ? -1 : 1))
     .slice(0, topK)

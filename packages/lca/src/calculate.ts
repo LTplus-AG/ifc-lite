@@ -176,8 +176,8 @@ function resolve(
   const factor = assignment.quantityFactor ?? 1;
   if (!nonNegative(converted) || !nonNegative(factor)) return 'invalid-quantity';
   const value = converted * factor;
-  // Still checked: two large finite inputs can overflow to Infinity.
-  return nonNegative(value) ? { value, material } : 'invalid-quantity';
+  // Both inputs are valid, so a non-finite product is an overflow.
+  return Number.isFinite(value) ? { value, material } : 'overflow';
 }
 
 function row(

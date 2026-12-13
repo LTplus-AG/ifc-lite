@@ -125,7 +125,6 @@ describe('matchMaterials', () => {
     expect(await assigned('Bewehrung B500B')).toBe('01.050');
     expect(await assigned('Bewehrungsstahl')).toBe('01.050');
     expect(await assigned('Beton ohne Bewehrung')).toBe('01.002');
-    // A negation covers one word: what follows it still counts.
     expect(await assigned('Mauerwerk ohne Putz - Kalksandstein')).toBe('02.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();

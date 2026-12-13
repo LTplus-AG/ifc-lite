@@ -237,8 +237,10 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const definitions = refIds(type.attributes[type.names.indexOf('HasPropertySets')], MAX_TYPE_DEFINITIONS, false,
         admitComplex ? () => { onIncomplete?.('Native type quantity definition references are unreadable'); } : undefined);
     const relatedDefinitions = current.relationships.definitionsOf(typeId);
-    const danglingTarget = hasDanglingDefinedTarget(store, typeId, view);
-    if (danglingTarget && admitComplex) onIncomplete?.('Native type quantity definition is unreadable');
+    if (hasDanglingDefinedTarget(store, typeId, view)) {
+        if (!admitComplex) return unavailable('Native type quantity definition is unreadable');
+        onIncomplete?.('Native type quantity definition is unreadable');
+    }
     if (definitions.length + relatedDefinitions.length > MAX_TYPE_DEFINITIONS) return unavailable('Native type quantity definitions exceed the read limit');
     const ownSetIds = new Set(definitions);
     const explicitUnitTypes = new Map<string, string>();
@@ -387,6 +389,5 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
             ? [set] : replacements.has(set.globalId) ? [replacements.get(set.globalId)!] : []);
         quantities.splice(0, quantities.length, ...ordered, ...updated.filter(set => !set.globalId || !existingGuids.has(set.globalId)));
     }
-    const value = quantities.length ? { typeName: typeof type.attributes[2] === 'string' ? type.attributes[2] : type.type, typeId, quantities } : null;
-    return !admitComplex && danglingTarget ? { status: 'unavailable', reason: 'Native type quantity definition is unreadable', value } : available(value);
+    return available(quantities.length ? { typeName: typeof type.attributes[2] === 'string' ? type.attributes[2] : type.type, typeId, quantities } : null);
 }

@@ -948,8 +948,10 @@ ${quantities('#70')}`);
         });
     });
 
-    // #13363 code review round 5 finding 1: flat view read keeps valid sets when a DefinesByProperties target is dangling.
-    it('#13363 keeps valid flat type quantities alongside unavailable status on dangling DefinesByProperties target', async () => {
+    // #13363 code review round 5 finding 1 (updated for Neon re-review round 5 finding 1):
+    // flat readCurrentTypeQuantities returns value: null when unavailable (#7353),
+    // while visiting reads retain readable partial sets for material volumes.
+    it('#13363 returns null on flat unavailable type read while visiting keeps readable sets on dangling DefinesByProperties target', async () => {
         const store = await parse(`${model.replace('(#32)', '$').replace('(#33,#60,#61)', '(#33)')}
 #70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),(#999,#32));`, '#3,#4', 'IFC4X3');
         const expected = extractTypeQuantitiesOnDemand(store, 10);
@@ -961,10 +963,21 @@ ${quantities('#70')}`);
         expect(readCurrentTypeQuantities(store, 10, view)).toEqual({
             status: 'unavailable',
             reason: 'Native type quantity definition is unreadable',
+            value: null,
+        });
+        expect(extractTypeQuantitiesOnDemand(store, 10, view)).toBeNull();
+        expect(readTypeQuantitiesForElement(store, 10, view)).toEqual({ quantities: null, refused: true });
+        expect(readCurrentTypeQuantitiesVisiting(store, 10, view, () => {})).toEqual({
+            status: 'unavailable',
+            reason: 'Native type quantity definition is unreadable',
             value: expected,
         });
-        expect(extractTypeQuantitiesOnDemand(store, 10, view)).toEqual(expected);
-        expect(readTypeQuantitiesForElement(store, 10, view)).toEqual({ quantities: expected, refused: true });
+        expect(readTypeQuantitiesForElement(store, 10, view, () => {})).toEqual({ quantities: expected, refused: true });
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: false,
+        });
 
         const tombstoned = new MutablePropertyView(null, 'm');
         tombstoned.deleteEntity(999);
@@ -1132,18 +1145,20 @@ ${quantities('#70')}`);
         expect(extractMaterialVolumes(typeStore, 10, editedTypeView)).toMatchObject({
             elementVolume: 8, volumeSource: 'NetVolume', complete: false,
         });
-        expect(readCurrentTypeQuantities(typeStore, 10, editedTypeView)).toMatchObject({
+        expect(readCurrentTypeQuantities(typeStore, 10, editedTypeView)).toEqual({
             status: 'unavailable',
-            value: { typeId: 31 },
+            reason: 'Native type quantity definition is unreadable',
+            value: null,
         });
         const createdTypeView = new MutablePropertyView(null, 'm');
         createdTypeView.createEntity('IFCRELDEFINESBYPROPERTIES', ['r3', null, null, null, [31], [999, 32]]);
         expect(extractMaterialVolumes(typeStore, 10, createdTypeView)).toMatchObject({
             elementVolume: 8, volumeSource: 'NetVolume', complete: false,
         });
-        expect(readCurrentTypeQuantities(typeStore, 10, createdTypeView)).toMatchObject({
+        expect(readCurrentTypeQuantities(typeStore, 10, createdTypeView)).toEqual({
             status: 'unavailable',
-            value: { typeId: 31 },
+            reason: 'Native type quantity definition is unreadable',
+            value: null,
         });
 
         const partialView: MetadataReadView = {

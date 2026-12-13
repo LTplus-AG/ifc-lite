@@ -21,7 +21,8 @@
  * counted as undraped. "Draped" means each quad's corners and centre-line
  * ends sit `DRAPE_OFFSET` above the terrain with flat triangles between, so
  * relief finer than half of `RIBBON_WIDTH` can show through. The layer stops
- * at `MAX_LAYER_TRIANGLES` and says so.
+ * after a budget of densified steps that allows at most `MAX_LAYER_TRIANGLES`
+ * triangles, also without terrain, and says so.
  */
 
 import { VECTOR_LAYERS, type BBox, type Feature } from '@ifc-lite/geodata-ch';
@@ -104,6 +105,7 @@ const TRIANGLES_PER_STEP = 6;
 interface StepBudget {
   steps: number;
   capped: boolean;
+  limit: number;
 }
 
 /**
@@ -236,16 +238,17 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
   let segments = 0;
   let undraped = 0;
   let unsupported = 0;
-  const budget: StepBudget = { steps: Math.floor(MAX_LAYER_TRIANGLES / TRIANGLES_PER_STEP), capped: false };
+  const limit = Math.floor(MAX_LAYER_TRIANGLES / TRIANGLES_PER_STEP);
+  const budget: StepBudget = { steps: limit, capped: false, limit };
   let cut = 0;
   for (const f of result.features) {
-    if (budget.capped) {
-      cut++;
-      continue;
-    }
     const paths = lines(f);
     if (paths.length === 0) {
       unsupported++;
+      continue;
+    }
+    if (budget.capped) {
+      cut++;
       continue;
     }
     // The line's centre, kept inside the site: only the part inside is drawn, and float32 positions
@@ -281,7 +284,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     complete = false;
   }
   if (cut > 0) {
-    issues.push({ code: 'vegetation-triangle-cap', severity: 'warning', message: `the ribbons reached the ${MAX_LAYER_TRIANGLES} triangle cap; ${cut} hedges were cut short or left out`, count: cut });
+    issues.push({ code: 'vegetation-triangle-cap', severity: 'warning', message: `the ribbons reached the layer's cap of ${budget.limit} densified steps (at most ${MAX_LAYER_TRIANGLES} triangles); ${cut} hedges were cut short or left out`, count: cut });
     complete = false;
   }
   issues.push({ code: 'vegetation-data-status', severity: 'info', message: `VECTOR25 hedges and trees were extracted from the 1:25 000 national map; data status ${DATA_STATUS}` });

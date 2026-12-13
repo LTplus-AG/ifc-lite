@@ -7,6 +7,7 @@
 import type { Feature } from '@ifc-lite/geodata-ch';
 import { describe, expect, it } from 'vitest';
 import { buildSiteContext } from '../src/build.js';
+import { MAX_LAYER_TRIANGLES } from '../src/frame.js';
 import { decodeSiteContextGlb, encodeSiteContextGlb } from '../src/index.js';
 import { paraboloid, plane, stubGeodata, type StubOptions } from './stub-geodata.js';
 
@@ -43,7 +44,7 @@ const trianglesOf = (f: { origin: number[]; mesh: { positions: Float32Array; ind
 /** The surface height at q of every triangle that covers q seen from above. */
 const heightsAt = (f: Parameters<typeof trianglesOf>[0], q: number[]) =>
   trianglesOf(f).flatMap(([a, b, c]) => {
-    const d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    const d = cross(a, b, c);
     if (d === 0) return [];
     const u = ((q[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (q[1] - a[1])) / d;
     const v = ((b[0] - a[0]) * (q[1] - a[1]) - (q[0] - a[0]) * (b[1] - a[1])) / d;
@@ -265,7 +266,7 @@ describe('vegetation layer', () => {
     const ix = f.mesh!.indices;
     for (let t = 0; t < ix.length; t += 3) {
       const [a, b, c] = [ix[t], ix[t + 1], ix[t + 2]].map((i) => [p[3 * i], p[3 * i + 1]]);
-      expect((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).not.toBe(0);
+      expect(cross(a, b, c)).toBeGreaterThan(0);
     }
   });
 
@@ -276,7 +277,7 @@ describe('vegetation layer', () => {
     const doc = await buildSiteContext({ centre: CENTRE, radius: 5000, layers: ['vegetation'], resolution: 'auto', geodata: stubGeodata({ features: Array.from({ length: 12 }, (_, i) => zigzag(i)) }) });
     const layer = doc.layers[0];
     const triangles = layer.features.reduce((n, f) => n + (f.mesh ? f.mesh.indices.length / 3 : 0), 0);
-    expect(triangles).toBeLessThanOrEqual(2_000_000);
+    expect(triangles).toBeLessThanOrEqual(MAX_LAYER_TRIANGLES);
     expect(triangles).toBeGreaterThan(1_000_000);
     const cap = layer.issues.find((i) => i.code === 'vegetation-triangle-cap');
     expect(cap?.count).toBeGreaterThan(0);

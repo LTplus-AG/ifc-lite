@@ -275,19 +275,19 @@ export class StyleFlatten {
   apply(line: string): string | null {
     const rec = readRecord(line);
     if (!rec) return line;
-    const { id, type, head } = rec;
+    const { id, type, head, tail } = rec;
     if (type === ASSIGNMENT && this.drops(id)) return null;
     const split = splitTopLevelStepArguments(rec.args);
     const lifted = type === 'IFCGRIDPLACEMENT' && split ? this.gridFrames.lift(split) : null;
-    if (lifted) return `${head}${lifted.join(',')});`;
+    if (lifted) return `${head}${lifted.join(',')}${tail}`;
     const flat = split === null ? null : this.flatten(type, split);
     if (flat === 'drop') return null;
-    return flat === null ? line : `${head}${flat});`;
+    return flat === null ? line : `${head}${flat}${tail}`;
   }
 }
 
-/** A record's id, upper-cased type, text through the `(` and argument text; null when `line` is not one whole record (`;` optional). */
-function readRecord(line: string): { id: number; type: string; head: string; args: string } | null {
+/** A record's id, upper-cased type, text through the `(`, argument text and text from the `)` on (with a `;` added when missing); null when `line` is not one whole record. */
+function readRecord(line: string): { id: number; type: string; head: string; args: string; tail: string } | null {
   const frame = stepRecordFrame(line, { allowMissingSemicolon: true });
   if (frame === null) return null;
   return {
@@ -295,6 +295,7 @@ function readRecord(line: string): { id: number; type: string; head: string; arg
     type: line.slice(frame.head.typeStart, frame.head.typeEnd).toUpperCase(),
     head: line.slice(0, frame.head.open + 1),
     args: frameArgs(line, frame),
+    tail: frame.semi === line.length ? `${line.slice(frame.close).trimEnd()};` : line.slice(frame.close),
   };
 }
 

@@ -27,13 +27,13 @@ import { asSourceBytes, STEP_TRIVIA, type IfcSourceBytes } from '@ifc-lite/parse
 
 /**
  * `#N=TYPE(...)` record, with STEP trivia (whitespace and/or a
- * `/* ... *​/` comment, #3789) tolerated between the type name and `(` —
+ * `/* ... *​/` comment, #3789) tolerated around `=` (#13370) and between the type name and `(` —
  * same adjacency fix as `entity-extractor.ts`'s `extractEntity`. Without it
  * a wrapped record's tokens are silently unreadable here, and the Raw STEP
  * properties panel loses its token list for exactly the entities #3789
  * describes.
  */
-const RAW_ENTITY_RE = new RegExp(`^#\\d+\\s*=\\s*[A-Z0-9_]+${STEP_TRIVIA}\\(([\\s\\S]*)\\)\\s*;?\\s*$`, 'i');
+const RAW_ENTITY_RE = new RegExp(`^#\\d+${STEP_TRIVIA}=${STEP_TRIVIA}[A-Z0-9_]+${STEP_TRIVIA}\\(([\\s\\S]*)\\)\\s*;?\\s*$`, 'i');
 
 /**
  * A typed-value token's leading `TYPE(` — used by {@link isInlineEditableToken}

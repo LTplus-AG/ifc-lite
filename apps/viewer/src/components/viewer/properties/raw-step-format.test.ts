@@ -80,6 +80,12 @@ describe('extractRawStepTokens', () => {
     assert.deepStrictEqual(tokens, ["'abc'", '#1']);
   });
 
+  it('tokenizes an entity whose head has a comment on either side of "=" (#13370)', () => {
+    for (const text of ["#42 /* c */=IFCWALL('abc',#1);", "#42=/* c */IFCWALL('abc',#1);"]) {
+      assert.deepStrictEqual(extractRawStepTokens(bytesOf(text), 0, text.length), ["'abc'", '#1']);
+    }
+  });
+
   it('tokenizes an entity body separated from "(" by a block comment', () => {
     const text = "#42=IFCWALL/* c */('abc',#1);";
     const buf = bytesOf(text);

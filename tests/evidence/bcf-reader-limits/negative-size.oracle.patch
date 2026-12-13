@@ -1,0 +1,11 @@
+--- a/packages/bcf/src/reader-limits.ts
++++ b/packages/bcf/src/reader-limits.ts
+@@ -133,7 +133,7 @@ export function assertArchiveWithinLimits(zip: JSZip, maxEntries: number, maxExp
+   zip.forEach((relativePath, entry) => {
+     entries++;
+     const size = readDeclaredUncompressedSize(entry);
+-    if (typeof size !== 'number' || !Number.isFinite(size)) {
++    if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) {
+       throw new BCFResourceLimitError(`BCF archive rejected: entry "${relativePath}" declares an invalid size`);
+     }
+     declared += size;

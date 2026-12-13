@@ -112,11 +112,11 @@ export function readMaterialDefinition(
         visited.add(id);
         const definition = read(id);
         if (!definition) return unavailable;
-        const type = definition.type.toUpperCase();
+        const typeUpper = definition.type.toUpperCase();
         const attrs = definition.attributes;
         const usage = mode === 'strict'
-            ? isMaterialMemberOf(type, 'IFCMATERIALLAYERSETUSAGE') || isMaterialMemberOf(type, 'IFCMATERIALPROFILESETUSAGE')
-            : type === 'IFCMATERIALLAYERSETUSAGE' || type === 'IFCMATERIALPROFILESETUSAGE';
+            ? isMaterialMemberOf(typeUpper, 'IFCMATERIALLAYERSETUSAGE') || isMaterialMemberOf(typeUpper, 'IFCMATERIALPROFILESETUSAGE')
+            : typeUpper === 'IFCMATERIALLAYERSETUSAGE' || typeUpper === 'IFCMATERIALPROFILESETUSAGE';
         if (usage) {
             // Tapering uses ForProfileSet. ForProfileEndSet describes the other
             // end of the same element and must not contribute a second set.
@@ -126,13 +126,13 @@ export function readMaterialDefinition(
             continue;
         }
 
-        const layout = layouts[type];
+        const layout = layouts[typeUpper];
         if (!layout) {
             // The usage index groups unknown definitions under their own id.
-            if (mode === 'strict' && type !== 'IFCMATERIAL') return unavailable;
+            if (mode === 'strict' && typeUpper !== 'IFCMATERIAL') return unavailable;
             return { mode, count: 1, needsWidths: false, unresolved: false, members: [{
                 kind: 'material', index: 0, materialId: id, materialName: name(attrs[0]),
-                category: type === 'IFCMATERIAL' ? name(attrs[2]) : undefined,
+                category: typeUpper === 'IFCMATERIAL' ? name(attrs[2]) : undefined,
             }] };
         }
 

@@ -75,8 +75,11 @@ function withoutSurfaceStyles(
   if (!rep) return null;
   if (rep.type.toUpperCase() !== 'IFCSTYLEDREPRESENTATION') return id;
   const [context, identifier, type, items] = rep.attributes;
+  // A deleted context must not be kept; the copy falls back to the live body context.
+  const own = asRef(context);
+  const liveContext = own !== null && read(own) ? own : null;
   const kept: string[] = [];
-  let changed = false;
+  let changed = liveContext === null;
   for (const itemId of refList(items)) {
     const item = read(itemId);
     if (!item) { changed = true; continue; }
@@ -98,10 +101,8 @@ function withoutSurfaceStyles(
   }
   if (!changed) return id;
   if (!kept.length) return null;
-  // A deleted context must not be copied; fall back to the live body context.
-  const own = asRef(context);
   return editor.addEntity('IfcStyledRepresentation', [
-    ref(own !== null && read(own) ? own : contextId), text(identifier), text(type), kept,
+    ref(liveContext ?? contextId), text(identifier), text(type), kept,
   ]).expressId;
 }
 

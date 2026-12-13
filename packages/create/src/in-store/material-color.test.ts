@@ -286,6 +286,23 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
     expect(reps.map(attrs => attrs[0])).toEqual([7]);
   });
 
+  // #13360 review thread PRRT_kwDOQ3UF-87DcypK: the same holds for a curve-only branch nothing else changes.
+  it('moves an untouched curve-only representation off a deleted context', async () => {
+    const { editor, store, save } = await fixture('IFC4', `
+#8=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Other',3,1.E-05,#6,$);
+#50=IFCMATERIAL('Stone',$,$);
+#51=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#52),#50);
+#52=IFCSTYLEDREPRESENTATION(#8,'Kept','Material',(#53));
+#53=IFCSTYLEDITEM($,(#28),$);`);
+    editor.removeEntity(8);
+    setMaterialColorInStore(editor, store, 50, '#00f');
+    const reopened = (await open(save())).store;
+    const reps = [...iterateEffectiveEntityIds(reopened, null, ['IfcStyledRepresentation'])]
+      .map(({ expressId }) => reopened.getEntity(expressId)!.attributes)
+      .filter(attrs => attrs[1] === 'Kept');
+    expect(reps.map(attrs => attrs[0])).toEqual([7]);
+  });
+
   // #13360 review thread PRRT_kwDOQ3UF-87DbdFI: only an absent alpha keeps the old transparency.
   it('refuses a null alpha instead of treating it as opaque', async () => {
     const { editor, store } = await fixture('IFC4');

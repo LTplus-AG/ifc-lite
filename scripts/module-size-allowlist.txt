@@ -228,7 +228,7 @@
    406 packages/source-dalux/src/provider.ts
    405 packages/viewer/src/server.ts
    500 scripts/check-agents-md-size.mjs
-   680 scripts/check-changeset-bump.mjs
+   591 scripts/check-changeset-bump.mjs
    526 scripts/check-ci-path-coverage.mjs
    572 scripts/check-collab-room-model-target.mjs
    535 scripts/check-generated.mjs

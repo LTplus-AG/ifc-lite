@@ -16,7 +16,6 @@ import { literalClosedCleanly, skipStepTrivia, stepRecordFrame } from '@ifc-lite
 import {
   hasRecordHeadOfType,
   hasUnclosedBlockComment,
-  hasUnmatchedCommentCloserAfter,
   isStepSpaceCode,
   normalizeExpressIdKey,
   scheduleSourceIds,
@@ -114,39 +113,36 @@ export function stripScheduleEntities(stepContent: string): string {
   // unreadable declaration still reserves its id during injection.
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
-  const unsplitSpans: StepEntityStatement[] = [];
+  const unsplitSpans: Array<{ stmt: StepEntityStatement; raw: string; hasComment: boolean }> = [];
   const collectStatement = (stmt: StepEntityStatement): void => {
     if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
     statements.push(stmt);
   };
   for (const stmt of stepDeclarations(stepContent)) {
-    if (stmt.attrEnd < 0) {
-      if (!stmt.resynced) continue;
-      if (hasCommentMarker(stepContent.slice(stmt.start, stmt.end))) {
-        unsplitSpans.push(stmt);
+    if (stmt.resynced) {
+      const raw = stepContent.slice(stmt.start, stmt.end);
+      if (hasCommentMarker(raw)) {
+        unsplitSpans.push({ stmt, raw, hasComment: true });
         continue;
       }
-      const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
-      if (split === undefined) {
-        unsplitSpans.push(stmt);
+      if (stmt.attrEnd < 0) {
+        const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
+        if (split === undefined) {
+          unsplitSpans.push({ stmt, raw, hasComment: false });
+          continue;
+        }
+        collectStatement({ ...stmt, end: split.prefixEnd, attrEnd: split.prefixAttrEnd });
+        for (const trailingStmt of split.trailing) collectStatement(trailingStmt);
         continue;
       }
-      collectStatement({ ...stmt, end: split.prefixEnd, attrEnd: split.prefixAttrEnd });
-      for (const trailingStmt of split.trailing) collectStatement(trailingStmt);
-    } else if (
-      stmt.resynced &&
-      hasUnclosedBlockComment(stepContent.slice(stmt.start, stmt.end)) &&
-      hasUnmatchedCommentCloserAfter(stepContent, stmt.end)
-    ) {
-      unsplitSpans.push(stmt);
-    } else {
-      collectStatement(stmt);
+    } else if (stmt.attrEnd < 0) {
+      continue;
     }
+    collectStatement(stmt);
   }
 
-  for (const stmt of unsplitSpans) {
-    const raw = stepContent.slice(stmt.start, stmt.end);
+  for (const { stmt, raw } of unsplitSpans) {
     if (
       ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper) ||
       hasRecordHeadOfType(raw, ALWAYS_SCHEDULE_TYPES) ||
@@ -162,8 +158,8 @@ export function stripScheduleEntities(stepContent: string): string {
     return stepContent;
   }
 
-  for (const stmt of unsplitSpans) {
-    if (rawReferencesAnyId(stepContent.slice(stmt.start, stmt.end), scheduleIds)) {
+  for (const { stmt, raw, hasComment } of unsplitSpans) {
+    if (hasComment || rawReferencesAnyId(raw, scheduleIds)) {
       throwUnsplitRefusal(stmt);
     }
   }

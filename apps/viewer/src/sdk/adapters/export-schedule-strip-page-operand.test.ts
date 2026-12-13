@@ -69,13 +69,28 @@ test('a comma inside a comment is not an attribute boundary: the nest keeps its 
   assert.doesNotMatch(out, /#22/);
 });
 
-test('unterminated comment exposed by a stray apostrophe still scans remaining refs while closed comments stay skipped (#13370 code review 5)', () => {
+test('resynced spans with comment markers refuse when schedule entities exist while clean comments and comment-free resynced refs work (#13370 code review 5, updated round 10)', () => {
+  assert.throws(
+    () => stripScheduleEntities(STEP(PLAIN_HEADER, [
+      "#33=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#22,#42,$,$,.FINISH_START.);",
+    ])),
+    /Cannot rewrite the schedule: record #33 \(IFCRELSEQUENCE\)/,
+    'resynced #33 with comment marker refuses when schedule entities exist',
+  );
+  assert.throws(
+    () => stripScheduleEntities(STEP(PLAIN_HEADER, [
+      "#34=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#41,#42,$,$,.FINISH_START.);",
+    ])),
+    /Cannot rewrite the schedule: record #34 \(IFCRELSEQUENCE\)/,
+    'resynced #34 with comment marker refuses when schedule entities exist',
+  );
+
   const out = stripScheduleEntities(STEP(PLAIN_HEADER, [
-    "#33=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#22,#42,$,$,.FINISH_START.);",
-    "#34=IFCRELSEQUENCE('r',#10,'Note's /* x',$,#41,#42,$,$,.FINISH_START.);",
+    "#33=IFCRELSEQUENCE('r',#10,'Note's x',$,#22,#42,$,$,.FINISH_START.);",
+    "#34=IFCRELSEQUENCE('r',#10,'Note's x',$,#41,#42,$,$,.FINISH_START.);",
     "#35=IFCRELSEQUENCE('r',#10,/* #22 */'ok',$,#41,#42,$,$,.FINISH_START.);",
   ]));
-  assert.doesNotMatch(out, /#33=/, 'sequence with #22 after unterminated comment must be stripped');
-  assert.match(out, /#34=/, 'sequence with no schedule ref after unterminated comment must be kept');
-  assert.match(out, /#35=/, 'sequence mentioning #22 only inside a closed comment must be kept');
+  assert.doesNotMatch(out, /#33=/, 'resynced sequence with #22 must be stripped');
+  assert.match(out, /#34=/, 'resynced sequence with no schedule ref must be kept');
+  assert.match(out, /#35=/, 'non-resynced sequence mentioning #22 only inside a closed comment must be kept');
 });

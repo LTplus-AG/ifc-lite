@@ -209,14 +209,6 @@ export function hasUnclosedBlockComment(raw: string): boolean {
   return false;
 }
 
-/** True when the next comment delimiter after `from` is a closing token with no opener before it. */
-export function hasUnmatchedCommentCloserAfter(text: string, from: number): boolean {
-  const close = text.indexOf('*/', from);
-  if (close === -1) return false;
-  const open = text.indexOf('/*', from);
-  return open === -1 || close < open;
-}
-
 function isAsciiIdentCode(code: number): boolean {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
     || isDigitCode(code) || code === 0x5f /* _ */;

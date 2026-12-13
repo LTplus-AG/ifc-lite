@@ -817,6 +817,13 @@ ${quantities('#22,#61')}`);
         }
     });
 
+    it('#13363 preserves the usage remainder after 0.7, 0.2 and 0.1', async () => {
+        const store = await parse(constituents('0.7', '0.2', '0.1', '$')
+            .replace("#43=IFCMATERIALCONSTITUENT('Skin',$,#11", "#43=IFCMATERIALCONSTITUENT('Core',$,#12"));
+        const total = 0.7 + 0.2 + 0.1;
+        expect(collectMaterialLeaves(store, 50).map(m => m.weight)).toEqual([total, 1 - total]);
+    });
+
     it('Frr preserves tiny positive usage remainders', async () => {
         const store = await parse(constituents('0.9999999995', '$').replace('#41=IFCMATERIALCONSTITUENT(\'Skin\',$,#11', "#41=IFCMATERIALCONSTITUENT('Core',$,#12"));
         expect(collectMaterialLeaves(store, 50).map(m => m.weight)).toEqual([0.9999999995, 1 - 0.9999999995]);

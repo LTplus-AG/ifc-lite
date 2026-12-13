@@ -247,6 +247,37 @@ describe('setMaterialColorInStore', () => {
     expect(reopened.getEntity(45)!.attributes[2]).toEqual([24]);
   });
 
+  it('#13360 code review round 5 finding 5 drops deleted old reps and items from presentation layer AssignedItems', async () => {
+    const deletedRep = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#27),$);
+#45=IFCPRESENTATIONLAYERASSIGNMENT('WithDeletedRep',$,(#42,#24),$);`);
+    deletedRep.editor.removeEntity(42);
+    const repResult = setMaterialColorInStore(deletedRep.editor, deletedRep.store, 40, '#abc');
+    expect(repResult.removedSourceLayerIds).toBeUndefined();
+    expect(deletedRep.view.getPositionalMutationsForEntity(45)?.get(2)).toEqual(['#24']);
+    expect((await open(deletedRep.save())).store.getEntity(45)!.attributes[2]).toEqual([24]);
+
+    const deletedItem = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#44));
+#43=IFCSTYLEDITEM($,(#27),$);
+#44=IFCSTYLEDITEM($,(#27),$);
+#45=IFCPRESENTATIONLAYERASSIGNMENT('WithDeletedItem',$,(#43,#24),$);
+#46=IFCPRESENTATIONLAYERASSIGNMENT('OnlyDeletedItem',$,(#43),$);`);
+    deletedItem.editor.removeEntity(43);
+    const itemResult = setMaterialColorInStore(deletedItem.editor, deletedItem.store, 40, '#abc');
+    expect(deletedItem.view.getPositionalMutationsForEntity(45)?.get(2)).toEqual(['#24']);
+    expect(deletedItem.editor.hasEntity(46)).toBe(false);
+    expect(itemResult.removedSourceLayerIds).toEqual([46]);
+    const reopenedItem = (await open(deletedItem.save())).store;
+    expect(reopenedItem.getEntity(45)!.attributes[2]).toEqual([24]);
+    expect(reopenedItem.getEntity(46)).toBeNull();
+  });
+
   it.each(['IFC4', 'IFC4X3'] as const)('#13360 code review round 5 finding 1 emits one styled item per layer group in %s', async schema => {
     for (const secondLayer of [
       "#47=IFCPRESENTATIONLAYERASSIGNMENT('Layer2',$,(#44),$);",

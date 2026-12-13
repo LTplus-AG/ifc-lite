@@ -171,17 +171,25 @@ function reconcileLayerMembership(
   const detachedReps = new Set<number>();
   const detached = new Set<number>();
   for (const repId of new Set(oldReps)) {
-    if (!read(repId)) continue;
+    const rep = read(repId);
+    if (!rep) {
+      detached.add(repId);
+      continue;
+    }
     if (incoming(repId).every(parent => layerIds.has(parent))) {
       detachedReps.add(repId);
       detached.add(repId);
+    }
+    if (rep.type.toUpperCase() !== 'IFCSTYLEDREPRESENTATION') continue;
+    for (const itemId of refList(rep.attributes[3])) {
+      if (!read(itemId)) detached.add(itemId);
     }
   }
   for (const repId of detachedReps) {
     const rep = read(repId);
     if (rep?.type.toUpperCase() !== 'IFCSTYLEDREPRESENTATION') continue;
     for (const itemId of refList(rep.attributes[3])) {
-      if (!read(itemId)) continue;
+      if (detached.has(itemId)) continue;
       if (incoming(itemId).every(parent => layerIds.has(parent) || detachedReps.has(parent))) {
         detached.add(itemId);
       }

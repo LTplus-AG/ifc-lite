@@ -3,7 +3,53 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { RelationshipType } from '@ifc-lite/data';
+import { getReference } from './attribute-helpers.js';
 import type { IfcDataStore } from './columnar-parser.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
+import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
+
+const strictRef = (value: unknown): number | null => {
+  const id = typeof value === 'number' ? value
+    : typeof value === 'string' && /^#\d+$/.test(value) ? getReference(value) : undefined;
+  return id !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
+};
+
+/**
+ * True when `ownerId` has a live inverse `DefinesByProperties` target with no
+ * readable definition record (for example a dangling `#999` inside a set-valued
+ * `RelatingPropertyDefinition` that `propertyDefinitionsInModel` drops).
+ */
+export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, view?: MetadataReadView): boolean {
+  const inverse = store.relationships?.inverse;
+  if (!inverse) return false;
+  if (!view) {
+    return (inverse.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
+      .some(target => !getEntityRefFromStore(store, target));
+  }
+  if (typeof inverse.getEdges !== 'function') {
+    return (inverse.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
+      .some(target => !view.isDeleted(target) && !effectiveMetadataRecord(store, target, view));
+  }
+  const retypes = view.getTypeMutations?.();
+  return inverse.getEdges(ownerId, RelationshipType.DefinesByProperties).some(edge => {
+    if (view.isDeleted(edge.target) || effectiveMetadataRecord(store, edge.target, view)) return false;
+    const relIds = [edge.relationshipId, ...(edge.shadowedRelationshipIds ?? [])];
+    return relIds.some(relId => {
+      if (view.isDeleted(relId)) return false;
+      const edited = retypes?.has(relId)
+        || view.getPositionalMutationsForEntity(relId) !== null
+        || view.getAttributeMutationsForEntity(relId).length > 0;
+      if (!edited) return true;
+      const record = effectiveMetadataRecord(store, relId, view);
+      return !!record
+        && record.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES'
+        && Array.isArray(record.attributes[4])
+        && record.attributes[4].some(member => strictRef(member) === ownerId)
+        && propertyDefinitionRefsOfValue(record.attributes[5], strictRef).includes(edge.target);
+    });
+  });
+}
 
 const typeRankCache = new WeakMap<object, Map<string, Map<number, number>>>();
 

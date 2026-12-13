@@ -5,6 +5,7 @@
 import { liveProjectIds } from './current-project-units.js';
 import { QuantityType, type QuantitySet } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { hasDanglingDefinedTarget } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
@@ -234,6 +235,10 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     };
     const definitions = refIds(type.attributes[type.names.indexOf('HasPropertySets')], MAX_TYPE_DEFINITIONS);
     const relatedDefinitions = current.relationships.definitionsOf(typeId);
+    if (hasDanglingDefinedTarget(store, typeId, view)) {
+        if (admitComplex) onMissingMember?.();
+        else return unavailable('Native type quantity definition is unreadable');
+    }
     if (definitions.length + relatedDefinitions.length > MAX_TYPE_DEFINITIONS) return unavailable('Native type quantity definitions exceed the read limit');
     const ownSetIds = new Set(definitions);
     const explicitUnitTypes = new Map<string, string>();

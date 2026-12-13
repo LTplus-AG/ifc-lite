@@ -14,10 +14,10 @@ import {
 } from '../src/index.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
 
-function parse(body: string, units = '#3,#4') {
+function parse(body: string, units = '#3,#4', schema = 'IFC4') {
     return new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;
 HEADER;
-FILE_SCHEMA(('IFC4'));
+FILE_SCHEMA(('${schema}'));
 ENDSEC;
 DATA;
 #1=IFCPROJECT('p',$,'Project',$,$,$,$,$,#2);
@@ -881,6 +881,63 @@ ${quantities('#70')}`);
             elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
         });
         expect(extractMaterialVolumes(danglingType, 10, new MutablePropertyView(null, 'm')).complete).toBe(false);
+    });
+
+    // #13363 code review 1: a dangling target inside a set-valued RelatingPropertyDefinition must fail completeness on view reads too.
+    it('#13363 reports dangling targets inside set-valued RelatingPropertyDefinition on source and view', async () => {
+        const setOnOccurrence = await parse(occurrenceModel.replace('NetVolume', 'GrossVolume').replace('(#10),#32', '(#10),(#999,#32)'), '#3,#4', 'IFC4X3');
+        for (const current of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(setOnOccurrence, 10, current)).toMatchObject({
+                elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+            });
+        }
+        const tombstonedOcc = new MutablePropertyView(null, 'm');
+        tombstonedOcc.deleteEntity(999);
+        expect(extractMaterialVolumes(setOnOccurrence, 10, tombstonedOcc)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+        });
+        const droppedFromSet = new MutablePropertyView(null, 'm');
+        droppedFromSet.setPositionalAttribute(35, 5, [32]);
+        expect(extractMaterialVolumes(setOnOccurrence, 10, droppedFromSet)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+        });
+
+        const typedSetOnOcc = await parse(`${occurrenceModel.replace('NetVolume', 'GrossVolume')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),IFCPROPERTYSETDEFINITIONSET((#999,#32)));`);
+        for (const current of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(typedSetOnOcc, 10, current)).toMatchObject({
+                elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+            });
+        }
+        const detachedTypedSet = new MutablePropertyView(null, 'm');
+        detachedTypedSet.deleteEntity(70);
+        expect(extractMaterialVolumes(typedSetOnOcc, 10, detachedTypedSet)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+        });
+
+        const setOnType = await parse(`${model.replace('NetVolume', 'GrossVolume').replace('(#32)', '$')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),(#999,#32));`, '#3,#4', 'IFC4X3');
+        for (const current of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(extractMaterialVolumes(setOnType, 10, current)).toMatchObject({
+                elementVolume: 8, volumeSource: 'GrossVolume', complete: false,
+            });
+        }
+        expect(readCurrentTypeQuantities(setOnType, 10, new MutablePropertyView(null, 'm')).status).toBe('unavailable');
+        const tombstonedType = new MutablePropertyView(null, 'm');
+        tombstonedType.deleteEntity(999);
+        expect(extractMaterialVolumes(setOnType, 10, tombstonedType)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+        });
+        const detachedTypeRel = new MutablePropertyView(null, 'm');
+        detachedTypeRel.deleteEntity(70);
+        expect(extractMaterialVolumes(setOnType, 10, detachedTypeRel)).toMatchObject({
+            elementVolume: null, volumeSource: null, complete: true,
+        });
+        const droppedTypeTarget = new MutablePropertyView(null, 'm');
+        droppedTypeTarget.setPositionalAttribute(70, 5, [32]);
+        expect(extractMaterialVolumes(setOnType, 10, droppedTypeTarget)).toMatchObject({
+            elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+        });
     });
 
     // #13363 review round 4 finding 2 (4904788909): non-numeric member tokens in quantity lists still report incomplete on source and view.

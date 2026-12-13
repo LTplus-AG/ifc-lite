@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { relatedQuantitySetIds } from './defined-set-order.js';
+import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
@@ -143,8 +143,7 @@ function sourceTypeQuantities(
         }
     }
 
-    if ((store.relationships?.inverse?.getTargets(typeId, RelationshipType.DefinesByProperties) ?? [])
-        .some(target => !getEntityRefFromStore(store, target))) onMissingMember?.();
+    if (hasDanglingDefinedTarget(store, typeId)) onMissingMember?.();
     const typeQsetIds = relatedQuantitySetIds(store, typeId);
     if (typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,

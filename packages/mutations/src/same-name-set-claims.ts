@@ -336,7 +336,15 @@ export function mutatedMembersForInstance<
     }
     const key = memberKey(entityId, set.name, member.name);
     const mutation = forSet(key);
-    if (memberHiddenByRemoval(mutation, member.expressId)) continue;
+    if (memberHiddenByRemoval(mutation, member.expressId)) {
+      if (mutation?.operation === 'SET'
+        && !owners?.has(member.name)
+        && hiddenOwners?.get(member.name) === set
+        && !mutatedMembers.some(m => m.name === member.name)) {
+        mutatedMembers.push(buildNew(member.name, mutation));
+      }
+      continue;
+    }
 
     const isClaimingInstance = owners?.get(member.name) === set;
     if (!isClaimingInstance) {
@@ -359,9 +367,9 @@ export function mutatedMembersForInstance<
     }
   }
 
-  // SET rows with no surviving claimant land on the instance whose member was
-  // hidden by removal when one exists, or on the first instance of this set
-  // name for genuinely new members.
+  // Hidden-owner SET rows are emitted in-place above; append any remaining
+  // hidden-owner SET rows (e.g. keyed via targets) or genuinely new members
+  // on the first instance of this set name.
   if (isEligible && entityMemberKeys) {
     const isFirst = firstInstanceOfSetName.get(set.name) === set;
     const setPrefix = `${entityId}:${set.name}:`;

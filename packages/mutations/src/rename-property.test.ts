@@ -2050,3 +2050,81 @@ it('carries deleted sibling ids across deleteAll when renaming back or setting (
   expect(mixed.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
   expect(mixed.getPropertyValue(1, 'Q', 'X')).toBe('from10');
 });
+
+it('emits a hidden-owner SET row at the hidden member original position (#13362 code review round 13 finding 4)', () => {
+  // 1. Prompt repro: occ-p {X #10, Y #11}, rename P.X -> Q.X, type-p exposed, setProperty P.X = 'v' keeps [X, Y].
+  let exposeType = false;
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    ...(exposeType
+      ? [
+          {
+            name: 'P',
+            globalId: 'type-p',
+            properties: [{ expressId: 12, name: 'Keep', value: 'k', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+    {
+      name: 'P',
+      globalId: 'occ-p',
+      properties: [
+        { expressId: 10, name: 'X', value: 35, type: PropertyValueType.Real },
+        { expressId: 11, name: 'Y', value: 'y', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeType = true;
+  view.setProperty(1, 'P', 'X', 'v');
+
+  const pSets = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets).toHaveLength(2);
+  expect(pSets.find(s => s.globalId === 'type-p')?.properties).toMatchObject([{ name: 'Keep', value: 'k' }]);
+  const occProps = pSets.find(s => s.globalId === 'occ-p')?.properties ?? [];
+  expect(occProps.map(p => p.name)).toEqual(['X', 'Y']);
+  expect(occProps).toMatchObject([
+    { name: 'X', value: 'v' },
+    { name: 'Y', value: 'y' },
+  ]);
+
+  // 2. Middle position: [A, X, Y] -> [A, X, Y].
+  const middle = new MutablePropertyView(null, 'model');
+  middle.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'occ-p',
+      properties: [
+        { expressId: 9, name: 'A', value: 'a', type: PropertyValueType.String },
+        { expressId: 10, name: 'X', value: 35, type: PropertyValueType.Real },
+        { expressId: 11, name: 'Y', value: 'y', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+  middle.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  middle.setProperty(1, 'P', 'X', 'v');
+  expect(middle.getForEntity(1).find(s => s.name === 'P')?.properties.map(p => p.name)).toEqual(['A', 'X', 'Y']);
+
+  // 3. Multiple hidden X entries in the same set emit only one X at the first hidden position.
+  let exposeDup = false;
+  const dup = new MutablePropertyView(null, 'model');
+  dup.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'occ-p',
+      properties: [
+        { expressId: 10, name: 'X', value: 35, type: PropertyValueType.Real },
+        { expressId: 11, name: 'Y', value: 'y', type: PropertyValueType.String },
+        ...(exposeDup ? [{ expressId: 12, name: 'X', value: 'dup', type: PropertyValueType.String }] : []),
+      ],
+    },
+  ]);
+  dup.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeDup = true;
+  dup.deleteProperty(1, 'P', 'X');
+  dup.setProperty(1, 'P', 'X', 'v');
+  const dupProps = dup.getForEntity(1).find(s => s.name === 'P')?.properties ?? [];
+  expect(dupProps.map(p => p.name)).toEqual(['X', 'Y']);
+  expect(dupProps).toMatchObject([{ name: 'X', value: 'v' }, { name: 'Y', value: 'y' }]);
+});

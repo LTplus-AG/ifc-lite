@@ -51,6 +51,23 @@ describe('parcel ribbon', () => {
     const width = Math.hypot(p[6] - p[9], p[7] - p[10]);
     expect(width).toBeCloseTo(RIBBON_WIDTH, 5);
   });
+
+  it('keeps two triangles per quad, in order, even where a quad has no area seen from above', async () => {
+    // Astra review of #13364 at 815ef6f993: the viewer's outline (parcel-outline.ts quadPairs) reads six
+    // indices per quad. A vertex 15 cm after a corner puts that quad's two left vertices on one point.
+    const parcel = squareParcel(2_600_005, 1_199_995, 5);
+    const ring = parcel.geometry.coordinates[0] as number[][];
+    ring.splice(1, 0, [ring[0][0] + 0.15, ring[0][1]]);
+    const { layer } = await parcelLayer({ parcel });
+    const { indices } = layer.features[0].mesh!;
+    const pairs = indices.length / 6;
+    // 0.15 m, 9.85 m (10 at 1 m), then 10 m per side: 1 + 10 + 30 points, one quad each.
+    expect(pairs).toBe(41);
+    for (let q = 0; q < pairs; q++) {
+      const next = (q + 1) % pairs;
+      expect([...indices.subarray(6 * q, 6 * q + 6)]).toEqual([2 * q + 1, 2 * next + 1, 2 * next, 2 * q + 1, 2 * next, 2 * q]);
+    }
+  });
 });
 
 describe('parcel attributes', () => {

@@ -8,6 +8,7 @@ import type { Feature } from '@ifc-lite/geodata-ch';
 import { describe, expect, it } from 'vitest';
 import { buildSiteContext } from '../src/build.js';
 import { MAX_LAYER_TRIANGLES } from '../src/frame.js';
+import { DENSIFY_STEP } from '../src/parcel-mesh.js';
 import { decodeSiteContextGlb, encodeSiteContextGlb } from '../src/index.js';
 import { paraboloid, plane, stubGeodata, type StubOptions } from './stub-geodata.js';
 
@@ -164,6 +165,20 @@ describe('vegetation layer', () => {
     expect(layer.issues.map((i) => i.code)).not.toContain('vegetation-undraped-segments');
     const tipVertex = worldOf(layer.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
     expect(tipVertex?.[2]).toBeCloseTo(plane(p[0], p[1]) + 0.1, 3);
+    // Over terrain the tip takes its own height on the slope, 1 cm off the bend's (Astra review at 815ef6f993).
+    const { layer: draped } = await vegetation({ features: [hedge(26, [[x - 10, p[1]], p, [p[0], y + 10]], 20)] });
+    const drapedTip = worldOf(draped.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
+    expect(Math.abs(plane(tip[0], tip[1]) - plane(p[0], p[1]))).toBeGreaterThan(0.01);
+    expect(drapedTip?.[2]).toBeCloseTo(plane(tip[0], tip[1]) + 0.1, 3);
+  });
+
+  it('places centre-line vertices at most DENSIFY_STEP apart along a straight hedge', async () => {
+    const { x, y } = CENTRE;
+    const { layer } = await vegetation({ features: [hedge(27, [[x - 10, y], [x + 10, y]], 20)] });
+    const xs = worldOf(layer.features[0]).filter((q) => Math.abs(q[1] - y) < 1e-6).map((q) => q[0]).sort((a, b) => a - b);
+    expect([xs[0], xs[xs.length - 1]]).toEqual([x - 10, x + 10]);
+    const gaps = xs.slice(1).map((v, i) => v - xs[i]);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(DENSIFY_STEP + 1e-6);
   });
 
   // Overflow and hang cases from the CodeRabbit and Claude reviews of #13364.

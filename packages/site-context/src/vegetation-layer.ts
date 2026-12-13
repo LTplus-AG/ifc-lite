@@ -30,7 +30,7 @@ import { MAX_LAYER_TRIANGLES } from './frame.js';
 import { errorMessage, failedLayer, isAbort, termsIssues } from './layer-issues.js';
 import { boxCentre, DENSIFY_STEP, DRAPE_OFFSET, flatMesh, leftNormal, type Pt } from './parcel-mesh.js';
 import { sampleTerrain, type TerrainGrid } from './terrain-mesh.js';
-import type { SiteContextFeature, SiteContextGeodata, SiteContextIssue, SiteContextLayer } from './types.js';
+import type { SiteContextFeature, SiteContextGeodata, SiteContextIssue, SiteContextLayer, SiteContextMesh } from './types.js';
 
 /** Display width of a hedge ribbon in metres; VECTOR25 records no width. */
 const RIBBON_WIDTH = 1;
@@ -214,7 +214,21 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
       idx.push(sc, from, mid, sc, mid, to);
     }
   }
-  return { mesh: flatMesh(pos, idx), segments, undraped };
+  return { mesh: withPlanArea(pos, idx), segments, undraped };
+}
+
+/**
+ * The mesh without the triangles that have no area seen from above once the positions are float32:
+ * far from the origin a bend sliver a fraction of a millimetre wide collapses. Null when nothing is left.
+ */
+function withPlanArea(pos: number[], idx: number[]): SiteContextMesh | null {
+  const f = Float32Array.from(pos);
+  const kept: number[] = [];
+  for (let t = 0; t < idx.length; t += 3) {
+    const [a, b, c] = [3 * idx[t], 3 * idx[t + 1], 3 * idx[t + 2]];
+    if ((f[b] - f[a]) * (f[c + 1] - f[a + 1]) - (f[c] - f[a]) * (f[b + 1] - f[a + 1]) !== 0) kept.push(idx[t], idx[t + 1], idx[t + 2]);
+  }
+  return kept.length === 0 ? null : flatMesh(pos, kept);
 }
 
 export async function vegetationLayer(input: VegetationLayerInput): Promise<SiteContextLayer> {

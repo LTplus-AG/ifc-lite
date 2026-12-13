@@ -8,11 +8,12 @@ import type { RepoRef } from './commit-message.js';
 import { unresolvedThreads, type RawPr } from './read-world-query.js';
 import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 
+const PAGE_SIZE = 100;
 const QUERY = `query QueueReviewThreads($owner: String!, $name: String!, $number: Int!, $after: String!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       headRefOid
-      reviewThreads(first: 100, after: $after) {
+      reviewThreads(first: ${PAGE_SIZE}, after: $after) {
         totalCount pageInfo { hasNextPage endCursor } nodes { id isResolved }
       }
     }
@@ -37,7 +38,10 @@ export async function completeReviewThreads(
     const seen = new Set<string>();
     let after = first.pageInfo.endCursor;
     while (after && !seen.has(after) && nodes.length < first.totalCount) {
-      if (remaining === 0 || client.remainingBudget <= QUEUE_ACTION_REQUEST_RESERVE) return;
+      const available = Math.min(remaining, client.remainingBudget - QUEUE_ACTION_REQUEST_RESERVE);
+      if (available <= 0) return;
+      // Save requests for later PRs when even full pages cannot finish this one.
+      if (first.totalCount - nodes.length > available * PAGE_SIZE) break;
       remaining--;
       seen.add(after);
       const variables = { owner: repo.owner, name: repo.repo, number: pr.number, after };

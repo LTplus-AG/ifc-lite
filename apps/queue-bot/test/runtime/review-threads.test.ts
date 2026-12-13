@@ -24,13 +24,14 @@ function response(reviewThreads: RawPr['reviewThreads'], headRefOid = pr.headRef
   return { status: 200, body: { data: { repository: { pullRequest: { headRefOid, reviewThreads } } } } };
 }
 
-async function read(first: RawPr, pages: FakeResponse[], budget = 200) {
+async function read(first: RawPr, pages: FakeResponse[], budget = 200, older?: RawPr) {
   const { gh, client } = harness();
   client.beginTick(budget);
-  const pullRequests = { nodes: [first, rawPr(2)], pageInfo: { hasNextPage: false } };
+  const pullRequests = { nodes: [first, rawPr(2), ...(older ? [older] : [])], pageInfo: { hasNextPage: false } };
   gh.on('POST', '/graphql', { status: 200, body: { data: { repository: { pullRequests } } } }, ...pages);
   scriptRepo(gh);
   const { world } = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: Date.now(), cursor: { since: 0, seen: [] } });
+  if (older) expect(world.prs.find((p) => p.number === older.number)?.unresolvedThreads).toBe(1);
   const target = world.prs.find((p) => p.number === first.number)!;
   expect(readiness(world.prs[0], world.policy).ready).toBe(true);
   return {
@@ -71,15 +72,21 @@ describe('review thread pagination (#13169)', () => {
     expect(await read(pr, [response(page(100, 17))], 14)).toMatchObject({ ready: false, requests: [] });
   });
 
+  it('skips an older PR too large to finish so #13169 can still clear in the same tick', async () => {
+    const older = rawPr(100, { reviewThreads: page(0, 100, 2000) });
+    const result = await read(pr, [response(page(100, 17))], 200, older);
+    expect(result).toMatchObject({ ready: true, requests: [{ number: 13169, after: '100' }] });
+  });
+
   it('stops on a missing or repeated cursor and caps long walks', async () => {
-    const first = { ...pr, reviewThreads: page(0, 100, 2000) };
+    const first = { ...pr, reviewThreads: page(0, 100, 1100) };
     for (const endCursor of [null, '100']) {
-      const more = { ...page(100, 100, 2000), pageInfo: { hasNextPage: true, endCursor } };
+      const more = { ...page(100, 100, 1100), pageInfo: { hasNextPage: true, endCursor } };
       expect(await read(first, [response(more)])).toMatchObject({ ready: false, requests: [{ after: '100' }] });
     }
-    const capped = await read(first, Array.from({ length: 19 }, (_, i) => response(page(100 * (i + 1), 100, 2000))));
-    expect(capped.ready).toBe(false);
-    expect(capped.requests).toHaveLength(10);
+    const exact = await read(first, Array.from({ length: 10 }, (_, i) => response(page(100 * (i + 1), 100, 1100))));
+    expect(exact.ready).toBe(true);
+    expect(exact.requests).toHaveLength(10);
   });
 
   it('keeps incomplete, overlapping, stale and failed reads blocked without blocking other PRs', async () => {

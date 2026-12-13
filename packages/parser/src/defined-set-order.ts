@@ -47,11 +47,6 @@ function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): Read
   }
   for (const relId of candidates) {
     if (view.isDeleted(relId)) continue;
-    const effectiveType = retypes?.get(relId)?.newType
-      ?? (view.readNewEntity ? view.readNewEntity(relId)?.type : view.getNewEntity(relId)?.type)
-      ?? getEntityRefFromStore(store, relId)?.type
-      ?? store.entities?.getTypeName(relId);
-    if (effectiveType?.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
     const record = effectiveMetadataRecord(store, relId, view);
     if (!record || record.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES' || !Array.isArray(record.attributes[4])) continue;
     if (!propertyDefinitionRefsOfValue(record.attributes[5], strictRef).some(target => isDanglingTarget(store, target, view))) continue;

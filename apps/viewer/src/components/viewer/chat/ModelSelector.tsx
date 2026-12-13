@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/select';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
-import { FREE_MODELS, UNCONFIGURED_MODEL_ID, getModelById, getByokModelsForSource } from '@/lib/llm/models';
+import { FREE_MODELS, getModelById, getByokModelsForSource } from '@/lib/llm/models';
 import type { LLMModel } from '@/lib/llm/types';
 import { hasAnthropicKey, hasOpenaiKey, subscribeApiKeys } from '@/services/api-keys';
 
@@ -59,7 +59,7 @@ export function ModelSelector() {
   }, [setActiveModel]);
 
   const current = getModelById(activeModel);
-  const needsModel = activeModel === UNCONFIGURED_MODEL_ID;
+  const needsModel = !current;
   const anthropicModels = getByokModelsForSource('anthropic');
   const openaiModels = getByokModelsForSource('openai');
 
@@ -68,7 +68,7 @@ export function ModelSelector() {
       <SelectTrigger className={`h-6 text-xs w-auto max-w-full min-w-[140px] gap-1 bg-transparent hover:bg-muted/50 ${needsModel ? 'text-primary border-primary/50' : 'border-0'}`}>
         <SelectValue>
           <span className="truncate flex items-center gap-1">
-            {needsModel ? t('chat.modelSelector.choose') : current?.name ?? activeModel}
+            {current?.name ?? t('chat.modelSelector.choose')}
             <CostBadge cost={current?.cost} />
           </span>
         </SelectValue>

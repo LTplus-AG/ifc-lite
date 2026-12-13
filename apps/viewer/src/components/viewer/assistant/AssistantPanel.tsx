@@ -16,7 +16,7 @@ import { useViewerStore } from '@/store';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { ModelSelector } from '../chat/ModelSelector';
 import { ByokKeyModal } from '../chat/ByokKeyModal';
-import { getModelById, UNCONFIGURED_MODEL_ID } from '@/lib/llm/models';
+import { getModelById } from '@/lib/llm/models';
 import { hasAnthropicKey, hasOpenaiKey, subscribeApiKeys } from '@/services/api-keys';
 import { useAssistant, cancelAssistant, replaceEvidence } from '@/lib/assistant/conversation';
 import { captureEvidence, evidenceIsCurrent, type AssistantSource } from '@/lib/assistant/evidence';
@@ -65,7 +65,7 @@ export function AssistantPanel() {
   // Only presence belongs in the composer. The request still checks credentials at send time.
   const hasKey = useSyncExternalStore(subscribeApiKeys, () =>
     provider === 'anthropic' ? hasAnthropicKey() : provider === 'openai' ? hasOpenaiKey() : false);
-  const needsModel = model === UNCONFIGURED_MODEL_ID;
+  const needsModel = !selected;
   const needsKey = !!provider && !hasKey;
   const stale = useViewerStore(() => state.snapshot ? !evidenceIsCurrent(state.snapshot) : true);
   // Held outside the panel so a draft survives the narrow-layout sheet and host switches.

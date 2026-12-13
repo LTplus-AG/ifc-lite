@@ -36,6 +36,18 @@ function composer(model: string) {
   return { ui, prompt, send };
 }
 
+test('a retired model blocks Send and Enter until the user selects an available model (#13468)', () => {
+  const { ui, prompt, send } = composer('retired-model');
+  const picker = [...ui.querySelectorAll('[role="combobox"]')].find(el => el.textContent === 'Choose AI model');
+  assert.ok(picker);
+  assert.equal(prompt.getAttribute('aria-describedby'), 'assistant-model-setup');
+  assert.equal(send.disabled, true);
+  press(prompt, 'Enter');
+  assert.equal(useAssistant.getState().error, null);
+  assert.equal(useAssistant.getState().messages.length, 0);
+  assert.equal(prompt.value, 'Explain these results');
+});
+
 test('the assistant guides a first draft through model selection and key setup without submitting it', () => {
   const { ui, prompt, send } = composer(UNCONFIGURED_MODEL_ID);
   const picker = [...ui.querySelectorAll('[role="combobox"]')].find(el => el.textContent === 'Choose AI model');

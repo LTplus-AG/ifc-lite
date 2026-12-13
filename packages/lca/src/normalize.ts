@@ -83,7 +83,7 @@ interface Reading extends Negated {
   open: boolean;
   /** That negation ends on its keyword (`Beton ohne`), so its object is in the next part. */
   dangling: boolean;
-  /** When dangling, the folded text from that negation's keyword on (`ohne` of `Putz ohne`, `ohne Farbe noch`). */
+  /** When dangling, the folded text from that negation's keyword on, trailing marks trimmed (`ohne` of `Putz ohne,`, `ohne Farbe noch`). */
   tail: string;
   /** Synonym tokens of the negated words, excluded only where the name does not affirm them (see {@link withSynonyms}). */
   synonyms: string[];
@@ -136,7 +136,7 @@ function read(text: string): Reading {
     const objectless = !WORD_CHAR.test(parts[parts.length - 1]);
     dangling = open && objectless;
     // From the negation's keyword, so a carried `ohne Farbe noch` keeps its next part negated.
-    if (dangling) tail = folded.slice(match.index);
+    if (dangling) tail = trimEndWhile(folded.slice(match.index), nonWord);
     if (objectless && !open) unclear = true;
     // `Isolation ni EPS ni XPS`, or nickel in `Stahlblech Ni verzinkt Ni-beschichtet`: never assign, exclude nothing.
     const opener = parts[1];
@@ -259,7 +259,7 @@ function readParts(name: string): PartsReading {
         for (const t of c.excluded) excluded.add(t);
         synonyms.push(...c.synonyms);
         // Carried itself, the part affirms only past its own keyword: `Putz ohne:Farbe, Bewehrung` affirms Bewehrung.
-        joined.set(j, { both, tail: `${trimEndWhile(r.tail, nonWord)} ${parts[next]}` });
+        joined.set(j, { both, tail: `${r.tail} ${parts[next]}` });
         carried.add(next);
         // Still dangling after the join (`ohne:und`) is unclear, unless the next part carries for itself (`ohne:Putz ohne:Farbe`).
         unclear ||= c.unclear || (c.dangling && !readings[next].dangling);

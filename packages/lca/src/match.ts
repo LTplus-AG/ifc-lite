@@ -119,18 +119,23 @@ function admitted(e: Indexed, excluded: readonly string[][]): boolean {
  */
 const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.lacks.some((words) => words.every((w) => affirmed.some((t) => names(t, w))));
 
-/**
- * Both name numbers and share neither a number group nor a length: `EPS 100`
- * for `EPS 200`, `C30/37` for `C25/30`. An entry without numbers never
- * conflicts; `Beton 20 cm` agrees with `Beton C25/30 200 mm` on its length.
- */
-const conflicts = (e: Indexed, groups: readonly string[], lengths: readonly string[]): boolean =>
-  groups.length > 0 && e.groupKeys.size > 0 && !groups.some((k) => e.groupKeys.has(k)) && !lengths.some((mm) => e.lengths.has(mm));
+interface NumberKeys { groups: string[]; lengths: string[] }
 
-/** The number groups and lengths of an authored name, as {@link conflicts} takes them. */
-function numberKeys(name: string): [string[], string[]] {
-  const cleaned = cleanMaterialName(name);
-  return [valueGroups(cleaned), [...new Set(lengthsIn(numbers(cleaned)))]];
+/** The number groups and lengths of a cleaned authored name. */
+function numberKeys(cleaned: string): NumberKeys {
+  return { groups: valueGroups(cleaned), lengths: [...new Set(lengthsIn(numbers(cleaned)))] };
+}
+
+/**
+ * How many of the name's number groups and lengths an entry shares. Both
+ * naming numbers while sharing neither is a conflict: `EPS 100` for `EPS 200`,
+ * `C30/37` for `C25/30`. An entry without numbers never conflicts; `Beton 20 cm`
+ * agrees with `Beton C25/30 200 mm` on its length.
+ */
+function agreement(e: Indexed, keys: NumberKeys): { sharedGroups: number; sharedLengths: number; conflict: boolean } {
+  const sharedGroups = keys.groups.filter((k) => e.groupKeys.has(k)).length;
+  const sharedLengths = keys.lengths.filter((mm) => e.lengths.has(mm)).length;
+  return { sharedGroups, sharedLengths, conflict: keys.groups.length > 0 && e.groupKeys.size > 0 && sharedGroups === 0 && sharedLengths === 0 };
 }
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
@@ -165,16 +170,14 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  const [queryGroups, queryLengths] = numberKeys(query.name);
+  const keys = numberKeys(cleaned);
 
   const excludedWords = termWords(excluded);
   const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
-    const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
-    const sharedGroups = queryGroups.filter((k) => e.groupKeys.has(k)).length;
-    const agreeing = conflicts(e, queryGroups, queryLengths) ? WEIGHTS.numberConflict : 1;
-    return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) * agreeing };
+    const { sharedGroups, sharedLengths, conflict } = agreement(e, keys);
+    return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) * (conflict ? WEIGHTS.numberConflict : 1) };
   });
   return scored
     .filter((s) => s.score > 0)
@@ -305,8 +308,11 @@ export async function matchMaterials(
     });
     const best = m.candidates[0];
     const top = best && byCode.get(best.code);
-    const assignable = top && !unclear && best.score >= minScore && !conflicts(top, ...numberKeys(m.materialName));
-    if (assignable && !lacksAffirmed(top, nameAffirms(m.materialName))) {
+    if (
+      top && !unclear && best.score >= minScore &&
+      !agreement(top, numberKeys(cleanMaterialName(m.materialName))).conflict &&
+      !lacksAffirmed(top, nameAffirms(m.materialName))
+    ) {
       assignments.set(m.materialName, { code: best.code });
     }
   }

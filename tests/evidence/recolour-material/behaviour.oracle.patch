@@ -8,4 +8,4 @@
 +  if (existing && replace) {
      editor.setPositionalAttribute(existing.id, 2, representations);
      for (const id of replacedReps) copied(id, representation.expressId);
-     reconcileLayerMembership(
+     const removedSourceLayerIds = reconcileLayerMembership(

@@ -214,9 +214,37 @@ describe('setMaterialColorInStore', () => {
 #43=IFCSTYLEDITEM($,(#27),$);
 #45=IFCPRESENTATIONLAYERASSIGNMENT('Broken',$,(#42),$);`);
     editor.removeEntity(43);
-    setMaterialColorInStore(editor, store, 40, '#abc');
+    const result = setMaterialColorInStore(editor, store, 40, '#abc');
+    expect(result.removedSourceLayerIds).toEqual([45]);
     const reopened = (await open(save())).store;
     expect(reopened.getEntity(45)).toBeNull();
+  });
+
+  it('#13360 code review round 5 finding 4 reports emptied source layers and quiets session-created or surviving layers', async () => {
+    const createdOnly = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#27),$);`);
+    const createdLayer = createdOnly.editor.addEntity(
+      'IfcPresentationLayerAssignment', ['CreatedBroken', null, ['#42'], null],
+    ).expressId;
+    createdOnly.editor.removeEntity(43);
+    const createdResult = setMaterialColorInStore(createdOnly.editor, createdOnly.store, 40, '#abc');
+    expect(createdResult.removedSourceLayerIds).toBeUndefined();
+    expect(createdOnly.editor.hasEntity(createdLayer)).toBe(false);
+
+    const surviving = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#27),$);
+#45=IFCPRESENTATIONLAYERASSIGNMENT('Kept',$,(#42,#24),$);`);
+    surviving.editor.removeEntity(43);
+    const survivingResult = setMaterialColorInStore(surviving.editor, surviving.store, 40, '#abc');
+    expect(survivingResult.removedSourceLayerIds).toBeUndefined();
+    const reopened = (await open(surviving.save())).store;
+    expect(reopened.getEntity(45)!.attributes[2]).toEqual([24]);
   });
 
   it.each(['IFC4', 'IFC4X3'] as const)('#13360 code review round 5 finding 1 emits one styled item per layer group in %s', async schema => {

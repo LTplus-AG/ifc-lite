@@ -92,10 +92,12 @@ export function emitMaterialAppearance(
   if (existing && replace) {
     editor.setPositionalAttribute(existing.id, 2, representations);
     for (const id of replacedReps) copied(id, representation.expressId);
-    reconcileLayerMembership(
+    const removedSourceLayerIds = reconcileLayerMembership(
       editor, replace.store, replace.read, layers, existing.representations, copies,
     );
-    return { definitionRepresentationId: existing.id, surfaceStyleId };
+    return removedSourceLayerIds.length
+      ? { definitionRepresentationId: existing.id, surfaceStyleId, removedSourceLayerIds }
+      : { definitionRepresentationId: existing.id, surfaceStyleId };
   }
   const definition = editor.addEntity('IfcMaterialDefinitionRepresentation', [null, null, representations, ref(materialId)]);
   return { definitionRepresentationId: definition.expressId, surfaceStyleId };
@@ -146,11 +148,14 @@ function groupReplacedItemsByLayer(
 
 // Carry layer membership from replaced representations/items to their copies
 // and detach records that no non-layer entity references anymore.
+// AssignedItems is SET [1:?], so an emptied layer cannot export '()'; remove
+// emptied session-created layers quietly and report emptied source layers in
+// removedSourceLayerIds (this only occurs when every member was broken/deleted).
 function reconcileLayerMembership(
   editor: StoreEditor, store: IfcDataStore, read: ReadEntity,
   layers: readonly PresentationLayer[], oldReps: readonly number[], copies: Map<number, number[]>,
-): void {
-  if (!layers.length) return;
+): number[] {
+  if (!layers.length) return [];
   const view = editor.getMutationView();
   const layerIds = new Set(layers.map(layer => layer.expressId));
   const candidates = new Set<number>(copies.keys());
@@ -161,7 +166,7 @@ function reconcileLayerMembership(
       for (const itemId of refList(rep.attributes[3])) candidates.add(itemId);
     }
   }
-  if (layers.every(layer => !layer.assigned.some(id => candidates.has(id)))) return;
+  if (layers.every(layer => !layer.assigned.some(id => candidates.has(id)))) return [];
   const incoming = effectiveReferencers(store, view);
   const detachedReps = new Set<number>();
   const detached = new Set<number>();
@@ -182,6 +187,7 @@ function reconcileLayerMembership(
       }
     }
   }
+  const removedSourceLayerIds: number[] = [];
   for (const { expressId, assigned } of layers) {
     const next: number[] = [];
     const seen = new Set<number>();
@@ -201,15 +207,20 @@ function reconcileLayerMembership(
       }
     }
     if (!changed) continue;
-    if (next.length) editor.setPositionalAttribute(expressId, 2, next.map(ref));
-    else editor.removeEntity(expressId);
+    if (next.length) {
+      editor.setPositionalAttribute(expressId, 2, next.map(ref));
+    } else {
+      if (!view.hasNewEntity(expressId)) removedSourceLayerIds.push(expressId);
+      editor.removeEntity(expressId);
+    }
   }
+  return removedSourceLayerIds;
 }
 
 /** Copy only mixed branches. Never mutate or delete potentially shared source records. */
 function withoutSurfaceStyles(
   editor: StoreEditor, read: ReadEntity, id: number, contextId: number, remember: (style: StyleEntity) => void,
-  copied: (source: number, copy: number, isItem?: boolean) => void,
+  copied: (source: number, copy: number) => void,
   replacedRep: (source: number) => void,
   replacedItem: (source: number) => void,
 ): number | null {

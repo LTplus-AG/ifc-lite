@@ -63,7 +63,7 @@ export function setMaterialColorInStore(
   store: IfcDataStore,
   materialId: number,
   color: SurfaceStyleColor | string,
-): { definitionRepresentationId: number; surfaceStyleId: number } {
+): { definitionRepresentationId: number; surfaceStyleId: number; removedSourceLayerIds?: number[] } {
   const op = 'setMaterialColorInStore';
   schemaRegistry(store.schemaVersion, op);
   const parsed = parseMaterialColor(color, op);

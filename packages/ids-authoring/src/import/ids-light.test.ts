@@ -407,6 +407,8 @@ describe('importIdsLight', () => {
     expect(patterned).toMatchObject({ value: { type: 'enumeration', values: ['true'], and: [{ type: 'pattern', pattern: 't.*' }] } });
     // A prohibited property keeps no data type either, so both values still restrict it.
     expect(prohibited).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
+    expect(prohibited).not.toMatchObject({ value: { base: 'xs:boolean' } });
+    expect((prohibited as IDSPropertyFacet).dataType).toBeUndefined();
     expect(both).toMatchObject({ value: { type: 'enumeration', values: ['true', 'false'] } });
     expect(both).not.toMatchObject({ value: { base: 'xs:boolean' } });
     expect(one).toMatchObject({ value: { type: 'simpleValue', value: 'true' } });

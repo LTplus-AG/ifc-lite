@@ -90,7 +90,7 @@ const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'tr
  * `kept`: the facet keeps its data type. An attribute or a prohibited property keeps none, so its values are read
  * under the datatype but written with no xs:boolean base: both booleans still restrict it.
  */
-function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[], kept = true): ValueInput | undefined {
+function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[], kept: boolean): ValueInput | undefined {
   // No datatype: the values decide the base (`[30, 60]` is numeric), as they do for one value.
   const read = datatype ? (XSD_BASE[datatype] ?? 'xs:string') : undefined;
   const typedBoolean = read === 'xs:boolean';

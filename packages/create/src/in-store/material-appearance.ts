@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { serializeStepValue } from '@ifc-lite/export/step-records';
+import { effectiveReferencers, serializeStepValue } from '@ifc-lite/export/step-records';
 import { stepString } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -84,33 +84,45 @@ export function emitMaterialAppearance(
   const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
   const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
   const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', [ref(item.expressId)]]);
-  if (replace) {
+  representations.unshift(ref(representation.expressId));
+  if (existing && replace) {
+    editor.setPositionalAttribute(existing.id, 2, representations);
     for (const id of replacedReps) copied(id, representation.expressId);
     for (const id of replacedItems) copied(id, item.expressId, true);
-    if (copies.size) copyLayerMembership(editor, schema, replace.store, replace.read, copies, copiedItems);
-  }
-  representations.unshift(ref(representation.expressId));
-  if (existing) {
-    editor.setPositionalAttribute(existing.id, 2, representations);
+    reconcileLayerMembership(
+      editor, schema, replace.store, replace.read, existing.representations, copies, copiedItems,
+    );
     return { definitionRepresentationId: existing.id, surfaceStyleId };
   }
   const definition = editor.addEntity('IfcMaterialDefinitionRepresentation', [null, null, representations, ref(materialId)]);
   return { definitionRepresentationId: definition.expressId, surfaceStyleId };
 }
 
-// AssignedItems points back to representations and items. Keep the originals
-// assigned too, since other materials may still use the same branch.
-function copyLayerMembership(
+// Carry layer membership from replaced representations/items to their copies
+// and detach records that no non-layer entity references anymore.
+function reconcileLayerMembership(
   editor: StoreEditor, schema: string, store: IfcDataStore, read: ReadEntity,
-  copies: Map<number, number[]>, copiedItems: ReadonlySet<number>,
+  oldReps: readonly number[], copies: Map<number, number[]>, copiedItems: ReadonlySet<number>,
 ): void {
+  const view = editor.getMutationView();
   const layers: { expressId: number; assigned: number[] }[] = [];
+  const layerIds = new Set<number>();
   for (const type of ['IfcPresentationLayerAssignment', 'IfcPresentationLayerWithStyle']) {
-    for (const { expressId } of iterateEffectiveEntityIds(store, editor.getMutationView(), [type])) {
+    for (const { expressId } of iterateEffectiveEntityIds(store, view, [type])) {
+      layerIds.add(expressId);
       layers.push({ expressId, assigned: refList(read(expressId)?.attributes[2]) });
     }
   }
   if (!layers.length) return;
+  const candidates = new Set<number>(copies.keys());
+  for (const repId of oldReps) {
+    candidates.add(repId);
+    const rep = read(repId);
+    if (rep?.type.toUpperCase() === 'IFCSTYLEDREPRESENTATION') {
+      for (const itemId of refList(rep.attributes[3])) candidates.add(itemId);
+    }
+  }
+  if (layers.every(layer => !layer.assigned.some(id => candidates.has(id)))) return;
   if (schema.toUpperCase() !== 'IFC2X3') {
     const itemLayers = new Map<number, Set<number>>();
     for (const layer of layers) {
@@ -133,17 +145,47 @@ function copyLayerMembership(
       }
     }
   }
+  const incoming = effectiveReferencers(store, view);
+  const detachedReps = new Set<number>();
+  const detached = new Set<number>();
+  for (const repId of new Set(oldReps)) {
+    if (!read(repId)) continue;
+    if (incoming(repId).every(parent => layerIds.has(parent))) {
+      detachedReps.add(repId);
+      detached.add(repId);
+    }
+  }
+  for (const repId of detachedReps) {
+    const rep = read(repId);
+    if (rep?.type.toUpperCase() !== 'IFCSTYLEDREPRESENTATION') continue;
+    for (const itemId of refList(rep.attributes[3])) {
+      if (!read(itemId)) continue;
+      if (incoming(itemId).every(parent => layerIds.has(parent) || detachedReps.has(parent))) {
+        detached.add(itemId);
+      }
+    }
+  }
   for (const { expressId, assigned } of layers) {
-    const seen = new Set(assigned);
-    const added: number[] = [];
+    const next: number[] = [];
+    const seen = new Set<number>();
+    let changed = false;
     for (const id of assigned) {
+      if (detached.has(id)) {
+        changed = true;
+      } else if (!seen.has(id)) {
+        seen.add(id);
+        next.push(id);
+      }
       for (const copy of copies.get(id) ?? []) {
         if (seen.has(copy)) continue;
         seen.add(copy);
-        added.push(copy);
+        next.push(copy);
+        changed = true;
       }
     }
-    if (added.length) editor.setPositionalAttribute(expressId, 2, [...assigned, ...added].map(ref));
+    if (!changed) continue;
+    if (next.length) editor.setPositionalAttribute(expressId, 2, next.map(ref));
+    else editor.removeEntity(expressId);
   }
 }
 

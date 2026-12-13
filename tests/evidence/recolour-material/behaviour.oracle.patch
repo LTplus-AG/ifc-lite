@@ -1,11 +1,11 @@
 --- a/packages/create/src/in-store/material-appearance.ts
 +++ b/packages/create/src/in-store/material-appearance.ts
-@@ -89,7 +89,7 @@
-     if (copies.size) copyLayerMembership(editor, schema, replace.store, replace.read, copies, copiedItems);
-   }
+@@ -85,7 +85,7 @@
+   const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
+   const representation = editor.addEntity('IfcStyledRepresentation', [ref(contextId), 'Style', 'Material', [ref(item.expressId)]]);
    representations.unshift(ref(representation.expressId));
--  if (existing && false) {
-+  if (existing) {
+-  if (existing && replace && false) {
++  if (existing && replace) {
      editor.setPositionalAttribute(existing.id, 2, representations);
-     return { definitionRepresentationId: existing.id, surfaceStyleId };
-   }
+     for (const id of replacedReps) copied(id, representation.expressId);
+     for (const id of replacedItems) copied(id, item.expressId, true);

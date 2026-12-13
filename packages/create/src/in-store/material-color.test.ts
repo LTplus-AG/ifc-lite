@@ -104,6 +104,9 @@ describe('setMaterialColorInStore', () => {
     if (shared) {
       expect(appearance(reopened, 21).definition[2]).toEqual([24]);
       expect(layer).toEqual(expect.arrayContaining([24, 25]));
+    } else {
+      expect(layer).not.toContain(24);
+      expect(layer).not.toContain(25);
     }
   });
 
@@ -124,10 +127,69 @@ describe('setMaterialColorInStore', () => {
     const repLayer = reopened.getEntity(45)!.attributes[2] as number[];
     const itemLayer = reopened.getEntity(46)!.attributes[2] as number[];
     const bothLayer = reopened.getEntity(47)!.attributes[2] as number[];
-    expect(repLayer).toContain(newRep);
-    expect(itemLayer).toContain(newItem);
+    expect(repLayer).toEqual([newRep]);
+    expect(itemLayer).toEqual([newItem]);
     expect(bothLayer).toEqual(expect.arrayContaining([newRep, newItem]));
-    expect(new Set(bothLayer).size).toBe(bothLayer.length);
+    expect(bothLayer).toHaveLength(2);
+  });
+
+  it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#13360 review 4904854980 detaches obsolete created chain from layers in %s', async schema => {
+    const { editor, store, save } = await fixture(schema, `#40=IFCMATERIAL('Paint'${schema === 'IFC2X3' ? '' : ',$,$'});`);
+    setMaterialColorInStore(editor, store, 40, '#f00');
+    const firstRep = appearance((await open(save())).store, 40).definition[2] as number[];
+    const [rep0] = firstRep;
+    const [item0] = (await open(save())).store.getEntity(rep0)!.attributes[3] as number[];
+    const layerId = editor.addEntity('IfcPresentationLayerAssignment', ['PaintLayer', null, [`#${rep0}`, `#${item0}`], null]).expressId;
+    setMaterialColorInStore(editor, store, 40, '#0f0');
+    setMaterialColorInStore(editor, store, 40, '#00f');
+    const reopened = (await open(save())).store;
+    const [finalRep] = appearance(reopened, 40).definition[2] as number[];
+    const [finalItem] = reopened.getEntity(finalRep)!.attributes[3] as number[];
+    expect(reopened.getEntity(layerId)!.attributes[2]).toEqual(expect.arrayContaining([finalRep, finalItem]));
+    expect(reopened.getEntity(layerId)!.attributes[2]).toHaveLength(2);
+    const types = [...iterateEffectiveEntityIds(reopened, null)]
+      .filter(row => row.expressId > 40 && row.expressId !== layerId)
+      .map(row => row.type.toUpperCase());
+    const expected = ['IFCMATERIALDEFINITIONREPRESENTATION', 'IFCSTYLEDREPRESENTATION', 'IFCSTYLEDITEM',
+      'IFCSURFACESTYLE', 'IFCSURFACESTYLESHADING', 'IFCCOLOURRGB'];
+    if (schema === 'IFC2X3') expected.push('IFCPRESENTATIONSTYLEASSIGNMENT');
+    expect(types.sort()).toEqual(expected.sort());
+    expect(appearance(reopened, 40).rgb).toEqual([0, 0, 1]);
+  });
+
+  it('#13360 review 4904854980 keeps a shared created chain in its layer until the last material detaches', async () => {
+    const { editor, store, view, save } = await fixture('IFC4');
+    setMaterialColorInStore(editor, store, 20, '#0f0');
+    const [sharedRep] = appearance((await open(save())).store, 20).definition[2] as number[];
+    const [sharedItem] = (await open(save())).store.getEntity(sharedRep)!.attributes[3] as number[];
+    const layerId = editor.addEntity('IfcPresentationLayerAssignment', ['SharedLayer', null, [`#${sharedRep}`, `#${sharedItem}`], null]).expressId;
+    view.setPositionalAttribute(23, 2, [`#${sharedRep}`]);
+    setMaterialColorInStore(editor, store, 20, '#00f');
+    const mid = (await open(save())).store;
+    const [rep20] = appearance(mid, 20).definition[2] as number[];
+    const [item20] = mid.getEntity(rep20)!.attributes[3] as number[];
+    expect(mid.getEntity(layerId)!.attributes[2]).toEqual(expect.arrayContaining([sharedRep, sharedItem, rep20, item20]));
+    setMaterialColorInStore(editor, store, 21, '#fff');
+    const after = (await open(save())).store;
+    const [rep21] = appearance(after, 21).definition[2] as number[];
+    const [item21] = after.getEntity(rep21)!.attributes[3] as number[];
+    expect(after.getEntity(sharedRep)).toBeNull();
+    expect(after.getEntity(sharedItem)).toBeNull();
+    expect(after.getEntity(layerId)!.attributes[2]).toEqual(expect.arrayContaining([rep20, item20, rep21, item21]));
+    expect(after.getEntity(layerId)!.attributes[2]).toHaveLength(4);
+  });
+
+  it('#13360 review 4904854980 removes a layer emptied when a broken representation is detached', async () => {
+    const { editor, store, save } = await fixture('IFC4', `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#27),$);
+#45=IFCPRESENTATIONLAYERASSIGNMENT('Broken',$,(#42),$);`);
+    editor.removeEntity(43);
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    const reopened = (await open(save())).store;
+    expect(reopened.getEntity(45)).toBeNull();
   });
 
   it.each(['IFC4', 'IFC4X3'] as const)('#13360 review 4904854916 refuses %s item assignment across multiple layers atomically', async schema => {

@@ -81,7 +81,7 @@ export function readCurrentEntityQuantities(
         const native = index < 0 ? undefined : remaining.splice(index, 1)[0];
         // A recreated set has no source identity. Never combine units from
         // separate same-name instances or constrain a new project-unit member.
-        const explicit = unitSources.has(set.name) ? set.quantities.filter(q => q.unit !== undefined) : [];
+        const explicit = !native && unitSources.has(set.name) ? set.quantities.filter(q => q.unit !== undefined) : [];
         const source = explicit.length ? sets.find(s => s.name === set.name && explicit.every(q =>
             s.quantities.some(candidate => candidate.name === q.name && candidate.type === q.type && candidate.explicitUnit === q.unit))) : undefined;
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {

@@ -34,7 +34,7 @@ const unavailable = (reason: string): CurrentTypeQuantityResult => ({ status: 'u
 export interface QuantityJournalView extends MetadataReadView {
     getMutationsForEntity?(entityId: number): readonly { type: string; entityId: number; psetName?: string; propName?: string }[];
     getMutations?(): readonly { type: string; entityId: number; psetName?: string; propName?: string }[];
-    getQuantityMutation?(entityId: number, qsetName: string, quantityName: string): unknown;
+    getQuantityMutation?(entityId: number, qsetName: string, quantityName: string): { unitRemoved?: boolean } | undefined;
     isQuantitySetDeleted?(entityId: number, qsetName: string): boolean;
     getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[], includeEmptyInstances?: boolean): QuantitySet[];
 }
@@ -340,8 +340,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
                     if (!expected || expected.kind !== 'typed' || expected.unitType !== explicitUnitTypes.get(JSON.stringify([set.globalId, q.name]))) throw new CurrentQuantityRefusal('Current quantity journal unit dimension is incompatible');
                 }
                 // The journal has no unit string for a refused native unit.
-                const edit = original?.explicitUnitUnresolved && journal.getQuantityMutation?.(typeId, set.name, q.name);
-                const removed = edit && typeof edit === 'object' && 'unitRemoved' in edit && edit.unitRemoved === true;
+                const removed = original?.explicitUnitUnresolved && journal.getQuantityMutation?.(typeId, set.name, q.name)?.unitRemoved;
                 const retained = !removed && q.unit === original?.explicitUnit ? original : undefined;
                 return { ...retained, name: q.name, type: q.type, value: q.value };
             }) };

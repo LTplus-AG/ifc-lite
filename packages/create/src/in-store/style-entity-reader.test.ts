@@ -5,7 +5,7 @@
 import { serializeEntityArgs } from '@ifc-lite/export';
 import { expect, it, vi } from 'vitest';
 import { fixture } from './material-color.oracle.js';
-import { asRef, createStyleEntityReader } from './style-entity-reader.js';
+import { asRef, createStyleEntityReader, indexExistingStyles } from './style-entity-reader.js';
 
 it('#13360 Y4 decodes IFC5 named edits with the IFC4X3 reader schema', async () => {
   const { editor, store } = await fixture('IFC4X3', "#40=IFCROAD('0road00000000000000000',$,'Road',$,$,$,$,$,$,.NOTDEFINED.);");
@@ -41,5 +41,26 @@ it('#13360 preflight keeps authored values when a Transparency edit is rejected'
   expect(createStyleEntityReader(store, editor)(rendering)?.attributes).toEqual(expectedAuthored);
   expect(createStyleEntityReader(store, editor, 'exported')(rendering)?.attributes.slice(0, 3)).toEqual([
     30, 0.5, ['IFCNORMALISEDRATIOMEASURE', 0.8],
+  ]);
+});
+
+it('#13360 code review round 5 finding 2 falls back to metadata resolution when created entity overrides do not scan', async () => {
+  const { editor, store } = await fixture('IFC4');
+  const styledItem = editor.addEntity('IfcStyledItem', ['#10', ['#27'], '.0.']).expressId;
+  editor.setAttribute(styledItem, 'Transparency', '0.5');
+  const authored = createStyleEntityReader(store, editor);
+  expect(authored(styledItem)?.attributes[0]).toBe('#10');
+  expect(indexExistingStyles(store, editor, authored).get(10)).toBe(styledItem);
+
+  const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, '.0.']).expressId;
+  editor.setAttribute(rendering, 'Transparency', '0.4');
+  expect(authored(rendering)?.attributes[1]).toBe(0.4);
+  expect(createStyleEntityReader(store, editor, 'exported')(rendering)?.attributes[1]).toBe(0.4);
+
+  const valid = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.5, 1, null, null, null, null, null, '.FLAT.']).expressId;
+  editor.setAttribute(valid, 'Transparency', 'n/a');
+  expect(authored(valid)?.attributes[1]).toBe(0.5);
+  expect(createStyleEntityReader(store, editor, 'exported')(valid)?.attributes.slice(0, 3)).toEqual([
+    30, 0.5, ['IFCNORMALISEDRATIOMEASURE', 1],
   ]);
 });

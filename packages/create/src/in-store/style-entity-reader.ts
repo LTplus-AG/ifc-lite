@@ -59,9 +59,18 @@ export function createStyleEntityReader(
     // Let the writer qualify SELECTs before decoding the rendering for recolouring.
     const rendering = mode === 'exported' && type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
     if (rendering || named.some(edit => edit.name === 'Transparency')) {
-      const record = ref ? effectiveSourceRecord(view, id,
-        store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength), ref.type, version)
-        : effectiveCreatedRecord(view, id, version);
+      let record: { text: string; notWritten: string[] } | null = null;
+      if (ref) {
+        record = effectiveSourceRecord(view, id,
+          store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength), ref.type, version);
+      } else {
+        try {
+          record = effectiveCreatedRecord(view, id, version);
+        } catch {
+          // swallow-ok: a created entity with overrides whose authored args do not scan falls back to metadata resolution
+          record = null;
+        }
+      }
       if (rendering && record) {
         const bytes = new TextEncoder().encode(record.text);
         return new EntityExtractor(bytes).extractEntity({

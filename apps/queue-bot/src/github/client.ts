@@ -147,7 +147,7 @@ export class GitHubClient {
     return out;
   }
 
-  /** POST /graphql. Throws `GitHubGraphQLError` when the response has `errors`. */
+  /** POST /graphql. Rate limits stop the tick. Other errors throw `GitHubGraphQLError`. */
   async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
     const res = await this.request<{ data?: T; errors?: GitHubGraphQLError['errors'] }>('POST', '/graphql', {
       body: { query, variables },
@@ -224,10 +224,11 @@ export class GitHubClient {
         continue;
       }
 
-      const limit = rateLimitSignal(res, body, this.now(), attempt);
+      const limit = rateLimitSignal(res, body, this.now(), attempt, path);
       if (limit) {
         if (limit.kind === 'primary') this.primaryBlockedUntil = Math.max(this.primaryBlockedUntil, this.now() + limit.waitMs);
-        if (!retry || attempt >= this.maxRetries || limit.waitMs > this.maxRateLimitWaitMs) {
+        // A partial GraphQL response can include successful mutations. Never replay it.
+        if (res.ok || !retry || attempt >= this.maxRetries || limit.waitMs > this.maxRateLimitWaitMs) {
           throw new RateLimitError({ kind: limit.kind, retryAfterMs: limit.waitMs, method, path: displayPath });
         }
         this.counters.rateLimitWaits++;

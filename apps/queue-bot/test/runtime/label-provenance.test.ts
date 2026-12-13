@@ -119,7 +119,7 @@ describe('graphqlHistoryComplete', () => {
     expect(graphqlHistoryComplete(prev, ['queue'])).toBe(false);
     const next = rawPr(1, { timelineItems: { filteredCount: 1, pageInfo: { hasPreviousPage: false, hasNextPage: true }, nodes: [gql('labeled', 'louistrue')] } });
     expect(graphqlHistoryComplete(next, ['queue'])).toBe(false);
-    expect(graphqlHistoryComplete(full, ['queue', 'mergify-trial'])).toBe(false);
+    expect(graphqlHistoryComplete(full, ['queue', 'alternate'])).toBe(false);
   });
 });
 
@@ -157,18 +157,19 @@ describe('LabelProvenance', () => {
   it('walks back from the last page along prev and stops once every applied queue label is resolved', async () => {
     const { gh, client } = harness();
     const pr = rawPr(3, {
-      labels: { nodes: [{ name: 'queue' }, { name: 'mergify-trial' }, { name: 'area:viewer' }] },
+      labels: { nodes: [{ name: 'queue' }, { name: 'alternate' }, { name: 'area:viewer' }] },
       timelineItems: slice(450, []),
     });
     serveEvents(gh, 3, [
       [rest('labeled', 'other-writer'), ...noise(99)],
-      [...noise(99), rest('labeled', 'louistrue', 'mergify-trial')],
+      [...noise(99), rest('labeled', 'louistrue', 'alternate')],
       [rest('unlabeled', 'louistrue'), rest('labeled', 'louistrue'), ...noise(98)],
       noise(100),
       noise(50),
     ]);
-    expect(await labelsOf(client, pr)).toEqual(['queue', 'mergify-trial', 'area:viewer']);
-    // page one, then last (5) -> 4 -> 3 resolves `queue` -> 2 resolves `mergify-trial`; page one is not re-read.
+    const policy = { ...POLICY, labels: { ...POLICY.labels, queue: ['queue', 'alternate'] } };
+    expect(await labelsOf(client, pr, { policy })).toEqual(['queue', 'alternate', 'area:viewer']);
+    // page one, then last (5) -> 4 -> 3 resolves `queue` -> 2 resolves `alternate`; page one is not re-read.
     expect(eventPages(gh, 3)).toEqual([1, 5, 4, 3, 2]);
   });
 

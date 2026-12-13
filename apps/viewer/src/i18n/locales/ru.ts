@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Catalogue } from '../registry';
+import { ifcrenderRu } from './ru/ifcrender';
 import { pack01Ru } from './ru/pack-01';
 import { pack02Ru } from './ru/pack-02';
 import { appearanceWorkflowsRu } from './ru/appearance-workflows';
@@ -58,6 +59,7 @@ import { viewportLightingRu } from './ru/viewport-lighting';
 import { pack48Ru } from './ru/pack-48';
 
 export default {
+  ...ifcrenderRu,
   ...pack01Ru,
   ...pack02Ru,
   ...appearanceWorkflowsRu,

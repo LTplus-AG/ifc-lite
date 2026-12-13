@@ -302,7 +302,7 @@ Every Phase 2 PR enforces:
 - **Single defect class / single architectural seam per PR** (no cross-pillar mixing; each PR lowers only its own ratchet rows).
 - **Changeset & API-surface rules:** Published `packages/*` PRs include `pnpm changeset` (`patch` for internal refactors with zero `api-surface.json` delta); `api-surface.json` and `rust-api-surface.json` remain unchanged across all pure refactors.
 - **Witness-First / Revert-Oracle discipline:** Behavioral bugfixes ship targeted failing-on-main regression tests; pure structural decompositions use Witness-First / `revert-oracle-exempt` manifests per §1.1.
-- **Mandatory Independent Review Gate:** Each Phase 2 PR (`<= 1,500` changed lines) requires an independent exact-head review after CI settles before applying the `mergify-trial` label.
+- **Mandatory Independent Review Gate:** Each Phase 2 PR (`<= 1,500` changed lines) requires an independent exact-head review after CI settles before applying the `queue` label.
 
 #### Wave 1 — Low-Conflict Independent & Stacked PRs (Start Immediately After Phase 1 Approval)
 

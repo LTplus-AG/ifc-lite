@@ -26,6 +26,11 @@ export function registerViewportCapture(renderer: Renderer, canvas: HTMLCanvasEl
   };
 }
 
+/** Effective frame settings, including host visibility and lighting. Read only during shot preparation. */
+export function viewportCaptureOptions(renderer: Renderer): RenderOptions | undefined {
+  return sessions.get(renderer)?.options();
+}
+
 export function viewportCaptureOwnsFrame(renderer: Renderer): boolean {
   return sessions.get(renderer)?.owned ?? false;
 }

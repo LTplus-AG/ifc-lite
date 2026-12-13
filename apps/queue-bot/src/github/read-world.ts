@@ -51,6 +51,7 @@ import {
   type RawWorldPage,
 } from './read-world-query.js';
 import { LabelProvenance, type LabelEventCache } from './label-provenance.js';
+import { completeReviewThreads, type ReviewProgress } from './review-threads.js';
 import { readRuns } from './read-runs.js';
 import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
@@ -67,7 +68,7 @@ export interface CommandCursor {
    * comment binds to a head only when written after this (`headAtComment`).
    * Rebuilt each read from the PRs read; optional for older stored cursors.
    */
-  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor; labelEvents?: LabelEventCache }>;
+  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor; labelEvents?: LabelEventCache; review?: ReviewProgress }>;
 }
 
 export interface PrMeta {
@@ -147,7 +148,6 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
-
   const commands = await collectCommands(client, api, raws, opts.cursor, seenAt);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [
@@ -164,7 +164,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
     if (approval) heads[key].workflowApproval = approval;
   }
-
+  await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
 }

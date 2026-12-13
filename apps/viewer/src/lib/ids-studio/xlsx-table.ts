@@ -16,11 +16,10 @@ import { sheetTableFromGrid, type SheetTable } from '@ifc-lite/ids-authoring';
 /** Bytes the zip may inflate to, summed over its entries. */
 export const MAX_XLSX_INFLATED = 32 * 1024 * 1024;
 export const MAX_XLSX_ENTRIES = 1000;
-/**
- * Cells the table may hold, counting the blanks before each row's last cell; and, a budget of its own, cells
- * merged ranges cover over all sheets, which exceljs fills on load.
- */
+/** Cells the table may hold, counting the blanks before each row's last cell. */
 export const MAX_XLSX_CELLS = 2_000_000;
+/** Cells merged ranges cover over all sheets, which exceljs fills on load. */
+export const MAX_XLSX_MERGED_CELLS = 2_000_000;
 /** Merged ranges over all sheets: exceljs checks each against every earlier one, so 20,000 take 20 s. */
 export const MAX_XLSX_MERGES = 2000;
 /** Characters of cell text the table may hold: one shared string may fill many cells. */
@@ -95,6 +94,7 @@ const TREES: Record<'worksheet' | 'workbook', Record<string, Kept>> = {
 const local = (name: string): string => name.slice(name.indexOf(':') + 1);
 /** Text escaped so it parses back as it was read: a CR, and in an attribute a line break or tab, as references. */
 const escaped = (text: string, attribute = false): string => {
+  if (!(attribute ? /[&<>"\r\n\t]/ : /[&<>\r]/).test(text)) return text;
   const marked = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#13;');
   return attribute ? marked.replace(/"/g, '&quot;').replace(/\n/g, '&#10;').replace(/\t/g, '&#9;') : marked;
 };
@@ -106,52 +106,49 @@ const escaped = (text: string, attribute = false): string => {
  */
 function rebuilt(Parser: typeof import('saxes').SaxesParser, xml: string, kind: keyof typeof TREES, merges: Merges): string {
   const tree = TREES[kind];
-  const out: string[] = [];
+  let out = '';
   // The local name of each open element kept, or null under one dropped.
   const open: (string | null)[] = [];
   const parser = new Parser();
-  // A limit a handler throws passes through as it is; the parser's own errors mean a broken part.
-  let limit: unknown;
-  const counted = (ref: string): void => {
-    try {
-      merges.cells += mergedCells(ref);
-      if (++merges.ranges > MAX_XLSX_MERGES) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGES.toLocaleString('en')} ranges`);
-      if (merges.cells > MAX_XLSX_CELLS) throw new Error(`the workbook merges more than ${MAX_XLSX_CELLS.toLocaleString('en')} cells`);
-    } catch (error) {
-      throw (limit = error);
-    }
-  };
+  // The parser's own errors mean a broken part; a limit a handler throws passes through as it is.
+  parser.on('error', (cause) => {
+    throw broken(cause);
+  });
   parser.on('opentag', (node) => {
     const parent = open.at(-1);
     const name = local(node.name);
     const keep = parent === undefined ? name === kind : !!parent && !!tree[parent].kids?.includes(name);
     open.push(keep ? name : null);
     if (!keep) return;
-    if (name === 'mergeCell') counted(String(node.attributes.ref ?? ''));
-    // The root keeps its namespace declarations, which prefixed names (`r:id`) need.
-    const attrs = Object.entries(node.attributes as Record<string, string>).filter(([k]) =>
-      parent === undefined ? k === 'xmlns' || k.startsWith('xmlns:') : !!tree[name].attrs?.includes(local(k)));
-    out.push(`<${node.name}${attrs.map(([k, v]) => ` ${k}="${escaped(v, true)}"`).join('')}>`);
+    const attributes = node.attributes as Record<string, string>;
+    if (name === 'mergeCell') {
+      merges.cells += mergedCells(attributes.ref ?? '');
+      if (++merges.ranges > MAX_XLSX_MERGES) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGES.toLocaleString('en')} ranges`);
+      if (merges.cells > MAX_XLSX_MERGED_CELLS) throw new Error(`the workbook merges more than ${MAX_XLSX_MERGED_CELLS.toLocaleString('en')} cells`);
+    }
+    out += `<${node.name}`;
+    for (const k in attributes) {
+      // The root keeps its namespace declarations, which prefixed names (`r:id`) need.
+      const kept = parent === undefined ? k === 'xmlns' || k.startsWith('xmlns:') : !!tree[name].attrs?.includes(local(k));
+      if (kept) out += ` ${k}="${escaped(attributes[k], true)}"`;
+    }
+    out += '>';
   });
   // exceljs reads no CDATA, so none is kept.
   parser.on('text', (t) => {
     const at = open.at(-1);
-    if (at && tree[at].text) out.push(escaped(t));
+    if (at && tree[at].text) out += escaped(t);
   });
   // The part is written again as XML 1.0, where 1.1's control characters are not allowed.
   parser.on('xmldecl', (decl) => {
-    if (decl.version !== undefined && decl.version !== '1.0') throw (limit = new Error('the xlsx file uses an XML version other than 1.0, which it cannot read'));
+    if (decl.version !== undefined && decl.version !== '1.0') throw new Error('the xlsx file uses an XML version other than 1.0, which it cannot read');
   });
   parser.on('closetag', (node) => {
-    if (open.pop()) out.push(`</${node.name}>`);
+    if (open.pop()) out += `</${node.name}>`;
   });
-  try {
-    parser.write(xml).close();
-  } catch (cause) {
-    throw cause === limit ? cause : broken(cause);
-  }
-  if (out.length === 0) throw broken();
-  return out.join('');
+  parser.write(xml).close();
+  if (!out) throw broken();
+  return out;
 }
 
 /**
@@ -171,18 +168,18 @@ export async function boundedXlsx(bytes: Uint8Array): Promise<Uint8Array> {
   const directoryEnd = (at: number): number | undefined => {
     const from = u32(bytes, at + 16);
     const end = from + u32(bytes, at + 12);
-    const zip64 = end + 76 === at && u32(bytes, end) === 0x06064b50 && u32(bytes, at - 20) === 0x07064b50 && u32(bytes, at - 12) === end && u32(bytes, at - 8) === 0 && u32(bytes, at - 4) <= 1;
-    return u16(bytes, at + 10) > 0 && (end === at || zip64) && u32(bytes, from) === 0x02014b50 ? end : undefined;
+    const viaZip64 = end + 76 === at && u32(bytes, end) === 0x06064b50 && u32(bytes, at - 20) === 0x07064b50 && u32(bytes, at - 12) === end && u32(bytes, at - 8) === 0 && u32(bytes, at - 4) <= 1;
+    return u16(bytes, at + 10) > 0 && (end === at || viaZip64) && u32(bytes, from) === 0x02014b50 ? end : undefined;
   };
-  let eocd = -1;
+  let eocd = bytes.length - 22;
   let dirEnd: number | undefined;
-  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff) && eocd < 0; at--) {
-    if (u32(bytes, at) !== 0x06054b50) continue;
+  for (; eocd >= Math.max(0, bytes.length - 22 - 0xffff); eocd--) {
+    if (u32(bytes, eocd) !== 0x06054b50) continue;
     // A size or offset of all ones names no directory; a count or disk of all ones is the rest of the mark.
-    const zip64 = [4, 6, 8, 10].some((f) => u16(bytes, at + f) === 0xffff);
-    if (!zip64 && (dirEnd = directoryEnd(at)) !== undefined) eocd = at;
+    const marked = [4, 6, 8, 10].some((f) => u16(bytes, eocd + f) === 0xffff);
+    if (!marked && (dirEnd = directoryEnd(eocd)) !== undefined) break;
   }
-  if (eocd < 0 || dirEnd === undefined) throw broken();
+  if (dirEnd === undefined) throw broken();
   const count = u16(bytes, eocd + 10);
   if (count > MAX_XLSX_ENTRIES) throw new Error(`the xlsx file holds more than ${MAX_XLSX_ENTRIES} parts`);
   const parts: Record<string, Uint8Array> = {};

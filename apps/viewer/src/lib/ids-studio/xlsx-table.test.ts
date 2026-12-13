@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { deflateSync, Inflate, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { importStudioFile } from './import';
-import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_CELLS, xlsxTable } from './xlsx-table';
+import { boundedXlsx, cellValueText, inflateBounded, MAX_XLSX_MERGED_CELLS, xlsxTable } from './xlsx-table';
 
 async function bytesOf(wb: ExcelJS.Workbook): Promise<ArrayBuffer> {
   const buf = await wb.xlsx.writeBuffer();
@@ -162,7 +162,7 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     assert.deepEqual([table.headers.slice(0, 2), table.rows[0].slice(0, 2)], [['Entity', 'Property'], ['IfcWall', 'Pset_WallCommon.FireRating']]);
     // A merge covering the sheet, or more merges than exceljs checks quickly, is refused.
     edit('xl/worksheets/sheet1.xml', 'ref="C1:D1"', 'ref="A1:XFD500"');
-    assert.ok(16384 * 500 > MAX_XLSX_CELLS);
+    assert.ok(16384 * 500 > MAX_XLSX_MERGED_CELLS);
     await assert.rejects(xlsxTable(zipSync(parts).slice().buffer, 'merged'), /merges more than 2,000,000 cells/);
     const many = Array.from({ length: 2001 }, (_, i) => `<mergeCell ref="E${i + 1}:F${i + 1}"/>`).join('');
     edit('xl/worksheets/sheet1.xml', /<mergeCells count="1">/, `<mergeCells count="2002">${many}`);

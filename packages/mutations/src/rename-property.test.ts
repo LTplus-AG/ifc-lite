@@ -1978,12 +1978,14 @@ it('carries deleted sibling ids across deleteAll when renaming back or setting (
   expect(pSets).toMatchObject([{ globalId: 'inst1', properties: [{ name: 'X', value: 'from10' }] }]);
   expect(view.getPropertyValue(1, 'P', 'X')).toBe('from10');
   expect(view.getPropertyValue(1, 'Q', 'X')).toBeNull();
-  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+  const afterRestore = view.getPropertyMutation(1, 'P', 'X');
+  expect(afterRestore).toMatchObject({
     operation: 'SET',
     renameRemoval: 'vacated',
-    removedId: 10,
     deleteAll: true,
   });
+  expect(afterRestore?.removedId).toBeUndefined();
+  expect(afterRestore?.removedIds).toBeUndefined();
 
   // Subsequent delete hides #10 too; undo restores only #10, then restores deleteAll.
   view.deleteProperty(1, 'P', 'X');
@@ -2231,4 +2233,109 @@ it('carries deleteAll onto SET rows without throwing when an id-less sibling exi
   view.restoreSetOverlay(created.setOverlay!.before);
   expect(view.getPropertyMutation(1, 'P', 'X')).toEqual(priorRow);
   expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+});
+
+it('filters restored sourceId and keeps restored member at original position across deleteAll (#13362 code review round 15 finding 4)', () => {
+  // 1. Sibling instance BEFORE restored instance: P.X(#10) -> Q.X, deleteAll at P.X, rename back Q.X -> P.X.
+  let exposeSibling = false;
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    ...(exposeSibling
+      ? [{
+          name: 'P',
+          globalId: 'inst2',
+          properties: [{ expressId: 11, name: 'X', value: 'from11', type: PropertyValueType.String }],
+        }]
+      : []),
+    {
+      name: 'P',
+      globalId: 'inst1',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeSibling = true;
+  view.deleteProperty(1, 'P', 'X');
+  view.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+
+  const restoredMut = view.getPropertyMutation(1, 'P', 'X');
+  expect(restoredMut).toMatchObject({
+    operation: 'SET',
+    deleteAll: true,
+    renamedFrom: { psetName: 'P', sourceId: 10 },
+  });
+  expect(restoredMut?.removedId).toBeUndefined();
+  expect(restoredMut?.removedIds).toBeUndefined();
+
+  const pSets = view.getForEntity(1).filter(s => s.name === 'P');
+  expect(pSets).toHaveLength(1);
+  expect(pSets[0].globalId).toBe('inst1');
+  expect(pSets[0].properties.map(p => ({ name: p.name, value: p.value }))).toEqual([
+    { name: 'X', value: 'from10' },
+  ]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('from10');
+  expect(view.getPropertyValue(1, 'Q', 'X')).toBeNull();
+
+  // Subsequent move away re-records removedId: 10 while keeping deleteAll: true and hiding #10 and #11.
+  view.renameProperty([1], member('P', 'X'), member('R', 'X'));
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    removedId: 10,
+    deleteAll: true,
+  });
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(view.getPropertyValue(1, 'R', 'X')).toBe('from10');
+
+  // 2. Single set with hidden sibling BEFORE #10 keeps #10 in original middle position.
+  let exposeSameSetSibling = false;
+  const single = new MutablePropertyView(null, 'model');
+  single.setOnDemandExtractor(() => [{
+    name: 'P',
+    globalId: 'inst1',
+    properties: [
+      ...(exposeSameSetSibling ? [{ expressId: 11, name: 'X', value: 'from11', type: PropertyValueType.String }] : []),
+      { expressId: 9, name: 'A', value: 'a', type: PropertyValueType.String },
+      { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String },
+      { expressId: 12, name: 'Z', value: 'z', type: PropertyValueType.String },
+    ],
+  }]);
+  single.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeSameSetSibling = true;
+  single.deleteProperty(1, 'P', 'X');
+  single.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+  expect(single.getForEntity(1).filter(s => s.name === 'P').flatMap(s => s.properties).map(p => p.name))
+    .toEqual(['A', 'X', 'Z']);
+  expect(single.getPropertyValue(1, 'P', 'X')).toBe('from10');
+
+  // 3. Multiple removed ids [10, 11] + deleteAll: renaming #10 back drops 10 and keeps removedId: 11.
+  let secondName = 'Y';
+  let thirdName = 'Z';
+  const multi = new MutablePropertyView(null, 'model');
+  multi.setOnDemandExtractor(() => [{
+    name: 'P',
+    globalId: 'inst1',
+    properties: [
+      { expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String },
+      ...(secondName === 'X' ? [{ expressId: 11, name: secondName, value: 'from11', type: PropertyValueType.String }] : []),
+      ...(thirdName === 'X' ? [{ expressId: 12, name: thirdName, value: 'from12', type: PropertyValueType.String }] : []),
+    ],
+  }]);
+  multi.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  secondName = 'X';
+  multi.renameProperty([1], member('P', 'X'), member('R', 'X'));
+  thirdName = 'X';
+  multi.deleteProperty(1, 'P', 'X');
+  multi.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+  const multiMut = multi.getPropertyMutation(1, 'P', 'X');
+  expect(multiMut).toMatchObject({
+    operation: 'SET',
+    removedId: 11,
+    deleteAll: true,
+    renamedFrom: { psetName: 'P', sourceId: 10 },
+  });
+  expect(multiMut?.removedIds).toBeUndefined();
+  expect(multi.getForEntity(1).filter(s => s.name === 'P')).toMatchObject([
+    { globalId: 'inst1', properties: [{ name: 'X', value: 'from10' }] },
+  ]);
 });

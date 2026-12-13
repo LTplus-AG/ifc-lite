@@ -947,6 +947,7 @@ it('agrees between view and export when a member is natively renamed away from a
 
   const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
     .map(p => ({ name: p.name, value: p.value }));
+  expect(viewA).toEqual([{ name: 'Depth', value: 35 }, { name: 'Width', value: 35 }]);
   const { store: parsed } = await setup('', write());
   const exportA = extractPropertiesOnDemand(parsed, 1).filter(s => s.name === 'A').flatMap(s => s.properties)
     .map(p => ({ name: p.name, value: p.value }));
@@ -999,4 +1000,52 @@ it('does not throw on export when an unwritable member is hidden by SET deleteAl
   control.view.setProperty(1, 'A', 'Width', 'fresh');
   control.view.setPositionalAttribute(4, 2, { typed: { type: 'IFC;BAD', value: 1 } });
   expect(control.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});
+
+it('restores renamed-back member backed by original record in place across deleteAll (#13362 code review round 15 finding 4)', async () => {
+  const source = fixture
+    .replace(
+      "(#4,#6)",
+      "(#10,#6,#12,#4,#11)",
+    );
+  const { store, view, write } = await setup(
+    [
+      "#10=IFCPROPERTYSINGLEVALUE('Before',$,IFCLABEL('b'),$);",
+      "#11=IFCPROPERTYSINGLEVALUE('After',$,IFCLABEL('a'),$);",
+      "#12=IFCPROPERTYSINGLEVALUE('Mid',$,IFCLABEL('m'),$);",
+    ].join('\n'),
+    source,
+  );
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(6, 'Name', 'Width');
+  view.deleteProperty(1, 'A', 'Width');
+  view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A');
+  expect(viewA).toHaveLength(1);
+  expect(viewA[0].properties.map(p => ({ name: p.name, value: p.value }))).toEqual([
+    { name: 'Before', value: 'b' },
+    { name: 'Mid', value: 'm' },
+    { name: 'Width', value: 35 },
+    { name: 'After', value: 'a' },
+  ]);
+  expect(view.getForEntity(1).filter(s => s.name === 'Q')).toEqual([]);
+
+  const out = write();
+  expect.soft(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE/);
+  expect.soft(out).toContain("#4=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);");
+  expect.soft(out).toContain("IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'A','Original description',(#10,#12,#4,#11));");
+
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  const exportA = sets.filter(s => s.name === 'A');
+  expect(exportA).toHaveLength(1);
+  expect(exportA[0].properties.map(p => ({ name: p.name, value: p.value }))).toEqual([
+    { name: 'Before', value: 'b' },
+    { name: 'Mid', value: 'm' },
+    { name: 'Width', value: 35 },
+    { name: 'After', value: 'a' },
+  ]);
+  expect(sets.find(s => s.name === 'Q')).toBeUndefined();
 });

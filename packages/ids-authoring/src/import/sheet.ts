@@ -110,12 +110,14 @@ const URI_SCHEMES = new Set(['http:', 'https:', 'ftp:', 'urn:']);
 
 /**
  * Whether `text` is an absolute URI a sheet may give: it parses, uses a safe scheme, and holds no whitespace or
- * control character, stray `%` or second `#` (xs:anyURI refuses the last two). Stricter than the gate, for imports.
+ * control character, stray `%`, second `#` or bracket outside an IPv6 host (xs:anyURI refuses the last three), and a
+ * `urn:` names something. Stricter than the gate, for imports.
  */
 function isUri(text: string): boolean {
   if (/[\s\p{Cc}]/u.test(text) || /%(?![0-9A-Fa-f]{2})/.test(text) || text.indexOf('#') !== text.lastIndexOf('#')) return false;
   try {
-    return URI_SCHEMES.has(new URL(text).protocol);
+    const u = new URL(text);
+    return URI_SCHEMES.has(u.protocol) && !/[[\]]/.test(u.pathname + u.search + u.hash) && !(u.protocol === 'urn:' && !u.pathname);
   } catch {
     return false;
   }

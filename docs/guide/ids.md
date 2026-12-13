@@ -51,7 +51,8 @@ IDS Studio also opens two formats that are not IDS:
   reads words, check marks and multiplicities (`0..1`, `1..*`). A `DataType` must name an IFC type
   the schema knows (`Label`, `Length`, `IfcPositiveLengthMeasure`); any other
   is noted and ignored. A `URI` must be an `http`, `https`, `ftp` or `urn`
-  URI.
+  URI that `xs:anyURI` accepts (no space, stray `%`, second `#` or bracket
+  outside an IPv6 host).
   Rows that name the same requirement merge (prohibited rows apart from the
   others, required and optional ones as required, keeping the required rows'
   data type, URI and instructions; a blank cardinality never reads as
@@ -63,7 +64,8 @@ IDS Studio also opens two formats that are not IDS:
   with `;` or a line break; a comma stays part of the value, since numbers
   may use a decimal comma. A title or legend above the header row is skipped.
   An `.xlsx` that unpacks to more than 32 MB, holds more than 1,000 parts,
-  2,000,000 cells or 8,000,000 characters of cell text, is refused.
+  2,000,000 cells (or merged cells) or 8,000,000 characters of cell text, is
+  refused.
 
 It opens as a new document, like an `.ids` file, and one undo empties it.
 Anything the import changed, left out or flagged is listed as notes: what

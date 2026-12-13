@@ -29,13 +29,13 @@ const MAX_ENUM = 10;
 /** A finite xs:double (`1e400`, `INF` are not). */
 const isNumber = (v: string): boolean => XSD_DOUBLE.test(v) && Number.isFinite(Number(v));
 /**
- * Whether a number literal's number writes it without loss: no exponent in the output, no integer past 2^53, and
- * at most 15 significant digits, and no underflow to 0 (`1.50`, `1e3`, `-0` do; `1e21`, `1e-400`,
- * `0.10000000000000000001` do not).
+ * Whether a number literal's number writes it without loss: no exponent in the output, at most 15 significant
+ * digits (a double holds any 15, so `1e16` prints back and `9007199254740993` does not), and no underflow to 0
+ * (`1.50`, `1e3`, `-0` do; `1e21`, `1e-400`, `0.10000000000000000001` do not).
  */
 function printsBack(v: string): boolean {
   const n = Number(v);
-  if (/e/i.test(String(n)) || (Number.isInteger(n) && !Number.isSafeInteger(n))) return false;
+  if (/e/i.test(String(n))) return false;
   const digits = v.replace(/^[+-]/, '').replace(/e.*$/i, '').replace('.', '').replace(/^0+/, '').replace(/0+$/, '');
   // `1e-400` reads as 0: a literal with a non-zero digit must not.
   return digits.length <= 15 && (n !== 0 || digits === '');
@@ -113,9 +113,8 @@ export function inferValue(values: readonly string[], base?: string, listed = fa
     // A loop, not Math.min(...nums): a spread of very many numbers overflows the call stack.
     const min = nums.reduce((a, b) => Math.min(a, b));
     const max = nums.reduce((a, b) => Math.max(a, b));
-    // A range writes its ends as numbers, so only ends whose literals a number prints back.
-    const literal = (n: number): string => unique[nums.indexOf(n)];
-    if (printsBack(literal(min)) && printsBack(literal(max))) return { value: { kind: 'range', min, max, ...withBase } };
+    // A range writes its ends as numbers, so every literal at an end (`1` and `1.00000000000000000001` both) must print back.
+    if (unique.every((v, i) => (nums[i] !== min && nums[i] !== max) || printsBack(v))) return { value: { kind: 'range', min, max, ...withBase } };
   }
   if (exact || unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique, ...withBase } };
   const shapes = distinct(unique.map(shape));

@@ -84,8 +84,9 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
   });
 
   it('keeps only URIs xs:anyURI and the gate accept, with a safe scheme', async () => {
-    const bad = ['https://example.org/a%ZZ', 'https://example.org/a#b#c', 'https://example.org/a b', 'urn:foo bar', 'javascript:alert(1)', 'file:///etc/passwd'];
-    const good = ['https://example.org/a%20b#c', 'urn:isbn:0451450523'];
+    const bad = ['https://example.org/a%ZZ', 'https://example.org/a#b#c', 'https://example.org/a b', 'urn:foo bar', 'javascript:alert(1)', 'file:///etc/passwd', 'https://example.org/a[1]', 'urn:'];
+    // Brackets around an IPv6 host are fine.
+    const good = ['https://example.org/a%20b#c', 'urn:isbn:0451450523', 'https://[::1]:8080/p?q=1#f'];
     const out = imported({
       headers: ['Entity', 'Property', 'Value', 'URI'],
       rows: [...bad, ...good].map((uri, i) => ['IfcWall', `Pset_X.P${i}`, 'x', uri]),
@@ -137,6 +138,12 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
     expect(inferValue(['1e3', '2'], undefined, true)).toEqual({ value: { kind: 'oneOf', values: [1000, 2] } });
     expect(inferValue(['1e-400', '5'], 'xs:double')).toEqual({ value: { kind: 'oneOf', values: ['1e-400', '5'], base: 'xs:double' } });
     expect(inferValue(['1,0'], 'xs:integer')).toEqual({ reason: '"1,0" is not a number, as the data type needs', bad: true });
+    // Every literal at an end must print back, whichever is listed first.
+    for (const values of [['1', '1.00000000000000000001'], ['1.00000000000000000001', '1'], ['10', '1', '0.99999999999999999']]) {
+      expect(inferValue(values, 'xs:decimal')).toEqual({ value: { kind: 'oneOf', values, base: 'xs:decimal' } });
+    }
+    // 15 significant digits print back however large the integer.
+    expect(inferValue(['10000000000000000', '20000000000000000'], undefined)).toEqual({ value: { kind: 'range', min: 1e16, max: 2e16 } });
   });
 
   it('splits Set.Name only with no property set written; a placeholder System or Facet is blank', () => {

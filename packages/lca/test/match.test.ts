@@ -259,7 +259,8 @@ describe('matchMaterials', () => {
       expect(nameNegations(name).unclear, name).toBe(true);
     }
     for (const name of ['Beton ohne,:Putz', 'Beton ohne -:Putz']) expect(nameNegations(name).excluded, name).toEqual(['putz']);
-    // A carried keyword that excludes nothing leaves the name unclear.
+    // A negation that excludes nothing leaves the name unclear, carried or not.
+    expect(negated('Beton ohne 200').unclear).toBe(true);
     for (const name of ['Beton ohne:200:Putz', 'Kalksandstein ohne:200:Beton']) expect(nameNegations(name).unclear, name).toBe(true);
     expect(negated('Beton senza gli inerti')).toEqual({ excluded: ['inerti'], swallowed: [], unclear: false });
     // With no part kept, a negation's synonyms do not reach the next part, unless it dangles into it.

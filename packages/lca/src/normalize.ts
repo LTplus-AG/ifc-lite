@@ -107,7 +107,7 @@ function read(text: string): Reading {
       const [head, ...rest] = tokens(parts[i + 1]);
       if (head === undefined) {
         // `ohne PU`, `ohne 2 cm`: negated text with no token to exclude still says the name lacks something.
-        if (/[a-z]/.test(parts[i + 1])) unclear = true;
+        if (/[a-z0-9]/.test(parts[i + 1])) unclear = true;
         continue;
       }
       swallowed.push(...rest);
@@ -150,7 +150,7 @@ export function nameNegations(name: string): Negated {
   const clean = kept === -1 ? read(text) : readings[kept];
   const excluded = new Set(readings.flatMap((r) => r.excluded));
   let unclear = clean.unclear || readings.some((r) => r.unclear);
-  // Backwards, so `next` is the first non-empty part after j.
+  // Backwards, so `next` is the first part after j with a letter or digit.
   for (let j = parts.length - 1, next = parts.length; j >= 0; j--) {
     const r = readings[j];
     if (r.open && next < parts.length) {
@@ -160,7 +160,7 @@ export function nameNegations(name: string): Negated {
         // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
         const c = read(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
         for (const t of c.excluded) excluded.add(t);
-        unclear ||= c.unclear || c.excluded.length === 0;
+        unclear ||= c.unclear;
       }
     }
     if (WORD_CHAR.test(parts[j])) next = j;

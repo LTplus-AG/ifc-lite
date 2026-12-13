@@ -8,51 +8,37 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+const isContainer = (value: unknown): value is unknown[] | Record<string, unknown> =>
+  Array.isArray(value) || isPlainObject(value);
+
 /** Recursively copy nested arrays and plain objects on write, preserving aliases, cycles and sparse holes. */
 export function snapshotAttributeValue<T>(value: T, seen?: Map<object, unknown>): T {
-  if (Array.isArray(value)) {
-    const existing = seen?.get(value);
-    if (existing !== undefined) return existing as T;
-    const copy: unknown[] = new Array(value.length);
-    let visited = seen;
-    if (visited) visited.set(value, copy);
-    for (let i = 0; i < value.length; i++) {
-      if (!Object.hasOwn(value, i)) continue;
-      const item = value[i];
-      if (Array.isArray(item) || isPlainObject(item)) {
-        if (!visited) {
-          visited = new Map<object, unknown>();
-          visited.set(value, copy);
-        }
-        copy[i] = snapshotAttributeValue(item, visited);
-      } else {
-        copy[i] = item;
-      }
-    }
-    return copy as T;
-  }
-  if (!isPlainObject(value)) return value;
+  if (!isContainer(value)) return value;
   const existing = seen?.get(value);
   if (existing !== undefined) return existing as T;
-  const copy: Record<string, unknown> = Object.getPrototypeOf(value) === null ? Object.create(null) : {};
+  const isArray = Array.isArray(value);
+  const copy: unknown[] | Record<string, unknown> = isArray
+    ? new Array(value.length)
+    : Object.getPrototypeOf(value) === null ? Object.create(null) : {};
   let visited = seen;
-  if (visited) visited.set(value, copy);
-  for (const key of Object.keys(value)) {
-    const item = value[key];
-    let cloned: unknown;
-    if (Array.isArray(item) || isPlainObject(item)) {
-      if (!visited) {
-        visited = new Map<object, unknown>();
-        visited.set(value, copy);
-      }
-      cloned = snapshotAttributeValue(item, visited);
-    } else {
-      cloned = item;
+  visited?.set(value, copy);
+  const cloneChild = (item: unknown): unknown => {
+    if (!isContainer(item)) return item;
+    visited ??= new Map<object, unknown>([[value, copy]]);
+    return snapshotAttributeValue(item, visited);
+  };
+  if (isArray) {
+    for (let i = 0; i < value.length; i++) {
+      if (Object.hasOwn(value, i)) (copy as unknown[])[i] = cloneChild(value[i]);
     }
-    if (key === '__proto__') {
-      Object.defineProperty(copy, key, { value: cloned, enumerable: true, writable: true, configurable: true });
-    } else {
-      copy[key] = cloned;
+  } else {
+    for (const key of Object.keys(value)) {
+      const cloned = cloneChild((value as Record<string, unknown>)[key]);
+      if (key === '__proto__') {
+        Object.defineProperty(copy, key, { value: cloned, enumerable: true, writable: true, configurable: true });
+      } else {
+        (copy as Record<string, unknown>)[key] = cloned;
+      }
     }
   }
   return copy as T;

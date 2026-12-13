@@ -1876,3 +1876,74 @@ test('stripScheduleEntities refuses a literal spanning a record boundary while a
   assert.ok(!stripped.includes('#20=IFCTASK'), 'benign semicolons in string still allow stripping #20=IFCTASK');
   assert.ok(stripped.includes("'item 1; #22 note; #abc=1; 2;1'"), 'benign semicolons in string preserved');
 });
+
+test('stripScheduleEntities labels non-ASCII and unparsed record heads accurately instead of complex instance (#13370 refusal review finding 6)', () => {
+  const cases = [
+    {
+      label: 'non-ASCII keyword record',
+      line: "#2=ÄWALL('Owner's wall',1);",
+      idKey: '2',
+      typeLabel: 'ÄWALL',
+      expectNoComplexLabel: true,
+    },
+    {
+      label: 'user-defined ! keyword record',
+      line: "#2=!USERDEF('Owner's',1);",
+      idKey: '2',
+      typeLabel: '!USERDEF',
+      expectNoComplexLabel: true,
+    },
+    {
+      label: 'unparsed literal right after equals',
+      line: "#2='Owner's';",
+      idKey: '2',
+      typeLabel: 'unknown type',
+      expectNoComplexLabel: true,
+    },
+    {
+      label: 'true complex instance still uses complex instance label',
+      line: "#40=(IFCA('Owner's a,')IFCB(1));",
+      idKey: '40',
+      typeLabel: 'complex instance',
+      expectNoComplexLabel: false,
+    },
+  ];
+  for (const { label, line, idKey, typeLabel, expectNoComplexLabel } of cases) {
+    const source = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
+    assert.throws(
+      () => injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, malformedRecordRefusal(idKey, typeLabel));
+        if (expectNoComplexLabel) {
+          assert.ok(!err.message.includes('complex instance'), `${label}: must not claim complex instance`);
+        }
+        return true;
+      },
+      `${label}: edited strip reports #${idKey} (${typeLabel})`,
+    );
+    assert.equal(
+      injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+      source,
+      `${label}: unedited null export stays unchanged`,
+    );
+  }
+
+  const earlyStopNonAscii = SAMPLE_STEP.replace(
+    'ENDSEC;\nEND-ISO-10303-21;',
+    "#2=ÄWALL('unterminated,1);\nENDSEC;\nEND-ISO-10303-21;",
+  );
+  assert.throws(
+    () => injectScheduleIntoStep(earlyStopNonAscii, null, STUB_STORE, { scheduleIsEdited: true }),
+    /Cannot rewrite the schedule: record #2 \(ÄWALL\) has an unterminated string literal, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./,
+    'early-stop non-ASCII record reports raw ÄWALL type label',
+  );
+
+  const validNonAscii = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#2=ÄWALL('ok',1);\n#20=IFCTASK('t20',#10,'T20',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\n#12=IFCWALL",
+  );
+  const out = injectScheduleIntoStep(validNonAscii, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(out.includes("#2=ÄWALL('ok',1);"), 'well-formed non-ASCII record survives edited strip');
+  assert.ok(!out.includes('#20=IFCTASK'), 'schedule task still stripped alongside well-formed non-ASCII record');
+});

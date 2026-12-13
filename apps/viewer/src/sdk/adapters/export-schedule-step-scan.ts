@@ -145,6 +145,27 @@ function isTypeTokenCode(code: number): boolean {
     && code !== 0x3d /* = */;
 }
 
+/** Label a record's type for error messages, falling back to `(complex instance)` only when the head opens with `(`. */
+export function formatRecordTypeLabel(text: string, typeUpper: string, attrStart: number): string {
+  if (typeUpper) return typeUpper;
+  if (attrStart >= 0 && attrStart < text.length) {
+    const lead = text.charCodeAt(attrStart);
+    if (lead === 0x28 /* ( */) return 'complex instance';
+    if (isTypeLeadCode(lead)) {
+      let end = attrStart + 1;
+      while (
+        end < text.length
+        && isTypeTokenCode(text.charCodeAt(end))
+        && !(text.charCodeAt(end) === 0x2f && text.charCodeAt(end + 1) === 0x2a)
+      ) {
+        end++;
+      }
+      return text.slice(attrStart, end);
+    }
+  }
+  return 'unknown type';
+}
+
 /** Skip STEP trivia without repeated `indexOf('*\/')` scans past `lastCloser`. */
 function skipTriviaBounded(text: string, from: number, lastCloser: number): number {
   if (lastCloser >= from + 2) return skipStepTrivia(text, from);

@@ -11,6 +11,7 @@
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly } from '@ifc-lite/export';
 import {
+  formatRecordTypeLabel,
   isDigitCode,
   isStepSpaceCode,
   normalizeExpressIdKey,
@@ -81,8 +82,8 @@ function isScheduleStripType(typeUpper: string): boolean {
   );
 }
 
-function throwMalformedRecord(stmt: StepEntityStatement): never {
-  const typeLabel = stmt.typeUpper || 'complex instance';
+function throwMalformedRecord(text: string, stmt: StepEntityStatement): never {
+  const typeLabel = formatRecordTypeLabel(text, stmt.typeUpper, stmt.attrStart);
   throw new Error(
     `Cannot rewrite the schedule: record #${stmt.idKey} (${typeLabel}) has an unescaped apostrophe, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
   );
@@ -96,12 +97,12 @@ function throwMalformedUnmatched(text: string, start: number, end: number): neve
   );
 }
 
-function throwEarlyStop(stop: StepScanStop): never {
+function throwEarlyStop(text: string, stop: StepScanStop): never {
   const detail = stop.reason === 'unterminated-literal'
     ? 'has an unterminated string literal'
     : 'has an unclosed comment';
   if (stop.idKey !== undefined) {
-    const typeLabel = stop.typeUpper || 'complex instance';
+    const typeLabel = formatRecordTypeLabel(text, stop.typeUpper ?? '', stop.attrStart ?? -1);
     throw new Error(
       `Cannot rewrite the schedule: record #${stop.idKey} (${typeLabel}) ${detail}, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
     );
@@ -204,7 +205,7 @@ export function stripScheduleEntities(stepContent: string): string {
   for (;;) {
     const next = declarations.next();
     if (next.done) {
-      if (next.value !== undefined) throwEarlyStop(next.value);
+      if (next.value !== undefined) throwEarlyStop(stepContent, next.value);
       break;
     }
     const stmt = next.value;
@@ -222,7 +223,7 @@ export function stripScheduleEntities(stepContent: string): string {
       stmt.resynced ||
       (hasQuoteInRange(stmt.attrStart, rangeEnd) && hasMalformedApostrophe(stepContent, stmt.attrStart, rangeEnd))
     ) {
-      throwMalformedRecord(stmt);
+      throwMalformedRecord(stepContent, stmt);
     }
     if (stmt.attrEnd < 0 || !isScheduleStripType(stmt.typeUpper)) continue;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);

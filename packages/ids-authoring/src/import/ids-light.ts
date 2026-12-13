@@ -79,13 +79,10 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const parts: ConstraintDraft[] = [];
   const typedBoolean = base === 'xs:boolean';
   // A YAML boolean is its XSD word; under a boolean datatype `1`, `'0'` and `'TRUE'` are booleans too.
-  let words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).toLowerCase()] ?? v) : v));
+  const words = r.allowed_values?.map((v) => (typeof v === 'boolean' ? String(v) : typedBoolean ? (BOOLEAN[String(v).toLowerCase()] ?? v) : v));
   const notBoolean = typedBoolean ? words?.find((v) => v !== 'true' && v !== 'false') : undefined;
-  if (notBoolean !== undefined) {
-    notes.push({ ref, message: `"${notBoolean}" is not a boolean; allowed_values dropped` });
-    words = undefined;
-  }
-  const allowed = words && [...new Set(words)];
+  if (notBoolean !== undefined) notes.push({ ref, message: `"${notBoolean}" is not a boolean; allowed_values dropped` });
+  const allowed = words && notBoolean === undefined ? [...new Set(words)] : undefined;
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
@@ -207,11 +204,10 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
         const pair = path[path.length - 2];
         const allowed = isSeq(path[path.length - 1]) && isPair(pair) && isScalar(pair.key) && pair.key.value === 'allowed_values';
-        if (allowed && typeof node.value === 'boolean') {
-          const rule = path[path.length - 3];
-          const datatype = isMap(rule) ? rule.get('datatype') : undefined;
-          if (datatype !== undefined && datatype !== 'boolean') node.value = node.source;
-        } else if (!allowed || node.source !== String(node.value)) node.value = node.source;
+        const rule = path[path.length - 3];
+        const datatype = isMap(rule) ? rule.get('datatype') : undefined;
+        const keep = allowed && (typeof node.value === 'boolean' ? datatype === undefined || datatype === 'boolean' : node.source === String(node.value));
+        if (!keep) node.value = node.source;
       },
     });
     value = doc.toJS();

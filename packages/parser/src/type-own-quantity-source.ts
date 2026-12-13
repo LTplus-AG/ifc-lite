@@ -7,7 +7,7 @@ import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
+import { MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
@@ -24,7 +24,7 @@ export function extractQsetsFromIds(
     store: IfcDataStore,
     extractor: EntityExtractor,
     qsetIds: number[],
-    onComplex?: ComplexVisitor,
+    onComplex?: GroupReader,
 ): Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> {
     const result: Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> = [];
 
@@ -70,6 +70,7 @@ export function extractTypeQuantitiesOnDemand(
 export type SourceTypeQuantityCache = Map<number, {
     quantities: TypeQuantityInfo | null;
     groups?: Parameters<ComplexVisitor>[];
+    refused: boolean;
 }>;
 
 /** Also visit type-owned complex quantities, including sets with no flat measurements.
@@ -83,26 +84,23 @@ export function readTypeQuantitiesForElement(
             : readCurrentTypeQuantities(store, entityId, view);
         return { quantities: result.value, refused: result.status !== 'available' };
     }
-    return { quantities: sourceTypeQuantitiesForElement(store, entityId, onComplex, cache), refused: false };
-}
-
-function sourceTypeQuantitiesForElement(
-    store: IfcDataStore, entityId: number, onComplex?: ComplexVisitor, cache?: SourceTypeQuantityCache,
-): TypeQuantityInfo | null {
     const typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
-    if (typeId === undefined) return null;
-    if (!cache) return sourceTypeQuantities(store, typeId, onComplex);
-
-    let entry = cache.get(typeId);
+    if (typeId === undefined) return { quantities: null, refused: false };
+    let entry = cache?.get(typeId);
     if (!entry || (onComplex && !entry.groups)) {
         const groups: Parameters<ComplexVisitor>[] | undefined = onComplex ? [] : undefined;
-        const quantities = sourceTypeQuantities(store, typeId, groups && ((...args) => groups.push(args)));
-        entry = { quantities, groups };
-        cache.set(typeId, entry);
+        try {
+            const quantities = sourceTypeQuantities(store, typeId, groups && ((...args) => groups.push(args)));
+            entry = { quantities, groups, refused: false };
+        } catch (error) {
+            if (!(error instanceof MissingQuantityChild)) throw error;
+            entry = { quantities: sourceTypeQuantities(store, typeId), groups: [], refused: true };
+        }
+        cache?.set(typeId, entry);
     }
     // A type can span projects. Replay raw children so each occurrence applies its own units.
     if (onComplex && entry.groups) for (const group of entry.groups) onComplex(...group);
-    return entry.quantities;
+    return { quantities: entry.quantities, refused: entry.refused };
 }
 
 /** Canonical source quantity sets for a selected type object or a native writer's base (#7355). */
@@ -123,6 +121,11 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     const typeEntity = extractor.extractEntity(typeRef);
     const allQsets: Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> = [];
     const seenQsetKeys = new Set<string>();
+    const ownedGroups = new Set<string>();
+    const visitOwn: GroupReader | undefined = onComplex && ((source, publish) => {
+        ownedGroups.add(setIdentityKey(source));
+        publish(onComplex);
+    });
     const ownSetIds = new Set<number>();
 
     // Source 1: HasPropertySets attribute on the type (index 5) — quantity sets
@@ -131,7 +134,7 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
             for (const id of hasPropertySets) if (typeof id === 'number') ownSetIds.add(id);
-            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], onComplex)) {
+            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn)) {
                 seenQsetKeys.add(setIdentityKey(qset));
                 allQsets.push(qset);
             }
@@ -142,7 +145,7 @@ function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: C
     const typeQsetIds = store.onDemandQuantityMap?.get(typeId);
     if (typeQsetIds && typeQsetIds.length > 0) {
         appendRelatedQuantitySets(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
-            (ids, visit) => extractQsetsFromIds(store, extractor, ids, visit), onComplex);
+            (ids, visit) => extractQsetsFromIds(store, extractor, ids, visit), onComplex, ownedGroups);
     }
 
     const typeName = typeof typeEntity?.attributes[2] === 'string' ? typeEntity.attributes[2] : typeRef.type;

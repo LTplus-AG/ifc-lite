@@ -9,7 +9,7 @@ import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
-    readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
+    MissingQuantityChild, readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 import { CurrentQuantityRefusal } from './current-type-relationships.js';
@@ -50,7 +50,7 @@ export function readCurrentEntityQuantities(
         try {
             return readOccurrenceQuantities(store, ids, view, visit, deleted);
         } catch (error) {
-            if (!(error instanceof OccurrenceQuantityReadError)) throw error;
+            if (!(error instanceof OccurrenceQuantityReadError || error instanceof MissingQuantityChild)) throw error;
             refused = true;
             return null;
         }
@@ -140,7 +140,8 @@ export function readOccurrenceQuantities(
         const name = record.attributes[2];
         if (typeof name === 'string' && deleted?.has(name)) continue;
         native?.charge(record.attributes[5]);
-        const set = readQuantitySetRecord(store, extractor, record, native?.readEntity, native?.resolveUnit, onComplex, native?.childRefs);
+        const set = readQuantitySetRecord(store, extractor, record, native?.readEntity, native?.resolveUnit,
+            onComplex && ((_source, publish) => publish(onComplex)), native?.childRefs);
         if (set) result.push(set);
     }
     return result;

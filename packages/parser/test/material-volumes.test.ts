@@ -606,6 +606,17 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         expect(result.complete).toBe(true);
     });
 
+    it('CR2 keeps the owned complex-only identity ahead of a complex-only duplicate', async () => {
+        const store = await parse(`${model.replace('(#33,#60,#61)', '(#60)')}
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#61));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);
+${quantities('#33')}`);
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result.associations[0].shares.map(s => s.width)).toEqual([0.125, undefined]);
+        }
+    });
+
     it('CR3 only requires inherited widths for implicit fractions', async () => {
         const store = await parse(`${model.replace(',#4,8.', ',#999,8.').replace('#11,$,$);', '#11,0.25,$);')
             .replace("#41=IFCMATERIALCONSTITUENT('Skin'", "#41=IFCMATERIALCONSTITUENT('Core'")
@@ -620,6 +631,28 @@ ${quantities('#22,#61')}`);
         expect(extractMaterialVolumes(store, 10, view).complete).toBe(false);
     });
 
+    it('CR4 distinguishes absent width from measured zero', async () => {
+        for (const width of ['$', '0.']) {
+            const store = await parse(occurrenceModel.replace('125.', width));
+            for (const view of [null, new MutablePropertyView(null, 'm')]) {
+                expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume))
+                    .toEqual(width === '$' ? [4, 4] : [0, 8]);
+            }
+        }
+    });
+
+    it('CR5 ignores unreadable children in rejected type definitions', async () => {
+        const store = await parse(`${model}
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#38));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);
+#38=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#999),'Part',$,$);`);
+        for (const view of [new MutablePropertyView(null, 'm'), null]) {
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+            expect(result.complete).toBe(true);
+        }
+    });
+
     it('Fqn visits each transported occurrence set once', async () => {
         const store = await parse(`${occurrenceModel.replace('(#33,#60,#61)', '(#33,#60)')}
 #36=IFCELEMENTQUANTITY('q2',$,'Other',$,$,(#61));
@@ -627,6 +660,14 @@ ${quantities('#22,#61')}`);
         store.onDemandQuantityMap?.set(10, [32, 32, 36]);
         for (const view of [null, new MutablePropertyView(null, 'm')]) {
             expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
+    it('FrH reports unreadable source children while retaining flat volume', async () => {
+        for (const body of [occurrenceModel, model]) {
+            const result = extractMaterialVolumes(await parse(body.replace('(#62)', '(#999)')), 10);
+            expect(result).toMatchObject({ complete: false, elementVolume: 8 });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([4, 4]);
         }
     });
 

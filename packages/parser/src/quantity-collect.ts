@@ -29,6 +29,9 @@ export type QuantityUnitResolver = (expressId: number) => ReturnType<typeof reso
 export interface ComplexSource { setId: number; name: string; globalId?: string }
 /** Keep complex children out of the flat result and charge them to the same native read budget. */
 export type ComplexVisitor = (name: string, children: CollectedQuantity[], source: ComplexSource) => void;
+// Related sets compete by identity before their children consume any read budget.
+export type GroupReader = (source: ComplexSource, publish: (visit: ComplexVisitor) => void) => void;
+export class MissingQuantityChild extends Error {}
 export type QuantityEntityReader = (expressId: number) => QuantityEntityRecord | null;
 
 /** One extracted quantity, in the shape both call sites report. */
@@ -114,6 +117,7 @@ export function collectQuantitiesFromRefs(
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
     visitComplex?: (group: QuantityEntityRecord) => void,
+    directChild = false,
 ): CollectedQuantity[] {
     const quantities: CollectedQuantity[] = [];
     if (!Array.isArray(refs)) return quantities;
@@ -124,7 +128,10 @@ export function collectQuantitiesFromRefs(
         // @raw-entity-enumeration-ok quantity parsing follows one source member reference in the supplied set
         const qtyEntityRef = store.entityIndex.byId.get(qtyRef) ?? store.deferredEntityIndex?.get(qtyRef);
         const qtyEntity = readEntity ? readEntity(qtyRef) : qtyEntityRef ? extractor.extractEntity(qtyEntityRef) : null;
-        if (!qtyEntity) continue;
+        if (!qtyEntity) {
+            if (directChild && !readEntity) throw new MissingQuantityChild('Source quantity child is unavailable');
+            continue;
+        }
 
         const qtyTypeUpper = qtyEntity.type.toUpperCase();
         if (qtyTypeUpper === COMPLEX_QUANTITY_TYPE) {
@@ -186,6 +193,7 @@ export function collectQuantitiesFromRefs(
             continue;
         }
 
+        if (directChild && typeof rawValue !== 'number') continue;
         const value = typeof rawValue === 'number' ? rawValue : 0;
 
         quantities.push({
@@ -252,7 +260,7 @@ export function readQuantitySet(
     store: QuantityLookupStore,
     extractor: EntityExtractor,
     qsetRef: EntityRef,
-    onComplex?: ComplexVisitor,
+    onComplex?: GroupReader,
 ): CollectedQuantitySet | null {
     const qsetEntity = extractor.extractEntity(qsetRef);
     if (!qsetEntity) return null;
@@ -266,16 +274,18 @@ export function readQuantitySetRecord(
     qsetEntity: QuantityEntityRecord,
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
-    onComplex?: ComplexVisitor,
+    onComplex?: GroupReader,
     childRefs?: (refs: unknown[]) => number[],
 ): CollectedQuantitySet | null {
     const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
         const [name, , refs] = group.attributes;
         if (typeof name !== 'string' || !Array.isArray(refs)) return;
-        const children = childRefs ? childRefs(refs) : refs;
-        // Stop at direct children even if the model contains cyclic groups.
-        onComplex(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit),
-            { setId: qsetEntity.expressId, name: qsetName, globalId: qsetGlobalId });
+        const source = { setId: qsetEntity.expressId, name: qsetName, globalId: qsetGlobalId };
+        onComplex(source, visit => {
+            const children = childRefs ? childRefs(refs) : refs;
+            // Stop at direct children even if the model contains cyclic groups.
+            visit(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, undefined, true), source);
+        });
     });
     const qsetAttrs = qsetEntity.attributes || [];
     // Left empty rather than a fabricated `QuantitySet #<id>` when the source

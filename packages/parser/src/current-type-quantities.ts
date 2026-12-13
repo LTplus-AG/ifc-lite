@@ -10,7 +10,7 @@ import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSch
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
-import { readQuantitySetRecord, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
+import { readQuantitySetRecord, type ComplexVisitor, type GroupReader, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
@@ -235,7 +235,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const deletedSets = deletedQuantitySets(journal, typeId, rows);
     const keys = new Set<string>();
     const emptyRelated = new Map<string, { name: string; globalId: string; quantities: [] }>();
-    const readSets = (ids: number[], visit = onComplex) => ids.flatMap(id => {
+    const readSets = (ids: number[], visit?: GroupReader) => ids.flatMap(id => {
         if (view.isDeleted(id)) return [];
         const record = readEntity(id);
         if (!record) throw new CurrentQuantityRefusal('Native type quantity definition is unreadable');
@@ -287,10 +287,14 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         // Physical consumers reject that member without erasing valid siblings (#7376).
         return set ? [set] : [];
     });
-    const ownQuantities = readSets([...ownSetIds]);
+    const ownedGroups = new Set<string>();
+    const ownQuantities = readSets([...ownSetIds], onComplex && ((source, publish) => {
+        ownedGroups.add(setIdentityKey(source));
+        publish(onComplex);
+    }));
     const quantities = [...ownQuantities];
     for (const set of quantities) keys.add(setIdentityKey(set));
-    appendRelatedQuantitySets(quantities, ownSetIds, keys, relatedDefinitions, readSets, onComplex);
+    appendRelatedQuantitySets(quantities, ownSetIds, keys, relatedDefinitions, readSets, onComplex, ownedGroups);
     if (names.size && journal.getQuantitiesForEntity) {
         const base = quantities.map(set => ({ name: set.name, globalId: set.globalId,
             quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));

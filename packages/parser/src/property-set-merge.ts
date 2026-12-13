@@ -14,7 +14,7 @@
  * resolves sets from more than one source needs the same answer.
  */
 
-import type { ComplexVisitor } from './quantity-collect.js';
+import type { ComplexVisitor, GroupReader } from './quantity-collect.js';
 
 /**
  * Compose an occurrence's own named sets with those it inherits from its
@@ -219,35 +219,36 @@ export function appendSetsFromSecondSource<T extends { name: string; globalId?: 
 /**
  * Buffer each related definition's groups until the flat merge has chosen
  * its winners. A complex-only definition supplies widths only if neither
- * source contributed a flat set with that identity. Replay in source order.
+ * source contributed a flat set or an owned group with that identity. Replay in source order.
  */
 export function appendRelatedQuantitySets<T extends { name: string; globalId?: string }>(
     into: T[],
     ownIds: ReadonlySet<number>,
     ownKeys: ReadonlySet<string>,
     candidateIds: readonly number[],
-    read: (ids: number[], visit?: ComplexVisitor) => T[],
+    read: (ids: number[], visit?: GroupReader) => T[],
     visit?: ComplexVisitor,
+    ownedGroups?: ReadonlySet<string>,
 ): void {
     if (!visit) return appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, read);
-    const pending: { flat?: T; groups: Parameters<ComplexVisitor>[] }[] = [];
+    const pending: { flat?: T; groups: Parameters<GroupReader>[] }[] = [];
     appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, ids => ids.flatMap(id => {
-        const groups: Parameters<ComplexVisitor>[] = [];
+        const groups: Parameters<GroupReader>[] = [];
         const sets = read([id], (...group) => groups.push(group));
         if (groups.length) pending.push({ flat: sets[0], groups });
         return sets;
     }));
     if (!pending.length) return;
     const accepted = new Set(into);
-    const claimed = new Set(into.map(setIdentityKey));
+    const claimed = new Set([...into.map(setIdentityKey), ...ownedGroups ?? []]);
     for (const { flat, groups } of pending) {
         if (flat && !accepted.has(flat)) continue;
-        const source = groups[0][2];
+        const source = groups[0][0];
         if (!flat && (source.name || source.globalId)) {
             const key = setIdentityKey(source);
             if (claimed.has(key)) continue;
             claimed.add(key);
         }
-        for (const group of groups) visit(...group);
+        for (const [, publish] of groups) publish(visit);
     }
 }

@@ -243,7 +243,11 @@ function onSegment(a: Position, b: Position, p: Position): boolean {
   );
 }
 
-/** Closed segments `ab` and `cd` share a point (touching counts). */
+/**
+ * Closed segments `ab` (the feature's) and `cd` (the query ring's) share a point (touching
+ * counts), or an end of `cd` lies within `ON_EDGE` of `ab`. The feature's vertices already get
+ * that tolerance through `pointInArea`, so query vertices get it here, the other way round (#13372).
+ */
 function segmentsIntersect(a: Position, b: Position, c: Position, d: Position): boolean {
   const o1 = orient(a, b, c);
   const o2 = orient(a, b, d);
@@ -251,7 +255,8 @@ function segmentsIntersect(a: Position, b: Position, c: Position, d: Position): 
   const o4 = orient(c, d, b);
   if (o1 !== o2 && o3 !== o4) return true;
   return (o1 === 0 && onSegment(a, b, c)) || (o2 === 0 && onSegment(a, b, d)) ||
-    (o3 === 0 && onSegment(c, d, a)) || (o4 === 0 && onSegment(c, d, b));
+    (o3 === 0 && onSegment(c, d, a)) || (o4 === 0 && onSegment(c, d, b)) ||
+    nearSegment(c, a, b) || nearSegment(d, a, b);
 }
 
 function pathCrossesRings(path: Position[], rings: Position[][]): boolean {
@@ -300,23 +305,24 @@ export function geometryIntersectsPolygon(g: Geometry, poly: PolygonGeometry): b
 const ON_EDGE = 1e-6;
 
 /**
- * Point within `ON_EDGE` of a ring segment. Measured from the point, so the large LV95 values cancel
+ * Point p within `ON_EDGE` of segment ab. Measured from the point, so the large LV95 values cancel
  * before rounding: an exact orientation test misses points on a shared edge between survey vertices.
  */
+function nearSegment(p: Position, a: Position, b: Position): boolean {
+  const ax = a[0] - p[0];
+  const ay = a[1] - p[1];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+  return (ax + t * dx) ** 2 + (ay + t * dy) ** 2 <= ON_EDGE * ON_EDGE;
+}
+
+/** Point within `ON_EDGE` of a ring segment. */
 function pointNearRings(x: number, y: number, rings: Position[][]): boolean {
-  for (const ring of rings) {
-    // Wraps like pointInRings, so an unclosed ring's last-to-first edge counts too.
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const ax = ring[j][0] - x;
-      const ay = ring[j][1] - y;
-      const dx = ring[i][0] - ring[j][0];
-      const dy = ring[i][1] - ring[j][1];
-      const len2 = dx * dx + dy * dy;
-      const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
-      if ((ax + t * dx) ** 2 + (ay + t * dy) ** 2 <= ON_EDGE * ON_EDGE) return true;
-    }
-  }
-  return false;
+  const p: Position = [x, y];
+  // Wraps like pointInRings, so an unclosed ring's last-to-first edge counts too.
+  return rings.some((ring) => ring.some((q, i) => nearSegment(p, ring[i === 0 ? ring.length - 1 : i - 1], q)));
 }
 
 /** Point inside or on the boundary (within `ON_EDGE`) of a polygon or any member of a multipolygon. */

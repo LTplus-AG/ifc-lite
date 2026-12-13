@@ -294,6 +294,26 @@ describe('geometryIntersectsPolygon', () => {
     expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.1 + 0.2, y + 0.45] }, rect)).toBe(true);
     expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.15, y + 0.4 - 0.1] }, rect)).toBe(true);
     expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.3 + 1e-5, y + 0.45] }, rect)).toBe(false);
+    // The left and top sides of the padding (#13372).
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x - 5e-7, y + 0.45] }, rect)).toBe(true);
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.15, y + 0.6 + 5e-7] }, rect)).toBe(true);
+  });
+
+  it('counts a query vertex on a feature edge as touching, as it does a feature vertex on a query edge (#13372)', () => {
+    const [x, y] = [2_681_000, 1_253_000];
+    // [x + .15, y + .2] lies on the feature line; its exact orientation does not round to 0.
+    const tri = { type: 'Polygon' as const, coordinates: [[[x + 0.15, y + 0.2], [x, y], [x, y + 0.3], [x + 0.15, y + 0.2]]] };
+    const line = [[x + 0.1, y + 0.1], [x + 0.2, y + 0.3]];
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: line }, tri)).toBe(true);
+    // The same edge as a polygon's: a quad east of the line, with the touching query vertex not first in its ring.
+    const quad = [[x + 0.1, y + 0.1], [x + 0.3, y + 0.1], [x + 0.3, y + 0.3], [x + 0.2, y + 0.3], [x + 0.1, y + 0.1]];
+    const triLater = { type: 'Polygon' as const, coordinates: [[[x, y], [x, y + 0.3], [x + 0.15, y + 0.2], [x, y]]] };
+    expect(geometryIntersectsPolygon({ type: 'Polygon', coordinates: [quad] }, triLater)).toBe(true);
+    // Swapped roles already counted: a feature vertex on a query edge.
+    expect(geometryIntersectsPolygon({ type: 'Point', coordinates: [x + 0.15, y + 0.2] }, { type: 'Polygon', coordinates: [[...line, [x + 0.3, y + 0.1], line[0]]] })).toBe(true);
+    // 1 mm away is apart.
+    const shifted = line.map(([px, py]) => [px + 1e-3, py]);
+    expect(geometryIntersectsPolygon({ type: 'LineString', coordinates: shifted }, tri)).toBe(false);
   });
 
   const sq = { type: 'Polygon' as const, coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]] };

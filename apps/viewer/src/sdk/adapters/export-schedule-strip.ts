@@ -12,6 +12,7 @@
  */
 
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { stepRecordFrame } from '@ifc-lite/export';
 import { STEP_TRIVIA } from '@ifc-lite/parser';
 
 /**
@@ -362,6 +363,10 @@ function* stepDeclarations(text: string): Generator<StepEntityStatement> {
     if (Number.isFinite(id)) {
       const declStart = start + match[1].length;
       const end = stmtEnd >= 0 ? stmtEnd : i;
+      if (stmtEnd >= 0 && hasArgs && match[3]) {
+        const frame = stepRecordFrame(text.slice(declStart, end));
+        if (frame) attrEnd = declStart + frame.close + 1;
+      }
       yield { start: declStart, end, id, typeUpper: match[3].toUpperCase(), attrStart, attrEnd };
     }
   }

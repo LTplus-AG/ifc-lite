@@ -1017,3 +1017,21 @@ for (const scheduleIsEdited of [false, true]) {
     }
   });
 }
+
+test('stripping a schedule record with an undoubled apostrophe does not swallow following records (#13370 code review 4)', () => {
+  const source = SAMPLE_STEP.replace('#12=IFCWALL', `#77=IFCTASK('Pour slab's base',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);
+#78=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);
+#79=IFCRELNESTS('n',#10,$,$,#1,(#77,#78));
+#12=IFCWALL`);
+  const out = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!out.includes('#77='), 'malformed schedule task should be stripped');
+  assert.ok(out.includes("#78=IFCWALL('w',#10,'Wall',$,$,$,$,$,$);"), 'following wall must survive');
+  assert.ok(out.includes("#79=IFCRELNESTS('n',#10,$,$,#1,(#78));"), 'nest must prune the stripped task and keep the wall');
+
+  const trailing = SAMPLE_STEP.replace(
+    'ENDSEC;\nEND-ISO-10303-21;',
+    "#77=IFCTASK('Pour slab's; semi',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\nENDSEC;\nEND-ISO-10303-21;",
+  );
+  const trailingOut = injectScheduleIntoStep(trailing, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.equal(trailingOut, SAMPLE_STEP);
+});

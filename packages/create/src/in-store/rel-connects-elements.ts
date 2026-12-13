@@ -24,6 +24,7 @@
  * Pure: writes through the editor only.
  */
 
+import { stepString } from '@ifc-lite/data';
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import { effectiveReferencers } from '@ifc-lite/export';
 import type { StoreEditor } from '@ifc-lite/mutations';
@@ -75,8 +76,9 @@ export function addRelConnectsElementsToStore(
   const attributes = schemaAttributes(registry, 'IfcRelConnectsElements', {
     GlobalId: generateIfcGuid(anchor.guidRandom),
     OwnerHistory: ownerHistoryRef(ownerHistoryId),
-    Name: params.Name,
-    Description: params.Description,
+    // IfcLabel / IfcText: '#42' or '$' stay text, not a reference or unset.
+    Name: params.Name === undefined ? undefined : stepString(params.Name),
+    Description: params.Description === undefined ? undefined : stepString(params.Description),
     RelatingElement: `#${relating}`,
     RelatedElement: `#${related}`,
   }, OP);

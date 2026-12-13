@@ -63,7 +63,7 @@ async function setup(schema: Schema = 'IFC4', ownerHistoryId: number | null = nu
   const connect = (relating: number, related: number, Description?: string) =>
     addRelConnectsElementsToStore(editor, store, anchor, { RelatingElement: relating, RelatedElement: related, Description });
   const exported = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true }).content);
-  return { editor, connect, exported };
+  return { editor, store, connect, exported };
 }
 
 describe('addRelConnectsElementsToStore', () => {
@@ -126,6 +126,13 @@ describe('addRelConnectsElementsToStore', () => {
   });
 
   // #13357 review threads PRRT_kwDOQ3UF-87DbRtp / PRRT_kwDOQ3UF-87Dbpy7.
+  // #13357 review thread PRRT_kwDOQ3UF-87Dcp8S.
+  it('writes reference-like and unset-like text as literal labels', async () => {
+    const { editor, store, exported } = await setup();
+    addRelConnectsElementsToStore(editor, store, { ownerHistoryId: null }, { RelatingElement: 100, RelatedElement: 102, Name: '#42', Description: '$' });
+    expect(exported()).toMatch(/IFCRELCONNECTSELEMENTS\('[^']+',\$,'#42','\$',\$,#100,#102\)/);
+  });
+
   it('refuses an owner history that is deleted or not an IfcOwnerHistory', async () => {
     const deleted = await setup('IFC2X3', 2);
     deleted.editor.removeEntity(2);

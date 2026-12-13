@@ -207,6 +207,7 @@ export function writePropertyOverlay(
     oldValue,
     newValue: value,
     valueType,
+    ...(unit !== undefined && { unit }),
     ...(dataType !== undefined ? { dataType } : {}),
     ...(oldDataType !== undefined ? { oldDataType } : {}),
   };

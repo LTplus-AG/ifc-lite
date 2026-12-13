@@ -239,3 +239,15 @@ it('exports a new member written under a renamed-away set name (#13362)', async 
   expect(step).toContain("IFCPROPERTYSINGLEVALUE('After',$,IFCLABEL('kept')");
   expect(step).toContain("'C','Original description'");
 });
+
+it('replays explicit metre units after a millimetre member move (#13362)', async () => {
+  const { view, write, fresh, writeView } = await setup(`#9=IFCUNITASSIGNMENT((#2));
+#10=IFCPROJECT('0fffffffffffffffffffff',$,'Project',$,$,$,$,$,#9);`, fixture.replace('.MILLI.', '$'));
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  view.setProperty(1, 'B', 'Size', 40, PropertyValueType.Real, 'METRE');
+  const replay = fresh();
+  replay.importMutations(view.exportMutations());
+  for (const step of [write(), writeView(replay)]) {
+    expect(step).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCLENGTHMEASURE\(40\.?0*\),#2\)/);
+  }
+});

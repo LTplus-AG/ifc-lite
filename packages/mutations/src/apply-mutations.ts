@@ -144,14 +144,14 @@ export function applyMutationsBatch(
       case 'CREATE_PROPERTY':
       case 'UPDATE_PROPERTY':
         if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
-          if (mutation.dataType !== undefined) {
+          if (mutation.dataType !== undefined || mutation.unit !== undefined) {
             target.setProperty(
               mutation.entityId,
               mutation.psetName,
               mutation.propName,
               mutation.newValue,
               mutation.valueType,
-              undefined,
+              mutation.unit,
               false,
               mutation.dataType,
             );

@@ -10,6 +10,7 @@ import { strictRef } from './current-type-relationships.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { readPropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
+import { isKeywordLeadByte, skipGap } from './step-lexing.js';
 
 const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
   revision: number;
@@ -51,14 +52,35 @@ function legacyMissingPropertyRelIds(store: IfcDataStore): readonly number[] {
   return ids;
 }
 
+function findAttributeListStart(rec: Uint8Array): number {
+  const len = rec.byteLength;
+  let pos = skipGap(rec, 0, len);
+  if (pos < 0 || pos >= len || rec[pos] !== 0x23) return -1;
+  pos++;
+  const digitStart = pos;
+  while (pos < len && rec[pos] >= 0x30 && rec[pos] <= 0x39) pos++;
+  if (pos === digitStart) return -1;
+  pos = skipGap(rec, pos, len);
+  if (pos < 0 || pos >= len || rec[pos] !== 0x3d) return -1;
+  pos = skipGap(rec, pos + 1, len);
+  if (pos < 0 || pos >= len || !isKeywordLeadByte(rec[pos])) return -1;
+  pos++;
+  while (pos < len) {
+    const b = rec[pos];
+    if ((b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || (b >= 0x30 && b <= 0x39) || b === 0x5f) pos++;
+    else break;
+  }
+  pos = skipGap(rec, pos, len);
+  return pos >= 0 && pos < len && rec[pos] === 0x28 ? pos : -1;
+}
+
 function sourcePropertyDefinitionValue(store: IfcDataStore, relId: number) {
   const ref = getEntityRefFromStore(store, relId);
   if (!ref || !store.source?.length) return null;
   const rec = store.source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength);
-  let pos = 0;
-  while (pos < rec.byteLength && rec[pos] !== 0x28) pos++;
-  if (pos >= rec.byteLength) return null;
-  pos = skipCommas(rec, pos + 1, rec.byteLength, 5);
+  const open = findAttributeListStart(rec);
+  if (open < 0) return null;
+  const pos = skipCommas(rec, open + 1, rec.byteLength, 5);
   return readPropertyDefinitionValue(rec, pos, rec.byteLength);
 }
 

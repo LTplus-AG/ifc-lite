@@ -1932,6 +1932,60 @@ ${quantities('#22,#23')}`);
         }
     });
 
+    // #13363 code review round 8 finding 1: skip STEP whitespace and comments before '(' in sourcePropertyDefinitionValue.
+    it('#13363 code review round 8 finding 1 skips STEP comments before the attribute list in sourcePropertyDefinitionValue', async () => {
+        const typeBaseBody = `#30=IFCWALLTYPE('t',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);`;
+
+        const unclosedParenInComment = await parse(`${typeBaseBody}
+#75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#30),#32);`);
+        expect(hasDanglingDefinedTarget(unclosedParenInComment, 30)).toBe(false);
+        expect(extractMaterialVolumes(unclosedParenInComment, 10)).toMatchObject({ complete: true });
+        const unclosedView = new MutablePropertyView(null, 'm');
+        expect(hasDanglingDefinedTarget(unclosedParenInComment, 30, unclosedView)).toBe(false);
+        expect(readCurrentTypeQuantities(unclosedParenInComment, 10, unclosedView)).toMatchObject({
+            status: 'available',
+            reason: null,
+        });
+        expect(extractMaterialVolumes(unclosedParenInComment, 10, unclosedView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
+
+        const commaInCommentWithDangling = await parse(`${typeBaseBody}
+#75=IFCRELDEFINESBYPROPERTIES /* see (A,B,C) */ ('g',$,$,$,(#30),#999);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(hasDanglingDefinedTarget(commaInCommentWithDangling, 30, view)).toBe(true);
+            expect(extractMaterialVolumes(commaInCommentWithDangling, 10, view)).toMatchObject({
+                complete: false,
+            });
+        }
+
+        const balancedComment = await parse(`${typeBaseBody}
+#75=IFCRELDEFINESBYPROPERTIES /* see (A) */ ('g',$,$,$,(#30),(#32,1500));`);
+        expect(hasDanglingDefinedTarget(balancedComment, 30)).toBe(false);
+        expect(extractMaterialVolumes(balancedComment, 10)).toMatchObject({ complete: true });
+        const balancedView = new MutablePropertyView(null, 'm');
+        expect(hasDanglingDefinedTarget(balancedComment, 30, balancedView)).toBe(false);
+        expect(extractMaterialVolumes(balancedComment, 10, balancedView)).toMatchObject({
+            elementVolume: 8,
+            volumeSource: 'NetVolume',
+            complete: true,
+        });
+
+        const occurrenceComment = await parse(`#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#75=IFCRELDEFINESBYPROPERTIES /* see (A */ ('g',$,$,$,(#10),#32);`);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(hasDanglingDefinedTarget(occurrenceComment, 10, view)).toBe(false);
+        }
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

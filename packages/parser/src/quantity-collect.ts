@@ -307,7 +307,11 @@ export function readQuantitySet(
     context?: QuantityReadContext,
 ): CollectedQuantitySet | null {
     const qsetEntity = extractor.extractEntity(qsetRef);
-    if (!qsetEntity) return null;
+    if (!qsetEntity) {
+        if (context?.onIncompleteSet) context.onIncompleteSet({ setId: qsetRef.expressId, name: '' });
+        else context?.onMissingMember?.(qsetRef.expressId);
+        return null;
+    }
     return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex, context);
 }
 

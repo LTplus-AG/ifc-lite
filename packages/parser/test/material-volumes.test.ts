@@ -1879,6 +1879,59 @@ ${quantities('#22,#23')}`);
         }
     });
 
+    // #13363 review 6321237019: an indexed IfcElementQuantity that fails to decode notifies the read context and keeps readable siblings.
+    it('#13363 review 6321237019 reports indexed quantity sets that fail to decode while keeping readable siblings', async () => {
+        const corruptSet = (store: IfcDataStore, setId: number): IfcDataStore => {
+            const ref = store.entityIndex.byId.get(setId);
+            if (!ref) throw new Error(`Missing EntityRef for #${setId}`);
+            const byId = new Map(store.entityIndex.byId);
+            byId.set(setId, { ...ref, byteOffset: store.source.length + 10, byteLength: 5 });
+            return {
+                ...store,
+                getEntity: id => id === setId ? null : store.getEntity(id),
+                entityIndex: { ...store.entityIndex, byId },
+            };
+        };
+
+        const ownedStore = corruptSet(await parse(`${model.replace('NetVolume', 'GrossVolume').replace('(#32)', '(#70,#32)')}
+#70=IFCELEMENTQUANTITY('bad',$,'Broken',$,$,(#33));`), 70);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(ownedStore, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'GrossVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+
+        const relatedStore = corruptSet(await parse(`${model.replace('NetVolume', 'GrossVolume').replace('(#32)', '$')}
+#70=IFCELEMENTQUANTITY('bad',$,'Broken',$,$,(#33));
+#75=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),(#70,#32));`), 70);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(relatedStore, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'GrossVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+
+        const complexSiblingStore = corruptSet(await parse(`${model.replace('(#33,#60,#61)', '(#60,#61)').replace('(#32)', '(#70,#32)')}
+#70=IFCELEMENTQUANTITY('bad',$,'Broken',$,$,(#33));
+#76=IFCELEMENTQUANTITY('qo',$,'Qto_Occ',$,$,(#77));
+#77=IFCQUANTITYVOLUME('GrossVolume',$,#4,8.,$);
+#78=IFCRELDEFINESBYPROPERTIES('ro',$,$,$,(#10),#76);`), 70);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(complexSiblingStore, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'GrossVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+
+        const separateRelatedStore = corruptSet(await parse(`${model.replace('NetVolume', 'GrossVolume').replace('(#32)', '$')}
+#70=IFCELEMENTQUANTITY('bad',$,'Broken',$,$,(#33));
+#75=IFCRELDEFINESBYPROPERTIES('rt1',$,$,$,(#31),#70);
+#76=IFCRELDEFINESBYPROPERTIES('rt2',$,$,$,(#31),#32);`), 70);
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            const result = extractMaterialVolumes(separateRelatedStore, 10, view);
+            expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'GrossVolume', complete: false });
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

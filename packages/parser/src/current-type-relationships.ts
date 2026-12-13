@@ -38,9 +38,11 @@
 import { directCurrentTypeRelationships } from './direct-type-relationships.js';
 import { binarySearchU32, iterateEffectiveEntities, RelationshipType, type RelationshipEdges } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getReference } from './attribute-helpers.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionsInModel } from './property-definition-members.js';
+import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 
 /**
@@ -99,6 +101,27 @@ export function refIds(value: unknown, max = MAX_RELATION_REFERENCES, required =
 /** One relationship as this reader needs it: null when it holds nothing usable. */
 export type RelationRead = { byType: boolean; members: number[]; targets: number[] } | null;
 
+function appendUnreadableDefinitions(
+    store: IfcDataStore,
+    target: unknown,
+    view: MetadataReadView,
+    targets: number[],
+): number[] {
+    if (!Array.isArray(target)) return targets;
+    const seen = new Set(targets);
+    const merged = [...targets];
+    for (const id of propertyDefinitionRefsOfValue(target, strictRef)) {
+        if (seen.has(id) || view.isDeleted(id)) continue;
+        const ref = getEntityRefFromStore(store, id);
+        if (!ref || !getInheritanceChain(normalizeIfcTypeName(ref.type)).includes('IfcPropertySetDefinition')) continue;
+        if (!effectiveMetadataRecord(store, id, view)) {
+            seen.add(id);
+            merged.push(id);
+        }
+    }
+    return merged;
+}
+
 export function readRelation(store: IfcDataStore, expressId: number, view: MetadataReadView, sourceRecord?: Parameters<typeof effectiveMetadataRecord>[3]): RelationRead {
     const record = effectiveMetadataRecord(store, expressId, view, sourceRecord);
     if (!record) throw new CurrentQuantityRefusal('Native type relationship is unreadable');
@@ -108,7 +131,7 @@ export function readRelation(store: IfcDataStore, expressId: number, view: Metad
     // RelatingPropertyDefinition may be a set of definitions (#7681); a type is always one.
     const targets = byType
         ? (typeof target === 'number' && Number.isSafeInteger(target) && target > 0 ? [target] : [])
-        : propertyDefinitionsInModel(store, target, view);
+        : appendUnreadableDefinitions(store, target, view, propertyDefinitionsInModel(store, target, view));
     // A non-empty set none of whose members is a property definition holds
     // no definition for this reader to use; it is not an unreadable record.
     if (targets.length === 0 && !byType && Array.isArray(target) && target.length > 0) return null;

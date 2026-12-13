@@ -205,9 +205,9 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
     // and a boolean only under a boolean or missing datatype: `True` is text for a string.
     // An allowed value is read under its own rule's datatype, which an anchor would share with another field.
     visit(doc, (key, node, path) => {
-      if (key === 'key' || !path.some(isAllowedValues)) return;
-      const mark = isAlias(node) ? `alias *${node.source}` : isNode(node) && node.anchor ? `anchor &${node.anchor}` : undefined;
-      if (!mark || !isNode(node)) return;
+      if (key === 'key' || !isNode(node) || !path.some(isAllowedValues)) return;
+      const mark = isAlias(node) ? `alias *${node.source}` : node.anchor ? `anchor &${node.anchor}` : undefined;
+      if (!mark) return;
       shared = { ref: `line ${lines.linePos(node.range?.[0] ?? 0).line}`, message: `${mark} in allowed_values; write the values out` };
       return visit.BREAK;
     });

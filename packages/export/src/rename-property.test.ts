@@ -500,3 +500,38 @@ it.each(['Final', 'Width'])('does not duplicate a single-member native rename to
   expect.soft(sets.find(s => s.name === 'A')).toBeUndefined();
   expect.soft(sets.find(s => s.name === 'B')?.properties).toMatchObject([{ name: 'Size', value: 35 }]);
 });
+
+it('does not delete A:B.C or flatten its list when deleteProperty targets A.B:C (#13362 review round 8 finding 3)', async () => {
+  const extra = `#9=IFCPROPERTYSINGLEVALUE('C',$,IFCLABEL('second'),$);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'A:B',$,(#9));
+#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);
+#12=IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('one'),IFCLABEL('two')),$);
+#13=IFCPROPERTYSET('0fffffffffffffffffffff',$,'X',$,(#12));
+#14=IFCRELDEFINESBYPROPERTIES('1aaaaaaaaaaaaaaaaaaaaa',$,$,$,(#1),#13);`;
+  const source = fixture.replace("'Width'", "'B:C'");
+
+  const masked = await setup(extra, source);
+  masked.view.deletePropertySet(1, 'A');
+  masked.view.deletePropertySet(1, 'A:B');
+  masked.view.renameProperty([1], path('X', 'List'), path('A:B', 'C'));
+  const maskedProvenance = masked.view.getPropertyMutation(1, 'A:B', 'C')?.renamedFrom;
+  expect(maskedProvenance).toMatchObject({ psetName: 'X', sourceId: 12, property: { name: 'List' } });
+  expect(masked.view.deleteProperty(1, 'A', 'B:C')).toBeNull();
+  expect.soft(masked.view.getPropertyMutation(1, 'A:B', 'C')?.renamedFrom).toEqual(maskedProvenance);
+  const maskedOut = masked.write();
+  expect.soft(maskedOut).toContain("IFCPROPERTYLISTVALUE('C','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
+  expect.soft(maskedOut).toContain("'A:B'");
+
+  const removalExtra = `#9=IFCPROPERTYLISTVALUE('C','Title',(IFCLABEL('one'),IFCLABEL('two')),$);
+#10=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'A:B',$,(#9));
+#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);`;
+  const removal = await setup(removalExtra, source);
+  removal.view.renameProperty([1], path('A:B', 'C'), path('Dest', 'List'));
+  expect.soft(() => removal.view.deleteProperty(1, 'A', 'B:C')).toThrow(/share a storage key/);
+  expect.soft(removal.view.getPropertyValue(1, 'A', 'B:C')).toBe(35);
+  expect.soft(removal.view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
+  const removalOut = removal.write();
+  expect.soft(removalOut).toContain("IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
+  expect.soft(removalOut).toContain("IFCPROPERTYSINGLEVALUE('B:C','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(removalOut).not.toContain("'A:B'");
+});

@@ -545,6 +545,27 @@ describe('colliding property paths', () => {
     expect(multi.getPropertyValue(1, 'A', 'Keep')).toBe('keep');
     expect(snapshot(multi)).toEqual(multiBefore);
   });
+
+  it('does not delete A:B.C when deleteProperty targets A.B:C (#13362 review round 8 finding 3)', () => {
+    const view1 = colliding();
+    view1.deletePropertySet(1, 'A');
+    view1.deletePropertySet(1, 'A:B');
+    view1.renameProperty([1], member('X', 'y'), member('A:B', 'C'));
+    const before1 = snapshot(view1);
+    const provenance1 = view1.getPropertyMutation(1, 'A:B', 'C')?.renamedFrom;
+    expect(provenance1).toMatchObject({ psetName: 'X', property: { name: 'y', value: 'third' } });
+    expect(view1.deleteProperty(1, 'A', 'B:C')).toBeNull();
+    expect(view1.getPropertyMutation(1, 'A:B', 'C')?.renamedFrom).toEqual(provenance1);
+    expect(snapshot(view1)).toEqual(before1);
+
+    const view3 = colliding();
+    view3.renameProperty([1], member('A:B', 'C'), member('Dest', 'Y'));
+    const before3 = snapshot(view3);
+    expect(() => view3.deleteProperty(1, 'A', 'B:C')).toThrow(/share a storage key/);
+    expect(view3.getPropertyValue(1, 'A', 'B:C')).toBe('first');
+    expect(view3.getPropertyValue(1, 'A:B', 'C')).toBeNull();
+    expect(snapshot(view3)).toEqual(before3);
+  });
 });
 
 it('preserves set identity when reusing a vacated native name (#13362 I)', () => {

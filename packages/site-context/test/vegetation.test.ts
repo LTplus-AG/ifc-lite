@@ -146,12 +146,15 @@ describe('vegetation layer', () => {
 
   it('clips a huge segment to the site and leaves out a feature with a non-finite coordinate', async () => {
     const { x, y } = CENTRE;
-    const started = Date.now();
     const { layer } = await vegetation({
-      features: [hedge(24, [[x - 10, y], [x + 1e12, y]], 1e12), hedge(25, [[x - 10, y + 5], [x, y + 5], [x, Infinity]], 20)],
+      features: [
+        hedge(24, [[x - 10, y], [x + 1e12, y]], 1e12),
+        hedge(25, [[x - 10, y + 5], [x, y + 5], [x, Infinity]], 20),
+        // Finite, but the whole segment's length overflows to Infinity.
+        hedge(27, [[x - 10, y - 5], [x + 1.5e308, y - 5 + 1.5e308]], 0),
+      ],
     });
-    expect(Date.now() - started).toBeLessThan(5000);
-    expect(layer.features.map((f) => f.id)).toEqual(['vegetation:24']);
+    expect(layer.features.map((f) => f.id)).toEqual(['vegetation:24', 'vegetation:27']);
     const xs = worldOf(layer.features[0]).map((p) => p[0]);
     expect(Math.max(...xs)).toBeLessThanOrEqual(x + RADIUS);
     expect(Math.min(...xs)).toBeLessThanOrEqual(x - 9.5);

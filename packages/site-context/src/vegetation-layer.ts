@@ -12,7 +12,9 @@
  * half-automatically from the 1:25 000 map (data status 1998–2006), which
  * the layer states.
  *
- * Lines are whole features, not clipped to the site: a ribbon segment (at
+ * Lines are clipped to the site box (padded by half the ribbon width) before
+ * they are densified, so the work is bounded by the site; the `length`
+ * attribute still describes the whole recorded line. A ribbon segment (at
  * most `DENSIFY_STEP` long) or bend join that would reach past the site box
  * is left out without an issue, so a hedge within half the ribbon width of
  * the edge is not shown. Segments inside the box over missing terrain are
@@ -107,7 +109,10 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
       flush();
       run.push(at(t[0]));
     }
-    const n = Math.max(1, Math.ceil((Math.hypot(qx - px, qy - py) * (t[1] - t[0])) / DENSIFY_STEP - 1e-9));
+    // Measured on the clipped part: the whole segment's length can overflow for absurd coordinates.
+    const [sx, sy] = at(t[0]);
+    const [ex, ey] = at(t[1]);
+    const n = Math.max(1, Math.ceil(Math.hypot(ex - sx, ey - sy) / DENSIFY_STEP - 1e-9));
     for (let k = 1; k <= n; k++) run.push(at(t[0] + ((t[1] - t[0]) * k) / n));
     if (t[1] < 1) flush();
   }
@@ -231,7 +236,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
   let unsupported = 0;
   for (const f of result.features) {
     const paths = lines(f);
-    // A line with no segment of non-zero length is as unusable as a point.
+    // A line with no segment of non-zero length is as unusable as a point; so is a feature with a non-finite coordinate.
     if (paths.length === 0) {
       unsupported++;
       continue;
@@ -266,7 +271,7 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     complete = false;
   }
   if (unsupported > 0) {
-    issues.push({ code: 'vegetation-unsupported-geometry', severity: 'warning', message: `${unsupported} features were not lines of non-zero length and are left out`, count: unsupported });
+    issues.push({ code: 'vegetation-unsupported-geometry', severity: 'warning', message: `${unsupported} features were not lines of non-zero length with finite coordinates and are left out whole`, count: unsupported });
     complete = false;
   }
   issues.push({ code: 'vegetation-data-status', severity: 'info', message: `VECTOR25 hedges and trees were extracted from the 1:25 000 national map; data status ${DATA_STATUS}` });

@@ -13,7 +13,7 @@ import { materialKey, type Assignment, type MaterialQuantity } from './calculate
 import type { LcaDataset, LcaMaterial } from './dataset.js';
 import { cleanMaterialName } from './clean.js';
 import { groupHintsFor } from './hints.js';
-import { ABBREVIATIONS, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, statedImplies, synonymTokensFor, tokens, within } from './normalize.js';
+import { ABBREVIATIONS, lackedTerms, MIN_CONTAINED, nameAffirms, nameImplies, nameNegations, statesBeside, synonymTokensFor, tokens, within } from './normalize.js';
 import { kindOf, numbers, sameValue, valueGroups, type NameNumber } from './numbers.js';
 
 export interface MatchQuery {
@@ -112,15 +112,14 @@ const names = (t: string, w: string): boolean => t === w || within(t, w) || glue
 /**
  * Whether an entry has no term the name excludes with all its words, alone,
  * in a compound or implied: `Beton ohne Bewehrung` and `Beton ohne Stahl`
- * exclude `Stahlbeton`. A name that states the implied word itself excludes
- * nothing by implication: `Stahlbeton ohne Bewehrungsmatten` keeps reinforced entries.
+ * exclude `Stahlbeton`. A part that states the implied word excludes nothing
+ * by it: `Stahlbeton ohne Bewehrungsmatten` keeps reinforced entries.
  */
 function admitting(name: string, excluded: readonly string[]): (e: Indexed) => boolean {
   const terms = termWords(excluded);
-  const stated = statedImplies(name);
+  const stated = statesBeside(name);
   return (e) => {
-    const implied = [...e.implies].filter((t) => !stated.has(t));
-    const holds = (w: string) => implied.some((t) => names(t, w)) || e.nameTokens.some((t) => names(t, w));
+    const holds = (w: string) => e.nameTokens.some((t) => names(t, w)) || [...e.implies].some((t) => names(t, w) && !stated(w, t));
     return !terms.some((words) => words.every(holds));
   };
 }

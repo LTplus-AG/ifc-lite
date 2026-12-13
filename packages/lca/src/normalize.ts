@@ -260,13 +260,18 @@ export function nameImplies(name: string): string[] {
 }
 
 /**
- * The words a name implies in a part that also excludes something, negated
- * or not: rebar for `Stahlbeton ohne Bewehrungsmatten`, none for
- * `Stahlbetonwand:Beton ohne Bewehrung`. Parts are read as the reader joins
- * them, so a dangling `Stahlbeton ohne:Bewehrungsmatten` is one.
+ * Whether one part of a name both excludes `word` and implies `implied`,
+ * negated or not: `Stahlbeton ohne Bewehrungsmatten` excludes and states
+ * rebar, `Stahlbetonwand ohne Putz:Beton ohne Bewehrung` states it in one
+ * part and excludes it in another. Parts are read as the reader joins them,
+ * so a dangling `Stahlbeton ohne:Bewehrungsmatten` is one.
  */
-export function statedImplies(name: string): ReadonlySet<string> {
-  return new Set(readParts(name).texts.filter((t) => read(t).excluded.length > 0).flatMap(impliedBy));
+export function statesBeside(name: string): (word: string, implied: string) => boolean {
+  const parts = readParts(name).texts.map((t) => {
+    const r = read(t);
+    return { excludes: new Set([...r.excluded, ...r.synonyms].flatMap((x) => x.split(' '))), implies: new Set(impliedBy(t)) };
+  });
+  return (word, implied) => parts.some((p) => p.excludes.has(word) && p.implies.has(implied));
 }
 
 function readParts(name: string): PartsReading {

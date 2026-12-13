@@ -19,7 +19,7 @@ export function fold(text: string): string {
 const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
 /** A run of element ids (6+ digits) and RGB triples. */
 const IDS = /(?:(?:\b\d{6,}\b|\b\d{1,3}-\d{1,3}-\d{1,3}\b)\s*)+/;
-const isSpace = (ch: string) => ch === ' ' || ch === '\t';
+const isSpace = (ch: string) => /\s/.test(ch);
 
 /**
  * Without element ids (6+ digits) and RGB triples, and the bracket pairs

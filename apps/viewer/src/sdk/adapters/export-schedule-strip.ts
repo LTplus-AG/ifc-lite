@@ -67,7 +67,7 @@ export function stripScheduleEntities(stepContent: string): string {
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
   const collectStatement = (stmt: StepEntityStatement): void => {
-    if (!stmt.typeUpper || stmt.attrEnd < 0) return;
+    if (!stmt.typeUpper) return;
     const always = ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper);
     if (always) scheduleIds.add(stmt.idKey);
     // Only these types can be dropped or rewritten in pass 2.
@@ -193,7 +193,7 @@ function collectCompleteDeclarations(rem: string, offset: number): StepEntitySta
       start: stmt.start + offset,
       end: stmt.end + offset,
       attrStart: stmt.attrStart + offset,
-      attrEnd: stmt.attrEnd >= 0 ? stmt.attrEnd + offset : -1,
+      attrEnd: stmt.attrEnd + offset,
     });
   }
   return trailing.length > 0 && skipStepTrivia(rem, cursor) === rem.length ? trailing : undefined;

@@ -1001,6 +1001,46 @@ END-ISO-10303-21;`;
     expect(reopened.getEntity(52)).toBeNull();
     expect(reopened.getEntity(54)?.attributes[0]).toBe('.0.');
   });
+
+  it('#13360 code review round 11 finding 1 refuses recolouring when the target definition or layer source record does not scan', async () => {
+    for (const renameDef of [true, false]) {
+      const { editor, store, view } = await fixture('IFC4', [
+        "#53=IFCMATERIAL('Other',$,$);",
+        '#54=IFCMATERIALDEFINITIONREPRESENTATION(.0.,$,(#55),#53);',
+        "#55=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#25));",
+      ].join('\n'));
+      if (renameDef) editor.setAttribute(54, 'Name', 'Renamed');
+      const state = () => [
+        view.getMutationRevision(),
+        view.peekNextExpressId(),
+        view.getMutationCount(),
+        view.getNewEntityCount(),
+      ];
+      const before = state();
+      expect(() => setMaterialColorInStore(editor, store, 53, '#0f0')).toThrow(/#54.*does not scan/);
+      expect(state()).toEqual(before);
+    }
+
+    for (const renameLayer of [true, false]) {
+      const { editor, store, view } = await fixture('IFC4', [
+        "#40=IFCMATERIAL('Mat',$,$);",
+        '#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);',
+        "#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));",
+        '#43=IFCSTYLEDITEM($,(#27),$);',
+        '#45=IFCPRESENTATIONLAYERASSIGNMENT(.0.,$,(#42),$);',
+      ].join('\n'));
+      if (renameLayer) editor.setAttribute(45, 'Name', 'Renamed');
+      const state = () => [
+        view.getMutationRevision(),
+        view.peekNextExpressId(),
+        view.getMutationCount(),
+        view.getNewEntityCount(),
+      ];
+      const before = state();
+      expect(() => setMaterialColorInStore(editor, store, 40, '#0f0')).toThrow(/#45.*does not scan/);
+      expect(state()).toEqual(before);
+    }
+  });
 });
 
 it('#13360 Y2 rejects non-string material text before creating a row', async () => {

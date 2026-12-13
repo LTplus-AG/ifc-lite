@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { effectiveReferencers, serializeStepValue } from '@ifc-lite/export/step-records';
+import { effectiveReferencers, effectiveSourceRecord, serializeStepValue } from '@ifc-lite/export/step-records';
 import { stepString } from '@ifc-lite/data';
-import { iterateEffectiveEntityIds, type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
+import { iterateEffectiveEntityIds, MutablePropertyView, type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { emitSurfaceStyle, type SurfaceAppearance, type SurfaceStyleColor } from './_emit-helpers.js';
 import { asRef, refList, type StyleEntity } from './style-entity-reader.js';
@@ -45,6 +45,33 @@ export function materialText(value: unknown): IfcAttributeValue {
   return serializeStepValue(value).startsWith("'") ? value : stepString(value);
 }
 
+function assertWritableSourceRecord(
+  store: IfcDataStore,
+  editor: StoreEditor,
+  expressId: number,
+  schema: string | undefined,
+): void {
+  const view = editor.getMutationView();
+  if (view.hasNewEntity(expressId)) return;
+  // @raw-entity-enumeration-ok point lookup of one target source record before writing positional edits
+  const sourceRef = store.entityIndex.byId.get(expressId) ?? store.deferredEntityIndex?.get(expressId);
+  if (!sourceRef || store.source.byteLength === 0) return;
+  const sourceText = store.source.decodeUtf8(sourceRef.byteOffset, sourceRef.byteOffset + sourceRef.byteLength);
+  const hasPendingEdit = view.getEntityTypeMutation(expressId) !== null
+    || view.getAttributeMutationsForEntity(expressId).length > 0
+    || (view.getPositionalMutationsForEntity(expressId)?.size ?? 0) > 0;
+  let checkView = view;
+  if (!hasPendingEdit) {
+    checkView = new MutablePropertyView(null, '');
+    checkView.setPositionalAttribute(expressId, 2, null, true);
+  }
+  if (effectiveSourceRecord(checkView, expressId, sourceText, sourceRef.type, schema).unreadable) {
+    throw new Error(
+      `setMaterialColorInStore: cannot update source record #${expressId} (${sourceRef.type}) because its STEP argument list does not scan`,
+    );
+  }
+}
+
 /** A material has one definition. Keep unrelated representations and styles. */
 export function emitMaterialAppearance(
   editor: StoreEditor,
@@ -58,6 +85,7 @@ export function emitMaterialAppearance(
   let previous: SurfaceAppearance | undefined;
   const representations: string[] = [];
   const existing = replace?.existing;
+  if (existing && replace) assertWritableSourceRecord(replace.store, editor, existing.id, schema);
   const copies = new Map<number, number[]>();
   const copied = (source: number, copy: number) => {
     const ids = copies.get(source);
@@ -203,7 +231,8 @@ function reconcileLayerMembership(
       }
     }
   }
-  const removedSourceLayerIds: number[] = [];
+  const updates: Array<{ expressId: number; assigned: string[] }> = [];
+  const removals: number[] = [];
   for (const { expressId, assigned } of layers) {
     const next: number[] = [];
     const seen = new Set<number>();
@@ -224,11 +253,21 @@ function reconcileLayerMembership(
     }
     if (!changed) continue;
     if (next.length) {
-      editor.setPositionalAttribute(expressId, 2, next.map(ref));
+      updates.push({ expressId, assigned: next.map(ref) });
     } else {
-      if (!view.hasNewEntity(expressId)) removedSourceLayerIds.push(expressId);
-      editor.removeEntity(expressId);
+      removals.push(expressId);
     }
+  }
+  for (const { expressId } of updates) {
+    assertWritableSourceRecord(store, editor, expressId, store.schemaVersion);
+  }
+  for (const { expressId, assigned } of updates) {
+    editor.setPositionalAttribute(expressId, 2, assigned);
+  }
+  const removedSourceLayerIds: number[] = [];
+  for (const expressId of removals) {
+    if (!view.hasNewEntity(expressId)) removedSourceLayerIds.push(expressId);
+    editor.removeEntity(expressId);
   }
   return removedSourceLayerIds;
 }

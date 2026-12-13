@@ -118,7 +118,7 @@ export function toDeclaredUnit(
   return forward !== undefined ? forward * mass : (backward ?? 0) / mass;
 }
 
-const nonNegative = (n: number): boolean => Number.isFinite(n) && n >= 0;
+export const nonNegative = (n: number): boolean => Number.isFinite(n) && n >= 0;
 
 /** A swapped-in material keeps the share's geometry but not the old material's mass. */
 function quantitiesFor(share: MaterialQuantity, assignment: Assignment): MaterialQuantity['quantities'] {
@@ -160,6 +160,7 @@ function resolve(
   const factor = assignment.quantityFactor ?? 1;
   if (!nonNegative(converted) || !nonNegative(factor)) return 'invalid-quantity';
   const value = converted * factor;
+  // Still checked: two large finite inputs can overflow to Infinity.
   return nonNegative(value) ? { value, material } : 'invalid-quantity';
 }
 

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { materialKey, type Assignment } from './calculate.js';
+import { materialKey, nonNegative, type Assignment } from './calculate.js';
 
 /**
  * A what-if: swap the factor a material uses, optionally scaling its quantity
@@ -28,7 +28,7 @@ export function applyOverrides(
 ): Map<string, Assignment> {
   const out = new Map(base);
   for (const o of overrides) {
-    if (o.quantityFactor !== undefined && !(Number.isFinite(o.quantityFactor) && o.quantityFactor >= 0)) {
+    if (o.quantityFactor !== undefined && !nonNegative(o.quantityFactor)) {
       throw new RangeError(`quantityFactor for '${o.materialName}' must be a finite number >= 0`);
     }
     const key = materialKey(o.materialName);

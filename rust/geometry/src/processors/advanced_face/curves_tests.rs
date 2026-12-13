@@ -489,9 +489,10 @@ fn straight_bspline_edge_keeps_its_grid() {
 
 #[test]
 fn shifted_knots_keep_the_same_quadratic_and_reject_bad_members_13373() {
-    // A producer may insert a field before the knot data. Keep accepting
-    // real-valued degree tokens as in the original float reader.
-    let source = curve_content(2).replace("(2,(#1", "(2.,(#1");
+    // A producer may insert a field before the knot data. The original
+    // float reader truncates a fractional degree to 2. An integer-only
+    // reader would default to 3 and reject this three-point curve.
+    let source = curve_content(2).replace("(2,(#1", "(2.5,(#1");
     for prefix in ["", "$,"] {
         let content = source.replace("(3,3)", &format!("{prefix}(3,3)"));
         let mut decoder = EntityDecoder::new(&content);

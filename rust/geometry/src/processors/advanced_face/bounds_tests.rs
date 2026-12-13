@@ -123,3 +123,13 @@ fn broken_loop_members_refuse_the_face_without_skipping_an_edge_13373() {
         assert_eq!(take_face_refused(), [IfcType::IfcFace], "{malformed}");
     }
 }
+
+// #13373. An unrelated record can still resolve to a readable loop. Keep
+// the existing unclassified-bound behavior even with debug assertions on.
+#[test]
+fn unexpected_bound_type_with_a_resolvable_loop_honors_orientation_13373() {
+    let expected = sector_bounds(&SECTOR.replace("IFCFACEOUTERBOUND", "IFCFACEBOUND")).unwrap();
+    let actual = sector_bounds(&SECTOR.replace("IFCFACEOUTERBOUND", "IFCLINE")).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(actual[0].1[0], Point3::new(3., 4., 5.));
+}

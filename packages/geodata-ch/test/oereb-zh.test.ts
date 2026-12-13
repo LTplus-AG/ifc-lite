@@ -25,9 +25,9 @@ const wfs = (zones: unknown, noise: unknown = NOISE) => (url: URL) => {
   return t === 'ms:nutzungsplanung' ? json(zones) : t === 'ms:laermempfindlichkeitsstufen' ? json(noise) : undefined;
 };
 
-/** A square around (cx, cy) with half side `d`. */
 /** A recorded answer with more features, its numberMatched kept consistent. */
 const plus = (c: Collection, extra: unknown[]) => ({ ...c, features: [...c.features, ...extra], numberMatched: c.features.length + extra.length });
+/** A square around (cx, cy) with half side `d`. */
 const square = (cx: number, cy: number, d: number) => ({
   type: 'Polygon',
   coordinates: [[[cx - d, cy - d], [cx + d, cy - d], [cx + d, cy + d], [cx - d, cy + d], [cx - d, cy - d]]],

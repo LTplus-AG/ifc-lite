@@ -17,6 +17,7 @@ import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore, SchemaRegistry } from '@ifc-lite/parser';
 import { ownerHistoryRef } from './_emit-helpers.js';
 import type { SpatialAnchorSchema } from './anchor.js';
+import { requireEntityType } from './cost-reference-validation.js';
 import { assertConnectableElements, type RelConnectsAnchor } from './rel-connects-path.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { conformsTo, schemaAttributes, schemaRegistry } from './schema-attributes.js';
@@ -51,10 +52,7 @@ export function addRelConnectsElementsToStore(
   }
   const registry = schemaRegistry(storeSchema, OP);
   const ownerHistoryId = anchor.ownerHistoryId;
-  // getEntityType is undefined for a deleted or missing id.
-  if (ownerHistoryId != null && editor.getEntityType(ownerHistoryId)?.toUpperCase() !== 'IFCOWNERHISTORY') {
-    throw new Error(`${OP}: #${ownerHistoryId} is not a live IfcOwnerHistory`);
-  }
+  if (ownerHistoryId != null) requireEntityType(editor, ownerHistoryId, 'IfcOwnerHistory', 'OwnerHistory', OP);
   const { RelatingElement: relating, RelatedElement: related } = params;
   assertConnectableElements(editor, registry, relating, related, OP);
   const existing = findElementConnection(editor, store, registry, relating, related);
@@ -83,7 +81,7 @@ function findElementConnection(
   const view = editor.getMutationView();
   const reader = new AnchorEntityReader(store, view);
   for (const relId of effectiveReferencers(store, view)(a)) {
-    // Type first: an element's containment or property rels can be large, so decode only connections.
+    // Untouched source rels are decoded only when they are connections.
     const type = editor.getEntityType(relId);
     if (!type || !conformsTo(registry, type, 'IfcRelConnectsElements')) continue;
     const rel = reader.entity(relId);

@@ -60,8 +60,8 @@ async function setup(schema: Schema = 'IFC4', ownerHistoryId: number | null = nu
   const view = new MutablePropertyView(null, 'm1');
   const editor = new StoreEditor(store, view);
   const anchor = { ownerHistoryId, schema: anchorSchema ?? undefined };
-  const connect = (relating: number, related: number, Description?: string) =>
-    addRelConnectsElementsToStore(editor, store, anchor, { RelatingElement: relating, RelatedElement: related, Description });
+  const connect = (relating: number, related: number, text: { Name?: string; Description?: string } = {}) =>
+    addRelConnectsElementsToStore(editor, store, anchor, { RelatingElement: relating, RelatedElement: related, ...text });
   const exported = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true }).content);
   return { editor, store, connect, exported };
 }
@@ -69,7 +69,7 @@ async function setup(schema: Schema = 'IFC4', ownerHistoryId: number | null = nu
 describe('addRelConnectsElementsToStore', () => {
   it('writes a connection that the next export carries', async () => {
     const { connect, exported } = await setup();
-    const relId = connect(100, 102, 'welded');
+    const relId = connect(100, 102, { Description: 'welded' });
     expect(exported()).toMatch(new RegExp(`^#${relId}=IFCRELCONNECTSELEMENTS\\('[^']{22}',\\$,\\$,'welded',\\$,#100,#102\\);$`, 'm'));
   });
 
@@ -125,19 +125,18 @@ describe('addRelConnectsElementsToStore', () => {
     expect(() => mismatched.connect(100, 102)).toThrow(/anchor schema IFC4 does not match the IFC2X3 store/);
   });
 
-  // #13357 review threads PRRT_kwDOQ3UF-87DbRtp / PRRT_kwDOQ3UF-87Dbpy7.
-  // #13357 review thread PRRT_kwDOQ3UF-87Dcp8S.
+  // #13357 review threads PRRT_kwDOQ3UF-87DbRtp, PRRT_kwDOQ3UF-87Dbpy7, PRRT_kwDOQ3UF-87Dcp8S.
   it('writes reference-like and unset-like text as literal labels', async () => {
-    const { editor, store, exported } = await setup();
-    addRelConnectsElementsToStore(editor, store, { ownerHistoryId: null }, { RelatingElement: 100, RelatedElement: 102, Name: '#42', Description: '$' });
+    const { connect, exported } = await setup();
+    connect(100, 102, { Name: '#42', Description: '$' });
     expect(exported()).toMatch(/IFCRELCONNECTSELEMENTS\('[^']+',\$,'#42','\$',\$,#100,#102\)/);
   });
 
   it('refuses an owner history that is deleted or not an IfcOwnerHistory', async () => {
     const deleted = await setup('IFC2X3', 2);
     deleted.editor.removeEntity(2);
-    expect(() => deleted.connect(100, 102)).toThrow(/#2 is not a live IfcOwnerHistory/);
+    expect(() => deleted.connect(100, 102)).toThrow(/OwnerHistory #2 does not exist/);
     const project = await setup('IFC2X3', 1);
-    expect(() => project.connect(100, 102)).toThrow(/#1 is not a live IfcOwnerHistory/);
+    expect(() => project.connect(100, 102)).toThrow(/OwnerHistory #1 must be an IfcOwnerHistory, got IFCPROJECT/i);
   });
 });

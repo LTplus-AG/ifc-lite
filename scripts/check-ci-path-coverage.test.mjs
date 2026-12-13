@@ -1363,3 +1363,62 @@ test('#13321 mixed PR limit names the exclusion groups and remedy', () => {
     .replace("frontend == 'true'", "frontend == 'true' && " + guards.join(' && '));
   checkWorkflow(workflow, 1, /area0.*area8.*Consolidate negative filters/);
 });
+
+test('#13321 mixed PR backup workflow triggers on the excluded path, never alone', () => {
+  const mkPrimary = (docGlobs = ["'docs/**'"]) => WORKFLOW(
+    [DEFAULT_FILTERS, '            docs:', ...docGlobs.map(g => `              - ${g}`)].join('\n'),
+    '      - run: node scripts/gate.mjs',
+  ).replace('outputs: {', `outputs: {docs: '\${{ steps.filter.outputs.docs }}', `)
+    .replace("frontend == 'true'", "frontend == 'true' && needs.changes.outputs.docs != 'true'") +
+    `\n  audit:\n    needs: changes\n    if: needs.changes.outputs.frontend == 'true'\n    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/check-ci-path-coverage.mjs\n`;
+  const backup = `on:
+  pull_request:
+    paths:
+      - 'docs/**'
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: node scripts/gate.mjs
+`;
+  withTree({ workflow: mkPrimary() }, root => {
+    writeFileSync(join(root, '.github/workflows/backup.yml'), backup);
+    assert.equal(run(root).status, 0);
+    writeFileSync(join(root, '.github/workflows/test.yml'), mkPrimary(["'docs/**'", "'*.md'"]));
+    assert.equal(run(root).status, 1);
+    writeFileSync(join(root, '.github/workflows/test.yml'), WORKFLOW(DEFAULT_FILTERS, '      - run: node scripts/check-ci-path-coverage.mjs'));
+    const solo = run(root);
+    assert.equal(solo.status, 1);
+    assert.match(solo.out, /src\/covered/);
+  });
+});
+
+test('#13321 required-coverage diagnostics distinguish blocked prerequisites from path misses', () => {
+  withTree({ steps: DEFAULT_STEPS + '\n      - run: node scripts/check-swallowed-push.mjs' }, root => {
+    writeFileSync(join(root, 'scripts/check-swallowed-push.mjs'), '// gate\n');
+    writeFileSync(join(root, '.github/workflows/release.yml'), 'on: push\n');
+    writeFileSync(join(root, '.github/workflows/docker.yml'), 'on: push\n');
+    const withBuild = (guard, filters = DEFAULT_FILTERS) => WORKFLOW(
+      filters + "\n            rust:\n              - 'rust/**'",
+      DEFAULT_STEPS + '\n      - run: node scripts/check-swallowed-push.mjs',
+    ).replace('needs: changes', 'needs: [changes, build]')
+      .replace('  gated:', `  build:\n    needs: changes\n    if: ${guard}\n    runs-on: ubuntu-latest\n  gated:`);
+
+    writeFileSync(join(root, '.github/workflows/test.yml'), withBuild('false'));
+    const disabled = run(root);
+    assert.equal(disabled.status, 1);
+    assert.match(disabled.out, /blocked by build.*condition[\s\S]*Enable that prerequisite or route/);
+    assert.doesNotMatch(disabled.out, /no glob in that job/);
+
+    writeFileSync(join(root, '.github/workflows/test.yml'), withBuild("needs.changes.outputs.rust == 'true'"));
+    const narrow = run(root);
+    assert.equal(narrow.status, 1);
+    assert.match(narrow.out, /blocked by prerequisite build.*filter \(rust\)[\s\S]*Widen that filter, enable the prerequisite/);
+    assert.doesNotMatch(narrow.out, /no glob in that job/);
+
+    writeFileSync(join(root, '.github/workflows/test.yml'), withBuild('true', DEFAULT_FILTERS.replace("\n              - '.github/workflows/**'", '')));
+    const missed = run(root);
+    assert.equal(missed.status, 1);
+    assert.match(missed.out, /no glob in that job’s filters matches this file/);
+  });
+});

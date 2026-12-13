@@ -926,3 +926,32 @@ test('#13321 a constant true canary runs even when the unused filter is narrow',
     assert.equal(run(root).status, 1);
   });
 });
+
+test('#13321 every combines prerequisite OR alternatives without flattening multi-pattern filters', () => {
+  withTree(root => {
+    writePkg(root, 'cli');
+    const base = WORKFLOW(['packages/**']);
+    const filters = [
+      '            sdk_canary:', "              - 'packages/**'",
+      '            direct:', "              - 'packages/cli/*'",
+      '            nested:', "              - 'packages/cli/*/**'",
+      '            both:', "              - 'packages/cli/*'", "              - 'packages/cli/*/**'",
+      '            direct_inter:', "              - 'packages/cli/**'", "              - 'packages/cli/*'",
+    ].join('\n');
+    const outputs = [
+      LIVE, `direct: '\${{ steps.filter.outputs.direct }}'`,
+      `nested: '\${{ steps.filter.outputs.nested }}'`, `both: '\${{ steps.filter.outputs.both }}'`,
+      `direct_inter: '\${{ steps.filter.outputs.direct_inter }}'`,
+    ].join(', ');
+    const mk = (guard) => base
+      .replace('          filters:', '          predicate-quantifier: every\n          filters:')
+      .replace(/            other:[\s\S]*?              - 'packages\/\*\*'\n/, filters + '\n')
+      .replace(LIVE + `, other: '\${{ steps.filter.outputs.other }}'`, outputs)
+      .replace('  sdk-canary:', `  build:\n    needs: changes\n    if: ${guard}\n    runs-on: ubuntu-latest\n  sdk-canary:`)
+      .replace('needs: [changes]', 'needs: [changes, build]');
+
+    check(root, mk("(needs.changes.outputs.direct == 'true' || needs.changes.outputs.nested == 'true')"), 0);
+    check(root, mk("(needs.changes.outputs.direct_inter == 'true' || needs.changes.outputs.nested == 'true')"), 0);
+    assert.match(check(root, mk("needs.changes.outputs.both == 'true'"), 1).out, /prerequisite build can skip/);
+  });
+});

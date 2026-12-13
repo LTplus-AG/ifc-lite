@@ -89,40 +89,60 @@ function ignoreReaches(glob, rel) {
 // A suffix of whole wildcard segments covers either one file depth or every
 // depth from a minimum onward. Prove the finite gap before the recursive tail
 // is covered too, without probing synthetic filenames (#13321).
-function coversSubtree(rel, globs, compile = globToRegExp) {
+function globDepths(rel, glob, compile = globToRegExp) {
   const workflow = compile === workflowPathRegExp;
   // A lane ? consumes one character. With a star it covers any nonempty name.
   const wholeName = (segment) => segment === '*' || (!workflow && (segment === '?*' || segment === '*?'));
   const parts = rel.split('/');
+  // Only GitHub lets a globstar attached to a name absorb the following slash.
+  // Matching the directory boundary proves that every suffix can be appended.
+  if (workflow && glob.endsWith('**') && !glob.endsWith('/**') && compile(glob).test(`${rel}/`)) {
+    return { depths: new Set(), recursiveFrom: 1 };
+  }
+  const segments = glob.split('/');
+  const recursive = segments.at(-1) === '**';
+  // A trailing /** needs a descendant file. In **/* the final * is the file.
+  let required = recursive ? 1 : 0;
+  let unbounded = false;
+  while (wholeName(segments.at(-1)) || segments.at(-1) === '**') {
+    if (segments.pop() === '**') unbounded = true;
+    else required++;
+  }
   const depths = new Set();
   let recursiveFrom = Infinity;
-  for (const glob of globs) {
-    const segments = glob.split('/');
-    // Only GitHub lets a globstar attached to a name absorb the following slash.
-    // Matching the directory boundary proves that every suffix can be appended.
-    if (workflow && glob.endsWith('**') && !glob.endsWith('/**') && compile(glob).test(`${rel}/`)) return true;
-    const recursive = segments.at(-1) === '**';
-    // A trailing /** needs a descendant file. In **/* the final * is the file.
-    let required = recursive ? 1 : 0;
-    let unbounded = false;
-    while (wholeName(segments.at(-1)) || segments.at(-1) === '**') {
-      if (segments.pop() === '**') unbounded = true;
-      else required++;
-    }
-    if (!required) continue;
-    const prefix = segments.length ? compile(segments.join('/')) : null;
-    for (let i = 0; i <= parts.length; i++) {
-      if (prefix ? !prefix.test(parts.slice(0, i).join('/')) : i !== 0) continue;
-      const depth = required - (parts.length - i);
-      if (unbounded) recursiveFrom = Math.min(recursiveFrom, Math.max(1, depth));
-      else if (depth > 0) depths.add(depth);
-    }
+  if (!required) return { depths, recursiveFrom };
+  const prefix = segments.length ? compile(segments.join('/')) : null;
+  for (let i = 0; i <= parts.length; i++) {
+    if (prefix ? !prefix.test(parts.slice(0, i).join('/')) : i !== 0) continue;
+    const depth = required - (parts.length - i);
+    if (unbounded) recursiveFrom = Math.min(recursiveFrom, Math.max(1, depth));
+    else if (depth > 0) depths.add(depth);
   }
+  return { depths, recursiveFrom };
+}
+
+function intersectDepths(rel, globs, compile = globToRegExp) {
+  if (globs.length === 0) return { depths: new Set(), recursiveFrom: Infinity };
+  const sets = globs.map((glob) => globDepths(rel, glob, compile));
+  const recursiveFrom = Math.max(...sets.map((s) => s.recursiveFrom));
+  const covers = (s, d) => d >= s.recursiveFrom || s.depths.has(d);
+  const candidates = Number.isFinite(recursiveFrom)
+    ? Array.from({ length: Math.max(0, recursiveFrom - 1) }, (_, idx) => idx + 1)
+    : [...sets.find((s) => !Number.isFinite(s.recursiveFrom)).depths];
+  return { depths: new Set(candidates.filter((d) => sets.every((s) => covers(s, d)))), recursiveFrom };
+}
+
+function unionCoversAll(sets) {
+  const recursiveFrom = Math.min(...sets.map((s) => s.recursiveFrom));
   if (!Number.isFinite(recursiveFrom)) return false;
   for (let depth = 1; depth < recursiveFrom; depth++) {
-    if (!depths.has(depth)) return false;
+    if (!sets.some((s) => depth >= s.recursiveFrom || s.depths.has(depth))) return false;
   }
   return true;
+}
+
+function coversSubtree(rel, globs, compile = globToRegExp) {
+  return unionCoversAll(globs.map((glob) => globDepths(rel, glob, compile)));
 }
 
 function workflowPatternRemedy(pattern, error) {
@@ -199,7 +219,7 @@ function checkPrerequisites(jobs, filters, members, every) {
       });
       for (const { rel, name } of members) {
         const covered = every
-          ? alternatives.some(paths => paths.length > 0 && paths.every(path => coversSubtree(rel, [path])))
+          ? unionCoversAll(alternatives.map((paths) => intersectDepths(rel, paths)))
           : coversSubtree(rel, alternatives.flat());
         if (!covered) {
           fail(`${JOB} prerequisite ${id} can skip changes to ${name} (${rel}/**). ` +

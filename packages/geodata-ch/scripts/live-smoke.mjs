@@ -8,7 +8,8 @@
  *   pnpm --filter @ifc-lite/geodata-ch build
  *   pnpm --filter @ifc-lite/geodata-ch smoke:live
  *
- * About 60 requests at the client's default 5 requests/second per host.
+ * About 60 requests at the client's default 5 requests/second per host, plus
+ * the WMS and WMTS capabilities documents, fetched directly (not counted).
  * Exits non-zero on the first failed expectation.
  */
 
@@ -117,17 +118,44 @@ await step('building register points in a polygon', async () => {
   return `${r.features.length} GWR entries in ${r.requests} queries`;
 });
 
-await step('map layer descriptors are in the live capabilities', async () => {
+/** The capabilities block of one layer: the WMTS `<Layer>` around its identifier, or the WMS layer from its `<Name>`. */
+function capabilitiesBlock(xml, service, id) {
+  if (service.type === 'WMTS') {
+    const i = xml.indexOf(`<ows:Identifier>${id}</ows:Identifier>`);
+    return i < 0 ? null : xml.slice(xml.lastIndexOf('<Layer>', i), xml.indexOf('</Layer>', i));
+  }
+  const i = xml.indexOf(`<Name>${id}</Name>`);
+  return i < 0 ? null : xml.slice(i, xml.indexOf('</Layer>', i));
+}
+
+await step('map layer descriptors match the live capabilities', async () => {
   const layers = geo.mapLayers();
   const urls = [...new Set(layers.flatMap((l) => l.services.map((s) => s.capabilitiesUrl)))];
-  const docs = new Map(await Promise.all(urls.map(async (u) => [u, await (await fetch(u)).text()])));
-  const missing = layers.flatMap((l) =>
-    l.services
-      .filter((s) => !docs.get(s.capabilitiesUrl).includes(s.type === 'WMTS' ? `<ows:Identifier>${l.id}</ows:Identifier>` : `<Name>${l.id}</Name>`))
-      .map((s) => `${s.type} ${l.id}`),
+  const docs = new Map(
+    await Promise.all(
+      urls.map(async (u) => {
+        const res = await fetch(u, { signal: AbortSignal.timeout(30_000) });
+        expect(res.ok, `GET ${u} answered HTTP ${res.status}`);
+        return [u, await res.text()];
+      }),
+    ),
   );
-  expect(missing.length === 0, `not in capabilities: ${missing.join(', ')}`);
-  return `${layers.length} layers found`;
+  const problems = [];
+  for (const l of layers) {
+    for (const s of l.services) {
+      const block = capabilitiesBlock(docs.get(s.capabilitiesUrl), s, l.id);
+      if (!block) problems.push(`${s.type} ${l.id}: not in capabilities`);
+      else if (s.type === 'WMTS') {
+        if (!block.includes(`<TileMatrixSet>${s.tileMatrixSet}</TileMatrixSet>`)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
+        if (!block.includes(`<Format>${s.format}</Format>`)) problems.push(`${l.id}: no WMTS format ${s.format}`);
+      } else {
+        const missing = s.crs.filter((c) => !block.includes(`<CRS>${c}</CRS>`));
+        if (missing.length > 0) problems.push(`${l.id}: WMS lacks ${missing.join(', ')}`);
+      }
+    }
+  }
+  expect(problems.length === 0, problems.join('; '));
+  return `${layers.length} layers match (2 capabilities documents fetched outside the client)`;
 });
 
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed, ${geo.requestCount} network requests`);

@@ -130,7 +130,7 @@ terrain) implements the same interfaces. Only Switzerland is implemented here.
   preflight (Node, Deno, Bun), never from a browser or web worker. No
   identifying header is ever sent.
 
-## Services used (checked live 2026-11-15)
+## Services used (checked live 2026-11-15; later additions carry their own date)
 
 | Purpose | Endpoint |
 |---|---|
@@ -165,7 +165,7 @@ verification state and date.
 
 ## Licence and attribution
 
-Read on 2026-11-15. `attributionFor(id)` / `DATASETS` expose the same data at
+Read on 2026-11-15 unless a row gives another date. `attributionFor(id)` / `DATASETS` expose the same data at
 runtime, and each result carries its entries in `attribution`.
 
 | Dataset | Show | Terms | Source |

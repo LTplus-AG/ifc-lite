@@ -15,8 +15,8 @@
  *
  * The hail and flood-statistics layers were checked the same way on
  * 2026-12-13: each is in both capabilities documents (WMTS set 2056_26,
- * image/png), and a WMS GetMap and a WMTS tile in EPSG:2056 answered 200
- * image/png. `ch.bafu.gefahren-basiskarte`, which older hazard viewers list,
+ * image/png; WMS in all four `WMS_CRS`), and a WMS GetMap and a WMTS tile in
+ * EPSG:2056 answered 200 image/png. `ch.bafu.gefahren-basiskarte`, which older hazard viewers list,
  * is in neither document on that date and is not described here.
  */
 

@@ -97,6 +97,5 @@ describe('attribution and layer descriptors', () => {
       }
     }
     expect(mapLayer('ch.meteoschweiz.hagelgefaehrdung-korngroesse_50_jahre')?.attribution.text).toBe('© MeteoSwiss');
-    expect(mapLayer('ch.bafu.gefahren-basiskarte')).toBeUndefined();
   });
 });

@@ -4,14 +4,30 @@
 
 // Reads a workflow's `on.pull_request` branch and path triggers.
 
+function findFlowEnd(tail) {
+  let quote = '';
+  for (let i = 1; i < tail.length; i += 1) {
+    const c = tail[i];
+    if (quote === "'") {
+      if (c === "'" && tail[i + 1] === "'") i += 1;
+      else if (c === "'") quote = '';
+    } else if (quote === '"') {
+      if (c === '\\') i += 1;
+      else if (c === '"') quote = '';
+    } else if (c === "'" || c === '"') quote = c;
+    else if (c === ']') return i;
+  }
+  return -1;
+}
+
 function parseFlowList(tail, field, raw) {
-  const m = tail.match(/^\[(.*)\]\s*(?:#.*)?$/);
-  if (!m) {
+  const close = tail.startsWith('[') ? findFlowEnd(tail) : -1;
+  if (close === -1 || !/^\s*(?:#.*)?$/.test(tail.slice(close + 1))) {
     throw new Error(
       `parseWorkflowPrPaths: on.pull_request.${field} has unsupported inline value (${JSON.stringify(raw.trim())}).`,
     );
   }
-  const inner = m[1].trim();
+  const inner = tail.slice(1, close).trim();
   if (inner === '') return [];
   const items = [];
   for (let i = 0; i < inner.length; ) {
@@ -21,11 +37,11 @@ function parseFlowList(tail, field, raw) {
     if (q === "'" || q === '"') {
       i += 1;
       let val = '';
-      while (i < inner.length && inner[i] !== q) {
-        if (q === "'" && inner[i] === "'" && inner[i + 1] === "'") { val += "'"; i += 2; continue; }
-        if (q === '"' && inner[i] === '\\' && i + 1 < inner.length) { val += inner[i + 1]; i += 2; continue; }
+      for (; i < inner.length; i += 1) {
+        if (q === "'" && inner[i] === "'" && inner[i + 1] === "'") { val += "'"; i += 1; continue; }
+        if (q === '"' && inner[i] === '\\' && i + 1 < inner.length) { val += inner[i + 1]; i += 1; continue; }
+        if (inner[i] === q) break;
         val += inner[i];
-        i += 1;
       }
       if (inner[i] !== q) throw new Error(`parseWorkflowPrPaths: unterminated string in on.pull_request.${field}: ${JSON.stringify(raw.trim())}`);
       i += 1;
@@ -109,6 +125,7 @@ export function parseWorkflowPrPaths(text) {
   const lines = text.split('\n');
   const onAt = lines.findIndex((l) => /^on:\s*$/.test(l));
   if (onAt === -1) return { triggersOnPr: false, paths: null, pathsIgnore: null };
+  let seenPr = false;
   let inPr = false;
   let list = null;
   let paths = null;
@@ -119,7 +136,16 @@ export function parseWorkflowPrPaths(text) {
     const raw = lines[i];
     if (/^\S/.test(raw)) break;
     if (/^\s*#/.test(raw)) continue;
-    if (/^ {2}pull_request:\s*(?:#.*)?$/.test(raw)) {
+    const prKey = raw.match(/^ {2}pull_request:(.*)$/);
+    if (prKey) {
+      const tail = prKey[1].trim();
+      if (tail !== '' && !tail.startsWith('#')) {
+        throw new Error(
+          `parseWorkflowPrPaths: on.pull_request is written inline (${JSON.stringify(raw.trim())}). ` +
+            'Use a block mapping so branch and path triggers cannot be bypassed.',
+        );
+      }
+      seenPr = true;
       inPr = true;
       continue;
     }
@@ -154,7 +180,7 @@ export function parseWorkflowPrPaths(text) {
       else paths = list;
       continue;
     }
-    if (/^ {4}\S/.test(raw)) {
+    if (/^ {4}(?!-(?:\s|$))\S/.test(raw)) {
       list = null;
       continue;
     }
@@ -184,18 +210,10 @@ export function parseWorkflowPrPaths(text) {
       list.push(entry[1]);
     }
   }
-  const triggersOnPr = inPrSeen(lines, onAt)
+  const triggersOnPr = seenPr
     && (!branches || branchListMatchesMain(branches))
     && (!branchesIgnore || !branchListMatchesMain(branchesIgnore));
   return { triggersOnPr, paths, pathsIgnore };
-}
-
-function inPrSeen(lines, onAt) {
-  for (let i = onAt + 1; i < lines.length; i += 1) {
-    if (/^\S/.test(lines[i])) break;
-    if (/^ {2}pull_request:/.test(lines[i])) return true;
-  }
-  return false;
 }
 
 // Actions uses doubled single quotes for an apostrophe inside a literal.

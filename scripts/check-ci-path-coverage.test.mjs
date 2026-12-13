@@ -589,6 +589,14 @@ test('parseWorkflowPrPaths distinguishes no-paths from a paths list', () => {
     "on:\n  pull_request:\n    branches:\n      - '**/main'\n",
   ]) assert.equal(parseWorkflowPrPaths(included).triggersOnPr, true, included);
   assert.throws(() => parseWorkflowPrPaths("on:\n  pull_request:\n    branches:\n      - '!'\n"), /empty branch pattern/);
+  assert.throws(() => parseWorkflowPrPaths("on:\n  pull_request: { branches: [release] }\n"), /written inline/);
+  assert.equal(parseWorkflowPrPaths("on:\n  pull_request:\n    branches-ignore:\n    - main\n").triggersOnPr, false);
+  assert.deepEqual(
+    parseWorkflowPrPaths("on:\n  pull_request:\n    paths-ignore:\n    - 'packages/**'\n"),
+    { triggersOnPr: true, paths: null, pathsIgnore: ['packages/**'] },
+  );
+  assert.equal(parseWorkflowPrPaths("on:\n  pull_request:\n    branches: ['main'] # see [other]\n").triggersOnPr, true);
+  assert.equal(parseWorkflowPrPaths("on:\n  pull_request:\n    branches: ['a''b']\n").triggersOnPr, false);
 });
 
 test('deriveInputs keeps only literals that resolve, and never escapes the repo', () => {

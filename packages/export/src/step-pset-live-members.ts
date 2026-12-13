@@ -285,14 +285,12 @@ export function liveSetMembers(
         return extractedById.get(id);
       };
       const retainedProperties: Property[] = [];
-      const retainedRemovedNames = new Set<string>();
       members.forEach((member, i) => {
         if (member.removed) {
           const viewName = member.sourceName && extractedName(member.id) !== member.name
             ? member.sourceName
             : member.name;
-          if (mutationsByName.get(viewName)?.operation === 'SET' && !retainedRemovedNames.has(viewName)) {
-            retainedRemovedNames.add(viewName);
+          if (mutationsByName.get(viewName)?.operation === 'SET') {
             properties[i].name = viewName;
             retainedProperties.push(properties[i]);
           }

@@ -2562,3 +2562,51 @@ test('stripScheduleEntities refuses any resynced non-always-schedule record whos
   assert.ok(!resyncedNoRefOut.includes('#5=IFCTASK'), 'resynced no-ref control strips #5');
   assert.ok(resyncedNoRefOut.includes(resyncedNoScheduleRef), 'resynced #30 with no schedule ref in raw text survives');
 });
+
+test('stripScheduleEntities drops non-resynced relations whose paired stray apostrophes would hide a schedule id (#13370 code review round 13 finding 1)', () => {
+  const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+  const nonResyncedSeq = "#30=IFCRELSEQUENCE('g',#10,'Note', see',$,#5,#21,$,.USERDEFINED.,',x', y');";
+  const seqSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${nonResyncedSeq}\n#12=IFCWALL`);
+
+  for (const [label, schedule] of [
+    ['cleared schedule', null],
+    ['edited generated schedule', makeGeneratedSchedule()],
+    ['edited parsed schedule', makeParsedTask5Schedule()],
+  ] as const) {
+    const out = injectScheduleIntoStep(seqSrc, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(!out.includes('#5=IFCTASK'), `non-resynced sequence (${label}): strips #5`);
+    assert.ok(!out.includes('#30=IFCRELSEQUENCE'), `non-resynced sequence (${label}): drops #30 instead of keeping dangling ref`);
+  }
+  assert.equal(
+    injectScheduleIntoStep(seqSrc, null, STUB_STORE, { scheduleIsEdited: false }),
+    seqSrc,
+    'unedited export leaves non-resynced sequence #30 untouched',
+  );
+
+  // Arity-mismatch fallback in classifyPrunedRelation: 5 top-level attributes != 6.
+  const nonResyncedNests = "#31=IFCRELNESTS('g',#10,'Note', see',$,#40,(#5,#41),',x', y');";
+  const nestsSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${nonResyncedNests}\n#12=IFCWALL`);
+  for (const [label, schedule] of [
+    ['cleared schedule', null],
+    ['edited generated schedule', makeGeneratedSchedule()],
+    ['edited parsed schedule', makeParsedTask5Schedule()],
+  ] as const) {
+    const out = injectScheduleIntoStep(nestsSrc, schedule, STUB_STORE, { scheduleIsEdited: true });
+    assert.ok(!out.includes('#5=IFCTASK'), `arity-mismatch nests (${label}): strips #5`);
+    assert.ok(!out.includes('#31=IFCRELNESTS'), `arity-mismatch nests (${label}): drops #31 via raw fallback`);
+  }
+  assert.equal(
+    injectScheduleIntoStep(nestsSrc, null, STUB_STORE, { scheduleIsEdited: false }),
+    nestsSrc,
+    'unedited export leaves non-resynced nests #31 untouched',
+  );
+
+  // Positive controls: clean literals after delimiters + trivia still ignore quoted schedule ids.
+  const cleanCommentSeq = "#30=IFCRELSEQUENCE('g',#10,/* c */'Note #5',$,#20,#21,$,.USERDEFINED.,'x');";
+  const cleanNests = "#31=IFCRELNESTS('g',#10,'Note #5',$,#40,(#41));";
+  const controlSrc = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${cleanCommentSeq}\n${cleanNests}\n#12=IFCWALL`);
+  const controlOut = injectScheduleIntoStep(controlSrc, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!controlOut.includes('#5=IFCTASK'), 'positive control strips #5');
+  assert.ok(controlOut.includes(cleanCommentSeq), 'clean literal after comma + comment trivia keeps #30');
+  assert.ok(controlOut.includes(cleanNests), 'clean literal in IfcRelNests keeps #31');
+});

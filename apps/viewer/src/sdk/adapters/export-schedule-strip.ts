@@ -101,9 +101,9 @@ function throwResyncRefusal(stmt: StepEntityStatement, raw: string): never {
 const hasCommentMarker = (raw: string): boolean => raw.includes('/*') || raw.includes('*/');
 
 /**
- * Raw `#N` token scan used for resynced records (framed or unsplit) and as the
- * fallback when `referencesAnyId` meets an unclosed comment or unclean literal,
- * ignoring quote and comment state.
+ * Raw `#N` token scan used for resynced spans and as the fallback when
+ * `referencesAnyId` meets an unclosed comment, unclean literal, or stray
+ * apostrophe outside a literal position, ignoring quote and comment state.
  */
 function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
   for (const m of raw.matchAll(/#(\d+)/g)) {
@@ -348,35 +348,49 @@ function splitReferenceAggregate(value: string): Array<{ id: string; text: strin
 }
 
 /**
- * Quote- and comment-aware `#N` scan for non-resynced records (whose literals
- * and block comments are already balanced): skips cleanly closed string
- * literals and closed block comments and falls back to `rawReferencesAnyId`
- * from the first unclosed comment or unclosed/unclean literal onward. Does
- * not guard against stray apostrophes that pair cleanly with a later quote;
- * resynced records must use `rawReferencesAnyId` directly.
+ * True when any `#N` token in `rest` has N in `ids`. Clean string literals and
+ * closed block comments are skipped until the first unclosed comment,
+ * unclosed/unclean apostrophe, or stray apostrophe outside a literal position
+ * (not following `,` or `(` plus trivia); from that point onward the scan
+ * switches to raw mode so paired stray apostrophes cannot hide a real reference.
  */
 function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
-  const refRegex = /'|\/\*|#(\d+)/g;
   const lastCloser = rest.lastIndexOf('*/');
-  let m: RegExpExecArray | null;
-  while ((m = refRegex.exec(rest)) !== null) {
-    if (m[0] === '/*') {
-      if (lastCloser >= refRegex.lastIndex) refRegex.lastIndex = rest.indexOf('*/', refRegex.lastIndex) + 2;
-      else return rawReferencesAnyId(rest.slice(m.index), ids);
-      continue;
-    }
-    if (m[1] === undefined) {
-      // A string literal: its `#9` text is not a reference (#7589).
-      const end = stepStringLiteralEnd(rest, m.index);
-      const closed = end < 0 ? -1 : literalClosedCleanly(rest, end);
-      if (closed === 1 || (closed === 0 && skipStepTrivia(rest, end) === rest.length)) {
-        refRegex.lastIndex = end;
+  let i = 0;
+  let afterDelim = true;
+  while (i < rest.length) {
+    const c = rest.charCodeAt(i);
+    if (isStepSpaceCode(c)) {
+      i++;
+    } else if (c === 0x2f /* / */ && rest.charCodeAt(i + 1) === 0x2a /* * */) {
+      if (lastCloser >= i + 2) {
+        i = rest.indexOf('*/', i + 2) + 2;
       } else {
-        return rawReferencesAnyId(rest.slice(m.index), ids);
+        return rawReferencesAnyId(rest.slice(i), ids);
       }
-      continue;
+    } else if (c === 0x27 /* ' */) {
+      if (afterDelim) {
+        const end = stepStringLiteralEnd(rest, i);
+        const closed = end < 0 ? -1 : literalClosedCleanly(rest, end);
+        if (closed === 1 || (closed === 0 && skipStepTrivia(rest, end) === rest.length)) {
+          let wrap = end;
+          while (wrap < rest.length && (rest.charCodeAt(wrap) === 0x0a || rest.charCodeAt(wrap) === 0x0d)) wrap++;
+          afterDelim = wrap > end && rest.charCodeAt(wrap) === 0x27;
+          i = end;
+          continue;
+        }
+      }
+      return rawReferencesAnyId(rest.slice(i), ids);
+    } else if (c === 0x23 /* # */) {
+      let d = i + 1;
+      while (d < rest.length && rest.charCodeAt(d) >= 0x30 && rest.charCodeAt(d) <= 0x39) d++;
+      if (d > i + 1 && ids.has(normalizeExpressIdKey(rest.slice(i + 1, d)))) return true;
+      afterDelim = false;
+      i = d;
+    } else {
+      afterDelim = c === 0x2c /* , */ || c === 0x28 /* ( */;
+      i++;
     }
-    if (ids.has(normalizeExpressIdKey(m[1]))) return true;
   }
   return false;
 }

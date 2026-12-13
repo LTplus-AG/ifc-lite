@@ -95,15 +95,22 @@ describe('review thread pagination (#13169)', () => {
     expect(await read({ ...pr, reviewThreads: first }, [])).toMatchObject({ ready: false, requests: [] });
   });
 
-  it('stops the tick on secondary rate limits before requesting another PR (#13354)', async () => {
+  it.each([
+    { status: 403, headers: { 'retry-after': '60' }, body: { message: 'secondary rate limit' }, wait: 60000 },
+    { status: 200, body: { errors: [{ message: 'You have exceeded a secondary rate limit.' }] }, wait: 60000 },
+    { status: 200, headers: { 'retry-after': '83' }, body: {
+      data: { repository: null }, errors: [{ message: 'partial' }, { type: 'RATE_LIMITED' }],
+    }, wait: 83000 },
+    { status: 200, body: { errors: [{ extensions: { code: 'RATE_LIMITED' } }] }, wait: 60000 },
+  ])('stops before another PR on a rate limit (#13354, case %#)', async ({ status, headers, body, wait }) => {
     const { gh, client } = harness();
     const next = rawPr(13170, { reviewThreads: page(0, 100) });
     const pullRequests = { nodes: [pr, next], pageInfo: { hasNextPage: false } };
     gh.on('POST', '/graphql', { status: 200, body: { data: { repository: { pullRequests } } } },
-      { status: 403, headers: { 'retry-after': '60' }, body: { message: 'secondary rate limit' } });
+      { status, headers, body });
     scriptRepo(gh);
     await expect(readWorld({ client, repo: REPO, memory: emptyMemory(), now: Date.now(), cursor: { since: 0, seen: [] } }))
-      .rejects.toBeInstanceOf(RateLimitError);
+      .rejects.toMatchObject({ name: RateLimitError.name, retryAfterMs: wait });
     expect(gh.calls('POST', '/graphql')).toHaveLength(2);
   });
 

@@ -11,18 +11,28 @@ export interface RateLimitSignal {
   waitMs: number;
 }
 
-export function rateLimitSignal(res: Response, body: unknown, nowMs: number, attempt: number): RateLimitSignal | undefined {
-  if (res.status !== 403 && res.status !== 429) return undefined;
+// GraphQL can return HTTP 200 with partial data and a rate limit among other errors.
+function hasGraphQLRateLimit(body: unknown): boolean {
+  return isRecord(body) && Array.isArray(body.errors) && body.errors.some((error) =>
+    isRecord(error) && (error.type === 'RATE_LIMITED' ||
+      (isRecord(error.extensions) && error.extensions.code === 'RATE_LIMITED') ||
+      /rate limit exceeded|exceeded (?:a |the |your )?(?:secondary |api )?rate limit|secondary rate limit/i.test(messageOf(error) ?? '')),
+  );
+}
+
+export function rateLimitSignal(res: Response, body: unknown, nowMs: number, attempt: number, path?: string): RateLimitSignal | undefined {
+  const graphqlLimit = path === '/graphql' && res.status === 200 && hasGraphQLRateLimit(body);
+  if (!graphqlLimit && res.status !== 403 && res.status !== 429) return undefined;
   const retryAfter = Number(res.headers.get('retry-after'));
   if (res.headers.get('retry-after') !== null && Number.isFinite(retryAfter)) {
     return { kind: 'secondary', waitMs: Math.max(0, retryAfter) * 1000 };
   }
   if (res.headers.get('x-ratelimit-remaining') === '0') {
-    const reset = Number(res.headers.get('x-ratelimit-reset'));
+    const reset = Number(res.headers.get('x-ratelimit-reset') ?? NaN);
     const waitMs = Number.isFinite(reset) ? Math.max(0, reset * 1000 - nowMs) + 1000 : SECONDARY_DEFAULT_WAIT_MS;
     return { kind: 'primary', waitMs };
   }
-  if (/secondary rate limit|abuse/i.test(messageOf(body) ?? '')) {
+  if (graphqlLimit || /secondary rate limit|abuse/i.test(messageOf(body) ?? '')) {
     return { kind: 'secondary', waitMs: SECONDARY_DEFAULT_WAIT_MS * 2 ** attempt };
   }
   return undefined;

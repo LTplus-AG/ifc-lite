@@ -176,6 +176,32 @@ describe('elevationGrid', () => {
     expect(server.calls.some((u) => u.href === far)).toBe(false);
   });
 
+  it('excludes zero-weight adjacent tiles when a single node lands on an overview sample near a tile edge (#13371)', async () => {
+    // Only sampled node (2_600_906.25, 1_199_093.75) is the bottom-right 125 m overview sample of 2600-1199,
+    // while bbox maxX/minY include a partial trailing step that does not emit another node.
+    const box: BBox = { minX: 2_600_906.25, minY: 1_199_080, maxX: 2_600_920, maxY: 1_199_093.75 };
+    const ownUrl = 'https://cog.test/swissalti3d_2025_2600-1199_2.tif';
+
+    // Case A: adjacent tiles absent from STAC must not appear in missingTiles.
+    const serverA = terrainServer({ [ownUrl]: tile(2_600_000, 1_199_000, plane) }, [item(2025, 2600, 1199)]);
+    const gridA = await elevationGrid(testClient(serverA.fetch), box, { resolution: 125 });
+    expect(gridA.missingTiles).toEqual([]);
+    expect(gridA.noDataCount).toBe(0);
+    expect(gridA.values[0]).toBeCloseTo(plane(2_600_906.25, 1_199_093.75), 3);
+
+    // Case B: adjacent tiles listed before 2600-1199 in STAC with no COG served must neither hijack the probe nor fail.
+    const serverB = terrainServer(
+      { [ownUrl]: tile(2_600_000, 1_199_000, plane) },
+      [item(2025, 2601, 1199), item(2025, 2600, 1198), item(2025, 2600, 1199)],
+    );
+    const gridB = await elevationGrid(testClient(serverB.fetch), box, { resolution: 125 });
+    expect(gridB.missingTiles).toEqual([]);
+    expect(gridB.noDataCount).toBe(0);
+    expect(gridB.sources.map((s) => s.id)).toEqual(['swissalti3d_2025_2600-1199']);
+    expect(gridB.values[0]).toBeCloseTo(plane(2_600_906.25, 1_199_093.75), 3);
+    expect(serverB.calls.some((u) => u.href.includes('2601-1199') || u.href.includes('2600-1198'))).toBe(false);
+  });
+
   it('pins an acquisition year when asked', async () => {
     const server = terrainServer(
       {

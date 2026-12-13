@@ -180,9 +180,25 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
     return tiff;
   };
 
-  // One tile at the box (padded, so a single-node box finds one) tells the level and the source pixel size.
-  const near = { minX: bbox.minX - gsd, minY: bbox.minY - gsd, maxX: bbox.maxX + gsd, maxY: bbox.maxY + gsd };
-  const probeTile = selectTiles(items, near, options.year).tiles.find((t) => cogAsset(t.item, gsd));
+  // Restrict the mosaic to the sampled node span so an unused partial step or exact-sample edge
+  // cannot allocate a zero-weight neighbour column/row and open unneeded adjacent tiles.
+  const sampledBBox: BBox = {
+    minX: bbox.minX,
+    maxX: bbox.minX + (shape.width - 1) * resolution,
+    minY: bbox.maxY - (shape.height - 1) * resolution,
+    maxY: bbox.maxY,
+  };
+  // One tile at the box (preferring tiles directly under `bbox` before falling back to a `gsd`-padded
+  // box around `sampledBBox` so a single-node edge still finds one) tells the level and source pixel size.
+  const near = {
+    minX: sampledBBox.minX - gsd,
+    minY: sampledBBox.minY - gsd,
+    maxX: sampledBBox.maxX + gsd,
+    maxY: sampledBBox.maxY + gsd,
+  };
+  const probeTile =
+    selectTiles(items, bbox, options.year).tiles.find((t) => cogAsset(t.item, gsd)) ??
+    selectTiles(items, near, options.year).tiles.find((t) => cogAsset(t.item, gsd));
   const probe = probeTile ? await open(cogAsset(probeTile.item, gsd)!) : null;
   const g = probe ? await pickLevel(probe, resolution) : gsd;
   // swissALTI3D overviews are nearest neighbour from the upper-left source pixel, so every level's
@@ -190,15 +206,15 @@ export async function elevationGrid(http: HttpClient, bbox: BBox, options: Terra
   // The overviews this can read are the 1 m of the 0.5 m product and the 4 m of the 2 m product;
   // the live smoke checks both against full resolution.
   const fullPixel = probe ? (await probe.getImage(0)).getResolution()[0] : gsd;
-  const mosaic = createMosaic(bbox, g, fullPixel / 2);
+  const mosaic = createMosaic(sampledBBox, g, fullPixel / 2);
   if (mosaic.width * mosaic.height > maxSourcePixels) {
     throw new RangeError(
       `reading ${mosaic.width}×${mosaic.height} source pixels at ${g} m exceeds maxSourcePixels ${maxSourcePixels}`,
     );
   }
-  // The tiles are those under the mosaic, the pixels a node's bilinear support can touch (an edge
-  // row or column may carry zero weight). Its reach past the box, at most a level pixel plus half a
-  // source pixel (5 m in live data), stays inside the 50 m the STAC search pads by.
+  // The tiles are those under the mosaic, covering only pixels with non-zero bilinear weight for the
+  // sampled grid nodes. Its reach past `sampledBBox` — at most `2 * g - centre` (7 m at the 4 m
+  // overview) — stays inside the 50 m the STAC search pads by.
   const footprint = mosaicBBox(mosaic);
   const { tiles, missing } = selectTiles(items, footprint, options.year);
   const opened: Array<{ tile: Tile; url: string; tiff: GeoTIFF }> = [];

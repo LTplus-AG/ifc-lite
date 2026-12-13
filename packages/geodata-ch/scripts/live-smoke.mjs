@@ -80,7 +80,13 @@ await step('terrain across a tile seam at 0.5 m vs 1 m', async () => {
   const fine = await geo.elevationGrid(seam, { resolution: 0.5 });
   const coarse = await geo.elevationGrid(seam, { resolution: 1 });
   expect(fine.noDataCount === 0 && coarse.noDataCount === 0, 'NaN at the seam');
-  expect(fine.sources.length === 2, `expected 2 tiles, got ${fine.sources.length}`);
+  expect(
+    fine.sources.length === 2 &&
+      coarse.sources.length === 2 &&
+      fine.sources.every((s) => s.gsd === 0.5) &&
+      coarse.sources.every((s) => s.gsd === 1),
+    `expected 2 tiles at 0.5 m / 1 m, got ${JSON.stringify(fine.sources.map((s) => s.gsd))} / ${JSON.stringify(coarse.sources.map((s) => s.gsd))}`,
+  );
   let maxDiff = 0;
   for (let r = 0; r < coarse.height; r++)
     for (let c = 0; c < coarse.width; c++)
@@ -95,7 +101,13 @@ await step('terrain across a tile seam at 2 m vs 4 m (2 m product and its overvi
   const fine = await geo.elevationGrid(seam, { resolution: 2 });
   const coarse = await geo.elevationGrid(seam, { resolution: 4 });
   expect(fine.noDataCount === 0 && coarse.noDataCount === 0, 'NaN at the seam');
-  expect(fine.sources.length === 2 && coarse.sources[0].gsd === 4, `expected 2 tiles and the 4 m overview, got ${JSON.stringify(coarse.sources.map((s) => s.gsd))}`);
+  expect(
+    fine.sources.length === 2 &&
+      coarse.sources.length === 2 &&
+      fine.sources.every((s) => s.gsd === 2) &&
+      coarse.sources.every((s) => s.gsd === 4),
+    `expected 2 tiles at 2 m / 4 m, got ${JSON.stringify(fine.sources.map((s) => s.gsd))} / ${JSON.stringify(coarse.sources.map((s) => s.gsd))}`,
+  );
   let maxDiff = 0;
   for (let r = 0; r < coarse.height; r++)
     for (let c = 0; c < coarse.width; c++)

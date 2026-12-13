@@ -77,12 +77,24 @@ export function parcelCentre(geometry: PolygonGeometry | MultiPolygonGeometry): 
   return boxCentre(parcelRings(geometry));
 }
 
-/** An up-facing mesh from flat position and index lists. */
-export function flatMesh(pos: number[], idx: number[]): SiteContextMesh {
+/**
+ * An up-facing mesh from flat position and index lists, without the triangles that have no area seen
+ * from above once the positions are float32: far from the origin a sliver a fraction of a millimetre
+ * wide collapses, and a draped ribbon has no vertical triangle to keep. Null when nothing is left.
+ */
+export function flatMesh(pos: number[], idx: number[]): SiteContextMesh | null {
   const positions = Float32Array.from(pos);
+  const x = (i: number) => positions[3 * i];
+  const y = (i: number) => positions[3 * i + 1];
+  const kept: number[] = [];
+  for (let t = 0; t < idx.length; t += 3) {
+    const [a, b, c] = [idx[t], idx[t + 1], idx[t + 2]];
+    if ((x(b) - x(a)) * (y(c) - y(a)) - (x(c) - x(a)) * (y(b) - y(a)) !== 0) kept.push(a, b, c);
+  }
+  if (kept.length === 0) return null;
   const normals = new Float32Array(positions.length);
   for (let i = 2; i < normals.length; i += 3) normals[i] = 1;
-  return { positions, normals, indices: Uint32Array.from(idx) };
+  return { positions, normals, indices: Uint32Array.from(kept) };
 }
 
 export function buildParcelRibbon(
@@ -135,5 +147,5 @@ export function buildParcelRibbon(
       idx.push(a + 1, b + 1, b, a + 1, b, a);
     }
   }
-  return { mesh: idx.length === 0 ? null : flatMesh(pos, idx), points, undraped };
+  return { mesh: flatMesh(pos, idx), points, undraped };
 }

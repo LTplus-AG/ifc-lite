@@ -16,13 +16,13 @@ import { baseFootprint, hullCentre, hullTouchesBox, matchFootprint, SUBJECT_MIN_
 import { buildBuildingMesh } from './buildings-mesh.js';
 import { ecefToLv95, HEIGHT_CHECK_TOLERANCE, isRoofColour, lv95Transformer, numberOrNull, siteRegion, textOrNull } from './buildings-convert.js';
 import { readerIssues } from './buildings-issues.js';
+import { MAX_LAYER_TRIANGLES } from './frame.js';
 import { errorMessage, failedLayer } from './layer-issues.js';
 import type { BuildingsOptions, JsonValue, MapPoint, SiteContextFeature, SiteContextIssue, SiteContextLayer } from './types.js';
 
 /** The custom property set the attributes go in (not a buildingSMART `Pset_`). */
 export const BUILDING_SET = 'IfcLite_SiteContextBuilding';
 export const DEFAULT_MAX_BUILDINGS = 5000;
-export const DEFAULT_MAX_BUILDING_TRIANGLES = 2_000_000;
 
 export interface BuildingsLayerInput {
   centre: MapPoint;
@@ -48,7 +48,7 @@ export async function buildingsLayer(input: BuildingsLayerInput): Promise<SiteCo
   const { centre, radius, signal } = input;
   const o = input.options ?? {};
   const maxFeatures = o.maxFeatures ?? DEFAULT_MAX_BUILDINGS;
-  const maxTriangles = o.maxTriangles ?? DEFAULT_MAX_BUILDING_TRIANGLES;
+  const maxTriangles = o.maxTriangles ?? MAX_LAYER_TRIANGLES;
   const box = { minX: centre.x - radius, minY: centre.y - radius, maxX: centre.x + radius, maxY: centre.y + radius };
   const t = await lv95Transformer();
   const region = siteRegion(box, t);

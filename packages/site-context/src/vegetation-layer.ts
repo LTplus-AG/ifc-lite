@@ -18,12 +18,14 @@
  * most `DENSIFY_STEP` long) or bend join that would reach past the site box
  * is left out without an issue, so a hedge within half the ribbon width of
  * the edge is not shown. Segments inside the box over missing terrain are
- * counted as undraped. "Draped" means each quad's corners sit `DRAPE_OFFSET`
- * above the terrain with flat triangles between, so relief narrower than
- * `RIBBON_WIDTH` (a crest under a hedge's centre line) can show through.
+ * counted as undraped. "Draped" means each quad's corners and centre-line
+ * ends sit `DRAPE_OFFSET` above the terrain with flat triangles between, so
+ * relief finer than half of `RIBBON_WIDTH` can show through. The layer stops
+ * at `MAX_LAYER_TRIANGLES` and says so.
  */
 
 import { VECTOR_LAYERS, type BBox, type Feature } from '@ifc-lite/geodata-ch';
+import { MAX_LAYER_TRIANGLES } from './frame.js';
 import { errorMessage, failedLayer, isAbort, termsIssues } from './layer-issues.js';
 import { boxCentre, DENSIFY_STEP, DRAPE_OFFSET, flatMesh, leftNormal, type Pt } from './parcel-mesh.js';
 import { sampleTerrain, type TerrainGrid } from './terrain-mesh.js';
@@ -95,15 +97,25 @@ function clipSegment(px: number, py: number, qx: number, qy: number, b: BBox, pa
   return [t0, t1];
 }
 
+/** Triangles one densified step can add: a quad split along its centre line, and a bend join. */
+const TRIANGLES_PER_STEP = 6;
+
+/** Densified steps the layer may still take; `capped` once a line wanted more. */
+interface StepBudget {
+  steps: number;
+  capped: boolean;
+}
+
 /**
  * The polyline's part inside `bbox` padded by `pad`, densified to at most
  * `DENSIFY_STEP` apart, as runs of consecutive points. Each segment is clipped
  * to the padded box first, so the work is bounded by the site, however long
- * a segment is; leaving the box ends a run. Expects a line from `lines()`:
- * no repeated vertices, and coordinates within `MAX_COORDINATE`, so the
- * segment length cannot overflow.
+ * a segment is; leaving the box ends a run. Every step is taken from `budget`
+ * before its point is made, and the line stops where the budget runs out.
+ * Expects a line from `lines()`: no repeated vertices, and coordinates within
+ * `MAX_COORDINATE`, so the segment length cannot overflow.
  */
-function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
+function densifyNear(line: number[][], bbox: BBox, pad: number, budget: StepBudget): Pt[][] {
   const runs: Pt[][] = [];
   let run: Pt[] = [];
   const flush = () => {
@@ -124,7 +136,13 @@ function densifyNear(line: number[][], bbox: BBox, pad: number): Pt[][] {
       run.push(at(t[0]));
     }
     const n = Math.max(1, Math.ceil((Math.hypot(qx - px, qy - py) * (t[1] - t[0])) / DENSIFY_STEP - 1e-9));
-    for (let k = 1; k <= n; k++) run.push(at(t[0] + ((t[1] - t[0]) * k) / n));
+    const take = Math.min(n, budget.steps);
+    budget.steps -= take;
+    for (let k = 1; k <= take; k++) run.push(at(t[0] + ((t[1] - t[0]) * k) / n));
+    if (take < n) {
+      budget.capped = true;
+      break;
+    }
     if (t[1] < 1) flush();
   }
   flush();
@@ -136,24 +154,27 @@ const MIN_JOIN_ANGLE = 1e-3;
 
 /**
  * A ribbon along open polylines: one quad per densified segment, offset by
- * that segment's own normal, and a two-triangle fan on the outside of each
- * bend between two drawn quads, out to half the width along the bisector
- * (at a hairpin, straight ahead), when that tip is inside `bbox`. The inside of a bend overlaps a little,
- * but the width never changes and no triangle folds over, however sharp the
- * turn or short the segment. A segment with an edge point outside `bbox` is
- * skipped; one over missing terrain is counted as undraped. Without a grid
- * the segments are only counted, so a line is kept or dropped the same way.
+ * that segment's own normal and split along its centre line, and a
+ * two-triangle fan on the outside of each bend between two drawn quads, out
+ * to half the width along the bisector (at a hairpin, straight ahead), when
+ * that tip is inside `bbox`. Both quads and the fan share the bend's centre
+ * vertex, so a bend cannot crack on a slope. The inside of a bend overlaps a
+ * little, but the width never changes and no triangle folds over, however
+ * sharp the turn or short the segment. A segment with an edge point outside
+ * `bbox` is skipped; one over missing terrain is counted as undraped. Without
+ * a grid the segments are only counted, so a line is kept or dropped the same
+ * way.
  */
-function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BBox, origin: [number, number, number]) {
+function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BBox, origin: [number, number, number], budget: StepBudget) {
   const half = RIBBON_WIDTH / 2;
   const pos: number[] = [];
   const idx: number[] = [];
   let segments = 0;
   let undraped = 0;
   const push = ([x, y]: Pt, z: number) => pos.push(x - origin[0], y - origin[1], z + DRAPE_OFFSET - origin[2]) / 3 - 1;
-  for (const pts of paths.flatMap((path) => densifyNear(path, bbox, half))) {
-    // The previous segment's quad, when it was drawn: its first vertex and its normal.
-    let prev: { base: number; n: Pt } | null = null;
+  for (const pts of paths.flatMap((path) => densifyNear(path, bbox, half, budget))) {
+    // The previous segment, when it was drawn: its end corners, its end centre (this segment's start) and its normal.
+    let prev: { left: number; right: number; centre: number; n: Pt } | null = null;
     for (let i = 0; i + 1 < pts.length; i++) {
       const n = leftNormal(pts[i], pts[i + 1]);
       const corners = [pts[i], pts[i + 1]].flatMap(([x, y]): Pt[] => [[x + n[0] * half, y + n[1] * half], [x - n[0] * half, y - n[1] * half]]);
@@ -162,16 +183,18 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
       if (!corners.every(([x, y]) => inBox(bbox, x, y))) continue;
       segments++;
       if (!grid) continue;
-      const heights = corners.map(([x, y]) => sampleTerrain(grid, x, y));
+      // Start left, start right, end left, end right, start centre, end centre.
+      const heights = [...corners, pts[i], pts[i + 1]].map(([x, y]) => sampleTerrain(grid, x, y));
       if (!heights.every(Number.isFinite)) {
         undraped++;
         continue;
       }
-      const base = pos.length / 3;
-      corners.forEach((c, k) => push(c, heights[k]));
-      // base: start left, +1 start right, +2 end left, +3 end right. Counter-clockwise seen from above.
-      idx.push(base + 1, base + 3, base + 2, base + 1, base + 2, base);
-      prev = { base, n };
+      const [sl, sr, el, er] = corners.map((c, k) => push(c, heights[k]));
+      const sc = last ? last.centre : push(pts[i], heights[4]);
+      const ec = push(pts[i + 1], heights[5]);
+      // Counter-clockwise seen from above: the left half, then the right.
+      idx.push(sc, ec, el, sc, el, sl, sr, er, ec, sr, ec, sc);
+      prev = { left: el, right: er, centre: ec, n };
       if (!last) continue;
       const cross = last.n[0] * n[1] - last.n[1] * n[0];
       if (Math.atan2(Math.abs(cross), last.n[0] * n[0] + last.n[1] * n[1]) <= MIN_JOIN_ANGLE) continue;
@@ -181,18 +204,15 @@ function buildLineRibbon(paths: number[][][], grid: TerrainGrid | null, bbox: BB
       const [px, py] = pts[i];
       const tip: Pt = [px + (bx / len) * half, py + (by / len) * half];
       if (!inBox(bbox, tip[0], tip[1])) continue;
-      // The bend point is the middle of the quad's start edge, so it takes that edge's height; a tip over
-      // missing terrain takes the bend's, half a width away, rather than leave a notch.
-      const z = (heights[0] + heights[1]) / 2;
+      // A tip over missing terrain takes the bend's height, half a width away, rather than leave a notch.
       const zt = sampleTerrain(grid, tip[0], tip[1]);
-      const apex = push(pts[i], z);
-      const mid = push(tip, Number.isFinite(zt) ? zt : z);
+      const mid = push(tip, Number.isFinite(zt) ? zt : heights[4]);
       // A left turn (cross >= 0, also a hairpin) opens on the right side, a right turn on the left.
-      const [from, to] = cross >= 0 ? [last.base + 3, base + 1] : [base, last.base + 2];
-      idx.push(apex, from, mid, apex, mid, to);
+      const [from, to] = cross >= 0 ? [last.right, sr] : [sl, last.left];
+      idx.push(sc, from, mid, sc, mid, to);
     }
   }
-  return { mesh: idx.length === 0 ? null : flatMesh(pos, idx), segments, undraped };
+  return { mesh: flatMesh(pos, idx), segments, undraped };
 }
 
 export async function vegetationLayer(input: VegetationLayerInput): Promise<SiteContextLayer> {
@@ -216,7 +236,13 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
   let segments = 0;
   let undraped = 0;
   let unsupported = 0;
+  const budget: StepBudget = { steps: Math.floor(MAX_LAYER_TRIANGLES / TRIANGLES_PER_STEP), capped: false };
+  let cut = 0;
   for (const f of result.features) {
+    if (budget.capped) {
+      cut++;
+      continue;
+    }
     const paths = lines(f);
     if (paths.length === 0) {
       unsupported++;
@@ -226,7 +252,8 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
     // relative to a centre far outside would lose their precision.
     const [cx, cy] = boxCentre(paths);
     const origin: [number, number, number] = [roundInto(cx, bbox.minX, bbox.maxX), roundInto(cy, bbox.minY, bbox.maxY), h0];
-    const ribbon = buildLineRibbon(paths, grid, bbox, origin);
+    const ribbon = buildLineRibbon(paths, grid, bbox, origin, budget);
+    if (budget.capped) cut++;
     if (ribbon.segments === 0) continue;
     segments += ribbon.segments;
     undraped += ribbon.undraped;
@@ -251,6 +278,10 @@ export async function vegetationLayer(input: VegetationLayerInput): Promise<Site
   }
   if (unsupported > 0) {
     issues.push({ code: 'vegetation-unsupported-geometry', severity: 'warning', message: `${unsupported} features were not lines of non-zero length with plausible coordinates and are left out whole`, count: unsupported });
+    complete = false;
+  }
+  if (cut > 0) {
+    issues.push({ code: 'vegetation-triangle-cap', severity: 'warning', message: `the ribbons reached the ${MAX_LAYER_TRIANGLES} triangle cap; ${cut} hedges were cut short or left out`, count: cut });
     complete = false;
   }
   issues.push({ code: 'vegetation-data-status', severity: 'info', message: `VECTOR25 hedges and trees were extracted from the 1:25 000 national map; data status ${DATA_STATUS}` });

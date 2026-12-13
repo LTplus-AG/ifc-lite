@@ -8,7 +8,7 @@ import type { Feature } from '@ifc-lite/geodata-ch';
 import { describe, expect, it } from 'vitest';
 import { buildSiteContext } from '../src/build.js';
 import { decodeSiteContextGlb, encodeSiteContextGlb } from '../src/index.js';
-import { paraboloid, stubGeodata, type StubOptions } from './stub-geodata.js';
+import { paraboloid, plane, stubGeodata, type StubOptions } from './stub-geodata.js';
 
 const CENTRE = { x: 2_600_000, y: 1_200_000 };
 const RADIUS = 30;
@@ -31,12 +31,32 @@ const worldOf = (f: { origin: number[]; mesh: { positions: Float32Array } | null
   return out;
 };
 
+/** The mesh's world triangles. */
+const trianglesOf = (f: { origin: number[]; mesh: { positions: Float32Array; indices: Uint32Array } | null }) => {
+  const w = worldOf(f);
+  const ix = f.mesh!.indices;
+  const out: number[][][] = [];
+  for (let t = 0; t < ix.length; t += 3) out.push([w[ix[t]], w[ix[t + 1]], w[ix[t + 2]]]);
+  return out;
+};
+
+/** The surface height at q of every triangle that covers q seen from above. */
+const heightsAt = (f: Parameters<typeof trianglesOf>[0], q: number[]) =>
+  trianglesOf(f).flatMap(([a, b, c]) => {
+    const d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    if (d === 0) return [];
+    const u = ((q[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (q[1] - a[1])) / d;
+    const v = ((b[0] - a[0]) * (q[1] - a[1]) - (q[0] - a[0]) * (b[1] - a[1])) / d;
+    return u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9 ? [a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2])] : [];
+  });
+
 /** Twice the signed area of (a, b, p) seen from above: positive when counter-clockwise. */
 const cross = (a: number[], b: number[], p: number[]) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
 
 describe('vegetation layer', () => {
   it('drapes a hedge 0.1 m above the terrain as a 1 m ribbon, without inventing anything', async () => {
-    const { layer } = await vegetation({ height: paraboloid, features: [hedge(7, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]], 20)] });
+    const { layer, geodata } = await vegetation({ height: paraboloid, features: [hedge(7, [[CENTRE.x - 10, CENTRE.y], [CENTRE.x + 10, CENTRE.y]], 20)] });
+    expect(geodata.calls.filter((c) => c.startsWith('features'))).toEqual([`features ${LAYER} ${CENTRE.x - RADIUS},${CENTRE.y - RADIUS},${CENTRE.x + RADIUS},${CENTRE.y + RADIUS}`]);
     expect(layer.features).toHaveLength(1);
     const f = layer.features[0];
     expect(f).toMatchObject({ id: 'vegetation:7', ifcType: 'IfcGeographicElement' });
@@ -45,7 +65,8 @@ describe('vegetation layer', () => {
     const pts = worldOf(f);
     expect(pts.length).toBeGreaterThan(20);
     for (const [x, y, z] of pts) {
-      expect(Math.abs(Math.abs(y - CENTRE.y) - 0.5)).toBeLessThan(1e-6);
+      // On an edge of the 1 m ribbon, or on its centre line.
+      expect(Math.min(Math.abs(Math.abs(y - CENTRE.y) - 0.5), Math.abs(y - CENTRE.y))).toBeLessThan(1e-6);
       expect(Math.abs(z - (paraboloid(x, y) + 0.1))).toBeLessThan(1e-3);
     }
     expect(f.mesh!.indices.length % 3).toBe(0);
@@ -140,7 +161,8 @@ describe('vegetation layer', () => {
       features: [hedge(26, [[x - 10, p[1]], p, [p[0], y + 10]], 20)],
     });
     expect(layer.issues.map((i) => i.code)).not.toContain('vegetation-undraped-segments');
-    expect(worldOf(layer.features[0]).some((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3)).toBe(true);
+    const tipVertex = worldOf(layer.features[0]).find((q) => Math.hypot(q[0] - tip[0], q[1] - tip[1]) < 1e-3);
+    expect(tipVertex?.[2]).toBeCloseTo(plane(p[0], p[1]) + 0.1, 3);
   });
 
   // Overflow and hang cases from the CodeRabbit and Claude reviews of #13364.
@@ -180,7 +202,9 @@ describe('vegetation layer', () => {
     const { layer } = await vegetation({ features: [hedge(8, [[CENTRE.x - 100, CENTRE.y + 5], [CENTRE.x + 100, CENTRE.y + 5]], 200)] });
     const xs = worldOf(layer.features[0]).map((p) => p[0]);
     expect(Math.min(...xs)).toBeGreaterThanOrEqual(CENTRE.x - RADIUS);
+    expect(Math.min(...xs)).toBeLessThan(CENTRE.x - RADIUS + 1.5);
     expect(Math.max(...xs)).toBeLessThanOrEqual(CENTRE.x + RADIUS);
+    expect(Math.max(...xs)).toBeGreaterThan(CENTRE.x + RADIUS - 1.5);
     expect(layer.complete).toBe(true);
   });
 
@@ -218,6 +242,45 @@ describe('vegetation layer', () => {
   it('reads the terrain grid for vegetation alone and sets H0 from it', async () => {
     const { doc } = await vegetation({ height: paraboloid });
     expect(doc.originHeight?.terrainHeight).toBe(600);
+  });
+
+  // Astra review of #13364 at 765dcc323f.
+  it('shares one centre vertex at a bend, so a slope across the turn leaves no vertical gap', async () => {
+    const { x, y } = CENTRE;
+    const { layer } = await vegetation({ height: (_x, wy) => 500 + 0.6 * Math.abs(wy - y), features: [hedge(32, [[x - 5, y], [x, y], [x, y + 5]], 10)] });
+    // The bend point, and points on the edges the fan shares with the incoming and outgoing quads.
+    for (const q of [[x, y], [x, y - 0.25], [x + 0.25, y]]) {
+      const zs = heightsAt(layer.features[0], q);
+      expect(zs.length).toBeGreaterThan(1);
+      expect(Math.max(...zs) - Math.min(...zs)).toBeLessThan(1e-3);
+    }
+  });
+
+  it('drops a bend triangle that has no area seen from above once its positions are float32', async () => {
+    const { x, y } = CENTRE;
+    const path = [[-4900, -4900], [4710.1, 4800], [4800.1, 4800], [4890.1, 4800.1]].map(([dx, dy]) => [x + dx, y + dy]);
+    const doc = await buildSiteContext({ centre: CENTRE, radius: 5000, layers: ['vegetation'], resolution: 'auto', geodata: stubGeodata({ features: [hedge(33, path, 14000)] }) });
+    const f = doc.layers[0].features[0];
+    const p = f.mesh!.positions;
+    const ix = f.mesh!.indices;
+    for (let t = 0; t < ix.length; t += 3) {
+      const [a, b, c] = [ix[t], ix[t + 1], ix[t + 2]].map((i) => [p[3 * i], p[3 * i + 1]]);
+      expect((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).not.toBe(0);
+    }
+  });
+
+  it('stops at the triangle cap before allocating more, and says the layer is incomplete', async () => {
+    const { x, y } = CENTRE;
+    // Twelve 11-vertex zigzags across a 5 km site: about 400 000 triangles each without a cap.
+    const zigzag = (id: number) => hedge(id, Array.from({ length: 11 }, (_, k) => [x - 4990 + k * 998 + id, y + (k % 2 === 0 ? -4990 : 4990)]), 100_000);
+    const doc = await buildSiteContext({ centre: CENTRE, radius: 5000, layers: ['vegetation'], resolution: 'auto', geodata: stubGeodata({ features: Array.from({ length: 12 }, (_, i) => zigzag(i)) }) });
+    const layer = doc.layers[0];
+    const triangles = layer.features.reduce((n, f) => n + (f.mesh ? f.mesh.indices.length / 3 : 0), 0);
+    expect(triangles).toBeLessThanOrEqual(2_000_000);
+    expect(triangles).toBeGreaterThan(1_000_000);
+    const cap = layer.issues.find((i) => i.code === 'vegetation-triangle-cap');
+    expect(cap?.count).toBeGreaterThan(0);
+    expect(layer.complete).toBe(false);
   });
 
   it('round-trips through the GLB', async () => {

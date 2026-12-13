@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
+import { sameOverlayValue } from './overlay-value-equality.js';
 import { MutablePropertyView, undoRecordedMutationOperations } from './index.js';
 
 const set = (psetName: string) => ({ psetName });
@@ -726,4 +727,20 @@ it('replays a replacement property and destination rename after deleting a skipp
     renameReplay.importMutations(renameView.exportMutations());
   } finally { warn2.mockRestore(); }
   expect(renameReplay.getPropertyValue(1, 'B', 'K')).toBe('from-c');
+});
+
+it('omits sourceId when extractor supplies no expressId so JSON snapshots compare equal (#13362 code review 5)', () => {
+  const withoutIds = fixture();
+  withoutIds.renameProperty([1], member('Common', 'Width'), member('Common', 'Size'));
+  const originWithoutId = withoutIds.getPropertyMutation(1, 'Common', 'Size')!.renamedFrom!;
+  expect(Object.hasOwn(originWithoutId, 'sourceId')).toBe(false);
+  expect(sameOverlayValue(originWithoutId, JSON.parse(JSON.stringify(originWithoutId)))).toBe(true);
+
+  const withIds = new MutablePropertyView(null, 'model');
+  withIds.setOnDemandExtractor(() => [{
+    name: 'Common',
+    properties: [{ expressId: 42, name: 'Width', type: PropertyValueType.Real, value: 35 }],
+  }]);
+  withIds.renameProperty([1], member('Common', 'Width'), member('Common', 'Size'));
+  expect(withIds.getPropertyMutation(1, 'Common', 'Size')!.renamedFrom!.sourceId).toBe(42);
 });

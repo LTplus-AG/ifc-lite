@@ -101,8 +101,11 @@ export function renamePropertyOverlay(
     if (prior?.renamedFrom) return prior.renamedFrom;
     const member = baseMembers.get(property.name);
     if (!member) return undefined;
-    return { psetName: source.name, property, sourceId: member.expressId,
-      ...(prior && { edited: true, unitChanged: prior.unit !== undefined }) };
+    return {
+      psetName: source.name, property,
+      ...(member.expressId !== undefined && { sourceId: member.expressId }),
+      ...(prior && { edited: true, unitChanged: prior.unit !== undefined }),
+    };
   };
   if (from.propName === undefined || to.propName === undefined) {
     if (target) throw new Error(`Property set "${to.psetName}" already exists on #${id}`);

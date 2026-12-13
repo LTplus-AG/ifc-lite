@@ -400,15 +400,15 @@ export function useIfcFederation(
       }
       if (index > 0) overlays.push({ buffer, name: file.name });
     }
-
-    refuseWhileWorkflowRuns(offerRetry && !beforePrimaryReset ? () => loadFederatedIfcx(files) : null); // a guarded caller decides again, as on a guard refusal
+    const retryStack = (guard?: () => void) => loadFederatedIfcx(files, guard, undefined, offerRetry, { requireIdle, onPrimaryReset });
+    refuseWhileWorkflowRuns(offerRetry && !beforePrimaryReset ? retryStack : null); // a guarded caller decides again
     // A guard refusal stays refused, so it offers no Retry; an earlier failure's Retry would replace the
     // scene the guard protects. The guard runs again at loadFile's commit, so it must be a pure check.
     try { beforePrimaryReset?.(); } catch (error) { useViewerStore.getState().setLastLoadRetry(null); throw error; }
     const commit = commitGuard(beforePrimaryReset, requireIdle), modelId = crypto.randomUUID();
     // A user's Retry re-composes the same files. After the load committed the guard described a scene
     // that is gone; before that (a preflight failure) the scene is intact, so the guard still applies.
-    await loadFile(files[0], { kind: 'primary', modelId }, { ifcxOverlays: overlays, beforePrimaryReset: commit.check, onPrimaryReset, onLoadError, retryOperation: offerRetry ? retryComposition(() => loadFederatedIfcx(files, commit.committed() ? undefined : beforePrimaryReset)) : null });
+    await loadFile(files[0], { kind: 'primary', modelId }, { ifcxOverlays: overlays, beforePrimaryReset: commit.check, onPrimaryReset, onLoadError, retryOperation: offerRetry ? retryComposition(() => retryStack(commit.committed() ? undefined : beforePrimaryReset)) : null });
     commit.settle();
     return outcomeOf(modelId);
   }, [loadFile]);
@@ -447,7 +447,7 @@ export function useIfcFederation(
       base = currentStore.source.withMaterialized((bytes) => asFile(bytes.slice(), modelName));
     } else {
       reportError('Cannot add overlays: no IFCX model loaded', 'ifcx_overlay_no_base',
-        offerRetry && !beforePrimaryReset ? retryComposition(() => addIfcxOverlays(files)) : null); // a base model may load before a retry
+        offerRetry && !beforePrimaryReset ? retryComposition(() => addIfcxOverlays(files, { offerRetry, requireIdle, onPrimaryReset })) : null); // a base model may load before a retry
       return 'failed';
     }
 

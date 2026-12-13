@@ -251,6 +251,51 @@ it('#13347 guarded coordination loads retain primary replacement unless they req
   assert.ok(guarded);
 });
 
+// #13347 Retry must still wait for idle admission and report the actual reset.
+for (const source of ['preflight', 'workflow', 'missing base']) for (const busy of [true, false]) {
+  it(`#13347 ${source} Retry preserves replacement options when ${busy ? 'busy' : 'idle'}`, async (t) => {
+    const file = ifcxFile('replacement.ifcx');
+    let resets = 0;
+    const replacement = { requireIdle: true, onPrimaryReset: () => { resets++; } };
+    const load = () => hookApi!.loadFederatedIfcx([file], undefined, undefined, true, replacement);
+    if (source === 'missing base') {
+      assert.equal(await act(async () => hookApi!.addIfcxOverlays([file], replacement)), 'failed');
+    } else {
+      await composeWall(false);
+      if (source === 'workflow') {
+        const run = startWorkflowRun();
+        try { await act(async () => assert.rejects(load(), /workflow is running/)); }
+        finally { run.release(); }
+      } else {
+        failPreflightRead(t);
+        assert.equal(await act(load), 'failed');
+      }
+    }
+    assert.equal(resets, 0);
+    const retry = useViewerStore.getState().lastLoadRetry;
+    assert.ok(retry);
+    if (source === 'missing base') await composeWall(false);
+    const owner = useViewerStore.getState().ifcDataStore;
+    assert.ok(owner);
+    const read = file.arrayBuffer.bind(file);
+    let retried = false;
+    file.arrayBuffer = async () => {
+      const bytes = await read();
+      retried = true;
+      if (busy) useViewerStore.getState().setLoading(true);
+      return bytes;
+    };
+    try {
+      await act(async () => { retry(); });
+      assert.ok(retried);
+      assert.equal(useViewerStore.getState().ifcDataStore === owner, busy);
+      assert.equal(resets, busy ? 0 : 1);
+    } finally {
+      useViewerStore.getState().setLoading(false);
+    }
+  });
+}
+
 it('#13347 workflow refusal respects offerRetry even without a guard', async () => {
   const run = startWorkflowRun();
   cleanups.push(() => run.release());

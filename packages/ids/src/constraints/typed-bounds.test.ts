@@ -313,13 +313,20 @@ describe('#7399 — xs:duration compares in XSD order', () => {
 });
 
 describe('#13369 — signed and extended years order like any other', () => {
-  it('a five-digit year is after year 9999, and 1 BCE is before 1 CE', () => {
+  it('a five-digit year is after year 9999, and a BCE year before 1 CE', () => {
     const c = range('xs:date', '-0001-01-01', '10000-01-01');
     expect(['10000-01-01', '-0001-01-01', '0001-01-01', '9999-12-31'].map((v) => matchConstraint(c, v))).toEqual([true, true, true, true]);
     expect(['10000-01-02', '-0002-12-31'].map((v) => matchConstraint(c, v))).toEqual([false, false]);
-    // No year zero lies between 1 BCE and 1 CE: an hour apart, a zone-less bound leaves them unordered.
-    const ce = boundsOf('xs:dateTime', '<xs:minInclusive value="-0001-12-31T23:00:00"/>');
-    expect(matchConstraint(ce, '0001-01-01T00:00:00Z')).toBe(false);
-    expect(matchConstraint(ce, '0001-01-02T00:00:00Z')).toBe(true);
+    // A BCE year is a leap year as written, as the validator and libxml2 read it.
+    const bce = boundsOf('xs:date', '<xs:maxExclusive value="-0004-03-01"/>');
+    expect(matchConstraint(bce, '-0004-02-29')).toBe(true);
+  });
+
+  it('a year too long to order exactly fails closed', () => {
+    const c = range('xs:date', '2020-01-01', '2025-12-31');
+    expect(matchConstraint(c, `1${'0'.repeat(400)}-01-01`)).toBe(false);
+    expect(matchConstraint(boundsOf('xs:dateTime', '<xs:maxExclusive value="99999999-12-31T23:59:59Z"/>'), '99999999-12-31T23:59:58Z')).toBe(true);
+    const big = '1'.repeat(9);
+    expect(matchConstraint(boundsOf('xs:date', `<xs:maxExclusive value="${big}-12-31"/>`), `${big}-01-01`)).toBe(false);
   });
 });

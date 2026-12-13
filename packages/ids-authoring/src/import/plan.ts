@@ -82,13 +82,18 @@ export const MAX_IMPORT_ENTRIES = 50_000;
  * by aliases each time it appears. It stops once past `max`, so the walk itself is bounded.
  */
 export function exceedsEntries(value: unknown, max: number): boolean {
+  // An explicit stack: a self-referencing alias is a cycle, which recursion would follow off the call stack.
+  const stack = [value];
   let left = max;
-  const walk = (v: unknown): boolean => {
-    if (!v || typeof v !== 'object') return false;
-    for (const x of Array.isArray(v) ? v : Object.values(v)) if (--left < 0 || walk(x)) return true;
-    return false;
-  };
-  return walk(value);
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (!v || typeof v !== 'object') continue;
+    for (const x of Array.isArray(v) ? v : Object.values(v)) {
+      if (--left < 0) return true;
+      stack.push(x);
+    }
+  }
+  return false;
 }
 
 /** The literals a value constraint lists. */
@@ -122,17 +127,15 @@ export function notXmlAt(value: unknown, path = ''): ImportNote | undefined {
 const optionalityOf = (f: ImportFacet): RequirementOptionality => f.optionality ?? 'required';
 
 /**
- * `f` without a value the written IDS could not hold (a literal its base does not, a bound
- * the wrong way round), with a note; the gate only notes these, so an import checks them itself.
+ * Why the written IDS could not hold `facet`'s value (a literal its base does not, a bound the
+ * wrong way round). The gate only notes these, so an import checks them itself.
  */
-function wellFormed(f: ImportFacet, ref: string, notes: ImportNote[]): { f: ImportFacet; facet: IDSFacet } {
-  const facet = facetFromDraft(f.draft);
-  const problem = 'value' in facet && facet.value && checkConstraint(facet.value)[0];
-  if (!problem) return { f, facet };
-  notes.push({ ref: f.ref ?? ref, message: `${problem.message}; value dropped` });
-  const { value: _dropped, ...draft } = f.draft as FacetDraft & { value?: unknown };
-  const kept = { ...f, draft: draft as FacetDraft };
-  return { f: kept, facet: facetFromDraft(kept.draft) };
+const valueProblem = (facet: IDSFacet): string | undefined =>
+  ('value' in facet && facet.value ? checkConstraint(facet.value)[0]?.message : undefined);
+
+/** Leaves a specification out: without the applicability facet it names, it would apply more widely. */
+class LeftOut extends Error {
+  constructor(message: string, readonly ref: string) { super(message); }
 }
 
 /** A literal value. */
@@ -243,14 +246,21 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   for (const s of plan.specs) {
     try {
       const refused: ImportNote[] = [];
-      const applicability = s.applicability.map((f) => wellFormed(f, s.ref, refused).f);
-      const requirements = s.requirements.map((f) => wellFormed(f, s.ref, refused)).filter(({ f, facet }) => {
+      for (const f of s.applicability) {
+        const problem = valueProblem(facetFromDraft(f.draft));
+        if (problem) throw new LeftOut(problem, f.ref ?? s.ref);
+      }
+      // Leaving a requirement out only drops a check, where dropping its value could change what it asks.
+      const requirements = s.requirements.filter((f) => {
+        const facet = facetFromDraft(f.draft);
         const issues: IDSAuditIssue[] = [];
-        auditRequirementCardinality({ id: '', facet, optionality: optionalityOf(f) }, '', issues);
-        if (issues[0]) refused.push({ ref: f.ref ?? s.ref, message: `left out: ${issues[0].message}` });
-        return !issues[0];
-      }).map(({ f }) => f);
-      const batch = specOps({ ...s, applicability, requirements }, newId, provenance);
+        const problem = valueProblem(facet);
+        if (!problem) auditRequirementCardinality({ id: '', facet, optionality: optionalityOf(f) }, '', issues);
+        const why = problem ?? issues[0]?.message;
+        if (why) refused.push({ ref: f.ref ?? s.ref, message: `left out: ${why}` });
+        return !why;
+      });
+      const batch = specOps({ ...s, requirements }, newId, provenance);
       apply(empty, batch);
       if (options.gate) {
         for (const issue of checkOps(batch, empty, options.gate).issues) {
@@ -262,8 +272,8 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
       ops.push(...batch);
       specCount++;
     } catch (err) {
-      if (!(err instanceof OpApplyError) && !(err instanceof DraftError)) throw err;
-      notes.push({ ref: s.ref, message: `left out: ${err.message}` });
+      if (!(err instanceof OpApplyError) && !(err instanceof DraftError) && !(err instanceof LeftOut)) throw err;
+      notes.push({ ref: err instanceof LeftOut ? err.ref : s.ref, message: `left out: ${err.message}` });
     }
   }
   if (plan.specs.length > 0 && specCount === 0) return { ok: false, errors: notes };

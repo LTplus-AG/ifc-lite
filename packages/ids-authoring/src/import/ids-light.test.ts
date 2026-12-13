@@ -17,6 +17,7 @@ import { commit, undo } from '../history/history.js';
 import { createLintContext } from '../lint/context.js';
 import type { LintContext } from '../lint/types.js';
 import { apply } from '../reducer/apply.js';
+import type { FacetDraft, ValueInput } from '../ops/types.js';
 import { importIdsLight, parseIdsLight } from './ids-light.js';
 import { buildImport, eq, MAX_IMPORT_BYTES, type ImportSpec } from './plan.js';
 import { readIdsz, writeIdsz } from '../sidecar/idsz.js';
@@ -394,6 +395,10 @@ describe('importIdsLight', () => {
     for (const prohibited of spec.requirements.slice(5)) expect((prohibited.facet as IDSPropertyFacet).dataType).toBeUndefined();
   });
 
+  it('refuses a self-referencing alias without a crash (#13369)', () => {
+    expect(importIdsLight('ids: &a\n  rules: [*a]\n')).toMatchObject({ ok: false });
+  });
+
   it('bounds the work an input can cause before building ops', () => {
     // One anchored rule of 50 attributes, aliased 80 times: 4,050 facets from 1.9 KB.
     const attributes = Array.from({ length: 50 }, (_, i) => `        - { name: A${i} }`).join('\n');
@@ -515,7 +520,7 @@ describe('buildImport', () => {
     expect(out.notes).toEqual([{ ref: 'bad', message: expect.stringMatching(/^left out: /) }]);
   });
 
-  it('drops a value with a literal its base does not hold, before it is written (#13369)', async () => {
+  it('drops a literal its base does not hold, keeping the rest, before it is written (#13369)', async () => {
     const out = importIdsLight(`ids:
   title: T
   ifcVersion: IFC4
@@ -527,15 +532,44 @@ describe('buildImport', () => {
           allowed_values: [0000-01-01, 2024-01-01]
         - name: Pset_Warranty.WarrantyEndDate
           datatype: date
+          allowed_values: [2025-02-31]
+        - name: X_Dates.Inspected
+          datatype: date
           allowed_values: [2024-01-01, 2025-06-30]
 `, { newId: counterIds(0xda7e) });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
-    expect(out.notes).toEqual([{ ref: 'ids.rules[0].properties[0]', message: '"0000-01-01" is not a valid xs:date literal; value dropped' }]);
+    expect(out.notes).toEqual([
+      { ref: 'ids.rules[0].properties[0]', message: '"0000-01-01" is not a valid xs:date literal; dropped' },
+      { ref: 'ids.rules[0].properties[1]', message: '"2025-02-31" is not a valid xs:date literal; dropped' },
+    ]);
     const xml = writeIdsXml(out.state.doc.ids);
     expect((await auditIDSDocument(xml)).issues.filter((i) => i.severity === 'error')).toEqual([]);
-    const [start, end] = parseIDS(xml).specifications[0].requirements.map((r) => r.facet as IDSPropertyFacet);
-    expect(start.value).toBeUndefined();
-    expect(end.value).toMatchObject({ type: 'enumeration', values: ['2024-01-01', '2025-06-30'] });
+    const [start, end, period] = parseIDS(xml).specifications[0].requirements.map((r) => r.facet as IDSPropertyFacet);
+    expect(start.value).toEqual({ type: 'simpleValue', value: '2024-01-01' });
+    expect(end.value).toBeUndefined();
+    expect(period.value).toMatchObject({ type: 'enumeration', values: ['2024-01-01', '2025-06-30'] });
+  });
+
+  it('leaves out a requirement whose value cannot be written, and a specification whose applicability cannot (#13369)', () => {
+    const bad: ValueInput = { kind: 'oneOf', values: ['0000-01-01', '0000-02-01'], base: 'xs:date' };
+    const prop = (value?: ValueInput): FacetDraft => ({ type: 'property', propertySet: eq('Pset_W'), baseName: eq('D'), dataType: eq('IFCDATE'), ...(value ? { value } : {}) });
+    const out = buildImport({
+      info: { title: 'T' },
+      specs: [
+        { ...spec('walls', { type: 'entity', name: eq('IfcWall') }), requirements: [{ draft: prop(bad), optionality: 'prohibited', ref: 'row 2' }, { draft: prop() }] },
+        { ...spec('slabs', { type: 'entity', name: eq('IfcSlab') }), applicability: [{ draft: { type: 'entity', name: eq('IfcSlab') } }, { draft: prop(bad), ref: 'row 3' }] },
+      ],
+      notes: [],
+    }, { format: 'csv', newId: counterIds(0xbad) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes).toEqual([
+      { ref: 'row 2', message: 'left out: "0000-01-01" is not a valid xs:date literal' },
+      { ref: 'row 3', message: 'left out: "0000-01-01" is not a valid xs:date literal' },
+    ]);
+    const specs = out.state.doc.ids.specifications;
+    expect(specs.map((s) => s.name)).toEqual(['walls']);
+    expect(specs[0].requirements).toHaveLength(1);
+    expect(specs[0].requirements[0].facet).not.toHaveProperty('value');
   });
 
   it('refuses a plan with more values than an import holds (#13369)', () => {

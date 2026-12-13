@@ -35,7 +35,7 @@ function numericLiteralOk(base: string, value: string): boolean {
 }
 
 /** Lexical check of one literal against a restriction base. */
-function literalOk(base: string | undefined, value: string): boolean {
+export function literalOk(base: string | undefined, value: string): boolean {
   if (!base) return true;
   if (NUMERIC_BASES.has(base)) return numericLiteralOk(base, value);
   if (base === 'xs:boolean') return ['true', 'false', '1', '0'].includes(value.trim());

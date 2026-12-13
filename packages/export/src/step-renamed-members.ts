@@ -15,6 +15,7 @@ import { escapeStepString } from './step-serialization.js';
 export function collectRenameSources(
   view: MutablePropertyView, entityId: number, sets: ReturnType<MutablePropertyView['getForEntity']>, live: LiveMembers,
 ) {
+  const deletedSet = (name: string) => view.isPropertySetDeleted?.(entityId, name) === true;
   const renamedSets = new Map<string, string>();
   const moved = new Map<number, string>();
   const reused = new Map<string, Map<string, Array<SourceMember | null>>>();
@@ -54,14 +55,16 @@ export function collectRenameSources(
       members.set(prop.name, [{ id: source.id, name: source.name }]);
     }
     if (edits.size) {
-      const original = live.get(set.renamedFrom ?? set.name) ?? [];
-      metadata.set(set.name, [...original.filter(m => !edits.has(m.name)), ...edits.values()]);
+      const sourceName = set.renamedFrom ?? (deletedSet(set.name) ? undefined : set.name);
+      const base = metadata.get(set.name) ?? (sourceName ? live.get(sourceName) ?? [] : []);
+      metadata.set(set.name, [...base.filter(m => !edits.has(m.name)), ...edits.values()]);
     }
   }
-  // A native namesake deleted before A → B still needs detaching, but it
-  // cannot supply B's identity, description, members or validation errors.
+  // A native namesake deleted before A -> B or member recreation still needs detaching,
+  // but cannot supply B's identity, description, members or validation errors.
   const destinations = new Set(renamedSets.values());
-  const destination = (name: string) => renamedSets.get(name) ?? (destinations.has(name) ? undefined : name);
+  const destination = (name: string) => renamedSets.get(name)
+    ?? (destinations.has(name) || deletedSet(name) ? undefined : name);
   return { destination, moved, reused, metadata };
 }
 

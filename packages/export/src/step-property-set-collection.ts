@@ -185,8 +185,8 @@ export function collectPropertyAndQuantitySetMutations(
     // The copy references the source member of every property the session left alone, so it keeps its IFC class (#5794).
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
     const renames = groups.renamedOwners.has(entityId) ? collectRenameSources(mutationView, entityId, relevantPsets, live) : undefined;
-    const destination = renames?.destination ?? ((name: string) => name);
-    const sourceMembers = renames?.reused ?? new Map<string, Map<string, Array<SourceMember | null>>>();
+    const destination = renames?.destination ?? ((name: string) => (mutationView.isPropertySetDeleted?.(entityId, name) ? undefined : name));
+    const sourceMembers = new Map<string, Map<string, Array<SourceMember | null>>>(Array.from(renames?.reused ?? [], ([k, v]) => [k, new Map(v)]));
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
     const sourceUnits = new Map<string, Map<string, Array<number | null>>>();
     const replaces: SourceSetMap = new Map();
@@ -198,19 +198,21 @@ export function collectPropertyAndQuantitySetMutations(
       if (noted === 'first') {
         const members = live.get(sourceName) ?? [];
         const untouched = unmodifiedSourceMembers(mutationView, entityId, psetName, members);
-        for (const [name, rows] of sourceMembers.get(psetName) ?? []) untouched.set(name, rows);
+        for (const [name, rows] of renames?.reused.get(psetName) ?? []) untouched.set(name, rows);
         sourceMembers.set(psetName, untouched);
         const text = sourceSetText(ctx, psetId, false, !pass.willBeEmitted(entityId));
         if (text) sourceText.set(psetName, text);
       } else if (noted === 'conflict') {
-        sourceMembers.set(psetName, new Map());
+        sourceMembers.set(psetName, new Map(renames?.reused.get(psetName)));
         // Two sets of one name that say the same thing agree on it; only a disagreement leaves the copy without either.
         if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false, !pass.willBeEmitted(entityId)))) sourceText.delete(psetName);
       }
     }
     for (const set of relevantPsets) {
-      const members = renames?.metadata.get(set.name) ?? live.get(set.renamedFrom ?? set.name);
-      if (!members || replaces.get(set.name) === null) continue;
+      const source = set.renamedFrom ?? set.name;
+      const members = renames?.metadata.get(set.name)
+        ?? (replaces.get(set.name) !== null && destination(source) === set.name ? live.get(source) : undefined);
+      if (!members) continue;
       sourceEnums.set(set.name, editedSourceEnumerations(ctx, mutationView, entityId, set.name, members));
       sourceUnits.set(set.name, editedSourceMemberUnits(mutationView, entityId, set.name, members));
     }

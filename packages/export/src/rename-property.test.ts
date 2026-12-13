@@ -1359,3 +1359,135 @@ it('N1d deleteAll rename-back after native Name edit keeps one member (#13362 Ne
   expect(exportA).toEqual(viewA);
   expect(exportSets.find(s => s.name === 'Q')).toBeUndefined();
 });
+
+it('N2a keeps IFCPROPERTYLISTVALUE Title and unit #3 when moving members into a deleted multi-instance destination set (#13362 Neon r9 finding 2)', async () => {
+  const source = fixture.replace('(#4,#6)', '(#4,#6,#12)');
+  const { view, write } = await setup([
+    "#12=IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('one'),IFCLABEL('two')),$);",
+    "#19=IFCPROPERTYSINGLEVALUE('Old1',$,IFCLABEL('d1'),$);",
+    "#20=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted1',(#19));",
+    "#21=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#20);",
+    "#22=IFCPROPERTYSINGLEVALUE('Old2',$,IFCLABEL('d2'),$);",
+    "#23=IFCPROPERTYSET('0fffffffffffffffffffff',$,'B','Deleted2',(#22));",
+    "#24=IFCRELDEFINESBYPROPERTIES('1aaaaaaaaaaaaaaaaaaaaa',$,$,$,(#1),#23);",
+  ].join('\n'), source);
+
+  view.deletePropertySet(1, 'B');
+  view.renameProperty([1], path('A', 'List'), path('B', 'List'));
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  view.setProperty(1, 'B', 'Size', 42, PropertyValueType.Real);
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
+  expect.soft(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCLENGTHMEASURE\(42\.?0*\),#3\)/);
+  expect.soft(out).not.toContain("'Deleted1'");
+  expect.soft(out).not.toContain("'Deleted2'");
+  expect.soft(out).not.toContain('0ddddddddddddddddddddd');
+  expect.soft(out).not.toContain('0fffffffffffffffffffff');
+
+  const { store: parsed } = await setup('', out);
+  const bProps = extractPropertiesOnDemand(parsed, 1).filter(s => s.name === 'B').flatMap(s => s.properties);
+  expect(bProps).toEqual([
+    expect.objectContaining({ name: 'List', structure: 'list', values: ['one', 'two'] }),
+    expect.objectContaining({ name: 'Size', value: 42 }),
+  ]);
+});
+
+it.each(['file', 'live'])('N2b preserves IFCPROPERTYLISTVALUE Title and unit #3 when destination set conflicts via native Name edit (%s extractor, #13362 Neon r9 finding 2)', async mode => {
+  const source = fixture.replace('(#4,#6)', '(#4,#6,#12)');
+  const extra = [
+    "#12=IFCPROPERTYLISTVALUE('List','Title',(IFCLABEL('one'),IFCLABEL('two')),$);",
+    "#19=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#20=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','KeepB',(#19));",
+    "#21=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#20);",
+    "#29=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('e'),$);",
+    "#30=IFCPROPERTYSET('0fffffffffffffffffffff',$,'C','FromC',(#29));",
+    "#31=IFCRELDEFINESBYPROPERTIES('1aaaaaaaaaaaaaaaaaaaaa',$,$,$,(#1),#30);",
+  ].join('\n');
+
+  // 1. Move A.List -> B.MovedList then natively rename C (#30) -> B
+  const listOnly = await setup(extra, source);
+  if (mode === 'live') listOnly.view.setOnDemandExtractor(id => extractPropertiesOnDemand(listOnly.store, id, listOnly.view));
+  listOnly.view.renameProperty([1], path('A', 'List'), path('B', 'MovedList'));
+  listOnly.view.setAttribute(30, 'Name', 'B');
+
+  const listOut = listOnly.write();
+  expect.soft(listOut).toContain("IFCPROPERTYLISTVALUE('MovedList','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
+  const { store: parsedList } = await setup('', listOut);
+  const movedListProps = extractPropertiesOnDemand(parsedList, 1).filter(s => s.name === 'B').flatMap(s => s.properties);
+  expect(movedListProps).toContainEqual(expect.objectContaining({ name: 'MovedList', structure: 'list', values: ['one', 'two'] }));
+
+  // 2. Also move and edit A.Width -> B.MovedSize before conflict
+  const withUnit = await setup(extra, source);
+  if (mode === 'live') withUnit.view.setOnDemandExtractor(id => extractPropertiesOnDemand(withUnit.store, id, withUnit.view));
+  withUnit.view.renameProperty([1], path('A', 'List'), path('B', 'MovedList'));
+  withUnit.view.renameProperty([1], path('A', 'Width'), path('B', 'MovedSize'));
+  withUnit.view.setProperty(1, 'B', 'MovedSize', 42, PropertyValueType.Real);
+  withUnit.view.setAttribute(30, 'Name', 'B');
+
+  const unitOut = withUnit.write();
+  expect.soft(unitOut).toContain("IFCPROPERTYLISTVALUE('MovedList','Title',(IFCLABEL('one'),IFCLABEL('two')),$)");
+  expect.soft(unitOut).toMatch(/IFCPROPERTYSINGLEVALUE\('MovedSize',\$,IFCLENGTHMEASURE\(42\.?0*\),#3\)/);
+  const { store: parsedUnit } = await setup('', unitOut);
+  const unitProps = extractPropertiesOnDemand(parsedUnit, 1).filter(s => s.name === 'B').flatMap(s => s.properties);
+  expect(unitProps).toContainEqual(expect.objectContaining({ name: 'MovedList', structure: 'list', values: ['one', 'two'] }));
+  expect(unitProps).toContainEqual(expect.objectContaining({ name: 'MovedSize', value: 42 }));
+});
+
+it('N2c does not throw on an unwritable member of a single deleted destination set (#13362 Neon r9 finding 2)', async () => {
+  const extra = [
+    "#21=IFCPROPERTYSINGLEVALUE('Size',$,IFCLENGTHMEASURE(10.),#2);",
+    "#20=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted',(#21));",
+    "#22=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#20);",
+  ].join('\n');
+
+  const { view, write } = await setup(extra);
+  view.setPositionalAttribute(21, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  view.deletePropertySet(1, 'B');
+  view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain("'Deleted'");
+  expect.soft(out).not.toMatch(/^#21=/m);
+
+  // Control: an unwritable edit on the live moved member #4 still refuses export.
+  const control = await setup(extra);
+  control.view.setPositionalAttribute(4, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  control.view.deletePropertySet(1, 'B');
+  control.view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
+  expect(control.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+});
+
+it('N2d does not inherit unit #2 from a deleted destination member (#13362 Neon r9 finding 2)', async () => {
+  const extra = [
+    "#21=IFCPROPERTYSINGLEVALUE('Size',$,IFCLENGTHMEASURE(10.),#2);",
+    "#20=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'B','Deleted',(#21));",
+    "#22=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#20);",
+  ].join('\n');
+
+  // 1. In-session property A.Temp=12 moved to B.Size must not inherit deleted #21's unit #2.
+  const { view, write } = await setup(extra);
+  view.deletePropertySet(1, 'B');
+  view.setProperty(1, 'A', 'Temp', 12, PropertyValueType.Real);
+  view.renameProperty([1], path('A', 'Temp'), path('B', 'Size'));
+
+  const out = write();
+  expect.soft(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(12\.?0*\),\$\)/);
+  expect.soft(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Size',[^;]*#2\)/);
+  expect.soft(out).not.toContain("'Deleted'");
+
+  // 2. Mixed: A.Width(#4, unit #3) -> B.Width edited to 40 alongside A.Temp -> B.Size keeps #3 on Width and $ on Size.
+  const mixed = await setup(extra);
+  mixed.view.deletePropertySet(1, 'B');
+  mixed.view.setProperty(1, 'A', 'Temp', 12, PropertyValueType.Real);
+  mixed.view.renameProperty([1], path('A', 'Temp'), path('B', 'Size'));
+  mixed.view.renameProperty([1], path('A', 'Width'), path('B', 'Width'));
+  mixed.view.setProperty(1, 'B', 'Width', 40, PropertyValueType.Real);
+
+  const mixedOut = mixed.write();
+  expect.soft(mixedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCLENGTHMEASURE\(40\.?0*\),#3\)/);
+  expect.soft(mixedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(12\.?0*\),\$\)/);
+  expect.soft(mixedOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Size',[^;]*#2\)/);
+  expect.soft(mixedOut).not.toContain("'Deleted'");
+});

@@ -53,18 +53,15 @@ const IFC_TYPE_NAME = /^IFC[A-Z]+$/;
 function dataTypeName(raw: string, gate: GateContext | undefined, versions: readonly IFCVersion[]): { name?: string; elsewhere?: true } {
   const known = (t: string): boolean => (gate ? versions.some((v) => gate.tables[v].dataTypes.has(t)) : IFC_TYPE_NAME.test(t) && ifcMeasureToXsdTypes(t, versions[0]).length > 0);
   // A type some other schema has (`IfcTime`, or the word `Time`, under IFC2X3) is not rewritten: it is noted and ignored.
-  const elsewhere = (t: string): { elsewhere?: true } => (gate && Object.values(gate.tables).some((x) => x.dataTypes.has(t)) ? { elsewhere: true } : {});
+  const inAny = (t: string): boolean => !!gate && Object.values(gate.tables).some((x) => x.dataTypes.has(t));
+  const miss = (t: string): { elsewhere?: true } => (inAny(t) ? { elsewhere: true } : {});
   const word = lookup(IFC_TYPE, raw.toLowerCase().replace(/\s+/g, ''));
-  if (word) return !gate || known(word) ? { name: word } : elsewhere(word);
+  if (word) return !gate || known(word) ? { name: word } : miss(word);
   const upper = raw.toUpperCase().replace(/\s+/g, '');
-  if (upper.startsWith('IFC')) {
-    if (known(upper)) return { name: upper };
-    const other = elsewhere(upper);
-    return !other.elsewhere && gate && known(`${upper}MEASURE`) ? { name: `${upper}MEASURE` } : other;
-  }
+  const t = upper.startsWith('IFC') ? upper : `IFC${upper}`;
+  if (known(t)) return { name: t };
   // `MEASURE` is added only where the tables know the result: the measure map takes any name ending in it.
-  const name = [`IFC${upper}`, ...(gate ? [`IFC${upper}MEASURE`] : [])].find(known);
-  return name ? { name } : elsewhere(`IFC${upper}`);
+  return gate && !inAny(t) && known(`${t}MEASURE`) ? { name: `${t}MEASURE` } : miss(t);
 }
 
 const ENTITY_ALIAS: Record<string, string> = { ROOM: 'IFCSPACE', STOREY: 'IFCBUILDINGSTOREY', FLOOR: 'IFCBUILDINGSTOREY', STAIRS: 'IFCSTAIR' };
@@ -154,7 +151,6 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   // about one of those cells cites its row; a note about the values cites the part's first row.
   const ref = cite(g.rows[0]);
   const firstRow = (f: SheetField): Row | undefined => lead.find((r) => r.cell(f) !== '');
-  const first = (f: SheetField): string => firstRow(f)?.cell(f) ?? '';
   // The row of the data type kept, when one is written.
   let typeRow: Row | undefined;
   let named: string | undefined;
@@ -162,11 +158,11 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   if (g.facet === 'property') {
     // Spellings of one type (`Label`, `IfcLabel`) are one type; a cell naming no IFC type is noted and passed over.
     const types = new Map<string, { cell: string; row: Row }>();
-    const read = new Set<string>();
+    const seenCells = new Set<string>();
     for (const row of lead) {
       const cell = row.cell('dataType');
-      if (cell === '' || read.has(cell)) continue;
-      read.add(cell);
+      if (cell === '' || seenCells.has(cell)) continue;
+      seenCells.add(cell);
       const { name, elsewhere } = dataTypeName(cell, gate, versions);
       if (!name) notes.push({ ref: cite(row), message: `data type "${cell}" ${elsewhere ? `is not in ${versions.join(', ')}` : 'is not a known IFC data type'}; ignored` });
       else if (!types.has(name)) types.set(name, { cell, row });
@@ -186,7 +182,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   const writtenUri = uriRow?.cell('uri') ?? '';
   const uri = writtenUri && isUri(writtenUri) ? writtenUri : '';
   if (uriRow && !uri) notes.push({ ref: cite(uriRow), message: `"${writtenUri}" is not an http, https, ftp or urn URI; dropped` });
-  const instructions = first('instructions');
+  const instructions = firstRow('instructions')?.cell('instructions') ?? '';
   const prohibited = optionality === 'prohibited';
   // A cell may list several values, one per line or separated by semicolons; a mark `isNoValue` reads is no value.
   const listed = g.rows.map((r) => r.cell('value').split(/[;\n]/).map((v) => v.trim()).filter((v) => v !== ''));
@@ -369,11 +365,10 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       if (allowedAs === 'required' && read.includes('optional')) notes.push({ ref, message: 'rows of one requirement say required and optional; read as required, allowing the optional rows\' values too' });
       if (banned.length > 0 && allowed.length > 0) notes.push({ ref, message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' });
       const writable = groupWritable(g, ref, notes);
-      const parts: [RequirementOptionality, Row[]][] = [[allowedAs, allowed], ['prohibited', banned]];
-      for (const [optionality, rows] of parts.filter(([, rows]) => rows.length > 0)) {
+      const parts: [RequirementOptionality, Row[], Row[]][] = [[allowedAs, allowed, lead], ['prohibited', banned, banned]];
+      for (const [optionality, rows, leading] of parts.filter(([, rows]) => rows.length > 0)) {
         asked++;
-        // Cited at the part's first row, where its values start; the required rows lead its data type, URI and instructions.
-        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, notes, rows === allowed ? lead : rows, (row) => at(row.n));
+        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, notes, leading, (row) => at(row.n));
         if (r) requirements.push(r);
       }
     }

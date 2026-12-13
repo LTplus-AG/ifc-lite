@@ -1629,3 +1629,82 @@ it('keeps id-less sibling members visible under concrete rename removals while h
   ]);
   expect(fromTable.filter(s => s.name === 'P')).toEqual([]);
 });
+
+it('hides every same-named base member when deleteAll is set (#13362 code review round 12 finding 2)', () => {
+  // 1. Three base sets named P: #10 moved away, then deleteProperty sets deleteAll over #11 and #12.
+  let exposeOthers = false;
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'inst1',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+    ...(exposeOthers
+      ? [
+          {
+            name: 'P',
+            globalId: 'inst2',
+            properties: [{ expressId: 11, name: 'X', value: 'from11', type: PropertyValueType.String }],
+          },
+          {
+            name: 'P',
+            globalId: 'inst3',
+            properties: [{ expressId: 12, name: 'X', value: 'from12', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeOthers = true;
+
+  const del = view.deleteProperty(1, 'P', 'X');
+  expect(del?.oldValue).toBe('from11');
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    renameRemoval: 'vacated',
+    removedId: 10,
+    deleteAll: true,
+  });
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+
+  undo(view);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('from11');
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toMatchObject([
+    { globalId: 'inst2', properties: [{ name: 'X', value: 'from11' }] },
+    { globalId: 'inst3', properties: [{ name: 'X', value: 'from12' }] },
+  ]);
+
+  // 2. When inst3 carries an id-less X, deleteAll also hides it across instances.
+  let exposeIdless = false;
+  const withIdless = new MutablePropertyView(null, 'model');
+  withIdless.setOnDemandExtractor(() => [
+    {
+      name: 'P',
+      globalId: 'inst1',
+      properties: [{ expressId: 10, name: 'X', value: 'from10', type: PropertyValueType.String }],
+    },
+    ...(exposeIdless
+      ? [
+          {
+            name: 'P',
+            globalId: 'inst2',
+            properties: [{ expressId: 11, name: 'X', value: 'from11', type: PropertyValueType.String }],
+          },
+          {
+            name: 'P',
+            globalId: 'inst3',
+            properties: [{ name: 'X', value: 'idless12', type: PropertyValueType.String }],
+          },
+        ]
+      : []),
+  ]);
+
+  withIdless.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  exposeIdless = true;
+  withIdless.deleteProperty(1, 'P', 'X');
+  expect(withIdless.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(withIdless.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+});

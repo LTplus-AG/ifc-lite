@@ -124,11 +124,12 @@ export function removedMemberIds(mutation: RemovedIds | undefined): readonly num
   return mutation.removedId !== undefined ? [mutation.removedId] : undefined;
 }
 
-/** True when `mutation`'s rename-removed ids explicitly hide `expressId`. */
+/** True when `mutation` hides `expressId` across every same-named instance (exact `deleteAll` or explicit removed id). */
 export function memberHiddenByRemoval(
-  mutation: RemovedIds | undefined,
+  mutation: DeleteIdentity | undefined,
   expressId: number | undefined,
 ): boolean {
+  if (mutation?.operation === 'DELETE' && mutation.deleteAll) return true;
   const removed = removedMemberIds(mutation);
   return removed !== undefined && expressId !== undefined && removed.includes(expressId);
 }

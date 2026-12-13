@@ -389,6 +389,15 @@ describe('colliding property paths', () => {
     return view;
   }
 
+  it('refuses a set rename before source tombstones overwrite another edit (#13362 finding 4)', () => {
+    const view = colliding();
+    view.setProperty(1, 'A:B', 'C', 'kept');
+    const before = snapshot(view);
+    expect(() => view.renameProperty([1], set('A'), set('Dest'))).toThrow(/Cannot rename.*share a storage key/);
+    expect(snapshot(view)).toEqual(before);
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('kept');
+  });
+
   it('keeps edits under a longer set name through set undo and redo (#13362 R)', () => {
     const view = colliding();
     view.setProperty(1, 'A:B', 'C', 'x');

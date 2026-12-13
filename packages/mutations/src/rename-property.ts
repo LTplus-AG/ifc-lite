@@ -47,22 +47,37 @@ export function renamePropertyOverlay(
   if (resolved.status === 'missing-property') throw new Error(`Property "${from.propName}" not found in "${from.psetName}" on #${id}`);
   const { source, property, base, find, sets } = resolved;
   // Overlay keys join names with ':', so "A:B"."C" and "A"."B:C" share one key.
-  // A destination key held by any other path, the source included, would
-  // overwrite or delete that member. Without ':' in a destination name, keys are unique.
-  const names = to.propName === undefined ? source.properties.map(p => p.name) : [to.propName];
-  if ([to.psetName, ...names].some(name => name.includes(':'))) {
-    const destinations = new Map(names.map(name => [propertyKey(id, to.psetName, name), name]));
-    // A tombstone still owns its key. Overwriting it would resurrect a deleted base member.
+  // Set deletion writes tombstones even for hidden base members. Check those
+  // keys as well as the visible source and destination before either write.
+  const keys = new Map<string, string>();
+  const check = (set: string, name: string, reserve: boolean) => {
+    if (!set.includes(':') && !name.includes(':')) return;
+    const key = propertyKey(id, set, name);
+    const owner = keys.get(key);
+    if (owner !== undefined && owner !== set) {
+      throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
+    }
+    if (reserve) keys.set(key, set);
+  };
+  if (from.propName === undefined || to.propName === undefined) {
+    for (const set of base) {
+      if (set.name === source.name) {
+        for (const member of set.properties) check(source.name, member.name, true);
+      }
+    }
+    for (const member of source.properties) {
+      check(source.name, member.name, true);
+      check(to.psetName, member.name, true);
+    }
+  } else {
+    check(source.name, from.propName, true);
+    check(to.psetName, to.propName, true);
+  }
+  if (keys.size) {
     // Whole-set masks suppress the base independently of member keys.
-    // A replacement set in the effective rows still owns its live keys.
     const unmasked = base.filter(set => !ctx.deletedPsets.has(`${id}:${set.name}`));
     for (const set of [...unmasked, ...sets]) {
-      for (const member of set.properties) {
-        const name = destinations.get(propertyKey(id, set.name, member.name));
-        if (name !== undefined && (set.name !== to.psetName || member.name !== name)) {
-          throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
-        }
-      }
+      for (const member of set.properties) check(set.name, member.name, false);
     }
   }
   const renamedPath = { from: { ...from }, to: { ...to }, operation };

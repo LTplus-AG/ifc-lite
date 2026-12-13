@@ -1225,6 +1225,126 @@ ${quantities('#70')}`);
         expect(hasDanglingDefinedTarget(legacyStore, 10, addedView)).toBe(true);
     });
 
+    // #13363 review round 5 finding 2: unindexed non-plain source DefinesByProperties rows report dangling targets.
+    it('#13363 review round 5 finding 2 detects dangling targets in unindexed non-plain DefinesByProperties rows', async () => {
+        for (const attr5 of [
+            "(#999,#32,'bad')",
+            '(#999,#32,#0)',
+            '(#999,#32,0)',
+            "IFCPROPERTYSETDEFINITIONSET((#999,#32,'bad'))",
+        ]) {
+            const typeStore = await parse(`${model.replace('(#32)', '$').replace('(#33,#60,#61)', '(#33)')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),${attr5});`, '#3,#4', 'IFC4X3');
+            expect(hasDanglingDefinedTarget(typeStore, 31)).toBe(true);
+            expect(extractMaterialVolumes(typeStore, 10)).toMatchObject({
+                elementVolume: null,
+                volumeSource: null,
+                complete: false,
+            });
+            const view = new MutablePropertyView(null, 'm');
+            expect(hasDanglingDefinedTarget(typeStore, 31, view)).toBe(true);
+            expect(extractMaterialVolumes(typeStore, 10, view)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: false,
+            });
+            expect(readCurrentTypeQuantities(typeStore, 10, view)).toEqual({
+                status: 'unavailable',
+                reason: 'Native type quantity definition is unreadable',
+                value: null,
+            });
+
+            const cleaned = new MutablePropertyView(null, 'm');
+            cleaned.setPositionalAttribute(70, 5, [32]);
+            expect(hasDanglingDefinedTarget(typeStore, 31, cleaned)).toBe(false);
+            expect(extractMaterialVolumes(typeStore, 10, cleaned)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+
+            const deleted = new MutablePropertyView(null, 'm');
+            deleted.deleteEntity(70);
+            expect(hasDanglingDefinedTarget(typeStore, 31, deleted)).toBe(false);
+            expect(extractMaterialVolumes(typeStore, 10, deleted)).toMatchObject({
+                elementVolume: null,
+                volumeSource: null,
+                complete: true,
+            });
+        }
+
+        for (const attr5 of [
+            "(#999,'bad')",
+            '(#999,#0)',
+            '(#999,0)',
+            '(#32,#0)',
+        ]) {
+            const occStore = await parse(`${occurrenceModel}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),${attr5});`, '#3,#4', 'IFC4X3');
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                expect(hasDanglingDefinedTarget(occStore, 10, view)).toBe(true);
+                expect(extractMaterialVolumes(occStore, 10, view)).toMatchObject({
+                    elementVolume: 8,
+                    volumeSource: 'NetVolume',
+                    complete: false,
+                });
+            }
+
+            const cleaned = new MutablePropertyView(null, 'm');
+            cleaned.setPositionalAttribute(70, 5, [32]);
+            expect(hasDanglingDefinedTarget(occStore, 10, cleaned)).toBe(false);
+            expect(extractMaterialVolumes(occStore, 10, cleaned)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+
+            const deleted = new MutablePropertyView(null, 'm');
+            deleted.deleteEntity(70);
+            expect(hasDanglingDefinedTarget(occStore, 10, deleted)).toBe(false);
+            expect(extractMaterialVolumes(occStore, 10, deleted)).toMatchObject({
+                elementVolume: 8,
+                volumeSource: 'NetVolume',
+                complete: true,
+            });
+        }
+
+        const retrySource = await parse(`${occurrenceModel}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),(#999,'bad'));`, '#3,#4', 'IFC4X3');
+        const retryStore: IfcDataStore = {
+            ...retrySource,
+            selectionRelationshipIndex: {
+                ...retrySource.selectionRelationshipIndex!,
+                exceptionalSubjects: new Map(),
+                retryTypeRows: [70],
+            },
+        };
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(hasDanglingDefinedTarget(retryStore, 10, view)).toBe(true);
+        }
+
+        const noIndexStore: IfcDataStore = { ...retrySource, selectionRelationshipIndex: undefined };
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(hasDanglingDefinedTarget(noIndexStore, 10, view)).toBe(true);
+        }
+
+        const baseInverse = retrySource.relationships.inverse;
+        const noEdgesInverse: typeof baseInverse = {
+            ...baseInverse,
+            getTargets: baseInverse.getTargets.bind(baseInverse),
+            getEdges: baseInverse.getEdges.bind(baseInverse),
+            hasAnyEdges: baseInverse.hasAnyEdges.bind(baseInverse),
+        };
+        Object.defineProperty(noEdgesInverse, 'getEdges', { value: undefined });
+        const noEdgesStore: IfcDataStore = {
+            ...retrySource,
+            relationships: { ...retrySource.relationships, inverse: noEdgesInverse },
+        };
+        for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+            expect(hasDanglingDefinedTarget(noEdgesStore, 10, view)).toBe(true);
+        }
+    });
+
     // #13363 code review round 5 finding 5: visiting type reads distinguish definition-level problems from missing complex children.
     it('#13363 uses definition-level refusal reasons instead of complex-child reasons on visiting type reads', async () => {
         const badHasPropertySets = await parse(model.replace('(#32)', '(#32,$)'));

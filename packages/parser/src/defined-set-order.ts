@@ -4,10 +4,11 @@
 
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { skipCommas } from './columnar-parser-attributes.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { strictRef } from './current-type-relationships.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
-import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
+import { propertyDefinitionRefsOfValue, readPropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 
 const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
@@ -15,11 +16,80 @@ const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
   source: IfcDataStore['source'];
   owners: Set<number>;
 }>>();
+const legacyMissingPropertyRels = new WeakMap<IfcDataStore, { source: IfcDataStore['source']; ids: number[] }>();
 
 function isDanglingTarget(store: IfcDataStore, target: number, view: MetadataReadView): boolean {
+  if (target <= 0) return true;
   if (view.isDeleted(target)) return false;
   if (getEntityRefFromStore(store, target)) return false;
   return !effectiveMetadataRecord(store, target, view);
+}
+
+function legacyMissingPropertyRelIds(store: IfcDataStore): readonly number[] {
+  const cached = legacyMissingPropertyRels.get(store);
+  if (cached && cached.source === store.source) return cached.ids;
+  const represented = new Set(store.relationships?.forward?.edgeRelIds ?? []);
+  for (const id of store.relationships?.forward?.shadowedRelIds ?? []) represented.add(id);
+  // @raw-entity-enumeration-ok source DefinesByProperties rows absent from graph when selectionRelationshipIndex is unavailable
+  const all = store.entityIndex?.byType?.get('IFCRELDEFINESBYPROPERTIES') ?? [];
+  const ids = all.filter(id => !represented.has(id));
+  legacyMissingPropertyRels.set(store, { source: store.source, ids });
+  return ids;
+}
+
+function sourcePropertyDefinitionValue(store: IfcDataStore, relId: number) {
+  const ref = getEntityRefFromStore(store, relId);
+  if (!ref || !store.source?.length) return null;
+  const rec = store.source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength);
+  let pos = 0;
+  while (pos < rec.byteLength && rec[pos] !== 0x28) pos++;
+  if (pos >= rec.byteLength) return null;
+  pos = skipCommas(rec, pos + 1, rec.byteLength, 5);
+  return readPropertyDefinitionValue(rec, pos, rec.byteLength);
+}
+
+function sourceRelationHasDanglingTarget(store: IfcDataStore, relId: number, view?: MetadataReadView): boolean {
+  if (!store.source?.length) return false;
+  const relating = sourcePropertyDefinitionValue(store, relId);
+  if (!relating) return true;
+  return relating.ids.some(target => view ? isDanglingTarget(store, target, view) : (target <= 0 || !getEntityRefFromStore(store, target)));
+}
+
+function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?: MetadataReadView): boolean {
+  const index = store.selectionRelationshipIndex;
+  const candidates: Array<readonly [number, boolean]> = [];
+  if (index) {
+    for (const id of index.exceptionalSubjects.get(ownerId) ?? []) candidates.push([id, true]);
+    for (const id of index.retryTypeRows) candidates.push([id, false]);
+  } else {
+    for (const id of legacyMissingPropertyRelIds(store)) candidates.push([id, false]);
+  }
+  if (candidates.length === 0) return false;
+  const canListEdits = view ? Boolean(view.getAttributeOverrideEntityIds || view.getEffectiveChanges) : false;
+  const retypes = view?.getTypeMutations?.();
+  const seen = new Set<number>();
+  for (const [relId, knownSubject] of candidates) {
+    if (seen.has(relId)) continue;
+    seen.add(relId);
+    if (getEntityRefFromStore(store, relId)?.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
+    if (view) {
+      if (view.isDeleted(relId)) continue;
+      const edited = Boolean(retypes?.has(relId)
+        || view.getPositionalMutationsForEntity(relId) !== null
+        || view.getAttributeMutationsForEntity(relId).length > 0);
+      if (edited) {
+        if (canListEdits) continue;
+        if (relationHasDanglingTarget(store, relId, ownerId, view)) return true;
+        continue;
+      }
+    }
+    if (!knownSubject) {
+      const entity = store.getEntity(relId);
+      if (!Array.isArray(entity?.attributes[4]) || !entity.attributes[4].some(member => strictRef(member) === ownerId)) continue;
+    }
+    if (sourceRelationHasDanglingTarget(store, relId, view)) return true;
+  }
+  return false;
 }
 
 function relationHasDanglingTarget(store: IfcDataStore, relId: number, ownerId: number, view: MetadataReadView): boolean {
@@ -76,12 +146,14 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
   const inverse = store.relationships?.inverse;
   if (!view) {
     return (inverse?.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
-      .some(target => !getEntityRefFromStore(store, target));
+      .some(target => target <= 0 || !getEntityRefFromStore(store, target))
+      || hasUnindexedDanglingTarget(store, ownerId);
   }
   if (editedDanglingOwners(store, view).has(ownerId)) return true;
   if (typeof inverse?.getEdges !== 'function') {
     return (inverse?.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
-      .some(target => isDanglingTarget(store, target, view));
+      .some(target => isDanglingTarget(store, target, view))
+      || hasUnindexedDanglingTarget(store, ownerId, view);
   }
   const canListEdits = Boolean(view.getAttributeOverrideEntityIds || view.getEffectiveChanges);
   const retypes = view.getTypeMutations?.();
@@ -97,7 +169,7 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
       if (!edited) return dangling;
       return relationHasDanglingTarget(store, relId, ownerId, view);
     });
-  });
+  }) || hasUnindexedDanglingTarget(store, ownerId, view);
 }
 
 const typeRankCache = new WeakMap<object, Map<string, Map<number, number>>>();

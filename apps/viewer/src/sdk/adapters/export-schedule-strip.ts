@@ -88,28 +88,25 @@ function isScheduleStripType(typeUpper: string): boolean {
   );
 }
 
-function throwResyncRefusal(stmt: StepEntityStatement, raw: string): never {
+function throwResyncRefusal(stmt: StepEntityStatement, reason: string): never {
   const typeLabel = stmt.typeUpper || 'complex instance';
-  const reason = hasCommentMarker(raw)
-    ? 'contains /* or */ in an unescaped-apostrophe record'
-    : 'has an unescaped apostrophe in a string';
   throw new Error(
-    `Cannot rewrite the schedule: record #${stmt.idKey} (${typeLabel}) ${reason}, so its extent is ambiguous. Fix the source file or discard schedule edits to export.`,
+    `Cannot rewrite the schedule: record #${stmt.idKey} (${typeLabel}) ${reason}. Fix the source file or discard schedule edits to export.`,
   );
 }
 
 const hasCommentMarker = (raw: string): boolean => raw.includes('/*') || raw.includes('*/');
 
 /**
- * Raw `#N` token scan used for resynced spans and as the fallback when
- * `referencesAnyId` meets an unclosed comment, unclean literal, or stray
- * apostrophe outside a literal position, ignoring quote and comment state.
+ * First `#N` token in `raw` whose normalized key is in `ids`, ignoring quote
+ * and comment state. Used for resynced spans and `referencesAnyId` fallback.
  */
-function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
+function firstRawReferencedId(raw: string, ids: ReadonlySet<string>): string | undefined {
   for (const m of raw.matchAll(/#(\d+)/g)) {
-    if (ids.has(normalizeExpressIdKey(m[1]))) return true;
+    const idKey = normalizeExpressIdKey(m[1]);
+    if (ids.has(idKey)) return idKey;
   }
-  return false;
+  return undefined;
 }
 
 /**
@@ -160,7 +157,7 @@ export function stripScheduleEntities(stepContent: string): string {
 
   for (const { stmt, raw } of resyncedSpans) {
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper) || hasRecordHeadOfType(raw, ALWAYS_SCHEDULE_TYPES)) {
-      throwResyncRefusal(stmt, raw);
+      throwResyncRefusal(stmt, 'has an unescaped apostrophe in a string, so its extent is ambiguous');
     }
   }
 
@@ -171,8 +168,12 @@ export function stripScheduleEntities(stepContent: string): string {
   }
 
   for (const { stmt, raw } of resyncedSpans) {
-    if (hasCommentMarker(raw) || rawReferencesAnyId(raw, scheduleIds)) {
-      throwResyncRefusal(stmt, raw);
+    if (hasCommentMarker(raw)) {
+      throwResyncRefusal(stmt, 'contains /* or */ in an unescaped-apostrophe record');
+    }
+    const matchedId = firstRawReferencedId(raw, scheduleIds);
+    if (matchedId !== undefined) {
+      throwResyncRefusal(stmt, `mentions schedule record #${matchedId} in an unescaped-apostrophe record`);
     }
   }
 
@@ -367,7 +368,7 @@ function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
       if (lastCloser >= i + 2) {
         i = rest.indexOf('*/', i + 2) + 2;
       } else {
-        return rawReferencesAnyId(rest.slice(i), ids);
+        return firstRawReferencedId(rest.slice(i), ids) !== undefined;
       }
     } else if (c === 0x27 /* ' */) {
       if (afterDelim) {
@@ -381,7 +382,7 @@ function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
           continue;
         }
       }
-      return rawReferencesAnyId(rest.slice(i), ids);
+      return firstRawReferencedId(rest.slice(i), ids) !== undefined;
     } else if (c === 0x23 /* # */) {
       let d = i + 1;
       while (d < rest.length && rest.charCodeAt(d) >= 0x30 && rest.charCodeAt(d) <= 0x39) d++;

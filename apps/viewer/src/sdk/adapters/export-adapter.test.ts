@@ -75,7 +75,14 @@ function unsplitRefusal(idKey: string | number, typeUpper: string): RegExp {
 /** Matches the refusal for a comment-marked resynced record `#idKey` of type `typeUpper`. */
 function commentMarkerRefusal(idKey: string | number, typeUpper: string): RegExp {
   return new RegExp(
-    `Cannot rewrite the schedule: record #${idKey} \\(${typeUpper}\\) contains /\\* or \\*/ in an unescaped-apostrophe record, so its extent is ambiguous\\. Fix the source file or discard schedule edits to export\\.`,
+    `Cannot rewrite the schedule: record #${idKey} \\(${typeUpper}\\) contains /\\* or \\*/ in an unescaped-apostrophe record\\. Fix the source file or discard schedule edits to export\\.`,
+  );
+}
+
+/** Matches the refusal for a resynced record `#idKey` mentioning schedule record `#scheduleIdKey`. */
+function scheduleRefRefusal(idKey: string | number, typeUpper: string, scheduleIdKey: string | number): RegExp {
+  return new RegExp(
+    `Cannot rewrite the schedule: record #${idKey} \\(${typeUpper}\\) mentions schedule record #${scheduleIdKey} in an unescaped-apostrophe record\\. Fix the source file or discard schedule edits to export\\.`,
   );
 }
 
@@ -1251,7 +1258,7 @@ test('followsArgDelimiter skips STEP comments before a literal during resync (#1
     for (const schedule of [makeGeneratedSchedule(), null] as const) {
       assert.throws(
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
-        commentMarkerRefusal('5', 'IFCTASK'),
+        unsplitRefusal('5', 'IFCTASK'),
         `${label} refuses resynced #5 with comment marker when scheduleIsEdited=true (schedule=${schedule === null ? 'null' : 'generated'})`,
       );
     }
@@ -1297,7 +1304,7 @@ test('followsArgDelimiter skips nested-opener comments after unclean literals co
     for (const schedule of [makeGeneratedSchedule(), null] as const) {
       assert.throws(
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
-        commentMarkerRefusal('5', 'IFCTASK'),
+        unsplitRefusal('5', 'IFCTASK'),
         `${label} refuses resynced #5 with comment marker when scheduleIsEdited=true (schedule=${schedule === null ? 'null' : 'generated'})`,
       );
     }
@@ -1315,7 +1322,7 @@ test('resynced unframed schedule tasks strip on clean splits while resynced sche
 
   assert.throws(
     () => injectScheduleIntoStep(unsplitMultiSource, null, STUB_STORE, { scheduleIsEdited: true }),
-    commentMarkerRefusal('5', 'IFCTASK'),
+    unsplitRefusal('5', 'IFCTASK'),
     'cleared export refuses unsplit unframed task #5',
   );
 
@@ -1369,7 +1376,7 @@ test('resynced unframed schedule tasks strip on clean splits while resynced sche
   ] as const) {
     assert.throws(
       () => injectScheduleIntoStep(unsplitSingleSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      commentMarkerRefusal('5', 'IFCTASK'),
+      unsplitRefusal('5', 'IFCTASK'),
       `${label} refuses unsplit unframed #5 instead of duplicating or leaving stale task`,
     );
   }
@@ -1427,7 +1434,7 @@ test('resynced unframed schedule tasks strip on clean splits while resynced sche
   for (const schedule of [null, makeGeneratedSchedule()] as const) {
     assert.throws(
       () => injectScheduleIntoStep(cleanSplitRelSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      unsplitRefusal('6', 'IFCRELASSIGNSTOPROCESS'),
+      scheduleRefRefusal('6', 'IFCRELASSIGNSTOPROCESS', '5'),
       `refuses resynced clean-split relation #6 hitting #5 (schedule=${schedule === null ? 'null' : 'generated'})`,
     );
   }
@@ -1607,7 +1614,7 @@ test('stripScheduleEntities refuses unsplit resynced schedule spans while keepin
   for (const schedule of [null, makeGeneratedSchedule()] as const) {
     assert.throws(
       () => injectScheduleIntoStep(unsplitNonAsciiRelSrc, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      unsplitRefusal('6', 'IFCRELASSIGNSTOPROCESS'),
+      scheduleRefRefusal('6', 'IFCRELASSIGNSTOPROCESS', '5'),
       `non-ASCII trailing wall referencing #5: refuses unsplit relation #6 (schedule=${schedule === null ? 'null' : 'generated'})`,
     );
   }
@@ -1640,7 +1647,7 @@ test('stripScheduleEntities refuses resynced pruned relations hitting schedule i
   for (const schedule of [null, makeGeneratedSchedule()] as const) {
     assert.throws(
       () => injectScheduleIntoStep(splitAssignsSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      unsplitRefusal('30', 'IFCRELASSIGNSTOPRODUCT'),
+      scheduleRefRefusal('30', 'IFCRELASSIGNSTOPRODUCT', '5'),
       `resynced IfcRelAssignsToProduct #30 hitting #5 refuses (schedule=${schedule === null ? 'null' : 'generated'})`,
     );
   }
@@ -1657,7 +1664,7 @@ test('stripScheduleEntities refuses resynced pruned relations hitting schedule i
   for (const schedule of [null, makeGeneratedSchedule()] as const) {
     assert.throws(
       () => injectScheduleIntoStep(splitNestsSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      unsplitRefusal('31', 'IFCRELNESTS'),
+      scheduleRefRefusal('31', 'IFCRELNESTS', '5'),
       `resynced IfcRelNests #31 hitting #5 refuses (schedule=${schedule === null ? 'null' : 'generated'})`,
     );
   }
@@ -1859,7 +1866,7 @@ test('stripScheduleEntities refuses unsplit resynced always-schedule heads on ed
         () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
         (err: unknown) => {
           assert.ok(err instanceof Error);
-          assert.match(err.message, commentMarkerRefusal(idKey, label));
+          assert.match(err.message, unsplitRefusal(idKey, label));
           return true;
         },
         `${label} refuses when scheduleIsEdited=true (schedule=${schedule === null ? 'null' : 'generated'})`,
@@ -1981,7 +1988,7 @@ test('stripScheduleEntities keeps unsplit non-schedule relations untouched and r
   const caseBSource = SAMPLE_STEP.replace('#12=IFCWALL', `${forwardRefRel}\n${framedTask}\n#12=IFCWALL`);
   assert.throws(
     () => injectScheduleIntoStep(caseBSource, makeParsedTask5Schedule(), STUB_STORE, { scheduleIsEdited: true }),
-    unsplitRefusal('31', 'IFCRELASSIGNSTOPROCESS'),
+    scheduleRefRefusal('31', 'IFCRELASSIGNSTOPROCESS', '5'),
     'forward-referencing unsplit relation #31 before #5 still refuses',
   );
 
@@ -1990,7 +1997,7 @@ test('stripScheduleEntities keeps unsplit non-schedule relations untouched and r
   const caseCSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${parityTrapRel}\n#12=IFCWALL`);
   assert.throws(
     () => injectScheduleIntoStep(caseCSource, null, STUB_STORE, { scheduleIsEdited: true }),
-    unsplitRefusal('30', 'IFCRELSEQUENCE'),
+    scheduleRefRefusal('30', 'IFCRELSEQUENCE', '5'),
     'unsplit relation #30 referencing #5 before trailing literal still refuses despite apostrophe parity',
   );
 
@@ -2178,7 +2185,7 @@ test('stripScheduleEntities refuses unsplit resynced spans of any head type that
     const src = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
     assert.throws(
       () => injectScheduleIntoStep(src, null, STUB_STORE, { scheduleIsEdited: true }),
-      commentMarkerRefusal('2', 'IFCWALL'),
+      unsplitRefusal('2', 'IFCWALL'),
       `${label} refuses on #2`,
     );
   }
@@ -2197,7 +2204,7 @@ test('stripScheduleEntities refuses unsplit resynced spans of any head type that
   const wallSwallowingRefSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${wallSwallowingRefLine}\n#12=IFCWALL`);
   assert.throws(
     () => injectScheduleIntoStep(wallSwallowingRefSource, null, STUB_STORE, { scheduleIsEdited: true }),
-    unsplitRefusal('2', 'IFCWALL'),
+    scheduleRefRefusal('2', 'IFCWALL', '5'),
     'unsplit #2=IFCWALL swallowing relation referencing #5 refuses on #2',
   );
 
@@ -2235,7 +2242,7 @@ test('stripScheduleEntities refuses split resynced spans whose trailing records 
     ] as const) {
       assert.throws(
         () => injectScheduleIntoStep(src, schedule, STUB_STORE, { scheduleIsEdited: true }),
-        commentMarkerRefusal('40', 'IFCRELASSIGNSTOCONTROL'),
+        unsplitRefusal('40', 'IFCRELASSIGNSTOCONTROL'),
         `trailing task with comment marker (${prefixLabel}, ${label}) refuses on #40`,
       );
     }
@@ -2397,7 +2404,7 @@ test('stripScheduleEntities refuses resynced records (framed or unsplit) mention
     ] as const) {
       assert.throws(
         () => injectScheduleIntoStep(src, schedule, STUB_STORE, { scheduleIsEdited: true }),
-        unsplitRefusal('30', 'IFCRELSEQUENCE'),
+        scheduleRefRefusal('30', 'IFCRELSEQUENCE', '5'),
         `${caseLabel} (${label}): refuses on #30 when raw scan finds #5`,
       );
     }
@@ -2427,7 +2434,7 @@ test('stripScheduleEntities refuses resynced records (framed or unsplit) mention
     const src = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${line}\n#12=IFCWALL`);
     assert.throws(
       () => injectScheduleIntoStep(src, null, STUB_STORE, { scheduleIsEdited: true }),
-      unsplitRefusal('30', 'IFCRELSEQUENCE'),
+      scheduleRefRefusal('30', 'IFCRELSEQUENCE', '5'),
       `${label} still refuses on #30`,
     );
   }
@@ -2446,7 +2453,7 @@ test('stripScheduleEntities scans resynced records (framed and unsplit) raw and 
   ] as const) {
     assert.throws(
       () => injectScheduleIntoStep(framedSrc, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      unsplitRefusal('30', 'IFCRELSEQUENCE'),
+      scheduleRefRefusal('30', 'IFCRELSEQUENCE', '5'),
       `framed stray apostrophe pairing (${label}): refuses #30 instead of letting stray pairing hide #5`,
     );
   }
@@ -2466,7 +2473,7 @@ test('stripScheduleEntities scans resynced records (framed and unsplit) raw and 
   ] as const) {
     assert.throws(
       () => injectScheduleIntoStep(unsplitSrc, schedule, STUB_STORE, { scheduleIsEdited: true }),
-      unsplitRefusal('30', 'IFCRELSEQUENCE'),
+      scheduleRefRefusal('30', 'IFCRELSEQUENCE', '5'),
       `unsplit stray apostrophe pairing hiding #5 (${label}) refuses on #30`,
     );
   }
@@ -2477,13 +2484,12 @@ test('stripScheduleEntities scans resynced records (framed and unsplit) raw and 
   );
 });
 
-test('stripScheduleEntities reports comment-marker refusals separately from apostrophe-only refusals (#13370 code review round 11 finding 3)', () => {
+test('stripScheduleEntities reports each refusal trigger accurately without cross-contamination (#13370 code review round 11 finding 3, updated round 13 finding 3)', () => {
   const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
 
   const commentCases = [
     ['2', 'IFCWALL', "#2=IFCWALL('Owner's wall,',#10,'C:/*tmp');#3=ÄWALL(',',1);", true],
     ['30', 'IFCRELSEQUENCE', "#30=IFCRELSEQUENCE('it's',#10,'a*/b',$,#20,#21,$,.FINISH_START.,$);", true],
-    ['5', 'IFCTASK', "#5=IFCTASK('it's',#10,/* c */'see;#9999=done',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);", false],
   ] as const;
   for (const [idKey, typeUpper, line, needsFramedTask] of commentCases) {
     const prefix = needsFramedTask ? `${framedTask}\n` : '';
@@ -2493,18 +2499,20 @@ test('stripScheduleEntities reports comment-marker refusals separately from apos
       (err: unknown) => {
         assert.ok(err instanceof Error);
         assert.match(err.message, commentMarkerRefusal(idKey, typeUpper));
-        assert.doesNotMatch(err.message, /has an unescaped apostrophe in a string/);
+        assert.doesNotMatch(err.message, /extent is ambiguous/);
+        assert.doesNotMatch(err.message, /mentions schedule record/);
         return true;
       },
       `comment-marked #${idKey} (${typeUpper}) reports comment-marker refusal`,
     );
   }
 
-  const apostropheCases = [
-    ['30', 'IFCRELSEQUENCE', "#30=IFCRELSEQUENCE('it's',#10,'see;#9999=IFCWALL(1)',$,#5,#21,$,.FINISH_START.,$);", true],
+  const ambiguousCases = [
     ['5', 'IFCTASK', "#5=IFCTASK('it's',#10,'see;#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);", false],
+    ['5', 'IFCTASK', "#5=IFCTASK('it's',#10,/* c */'see;#9999=done',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);", false],
+    ['2', 'IFCWALL', "#2=IFCWALL('Owner's wall,',#10,$);#6 /* id */ = /* eq */ ifcTaskTime /* t */ (',',$);#3=ÄWALL(',',1);", false],
   ] as const;
-  for (const [idKey, typeUpper, line, needsFramedTask] of apostropheCases) {
+  for (const [idKey, typeUpper, line, needsFramedTask] of ambiguousCases) {
     const prefix = needsFramedTask ? `${framedTask}\n` : '';
     const src = SAMPLE_STEP.replace('#12=IFCWALL', `${prefix}${line}\n#12=IFCWALL`);
     assert.throws(
@@ -2513,9 +2521,29 @@ test('stripScheduleEntities reports comment-marker refusals separately from apos
         assert.ok(err instanceof Error);
         assert.match(err.message, unsplitRefusal(idKey, typeUpper));
         assert.doesNotMatch(err.message, /\/\* or \*\//);
+        assert.doesNotMatch(err.message, /mentions schedule record/);
         return true;
       },
-      `apostrophe-only #${idKey} (${typeUpper}) keeps existing apostrophe refusal`,
+      `always-schedule head #${idKey} (${typeUpper}) reports extent-ambiguous refusal even when /* appears in raw`,
+    );
+  }
+
+  const scheduleRefCases = [
+    ['30', 'IFCRELSEQUENCE', "#30=IFCRELSEQUENCE('it's',#10,'see;#9999=IFCWALL(1)',$,#5,#21,$,.FINISH_START.,$);", '5'],
+    ['30', 'IFCRELSEQUENCE', "#30=IFCRELSEQUENCE('g',#10,'Note's #5',$,#20,#21,$,.FINISH_START.,$);", '5'],
+  ] as const;
+  for (const [idKey, typeUpper, line, scheduleIdKey] of scheduleRefCases) {
+    const src = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${line}\n#12=IFCWALL`);
+    assert.throws(
+      () => injectScheduleIntoStep(src, null, STUB_STORE, { scheduleIsEdited: true }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, scheduleRefRefusal(idKey, typeUpper, scheduleIdKey));
+        assert.doesNotMatch(err.message, /extent is ambiguous/);
+        assert.doesNotMatch(err.message, /\/\* or \*\//);
+        return true;
+      },
+      `schedule-ref #${idKey} (${typeUpper}) reports schedule record #${scheduleIdKey}`,
     );
   }
 });
@@ -2537,7 +2565,7 @@ test('stripScheduleEntities refuses any resynced non-always-schedule record whos
     ] as const) {
       assert.throws(
         () => injectScheduleIntoStep(src, schedule, STUB_STORE, { scheduleIsEdited: true }),
-        unsplitRefusal(idKey, typeUpper),
+        scheduleRefRefusal(idKey, typeUpper, '5'),
         `framed resynced #${idKey} (${label}) refuses instead of letting stray pairing hide #5`,
       );
     }
@@ -2638,7 +2666,7 @@ test('stripScheduleEntities keeps resynced non-strip records mentioning a schedu
   );
   assert.throws(
     () => injectScheduleIntoStep(seqSrc, null, STUB_STORE, { scheduleIsEdited: true }),
-    unsplitRefusal('30', 'IFCRELSEQUENCE'),
+    scheduleRefRefusal('30', 'IFCRELSEQUENCE', '12'),
     'resynced IfcRelSequence mentioning #12 still refuses',
   );
 });

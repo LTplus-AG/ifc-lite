@@ -65,7 +65,14 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
     // rejection, quoted SELECT/string values and deferred source atoms).
     for (const expressId of candidates) {
       if (expressId === id || view.isDeleted(expressId)) continue;
-      const created = effectiveCreatedRecord(view, expressId, store.schemaVersion);
+      let created: ReturnType<typeof effectiveCreatedRecord>;
+      try {
+        created = effectiveCreatedRecord(view, expressId, store.schemaVersion);
+      } catch {
+        // swallow-ok: an unwritable created record cannot be scanned safely; treat its candidate edge conservatively as a live reference
+        parents.push(expressId);
+        continue;
+      }
       let text: string;
       if (created) text = created.text;
       else {

@@ -7,7 +7,9 @@ import { expect, it, vi } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { editOwnershipRefusal, effectiveReferencers } from './edit-ownership.js';
+import { effectiveCreatedRecord } from './effective-source-record.js';
 import { expandAffectedSet } from './affected-set.js';
+import { StepExporter } from './step-exporter.js';
 
 it('#6232 reuses immutable source references while live overlay ownership follows retarget and Undo', async () => {
   const bytes = new Uint8Array(await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url)));
@@ -168,4 +170,28 @@ it('#13360 Y3 resolves created targets without scanning the source index', async
   } finally {
     scans.mockRestore();
   }
+});
+
+it('#13360 review round 4 finding 3 aligns effectiveCreatedRecord with StepExporter on retyped entities and guards effectiveReferencers', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const colour = editor.addEntity('IfcColourRgb', [null, 1, 0, 0]).expressId;
+  const shading = editor.addEntity('IfcSurfaceStyleShading', [`#${colour}`, 0.7, '.0.']).expressId;
+  editor.setEntityType(shading, 'IfcSurfaceStyleRendering');
+  editor.setPositionalAttribute(shading, 2, 1);
+  editor.setPositionalAttribute(shading, 3, 0.4);
+  editor.setPositionalAttribute(shading, 7, { typed: { type: 'IfcSpecularExponent', value: '5' } });
+  editor.setAttribute(shading, 'Transparency', 'n/a');
+
+  const record = effectiveCreatedRecord(view, shading, store.schemaVersion);
+  const exported = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  expect(record?.notWritten.some(reason => reason.startsWith('Transparency = '))).toBe(true);
+  expect(exported).toContain(record!.text);
+  expect(effectiveReferencers(store, view)(colour)).toContain(shading);
+
+  const broken = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  editor.setPositionalAttribute(broken, 2, 'kept');
+  expect(effectiveReferencers(store, view)(colour)).toContain(broken);
 });

@@ -661,6 +661,37 @@ END-ISO-10303-21;`;
     expect(exported.attributes[1]).toBe(0.7);
     expect(rgb[0]).toBeCloseTo(170 / 255, 6);
   });
+
+  it('#13360 review round 4 finding 3 preserves SELECTs and rejects bad Transparency on retyped created rendering', async () => {
+    const { editor, store, save } = await glassFixture('IFC4');
+    const shading = editor.addEntity('IfcSurfaceStyleShading', ['#30', 0.7, '.0.']).expressId;
+    editor.setEntityType(shading, 'IfcSurfaceStyleRendering');
+    editor.setPositionalAttribute(shading, 2, 1);
+    editor.setPositionalAttribute(shading, 3, 0.4);
+    editor.setPositionalAttribute(shading, 7, { typed: { type: 'IfcSpecularExponent', value: '5' } });
+    editor.setAttribute(shading, 'Transparency', 'n/a');
+    editor.setPositionalAttribute(45, 2, [`#${shading}`]);
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    const reopened = (await open(save())).store;
+    const { rgb, shading: exported } = appearance(reopened, 40);
+    expect(exported.type).toBe('IFCSURFACESTYLERENDERING');
+    expect(exported.attributes[1]).toBe(0.7);
+    expect(exported.attributes[2]).toEqual(['IFCNORMALISEDRATIOMEASURE', 1]);
+    expect(exported.attributes[3]).toEqual(['IFCNORMALISEDRATIOMEASURE', 0.4]);
+    expect(exported.attributes[7]).toEqual(['IFCSPECULAREXPONENT', 5]);
+    expect(rgb[0]).toBeCloseTo(170 / 255, 6);
+  });
+
+  it('#13360 review round 4 finding 3 does not crash cleanup when an unscannable created entity references a style', async () => {
+    const { editor, store } = await fixture('IFC4');
+    const { surfaceStyleId } = setMaterialColorInStore(editor, store, 20, '#0f0');
+    const retyped = editor.addEntity('IfcSurfaceStyleShading', [`#${surfaceStyleId}`, 0.7, '.0.']).expressId;
+    editor.setEntityType(retyped, 'IfcSurfaceStyleRendering');
+    const broken = editor.addEntity('IfcStyledItem', [null, [`#${surfaceStyleId}`], '.0.']).expressId;
+    editor.setPositionalAttribute(broken, 2, 'kept');
+    setMaterialColorInStore(editor, store, 20, '#00f');
+    expect(editor.hasEntity(surfaceStyleId)).toBe(true);
+  });
 });
 
 it('#13360 Y2 rejects non-string material text before creating a row', async () => {

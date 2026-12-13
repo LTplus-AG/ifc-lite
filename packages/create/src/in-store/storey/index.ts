@@ -17,12 +17,12 @@ export {
 } from './storey-level-plan.js';
 export { applyStoreyLevelEdit, storeyLevelPlanSignature, type StoreyLevelResult } from './storey-level-apply.js';
 export {
-   planAttachmentBindings,  
+  planAttachmentBindings,
    type WallHeightChange, type AttachedHeightChange, type StairRefit, type StoreyBinding,
 } from './storey-dependents.js';
 export {
-  readTopAttachment, writeTopAttachment, clearTopAttachment, topAttachmentProblem, 
-  STOREY_ATTACHMENT_PSET,  TOP_BINDING, NEXT_STOREY_ABOVE, FIXED_HEIGHT, RELATIVE_BINDING, EXPLICIT_BINDING,
+  readTopAttachment, writeTopAttachment, clearTopAttachment, topAttachmentProblem,
+  STOREY_ATTACHMENT_PSET, TOP_BINDING, NEXT_STOREY_ABOVE, FIXED_HEIGHT, RELATIVE_BINDING, EXPLICIT_BINDING,
   type TopAttachment, type TopBinding,
 } from './storey-attachment.js';
 export { setTopConstraintInStore, applyNewElementTop, type TopConstraint } from './storey-top-constraint.js';

@@ -19,7 +19,7 @@
  * data type) is left out with a note, as the export would refuse it.
  */
 
-import { auditRequirementCardinality, notXmlChar, type IDSAuditIssue, type IFCVersion, type RequirementOptionality } from '@ifc-lite/ids';
+import { auditRequirementCardinality, notXmlChar, type IDSAuditIssue, type IDSFacet, type IFCVersion, type RequirementOptionality } from '@ifc-lite/ids';
 import { createStudioDocument } from '../document/from-ids.js';
 import type { Provenance, Section } from '../document/types.js';
 import { checkOps } from '../gate/check.js';
@@ -55,6 +55,8 @@ export const MAX_IMPORT_BYTES = 1 << 20;
  */
 export function exceedsUtf8Bytes(text: string, max: number): boolean {
   if (text.length > max) return true;
+  // A UTF-16 code unit is at most 3 bytes in UTF-8.
+  if (text.length * 3 <= max) return false;
   let bytes = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
@@ -123,14 +125,14 @@ const optionalityOf = (f: ImportFacet): RequirementOptionality => f.optionality 
  * `f` without a value the written IDS could not hold (a literal its base does not, a bound
  * the wrong way round), with a note; the gate only notes these, so an import checks them itself.
  */
-function wellFormed(f: ImportFacet, ref: string, notes: ImportNote[]): ImportFacet {
-  if (!('value' in f.draft) || !f.draft.value) return f;
-  const { value } = facetFromDraft(f.draft) as { value?: Parameters<typeof checkConstraint>[0] };
-  const problem = value && checkConstraint(value)[0];
-  if (!problem) return f;
+function wellFormed(f: ImportFacet, ref: string, notes: ImportNote[]): { f: ImportFacet; facet: IDSFacet } {
+  const facet = facetFromDraft(f.draft);
+  const problem = 'value' in facet && facet.value && checkConstraint(facet.value)[0];
+  if (!problem) return { f, facet };
   notes.push({ ref: f.ref ?? ref, message: `${problem.message}; value dropped` });
-  const { value: _dropped, ...draft } = f.draft;
-  return { ...f, draft: draft as FacetDraft };
+  const { value: _dropped, ...draft } = f.draft as FacetDraft & { value?: unknown };
+  const kept = { ...f, draft: draft as FacetDraft };
+  return { f: kept, facet: facetFromDraft(kept.draft) };
 }
 
 /** A literal value. */
@@ -184,7 +186,9 @@ function facetOp(spec: Uuid, section: Section, f: ImportFacet, newId: () => Uuid
   };
 }
 
-function specOps(s: ImportSpec, newId: () => Uuid, provenance: Omit<Extract<Provenance, { by: 'import' }>, 'opId'>): PrimitiveOp[] {
+type ImportProvenance = Omit<Extract<Provenance, { by: 'import' }>, 'opId'>;
+
+function specOps(s: ImportSpec, newId: () => Uuid, provenance: ImportProvenance): PrimitiveOp[] {
   const specId = newId();
   const addId = newId();
   const ops: PrimitiveOp[] = [{
@@ -205,9 +209,15 @@ function specOps(s: ImportSpec, newId: () => Uuid, provenance: Omit<Extract<Prov
 
 /** Commit `plan` to a new document as one import transaction. */
 export function buildImport(plan: ImportPlan, options: BuildImportOptions): ImportOutcome {
-  const facets = plan.specs.reduce((n, s) => n + s.applicability.length + s.requirements.length, 0);
+  let facets = 0;
+  let values = 0;
+  for (const s of plan.specs) {
+    for (const f of [s.applicability, s.requirements].flat()) {
+      facets++;
+      if ('value' in f.draft) values += literals(f.draft.value);
+    }
+  }
   if (facets > MAX_IMPORT_FACETS) return { ok: false, errors: [{ ref: 'input', message: `${facets} facets; an import holds at most ${MAX_IMPORT_FACETS}` }] };
-  const values = plan.specs.reduce((n, s) => [...s.applicability, ...s.requirements].reduce((m, f) => m + ('value' in f.draft ? literals(f.draft.value) : 0), n), 0);
   if (values > MAX_IMPORT_VALUES) return { ok: false, errors: [{ ref: 'input', message: `${values} values; an import holds at most ${MAX_IMPORT_VALUES}` }] };
   const newId = options.newId ?? uuidv7;
   const notes = [...plan.notes];
@@ -227,18 +237,19 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
   // The whole batch is applied once, by `commit`.
   const empty = apply(base, ops).doc;
   const at = options.at ?? new Date().toISOString();
-  const provenance = { by: 'import' as const, format: options.format, ...(options.ref ? { ref: options.ref } : {}), at };
+  const source = { by: 'import' as const, format: options.format, ...(options.ref ? { ref: options.ref } : {}) };
+  const provenance: ImportProvenance = { ...source, at };
   let specCount = 0;
   for (const s of plan.specs) {
     try {
       const refused: ImportNote[] = [];
-      const applicability = s.applicability.map((f) => wellFormed(f, s.ref, refused));
-      const requirements = s.requirements.map((f) => wellFormed(f, s.ref, refused)).filter((f) => {
+      const applicability = s.applicability.map((f) => wellFormed(f, s.ref, refused).f);
+      const requirements = s.requirements.map((f) => wellFormed(f, s.ref, refused)).filter(({ f, facet }) => {
         const issues: IDSAuditIssue[] = [];
-        auditRequirementCardinality({ id: '', facet: facetFromDraft(f.draft), optionality: optionalityOf(f) }, '', issues);
+        auditRequirementCardinality({ id: '', facet, optionality: optionalityOf(f) }, '', issues);
         if (issues[0]) refused.push({ ref: f.ref ?? s.ref, message: `left out: ${issues[0].message}` });
         return !issues[0];
-      });
+      }).map(({ f }) => f);
       const batch = specOps({ ...s, applicability, requirements }, newId, provenance);
       apply(empty, batch);
       if (options.gate) {
@@ -256,7 +267,6 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
     }
   }
   if (plan.specs.length > 0 && specCount === 0) return { ok: false, errors: notes };
-  const source: HistorySource = { by: 'import', format: options.format, ...(options.ref ? { ref: options.ref } : {}) };
   const { state } = commit(createStudioState(base), ops, { source, at, label: `Import ${options.format}` });
   return { ok: true, state, notes, specCount };
 }

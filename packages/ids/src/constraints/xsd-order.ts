@@ -121,8 +121,9 @@ function daysFromCivil(year: number, month: number, day: number): number {
   return era * 146097 + doe - 719468;
 }
 
+// The year as `isValidXsdDateTimeLiteral` reads it, signed and of any length.
 const DATE_TIME_PARTS =
-  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?$/;
+  /^(-?\d{4,})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?$/;
 
 /** XSD 1.0 maps an `xs:time` onto this date to order it (§3.2.8). */
 const TIME_REFERENCE_DATE = '1972-12-31T';
@@ -132,8 +133,10 @@ function toInstant(text: string, base: XsdDateTimeBase): Instant | undefined {
   const m = DATE_TIME_PARTS.exec(base === 'xs:time' ? TIME_REFERENCE_DATE + text : text);
   if (!m) return undefined;
   const [, y, mo, d, h = '0', mi = '0', s = '0', frac = '', tz] = m;
+  // XSD 1.0 has no year zero, so `-0001` (1 BCE) is year 0 on the proleptic calendar.
+  const year = y[0] === '-' ? Number(y) + 1 : Number(y);
   let seconds =
-    daysFromCivil(Number(y), Number(mo), Number(d)) * 86400 +
+    daysFromCivil(year, Number(mo), Number(d)) * 86400 +
     Number(h) * 3600 + Number(mi) * 60 + Number(s);
   if (tz !== undefined && tz !== 'Z') {
     const offset = (Number(tz.slice(1, 3)) * 60 + Number(tz.slice(4, 6))) * 60;

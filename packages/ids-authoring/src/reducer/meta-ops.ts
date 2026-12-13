@@ -24,12 +24,18 @@ import type { Uuid } from '../uuid.js';
 import { insertAt, OpApplyError, removeAt, replaceAt, requireIndex } from './edit.js';
 import { inv, type StepResult } from './spec-ops.js';
 
-function withSuppressions(doc: StudioDocument, nodeId: Uuid, list: Suppression[] | undefined): StudioDocument {
-  const suppressions = { ...doc.meta.suppressions };
-  if (list === undefined) delete suppressions[nodeId];
-  else suppressions[nodeId] = list;
-  return { ...doc, meta: { ...doc.meta, suppressions } };
+type NodeLists = 'suppressions' | 'provenance';
+
+/** `doc` with `nodeId`'s list under `meta[key]` set, or removed when `list` is undefined. */
+function withList<K extends NodeLists>(doc: StudioDocument, key: K, nodeId: Uuid, list: StudioDocument['meta'][K][Uuid] | undefined): StudioDocument {
+  const lists = { ...doc.meta[key] };
+  if (list === undefined) delete lists[nodeId];
+  else lists[nodeId] = list;
+  return { ...doc, meta: { ...doc.meta, [key]: lists } };
 }
+
+const withSuppressions = (doc: StudioDocument, nodeId: Uuid, list: Suppression[] | undefined) => withList(doc, 'suppressions', nodeId, list);
+const withProvenance = (doc: StudioDocument, nodeId: Uuid, list: Provenance[] | undefined) => withList(doc, 'provenance', nodeId, list);
 
 export function applySuppress(doc: StudioDocument, op: MetaSuppressOp): StepResult {
   const { nodeId, suppression, index } = op.payload;
@@ -67,13 +73,6 @@ export function applyUnsuppress(doc: StudioDocument, op: MetaUnsuppressOp): Step
     inverse: [inv(op, 0, 'meta.suppress', { nodeId, suppression: list[index], index })],
     touched: [],
   };
-}
-
-function withProvenance(doc: StudioDocument, nodeId: Uuid, list: Provenance[] | undefined): StudioDocument {
-  const provenance = { ...doc.meta.provenance };
-  if (list === undefined) delete provenance[nodeId];
-  else provenance[nodeId] = list;
-  return { ...doc, meta: { ...doc.meta, provenance } };
 }
 
 /** Provenance outlives its node, as comments do: undo must restore it after the node is gone. */

@@ -268,13 +268,60 @@ for (const revert of [false, true]) {
   }
 }
 
+for (const revert of [false, true]) {
+  it(`#13347 ${revert ? 'Undo' : 'Apply'} refuses an unpublished collaboration-only edit`, async () => {
+    await composeWall(false);
+    const owner = useViewerStore.getState().ifcDataStore;
+    session = await createCollabSession({ roomId: 'product-edit', user: { id: 'u1', name: 'alice' }, provider: 'memory' });
+    createEntity(session.doc, 'wall-guid-1', { ifcClass: 'IfcWall' });
+    const baseline = session.captureDocState();
+    setAttribute(session.doc, 'wall-guid-1', LATE_FIRE, 'REI90');
+    const edited = session.captureDocState();
+    assert.notDeepEqual(edited, baseline);
+    useViewerStore.setState({ collabSession: session, collabDraftBaseline: baseline });
+    assert.deepEqual(pendingCompositionMutations(), []);
+    const target = [await ifcxFile('replacement.ifcx').text()];
+    await act(async () => assert.rejects(
+      installProductLayers(hookApi!, target, revert, () => assert.fail('unpublished edit reached reset')),
+      /collaboration/,
+    ));
+    assert.equal(useViewerStore.getState().ifcDataStore, owner);
+    assert.deepEqual(session.captureDocState(), edited);
+  });
+}
+
+it('#13347 Undo preflight does not claim a user close as its own reset', async () => {
+  await composeWall(false);
+  const target = [await ifcxFile('replacement.ifcx').text()];
+  let reset = false;
+  let checked = 0;
+  await act(async () => assert.rejects(
+    installProductLayers(hookApi!, target, true, () => {
+      if (++checked === 1) {
+        useViewerStore.setState({ models: new Map(), ifcDataStore: null, selectedEntityId: null });
+        return;
+      }
+      throw new Error('Selection or model changed');
+    }, () => { reset = true; }),
+    /Selection or model changed/,
+  ));
+  assert.equal(checked, 2);
+  assert.equal(reset, false);
+  assert.equal(productRecovery(reset, false), 'retain');
+});
+
 it('#13347 product Apply and Undo can replace a clean composition', async () => {
   await composeWall(false);
   const target = [await ifcxFile('replacement.ifcx').text()];
   for (const revert of [false, true]) {
     const previous = useViewerStore.getState().ifcDataStore;
     let checked = false;
-    const outcome = await act(async () => installProductLayers(hookApi!, target, revert, () => { checked = true; }));
+    let resets = 0;
+    const outcome = await act(async () => installProductLayers(hookApi!, target, revert, () => { checked = true; }, () => {
+      assert.equal(useViewerStore.getState().models.size, 0);
+      resets++;
+    }));
+    assert.equal(resets, 1);
     assert.equal(outcome, 'loaded');
     assert.ok(checked);
     assert.notEqual(useViewerStore.getState().ifcDataStore, previous);

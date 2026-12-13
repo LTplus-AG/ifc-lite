@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { IfcxDataStore } from '@/hooks/ingest/federatedIfcxComposition.js';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -59,9 +59,9 @@ export function ProductEditor() {
   // Each visit needs its own validation, even if we return to A while B is pending.
   const visit = useMemo(() => ({ store, side, waiting, retry }), [store, side, waiting, retry]);
   const [validated, setValidated] = useState<typeof visit>();
-  useEffect(() => {
+  const attachEditor = useCallback((element: HTMLElement | null) => {
     const id = ++generation.current;
-    if (!layers || !store || !side || waiting) return;
+    if (!element || !layers || !store || !side || waiting) return;
     let disposed = false;
     client.request(layers, side).then(
       (result) => {
@@ -101,7 +101,7 @@ export function ProductEditor() {
       ))}
     </div>
   ) : null;
-  if (!store || !layers || !side || loading || installing) return recovery;
+  if (!store || !layers || !side || waiting) return recovery;
   const authorized = validated === visit;
   const current = () =>
     active() === store &&
@@ -137,10 +137,9 @@ export function ProductEditor() {
     const target = revert ? undo?.before : draft?.delta && [...layers, draft.delta];
     if (!target) return;
     const token = Symbol();
-    let entered = false;
+    let reset = false;
     const guard = () => {
       if (transaction !== token || !current()) throw new Error('Selection or model changed');
-      entered = true;
     };
     const view = useViewerStore.getState().cameraCallbacks.getViewpoint?.();
     const restoreView = (owner: IfcxDataStore, focus: Side) => {
@@ -156,7 +155,7 @@ export function ProductEditor() {
     transaction = token;
     setInstalling(store);
     try {
-      const outcome = await installProductLayers(coordinationComposition(), target, revert, guard);
+      const outcome = await installProductLayers(coordinationComposition(), target, revert, guard, () => { reset = true; });
       const owner = active();
       if (transaction !== token || outcome !== 'loaded' || !owner || !sameStack(readProduct(owner), target))
         throw new Error('Installation failed');
@@ -164,7 +163,7 @@ export function ProductEditor() {
       restoreView(owner, revert && undo ? undo.side : side);
     } catch (error) {
       const action = productRecovery(
-        entered && transaction === token,
+        reset && transaction === token,
         active() === store && sameStack(readProduct(store), layers),
       );
       const retain = () => setCopies((all) => all.includes(base.committed) ? all : [...all, base.committed]);
@@ -199,7 +198,7 @@ export function ProductEditor() {
   const shown = draft ?? (value === String(base?.count ?? 4) ? base : undefined);
   const d = shown?.presentation.derived;
   return (
-    <section className="border-b p-3 text-xs space-y-2" aria-label={t('productEditor.editor')}>
+    <section ref={attachEditor} hidden={!!installing} className="border-b p-3 text-xs space-y-2" aria-label={t('productEditor.editor')}>
       {recovery}
       <div className="flex justify-between">
         <b>{t('productEditor.silencer', { side })}</b>

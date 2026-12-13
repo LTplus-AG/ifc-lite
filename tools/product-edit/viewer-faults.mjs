@@ -13,6 +13,7 @@ export const injectApplyFailure = (page, both) =>
       addIfcxOverlays: (_, options) => {
         options.beforePrimaryReset();
         window.productStore.setState({ models: new Map(), ifcDataStore: null, selectedEntityId: null });
+        options.onPrimaryReset();
         if (both) {
           File.prototype.arrayBuffer = function () {
             if (this.name !== 'silencers.ifcx') return read.call(this);
@@ -43,8 +44,10 @@ export async function failUndo(page, panel, reset) {
         if (!fail) return real.loadFederatedIfcx(...args);
         fail = false;
         args[1]();
-        if (reset) window.productStore.setState({ models: new Map(), ifcDataStore: null, selectedEntityId: null });
-        else {
+        if (reset) {
+          window.productStore.setState({ models: new Map(), ifcDataStore: null, selectedEntityId: null });
+          args[4]();
+        } else {
           window.productStore.setState({ loading: true });
           await new Promise(requestAnimationFrame);
           window.productStore.setState({ loading: false });

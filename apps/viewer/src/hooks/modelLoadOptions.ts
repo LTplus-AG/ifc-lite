@@ -15,12 +15,16 @@ export interface IfcxOverlayAddOptions {
   offerRetry?: boolean;
   /** Guard the exact base and selection after overlay reads, before replacing the scene. */
   beforePrimaryReset?: () => void;
+  /** Called only after this primary load has cleared the previous scene. */
+  onPrimaryReset?: () => void;
 }
 
 export interface ModelLoadOptions {
   sourceHandle?: FileSystemFileHandle;
   /** Synchronous guard that may abort a primary load before it commits to replacing the scene. */
   beforePrimaryReset?: () => void;
+  /** Called only after this primary load has cleared the previous scene. */
+  onPrimaryReset?: () => void;
   /** Override the default load Retry with an owning operation, or pass null to disable it. */
   retryOperation?: (() => void) | null;
   /** IFCX layers composed over the loaded file (its base layer), strongest last; set even when empty for a one-layer stack (#12217). */

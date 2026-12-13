@@ -7,6 +7,13 @@ import { files } from './session.js';
 // Stored layers do not include native edits. A primary reset discards the whole scene.
 function requireCleanScene() {
   const state = useViewerStore.getState();
+  if (state.collabSession) {
+    const baseline = state.collabDraftBaseline;
+    const current = state.collabSession.captureDocState();
+    if (!baseline || baseline.length !== current.length || !baseline.every((byte, i) => byte === current[i])) {
+      throw new Error('Resolve pending collaboration edits before replacing the product.');
+    }
+  }
   if (state.dirtyModels.size || [...state.undoStacks.values()].some(stack => stack.length)
       || [...state.models.keys()].some(id => state.hasChanges(id))) {
     throw new Error('Save or undo pending viewer edits before replacing the product.');
@@ -18,6 +25,7 @@ export async function installProductLayers(
   target: string[],
   revert: boolean,
   guard: () => void,
+  onPrimaryReset?: () => void,
 ) {
   if (target.length > maxLayers) throw new Error('Product stack full. Reopen the saved snapshot to continue.');
   requireCleanScene();
@@ -27,8 +35,8 @@ export async function installProductLayers(
     guard();
   };
   return revert
-    ? host.loadFederatedIfcx(files(target), beforePrimaryReset, undefined, false)
-    : host.addIfcxOverlays(files(target.slice(-1)), { beforePrimaryReset, offerRetry: false });
+    ? host.loadFederatedIfcx(files(target), beforePrimaryReset, undefined, false, onPrimaryReset)
+    : host.addIfcxOverlays(files(target.slice(-1)), { beforePrimaryReset, onPrimaryReset, offerRetry: false });
 }
 
 // A pending replacement can still expose the old store and selection. Keep

@@ -2134,6 +2134,34 @@ ${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
         }
     });
 
+    // #13363 code review round 8 finding 5: reuse legacyMissingRelationships and return early when source bytes are absent.
+    it('#13363 code review round 8 finding 5 returns early without decoding candidates when source bytes are absent', async () => {
+        const base = await parse(`${occurrenceModel}
+#75=IFCRELDEFINESBYPROPERTIES('rx',$,$,$,(#10),(#999,'bad'));`, '#3,#4', 'IFC4X3');
+        const legacyWithSource: IfcDataStore = { ...base, selectionRelationshipIndex: undefined };
+        expect(hasDanglingDefinedTarget(legacyWithSource, 10)).toBe(true);
+
+        const partialView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: () => null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 0,
+        };
+        const getEntitySpy = vi.fn((id: number) => base.getEntity(id));
+        const sourcelessLegacy: IfcDataStore = {
+            ...base,
+            selectionRelationshipIndex: undefined,
+            source: EMPTY_SOURCE_BYTES,
+            getEntity: getEntitySpy,
+        };
+        for (const view of [undefined, new MutablePropertyView(null, 'm'), partialView]) {
+            expect(hasDanglingDefinedTarget(sourcelessLegacy, 10, view)).toBe(false);
+        }
+        expect(getEntitySpy).not.toHaveBeenCalled();
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

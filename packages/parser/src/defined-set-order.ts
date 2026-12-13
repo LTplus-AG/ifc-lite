@@ -10,6 +10,7 @@ import { strictRef } from './current-type-relationships.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { readPropertyDefinitionValue } from './property-definition-refs.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
+import { legacyMissingRelationships } from './selection-relationship-ids.js';
 import { isKeywordLeadByte, skipGap } from './step-lexing.js';
 
 const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
@@ -17,7 +18,6 @@ const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
   source: IfcDataStore['source'];
   owners: Set<number>;
 }>>();
-const legacyMissingPropertyRels = new WeakMap<IfcDataStore, { source: IfcDataStore['source']; ids: number[] }>();
 
 function isDanglingTarget(store: IfcDataStore, target: number, view: MetadataReadView): boolean {
   if (target <= 0) return true;
@@ -38,18 +38,6 @@ function isRelationEdited(view: MetadataReadView, relId: number, retypes?: Reado
 
 function viewNewEntity(view: MetadataReadView, id: number) {
   return view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity(id);
-}
-
-function legacyMissingPropertyRelIds(store: IfcDataStore): readonly number[] {
-  const cached = legacyMissingPropertyRels.get(store);
-  if (cached && cached.source === store.source) return cached.ids;
-  const represented = new Set(store.relationships?.forward?.edgeRelIds ?? []);
-  for (const id of store.relationships?.forward?.shadowedRelIds ?? []) represented.add(id);
-  // @raw-entity-enumeration-ok source DefinesByProperties rows absent from graph when selectionRelationshipIndex is unavailable
-  const all = store.entityIndex?.byType?.get('IFCRELDEFINESBYPROPERTIES') ?? [];
-  const ids = all.filter(id => !represented.has(id));
-  legacyMissingPropertyRels.set(store, { source: store.source, ids });
-  return ids;
 }
 
 function findAttributeListStart(rec: Uint8Array): number {
@@ -92,16 +80,17 @@ function sourceRelationHasDanglingTarget(store: IfcDataStore, relId: number, vie
 }
 
 function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?: MetadataReadView): boolean {
+  const listEdits = view ? canListEdits(view) : false;
+  if (!store.source?.length && (!view || listEdits)) return false;
   const index = store.selectionRelationshipIndex;
   const candidates: Array<readonly [number, boolean]> = [];
   if (index) {
     for (const id of index.exceptionalSubjects.get(ownerId) ?? []) candidates.push([id, true]);
     for (const id of index.retryTypeRows) candidates.push([id, false]);
   } else {
-    for (const id of legacyMissingPropertyRelIds(store)) candidates.push([id, false]);
+    for (const id of legacyMissingRelationships(store).get('IFCRELDEFINESBYPROPERTIES') ?? []) candidates.push([id, false]);
   }
   if (candidates.length === 0) return false;
-  const listEdits = view ? canListEdits(view) : false;
   const retypes = view?.getTypeMutations?.();
   const seen = new Set<number>();
   for (const [relId, knownSubject] of candidates) {
@@ -118,6 +107,7 @@ function hasUnindexedDanglingTarget(store: IfcDataStore, ownerId: number, view?:
           continue;
         }
       }
+      if (!store.source?.length) continue;
       if (!knownSubject) {
         const entity = store.getEntity(relId);
         if (!Array.isArray(entity?.attributes[4]) || !entity.attributes[4].some(member => strictRef(member) === ownerId)) continue;

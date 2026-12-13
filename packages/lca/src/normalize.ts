@@ -92,10 +92,10 @@ interface Reading extends Negated {
 /** Words the texts affirm, with the KBOB tokens their synonyms imply and the implied words `implied` admits (`Stahlbeton`, `bewehrt`: rebar). */
 const affirmedBy = (texts: readonly string[], implied: (w: string) => boolean) =>
   new Set(texts.flatMap((t) => {
-    const words = tokens(t);
-    const keys = keysIn(t);
     // Every word, short ones too, so the `un` of `un-bewehrt` cancels.
     const all = affirmed(t).split(/[^a-z]+/);
+    const words = all.filter(isToken);
+    const keys = keysIn(t);
     const implies = [...all.flatMap((w, i) => (cancelsImplied(all[i - 1]) ? [] : IMPLIED_BY_WORD.get(w) ?? [])), ...keys.flatMap((k) => k.implies)];
     return [...words, ...keys.flatMap((k) => k.terms), ...implies.filter(implied)];
   }));
@@ -282,10 +282,10 @@ function readParts(name: string): PartsReading {
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
+const isToken = (t: string): boolean => t.length >= 3 && !GENERIC.has(t);
+
 export function tokens(text: string): string[] {
-  return affirmed(text)
-    .split(/[^a-z]+/)
-    .filter((t) => t.length >= 3 && !GENERIC.has(t));
+  return affirmed(text).split(/[^a-z]+/).filter(isToken);
 }
 
 function spaced(text: string): string {

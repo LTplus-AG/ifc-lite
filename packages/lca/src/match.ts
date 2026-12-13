@@ -129,7 +129,7 @@ const lacksAffirmed = (e: Indexed, affirmed: readonly string[]): boolean => e.la
  * variant (`Beton 20 cm` for `Beton 30 cm`).
  */
 function conflicts(e: Indexed, groups: readonly string[]): boolean {
-  const unmatched = (from: readonly string[], to: readonly string[]) => from.some((k) => !to.some((v) => sameValue(k, v)));
+  const unmatched = (from: readonly string[], to: readonly string[]) => from.some((k) => !holdsSame(to, k));
   const values = [...e.values];
   return (['grade', 'percent', 'bare'] as const).some((kind) => {
     const asked = groups.filter((k) => kindOf(k) === kind);
@@ -138,8 +138,8 @@ function conflicts(e: Indexed, groups: readonly string[]): boolean {
   });
 }
 
-/** Whether a set of keys holds one naming the same value as `key`. */
-function holdsSame(keys: ReadonlySet<string>, key: string): boolean {
+/** Whether some of `keys` names the same value as `key`. */
+function holdsSame(keys: Iterable<string>, key: string): boolean {
   for (const k of keys) if (sameValue(key, k)) return true;
   return false;
 }
@@ -179,15 +179,16 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
   const queryLengths = [...new Set(lengthsIn(numbers(cleaned)))];
   const queryGroups = valueGroups(cleaned);
+  // Shared groups break ties. An exact key counts double, so `C30/37` ranks
+  // `C30/37` over `C30`; a grade triple, so `C30 XC4` ranks `C30/37` over `C25/30 XC4`.
+  const groupWeights = queryGroups.map((k) => [k, kindOf(k) === 'grade' ? 3 : 1] as const);
 
   const excludedWords = termWords(excluded);
   const scored = indexed(dataset).filter((e) => admitted(e, excludedWords)).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((mm) => e.lengths.has(mm)).length;
-    // An exact key counts double, so `C30/37` ranks `C30/37` over `C30`, and a
-    // grade triple, so `C30 XC4` ranks `C30/37` over `C25/30 XC4`.
-    const sharedGroups = queryGroups.reduce((n, k) => n + (e.groupKeys.has(k) ? 2 : holdsSame(e.groupKeys, k) ? 1 : 0) * (kindOf(k) === 'grade' ? 3 : 1), 0);
+    const sharedGroups = groupWeights.reduce((n, [k, weight]) => n + (e.groupKeys.has(k) ? 2 * weight : holdsSame(e.groupKeys, k) ? weight : 0), 0);
     return { e, sharedLengths, sharedGroups, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored

@@ -82,40 +82,128 @@ fn record_eq_from(b: &[u8], from: usize) -> Option<usize> {
     (b.get(eq) == Some(&b'=')).then_some(eq)
 }
 
+fn is_type_lead_byte(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'!' || b >= 0x80
+}
+
+fn is_type_token_byte(b: u8) -> bool {
+    !is_step_space(b) && !matches!(b, b'(' | b')' | b'\'' | b',' | b';' | b'=')
+}
+
+struct BoundedTrivia<'a> {
+    body: &'a [u8],
+    cache_from: usize,
+    cache_closer: Option<usize>,
+}
+
+impl<'a> BoundedTrivia<'a> {
+    fn new(body: &'a [u8]) -> Self {
+        Self { body, cache_from: body.len(), cache_closer: None }
+    }
+
+    fn skip_comment(&mut self, from: usize) -> Option<usize> {
+        let search = from + 2;
+        let end = if search >= self.cache_from && self.cache_closer.is_none_or(|c| search <= c) {
+            self.cache_closer
+        } else {
+            let hit = skip_step_comment(self.body, from).map(|next| next - 2);
+            self.cache_from = search;
+            self.cache_closer = hit;
+            hit
+        };
+        end.map(|hit| hit + 2)
+    }
+
+    fn skip_trivia(&mut self, from: usize) -> Option<usize> {
+        let mut p = from;
+        loop {
+            while self.body.get(p).is_some_and(|&c| is_step_space(c)) {
+                p += 1;
+            }
+            if self.body.get(p) != Some(&b'/') || self.body.get(p + 1) != Some(&b'*') {
+                return Some(p);
+            }
+            p = self.skip_comment(p)?;
+        }
+    }
+
+    fn has_record_boundary_at(&mut self, from: usize) -> bool {
+        let Some(mut p) = self.skip_trivia(from) else {
+            return false;
+        };
+        if self.body.get(p) != Some(&b'#') {
+            return false;
+        }
+        p += 1;
+        let digits = p;
+        while self.body.get(p).is_some_and(u8::is_ascii_digit) {
+            p += 1;
+        }
+        if p == digits {
+            return false;
+        }
+        let Some(eq) = self.skip_trivia(p) else {
+            return false;
+        };
+        if self.body.get(eq) != Some(&b'=') {
+            return false;
+        }
+        let Some(after_eq) = self.skip_trivia(eq + 1) else {
+            return false;
+        };
+        let Some(&lead) = self.body.get(after_eq) else {
+            return false;
+        };
+        if lead == b'(' {
+            return true;
+        }
+        if !is_type_lead_byte(lead) {
+            return false;
+        }
+        let mut kw = after_eq + 1;
+        while let Some(&c) = self.body.get(kw) {
+            if !is_type_token_byte(c) || (c == b'/' && self.body.get(kw + 1) == Some(&b'*')) {
+                break;
+            }
+            kw += 1;
+        }
+        self.skip_trivia(kw)
+            .is_some_and(|open| self.body.get(open) == Some(&b'('))
+    }
+}
+
 fn has_embedded_record_boundary(b: &[u8], start: usize, close: usize) -> bool {
+    let mut trivia = BoundedTrivia::new(&b[..close]);
     let mut i = start;
     let mut after_delim = true;
-    let mut no_comment_closer = false;
     while i < close {
         let c = b[i];
         if is_step_space(c) {
             i += 1;
         } else if c == b'/' && i + 1 < close && b[i + 1] == b'*' {
-            if !no_comment_closer {
-                if let Some(end) = skip_step_comment(&b[..close], i) {
-                    i = end;
-                    continue;
-                }
-                no_comment_closer = true;
-            }
-            after_delim = false;
-            i += 1;
-        } else if c == b'\'' && after_delim {
-            if let Some(end) = step_string_literal_end(b, i) {
-                if end <= close && literal_closed_cleanly(b, end) == Some(true) {
-                    i = end;
-                    let mut wrap = end;
-                    while wrap < close && matches!(b[wrap], b'\n' | b'\r') {
-                        wrap += 1;
+            let Some(end) = trivia.skip_comment(i) else {
+                i += 1;
+                break;
+            };
+            i = end;
+        } else if c == b'\'' {
+            if after_delim {
+                if let Some(end) = step_string_literal_end(b, i) {
+                    if end <= close && literal_closed_cleanly(b, end) == Some(true) {
+                        i = end;
+                        let mut wrap = end;
+                        while wrap < close && matches!(b[wrap], b'\n' | b'\r') {
+                            wrap += 1;
+                        }
+                        after_delim = wrap > end && wrap < close && b[wrap] == b'\'';
+                        continue;
                     }
-                    after_delim = wrap > end && wrap < close && b[wrap] == b'\'';
-                    continue;
                 }
             }
-            after_delim = false;
             i += 1;
+            break;
         } else if c == b';' {
-            if record_eq_from(b, i + 1).is_some_and(|eq| eq < close) {
+            if trivia.has_record_boundary_at(i + 1) {
                 return true;
             }
             after_delim = false;
@@ -124,6 +212,12 @@ fn has_embedded_record_boundary(b: &[u8], start: usize, close: usize) -> bool {
             after_delim = matches!(c, b',' | b'(');
             i += 1;
         }
+    }
+    while i < close {
+        if b[i] == b';' && trivia.has_record_boundary_at(i + 1) {
+            return true;
+        }
+        i += 1;
     }
     false
 }
@@ -242,7 +336,6 @@ pub(crate) fn record_frame(text: &str) -> Option<RecordFrame> {
     let head = record_head(text)?;
     let b = text.as_bytes();
     let mut i = head.open + 1;
-    let mut unclean_literal = false;
     while i < b.len() {
         match b[i] {
             // Leave malformed apostrophes to the slot reader for diagnostics (#7682).
@@ -250,38 +343,30 @@ pub(crate) fn record_frame(text: &str) -> Option<RecordFrame> {
                 let Some(end) = step_string_literal_end(b, i) else {
                     return backward_frame(b, head);
                 };
-                let Some(clean) = literal_closed_cleanly(b, end) else {
-                    break;
-                };
-                unclean_literal |= !clean;
-                i = end;
+                match literal_closed_cleanly(b, end) {
+                    Some(true) => i = end,
+                    Some(false) => return backward_frame(b, head),
+                    None => return None,
+                }
             }
             b'/' if b.get(i + 1) == Some(&b'*') => match skip_step_trivia(b, i) {
                 Some(next) => i = next,
-                None => break,
+                None => return None,
             },
             b')' => {
                 let close = i;
-                let Some(semi) = skip_step_trivia(b, i + 1) else {
-                    break;
-                };
+                let semi = skip_step_trivia(b, i + 1)?;
                 if b.get(semi) == Some(&b';') {
-                    if skip_step_trivia(b, semi + 1) == Some(b.len()) {
-                        return Some(RecordFrame { head, close, semi });
-                    }
-                    break;
+                    return (skip_step_trivia(b, semi + 1) == Some(b.len()))
+                        .then_some(RecordFrame { head, close, semi });
                 }
                 i = semi;
             }
-            b';' => break,
+            b';' => return None,
             _ => i += 1,
         }
     }
-    if unclean_literal {
-        backward_frame(b, head)
-    } else {
-        None
-    }
+    None
 }
 
 #[cfg(test)]

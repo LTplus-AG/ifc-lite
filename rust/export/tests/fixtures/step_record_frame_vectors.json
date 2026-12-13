@@ -94,6 +94,14 @@
   {
    "text": "#5=IFCWALL('it's',/* c */'a; #3=b');",
    "args": "'it's',/* c */'a; #3=b'"
+  },
+  {
+   "text": "#5=IFCWALL('a; #2=IFCWALL(1)','it's');",
+   "args": "'a; #2=IFCWALL(1)','it's'"
+  },
+  {
+   "text": "#5=IFCWALL(/* ; #2=IFCWALL(1) */'it's');",
+   "args": "/* ; #2=IFCWALL(1) */'it's'"
   }
  ],
  "refused": [
@@ -112,7 +120,14 @@
   "#1=IFCWALL('a' /* unterminated ) ;",
   "#1=IFCWALL('it's');#2=IFCWALL(1);",
   "#1=IFCWALL('it's'); /* c */ #2 /* d */ = IFCWALL(1);",
-  "#1=IFCWALL('it's');#2=IFCWALL('a');"
+  "#1=IFCWALL('it's');#2=IFCWALL('a');",
+  "#1=IFCWALL('it's 'q /* x');#2=IFCWALL(/* y */ 1);",
+  "#1=IFCWALL('it's,');#2=IFCWALL(',',1);",
+  "#1=IFCWALL('it's');#2=(IFCA(1)IFCB(2));",
+  "#1=IFCWALL('it's');#2=!USER(1);",
+  "#1=IFCWALL('it's');#2=ÄWALL/* c */(1);",
+  "#1=IFCWALL('it's /* fake', /* real ');#2=IFCWALL(*/ 1);",
+  "#1=IFCWALL('it's,');#2=IFCWALL(',1);"
  ],
  "unframed": [
   "#2=(IFCA('x')IFCB(1));",

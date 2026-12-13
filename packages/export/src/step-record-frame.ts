@@ -71,46 +71,118 @@ function recordEq(text: string, from = 0): number {
   return eq !== -1 && text[eq] === '=' ? eq : -1;
 }
 
-/** Whether `text[start..close]` contains `;` + trivia + `#digits` + trivia + `=` outside cleanly paired literals and comments. */
+const isDigitCode = (code: number): boolean => code >= 0x30 && code <= 0x39;
+
+function isTypeLeadCode(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
+    || code === 0x5f /* _ */ || code === 0x21 /* ! */ || code >= 0x80;
+}
+
+function isTypeTokenCode(code: number): boolean {
+  return !isStepSpaceCode(code) && code !== 0x28 /* ( */ && code !== 0x29 /* ) */
+    && code !== 0x27 /* ' */ && code !== 0x2c /* , */ && code !== 0x3b /* ; */
+    && code !== 0x3d /* = */;
+}
+
+/**
+ * Whether `text[start..close]` contains `;` + trivia + `#digits` + trivia + `=`
+ * + trivia + record head (`TYPE (` or complex `(`). Clean literals and comments
+ * are skipped only before the first unclean literal or unclosed comment; from
+ * that point onward every boundary is treated as real.
+ */
 function hasEmbeddedRecordBoundary(text: string, start: number, close: number): boolean {
+  let cacheFrom = close;
+  let cacheCloser = -1;
+
+  const skipCommentToClose = (from: number): number => {
+    const search = from + 2;
+    let end: number;
+    if (search >= cacheFrom && (cacheCloser === -1 || search <= cacheCloser)) {
+      end = cacheCloser;
+    } else {
+      const hit = text.indexOf('*/', search);
+      end = hit !== -1 && hit + 2 <= close ? hit : -1;
+      cacheFrom = search;
+      cacheCloser = end;
+    }
+    return end === -1 ? -1 : end + 2;
+  };
+
+  const skipTriviaToClose = (from: number): number => {
+    let p = from;
+    for (;;) {
+      while (p < close && isStepSpaceCode(text.charCodeAt(p))) p++;
+      if (p + 1 >= close || text.charCodeAt(p) !== 0x2f /* / */ || text.charCodeAt(p + 1) !== 0x2a /* * */) {
+        return p;
+      }
+      const next = skipCommentToClose(p);
+      if (next === -1) return -1;
+      p = next;
+    }
+  };
+
+  const hasRecordBoundaryAt = (from: number): boolean => {
+    let p = skipTriviaToClose(from);
+    if (p === -1 || p >= close || text.charCodeAt(p) !== 0x23 /* # */) return false;
+    p++;
+    const digits = p;
+    while (p < close && isDigitCode(text.charCodeAt(p))) p++;
+    if (p === digits) return false;
+    const eq = skipTriviaToClose(p);
+    if (eq === -1 || eq >= close || text.charCodeAt(eq) !== 0x3d /* = */) return false;
+    const afterEq = skipTriviaToClose(eq + 1);
+    if (afterEq === -1 || afterEq >= close) return false;
+    const lead = text.charCodeAt(afterEq);
+    if (lead === 0x28 /* ( */) return true;
+    if (!isTypeLeadCode(lead)) return false;
+    let kw = afterEq + 1;
+    while (
+      kw < close
+      && isTypeTokenCode(text.charCodeAt(kw))
+      && !(text.charCodeAt(kw) === 0x2f && kw + 1 < close && text.charCodeAt(kw + 1) === 0x2a)
+    ) kw++;
+    const open = skipTriviaToClose(kw);
+    return open !== -1 && open < close && text.charCodeAt(open) === 0x28 /* ( */;
+  };
+
   let i = start;
   let afterDelim = true;
-  let noCommentCloser = false;
   while (i < close) {
     const c = text.charCodeAt(i);
     if (isStepSpaceCode(c)) {
       i++;
     } else if (c === 0x2f /* / */ && i + 1 < close && text.charCodeAt(i + 1) === 0x2a /* * */) {
-      if (!noCommentCloser) {
-        const end = text.indexOf('*/', i + 2);
-        if (end !== -1 && end + 2 <= close) {
-          i = end + 2;
+      const end = skipCommentToClose(i);
+      if (end === -1) {
+        i++;
+        break;
+      }
+      i = end;
+    } else if (c === 0x27 /* ' */) {
+      if (afterDelim) {
+        const end = stepStringLiteralEnd(text, i);
+        if (end >= 0 && end <= close && literalClosedCleanly(text, end) === 1) {
+          i = end;
+          let wrap = end;
+          while (wrap < close && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
+          afterDelim = wrap > end && wrap < close && text.charCodeAt(wrap) === 0x27;
           continue;
         }
-        noCommentCloser = true;
       }
-      afterDelim = false;
       i++;
-    } else if (c === 0x27 /* ' */ && afterDelim) {
-      const end = stepStringLiteralEnd(text, i);
-      if (end >= 0 && end <= close && literalClosedCleanly(text, end) === 1) {
-        i = end;
-        let wrap = end;
-        while (wrap < close && (text.charCodeAt(wrap) === 0x0a || text.charCodeAt(wrap) === 0x0d)) wrap++;
-        afterDelim = wrap > end && wrap < close && text.charCodeAt(wrap) === 0x27;
-        continue;
-      }
-      afterDelim = false;
-      i++;
+      break;
     } else if (c === 0x3b /* ; */) {
-      const eq = recordEq(text, i + 1);
-      if (eq !== -1 && eq < close) return true;
+      if (hasRecordBoundaryAt(i + 1)) return true;
       afterDelim = false;
       i++;
     } else {
       afterDelim = c === 0x2c /* , */ || c === 0x28 /* ( */;
       i++;
     }
+  }
+  while (i < close) {
+    if (text.charCodeAt(i) === 0x3b /* ; */ && hasRecordBoundaryAt(i + 1)) return true;
+    i++;
   }
   return false;
 }
@@ -238,7 +310,6 @@ export function stepRecordFrame(text: string, { allowMissingSemicolon = false } 
   const head = stepRecordHead(text);
   if (head === null) return null;
   let i = head.open + 1;
-  let uncleanLiteral = false;
   while (i < text.length) {
     const c = text.charCodeAt(i);
     if (c === 0x27 /* ' */) {
@@ -246,27 +317,26 @@ export function stepRecordFrame(text: string, { allowMissingSemicolon = false } 
       const end = stepStringLiteralEnd(text, i);
       if (end < 0) return backwardFrame(text, head, allowMissingSemicolon);
       const closed = literalClosedCleanly(text, end);
-      if (closed < 0) break;
-      uncleanLiteral ||= closed === 0;
+      if (closed < 0) return null;
+      if (closed === 0) return backwardFrame(text, head, allowMissingSemicolon);
       i = end;
     } else if (c === 0x2f /* / */ && text.charCodeAt(i + 1) === 0x2a /* * */) {
       i = skipStepTrivia(text, i);
-      if (i < 0) break;
+      if (i < 0) return null;
     } else if (c === 0x29 /* ) */) {
       const close = i;
       const semi = skipStepTrivia(text, i + 1);
-      if (semi < 0) break;
+      if (semi < 0) return null;
       if (semi === text.length) return allowMissingSemicolon ? { head, close, semi } : null;
       if (text[semi] === ';') {
-        if (skipStepTrivia(text, semi + 1) === text.length) return { head, close, semi };
-        break;
+        return skipStepTrivia(text, semi + 1) === text.length ? { head, close, semi } : null;
       }
       i = semi;
     } else if (c === 0x3b /* ; */) {
-      break;
+      return null;
     } else i++;
   }
-  return uncleanLiteral ? backwardFrame(text, head, allowMissingSemicolon) : null;
+  return null;
 }
 
 /** The text between the argument list's parentheses. */

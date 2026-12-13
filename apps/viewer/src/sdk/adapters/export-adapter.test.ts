@@ -1195,27 +1195,46 @@ test('followsArgDelimiter skips STEP comments before a literal during resync (#1
     {
       label: 'comment after comma before single-line fake head literal',
       line: "#5=IFCTASK('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      expectStripped: false,
+    },
+    {
+      label: 'comment after comma before single-line non-head literal',
+      line: "#5=IFCTASK('it's',#10,/* c */'see;#9999=done',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      expectStripped: true,
     },
     {
       label: 'nested-opener comment after comma before multiline fake head literal',
       line: "#5=IFCTASK('it's',#10, /* a /* b */ 'see\n#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      expectStripped: true,
     },
     {
       label: 'fake opener inside prior unclean literal before real comment and fake head literal',
       line: "#5=IFCTASK('it's /* fake', /* real */ 'see;#9999=IFCWALL(1)',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+      expectStripped: false,
     },
   ];
-  for (const { label, line } of taskCases) {
+  for (const { label, line, expectStripped } of taskCases) {
     const source = SAMPLE_STEP.replace('#12=IFCWALL', `${line}\n#12=IFCWALL`);
     for (const scheduleIsEdited of [false, true]) {
       const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
       assert.match(out, /#13=IFCWORKSCHEDULE\('[^']+',#10,/, `${label} ignores #9999 (edited=${scheduleIsEdited})`);
     }
     const stripped = injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: true });
-    assert.ok(!stripped.includes('#5=IFCTASK'), `${label} strips #5 completely`);
-    assert.ok(!stripped.includes('#9999=IFCWALL'), `${label} leaves no #9999 fragment behind`);
+    if (expectStripped) {
+      assert.ok(!stripped.includes('#5=IFCTASK'), `${label} strips #5 completely`);
+      assert.ok(!stripped.includes('#9999='), `${label} leaves no #9999 fragment behind`);
+    } else {
+      assert.ok(stripped.includes('#5=IFCTASK'), `${label} conservatively keeps #5 past unclean boundary`);
+    }
     assert.ok(stripped.includes('#12=IFCWALL'), `${label} preserves #12`);
   }
+
+  const twoRecordSource = SAMPLE_STEP.replace(
+    '#12=IFCWALL',
+    "#5=IFCTASK('it's,');#2=IFCWALL(',',1);\n#12=IFCWALL",
+  );
+  const twoRecordStripped = injectScheduleIntoStep(twoRecordSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(twoRecordStripped.includes("#2=IFCWALL(',',1);"), 'stripping #5 must never swallow following #2=IFCWALL');
 
   const parenSource = SAMPLE_STEP.replace(
     '#12=IFCWALL',

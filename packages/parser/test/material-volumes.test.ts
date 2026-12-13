@@ -13,6 +13,7 @@ import {
     OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
 import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
+import type { MetadataReadView } from '../src/effective-metadata-record.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
 
@@ -1053,6 +1054,105 @@ ${quantities('#70')}`);
             missingGet.mockRestore();
             missingReadNew.mockRestore();
         }
+    });
+
+    // #13363 code review round 5 finding 3: edited or view-created DefinesByProperties relationships report dangling targets.
+    it('#13363 reports dangling targets added by edited or view-created DefinesByProperties relationships', async () => {
+        const store = await parse(occurrenceModel, '#3,#4', 'IFC4X3');
+        const editedView = new MutablePropertyView(null, 'm');
+        editedView.setPositionalAttribute(35, 5, [999, 32]);
+        expect(extractMaterialVolumes(store, 10, editedView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: false,
+        });
+        editedView.setPositionalAttribute(35, 5, ['#999', '#32']);
+        expect(extractMaterialVolumes(store, 10, editedView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: false,
+        });
+        editedView.setPositionalAttribute(35, 5, { typed: { type: 'IfcPropertySetDefinitionSet', value: [999, 32] } });
+        expect(extractMaterialVolumes(store, 10, editedView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: false,
+        });
+        editedView.setPositionalAttribute(35, 5, [32]);
+        expect(extractMaterialVolumes(store, 10, editedView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: true,
+        });
+        editedView.setPositionalAttribute(35, 5, [999, 32]);
+        editedView.deleteEntity(999);
+        expect(extractMaterialVolumes(store, 10, editedView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: true,
+        });
+
+        const createdView = new MutablePropertyView(null, 'm');
+        createdView.setExpressIdWatermark(1000);
+        const rel = createdView.createEntity('IFCRELDEFINESBYPROPERTIES', ['r2', null, null, null, [10], [999, 32]]).expressId;
+        expect(extractMaterialVolumes(store, 10, createdView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: false,
+        });
+        const pset = createdView.createEntity('IFCPROPERTYSET', ['ps', null, 'Created', null, []]).expressId;
+        createdView.setPositionalAttribute(rel, 5, [pset, 32]);
+        expect(extractMaterialVolumes(store, 10, createdView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: true,
+        });
+        createdView.setPositionalAttribute(rel, 5, [999, 32]);
+        createdView.deleteEntity(rel);
+        expect(extractMaterialVolumes(store, 10, createdView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: true,
+        });
+
+        const movedStore = await parse(`${occurrenceModel}
+#72=IFCPROPERTYSET('ps',$,'Pset',$,());
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#13),(#999,#72));`, '#3,#4', 'IFC4X3');
+        const movedView = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(movedStore, 13, movedView).complete).toBe(false);
+        expect(extractMaterialVolumes(movedStore, 10, movedView).complete).toBe(true);
+        movedView.setPositionalAttribute(70, 4, [10]);
+        expect(extractMaterialVolumes(movedStore, 10, movedView).complete).toBe(false);
+        expect(extractMaterialVolumes(movedStore, 13, movedView).complete).toBe(true);
+
+        const typeStore = await parse(`${model.replace('(#32)', '$').replace('(#33,#60,#61)', '(#33)')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),#32);`, '#3,#4', 'IFC4X3');
+        const editedTypeView = new MutablePropertyView(null, 'm');
+        editedTypeView.setPositionalAttribute(70, 5, [999, 32]);
+        expect(extractMaterialVolumes(typeStore, 10, editedTypeView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: false,
+        });
+        expect(readCurrentTypeQuantities(typeStore, 10, editedTypeView)).toMatchObject({
+            status: 'unavailable',
+            value: { typeId: 31 },
+        });
+        const createdTypeView = new MutablePropertyView(null, 'm');
+        createdTypeView.createEntity('IFCRELDEFINESBYPROPERTIES', ['r3', null, null, null, [31], [999, 32]]);
+        expect(extractMaterialVolumes(typeStore, 10, createdTypeView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: false,
+        });
+        expect(readCurrentTypeQuantities(typeStore, 10, createdTypeView)).toMatchObject({
+            status: 'unavailable',
+            value: { typeId: 31 },
+        });
+
+        const partialView: MetadataReadView = {
+            isDeleted: () => false,
+            getNewEntities: () => [],
+            getNewEntity: () => null,
+            getPositionalMutationsForEntity: id => id === 35 ? new Map([[5, [999, 32]]]) : null,
+            getAttributeMutationsForEntity: () => [],
+            getMutationRevision: () => 1,
+        };
+        expect(hasDanglingDefinedTarget(store, 10, partialView)).toBe(true);
+
+        const aliasView = new MutablePropertyView(null, 'm');
+        aliasView.setExpressIdWatermark(1000);
+        const alias = aliasView.createEntity('IFCWALL', ['wa', null, 'WallAlias', null, null, null, null, null, null]).expressId;
+        aliasView.setEntityAlias(alias, 10);
+        const aliasPset = aliasView.createEntity('IFCPROPERTYSET', ['pa', null, 'AliasPset', null, []]).expressId;
+        aliasView.createEntity('IFCRELDEFINESBYPROPERTIES', ['ra', null, null, null, [alias], [999, aliasPset]]);
+        expect(extractMaterialVolumes(store, alias, aliasView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: false,
+        });
+        aliasView.deleteEntity(999);
+        expect(extractMaterialVolumes(store, alias, aliasView)).toMatchObject({
+            elementVolume: 8, volumeSource: 'NetVolume', complete: true,
+        });
     });
 
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.

@@ -56,7 +56,8 @@ export function readCurrentEntityQuantities(
     const groups: Parameters<ComplexVisitor>[] = [];
     // A dangling IfcRelDefinesByProperties target is absent from onDemandQuantityMap
     // and directDefinedSetIds, and dropped from set-valued targets on view reads.
-    let refused = hasDanglingDefinedTarget(store, baseId, view);
+    let refused = hasDanglingDefinedTarget(store, baseId, view)
+        || (entityId !== baseId && hasDanglingDefinedTarget(store, entityId, view));
     // A read past its limits is reported, not thrown. With a visitor, the flat
     // members may still stand once the complex children are left out.
     const readOrRefuse = (visit?: ComplexVisitor) => {

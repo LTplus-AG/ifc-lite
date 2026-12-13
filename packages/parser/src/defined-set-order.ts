@@ -8,11 +8,60 @@ import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { strictRef } from './current-type-relationships.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
+import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
+
+const danglingEditCaches = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, {
+  revision: number;
+  source: IfcDataStore['source'];
+  owners: Set<number>;
+}>>();
 
 function isDanglingTarget(store: IfcDataStore, target: number, view: MetadataReadView): boolean {
   if (view.isDeleted(target)) return false;
   if (getEntityRefFromStore(store, target)) return false;
   return !effectiveMetadataRecord(store, target, view);
+}
+
+function relationHasDanglingTarget(store: IfcDataStore, relId: number, ownerId: number, view: MetadataReadView): boolean {
+  const record = effectiveMetadataRecord(store, relId, view);
+  return !!record
+    && record.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES'
+    && Array.isArray(record.attributes[4])
+    && record.attributes[4].some(member => strictRef(member) === ownerId)
+    && propertyDefinitionRefsOfValue(record.attributes[5], strictRef).some(target => isDanglingTarget(store, target, view));
+}
+
+function editedDanglingOwners(store: IfcDataStore, view: MetadataReadView): ReadonlySet<number> {
+  let byStore = danglingEditCaches.get(store);
+  if (!byStore) { byStore = new WeakMap(); danglingEditCaches.set(store, byStore); }
+  const revision = view.getMutationRevision();
+  const cached = byStore.get(view);
+  if (cached && cached.revision === revision && cached.source === store.source) return cached.owners;
+
+  const owners = new Set<number>();
+  const retypes = view.getTypeMutations?.();
+  const candidates = new Set(selectionRelationshipEditIds(store, view));
+  for (const row of view.getNewEntities?.() ?? []) {
+    const type = retypes?.get(row.expressId)?.newType ?? row.type;
+    if (type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES') candidates.add(row.expressId);
+  }
+  for (const relId of candidates) {
+    if (view.isDeleted(relId)) continue;
+    const effectiveType = retypes?.get(relId)?.newType
+      ?? (view.readNewEntity ? view.readNewEntity(relId)?.type : view.getNewEntity(relId)?.type)
+      ?? getEntityRefFromStore(store, relId)?.type
+      ?? store.entities?.getTypeName(relId);
+    if (effectiveType?.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES') continue;
+    const record = effectiveMetadataRecord(store, relId, view);
+    if (!record || record.type.toUpperCase() !== 'IFCRELDEFINESBYPROPERTIES' || !Array.isArray(record.attributes[4])) continue;
+    if (!propertyDefinitionRefsOfValue(record.attributes[5], strictRef).some(target => isDanglingTarget(store, target, view))) continue;
+    for (const member of record.attributes[4]) {
+      const ownerId = strictRef(member);
+      if (ownerId !== null) owners.add(ownerId);
+    }
+  }
+  byStore.set(view, { revision, source: store.source, owners });
+  return owners;
 }
 
 /**
@@ -22,31 +71,29 @@ function isDanglingTarget(store: IfcDataStore, target: number, view: MetadataRea
  */
 export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, view?: MetadataReadView): boolean {
   const inverse = store.relationships?.inverse;
-  if (!inverse) return false;
   if (!view) {
-    return (inverse.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
+    return (inverse?.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
       .some(target => !getEntityRefFromStore(store, target));
   }
+  if (editedDanglingOwners(store, view).has(ownerId)) return true;
+  if (!inverse) return false;
   if (typeof inverse.getEdges !== 'function') {
     return (inverse.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
       .some(target => isDanglingTarget(store, target, view));
   }
+  const canListEdits = Boolean(view.getAttributeOverrideEntityIds || view.getEffectiveChanges);
   const retypes = view.getTypeMutations?.();
   return inverse.getEdges(ownerId, RelationshipType.DefinesByProperties).some(edge => {
-    if (!isDanglingTarget(store, edge.target, view)) return false;
+    const dangling = isDanglingTarget(store, edge.target, view);
+    if (!dangling && canListEdits) return false;
     const relIds = [edge.relationshipId, ...(edge.shadowedRelationshipIds ?? [])];
     return relIds.some(relId => {
       if (view.isDeleted(relId)) return false;
-      const edited = retypes?.has(relId)
+      const edited = Boolean(retypes?.has(relId)
         || view.getPositionalMutationsForEntity(relId) !== null
-        || view.getAttributeMutationsForEntity(relId).length > 0;
-      if (!edited) return true;
-      const record = effectiveMetadataRecord(store, relId, view);
-      return !!record
-        && record.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES'
-        && Array.isArray(record.attributes[4])
-        && record.attributes[4].some(member => strictRef(member) === ownerId)
-        && propertyDefinitionRefsOfValue(record.attributes[5], strictRef).includes(edge.target);
+        || view.getAttributeMutationsForEntity(relId).length > 0);
+      if (!edited) return dangling;
+      return relationHasDanglingTarget(store, relId, ownerId, view);
     });
   });
 }

@@ -9,7 +9,7 @@ import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
-    MAX_QUANTITY_REFERENCES as MAX_MEMBERS, sourceChildRefs,
+    MAX_QUANTITY_REFERENCES, sourceChildRefs,
     missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
@@ -19,7 +19,7 @@ import { applyQuantityEdit, deletedQuantitySets, nativeChildRefs, type QuantityJ
 const MAX_SETS = 256;
 const MAX_UNIT_READS = 512;
 // Allow four full sets to recover units across duplicate names while capping the extra work at four live reads.
-const MAX_CANDIDATE_MEMBERS = 4 * MAX_MEMBERS;
+const MAX_CANDIDATE_MEMBERS = 4 * MAX_QUANTITY_REFERENCES;
 
 /** Read flat occurrence quantities from the on-demand index or stored table. */
 export function readEntityQuantities(
@@ -120,7 +120,7 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
             throw new OccurrenceQuantityReadError('Native occurrence unit dependencies exceed the read limit');
         }
         const record = readEntity(id);
-        if (record?.attributes.some(value => Array.isArray(value) && value.length > MAX_MEMBERS)) {
+        if (record?.attributes.some(value => Array.isArray(value) && value.length > MAX_QUANTITY_REFERENCES)) {
             throw new OccurrenceQuantityReadError('Native occurrence unit references exceed the read limit');
         }
         return record;
@@ -139,7 +139,7 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
         // list can be isolated to its set without losing other flat quantities.
         const size = Array.isArray(refs) ? refs.length : 0;
         members += size;
-        if (members > MAX_MEMBERS) throw new OccurrenceQuantityReadError('Native quantity references exceed the read limit');
+        if (members > MAX_QUANTITY_REFERENCES) throw new OccurrenceQuantityReadError('Native quantity references exceed the read limit');
         total += size;
         if (total > MAX_CANDIDATE_MEMBERS) throw new OccurrenceQuantityReadError('Native quantity references exceed the read limit');
         try {
@@ -154,8 +154,8 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
     return {
         readEntity, resolveUnit,
         startSet: () => { members = 0; },
-        memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => refIds(refs, MAX_MEMBERS), refuseSet),
-        childRefs: (refs: unknown[]) => charge(refs, () => nativeChildRefs(store, view, refs, MAX_MEMBERS)),
+        memberRefs: (refs: unknown, refuseSet?: () => void) => charge(refs, () => refIds(refs, MAX_QUANTITY_REFERENCES), refuseSet),
+        childRefs: (refs: unknown[]) => charge(refs, () => nativeChildRefs(store, view, refs, MAX_QUANTITY_REFERENCES)),
     };
 }
 

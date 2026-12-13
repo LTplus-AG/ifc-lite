@@ -8,7 +8,7 @@ import { REL_TYPE_MAP } from './columnar-parser-indexes.js';
 import { hasCurrentType, quantitySetInventoryDiffers } from './current-type-quantities.js';
 import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './type-own-quantity-source.js';
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
-import { liveProjectIds, MAX_PROJECTS, readSelectedProjectUnits } from './current-project-units.js';
+import { liveProjectIds, MAX_PROJECTS, readCurrentProjectUnits } from './current-project-units.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { memberKey, readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
 import { materialAssignmentState, materialRecordReader, type MaterialReadView, type MaterialRecordReader } from './material-overlay.js';
@@ -133,7 +133,7 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     if (project === undefined && (index.byType.get('IFCPROJECT')?.length ?? 0) > 1) return { units: null, refused: true };
     const cached = cache.units.get(project);
     if (cached) return cached;
-    const current = view && readSelectedProjectUnits(store, view, project, materialUnitTypes);
+    const current = view && readCurrentProjectUnits(store, view, project, materialUnitTypes);
     const result = current ? { units: current.value, refused: current.status === 'unavailable' }
         : { units: extractProjectUnits(store.source, store.entityIndex, project), refused: false };
     cache.units.set(project, result);

@@ -47,8 +47,7 @@ export function applyQuantityEdit(
     const removed = q.unit === undefined && (original?.explicitUnitUnresolved || original?.explicitUnit !== undefined)
         && journal.getQuantityMutation?.(entityId, setName, q.name)?.unitRemoved;
     if (!removed && q.unit !== original?.explicitUnit) return undefined;
-    const retained = removed ? undefined : original;
-    return { ...retained, name: q.name, type: q.type, value: q.value };
+    return { ...(removed ? undefined : original), name: q.name, type: q.type, value: q.value };
 }
 
 interface CurrentInventory {

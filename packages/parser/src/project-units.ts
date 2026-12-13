@@ -302,13 +302,8 @@ export function extractProjectUnits(
   entityIndex: EntityIndexLike,
   projectId?: number,
   readEntity?: UnitEntityReader,
-): ProjectUnits {
-  return extractSelectedProjectUnits(source, entityIndex, projectId, readEntity);
-}
-
-export function extractSelectedProjectUnits(
-  source: Uint8Array | IfcSourceBytes, entityIndex: EntityIndexLike, projectId?: number,
-  readEntity?: UnitEntityReader, types?: ReadonlySet<string>,
+  /** Native reads only: skip declared units outside these unit types. */
+  types?: ReadonlySet<string>,
 ): ProjectUnits {
   if (readEntity) {
     const point = readEntity;

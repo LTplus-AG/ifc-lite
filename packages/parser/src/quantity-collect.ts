@@ -34,9 +34,11 @@ export type GroupReader = (source: ComplexSource, publish: (visit: ComplexVisito
 export class MissingQuantityChild extends Error {}
 export const MAX_QUANTITY_REFERENCES = 4_096;
 
-export function sourceChildRefs() {
+export type ChildRefReader = (refs: unknown[]) => unknown[];
+
+export function sourceChildRefs(): ChildRefReader {
     let remaining = MAX_QUANTITY_REFERENCES;
-    return (refs: unknown[]) => {
+    return refs => {
         remaining -= refs.length;
         if (remaining < 0) throw new MissingQuantityChild('Source complex quantity references exceed the read limit');
         return refs;
@@ -269,7 +271,7 @@ export function readQuantitySet(
     extractor: EntityExtractor,
     qsetRef: EntityRef,
     onComplex?: GroupReader,
-    childRefs?: ReturnType<typeof sourceChildRefs>,
+    childRefs?: ChildRefReader,
 ): CollectedQuantitySet | null {
     const qsetEntity = extractor.extractEntity(qsetRef);
     if (!qsetEntity) return null;
@@ -284,7 +286,7 @@ export function readQuantitySetRecord(
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
     onComplex?: GroupReader,
-    childRefs?: (refs: unknown[]) => unknown[],
+    childRefs?: ChildRefReader,
 ): CollectedQuantitySet | null {
     const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
         const [name, , refs] = group.attributes;

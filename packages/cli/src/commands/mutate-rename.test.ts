@@ -45,16 +45,19 @@ async function run(bytes: string | Uint8Array, ...args: string[]) {
 
 describe('mutate --rename through STEP export and reparse', () => {
   it('detaches only the selected owner and preserves the original IFC member records', async () => {
+    // #13362: a shared export error could corrupt both owners identically.
+    const input = await loadIfcBytes(new TextEncoder().encode(shared), 'source');
+    const [original] = extractPropertiesOnDemand(input, 1);
     const { store, step } = await run(shared, '--rename', 'Common=Info',
       '--rename', "Info.Codes=Info.Owner's codes", '--rename', 'Info.Width=Dimensions.Width');
     const edited = extractPropertiesOnDemand(store, 1);
     const other = extractPropertiesOnDemand(store, 2);
-    expect(other.map(s => [s.name, s.properties.map(p => p.name)])).toEqual([['Common', ['Codes', 'Width']]]);
+    expect(other).toEqual([original]);
     expect(edited.map(s => s.name).sort()).toEqual(['Dimensions', 'Info']);
     const info = edited.find(s => s.name === 'Info');
-    expect(info?.globalId).not.toBe(other[0].globalId);
-    expect(info?.properties).toEqual([{ ...other[0].properties[0], name: "Owner's codes" }]);
-    expect(edited.find(s => s.name === 'Dimensions')?.properties).toEqual([other[0].properties[1]]);
+    expect(info?.globalId).not.toBe(original.globalId);
+    expect(info?.properties).toEqual([{ ...original.properties[0], name: "Owner's codes" }]);
+    expect(edited.find(s => s.name === 'Dimensions')?.properties).toEqual([original.properties[1]]);
     expect(step).toContain("IFCPROPERTYLISTVALUE('Owner''s codes','Approved',(IFCLABEL('A'),IFCLABEL('B')),$)");
     // Independent of the comparison above: the unselected owner keeps the source Width record and its Unit.
     expect(step).toContain("#6=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(35.),#7);");

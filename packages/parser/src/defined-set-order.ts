@@ -9,6 +9,12 @@ import { strictRef } from './current-type-relationships.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 
+function isDanglingTarget(store: IfcDataStore, target: number, view: MetadataReadView): boolean {
+  if (view.isDeleted(target)) return false;
+  if (getEntityRefFromStore(store, target)) return false;
+  return !effectiveMetadataRecord(store, target, view);
+}
+
 /**
  * True when `ownerId` has a live inverse `DefinesByProperties` target with no
  * readable definition record (for example a dangling `#999` inside a set-valued
@@ -23,11 +29,11 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
   }
   if (typeof inverse.getEdges !== 'function') {
     return (inverse.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
-      .some(target => !view.isDeleted(target) && !effectiveMetadataRecord(store, target, view));
+      .some(target => isDanglingTarget(store, target, view));
   }
   const retypes = view.getTypeMutations?.();
   return inverse.getEdges(ownerId, RelationshipType.DefinesByProperties).some(edge => {
-    if (view.isDeleted(edge.target) || effectiveMetadataRecord(store, edge.target, view)) return false;
+    if (!isDanglingTarget(store, edge.target, view)) return false;
     const relIds = [edge.relationshipId, ...(edge.shadowedRelationshipIds ?? [])];
     return relIds.some(relId => {
       if (view.isDeleted(relId)) return false;

@@ -12,6 +12,7 @@ import {
     extractTypeEntityOwnQuantities, extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore,
     OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
+import { hasDanglingDefinedTarget } from '../src/defined-set-order.js';
 import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
 
@@ -977,6 +978,81 @@ ${quantities('#70')}`);
             reason: null,
             value: expected,
         });
+    });
+
+    // #13363 code review round 5 finding 2: hasDanglingDefinedTarget checks source entity refs before effectiveMetadataRecord.
+    it('#13363 avoids decoding present DefinesByProperties targets on view reads', async () => {
+        const store = await parse(`${occurrenceModel}
+#70=IFCPROPERTYSET('ps',$,'Pset_WallCommon',$,(#72));
+#72=IFCPROPERTYSINGLEVALUE('Reference',$,IFCTEXT('Wall'),$);
+#71=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#10),#70);`);
+        const view = new MutablePropertyView(null, 'm');
+        const getEntity = vi.spyOn(store, 'getEntity');
+        const readNew = vi.spyOn(view, 'readNewEntity');
+        const attrMutations = vi.spyOn(view, 'getAttributeMutationsForEntity');
+        const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            expect(hasDanglingDefinedTarget(store, 10, view)).toBe(false);
+            expect(getEntity.mock.calls.filter(([id]) => id === 70 || id === 32)).toHaveLength(0);
+            expect(readNew.mock.calls.filter(([id]) => id === 70 || id === 32)).toHaveLength(0);
+            expect(attrMutations.mock.calls.filter(([id]) => id === 70 || id === 32)).toHaveLength(0);
+            expect(decode.mock.calls.filter(([ref]) => ref.expressId === 70 || ref.expressId === 32)).toHaveLength(0);
+
+            view.deleteEntity(70);
+            expect(hasDanglingDefinedTarget(store, 10, view)).toBe(false);
+            expect(getEntity.mock.calls.filter(([id]) => id === 70 || id === 32)).toHaveLength(0);
+            expect(readNew.mock.calls.filter(([id]) => id === 70 || id === 32)).toHaveLength(0);
+            expect(attrMutations.mock.calls.filter(([id]) => id === 70 || id === 32)).toHaveLength(0);
+        } finally {
+            getEntity.mockRestore();
+            readNew.mockRestore();
+            attrMutations.mockRestore();
+            decode.mockRestore();
+        }
+
+        const psetRef = store.entityIndex.byId.get(70);
+        if (!psetRef) throw new Error('Missing property set ref');
+        const byId = new Map(store.entityIndex.byId);
+        byId.delete(70);
+        const deferredStore: IfcDataStore = {
+            ...store,
+            entityIndex: { ...store.entityIndex, byId },
+            deferredEntityIndex: new Map([[70, psetRef]]),
+        };
+        const deferredView = new MutablePropertyView(null, 'm');
+        const deferredGet = vi.spyOn(deferredStore, 'getEntity');
+        const deferredReadNew = vi.spyOn(deferredView, 'readNewEntity');
+        const deferredAttrMutations = vi.spyOn(deferredView, 'getAttributeMutationsForEntity');
+        try {
+            expect(hasDanglingDefinedTarget(deferredStore, 10, deferredView)).toBe(false);
+            expect(deferredGet.mock.calls.filter(([id]) => id === 70 || id === 32)).toHaveLength(0);
+            expect(deferredReadNew.mock.calls.filter(([id]) => id === 70 || id === 32)).toHaveLength(0);
+            expect(deferredAttrMutations.mock.calls.filter(([id]) => id === 70 || id === 32)).toHaveLength(0);
+        } finally {
+            deferredGet.mockRestore();
+            deferredReadNew.mockRestore();
+            deferredAttrMutations.mockRestore();
+        }
+
+        const missingStore = await parse(`${occurrenceModel}
+#71=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#10),(#999,#32));`, '#3,#4', 'IFC4X3');
+        const missingView = new MutablePropertyView(null, 'm');
+        const missingGet = vi.spyOn(missingStore, 'getEntity');
+        const missingReadNew = vi.spyOn(missingView, 'readNewEntity');
+        try {
+            expect(hasDanglingDefinedTarget(missingStore, 10, missingView)).toBe(true);
+            expect(missingGet.mock.calls.filter(([id]) => id === 999)).toHaveLength(1);
+            expect(missingGet.mock.calls.filter(([id]) => id === 32)).toHaveLength(0);
+            expect(missingReadNew.mock.calls.filter(([id]) => id === 999)).toHaveLength(1);
+
+            missingView.setExpressIdWatermark(998);
+            missingView.createEntity('IFCPROPERTYSET', ['ps', null, 'Created', null, []]);
+            expect(hasDanglingDefinedTarget(missingStore, 10, missingView)).toBe(false);
+            expect(missingGet.mock.calls.filter(([id]) => id === 32)).toHaveLength(0);
+        } finally {
+            missingGet.mockRestore();
+            missingReadNew.mockRestore();
+        }
     });
 
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.

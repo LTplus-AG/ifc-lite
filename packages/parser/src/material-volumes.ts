@@ -5,7 +5,7 @@
 import { QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './type-own-quantity-source.js';
-import { readEntityQuantities } from './current-occurrence-quantities.js';
+import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
 import { readCurrentProjectUnits } from './current-project-units.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
@@ -31,7 +31,7 @@ export interface ElementMaterialVolumes {
     elementVolume: number | null;
     volumeSource: 'NetVolume' | 'GrossVolume' | null;
     associations: readonly MaterialVolumeAssociation[];
-    /** False for unresolved materials, a material-only view, or a source-less
+    /** False for unresolved materials, a refused quantity read, a material-only view, or a source-less
      * server store. Server quantities retain raw values without the unit
      * references needed to convert them, so their volumes are null. */
     complete: boolean;
@@ -105,20 +105,21 @@ function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null) {
     return null;
 }
 
+const widthKey = (name: string) => name.trim().toLowerCase();
+
 function widthCollector(units: ProjectUnits | null) {
     const widths = new Map<string, (number | undefined)[]>();
-    let found = false;
     const visit = (name: string, children: CollectedQuantity[]) => {
-        const key = name.trim().toLowerCase();
-        const width = children.find(q => q.type === QuantityType.Length && q.name.trim().toLowerCase() === 'width');
+        const key = widthKey(name);
+        const width = children.find(q => q.type === QuantityType.Length && widthKey(q.name) === 'width');
         const matches = widths.get(key) ?? [];
-        const value = width && siValue(width, units);
-        if (value !== undefined) found = true;
-        matches.push(value);
+        matches.push(width && siValue(width, units));
         widths.set(key, matches);
     };
-    return { widths, visit, get found() { return found; } };
+    return { widths, visit };
 }
+
+const hasWidth = (slots?: readonly (number | undefined)[]) => !!slots?.some(value => value !== undefined);
 
 /** Each association independently apportions the full element volume.
  * IfcMaterialProfileSetUsageTapering uses ForProfileSet and ignores ForProfileEndSet. */
@@ -139,17 +140,23 @@ export function extractMaterialVolumes(
         cache.definitions.set(id, definition);
         return definition;
     });
-    let collector = hasSource && definitions.some(def => def.needsWidths) ? widthCollector(units) : undefined;
-    let volume = hasSource ? volumeFrom(readEntityQuantities(store, baseId, metadata, collector?.visit), units) : null;
-    const inheritWidths = collector && !collector.found;
-    if (hasSource && (!volume || inheritWidths)) {
-        // Volume and width precedence are independent. Discard unmatched
-        // occurrence slots before pairing duplicate names from the type.
-        if (inheritWidths) collector = widthCollector(units);
-        const type = readTypeQuantitiesForElement(
-            store, baseId, metadata, inheritWidths ? collector?.visit : undefined, cache.typeQuantities,
-        );
-        volume ??= volumeFrom(type?.quantities ?? [], units);
+    const collector = hasSource && definitions.some(def => def.needsWidths) ? widthCollector(units) : undefined;
+    const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, metadata, collector?.visit) : null;
+    let volume = occurrence ? volumeFrom(occurrence.sets, units) : null;
+    let refused = occurrence?.refused ?? false;
+    // Width precedence is per constituent name: an occurrence width for one
+    // name must not hide the type's width for another.
+    const missingWidths = collector && definitions.some(def => def.needsWidths && def.members.some(member =>
+        member.kind === 'constituent' && member.memberName !== undefined && !hasWidth(collector.widths.get(widthKey(member.memberName)))));
+    if (hasSource && (!volume || missingWidths)) {
+        const inherited = missingWidths ? widthCollector(units) : undefined;
+        const type = readTypeQuantitiesForElement(store, baseId, metadata, inherited?.visit, cache.typeQuantities);
+        refused ||= type.refused;
+        volume ??= volumeFrom(type.quantities?.quantities ?? [], units);
+        // Discard unmatched occurrence slots before pairing duplicate names from the type.
+        if (collector && inherited) for (const [key, slots] of inherited.widths) {
+            if (!hasWidth(collector.widths.get(key))) collector.widths.set(key, slots);
+        }
     }
     const elementVolume = volume?.elementVolume ?? null;
     const lengthScale = units?.unitForMeasure('IfcLengthMeasure')?.siScale;
@@ -162,7 +169,7 @@ export function extractMaterialVolumes(
     });
     return {
         entityId, elementVolume, volumeSource: volume?.volumeSource ?? null, associations,
-        complete: hasSource && (!view || !!metadata)
+        complete: hasSource && (!view || !!metadata) && !refused
             && state.complete && associations.every(association => !association.unresolved),
     };
 }

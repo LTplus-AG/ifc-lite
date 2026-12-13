@@ -295,6 +295,50 @@ ${quantities('#22')}`);
         expect(volumes(extractMaterialVolumes(reversed, 10))).toEqual([6, 2]);
     });
 
+    it('flags a strict layer set with one unusable thickness', async () => {
+        const result = extractMaterialVolumes(await parse(layers.replace('100.', '$')), 10);
+        expect(result.associations[0].shares.map(s => s.fraction)).toEqual([0.5, 0, 0.5]);
+        expect(result).toMatchObject({ complete: false, associations: [{ unresolved: true }] });
+        expect(collectMaterialLeaves(await parse(layers.replace('100.', '$')), 35).map(m => m.weight)).toEqual([1, 0]);
+    });
+
+    it('inherits a type width per constituent name, not for the whole set', async () => {
+        const store = await parse(`#40=IFCMATERIALCONSTITUENT('Skin',$,#11,$,$);
+#41=IFCMATERIALCONSTITUENT('Core',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#31=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#60,#61));
+#34=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#31);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Core',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,900.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Part',$,$);
+#71=IFCPHYSICALCOMPLEXQUANTITY('Paint',$,(#73),'Part',$,$);
+#72=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#73=IFCQUANTITYLENGTH('Width',$,$,5.,$);
+${quantities('#22,#70,#71')}`);
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            const { shares } = extractMaterialVolumes(store, 10, view).associations[0];
+            expect(shares.map(s => s.width)).toEqual([0.125, 0.375]);
+            expect(shares.map(s => s.volume)).toEqual([2, 6]);
+        }
+    });
+
+    it('applies a journal edit to the occurrence volume and flags a unit it cannot convert', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const view = new MutablePropertyView(null, 'm');
+        view.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 12, QuantityType.Volume);
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 12, complete: true });
+        view.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 12, QuantityType.Volume, 'ft³');
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: null, complete: false });
+        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 8, complete: true });
+    });
+
     it('flags a material-only view that cannot establish current quantity metadata', async () => {
         const store = await parse(`${layers}
 #22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
@@ -339,9 +383,12 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         const view = new MutablePropertyView(null, 'm');
         const reads = vi.spyOn(view, 'getMutationsForEntity');
         try {
-            for (const id of ids) expect(extractMaterialVolumes(store, id, view).elementVolume).toBeNull();
+            for (const id of ids) {
+                expect(extractMaterialVolumes(store, id, view)).toMatchObject({ elementVolume: null, complete: false });
+            }
             expect(readCurrentTypeQuantities(store, 10, view).status).toBe('unavailable');
-            expect(reads.mock.calls.filter(([id]) => id === 31)).toHaveLength(1);
+            // One read with complex children and one flat retry, not one per occurrence.
+            expect(reads.mock.calls.filter(([id]) => id === 31)).toHaveLength(2);
             view.setPositionalAttribute(33, 2, 4);
             expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
         } finally {
@@ -359,6 +406,26 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
             expect(volumes(10)).toEqual([8]);
             expect(volumes(14)).toEqual([2, 6]);
         }
+    });
+
+    it('reports a refused type read even when the occurrence has its own volume', async () => {
+        const store = await parse(`${model.replace(',#4,8.', ',#999,8.')}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,4.,$);
+${quantities('#22')}`);
+        const result = extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'));
+        expect(result).toMatchObject({ elementVolume: 4, complete: false });
+        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: 4, complete: true });
+    });
+
+    it('keeps a flat type read when only its complex children exceed the read limit', async () => {
+        // 4,095 flat references fit the type limit; the two nested widths push it over.
+        const filler = Array.from({ length: 4_092 }, (_, i) => `#${1000 + i}=IFCQUANTITYCOUNT('C${i}',$,$,1.,$);`).join('\n');
+        const refs = Array.from({ length: 4_092 }, (_, i) => `#${1000 + i}`).join(',');
+        const store = await parse(`${model.replace('(#33,#60,#61)', `(#33,#60,#61,${refs})`)}
+${filler}`);
+        const view = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: false });
+        expect(readCurrentTypeQuantities(store, 10, view)).toMatchObject({ status: 'available' });
     });
 
     it('decodes a shared source quantity set once and applies each project scale during replay', async () => {

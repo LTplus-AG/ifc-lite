@@ -155,11 +155,14 @@ export function readMaterialDefinition(
             if (materialId === undefined && kind === 'constituent') unresolved = true;
             const fraction = kind === 'constituent' ? nonnegative(fields[3]) : undefined;
             if (kind === 'constituent' && fraction === undefined) needsWidths = true;
+            const thickness = kind === 'layer' ? nonnegative(fields[1]) : undefined;
+            // A layer without a usable thickness would silently take a zero share.
+            if (mode === 'strict' && kind === 'layer' && thickness === undefined) unresolved = true;
             members.push({
                 kind, index, materialId: materialId ?? null,
                 memberName: nameSlot === null ? undefined : name(fields[nameSlot]),
                 materialName: name(material?.attributes[0]), category: name(material?.attributes[2]),
-                thickness: kind === 'layer' ? nonnegative(fields[1]) : undefined, fraction,
+                thickness, fraction,
             });
         }
         return { mode, members, count: refs.length, needsWidths, unresolved };

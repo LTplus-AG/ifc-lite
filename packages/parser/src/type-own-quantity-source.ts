@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EntityExtractor } from './entity-extractor.js';
-import { extractCurrentTypeQuantities } from './current-type-quantities.js';
+import { readCurrentTypeQuantities, readCurrentTypeQuantitiesVisiting } from './current-type-quantities.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
@@ -64,7 +64,7 @@ export function extractTypeQuantitiesOnDemand(
     entityId: number,
     view?: MetadataReadView,
 ): TypeQuantityInfo | null {
-    return readTypeQuantitiesForElement(store, entityId, view);
+    return readTypeQuantitiesForElement(store, entityId, view).quantities;
 }
 
 export type SourceTypeQuantityCache = Map<number, {
@@ -72,12 +72,23 @@ export type SourceTypeQuantityCache = Map<number, {
     groups?: Parameters<ComplexVisitor>[];
 }>;
 
-/** Also visit type-owned complex quantities, including sets with no flat measurements. */
+/** Also visit type-owned complex quantities, including sets with no flat measurements.
+ * `refused` reports a current read that could not establish the type's quantities. */
 export function readTypeQuantitiesForElement(
     store: IfcDataStore, entityId: number, view?: MetadataReadView, onComplex?: ComplexVisitor,
     cache?: SourceTypeQuantityCache,
+): { quantities: TypeQuantityInfo | null; refused: boolean } {
+    if (view && store.source?.length) {
+        const result = onComplex ? readCurrentTypeQuantitiesVisiting(store, entityId, view, onComplex)
+            : readCurrentTypeQuantities(store, entityId, view);
+        return { quantities: result.value, refused: result.status !== 'available' };
+    }
+    return { quantities: sourceTypeQuantitiesForElement(store, entityId, onComplex, cache), refused: false };
+}
+
+function sourceTypeQuantitiesForElement(
+    store: IfcDataStore, entityId: number, onComplex?: ComplexVisitor, cache?: SourceTypeQuantityCache,
 ): TypeQuantityInfo | null {
-    if (view && store.source?.length) return extractCurrentTypeQuantities(store, entityId, view, onComplex);
     const typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
     if (typeId === undefined) return null;
     if (!cache) return sourceTypeQuantities(store, typeId, onComplex);

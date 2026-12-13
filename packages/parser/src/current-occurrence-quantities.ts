@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { QuantitySet } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -23,6 +24,33 @@ export function readEntityQuantities(
     if (!store.onDemandQuantityMap || !store.source?.length) return store.quantities.getForEntity(entityId);
     const ids = store.onDemandQuantityMap.get(entityId);
     return ids?.length ? readOccurrenceQuantities(store, ids, view, onComplex) : [];
+}
+
+interface QuantityOverlayView extends MetadataReadView {
+    getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[]): QuantitySet[];
+}
+
+/** Occurrence quantities with the view's quantity journal applied. An edit that
+ * names a different unit, or changes the measure type, is dropped and reported:
+ * only the native record carries the unit reference needed to convert it. */
+export function readCurrentEntityQuantities(
+    store: IfcDataStore, entityId: number, baseId: number, view?: QuantityOverlayView, onComplex?: ComplexVisitor,
+): { sets: CollectedQuantitySet[]; refused: boolean } {
+    const sets = readEntityQuantities(store, baseId, view, onComplex);
+    if (!view?.getQuantitiesForEntity) return { sets, refused: false };
+    const base = sets.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
+    let refused = false;
+    const current = view.getQuantitiesForEntity(entityId, () => base).map(set => {
+        const native = sets.find(candidate => candidate.name === set.name && candidate.globalId === set.globalId);
+        return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
+            const original = native?.quantities.find(candidate => candidate.name === q.name);
+            if (original && original.type === q.type && original.explicitUnit === q.unit) return [{ ...original, value: q.value }];
+            if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];
+            refused = true;
+            return [];
+        }) };
+    });
+    return { sets: current, refused };
 }
 
 /** Native quantities and their nested members share one unit cache and read budget (#7379). */

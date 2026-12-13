@@ -934,7 +934,7 @@ it('hides a member natively renamed into a deleteAll SET key in both view and ex
   expect.soft(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
 });
 
-it('agrees between view and export when a member is natively renamed away from a deleteAll key (#13362 code review round 15 finding 2)', async () => {
+it('keeps one live member backed by #4 when natively renamed away in both view and export (#13362 review 4906533173)', async () => {
   // 1. Rename A.Width(#4) -> Q.Width, expose sibling #6 as Width, deleteProperty A.Width (deleteAll),
   // rename Q.Width -> A.Width, then natively rename #4 to Depth.
   const { store, view, write } = await setup();
@@ -945,13 +945,21 @@ it('agrees between view and export when a member is natively renamed away from a
   view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
   view.setAttribute(4, 'Name', 'Depth');
 
+  expect(view.getPropertyValue(1, 'A', 'Depth')).toBeNull();
+  expect(view.getPropertyValue(1, 'A', 'Width')).toBe(35);
   const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
     .map(p => ({ name: p.name, value: p.value }));
-  expect(viewA).toEqual([{ name: 'Depth', value: 35 }, { name: 'Width', value: 35 }]);
-  const { store: parsed } = await setup('', write());
-  const exportA = extractPropertiesOnDemand(parsed, 1).filter(s => s.name === 'A').flatMap(s => s.properties)
+  expect(viewA).toEqual([{ name: 'Width', value: 35 }]);
+  const out = write();
+  expect.soft(out).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(out).not.toContain("'Depth'");
+  expect.soft(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE/);
+  const { store: parsed } = await setup('', out);
+  const exportSets = extractPropertiesOnDemand(parsed, 1);
+  const exportA = exportSets.filter(s => s.name === 'A').flatMap(s => s.properties)
     .map(p => ({ name: p.name, value: p.value }));
   expect(exportA).toEqual(viewA);
+  expect(exportSets.find(s => s.name === 'Q')).toBeUndefined();
 
   // 2. Without renaming back: #4 moved to Q.Width, deleteAll at A.Width, then setAttribute(4, 'Name', 'Depth').
   const withoutBack = await setup();
@@ -970,6 +978,31 @@ it('agrees between view and export when a member is natively renamed away from a
   expect(withoutBackViewA).toEqual([]);
   expect(withoutBackExportA).toEqual(withoutBackViewA);
   expect(extractPropertiesOnDemand(parsed2, 1).find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+
+  // 3. Without deleteAll: move A.Width(#4) -> Q.Width and back to A.Width, then natively rename #4 to Depth.
+  const plain = await setup();
+  plain.view.setOnDemandExtractor(id => extractPropertiesOnDemand(plain.store, id, plain.view));
+  plain.view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  plain.view.renameProperty([1], path('Q', 'Width'), path('A', 'Width'));
+  plain.view.setAttribute(4, 'Name', 'Depth');
+
+  expect(plain.view.getPropertyValue(1, 'A', 'Depth')).toBeNull();
+  expect(plain.view.getPropertyValue(1, 'A', 'Width')).toBe(35);
+  const plainViewA = plain.view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(plainViewA).toEqual([
+    { name: 'Status', value: 'NEW' },
+    { name: 'Width', value: 35 },
+  ]);
+  const plainOut = plain.write();
+  expect.soft(plainOut).toContain("IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect.soft(plainOut).not.toContain("'Depth'");
+  const { store: parsed3 } = await setup('', plainOut);
+  const plainExportSets = extractPropertiesOnDemand(parsed3, 1);
+  const plainExportA = plainExportSets.filter(s => s.name === 'A').flatMap(s => s.properties)
+    .map(p => ({ name: p.name, value: p.value }));
+  expect(plainExportA).toEqual(plainViewA);
+  expect(plainExportSets.find(s => s.name === 'Q')).toBeUndefined();
 });
 
 it('does not throw on export when an unwritable member is hidden by SET deleteAll (#13362 code review round 15 finding 3)', async () => {

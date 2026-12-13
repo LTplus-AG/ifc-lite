@@ -8,10 +8,8 @@
 
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
-import {
-  computeSetClaims, memberHiddenByRemoval, mutatedMembersForInstance, nextDeleteMutation,
-  preservedRenameRemoval, removedIdsForSet, survivingBaseMember, targetedMutation, targetsSet,
-} from './same-name-set-claims.js';
+import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
+import { memberHiddenByRemoval, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
 import {
   generateMutationId, propertyKey,
   type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
@@ -63,12 +61,12 @@ export function readPropertiesForEntity(
     ? baseProvider(ctx.resolveBaseEntityId(entityId))
     : ctx.getBasePropertiesForEntity(entityId);
 
-  const removedBySet = new Map<string, Set<number> | undefined>();
-  const removedForSet = (name: string) => removedBySet.has(name) ? removedBySet.get(name)
-    : removedBySet.set(name, setRemovedIds(ctx, entityId, name)).get(name);
+  const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
+  const hiddenForSet = (name: string) => hiddenBySet.has(name) ? hiddenBySet.get(name)
+    : hiddenBySet.set(name, setHiddenIds(ctx, entityId, name)).get(name);
   const claims = computeSetClaims(basePsets, pset => pset.properties,
     pset => !pset.predefined && !ctx.deletedPsets.has(`${entityId}:${pset.name}`),
-    (pset, prop) => memberHiddenByRemoval(readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, pset.name, prop.name), (prop as Property & { expressId?: number }).expressId, pset.name, removedForSet(pset.name)));
+    (pset, prop) => memberHiddenByRemoval(readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, pset.name, prop.name), (prop as Property & { expressId?: number }).expressId, pset.name, hiddenForSet(pset.name)));
 
   for (const pset of basePsets) {
     if (ctx.deletedPsets.has(`${entityId}:${pset.name}`)) continue;
@@ -77,7 +75,7 @@ export function readPropertiesForEntity(
     const mutatedProperties = mutatedMembersForInstance<PropertySet, Property, PropertyMutation, Property>(
       entityId, pset, pset.properties, claims, ctx.propertyMutations, ctx.propertyKeysByEntity.get(entityId),
       propertyKey, (prop, mutation) => overlayProperty(prop.name, mutation, prop), prop => prop,
-      overlayProperty, ctx.propertyTargets, removedForSet(pset.name),
+      overlayProperty, ctx.propertyTargets, hiddenForSet(pset.name),
     );
 
     if (includeEmpty || mutatedProperties.length > 0) {
@@ -100,8 +98,8 @@ export function readPropertiesForEntity(
   return result;
 }
 
-function setRemovedIds(ctx: PropertyOverlayContext, entityId: number, setName: string) {
-  return removedIdsForSet(entityId, setName, ctx.propertyKeysByEntity, ctx.propertyMutations, ctx.propertyTargets);
+function setHiddenIds(ctx: PropertyOverlayContext, entityId: number, setName: string, excludeProp?: string) {
+  return hiddenIdsForSet(entityId, setName, ctx.propertyKeysByEntity, ctx.propertyMutations, ctx.propertyTargets, excludeProp);
 }
 
 /** A key reused after whole-set deletion belongs only to its current path. */
@@ -118,6 +116,7 @@ export function readPropertyValue(
   entityId: number,
   psetName: string,
   propName: string,
+  ignoreClaimProp?: string,
 ): PropertyValue | undefined {
   const mutation = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
   if (mutation && mutation.operation !== 'DELETE') return mutation.value ?? null;
@@ -128,7 +127,7 @@ export function readPropertyValue(
   if (ctx.deletedPsets.has(`${entityId}:${psetName}`)) return undefined;
   const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName);
   if (!baseSets.some(pset => pset.properties.some(p => p.name === propName))) return undefined;
-  const prop = survivingBaseMember(baseSets, propName, mutation, setRemovedIds(ctx, entityId, psetName));
+  const prop = survivingBaseMember(baseSets, propName, mutation, setHiddenIds(ctx, entityId, psetName, ignoreClaimProp));
   return prop ? (prop.value ?? null) : undefined;
 }
 
@@ -248,22 +247,23 @@ export function removePropertyOverlay(
   propName: string,
   skipHistory: boolean,
   renameRemoval?: PropertyMutation['renameRemoval'],
+  ignoreClaimProp?: string,
 ): Mutation | null {
   ctx.refusePredefinedSet(entityId, psetName, 'delete from', propName);
-  const oldValue = readPropertyValue(ctx, entityId, psetName, propName);
+  const oldValue = readPropertyValue(ctx, entityId, psetName, propName, ignoreClaimProp);
   if (oldValue === undefined) return null;
   const key = guardRenameKey(ctx, entityId, psetName, propName, 'delete');
-  const row = skipHistory
-    ? undefined
-    : editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
-
   const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
   const baseSets = ctx.deletedPsets.has(`${entityId}:${psetName}`)
     ? []
     : ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
-  const baseMember = survivingBaseMember(baseSets, propName, prior, setRemovedIds(ctx, entityId, psetName));
+  const hidden = setHiddenIds(ctx, entityId, psetName, ignoreClaimProp);
+  const claimedElsewhere = setHiddenIds(ctx, entityId, psetName, propName)?.claimed;
+  const row = skipHistory ? undefined
+    : (prior?.operation === 'SET' ? undefined : survivingBaseMember(baseSets, propName, prior, hidden))
+      ?? editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
   const removal = renameRemoval && { renameRemoval };
-  const next = nextDeleteMutation(prior, baseMember, baseSets.length > 0, renameRemoval);
+  const next = resolveDeleteMutation(baseSets, psetName, propName, prior, hidden, claimedElsewhere, renameRemoval);
   if (next) ctx.setPropertyMutation(entityId, key, next, [psetName, propName]);
   else ctx.deletePropertyMutation(entityId, key);
 

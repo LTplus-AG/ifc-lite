@@ -2498,3 +2498,110 @@ it('does not attach removed sourceId or refuse falsely when a renamed member is 
   expect(cleanView.getPropertyValue(1, 'P', 'X')).toBeNull();
   expect(cleanView.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
 });
+
+it('hides a live-claimed source record under any other native name in the set (#13362 review 4906533173)', () => {
+  for (const withDeleteAll of [false, true]) {
+    let tenName = 'X';
+    let elevenName = 'Y';
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      {
+        name: 'P',
+        globalId: 'inst1',
+        properties: [
+          { expressId: 10, name: tenName, value: 'from10', type: PropertyValueType.String },
+          ...(withDeleteAll ? [{ expressId: 11, name: elevenName, value: 'from11', type: PropertyValueType.String }] : []),
+        ],
+      },
+    ]);
+
+    view.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+    if (withDeleteAll) {
+      elevenName = 'X';
+      view.deleteProperty(1, 'P', 'X');
+    }
+    view.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+    tenName = 'Depth';
+
+    const pProps = view.getForEntity(1).filter(s => s.name === 'P').flatMap(s => s.properties);
+    expect(pProps.map(p => ({ name: p.name, value: p.value }))).toEqual([{ name: 'X', value: 'from10' }]);
+    expect(view.getPropertyValue(1, 'P', 'Depth')).toBeNull();
+    expect(view.propertyPathStatus(1, member('P', 'Depth'))).toBe('missing-property');
+
+    // A fresh write + rename at P.Depth must not steal #10 from P.X.
+    view.setProperty(1, 'P', 'Depth', 'fresh');
+    view.renameProperty([1], member('P', 'Depth'), member('R', 'Depth'));
+    expect(view.getPropertyMutation(1, 'R', 'Depth')?.renamedFrom).toBeUndefined();
+    expect(view.getPropertyValue(1, 'R', 'Depth')).toBe('fresh');
+    expect(view.getPropertyValue(1, 'P', 'Depth')).toBeNull();
+    expect(view.getPropertyValue(1, 'P', 'X')).toBe('from10');
+
+    // Moving P.X away keeps #10 hidden at P.Depth while transferring #10 to S.Moved.
+    view.renameProperty([1], member('P', 'X'), member('S', 'Moved'));
+    expect(view.getPropertyValue(1, 'P', 'Depth')).toBeNull();
+    expect(view.getPropertyValue(1, 'S', 'Moved')).toBe('from10');
+    expect(view.getPropertyMutation(1, 'S', 'Moved')?.renamedFrom?.sourceId).toBe(10);
+  }
+
+  // Deleting P.X after #10 was natively renamed to Depth hides #10 under both names, and undo restores P.X without resurrecting Depth.
+  let delTenName = 'X';
+  const delView = new MutablePropertyView(null, 'model');
+  delView.setOnDemandExtractor(() => [{
+    name: 'P',
+    globalId: 'inst1',
+    properties: [{ expressId: 10, name: delTenName, value: 'from10', type: PropertyValueType.String }],
+  }]);
+  delView.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  delView.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+  delTenName = 'Depth';
+  const beforeDelete = snapshot(delView);
+  expect(delView.deleteProperty(1, 'P', 'X')).not.toBeNull();
+  expect(delView.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(delView.getPropertyValue(1, 'P', 'X')).toBeNull();
+  expect(delView.getPropertyValue(1, 'P', 'Depth')).toBeNull();
+  undo(delView);
+  expect(snapshot(delView)).toEqual(beforeDelete);
+  expect(delView.getForEntity(1).filter(s => s.name === 'P').flatMap(s => s.properties))
+    .toMatchObject([{ name: 'X', value: 'from10' }]);
+  expect(delView.getPropertyValue(1, 'P', 'Depth')).toBeNull();
+
+  // Sibling natively named X alongside claimed #10 renamed to Depth: deleteProperty hides both #10 and #11, and moving P.X records removedId: 10.
+  let sibTenName = 'X';
+  let sibElevenName = 'Y';
+  const sibView = new MutablePropertyView(null, 'model');
+  sibView.setOnDemandExtractor(() => [{
+    name: 'P',
+    globalId: 'inst1',
+    properties: [
+      { expressId: 10, name: sibTenName, value: 'from10', type: PropertyValueType.String },
+      { expressId: 11, name: sibElevenName, value: 'from11', type: PropertyValueType.String },
+    ],
+  }]);
+  sibView.renameProperty([1], member('P', 'X'), member('Q', 'X'));
+  sibView.renameProperty([1], member('Q', 'X'), member('P', 'X'));
+  sibTenName = 'Depth';
+  sibElevenName = 'X';
+  const beforeSib = snapshot(sibView);
+  sibView.deleteProperty(1, 'P', 'X');
+  expect(sibView.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(sibView.getPropertyValue(1, 'P', 'Depth')).toBeNull();
+  expect(sibView.getPropertyValue(1, 'P', 'X')).toBeNull();
+  undo(sibView);
+  expect(snapshot(sibView)).toEqual(beforeSib);
+  sibView.renameProperty([1], member('P', 'X'), member('S', 'Moved'));
+  expect(sibView.getPropertyValue(1, 'P', 'Depth')).toBeNull();
+  expect(sibView.getPropertyValue(1, 'P', 'X')).toBe('from11');
+  expect(sibView.getPropertyValue(1, 'S', 'Moved')).toBe('from10');
+
+  // Direct shared-predicate check via mutationsApi.*
+  const api = mutationsApi as Record<string, unknown>;
+  expect(typeof api.renameHiddenIds).toBe('function');
+  expect(typeof api.memberHiddenByRemoval).toBe('function');
+  const renameHiddenIdsFn = api.renameHiddenIds as (rows: Array<[string, Record<string, unknown>]>, setName: string) => unknown;
+  const memberHiddenFn = api.memberHiddenByRemoval as (mut: Record<string, unknown> | undefined, id: number | undefined, setName: string, hidden: unknown) => boolean;
+  const claimingSetMut = { operation: 'SET', renamedFrom: { psetName: 'P', sourceId: 10 } };
+  const hidden = renameHiddenIdsFn([['X', claimingSetMut]], 'P');
+  expect(memberHiddenFn(undefined, 10, 'P', hidden)).toBe(true);
+  expect(memberHiddenFn(claimingSetMut, 10, 'P', hidden)).toBe(false);
+  expect(memberHiddenFn(undefined, 11, 'P', hidden)).toBe(false);
+});

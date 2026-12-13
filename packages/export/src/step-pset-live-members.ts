@@ -16,7 +16,7 @@
  * member it came from. Twin of `rust/export/src/step_log/live_members.rs`.
  */
 
-import { deletePassesThroughMember, memberHiddenByRemoval, renameRemovedIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { deletePassesThroughMember, memberHiddenByRemoval, renameHiddenIds, type MutablePropertyView, type RenameHiddenIds } from '@ifc-lite/mutations';
 import type { Property, PropertySet } from '@ifc-lite/data';
 import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
@@ -113,7 +113,7 @@ export function refuseUnwritableMembers(
 ): void {
   if (!hostWillBeEmitted || unwritable.size === 0) return;
   const reused = new Map<string, Set<number>>();
-  const removedBySet = new Map<string, Set<number> | undefined>();
+  const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
   for (const [sourceName, entries] of unwritable) {
     for (const { id, name, error } of entries) {
       const movedTo = moved?.get(id);
@@ -123,8 +123,8 @@ export function refuseUnwritableMembers(
       const removal = name ? view.getPropertyMutation(entityId, setName, name) : undefined;
       if (!movedTo) {
         if (removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
-        if (!removedBySet.has(setName)) removedBySet.set(setName, renameRemovedIds(view.getPropertyMutationsForSet(entityId, setName)));
-        if (memberHiddenByRemoval(removal, id, setName, removedBySet.get(setName))) continue;
+        if (!hiddenBySet.has(setName)) hiddenBySet.set(setName, renameHiddenIds(view.getPropertyMutationsForSet(entityId, setName), setName));
+        if (memberHiddenByRemoval(removal, id, setName, hiddenBySet.get(setName))) continue;
       }
       if (deltaOnly) {
         let ids = reused.get(setName);
@@ -230,10 +230,10 @@ export function liveSetMembers(
     if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
     const setMutations = view.getPropertyMutationsForSet(entityId, setName);
     const mutationsByName = new Map(setMutations);
-    const setRemovedIds = renameRemovedIds(setMutations);
+    const setHiddenIds = renameHiddenIds(setMutations, setName);
     for (let i = 0; i < members.length; i++) {
       const mut = mutationsByName.get(members[i].name);
-      if (memberHiddenByRemoval(mut, members[i].id, setName, setRemovedIds)) {
+      if (memberHiddenByRemoval(mut, members[i].id, setName, setHiddenIds)) {
         members[i] = { ...members[i], removed: true };
       }
     }

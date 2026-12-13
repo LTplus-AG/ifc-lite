@@ -63,7 +63,7 @@ function captureDimensions(width: number, height: number): { x: number; y: numbe
  * Appends a color copy after every production pass, so the bytes describe the
  * exact submitted frame instead of compositor or scene-residency state.
  */
-export function encodeRendererColorFrameReadback(
+function encodeRendererColorFrameReadback(
   device: GPUDevice,
   encoder: GPUCommandEncoder,
   texture: GPUTexture,
@@ -91,7 +91,7 @@ export function encodeRendererColorFrameReadback(
 }
 
 /** Maps and normalizes an encoded color copy. Call only after its command buffer submitted. */
-export async function resolveRendererColorFrameReadback(copy: ColorFrameCopy): Promise<RendererColorFrame | null> {
+async function resolveRendererColorFrameReadback(copy: ColorFrameCopy): Promise<RendererColorFrame | null> {
   const [frame, duplicate] = await Promise.all([
     resolveSingleColorFrame(copy),
     copy.duplicate ? resolveSingleColorFrame(copy.duplicate) : Promise.resolve(null),

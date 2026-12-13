@@ -23,7 +23,7 @@ export const SECTION_PLANE_UNIFORM_SLOTS = {
   planeColor: RTE_FRAME_FLOATS,
   drawableDelta: RTE_FRAME_FLOATS + 4,
 } as const;
-export const SECTION_PLANE_UNIFORM_FLOATS = RTE_FRAME_FLOATS + 4 + RTE_ORIGIN_FLOATS;
+const SECTION_PLANE_UNIFORM_FLOATS = RTE_FRAME_FLOATS + 4 + RTE_ORIGIN_FLOATS;
 
 export interface SectionPlaneRenderOptions {
   axis: SectionPlaneAxis;  // Semantic axis names: down (Y), front (Z), side (X)

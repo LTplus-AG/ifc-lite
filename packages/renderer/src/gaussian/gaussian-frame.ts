@@ -62,7 +62,7 @@ export function unionBounds(bounds: readonly GaussianSplatBounds[]): GaussianSpl
 }
 
 /** CPU bytes the layer retains for the drawn data: the sort columns only (#9018). */
-export function packedCpuBytes(packed: Pick<PackedScene, 'sort'> | null | undefined): number {
+function packedCpuBytes(packed: Pick<PackedScene, 'sort'> | null | undefined): number {
   if (!packed) return 0;
   return packed.sort.positions.byteLength + packed.sort.opacities.byteLength + packed.sort.semanticIds.byteLength;
 }

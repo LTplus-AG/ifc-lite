@@ -34,7 +34,7 @@ export function worldBounds(meshes: readonly MeshData[]): {
  * absolute nodes the wasm compact encoder writes, so a mesh lands on the same
  * node whether it is drawn from a bucket or from a compact page.
  */
-export const BATCH_ORIGIN_STEP = 2 ** -9;
+const BATCH_ORIGIN_STEP = 2 ** -9;
 
 /** `v` rounded to the `BATCH_ORIGIN_STEP` lattice. */
 const snap = (v: number): number => Math.round(v / BATCH_ORIGIN_STEP) * BATCH_ORIGIN_STEP;
@@ -80,7 +80,7 @@ function meshNearFrame(mesh: MeshData, frame: readonly [number, number, number])
 }
 
 /** World-space bbox centre selected by the automatic batch-frame path, on the `BATCH_ORIGIN_STEP` lattice. */
-export function automaticBatchOrigin(meshes: readonly MeshData[]): [number, number, number] {
+function automaticBatchOrigin(meshes: readonly MeshData[]): [number, number, number] {
   const { minX, minY, minZ, maxX, maxY, maxZ } = worldBounds(meshes);
   return Number.isFinite(minX)
     ? [snap((minX + maxX) / 2), snap((minY + maxY) / 2), snap((minZ + maxZ) / 2)]

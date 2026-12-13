@@ -43,7 +43,7 @@ export interface BatchPieces {
 }
 
 /** What one streaming fragment was uploaded from. */
-export class FragmentPieces implements BatchPieces {
+class FragmentPieces implements BatchPieces {
   /** Registered meshes uploaded whole: their own piece. */
   private readonly whole = new Set<MeshData>();
   /** Registered meshes split for streaming: this fragment's pieces of each. */
@@ -96,7 +96,7 @@ const NO_MESHES: ReadonlySet<MeshData> = new Set();
  * streaming fragments, or by nothing yet. Built lazily: most such batches are
  * never cut into a partial before they are replaced.
  */
-export class BuiltBatchPieces implements BatchPieces {
+class BuiltBatchPieces implements BatchPieces {
   private held?: Set<MeshData>;
   private merged?: boolean;
 

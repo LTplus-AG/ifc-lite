@@ -76,7 +76,7 @@ export function drawWithModes(pass: Pick<GPURenderPassEncoder, 'drawIndexed'>, c
  * Draw `parts` of `batch` (vertex buffer and bind group already set) as `choose` decides.
  * Returns draw calls * 2, plus 1 when a part drew its LOD1 range (a number: the per-batch draw allocates nothing).
  */
-export function drawLodParts(
+function drawLodParts(
   pass: Pick<GPURenderPassEncoder, 'setVertexBuffer' | 'setIndexBuffer' | 'drawIndexed'>,
   batch: PartsBatch,
   parts: readonly LodPart[],

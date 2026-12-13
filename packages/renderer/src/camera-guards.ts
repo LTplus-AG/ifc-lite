@@ -30,7 +30,7 @@ import type { Vec3 } from './types.js';
  * Smallest orthographic half-height the projection matrix is ever built from.
  * Matches the floor the orthographic zoom clamps to in `CameraControls`.
  */
-export const MIN_ORTHO_SIZE = 0.01;
+const MIN_ORTHO_SIZE = 0.01;
 
 /** Default orthographic half-height, in world units, and the neutral fallback. */
 export const DEFAULT_ORTHO_SIZE = 50;

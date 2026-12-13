@@ -27,7 +27,7 @@ import {
   type ParametricExtrusionInput,
 } from './types.js';
 
-export { transformAabb, writeAffine };
+export { writeAffine };
 
 export function isFastAnalyticKind(kind: ParametricProfileKind): boolean {
   return kind === ParametricProfileKind.Rectangle || kind === ParametricProfileKind.Circle

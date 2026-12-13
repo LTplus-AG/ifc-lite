@@ -27,14 +27,14 @@ export function keptReleasedMembership(scene: object): ReadonlySet<number> | und
 export function forgetReleasedMembership(scene: object): void { kept.delete(scene); moved(scene); }
 
 /** A reshape that keeps only `present` models' templates. */
-export function keepPresentInReleasedMembership(scene: object, present: ReadonlySet<number>): void {
+function keepPresentInReleasedMembership(scene: object, present: ReadonlySet<number>): void {
   moved(scene);
   const indices = kept.get(scene);
   if (indices) for (const index of [...indices]) if (!present.has(index)) indices.delete(index);
 }
 
 /** One model's templates were removed. */
-export function dropFromReleasedMembership(scene: object, modelIndex: number): void { kept.get(scene)?.delete(modelIndex); moved(scene); }
+function dropFromReleasedMembership(scene: object, modelIndex: number): void { kept.get(scene)?.delete(modelIndex); moved(scene); }
 
 /**
  * The scene's reshape hooks, installed by the first released-scene recovery (this module loads with it):

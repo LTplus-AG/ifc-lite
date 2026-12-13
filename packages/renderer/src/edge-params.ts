@@ -26,18 +26,18 @@ import type { Mat4, SeparationLinesQuality } from './types.js';
 
 export type EdgeQuality = Exclude<SeparationLinesQuality, 'off'>;
 
-export interface EdgeQualityPreset {
+interface EdgeQualityPreset {
   /** Tap directions: 4 (cardinal) at low, 8 (+ diagonals) at high. */
   directions: 4 | 8;
 }
 
-export const EDGE_QUALITY_PRESETS: Readonly<Record<EdgeQuality, EdgeQualityPreset>> = {
+const EDGE_QUALITY_PRESETS: Readonly<Record<EdgeQuality, EdgeQualityPreset>> = {
   low: { directions: 4 },
   high: { directions: 8 },
 };
 
 /** Crease angle (degrees) above which two adjacent face normals draw an edge. */
-export const EDGE_CREASE_ANGLE_DEG = 25;
+const EDGE_CREASE_ANGLE_DEG = 25;
 export const EDGE_CREASE_COS = Math.cos((EDGE_CREASE_ANGLE_DEG * Math.PI) / 180);
 
 /**
@@ -76,7 +76,7 @@ export const EDGE_LINE_WEIGHT: Readonly<Record<EdgeQuality, number>> = {
 };
 
 /** Float offsets of the `EdgeParams` struct fields in `shaders/edges.wgsl.ts`. */
-export const EDGE_UNIFORM_LAYOUT = {
+const EDGE_UNIFORM_LAYOUT = {
   depthParams: 0,
   xyParams: 4,
   shearParams: 8,

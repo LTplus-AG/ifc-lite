@@ -312,6 +312,7 @@ describe('material volume resolution and coverage', () => {
 ${quantities('#22,#59,#60,#61')}`);
         for (const view of [new MutablePropertyView(null, 'm'), null]) {
             const result = extractMaterialVolumes(store, 10, view);
+            expect(result).toMatchObject({ elementVolume: 4, complete: false });
             expect(result.associations[0].shares.map(s => s.volume)).toEqual([1, 3]);
         }
     });

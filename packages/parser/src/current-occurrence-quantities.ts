@@ -10,7 +10,7 @@ import { effectiveMetadataRecord, type MetadataReadView } from './effective-meta
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import {
     MAX_QUANTITY_REFERENCES, sourceQuantityRead,
-    missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
+    missingMeasurements, MissingQuantityChild, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
@@ -74,8 +74,13 @@ export function readCurrentEntityQuantities(
     for (const group of groups) onComplex?.(...group);
     if (!view?.getQuantitiesForEntity) return { sets, refused, ids };
     const live = sets.filter(set => !deleted?.has(set.name));
+    const nativeMembers = new WeakMap<object, CollectedQuantity>();
     const base = () => live.map(set => ({
-        ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })),
+        ...set, quantities: set.quantities.map(q => {
+            const member = { ...q, unit: q.explicitUnit };
+            nativeMembers.set(member, q);
+            return member;
+        }),
     }));
     // Keep empty instances so deleting the last member cannot shift a later
     // same-identity set onto the wrong native units.
@@ -83,15 +88,27 @@ export function readCurrentEntityQuantities(
     const current = view.getQuantitiesForEntity(entityId, base, true).map(set => {
         const index = remaining.findIndex(s => s.name === set.name && s.globalId === set.globalId);
         const native = index < 0 ? undefined : remaining.splice(index, 1)[0];
+        const nativeQueue = native ? [...native.quantities] : undefined;
+        const claimed = nativeQueue ? new Set(set.quantities.map(q => nativeMembers.get(q))
+            .filter((member): member is CollectedQuantity => member !== undefined)) : undefined;
         // A recreated set has no source identity. Never combine units from
         // separate same-name instances or constrain a new project-unit member.
         const explicit = !native && unitSources.has(set.name) ? set.quantities.filter(q => q.unit !== undefined) : [];
         const source = explicit.length ? sets.find(s => s.name === set.name && explicit.every(q =>
             s.quantities.some(candidate => candidate.name === q.name && candidate.type === q.type && candidate.explicitUnit === q.unit))) : undefined;
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
-            const original = (native ?? (q.unit !== undefined ? source : undefined))?.quantities.find(candidate => candidate.name === q.name);
+            let original: CollectedQuantity | undefined;
+            if (nativeQueue) {
+                const direct = nativeMembers.get(q);
+                const memberIndex = direct ? nativeQueue.indexOf(direct)
+                    : nativeQueue.findIndex(candidate => candidate.name === q.name && !claimed?.has(candidate));
+                original = memberIndex < 0 ? undefined : nativeQueue.splice(memberIndex, 1)[0];
+            } else if (q.unit !== undefined) {
+                original = source?.quantities.find(candidate =>
+                    candidate.name === q.name && candidate.type === q.type && candidate.explicitUnit === q.unit);
+            }
             if (original) {
-                if (missingMeasurements.has(original)) {
+                if (native && missingMeasurements.has(original)) {
                     // Without mutation history, an unchanged placeholder cannot prove a measured zero.
                     const edited = view.getQuantityMutation
                         ? view.getQuantityMutation(entityId, set.name, q.name)

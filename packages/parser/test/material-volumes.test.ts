@@ -1073,6 +1073,34 @@ ${quantities('#22')}`);
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: true });
     });
 
+    // #13363 review 4904767737: duplicate member names inside one set match by identity/order, not first-name lookup.
+    it('#13363 matches duplicate NetVolume members in one set without shadowing a measured second member', async () => {
+        for (const [firstUnit, secondUnit] of [['#6', '#4'], ['$', '$']] as const) {
+            const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,${firstUnit},$,$);
+#23=IFCQUANTITYVOLUME('NetVolume',$,${secondUnit},8.,$);
+#24=IFCQUANTITYLENGTH('Width',$,$,10.,$);
+${quantities('#24,#22,#23')}`);
+            const expected = { elementVolume: 8, volumeSource: 'NetVolume' as const, complete: true };
+            expect(extractMaterialVolumes(store, 10)).toMatchObject(expected);
+            expect(extractMaterialVolumes(store, 10, new MutablePropertyView(null, 'm'))).toMatchObject(expected);
+
+            const edited = viewWithQuantities(store);
+            edited.deleteQuantity(10, 'Qto_WallBaseQuantities', 'Width');
+            expect(extractMaterialVolumes(store, 10, edited)).toMatchObject(expected);
+
+            const clonedView = new MutablePropertyView(null, 'm');
+            const readQuantities = clonedView.getQuantitiesForEntity.bind(clonedView);
+            Object.defineProperty(clonedView, 'getQuantitiesForEntity', {
+                value: (id: number, baseProvider?: Parameters<typeof readQuantities>[1], includeEmpty?: boolean) =>
+                    readQuantities(id, baseProvider, includeEmpty).map(set => ({
+                        ...set, quantities: set.quantities.map(q => ({ ...q })),
+                    })),
+            });
+            expect(extractMaterialVolumes(store, 10, clonedView)).toMatchObject(expected);
+        }
+    });
+
     it('V7 finds the native unit in a later same-name set without GlobalIds', async () => {
         const store = await parse(`${layers}
 #20=IFCELEMENTQUANTITY($,$,'Base',$,$,(#22));

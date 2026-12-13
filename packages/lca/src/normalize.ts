@@ -290,21 +290,25 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
 const padded = (name: string) => ` ${spaced(affirmed(name))} `;
 
 /**
- * Synonym tokens of the longest key that starts in the negated head word
- * (`cast in situ`, or `stahlbeton` inside a compound), so a word the
- * negation only swallowed adds none (`ohne Putz / cast in situ`).
+ * Synonym tokens of the keys that start in the negated head word (`cast in
+ * situ`; `stahlbeton` and `bewehrung` in `Stahlbetonbewehrung`), so a word
+ * the negation only swallowed adds none (`ohne Putz / cast in situ`). As in
+ * {@link synonymTokensFor}, a matched key consumes its text.
  */
 function headSynonyms(item: string, head: string): string[] {
   const text = padded(item);
   const at = text.search(new RegExp(String.raw`(?<![a-z])${head}`));
   if (at < 0) return [];
-  const from = text.slice(at - 1);
+  let from = text.slice(at - 1);
   const headEnd = from.indexOf(' ', 1);
+  const out = new Set<string>();
   for (const [needle, terms] of SYNONYM_KEYS) {
     const k = from.indexOf(needle);
-    if (k !== -1 && k < headEnd) return terms;
+    if (k === -1 || k >= headEnd) continue;
+    for (const t of terms) out.add(t);
+    from = from.slice(0, k) + ' '.repeat(needle.length) + from.slice(k + needle.length);
   }
-  return [];
+  return [...out];
 }
 
 /** Tokens of the German KBOB terms implied by a cleaned name (folded here). */

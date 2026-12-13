@@ -101,6 +101,7 @@ describe('lexicalMatch', () => {
     expect(valueGroups('Kalksandstein B 140-100-70mm', true)).toEqual(['140', '100', '70']);
     expect(valueGroups('B 100-200-300 mm')).toEqual(['100', '200']);
     expect(valueGroups('Beton C25-30-40mm')).toEqual(['25', '30']);
+    expect(valueGroups('Beton C25-30-5%')).toEqual(['25/30', '5%']);
     // A slashed grade stays whole before a dash (#13356).
     expect(valueGroups('Beton C25/E30-40')).toEqual(['25/e30', '40']);
     expect(valueGroups('Beton C25/30-40')).toEqual(['25/30', '40']);
@@ -312,6 +313,8 @@ describe('matchMaterials', () => {
     expect(nameNegations('Beton ohne Putz / cast in situ').excluded).toEqual(['putz']);
     expect(nameNegations('Beton ohne Timber / Wood').excluded).toEqual(expect.arrayContaining(['timber', 'holz']));
     expect(nameNegations('Beton ohne cast in situ').excluded).toEqual(expect.arrayContaining(['ortbeton']));
+    // Every key in a negated compound counts (/code-review on 20d35e6487).
+    expect(negated('Beton ohne Stahlbetonbewehrung').excluded).toEqual(expect.arrayContaining(['hochbaubeton', 'armierungsstahl']));
     // A part ending on a conjunction inside a negation carries it into the next part, so that part is never kept.
     for (const name of ['Wall:Polystyrol sans XPS ni:Glaswolle', 'Wall:Polystyrol ohne XPS noch:Glaswolle', 'Wall:Polystyrol ohne XPS und:Glaswolle']) {
       expect(cleanMaterialName(name), name).not.toBe('Glaswolle');

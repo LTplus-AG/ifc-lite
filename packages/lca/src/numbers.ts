@@ -73,7 +73,7 @@ export function valueGroups(text: string, lengths = false): string[] {
       current.push(gap.includes('e') ? `e${value}` : value);
       grade = dash; // once joined: whether a third dashed number makes a run of dimensions
     } else {
-      if (grade && current.length === 2 && dash) {
+      if (grade && current.length === 2 && dash && !percent) {
         for (const v of current) keys.add(v); // `140-100-70` and `140-100-70mm` are no grade
         current = [];
       }

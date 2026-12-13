@@ -32,7 +32,7 @@ type Definition = { id: number; representations: number[] };
 const ref = (id: number) => `#${id}`;
 const label = (value: unknown) => typeof value === 'string' ? value : null;
 /** Copied IfcLabel text, kept as a literal so '#42' is never read as a reference. */
-const text = (value: unknown): IfcAttributeValue => typeof value === 'string' ? stepString(value) : null;
+export const materialText = (value: unknown): IfcAttributeValue => typeof value === 'string' ? stepString(value) : null;
 
 /** A material has one definition. Keep unrelated representations and styles. */
 export function emitMaterialAppearance(
@@ -96,14 +96,14 @@ function withoutSurfaceStyles(
     }
     changed = true;
     if (others.length) {
-      const copy = editor.addEntity('IfcStyledItem', [null, others.map(ref), text(item.attributes[2])]);
+      const copy = editor.addEntity('IfcStyledItem', [null, others.map(ref), materialText(item.attributes[2])]);
       kept.push(ref(copy.expressId));
     }
   }
   if (!changed) return id;
   if (!kept.length) return null;
   return editor.addEntity('IfcStyledRepresentation', [
-    ref(liveContext ?? contextId), text(identifier), text(type), kept,
+    ref(liveContext ?? contextId), materialText(identifier), materialText(type), kept,
   ]).expressId;
 }
 

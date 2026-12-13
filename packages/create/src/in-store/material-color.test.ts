@@ -58,6 +58,17 @@ describe('setMaterialColorInStore', () => {
     expect(shading.attributes[1]).toBe(0.75);
   });
 
+  it('#13360 review 5 preserves STEP-like material text after recolouring', async () => {
+    const { editor, store, save } = await fixture('IFC4');
+    const { materialId } = addMaterialToStore(editor,
+      { schema: 'IFC4', ownerHistoryId: null, lengthUnitScale: 1 },
+      { Name: '#9', Description: '$', Category: '#10' });
+    setMaterialColorInStore(editor, store, materialId, '#f00');
+    const reopened = (await open(save())).store;
+    expect(reopened.getEntity(materialId)?.attributes).toEqual(['#9', '$', '#10']);
+    expect(appearance(reopened, materialId).surface[0]).toBe('#9');
+  });
+
   for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
     it(`${schema} replaces the shared surface twice without changing Tile or the curve`, async () => {
       const { editor, store, save } = await fixture(schema);

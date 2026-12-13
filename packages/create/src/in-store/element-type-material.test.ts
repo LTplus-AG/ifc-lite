@@ -147,7 +147,7 @@ describe('materials', () => {
     const { store, view, editor, anchor } = await session();
     const concrete = addMaterialToStore(editor, anchor, { Name: 'Concrete', Category: 'concrete' }).materialId;
     const insulation = addMaterialToStore(editor, anchor, { Name: 'Mineral wool' }).materialId;
-    expect(created(view, concrete).attributes).toEqual(['Concrete', null, 'concrete']);
+    expect(created(view, concrete).attributes).toEqual([{ literal: 'Concrete' }, null, { literal: 'concrete' }]);
 
     const set = addMaterialLayerSetToStore(editor, anchor, {
       LayerSetName: 'EW-300',
@@ -178,7 +178,7 @@ describe('materials', () => {
     const anchor: AuthoringAnchor = { ownerHistoryId: 1, schema: 'IFC2X3', lengthUnitScale: 0.001 };
     expect(() => addMaterialToStore(editor, anchor, { Name: 'C', Category: 'concrete' })).toThrow(/no attribute Category/);
     const material = addMaterialToStore(editor, anchor, { Name: 'C' }).materialId;
-    expect(created(view, material).attributes).toEqual(['C']);
+    expect(created(view, material).attributes).toEqual([{ literal: 'C' }]);
     const set = addMaterialLayerSetToStore(editor, anchor, { MaterialLayers: [{ Material: material, LayerThickness: 0.2 }] });
     expect(created(view, set.layerIds[0]).attributes).toEqual([`#${material}`, { real: 200 }, null]);
     const usage = addMaterialLayerSetUsageToStore(editor, anchor, {

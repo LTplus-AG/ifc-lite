@@ -236,6 +236,8 @@ function ruleSpec(rule: IdsLightRule, ref: string, versions: IFCVersion[], notes
     const at = `${ref}.attributes[${i}]`;
     if (a.uri) notes.push({ ref: at, message: 'attribute facets carry no uri; dropped' });
     const value = valueOf(a, a.datatype, at, notes, false);
+    // IDS gives an attribute no data type: the datatype only reads its values, so with none it says nothing.
+    if (a.datatype && !value) notes.push({ ref: at, message: 'an attribute has no data type in IDS, and no value uses it; datatype dropped' });
     requirements.push(requirementFacet({ type: 'attribute', name: eq(a.name), ...(value ? { value } : {}) }, a, at));
   });
   // Only a property or quantity can be dropped here; `asked` counts it, so an emptied rule is left out.

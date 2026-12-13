@@ -721,6 +721,24 @@ describe('buildImport', () => {
     ]);
   });
 
+  it('notes an attribute datatype with no value to read (#13369)', () => {
+    const out = importIdsLight(`ids:
+  title: T
+  ifcVersion: IFC4
+  rules:
+    - entity: IfcWall
+      attributes:
+        - name: Name
+          datatype: boolean
+        - name: Tag
+          datatype: integer
+          allowed_values: [5]
+`, { newId: counterIds(0xe9) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.notes).toEqual([{ ref: 'ids.rules[0].attributes[0]', message: 'an attribute has no data type in IDS, and no value uses it; datatype dropped' }]);
+    expect(out.state.doc.ids.specifications[0].requirements).toHaveLength(2);
+  });
+
   it('leaves out a specification with no requirement left (#13369)', () => {
     const out = importIdsLight(`ids:
   title: T

@@ -82,7 +82,8 @@ export function inferValue(values: readonly string[], numeric?: boolean, listed 
   if (numeric !== false && unique.every((v) => isNumber(v) && (numeric || isPlainNumber(v)))) {
     const nums = unique.map(Number);
     if (listed && nums.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: nums } };
-    return { value: { kind: 'range', min: Math.min(...nums), max: Math.max(...nums) } };
+    // A loop, not Math.min(...nums): a spread of very many numbers overflows the call stack.
+    return { value: { kind: 'range', min: nums.reduce((a, b) => Math.min(a, b)), max: nums.reduce((a, b) => Math.max(a, b)) } };
   }
   if (unique.length <= MAX_ENUM) return { value: { kind: 'oneOf', values: unique } };
   const shapes = distinct(unique.map(shape));

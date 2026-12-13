@@ -316,6 +316,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const description = cell('description');
     if (description && !h.description) h.description = description;
     else if (description && description !== h.description) differs('description', description, h.description);
+    const system = cell('system');
     let pset = cell('propertySet');
     let name = cell('property');
     const split = pset ? undefined : splitPsetName(name);
@@ -323,9 +324,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const rawFacet = cell('facet').toLowerCase();
     const facet: SheetFacet = (FACETS as readonly string[]).includes(rawFacet)
       ? (rawFacet as SheetFacet)
-      : pset ? 'property' : cell('system') ? 'classification' : 'attribute';
+      : pset ? 'property' : system ? 'classification' : 'attribute';
     if (rawFacet && facet !== rawFacet) notes.push({ ref: at(n), message: `facet "${cell('facet')}" not recognised; read as ${facet}` });
-    const system = cell('system');
     // A row naming only the entity adds the specification and no requirement.
     if (!rawFacet && !pset && !name && !system && !cell('value')) return;
     const card = cell('cardinality');

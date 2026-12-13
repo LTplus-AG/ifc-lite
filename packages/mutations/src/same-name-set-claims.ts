@@ -172,9 +172,11 @@ function deleteSurvivesOnInstance(mutation: DeleteIdentity, expressId: number | 
 }
 
 /** First non-predefined set instance carrying a `propName` member hidden by `mutation`. */
-function hiddenOwnerInSets(sets: readonly PropertySet[], propName: string, mutation: DeleteIdentity | undefined): PropertySet | undefined {
+function hiddenOwnerInSets(
+  sets: readonly PropertySet[], propName: string, mutation: DeleteIdentity | undefined, setRemovedIds?: ReadonlySet<number>,
+): PropertySet | undefined {
   return sets.find(set => !set.predefined && set.properties.some(
-    p => p.name === propName && memberHiddenByRemoval(mutation, memberId(p), set.name),
+    p => p.name === propName && memberHiddenByRemoval(mutation, memberId(p), set.name, setRemovedIds),
   ));
 }
 
@@ -183,13 +185,15 @@ function hiddenOwnerInSets(sets: readonly PropertySet[], propName: string, mutat
  * set instance holds a concrete removed id at this key, so another rename
  * removal cannot record a distinct `removedId` and would leave the member visible.
  */
-export function hasUnidentifiableHiddenSibling(sets: readonly PropertySet[], propName: string, mutation: DeleteIdentity | undefined): boolean {
+export function hasUnidentifiableHiddenSibling(
+  sets: readonly PropertySet[], propName: string, mutation: DeleteIdentity | undefined, setRemovedIds?: ReadonlySet<number>,
+): boolean {
   if (mutation?.deleteAll || !removedMemberIds(mutation)) return false;
-  const hiddenOwner = hiddenOwnerInSets(sets, propName, mutation);
+  const hiddenOwner = hiddenOwnerInSets(sets, propName, mutation, setRemovedIds);
   if (!hiddenOwner) return false;
   for (const set of sets) {
     if (set.predefined) continue;
-    const match = set.properties.find(p => p.name === propName && !memberHiddenByRemoval(mutation, memberId(p), set.name));
+    const match = set.properties.find(p => p.name === propName && !memberHiddenByRemoval(mutation, memberId(p), set.name, setRemovedIds));
     if (match) return memberId(match) === undefined && set !== hiddenOwner;
   }
   return false;
@@ -239,7 +243,7 @@ export function survivingBaseMember(
   if (isDelete && (!removed || mutation.deleteAll)) return undefined;
   if (mutation?.deleteAll && mutation.renamedFrom?.sourceId === undefined) return undefined;
   if (!removed && !mutation?.deleteAll && !setRemovedIds?.size) return editableMember(sets, propName);
-  const hiddenOwner = isDelete ? hiddenOwnerInSets(sets, propName, mutation) : undefined;
+  const hiddenOwner = isDelete ? hiddenOwnerInSets(sets, propName, mutation, setRemovedIds) : undefined;
   for (const set of sets) {
     if (set.predefined) continue;
     const hiddenOnSibling = hiddenOwner !== undefined && hiddenOwner !== set;

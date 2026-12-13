@@ -2339,3 +2339,53 @@ it('filters restored sourceId and keeps restored member at original position acr
     { globalId: 'inst1', properties: [{ name: 'X', value: 'from10' }] },
   ]);
 });
+
+it('agrees between getPropertyValue, deleteProperty, and getForEntity when a sibling is hidden only via setRemovedIds (#13362 code review round 16 finding 2)', () => {
+  let exposeInst1 = false;
+  let tenName = 'X';
+  let elevenName = 'Y';
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(() => [
+    ...(exposeInst1
+      ? [{
+          name: 'P',
+          globalId: 'inst1',
+          properties: [{ name: 'X', value: 'idless', type: PropertyValueType.String }],
+        }]
+      : []),
+    {
+      name: 'P',
+      globalId: 'inst2',
+      properties: [
+        { expressId: 10, name: tenName, value: 'from10', type: PropertyValueType.String },
+        { expressId: 11, name: elevenName, value: 'from11', type: PropertyValueType.String },
+      ],
+    },
+  ]);
+
+  view.renameProperty([1], member('P', 'X'), member('S', 'X'));
+  view.renameProperty([1], member('P', 'Y'), member('Q', 'Y'));
+  tenName = 'OldX';
+  elevenName = 'X';
+  exposeInst1 = true;
+
+  const pxMut = view.getPropertyMutation(1, 'P', 'X');
+  expect(pxMut).toMatchObject({ operation: 'DELETE', removedId: 10 });
+  expect(pxMut?.deleteAll).toBeUndefined();
+  expect(view.getPropertyMutation(1, 'P', 'Y')).toMatchObject({ operation: 'DELETE', removedId: 11 });
+
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toMatchObject([
+    { globalId: 'inst1', properties: [{ name: 'X', value: 'idless' }] },
+  ]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBe('idless');
+
+  const deleted = view.deleteProperty(1, 'P', 'X');
+  expect(deleted).not.toBeNull();
+  expect(view.getPropertyMutation(1, 'P', 'X')).toMatchObject({
+    operation: 'DELETE',
+    removedId: 10,
+    deleteAll: true,
+  });
+  expect(view.getForEntity(1).filter(s => s.name === 'P')).toEqual([]);
+  expect(view.getPropertyValue(1, 'P', 'X')).toBeNull();
+});

@@ -166,7 +166,7 @@ function fallbackCreatedReferences(
   if (named && attrNames) {
     for (const { name, value } of named) {
       const index = attrNames.indexOf(name);
-      if (index < 0 || positional?.has(index)) continue;
+      if (index < 0 || coveredSlots.has(index)) continue;
       if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots), value)) return true;
     }
   }

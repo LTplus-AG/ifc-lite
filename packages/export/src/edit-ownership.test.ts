@@ -407,3 +407,25 @@ it('#13360 code review round 9 finding 1 derives fallback retyped tokens via ret
   expect(effectiveReferencers(store, view)(posRef)).not.toContain(authoredPos);
   expect(effectiveReferencers(store, view)(byNameRef)).toContain(authoredPos);
 });
+
+it('#13360 code review round 9 finding 2 checks named override when same-slot positional override fails to serialize', async () => {
+  const bytes = await readFile(new URL('../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
+  const store = await new IfcParser().parseColumnar(Uint8Array.from(bytes).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(store, view);
+  const target = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
+  const style = editor.addEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
+
+  const item = editor.addEntity('IfcStyledItem', [null, [`#${style}`], '.0.']).expressId;
+  editor.setAttribute(item, 'Item', `#${target}`);
+  editor.setPositionalAttribute(item, 0, { real: Number.NaN });
+  expect(() => effectiveCreatedRecord(view, item, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(target)).toContain(item);
+
+  // When the positional override serializes cleanly, it still shadows the named override on the same slot.
+  const cleared = editor.addEntity('IfcStyledItem', [null, [`#${style}`], '.0.']).expressId;
+  editor.setAttribute(cleared, 'Item', `#${target}`);
+  editor.setPositionalAttribute(cleared, 0, null);
+  expect(() => effectiveCreatedRecord(view, cleared, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, view)(target)).not.toContain(cleared);
+});

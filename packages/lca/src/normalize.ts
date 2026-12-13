@@ -4,8 +4,8 @@
 
 /**
  * Domain knowledge for matching authored material names to KBOB entries:
- * negation reading, numbers, cross-lingual synonyms and element-type
- * category hints. Ported from the llm-lca-material-match preprocessing.
+ * negation reading, numbers and cross-lingual synonyms (element-type hints
+ * are in hints.ts). Ported from the llm-lca-material-match preprocessing.
  */
 
 import { cleaning, COUNTS, fold, ITEM_WORDS, KEYWORDS, scope, trimEndWhile } from './clean.js';
@@ -91,13 +91,13 @@ interface Reading extends Negated {
 
 /**
  * Words a text implies (`Stahlbeton`, `bewehrt`: rebar). A denial or a fibre
- * right before an implying word cancels it across spaces or a hyphen only:
+ * right before an implying word cancels it across spaces or a hyphen or dash only:
  * `nicht bewehrt` and `GFK-bewehrt`, never `nicht, bewehrt` or `nicht 200 bewehrt`.
  */
 function impliedIn(t: string, keys: readonly (typeof SYNONYM_KEYS)[number][]): string[] {
   // Words at even indices, separators between them; a negation becomes a boundary.
   const pieces = fold(t).replace(NEGATION, ',').split(/([^a-z]+)/);
-  const cancelled = (i: number) => i >= 2 && /^[\s-]+$/.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
+  const cancelled = (i: number) => i >= 2 && /^[\s\-\u2010-\u2015]+$/u.test(pieces[i - 1]) && cancelsImplied(pieces[i - 2]);
   return [...pieces.flatMap((w, i) => (i % 2 === 0 && !cancelled(i) ? IMPLIED_BY_WORD.get(w) ?? [] : [])), ...keys.flatMap((k) => k.implies)];
 }
 

@@ -448,7 +448,7 @@ describe('matchMaterials', () => {
     // A denial or a fibre before the word cancels it.
     for (const name of ['Beton nicht bewehrt', 'Non-reinforced concrete', 'Fibre-reinforced concrete', 'Textile-reinforced concrete', 'Glasfaser bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // Only across spaces or a hyphen: a comma, a number or a negated span ends the reach (Neon r10 on #13361).
-    for (const name of ['Beton nicht-bewehrt', 'Beton Glasfaser-bewehrt']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
+    for (const name of ['Beton nicht-bewehrt', 'Beton Glasfaser-bewehrt', 'Non–reinforced concrete', 'GFK‑bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     for (const name of ['Beton nicht, bewehrt', 'Beton sichtbar: nicht, bewehrt', 'Beton nicht; bewehrt', 'Beton (nicht), bewehrt', 'Beton nicht 200 bewehrt', 'Beton nicht ohne Putz, bewehrt', 'Beton nicht ohne:Putz, bewehrt', 'Beton nicht ohne Putz - bewehrt']) {
       expect(await assignedTo(name), name).toBeUndefined();
     }

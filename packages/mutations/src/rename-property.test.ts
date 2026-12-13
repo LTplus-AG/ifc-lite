@@ -1059,3 +1059,45 @@ it.each(['original-first', 'survivor-first'] as const)(
     expect(provenance?.edited).toBeUndefined();
   },
 );
+
+it('releases a skipped set destination when moving the last member of an in-session renamed set empties it (#13362 code review round 9 finding 2)', () => {
+  const view1 = singleMember();
+  view1.renameProperty([1], set('A'), set('B'));
+  view1.renameProperty([1], member('B', 'X'), member('Z', 'W'));
+  expect(view1.getPropertyMutation(1, 'B', 'X')).toBeUndefined();
+  view1.createPropertySet(1, 'B', [{ name: 'Code', value: 'fresh' }]);
+  view1.setProperty(1, 'Z', 'W', 'stale');
+
+  const replay1 = new MutablePropertyView(null, 'model');
+  const warn1 = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    replay1.importMutations(view1.exportMutations());
+  } finally { warn1.mockRestore(); }
+  expect(replay1.getPropertyValue(1, 'B', 'Code')).toBe('fresh');
+  expect(replay1.getPropertyValue(1, 'Z', 'W')).toBeNull();
+
+  const view2 = new MutablePropertyView(null, 'model');
+  view2.setOnDemandExtractor(() => [{
+    name: 'A',
+    properties: [
+      { name: 'X', value: 'x', type: PropertyValueType.String },
+      { name: 'K', value: 'k', type: PropertyValueType.String },
+    ],
+  }]);
+  view2.renameProperty([1], set('A'), set('B'));
+  view2.renameProperty([1], member('B', 'X'), member('Z', 'W'));
+  view2.setProperty(1, 'B', 'K', 'stale-k');
+  view2.renameProperty([1], member('B', 'K'), member('Z', 'U'));
+  view2.createPropertySet(1, 'B', [{ name: 'Code', value: 'fresh' }]);
+  view2.setProperty(1, 'Z', 'U', 'stale-u');
+
+  const replay2 = new MutablePropertyView(null, 'model');
+  const warn2 = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    replay2.importMutations(view2.exportMutations());
+  } finally { warn2.mockRestore(); }
+  expect(replay2.getPropertyValue(1, 'B', 'Code')).toBe('fresh');
+  expect(replay2.getPropertyValue(1, 'B', 'K')).toBeNull();
+  expect(replay2.getPropertyValue(1, 'Z', 'W')).toBeNull();
+  expect(replay2.getPropertyValue(1, 'Z', 'U')).toBeNull();
+});

@@ -252,11 +252,10 @@ export function removePropertyOverlay(
     : editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
 
   const prior = readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName);
-  const baseMember = survivingBaseMember(
-    ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined), propName, prior,
-  );
+  const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
+  const baseMember = survivingBaseMember(baseSets, propName, prior);
   const removal = renameRemoval && { renameRemoval };
-  if (baseMember || renameRemoval === 'vacated') {
+  if (baseMember || (renameRemoval === 'vacated' && baseSets.length > 0 && !ctx.deletedPsets.has(`${entityId}:${psetName}`))) {
     const identity = renameRemoval ? nextRemovedIdentity(prior, baseMember?.expressId) : undefined;
     ctx.setPropertyMutation(entityId, key, { operation: 'DELETE', ...removal, ...identity }, [psetName, propName]);
   } else {

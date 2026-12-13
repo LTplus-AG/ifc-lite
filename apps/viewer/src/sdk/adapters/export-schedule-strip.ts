@@ -13,7 +13,15 @@
 
 import { splitStepTopLevel, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { literalClosedCleanly, skipStepTrivia, stepRecordFrame } from '@ifc-lite/export';
-import { isStepSpaceCode, normalizeExpressIdKey, scheduleSourceIds, stepDeclarations, type StepEntityStatement } from './export-schedule-step-scan.js';
+import {
+  hasUnclosedBlockComment,
+  hasUnmatchedCommentCloserAfter,
+  isStepSpaceCode,
+  normalizeExpressIdKey,
+  scheduleSourceIds,
+  stepDeclarations,
+  type StepEntityStatement,
+} from './export-schedule-step-scan.js';
 
 export { scheduleSourceIds };
 
@@ -77,6 +85,21 @@ function isScheduleStripType(typeUpper: string): boolean {
   );
 }
 
+function throwUnsplitRefusal(stmt: StepEntityStatement): never {
+  const typeLabel = stmt.typeUpper || 'complex instance';
+  throw new Error(
+    `Cannot rewrite the schedule: record #${stmt.idKey} (${typeLabel}) has an unescaped apostrophe in a string, so its extent is ambiguous. Fix the source file or discard schedule edits to export.`,
+  );
+}
+
+/** Raw `#N` token scan for unsplit spans, ignoring quote/comment state so inverted parity cannot hide a reference. */
+function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
+  for (const m of raw.matchAll(/#(\d+)/g)) {
+    if (ids.has(normalizeExpressIdKey(m[1]))) return true;
+  }
+  return false;
+}
+
 /**
  * Strip all schedule entities and schedule-only relations from STEP text,
  * refusing any unsplittable resynced span headed by an always-schedule entity
@@ -87,28 +110,37 @@ export function stripScheduleEntities(stepContent: string): string {
   // unreadable declaration still reserves its id during injection.
   const statements: StepEntityStatement[] = [];
   const scheduleIds = new Set<string>();
-  const unsplitCandidates: StepEntityStatement[] = [];
+  const unsplitSpans: StepEntityStatement[] = [];
   const collectStatement = (stmt: StepEntityStatement): void => {
     if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
     if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
     statements.push(stmt);
   };
   for (const stmt of stepDeclarations(stepContent)) {
-    if (!stmt.typeUpper) continue;
     if (stmt.attrEnd < 0) {
       if (!stmt.resynced) continue;
       const split = findSplitBeforeTrailingRecords(stepContent, stmt.start, stmt.end);
       if (split === undefined) {
-        if (isScheduleStripType(stmt.typeUpper)) {
-          if (ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
-          unsplitCandidates.push(stmt);
-        }
+        if (stmt.typeUpper && ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) scheduleIds.add(stmt.idKey);
+        unsplitSpans.push(stmt);
         continue;
       }
       collectStatement({ ...stmt, end: split.prefixEnd, attrEnd: split.prefixAttrEnd });
       for (const trailingStmt of split.trailing) collectStatement(trailingStmt);
+    } else if (
+      stmt.resynced &&
+      hasUnclosedBlockComment(stepContent.slice(stmt.start, stmt.end)) &&
+      hasUnmatchedCommentCloserAfter(stepContent, stmt.end)
+    ) {
+      unsplitSpans.push(stmt);
     } else {
       collectStatement(stmt);
+    }
+  }
+
+  for (const stmt of unsplitSpans) {
+    if (hasUnclosedBlockComment(stepContent.slice(stmt.start, stmt.end))) {
+      throwUnsplitRefusal(stmt);
     }
   }
 
@@ -118,14 +150,12 @@ export function stripScheduleEntities(stepContent: string): string {
     return stepContent;
   }
 
-  for (const stmt of unsplitCandidates) {
+  for (const stmt of unsplitSpans) {
     if (
-      ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper) ||
-      referencesAnyId(stepContent.slice(stmt.start, stmt.end), scheduleIds)
+      (stmt.typeUpper !== '' && ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) ||
+      rawReferencesAnyId(stepContent.slice(stmt.start, stmt.end), scheduleIds)
     ) {
-      throw new Error(
-        `Cannot rewrite the schedule: record #${stmt.idKey} (${stmt.typeUpper}) has an unescaped apostrophe in a string, so its extent is ambiguous. Fix the source file or discard schedule edits to export.`,
-      );
+      throwUnsplitRefusal(stmt);
     }
   }
 
@@ -199,6 +229,7 @@ function findSplitBeforeTrailingRecords(
     }
     const frame = stepRecordFrame(span.slice(0, semi + 1));
     if (frame === null) continue;
+    if (hasUnclosedBlockComment(span.slice(0, semi + 1))) continue;
     const offset = start + semi + 1;
     const trailing = collectCompleteDeclarations(span.slice(semi + 1), offset);
     if (trailing !== undefined) {

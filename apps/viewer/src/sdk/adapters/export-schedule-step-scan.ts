@@ -198,6 +198,25 @@ function resyncHeadAfterTrivia(text: string, from: number, lastCloser: number): 
   return q >= 0 && matchesResyncHead(text, q, lastCloser) ? q : -1;
 }
 
+/** True when a block comment opened inside `raw` is not closed within `raw`. */
+export function hasUnclosedBlockComment(raw: string): boolean {
+  let i = raw.indexOf('/*');
+  while (i !== -1) {
+    const close = raw.indexOf('*/', i + 2);
+    if (close === -1) return true;
+    i = raw.indexOf('/*', close + 2);
+  }
+  return false;
+}
+
+/** True when the next comment delimiter after `from` is a closing token with no opener before it. */
+export function hasUnmatchedCommentCloserAfter(text: string, from: number): boolean {
+  const close = text.indexOf('*/', from);
+  if (close === -1) return false;
+  const open = text.indexOf('/*', from);
+  return open === -1 || close < open;
+}
+
 /** Recover the next declaration or ENDSEC boundary after an undoubled apostrophe. */
 function resyncStatement(text: string, from: number, lastCloser: number): { end: number; next: number } {
   let p = from;

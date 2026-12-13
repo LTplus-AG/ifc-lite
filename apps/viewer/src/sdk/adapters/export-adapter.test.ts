@@ -1997,3 +1997,92 @@ test('stripScheduleEntities keeps unsplit non-schedule relations untouched and r
     'non-referencing unsplit #40 before unsplit #5 refuses on #5',
   );
 });
+
+test('stripScheduleEntities refuses resynced spans truncated inside block comments and never strips or rewrites fake trailing statements (#13370 code review round 9 finding 1)', () => {
+  const framedTask = "#5=IFCTASK('t',#10,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);";
+
+  // 1. Exact repro: comment contains ;#9999=IFCWALL(1) after an unclean apostrophe.
+  const commentSplitSeq = "#30=IFCRELSEQUENCE('it's',#10,/* x;#9999=IFCWALL(1) */$,$,#5,#11,$,.FINISH_START.,$);";
+  const reproSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${commentSplitSeq}\n#12=IFCWALL`);
+  for (const [label, schedule] of [
+    ['cleared schedule', null],
+    ['edited generated schedule', makeGeneratedSchedule()],
+    ['edited parsed schedule', makeParsedTask5Schedule()],
+  ] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(reproSource, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      unsplitRefusal('30', 'IFCRELSEQUENCE'),
+      `repro (${label}): refuses resynced span truncated inside block comment`,
+    );
+  }
+  assert.equal(
+    injectScheduleIntoStep(reproSource, null, STUB_STORE, { scheduleIsEdited: false }),
+    reproSource,
+    'unedited export leaves comment-split repro source untouched',
+  );
+
+  // 2. Fake trailing schedule statements inside comments cannot be stripped or rewritten.
+  const fakeRelSeq = "#30=IFCRELSEQUENCE('it's',#10,/* x;#9999=IFCTASK(1); */$,$,#20,#21,$,.FINISH_START.,$);";
+  const fakeRelSeqSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${fakeRelSeq}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(fakeRelSeqSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('30', 'IFCRELSEQUENCE'),
+    'refuses #30 truncated inside comment containing fake trailing IFCTASK',
+  );
+
+  const fakeWallTask = "#2=IFCWALL('it's',#10,/* x;#9999=IFCTASK(1); */$);";
+  for (const [label, prefix] of [
+    ['with framed task', `${framedTask}\n`],
+    ['without other schedule records', ''],
+  ] as const) {
+    const src = SAMPLE_STEP.replace('#12=IFCWALL', `${prefix}${fakeWallTask}\n#12=IFCWALL`);
+    for (const schedule of [null, makeGeneratedSchedule()] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(src, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        unsplitRefusal('2', 'IFCWALL'),
+        `fake trailing IFCTASK inside IFCWALL comment (${label}, schedule=${schedule === null ? 'null' : 'generated'}) refuses`,
+      );
+    }
+  }
+
+  const fakeWallNests = "#2=IFCWALL('it's',#10,/* x;#9999=IFCRELNESTS('n',#10,$,$,#1,(#5,#11)); */$);";
+  const fakeWallNestsSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${fakeWallNests}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(fakeWallNestsSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('2', 'IFCWALL'),
+    'fake trailing IFCRELNESTS inside IFCWALL comment refuses instead of rewriting inside comment',
+  );
+
+  // 3. Comment containing ')' before ';' (accidentally framed by stepRecordFrame).
+  const parenInCommentSeq = "#30=IFCRELSEQUENCE('it's',#10,/* x);#9999=IFCWALL(1) */$,$,#5,#11,$,.FINISH_START.,$);";
+  const parenInCommentSeqSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${parenInCommentSeq}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(parenInCommentSeqSource, null, STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('30', 'IFCRELSEQUENCE'),
+    'refuses #30 when comment contains ) before ; and truncates span inside comment',
+  );
+
+  const parenInCommentWall = "#2=IFCWALL('it's',#10,/* x);#9999=IFCTASK(1); */$);";
+  const parenInCommentWallSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${parenInCommentWall}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(parenInCommentWallSource, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('2', 'IFCWALL'),
+    'refuses #2=IFCWALL when comment contains ) before ; and fake IFCTASK',
+  );
+
+  // 4. /*/ edge case: unclosed comment opener followed immediately by '/'.
+  const slashStarSlashSeq = "#30=IFCRELSEQUENCE('it's',#10,/*/;#9999=IFCWALL(1) */$,$,#5,#11,$,.FINISH_START.,$);";
+  const slashStarSlashSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${slashStarSlashSeq}\n#12=IFCWALL`);
+  assert.throws(
+    () => injectScheduleIntoStep(slashStarSlashSource, null, STUB_STORE, { scheduleIsEdited: true }),
+    unsplitRefusal('30', 'IFCRELSEQUENCE'),
+    'refuses #30 on /*/ unclosed comment opener',
+  );
+
+  // 5. Control: closed comment before an embedded boundary on a non-referencing relation still exports cleanly.
+  const closedCommentSeq = "#30=IFCRELSEQUENCE('it's',#10,/* c */'see;#9999=IFCWALL(1)',$,#20,#21,$,.FINISH_START.,$);";
+  const controlSource = SAMPLE_STEP.replace('#12=IFCWALL', `${framedTask}\n${closedCommentSeq}\n#12=IFCWALL`);
+  const controlOut = injectScheduleIntoStep(controlSource, null, STUB_STORE, { scheduleIsEdited: true });
+  assert.ok(!controlOut.includes('#5=IFCTASK'), 'control strips framed task #5');
+  assert.ok(controlOut.includes(closedCommentSeq), 'control preserves non-referencing #30 with closed comment untouched');
+});

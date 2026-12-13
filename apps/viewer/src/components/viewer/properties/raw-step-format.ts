@@ -22,23 +22,14 @@
  */
 
 import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
+import { frameArgs, stepRecordFrame } from '@ifc-lite/export';
 import type { IfcAttributeValue } from '@ifc-lite/mutations';
 import { asSourceBytes, STEP_TRIVIA, type IfcSourceBytes } from '@ifc-lite/parser';
 
 /**
- * `#N=TYPE(...)` record, with STEP trivia (whitespace and/or a
- * `/* ... *​/` comment, #3789) tolerated around `=` (#13370) and between the type name and `(` —
- * same adjacency fix as `entity-extractor.ts`'s `extractEntity`. Without it
- * a wrapped record's tokens are silently unreadable here, and the Raw STEP
- * properties panel loses its token list for exactly the entities #3789
- * describes.
- */
-const RAW_ENTITY_RE = new RegExp(`^#\\d+${STEP_TRIVIA}=${STEP_TRIVIA}[A-Z0-9_]+${STEP_TRIVIA}\\(([\\s\\S]*)\\)${STEP_TRIVIA}(?:;${STEP_TRIVIA})?$`, 'i');
-
-/**
- * A typed-value token's leading `TYPE(` — used by {@link isInlineEditableToken}
- * to classify a token as display-only. Same trivia tolerance as
- * {@link RAW_ENTITY_RE}.
+ * A typed-value token's leading `TYPE(` - used by {@link isInlineEditableToken}
+ * to classify a token as display-only. Accepts STEP whitespace and
+ * `/* ... *​/` comments (#3789), same adjacency fix as `entity-extractor.ts`.
  */
 const TYPED_VALUE_HEAD_RE = new RegExp(`^[A-Z][A-Z0-9_]*${STEP_TRIVIA}\\(`, 'i');
 
@@ -64,11 +55,11 @@ export function extractRawStepTokens(
   // `dataStore.source` SAB-backed for zero-copy worker sharing, and
   // Firefox/Chrome reject `TextDecoder.decode()` on SAB views).
   const text = asSourceBytes(buffer).decodeUtf8(byteOffset, byteOffset + byteLength);
-  // Match #N=TYPE( ... ) — the trailing `;` is optional in case the
-  // ref slice doesn't include it.
-  const match = text.match(RAW_ENTITY_RE);
-  if (!match) return null;
-  const tokens = splitStepTopLevel(match[1]);
+  // Frame #N=TYPE( ... ) via the shared STEP record reader - the trailing `;`
+  // is optional in case the ref slice doesn't include it.
+  const frame = stepRecordFrame(text, { allowMissingSemicolon: true });
+  if (!frame) return null;
+  const tokens = splitStepTopLevel(frameArgs(text, frame));
   return tokens.length === 1 && tokens[0] === '' ? [] : tokens;
 }
 

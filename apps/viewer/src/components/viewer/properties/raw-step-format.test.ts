@@ -350,3 +350,19 @@ it('ignores punctuation in STEP comments while preserving quoted text (#13370)',
     assert.deepEqual(extractRawStepTokens(buf, 0, buf.length), ["'a'", '#1', "'/*,*/'"]);
   }
 });
+
+it('anchors closing paren on the record frame rather than a trailing comment (#13370 code review 3)', () => {
+  for (const text of [
+    "#1=X('a') /* note) /* x */;",
+    "#1=X('a') /* note) /* x */",
+  ]) {
+    const buf = bytesOf(text);
+    assert.deepEqual(extractRawStepTokens(buf, 0, buf.length), ["'a'"]);
+  }
+
+  const stray = bytesOf("#5=IFCPROPERTYSET('g',$,'Wall's; spec',$,(#1,#2));");
+  assert.deepEqual(extractRawStepTokens(stray, 0, stray.length), ["'g'", '$', "'Wall's; spec',$,(#1,#2)"]);
+
+  const unterminatedComment = bytesOf("#1=X('a' /* unterminated );");
+  assert.strictEqual(extractRawStepTokens(unterminatedComment, 0, unterminatedComment.length), null);
+});

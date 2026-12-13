@@ -63,8 +63,9 @@ describe('lexicalMatch', () => {
 
   it('treats the element type as a hint, not a filter (#13356)', () => {
     // IfcWall hints exclude metals (group 06), yet the exact steel entry still wins.
-    expect(top('Stahlprofil, blank', 'IfcWall')).toBe('06.004');
-    expect(lexicalMatch({ name: 'Stahlprofil, blank', ifcType: 'IfcWall' }, ds, 1)[0].score).toBeCloseTo(0.9);
+    const [best] = lexicalMatch({ name: 'Stahlprofil, blank', ifcType: 'IfcWall' }, ds, 1);
+    expect(best.code).toBe('06.004');
+    expect(best.score).toBeCloseTo(0.9);
   });
 
   it('returns nothing for a name with no usable tokens', () => {

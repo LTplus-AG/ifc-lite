@@ -32,10 +32,10 @@ export interface Assignment {
   /** Scales the quantity for a what-if (e.g. 1.2 for a thicker timber section). */
   quantityFactor?: number;
   /**
-   * The code this assignment swapped out (set by `applyOverrides`). A
-   * supplied `kg` is the old material's mass, so it is ignored: the mass
-   * comes from geometry and the new material's mass basis, or the row
-   * reports `unit-mismatch`.
+   * The matched code a what-if swapped out (set by `applyOverrides`). A
+   * supplied `kg` is that material's mass, so it is ignored: the mass comes
+   * from geometry and the new material's mass basis, or the row reports
+   * `unit-mismatch`.
    */
   replaces?: string;
 }

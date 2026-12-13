@@ -111,28 +111,26 @@ describe('what-if overrides', () => {
     expect(assignments.get('Beton')).toEqual({ code: '01.002' });
   });
 
-  it("a swap drops the old material's supplied kg and keeps a measured one otherwise (#13356)", () => {
-    const matched = new Map([['Stahl', { code: '06.004' }]]);
-    const steel = (quantities: MaterialQuantity['quantities']): MaterialQuantity[] => [{ elementId: 1, materialName: 'Stahl', quantities }];
-    const swapped = applyOverrides(matched, [{ materialName: 'Stahl', code: '07.003', quantityFactor: 1.4 }]);
-    expect(swapped.get('Stahl')?.replaces).toBe('06.004');
+  const steel = (quantities: MaterialQuantity['quantities']): MaterialQuantity[] => [{ elementId: 1, materialName: 'Stahl', quantities }];
+  const matched = new Map([['Stahl', { code: '06.004' }]]);
+  const swapped = applyOverrides(matched, [{ materialName: 'Stahl', code: '07.003', quantityFactor: 1.4 }]);
+  const replacesOf = (a: ReadonlyMap<string, Assignment>) => a.get('Stahl')?.replaces;
+
+  it("a swap drops the old material's supplied kg; a scaled or base-corrected one keeps it (#13356)", () => {
+    expect(replacesOf(swapped)).toBe('06.004');
     expect(calculate(steel({ m3: 1, kg: 7850 }), ds, swapped).rows[0].quantity?.value).toBeCloseTo(658);
     expect(calculate(steel({ kg: 7850 }), ds, swapped).rows[0].issue).toBe('unit-mismatch');
-    // Same code, scaled only: the measured kg still describes this material.
     const scaled = applyOverrides(matched, [{ materialName: 'Stahl', code: '06.004', quantityFactor: 2 }]);
-    expect(scaled.get('Stahl')?.replaces).toBeUndefined();
+    expect(replacesOf(scaled)).toBeUndefined();
     expect(calculate(steel({ m3: 1, kg: 7000 }), ds, scaled).rows[0].quantity?.value).toBe(14000);
-    // Layered calls keep the original match; returning to it clears `replaces`.
-    expect(applyOverrides(swapped, [{ materialName: 'Stahl', code: '07.003', quantityFactor: 2 }]).get('Stahl')?.replaces).toBe('06.004');
-    expect(applyOverrides(swapped, [{ materialName: 'Stahl', code: '06.004' }]).get('Stahl')?.replaces).toBeUndefined();
-    // A correction says the authored kg describes the new code.
-    const fixed = applyOverrides(matched, [{ materialName: 'Stahl', code: '07.003', correction: true }]);
-    expect(fixed.get('Stahl')?.replaces).toBeUndefined();
-    expect(calculate(steel({ kg: 500 }), ds, fixed).rows[0].quantity?.value).toBe(500);
-    // Correcting a what-if keeps the swap: the kg is still the original steel's.
-    const correctedSwap = applyOverrides(swapped, [{ materialName: 'Stahl', code: '07.012', correction: true }]);
-    expect(correctedSwap.get('Stahl')?.replaces).toBe('06.004');
-    expect(calculate(steel({ kg: 7000 }), ds, correctedSwap).rows[0].issue).toBe('unit-mismatch');
+    // Fixing a wrong match edits the base map: the measured kg describes the new code.
+    const corrected = new Map([['Stahl', { code: '07.003' }]]);
+    expect(calculate(steel({ kg: 500 }), ds, corrected).rows[0].quantity?.value).toBe(500);
+  });
+
+  it('layered overrides keep the original match; returning to it clears `replaces` (#13356)', () => {
+    expect(replacesOf(applyOverrides(swapped, [{ materialName: 'Stahl', code: '07.012' }]))).toBe('06.004');
+    expect(replacesOf(applyOverrides(swapped, [{ materialName: 'Stahl', code: '06.004' }]))).toBeUndefined();
   });
 
   it('later overrides win and an unknown code is reported, not dropped', () => {

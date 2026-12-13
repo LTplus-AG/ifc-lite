@@ -59,6 +59,12 @@ const VERSIONS: Record<string, IFCVersion> = { IFC2X3: 'IFC2X3', IFC4: 'IFC4', I
 const FACETS = ['property', 'attribute', 'classification', 'material'] as const;
 type SheetFacet = (typeof FACETS)[number];
 
+/** A facet cell's word, plurals included (`Properties`, `Materials`); undefined for any other word. */
+function facetWord(cell: string): SheetFacet | undefined {
+  const singular = cell === 'properties' ? 'property' : cell.replace(/s$/, '');
+  return (FACETS as readonly string[]).includes(singular) ? (singular as SheetFacet) : undefined;
+}
+
 /** `Wall` → `IFCWALL`, `room` → `IFCSPACE`; an `Ifc…` name is kept. */
 function entityName(raw: string): string {
   const upper = raw.trim().toUpperCase().replace(/\s+/g, '');
@@ -111,6 +117,9 @@ function groupWritable(g: RequirementGroup, ref: string, notes: ImportNote[]): b
   }
   if ((g.facet === 'material' || g.facet === 'classification') && (g.pset || g.name)) {
     notes.push({ ref, message: `a ${g.facet} names no property; the property columns are ignored` });
+  }
+  if ((g.facet === 'property' || g.facet === 'attribute') && g.rows.some((r) => r.cell('system'))) {
+    notes.push({ ref, message: `a ${g.facet} has no system; the system column is ignored` });
   }
   return true;
 }
@@ -257,17 +266,15 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     else if (description && description !== h.description) differs('description', description, h.description);
     const system = cell('system');
     const rawFacet = cell('facet').toLowerCase();
+    const word = facetWord(rawFacet);
     let pset = cell('propertySet');
     let name = cell('property');
-    // Only a property names its set as `Set.Name`: `Concrete.C30` on a material row, or `Ss_25.10` beside a system
-    // under another facet word, stays one name.
-    const otherFacet = rawFacet !== '' && rawFacet !== 'property' && (system !== '' || (FACETS as readonly string[]).includes(rawFacet));
-    const split = pset || otherFacet ? undefined : splitPsetName(name);
+    // Only a property row names its set as `Set.Name`: the property facet, or no facet word and no system.
+    // `Concrete.C30` on a material row, or `21.11` beside a system, stays one name.
+    const split = !pset && (word === 'property' || (!rawFacet && !system)) ? splitPsetName(name) : undefined;
     if (split) [pset, name] = [split[0].trim(), split[1].trim()];
-    const facet: SheetFacet = (FACETS as readonly string[]).includes(rawFacet)
-      ? (rawFacet as SheetFacet)
-      : pset ? 'property' : system ? 'classification' : 'attribute';
-    if (rawFacet && facet !== rawFacet) notes.push({ ref: at(n), message: `facet "${cell('facet')}" not recognised; read as ${facet}` });
+    const facet: SheetFacet = word ?? (pset ? 'property' : system ? 'classification' : 'attribute');
+    if (rawFacet && !word) notes.push({ ref: at(n), message: `facet "${cell('facet')}" not recognised; read as ${facet}` });
     // A row naming only the entity adds the specification and no requirement.
     if (!rawFacet && !pset && !name && !system && !cell('value')) return;
     const card = cell('cardinality');
@@ -276,8 +283,10 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     else if (card && !isPlaceholder(card)) seen.word = true;
     if (mark === 'cross') firstCross ??= n;
     // IDS names match case-sensitively, so `Code` and `code` are two requirements.
-    const gkey = JSON.stringify([facet, pset, name, system]);
-    const group = spec.groups.get(gkey) ?? { facet, pset, name, system, rows: [] };
+    // A property or attribute has no system, so the column does not split it.
+    const keySystem = facet === 'property' || facet === 'attribute' ? '' : system;
+    const gkey = JSON.stringify([facet, pset, name, keySystem]);
+    const group = spec.groups.get(gkey) ?? { facet, pset, name, system: keySystem, rows: [] };
     group.rows.push({ n, cell });
     spec.groups.set(gkey, group);
   });

@@ -162,7 +162,7 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
       headers: ['Entity', 'Facet', 'Property', 'Value', 'Required'],
       rows: [
         ['IfcWall', 'material', 'Concrete.C30', 'C30', 'required'],
-        // A facet word the sheet does not know still lets `Set.Name` name a property.
+        // A plural facet word is that facet.
         ['IfcWall', 'Properties', 'Pset_X.Depth', '', 'required'],
         ['IfcWall', '', 'Pset_X . Width', '', 'required'],
         ['IfcWall', 'property', 'Pset_X.Code', many, 'prohibited'],
@@ -171,7 +171,6 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
       ],
     });
     expect(out.notes).toEqual([
-      { ref: 'row 3', message: 'facet "Properties" not recognised; read as property' },
       { ref: 'row 2', message: 'a material names no property; the property columns are ignored' },
       { ref: 'row 5', message: 'left out: 11 distinct values with no common shape' },
       { ref: 'row 6', message: '"n.a." read as no value' },
@@ -180,19 +179,28 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     expect(facets(out)[2]).toMatchObject({ propertySet: { value: 'Pset_X' }, baseName: { value: 'Width' } });
   });
 
-  it('keeps a dotted name whole beside a system, under an unknown facet word', () => {
+  it('splits Set.Name only on a property row: the property facet, or no facet word and no system', () => {
     const out = imported({
       headers: ['Entity', 'Facet', 'Property', 'System', 'Value'],
       rows: [
         ['IfcWall', 'Classifications', 'Ss_25.10', 'Uniclass', 'Ss_25_10'],
-        // Under the property facet, or no facet word, a system does not stop the split.
+        // A property ignores the system, and rows differing only in it are one requirement.
         ['IfcWall', 'property', 'Pset_WallCommon.FireRating', 'Uniclass', 'EI30'],
-        ['IfcWall', '', 'Pset_WallCommon.AcousticRating', 'Uniclass', 'A'],
+        ['IfcWall', 'property', 'Pset_WallCommon.FireRating', '', 'EI60'],
+        // No facet word: a system makes it a classification, so `21.11` stays one code.
+        ['IfcWall', '', '21.11', 'NL-SfB', 'x'],
+        // A word the sheet does not know splits nothing.
+        ['IfcWall', 'Eigenschaft', 'Pset_X.Depth', '', ''],
       ],
     });
-    expect(facets(out).map((f) => f.type)).toEqual(['classification', 'property', 'property']);
-    expect(out.notes).toContainEqual({ ref: 'row 2', message: 'facet "Classifications" not recognised; read as classification' });
-    expect(facets(out)[0]).toMatchObject({ type: 'classification', system: { value: 'Uniclass' } });
+    expect(out.notes).toEqual([
+      { ref: 'row 6', message: 'facet "Eigenschaft" not recognised; read as attribute' },
+      { ref: 'row 2', message: 'a classification names no property; the property columns are ignored' },
+      { ref: 'row 3', message: 'a property has no system; the system column is ignored' },
+      { ref: 'row 5', message: 'a classification names no property; the property columns are ignored' },
+    ]);
+    expect(facets(out).map((f) => f.type)).toEqual(['classification', 'property', 'classification', 'attribute']);
+    expect(facets(out)[1]).toMatchObject({ value: { type: 'enumeration', values: ['EI30', 'EI60'] } });
   });
 
   it('leaves out a prohibited row whose value misses the type the schema tables give', () => {

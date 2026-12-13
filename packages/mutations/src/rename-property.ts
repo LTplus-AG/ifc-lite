@@ -43,11 +43,14 @@ export function renamePropertyOverlay(
   // overwrite or delete that member. Without ':' in a destination name, keys are unique.
   const names = to.propName === undefined ? source.properties.map(p => p.name) : [to.propName];
   if ([to.psetName, ...names].some(name => name.includes(':'))) {
-    const holders = new Map(sets.flatMap(set => set.properties.map(p => [propertyKey(id, set.name, p.name), [set.name, p.name]] as const)));
-    for (const name of names) {
-      const holder = holders.get(propertyKey(id, to.psetName, name));
-      if (holder && (holder[0] !== to.psetName || holder[1] !== name)) {
-        throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
+    const destinations = new Map(names.map(name => [propertyKey(id, to.psetName, name), name]));
+    // A tombstone still owns its key. Overwriting it would resurrect a deleted base member.
+    for (const set of [...base, ...sets]) {
+      for (const member of set.properties) {
+        const name = destinations.get(propertyKey(id, set.name, member.name));
+        if (name !== undefined && (set.name !== to.psetName || member.name !== name)) {
+          throw new Error(`Cannot rename "${from.psetName}" to "${to.psetName}" on #${id}: the paths share a storage key`);
+        }
       }
     }
   }
@@ -86,6 +89,10 @@ export function renamePropertyOverlay(
     writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
       property.unit, false, property.dataType, original).renamedPath = renamedPath;
   }
-  const removal = removePropertyOverlay(ctx, id, source.name, property.name, false);
+  // A move vacating a set removes the set itself. An ordinary member deletion
+  // still leaves an empty native set addressable by propertyPathStatus.
+  const removal = baseSet && source.name !== to.psetName && source.properties.length === 1
+    ? deletePropertySetOverlay(ctx, id, source.name)
+    : removePropertyOverlay(ctx, id, source.name, property.name, false);
   if (removal) removal.renamedPath = renamedPath;
 }

@@ -10,7 +10,7 @@ import { MutablePropertyView, undoRecordedMutationOperations } from './index.js'
 const set = (psetName: string) => ({ psetName });
 const member = (psetName: string, propName: string) => ({ psetName, propName });
 
-function fixture() {
+function fixture(otherMember = 'Width') {
   const view = new MutablePropertyView(null, 'model');
   const shared = {
     name: 'Common', globalId: 'shared', properties: [
@@ -19,7 +19,7 @@ function fixture() {
     ],
   };
   view.setOnDemandExtractor(id => [shared, ...(id === 2 ? [{
-    name: 'Other', properties: [{ name: 'Width', type: PropertyValueType.Real, value: 0 }],
+    name: 'Other', properties: [{ name: otherMember, type: PropertyValueType.Real, value: 0 }],
   }] : [])]);
   return view;
 }
@@ -210,13 +210,78 @@ describe('property paths on the effective overlay', () => {
     expect(view.getPropertyValue(1, 'A:B', 'C')).toBe('kept');
   });
 
-  // #13362: replay repeats a rename as one step, and falls back when it no longer applies.
+  // #13362: moving the last member removes the source, even for native sets.
+  it('removes a vacated base set from subsequent rename selections', () => {
+    const view = fixture();
+    const before = snapshot(view);
+    view.renameProperty([2], member('Other', 'Width'), member('Dimensions', 'Width'));
+    expect(view.propertyPathStatus(2, set('Other'))).toBe('missing-property-set');
+    expect(() => view.renameProperty([2], set('Other'), set('Empty'))).toThrow(/not found/);
+    expect(view.getPropertyValue(2, 'Dimensions', 'Width')).toBe(0);
+    undo(view);
+    expect(snapshot(view)).toEqual(before);
+  });
+
+  // #13362: a deleted member's key still suppresses its source value.
+  it('protects tombstone keys while allowing unrelated destinations', () => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      { name: 'A:B', properties: [{ name: 'C', type: PropertyValueType.String, value: 'deleted' }] },
+      { name: 'X', properties: [{ name: 'Q', type: PropertyValueType.String, value: 'q' }] },
+    ]);
+    view.deleteProperty(1, 'A:B', 'C');
+    const before = snapshot(view);
+    expect(() => view.renameProperty([1], member('X', 'Q'), member('A', 'B:C'))).toThrow(/share a storage key/);
+    expect(snapshot(view)).toEqual(before);
+    view.renameProperty([1], member('X', 'Q'), member('A', 'R'));
+    expect(view.getPropertyValue(1, 'A', 'R')).toBe('q');
+    expect(view.getPropertyValue(1, 'A:B', 'C')).toBeNull();
+  });
+
+  // #13362: a rejected group cannot safely be replayed as its individual writes.
+  it('skips a conflicting replay without overwriting either owner', () => {
+    const view = fixture();
+    view.renameProperty([1, 2], member('Common', 'Width'), member('Other', 'Size'));
+    const replayed = fixture('Size'); // Owner 2 already has Other.Size on the destination base.
+    const before = snapshot(replayed);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      replayed.importMutations(view.exportMutations());
+      expect(snapshot(replayed)).toEqual(before);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('rename'),
+        expect.objectContaining({ message: expect.stringContaining('already exists') }));
+    } finally { warn.mockRestore(); }
+  });
+
+  // #13362: owners can be serialized separately even for a shared operation.
+  it('orders edits on both sides of a grouped rename in owner-major history', () => {
+    const view = fixture();
+    view.setProperty(2, 'Common', 'Width', 42, PropertyValueType.Real);
+    view.renameProperty([1, 2], set('Common'), set('Dimensions'));
+    view.setProperty(1, 'Dimensions', 'Width', 41, PropertyValueType.Real);
+    const replayed = fixture();
+    replayed.applyMutations([1, 2].flatMap(id => view.getMutations().filter(m => m.entityId === id)));
+    expect([1, 2].map(id => replayed.getPropertyValue(id, 'Dimensions', 'Width'))).toEqual([41, 42]);
+    expect([1, 2].map(id => replayed.propertyPathStatus(id, set('Common')))).toEqual(['missing-property-set', 'missing-property-set']);
+  });
+
+  // #13362: replay repeats a rename as one step, even across owners.
   it('replays a multi-owner rename as one undo step and survives a base that lacks the source', () => {
     const view = fixture();
     view.renameProperty([1, 2], set('Common'), set('Dimensions'));
     const replayed = fixture();
     replayed.importMutations(view.exportMutations());
-    expect([1, 2].map(id => replayed.getForEntity(id).map(s => s.name))).toEqual([1, 2].map(id => view.getForEntity(id).map(s => s.name)));
+    const dimensions = {
+      name: 'Dimensions', properties: [
+        { name: 'Width', type: PropertyValueType.Real, value: 35, unit: 'mm', unitSiScale: 0.001, dataType: 'IFCLENGTHMEASURE' },
+        { name: 'Unset', type: PropertyValueType.String, value: null },
+      ],
+    };
+    expect(replayed.getForEntity(1)).toMatchObject([dimensions]);
+    expect(replayed.getForEntity(2)).toMatchObject([
+      { name: 'Other', properties: [{ name: 'Width', type: PropertyValueType.Real, value: 0 }] },
+      dimensions,
+    ]);
     undo(replayed);
     expect([1, 2].map(id => replayed.getForEntity(id).some(s => s.name === 'Common'))).toEqual([true, true]);
     const bare = new MutablePropertyView(null, 'model');

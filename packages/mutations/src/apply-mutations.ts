@@ -72,7 +72,7 @@ export interface MutationApplyTarget {
  * all tagged with one `renamedPath.operation`. Replaying them separately would
  * write a fresh member and lose the source record's Unit, subtype and
  * references, so the operation repeats as one rename across its owners. */
-interface RenameReplay { path: NonNullable<Mutation['renamedPath']>; writes: Mutation[]; removals: Mutation[]; outcome?: 'renamed' | 'plain' }
+interface RenameReplay { path: NonNullable<Mutation['renamedPath']>; writes: Mutation[]; removals: Mutation[] }
 
 function renameOperations(mutations: readonly Mutation[]): Map<string, RenameReplay> {
   const operations = new Map<string, RenameReplay>();
@@ -92,6 +92,44 @@ function renameOperations(mutations: readonly Mutation[]): Map<string, RenameRep
     }
   }
   return operations;
+}
+
+// An imported history may concatenate per-owner journals. Collapse each
+// complete rename to one step, ordered after every owner's preceding step.
+// Visit prerequisites iteratively so a long history cannot overflow the stack.
+function replayOrder(mutations: Mutation[], renames: Map<string, RenameReplay>): (Mutation | RenameReplay)[] {
+  if (!renames.size) return mutations;
+  type Step = Mutation | RenameReplay;
+  const previous = new Map<number, Step>();
+  const dependencies = new Map<Step, Step[]>();
+  for (const mutation of mutations) {
+    const step = (mutation.renamedPath && renames.get(mutation.renamedPath.operation)) ?? mutation;
+    const prior = previous.get(mutation.entityId);
+    if (prior === step) continue; // The second half of this owner’s rename.
+    if (!dependencies.has(step)) dependencies.set(step, []);
+    if (prior) dependencies.get(step)!.push(prior);
+    previous.set(mutation.entityId, step);
+  }
+  const ordered: Step[] = [];
+  const visiting = new Set<Step>();
+  for (const step of dependencies.keys()) {
+    const stack = [step];
+    while (stack.length) {
+      const current = stack[stack.length - 1];
+      visiting.add(current);
+      const prior = dependencies.get(current)!.pop();
+      if (prior) {
+        if (visiting.has(prior)) throw new Error('Inconsistent rename order across owners');
+        if (dependencies.has(prior)) stack.push(prior);
+      } else {
+        ordered.push(current);
+        visiting.delete(current);
+        dependencies.delete(current);
+        stack.pop();
+      }
+    }
+  }
+  return ordered;
 }
 
 /**
@@ -139,23 +177,21 @@ export function applyMutationsBatch(
   const renames = target.renameProperty ? renameOperations(mutations) : new Map<string, RenameReplay>();
 
   // Pass 2: apply mutations against the now-complete skip set.
-  for (const mutation of mutations) {
-    // Any mutation recorded against an entity whose own CREATE_ENTITY was
-    // skipped above would otherwise replay into an orphan — a pset (or
-    // attribute/quantity/type edit) keyed to an expressId that exists in
-    // neither the source buffer nor `newEntities`. Refuse those too, so
-    // the round trip is lossy (entity + its edits both dropped) rather
-    // than corrupting (edits surviving without their entity). This keys
-    // off `skippedCreateIds`, not "id absent from newEntities", so a
-    // mutation against a normal, pre-existing source-buffer entity is
-    // never affected — only ids that had their own CREATE_ENTITY skipped
-    // in this same batch land here.
-    // The `newEntities` check makes the condition "the create was skipped
-    // AND nothing else supplied the entity". A caller following the
-    // documented recovery flow calls `restoreNewEntity()` first and
-    // *then* replays the history; the id is live by the time we get here,
-    // so there is no orphan to guard against and dropping its edits would
-    // silently lose data on the exact path the console.warn recommends.
+  for (const mutation of replayOrder(mutations, renames)) {
+    if (!('type' in mutation)) {
+      const owners = mutation.writes.map(m => m.entityId).filter(id => !skippedCreateIds.has(id) || hasNewEntity(id));
+      if (owners.length && target.renameProperty) {
+        try {
+          target.renameProperty(owners, mutation.path.from, mutation.path.to);
+        } catch (error) {
+          // swallow-ok: report and skip the whole rejected group. Plain writes would overwrite a conflicting destination.
+          console.warn('[applyMutations] Skipped rename', error);
+        }
+      }
+      continue;
+    }
+    // Skip dependent edits on a skipped CREATE_ENTITY unless the caller
+    // restored its payload via restoreNewEntity before replaying the batch.
     if (
       mutation.type !== 'CREATE_ENTITY' &&
       skippedCreateIds.has(mutation.entityId) &&
@@ -163,21 +199,6 @@ export function applyMutationsBatch(
     ) {
       continue;
     }
-    // A rename repeats at its operation's first record and covers the rest.
-    const operation = mutation.renamedPath && renames.get(mutation.renamedPath.operation);
-    if (operation && !operation.outcome && target.renameProperty) {
-      try {
-        // Owners whose own creation was skipped above get none of their edits.
-        const owners = operation.writes.map(m => m.entityId).filter(id => !skippedCreateIds.has(id) || hasNewEntity(id));
-        target.renameProperty(owners, operation.path.from, operation.path.to);
-        operation.outcome = 'renamed';
-      } catch (error) {
-        // swallow-ok: a rename that no longer applies to this base replays as its plain records, as before #13362
-        console.warn('[applyMutations] Rename replay fell back to plain records', error);
-        operation.outcome = 'plain';
-      }
-    }
-    if (operation?.outcome === 'renamed') continue;
     switch (mutation.type) {
       case 'SESSION_EDIT':
         // Imported IFC changes cannot replay a host-owned native layout.

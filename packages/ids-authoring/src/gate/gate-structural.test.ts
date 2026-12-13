@@ -138,6 +138,10 @@ describe('value well-formedness (GATE-VAL-00x)', () => {
     expect(codes([{ kind: 'doc.setInfo', opId: ids(), payload: { field: 'author', value: 'Jane' } }])).toEqual(['GATE-VAL-007']);
     expect(codes([{ kind: 'doc.setInfo', opId: ids(), payload: { field: 'date', value: '08.10.2026' } }])).toEqual(['GATE-VAL-007']);
     expect(codes([{ kind: 'doc.setInfo', opId: ids(), payload: { field: 'date', value: '2026-10-08' } }])).toEqual([]);
+    // On the calendar: no 31 February, and 29 February only in a leap year.
+    const date = (value: string) => codes([{ kind: 'doc.setInfo', opId: ids(), payload: { field: 'date', value } }]);
+    expect(['2025-02-31', '2025-04-31', '2025-02-29', '1900-02-29'].map(date)).toEqual([['GATE-VAL-007'], ['GATE-VAL-007'], ['GATE-VAL-007'], ['GATE-VAL-007']]);
+    expect(['2024-02-29', '2000-02-29', '2025-12-31'].map(date)).toEqual([[], [], []]);
   });
 
   it('GATE-VAL-008: enumeration edits need an enumeration', () => {

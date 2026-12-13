@@ -7637,6 +7637,7 @@
     "getConstraintMismatchReason: function",
     "ifc2x3TypeMappingForAlias: function",
     "isIDSValidationReport: function",
+    "isValidXsdDateTimeLiteral: function",
     "matchConstraint: function",
     "parseIDS: function",
     "passRateBand: function",

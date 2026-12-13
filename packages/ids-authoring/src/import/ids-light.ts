@@ -16,10 +16,10 @@
  * set is left out instead of being filed under a made-up `Pset_Common`.
  */
 
-import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
+import { isValidXsdDateTimeLiteral, type IFCVersion, type PartOfRelation } from '@ifc-lite/ids';
 import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
 import { words } from '../gate/rank.js';
-import { AUTHOR, XS_DATE } from '../gate/structural.js';
+import { AUTHOR } from '../gate/structural.js';
 import { XSD_DOUBLE } from '../gate/values.js';
 import { validateJson } from '../ops/json-schema-lite.js';
 import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
@@ -265,8 +265,8 @@ function planIdsLight(light: IdsLight): ImportPlan {
   if (ids.title) info.title = ids.title;
   if (ids.description) info.description = ids.description;
   const date = ids.date?.trim();
-  if (date && XS_DATE.test(date)) info.date = date;
-  else if (date) notes.push({ ref: 'ids.date', message: `"${ids.date}" is not a date written YYYY-MM-DD, which IDS requires; left out` });
+  if (date && isValidXsdDateTimeLiteral(date, 'xs:date')) info.date = date;
+  else if (date) notes.push({ ref: 'ids.date', message: `"${ids.date}" is not a calendar date written YYYY-MM-DD, which IDS requires; left out` });
   if (ids.author && AUTHOR.test(ids.author.trim())) info.author = ids.author.trim();
   else if (ids.author) notes.push({ ref: 'ids.author', message: `"${ids.author}" is not an e-mail address, which IDS requires; left out` });
   const versions: IFCVersion[] = [ids.ifcVersion === 'IFC4X3' ? 'IFC4X3_ADD2' : ids.ifcVersion];

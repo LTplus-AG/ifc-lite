@@ -5,10 +5,10 @@
 /** Document, version and partOf rules: IDSL-DOC-001, IDSL-VER-001, IDSL-PART-001. */
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
-import { IFC2X3_MAPPED_ALIASES } from '@ifc-lite/ids';
+import { IFC2X3_MAPPED_ALIASES, isValidXsdDateTimeLiteral } from '@ifc-lite/ids';
 import { inheritanceChain, type VersionTables } from '../../gate/context.js';
 import { isReservedPsetName } from '../../gate/grounding-pset.js';
-import { AUTHOR, XS_DATE } from '../../gate/structural.js';
+import { AUTHOR } from '../../gate/structural.js';
 import { quickFix, type OpBody } from '../fix.js';
 import type { DocumentRule, Finding, SpecRule, SpecView } from '../types.js';
 import { allFacets, at, where } from '../walk.js';
@@ -45,7 +45,7 @@ export const DOC_001: DocumentRule = {
       const fix = quickFix('Remove the author', this.code, node, 'author', [{ kind: 'doc.setInfo', payload: { field: 'author', value: null } }]);
       out.push({ nodeId: node, message: `author "${info.author}" is not an e-mail address`, fixes: gated(doc, ctx, [fix]) });
     }
-    if (info.date !== undefined && !XS_DATE.test(info.date)) {
+    if (info.date !== undefined && !isValidXsdDateTimeLiteral(info.date, 'xs:date')) {
       const fixed = toXsDate(info.date);
       const fix = fixed ? quickFix(`Use ${fixed}`, this.code, node, 'date', [{ kind: 'doc.setInfo', payload: { field: 'date', value: fixed } }]) : undefined;
       out.push({ nodeId: node, message: `date "${info.date}" is not an xs:date (YYYY-MM-DD)`, fixes: gated(doc, ctx, [fix]) });

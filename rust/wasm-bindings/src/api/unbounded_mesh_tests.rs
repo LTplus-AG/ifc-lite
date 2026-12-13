@@ -68,12 +68,12 @@ fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     let api = IfcAPI::new();
     let bytes = STYLED_AND_INSTANCED_IFC.as_bytes();
     // Without sparseBegin, installing must error rather than looking like a successful 0-record install.
-    assert!(api.sparse_install_filtered_raw(bytes, &[18, 1]).is_err());
-    assert!(api.sparse_install_filtered_raw(&[], &[]).is_err());
+    assert!(api.sparse_install_filtered_raw(bytes, &[18, 1], 0).is_err());
+    assert!(api.sparse_install_filtered_raw(&[], &[], 0).is_err());
 
     api.sparse_begin(Vec::new(), 65_536);
     // Active session with no matching IDs returns Ok(0).
-    assert_eq!(api.sparse_install_filtered_raw(bytes, &[99999]).unwrap(), 0);
+    assert_eq!(api.sparse_install_filtered_raw(bytes, &[99999], 0).unwrap(), 0);
     // Requesting an uninstalled product immediately after sparseBegin must report it missing.
     let missing_res = api
         .mesh_unbounded_tile_sparse_raw(
@@ -84,14 +84,14 @@ fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     assert!(api.sparse_take_misses().contains(&18));
 
     // Unsorted duplicate list must install both #1 and #18, and re-installing them returns 0.
-    let installed = api.sparse_install_filtered_raw(bytes, &[18, 1, 18, 99999]).unwrap();
+    let installed = api.sparse_install_filtered_raw(bytes, &[18, 1, 18, 99999], 0).unwrap();
     assert_eq!(installed, 2);
-    assert_eq!(api.sparse_install_filtered_raw(bytes, &[18, 1]).unwrap(), 0, "re-installing already-present IDs must return 0");
+    assert_eq!(api.sparse_install_filtered_raw(bytes, &[18, 1], 0).unwrap(), 0, "re-installing already-present IDs must return 0");
     api.sparse_end_tile();
 
     // Installed but undecodable product record must be reported in failed_product_ids, not silently skipped.
     let malformed = b"DATA;\n#18=IFCWALL(@@@);\nENDSEC;\n";
-    assert_eq!(api.sparse_install_filtered_raw(malformed, &[18]).unwrap(), 1);
+    assert_eq!(api.sparse_install_filtered_raw(malformed, &[18], 0).unwrap(), 1);
     let fail_res = api
         .mesh_unbounded_tile_sparse_raw(
             &[18], 1.0, [0.0; 3], false, [0.0; 3], &[], &[], &[], &[], &[], None, &[], &[],
@@ -109,7 +109,7 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
     api.sparse_begin(Vec::new(), 128 * 1024);
 
     let all_ids: Vec<u32> = (1..=52).collect();
-    assert!(api.sparse_install_filtered_raw(bytes, &all_ids).unwrap() >= 35);
+    assert!(api.sparse_install_filtered_raw(bytes, &all_ids, 0).unwrap() >= 35);
 
     let res = api
         .mesh_unbounded_tile_sparse_raw(
@@ -174,7 +174,7 @@ fn meshes_authored_styles_material_transparency_and_single_instance_repmap() {
     // 5. File B reusing the same file-local repMapId #47 with DIFFERENT geometry must NOT be
     //    suppressed by File A's `built_proto_hashes`; it must emit B's prototype with its own hash.
     let file_b = STYLED_AND_INSTANCED_IFC.replace("0.5,0.5", "1.7,0.9");
-    assert!(api.sparse_install_filtered_raw(file_b.as_bytes(), &all_ids).unwrap() >= 35);
+    assert!(api.sparse_install_filtered_raw(file_b.as_bytes(), &all_ids, 0).unwrap() >= 35);
     let res_b = api
         .mesh_unbounded_tile_sparse_raw(
             &[52],
@@ -437,7 +437,7 @@ fn omitted_plane_angle_resolves_from_model_units_and_opening_merge_dedupes() {
         let api = IfcAPI::new();
         api.sparse_begin(Vec::new(), 64 * 1024);
         let ids: Vec<u32> = (1..=25).collect();
-        api.sparse_install_filtered_raw(ifc.as_bytes(), &ids).unwrap();
+        api.sparse_install_filtered_raw(ifc.as_bytes(), &ids, 0).unwrap();
         let vk = if void_vals.is_empty() { vec![] } else { vec![21u32] };
         let vc = if void_vals.is_empty() { vec![] } else { vec![void_vals.len() as u32] };
         let out = api
@@ -476,7 +476,7 @@ fn omitted_plane_angle_resolves_from_model_units_and_opening_merge_dedupes() {
         .unwrap();
     assert_eq!(empty_miss.missing_product_ids, vec![21]);
     let ids: Vec<u32> = (1..=25).collect();
-    retry_api.sparse_install_filtered_raw(deg_ifc.as_bytes(), &ids).unwrap();
+    retry_api.sparse_install_filtered_raw(deg_ifc.as_bytes(), &ids, 0).unwrap();
     retry_api.sparse_invalidate_derived();
     let deg_retry = retry_api
         .mesh_unbounded_tile_sparse_raw(&[21], 1.0, [0.0; 3], false, [0.0; 3], &[], &[], &[], &[], &[], None, &[], &[])
@@ -507,7 +507,7 @@ fn sparse_wall(source: &str, install_relationship: bool) -> IfcAPI {
         ids.push(80); // #30 -> opening A (#50)
     }
     ids.push(130); // optional authored difference
-    api.sparse_install_filtered_raw(source.as_bytes(), &ids).unwrap();
+    api.sparse_install_filtered_raw(source.as_bytes(), &ids, 0).unwrap();
     api
 }
 
@@ -600,4 +600,149 @@ fn sparse_gross_host_preserves_authored_boolean_difference() {
     let volume = packed_wall_volume(&api, &[]);
     assert!((volume - 2.16).abs() < VOLUME_TOLERANCE, "authored difference: {volume}");
     api.sparse_end_tile();
+}
+
+// #13170: filtered installation must be atomic even when the cut record isn't wanted.
+#[test]
+fn cut_step_slices_leave_the_entire_arena_unchanged() {
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 0);
+    let seed = b"#7=IFCCARTESIANPOINT((7.,0.,0.));";
+    api.sparse_install_filtered_raw(seed, &[7], 0).unwrap();
+    let before = api.sparse_stats();
+    let first = "#1=IFCCARTESIANPOINT((0.,0.,0.));";
+    let second = "#2 /* ; */ = IFCMATERIAL('sand; it''s /* red */');";
+    let complete = format!("{first}{second}");
+    for cut in 1..second.len() {
+        let input = &complete.as_bytes()[..first.len() + cut];
+        assert!(api.sparse_install_filtered_raw(input, &[1, 2], 128).is_err(), "cut {cut}");
+        assert_eq!(api.sparse_stats(), before);
+    }
+    for bad in ["1=IFCWALL($);", "IFCWALL($);", "(0.,0.));", "*/", "#1=", "#"] {
+        let input = format!("{bad}{second}");
+        assert!(api.sparse_install_filtered_raw(input.as_bytes(), &[2], 128).is_err(), "{bad}");
+    }
+    for bad in ["#2", "#2=IFCMATERIAL('x;", "/* ;", "/"] {
+        let input = format!("{first}{bad}");
+        assert!(api.sparse_install_filtered_raw(input.as_bytes(), &[1], 128).is_err());
+    }
+    assert!(api.sparse_install_filtered_raw(first.as_bytes(), &[1], u64::MAX).is_err());
+    assert_eq!(api.sparse_stats(), before);
+    assert_eq!(api.sparse_expand(&[1, 2, 7], 0), [1, 2]);
+    assert_eq!(api.sparse_install_filtered_raw(complete.as_bytes(), &[2, 1], 128).unwrap(), 2);
+}
+
+#[test]
+fn filtered_slice_limit_refuses_one_oversized_record_before_installation() {
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 0);
+    let limit = 4 * 1024 * 1024;
+    let mut record = b"#1=IFCMATERIAL('".to_vec();
+    let suffix = b"');";
+    record.resize(limit + 1 - suffix.len(), b'x');
+    record.extend_from_slice(suffix);
+    let err = api.sparse_install_filtered_raw(&record, &[1], 0).unwrap_err();
+    assert!(err.contains("4 MiB"));
+    assert_eq!(api.sparse_expand(&[1], 0), [1]);
+    record.remove(limit - suffix.len());
+    assert_eq!(api.sparse_install_filtered_raw(&record, &[1], 0).unwrap(), 1);
+}
+
+#[test]
+fn filtered_install_ignores_header_and_comment_decoys_misses_and_duplicates() {
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 0);
+    let file = STYLED_AND_INSTANCED_IFC.replace("styled.ifc", "#90=IFCWALL($);.ifc")
+        .replace("#1=", "/* #91=IFCWALL($); */ #1=");
+    let ids = [91, 90, 18, 18, 1];
+    assert_eq!(api.sparse_install_filtered_raw(file.as_bytes(), &[90, 91], 0).unwrap(), 0);
+    assert_eq!(api.sparse_install_filtered_raw(file.as_bytes(), &ids, 0).unwrap(), 2);
+    assert_eq!(api.sparse_install_filtered_raw(file.as_bytes(), &ids, 0).unwrap(), 0);
+}
+
+fn mesh_colors(api: &IfcAPI, products: &[u32]) -> Vec<u32> {
+    let result = api.mesh_unbounded_tile_sparse_raw(
+        products, 1.0, [0.0; 3], false, [0.0; 3], &[], &[], &[], &[], &[], None, &[], &[],
+    ).unwrap();
+    assert!(result.missing_product_ids.is_empty() && result.failed_product_ids.is_empty());
+    products.iter().map(|id| {
+        let i = result.product_ids.iter().position(|p| p == id).expect("product meshed");
+        result.product_colors[i]
+    }).collect()
+}
+
+// #13170: the second style has a smaller ID. Cross a low-word rollover as well.
+#[test]
+fn competing_styles_follow_serial_file_order_in_both_delivery_orders() {
+    let file = STYLED_AND_INSTANCED_IFC.replace("#16=", "#9=IFCSTYLEDITEM(#11,(#28),$);\n#16=");
+    let mut decoder = ifc_lite_core::EntityDecoder::new(file.as_bytes());
+    let serial = IfcAPI::new().resolve_tile_prepass(
+        file.as_bytes(), &mut decoder, &[], &[], &[], &[], &[],
+    );
+    let expected = super::pack_rgba8(serial.style_colors_map[&11]);
+    assert_eq!(expected, u32::from_le_bytes([230, 26, 26, 255]));
+    let split = file.find("#9=").unwrap();
+    let (early, late) = file.as_bytes().split_at(split);
+    let boundary = 14_u64 << 32;
+    let blocks = [(early, boundary - split as u64), (late, boundary)];
+    let ids: Vec<u32> = (1..=32).collect();
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 0);
+    for order in [[0, 1], [1, 0]] {
+        for i in order {
+            let (chunk, base) = blocks[i];
+            api.sparse_install_filtered_raw(chunk, &ids, base).unwrap();
+        }
+        assert_eq!(mesh_colors(&api, &[18]), [expected]);
+        api.sparse_end_tile();
+    }
+}
+
+// #13170: a new tile can reuse both style IDs in a different file order.
+#[test]
+fn sparse_resets_drop_source_positions_with_the_arena() {
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 0);
+    let ids: Vec<u32> = (1..=32).collect();
+    let early = STYLED_AND_INSTANCED_IFC.replace("#15=", "#9=IFCSTYLEDITEM(#11,(#28),$);\n#15=");
+    let late = STYLED_AND_INSTANCED_IFC.replace("#16=", "#9=IFCSTYLEDITEM(#11,(#28),$);\n#16=");
+    let check = |file: &str, color| {
+        api.sparse_install_filtered_raw(file.as_bytes(), &ids, 0).unwrap();
+        assert_eq!(mesh_colors(&api, &[18]), [u32::from_le_bytes(color)]);
+    };
+    check(&early, [51, 128, 230, 102]);
+    api.sparse_reset();
+    check(&late, [230, 26, 26, 255]);
+    api.sparse_end_tile();
+    check(&early, [51, 128, 230, 102]);
+}
+
+// #13170: walk newly installed IDs, exactly as a sparse caller would. A forward
+// walk cannot find #15 on #11, #32 on #24 or the material appearance #31 on #25.
+#[test]
+fn inverse_expansion_restores_authored_wall_color_and_glass_alpha() {
+    // Choose a different alpha from IfcWindow's default of 0.4.
+    let file = STYLED_AND_INSTANCED_IFC.replace("#26,0.6", "#26,0.75");
+    let walk = |inverse: bool| {
+        let api = IfcAPI::new();
+        api.sparse_begin(Vec::new(), 0);
+        if inverse {
+            api.sparse_set_inverse_edges(&[11, 24, 25], &[15, 32, 31]);
+        }
+        let mut frontier = vec![18, 24];
+        while !frontier.is_empty() {
+            let count = api.sparse_install_filtered_raw(file.as_bytes(), &frontier, 0).unwrap();
+            assert_eq!(count as usize, frontier.len());
+            frontier = api.sparse_expand(&frontier, u32::MAX);
+        }
+        mesh_colors(&api, &[18, 24])
+    };
+    let forward = walk(false);
+    let authored = walk(true);
+    assert_eq!(authored, [
+        u32::from_le_bytes([230, 26, 26, 255]),
+        u32::from_le_bytes([51, 128, 230, 64]),
+    ]);
+    assert_ne!(forward[0], authored[0]);
+    assert_ne!(forward[1] >> 24, authored[1] >> 24);
 }

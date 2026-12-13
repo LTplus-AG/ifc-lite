@@ -62,14 +62,14 @@ describe('@ifc-lite/wasm meshUnboundedTileSparse', () => {
     const api = new mod.IfcAPI();
     try {
       const bytes = new TextEncoder().encode(SAMPLE_IFC);
-      assert.throws(() => api.sparseInstallFiltered(bytes, new Uint32Array([18])), /sparseBegin/);
+      assert.throws(() => api.sparseInstallFiltered(bytes, new Uint32Array([18]), 0, 0), /sparseBegin/);
       api.sparseBegin(new Uint8Array(0), 65_536);
-      assert.equal(api.sparseInstallFiltered(bytes, new Uint32Array([99999])), 0);
+      assert.equal(api.sparseInstallFiltered(bytes, new Uint32Array([99999]), 0, 0), 0);
       const allIds = Uint32Array.from({ length: 52 }, (_, i) => i + 1);
-      const installed = api.sparseInstallFiltered(bytes, allIds);
+      const installed = api.sparseInstallFiltered(bytes, allIds, 0, 0);
       assert.ok(installed >= 20, `expected >= 20 installed records, got ${installed}`);
 
-      const res = api.meshUnboundedTileSparse(
+      const mesh = () => api.meshUnboundedTileSparse(
         new Uint32Array([18, 52]),
         1.0,
         1000.0, 2000.0, 0.0, true,
@@ -80,6 +80,7 @@ describe('@ifc-lite/wasm meshUnboundedTileSparse', () => {
         new Uint32Array([47]),
         new Uint32Array(0),
       );
+      const res = mesh();
       assert.ok(res.opaquePages.length >= 1, 'wall must emit opaque flat page');
       assert.equal(res.instanceCount, 1, 'single-occurrence RepresentationMap must instance');
       assert.equal(res.prototypes.length, 1);
@@ -99,6 +100,28 @@ describe('@ifc-lite/wasm meshUnboundedTileSparse', () => {
       assert.equal((rgba >>> 16) & 0xff, 26);
       assert.equal((rgba >>> 24) & 0xff, 255);
 
+      api.sparseEndTile();
+
+      // #13170: a torn second record must not commit the first.
+      const cut = new TextEncoder().encode("#1=IFCMATERIAL('a;b');#2=");
+      assert.throws(() => api.sparseInstallFiltered(cut, allIds, 0, 0), /complete STEP/);
+      assert.throws(() => api.sparseInstallFiltered(bytes, allIds, 0xffffffff, 0xffffffff), /overflow/);
+      assert.equal(api.sparseStats()[2], 0);
+
+      // A lower-ID competing blue style occurs later, across a 32-bit rollover.
+      // Its block arrives first. The wall must still have its serial red colour.
+      const split = SAMPLE_IFC.indexOf('#16=');
+      const first = new TextEncoder().encode(SAMPLE_IFC.slice(0, split));
+      const last = new TextEncoder().encode(
+        "#9=IFCSTYLEDITEM(#11,(#21),$);#19=IFCCOLOURRGB($,0.,0.,1.);" +
+        "#20=IFCSURFACESTYLERENDERING(#19,0.,$,$,$,$,$,$,.NOTDEFINED.);" +
+        "#21=IFCSURFACESTYLE('Blue',.BOTH.,(#20));" + SAMPLE_IFC.slice(split),
+      );
+      api.sparseInstallFiltered(last, allIds, 0, 14);
+      api.sparseInstallFiltered(first, allIds, 2 ** 32 - first.length, 13);
+      assert.equal(api.sparseInstallFiltered(first, allIds, 2 ** 32 - first.length, 13), 0);
+      const reversed = mesh();
+      assert.equal(reversed.productColors[reversed.productIds.indexOf(18)], rgba);
       api.sparseEndTile();
     } finally {
       api.free();

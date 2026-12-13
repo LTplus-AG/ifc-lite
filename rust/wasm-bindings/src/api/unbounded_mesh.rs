@@ -13,6 +13,8 @@
 
 #![cfg(any(feature = "core", not(feature = "extras")))]
 
+mod install;
+
 use super::unbounded_mesh_pack::{
     append_instance_record, pack_canonical_prototype, pack_rgba8,
     zup_world_to_yup_tile_rows, Bounds3, FlatTileBuffers, PackedPrototype,
@@ -32,7 +34,6 @@ use ifc_lite_processing::prepass::{resolve_prepass, PrepassSpans, ResolveOptions
 use ifc_lite_processing::style::{indexed_colour_split_guard_ids, GeometryStyleInfo};
 use ifc_lite_processing::RawInstanceOccurrence;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::borrow::Cow;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
@@ -51,21 +52,22 @@ impl IfcAPI {
         self.content.clear_derived();
         self.reset_pipeline_diagnostics();
         self.with_sparse(|session| {
-            session.source.reset();
+            session.reset_arena();
             session.indexed_at_generation = None;
             session.active_index = None;
         });
     }
 
-    /// Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
-    /// records whose `expressId` appears in `wanted_ids` directly into the
-    /// active `SparseSource` arena. Precondition: `chunk` must begin at a STEP
-    /// record boundary (not mid-comment or mid-record); whole-file input and
-    /// record-boundary slices are valid. Returns newly installed record count,
-    /// or throws if `sparseBegin` was not called.
+    /// Install matching records from a complete STEP slice (at most 4 MiB).
+    /// Pass the absolute byte offset of chunk[0] as low and high u32 words.
+    /// Both ends must be record boundaries. A cut or oversized slice throws
+    /// before installation. Returns the number of new records, excluding duplicates.
     #[wasm_bindgen(js_name = sparseInstallFiltered)]
-    pub fn sparse_install_filtered(&self, chunk: &[u8], wanted_ids: &[u32]) -> Result<u32, JsValue> {
-        self.sparse_install_filtered_raw(chunk, wanted_ids)
+    pub fn sparse_install_filtered(
+        &self, chunk: &[u8], wanted_ids: &[u32], offset_lo: u32, offset_hi: u32,
+    ) -> Result<u32, JsValue> {
+        let base = u64::from(offset_lo) | (u64::from(offset_hi) << 32);
+        self.sparse_install_filtered_raw(chunk, wanted_ids, base)
             .map_err(JsValue::from_str)
     }
 
@@ -98,36 +100,6 @@ impl IfcAPI {
 }
 
 impl IfcAPI {
-    pub(super) fn sparse_install_filtered_raw(
-        &self,
-        chunk: &[u8],
-        wanted_ids: &[u32],
-    ) -> Result<u32, &'static str> {
-        self.with_sparse(|session| {
-            if wanted_ids.is_empty() || chunk.is_empty() { return 0; }
-            let sorted: Cow<'_, [u32]> = if wanted_ids.windows(2).all(|w| w[0] <= w[1]) {
-                Cow::Borrowed(wanted_ids)
-            } else {
-                let mut copy = wanted_ids.to_vec();
-                copy.sort_unstable();
-                copy.dedup();
-                Cow::Owned(copy)
-            };
-            let mut triples: Vec<(u32, usize, usize)> = Vec::new();
-            let mut scanner = EntityScanner::new_at(chunk, 0);
-            while let Some((id, _kw, start, end)) = scanner.next_entity() {
-                if sorted.binary_search(&id).is_ok() {
-                    triples.push((id, start, end.saturating_sub(start)));
-                }
-            }
-            if triples.is_empty() { return 0; }
-            let before = session.source.stats().installed_records_total;
-            session.source.install(&triples, chunk);
-            (session.source.stats().installed_records_total - before) as u32
-        })
-        .ok_or("no active sparse session — call sparseBegin first")
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn mesh_unbounded_tile_sparse_raw(
         &self,
@@ -179,6 +151,7 @@ impl IfcAPI {
         while let Some((id, kw, start, end)) = arena_scan.next_entity() {
             spans.stash(kw, id, start, end);
         }
+        self.with_sparse(|session| install::order_spans(&mut spans, &session.file_offsets));
         let mut resolved = resolve_prepass(
             &spans,
             decoder,

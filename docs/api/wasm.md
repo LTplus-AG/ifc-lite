@@ -488,10 +488,39 @@ readonly is_ready: boolean; // true once the API is initialized
 The core and retained builds expose three tile methods on `IfcAPI`. Begin a
 session with `sparseBegin` and release it with `sparseEnd` in a `finally` block.
 
-1. Call `sparseInstallFiltered(chunk, wanted_ids)` with up to 4 MiB of STEP
-   bytes starting at a record boundary. It returns the number of newly
-   installed records. Install the product dependencies before meshing.
-2. Call `meshUnboundedTileSparse` for up to 256 products. Supply the RTC
+1. Call `sparseInstallFiltered(chunk, wanted_ids, offset_lo, offset_hi)` with
+   complete STEP records. Pass the absolute file offset of the first byte as
+   two unsigned 32-bit words, low word first, as for `pushChunk`. Pass two
+   zeros for a whole file. This lets the first valid authored style in file
+   order win even when reads arrive out of order. Use filtered installs for
+   all order-sensitive records. Keep those records out of the preamble and
+   plain `sparseInstall`, which carry no file offsets.
+
+   Check the 4 MiB limit **before reading**. Split larger blocks only between
+   records. If one record exceeds 4 MiB, report the unsupported record and
+   stop the tile. The method has no continuation buffer. It throws on an
+   oversized slice, offset overflow, entity ID outside the unsigned 32-bit
+   range or incomplete framing before installing any records from that call.
+   The return value counts newly installed records. A miss or duplicate adds zero.
+2. Install the product dependencies, including inverse references. Before
+   the first full `sparseExpand` walk, register all target → referrer pairs
+   together with `sparseSetInverseEdges(targets, referrers)` (each call replaces
+   the list), or add the referrers as explicit roots. Expand newly installed
+   IDs until the closure is complete. Include the following records and their
+   forward dependencies.
+
+   - Geometry → `IfcStyledItem` → surface styles and colours.
+   - Face set → `IfcIndexedColourMap` → `IfcColourRgbList` palette.
+   - Product → `IfcRelAssociatesMaterial` → material, then material →
+     `IfcMaterialDefinitionRepresentation` → styled representation and styles.
+     The scanner's material ID alone does not identify either inverse record.
+   - Host → `IfcRelVoidsElement` → opening and its geometry for relationship cuts.
+
+   For example, a wall can reach solid `#11` through its representation, but
+   `#15=IFCSTYLEDITEM(#11,(#14),$);` points back to that solid. Register
+   `11 → 15` so the walk also installs `#14` and its dependencies. A missing
+   inverse style can leave the wall at its default colour without a product error.
+3. Call `meshUnboundedTileSparse` for up to 256 products. Supply the RTC
    offset in IFC Z-up coordinates and the tile origin in viewer Y-up
    coordinates. Pass `undefined` for `plane_angle_to_radians` to use installed
    project units. Without those records the default is radians.
@@ -504,7 +533,7 @@ session with `sparseBegin` and release it with `sparseEnd` in a `finally` block.
    The result separates opaque and transparent pages, new prototypes and
    instance groups. Check `missingProductIds` for uninstalled products and
    `failedProductIds` for decode or mesh failures.
-3. Call `sparseEndTile()` in a per-tile `finally` block to clear derived
+4. Call `sparseEndTile()` in a per-tile `finally` block to clear derived
    state and diagnostics and reset the arena to its preamble for the next tile.
 
 ### Other Exported Classes

@@ -27,8 +27,9 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
       // Resolved per load, so a fetch installed after construction is used.
       const response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal });
       if (!response.ok) {
-        // Release the connection; an unread body holds it in Node until GC.
-        await Promise.resolve()
+        // Release the connection; an unread body holds it in Node until GC. Not
+        // awaited: a cancel that never settles must not delay the status error.
+        void Promise.resolve()
           .then(() => response.body?.cancel?.())
           .catch(() => {
             /* swallow-ok: a body that cannot cancel (old polyfills, locked stream) must not hide the status error */

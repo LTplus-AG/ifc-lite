@@ -68,12 +68,15 @@ describe('lexicalMatch', () => {
     expect(best.score).toBeCloseTo(0.9);
   });
 
-  it('reads numbers with their length unit, so a thickness is not a grade (#13361 review)', () => {
-    expect(numbers('Beton 25 cm')).toEqual(['25cm']);
-    expect(numbers('Beton C25/30')).toEqual(['25', '30']);
+  it('reads numbers with lengths in mm, units ignored (#13361 review)', () => {
+    expect(numbers('Beton 25 cm')).toEqual([{ value: '25', mm: '250' }]);
+    expect(numbers('Beton C25/30')).toEqual([{ value: '25' }, { value: '30' }]);
     expect(numbers('EPS200')).toEqual(numbers('EPS 200'));
-    expect(numbers('XPS 30 kg/m3, CO2-reduziert')).toEqual(['30']);
-    expect(numbers('Gipsplatte 12,5 mm')).toEqual(['12.5mm']);
+    expect(numbers('XPS 30 kg/m3, CO2-reduziert, Platte 120m2')).toEqual([{ value: '30' }, { value: '120' }]);
+    expect(numbers('Gipsplatte 12,5 mm')).toEqual([{ value: '12.5', mm: '12.5' }]);
+    // A negation covers its phrase, not the words after it.
+    expect(numbers('Daemmung ohne Kaschierung EPS 200')).toEqual([{ value: '200' }]);
+    expect(numbers('Beton ohne Bewehrung C25/30')).toEqual([{ value: '25' }, { value: '30' }]);
   });
 
   it('breaks a word tie on the numbers in the name (#13361 review)', () => {
@@ -87,7 +90,12 @@ describe('lexicalMatch', () => {
     // Siblings with more numbers still win when they share them.
     const boards = [variant('03.006', '03.901', 'Gipskartonplatte 12.5'), variant('03.006', '03.902', 'Gipskartonplatte 2x12.5')];
     expect(top1('Gipskartonplatte 2x12.5', 'IfcWall', ...boards)).toBe('03.902');
-    // A number never beats the generic-name rule: `Beton 25cm` keeps the plain entry over a C25/30 variant.
+    // A bare number finds the same value with a unit; lengths compare in mm.
+    const piles = [variant('01.002', '00.914', 'Bohrpfahl 900 mm'), variant('01.002', '00.915', 'Bohrpfahl 1200 mm')];
+    expect(top1('Bohrpfahl 1200', 'IfcPile', ...piles)).toBe('00.915');
+    expect(top1('Bohrpfahl 1.2 m', 'IfcPile', ...piles)).toBe('00.915');
+    // A length never matches a grade: `Beton 25cm` keeps the plain entry over a C25/30 variant.
+    // (A bare `Beton 25` may pick the variant: 25 is a common grade.)
     expect(top1('Beton 25cm', 'IfcSlab', variant('01.002', '01.902', `${material(ds, '01.002').name.de} C25/30`))).toBe('01.002');
   });
 
@@ -138,6 +146,7 @@ describe('matchMaterials', () => {
     expect(await assigned('Mauerwerk ohne Putz - Kalksandstein')).toBe('02.002');
     expect(await assigned('Beton ohne 2% Bewehrung')).toBe('01.002');
     expect(await assigned('Beton ohne Daemmung und Bewehrung')).toBe('01.002');
+    expect(await assigned('Daemmung ohne Kaschierung EPS')).toBe('10.005');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
   });

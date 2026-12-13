@@ -11,7 +11,7 @@
 
 import { materialKey, type Assignment, type MaterialQuantity } from './calculate.js';
 import type { LcaDataset, LcaMaterial } from './dataset.js';
-import { cleanMaterialName, groupHintsFor, numbers, synonymTokensFor, tokens } from './normalize.js';
+import { cleanMaterialName, groupHintsFor, numbers, synonymTokensFor, tokens, type NameNumber } from './normalize.js';
 
 export interface MatchQuery {
   name: string;
@@ -81,8 +81,18 @@ interface Indexed {
   material: LcaMaterial;
   nameTokens: string[];
   groupTokens: string[];
-  numbers: ReadonlySet<string>;
+  /** Keys a query number can match: each value, plus `mm:` keys for lengths. */
+  numberKeys: ReadonlySet<string>;
+  numberCount: number;
 }
+
+/**
+ * A length in the query matches only the same length (`25cm` and `250 mm`,
+ * never the `25` of `C25/30`); a bare query number matches by value, so
+ * `Bohrpfahl 900` finds `900 mm`.
+ */
+const queryKey = (n: NameNumber): string => (n.mm === undefined ? n.value : `mm:${n.mm}`);
+const entryKeys = (n: NameNumber): string[] => (n.mm === undefined ? [n.value] : [n.value, `mm:${n.mm}`]);
 
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
@@ -91,8 +101,14 @@ function indexed(dataset: LcaDataset): Indexed[] {
   if (!entries) {
     entries = dataset.materials.map((material) => {
       const nameTokens = [...tokens(material.name.de), ...tokens(material.name.fr)];
-      const nameNumbers = new Set([...numbers(material.name.de), ...numbers(material.name.fr)]);
-      return { material, nameTokens, groupTokens: tokens(material.group.de), numbers: nameNumbers };
+      const nameNumbers = [...numbers(material.name.de), ...numbers(material.name.fr)];
+      return {
+        material,
+        nameTokens,
+        groupTokens: tokens(material.group.de),
+        numberKeys: new Set(nameNumbers.flatMap(entryKeys)),
+        numberCount: new Set(nameNumbers.map((n) => n.value)).size,
+      };
     });
     index.set(dataset, entries);
   }
@@ -107,12 +123,12 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  const queryNumbers = numbers(cleaned);
+  const queryNumbers = [...new Set(numbers(cleaned).map(queryKey))];
 
   const scored = indexed(dataset).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
-    const sharedNumbers = queryNumbers.filter((n) => e.numbers.has(n)).length;
+    const sharedNumbers = queryNumbers.filter((k) => e.numberKeys.has(k)).length;
     return { e, sharedNumbers, score: Math.min(1, name + WEIGHTS.group * coverage(direct, e.groupTokens)) * (hinted ? 1 : WEIGHTS.offHint) };
   });
   return scored
@@ -125,7 +141,7 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
       b.score - a.score ||
       a.e.nameTokens.length - b.e.nameTokens.length ||
       b.sharedNumbers - a.sharedNumbers ||
-      a.e.numbers.size - b.e.numbers.size ||
+      a.e.numberCount - b.e.numberCount ||
       (a.e.material.code < b.e.material.code ? -1 : 1))
     .slice(0, topK)
     .map((s) => ({ code: s.e.material.code, score: s.score }));

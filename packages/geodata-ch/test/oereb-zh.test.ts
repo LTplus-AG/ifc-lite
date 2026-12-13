@@ -26,6 +26,8 @@ const wfs = (zones: unknown, noise: unknown = NOISE) => (url: URL) => {
 };
 
 /** A square around (cx, cy) with half side `d`. */
+/** A recorded answer with more features, its numberMatched kept consistent. */
+const plus = (c: Collection, extra: unknown[]) => ({ ...c, features: [...c.features, ...extra], numberMatched: c.features.length + extra.length });
 const square = (cx: number, cy: number, d: number) => ({
   type: 'Polygon',
   coordinates: [[[cx - d, cy - d], [cx + d, cy - d], [cx + d, cy + d], [cx - d, cy + d], [cx - d, cy - d]]],
@@ -168,7 +170,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       properties: { typ_gde_abkuerzung: 'L', thema: 'GN_Zonenflaeche' },
       geometry: { type: 'Polygon', coordinates: [[[X - 10, Y - 10], [X + 10, Y - 10], [X + 10, Y - 5], [X - 5, Y - 5], [X - 5, Y + 10], [X - 10, Y + 10], [X - 10, Y - 10]]] },
     };
-    const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, notch] }));
+    const m = mockFetch(wfs(plus(ZONES, [notch])));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['W4']);
   });
@@ -223,7 +225,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       { properties: { typ_gde_abkuerzung: 'P' }, geometry: { type: 'MultiPolygon', coordinates: [square(X, Y, 5).coordinates, [[[X + 20, Y], [X + 21, NaN], [X + 20, Y + 1]]]] } },
     ];
     const badNoise = [{ properties: { typ_code: 'ES_III' }, geometry: { type: 'Polygon', coordinates: [] } }, null];
-    const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }, { ...NOISE, features: [...NOISE.features, ...badNoise] }));
+    const m = mockFetch(wfs(plus(ZONES, bad), plus(NOISE, badNoise)));
     const r = await zoningAt(m.fetch, X, Y);
     expect(r.zones.map((z) => z.code)).toEqual(['W4']);
     expect(r.noiseSensitivity.map((n) => n.level)).toEqual(['ES_II']);

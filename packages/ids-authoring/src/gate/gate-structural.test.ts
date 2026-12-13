@@ -142,6 +142,8 @@ describe('value well-formedness (GATE-VAL-00x)', () => {
     const date = (value: string) => codes([{ kind: 'doc.setInfo', opId: ids(), payload: { field: 'date', value } }]);
     expect(['2025-02-31', '2025-04-31', '2025-02-29', '1900-02-29'].map(date)).toEqual([['GATE-VAL-007'], ['GATE-VAL-007'], ['GATE-VAL-007'], ['GATE-VAL-007']]);
     expect(['2024-02-29', '2000-02-29', '2025-12-31'].map(date)).toEqual([[], [], []]);
+    // Signed and five-digit years are xs:date; year zero is not (#13369).
+    expect(['10000-01-01', '-0001-01-01', '0000-01-01'].map(date)).toEqual([[], [], ['GATE-VAL-007']]);
   });
 
   it('GATE-VAL-008: enumeration edits need an enumeration', () => {

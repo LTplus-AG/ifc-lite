@@ -82,6 +82,20 @@ describe('isValidXsdDateTimeLiteral (#3721)', () => {
     expect(isValidXsdDateTimeLiteral('0001-01-01', 'xs:date')).toBe(true);
   });
 
+  it('reads signed and extended years as libxml2 does, still refusing year zero (#13369)', () => {
+    for (const v of ['10000-01-01', '-0001-01-01', '-10000-12-31', '2024-02-29Z']) expect(isValidXsdDateTimeLiteral(v, 'xs:date'), v).toBe(true);
+    expect(isValidXsdDateTimeLiteral('-0001-01-01T12:00:00', 'xs:dateTime')).toBe(true);
+    expect(isValidXsdDateTimeLiteral('10400-02-29T00:00:00Z', 'xs:dateTime')).toBe(true);
+    // Year zero in any spelling, a leading zero before a fifth digit, and a plus sign are not xs:date.
+    for (const v of ['-0000-01-01', '00000-01-01', '01000-01-01', '+2024-01-01', '-001-01-01']) expect(isValidXsdDateTimeLiteral(v, 'xs:date'), v).toBe(false);
+    // The leap rule holds for long and signed years: 10100 and -0001 are not leap years, -0004 is.
+    expect(isValidXsdDateTimeLiteral('10100-02-29', 'xs:date')).toBe(false);
+    expect(isValidXsdDateTimeLiteral('-0001-02-29', 'xs:date')).toBe(false);
+    expect(isValidXsdDateTimeLiteral('-0004-02-29', 'xs:date')).toBe(true);
+    // A year far past 2^53 still reads its leap rule from its last digits.
+    expect(isValidXsdDateTimeLiteral('123456789012345678902000-02-29', 'xs:date')).toBe(true);
+  });
+
   it('names exactly the three bases whose value space is a calendar', () => {
     // The coherence audit dispatches on this: a base that answers false here
     // falls through to the regex table, so a missing entry is a silent hole.

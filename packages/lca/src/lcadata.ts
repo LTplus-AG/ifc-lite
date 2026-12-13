@@ -28,7 +28,8 @@ export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
       const response = await (options.fetch ?? globalThis.fetch)(url, { headers, signal });
       if (!response.ok) {
         // Release the connection; an unread body holds it in Node until GC.
-        await response.body?.cancel();
+        // swallow-ok: a body that cannot cancel (old polyfills, locked stream) must not hide the status error.
+        await response.body?.cancel?.().catch(() => undefined);
         throw new DatasetError(`lcadata.ch answered ${response.status} for ${url}`);
       }
       // Read, then parse: an abort or a dropped connection keeps its own error.

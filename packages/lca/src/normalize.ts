@@ -28,10 +28,10 @@ const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
 /**
  * Folded text with negated descriptors removed: `ohne Bewehrung`, `sans
  * armature` and `without rebar` describe what a material lacks, so they must
- * not count as a match for it. A negation runs to the next delimiter.
+ * not count as a match for it. A negation covers the one word after it.
  */
 function affirmed(text: string): string {
-  return fold(text).replace(/\b(ohne|sans|without)\b[^,;()/]*/g, ' ');
+  return fold(text).replace(/\b(ohne|sans|without)\b[^a-z0-9]*[a-z]*/g, ' ');
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
@@ -149,7 +149,7 @@ const SYNONYM_KEYS = Object.entries(SYNONYMS)
   .sort(([a], [b]) => b.length - a.length)
   .map(([key, terms]) => [key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key), terms.flatMap(tokens)] as const);
 
-/** Tokens of the German KBOB terms implied by an already folded, cleaned name. */
+/** Tokens of the German KBOB terms implied by a cleaned name (folded here). */
 export function synonymTokensFor(name: string): string[] {
   let text = ` ${spaced(affirmed(name))} `;
   const out = new Set<string>();

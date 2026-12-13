@@ -77,7 +77,7 @@ describe('lexicalMatch', () => {
     expect(lexicalMatch({ name: 'EPS200', ifcType: 'IfcSlab' }, graded, 1)[0].code).toBe('10.902');
     // A number never beats the generic-name rule: `Beton 25cm` keeps the plain entry over a C25/30 variant.
     const concrete = material(ds, '01.002');
-    const variant = { ...concrete, code: '01.902', name: { de: `${concrete.name.de} C25/30 NPK`, fr: `${concrete.name.fr} C25/30 NPK` } };
+    const variant = { ...concrete, code: '01.902', name: { de: `${concrete.name.de} C25/30`, fr: `${concrete.name.fr} C25/30` } };
     expect(lexicalMatch({ name: 'Beton 25cm', ifcType: 'IfcSlab' }, { ...ds, materials: [...ds.materials, variant] }, 1)[0].code).toBe('01.002');
   });
 
@@ -125,6 +125,8 @@ describe('matchMaterials', () => {
     expect(await assigned('Bewehrung B500B')).toBe('01.050');
     expect(await assigned('Bewehrungsstahl')).toBe('01.050');
     expect(await assigned('Beton ohne Bewehrung')).toBe('01.002');
+    // A negation covers one word: what follows it still counts.
+    expect(await assigned('Mauerwerk ohne Putz - Kalksandstein')).toBe('02.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
   });

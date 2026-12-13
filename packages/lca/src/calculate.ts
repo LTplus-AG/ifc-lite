@@ -48,8 +48,13 @@ export type RowIssue =
   | 'unit-mismatch'
   /** Conversion needs a single mass from a published range; pass `massRange`. */
   | 'mass-range'
-  /** A negative or non-finite quantity or quantity factor, or impacts too large to represent. */
-  | 'invalid-quantity';
+  /** A negative or non-finite quantity or quantity factor. */
+  | 'invalid-quantity'
+  /**
+   * The row's impacts, or the running totals with them added, exceed the
+   * number range. Which row trips the totals depends on share order.
+   */
+  | 'overflow';
 
 export interface LcaRow {
   elementId: number;
@@ -194,7 +199,7 @@ function row(
   });
   // Two large finite inputs can still overflow to Infinity.
   if (!finiteAfter(null, impacts)) {
-    out.issue = 'invalid-quantity';
+    out.issue = 'overflow';
     return out;
   }
   out.quantity = { value, unit: material.unit };
@@ -243,7 +248,7 @@ export function calculate(
         continue;
       }
       // The running sums would overflow: report the row rather than total Infinity.
-      r.issue = 'invalid-quantity';
+      r.issue = 'overflow';
       r.quantity = null;
       r.impacts = null;
     }

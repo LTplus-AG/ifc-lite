@@ -123,7 +123,8 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
     // diameters) go to the one sharing the query's numbers.
     .sort((a, b) =>
       b.score - a.score ||
-      a.e.nameTokens.length - b.e.nameTokens.length ||
+      // Numbers count toward length: `Hochbaubeton C25/30` is a variant of `Hochbaubeton`.
+      a.e.nameTokens.length + a.e.numbers.size - (b.e.nameTokens.length + b.e.numbers.size) ||
       b.sharedNumbers - a.sharedNumbers ||
       (a.e.material.code < b.e.material.code ? -1 : 1))
     .slice(0, topK)

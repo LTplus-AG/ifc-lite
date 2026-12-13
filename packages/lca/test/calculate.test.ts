@@ -173,11 +173,11 @@ describe('calculate, every indicator and phase (Astra on #13361)', () => {
     const huge = (elementId: number, kg: number): MaterialQuantity => ({ elementId, materialName: 'Beton', quantities: { kg } });
     const betonOnly = new Map([['Beton', { code: concrete.code }]]);
     const product = calculate([huge(1, 1e308)], ds, betonOnly);
-    expect(product.rows[0]).toMatchObject({ issue: 'invalid-quantity', impacts: null });
+    expect(product.rows[0]).toMatchObject({ issue: 'overflow', impacts: null });
     expect(product.incompleteRows).toBe(1);
     // Each row is finite (1e306 x 150 UBP), the second one's sum is not.
     const running = calculate([huge(1, 1e306), huge(2, 1e306)], ds, betonOnly);
-    expect(running.rows.map((r) => r.issue)).toEqual([undefined, 'invalid-quantity']);
+    expect(running.rows.map((r) => r.issue)).toEqual([undefined, 'overflow']);
     expect(Number.isFinite(running.totals.ubp21.total)).toBe(true);
   });
 });

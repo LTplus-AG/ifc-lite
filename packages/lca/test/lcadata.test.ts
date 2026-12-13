@@ -38,6 +38,15 @@ describe('lcadataSource', () => {
     await expect(lcadataSource({ fetch: html }).load()).rejects.toBeInstanceOf(DatasetError);
   });
 
+  it('reports the HTTP status even when the body cannot be cancelled (#13361 review)', async () => {
+    const locked: typeof fetch = () => {
+      const response = new Response('denied', { status: 403 });
+      response.body?.getReader(); // a locked stream rejects cancel()
+      return Promise.resolve(response);
+    };
+    await expect(lcadataSource({ fetch: locked }).load()).rejects.toThrow(/answered 403/);
+  });
+
   it('keeps an abort during the body download as the abort, not bad data', async () => {
     const aborted = new DOMException('The operation was aborted.', 'AbortError');
     const body = new ReadableStream({ start: (c) => c.error(aborted) });

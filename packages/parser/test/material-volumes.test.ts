@@ -2055,6 +2055,60 @@ ${quantities('#22,#23')}`);
         }
     });
 
+    // #13363 code review round 8 finding 3: unnamed or empty complex groups only report to width-collecting visitors.
+    it('#13363 code review round 8 finding 3 ignores unnamed and empty complex groups when widths are not needed', async () => {
+        const makeSingleMaterialBody = (complexLine: string, owned: boolean) => `#30=IFCWALLTYPE('t',$,'Type',$,$,${owned ? '(#32)' : '$'},$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10),#30);
+${complexLine}
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);${owned ? '' : "\n#75=IFCRELDEFINESBYPROPERTIES('rp',$,$,$,(#30),#32);"}`;
+
+        for (const owned of [true, false]) {
+            const unnamedStore = await parse(makeSingleMaterialBody("#60=IFCPHYSICALCOMPLEXQUANTITY($,$,(#62),'x',$,$);", owned));
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const result = extractMaterialVolumes(unnamedStore, 10, view);
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(result.associations[0].shares.map(s => s.volume)).toEqual([8]);
+            }
+            expect(readCurrentTypeQuantities(unnamedStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+                status: 'unavailable',
+                value: null,
+            });
+
+            const emptyStore = await parse(makeSingleMaterialBody("#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(),'x',$,$);", owned));
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const result = extractMaterialVolumes(emptyStore, 10, view);
+                expect(result).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(result.associations[0].shares.map(s => s.volume)).toEqual([8]);
+            }
+            expect(readCurrentTypeQuantities(emptyStore, 10, new MutablePropertyView(null, 'm'))).toMatchObject({
+                status: 'unavailable',
+                value: null,
+            });
+        }
+
+        const sharedBody = `#13=IFCWALL('w13',$,'Wall13',$,$,$,$,$,$);
+${constituents('$', '$').replace('(#10),#50', '(#13),#50')}
+#30=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#31=IFCRELASSOCIATESMATERIAL('a-single',$,$,$,(#10),#11);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('rt',$,$,$,(#10,#13),#30);
+#60=IFCPHYSICALCOMPLEXQUANTITY($,$,(#62),'x',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);`;
+
+        for (const order of [[10, 13], [13, 10]] as const) {
+            const sharedStore = await parse(sharedBody);
+            for (const view of [undefined, new MutablePropertyView(null, 'm')]) {
+                const results = new Map(order.map(id => [id, extractMaterialVolumes(sharedStore, id, view)] as const));
+                expect(results.get(10)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: true });
+                expect(results.get(13)).toMatchObject({ elementVolume: 8, volumeSource: 'NetVolume', complete: false });
+            }
+        }
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

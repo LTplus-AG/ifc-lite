@@ -39,6 +39,8 @@ interface CurrentInventory {
     relationships: CurrentTypeRelationships;
     /** Flat reads keep the #7353 contract: a complex member is unsupported. */
     quantities: Map<number, CurrentTypeQuantityResult>;
+    /** Flat reads that admit complex members without visiting complex children. */
+    admitted: Map<number, CurrentTypeQuantityResult>;
     /** Reads that visit complex groups admit them. complexRefusal marks a refused
      * visiting read whose simple members, kept as result, may still stand. */
     visited: Map<number, { result: CurrentTypeQuantityResult; groups?: Parameters<ComplexVisitor>[]; complexRefusal?: string }>;
@@ -62,7 +64,7 @@ function inventory(store: IfcDataStore, view: MetadataReadView): CurrentInventor
     const revision = view.getMutationRevision();
     const old = views.get(view);
     if (old?.revision === revision && old.source === store.source) return old;
-    const result: CurrentInventory = { revision, source: store.source, relationships: relationshipsOrRefusal(store, view), quantities: new Map(), visited: new Map() };
+    const result: CurrentInventory = { revision, source: store.source, relationships: relationshipsOrRefusal(store, view), quantities: new Map(), admitted: new Map(), visited: new Map() };
     views.set(view, result);
     return result;
 }
@@ -72,9 +74,9 @@ export function readCurrentTypeQuantities(store: IfcDataStore, entityId: number,
     return readCurrentSafely(store, entityId, view);
 }
 
-function readCurrentSafely(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor) {
+function readCurrentSafely(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined) {
     try {
-        return refusalOf(() => readCurrent(store, entityId, view, onComplex));
+        return refusalOf(() => readCurrent(store, entityId, view, onComplex, admitComplex));
     } catch (error) {
         console.warn('[type quantities] Native current quantity read failed', error);
         return unavailable('Native current type quantities are unreadable');
@@ -118,8 +120,8 @@ export function quantitySetInventoryDiffers(store: IfcDataStore, ids: readonly n
 
 /** Status is unavailable if either the flat or the complex read was refused.
  * The value still carries a flat read that stood on its own. */
-export function readCurrentTypeQuantitiesVisiting(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex: ComplexVisitor): CurrentTypeQuantityResult {
-    return readCurrentSafely(store, entityId, view, onComplex);
+export function readCurrentTypeQuantitiesVisiting(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor): CurrentTypeQuantityResult {
+    return readCurrentSafely(store, entityId, view, onComplex, true);
 }
 
 function refusalOf(read: () => CurrentTypeQuantityResult): CurrentTypeQuantityResult {
@@ -131,7 +133,7 @@ function refusalOf(read: () => CurrentTypeQuantityResult): CurrentTypeQuantityRe
     }
 }
 
-function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor): CurrentTypeQuantityResult {
+function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor, admitComplex = onComplex !== undefined): CurrentTypeQuantityResult {
     if (view.isDeleted(entityId)) return available(null);
     const current = inventory(store, view);
     const typeId = current.relationships.typesOf(entityId)[0];
@@ -142,7 +144,21 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
         if (!result) current.quantities.set(typeId, result = refusalOf(() => readTypeQuantities(store, typeId, view, current)));
         return result;
     };
-    if (!onComplex) return flat();
+    if (!admitComplex) return flat();
+    const admitted = () => {
+        let result = current.admitted.get(typeId);
+        if (!result) {
+            let incompleteReason: string | undefined;
+            const read = refusalOf(() => readTypeQuantities(store, typeId, view, current,
+                undefined, true, reason => { incompleteReason ??= reason; }));
+            result = read.status === 'available' && incompleteReason
+                ? { ...read, status: 'unavailable', reason: incompleteReason }
+                : read;
+            current.admitted.set(typeId, result);
+        }
+        return result;
+    };
+    if (!onComplex) return admitted();
     let entry = current.visited.get(typeId);
     if (!entry) {
         const groups: Parameters<ComplexVisitor>[] = [];
@@ -154,7 +170,7 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
         entry = result.status === 'available'
             ? { result, groups, complexRefusal: incompleteReason }
             : {
-                result: refusalOf(() => readTypeQuantities(store, typeId, view, current, undefined, true)),
+                result: admitted(),
                 complexRefusal: result.reason ?? 'Native complex type quantities are unavailable',
             };
         current.visited.set(typeId, entry);

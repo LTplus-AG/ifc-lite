@@ -241,14 +241,14 @@ export function appendRelatedQuantitySets<T extends { name: string; globalId?: s
     ownedGroups?: ReadonlySet<string>,
     onMissingMember?: (reason?: string) => void,
 ): void {
-    if (!visit) return appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, read);
+    if (!visit && !onMissingMember) return appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, read);
     const pending: { flat?: T; groups: Parameters<GroupReader>[]; incomplete?: ComplexSource; reason?: string }[] = [];
     const empty: { source: ComplexSource; reason?: string }[] = [];
     appendSetsFromSecondSource(into, ownIds, ownKeys, candidateIds, ids => ids.flatMap(id => {
         const groups: Parameters<GroupReader>[] = [];
         let incomplete: ComplexSource | undefined;
         let incompleteReason: string | undefined;
-        const sets = read([id], (...group) => groups.push(group), (source, reason) => {
+        const sets = read([id], visit && ((...group) => groups.push(group)), (source, reason) => {
             incomplete ??= source;
             incompleteReason ??= reason;
         });
@@ -268,7 +268,7 @@ export function appendRelatedQuantitySets<T extends { name: string; globalId?: s
             claimed.add(key);
         }
         if (incomplete) onMissingMember?.(reason);
-        for (const [, publish] of groups) publish(visit);
+        if (visit) for (const [, publish] of groups) publish(visit);
     }
     // A broken set with no surviving members cannot claim a duplicate's identity.
     const survivingEmpty = empty.find(({ source: set }) => (!set.name && !set.globalId) || !claimed.has(setIdentityKey(set)));

@@ -274,7 +274,13 @@ export function liveSetMembers(
       let extractedById: Map<number, string> | undefined;
       const retainedProperties: Property[] = [];
       members.forEach((member, i) => {
-        if (member.removed) return;
+        if (member.removed) {
+          const mut = mutationsByName.get(member.name);
+          if (mut?.operation === 'SET' && memberHiddenByRemoval(mut, member.id, setName, setRemovedIds)) {
+            retainedProperties.push(properties[i]);
+          }
+          return;
+        }
         const { name, sourceName } = member;
         if (sourceName) {
           const original = view.getPropertyMutation(entityId, setName, sourceName);

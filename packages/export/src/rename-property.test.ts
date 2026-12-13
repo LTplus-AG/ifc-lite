@@ -1096,3 +1096,36 @@ it('carries renamed member own unit and enumeration across a cross-set rename in
   expect.soft(fallbackOut).toContain("IFCPROPERTYSINGLEVALUE('Width',$,IFCLABEL('EXISTING'),$)");
   expect.soft(fallbackOut).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Width',[^;]*#5\)/);
 });
+
+it('preserves hidden-owner SET property order on export after deleteAll (#13362 code review round 15 finding 6)', async () => {
+  const source = fixture.replace('(#4,#6)', '(#4,#6,#9,#10)');
+  const { store, view, write } = await setup(
+    [
+      "#9=IFCPROPERTYSINGLEVALUE('Depth',$,IFCLABEL('d'),$);",
+      "#10=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('e'),$);",
+    ].join('\n'),
+    source,
+  );
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id, view));
+  view.renameProperty([1], path('A', 'Width'), path('Q', 'Width'));
+  view.setAttribute(10, 'Name', 'Width');
+  view.deleteProperty(1, 'A', 'Width');
+  view.setProperty(1, 'A', 'Width', 'fresh');
+
+  const viewA = view.getForEntity(1).filter(s => s.name === 'A').flatMap(s => s.properties);
+  expect(viewA.map(p => ({ name: p.name, value: p.value }))).toEqual([
+    { name: 'Width', value: 'fresh' },
+    { name: 'Status', value: 'NEW' },
+    { name: 'Depth', value: 'd' },
+  ]);
+
+  const out = write();
+  const { store: parsed } = await setup('', out);
+  const sets = extractPropertiesOnDemand(parsed, 1);
+  expect(sets.find(s => s.name === 'A')?.properties.map(p => ({ name: p.name, value: p.value }))).toEqual([
+    { name: 'Width', value: 'fresh' },
+    { name: 'Status', value: 'NEW' },
+    { name: 'Depth', value: 'd' },
+  ]);
+  expect(sets.find(s => s.name === 'Q')?.properties).toMatchObject([{ name: 'Width', value: 35 }]);
+});

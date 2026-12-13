@@ -81,9 +81,7 @@ export function emitMaterialAppearance(
   // A material name such as '#42' must stay text, not become a reference.
   const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
   const layers = replace ? readPresentationLayers(replace.store, editor.getMutationView(), replace.read) : [];
-  const itemGroups = schema.toUpperCase() === 'IFC2X3'
-    ? (replacedItems.length ? [[...new Set(replacedItems)]] : [])
-    : groupReplacedItemsByLayer(schema, replacedItems, layers);
+  const itemGroups = groupReplacedItemsByLayer(schema, replacedItems, layers);
   const items = (itemGroups.length ? itemGroups : [[]]).map(group => {
     const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
     for (const id of group) copied(id, item.expressId);
@@ -126,13 +124,15 @@ function readPresentationLayers(
   return layers;
 }
 
-// Non-IFC2X3 schemas permit at most one layer per item; each layer group keeps its own IfcStyledItem.
+// IFC2X3 lets an item sit in several layers, so one IfcStyledItem covers all of them.
+// Later schemas permit at most one layer per item; each layer group keeps its own IfcStyledItem.
 function groupReplacedItemsByLayer(
   schema: string,
   replacedItems: readonly number[],
   layers: readonly PresentationLayer[],
 ): number[][] {
   if (!replacedItems.length) return [];
+  if (schema.toUpperCase() === 'IFC2X3') return [[...new Set(replacedItems)]];
   const itemLayers = new Map<number, number[]>();
   for (const layer of layers) {
     for (const id of layer.assigned) {

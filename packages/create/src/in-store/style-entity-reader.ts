@@ -32,13 +32,8 @@ export function refList(value: unknown): number[] {
   return out;
 }
 
-const OVERLAY_OVERRIDE_SCAN_ERROR = 'Cannot apply an overlay override to an invalid STEP argument list.';
-
 function isOverlayScanError(error: unknown): boolean {
-  return error instanceof Error
-    && ('code' in error
-      ? error.code === 'STEP_OVERLAY_INVALID_ARGS'
-      : error.message === OVERLAY_OVERRIDE_SCAN_ERROR);
+  return error instanceof Error && (error as { code?: unknown }).code === 'STEP_OVERLAY_INVALID_ARGS';
 }
 
 /** Read one live entity as the next export will write it (#5249). */

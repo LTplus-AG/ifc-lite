@@ -120,17 +120,23 @@ function fallbackCreatedReferences(
   const schema = (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
   const effectiveType = view.getEntityTypeMutation?.(expressId)?.newType ?? row.type;
   const realSlots = getRealTypedSlots(effectiveType, schema);
+  // An override that cannot serialize is checked on its authored value; if that misses, membership stays undecided.
+  const mentionsId = (serialize: () => string | null, value: Parameters<typeof authoredEntityRefs>[0]): boolean => {
+    try {
+      const token = serialize();
+      if (token === null) return false;
+      const bytes = encoder.encode(token);
+      return collectRefsInByteRange(bytes, 0, bytes.length).includes(id);
+    } catch {
+      // swallow-ok: an unwritable override leaves reference membership undecided
+      if (authoredEntityRefs(value).includes(id)) return true;
+      undecided = true;
+      return false;
+    }
+  };
   if (positional) {
     for (const [index, value] of positional) {
-      if (index < 0) continue;
-      try {
-        const bytes = encoder.encode(serializePositionalOverride(effectiveType, index, value, '$', realSlots, schema));
-        if (collectRefsInByteRange(bytes, 0, bytes.length).includes(id)) return true;
-      } catch {
-        // swallow-ok: an unwritable positional override leaves reference membership undecided
-        if (authoredEntityRefs(value).includes(id)) return true;
-        undecided = true;
-      }
+      if (index >= 0 && mentionsId(() => serializePositionalOverride(effectiveType, index, value, '$', realSlots, schema), value)) return true;
     }
   }
   if (named && named.length > 0) {
@@ -138,16 +144,7 @@ function fallbackCreatedReferences(
     for (const { name, value } of named) {
       const index = attrNames.indexOf(name);
       if (index < 0 || positional?.has(index)) continue;
-      try {
-        const token = serializeNamedAttribute(effectiveType, index, value, '$', realSlots);
-        if (token === null) continue;
-        const bytes = encoder.encode(token);
-        if (collectRefsInByteRange(bytes, 0, bytes.length).includes(id)) return true;
-      } catch {
-        // swallow-ok: an unwritable named override leaves reference membership undecided
-        if (authoredEntityRefs(value).includes(id)) return true;
-        undecided = true;
-      }
+      if (mentionsId(() => serializeNamedAttribute(effectiveType, index, value, '$', realSlots), value)) return true;
     }
   }
   return undecided && fromOverrideIndex;

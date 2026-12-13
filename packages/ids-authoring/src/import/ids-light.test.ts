@@ -128,7 +128,7 @@ describe('importIdsLight', () => {
       return [(f.baseName as { value: string }).value, f];
     }));
     // A name the guess does not know, or whose last word is not measured, demands no data type rather than IFCREAL.
-    expect(Object.fromEntries(Object.entries(q).map(([name, f]) => [name, f.dataType?.value]))).toEqual({
+    expect(Object.fromEntries(Object.entries(q).map(([name, f]) => [name, (f.dataType as { value: string } | undefined)?.value]))).toEqual({
       Height: 'IFCLENGTHMEASURE', Depth: 'IFCLENGTHMEASURE', Perimeter: 'IFCLENGTHMEASURE', Diameter: 'IFCLENGTHMEASURE', Radius: 'IFCLENGTHMEASURE',
       NetWeight: undefined, Count: 'IFCCOUNTMEASURE', OuterDiameterArea: 'IFCAREAMEASURE', Discount: undefined, VolumeFraction: undefined,
       Height_mm: undefined, AreaNetArea: 'IFCAREAMEASURE', GrossWeight: undefined, Slope: undefined,

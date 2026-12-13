@@ -123,7 +123,7 @@ export function createStyleEntityReader(
       let record: { text: string; notWritten: string[] } | null = null;
       if (ref) {
         const sourceRecord = readSourceRecord(id, ref, !hasMutablePositionalValue(positional));
-        if (sourceRecord.unreadable) return extractor ? extractor.extractEntity(ref) : null;
+        if (sourceRecord.unreadable ?? false) return extractor ? extractor.extractEntity(ref) : null;
         record = sourceRecord;
       } else {
         try {

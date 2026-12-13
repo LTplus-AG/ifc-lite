@@ -19,7 +19,7 @@ import { describe, it, expect } from 'vitest';
 import { ENTITIES_IFC4 } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
-import { effectiveSourceRecord } from './effective-source-record.js';
+import { effectiveSourceRecord, type EffectiveSourceRecord } from './effective-source-record.js';
 import { retypeStepLine } from './retype.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 
@@ -204,5 +204,10 @@ describe('effectiveSourceRecord reports structured unreadable flag (#13360 code 
     expect(out.unreadable).toBe(false);
     expect(out.text).toBe(line);
     expect(out.notWritten).toHaveLength(1);
+  });
+
+  it('allows callers to omit optional unreadable on EffectiveSourceRecord and treat undefined as false', () => {
+    const legacyRecord: EffectiveSourceRecord = { text: CONTROL, notWritten: [] };
+    expect(legacyRecord.unreadable ?? false).toBe(false);
   });
 });

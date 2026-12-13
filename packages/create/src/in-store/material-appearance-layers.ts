@@ -52,7 +52,7 @@ export function assertWritableSourceRecord(
     checkView = new MutablePropertyView(null, '');
     checkView.setPositionalAttribute(expressId, 2, null, true);
   }
-  if (effectiveSourceRecord(checkView, expressId, sourceText, sourceRef.type, schema).unreadable) {
+  if (effectiveSourceRecord(checkView, expressId, sourceText, sourceRef.type, schema).unreadable ?? false) {
     throw new Error(
       `setMaterialColorInStore: cannot update source record #${expressId} (${sourceRef.type}) because its STEP argument list does not scan`,
     );

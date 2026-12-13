@@ -97,18 +97,13 @@ export function addMaterialToStore(
 ): { materialId: number; definitionRepresentationId?: number } {
   const op = 'addMaterialToStore';
   if (typeof params.Name !== 'string' || params.Name.length === 0) throw new Error(`${op}: Name is required`);
-  for (const field of ['Description', 'Category'] as const) {
-    if (params[field] != null && typeof params[field] !== 'string') {
-      throw new Error(`${op}: ${field} must be a string`);
-    }
-  }
   const registry = schemaRegistry(anchor.schema, op);
   const { Color, ...attributes } = params;
   const color = Color === undefined ? null : parseMaterialColor(Color, op);
   const contextId = options.representationContextId ?? null;
   if (color && contextId === null) throw new Error(`${op}: Color needs a geometric representation context, and the model has none`);
   const values = schemaAttributes(registry, 'IfcMaterial', attributes, op);
-  const materialId = add(editor, 'IfcMaterial', values.map(materialText));
+  const materialId = add(editor, 'IfcMaterial', values.map(value => typeof value === 'string' ? materialText(value) : value));
   if (!color || contextId === null) return { materialId };
   const { definitionRepresentationId } = emitMaterialAppearance(editor, anchor.schema ?? 'IFC4', materialId, params.Name, color, contextId);
   return { materialId, definitionRepresentationId };

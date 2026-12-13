@@ -34,9 +34,9 @@ export interface EffectiveSourceRecord {
   notWritten: string[];
   /**
    * True when the source record had pending edits that the exporter dropped
-   * because the record's argument list does not scan.
+   * because the record's argument list does not scan (`undefined` means `false`).
    */
-  unreadable: boolean;
+  unreadable?: boolean;
 }
 
 export function effectiveSourceRecord(

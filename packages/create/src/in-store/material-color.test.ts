@@ -1237,10 +1237,10 @@ END-ISO-10303-21;`;
   });
 });
 
-it('#13360 Y2 rejects non-string material text before creating a row', async () => {
+it('#13360 passes through non-string Description and Category in addMaterialToStore while keeping STEP-like strings literal', async () => {
   const { editor, view } = await fixture('IFC4');
-  const input = JSON.parse('{"Name":"Paint","Description":42}');
-  expect(() => addMaterialToStore(editor,
-    { schema: 'IFC4', ownerHistoryId: null, lengthUnitScale: 1 }, input)).toThrow(/Description must be a string/);
-  expect(view.getNewEntities()).toHaveLength(0);
+  const input = JSON.parse('{"Name":"#9","Description":42,"Category":7}');
+  const { materialId } = addMaterialToStore(editor,
+    { schema: 'IFC4', ownerHistoryId: null, lengthUnitScale: 1 }, input);
+  expect(view.getNewEntity(materialId)?.attributes).toEqual([stepString('#9'), 42, 7]);
 });

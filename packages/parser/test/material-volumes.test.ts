@@ -9,9 +9,10 @@ import { QuantityTableBuilder, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
     collectMaterialLeaves, EntityExtractor, extractMaterialVolumes, extractQuantitiesOnDemand,
-    extractTypeEntityOwnQuantities, IfcParser, type IfcDataStore,
+    extractTypeEntityOwnQuantities, extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore,
     OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
+import { readTypeQuantitiesForElement } from '../src/type-own-quantity-source.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
 
 function parse(body: string, units = '#3,#4', schema = 'IFC4') {
@@ -941,6 +942,40 @@ ${quantities('#70')}`);
         droppedTypeTarget.setPositionalAttribute(70, 5, [32]);
         expect(extractMaterialVolumes(setOnType, 10, droppedTypeTarget)).toMatchObject({
             elementVolume: 8, volumeSource: 'GrossVolume', complete: true,
+        });
+    });
+
+    // #13363 code review round 5 finding 1: flat view read keeps valid sets when a DefinesByProperties target is dangling.
+    it('#13363 keeps valid flat type quantities alongside unavailable status on dangling DefinesByProperties target', async () => {
+        const store = await parse(`${model.replace('(#32)', '$').replace('(#33,#60,#61)', '(#33)')}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#31),(#999,#32));`, '#3,#4', 'IFC4X3');
+        const expected = extractTypeQuantitiesOnDemand(store, 10);
+        expect(expected?.quantities.map(q => q.name)).toEqual(['Qto_WallBaseQuantities']);
+        expect(expected?.quantities[0].quantities[0]).toMatchObject({ name: 'NetVolume', value: 8 });
+        expect(readTypeQuantitiesForElement(store, 10)).toEqual({ quantities: expected, refused: true });
+
+        const view = new MutablePropertyView(null, 'm');
+        expect(readCurrentTypeQuantities(store, 10, view)).toEqual({
+            status: 'unavailable',
+            reason: 'Native type quantity definition is unreadable',
+            value: expected,
+        });
+        expect(extractTypeQuantitiesOnDemand(store, 10, view)).toEqual(expected);
+        expect(readTypeQuantitiesForElement(store, 10, view)).toEqual({ quantities: expected, refused: true });
+
+        const tombstoned = new MutablePropertyView(null, 'm');
+        tombstoned.deleteEntity(999);
+        expect(readCurrentTypeQuantities(store, 10, tombstoned)).toEqual({
+            status: 'available',
+            reason: null,
+            value: expected,
+        });
+
+        view.setPositionalAttribute(70, 5, [32]);
+        expect(readCurrentTypeQuantities(store, 10, view)).toEqual({
+            status: 'available',
+            reason: null,
+            value: expected,
         });
     });
 

@@ -127,7 +127,7 @@ function nextLayer(xml, from) {
 
 /** The last `<Layer>` start tag before `i`, or -1. */
 function prevLayer(xml, i) {
-  for (let j = xml.lastIndexOf('<Layer', i - 1); j >= 0; j = xml.lastIndexOf('<Layer', j - 1)) {
+  for (let j = xml.lastIndexOf('<Layer', i - 1); j >= 0; j = j > 0 ? xml.lastIndexOf('<Layer', j - 1) : -1) {
     if (/[\s>]/.test(xml[j + 6])) return j;
   }
   return -1;

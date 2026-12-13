@@ -178,9 +178,9 @@ per-zone defaults. Features without area geometry cannot be tested against the
 point; they are counted per list in `untestedFeatures`. A point on a shared
 boundary (within 1 µm) belongs to both zones. A WFS answer with fewer features
 than its `numberMatched` throws, and so does a full page of 100 without
-`numberMatched`, which is how GIS-ZH answers a capped query. Outside the canton both lists are
-empty and both counts 0. This is cadastre content, not a legally binding
-extract.
+`numberMatched`, which is how GIS-ZH answers a capped query. Outside the
+canton both lists are empty and both counts 0. This is cadastre content, not a
+legally binding extract.
 
 ## Licence and attribution
 

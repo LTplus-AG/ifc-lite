@@ -127,7 +127,8 @@
   "#1=IFCWALL('it's');#2=!USER(1);",
   "#1=IFCWALL('it's');#2=ÄWALL/* c */(1);",
   "#1=IFCWALL('it's /* fake', /* real ');#2=IFCWALL(*/ 1);",
-  "#1=IFCWALL('it's,');#2=IFCWALL(',1);"
+  "#1=IFCWALL('it's,');#2=IFCWALL(',1);",
+  "#1=IFCWALL(foo'bar','a;#2=IFCWALL(1)','it's');"
  ],
  "unframed": [
   "#2=(IFCA('x')IFCB(1));",

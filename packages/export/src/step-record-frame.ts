@@ -85,10 +85,12 @@ function isTypeTokenCode(code: number): boolean {
 }
 
 /**
- * Whether `text[start..close]` contains `;` + trivia + `#digits` + trivia + `=`
- * + trivia + record head (`TYPE (` or complex `(`). Clean literals and comments
- * are skipped only before the first unclean literal or unclosed comment; from
- * that point onward every boundary is treated as real.
+ * Whether `text[start..close]` contains `;` + trivia + `#digits` + trivia + `=` +
+ * trivia + record head (`TYPE (` or complex `(`). Clean literals and comments
+ * are skipped only until the first unclosed comment, unclean literal, or
+ * apostrophe not following `,` or `(` (modulo trivia, or a wrapped literal
+ * continuation); from that point onward the scan switches to raw and treats
+ * every boundary as real.
  */
 function hasEmbeddedRecordBoundary(text: string, start: number, close: number): boolean {
   let cacheFrom = close;

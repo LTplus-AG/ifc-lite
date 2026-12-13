@@ -172,6 +172,12 @@ impl<'a> BoundedTrivia<'a> {
     }
 }
 
+/// Whether `b[start..close]` contains `;` + trivia + `#digits` + trivia + `=` +
+/// trivia + record head (`TYPE (` or complex `(`). Clean literals and comments
+/// are skipped only until the first unclosed comment, unclean literal, or
+/// apostrophe not following `,` or `(` (modulo trivia, or a wrapped literal
+/// continuation); from that point onward the scan switches to raw and treats
+/// every boundary as real.
 fn has_embedded_record_boundary(b: &[u8], start: usize, close: usize) -> bool {
     let mut trivia = BoundedTrivia::new(&b[..close]);
     let mut i = start;

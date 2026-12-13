@@ -112,11 +112,12 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   // `1` and `"1"` are one literal.
   const seen = new Set<string>();
   for (const v of r.allowed_values?.map(wordOf) ?? []) {
-    if (seen.has(String(v))) continue;
-    seen.add(String(v));
-    (read === undefined || isValidLexicalForXsType(String(v), read) ? typed : bad).push(v);
+    const text = String(v);
+    if (seen.has(text)) continue;
+    seen.add(text);
+    (read === undefined || isValidLexicalForXsType(text, read) ? typed : bad).push(v);
   }
-  // A facet written with no base (a boolean attribute or prohibited property) could still hold the bad
+  // A facet written with no base (a boolean attribute or boolean prohibited property) could still hold the bad
   // literal, so dropping it would narrow the check; dropping one from a prohibited facet narrows what
   // it prohibits; and dropping every literal of a written datatype changes what the requirement asks.
   // The bad value is returned, so the import leaves the requirement out.

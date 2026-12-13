@@ -13,7 +13,7 @@
  */
 
 import type { IDSBoundsConstraint, IDSConstraint, IDSEnumerationConstraint } from '@ifc-lite/ids';
-import { isValidXsdDateTimeLiteral, translateXsdRegex } from '@ifc-lite/ids';
+import { isValidLexicalForXsType, isValidXsdDateTimeLiteral, translateXsdRegex } from '@ifc-lite/ids';
 import { assertGuardedRegexPattern, UnsafeRegexPatternError } from '@ifc-lite/regex-guard';
 import type { GateCode } from './types.js';
 
@@ -28,8 +28,10 @@ const XSD_DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
 export const XSD_DOUBLE = /^([+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?|[+-]INF|NaN)$/;
 const XSD_INTEGER = /^[+-]?\d+$/;
 
+/** The gate's own regex, stricter than the audit's (which takes an empty mantissa), and the audit's check on top. */
 function numericLiteralOk(base: string, value: string): boolean {
   const v = value.trim();
+  if (!isValidLexicalForXsType(v, base)) return false;
   if (base === 'xs:integer') return XSD_INTEGER.test(v);
   if (base === 'xs:decimal') return XSD_DECIMAL.test(v);
   return XSD_DOUBLE.test(v);

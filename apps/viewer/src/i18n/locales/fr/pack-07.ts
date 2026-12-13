@@ -66,6 +66,9 @@ export const pack07Fr = {
   'assistant.evidence': 'Examiner les preuves envoyées au modèle',
   'assistant.you': 'Vous',
   'assistant.missingKey': 'Ajoutez une clé API pour le modèle sélectionné, puis renvoyez.',
+  'assistant.modelHint': 'Les modèles marqués d’une clé nécessitent votre clé API.',
+  'assistant.addProviderKey': 'Ajouter une clé API {provider}',
+  'assistant.providerKeySaved': 'Clé API {provider} enregistrée',
   'assistant.missingModel': 'Aucun modèle d’IA n’est configuré. Ajoutez une clé API et sélectionnez un modèle, ou configurez des modèles pour le proxy serveur.',
   'assistant.contextLimit': 'Limite de la conversation atteinte. Actualisez les preuves pour démarrer une nouvelle conversation.',
   'assistant.prompt': 'Poser une question sur ces résultats',
@@ -161,6 +164,7 @@ export const pack07Fr = {
   'chat.codeBlock.fixThis': 'Corriger',
   'chat.codeBlock.rerun': 'Réexécuter',
   // ── ModelSelector.tsx ──
+  'chat.modelSelector.choose': 'Choisir un modèle d’IA',
   'chat.modelSelector.free': 'Gratuit',
   'chat.modelSelector.anthropic': 'Anthropic',
   'chat.modelSelector.openai': 'OpenAI',

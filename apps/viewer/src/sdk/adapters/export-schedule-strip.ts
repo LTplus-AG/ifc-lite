@@ -43,19 +43,16 @@ export { scheduleSourceIds };
  * serializer re-emits the task side of IfcRelAssignsToProduct (task
  * outputs, #6749), so leaving it would point at a deleted IfcTask.
  *
- * When a resynced span contains block-comment markers anywhere in its raw
- * text (including any trailing records a split would emit), or cannot be cleanly
- * split, it is kept untouched only when nothing schedule-related is at stake:
- * no always-schedule head (anywhere in the span), and when `scheduleIds` is
- * non-empty, no block-comment markers and no raw `#id` reference to a
- * collected schedule id (quotes are ignored so stray-apostrophe pairing
- * cannot hide a real reference). Otherwise `stripScheduleEntities`
- * refuses with an Error instead of guessing (keeping a schedule-at-stake
- * ambiguity leaves stale relations or duplicate GlobalIds, while dropping it
- * could delete swallowed non-schedule records). Unsplit non-schedule relations
- * with no schedule references and no swallowed always-schedule heads stay
- * untouched when free of block-comment markers (or when `scheduleIds` is
- * empty).
+ * Comment-free framed or cleanly split always-schedule records strip normally.
+ * Every other resynced record or unsplit span (framed or unsplit, or containing
+ * block-comment markers anywhere in its raw text including trailing records a
+ * split would emit) is kept untouched only when nothing schedule-related is at
+ * stake: no always-schedule head anywhere in its raw text, and when
+ * `scheduleIds` is non-empty, no block-comment markers and no raw `#id` match
+ * against `scheduleIds` (even inside a clean leading string). Otherwise
+ * `stripScheduleEntities` refuses with an Error instead of guessing: dropping
+ * risks losing data if the `#id` was string text or deleting swallowed records,
+ * while keeping risks dangling references or duplicate GlobalIds.
  */
 const ALWAYS_SCHEDULE_TYPES: ReadonlySet<string> = new Set([
   'IFCTASK',
@@ -103,7 +100,11 @@ function throwResyncRefusal(stmt: StepEntityStatement, raw: string): never {
 
 const hasCommentMarker = (raw: string): boolean => raw.includes('/*') || raw.includes('*/');
 
-/** Raw `#N` token scan for unsplit spans, ignoring quote/comment state so inverted parity cannot hide a reference. */
+/**
+ * Raw `#N` token scan used for resynced records (framed or unsplit) and as the
+ * fallback when `referencesAnyId` meets an unclosed comment or unclean literal,
+ * ignoring quote and comment state.
+ */
 function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
   for (const m of raw.matchAll(/#(\d+)/g)) {
     if (ids.has(normalizeExpressIdKey(m[1]))) return true;
@@ -112,10 +113,11 @@ function rawReferencesAnyId(raw: string, ids: ReadonlySet<string>): boolean {
 }
 
 /**
- * Strip all schedule entities and schedule-only relations from STEP text,
- * refusing any resynced span with an always-schedule head anywhere in its raw
- * text or (when `scheduleIds` is non-empty) any unsplit or comment-marked
- * resynced span that cannot be proven free of schedule references.
+ * Strip all schedule entities and schedule-only relations from STEP text:
+ * comment-free framed or cleanly split always-schedule records strip normally,
+ * while any other resynced record or unsplit span refuses when its raw text has
+ * an always-schedule head or (when `scheduleIds` is non-empty) contains
+ * block-comment markers or any raw `#N` match in `scheduleIds`.
  */
 export function stripScheduleEntities(stepContent: string): string {
   // Keep complete entity statements for the second pass. A complex or
@@ -346,11 +348,12 @@ function splitReferenceAggregate(value: string): Array<{ id: string; text: strin
 }
 
 /**
- * True when any `#N` token in `rest` has N in `ids`. Clean string literals and
- * closed block comments are skipped until the first unclosed comment,
- * unclosed/unclean apostrophe, or stray apostrophe outside a literal position;
- * from that point onward the scan switches to raw mode so inverted quote parity
- * cannot hide a real reference.
+ * Quote- and comment-aware `#N` scan for non-resynced records (whose literals
+ * and block comments are already balanced): skips cleanly closed string
+ * literals and closed block comments and falls back to `rawReferencesAnyId`
+ * from the first unclosed comment or unclosed/unclean literal onward. Does
+ * not guard against stray apostrophes that pair cleanly with a later quote;
+ * resynced records must use `rawReferencesAnyId` directly.
  */
 function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
   const refRegex = /'|\/\*|#(\d+)/g;

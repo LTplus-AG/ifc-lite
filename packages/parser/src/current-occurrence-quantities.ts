@@ -69,12 +69,21 @@ export function readCurrentEntityQuantities(
     }
     for (const group of groups) onComplex?.(...group);
     if (!view?.getQuantitiesForEntity) return { sets, refused, ids };
-    const base = () => sets.filter(set => !deleted?.has(set.name)).map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
-    const current = view.getQuantitiesForEntity(entityId, base).map(set => {
-        // A missing GlobalId can leave several native sets with one identity.
-        const native = sets.filter(candidate => candidate.name === set.name && (unitSources.has(set.name) || candidate.globalId === set.globalId));
+    const live = sets.filter(set => !deleted?.has(set.name));
+    const base = () => live.map(set => ({
+        ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })),
+    }));
+    // Keep empty instances so deleting the last member cannot shift a later
+    // same-identity set onto the wrong native units.
+    const remaining = [...live];
+    const current = view.getQuantitiesForEntity(entityId, base, true).map(set => {
+        const index = remaining.findIndex(s => s.name === set.name && s.globalId === set.globalId);
+        const native = index < 0 ? undefined : remaining.splice(index, 1)[0];
+        const originals = unitSources.has(set.name)
+            ? sets.filter(s => s.name === set.name).flatMap(s => s.quantities)
+            : native?.quantities;
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
-            const original = native.flatMap(s => s.quantities).find(candidate => candidate.name === q.name);
+            const original = originals?.find(candidate => candidate.name === q.name);
             if (original) {
                 if (original.type === q.type && original.explicitUnit === q.unit) return [{ ...original, value: q.value }];
             } else if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];

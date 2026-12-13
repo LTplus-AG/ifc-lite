@@ -36,7 +36,7 @@ export interface QuantityJournalView extends MetadataReadView {
     getMutations?(): readonly { type: string; entityId: number; psetName?: string; propName?: string }[];
     getQuantityMutation?(entityId: number, qsetName: string, quantityName: string): unknown;
     isQuantitySetDeleted?(entityId: number, qsetName: string): boolean;
-    getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[]): QuantitySet[];
+    getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[], includeEmptyInstances?: boolean): QuantitySet[];
 }
 
 interface CurrentInventory {

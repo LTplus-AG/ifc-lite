@@ -97,6 +97,11 @@ interface Indexed {
 const queryKey = (n: NameNumber): string => (n.mm === undefined ? n.value : `mm:${n.mm}`);
 const entryKeys = (n: NameNumber): string[] => (n.mm === undefined ? [n.value] : [n.value, queryKey(n)]);
 
+/** Whether no word of the entry, alone or in a compound, is excluded. */
+function admitted(e: Indexed, excluded: readonly string[]): boolean {
+  return excluded.length === 0 || !e.nameTokens.some((t) => excluded.some((x) => t === x || within(t, x)));
+}
+
 const index = new WeakMap<LcaDataset, Indexed[]>();
 
 function indexed(dataset: LcaDataset): Indexed[] {
@@ -127,13 +132,11 @@ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): 
   if (direct.length === 0 && expanded.length === 0) return [];
 
   const prefixes = groupHintsFor(query.ifcType).map((h) => `${h}.`);
-  // An entry naming an excluded word, alone or in a compound, is out.
-  const allowed = (e: Indexed) => excluded.length === 0 || !e.nameTokens.some((t) => excluded.some((x) => t === x || within(t, x)));
   const queryKeys = [...new Set(numbers(cleaned).map(queryKey))];
   const queryLengths = queryKeys.filter((k) => k.startsWith('mm:'));
   const queryValues = queryKeys.filter((k) => !k.startsWith('mm:'));
 
-  const scored = indexed(dataset).filter(allowed).map((e) => {
+  const scored = indexed(dataset).filter((e) => admitted(e, excluded)).map((e) => {
     const name = Math.max(coverage(direct, e.nameTokens), WEIGHTS.synonym * coverage(expanded, e.nameTokens));
     const hinted = prefixes.length === 0 || prefixes.some((p) => e.material.code.startsWith(p));
     const sharedLengths = queryLengths.filter((k) => e.numberKeys.has(k)).length;
@@ -238,10 +241,17 @@ export async function matchMaterials(
   // A cancelled batch never returns assignments, also when a matcher ignored
   // the signal or the abort landed after the last match resolved.
   signal.throwIfAborted();
+  // Exclusions and unclear negations hold for every matcher, not only the lexical one.
+  const byCode = new Map(indexed(dataset).map((e) => [e.material.code, e]));
   const assignments = new Map<string, Assignment>();
   for (const m of matches) {
+    const { excluded, unclear } = negated(cleanMaterialName(m.materialName));
+    m.candidates = m.candidates.filter((c) => {
+      const e = byCode.get(c.code);
+      return !e || admitted(e, excluded);
+    });
     const best = m.candidates[0];
-    if (best && best.score >= minScore && negated(m.materialName).swallowed.length === 0) assignments.set(m.materialName, { code: best.code });
+    if (best && best.score >= minScore && !unclear) assignments.set(m.materialName, { code: best.code });
   }
   return { matches, assignments };
 }

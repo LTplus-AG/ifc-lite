@@ -187,7 +187,8 @@ describe('matchMaterials', () => {
     expect(await assigned('Daemmung ohne Kaschierung, EPS')).toBe('10.005');
     expect(await assigned('Beton sans l’armature')).toBe('01.002');
     expect(await assigned('Beton ohne-Bewehrung')).toBe('01.002');
-    expect(await assigned('Beton ohne Daemmung und Bewehrung')).toBe('01.002');
+    // A plain `und` may join an affirmed word: both are excluded, but the name is only listed.
+    expect(await matched('Beton ohne Daemmung und Bewehrung')).toEqual({ code: undefined, listed: expect.arrayContaining(['01.002']) });
     expect(await assigned('Beton ohne 2,5% Bewehrung')).toBe('01.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
@@ -209,11 +210,23 @@ describe('matchMaterials', () => {
     // Only the head of such a negation is excluded, so the swallowed word is still the pick to offer.
     expect((await matched('Mauerwerk ohne Putz: Kalksandstein')).listed[0]).toBe('02.002');
     expect((await matched('Isolation sans polystyrène expansé (EPS)')).listed).not.toContain(EPS);
+    // Only a repeated negation is sure; a plain conjunction may join an affirmed word (/code-review on #13361).
+    expect((await matched('Polystyrol ohne HBCD und EPS 100')).code).toBeUndefined();
+    expect((await matched('Beton ohne Bewehrung und ohne Daemmung')).code).toBe('01.002');
+    // `Ni` is nickel; only `, ni` continues a French negation.
+    expect((await matched('Stahl Ni Stahlprofil')).code).toBe('06.004');
+    // A multi-word synonym key in a negation rules out what it maps to.
+    expect((await matched('Polystyrol ohne rigid insulation')).listed).not.toContain('10.004');
     // The rule holds for any matcher and any threshold.
     const always: Matcher = { match: () => Promise.resolve([{ code: '02.002', score: 1 }]) };
     const name = 'Mauerwerk ohne Putz: Kalksandstein';
     const r = await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], ds, { matcher: always, minScore: 0 });
     expect(r.assignments.has(name)).toBe(false);
+    // So does exclusion: a model naming the excluded XPS is neither listed nor assigned.
+    const xps: Matcher = { match: () => Promise.resolve([{ code: '10.004', score: 1 }]) };
+    const ruled = await matchMaterials([{ elementId: 1, materialName: 'Polystyrol (ohne XPS)', quantities: { kg: 1 } }], ds, { matcher: xps });
+    expect(ruled.matches[0].candidates).toEqual([]);
+    expect(ruled.assignments.size).toBe(0);
     // `Werk` (as in `ab Werk`) names no material, so `Mauerwerk` does not reach precast concrete.
     expect((await matched('Mauerwerk')).listed).not.toContain('01.041');
   });

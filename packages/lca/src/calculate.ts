@@ -128,8 +128,8 @@ export function toDeclaredUnit(
   if (mass === null) return 'unit-mismatch';
   const source = forward ?? backward ?? 0;
   const value = forward !== undefined ? source * mass : source / mass;
-  // A finite quantity that converts to a non-finite one overflowed; a bad input is the caller's to report.
-  return Number.isFinite(value) || !Number.isFinite(source) ? value : 'overflow';
+  // A valid quantity that converts to a non-finite one overflowed; an invalid one is the caller's to report.
+  return Number.isFinite(value) || !nonNegative(source) ? value : 'overflow';
 }
 
 export const nonNegative = (n: number): boolean => Number.isFinite(n) && n >= 0;

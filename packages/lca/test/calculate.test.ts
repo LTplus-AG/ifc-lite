@@ -45,6 +45,8 @@ describe('toDeclaredUnit', () => {
     const dense = { ...brick, unit: 'm3' as const, massPer: { ...brick.massPer, min: 1e308, max: 1.5e308 } };
     expect(toDeclaredUnit({ kg: 1e308 }, dense, { massRange: 'mean' })).toBeCloseTo(0.8);
     expect(toDeclaredUnit({ m3: 1e308 }, concrete)).toBe('overflow');
+    // A negative quantity is invalid, however large: not an overflow.
+    expect(calculate([{ elementId: 1, materialName: 'Beton', quantities: { m3: -1e308 } }], ds, new Map([['Beton', { code: concrete.code }]])).rows[0].issue).toBe('invalid-quantity');
     const r = calculate([{ elementId: 1, materialName: 'Beton', quantities: { m3: 1e308 } }], ds, new Map([['Beton', { code: concrete.code }]]));
     expect(r.rows[0].issue).toBe('overflow');
   });

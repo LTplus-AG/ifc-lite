@@ -73,6 +73,12 @@ describe('lcadataSource', () => {
     expect(seen[0].url.endsWith('x/api/v1/datasets/kbob/latest')).toBe(true);
   });
 
+  it('keeps a same-origin proxy base relative to the root (/code-review on #13361)', async () => {
+    const { fetch, seen } = fakeFetch(200, syntheticJson());
+    await lcadataSource({ fetch, baseUrl: '/lca-proxy/' }).load();
+    expect(seen[0].url).toBe('/lca-proxy/api/v1/datasets/kbob/latest');
+  });
+
   it('sends no Authorization header without a key', async () => {
     const { fetch, seen } = fakeFetch(200, syntheticJson());
     await lcadataSource({ fetch }).load();

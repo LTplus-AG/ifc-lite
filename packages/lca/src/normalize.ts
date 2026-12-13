@@ -33,11 +33,15 @@ const GENERIC = new Set([
  * (`Putz - Kalksandstein`). Next to a number either could be a decimal or
  * a range (`2,5`, `10 - 20`), so there, like every other mark, it continues.
  */
-const DELIMITER = String.raw`[;()]|(?<=[a-z])(?:\s*,\s*|\s+[-–—]\s+)(?=[a-z])`;
-const KEYWORDS = 'ohne|sans|without|senza|ni|kein|keine|keinen';
+const DELIMITER = String.raw`[;()]|(?<=[a-z])(?:\s*,\s*(?!ni(?![a-z]))|\s+[-–—]\s+)(?=[a-z])`;
+const KEYWORDS = 'ohne|sans|without|senza|kein|keine|keinen';
 const NEGATION = new RegExp(String.raw`(?<![a-z0-9])(?:${KEYWORDS})(?![a-z])(?:(?!${DELIMITER}).)*`, 'g');
-/** Where one negated item ends and the next starts: `ohne Glaswolle und ohne EPS`. */
-const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(?:und|oder|and|or|nor|et|ou|noch|${KEYWORDS})(?![a-z])`);
+/**
+ * Splits a negation into items, keeping the separator: a repeated negation
+ * (`und ohne`, `, ni`) starts a sure item, a plain conjunction an unclear one.
+ */
+const ITEM_BREAK = new RegExp(String.raw`(?<![a-z])(${KEYWORDS}|ni|nor|noch|und|oder|and|or|et|ou)(?![a-z])`);
+const SURE_BREAK = new RegExp(String.raw`^(?:${KEYWORDS}|ni|nor|noch)$`);
 
 /**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
@@ -57,24 +61,34 @@ export interface Negated {
   /**
    * Words after the head of a negated item, which the negation may have
    * swallowed: `Kalksandstein` in `ohne Putz: Kalksandstein`. They still
-   * count as candidates, but the name must not be auto-assigned.
+   * count as candidates.
    */
   swallowed: string[];
+  /** The scope is not certain (swallowed words, or a list joined by a plain `und`): never auto-assign. */
+  unclear: boolean;
 }
 
 /** What a name excludes: `Polystyrol (ohne XPS)` rules out every XPS entry. */
 export function negated(name: string): Negated {
   const excluded = new Set<string>();
   const swallowed: string[] = [];
+  let unclear = false;
   for (const [span] of fold(name).matchAll(NEGATION)) {
-    for (const item of span.split(ITEM_BREAK)) {
-      const [head, ...rest] = tokens(item);
+    // ['', keyword, text, separator, text, ...]: each text follows its separator.
+    const parts = span.split(ITEM_BREAK);
+    let sure = false;
+    for (let i = 1; i < parts.length; i += 2) {
+      if (SURE_BREAK.test(parts[i])) sure = true;
+      const [head, ...rest] = tokens(parts[i + 1]);
       if (head === undefined) continue;
       swallowed.push(...rest);
-      for (const t of [head, ...synonymTokensFor(head)]) excluded.add(t);
+      if (rest.length > 0 || !sure) unclear = true;
+      for (const t of [head, ...synonymTokensFor(parts[i + 1])]) excluded.add(t);
+      // The next item needs its own negation to be sure.
+      sure = false;
     }
   }
-  return { excluded: [...excluded], swallowed };
+  return { excluded: [...excluded], swallowed, unclear };
 }
 
 /** Folded word tokens of 3+ characters, numbers, negated and generic words dropped. `EPS200` reads as `EPS 200`. */
@@ -109,13 +123,11 @@ export function numbers(text: string): NameNumber[] {
   });
 }
 
-/** `text` without leading or trailing runs of `ch`. A scan: `/_+$/` is quadratic on a long inner run. */
-export function trimChar(text: string, ch: string): string {
-  let start = 0;
+/** `text` without a trailing run of `ch`. A scan: `/_+$/` is quadratic on a long inner run. */
+export function trimEnd(text: string, ch: string): string {
   let end = text.length;
-  while (start < end && text[start] === ch) start++;
-  while (end > start && text[end - 1] === ch) end--;
-  return text.slice(start, end);
+  while (end > 0 && text[end - 1] === ch) end--;
+  return text.slice(0, end);
 }
 
 /**
@@ -124,7 +136,7 @@ export function trimChar(text: string, ch: string): string {
  * digits, RGB triples like `140-100-70`, and the `Floor:...:id` wrapper.
  */
 export function cleanMaterialName(name: string): string {
-  let q = trimChar(name.trim(), '_').trim();
+  let q = trimEnd(name.trim().replace(/^_+/, ''), '_').trim();
   q = q.replace(/[_ ]wg$/i, '');
   q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');
   // Underscores first: `\b` does not separate `_` from a digit.

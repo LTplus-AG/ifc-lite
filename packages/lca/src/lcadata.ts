@@ -5,7 +5,7 @@
 /** lcadata.ch adapter: KBOB editions served as `lcadata/dataset@1` documents. */
 
 import { DatasetError, parseDataset, type LcaDataSource } from './dataset.js';
-import { trimChar } from './normalize.js';
+import { trimEnd } from './normalize.js';
 
 export interface LcadataOptions {
   /** Edition key such as `2009-1-2022-v8.02`, or `latest`. Pin one for reproducible results. */
@@ -20,7 +20,7 @@ const LCADATA_BASE_URL = 'https://www.lcadata.ch';
 
 export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
   const { version = 'latest', apiKey, baseUrl = LCADATA_BASE_URL } = options;
-  const url = `${trimChar(baseUrl, '/')}/api/v1/datasets/kbob/${encodeURIComponent(version)}`;
+  const url = `${trimEnd(baseUrl, '/')}/api/v1/datasets/kbob/${encodeURIComponent(version)}`;
   return {
     async load(signal) {
       const headers: Record<string, string> = { Accept: 'application/json' };

@@ -701,6 +701,26 @@ ${quantities('#22,#23')}`);
             expect(extractMaterialVolumes(store, 10, view).elementVolume).toBe(0);
         }
     });
+
+    it('#13363 X2 recovers units from one deleted instance only for explicit members', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,#6,8.,$);
+#23=IFCQUANTITYLENGTH('Width',$,#3,10.,$);
+#24=IFCQUANTITYLENGTH('Length',$,#3,20.,$);
+${quantities('#22,#23')}
+#25=IFCELEMENTQUANTITY('other',$,'Qto_WallBaseQuantities',$,$,(#24));
+#26=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),#25);`);
+        for (const unit of [undefined, 'mm']) {
+            const view = viewWithQuantities(store);
+            view.deleteQuantitySet(10, 'Qto_WallBaseQuantities');
+            view.createQuantitySet(10, 'Qto_WallBaseQuantities', [
+                { name: 'NetVolume', value: 12, quantityType: QuantityType.Volume },
+                { name: 'Width', value: 10, quantityType: QuantityType.Length, unit: 'mm' },
+                { name: 'Length', value: 20, quantityType: QuantityType.Length, unit },
+            ]);
+            expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 12, complete: !unit });
+        }
+    });
     it('W3 recovers explicit units when recreation drops the native GlobalId', async () => {
         const store = await parse(occurrenceModel.replace('#4,8.', '#6,8000000000.'));
         const view = viewWithQuantities(store);

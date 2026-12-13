@@ -13,6 +13,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { purgeEntityHistory } from './indexed-mutation-history.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { NewEntityMap } from './new-entity-map.js';
+import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
   generateMutationId,
   type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
@@ -53,30 +54,6 @@ export interface EntityOverlayStateRefs {
   indexAttributeOverride: (entityId: number) => void;
   replaceHistory: (next: Mutation[]) => void;
   resetExpressIdAllocator: () => void;
-}
-
-/** Recursively copy nested arrays on write; leave non-array objects as-is, preserving aliases, cycles and sparse holes. */
-export function snapshotAttributeValue<T>(value: T, seen?: Map<unknown[], unknown[]>): T {
-  if (!Array.isArray(value)) return value;
-  const existing = seen?.get(value);
-  if (existing !== undefined) return existing as T;
-  const copy: unknown[] = new Array(value.length);
-  let visited = seen;
-  if (visited) visited.set(value, copy);
-  for (let i = 0; i < value.length; i++) {
-    if (!Object.hasOwn(value, i)) continue;
-    const item = value[i];
-    if (Array.isArray(item)) {
-      if (!visited) {
-        visited = new Map<unknown[], unknown[]>();
-        visited.set(value, copy);
-      }
-      copy[i] = snapshotAttributeValue(item, visited);
-    } else {
-      copy[i] = item;
-    }
-  }
-  return copy as T;
 }
 
 /** Set a positional STEP argument override on an entity by zero-based index. */

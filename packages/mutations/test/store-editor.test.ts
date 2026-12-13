@@ -8,6 +8,7 @@ import {
   MutablePropertyView,
   StoreEditor,
   OVERLAY_BYTE_OFFSET,
+  type IfcAttributeValue,
   type MutationEntityRef,
   type MutationStoreShape,
 } from '../src/index.js';
@@ -330,7 +331,7 @@ describe('StoreEditor', () => {
     expect(editor.getEntityType(8)).toBe('IfcPropertySingleValue');
   });
 
-  it('snapshots nested arrays on write in addEntity and setPositionalAttribute (#13360 review 4906226989)', () => {
+  it('snapshots nested arrays and plain-object markers on write in addEntity and setPositionalAttribute (#13360 review 4906226989, code review round 15 finding 3)', () => {
     const store = makeStore(5);
     const view = new MutablePropertyView(null, 'm1');
     const editor = new StoreEditor(store, view);
@@ -342,35 +343,85 @@ describe('StoreEditor', () => {
 
     innerStyles.push('#28');
     styles.push(['#29']);
+    marker.literal = '#99';
 
     const readAttrs = view.readNewEntity(created.expressId)?.attributes;
-    expect(readAttrs).toEqual([null, [['#27']], marker]);
-    expect(readAttrs?.[2]).toEqual(marker);
+    expect(readAttrs).toEqual([null, [['#27']], { literal: '#9' }]);
+    expect(readAttrs?.[2]).toEqual({ literal: '#9' });
     const getAttrs = view.getNewEntity(created.expressId)?.attributes;
-    expect(getAttrs).toEqual([null, [['#27']], marker]);
-    expect(getAttrs?.[2]).toBe(marker);
+    expect(getAttrs).toEqual([null, [['#27']], { literal: '#9' }]);
+    expect(getAttrs?.[2]).not.toBe(marker);
     expect(Array.from(view.getNewEntitiesReferencing(28))).toEqual([]);
     expect(Array.from(view.getNewEntitiesReferencing(29))).toEqual([]);
     expect(Array.from(view.getNewEntitiesReferencing(27)).map(e => e.expressId)).toEqual([created.expressId]);
 
     const posInner = ['#27'];
-    const posOuter = [posInner, marker];
+    const posMarker = { literal: '#9' };
+    const typedValues = [0.5];
+    const typedMarker = { typed: { type: 'IfcNormalisedRatioMeasure', value: typedValues } };
+    const posOuter: IfcAttributeValue[] = [posInner, posMarker, typedMarker];
     editor.setPositionalAttribute(1, 1, posOuter);
 
     posInner.push('#28');
     posOuter.push(['#29']);
+    posMarker.literal = '#99';
+    typedValues.push(0.9);
+    typedMarker.typed.type = 'IfcLengthMeasure';
 
     const storedPos = view.getPositionalMutationsForEntity(1)?.get(1) as unknown[];
-    expect(storedPos).toEqual([['#27'], marker]);
-    expect(storedPos[1]).toBe(marker);
+    expect(storedPos).toEqual([['#27'], { literal: '#9' }, { typed: { type: 'IfcNormalisedRatioMeasure', value: [0.5] } }]);
+    expect(storedPos[1]).not.toBe(posMarker);
+    expect(storedPos[2]).not.toBe(typedMarker);
+    expect((storedPos[2] as { typed: { value: number[] } }).typed.value).not.toBe(typedValues);
     expect(view.getAttributeOverrideReferenceCandidates(28)).not.toContain(1);
     expect(view.getAttributeOverrideReferenceCandidates(29)).not.toContain(1);
     expect(view.getAttributeOverrideReferenceCandidates(27)).toContain(1);
 
     const mutationInner = ['#30'];
-    const mutation = view.setPositionalAttribute(2, 1, [mutationInner]);
-    (mutation.newValue as string[][])[0].push('#31');
-    expect(view.getPositionalMutationsForEntity(2)?.get(1)).toEqual([['#30']]);
+    const mutationMarker = { literal: '#32' };
+    const mutation = view.setPositionalAttribute(2, 1, [mutationInner, mutationMarker]);
+    const newValue = mutation.newValue as [string[], { literal: string }];
+    newValue[0].push('#31');
+    newValue[1].literal = '#33';
+    expect(view.getPositionalMutationsForEntity(2)?.get(1)).toEqual([['#30'], { literal: '#32' }]);
     expect(view.getAttributeOverrideReferenceCandidates(31)).not.toContain(2);
+  });
+
+  it('snapshots null-prototype, aliased and cyclic plain objects while leaving non-plain objects untouched (#13360 code review round 15 finding 3)', () => {
+    const view = new MutablePropertyView(null, 'm1');
+
+    const nullProto = Object.assign(Object.create(null) as Record<string, unknown>, { literal: '#9' });
+    const shared = { literal: '#12' };
+    const cyclicObj: Record<string, unknown> = { items: [] as unknown[] };
+    cyclicObj.self = cyclicObj;
+    (cyclicObj.items as unknown[]).push(cyclicObj);
+    const date = new Date(0);
+
+    view.setPositionalAttribute(1, 0, [
+      nullProto as unknown as IfcAttributeValue,
+      [shared, shared],
+      cyclicObj as unknown as IfcAttributeValue,
+      date as unknown as IfcAttributeValue,
+    ]);
+    nullProto.literal = '#99';
+    shared.literal = '#88';
+
+    const stored = view.getPositionalMutationsForEntity(1)?.get(0) as unknown[];
+    const storedNullProto = stored[0] as Record<string, unknown>;
+    expect(Object.getPrototypeOf(storedNullProto)).toBeNull();
+    expect(storedNullProto).not.toBe(nullProto);
+    expect(storedNullProto.literal).toBe('#9');
+
+    const storedPair = stored[1] as Array<{ literal: string }>;
+    expect(storedPair[0]).toEqual({ literal: '#12' });
+    expect(storedPair[0]).not.toBe(shared);
+    expect(storedPair[0]).toBe(storedPair[1]);
+
+    const storedCyclic = stored[2] as Record<string, unknown>;
+    expect(storedCyclic).not.toBe(cyclicObj);
+    expect(storedCyclic.self).toBe(storedCyclic);
+    expect((storedCyclic.items as unknown[])[0]).toBe(storedCyclic);
+
+    expect(stored[3]).toBe(date);
   });
 });

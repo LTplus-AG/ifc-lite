@@ -30,9 +30,10 @@ import {
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
   hasEntityOverlayChanges, readAttributeMutationsByEntity, readAttributeMutationsForEntity,
-  snapshotAttributeValue, unstashEntityOverlay, writeEntityTypeOverlay, writePositionalAttributeOverlay,
+  unstashEntityOverlay, writeEntityTypeOverlay, writePositionalAttributeOverlay,
   type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
+import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 
 export type { AttributeExtractor } from './effective-changes.js';
 

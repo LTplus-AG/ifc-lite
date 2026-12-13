@@ -4,7 +4,7 @@
 
 import { getInheritanceChain } from './ifc-schema.js';
 import { getReference } from './attribute-helpers.js';
-import { isMaterialMemberOf } from './material-definitions.js';
+import { decodeConstituentFraction, isMaterialMemberOf } from './material-definitions.js';
 import type { MaterialRecordReader } from './material-overlay.js';
 
 interface MemberIdentity {
@@ -80,12 +80,6 @@ function usageTarget(typeUpper: string) {
 
 function nonnegative(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
-function constituentFraction(value: unknown): number | undefined {
-    const raw = Array.isArray(value) && value.length === 2
-        && String(value[0]).toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? value[1] : value;
-    return nonnegative(raw);
 }
 
 function name(value: unknown): string | undefined {
@@ -204,7 +198,7 @@ export function readMaterialDefinition(
                 }
             }
             if (materialId === undefined && kind === 'constituent') unresolved = true;
-            const fraction = kind === 'constituent' ? constituentFraction(fields[3]) : undefined;
+            const fraction = kind === 'constituent' ? decodeConstituentFraction(fields[3]) : undefined;
             if (kind === 'constituent' && fraction === undefined) needsWidths = true;
             const thickness = kind === 'layer' ? nonnegative(fields[1]) : undefined;
             // A layer without a usable thickness would silently take a zero share.

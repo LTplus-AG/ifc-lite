@@ -21,6 +21,14 @@ export function isMaterialMemberOf(typeUpper: string, expectedUpper: string): bo
         || getInheritanceChain(typeUpper).some((ancestor) => ancestor.toUpperCase() === expectedUpper);
 }
 
+/** Decode an IfcNormalisedRatioMeasure (bare or typed wrapper), rejecting values outside [0, 1]. */
+export function decodeConstituentFraction(value: unknown): number | undefined {
+    const raw = Array.isArray(value) && value.length === 2
+        && String(value[0]).toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? value[1] : value;
+    const fraction = getNumber(raw);
+    return fraction !== undefined && fraction >= 0 && fraction <= 1 ? fraction : undefined;
+}
+
 /**
  * Resolve a material entity by ID, handling all IFC material types. `visited`
  * guards cyclic *Usage references; `originEntityId` (the calling element/type)
@@ -233,14 +241,11 @@ export function resolveMaterial(
                     }
                 }
 
-                const raw = ca[3];
-                const fraction = getNumber(Array.isArray(raw) && raw.length === 2
-                    && String(raw[0]).toUpperCase() === 'IFCNORMALISEDRATIOMEASURE' ? raw[1] : raw);
                 constituents.push({
                     ...(index !== constituents.length && { sourceIndex: index + 1 }),
                     materialName,
                     name: typeof ca[0] === 'string' ? ca[0] : undefined,
-                    fraction: fraction !== undefined && fraction >= 0 && fraction <= 1 ? fraction : undefined,
+                    fraction: decodeConstituentFraction(ca[3]),
                     category: typeof ca[4] === 'string' ? ca[4] : undefined,
                     materialCategory,
                 });

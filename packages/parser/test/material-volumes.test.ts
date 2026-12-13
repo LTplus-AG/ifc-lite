@@ -8,9 +8,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { QuantityTableBuilder, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
-    collectMaterialLeaves, EntityExtractor, extractMaterialVolumes, extractQuantitiesOnDemand,
-    extractTypeEntityOwnQuantities, extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore,
-    OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
+    buildMaterialUsageIndex, collectMaterialLeaves, EntityExtractor, extractAllMaterialsOnDemand,
+    extractMaterialVolumes, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities,
+    extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore, OccurrenceQuantityReadError,
+    readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
 import { quantitySetInventoryDiffers, readCurrentTypeQuantitiesVisiting } from '../src/current-type-quantities.js';
 import { readRelation, resolveCurrentTypeRelationships } from '../src/current-type-relationships.js';
@@ -402,6 +403,66 @@ ${quantities('#22')}`);
         expect(collectMaterialLeaves(store, 33)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
         expect(collectMaterialLeaves(store, 34)).toMatchObject([{ id: 12, name: 'B', weight: 1 }]);
         expect(collectMaterialLeaves(store, 35)).toMatchObject([{ id: 11, name: 'A', weight: 1 }]);
+    });
+
+    it('rejects out-of-range constituent fractions as absent (#13363 merge review finding 1)', async () => {
+        const store = await parse(`#40=IFCMATERIALCONSTITUENT('First',$,#11,IFCNORMALISEDRATIOMEASURE(1.5),$);
+#41=IFCMATERIALCONSTITUENT('Second',$,#12,$,$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        expect(extractAllMaterialsOnDemand(store, 10)[0].constituents?.map(c => c.fraction)).toEqual([undefined, undefined]);
+        const result = extractMaterialVolumes(store, 10);
+        expect(result).toMatchObject({
+            elementVolume: 8,
+            complete: true,
+            associations: [{
+                definitionId: 50,
+                unresolved: false,
+                shares: [
+                    expect.objectContaining({ materialId: 11, fraction: 0.5, fractionSource: 'equal', volume: 4 }),
+                    expect.objectContaining({ materialId: 12, fraction: 0.5, fractionSource: 'equal', volume: 4 }),
+                ],
+            }],
+        });
+        expect(collectMaterialLeaves(store, 50).map(l => [l.id, l.weight])).toEqual([[11, 0.5], [12, 0.5]]);
+
+        const bareOutOfRange = await parse(`#40=IFCMATERIALCONSTITUENT('First',$,#11,1.5,$);
+#41=IFCMATERIALCONSTITUENT('Second',$,#12,IFCNORMALISEDRATIOMEASURE(-0.2),$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        expect(extractAllMaterialsOnDemand(bareOutOfRange, 10)[0].constituents?.map(c => c.fraction)).toEqual([undefined, undefined]);
+        expect(extractMaterialVolumes(bareOutOfRange, 10)).toMatchObject({
+            complete: true,
+            associations: [{
+                unresolved: false,
+                shares: [
+                    expect.objectContaining({ fraction: 0.5, fractionSource: 'equal', volume: 4 }),
+                    expect.objectContaining({ fraction: 0.5, fractionSource: 'equal', volume: 4 }),
+                ],
+            }],
+        });
+
+        const bounds = await parse(`#40=IFCMATERIALCONSTITUENT('First',$,#11,IFCNORMALISEDRATIOMEASURE(0.),$);
+#41=IFCMATERIALCONSTITUENT('Second',$,#12,IFCNORMALISEDRATIOMEASURE(1.),$);
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(#40,#41));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        expect(extractAllMaterialsOnDemand(bounds, 10)[0].constituents?.map(c => c.fraction)).toEqual([0, 1]);
+        expect(extractMaterialVolumes(bounds, 10)).toMatchObject({
+            complete: true,
+            associations: [{
+                unresolved: false,
+                shares: [
+                    expect.objectContaining({ fraction: 0, fractionSource: 'fraction', volume: 0 }),
+                    expect.objectContaining({ fraction: 1, fractionSource: 'fraction', volume: 8 }),
+                ],
+            }],
+        });
     });
 
     it('skips a malformed HasQuantities without losing the volume or consuming a width slot', async () => {

@@ -244,6 +244,13 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     }
   });
 
+  it('accepts a full page that numberMatched says is complete, on either layer', async () => {
+    const complete = (c: Collection) => ({ type: 'FeatureCollection', numberMatched: 100, features: Array.from({ length: 100 }, () => c.features[0]) });
+    const [[, zones], [, noise]] = onEachLayer(complete);
+    expect((await zoningAt(mockFetch(zones).fetch, X, Y)).zones).toHaveLength(100);
+    expect((await zoningAt(mockFetch(noise).fetch, X, Y)).noiseSensitivity).toHaveLength(100);
+  });
+
   it('throws a descriptive error on a null body', async () => {
     const m = mockFetch(wfs(null));
     await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/no "features" array/);

@@ -19,6 +19,7 @@
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
 import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
 import { AUTHOR, XS_DATE } from '../gate/structural.js';
+import { XSD_DOUBLE } from '../gate/values.js';
 import { validateJson } from '../ops/json-schema-lite.js';
 import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
 import {
@@ -43,7 +44,8 @@ const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
   length: 'xs:double',
   area: 'xs:double',
   volume: 'xs:double',
-  count: 'xs:double',
+  // IFCCOUNTMEASURE is an xs:integer in IDS.
+  count: 'xs:integer',
   thermaltransmittance: 'xs:double',
   volumetricflowrate: 'xs:double',
   power: 'xs:double',
@@ -61,17 +63,21 @@ const RELATION: Record<NonNullable<IdsLightPartOf['relation']>, PartOfRelation> 
   'IFCRELVOIDSELEMENT IFCRELFILLSELEMENT': 'IfcRelVoidsElement IfcRelFillsElement',
 };
 
+const MEASURED: [RegExp, IdsLightDatatype][] = [
+  [/area$/, 'area'],
+  [/volume$/, 'volume'],
+  [/(width|thickness|length|height|depth|perimeter|diameter|radius)$/, 'length'],
+  [/count$/, 'count'],
+];
+
 /**
- * Quantities without a datatype: guessed from the name, as the IDS-Light editor does. A name
- * the guess does not know (a weight, a slope) demands no type, where the editor said IFCREAL.
+ * Quantities without a datatype: guessed from the measured word that ends the name (`NetFloorArea`),
+ * as the IDS-Light editor guesses. A name the guess does not know (a weight, a slope) demands no
+ * type, where the editor said IFCREAL.
  */
 function guessQuantity(base: string): IdsLightDatatype | undefined {
   const b = base.toLowerCase();
-  if (b.includes('area')) return 'area';
-  if (b.includes('volume')) return 'volume';
-  if (['width', 'thickness', 'length', 'height', 'depth', 'perimeter', 'diameter', 'radius'].some((w) => b.includes(w))) return 'length';
-  if (b.includes('count')) return 'count';
-  return undefined;
+  return MEASURED.find(([word]) => word.test(b))?.[1];
 }
 
 /** xs:boolean lexical forms, read case-blind: `TRUE` under a boolean datatype means true. */
@@ -112,6 +118,9 @@ function typeByName(base: string, quantity: boolean): IdsLightDatatype | undefin
   return quantity ? guessQuantity(base) : undefined;
 }
 
+/** A number, or text the gate reads as an xs:double. */
+const isNumber = (v: string | number | boolean): boolean => typeof v === 'number' || (typeof v === 'string' && XSD_DOUBLE.test(v.trim()));
+
 function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, notes: ImportNote[]): ImportFacet | undefined {
   const dot = r.name.indexOf('.');
   if (dot <= 0 || dot === r.name.length - 1) {
@@ -121,8 +130,9 @@ function propertyFacet(r: IdsLightRequirement, quantity: boolean, ref: string, n
   const pset = r.name.slice(0, dot);
   const base = r.name.slice(dot + 1);
   const typed = r.datatype ?? typeByName(base, quantity);
-  // A quantity is a number even when its type is not guessed: its values compare as numbers.
-  const value = valueOf(r, typed ?? (quantity ? 'number' : undefined), ref, notes);
+  // An unguessed quantity with numbers for values still compares them as numbers.
+  const numeric = quantity && !typed && !!r.allowed_values?.every(isNumber);
+  const value = valueOf(r, typed ?? (numeric ? 'number' : undefined), ref, notes);
   // No datatype, no guess: any data type passes, rather than demanding a label.
   return requirementFacet({
     type: 'property',

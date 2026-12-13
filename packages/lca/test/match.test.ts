@@ -78,7 +78,11 @@ describe('lexicalMatch', () => {
     expect(numbers('Daemmung ohne Kaschierung, EPS 200')).toEqual([{ value: '200' }]);
     expect(numbers('Beton C25/30 (ohne Bewehrung 10 cm)')).toEqual([{ value: '25' }, { value: '30' }]);
     expect(numbers('Beton ohne 2,5% Bewehrung C25/30')).toEqual([]);
-    expect(tokens('ohne-Fugen-Beton')).toEqual(['beton']);
+    // Ambiguous punctuation keeps the negation going: too much stripped costs precision, too little picks what is lacking.
+    expect(tokens('Beton ohne zus. Bewehrung & Putz')).toEqual(['beton']);
+    expect(tokens('Beton ohne-10cm Bewehrung')).toEqual(['beton']);
+    expect(tokens('Beton ohne, EPS')).toEqual(['beton', 'eps']);
+    expect(tokens('Beton ohne Bewehrung 25 - Kalksandstein')).toEqual(['beton', 'kalksandstein']);
     expect(numbers('Gipsplatte 12.50')).toEqual([{ value: '12.5' }]);
   });
 
@@ -164,7 +168,6 @@ describe('matchMaterials', () => {
     expect(await assigned('Beton ohne 2,5% Bewehrung')).toBe('01.002');
     expect(await assigned('Beton ohne 10 - 20 cm Bewehrung')).toBe('01.002');
     expect(await assigned('Mauerwerk ohne Putz — Kalksandstein')).toBe('02.002');
-    expect(await assigned('Mauerwerk ohne Putz: Kalksandstein')).toBe('02.002');
     expect(await assigned('Ohne Material')).toBeUndefined();
     expect(await assigned('Material')).toBeUndefined();
   });

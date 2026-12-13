@@ -26,19 +26,20 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
 const GENERIC = new Set(['material', 'materials', 'materiau', 'materiaux']);
 
 /**
- * Where a negation ends: `;()|:+&`, a newline, `,` `.` `/` unless a digit
- * follows (`2,5`, `C25/30`), or a spaced dash that is not a range (`10 - 20`).
+ * Where a negation ends: `;()`, a newline, `,` or `/` before a non-digit
+ * (`2,5` and `C25/30` continue it), or a spaced dash that is not a range
+ * (`10 - 20`). Other punctuation (`.` `+` `&` `:` `-`) continues it.
  */
-const DELIMITER = String.raw`[;()|:+&\n]|[,./](?!\d)|(?<!\d)\s[-–—]\s`;
-/** `ohne-X` negates X alone; `ohne X ...` runs to the next delimiter. */
-const NEGATION = new RegExp(String.raw`\b(?:ohne|sans|without)(?:-[a-z]+|\s(?:(?!${DELIMITER}).)*)`, 'g');
+const DELIMITER = String.raw`[;()\n]|[,/](?!\d)|\s[-–—]\s(?!\d)|(?<!\d)\s[-–—]\s`;
+const NEGATION = new RegExp(String.raw`\b(?:ohne|sans|without)\b(?:(?!${DELIMITER}).)*`, 'g');
 
 /**
  * Folded text with negated descriptors removed: `ohne 10 cm Bewehrung`,
  * `sans l'armature` and `without rebar` describe what a material lacks, so
  * they must not count as a match for it. `ohne Kaschierung, EPS 200` keeps
- * `EPS 200`; without the comma it goes too. Dropping too much loses
- * precision, while dropping too little matches what the material lacks.
+ * `EPS 200`; without the comma it goes too. The delimiters lean that way on
+ * purpose: stripping too much loses precision, too little matches what the
+ * material lacks.
  */
 function affirmed(text: string): string {
   return fold(text).replace(NEGATION, ' ');

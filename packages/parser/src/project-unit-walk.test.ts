@@ -331,7 +331,9 @@ describe('the native read path keeps its walk from before #7547', () => {
   it('a unit type filter skips other units but still refuses a member that is not a unit', () => {
     const lengths = new Set(['LENGTHUNIT']);
     const time = nativeReader([PROJECT, METRE(2), SECOND(4), '#3=IFCUNITASSIGNMENT((#2,#4));']);
-    expect(extractProjectUnits(time.source, time.entityIndex, undefined, time.read, lengths).resolvedForUnitType('TIMEUNIT')).toBeUndefined();
+    const units = extractProjectUnits(time.source, time.entityIndex, undefined, time.read, lengths);
+    expect(units.resolvedForUnitType('LENGTHUNIT')).toEqual({ symbol: 'm', siScale: 1 });
+    expect(units.resolvedForUnitType('TIMEUNIT')).toBeUndefined();
     const bogus = nativeReader([PROJECT, METRE(2), "#4=IFCPROPERTYSINGLEVALUE('W','foo',$,$);", '#3=IFCUNITASSIGNMENT((#2,#4));']);
     expect(() => extractProjectUnits(bogus.source, bogus.entityIndex, undefined, bogus.read, lengths)).toThrow(ProjectUnitReadError);
   });

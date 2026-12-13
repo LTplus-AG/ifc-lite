@@ -335,7 +335,13 @@ function splitReferenceAggregate(value: string): Array<{ id: string; text: strin
   return refs;
 }
 
-/** True iff any `#N` token in `rest` has N in the given set. */
+/**
+ * True when any `#N` token in `rest` has N in `ids`. Clean string literals and
+ * closed block comments are skipped until the first unclosed comment or
+ * unclosed/unclean apostrophe; from that point onward the scan switches to raw
+ * mode and errs toward a match so inverted quote parity cannot hide a real
+ * reference.
+ */
 function referencesAnyId(rest: string, ids: ReadonlySet<string>): boolean {
   const refRegex = /'|\/\*|#(\d+)/g;
   const lastCloser = rest.lastIndexOf('*/');

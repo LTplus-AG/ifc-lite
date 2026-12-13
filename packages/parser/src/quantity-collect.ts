@@ -116,8 +116,10 @@ export function collectQuantitiesFromRefs(
     refs: unknown,
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
-    visitComplex?: (group: QuantityEntityRecord) => void,
-    directChild = false,
+    { visitComplex, directChild = false }: {
+        visitComplex?: (group: QuantityEntityRecord) => void;
+        directChild?: boolean;
+    } = {},
 ): CollectedQuantity[] {
     const quantities: CollectedQuantity[] = [];
     if (!Array.isArray(refs)) return quantities;
@@ -284,7 +286,7 @@ export function readQuantitySetRecord(
         onComplex(source, visit => {
             const children = childRefs ? childRefs(refs) : refs;
             // Stop at direct children even if the model contains cyclic groups.
-            visit(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, undefined, true), source);
+            visit(name, collectQuantitiesFromRefs(store, extractor, children, readEntity, resolveCurrentUnit, { directChild: true }), source);
         });
     });
     const qsetAttrs = qsetEntity.attributes || [];
@@ -294,7 +296,7 @@ export function readQuantitySetRecord(
     // the model had genuinely declared that name (#3530 census).
     const qsetName = typeof qsetAttrs[2] === 'string' ? qsetAttrs[2] : '';
     const qsetGlobalId = typeof qsetAttrs[0] === 'string' ? qsetAttrs[0] : undefined;
-    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, visitComplex);
+    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, { visitComplex });
 
     if (quantities.length === 0) return null;
     return { name: qsetName, globalId: qsetGlobalId, quantities };

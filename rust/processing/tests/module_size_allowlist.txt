@@ -12,9 +12,6 @@
 # judges every row of this file that differs from the merge base against the
 # file's measured count and fails a hand-picked number; a duplicate row fails
 # in module_size_ratchet.rs (#4388).
-# +8: add set_entity_index setter so the processor can install its inline-built index (perf/single-scan).
-# +50: add the per-worker placement-transform memo (field + take/set/get/cache methods), mirroring point_cache (perf/placement-cache).
-    685 rust/core/src/decoder.rs
 # -50: data_section_start (the STEP HEADER-skip, self-contained, no scanner
 # state) split out to scanner_header.rs (62 lines, under budget, no row) to
 # bring this file back under budget after a merge combined two independent

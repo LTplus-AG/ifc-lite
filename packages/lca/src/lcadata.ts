@@ -1,0 +1,36 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** lcadata.ch adapter: KBOB editions served as `lcadata/dataset@1` documents. */
+
+import { DatasetError, parseDataset, type LcaDataSource } from './dataset.js';
+
+export interface LcadataOptions {
+  /** Edition key such as `2009-1-2022-v8.02`, or `latest`. Pin one for reproducible results. */
+  version?: string;
+  /** Sent as a bearer token. Never ship a key in browser code; use a proxy `baseUrl` there. */
+  apiKey?: string;
+  baseUrl?: string;
+  fetch?: typeof globalThis.fetch;
+}
+
+export const LCADATA_BASE_URL = 'https://www.lcadata.ch';
+
+export function lcadataSource(options: LcadataOptions = {}): LcaDataSource {
+  const { version = 'latest', apiKey, baseUrl = LCADATA_BASE_URL, fetch = globalThis.fetch } = options;
+  const url = `${baseUrl.replace(/\/+$/, '')}/api/v1/datasets/kbob/${encodeURIComponent(version)}`;
+  return {
+    async load(signal) {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+      const response = await fetch(url, { headers, signal });
+      if (!response.ok) throw new DatasetError(`lcadata.ch answered ${response.status} for ${url}`);
+      const dataset = parseDataset(await response.json());
+      if (version !== 'latest' && dataset.version !== version) {
+        throw new DatasetError(`asked lcadata.ch for '${version}', got '${dataset.version}'`);
+      }
+      return dataset;
+    },
+  };
+}

@@ -1,0 +1,110 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+import { applyOverrides, calculate, toDeclaredUnit, type Assignment, type MaterialQuantity } from '../src/index.js';
+import { material, synthetic } from './helpers.js';
+
+const ds = synthetic();
+const concrete = material(ds, '01.002'); // kg, 2300 kg/m3
+const brick = material(ds, '02.001'); // kg, 1100..1400 kg/m3
+const glazing = material(ds, '05.001'); // m2, no mass basis
+const bitumen = material(ds, '09.003'); // kg, 4.2 kg/m2
+const timber = material(ds, '07.003'); // kg, 470 kg/m3
+
+describe('toDeclaredUnit', () => {
+  it('uses a quantity already in the declared unit', () => {
+    expect(toDeclaredUnit({ m2: 12, m3: 1 }, glazing)).toBe(12);
+  });
+  it('converts volume to mass through kg/m3 and mass back to volume', () => {
+    expect(toDeclaredUnit({ m3: 2 }, concrete)).toBe(4600);
+    const perM3 = { ...concrete, unit: 'm3' as const };
+    expect(toDeclaredUnit({ kg: 4600 }, perM3)).toBe(2);
+  });
+  it('converts area to mass only through a kg/m2 basis', () => {
+    expect(toDeclaredUnit({ m2: 10 }, bitumen)).toBeCloseTo(42);
+    expect(toDeclaredUnit({ m2: 10 }, concrete)).toBe('unit-mismatch');
+  });
+  it('reports a range until the caller picks how to read it', () => {
+    expect(toDeclaredUnit({ m3: 1 }, brick)).toBe('mass-range');
+    expect(toDeclaredUnit({ m3: 1 }, brick, { massRange: 'mean' })).toBe(1250);
+    expect(toDeclaredUnit({ m3: 1 }, brick, { massRange: 'min' })).toBe(1100);
+  });
+  it('never invents a thickness to turn volume into area', () => {
+    expect(toDeclaredUnit({ m3: 1 }, glazing)).toBe('unit-mismatch');
+  });
+});
+
+const shares: MaterialQuantity[] = [
+  { elementId: 1, ifcType: 'IfcWall', materialName: 'Beton', quantities: { m3: 2 } },
+  { elementId: 2, ifcType: 'IfcWall', materialName: 'Beton', quantities: { m3: 1 } },
+  { elementId: 2, ifcType: 'IfcWall', materialName: 'Daemmung', quantities: {}, unquantified: 'no-quantity' },
+  { elementId: 3, ifcType: 'IfcSlab', materialName: 'Beton', quantities: {}, unquantified: 'unresolved' },
+  { elementId: 4, ifcType: 'IfcWindow', materialName: 'Glas', quantities: { m3: 0.05 } },
+  { elementId: 5, materialName: 'Unbekannt', quantities: { m3: 1 } },
+];
+const assignments = new Map<string, Assignment>([
+  ['Beton', { code: '01.002' }],
+  ['Daemmung', { code: '10.001' }],
+  ['Glas', { code: '05.001' }],
+]);
+
+describe('calculate', () => {
+  const result = calculate(shares, ds, assignments);
+
+  it('multiplies by the published total once: disposal is not added again', () => {
+    const r = result.rows[0];
+    expect(r.quantity).toEqual({ value: 4600, unit: 'kg' });
+    expect(r.impacts?.gwp.total).toBeCloseTo(4600 * concrete.impacts.gwp.total);
+    expect(r.impacts?.gwp.production).toBeCloseTo(4600 * concrete.impacts.gwp.production);
+  });
+
+  it('reports every share it cannot calculate and never counts it as zero', () => {
+    expect(result.rows.map((r) => r.issue)).toEqual([undefined, undefined, 'no-quantity', 'unresolved', 'unit-mismatch', 'unassigned']);
+    expect(result.incompleteRows).toBe(4);
+    const beton = result.byMaterial.find((m) => m.materialName === 'Beton');
+    expect(beton?.issueCount).toBe(1);
+    expect(beton?.quantity?.value).toBe(6900);
+    expect(beton?.elementIds).toEqual([1, 2, 3]);
+  });
+
+  it('totals are the sum of calculated rows', () => {
+    const sum = result.rows.reduce((a, r) => a + (r.impacts?.gwp.total ?? 0), 0);
+    expect(result.totals.gwp.total).toBeCloseTo(sum);
+    expect(result.totals.gwp.total).toBeCloseTo(6900 * concrete.impacts.gwp.total);
+    expect(result.datasetVersion).toBe('synthetic-test-1');
+  });
+
+  it('orders materials by GWP, largest first', () => {
+    const gwp = result.byMaterial.map((m) => m.impacts.gwp.total);
+    expect([...gwp].sort((a, b) => b - a)).toEqual(gwp);
+  });
+});
+
+describe('what-if overrides', () => {
+  it('swapping concrete for timber at 1.5x volume changes the total by exactly the factor difference', () => {
+    const base = calculate(shares, ds, assignments);
+    const what = calculate(shares, ds, applyOverrides(assignments, [{ materialName: 'Beton', code: '07.003', quantityFactor: 1.5 }]));
+    const expected = 3 * 470 * 1.5 * timber.impacts.gwp.total;
+    expect(what.totals.gwp.total).toBeCloseTo(expected);
+    expect(base.totals.gwp.total).not.toBeCloseTo(what.totals.gwp.total);
+    // The base map is not mutated.
+    expect(assignments.get('Beton')).toEqual({ code: '01.002' });
+  });
+
+  it('later overrides win and an unknown code is reported, not dropped', () => {
+    const map = applyOverrides(assignments, [
+      { materialName: ' Glas ', code: '07.003' },
+      { materialName: 'Glas', code: '99.999' },
+    ]);
+    const r = calculate(shares, ds, map).rows[4];
+    expect(r.issue).toBe('unknown-code');
+    expect(r.code).toBe('99.999');
+  });
+
+  it('rejects a negative or non-finite factor', () => {
+    expect(() => applyOverrides(assignments, [{ materialName: 'Beton', code: '01.002', quantityFactor: -1 }])).toThrow(RangeError);
+    expect(() => applyOverrides(assignments, [{ materialName: 'Beton', code: '01.002', quantityFactor: Number.NaN }])).toThrow(RangeError);
+  });
+});

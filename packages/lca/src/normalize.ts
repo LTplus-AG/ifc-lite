@@ -1,0 +1,158 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Domain knowledge for matching authored material names to KBOB entries:
+ * naming-noise cleanup, cross-lingual synonyms and element-type category
+ * hints. Ported from the llm-lca-material-match preprocessing.
+ */
+
+/** Lowercase and fold umlauts and accents to ASCII, so `Dämmung` and `Daemmung` compare equal. */
+export function fold(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '');
+}
+
+/**
+ * Strip authoring-tool noise: leading/trailing underscores, a `_wg` suffix,
+ * short tool prefixes (`f2_`, `h2_`, `DD `, `AT_`), element ids of 6+
+ * digits, RGB triples like `140-100-70`, and the `Floor:...:id` wrapper.
+ */
+export function cleanMaterialName(name: string): string {
+  let q = name.trim().replace(/^_+|_+$/g, '').trim();
+  q = q.replace(/[_ ]wg$/i, '');
+  q = q.replace(/^([a-z]\d?_|dd[_ ]|at_)/i, '');
+  q = q.replace(/\b\d{6,}\b/g, '');
+  q = q.replace(/\b\d{1,3}-\d{1,3}-\d{1,3}\b/g, '');
+  q = q.replace(/_/g, ' ');
+  if (q.includes(':')) {
+    const part = q.split(':').find((p) => MATERIAL_STEMS.some((s) => fold(p).includes(s)));
+    if (part) q = part;
+  }
+  q = q.replace(/\s+/g, ' ').trim().replace(/\s+\d+$/, '').trim();
+  return q || name;
+}
+
+const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isolier'];
+
+/** Authored terms (folded) to German KBOB vocabulary. Longer keys are more specific. */
+const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
+  // Dutch
+  staal: ['Stahl', 'Stahlprofil'],
+  prefab: ['Fertigteil', 'Betonfertigteil'],
+  prefabbeton: ['Betonfertigteil'],
+  isolatie: ['Daemmung', 'Waermedaemmung'],
+  gevel: ['Fassade'],
+  ihwg: ['Hochbaubeton'],
+  hout: ['Holz'],
+  // English
+  concrete: ['Beton', 'Hochbaubeton'],
+  'cast in situ': ['Ortbeton', 'Hochbaubeton'],
+  steel: ['Stahl', 'Stahlprofil'],
+  insulation: ['Daemmung', 'Waermedaemmung'],
+  'rigid insulation': ['Polystyrol extrudiert', 'XPS', 'EPS'],
+  'semi-rigid insulation': ['Glaswolle', 'Steinwolle'],
+  'thermal barriers': ['Waermedaemmung'],
+  masonry: ['Mauerwerk'],
+  brick: ['Backstein', 'Mauerwerk'],
+  'concrete block': ['Zementstein', 'Betonstein'],
+  plasterboard: ['Gipskartonplatte'],
+  plywood: ['Sperrholzplatte'],
+  'dimensional lumber': ['Konstruktionsholz', 'Brettschichtholz'],
+  lumber: ['Konstruktionsholz'],
+  timber: ['Holz', 'Konstruktionsholz'],
+  wood: ['Holz'],
+  'wood flooring': ['Parkett'],
+  sheathing: ['Holzwerkstoff', 'Sperrholzplatte'],
+  epdm: ['Dichtungsbahn', 'EPDM'],
+  roofing: ['Dachdeckung', 'Dichtungsbahn'],
+  'ceramic tile': ['Keramikplatte', 'Steinzeugplatte'],
+  glass: ['Glas', 'Flachglas'],
+  aluminum: ['Aluminium', 'Aluminiumblech'],
+  grout: ['Moertel', 'Zementmoertel'],
+  // French
+  acier: ['Stahl'],
+  bois: ['Holz'],
+  verre: ['Glas'],
+  // German generic to KBOB specific
+  'waermedaemmung druckfest': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
+  waermedaemmung: ['Glaswolle', 'Steinwolle', 'Polystyrol expandiert EPS'],
+  'daemmung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS', 'Schaumglas'],
+  'daemmung weich': ['Glaswolle', 'Steinwolle', 'Weichfaserplatte'],
+  'isolierung hart': ['Polystyrol extrudiert XPS', 'Polystyrol expandiert EPS'],
+  ortbeton: ['Hochbaubeton'],
+  stahlbeton: ['Hochbaubeton'],
+  leichtbeton: ['Porenbetonstein', 'Leichtzementstein'],
+  trockenbau: ['Gipskartonplatte', 'Gipsfaserplatte'],
+  rigips: ['Gipskartonplatte'],
+  gipsplatte: ['Gipskartonplatte'],
+  naturstein: ['Natursteinplatte'],
+  edelstahl: ['Chromstahl', 'Chromnickelstahl'],
+  zink: ['Zinkblech', 'Titanzinkblech'],
+  aluminium: ['Aluminiumblech'],
+  vorfabriziert: ['Betonfertigteil'],
+  fertigbeton: ['Betonfertigteil'],
+  kies: ['Rundkies', 'Kies'],
+  bitumen: ['Dichtungsbahn bituminös'],
+  dachdeckung: ['Dichtungsbahn'],
+};
+
+function spaced(text: string): string {
+  return text.replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/** Keys this short only match whole words: `hout` must not fire inside `Schoutafel`. */
+const WHOLE_WORD_MAX = 4;
+
+// Longest key first. Separators collapse to one space on both sides, so
+// `Dämmung - weich` meets the `daemmung weich` key; longer keys also match
+// inside compounds (`stahlbeton` in `Leichtstahlbeton`).
+const SYNONYM_KEYS = Object.keys(SYNONYMS)
+  .sort((a, b) => b.length - a.length)
+  .map((key) => [key, key.length <= WHOLE_WORD_MAX ? ` ${spaced(key)} ` : spaced(key)] as const);
+
+/** German KBOB terms implied by an already folded, cleaned name. */
+export function synonymsFor(folded: string): string[] {
+  const text = ` ${spaced(folded)} `;
+  const out = new Set<string>();
+  for (const [key, needle] of SYNONYM_KEYS) {
+    if (text.includes(needle)) for (const s of SYNONYMS[key]) out.add(s);
+  }
+  return [...out];
+}
+
+/**
+ * KBOB code prefixes (main groups) plausible for an IFC entity type. Empty
+ * means no hint: generic types such as `IfcBuildingElementProxy` can be anything.
+ */
+const ELEMENT_TYPE_GROUPS: Readonly<Record<string, readonly string[]>> = {
+  IfcWall: ['01', '02', '03', '04', '07', '10'],
+  IfcWallStandardCase: ['01', '02', '03', '04', '07', '10'],
+  IfcSlab: ['01', '03', '04', '07', '09', '10', '11'],
+  IfcBeam: ['01', '06', '07'],
+  IfcColumn: ['01', '06', '07'],
+  IfcFooting: ['00', '01'],
+  IfcPile: ['00', '01'],
+  IfcRamp: ['01', '03', '11'],
+  IfcRoof: ['01', '03', '07', '09', '10'],
+  IfcWindow: ['03', '05'],
+  IfcDoor: ['05', '12'],
+  IfcCurtainWall: ['05', '06'],
+  IfcCovering: ['03', '04', '07', '10', '11'],
+  IfcStair: ['01', '03', '07'],
+  IfcStairFlight: ['01', '03', '07'],
+  IfcRailing: ['06'],
+  IfcMember: ['06', '07'],
+  IfcPlate: ['03', '05', '06'],
+};
+
+export function groupHintsFor(ifcType: string | undefined): readonly string[] {
+  return (ifcType && ELEMENT_TYPE_GROUPS[ifcType]) || [];
+}

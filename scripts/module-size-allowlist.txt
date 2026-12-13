@@ -158,8 +158,6 @@
    436 packages/drawing-2d/src/line-merger.ts
    417 packages/drawing-2d/src/object-styles.ts
    753 packages/drawing-2d/src/polygon-builder.ts
-   403 packages/drawing-2d/src/sheet/scale-stamp.ts
-   599 packages/drawing-2d/src/sheet/title-block-renderer.ts
    489 packages/drawing-2d/src/styles.ts
    489 packages/drawing-2d/src/svg-exporter.ts
    805 packages/drawing-2d/src/types.ts

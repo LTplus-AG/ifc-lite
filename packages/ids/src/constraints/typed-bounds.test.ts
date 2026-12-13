@@ -320,13 +320,20 @@ describe('#13369 — signed and extended years order like any other', () => {
     // A BCE year is a leap year as written, as the validator and libxml2 read it.
     const bce = boundsOf('xs:date', '<xs:maxExclusive value="-0004-03-01"/>');
     expect(matchConstraint(bce, '-0004-02-29')).toBe(true);
+    // No year zero lies between 1 BCE and 1 CE: an hour apart, a zone-less bound leaves them unordered.
+    const ce = boundsOf('xs:dateTime', '<xs:minInclusive value="-0001-12-31T23:00:00"/>');
+    expect(matchConstraint(ce, '0001-01-01T00:00:00Z')).toBe(false);
+    expect(matchConstraint(ce, '0001-01-02T00:00:00Z')).toBe(true);
   });
 
-  it('a year too long to order exactly fails closed', () => {
+  it('a year too long to order exactly fails closed, but is still a valid bound', async () => {
     const c = range('xs:date', '2020-01-01', '2025-12-31');
     expect(matchConstraint(c, `1${'0'.repeat(400)}-01-01`)).toBe(false);
     expect(matchConstraint(boundsOf('xs:dateTime', '<xs:maxExclusive value="99999999-12-31T23:59:59Z"/>'), '99999999-12-31T23:59:58Z')).toBe(true);
     const big = '1'.repeat(9);
     expect(matchConstraint(boundsOf('xs:date', `<xs:maxExclusive value="${big}-12-31"/>`), `${big}-01-01`)).toBe(false);
+    expect(getConstraintMismatchReason(c, `${big}-01-01`)).not.toContain('not a valid');
+    const { issues } = await auditIDSDocument(idsWith('xs:date', `<xs:maxExclusive value="${big}-12-31"/>`));
+    expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
   });
 });

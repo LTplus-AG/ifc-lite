@@ -102,18 +102,18 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   if (notBoolean.length > 0) notes.push({ ref, message: `${notBoolean.map((v) => `"${v}"`).join(', ')} ${notBoolean.length === 1 ? 'is' : 'are'} not a boolean; allowed_values dropped` });
   // A literal its base cannot hold would make an IDS no value passes; it is dropped on its own.
   const typed: (string | number)[] = [];
-  if (notBoolean.length === 0) {
-    for (const v of words ?? []) {
-      if (literalOk(read, String(v))) typed.push(v);
-      else notes.push({ ref, message: `"${v}" is not a valid ${read} literal; dropped` });
-    }
-  }
-  const allowed = typed.length ? [...new Set(typed)] : undefined;
-  if (allowed) {
+  const bad: (string | number)[] = [];
+  if (notBoolean.length === 0) for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
+  if (typed.length > 0) {
+    for (const v of bad) notes.push({ ref, message: `"${v}" is not a valid ${read} literal; dropped` });
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
-    if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
+    if (typed.length === 1) parts.push({ kind: 'equals', value: typed[0] });
     else if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
-    else parts.push({ kind: 'oneOf', values: allowed, base });
+    else parts.push({ kind: 'oneOf', values: typed, base });
+  } else if (bad.length > 0) {
+    // With no literal left, dropping the value would change what the requirement asks; the bad
+    // value is kept so the import leaves the requirement out.
+    parts.push({ kind: 'oneOf', values: bad, base: read });
   }
   if (r.pattern !== undefined) {
     // Beside an allowed value the pattern would make an enumeration, which xs:boolean does not allow.

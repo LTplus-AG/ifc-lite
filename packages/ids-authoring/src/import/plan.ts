@@ -257,6 +257,10 @@ export function buildImport(plan: ImportPlan, options: BuildImportOptions): Impo
         if (why) refused.push({ ref: f.ref ?? s.ref, message: `left out: ${why}` });
         return !why;
       });
+      if (requirements.length === 0 && s.requirements.length > 0) {
+        notes.push(...refused, { ref: s.ref, message: 'left out: none of its requirements could be written' });
+        continue;
+      }
       const batch = specOps({ ...s, requirements }, newId, provenance);
       apply(empty, batch);
       if (options.gate) {

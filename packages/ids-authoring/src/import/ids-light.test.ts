@@ -529,25 +529,50 @@ describe('buildImport', () => {
       properties:
         - name: Pset_Warranty.WarrantyStartDate
           datatype: date
-          allowed_values: [0000-01-01, 2024-01-01]
+          allowed_values: [0000-01-01, 0000-01-01, 2024-01-01]
         - name: Pset_Warranty.WarrantyEndDate
           datatype: date
+          presence: prohibited
           allowed_values: [2025-02-31]
         - name: X_Dates.Inspected
           datatype: date
           allowed_values: [2024-01-01, 2025-06-30]
+        - name: X_Dates.Count
+          datatype: integer
+          allowed_values: [abc]
 `, { newId: counterIds(0xda7e) });
     if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    // A value with no literal left is not dropped: that would change what the requirement asks.
     expect(out.notes).toEqual([
       { ref: 'ids.rules[0].properties[0]', message: '"0000-01-01" is not a valid xs:date literal; dropped' },
-      { ref: 'ids.rules[0].properties[1]', message: '"2025-02-31" is not a valid xs:date literal; dropped' },
+      { ref: 'ids.rules[0].properties[1]', message: 'a prohibited property has no datatype; dropped' },
+      { ref: 'ids.rules[0].properties[1]', message: 'left out: "2025-02-31" is not a valid xs:date literal' },
+      { ref: 'ids.rules[0].properties[3]', message: 'left out: "abc" is not a valid xs:integer literal' },
     ]);
     const xml = writeIdsXml(out.state.doc.ids);
     expect((await auditIDSDocument(xml)).issues.filter((i) => i.severity === 'error')).toEqual([]);
-    const [start, end, period] = parseIDS(xml).specifications[0].requirements.map((r) => r.facet as IDSPropertyFacet);
-    expect(start.value).toEqual({ type: 'simpleValue', value: '2024-01-01' });
-    expect(end.value).toBeUndefined();
-    expect(period.value).toMatchObject({ type: 'enumeration', values: ['2024-01-01', '2025-06-30'] });
+    const facets = parseIDS(xml).specifications[0].requirements.map((r) => r.facet as IDSPropertyFacet);
+    expect(facets.map((f) => f.baseName)).toMatchObject([{ value: 'WarrantyStartDate' }, { value: 'Inspected' }]);
+    expect(facets[0].value).toEqual({ type: 'simpleValue', value: '2024-01-01' });
+    expect(facets[1].value).toMatchObject({ type: 'enumeration', values: ['2024-01-01', '2025-06-30'] });
+  });
+
+  it('leaves out a specification with no requirement left (#13369)', () => {
+    const out = importIdsLight(`ids:
+  title: T
+  ifcVersion: IFC4
+  rules:
+    - entity: IfcWall
+      properties:
+        - name: Pset_WallCommon.Reference
+          pattern: "a{2,1}"
+    - entity: IfcSlab
+      attributes:
+        - name: Name
+`, { newId: counterIds(0xe0) });
+    if (!out.ok) throw new Error(JSON.stringify(out.errors));
+    expect(out.state.doc.ids.specifications.map((s) => s.name)).toEqual(['IfcSlab']);
+    expect(out.notes.at(-1)).toEqual({ ref: 'ids.rules[0]', message: 'left out: none of its requirements could be written' });
   });
 
   it('leaves out a requirement whose value cannot be written, and a specification whose applicability cannot (#13369)', () => {

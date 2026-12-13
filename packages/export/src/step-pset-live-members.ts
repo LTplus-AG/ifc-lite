@@ -16,13 +16,13 @@
  * member it came from. Twin of `rust/export/src/step_log/live_members.rs`.
  */
 
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { Property, PropertySet } from '@ifc-lite/data';
 import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
 import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { attributeEdit, overlayMemberName, removedIdsOf, removesOtherMember, type SourceMembers } from './step-pset-copy-on-write.js';
+import { attributeEdit, overlayMemberName, type SourceMembers } from './step-pset-copy-on-write.js';
 import { asMetadataReadView } from './step-overlay-property-base.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
@@ -120,7 +120,7 @@ export function refuseUnwritableMembers(
       if (!setName || !regeneratedPsetNames.has(setName)) continue;
       // A moved member's source tombstone does not delete its live destination or another member sharing that path.
       const removal = name ? view.getPropertyMutation?.(entityId, setName, name) : undefined;
-      if (!movedTo && removal?.operation === 'DELETE' && !removesOtherMember(removal, id)) continue;
+      if (!movedTo && removal?.operation === 'DELETE' && !deletePassesThroughMember(removal, id)) continue;
       if (deltaOnly) {
         let ids = reused.get(setName);
         if (!ids) {
@@ -225,7 +225,7 @@ export function liveSetMembers(
     const removedIds = new Set<number>();
     for (const [, mut] of view.getPropertyMutationsForSet(entityId, setName)) {
       if (!mut.renameRemoval) continue;
-      for (const id of removedIdsOf(mut) ?? []) removedIds.add(id);
+      for (const id of removedMemberIds(mut) ?? []) removedIds.add(id);
     }
     for (let i = 0; i < members.length; i++) {
       if (removedIds.has(members[i].id)) members[i] = { ...members[i], removed: true };
@@ -262,7 +262,7 @@ export function liveSetMembers(
         const { name, sourceName } = member;
         if (sourceName) {
           const original = view.getPropertyMutation(entityId, setName, sourceName);
-          const originalRemoved = removedIdsOf(original);
+          const originalRemoved = removedMemberIds(original);
           const originalApplies = original?.operation === 'DELETE' && !!original.renameRemoval && !original.deleteAll
             && (originalRemoved === undefined || originalRemoved.includes(member.id));
           if (!extractedById) {

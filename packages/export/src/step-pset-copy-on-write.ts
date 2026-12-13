@@ -24,7 +24,7 @@
  * `SET [0:?]` in IFC4/IFC4X3, and IFC2X3 declares no such inverse.
  */
 
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
@@ -188,21 +188,6 @@ export class SharedSetDetachments {
 export type SourceMember = Pick<LiveMember, 'id' | 'name'>;
 export type SourceMembers = ReadonlyMap<string, ReadonlyMap<string, readonly (SourceMember | null)[]>>;
 
-/** Native member ids explicitly hidden by a rename removal (preserved across edits and deletes at the same key). */
-export function removedIdsOf(m: { operation: string; removedId?: number; removedIds?: readonly number[] } | undefined): readonly number[] | undefined {
-  if (!m) return undefined;
-  return m.removedIds?.length ? m.removedIds : (m.removedId !== undefined ? [m.removedId] : undefined);
-}
-
-/** A tombstone that names a different member's id leaves `id` alive (shared storage key). */
-export function removesOtherMember(
-  mutation: { operation: string; removedId?: number; removedIds?: readonly number[]; deleteAll?: boolean } | undefined, id: number,
-): boolean {
-  if (mutation?.operation !== 'DELETE' || mutation.deleteAll) return false;
-  const ids = removedIdsOf(mutation);
-  return ids !== undefined && !ids.includes(id);
-}
-
 /** Apply a rename's removal to the extractor's row, even when another
  * member has since acquired that name. Unrelated edits keep their live keys. */
 export function overlayMemberName(
@@ -211,8 +196,8 @@ export function overlayMemberName(
   if (!sourceName) return name;
   const orig = view.getPropertyMutation(entityId, setName, sourceName);
   const curr = view.getPropertyMutation(entityId, setName, name);
-  const origIds = removedIdsOf(orig);
-  const currIds = removedIdsOf(curr);
+  const origIds = removedMemberIds(orig);
+  const currIds = removedMemberIds(curr);
   const origApplies = orig?.operation === 'DELETE' && !!orig.renameRemoval && !orig.deleteAll
     && (origIds === undefined || origIds.includes(id));
   const currForeign = !!curr?.renameRemoval && !curr.deleteAll && !currIds?.includes(id);
@@ -238,7 +223,7 @@ export function unmodifiedSourceMembers(
     const { id, reusable } = member;
     const name = overlayMemberName(view, entityId, setName, member);
     const mut = view.getPropertyMutation(entityId, setName, name);
-    if (mut !== undefined && !removesOtherMember(mut, id)) continue;
+    if (mut !== undefined && !deletePassesThroughMember(mut, id)) continue;
     const entry = reusable === false ? null : { id, name };
     const rows = found.get(name);
     if (rows) rows.push(entry);

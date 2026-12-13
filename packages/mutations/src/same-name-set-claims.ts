@@ -102,7 +102,7 @@ export function setPropertyMutations<Mut>(
 
 /** Native member ids explicitly hidden by a rename removal (preserved across edits and deletes at the same key). */
 export function removedMemberIds(
-  mutation: { readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
+  mutation: { readonly operation?: 'SET' | 'DELETE'; readonly removedId?: number; readonly removedIds?: readonly number[] } | undefined,
 ): readonly number[] | undefined {
   if (!mutation) return undefined;
   if (mutation.removedIds?.length) return mutation.removedIds;

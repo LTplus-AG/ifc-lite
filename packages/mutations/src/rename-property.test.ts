@@ -7,6 +7,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { MutablePropertyView, restoreOverlay, snapshotOverlay, undoRecordedMutationOperations } from './index.js';
+import * as mutationsApi from './index.js';
 
 const set = (psetName: string) => ({ psetName });
 const member = (psetName: string, propName: string) => ({ psetName, propName });
@@ -1318,4 +1319,25 @@ it('drops masked base sets in removePropertyOverlay instead of recording a tombs
   expect(multi.getPropertyMutation(1, 'A', 'X')).toBeUndefined();
   expect(multi.getForEntity(1).find(s => s.name === 'A')?.properties).toMatchObject([{ name: 'Y', value: 'keep' }]);
   expect(multi.getPropertyValue(1, 'B', 'X')).toBe('new');
+});
+
+it('exports removedMemberIds and deletePassesThroughMember from @ifc-lite/mutations (#13362 code review round 10 finding 6)', () => {
+  expect(typeof mutationsApi.removedMemberIds).toBe('function');
+  expect(typeof mutationsApi.deletePassesThroughMember).toBe('function');
+
+  expect(mutationsApi.removedMemberIds(undefined)).toBeUndefined();
+  expect(mutationsApi.removedMemberIds({ operation: 'DELETE' })).toBeUndefined();
+  expect(mutationsApi.removedMemberIds({ operation: 'DELETE', removedId: 10 })).toEqual([10]);
+  expect(mutationsApi.removedMemberIds({ operation: 'DELETE', removedIds: [10, 11] })).toEqual([10, 11]);
+  expect(mutationsApi.removedMemberIds({ operation: 'SET', removedId: 10 })).toEqual([10]);
+  expect(mutationsApi.removedMemberIds({ operation: 'SET', removedIds: [10, 11] })).toEqual([10, 11]);
+
+  expect(mutationsApi.deletePassesThroughMember({ operation: 'DELETE', removedId: 10 }, 11)).toBe(true);
+  expect(mutationsApi.deletePassesThroughMember({ operation: 'DELETE', removedId: 10 }, 10)).toBe(false);
+  expect(mutationsApi.deletePassesThroughMember({ operation: 'DELETE', removedIds: [10, 11] }, 12)).toBe(true);
+  expect(mutationsApi.deletePassesThroughMember({ operation: 'DELETE', removedIds: [10, 11] }, 11)).toBe(false);
+  expect(mutationsApi.deletePassesThroughMember({ operation: 'DELETE', removedId: 10 }, undefined)).toBe(false);
+  expect(mutationsApi.deletePassesThroughMember({ operation: 'DELETE', removedId: 10, deleteAll: true }, 11)).toBe(false);
+  expect(mutationsApi.deletePassesThroughMember({ operation: 'DELETE' }, 11)).toBe(false);
+  expect(mutationsApi.deletePassesThroughMember({ operation: 'SET', removedId: 10 }, 11)).toBe(false);
 });

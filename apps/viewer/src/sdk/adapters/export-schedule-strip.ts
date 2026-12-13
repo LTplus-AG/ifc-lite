@@ -124,7 +124,7 @@ export function stripScheduleEntities(stepContent: string): string {
   const scheduleIds = new Set<string>();
   const resyncedSpans: Array<{ stmt: StepEntityStatement; raw: string }> = [];
   const collectStatement = (stmt: StepEntityStatement): void => {
-    if (!stmt.typeUpper || !isScheduleStripType(stmt.typeUpper)) return;
+    if (!isScheduleStripType(stmt.typeUpper)) return;
     if (stmt.resynced && !ALWAYS_SCHEDULE_TYPES.has(stmt.typeUpper)) {
       resyncedSpans.push({ stmt, raw: stepContent.slice(stmt.start, stmt.end) });
       return;

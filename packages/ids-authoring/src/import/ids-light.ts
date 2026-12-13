@@ -23,7 +23,7 @@ import { words } from '../gate/rank.js';
 import { AUTHOR } from '../gate/structural.js';
 import { XSD_DOUBLE } from '../gate/values.js';
 import { validateJson } from '../ops/json-schema-lite.js';
-import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
+import type { ConstraintDraft, FacetDraft, ValueInput } from '../ops/types.js';
 import {
   IDS_LIGHT_DEFS,
   IDS_LIGHT_SCHEMA,

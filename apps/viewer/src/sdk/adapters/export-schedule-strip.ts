@@ -16,6 +16,7 @@ import {
   scheduleSourceIds,
   stepDeclarations,
   type StepEntityStatement,
+  type StepScanStop,
 } from './export-schedule-step-scan.js';
 
 export { scheduleSourceIds };
@@ -86,6 +87,21 @@ function throwMalformedRecord(stmt: StepEntityStatement): never {
   );
 }
 
+function throwEarlyStop(stop: StepScanStop): never {
+  const detail = stop.reason === 'unterminated-literal'
+    ? 'has an unterminated string literal'
+    : 'has an unclosed comment';
+  if (stop.idKey !== undefined) {
+    const typeLabel = stop.typeUpper || 'complex instance';
+    throw new Error(
+      `Cannot rewrite the schedule: record #${stop.idKey} (${typeLabel}) ${detail}, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
+    );
+  }
+  throw new Error(
+    `Cannot rewrite the schedule: malformed STEP text at offset ${stop.offset} ${detail}, so the file cannot be parsed reliably. Fix the source file or discard schedule edits to export.`,
+  );
+}
+
 /**
  * True when `text[start..end)` contains an apostrophe outside a valid
  * literal-start position (after `(`, `,`, or a wrapped `''` continuation
@@ -133,7 +149,14 @@ export function stripScheduleEntities(stepContent: string): string {
     }
     return nextQuote >= 0 && nextQuote < end;
   };
-  for (const stmt of stepDeclarations(stepContent)) {
+  const declarations = stepDeclarations(stepContent);
+  for (;;) {
+    const next = declarations.next();
+    if (next.done) {
+      if (next.value !== undefined) throwEarlyStop(next.value);
+      break;
+    }
+    const stmt = next.value;
     const rangeEnd = stmt.attrEnd >= 0 ? stmt.attrEnd : stmt.end;
     if (
       stmt.resynced ||

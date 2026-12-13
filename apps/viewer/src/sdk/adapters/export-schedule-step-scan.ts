@@ -26,6 +26,14 @@ export interface StepEntityStatement {
   resynced: boolean;
 }
 
+export interface StepScanStop {
+  offset: number;
+  reason: 'unterminated-literal' | 'unclosed-comment';
+  idKey?: string;
+  typeUpper?: string;
+  attrStart?: number;
+}
+
 export const normalizeExpressIdKey = (digits: string): string => digits.replace(/^0+(?=\d)/, '');
 
 /** Reserve all declared ids, including complex instances. Only read owners at statement boundaries. */
@@ -37,7 +45,7 @@ export function scheduleSourceIds(text: string): { maxId: number; ownerHistoryId
     const next = declarations.next();
     if (next.done) {
       if (next.value !== undefined) {
-        maxId = Math.max(maxId, maxReservedIdFrom(text, next.value, text.lastIndexOf('*/')));
+        maxId = Math.max(maxId, maxReservedIdFrom(text, next.value.offset, text.lastIndexOf('*/')));
       }
       break;
     }
@@ -231,10 +239,10 @@ function resyncStatement(text: string, from: number, lastCloser: number): { end:
 
 /**
  * Walk complete statements, including header text, so only a real declaration can supply an id.
- * Returns the offset of the stopped statement (and trailing text) when an unterminated quote
- * or unclosed comment ends the scan early, or `undefined` on normal completion.
+ * Returns a `StepScanStop` describing where an unterminated quote or unclosed comment ended the
+ * scan early, or `undefined` on normal completion.
  */
-export function* stepDeclarations(text: string): Generator<StepEntityStatement, number | undefined> {
+export function* stepDeclarations(text: string): Generator<StepEntityStatement, StepScanStop | undefined> {
   const head = new RegExp(`(${STEP_TRIVIA})#(\\d+)${STEP_TRIVIA}=${STEP_TRIVIA}([A-Z0-9_]*)${STEP_TRIVIA}`, 'iy');
   const tail = new RegExp(`${STEP_TRIVIA};`, 'y');
   const lastCloser = text.lastIndexOf('*/');
@@ -256,7 +264,15 @@ export function* stepDeclarations(text: string): Generator<StepEntityStatement, 
         const quoteStart = i - 1;
         const end = stepStringLiteralEnd(text, quoteStart);
         const closed = end < 0 ? -1 : literalClosedCleanlyBounded(text, end, lastCloser);
-        if (closed < 0) return match ? start + match[1].length : start;
+        if (closed < 0) {
+          return {
+            offset: match ? start + match[1].length : start,
+            reason: end < 0 ? 'unterminated-literal' : 'unclosed-comment',
+            ...(match
+              ? { idKey: normalizeExpressIdKey(match[2]), typeUpper: match[3].toUpperCase(), attrStart }
+              : {}),
+          };
+        }
         if (closed === 0) {
           const resync = resyncStatement(text, quoteStart + 1, lastCloser);
           resyncEnd = resync.end;
@@ -266,7 +282,15 @@ export function* stepDeclarations(text: string): Generator<StepEntityStatement, 
         i = end;
       } else if (c === '/' && text[i] === '*') {
         const next = skipTriviaBounded(text, i - 1, lastCloser);
-        if (next < 0) return match ? start + match[1].length : start;
+        if (next < 0) {
+          return {
+            offset: match ? start + match[1].length : start,
+            reason: 'unclosed-comment',
+            ...(match
+              ? { idKey: normalizeExpressIdKey(match[2]), typeUpper: match[3].toUpperCase(), attrStart }
+              : {}),
+          };
+        }
         i = next;
       } else if (c === ';') break;
       else if (c === '(') depth++;

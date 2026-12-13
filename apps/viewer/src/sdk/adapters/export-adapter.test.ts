@@ -1058,7 +1058,7 @@ test('resync after an undoubled apostrophe accepts leading STEP comments on uned
   }
 });
 
-test('stepDeclarations stops on unclosed comments and unterminated quotes to match the core scanner while still reserving trailing ids (#13370 code review round 4 finding 3)', async () => {
+test('stepDeclarations stops on unclosed comments and unterminated quotes on unedited exports while edited exports refuse (#13370 code review round 4 finding 3)', async () => {
   const cases = [
     {
       label: 'unclosed comment after string literal (closed < 0)',
@@ -1067,6 +1067,7 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1],
       expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
+      refusalPattern: /Cannot rewrite the schedule: record #5 \(IFCWALL\) has an unclosed comment/,
     },
     {
       label: 'unclosed comment inside declaration',
@@ -1075,6 +1076,7 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1],
       expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
+      refusalPattern: /Cannot rewrite the schedule: record #5 \(IFCWALL\) has an unclosed comment/,
     },
     {
       label: 'unclosed comment outside declaration',
@@ -1084,6 +1086,7 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1, 5],
       expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
+      refusalPattern: /Cannot rewrite the schedule: malformed STEP text at offset \d+ has an unclosed comment/,
     },
     {
       label: 'unclosed comment inside IFCOWNERHISTORY reserves #5 without resolving OwnerHistory',
@@ -1091,6 +1094,7 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,/* unclosed);`,
       expectedIds: [1],
       expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+      refusalPattern: /Cannot rewrite the schedule: record #5 \(IFCOWNERHISTORY\) has an unclosed comment/,
     },
     {
       label: 'unterminated string literal with no closing quote',
@@ -1099,6 +1103,7 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #900=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1],
       expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
+      refusalPattern: /Cannot rewrite the schedule: record #5 \(IFCWALL\) has an unterminated string literal/,
     },
     {
       label: 'trivia between #digits and = in stopped tail',
@@ -1107,6 +1112,7 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #900 /* id */ = IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);`,
       expectedIds: [1],
       expectedScheduleHead: '#901=IFCWORKSCHEDULE(',
+      refusalPattern: /Cannot rewrite the schedule: record #5 \(IFCWALL\) has an unterminated string literal/,
     },
     {
       label: 'closed leading comment before stopped statement does not reserve commented id',
@@ -1115,23 +1121,37 @@ test('stepDeclarations stops on unclosed comments and unterminated quotes to mat
 #5=IFCOWNERHISTORY($,$,$,.NOCHANGE.,/* unclosed);`,
       expectedIds: [1],
       expectedScheduleHead: '#6=IFCWORKSCHEDULE(',
+      refusalPattern: /Cannot rewrite the schedule: record #5 \(IFCOWNERHISTORY\) has an unclosed comment/,
     },
   ];
-  for (const { label, body, expectedIds, expectedScheduleHead } of cases) {
+  for (const { label, body, expectedIds, expectedScheduleHead, refusalPattern } of cases) {
     const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
     const scan = await scanIfcEntities(new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
     assert.deepEqual(scan.entityRefs.map(r => r.expressId), expectedIds, `${label}: core scanner parity`);
-    for (const scheduleIsEdited of [false, true]) {
-      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
-      assert.ok(out.includes(expectedScheduleHead), `${label} allocates ${expectedScheduleHead} (edited=${scheduleIsEdited})`);
-      const scheduleLine = out.split('\n').find(line => line.startsWith(expectedScheduleHead));
-      assert.ok(scheduleLine && /IFCWORKSCHEDULE\('[^']+',\$,/.test(scheduleLine), `${label} leaves OwnerHistory as $ (edited=${scheduleIsEdited})`);
+    const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
+    assert.ok(out.includes(expectedScheduleHead), `${label} allocates ${expectedScheduleHead} (edited=false)`);
+    const scheduleLine = out.split('\n').find(line => line.startsWith(expectedScheduleHead));
+    assert.ok(scheduleLine && /IFCWORKSCHEDULE\('[^']+',\$,/.test(scheduleLine), `${label} leaves OwnerHistory as $ (edited=false)`);
+    for (const schedule of [makeGeneratedSchedule(), null] as const) {
+      assert.throws(
+        () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+        refusalPattern,
+        `${label} refuses when scheduleIsEdited=true`,
+      );
     }
   }
 
   const stripSource = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('proj-gid',$,'P',$,$,$,$,(#2),#3);\n#5=IFCWALL('g',$,/* unclosed);\n#900=IFCTASK('t',$,'T',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);\nENDSEC;\nEND-ISO-10303-21;\n`;
-  const stripOut = injectScheduleIntoStep(stripSource, null, STUB_STORE, { scheduleIsEdited: true });
-  assert.ok(stripOut.includes('#900=IFCTASK('), 'non-yielding tail leaves #900=IFCTASK untouched when stripping');
+  assert.throws(
+    () => injectScheduleIntoStep(stripSource, null, STUB_STORE, { scheduleIsEdited: true }),
+    /Cannot rewrite the schedule: record #5 \(IFCWALL\) has an unclosed comment/,
+    'early-stop before trailing #900=IFCTASK refuses when stripping',
+  );
+  assert.equal(
+    injectScheduleIntoStep(stripSource, null, STUB_STORE, { scheduleIsEdited: false }),
+    stripSource,
+    'unedited null export stays untouched when file has unclosed comment',
+  );
 });
 
 test('resyncStatement ignores fake heads inside later string literals on unedited exports while edited exports refuse (#13370 code review round 2 finding 4)', () => {
@@ -1344,14 +1364,22 @@ test('maxReservedIdFrom requires record-head context and shares safe-integer val
   ];
   for (const { label, body, expectedScheduleHead } of cases) {
     const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
-    for (const scheduleIsEdited of [false, true]) {
-      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
-      assert.ok(out.includes(expectedScheduleHead), `${label} allocates ${expectedScheduleHead} (edited=${scheduleIsEdited})`);
+    const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
+    assert.ok(out.includes(expectedScheduleHead), `${label} allocates ${expectedScheduleHead} (edited=false)`);
+    if (label === 'unsafe integer express id in normal scan is ignored') {
+      const editedOut = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true });
+      assert.ok(editedOut.includes(expectedScheduleHead), `${label} allocates ${expectedScheduleHead} (edited=true)`);
+    } else {
+      assert.throws(
+        () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+        /Cannot rewrite the schedule: record #5 \(IFCWALL\) has (?:an unterminated string literal|an unclosed comment)/,
+        `${label} refuses malformed #5 (edited=true)`,
+      );
     }
   }
 });
 
-test('maxReservedIdFrom reserves record heads immediately after skipped comments (#13370 code review round 6 finding 1)', () => {
+test('maxReservedIdFrom reserves record heads immediately after skipped comments on unedited exports while edited exports refuse (#13370 code review round 6 finding 1)', () => {
   const cases = [
     {
       label: 'single-line comment followed by newline and record head with no later apostrophe',
@@ -1375,10 +1403,13 @@ test('maxReservedIdFrom reserves record heads immediately after skipped comments
   ];
   for (const { label, body, expectedScheduleHead } of cases) {
     const source = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${body}\nENDSEC;\nEND-ISO-10303-21;\n`;
-    for (const scheduleIsEdited of [false, true]) {
-      const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited });
-      assert.ok(out.includes(expectedScheduleHead), `${label} allocates ${expectedScheduleHead} (edited=${scheduleIsEdited})`);
-    }
+    const out = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
+    assert.ok(out.includes(expectedScheduleHead), `${label} allocates ${expectedScheduleHead} (edited=false)`);
+    assert.throws(
+      () => injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: true }),
+      /Cannot rewrite the schedule: record #5 \(IFCWALL\) has an unterminated string literal/,
+      `${label} refuses #5 (edited=true)`,
+    );
   }
 });
 
@@ -1692,4 +1723,44 @@ test('stripScheduleEntities scans 100k quote-free records before a quoted record
     malformedRecordRefusal('100002', 'IFCWALL'),
     'malformed quoted record after 100k quote-free records still refuses',
   );
+});
+
+test('stripScheduleEntities refuses when stepDeclarations stops early before trailing quote-free schedule records (#13370 refusal review finding 2)', () => {
+  const source = SAMPLE_STEP.replace(
+    'ENDSEC;\nEND-ISO-10303-21;',
+    [
+      "#40=IFCWALL('g',#10,O'Brien,$);",
+      '#50=IFCTASKTIME($,.NORMAL.,$,$,$,$,$,$,$,$,$,$,$,$,$,$,$,$,$,$);',
+      '#51=IFCRECURRENCEPATTERN(.DAILY.,$,$,$,$,$,$,$,$);',
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n'),
+  );
+  const earlyLiteralRefusal = /Cannot rewrite the schedule: record #40 \(IFCWALL\) has an unterminated string literal, so the file cannot be parsed reliably\. Fix the source file or discard schedule edits to export\./;
+
+  for (const schedule of [null, makeGeneratedSchedule(), makeParsedTask5Schedule()] as const) {
+    assert.throws(
+      () => injectScheduleIntoStep(source, schedule, STUB_STORE, { scheduleIsEdited: true }),
+      earlyLiteralRefusal,
+      'edited export refuses when stepDeclarations stops early before trailing schedule records',
+    );
+  }
+  assert.throws(
+    () => spliceScheduleIntoExport(
+      { content: source },
+      'model-1',
+      STUB_STORE,
+      { scheduleData: makeGeneratedSchedule(), scheduleIsEdited: true, scheduleSourceModelId: 'model-1', loadedModelCount: 1 },
+    ),
+    earlyLiteralRefusal,
+    'spliceScheduleIntoExport propagates early-stop refusal when edited',
+  );
+
+  assert.equal(
+    injectScheduleIntoStep(source, null, STUB_STORE, { scheduleIsEdited: false }),
+    source,
+    'unedited null export stays unchanged',
+  );
+  const uneditedAppend = injectScheduleIntoStep(source, makeGeneratedSchedule(), STUB_STORE, { scheduleIsEdited: false });
+  assert.match(uneditedAppend, /#52=IFCWORKSCHEDULE\('[^']+',#10,/, 'unedited append reserves trailing #50/#51 ids');
 });

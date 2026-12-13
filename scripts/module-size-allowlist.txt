@@ -130,7 +130,6 @@
    573 apps/viewer/src/utils/viewportUtils.ts
    788 packages/bcf/src/ids-reporter.ts
    532 packages/bcf/src/viewpoint.ts
-   748 packages/bcf/src/writer.ts
    439 packages/clash/src/bcf-bridge.ts
    507 packages/cli/src/commands/ask.ts
    501 packages/cli/src/commands/query.ts

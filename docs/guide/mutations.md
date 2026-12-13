@@ -418,7 +418,7 @@ Decoding a pending edit does not tell you whether export will accept it. For exa
 
 To use `effectiveSourceRecord`, `effectiveCreatedRecord`, `effectiveReferencers` and `serializeStepValue` without loading geometry or WASM, import them from `@ifc-lite/export/step-records`.
 
-`serializeStepValue(value, forceReal?)` from `@ifc-lite/export` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
+`serializeStepValue(value, forceReal?)` from `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 
 ### Atomic overlay edits
 

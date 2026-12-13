@@ -314,3 +314,12 @@ describe('typed indexed segments', () => {
     expect(() => serializeTypedMarker('IfcLabel', [1, 2])).toThrow(/segment indices/);
   });
 });
+
+it('#13360 code review 3 exposes serializeStepValue only through step-records, not the export barrel', async () => {
+  const [barrel, stepRecords] = await Promise.all([
+    import('./index.js'),
+    import('./step-records.js'),
+  ]);
+  expect(typeof stepRecords.serializeStepValue).toBe('function');
+  expect('serializeStepValue' in barrel).toBe(false);
+});

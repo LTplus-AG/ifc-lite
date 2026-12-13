@@ -7,6 +7,18 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { extractProjectUnits, ProjectUnits, ProjectUnitReadError, type UnitEntityReader } from './project-units.js';
 
+export const MAX_PROJECTS = 256;
+
+/** Keep one extra id for overflow detection when a caller limits its inventory. */
+export function liveProjectIds(store: IfcDataStore, view?: MetadataReadView, limit = Infinity): number[] {
+    const ids: number[] = [];
+    for (const row of iterateEffectiveEntities(store, view, ['IfcProject'])) {
+        ids.push(row.expressId);
+        if (ids.length > limit) break;
+    }
+    return ids;
+}
+
 export interface CurrentProjectUnitResult {
     status: 'available' | 'unavailable';
     reason: string | null;
@@ -19,11 +31,8 @@ export function readCurrentProjectUnits(store: IfcDataStore, view?: MetadataRead
         return { status: 'unavailable', reason: 'Native project units require source or a surviving mutation view', value: null };
     }
     try {
-        const projects: number[] = [];
-        for (const row of iterateEffectiveEntities(store, view, ['IfcProject'])) {
-            if (projects.length >= 256) throw new ProjectUnitReadError('Native project inventory exceeds the read limit');
-            projects.push(row.expressId);
-        }
+        const projects = liveProjectIds(store, view, MAX_PROJECTS);
+        if (projects.length > MAX_PROJECTS) throw new ProjectUnitReadError('Native project inventory exceeds the read limit');
         const selected = projectId ?? projects[0];
         if (selected === undefined) {
             // A source with no project keeps the canonical undeclared-unit convention.

@@ -2,13 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, iterateEffectiveEntities, QuantityType } from '@ifc-lite/data';
+import { edgeSurvives, QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { REL_TYPE_MAP } from './columnar-parser-indexes.js';
 import { hasCurrentType, quantitySetInventoryDiffers } from './current-type-quantities.js';
 import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './type-own-quantity-source.js';
 import { readCurrentEntityQuantities } from './current-occurrence-quantities.js';
-import { readCurrentProjectUnits } from './current-project-units.js';
+import { liveProjectIds, MAX_PROJECTS, readCurrentProjectUnits } from './current-project-units.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { memberKey, readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
 import { materialAssignmentState, materialRecordReader, type MaterialReadView, type MaterialRecordReader } from './material-overlay.js';
@@ -119,11 +119,7 @@ function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedL
 
 function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: VolumeCache, view?: MetadataReadView) {
     if (view && !cache.projects) {
-        const ids: number[] = [];
-        for (const row of iterateEffectiveEntities(store, view, ['IfcProject'])) {
-            ids.push(row.expressId);
-            if (ids.length > 256) break; // readCurrentProjectUnits refuses larger inventories.
-        }
+        const ids = liveProjectIds(store, view, MAX_PROJECTS);
         cache.projects = new Map([['IFCPROJECT', ids]]);
     }
     const index = cache.projects ? { byId: store.entityIndex.byId, byType: cache.projects } : store.entityIndex;

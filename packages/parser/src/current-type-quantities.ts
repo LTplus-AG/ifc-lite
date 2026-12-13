@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { iterateEffectiveEntities, QuantityType, type QuantitySet } from '@ifc-lite/data';
+import { liveProjectIds } from './current-project-units.js';
+import { QuantityType, type QuantitySet } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
@@ -325,7 +326,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
                     const measure = attribute ? getAttributeTypeForSchema(ifcType, attribute, store.schemaVersion) : undefined;
                     const expected = measure ? measureUnit(measure) : undefined;
                     if (expected?.kind !== 'typed' || expected.unitType !== 'LENGTHUNIT') throw new CurrentQuantityRefusal('Current quantity journal unit is unresolved');
-                    const projectIds = [...iterateEffectiveEntities(store, view, ['IfcProject'])].map(row => row.expressId);
+                    const projectIds = liveProjectIds(store, view);
                     const unitId = findSourceProjectLengthUnit(normalizeMapUnitName(q.unit), store, projectIds, id => view.isDeleted(id));
                     const resolved = unitId === null ? null : resolveCurrentUnit(unitId);
                     if (resolved?.unitType === 'LENGTHUNIT') return { name: q.name, type: q.type, value: q.value,

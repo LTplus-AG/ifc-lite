@@ -255,12 +255,11 @@ export function extractMaterialVolumes(
         const inherited = missingWidths ? widthCollector(lengthUnits, constituentCounts) : undefined;
         // Admit complex members on flat type reads (the public flat API refuses them, #7353),
         // and visit complex groups only when constituent widths are needed.
-        const visit = inherited?.visit;
         // An edited occurrence can carry its own type relationship; fall back to its saved base.
-        let type = readTypeQuantitiesForElement(store, metadata ? entityId : baseId, metadata, visit, cache.typeQuantities, true);
+        let type = readTypeQuantitiesForElement(store, metadata ? entityId : baseId, metadata, inherited?.visit, cache.typeQuantities, true);
         // Only an alias with no type of its own; a current type with no quantities is an answer.
         if (metadata && baseId !== entityId && !type.quantities && !type.refused && !hasCurrentType(store, entityId, metadata)) {
-            type = readTypeQuantitiesForElement(store, baseId, metadata, visit, cache.typeQuantities, true);
+            type = readTypeQuantitiesForElement(store, baseId, metadata, inherited?.visit, cache.typeQuantities, true);
         }
         refused ||= type.refused;
         volume ??= volumeFrom(type.quantities?.quantities ?? [], volumeUnits, refuse);

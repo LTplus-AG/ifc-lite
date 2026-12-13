@@ -10,15 +10,15 @@ import type { MaterialInfo } from './material-resolver.js';
 import { resolveUnitByRef } from './project-units.js';
 import { resolveEntityLengthUnitScale } from './unit-extractor.js';
 
-export const constituentWidthKey = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+const constituentWidthKey = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
 
 export const constituentMemberKey = (memberName: unknown, materialName?: unknown) =>
     constituentWidthKey(memberName) || constituentWidthKey(materialName);
 
-export const isConstituentWidthDiscrimination = (discrimination: unknown) =>
+const isConstituentWidthDiscrimination = (discrimination: unknown) =>
     constituentWidthKey(discrimination) === 'layer';
 
-export const isConstituentWidthQuantityName = (name: unknown) => {
+const isConstituentWidthQuantityName = (name: unknown) => {
     const key = constituentWidthKey(name);
     return key === 'width' || key === 'thickness';
 };

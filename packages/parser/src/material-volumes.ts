@@ -128,13 +128,13 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     } : store.relationships, target);
     const project = owner(id) ?? (id !== baseId ? owner(baseId) : undefined);
     // An unreachable owner in a multi-project model has no safe default scale.
-    if (project === undefined && (index.byType.get('IFCPROJECT')?.length ?? 0) > 1) return undefined;
+    if (project === undefined && (index.byType.get('IFCPROJECT')?.length ?? 0) > 1) return { units: null, refused: true };
     const cached = cache.units.get(project);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) return { units: cached, refused: false };
     const units = view ? readCurrentProjectUnits(store, view, project).value
         : extractProjectUnits(store.source, store.entityIndex, project);
     cache.units.set(project, units);
-    return units;
+    return { units, refused: false };
 }
 
 const emptyUnits = ProjectUnits.empty();
@@ -189,8 +189,8 @@ export function extractMaterialVolumes(
     const metadata = view && hasMetadata(view) ? view : undefined;
     const cache = volumeCache(store, view);
     const hasSource = Boolean(store.source?.length);
-    const resolvedUnits = hasSource ? projectUnits(store, entityId, baseId, cache, metadata) : null;
-    const units = resolvedUnits ?? null;
+    const { units, refused: unitsRefused } = hasSource ? projectUnits(store, entityId, baseId, cache, metadata)
+        : { units: null, refused: false };
     const state = materialAssignmentState(store, entityId, view);
     const definitions = state.defIds.map(id => {
         const cached = cache.definitions.get(id);
@@ -204,7 +204,7 @@ export function extractMaterialVolumes(
     const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, metadata, collector?.visit) : null;
     let volume = occurrence ? volumeFrom(occurrence.sets, units) : null;
     // Occurrence reads use the saved inventory. Report both attached and detached sets.
-    let refused = resolvedUnits === undefined || (occurrence?.refused ?? false) || (hasSource && metadata !== undefined
+    let refused = unitsRefused || (occurrence?.refused ?? false) || (hasSource && metadata !== undefined
         && quantitySetInventoryDiffers(store, [entityId, baseId], metadata, occurrence?.ids ?? []));
     // Width precedence is per constituent name: a name with any usable
     // occurrence width takes all its slots from the occurrence, and the

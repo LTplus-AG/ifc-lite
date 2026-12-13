@@ -43,9 +43,6 @@
    197 rust/geometry/src/router/voids/synthesis.rs Execution::extend_opening_along_direction
    163 rust/geometry/src/router/voids/synthesis/membrane.rs GeometryRouter::remove_internal_membrane
    159 rust/geometry/src/space_dcel/arrangement.rs Arrangement::resolve
-   164 rust/landxml/src/parser/capture.rs TinHandler::finish_capture
-   154 rust/landxml/src/parser/finalize.rs TinHandler::finish_surface
-   263 rust/landxml/src/terrain.rs adapt_faceless_tin
    331 rust/processing/src/analytic_export/walk.rs extract_with_source_cache
    150 rust/processing/src/appearance/authored.rs prepare
    159 rust/processing/src/appearance/evaluated.rs prepare

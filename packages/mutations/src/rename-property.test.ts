@@ -293,4 +293,44 @@ describe('property paths on the effective overlay', () => {
       warn.mockRestore();
     }
   });
+
+  // #13362 code review A. Defer the extractor until after replay.
+  it('skips dependent edits after a missing rename source', () => {
+    const view = fixture();
+    view.renameProperty([1], set('Common'), set('Dimensions'));
+    view.setProperty(1, 'Dimensions', 'Width', 42, PropertyValueType.Real);
+    view.setProperty(1, 'Other', 'Code', 'kept');
+    const replayed = new MutablePropertyView(null, 'model');
+    replayed.importMutations(view.exportMutations());
+    replayed.setOnDemandExtractor(id => view.getBasePropertiesForEntity(id));
+    expect(replayed.getPropertyValue(1, 'Other', 'Code')).toBe('kept');
+    expect(replayed.getPropertyValue(1, 'Common', 'Width')).toBe(35);
+    expect(replayed.propertyPathStatus(1, set('Dimensions'))).toBe('missing-property-set');
+  });
+
+  // #13362 code review B. A split rename cannot collapse across its own owner's edit.
+  it('replays a split rename in record order without aborting import', () => {
+    const view = fixture();
+    view.renameProperty([1], member('Common', 'Width'), member('Common', 'Size'));
+    const [write, removal] = view.getMutations();
+    const edit = view.setProperty(1, 'Common', 'Size', 42, PropertyValueType.Real);
+    const replayed = fixture();
+    replayed.applyMutations([write, edit, removal]);
+    expect(replayed.getPropertyValue(1, 'Common', 'Size')).toBe(42);
+    expect(replayed.getPropertyValue(1, 'Common', 'Width')).toBeNull();
+    expect(replayed.getMutations().map(m => m.type)).toEqual([write.type, edit.type, removal.type]);
+  });
+
+  // #13362 code review F. A grouped step must wait without pulling a later edit forward.
+  it('preserves the global order of unrelated edits before a grouped rename', () => {
+    const view = fixture();
+    view.renameProperty([1, 2], set('Common'), set('Dimensions'));
+    const rows = view.getMutations();
+    const other = view.setProperty(3, 'Other', 'Code', 'kept');
+    const prior = view.setProperty(2, 'Common', 'Width', 42, PropertyValueType.Real);
+    const replayed = fixture();
+    replayed.applyMutations([...rows.slice(0, 2), other, prior, ...rows.slice(2)]);
+    expect(replayed.getMutations().filter(m => !m.renamedPath).map(m => m.entityId)).toEqual([3, 2]);
+    expect(replayed.getPropertyValue(2, 'Dimensions', 'Width')).toBe(42);
+  });
 });

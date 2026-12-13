@@ -19,16 +19,18 @@
  */
 
 import { attributionFor } from './attribution.js';
-import type { Attribution, Geometry, MultiPolygonGeometry, PolygonGeometry } from './contracts.js';
+import type { Geometry, MultiPolygonGeometry, PolygonGeometry, Sourced } from './contracts.js';
 import type { HttpClient } from './http.js';
 import { query } from './http.js';
-import { assertLv95Point, geometryIntersectsPolygon } from './lv95.js';
+import { assertLv95Point, LV95, pointInArea } from './lv95.js';
 
-export const ZH_OEREB_WFS = 'https://maps.zh.ch/wfs/OerebKatasterZHWFS';
+const ZH_OEREB_WFS = 'https://maps.zh.ch/wfs/OerebKatasterZHWFS';
 const ZONE_LAYER = 'ms:nutzungsplanung';
 const NOISE_LAYER = 'ms:laermempfindlichkeitsstufen';
 /** Half the side of the query box around the point, in metres. */
 const QUERY_HALF_SIDE = 0.5;
+
+type AreaGeometry = PolygonGeometry | MultiPolygonGeometry;
 
 /** Limits the municipality recorded for the zone, verbatim; absent when not recorded. */
 export interface ZurichZoneLimits {
@@ -101,7 +103,7 @@ export interface ZurichZone {
   municipality: string | null;
   bfsNumber: number | null;
   limits: ZurichZoneLimits;
-  geometry: PolygonGeometry | MultiPolygonGeometry | null;
+  geometry: AreaGeometry | null;
   /** Every field of the record, as the service returned it. */
   properties: Record<string, unknown>;
 }
@@ -116,7 +118,7 @@ export interface ZurichNoiseSensitivity {
   upgraded: string | null;
   legalStatus: string | null;
   municipality: string | null;
-  geometry: PolygonGeometry | MultiPolygonGeometry | null;
+  geometry: AreaGeometry | null;
   properties: Record<string, unknown>;
 }
 
@@ -124,12 +126,18 @@ export interface ZurichNoiseSensitivity {
  * What the Zurich ÖREB cadastre records at a point. Both lists empty means it
  * has no zone there, which includes every point outside the canton.
  */
-export interface ZurichZoningAtPoint {
+export interface ZurichZoningAtPoint extends Sourced {
+  crs: 'EPSG:2056';
   zones: ZurichZone[];
   noiseSensitivity: ZurichNoiseSensitivity[];
   /** The GetFeature URLs that were read. */
   requests: string[];
-  attribution: Attribution[];
+}
+
+/** A WFS feature as the mappers read it; one without area geometry cannot be tested against the point and is dropped. */
+interface Hit {
+  props: Record<string, unknown>;
+  geometry: AreaGeometry | null;
 }
 
 interface WfsFeature {
@@ -146,19 +154,11 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function areaGeometry(g: Geometry | null | undefined): PolygonGeometry | MultiPolygonGeometry | null {
+function areaGeometry(g: Geometry | null | undefined): AreaGeometry | null {
   return g && (g.type === 'Polygon' || g.type === 'MultiPolygon') ? g : null;
 }
 
-/** Point inside or on the boundary; a feature without area geometry cannot be tested and is dropped. */
-function containsPoint(g: PolygonGeometry | MultiPolygonGeometry | null, x: number, y: number): boolean {
-  if (!g) return false;
-  const point: Geometry = { type: 'Point', coordinates: [x, y] };
-  const polygons: PolygonGeometry[] = g.type === 'Polygon' ? [g] : g.coordinates.map((coordinates) => ({ type: 'Polygon', coordinates }));
-  return polygons.some((p) => geometryIntersectsPolygon(point, p));
-}
-
-export function zurichWfsUrl(typeName: string, x: number, y: number): string {
+function zurichWfsUrl(typeName: string, x: number, y: number): string {
   const d = QUERY_HALF_SIDE;
   return `${ZH_OEREB_WFS}?${query({
     SERVICE: 'WFS',
@@ -177,11 +177,11 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
   if (!Array.isArray(body.features)) throw new Error(`${typeName}: the WFS answer has no "features" array`);
   const hits = body.features
     .map((f) => ({ props: f.properties ?? {}, geometry: areaGeometry(f.geometry) }))
-    .filter((f) => containsPoint(f.geometry, x, y));
+    .filter((f) => f.geometry !== null && pointInArea(x, y, f.geometry));
   return { url, hits };
 }
 
-function toZone({ props: p, geometry }: { props: Record<string, unknown>; geometry: PolygonGeometry | MultiPolygonGeometry | null }): ZurichZone {
+function toZone({ props: p, geometry }: Hit): ZurichZone {
   const limits: ZurichZoneLimits = {};
   for (const [key, field] of Object.entries(LIMIT_FIELDS) as Array<[keyof ZurichZoneLimits, string]>) {
     const v = num(p[field]);
@@ -205,7 +205,7 @@ function toZone({ props: p, geometry }: { props: Record<string, unknown>; geomet
   };
 }
 
-function toNoise({ props: p, geometry }: { props: Record<string, unknown>; geometry: PolygonGeometry | MultiPolygonGeometry | null }): ZurichNoiseSensitivity {
+function toNoise({ props: p, geometry }: Hit): ZurichNoiseSensitivity {
   return {
     id: text(p.identifikator) ?? text(p.objid),
     level: text(p.typ_code),
@@ -233,6 +233,7 @@ export async function zurichZoningAtPoint(
     zones: zones.hits.map(toZone),
     noiseSensitivity: noise.hits.map(toNoise),
     requests: [zones.url, noise.url],
+    crs: LV95,
     attribution: [attributionFor('oerebZh')],
   };
 }

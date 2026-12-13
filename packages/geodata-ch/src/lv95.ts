@@ -300,3 +300,9 @@ export function geometryIntersectsPolygon(g: Geometry, poly: PolygonGeometry): b
       return g.coordinates.some(polygonHits);
   }
 }
+
+/** Point inside or on the boundary of a polygon or any member of a multipolygon. */
+export function pointInArea(x: number, y: number, g: PolygonGeometry | MultiPolygonGeometry): boolean {
+  const members = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+  return members.some((rings) => pointInRings(x, y, rings) || pointOnRings([x, y], rings));
+}

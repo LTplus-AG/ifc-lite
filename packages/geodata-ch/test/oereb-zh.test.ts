@@ -55,6 +55,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     });
     expect(r.noiseSensitivity.map((n) => [n.level, n.upgraded])).toEqual([['ES_II', 'nein']]);
     expect(r.attribution).toEqual([DATASETS.oerebZh]);
+    expect(r.crs).toBe('EPSG:2056');
   });
 
   it('sends a WFS 2.0 GeoJSON GetFeature in EPSG:2056, easting first, for both layers', async () => {

@@ -633,6 +633,17 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         expect(extractMaterialVolumes(store, alias, view).associations).toEqual([]);
     });
 
+    it.each(['missing', 'cleared'])('#13363 skips a %s NetVolume before GrossVolume', async state => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,${state === 'missing' ? '$' : '8.'},$);
+#23=IFCQUANTITYVOLUME('GrossVolume',$,$,9.,$);
+${quantities('#22,#23')}`);
+        const view = new MutablePropertyView(null, 'm');
+        if (state === 'cleared') view.setPositionalAttribute(22, 3, null);
+        expect(extractMaterialVolumes(store, 10, state === 'missing' ? null : view))
+            .toMatchObject({ elementVolume: 9, volumeSource: 'GrossVolume' });
+    });
+
     // #13363 review regressions
     const occurrenceModel = model.replace('(#32)', '$') + "\n#35=IFCRELDEFINESBYPROPERTIES('q',$,$,$,(#10),#32);";
 

@@ -195,13 +195,12 @@ export function collectQuantitiesFromRefs(
             continue;
         }
 
-        if (directChild && typeof rawValue !== 'number') continue;
-        const value = typeof rawValue === 'number' ? rawValue : 0;
+        if (typeof rawValue !== 'number') continue;
 
         quantities.push({
             name: qtyName,
             type: qtyType,
-            value,
+            value: rawValue,
             ...(unit ? { explicitUnitSiScale: unit.resolved.siScale, explicitUnit: unit.resolved.symbol }
                 : unitRef !== null && unitRef !== undefined ? { explicitUnitUnresolved: true as const } : {}),
         });

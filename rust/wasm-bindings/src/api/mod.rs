@@ -117,11 +117,8 @@ pub struct IfcAPI {
     /// pair stays lock-free. Only read when `compute_geometry_hashes` is true.
     #[cfg(any(feature = "core", not(feature = "extras")))] geometry_hash_tolerance_bits: std::sync::atomic::AtomicU64,
 
-    /// Tessellation detail level applied by `processGeometryBatch` (issue #976,
-    /// step 4). Stored as the `TessellationQuality` discriminant (0 = Lowest …
-    /// 4 = Highest) in an atomic so JS can toggle it between parse calls
-    /// without locking — same contract as `merge_layers`. Default is Medium,
-    /// which reproduces the historical hardcoded densities byte-for-byte.
+    /// Atomic `TessellationQuality` discriminant set between batches (#976).
+    /// Medium preserves the original tessellation densities byte-for-byte.
     #[cfg(any(feature = "core", not(feature = "extras")))] tessellation_quality: std::sync::atomic::AtomicU8,
 
     /// Tier-independent small-cut skip switch (#1286). When set, `processGeometryBatch`

@@ -679,3 +679,51 @@ it('treats an existing property with undefined value as present (#13362 code rev
   expect(updateView.propertyPathStatus(1, member('A', 'X'))).toBe('present');
   expect(updateView.getPropertyValue(1, 'A', 'X')).toBeNull();
 });
+
+it('replays a replacement property and destination rename after deleting a skipped member (#13362 code review 4)', () => {
+  const makeOrigin = () => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor(() => [
+      {
+        name: 'A',
+        properties: [
+          { name: 'X', value: 'original', type: PropertyValueType.String },
+          { name: 'Z', value: 'other', type: PropertyValueType.String },
+        ],
+      },
+      { name: 'C', properties: [{ name: 'K', value: 'from-c', type: PropertyValueType.String }] },
+    ]);
+    return view;
+  };
+
+  const view = makeOrigin();
+  view.renameProperty([1], member('A', 'X'), member('B', 'Y'));
+  view.renameProperty([1], member('A', 'Z'), member('B', 'W'));
+  view.deleteProperty(1, 'B', 'Y');
+  view.setProperty(1, 'B', 'Y', 'new');
+  view.setProperty(1, 'B', 'W', 'stale');
+
+  const replay = new MutablePropertyView(null, 'model');
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    replay.importMutations(view.exportMutations());
+  } finally { warn.mockRestore(); }
+  expect(replay.getPropertyValue(1, 'B', 'Y')).toBe('new');
+  expect(replay.getPropertyValue(1, 'B', 'W')).toBeNull();
+  expect(replay.getMutations().map(m => m.type)).toEqual(['CREATE_PROPERTY']);
+
+  const renameView = makeOrigin();
+  renameView.renameProperty([1], member('A', 'X'), member('B', 'Y'));
+  renameView.deleteProperty(1, 'B', 'Y');
+  renameView.renameProperty([1], set('C'), set('B'));
+
+  const renameReplay = new MutablePropertyView(null, 'model');
+  renameReplay.setOnDemandExtractor(() => [
+    { name: 'C', properties: [{ name: 'K', value: 'from-c', type: PropertyValueType.String }] },
+  ]);
+  const warn2 = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    renameReplay.importMutations(renameView.exportMutations());
+  } finally { warn2.mockRestore(); }
+  expect(renameReplay.getPropertyValue(1, 'B', 'K')).toBe('from-c');
+});

@@ -175,9 +175,9 @@ export function nameNegations(name: string): Negated {
       else if (r.dangling) {
         // Read the two parts as one, so `ohne Putz und:Farbe` splits as in one
         // part. Trailing marks go first: `ohne,` + `Putz` must not read `ohne, Putz`.
-        const c = read(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
+        const c = negated(`${trimEndWhile(parts[j], (ch) => !WORD_CHAR.test(ch))} ${parts[next]}`);
         for (const t of c.excluded) excluded.add(t);
-        unclear ||= c.unclear || c.dangling;
+        unclear ||= c.unclear;
       }
     }
     if (COUNTS.test(parts[j])) next = j;

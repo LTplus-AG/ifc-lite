@@ -56,6 +56,16 @@ describe('sheet cells read as their row means them (#13369 PR2)', () => {
       rows: [['IfcWall', 'Acme_X.P', 'IfcLengthMeasure', 'abc', 'optional'], ['IfcWall', 'Acme_X.P', 'IfcLengthMeasure', '5', 'required'], ['IfcWall', 'Acme_X.Q', '', 'x', 'required']],
     });
     expect(cited.notes).toContainEqual({ ref: 'row 2', message: 'left out: "abc" is not a number, as the data type needs' });
+    // A note about a data type or URI cites the row holding it.
+    const typed = imported({
+      headers: ['Entity', 'Property', 'DataType', 'Value', 'Required', 'URI'],
+      rows: [['IfcWall', 'Acme_X.P', '', '5', 'optional', ''], ['IfcWall', 'Acme_X.P', 'm²', '6', 'required', 'not a uri']],
+    });
+    expect(typed.notes.filter((n) => n.ref !== 'title')).toEqual([
+      { ref: 'row 2', message: 'rows of one requirement say required and optional; read as required, allowing the optional rows\' values too' },
+      { ref: 'row 3', message: 'data type "m²" is not a known IFC data type; ignored' },
+      { ref: 'row 3', message: '"not a uri" is not an http, https, ftp or urn URI; dropped' },
+    ]);
   });
 
   it('keeps only URIs xs:anyURI and the gate accept, with a safe scheme', async () => {

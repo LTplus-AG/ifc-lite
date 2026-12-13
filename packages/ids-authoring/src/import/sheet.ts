@@ -43,8 +43,8 @@ function typeBase(dataType: string, gate: GateContext | undefined, versions: rea
 const IFC_TYPE_NAME = /^IFC[A-Z]+$/;
 
 /**
- * `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables; undefined for
- * a name neither knows. `MEASURE` is added only where the tables know the result and the name is no type of its
+ * `Label` → `IFCLABEL`; `Length` → `IFCLENGTHMEASURE`, by the IDS-Light words or the schema tables: `{ name }`, or
+ * no name for one neither knows (`elsewhere` when another schema has it). With the tables a word is checked too. `MEASURE` is added only where the tables know the result and the name is no type of its
  * own in any schema: `IfcLength` is `IFCLENGTHMEASURE`, but `IfcTime` (an IFC4 type) is never `IFCTIMEMEASURE`.
  * Without the tables the IDS measure map decides, approximately: `Label` is `IFCLABEL` and `free text` no type,
  * but any `Ifc…Measure` passes and types the map lacks do not.
@@ -148,30 +148,38 @@ function groupWritable(g: RequirementGroup, ref: string, notes: ImportNote[]): b
 }
 
 /** One requirement from rows of one cardinality; undefined, with a note, when its values cannot be written. */
-function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[], lead: Row[] = g.rows): ImportFacet | undefined {
-  // `lead`: the rows in the order their data type, URI and instructions count (required rows first).
-  const first = (f: SheetField): string => lead.map((r) => r.cell(f)).find((v) => v !== '') ?? '';
-  let typeWritten = false;
+function requirementOf(g: RequirementGroup, optionality: RequirementOptionality, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[], lead: Row[], cite: (r: Row) => string): ImportFacet | undefined {
+  // `lead`: the rows in the order their data type, URI and instructions count (required rows first). A note
+  // about one of those cells cites its row (`cite`); a note about the values cites the part (`ref`).
+  const firstRow = (f: SheetField): Row | undefined => lead.find((r) => r.cell(f) !== '');
+  const first = (f: SheetField): string => firstRow(f)?.cell(f) ?? '';
+  // The row of the data type kept, when one is written.
+  let typeRow: Row | undefined;
   let named: string | undefined;
   let base: string | undefined;
   if (g.facet === 'property') {
     // Spellings of one type (`Label`, `IfcLabel`) are one type; a cell naming no IFC type is noted and passed over.
-    const types = new Map<string, string>();
-    for (const cell of new Set(lead.map((r) => r.cell('dataType')).filter((v) => v !== ''))) {
+    const types = new Map<string, { cell: string; row: Row }>();
+    const read = new Set<string>();
+    for (const row of lead) {
+      const cell = row.cell('dataType');
+      if (cell === '' || read.has(cell)) continue;
+      read.add(cell);
       const { name, elsewhere } = dataTypeName(cell, gate, versions);
-      if (!name) notes.push({ ref, message: `data type "${cell}" ${elsewhere ? `is not in ${versions.join(', ')}` : 'is not a known IFC data type'}; ignored` });
-      else if (!types.has(name)) types.set(name, cell);
+      if (!name) notes.push({ ref: cite(row), message: `data type "${cell}" ${elsewhere ? `is not in ${versions.join(', ')}` : 'is not a known IFC data type'}; ignored` });
+      else if (!types.has(name)) types.set(name, { cell, row });
     }
     const [firstType, ...others] = [...types];
-    for (const [, cell] of others) notes.push({ ref, message: `data type "${cell}" differs from "${firstType[1]}"; the first is kept` });
-    typeWritten = types.size > 0;
+    for (const [, t] of others) notes.push({ ref: cite(t.row), message: `data type "${t.cell}" differs from "${firstType[1].cell}"; the first is kept` });
+    typeRow = firstType?.[1].row;
     named = firstType?.[0];
     named ??= gate ? standardDataType(g.pset, g.name, gate, versions) : undefined;
     base = named ? typeBase(named, gate, versions) : undefined;
   }
-  const writtenUri = first('uri');
+  const uriRow = firstRow('uri');
+  const writtenUri = uriRow?.cell('uri') ?? '';
   const uri = writtenUri && isUri(writtenUri) ? writtenUri : '';
-  if (writtenUri && !uri) notes.push({ ref, message: `"${writtenUri}" is not an http, https, ftp or urn URI; dropped` });
+  if (uriRow && !uri) notes.push({ ref: cite(uriRow), message: `"${writtenUri}" is not an http, https, ftp or urn URI; dropped` });
   const instructions = first('instructions');
   const prohibited = optionality === 'prohibited';
   // A cell may list several values, one per line or separated by semicolons; a mark `isNoValue` reads is no value.
@@ -188,7 +196,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   if (inferred.value === undefined && inferred.reason !== 'no values') {
     // As for IDS-Light: dropping the value of a prohibited facet, or a value a written type rejects,
     // changes what the requirement asks, so it is left out.
-    if (prohibited || (inferred.bad && typeWritten)) {
+    if (prohibited || (inferred.bad && typeRow)) {
       notes.push({ ref, message: `left out: ${inferred.reason}` });
       return undefined;
     }
@@ -198,7 +206,7 @@ function requirementOf(g: RequirementGroup, optionality: RequirementOptionality,
   let draft: FacetDraft;
   if (g.facet === 'property') {
     // No type named: any data type passes, as for IDS-Light. A prohibited property must not exist, so IDS gives it none.
-    if (prohibited && typeWritten) notes.push({ ref, message: 'a prohibited property has no datatype; dropped' });
+    if (prohibited && typeRow) notes.push({ ref: cite(typeRow), message: 'a prohibited property has no datatype; dropped' });
     draft = { type: 'property', propertySet: eq(g.pset), baseName: eq(g.name), ...(named && !prohibited ? { dataType: eq(named) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   } else if (g.facet === 'attribute') {
     draft = { type: 'attribute', name: eq(g.name), ...(value ? { value } : {}) };
@@ -359,7 +367,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       for (const [optionality, rows] of parts.filter(([, rows]) => rows.length > 0)) {
         asked++;
         // Cited at the part's first row, where its values start; the required rows lead its data type, URI and instructions.
-        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, at(rows[0].n), notes, rows === allowed ? lead : rows);
+        const r = writable && requirementOf({ ...g, rows }, optionality, versions, options.gate, at(rows[0].n), notes, rows === allowed ? lead : rows, (row) => at(row.n));
         if (r) requirements.push(r);
       }
     }

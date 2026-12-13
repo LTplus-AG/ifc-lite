@@ -90,7 +90,7 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     });
     expect(out.notes).toEqual([
       { ref: 'row 2', message: 'rows of one requirement are prohibited and allowed; the prohibited rows are a requirement of their own' },
-      { ref: 'row 4', message: 'data type "IfcText" differs from "IfcLabel"; the first is kept' },
+      { ref: 'row 5', message: 'data type "IfcText" differs from "IfcLabel"; the first is kept' },
       { ref: 'row 6', message: 'rows of one requirement say required and optional; read as required, allowing the optional rows\' values too' },
     ]);
     expect(out.state.doc.ids.specifications[0].requirements.map((r) => [r.facet.type, r.optionality])).toEqual([

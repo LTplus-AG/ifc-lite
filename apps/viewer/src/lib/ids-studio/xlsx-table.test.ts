@@ -65,6 +65,11 @@ describe('xlsx and csv sheets opened safely (#13369 PR2)', () => {
     const zip = zipSync({ 'xl/worksheets/sheet1.xml': new Uint8Array(4096).fill(65) });
     zip[30 + 'xl/worksheets/sheet1.xml'.length] = 0b111; // the first deflate block: final, of the reserved type
     await assert.rejects(boundedXlsx(zip), /not a zip it can read/);
+    // A deflated part of no bytes: its directory entry says compressed size 0.
+    const empty = zipSync({ 'xl/worksheets/sheet1.xml': new Uint8Array(4096).fill(65) });
+    const cd = new TextDecoder('latin1').decode(empty).lastIndexOf('PK\x01\x02');
+    empty.fill(0, cd + 20, cd + 24);
+    await assert.rejects(boundedXlsx(empty), /not a zip it can read/);
   });
 
   it('refuses more than 1000 parts', async () => {

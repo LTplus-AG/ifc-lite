@@ -196,31 +196,32 @@ it('#13360 code review round 9 finding 4 only refuses non-numeric Transparency w
 });
 
 it('#13360 code review round 10 finding 3 memoizes edited source record evaluation per id until the overlay revision changes', async () => {
-  const { editor, store, view } = await fixture('IFC4', '#52=IFCSTYLEDITEM($,(#27),.0.);');
+  const { editor, store } = await fixture('IFC4', '#52=IFCSTYLEDITEM($,(#27),.0.);');
   editor.setAttribute(25, 'Name', 'Edited');
   editor.setAttribute(52, 'Name', 'Renamed');
   const read = createStyleEntityReader(store, editor);
 
-  const typeChecks = vi.spyOn(view, 'getEntityTypeMutation');
+  // Each uncached read decodes once for effectiveSourceRecord and once per extractEntity call (1 + N).
+  const decodes = vi.spyOn(store.source, 'decodeUtf8');
   try {
     for (let i = 0; i < 3; i++) {
       expect(read(25)?.attributes[2]).toBe('Edited');
     }
-    expect(typeChecks).toHaveBeenCalledTimes(4);
+    expect(decodes).toHaveBeenCalledTimes(4);
 
-    typeChecks.mockClear();
+    decodes.mockClear();
     for (let i = 0; i < 3; i++) {
       expect(read(52)?.attributes).toEqual([null, [27], '.0.']);
     }
-    expect(typeChecks).toHaveBeenCalledTimes(4);
+    expect(decodes).toHaveBeenCalledTimes(4);
 
-    typeChecks.mockClear();
+    decodes.mockClear();
     editor.setAttribute(25, 'Name', 'Updated');
     expect(read(25)?.attributes[2]).toBe('Updated');
     expect(read(25)?.attributes[2]).toBe('Updated');
-    expect(typeChecks).toHaveBeenCalledTimes(3);
+    expect(decodes).toHaveBeenCalledTimes(3);
   } finally {
-    typeChecks.mockRestore();
+    decodes.mockRestore();
   }
 });
 

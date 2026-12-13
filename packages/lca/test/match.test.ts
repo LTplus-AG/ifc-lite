@@ -84,6 +84,15 @@ describe('lexicalMatch', () => {
     expect(valueGroups('Beton C30/37/XC4')).toEqual([['30', '37'], ['4']]);
     expect(valueGroups('EPS 200 / 2 Lagen')).toEqual([['200'], ['2']]);
     expect(valueGroups('Holz 60/120')).toEqual([['60'], ['120']]);
+    // Spacing does not decide a grade; only a one- or two-letter class opens one.
+    expect(valueGroups('EPS200/2 Lagen')).toEqual([['200'], ['2']]);
+    expect(valueGroups('BSH60/120')).toEqual([['60'], ['120']]);
+    expect(valueGroups('Beton C 30/37')).toEqual([['30', '37']]);
+    expect(valueGroups('LC25/28')).toEqual([['25', '28']]);
+    expect(valueGroups('Beton C25 / E 30')).toEqual([['25', '30']]);
+    // An exposure class or a second steel grade is no part of the grade.
+    expect(valueGroups('Beton C30/XC4')).toEqual([['30'], ['4']]);
+    expect(valueGroups('S235/S355')).toEqual([['235'], ['355']]);
     for (const name of ['Platte 50m²', 'Platte 50 cm²', 'Platte 50 dm³', 'Daemmung 50 m²K/W', 'Platte 50cm2', 'Platte 50 dm3', 'Daemmung 50 m2K/W']) {
       expect(numbers(name), name).toEqual([{ value: '50' }]);
     }
@@ -120,9 +129,11 @@ describe('lexicalMatch', () => {
       expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
     }
     // Cleaning drops long digit runs as ids, so read them directly.
-    const started = performance.now();
-    valueGroups('1'.repeat(n));
-    expect(performance.now() - started).toBeLessThan(200);
+    for (const name of ['1'.repeat(n), 'c1 / '.repeat(n / 5), `c1${' '.repeat(n)}/2`, `c1 /${' '.repeat(n)}q2`]) {
+      const started = performance.now();
+      valueGroups(name);
+      expect(performance.now() - started, name.slice(0, 12)).toBeLessThan(200);
+    }
   });
 
   it('strips a long negated phrase in linear time (/simplify on #13361)', () => {

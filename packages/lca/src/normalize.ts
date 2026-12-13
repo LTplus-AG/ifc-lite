@@ -222,14 +222,16 @@ export function numbers(text: string): NameNumber[] {
   return scan(text).found.map(nameNumber);
 }
 
-/** What may join the two numbers of a grade: a slash and a short class prefix (`C25/E30`). */
-const GRADE_JOIN = /^\s*\/\s*[a-z]{0,2}$/;
+/** A grade opens on a class of one or two letters (`C30`, `LC 25`, `M10`); `EPS200` opens none. */
+const GRADE_START = /(?:^|[^a-z])[a-z]{1,2} ?$/;
+/** What may join the two numbers of a grade: a slash, and an `E` class (`C25/E30`). */
+const GRADE_JOIN = /^\s*\/\s*(?:e\s*)?$/;
 
 /**
  * The non-length numbers of a query, grouped: a grade's two numbers form one
- * group (in a query, `C30/37` shares nothing with `C25/E30`); a grade starts
- * at a number glued to a letter, so `EPS 200 / 2` and `60/120` stay apart.
- * Every other number, a percentage included, is a group of its own.
+ * group (in a query, `C30/37` shares nothing with `C25/E30`), so `EPS 200/2`,
+ * `60/120` and `C30/XC4` stay apart. Every other number, a percentage
+ * included, is a group of its own.
  */
 export function valueGroups(text: string): string[][] {
   const { read, found } = scan(text);
@@ -246,7 +248,8 @@ export function valueGroups(text: string): string[][] {
     else {
       add(current);
       current = bare ? [value] : [];
-      grade = /[a-z]/.test(read[match.index - 1] ?? '');
+      // Four characters hold the class and one before it, so the test stays linear.
+      grade = GRADE_START.test(read.slice(Math.max(0, match.index - 4), match.index));
       if (percent) add([value]);
     }
     end = match.index + match[0].length;

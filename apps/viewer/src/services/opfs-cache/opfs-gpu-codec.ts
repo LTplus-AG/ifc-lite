@@ -11,13 +11,14 @@
  * verbatim `IFNS` instanced shards (sliced into owned `ArrayBuffer`s on decode).
  */
 
+import { decodeInstancedShard, type DecodedInstancedShard } from '@ifc-lite/geometry';
 import { COMPACT_RECORD_BYTES as RECORD_BYTES, compactRow } from '@ifc-lite/geometry/compact';
 import {
   decodeSceneSnapshot,
   type CompactSnapshotSource,
   type SceneSnapshot,
   type SceneSnapshotCompactPage,
-} from '@ifc-lite/renderer';
+} from '@ifc-lite/renderer/core';
 import {
   GPU_MAGIC,
   OPFS_SNAPSHOT_FORMAT_VERSION,
@@ -39,6 +40,7 @@ export interface DecodedOpfsGpuSnapshot {
   sceneSnapshotKey: string;
   snapshot: SceneSnapshot;
   instancedShards: ArrayBuffer[];
+  decodedShards: DecodedInstancedShard[];
 }
 
 /**
@@ -130,7 +132,7 @@ export function encodeOpfsGpuSnapshot(
   );
 }
 
-/** Decode `gpu.bin` zero-copy into `SceneSnapshot` + instanced shard buffers. Returns null on corruption. */
+/** Decode the scene and every instanced shard before a cached load can replace the open model. */
 export function decodeOpfsGpuSnapshot(buffer: ArrayBuffer, verifyPayload = true): DecodedOpfsGpuSnapshot | null {
   const unpacked = unpackFramedSection<GpuTable>(buffer, GPU_MAGIC, OPFS_SNAPSHOT_FORMAT_VERSION, verifyPayload);
   if (!unpacked) return null;
@@ -143,10 +145,18 @@ export function decodeOpfsGpuSnapshot(buffer: ArrayBuffer, verifyPayload = true)
   if (!snapshot) return null;
 
   const instancedShards: ArrayBuffer[] = [];
+  const decodedShards: DecodedInstancedShard[] = [];
   for (const ref of table.instancedShards) {
     if (!validPayloadRef(ref, payloadBytes, 1)) return null;
     const start = payloadStart + ref[0];
-    instancedShards.push(buffer.slice(start, start + ref[1]));
+    const bytes = buffer.slice(start, start + ref[1]);
+    try {
+      decodedShards.push(decodeInstancedShard(bytes));
+    } catch (error) {
+      console.warn('[OPFS Cache] Invalid instanced snapshot shard:', error);
+      return null;
+    }
+    instancedShards.push(bytes);
   }
-  return { sceneSnapshotKey: table.sceneSnapshotKey, snapshot, instancedShards };
+  return { sceneSnapshotKey: table.sceneSnapshotKey, snapshot, instancedShards, decodedShards };
 }

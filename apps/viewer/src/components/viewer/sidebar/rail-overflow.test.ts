@@ -101,3 +101,18 @@ test('constrained height keeps all 6 curated pins stable and routes ordinary act
   assert.deepEqual(tour.activeSlot, ['clash']);
   assert.ok(!tour.overflow.includes('clash'));
 });
+
+test('ordered curated array preserves user pin order while keeping directory in clean 7-group order', () => {
+  const entries = allEntries();
+  const customPins = ['measurements', 'hierarchy', 'properties', 'clash'];
+  const result = layoutRail(entries, 640, {
+    anchors: [null, 'properties'],
+    rendered: new Set(['hierarchy', 'properties']),
+    curated: customPins,
+  });
+
+  assert.deepEqual(result.visible, customPins);
+  assert.deepEqual(result.activeSlot, []);
+  const expectedOverflow = entries.map((e) => e.id).filter((id) => !customPins.includes(id));
+  assert.deepEqual(result.overflow, expectedOverflow);
+});

@@ -250,14 +250,15 @@ test('vacuity guard: no committed fixture in any scanned directory fails loudly'
   assert.equal(ledger, null, 'a vacuity failure must not leave a written ledger behind');
 });
 
-test('mutation sensitivity: dropping the IFCWALL this.line() writer flips writable, not creatable (#4207)', () => {
-  const src = real.get('packages/create/src/ifc-creator.ts');
-  assert.ok(src.includes("this.line(wallId, 'IFCWALL',"), 'test anchor drifted — IFCWALL writer line not found verbatim'); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
-  const mutated = src.replace("this.line(wallId, 'IFCWALL',", "this.line(wallId, 'IFCWALLMUTATEDPROBE',");
+test('mutation sensitivity: dropping the IFCWALL writer flips writable, not creatable (#4207)', () => {
+  const rel = 'packages/create/src/ifc-creator-structural.ts';
+  const src = real.get(rel);
+  assert.ok(src && src.includes("ctx.emit(\n    'IFCWALL',"), 'test anchor drifted — IFCWALL writer line not found verbatim'); // @source-text-assertion-ok mutation anchor guard, not a subject assertion
+  const mutated = src.replace("ctx.emit(\n    'IFCWALL',", "ctx.emit(\n    'IFCWALLMUTATEDPROBE',");
   assert.notEqual(mutated, src);
 
   const before = runOn();
-  const after = runOn({ 'packages/create/src/ifc-creator.ts': mutated });
+  const after = runOn({ [rel]: mutated });
   assert.equal(before.status, 0);
   assert.equal(after.status, 0);
 

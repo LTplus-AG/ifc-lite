@@ -127,7 +127,7 @@ export const pack01De = {
   'alignmentSection.loading': 'Achse wird ermittelt …',
   'alignmentSection.distance': 'Horizontaler Abstand vom Anfang',
   'alignmentSection.approximate': 'Angenäherte Kurve · Abstand vom Anfang',
-  'alignmentSection.help': 'Der Abstand wird geometrisch in horizontalen Metern ab dem physischen Anfang gemessen, nicht als erfasste Stationierung. Die Ebene folgt der berechneten Tangente. Wenn Sie die Ebene ziehen, wird sie von der Achse gelöst; wählen Sie die Achse erneut, um fortzufahren.',
+  'alignmentSection.help': 'Der Abstand wird geometrisch in horizontalen Metern ab dem physischen Anfang gemessen, nicht als erfasste Stationierung. Die Ebene folgt der berechneten Tangente. Beim Ziehen der Ebene wird sie von der Achse gelöst; zum Fortfahren die Achse erneut wählen.',
   'alignmentSection.error': 'Diese Achse kann nicht geschnitten werden: {detail}',
   "analysisStale.message": "Das Modell wurde seit dieser Analyse geändert. Diese Ergebnisse sind möglicherweise veraltet.",
   "analysisStale.rerun": "Erneut ausführen",

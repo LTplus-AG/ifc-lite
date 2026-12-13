@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 
 use crate::material_key::MaterialKey;
 
-use super::MeshView;
+use super::build::MeshView;
 use super::chunker::Chunker;
 use super::material::make_material;
 use super::options::GltfStats;

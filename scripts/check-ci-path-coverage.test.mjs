@@ -41,11 +41,11 @@ import {
   parseFilterBlock,
   splitJobs,
   gatingFilters,
-  parseWorkflowPrPaths,
   deriveInputs,
   dropSubsumed,
   gitignoreToGlobs,
 } from './lib/ci-path-coverage.mjs';
+import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -510,11 +510,12 @@ test('an unreadable job `if:` is a NAMED failure of the check (#10628)', () => {
 test('parseWorkflowPrPaths distinguishes no-paths from a paths list', () => {
   assert.deepEqual(
     parseWorkflowPrPaths("on:\n  pull_request:\n    branches: [main]\n    paths:\n      - 'a/**'\n"),
-    { triggersOnPr: true, paths: ['a/**'] },
+    { triggersOnPr: true, paths: ['a/**'], pathsIgnore: null },
   );
   assert.deepEqual(parseWorkflowPrPaths('on:\n  pull_request:\n    branches: [main]\n'), {
     triggersOnPr: true,
     paths: null,
+    pathsIgnore: null,
   });
   assert.equal(parseWorkflowPrPaths('on:\n  schedule:\n    - cron: "0 0 * * *"\n').triggersOnPr, false);
 });
@@ -795,16 +796,27 @@ const PR_BLOCK = "on:\n  pull_request:\n    paths:\n      - 'rust/**'\n";
 
 test('parseWorkflowPrPaths still reads the block form it was written for', () => {
   // The refusals below must not have been bought by refusing everything.
-  assert.deepEqual(parseWorkflowPrPaths(PR_BLOCK), { triggersOnPr: true, paths: ['rust/**'] });
+  assert.deepEqual(parseWorkflowPrPaths(PR_BLOCK), { triggersOnPr: true, paths: ['rust/**'], pathsIgnore: null });
   assert.deepEqual(parseWorkflowPrPaths("on:\n  pull_request:\n    paths-ignore:\n      - 'docs/**'\n"), {
     triggersOnPr: true,
     paths: null,
+    pathsIgnore: ['docs/**'],
   });
   // No `paths:` at all is genuinely "every path", and must stay null.
   assert.deepEqual(parseWorkflowPrPaths('on:\n  pull_request:\n'), {
     triggersOnPr: true,
     paths: null,
+    pathsIgnore: null,
   });
+});
+
+test('a negated paths entry is refused, not read as coverage', () => {
+  assert.throws(
+    () => parseWorkflowPrPaths("on:\n  pull_request:\n    paths:\n      - 'a/**'\n      - '!a/b/**'\n"),
+    /negated entry \(!a\/b\/\*\*\)/,
+  );
+  // In paths-ignore a `!` only narrows the ignore, so it is kept.
+  assert.deepEqual(parseWorkflowPrPaths("on:\n  pull_request:\n    paths-ignore:\n      - 'a/**'\n      - '!a/b/**'\n").pathsIgnore, ['a/**', '!a/b/**']);
 });
 
 test('an INLINE paths list is refused, not read as "triggers on everything"', () => {
@@ -843,5 +855,18 @@ test('the checker NAMES the workflow it could not parse, rather than throwing a 
   assert.match(r.out, /zz-inline-paths\.yml/, 'the report must name the workflow');
   assert.match(r.out, /written inline/);
   assert.doesNotMatch(r.out, /at parseWorkflowPrPaths/, 'not an uncaught stack trace');
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('a pull_request paths-ignore fails closed instead of reading as "every path"', () => {
+  const root = mirrorRepo();
+  writeFileSync(
+    join(root, '.github/workflows/zz-paths-ignore.yml'),
+    "name: Ignore\non:\n  pull_request:\n    paths-ignore:\n      - 'scripts/**'\njobs:\n  a:\n    name: A\n" +
+      '    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/check-module-size.mjs\n',
+  );
+  const r = run(root);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /zz-paths-ignore\.yml -- on\.pull_request\.paths-ignore is not supported by this audit/);
   rmSync(root, { recursive: true, force: true });
 });

@@ -37,7 +37,7 @@ export const pack42De = {
   'visibilityChips.structuralAnalyticalOnly': 'Nur analytisch',
   'visibilityChips.structuralPhysicalOnly': 'Nur physisch',
   'visibilityChips.clearAriaLabel': '{reason} aufheben',
-  'visibilityChips.keptTooltip': 'Alle anzeigen behält diese Einstellung bei. Ändern Sie sie im zugehörigen Steuerelement.',
+  'visibilityChips.keptTooltip': 'Alle anzeigen behält diese Einstellung bei. Änderung über das zugehörige Steuerelement.',
   'visibilityChips.resetEverything': 'Alles zurücksetzen',
   "webgpuTroubleshooting.disabledCaption.intro": "Datei-Upload deaktiviert — die Werkzeuge funktionieren weiterhin über die",
   "webgpuTroubleshooting.disabledCaption.cliLink": "CLI",

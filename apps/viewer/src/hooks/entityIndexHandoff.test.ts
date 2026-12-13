@@ -30,15 +30,23 @@ type OnEntityIndex = NonNullable<
   NonNullable<Parameters<GeometryProcessor['processAdaptive']>[1]>['onEntityIndex']
 >;
 
-type Call = [Uint32Array, Uint32Array, Uint32Array, number | undefined, number | undefined];
+type Call = [
+  Uint32Array,
+  Uint32Array,
+  Uint32Array,
+  number | undefined,
+  number | undefined,
+  Uint16Array | undefined,
+  string[] | undefined,
+];
 
 function recordingSink(): { sink: EntityIndexSink; calls: Call[] } {
   const calls: Call[] = [];
   return {
     calls,
     sink: {
-      setEntityIndex(ids, starts, lengths, oversizedIdCount, malformedRecordCount) {
-        calls.push([ids, starts, lengths, oversizedIdCount, malformedRecordCount]);
+      setEntityIndex(ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings) {
+        calls.push([ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings]);
       },
     },
   };
@@ -113,13 +121,31 @@ describe('forwardEntityIndexTo (#3790 pre-pass handoff)', () => {
     assert.equal(calls[0][4], 1);
   });
 
-  it('declares all five parameters, so a shortened forward is caught', () => {
+  it('declares all seven parameters, so a shortened forward is caught', () => {
     // The regression this guards: someone replaces the helper's body (or the
-    // call site's use of it) with a four-argument forward. TypeScript cannot
-    // see that -- the fifth parameter is optional on both sides, so dropping
-    // it compiles -- but `Function.length` counts declared parameters before
-    // the first optional one is bound, and this callback declares five.
-    assert.equal(forwardEntityIndexTo(() => null).length, 5);
+    // call site's use of it) with a shortened forward. TypeScript cannot see
+    // that -- optional parameters match on both sides -- so `Function.length`
+    // pins all seven parameters (columns, both refusal counts, and scan-time types).
+    assert.equal(forwardEntityIndexTo(() => null).length, 7);
+  });
+
+  it('forwards scan-time typeIndices and typeStrings (args 6 and 7) immediately and on deferred release', () => {
+    const typeIndices = Uint16Array.from([0]);
+    const typeStrings = ['IFCWALL'];
+
+    const imm = recordingSink();
+    forwardEntityIndexTo(() => imm.sink)(IDS, STARTS, LENGTHS, 0, 0, typeIndices, typeStrings);
+    assert.equal(imm.calls[0][5], typeIndices);
+    assert.equal(imm.calls[0][6], typeStrings);
+
+    const def = recordingSink();
+    const handoff = forwardEntityIndexTo(() => def.sink, true);
+    handoff(IDS, STARTS, LENGTHS, 1, 0, typeIndices, typeStrings);
+    assert.equal(def.calls.length, 0);
+    handoff.release();
+    assert.equal(def.calls.length, 1);
+    assert.equal(def.calls[0][5], typeIndices);
+    assert.equal(def.calls[0][6], typeStrings);
   });
 });
 
@@ -135,7 +161,7 @@ describe('deferred entity-index handoff for cold-load memory', () => {
     assert.equal(calls[0][0], IDS, 'do not copy the shared index');
     assert.equal(calls[0][1], STARTS);
     assert.equal(calls[0][2], LENGTHS);
-    assert.deepEqual(calls[0].slice(3), [3, 1]);
+    assert.deepEqual(calls[0].slice(3, 5), [3, 1]);
   });
 
   it('forwards a late index when the geometry completion signal arrived first', () => {
@@ -143,7 +169,7 @@ describe('deferred entity-index handoff for cold-load memory', () => {
     const handoff = forwardEntityIndexTo(() => sink, true);
     handoff.release();
     handoff(IDS, STARTS, LENGTHS, 0, 0);
-    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 0, 0]]);
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 0, 0, undefined, undefined]]);
   });
 
   it('uses the current parser when an empty or failed stream releases metadata', () => {
@@ -153,7 +179,22 @@ describe('deferred entity-index handoff for cold-load memory', () => {
     const { sink, calls } = recordingSink();
     parser = sink;
     handoff.release();
-    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, undefined, undefined]]);
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, undefined, undefined, undefined, undefined]]);
+  });
+
+  it('#13015: a File index waits for the shared source even after the contiguous-path deadline', (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    let parser: EntityIndexSink | null = null;
+    const handoff = forwardEntityIndexTo(() => parser, true, null);
+    const typeIndices = Uint16Array.of(0);
+    const typeStrings = ['IFCWALL'];
+    handoff(IDS, STARTS, LENGTHS, 3, 1, typeIndices, typeStrings);
+    context.mock.timers.tick(10_001);
+
+    const { sink, calls } = recordingSink();
+    parser = sink;
+    handoff.release();
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 3, 1, typeIndices, typeStrings]]);
   });
 
   it('does not retain an obsolete handoff after the parser falls back', () => {
@@ -166,7 +207,7 @@ describe('deferred entity-index handoff for cold-load memory', () => {
     handoff.release();
     assert.equal(calls.length, 0);
     handoff(IDS, STARTS, LENGTHS, 0, 0);
-    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 0, 0]]);
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 0, 0, undefined, undefined]]);
   });
 
   it('releases a slow geometry stream before the parser needs its own fallback scan', { timeout: 2000 }, async () => {
@@ -177,7 +218,7 @@ describe('deferred entity-index handoff for cold-load memory', () => {
       }), true, 1);
       handoff(IDS, STARTS, LENGTHS, 3, 1);
     });
-    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 3, 1]]);
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 3, 1, undefined, undefined]]);
   });
 
   it('reports delivery failure without retrying stale columns at shutdown', () => {

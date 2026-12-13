@@ -577,7 +577,7 @@ impl MeshCollection {
     #[wasm_bindgen(getter, js_name = diagnostics)]
     pub fn diagnostics(&self) -> JsValue {
         match self.diagnostics.as_ref() {
-            Some(d) => serde_wasm_bindgen::to_value(d).unwrap_or(JsValue::UNDEFINED),
+            Some(d) => crate::js_serialize::geometry_diagnostics_to_js(d),
             None => JsValue::UNDEFINED,
         }
     }

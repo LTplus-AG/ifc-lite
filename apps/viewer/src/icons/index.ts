@@ -57,6 +57,7 @@ export { default as Schedule } from '~icons/viewer/schedule';
 export { default as Chart } from '~icons/viewer/chart';
 export { default as Document } from '~icons/viewer/document';
 export { default as Extension } from '~icons/viewer/extension';
+export { default as Profiles } from '~icons/viewer/profiles';
 export { default as EditElement } from '~icons/viewer/edit-element';
 export { default as ImportData } from '~icons/viewer/import-data';
 export { default as EditProperty } from '~icons/viewer/edit-property';
@@ -95,3 +96,17 @@ export { default as StructuralSupports } from '~icons/viewer/structural-supports
 export { default as StructuralDerive } from '~icons/viewer/structural-derive';
 
 export { default as FileCityjson } from '~icons/viewer/file-cityjson';
+export { default as Transparent } from '~icons/viewer/transparent';
+export { default as Opacity } from '~icons/viewer/opacity';
+export { default as ResetTransparency } from '~icons/viewer/reset-transparency';
+export { default as CollectionVisibility } from '~icons/viewer/collection-visibility';
+export { default as ResetColors } from '~icons/viewer/reset-colors';
+export { default as Changes } from '~icons/viewer/changes';
+export { default as IdsStudio } from '~icons/viewer/ids-studio';
+export { default as ModelTags } from '~icons/viewer/model-tags';
+export { default as OpenFederationSetup } from '~icons/viewer/open-federation-setup';
+export { default as Help } from '~icons/viewer/help';
+export { default as Learn } from '~icons/viewer/learn';
+export { default as RenderVideo } from '~icons/viewer/render-video';
+export { default as MoreFormats } from '~icons/viewer/more-formats';
+export { default as CommandPaletteIcon } from '~icons/viewer/command-palette';

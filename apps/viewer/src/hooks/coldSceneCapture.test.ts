@@ -49,6 +49,7 @@ it('#12979 distinguishes an OPFS writer failure from a model removed before the 
     },
     cacheKey: 'cache', sampledFingerprint: 'fingerprint', file: new File([], 'test.ifc'), headBuf: new ArrayBuffer(0),
     modelId: model.id, dataStore, allMeshes: [], totalVertices: 0, totalTriangles: 0, maxExpressId: 0, instancedShards: [],
+    instancedEvidence: {},
     coordinateInfo: { originalBounds: bounds, shiftedBounds: bounds, originShift: bounds.min, hasLargeCoordinates: false },
     placementIdentity: Promise.resolve(undefined), mergeLayers: false, skipSmallCuts: false, tessellationTier: undefined,
     compact: false, isStale: () => false, trace,

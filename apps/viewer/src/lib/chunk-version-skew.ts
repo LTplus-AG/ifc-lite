@@ -303,6 +303,24 @@ export function afterChunkReloadWindow(callback: () => void): void {
   }
 }
 
+let optionalImports = 0;
+const handledOptionalFailures = new Set<unknown>();
+
+/** An optional chunk has an in-page fallback. Its own caller handles the import failure. */
+export async function importOptionalChunk<T>(load: () => Promise<T>, report: (error: unknown) => void): Promise<T | null> {
+  optionalImports++;
+  try {
+    return await load();
+  } catch (error) {
+    handledOptionalFailures.add(error);
+    setTimeout(() => handledOptionalFailures.delete(error), 0);
+    report(error);
+    return null;
+  } finally {
+    optionalImports--;
+  }
+}
+
 let installed = false;
 
 /**
@@ -317,7 +335,16 @@ export function installChunkVersionSkewRecovery(): void {
   if (installed || typeof window === 'undefined') return;
   installed = true;
   window.addEventListener('vite:preloadError', (event) => {
-    handlePreloadError(event as VitePreloadErrorEvent);
+    const failure = event as VitePreloadErrorEvent;
+    if (optionalImports && !isCssPreloadFailure(failure.payload)) {
+      // Vite dispatches before rejecting the import. Give the optional caller's
+      // catch a turn to claim this exact error without swallowing Vite's rejection.
+      setTimeout(() => {
+        if (!handledOptionalFailures.has(failure.payload)) handlePreloadError(failure);
+      }, 0);
+      return;
+    }
+    handlePreloadError(failure);
   });
 }
 

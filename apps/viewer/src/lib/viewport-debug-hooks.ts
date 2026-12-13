@@ -159,6 +159,8 @@ export function installViewportDebugHooks(
     // screen-sized attachments (MSAA colour/object-id/depth, picker, post passes).
     gpu: { ...renderer.getScene().getResidentGpuBytes(), renderTargets: renderer.getRenderTargetBytes() },
     cpuBytes: renderer.getScene().getResidentCpuBytes(),
+    // Instanced occurrences/templates and the GPU-driven pool's engagement (gpu-instancing-phase2 qualification).
+    instancing: renderer.getScene().getInstancingStats?.() ?? null,
     // GPU-resident point-cloud points: what COPC LOD bounds by its budget (#6869).
     pointCloudPoints: renderer.getPointCloudPointCount(),
     // Internal Gaussian adapter residency and pass counters (#8565): no capture contents.

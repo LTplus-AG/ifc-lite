@@ -10,6 +10,7 @@
  */
 
 import type { TourId } from './types';
+import { safeStorageGetJson, safeStorageSet } from '@/utils/safeStorage';
 
 const STORAGE_KEY = 'ifc-lite:tours:v1';
 
@@ -38,30 +39,18 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 function read(): TourStorage {
   if (typeof window === 'undefined') return { tours: {} };
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { tours: {} };
-    const parsed: unknown = JSON.parse(raw);
-    if (!isPlainObject(parsed)) return { tours: {} };
-    return {
-      inviteDismissedAt: typeof parsed.inviteDismissedAt === 'string' ? parsed.inviteDismissedAt : undefined,
-      notices: isPlainObject(parsed.notices) ? (parsed.notices as Record<string, string>) : {},
-      tours: isPlainObject(parsed.tours) ? (parsed.tours as Record<string, TourRecord>) : {},
-    };
-  } catch {
-    // Privacy modes throw on localStorage access and malformed JSON is not
-    // worth surfacing - both degrade to "no tour history".
-    return { tours: {} };
-  }
+  const parsed = safeStorageGetJson(STORAGE_KEY);
+  if (!isPlainObject(parsed)) return { tours: {} };
+  return {
+    inviteDismissedAt: typeof parsed.inviteDismissedAt === 'string' ? parsed.inviteDismissedAt : undefined,
+    notices: isPlainObject(parsed.notices) ? (parsed.notices as Record<string, string>) : {},
+    tours: isPlainObject(parsed.tours) ? (parsed.tours as Record<string, TourRecord>) : {},
+  };
 }
 
 function write(next: TourStorage): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Quota / private mode - the flag just won't persist this session.
-  }
+  safeStorageSet(STORAGE_KEY, JSON.stringify(next));
 }
 
 export function isInviteDismissed(): boolean {
@@ -84,7 +73,7 @@ export function isNoticeDismissed(id: string): boolean {
 
 export function dismissNotice(id: string): void {
   const s = read();
-  s.notices = { ...(s.notices ?? {}), [id]: new Date().toISOString() };
+  s.notices = { ...s.notices, [id]: new Date().toISOString() };
   write(s);
 }
 

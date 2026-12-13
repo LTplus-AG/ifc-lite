@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { NEW_IFC_CAPABILITY } from '@/lib/actions/new-ifc-file';
 import { buildLoadReports } from '../../loadReport';
 import type { EvidenceAdapter } from './types';
@@ -14,7 +15,7 @@ export const loadReportAdapter: EvidenceAdapter = {
   suggestionKeys: ['newIfc.suggest', 'assistant.suggestLoadReport', 'assistant.suggestAuthoring', 'assistant.suggestIdsDraft', 'assistant.suggestRulesDraft', 'assistantArtifacts.suggestList', 'assistantArtifacts.suggestChart'],
   readiness: s => s.models.size ? { status: { labelKey: 'assistant.pickModels', params: { count: s.models.size } }, ready: true }
     : { status: { labelKey: 'newIfc.capabilityReady' }, ready: true },
-  identity: s => s.models,
+  identity: selectModelEvidenceInputs,
   capture: (s, limit) => {
     const reports = buildLoadReports(s.models);
     return {

@@ -48,8 +48,9 @@ interface FlavorListViewProps {
   activeId: string | undefined;
   busy: boolean;
   readPhase?: 'loading' | 'ready' | 'unavailable';
-  /** Count of lenses currently in viewer state — surfaces "you have N lenses uncaptured" hint. */
-  liveLensCount: number;
+  /** Capturable lenses currently in viewer state — surfaces uncaptured-lens hint when missing or edited. */
+  liveLenses: readonly Flavor['lenses'][number][];
+  uncapturedLensCount: number;
   onActivate(id: string): void;
   onExport(id: string): void;
   onDelete(id: string): void;
@@ -72,7 +73,8 @@ export function FlavorListView({
   activeId,
   busy,
   readPhase = 'ready',
-  liveLensCount,
+  liveLenses,
+  uncapturedLensCount,
   onActivate,
   onExport,
   onDelete,
@@ -84,6 +86,7 @@ export function FlavorListView({
   onCreate,
 }: FlavorListViewProps) {
   const { t, locale } = useTranslation();
+  const liveLensCount = liveLenses.length;
   const target = useLibraryFocus(state => state.target);
   const requested = target?.kind === 'profile' ? target : null;
   const newFlavorNameId = useId();
@@ -196,7 +199,7 @@ export function FlavorListView({
                 ...creating,
                 mode: creating.mode === 'snapshot' ? 'empty' : 'snapshot',
               })}
-              disabled={busy || liveLensCount === 0}
+              disabled={busy}
               title={
                 creating.mode === 'snapshot'
                   ? t('extensionsFlavors.flavorListView.switchToEmptyTitle')
@@ -230,8 +233,8 @@ export function FlavorListView({
           {flavors.map((flavor) => {
             const isActive = flavor.id === activeId;
             const isRenaming = renamingId === flavor.id;
-            const hasUncaptured = isActive && liveLensCount > flavor.lenses.length;
-            const uncapturedCount = liveLensCount - flavor.lenses.length;
+            const uncapturedCount = isActive ? uncapturedLensCount : 0;
+            const hasUncaptured = uncapturedCount > 0;
             const displayName = localizedFlavorName(flavor, t);
             const displayDescription = localizedFlavorDescription(flavor, t);
             return (

@@ -319,5 +319,3 @@ export function useScanSectionLayer(params: UseScanSectionLayerParams): UseScanS
     [selection, hasPointCloud, outline, outlineFailed],
   );
 }
-
-export default useScanSectionLayer;

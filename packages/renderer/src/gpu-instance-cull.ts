@@ -15,7 +15,7 @@
  * compacted region and bump that group's `drawIndexedIndirect` instance
  * count with an atomic.
  */
-import { MAX_RTE_EYE_RELATIVE_METRES } from './relative-to-eye.js';
+import { MAX_RTE_EYE_RELATIVE_METRES, MAX_RTE_SOURCE_ABS_METRES } from './relative-to-eye.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAGS_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 
 /** State bits (low 16) and palette index (high 16) of one occurrence. */
@@ -272,3 +272,26 @@ export function poolCullParams(camera: PoolCullCamera, eye: readonly [number, nu
  */
 export const POOL_VIEW_COLOUR = 0, POOL_VIEW_SHADOW = 1, POOL_VIEW_PICK = 2;
 export type PoolCullView = typeof POOL_VIEW_COLOUR | typeof POOL_VIEW_SHADOW | typeof POOL_VIEW_PICK;
+
+/**
+ * Cull entries of occurrences `lo..hi`: the canonical f64 anchor split into f32
+ * high/low parts, the bounding-sphere radius and the draw group. `drawable`
+ * gets each occurrence's verdict: outside the f64 source envelope (or
+ * non-finite) it is not drawable, like the CPU packer, until a move brings it back.
+ */
+export function packCullEntries(anchors: Float64Array, radii: Float32Array, group: number, lo: number, hi: number, drawable: (i: number, ok: boolean) => void): Float32Array {
+  const cull = new Float32Array((hi - lo) * CULL_FLOATS);
+  const cullU = new Uint32Array(cull.buffer);
+  for (let i = lo; i < hi; i++) {
+    const ax = anchors[i * 3]!, ay = anchors[i * 3 + 1]!, az = anchors[i * 3 + 2]!, o = (i - lo) * CULL_FLOATS;
+    const ok = Math.abs(ax) <= MAX_RTE_SOURCE_ABS_METRES && Math.abs(ay) <= MAX_RTE_SOURCE_ABS_METRES && Math.abs(az) <= MAX_RTE_SOURCE_ABS_METRES;
+    drawable(i, ok);
+    if (!ok) continue;
+    // f64 → (high, low) f32 split, inlined (no per-occurrence allocation on multi-million uploads).
+    const xh = Math.fround(ax), yh = Math.fround(ay), zh = Math.fround(az);
+    const r = radii[i]!;
+    cull[o] = xh; cull[o + 1] = yh; cull[o + 2] = zh; cull[o + 3] = Number.isFinite(r) && r >= 0 ? Math.min(r, UNBOUNDED_RADIUS) : UNBOUNDED_RADIUS;
+    cull[o + 4] = ax - xh; cull[o + 5] = ay - yh; cull[o + 6] = az - zh; cullU[o + 7] = group;
+  }
+  return cull;
+}

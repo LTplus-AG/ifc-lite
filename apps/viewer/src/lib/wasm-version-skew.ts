@@ -21,6 +21,7 @@
  * assets are also unreachable) can't spin in a reload loop.
  */
 
+import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
 import {
   isWasmAssetUnavailableError,
   isWorkerScriptSkewMessage,
@@ -217,13 +218,9 @@ export interface SkewNoiseDeps {
 
 const defaultNoiseDeps: SkewNoiseDeps = {
   now: () => Date.now(),
-  read: (k) => {
-    try { return sessionStorage.getItem(k); } catch { return null; }
-  },
+  read: (key) => safeStorageGet(key, 'sessionStorage'),
   hasRecentReload: recentlyReloaded,
-  write: (k, v) => {
-    try { sessionStorage.setItem(k, v); } catch { /* blocked storage — see below */ }
-  },
+  write: (key, value) => { safeStorageSet(key, value, 'sessionStorage'); },
 };
 
 /**

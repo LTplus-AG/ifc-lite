@@ -106,6 +106,9 @@ describe('native export registry automation (#10525)', () => {
     useViewerStore.setState({ models });
     const usd = new TextEncoder().encode('#usda 1.0');
     t.mock.method(GeometryProcessor.prototype, 'init', async () => {});
+    if (typeof GeometryProcessor.prototype.ensureExtras === 'function') {
+      t.mock.method(GeometryProcessor.prototype, 'ensureExtras', async () => undefined);
+    }
     t.mock.method(GeometryProcessor.prototype, 'exportUsd', () => usd);
     const OriginalBlob = globalThis.Blob;
     const seen: BlobPart[] = [];

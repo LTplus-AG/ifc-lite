@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip deterministic out.free() in simplifyMeshesViaBridge in mesh-simplify-kmz.ts so mesh-simplify-kmz.test.ts must go red.",
+  "key": "packages/geometry/src/mesh-simplify-kmz.ts",
+  "mutation": "tests/evidence/arch-w1-08-geometry-protocol/mutation.oracle.patch",
+  "test": "packages/geometry/src/mesh-simplify-kmz.test.ts"
+}

@@ -9,7 +9,7 @@ import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/li
  * 3D viewport component
  */
 
-import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, useMemo } from 'react';
 import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer/core';
 import type { MeshData, CoordinateInfo, PointCloudAsset } from '@ifc-lite/geometry';
 import { applyViewpointToCamera } from '@/lib/presentation/apply-viewpoint';
@@ -105,6 +105,8 @@ interface ViewportProps {
   modelIdToIndex?: Map<string, number>;
   /** When true, the WebGPU canvas clears transparent so the CesiumJS globe behind it is visible. */
   cesiumActive?: boolean;
+  prewarming?: boolean;
+  onRendererHealthChange?: (status: 'ready' | 'prewarm-failed' | 'active-failed') => void;
   releaseGeometryAfterStream?: boolean;
   onGeometryReleased?: () => void;
 }
@@ -116,7 +118,7 @@ export function Viewport({
   coordinateInfo, sectionCoordinateInfo,
   computedIsolatedIds,
   modelIdToIndex,
-  cesiumActive,
+  cesiumActive, prewarming = false, onRendererHealthChange,
   releaseGeometryAfterStream = false, onGeometryReleased,
 }: ViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -587,6 +589,14 @@ export function Viewport({
   // Helper: check if there are pending measurements
   const hasPendingMeasurements = () => hasPendingMeasurementState(useViewerStore.getState());
 
+  // Capture whether this initialization was speculative, even if the file
+  // opens before the asynchronous device initialization fails.
+  const captureRendererFailure = useEffectEvent(() => {
+    const status = prewarming ? 'prewarm-failed' : 'active-failed';
+    return () => onRendererHealthChange?.(status);
+  });
+  const reportRendererReady = useEffectEvent(() => onRendererHealthChange?.('ready'));
+
   // ===== Renderer initialization =====
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -594,6 +604,7 @@ export function Viewport({
 
     setIsInitialized(false);
     setInitError(null);
+    const rendererFailed = captureRendererFailure();
 
     let aborted = false;
     let resizeObserver: ResizeObserver | null = null;
@@ -653,6 +664,7 @@ export function Viewport({
       // Read-only debug/e2e hooks, cleared on viewport teardown below.
       installViewportDebugHooks(renderer, () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }), () => annotationLineVertexCountRef.current);
       setIsInitialized(true);
+      reportRendererReady();
 
       const camera = renderer.getCamera();
       const renderCurrent = () => {
@@ -945,12 +957,9 @@ export function Viewport({
           const geom = geometryRef.current;
           const scene = rendererRef.current?.getScene();
           const EXCLUDE = new Set(['IfcSite', 'IfcSpace']);
-          let bounds = geom ? placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids, inHiddenModel) : null;
+          let bounds = placedBoundsExcludingTypes(geom, EXCLUDE, typeHiddenRef.current?.ids, inHiddenModel);
           // Merge in instanced and GPU-tessellated occurrences (not present in flat meshes), skipping
-          // excluded types via each id's OWN model store — instanced/GPU ids are
-          // federated global ids, so resolve them through the registry instead
-          // of assuming the active model (fromGlobalId is null pre-federation,
-          // where global === express and the active store is the right one).
+          // excluded types via each id's own model store.
           if (scene) {
             const mergeEntityBounds = (ids: Iterable<number>, getBox: (id: number) => BoundingBox3D | null | undefined) => {
               for (const id of ids) {
@@ -1079,8 +1088,10 @@ export function Viewport({
       // that silently stopped, and reach us not at all. This is the subscriber:
       // one toast, one tagged capture, per failure.
       unsubscribeViewportHealth = subscribeViewportHealth(renderer, undefined, () => {
-        if (!aborted) setGpuRecoveryEpoch((epoch) => epoch + 1);
-      });
+        if (aborted) return;
+        reportRendererReady();
+        setGpuRecoveryEpoch((epoch) => epoch + 1);
+      }, () => aborted ? undefined : captureRendererFailure());
 
       // Re-render on resize; a resize also ends Point mode's Live (#8886).
       resizeObserver = observeViewportCanvas(canvas, lastCameraStateRef, () => {
@@ -1094,6 +1105,7 @@ export function Viewport({
       const message = err instanceof Error ? err.message : 'Failed to initialize 3D renderer';
       console.error('[Viewport] Renderer init failed:', message);
       setInitError(message);
+      rendererFailed();
     });
 
     return () => {
@@ -1236,7 +1248,7 @@ export function Viewport({
 
   useKeyboardControls({
     rendererRef,
-    isInitialized,
+    isInitialized: isInitialized && !prewarming,
     keyboardHandlersRef,
     firstPersonModeRef,
     geometryBoundsRef,

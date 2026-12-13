@@ -5,7 +5,7 @@
 //! index-width selection; accessor assembly in [`super::emit_mesh`] consumes the written
 //! ranges it returns.
 
-use super::MeshView;
+use super::build::MeshView;
 use super::schema::{Buffer, BufferView};
 
 /// Written binary offsets and bounds returned by [`Chunker::write_mesh_f32`].

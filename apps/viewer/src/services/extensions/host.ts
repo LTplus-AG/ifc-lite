@@ -34,6 +34,7 @@ import {
   ActionLog,
   ActivationDispatcher,
   AuditLog,
+  DEFAULT_FLAVOR_ID,
   ExtensionLoader,
   ExtensionRuntime,
   IdleMineScheduler,
@@ -221,6 +222,7 @@ export class ExtensionHostService {
           this.logStorage.loadAudit(),
         ]);
         this.actionLog.hydrate(priorActions);
+        this.miner.setEvents(priorActions);
         this.audit.hydrate(priorAudit);
       } catch (err) {
         console.warn('[ext-host] log hydration failed; starting empty:', err);
@@ -553,6 +555,13 @@ export class ExtensionHostService {
       if (sidebar) {
         const { useViewerStore } = await import('@/store');
         useViewerStore.getState().applySidebarLayout(sidebar);
+      } else if (target.id === DEFAULT_FLAVOR_ID) {
+        const [{ useViewerStore }, { forgetLayoutPreset }] = await Promise.all([
+          import('@/store'),
+          import('@/store/layout-preset-reset'),
+        ]);
+        useViewerStore.getState().resetSidebarLayout();
+        forgetLayoutPreset();
       }
     } catch (err) {
       console.warn('[ext-host] sidebar layout restore on switch failed:', err);

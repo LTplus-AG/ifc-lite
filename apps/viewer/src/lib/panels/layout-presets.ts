@@ -20,6 +20,8 @@
 
 import type { TranslationKey } from '@/i18n';
 import type { AssistantPlacement } from '@/lib/assistant/placement';
+import { isFeatureEnabled } from '@/lib/features';
+import { isPanelOffered } from './availability';
 import { isWorkspacePanelId, type WorkspacePanelId } from './registry';
 
 export type LayoutPresetId = 'coordinator' | 'idsStudio';
@@ -45,7 +47,6 @@ export const COORDINATOR_PRESET: LayoutPresetDef = {
   id: 'coordinator',
   titleKey: 'layoutPresets.coordinator.title',
   descriptionKey: 'layoutPresets.coordinator.description',
-  // `review` is the cross-analysis review workspace (P18), reserved until registered.
   rail: ['clash', 'validation', 'bcf', 'compare', 'review', 'assistant', 'changes', 'loadReport'],
   primary: 'clash',
   secondary: 'bcf',
@@ -79,6 +80,7 @@ export function getLayoutPreset(id: string): LayoutPresetDef | undefined {
 export interface WorkspaceLayoutState {
   order: readonly WorkspacePanelId[];
   hiddenIds: readonly WorkspacePanelId[];
+  pinnedIds?: readonly WorkspacePanelId[] | null;
   expanded: boolean;
   primary: WorkspacePanelId;
   secondary: WorkspacePanelId | null;
@@ -99,6 +101,7 @@ export type LayoutPresetChange =
 export interface LayoutPresetPlan {
   order: WorkspacePanelId[];
   hiddenIds: WorkspacePanelId[];
+  pinnedIds: WorkspacePanelId[] | null;
   /** `null` = leave the docked pane as it is (the panel is floating / popped out). */
   primary: WorkspacePanelId | null;
   secondary: WorkspacePanelId | null;
@@ -111,30 +114,43 @@ export interface LayoutPresetPlan {
 const LEADERS: ReadonlySet<WorkspacePanelId> = new Set(['hierarchy', 'properties']);
 
 export function planLayoutPreset(current: WorkspaceLayoutState, preset: LayoutPresetDef): LayoutPresetPlan {
-  const registered = preset.rail.filter(isWorkspacePanelId);
+  const isOfferedPanel = (id: string): id is WorkspacePanelId => isWorkspacePanelId(id) && isPanelOffered(id);
+  const registered = preset.rail.filter(isOfferedPanel);
   const reserved = preset.rail.filter((id) => !isWorkspacePanelId(id));
   const chosen = new Set<WorkspacePanelId>(registered);
   const leaders = current.order.filter((id) => LEADERS.has(id) && !chosen.has(id));
   const rest = current.order.filter((id) => !LEADERS.has(id) && !chosen.has(id));
-  const order = [...leaders, ...registered, ...rest];
+  const pinnedMode = current.pinnedIds !== undefined && current.pinnedIds !== null;
+  // In pinned mode keep `sidebarOrder` in its 7-group order so the `Panels`
+  // directory stays cleanly grouped instead of splintering into 9+ headings.
+  const order = pinnedMode ? [...current.order] : [...leaders, ...registered, ...rest];
   const shown = registered.filter((id) => current.hiddenIds.includes(id));
   const hiddenIds = current.hiddenIds.filter((id) => !chosen.has(id));
+  const pinnedOrder = [...new Set<WorkspacePanelId>([
+    ...leaders.filter((id) => isPanelOffered(id) && (!hiddenIds.includes(id) || id === 'properties')),
+    ...registered,
+  ])];
+  const pinnedIds = pinnedMode ? pinnedOrder : null;
 
-  const wantPrimary = isWorkspacePanelId(preset.primary) ? preset.primary : null;
-  const wantSecondary = preset.secondary !== null && isWorkspacePanelId(preset.secondary) ? preset.secondary : null;
+  const wantPrimary = isOfferedPanel(preset.primary) ? preset.primary : null;
+  const wantSecondary = preset.secondary !== null && isOfferedPanel(preset.secondary) ? preset.secondary : null;
   const keepDetached = [wantPrimary, wantSecondary].filter((id): id is WorkspacePanelId => id !== null && current.detached.has(id));
   const primary = wantPrimary && !current.detached.has(wantPrimary) ? wantPrimary : null;
   const secondary = primary && wantSecondary && wantSecondary !== primary && !current.detached.has(wantSecondary) ? wantSecondary : null;
+  const assistantEnabled = isFeatureEnabled('ai.assistant');
+  const assistantPlacement = assistantEnabled ? preset.assistantPlacement : current.assistantPlacement;
 
   const changes: LayoutPresetChange[] = [];
-  const railMoved = registered.some((id, index) => current.order[leaders.length + index] !== id);
-  if (railMoved) changes.push({ kind: 'railFirst', ids: registered });
+  const railMoved = pinnedMode
+    ? (current.pinnedIds!.length !== pinnedOrder.length || pinnedOrder.some((id, index) => current.pinnedIds![index] !== id))
+    : registered.some((id, index) => current.order[leaders.length + index] !== id);
+  if (railMoved && registered.length > 0) changes.push({ kind: 'railFirst', ids: registered });
   if (shown.length) changes.push({ kind: 'railShown', ids: shown });
   if (!current.expanded) changes.push({ kind: 'expand' });
   if (primary && (primary !== current.primary || secondary !== current.secondary)) changes.push({ kind: 'dock', primary, secondary });
   if (keepDetached.length) changes.push({ kind: 'keepDetached', ids: keepDetached });
-  if (preset.assistantPlacement !== current.assistantPlacement) changes.push({ kind: 'assistant', placement: preset.assistantPlacement });
+  if (assistantEnabled && assistantPlacement !== current.assistantPlacement) changes.push({ kind: 'assistant', placement: assistantPlacement });
   if (reserved.length) changes.push({ kind: 'reserved', ids: reserved });
 
-  return { order, hiddenIds, primary, secondary, assistantPlacement: preset.assistantPlacement, changes };
+  return { order, hiddenIds, pinnedIds, primary, secondary, assistantPlacement, changes };
 }

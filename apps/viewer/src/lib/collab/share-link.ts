@@ -174,7 +174,7 @@ export function parseRoleFromToken(token: string): CollabRole | null {
       }
     }
   } catch {
-    // not a decodable payload (e.g. opaque server token) — caller defaults
+    // swallow-ok: opaque server token is not a decodable payload; caller falls back to null
   }
   return null;
 }

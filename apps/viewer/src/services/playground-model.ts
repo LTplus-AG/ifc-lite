@@ -29,28 +29,22 @@ function isValidAnthropicModel(id: string): boolean {
  * so a refresh that drops it degrades to the first Anthropic model instead of
  * sending a dead id to the API.
  */
+import { safeStorageGet, safeStorageSet } from '../utils/safeStorage.js';
+
 const PREFERRED_MODEL = 'claude-opus-5-5';
 const FALLBACK_MODEL = isValidAnthropicModel(PREFERRED_MODEL)
   ? canonicalModelId(PREFERRED_MODEL)
   : (getByokModelsForSource('anthropic')[0]?.id ?? PREFERRED_MODEL);
 
 export function getPlaygroundModel(): string {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored && isValidAnthropicModel(stored)) return canonicalModelId(stored);
-  } catch {
-    /* localStorage blocked / quota-exceeded — fall through to default */
-  }
+  const stored = safeStorageGet(STORAGE_KEY);
+  if (stored && isValidAnthropicModel(stored)) return canonicalModelId(stored);
   return FALLBACK_MODEL;
 }
 
 export function setPlaygroundModel(modelId: string): void {
   if (!isValidAnthropicModel(modelId)) return;
-  try {
-    localStorage.setItem(STORAGE_KEY, modelId);
-  } catch {
-    /* storage write failed — selection only lives for this tab session */
-  }
+  safeStorageSet(STORAGE_KEY, modelId);
   window.dispatchEvent(new Event(CHANGED_EVENT));
 }
 

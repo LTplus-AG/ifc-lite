@@ -136,6 +136,7 @@ pub(crate) mod geom_hash;
 /// apart on the same tolerance).
 pub(crate) mod grid;
 pub(crate) mod extrusion;
+mod extrusion_loft;
 pub(crate) mod instancing;
 /// Pure-Rust exact mesh-arrangement CSG kernel — the only CSG kernel, on
 /// every target (see docs/architecture/geometry-pipeline.md).

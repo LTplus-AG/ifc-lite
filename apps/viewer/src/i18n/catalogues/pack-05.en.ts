@@ -353,6 +353,8 @@ export const pack05En = {
   'ribbon.author.importData': 'Import data (CSV)',
   'ribbon.author.customizeGroup': 'Customize',
   'ribbon.author.extensionsTooltip': 'Extensions & profiles',
+  'ribbon.author.profiles': 'Profiles',
+  'ribbon.author.profilesTooltip': 'Profiles & workspace customization',
   'relationshipCard.exactRecords': 'Relationship Records ({count})',
   'relationshipCard.showMore': 'Show {count} more',
 } as const satisfies Record<string, TranslationValue>;

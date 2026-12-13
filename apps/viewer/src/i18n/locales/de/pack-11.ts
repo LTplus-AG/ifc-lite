@@ -112,6 +112,6 @@ export const pack11De = {
   "compareKeyProperty.label": "Abgleichen über",
   "compareKeyProperty.placeholder": "Tag oder Pset.Prop",
   "compareKeyProperty.globalId": "GlobalId",
-  "compareKeyProperty.invalidNote": "Kein gültiger Schlüssel – verwenden Sie Tag oder Pset.Property. Der Vergleich erfolgt weiterhin über {scheme}.",
+  "compareKeyProperty.invalidNote": "Kein gültiger Schlüssel – Tag oder Pset.Property verwenden. Der Vergleich erfolgt weiterhin über {scheme}.",
   "compareKeyProperty.duplicateNote": {"one": "Bei 1 angegebenen Wert, den mehrere Bauteile teilen, wurde auf GlobalId zurückgegriffen: {values}", "other": "Bei {count} angegebenen Werten, die mehrere Bauteile teilen, wurde auf GlobalId zurückgegriffen: {values}"},
 } satisfies Catalogue;

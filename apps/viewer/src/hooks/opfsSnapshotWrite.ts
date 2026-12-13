@@ -16,7 +16,7 @@
  * Cold-open time is unaffected because nothing runs before settle.
  */
 
-import { encodeSceneSnapshotInSlices, sceneSnapshotPolicyCompatible } from '@ifc-lite/renderer';
+import { encodeSceneSnapshotInSlices, sceneSnapshotPolicyCompatible } from '@ifc-lite/renderer/core';
 import { yieldToTask } from '@ifc-lite/data';
 import {
   compressSourceInPlace,
@@ -25,6 +25,8 @@ import {
   type IfcDataStore,
   type IfcSourceTransfer,
 } from '@ifc-lite/parser';
+import { importOptionalChunk } from '../lib/chunk-version-skew.js';
+import { offersCesium } from '../lib/geo/effective-georef.js';
 import { decodeInstancedShard, type CoordinateInfo, type MeshData, type TessellationQuality } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { afterModelSettled } from '../lib/perf/afterLoad.js';
@@ -35,9 +37,10 @@ import { overlayRtcContextFor } from '../lib/overlay-parse/rtc-context.js';
 import { getWholeSourceForWorker, parseSymbolicFlatWithOutcome } from '../lib/overlay-parse/index.js';
 import type { FlatSymbolic } from '../lib/overlay-parse/symbolic-flat.js';
 import { hasSymbolicOwners } from './symbolic-parse-source-key.js';
+import { flatParseCompletion, markFlatParse } from './symbolic-parse-outcomes.js';
 import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
 import { peekSourceFlat, seedSourceFlat } from './symbolic-source-flat-cache.js';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { SNAPSHOT_CAPTURE_MAX_BYTES } from './coldSceneCapture.js';
 import type { CapturedScene, SnapshotWriteOutcome } from './sceneSnapshotWrite.js';
 import { buildOpfsOptionsKey } from './geometryCacheKey.js';
@@ -45,6 +48,8 @@ import { computeHeadHash } from '../services/opfs-cache/opfs-format.js';
 import { encodeOpfsGpuSnapshot, packCompactPages } from '../services/opfs-cache/opfs-gpu-codec.js';
 import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { encodeOpfsSource, OPFS_RAW_SOURCE_MAX_BYTES } from '../services/opfs-cache/opfs-source-codec.js';
+import { encodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
+import type { InstancedEvidence } from '../services/opfs-cache/opfs-analysis-evidence.js';
 import { writeOpfsSnapshotEntry } from '../services/opfs-cache/opfs-store.js';
 
 const SLICE_IDLE_TIMEOUT_MS = 500;
@@ -65,6 +70,7 @@ export interface WriteOpfsColdSnapshotParams {
   coordinateInfo: CoordinateInfo;
   maxExpressId: number;
   instancedShards: readonly ArrayBuffer[];
+  instancedEvidence: InstancedEvidence;
   placementIdentity: Promise<string | undefined>;
   mergeLayers: boolean;
   skipSmallCuts: boolean;
@@ -113,13 +119,14 @@ async function resolveSymbolicFlatForSnapshot(dataStore: IfcDataStore): Promise<
   const key = sourceFlatKey(dataStore, rtc);
   if (key) {
     const existing = peekSourceFlat(key);
-    if (existing) return existing;
+    if (existing) return flatParseCompletion(existing).kind === 'success' ? existing : undefined;
   }
   try {
     const parsed = await parseSymbolicFlatWithOutcome(getWholeSourceForWorker({ source: dataStore.source }), false, 'overlay', rtc.frame);
     if (parsed.kind === 'success') {
-      if (key) seedSourceFlat(key, parsed.flat);
-      return parsed.flat;
+      const flat = markFlatParse(parsed.flat, { kind: 'success' });
+      if (key) seedSourceFlat(key, flat);
+      return flat;
     }
   } catch (err) {
     console.warn('[OPFS Cache] symbolic overlay capture skipped:', err);
@@ -130,7 +137,7 @@ async function resolveSymbolicFlatForSnapshot(dataStore: IfcDataStore): Promise<
 /** Schedule and execute the off-path OPFS snapshot write for a settled cold load. */
 export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams): Promise<SnapshotWriteOutcome> {
   const {
-    captured, cacheKey, sampledFingerprint, file, headBuf, modelId,
+    instancedEvidence, captured, cacheKey, sampledFingerprint, file, headBuf, modelId,
     dataStore, allMeshes, totalVertices, totalTriangles, coordinateInfo, maxExpressId,
     instancedShards, placementIdentity, mergeLayers, skipSmallCuts, tessellationTier, compact,
     isStale, trace,
@@ -152,6 +159,10 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
     if (!sceneSnapshotPolicyCompatible(captured.snapshot.policy, captured.policyNow())) return finish('policy-changed');
     const changed = captured.changedSince();
     if (changed) return finish('scene-changed', { reason: changed });
+
+    const georeferencing = extractGeoreferencingOnDemand(dataStore);
+    if (offersCesium(georeferencing)) return finish('refused', { reason: 'world-view-needs-meshes' });
+    if (georeferencing) dataStore.georeferencing = georeferencing;
 
     const t0 = performance.now();
     const renderer = getGlobalRenderer();
@@ -181,18 +192,16 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
     if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
 
     // Precompute georef metadata, georef doctor facts, and symbolic overlays while source is still uncompressed!
-    if (dataStore.georeferencing === undefined) {
-      const info = extractGeoreferencingOnDemand(dataStore);
-      if (info) dataStore.georeferencing = info;
-    }
     if (dataStore.lengthUnitScale === undefined && dataStore.source?.length && dataStore.entityIndex) {
       dataStore.lengthUnitScale = extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
     }
     let georefFacts: import('@ifc-lite/sdk/georef-doctor').GeorefFacts | null | undefined;
     if (dataStore.georeferencing?.hasGeoreference) {
       try {
-        const { getOrCollectGeorefFacts } = await import('../lib/geo/georef-diagnosis.js');
-        georefFacts = getOrCollectGeorefFacts(dataStore);
+        const georefModule = await importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
+          console.warn('[OPFS Cache] georef facts capture skipped:', error);
+        });
+        georefFacts = georefModule?.getOrCollectGeorefFacts(dataStore);
       } catch (err) {
         console.warn('[OPFS Cache] georef facts capture skipped:', err);
       }
@@ -231,17 +240,21 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
       { totalVertices, totalTriangles, meshCount, maxExpressId, coordinateInfo },
       {
         meshedExpressIds,
+        analysis: { meshes: allMeshes, instanced: instancedEvidence },
         ...(georefFacts !== undefined ? { georefFacts } : {}),
-        ...(symbolicFlat ? { symbolicFlat } : {}),
+        ...(symbolicFlat ? { symbolicFlat, symbolicFlatComplete: true as const } : {}),
       },
     );
 
+    await sliceGap();
+    if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+    const cpuBuffer = await encodeOpfsCpuGeometry(allMeshes, coordinateInfo);
     const fullSourceHash = await placementIdentity;
     if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
     const changedAfter = captured.changedSince();
     if (changedAfter) return finish('scene-changed', { reason: changedAfter });
 
-    const totalBytes = gpuBuffer.byteLength + metaBuffer.byteLength + sourceBuffer.byteLength;
+    const totalBytes = gpuBuffer.byteLength + metaBuffer.byteLength + sourceBuffer.byteLength + cpuBuffer.byteLength;
     const stored = await writeOpfsSnapshotEntry({
       key: cacheKey,
       optionsKey: buildOpfsOptionsKey({ mergeLayers, skipSmallCuts, tessellationTier, compact }),
@@ -256,6 +269,7 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
       gpuBuffer,
       metaBuffer,
       sourceBuffer,
+      cpuBuffer,
     });
 
     const encodeMs = Math.round(performance.now() - t0);

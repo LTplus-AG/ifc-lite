@@ -10,7 +10,6 @@
  * - Hierarchical paths: "uuid/ChildName/GrandchildName"
  */
 
-import type { ComposedNode, IfcxNode } from './types.js';
 import type { IfcxLayer } from './layer-stack.js';
 
 /**
@@ -103,7 +102,7 @@ export class PathIndex {
    */
   private buildHierarchicalIndex(): void {
     // For each root node, build full hierarchical paths
-    for (const [uuid, entry] of this.byUuid) {
+    for (const uuid of this.byUuid.keys()) {
       this.indexHierarchicalPaths(uuid, uuid, []);
     }
   }

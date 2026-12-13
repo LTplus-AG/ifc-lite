@@ -24,9 +24,11 @@ export function isGpuInstancingEnabled(readFeatureFlag?: (key: string) => unknow
   return isPerfFlagOff(raw) ? false : huge; // unrecognised values do not override
 }
 
+const GPU_INSTANCING_MIN_OCCURRENCES = 16_384;
+
 /** Hand the flag to a fresh renderer before instanced shards stream in; a no-op when off. */
 export function configureGpuInstancing(renderer: Pick<Renderer, 'setGpuInstancing'>): boolean {
-  const on = isGpuInstancingEnabled() && renderer.setGpuInstancing(true);
+  const on = isGpuInstancingEnabled() && renderer.setGpuInstancing(true, GPU_INSTANCING_MIN_OCCURRENCES);
   recordAppliedPerfFlag('gpuInstancing', on); // the telemetry arm is what ran
   if (on) console.log('[Viewport] GPU-driven instancing on');
   return on;
@@ -45,6 +47,11 @@ export function configureKeyedInstancing(scene: Pick<SceneContents, 'keyedInstan
   return scene.keyedInstancing.enabled;
 }
 
+/** Resolve the viewer's global instance plan flag (global or URL param; otherwise off). */
+export function isGlobalInstancingEnabled(readFeatureFlag?: (key: string) => unknown): boolean {
+  return isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('globalInstancing'), readFeatureFlag));
+}
+
 /**
  * The global instance plan for one exact load's processor: its flag resolved here (global or URL param; otherwise
  * off), so the opt-in reaches only the viewer's own loads, never exports or other processors. A primary load
@@ -58,7 +65,7 @@ export function configureGlobalInstancing(
   { recordArm, onDecision }: { recordArm: boolean; onDecision?: (ran: boolean) => void },
   readFeatureFlag?: (key: string) => unknown,
 ): void {
-  processor.globalInstancing = isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('globalInstancing'), readFeatureFlag));
+  processor.globalInstancing = isGlobalInstancingEnabled(readFeatureFlag);
   processor.onGlobalInstancingDecision = recordArm || onDecision ? (ran) => {
     if (recordArm) recordAppliedPerfFlag('globalInstancing', ran);
     onDecision?.(ran);

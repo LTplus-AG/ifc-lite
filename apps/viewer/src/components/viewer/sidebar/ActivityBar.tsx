@@ -21,31 +21,12 @@
 
 import { Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
-import {
-  SlidersHorizontal,
-  PanelRightClose,
-  PanelRightOpen,
-  EllipsisVertical,
-  RotateCcw,
-  Eye,
-  SquareArrowOutUpRight,
-  MonitorUp,
-} from 'lucide-react';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useViewerStore } from '@/store';
 import { resetLayout } from '@/store/layoutReset';
 import { useTranslation } from '@/i18n';
 import { usePanelControls } from '@/hooks/usePanelControls';
-import { CURATED_RAIL_IDS, WORKSPACE_PANELS, getPanelDef, panelGroupDefinition, panelModelGateMode, type WorkspacePanelId } from '@/lib/panels/registry';
-import { isDefaultSidebarOrder } from '@/lib/panels/layout-migration';
+import { WORKSPACE_PANELS, getPanelDef, panelGroupDefinition, panelModelGateMode, type WorkspacePanelId } from '@/lib/panels/registry';
 import { useRailPanelIds } from '@/hooks/useRailPanelIds';
 import { useRenderedPanelIds } from '@/hooks/useRenderedPanelIds';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
@@ -54,6 +35,7 @@ import { useTourStore } from '@/lib/tours/tour-store';
 import { getTour } from '@/lib/tours/registry';
 import { ActivityBarItem } from './ActivityBarItem';
 import { ActivityBarOverflow } from './ActivityBarOverflow';
+import { ActivityBarFooter } from './ActivityBarFooter';
 import { layoutRail } from './rail-overflow';
 import { useEmptyStartFoldsSidebarPane } from '../welcome/useEmptyStartFold';
 const CustomizeSidebar = lazyChunk(() => import('./CustomizeSidebar').then(module => ({ default: module.CustomizeSidebar })));
@@ -65,7 +47,6 @@ const CustomizeSidebar = lazyChunk(() => import('./CustomizeSidebar').then(modul
 const ALT_KEY = new Map<WorkspacePanelId, string>(
   WORKSPACE_PANELS.slice(0, 10).map((p, i) => [p.id, i < 9 ? String(i + 1) : '0']),
 );
-const CURATED_RAIL_SET = new Set<WorkspacePanelId>(CURATED_RAIL_IDS);
 
 /** Panels that show nothing but a "start with a model" state on an empty
  *  viewer: the registry's takeover gate, plus Properties and Hierarchy whose
@@ -94,12 +75,16 @@ export function ActivityBar() {
   const { t } = useTranslation();
   const order = useViewerStore((s) => s.sidebarOrder);
   const hiddenIds = useViewerStore((s) => s.sidebarHiddenIds);
+  const pinnedIds = useViewerStore((s) => s.sidebarPinnedIds);
   const mode = useViewerStore((s) => s.sidebarMode);
   const customizing = useViewerStore((s) => s.sidebarCustomizing);
   const setSidebarMode = useViewerStore((s) => s.setSidebarMode);
   const setSidebarCustomizing = useViewerStore((s) => s.setSidebarCustomizing);
   const setPanelShownInSidebar = useViewerStore((s) => s.setPanelShownInSidebar);
+  const setPanelPinnedInSidebar = useViewerStore((s) => s.setPanelPinnedInSidebar);
   const reorder = useViewerStore((s) => s.reorderSidebarPanel);
+  const reorderPinned = useViewerStore((s) => s.reorderPinnedPanel);
+  const showAllPanels = useViewerStore((s) => s.showAllPanelsInSidebar);
   const viewerEmpty = useViewerStore(isViewerEmpty);
 
   const { isOpen, panelLocation, toggle, openInHome, floatPanel, popOutPanel, activePanel, floatingIds, poppedIds } = usePanelControls();
@@ -141,6 +126,7 @@ export function ActivityBar() {
   });
 
   const listRef = useRef<HTMLDivElement>(null);
+  const pendingFocusPinIdRef = useRef<WorkspacePanelId | null>(null);
   const listHeight = useElementHeight(listRef);
   const entries = useMemo(
     () => visibleIds.flatMap((id) => {
@@ -156,18 +142,26 @@ export function ActivityBar() {
   // dock slot so the 36-panel workspace stays scannable; customised layouts and
   // presets keep their chosen order.
   const rendered = useRenderedPanelIds();
-  const isDefaultRail = hiddenIds.length === 0 && isDefaultSidebarOrder(order);
+  const isPinnedMode = pinnedIds !== null;
   const fit = useMemo(
-    () => (customizing
-      ? { visible: entries.map((e) => e.id), activeSlot: [], overflow: [], waiting: [] }
-      : layoutRail(entries, listHeight, {
-        anchors: [tourRailAnchor, primaryId && rendered.has(primaryId) ? primaryId : null],
-        rendered,
-        waits: viewerEmpty ? needsModel : null,
-        curated: isDefaultRail ? CURATED_RAIL_SET : null,
-      })),
-    [customizing, entries, isDefaultRail, listHeight, primaryId, rendered, tourRailAnchor, viewerEmpty],
+    () => layoutRail(entries, customizing ? Number.POSITIVE_INFINITY : listHeight, {
+      anchors: customizing ? [tourRailAnchor] : [tourRailAnchor, primaryId && rendered.has(primaryId) ? primaryId : null],
+      rendered: customizing ? undefined : rendered,
+      waits: customizing || !viewerEmpty ? null : needsModel,
+      curated: pinnedIds,
+    }),
+    [customizing, entries, listHeight, pinnedIds, primaryId, rendered, tourRailAnchor, viewerEmpty],
   );
+
+  const openCustomize = () => {
+    pendingFocusPinIdRef.current = null;
+    if (mode !== 'expanded') setSidebarMode('expanded');
+    setSidebarCustomizing(true);
+  };
+  const closeCustomize = () => {
+    pendingFocusPinIdRef.current = null;
+    setSidebarCustomizing(false);
+  };
 
   const onIconClick = (id: WorkspacePanelId) => {
     const region = getPanelDef(id)?.region;
@@ -204,12 +198,25 @@ export function ActivityBar() {
         active={id === primaryId}
         quiet={viewerEmpty && needsModel(id) && loc !== 'docked'}
         customizing={allowDrag && customizing}
+        customizeAction={isPinnedMode ? 'unpin' : 'hide'}
         altKey={ALT_KEY.get(id)}
         badge={id === 'layers' ? pendingLayerEdits : undefined}
         dragging={allowDrag && dragId === id}
         dropTarget={allowDrag && overId === id && dragId !== null && dragId !== id}
-        onActivate={() => (allowDrag && customizing ? setPanelShownInSidebar(id, false) : onIconClick(id))}
-        onDragStart={() => allowDrag && customizing && setDragId(id)}
+        onActivate={(e) => {
+          if (!allowDrag || !customizing) { onIconClick(id); return; }
+          if (id === 'properties') return;
+          if (isPinnedMode) {
+            if (document.activeElement === e.currentTarget) pendingFocusPinIdRef.current = id;
+            setPanelPinnedInSidebar(id, false);
+          } else setPanelShownInSidebar(id, false);
+        }}
+        onDragStart={(e) => {
+          if (!allowDrag || !customizing) return;
+          e.dataTransfer?.setData('text/plain', id);
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+          setDragId(id);
+        }}
         onDragEnd={() => {
           setDragId(null);
           setOverId(null);
@@ -221,7 +228,10 @@ export function ActivityBar() {
           if (overId !== id) setOverId(id);
         }}
         onDrop={() => {
-          if (allowDrag && customizing && dragId && dragId !== id) reorder(dragId, order.indexOf(id));
+          if (allowDrag && customizing && dragId && dragId !== id) {
+            if (isPinnedMode) reorderPinned(dragId, pinnedIds.indexOf(id));
+            else reorder(dragId, order.indexOf(id));
+          }
           setDragId(null);
           setOverId(null);
         }}
@@ -264,114 +274,37 @@ export function ActivityBar() {
         })}
         {fit.activeSlot.length > 0 && (
           <>
-            <div aria-hidden="true" className="my-1 h-px w-6 shrink-0 bg-divider" />
+            {fit.visible.length > 0 && <div aria-hidden="true" className="my-1 h-px w-6 shrink-0 bg-divider" />}
             {fit.activeSlot.map((id) => (getPanelDef(id) ? renderPanelIcon(id, false) : null))}
           </>
         )}
         {fit.overflow.length > 0 && (
-          <ActivityBarOverflow ids={fit.overflow} locationOf={panelLocation} onSelect={onIconClick} waiting={fit.waiting} altKeys={ALT_KEY} />
+          <ActivityBarOverflow
+            ids={fit.overflow}
+            locationOf={panelLocation}
+            onSelect={onIconClick}
+            waiting={fit.waiting}
+            altKeys={ALT_KEY}
+            onCustomize={openCustomize}
+          />
         )}
       </div>
 
-      {/* Footer controls */}
-      <div className="w-full shrink-0 border-t border-divider py-1.5 flex flex-col items-center gap-0.5">
-        {customizing && (
-          <FooterButton
-            label={t('shellChrome.shared.doneCustomizing')}
-            active
-            onClick={() => setSidebarCustomizing(false)}
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-          </FooterButton>
-        )}
+      <ActivityBarFooter
+        mode={mode}
+        customizing={customizing}
+        hiddenCount={hiddenIds.length}
+        targetPanel={paneShown ?? activePanel}
+        onDoneCustomizing={closeCustomize}
+        onToggleMode={() => setSidebarMode(mode === 'collapsed' ? 'expanded' : 'collapsed')}
+        onOpenCustomize={openCustomize}
+        onShowAllPanels={showAllPanels}
+        onResetLayout={() => resetLayout()}
+        onFloatPanel={floatPanel}
+        onPopOutPanel={popOutPanel}
+      />
 
-        <FooterButton
-          label={t(mode === 'collapsed' ? 'shellChrome.activityBar.expandSidebar' : 'shellChrome.shared.collapseToIcons')}
-          onClick={() => setSidebarMode(mode === 'collapsed' ? 'expanded' : 'collapsed')}
-        >
-          {mode === 'collapsed' ? <PanelRightOpen className="h-4 w-4" /> : <PanelRightClose className="h-4 w-4" />}
-        </FooterButton>
-
-        <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t('shellChrome.activityBar.sidebarOptions')}
-                  className="h-9 w-9 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                >
-                  <EllipsisVertical className="h-4 w-4" />
-                </button>
-              </DropdownMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent side="left">{t('shellChrome.activityBar.sidebarOptions')}</TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent side="left" align="end" className="w-52">
-            <DropdownMenuItem onSelect={() => setSidebarCustomizing(true)} className="gap-2">
-              <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />
-              {t('shellChrome.activityBar.customizePanelsMenuItem')}
-            </DropdownMenuItem>
-            {hiddenIds.length > 0 && (
-              <DropdownMenuItem
-                onSelect={() => hiddenIds.forEach((id) => setPanelShownInSidebar(id, true))}
-                className="gap-2"
-              >
-                <Eye className="h-4 w-4 text-muted-foreground" />
-                {t('shellChrome.activityBar.showAllPanels', { count: hiddenIds.length })}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onSelect={() => resetLayout()} className="gap-2">
-              <RotateCcw className="h-4 w-4 text-muted-foreground" />
-              {t('shellChrome.activityBar.resetLayoutMenuItem')}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {/* Keyboard-accessible detach (the grip drag is mouse-only). */}
-            <DropdownMenuItem onSelect={() => floatPanel(activePanel)} className="gap-2">
-              <SquareArrowOutUpRight className="h-4 w-4 text-muted-foreground" />
-              {t('shellChrome.activityBar.floatCurrentPanel')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => popOutPanel(activePanel)} className="gap-2">
-              <MonitorUp className="h-4 w-4 text-muted-foreground" />
-              {t('shellChrome.activityBar.popOutToAnotherScreen')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-
-      {customizing && <Suspense fallback={null}><CustomizeSidebar onClose={() => setSidebarCustomizing(false)} /></Suspense>}
+      {customizing && <Suspense fallback={null}><CustomizeSidebar onClose={closeCustomize} pendingFocusPinIdRef={pendingFocusPinIdRef} /></Suspense>}
     </div>
-  );
-}
-
-function FooterButton({
-  label,
-  active,
-  onClick,
-  children,
-}: {
-  label: string;
-  active?: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          aria-pressed={active}
-          onClick={onClick}
-          className={cn(
-            'h-9 w-9 inline-flex items-center justify-center rounded-md transition-colors',
-            active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-          )}
-        >
-          {children}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="left">{label}</TooltipContent>
-    </Tooltip>
   );
 }

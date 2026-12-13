@@ -9,11 +9,12 @@
  * Extracted from useIfc.ts for better separation of concerns
  */
 
+import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { useCallback } from 'react';
 import type { CacheDataStore, GeometryData } from '@ifc-lite/cache';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { CacheLoadResult, loadFederatedCacheHit } from './ifcCacheDecode.js';
-import { adoptCachedSceneSnapshot, captureSceneSnapshotOfHit, publishAdoptedSceneMeshes, abandonAdoptedSceneSnapshot, type AdoptedSceneSnapshot } from './sceneSnapshotLoad.js';
+import type { AdoptedSceneSnapshot } from './sceneSnapshotLoad.js';
 import type { SnapshotEntry } from './sceneSnapshotWrite.js';
 import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import type { MeshData } from '@ifc-lite/geometry';
@@ -47,10 +48,6 @@ export type { CacheResult } from '../services/cacheService.js';
 export type { CacheLoadResult } from './ifcCacheDecode.js';
 export { getCached, setCached, deleteCached } from '../services/cacheService.js';
 
-// ============================================================================
-// Types
-// ============================================================================
-
 /**
  * Progress callback for cache operations
  */
@@ -71,10 +68,6 @@ export interface CacheGeometryResult {
     bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } };
   };
 }
-
-// ============================================================================
-// Hook
-// ============================================================================
 
 /**
  * Hook providing cache loading and saving operations
@@ -127,7 +120,10 @@ export function useIfcCache() {
     // Before any await: a reset during the IndexedDB reads supersedes this hit's shards.
     const shardGeneration = instancedShardSupplyToken(modelId);
     const supplyMoved = (): CacheLoadResult | null => (instancedShardModelEpoch(modelId) === shardGeneration.epoch ? null : { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }); // this model discarded (maybe re-added) since: superseded, isStale or not (r4655084060); a full clear keeps the hit live (#9628), refusing only its shards
-    const runtime = await loadCacheRuntime();
+    const [runtime, snapMod] = await Promise.all([
+      loadCacheRuntime(),
+      importOptionalChunk(() => import('./sceneSnapshotLoad.js'), error => console.warn('[useIfcCache] snapshot loader unavailable:', error)),
+    ]);
     if (!runtime) return cacheMiss();
     const supersededBeforeAdoption = supplyMoved();
     if (supersededBeforeAdoption) return supersededBeforeAdoption;
@@ -146,7 +142,7 @@ export function useIfcCache() {
 
       // Reset geometry first so Viewport detects this as a new file
       setGeometryResult(null);
-      adopted = await adoptCachedSceneSnapshot(cacheResult, modelId, isStale, trace);
+      adopted = snapMod ? await snapMod.adoptCachedSceneSnapshot(cacheResult, modelId, isStale, trace) : null;
       const afterAdoption = supplyMoved(); if (afterAdoption) return afterAdoption; // a null adoption may be this, not a miss
 
       const { dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection } =
@@ -185,12 +181,12 @@ export function useIfcCache() {
         let allMeshes: MeshData[] = [];
         let superseded = false;
         let firstVisible: Promise<void> | undefined;
-        if (adopted) {
+        if (adopted && snapMod) {
           firstVisible = adopted.firstVisible;
-          const published = await publishAdoptedSceneMeshes(adopted, open, modelId, cacheResult, cacheKey, isStale, trace, appendGeometryBatch);
+          const published = await snapMod.publishAdoptedSceneMeshes(adopted, open, modelId, cacheResult, cacheKey, isStale, trace, appendGeometryBatch);
           if (published === null) superseded = true; else allMeshes = published; // superseded: `finally` abandons the adoption
         } else {
-          if (await captureSceneSnapshotOfHit(cacheResult, cacheKey, { headerInfo }, isStale, trace, modelId)) {
+          if (snapMod && await snapMod.captureSceneSnapshotOfHit(cacheResult, cacheKey, { headerInfo }, isStale, trace, modelId)) {
             return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0 };
           }
           const afterCapture = supplyMoved(); if (afterCapture) return afterCapture; // before the streaming flag is raised (r4655425345)
@@ -305,8 +301,8 @@ export function useIfcCache() {
         try {
           await deleteCached(cacheKey);
           console.log('[useIfcCache] Cleared corrupted cache entry:', cacheKey);
-        } catch {
-          // Ignore cleanup errors
+        } catch (cleanupErr) {
+          console.warn('[useIfcCache] Failed to delete corrupted cache entry:', cacheKey, cleanupErr);
         }
       }
       return {
@@ -317,7 +313,7 @@ export function useIfcCache() {
       };
     } finally {
       inflater.close();
-      abandonAdoptedSceneSnapshot(adopted);
+      snapMod?.abandonAdoptedSceneSnapshot(adopted);
     }
   }, [setProgress, setIfcDataStore, setGeometryResult]);
 

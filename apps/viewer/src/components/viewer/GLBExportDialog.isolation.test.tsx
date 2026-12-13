@@ -25,7 +25,13 @@ import { useViewerStore } from '@/store';
 import { GLBExportDialog } from './GLBExportDialog';
 
 afterEach(() => { cleanup(); mock.restoreAll(); });
-beforeEach(() => { useViewerStore.getState().resetViewerState(); });
+beforeEach(() => {
+  useViewerStore.getState().resetViewerState();
+  // These tests stub the export engine. The revert oracle also runs against main, which has no extras loader.
+  if (typeof GeometryProcessor.prototype.ensureExtras === 'function') {
+    mock.method(GeometryProcessor.prototype, 'ensureExtras', async () => undefined);
+  }
+});
 
 const zero = { x: 0, y: 0, z: 0 };
 const coordinateInfo = {

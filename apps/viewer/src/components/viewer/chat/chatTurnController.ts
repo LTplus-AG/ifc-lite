@@ -19,6 +19,7 @@ import { getApiKeys } from '@/services/api-keys';
 import type { BYOKProvider } from '@/lib/llm/clipboard-detect';
 import { useSandbox } from '@/hooks/useSandbox';
 import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { isFeatureEnabled } from '@/lib/features';
 import { classifyIntent } from '@ifc-lite/extensions';
 import {
   buildUserTurnMessage,
@@ -80,7 +81,6 @@ export function useChatTurnController({
   const setChatUsage = useViewerStore((s) => s.setChatUsage);
   const setChatToolReady = useViewerStore((s) => s.setChatToolReady);
   const setPendingAuthoredBundle = useViewerStore((s) => s.setPendingAuthoredBundle);
-  const setScriptPanelVisible = useViewerStore((s) => s.setScriptPanelVisible);
   const pendingPrompt = useViewerStore((s) => s.chatPendingPrompt);
   const consumePendingPrompt = useViewerStore((s) => s.consumeChatPendingPrompt);
   const pendingRepairRequest = useViewerStore((s) => s.chatPendingRepairRequest);
@@ -148,13 +148,14 @@ export function useChatTurnController({
     if (!text.trim() || currentStatus === 'streaming' || currentStatus === 'sending' || (options?.task && !ownsScriptTask(options.task))) return;
     setChatToolReady(null);
 
-    const classified = options?.intent === 'repair'
-      ? { intent: 'one-shot' as const, confidence: 1, reason: 'repair turn' }
+    const extensionsEnabled = isFeatureEnabled('automate.extensions');
+    const classified = options?.intent === 'repair' || !extensionsEnabled
+      ? { intent: 'one-shot' as const, confidence: 1, reason: options?.intent === 'repair' ? 'repair turn' : 'extensions disabled' }
       : classifyIntent(text, { hasExistingExtension: false, hasLoadedModel: useViewerStore.getState().models.size > 0 });
     extensionHost?.emitAction('chat.message', {
       intent: classified.intent === 'out-of-scope' ? 'one-shot' : classified.intent,
     });
-    if ((classified.intent === 'authoring' || classified.intent === 'fork') && classified.confidence >= 0.75 && !options?.intent) {
+    if (extensionsEnabled && (classified.intent === 'authoring' || classified.intent === 'fork') && classified.confidence >= 0.75 && !options?.intent) {
       if (!authoringHintShownRef.current) {
         authoringHintShownRef.current = true;
         toast.info(
@@ -164,10 +165,12 @@ export function useChatTurnController({
         );
       }
       setAuthoringTelemetry({ intent: classified.intent, startedAt: Date.now() });
-    } else if (classified.intent !== 'authoring' && classified.intent !== 'fork') {
+    } else if (!extensionsEnabled || (classified.intent !== 'authoring' && classified.intent !== 'fork')) {
       setAuthoringTelemetry(null);
     }
-    if (classified.intent === 'authoring' || classified.intent === 'fork') setScriptPanelVisible(true);
+    if (extensionsEnabled && (classified.intent === 'authoring' || classified.intent === 'fork')) {
+      useViewerStore.getState().openPanelInHome('script', 'programmatic');
+    }
 
     const effectiveModel = options?.modelOverride ?? activeModel;
     const turnAttachments = options?.attachmentsOverride ?? attachments;
@@ -228,7 +231,7 @@ export function useChatTurnController({
       pendingViewportScreenshot,
       liveScriptContext,
       effectiveDiagnostics,
-      includeAuthoringContract: classified.intent === 'authoring' || classified.intent === 'fork',
+      includeAuthoringContract: extensionsEnabled && (classified.intent === 'authoring' || classified.intent === 'fork'),
       userMessage: turnMsg.userMessage,
       acceptedAttachments: turnMsg.acceptedAttachments,
       supportsImages: turnMsg.supportsImages,
@@ -272,7 +275,7 @@ export function useChatTurnController({
       responseBaseRevision, responseBaseContent, editParseOptions, responseIntent, continuationBase,
       clearPendingAttachmentsOnce, onFirstChunk: () => turnTelemetry.noteFirstChunk(), execute,
       triggerAutoRepair: (req) => triggerAutoRepair(req, task, effectiveModel, turnAttachments),
-      offerBundle: (classified.intent === 'authoring' || classified.intent === 'fork') && !options?.intent,
+      offerBundle: extensionsEnabled && (classified.intent === 'authoring' || classified.intent === 'fork') && !options?.intent,
       handleAuthoringResponse, ownsRequest, ownsTask,
     });
     const { handleChunk, completeTurn, rollbackAssistantTurnIfNeeded, commitAssistantTurn, responseEditState } = response;
@@ -325,7 +328,7 @@ export function useChatTurnController({
     activeModel, attachments, addMessage, setChatStatus, finalizeAssistant,
     setChatError, setChatAbortController, setChatUsage, resizeInput,
     triggerAutoRepair, execute, extensionHost, setChatToolReady,
-    handleAuthoringResponse, setScriptPanelVisible, openByokModal,
+    handleAuthoringResponse, openByokModal,
     setAuthoringTelemetry, setInputText, setUserScrolledUp, setLastFinishReason,
     authoringHintShownRef, t,
   ]);

@@ -13,6 +13,7 @@ import type { StateCreator } from 'zustand';
 import type { ViewerState } from '../index.js';
 import { resetVisibilityReasons } from '../../lib/visibility/visibility-reasons.js';
 import type { TypeVisibility, StructuralViewMode } from '../types.js';
+import { safeStorageSet } from '../../utils/safeStorage.js';
 import {
   getPersistedTypeVisibility,
   TYPE_VISIBILITY_STORAGE_KEYS,
@@ -347,9 +348,7 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
     // reloads. Keyed by type so clearing one preference (e.g. for
     // testing or to reset to defaults) doesn't nuke the others.
     if (typeof window !== 'undefined') {
-      const storageKey = TYPE_VISIBILITY_STORAGE_KEYS[type];
-      try { localStorage.setItem(storageKey, String(next)); }
-      catch { /* private-mode storage rejection — non-fatal */ }
+      safeStorageSet(TYPE_VISIBILITY_STORAGE_KEYS[type], String(next));
     }
     return {
       typeVisibility: { ...state.typeVisibility, [type]: next },
@@ -362,8 +361,7 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
     if (typeof window !== 'undefined') {
       (Object.keys(TYPE_VISIBILITY_STORAGE_KEYS) as (keyof typeof TYPE_VISIBILITY_STORAGE_KEYS)[])
         .forEach((key) => {
-          try { localStorage.setItem(TYPE_VISIBILITY_STORAGE_KEYS[key], String(TYPE_VISIBILITY_SEMANTIC_DEFAULTS[key])); }
-          catch { /* private-mode storage rejection — non-fatal */ }
+          safeStorageSet(TYPE_VISIBILITY_STORAGE_KEYS[key], String(TYPE_VISIBILITY_SEMANTIC_DEFAULTS[key]));
         });
     }
     return { typeVisibility: { ...TYPE_VISIBILITY_SEMANTIC_DEFAULTS } };
@@ -373,8 +371,7 @@ export const createVisibilitySlice: StateCreator<ViewerState, [], [], Visibility
 
   setTypeViewMode: (mode) => set(() => {
     if (typeof window !== 'undefined') {
-      try { localStorage.setItem(TYPE_VIEW_MODE_STORAGE_KEY, mode); }
-      catch { /* private-mode storage rejection — non-fatal */ }
+      safeStorageSet(TYPE_VIEW_MODE_STORAGE_KEY, mode);
     }
     return { typeViewMode: mode };
   }),

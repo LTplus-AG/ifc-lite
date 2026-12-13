@@ -228,10 +228,11 @@ export function registerDirectSnapshotOwner(params: {
 }
 
 /** Release direct OPFS snapshot ownership, clearing its `typeToken` and (unless `keepGpu`) GPU batches. */
-export function clearDirectSnapshotOwner(options?: { modelId?: string; keepGpu?: boolean }): void {
+export function clearDirectSnapshotOwner(options?: { modelId?: string; adoption?: object; keepGpu?: boolean }): void {
   const owner = directSnapshotOwner;
   if (!owner) return;
   if (options?.modelId !== undefined && owner.modelId !== options.modelId) return;
+  if (options?.adoption !== undefined && owner.adoption !== options.adoption) return;
   directSnapshotOwner = null;
   modelArrivalPending = false;
   if (finalFitBounds === owner.fit.fitBounds) finalFitBounds = null;

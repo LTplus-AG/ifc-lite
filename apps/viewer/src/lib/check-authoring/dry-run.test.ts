@@ -53,10 +53,13 @@ test('IDS dry-run counts equal the native validator on the committed sample, at 
   assert.deepEqual(runCounts(federated.checks), direct.map(count => ({ applicable: count.applicable * 2, passed: count.passed * 2, failed: count.failed * 2 })));
 });
 
-test('a dry run authorises saving only for the same draft on unchanged models', async () => {
+test('#12980 a cache write keeps a dry run current for the same draft and models', async () => {
   await seedAuthoringSample({ editEnabled: false });
+  const { updateModel } = useViewerStore.getState();
+  updateModel(SAMPLE_MODEL, { cacheState: 'writing' });
   const draft = buildIdsDraft(parseIdsProposal(json(SAMPLE_IDS_PROPOSAL)));
   const run = await dryRunIds(draft.document);
+  updateModel(SAMPLE_MODEL, { cacheState: 'none' });
   assert.equal(isDryRunCurrent(run, draft.document), true);
   const edited = { ...draft.document, specifications: draft.document.specifications.map((spec, i) => i === 0 ? { ...spec, name: 'Renamed' } : spec) };
   assert.equal(isDryRunCurrent(run, edited), false, 'an edit needs a new dry run');

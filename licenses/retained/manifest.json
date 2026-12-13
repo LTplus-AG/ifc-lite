@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "0520bb2ceae292373dabb059b9540c1eea4b0df1ffd069302b4755ed3c3651eb",
+  "manifestSha256": "615c59566c0d861c53ae8890f22e1c41d23f56df6382d2bb3ec19027820956c3",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -522,9 +522,9 @@
         },
         {
           "name": "ifcx-param",
-          "version": "0.2.1",
+          "version": "0.3.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "b447dfd6b97bea4c089e4bf1d12c6576f20edd2a3e6d6b6788832f3aa5283b20"
+          "checksum": "21d7176291adca72e66938a1622b1d334676137c8d8f2d8f1937c1cf18e9ac45"
         },
         {
           "name": "indexmap",
@@ -6872,7 +6872,7 @@
     },
     {
       "name": "ifcx-param",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "license": "MPL-2.0 AND MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",

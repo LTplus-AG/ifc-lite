@@ -18,7 +18,7 @@ export interface IfcxParamBakedChild {
 
 
 /**
- * Evaluate an ifcx-param 0.2.1 slice definition and bake the requested representations.
+ * Evaluate an ifcx-param 0.3.0 slice definition and bake the requested representations.
  * `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
  * contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
  */

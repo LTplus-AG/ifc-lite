@@ -55,8 +55,8 @@ import { classify as classifyPrRisk } from './classify-pr-risk.mjs';
 /** Reference chain for docs/PR description only -- see `resolveEnsembleModels` for why this is NOT a runtime fallback. */
 export const REVIEW_ENSEMBLE_MODELS_DEFAULT = [
   'openai/gpt-6-luna',
-  'deepseek/deepseek-v4.1-flash',
-  'deepseek/deepseek-v4-flash',
+  'anthropic/claude-haiku-5.5',
+  'deepseek/deepseek-v4.1-flash-1017',
 ];
 
 /**
@@ -109,7 +109,7 @@ async function runWithConcurrency(tasks, limit) {
  *
  * @returns {Promise<{results: {model: string, text: string, usage: object|null, elapsedMs: number}[], failures: {model: string, error: string}[]}>}
  */
-export async function runEnsemble({ prompt, apiKey, models, minSuccess = 1, concurrency, fetchImpl = fetch, reasoningProfile = 'high' }) {
+export async function runEnsemble({ prompt, systemPrompt = null, apiKey, models, minSuccess = 1, concurrency, fetchImpl = fetch, reasoningProfile = 'high' }) {
   if (!Array.isArray(models) || models.length === 0) {
     throw new Error('runEnsemble requires at least one model.');
   }
@@ -117,7 +117,7 @@ export async function runEnsemble({ prompt, apiKey, models, minSuccess = 1, conc
     const startedAt = Date.now();
     const reasoning = reviewReasoning(model, reasoningProfile);
     try {
-      const { text, usage, finishReason } = await requestOpenRouterReviewWithUsage({ prompt, apiKey, model, fetchImpl, reasoning });
+      const { text, usage, finishReason } = await requestOpenRouterReviewWithUsage({ prompt, systemPrompt, apiKey, model, fetchImpl, reasoning });
       const elapsedMs = Date.now() - startedAt;
       const { costUsd: cost, costSource } = costRecord(model, usage);
       console.log(
@@ -269,8 +269,8 @@ export function poolFindings(results, expectedFiles = null, validation = new Map
  *
  * @returns {Promise<{text: string, models: string[], failed: {model: string, error: string}[]} | null>}
  */
-export async function runEnsembleReview({ prompt, apiKey, models, minSuccess = 1, concurrency, fetchImpl = fetch, expectedFiles = null, onTelemetry = () => {}, reasoningProfile = 'high' }) {
-  const { results, failures } = await runEnsemble({ prompt, apiKey, models, minSuccess, concurrency, fetchImpl, reasoningProfile });
+export async function runEnsembleReview({ prompt, systemPrompt = null, apiKey, models, minSuccess = 1, concurrency, fetchImpl = fetch, expectedFiles = null, onTelemetry = () => {}, reasoningProfile = 'high' }) {
+  const { results, failures } = await runEnsemble({ prompt, systemPrompt, apiKey, models, minSuccess, concurrency, fetchImpl, reasoningProfile });
   const validation = new Map();
   const pooled = poolFindings(results, expectedFiles, validation);
   onTelemetry(summarizeCalls(results, failures, validation));
@@ -326,14 +326,14 @@ export function resolveEnsemblePlan(env, input) {
  * "do nothing, fall through unchanged" -- disabled, unconfigured, or every
  * model failed.
  */
-export async function maybeRunEnsemble({ env, input, prompt, outPath, fetchImpl = fetch }) {
+export async function maybeRunEnsemble({ env, input, prompt, systemPrompt = null, outPath, fetchImpl = fetch }) {
   const plan = resolveEnsemblePlan(env, input);
   if (!plan) return false;
   console.log(`ensemble: asking ${plan.models.join(', ')} in parallel.`);
   // `input.files` here is the raw review-input.json array (path objects), the
   // same roster `checkProofOfWork` later compares against.
   const expectedFiles = Array.isArray(input?.files) ? input.files.map((f) => f.path) : null;
-  const outcome = await runEnsembleReview({ prompt, apiKey: plan.apiKey, models: plan.models, minSuccess: 1, expectedFiles, fetchImpl,
+  const outcome = await runEnsembleReview({ prompt, systemPrompt, apiKey: plan.apiKey, models: plan.models, minSuccess: 1, expectedFiles, fetchImpl,
     reasoningProfile: String(env.REVIEW_ENSEMBLE_REASONING_PROFILE ?? '').trim() || 'cheap-defaults',
     onTelemetry: (calls) => appendTelemetry(`${outPath}.telemetry.jsonl`, { pr: input.pr, headSha: input.headSha, calls }),
   });

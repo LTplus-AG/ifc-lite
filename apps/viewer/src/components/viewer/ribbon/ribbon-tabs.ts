@@ -14,7 +14,7 @@ export const AUTHOR_GROUPS = {
   edit: ['author:undo', 'author:redo', 'panel:changeSets', 'panel:changes'],
   create: ['panel:appearance'],
   properties: ['author:bulk-properties', 'author:import-data'],
-  customize: ['panel:extensions'],
+  customize: ['panel:extensions', 'extensions:flavors'],
 } as const satisfies Record<string, readonly SurfaceCommandId[]>;
 
 /** `commands`: the tab holds nothing else, so it goes when a host switched all of them off. */

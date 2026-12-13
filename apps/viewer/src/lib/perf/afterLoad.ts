@@ -87,7 +87,9 @@ function runWhenSettledHere(options: AfterLoadOptions, hadRecord: boolean, work:
     if (!jobAlive(state, options, hadRecord)) { stop(); if (started) controller.abort(); else drop(); return; }
     if (started || !modelLoadSettled(state, options.modelId)) return;
     started = true;
-    void Promise.resolve().then(() => work(controller.signal)).catch(() => {}).finally(() => stop());
+    void Promise.resolve().then(() => work(controller.signal)).catch((err) => {
+      if (!controller.signal.aborted) console.warn('[afterLoad] Post-load job failed:', err);
+    }).finally(() => stop());
   };
   const fromStore = useViewerStore.subscribe(check);
   const fromShards = subscribeInstancedShards(check);

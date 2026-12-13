@@ -52,7 +52,7 @@ function parseEditedAttributes(text: string): Record<string, unknown> | undefine
       return parsed as Record<string, unknown>;
     }
   } catch {
-    // fall through
+    // swallow-ok: invalid JSON manifest falls through to undefined
   }
   return undefined;
 }

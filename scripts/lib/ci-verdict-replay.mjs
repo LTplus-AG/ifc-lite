@@ -65,6 +65,7 @@ const ADVISORY_CHECK_NAMES = new Set([
   'Viewer tests, advisory (selected for this PR)',
   'Viewer E2E shadow (selected for this PR)',
   'Node package tests, advisory (selected for this PR)',
+  'SDK canary bundles',
 ]);
 
 /** Step names in test.yml's aggregate job; the wiring test pins them to the YAML. */

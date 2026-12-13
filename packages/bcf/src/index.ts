@@ -102,7 +102,7 @@ export { namesAuthor } from './author.js';
 // ============================================================================
 
 import type { BCFProject, BCFTopic, BCFComment, BCFViewpoint } from './types.js';
-import { generateIfcGuid, generateUuid } from '@ifc-lite/encoding';
+import { generateUuid } from '@ifc-lite/encoding';
 import { namesAuthor } from './author.js';
 
 /**

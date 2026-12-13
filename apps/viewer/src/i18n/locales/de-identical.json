@@ -1727,10 +1727,6 @@
     "value": "Alt+{key}",
     "reason": "Preserved technical syntax/identifier or proper name: Alt+{key}. Required for exact control, schema, format, shortcut or product recognition."
   },
-  "shellChrome.activityBar.panelsCaption": {
-    "value": "Panels",
-    "reason": "Same-spelling German label or established UI term (Panels); placeholders retain runtime content."
-  },
   "shellChrome.statusBar.appVersion": {
     "value": "v{version}",
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."

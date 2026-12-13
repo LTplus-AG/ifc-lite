@@ -84,8 +84,8 @@ export interface DemeshExportResult {
 export class DemeshSession {
   private readonly source: Uint8Array;
   private readonly options: DemeshSessionOptions;
-  private gp: GeometryProcessor | null = null;
-  private ownsGp = false;
+  private ownedProcessor: GeometryProcessor | null = null;
+  private generation = 0;
   private meshes: MeshData[] | null = null;
   private originShift: { x: number; y: number; z: number };
   private unitScale: number | null;
@@ -144,9 +144,13 @@ export class DemeshSession {
    * press again, ...; capped at 5).
    */
   async simplify(expressIds: number[], level?: number): Promise<DemeshSimplifyResult> {
+    const generation = this.generation;
     const meshes = await this.ensureMeshes();
+    this.checkGeneration(generation);
     const unitScale = await this.ensureUnitScale();
+    this.checkGeneration(generation);
     const gp = await this.ensureProcessor();
+    this.checkGeneration(generation);
 
     const levels = new Map<number, number>();
     for (const id of expressIds) {
@@ -269,39 +273,68 @@ export class DemeshSession {
 
   /** Release the session's own GeometryProcessor (a shared one is untouched). */
   destroy(): void {
-    if (this.ownsGp && this.gp) {
-      this.gp.dispose();
-    }
-    this.gp = null;
+    const owned = this.ownedProcessor;
+    this.generation++;
+    this.ownedProcessor = null;
     this.gpPromise = null;
     this.meshes = null;
     this.meshesPromise = null;
     this.unitScalePromise = null;
     this.applied.clear();
+    owned?.dispose();
+  }
+
+  private checkGeneration(generation: number): void {
+    if (this.generation !== generation) {
+      throw new Error('DemeshSession was destroyed before the operation finished');
+    }
   }
 
   private ensureProcessor(): Promise<GeometryProcessor> {
-    this.gpPromise ??= (async () => {
-      if (this.options.geometryProcessor) {
-        this.gp = this.options.geometryProcessor;
-        return this.gp;
+    if (!this.gpPromise) {
+      const generation = this.generation;
+      const shared = this.options.geometryProcessor;
+      let gp = shared;
+      if (!gp) {
+        const owned = new GeometryProcessor();
+        // Hand ownership to destroy() before initialization can suspend.
+        this.ownedProcessor = owned;
+        gp = owned;
       }
-      const gp = new GeometryProcessor();
-      // Track before init so destroy() during a pending init still disposes.
-      this.gp = gp;
-      this.ownsGp = true;
-      await gp.init();
-      return gp;
-    })();
+      const pending = (async () => {
+        try {
+          if (!shared) {
+            await gp.init();
+            this.checkGeneration(generation);
+          }
+          await gp.ensureExtras();
+          this.checkGeneration(generation);
+          return gp;
+        } catch (err) {
+          if (!shared && this.generation === generation) {
+            this.ownedProcessor = null;
+            gp.dispose();
+          }
+          throw err;
+        }
+      })();
+      pending.catch(() => {
+        if (this.gpPromise === pending) this.gpPromise = null;
+      });
+      this.gpPromise = pending;
+    }
     return this.gpPromise;
   }
 
   private ensureMeshes(): Promise<MeshData[]> {
     this.meshesPromise ??= (async () => {
       if (this.meshes) return this.meshes;
+      const generation = this.generation;
       const gp = await this.ensureProcessor();
+      this.checkGeneration(generation);
       const meshes: MeshData[] = [];
       for await (const event of gp.processAdaptive(this.source, { sizeThreshold: 0 })) {
+        this.checkGeneration(generation);
         if (event.type === 'batch') {
           meshes.push(...event.meshes);
           if (event.coordinateInfo) this.originShift = event.coordinateInfo.originShift;
@@ -309,6 +342,7 @@ export class DemeshSession {
           this.originShift = event.coordinateInfo.originShift;
         }
       }
+      this.checkGeneration(generation);
       this.meshes = meshes;
       return meshes;
     })();

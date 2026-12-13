@@ -1,0 +1,12 @@
+diff --git a/rust/export/src/gltf/build.rs b/rust/export/src/gltf/build.rs
+--- a/rust/export/src/gltf/build.rs
++++ b/rust/export/src/gltf/build.rs
+@@ -118,7 +118,7 @@
+             mi == template.template_index
+                 || visible[mi].instance.and_then(|m| m.canonical_transform).is_none()
+         });
+-        let m_ref_inv = (keep.len() >= 3)
++        let m_ref_inv = (keep.len() >= 2)
+             .then(|| visible[template.template_index].instance)
+             .flatten()
+             .filter(|_| {

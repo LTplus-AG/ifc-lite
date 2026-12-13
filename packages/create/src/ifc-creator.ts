@@ -3,65 +3,50 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * IfcCreator — build valid IFC4 STEP files from scratch.
+ * IfcCreator — build valid IFC2X3 / IFC4 / IFC4X3 STEP files from scratch.
  *
- * Coordinate convention (construction-standard):
- * - Walls: Start/End define the wall centerline axis in plan.
- *   The wall solid goes exactly from Start to End, centered on thickness.
- * - Slabs/Roofs: Position is the minimum corner (bottom-left in plan).
- *   Width extends along +X, Depth along +Y, Thickness along +Z.
- * - Columns: Position is the base center. Width(X) × Depth(Y) × Height(Z).
- * - Beams: Start/End define the beam axis. Cross-section centered on axis.
- * - Stairs: Position is the nose of the first tread, treads go along +X.
- * - Openings: Position is relative to host element. [along_axis, 0, sill_height].
- *
- * All values in metres unless LengthUnit is overridden.
+ * Placement contract: every `addIfcXxx(storeyId, …)` / `addElement(storeyId, …)`
+ * chains its `IfcLocalPlacement` to the storey's placement, so coordinates are
+ * storey-relative and `IfcBuildingStorey.Elevation` is applied once.
  */
 
 import type {
   Point3D, Point2D, Placement3D, ProfileDef, GenericElementParams, AxisElementParams,
-  WallParams, SlabParams, ColumnParams, BeamParams, StairParams, RoofParams, GableRoofParams, WallDoorParams, WallWindowParams,
-  DoorParams, WindowParams, RampParams, RailingParams, PlateParams, MemberParams, FootingParams, PileParams, SpaceParams,
-  CurtainWallParams, FurnishingParams, ProxyParams, ProjectParams, StoreyParams, PropertySetDef, QuantitySetDef, MaterialDef,
-  WorkScheduleParams, WorkPlanParams, TaskParams, SequenceParams, WorkCalendarParams, CreatedEntity, CreateResult,
+  WallParams, SlabParams, ColumnParams, BeamParams, StairParams, RoofParams, GableRoofParams,
+  WallDoorParams, WallWindowParams, DoorParams, WindowParams, RampParams, RailingParams,
+  PlateParams, MemberParams, FootingParams, PileParams, SpaceParams, CurtainWallParams,
+  FurnishingParams, ProxyParams, ProjectParams, StoreyParams, PropertySetDef, QuantitySetDef,
+  MaterialDef, WorkScheduleParams, WorkPlanParams, TaskParams, SequenceParams,
+  WorkCalendarParams, CreateResult,
 } from './types.js';
-
 import type {
   CostItemParams, CostQuantityParams, CostScheduleParams, CostTypedValue,
   CostValueParams, SIUnitParams,
 } from './types-cost.js';
-import { esc, stepLine, num, vecNorm, vecCross,
-  assertPositiveFinite, assertFinitePoint3 } from './ifc-creator-math.js';
-import { classificationToken } from './ifc-creator-predefined-type.js';
+import { assertPositiveFinite } from './ifc-creator-math.js';
 import {
   emitWorkCalendar, emitTask, emitRelSequence, emitRelAssignsToControl,
-  emitRelAssignsToProcess, emitRelNests, workControlAttrs, ifc2x3Unsupported,
-  type SchedulingContext,
+  emitRelAssignsToProcess, emitRelNests,
 } from './ifc-creator-scheduling.js';
 import {
   assertCostSchema, emitCostItem, emitCostSchedule, emitCostValue,
   emitMeasureWithUnit, emitMonetaryUnit, emitPhysicalQuantity,
   emitRelAssignsToProduct, emitSIUnit,
 } from './ifc-creator-cost.js';
-import { emitElementQuantity, emitPropertySet, type DefinitionContext } from './ifc-creator-definitions.js';
-import { createTerrainWriter, type TerrainContext, type TerrainWriter } from './ifc-creator-terrain.js';
-import { emitRelFillsElement, emitSpatialRelationships, spaceIdsOf } from './ifc-creator-relationships.js';
-import { emitStyledItems } from './ifc-creator-styles.js';
-import { buildStepHeader } from './ifc-creator-header.js';
+import { emitElementQuantity, emitPropertySet } from './ifc-creator-definitions.js';
+import type { TerrainWriter } from './ifc-creator-terrain.js';
 import {
-  type ElementEmitterContext, type GeometryContext, computeRefDirection,
-  emitArbitraryProfile, emitAxis2Placement3D, emitCShapeProfile, emitCartesianPoint,
-  emitCircleHollowProfile, emitCircleProfile, emitDirection,
-  emitExtrudedAreaSolid, emitIShapeProfile, emitLShapeProfile, emitLocalPlacement,
-  emitProductDefinitionShape, emitProfileDef, emitRectangleHollowProfile,
+  emitArbitraryProfile, emitCShapeProfile, emitCircleHollowProfile, emitCircleProfile,
+  emitDirection, emitExtrudedAreaSolid, emitIShapeProfile, emitLShapeProfile,
+  emitLocalPlacement, emitProductDefinitionShape, emitProfileDef, emitRectangleHollowProfile,
   emitRectangleProfile, emitShapeRepresentation, emitTShapeProfile, emitUShapeProfile,
 } from './ifc-creator-geometry.js';
+import { assignElementMaterial } from './ifc-creator-preamble.js';
 import {
-  assignElementMaterial, emitMaterialAssociations, emitPreamble, type MaterialContext,
-} from './ifc-creator-preamble.js';
+  emitBeam, emitColumn, emitGableRoof, emitRoof, emitSlab, emitStair, emitWall,
+} from './ifc-creator-structural.js';
 import {
-  emitDoor, emitRailing, emitRamp, emitSlabOpening, emitWallDoor,
-  emitWallOpening, emitWallWindow, emitWindow,
+  emitDoor, emitRailing, emitRamp, emitWallDoor, emitWallWindow, emitWindow,
 } from './ifc-creator-openings.js';
 import {
   emitAxisElement, emitBuildingElementProxy, emitCurtainWall, emitFooting,
@@ -73,1125 +58,175 @@ import {
   type UShapeMemberParams, emitCircularColumn, emitHollowCircularColumn, emitIShapeBeam,
   emitLShapeMember, emitRectangleHollowBeam, emitTShapeMember, emitUShapeMember,
 } from './ifc-creator-profiles.js';
-import { generateIfcGuid, isValidIfcGuid } from '@ifc-lite/encoding';
-import { fileSchemaIdentifier } from '@ifc-lite/data';
+import { IfcCreatorState } from './ifc-creator-state.js';
 
-// ============================================================================
-// IfcCreator
-// ============================================================================
+const CREATOR_STATE = Symbol('ifcCreatorState');
 
-/**
- * PLACEMENT CONTRACT
- *
- * Every `addIfcXxx(storeyId, …)` / `addElement(storeyId, …)` method takes the
- * storey as its first argument and emits an `IfcRelContainedInSpatialStructure`
- * putting the product in that storey. The product's `IfcLocalPlacement` is
- * therefore chained to the STOREY's placement, never to the world: the
- * placement hierarchy has to agree with the containment hierarchy, or moving a
- * storey leaves its own contents behind.
- *
- * Consequence for callers: **coordinates passed to these methods are
- * storey-relative.** `IfcBuildingStorey.Elevation` is applied exactly once, by
- * the storey's own placement (`[0, 0, Elevation]`, the only placement in this
- * class that is chained to the world). A wall whose floor sits on a storey at
- * `Elevation: 3` is created with `Z = 0`, not `Z = 3`.
- *
- * Before 2.0.0 only `addIfcWall`, `addIfcSlab`, `addIfcColumn`, `addIfcBeam`,
- * `addIfcStair`, `addIfcRoof` and `addIfcGableRoof` behaved this way; the other
- * 21 constructors chained to the world, so a caller mixing them on a storey
- * with a non-zero elevation got two different datums in one model.
- */
+function stateOf(creator: object): IfcCreatorState {
+  const getter: unknown = Reflect.get(creator, CREATOR_STATE);
+  if (typeof getter !== 'function') {
+    throw new TypeError('IfcCreator method called on an incompatible receiver');
+  }
+  const state: unknown = Reflect.apply(getter, undefined, []);
+  if (!(state instanceof IfcCreatorState)) {
+    throw new TypeError('IfcCreator method called on an incompatible receiver');
+  }
+  return state;
+}
+
 export class IfcCreator {
-  private nextId = 1;
-  private lines: string[] = [];
-  private entities: CreatedEntity[] = [];
-  private schema: 'IFC2X3' | 'IFC4' | 'IFC4X3';
-
-  /** Track generated GlobalIds to guarantee uniqueness per IfcCreator instance */
-  private usedGlobalIds = new Set<string>();
-
-  // Shared entity IDs (created in constructor)
-  private projectId = 0;
-  private siteId = 0;
-  private buildingId = 0;
-  private buildingPlacementId = 0; // IFC2X3: the building's own placement; otherwise the world placement
-  private ownerHistoryId = 0;
-  private contextId = 0;
-  private subContextBody = 0;
-  private subContextAxis = 0;
-  private dirZ = 0;
-  private worldPlacementId = 0;
-
-  // Products contained directly in the site rather than a storey: terrain and
-  // survey annotations have no storey, and inventing one would put them on a
-  // datum the source never declared.
-  private siteElements: number[] = [];
-  /** Products aggregated by the project itself — `IfcAlignment` (§11 of the LandXML mapping). */
-  private projectElements: number[] = [];
-  private georeferenced = false;
-  /** The length `IfcNamedUnit` `IfcProjectedCRS.MapUnit` points at. */
-  private lengthUnitId = 0;
-
-  // Guard against repeated toIfc() calls (relationships are not idempotent)
-  private finalized = false;
-
-  // Default surface style (applied to elements without custom color)
-  private defaultStyleId = 0;
-
-  // Per-element style tracking (deferred to finalization)
-  private elementSolids: Map<number, number[]> = new Map();
-  private elementColors: Map<number, { name: string; rgb: [number, number, number] }> = new Map();
-
-  // Material tracking (deferred IfcRelAssociatesMaterial at finalization)
-  private materialCache: Map<string, number> = new Map();       // name → IfcMaterial id
-  private elementMaterials: Map<number, number> = new Map();     // elementId → materialRefId
-
-  // Tracking for spatial aggregation
-  private storeyIds: number[] = [];
-  private storeyElements: Map<number, number[]> = new Map();
-  /** Storey expressId → its IfcLocalPlacement id (at [0,0,elevation]) */
-  private storeyPlacements: Map<number, number> = new Map();
-  /** Element expressId → containing storey expressId */
-  private elementStoreys: Map<number, number> = new Map();
-  /** Wall expressId → wall local placement */
-  private wallPlacements: Map<number, number> = new Map();
-  /** Wall expressId → wall thickness */
-  private wallThicknesses: Map<number, number> = new Map();
-
-  private projectParams: ProjectParams;
-
-  /** Fixed creation instant (epoch ms) for header/owner-history; null = wall clock. */
-  private readonly fixedTimestampMs: number | null;
-  /** Deterministic GlobalId source; null = platform CSPRNG. */
-  private readonly guidSource: (() => string) | null;
-
   constructor(params: ProjectParams = {}) {
-    this.projectParams = params;
-    this.schema = params.Schema ?? 'IFC4';
-    this.fixedTimestampMs = params.Timestamp === undefined
-      ? null
-      : typeof params.Timestamp === 'number' ? params.Timestamp : params.Timestamp.getTime();
-    // Finite is not enough: epoch-ms past ±8.64e15 is outside the Date range,
-    // so it survives `Number.isFinite` and only blows up later in
-    // `toISOString()` while writing the header. Reject it here, where the
-    // message can still name the offending parameter.
-    if (this.fixedTimestampMs !== null
-      && (!Number.isFinite(this.fixedTimestampMs) || Number.isNaN(new Date(this.fixedTimestampMs).getTime()))) {
-      throw new Error('IfcCreator: Timestamp must be a finite epoch-milliseconds number within the Date range, or a valid Date');
-    }
-    this.guidSource = params.GuidSource ?? null;
-    this.buildPreamble(params);
+    const state = new IfcCreatorState(params);
+    Object.defineProperty(this, CREATOR_STATE, {
+      value: () => state,
+      writable: true,
+      configurable: true,
+    });
   }
 
-  /** The creation instant used everywhere: the fixed Timestamp when provided, else the wall clock. */
-  private nowMs(): number {
-    return this.fixedTimestampMs ?? Date.now();
-  }
-
-  /** Generate a spec-valid 22-character IFC GlobalId (canonical encoder from @ifc-lite/encoding). */
-  private newGlobalId(): string {
-    const generate = this.guidSource ?? generateIfcGuid;
-    // Bounded retry: with the default CSPRNG a collision is astronomically
-    // unlikely; with a user GuidSource the bound turns a repeating source into
-    // a clear error instead of an infinite loop.
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const result = generate();
-      if (this.guidSource !== null && !isValidIfcGuid(result)) {
-        throw new Error(`IfcCreator: GuidSource returned an invalid IFC GlobalId: '${result}' (must be 22 characters of the IFC base64 alphabet)`);
-      }
-      if (!this.usedGlobalIds.has(result)) {
-        this.usedGlobalIds.add(result);
-        return result;
-      }
-    }
-    throw new Error('IfcCreator: could not generate a unique GlobalId after 100 attempts - the GuidSource is repeating already-used values');
-  }
-
-  // ============================================================================
-  // Public API — Spatial Structure
-  // ============================================================================
-
-  /** Add a building storey. Returns the storey expressId for use with element creation. */
+  // --- Spatial Structure ---
   addIfcBuildingStorey(params: StoreyParams): number {
-    const id = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Storey';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const elevation = num(params.Elevation);
-
-    // Create a placement at [0, 0, elevation] so child elements are offset to the correct height
-    const storeyPlacementId = this.addLocalPlacement(this.buildingPlacementId, {
-      Location: [0, 0, params.Elevation],
-    });
-
-    this.line(id, 'IFCBUILDINGSTOREY',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},$,#${storeyPlacementId},$,$,.ELEMENT.,${elevation}`);
-
-    this.storeyIds.push(id);
-    this.storeyElements.set(id, []);
-    this.storeyPlacements.set(id, storeyPlacementId);
-    this.entities.push({ expressId: id, type: 'IfcBuildingStorey', Name: name });
-    return id;
+    return stateOf(this).addStorey(params, (relTo, loc) => this.addLocalPlacement(relTo, { Location: loc }));
   }
 
-  /**
-   * The `IfcLocalPlacement` every product of this storey chains to.
-   *
-   * Throws on an unknown storey rather than falling back to the world
-   * placement: the fallback silently produced a product on a different datum
-   * from its siblings, which is the exact failure this parent is here to make
-   * impossible. `trackElement` rejects the same id a few lines later anyway,
-   * so failing here only means the half-built placement entities are never
-   * emitted.
-   */
-  private getStoreyPlacement(storeyId: number): number {
-    const placementId = this.storeyPlacements.get(storeyId);
-    if (placementId === undefined) {
-      throw new Error(`Unknown storeyId #${storeyId} — call addIfcBuildingStorey() first`);
-    }
-    return placementId;
-  }
-
-  // ============================================================================
-  // Public API — Building Elements
-  // ============================================================================
-
-  /**
-   * Create a wall from Start to End with given Thickness and Height.
-   *
-   * Geometry: placement at Start. Profile offset so the solid extends
-   * exactly from Start to End, centered on the thickness axis. Extruded
-   * upward by Height.
-   */
-  addIfcWall(storeyId: number, params: WallParams): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcWall');
-    assertPositiveFinite({ Thickness: params.Thickness, Height: params.Height }, 'addIfcWall');
-    const predefined = this.classified('IfcWall', 'addIfcWall', params, 'NOTDEFINED');
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const wallLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    // Placement at Start, relative to storey. Local X = wall direction, Z = up (default).
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-      RefDirection: dir,
-    });
-
-    // Rectangle profile centered at (wallLen/2, 0) so it spans 0..wallLen along local X
-    // and -thickness/2..+thickness/2 along local Y.
-    const profileId = this.addRectangleProfile(wallLen, params.Thickness, [wallLen / 2, 0]);
-
-    // Extrude along Z (up) by Height
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Height);
-
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const wallId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Wall';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(wallId, 'IFCWALL',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${predefined}`);
-
-    this.elementSolids.set(wallId, [solidId]);
-    this.trackElement(storeyId, wallId);
-    this.wallPlacements.set(wallId, placementId);
-    this.wallThicknesses.set(wallId, params.Thickness);
-    this.entities.push({ expressId: wallId, type: 'IfcWall', Name: name });
-
-    // Add openings
-    if (params.Openings) {
-      for (const opening of params.Openings) {
-        emitWallOpening(this.elementContext(), wallId, placementId, opening, params.Thickness);
-      }
-    }
-
-    return wallId;
-  }
-
-  /**
-   * Create a slab. Position is the minimum corner.
-   * Width along +X, Depth along +Y, Thickness extruded along +Z.
-   */
-  addIfcSlab(storeyId: number, params: SlabParams): number {
-    assertPositiveFinite({ Thickness: params.Thickness }, 'addIfcSlab');
-    const predefined = this.classified('IfcSlab', 'addIfcSlab', params, 'FLOOR');
-    if (params.Width !== undefined) assertPositiveFinite({ Width: params.Width }, 'addIfcSlab');
-    if (params.Depth !== undefined) assertPositiveFinite({ Depth: params.Depth }, 'addIfcSlab');
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    let profileId: number;
-    if (params.Profile && params.Profile.length >= 3) {
-      profileId = this.addArbitraryProfile(params.Profile);
-    } else {
-      const w = params.Width ?? 5;
-      const d = params.Depth ?? 5;
-      // Profile centered at (w/2, d/2) so slab starts at Position corner
-      profileId = this.addRectangleProfile(w, d, [w / 2, d / 2]);
-    }
-
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Thickness);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const slabId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Slab';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(slabId, 'IFCSLAB',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${predefined}`);
-
-    this.elementSolids.set(slabId, [solidId]);
-    this.trackElement(storeyId, slabId);
-    this.entities.push({ expressId: slabId, type: 'IfcSlab', Name: name });
-
-    if (params.Openings) {
-      for (const opening of params.Openings) {
-        emitSlabOpening(this.elementContext(), slabId, placementId, opening, params.Thickness);
-      }
-    }
-
-    return slabId;
-  }
-
-  /**
-   * Create a column. Position is the base center.
-   * Cross-section centered, extruded upward by Height.
-   */
+  // --- Building Elements ---
+  addIfcWall(storeyId: number, params: WallParams): number { return emitWall(stateOf(this).elementContext(), storeyId, params); }
+  addIfcSlab(storeyId: number, params: SlabParams): number { return emitSlab(stateOf(this).elementContext(), storeyId, params); }
   addIfcColumn(storeyId: number, params: ColumnParams): number {
     assertPositiveFinite({ Width: params.Width, Depth: params.Depth, Height: params.Height }, 'addIfcColumn');
-    return this.buildIfcColumn(storeyId, params);
+    return emitColumn(stateOf(this).elementContext(), storeyId, params);
   }
-
-  /**
-   * Build a column WITHOUT validating dimensions.
-   *
-   * `IfcExtrudedAreaSolid.Depth` is typed `IfcPositiveLengthMeasure` in the
-   * IFC schema, so a zero (or negative) `Height` is spec-invalid — exactly
-   * what `addIfcColumn`'s guard exists to reject for ordinary callers.
-   *
-   * Corruption-injection tooling (tools/world-gym's `degenerate-geometry`
-   * defect) needs the opposite: it deliberately builds a spec-invalid,
-   * zero-height column to verify the geometry pipeline drops it (no mesh
-   * emitted) instead of crashing, and that requires a path that produces
-   * exactly the malformed entity it asks for. Routing that through the
-   * validated public constructor would make it impossible to construct the
-   * fixture it exists to test. This method is that deliberately-unvalidated
-   * seam — for adversarial test fixtures ONLY, never for application code.
-   */
-  addIfcColumnUnvalidated(storeyId: number, params: ColumnParams): number {
-    return this.buildIfcColumn(storeyId, params);
-  }
-
-  private buildIfcColumn(storeyId: number, params: ColumnParams): number {
-    const predefined = this.classified('IfcColumn', 'addIfcColumn', params, 'COLUMN');
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    // Centered profile — column base center = Position
-    const profileId = this.addRectangleProfile(params.Width, params.Depth);
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Height);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const colId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Column';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(colId, 'IFCCOLUMN',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${predefined}`);
-
-    this.elementSolids.set(colId, [solidId]);
-    this.trackElement(storeyId, colId);
-    this.entities.push({ expressId: colId, type: 'IfcColumn', Name: name });
-    return colId;
-  }
-
-  /**
-   * Create a beam from Start to End.
-   * Cross-section (Width × Height) centered on the beam axis.
-   */
-  addIfcBeam(storeyId: number, params: BeamParams): number {
-    assertFinitePoint3({ Start: params.Start, End: params.End }, 'addIfcBeam');
-    assertPositiveFinite({ Width: params.Width, Height: params.Height }, 'addIfcBeam');
-    const predefined = this.classified('IfcBeam', 'addIfcBeam', params, 'BEAM');
-    const dx = params.End[0] - params.Start[0];
-    const dy = params.End[1] - params.Start[1];
-    const dz = params.End[2] - params.Start[2];
-    const beamLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const dir: Point3D = vecNorm([dx, dy, dz]);
-
-    // Local Z = beam direction, so extrusion along Z = along beam.
-    // Local X, Y define the cross-section plane.
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Start,
-      Axis: dir,
-      RefDirection: this.computeRefDirection(dir),
-    });
-
-    // Centered cross-section
-    const profileId = this.addRectangleProfile(params.Width, params.Height);
-    const solidId = this.addExtrudedAreaSolid(profileId, beamLen);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const beamId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Beam';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(beamId, 'IFCBEAM',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag}${predefined}`);
-
-    this.elementSolids.set(beamId, [solidId]);
-    this.trackElement(storeyId, beamId);
-    this.entities.push({ expressId: beamId, type: 'IfcBeam', Name: name });
-    return beamId;
-  }
-
-  /**
-   * Create a straight-run stair.
-   * Position is the nose of the first tread. Treads advance along local +X
-   * (rotated into world space by Direction). Width extends along local +Y.
-   */
-  addIfcStair(storeyId: number, params: StairParams): number {
-    assertPositiveFinite({
-      NumberOfRisers: params.NumberOfRisers,
-      RiserHeight: params.RiserHeight,
-      TreadLength: params.TreadLength,
-      Width: params.Width,
-    }, 'addStair');
-
-    const direction = params.Direction ?? 0;
-    if (!Number.isFinite(direction)) throw new Error('addStair: Direction must be a finite number');
-    // Use LocalPlacement rotation so both step positions AND profiles rotate together
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-      RefDirection: direction !== 0 ? [Math.cos(direction), Math.sin(direction), 0] : undefined,
-    });
-
-    const stepSolids: number[] = [];
-
-    for (let i = 0; i < params.NumberOfRisers; i++) {
-      // Steps in stair-local coordinates: +X = run direction, +Z = up
-      const stepOriginId = this.addCartesianPoint([
-        i * params.TreadLength,
-        0,
-        i * params.RiserHeight,
-      ]);
-      const stepAxis2Id = this.addAxis2Placement3D(stepOriginId);
-
-      // Profile: TreadLength along local X, Width along local Y, offset from origin corner
-      const profileId = this.addRectangleProfile(
-        params.TreadLength, params.Width,
-        [params.TreadLength / 2, params.Width / 2],
-      );
-      const solidId = this.id();
-      this.line(solidId, 'IFCEXTRUDEDAREASOLID',
-        `#${profileId},#${stepAxis2Id},#${this.dirZ},${num(params.RiserHeight)}`);
-      stepSolids.push(solidId);
-    }
-
-    const shapeId = this.addShapeRepresentation('Body', stepSolids);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const stairId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Stair';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(stairId, 'IFCSTAIR',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},.STRAIGHT_RUN_STAIR.`);
-
-    this.elementSolids.set(stairId, [...stepSolids]);
-    this.trackElement(storeyId, stairId);
-    this.entities.push({ expressId: stairId, type: 'IfcStair', Name: name });
-    return stairId;
-  }
-
-  /**
-   * Create a flat or mono-pitch roof slab. Position is the minimum corner.
-   * Width along +X, Depth along +Y, Thickness extruded normal to the slab.
-   * Optional Slope is in radians and creates a single slope along +X.
-   */
-  addIfcRoof(storeyId: number, params: RoofParams): number {
-    assertPositiveFinite({ Width: params.Width, Depth: params.Depth, Thickness: params.Thickness }, 'addIfcRoof');
-    const slope = params.Slope ?? 0;
-    if (!Number.isFinite(slope) || slope < 0 || slope >= Math.PI / 2) {
-      throw new Error('addIfcRoof: Slope must be in radians between 0 and π/2 (e.g. Math.PI / 12 for 15°)');
-    }
-
-    let axis: Point3D = [0, 0, 1];
-    let refDir: Point3D = [1, 0, 0];
-    if (slope > 0) {
-      axis = [Math.sin(slope), 0, Math.cos(slope)];
-      refDir = [Math.cos(slope), 0, -Math.sin(slope)];
-    }
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-      Axis: axis,
-      RefDirection: refDir,
-    });
-
-    // Profile from corner, like slab
-    const profileId = this.addRectangleProfile(
-      params.Width, params.Depth,
-      [params.Width / 2, params.Depth / 2],
-    );
-    const solidId = this.addExtrudedAreaSolid(profileId, params.Thickness);
-    const shapeId = this.addShapeRepresentation('Body', [solidId]);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const roofId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Roof';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(roofId, 'IFCROOF',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},.FLAT_ROOF.`);
-
-    this.elementSolids.set(roofId, [solidId]);
-    this.trackElement(storeyId, roofId);
-    this.entities.push({ expressId: roofId, type: 'IfcRoof', Name: name });
-    return roofId;
-  }
-
-  /**
-   * Create a standard dual-pitch gable roof from a rectangular footprint.
-   * The ridge runs along the longer footprint dimension to keep the roof height reasonable.
-   */
-  addIfcGableRoof(storeyId: number, params: GableRoofParams): number {
-    assertPositiveFinite({ Width: params.Width, Depth: params.Depth, Thickness: params.Thickness }, 'addIfcGableRoof');
-    if (!Number.isFinite(params.Slope) || params.Slope <= 0 || params.Slope >= Math.PI / 2) {
-      throw new Error('addIfcGableRoof: Slope must be in radians between 0 and π/2 (e.g. Math.PI / 12 for 15°)');
-    }
-
-    const overhang = params.Overhang ?? 0;
-    if (!Number.isFinite(overhang) || overhang < 0) throw new Error('addIfcGableRoof: Overhang must be a finite number >= 0');
-
-    const placementId = this.addLocalPlacement(this.getStoreyPlacement(storeyId), {
-      Location: params.Position,
-    });
-
-    const cosSlope = Math.cos(params.Slope);
-    const sinSlope = Math.sin(params.Slope);
-    const ridgeAlongX = params.Width >= params.Depth;
-    const span = ridgeAlongX ? params.Depth : params.Width;
-    const ridgeLength = (ridgeAlongX ? params.Width : params.Depth) + (overhang * 2);
-    const run = (span / 2) + overhang;
-    const rise = run * Math.tan(params.Slope);
-    const slopedRun = run / cosSlope;
-
-    const createRoofPlane = (
-      center: Point3D,
-      runDir: Point3D,
-      ridgeDir: Point3D,
-    ): number => {
-      const originId = this.addCartesianPoint(center);
-      const axisId = this.addDirection(vecNorm(vecCross(runDir, ridgeDir)));
-      const refDirId = this.addDirection(runDir);
-      const axis2Id = this.addAxis2Placement3D(originId, axisId, refDirId);
-      const profileId = this.addRectangleProfile(slopedRun, ridgeLength);
-      return this.addExtrudedAreaSolid(profileId, params.Thickness, undefined, axis2Id);
-    };
-
-    const solids = ridgeAlongX
-      ? [
-          createRoofPlane(
-            [params.Width / 2, (params.Depth / 4) - (overhang / 2), rise / 2],
-            [0, -cosSlope, -sinSlope],
-            [1, 0, 0],
-          ),
-          createRoofPlane(
-            [params.Width / 2, ((params.Depth * 3) / 4) + (overhang / 2), rise / 2],
-            [0, cosSlope, -sinSlope],
-            [-1, 0, 0],
-          ),
-        ]
-      : [
-          createRoofPlane(
-            [(params.Width / 4) - (overhang / 2), params.Depth / 2, rise / 2],
-            [-cosSlope, 0, -sinSlope],
-            [0, -1, 0],
-          ),
-          createRoofPlane(
-            [((params.Width * 3) / 4) + (overhang / 2), params.Depth / 2, rise / 2],
-            [cosSlope, 0, -sinSlope],
-            [0, 1, 0],
-          ),
-        ];
-
-    const shapeId = this.addShapeRepresentation('Body', solids);
-    const prodShapeId = this.addProductDefinitionShape([shapeId]);
-
-    const roofId = this.id();
-    const globalId = this.newGlobalId();
-    const name = params.Name ?? 'Gable Roof';
-    const desc = params.Description ? `'${esc(params.Description)}'` : '$';
-    const objType = params.ObjectType ? `'${esc(params.ObjectType)}'` : '$';
-    const tag = params.Tag ? `'${esc(params.Tag)}'` : '$';
-
-    this.line(roofId, 'IFCROOF',
-      `'${globalId}',#${this.ownerHistoryId},'${esc(name)}',${desc},${objType},#${placementId},#${prodShapeId},${tag},.GABLE_ROOF.`);
-
-    this.elementSolids.set(roofId, solids);
-    this.trackElement(storeyId, roofId);
-    this.entities.push({ expressId: roofId, type: 'IfcRoof', Name: name });
-    return roofId;
-  }
-
-  // --- Openings, Doors, Windows, Ramps & Railings ---
-  addIfcWallDoor(wallId: number, params: WallDoorParams): number { return emitWallDoor(this.elementContext(), wallId, params); }
-  addIfcWallWindow(wallId: number, params: WallWindowParams): number { return emitWallWindow(this.elementContext(), wallId, params); }
-  addIfcDoor(storeyId: number, params: DoorParams): number { return emitDoor(this.elementContext(), storeyId, params); }
-  addIfcWindow(storeyId: number, params: WindowParams): number { return emitWindow(this.elementContext(), storeyId, params); }
-  addIfcRamp(storeyId: number, params: RampParams): number { return emitRamp(this.elementContext(), storeyId, params); }
-  addIfcRailing(storeyId: number, params: RailingParams): number { return emitRailing(this.elementContext(), storeyId, params); }
-
-  // --- Secondary Elements ---
-  addIfcPlate(storeyId: number, params: PlateParams): number { return emitPlate(this.elementContext(), storeyId, params); }
-  addIfcMember(storeyId: number, params: MemberParams): number { return emitMember(this.elementContext(), storeyId, params); }
-  addIfcFooting(storeyId: number, params: FootingParams): number { return emitFooting(this.elementContext(), storeyId, params); }
-  addIfcPile(storeyId: number, params: PileParams): number { return emitPile(this.elementContext(), storeyId, params); }
-  addIfcSpace(storeyId: number, params: SpaceParams): number { return emitSpace(this.elementContext(), storeyId, params); }
-  addIfcCurtainWall(storeyId: number, params: CurtainWallParams): number { return emitCurtainWall(this.elementContext(), storeyId, params); }
-  addIfcFurnishingElement(storeyId: number, params: FurnishingParams): number { return emitFurnishingElement(this.elementContext(), storeyId, params); }
-  addIfcBuildingElementProxy(storeyId: number, params: ProxyParams): number { return emitBuildingElementProxy(this.elementContext(), storeyId, params); }
-
-  // ============================================================================
-  // Public API — Advanced Geometry (Circle, I-Shape, L-Shape, T-Shape, U-Shape, C-Shape profiles)
-  // ============================================================================
+  /** Adversarial-fixture seam: build a column without dimension validation (see world-gym `degenerate-geometry`). */
+  addIfcColumnUnvalidated(storeyId: number, params: ColumnParams): number { return emitColumn(stateOf(this).elementContext(), storeyId, params); }
+  addIfcBeam(storeyId: number, params: BeamParams): number { return emitBeam(stateOf(this).elementContext(), storeyId, params); }
+  addIfcStair(storeyId: number, params: StairParams): number { return emitStair(stateOf(this).elementContext(), storeyId, params); }
+  addIfcRoof(storeyId: number, params: RoofParams): number { return emitRoof(stateOf(this).elementContext(), storeyId, params); }
+  addIfcGableRoof(storeyId: number, params: GableRoofParams): number { return emitGableRoof(stateOf(this).elementContext(), storeyId, params); }
+  addIfcWallDoor(wallId: number, params: WallDoorParams): number { return emitWallDoor(stateOf(this).elementContext(), wallId, params); }
+  addIfcWallWindow(wallId: number, params: WallWindowParams): number { return emitWallWindow(stateOf(this).elementContext(), wallId, params); }
+  addIfcDoor(storeyId: number, params: DoorParams): number { return emitDoor(stateOf(this).elementContext(), storeyId, params); }
+  addIfcWindow(storeyId: number, params: WindowParams): number { return emitWindow(stateOf(this).elementContext(), storeyId, params); }
+  addIfcRamp(storeyId: number, params: RampParams): number { return emitRamp(stateOf(this).elementContext(), storeyId, params); }
+  addIfcRailing(storeyId: number, params: RailingParams): number { return emitRailing(stateOf(this).elementContext(), storeyId, params); }
+  addIfcPlate(storeyId: number, params: PlateParams): number { return emitPlate(stateOf(this).elementContext(), storeyId, params); }
+  addIfcMember(storeyId: number, params: MemberParams): number { return emitMember(stateOf(this).elementContext(), storeyId, params); }
+  addIfcFooting(storeyId: number, params: FootingParams): number { return emitFooting(stateOf(this).elementContext(), storeyId, params); }
+  addIfcPile(storeyId: number, params: PileParams): number { return emitPile(stateOf(this).elementContext(), storeyId, params); }
+  addIfcSpace(storeyId: number, params: SpaceParams): number { return emitSpace(stateOf(this).elementContext(), storeyId, params); }
+  addIfcCurtainWall(storeyId: number, params: CurtainWallParams): number { return emitCurtainWall(stateOf(this).elementContext(), storeyId, params); }
+  addIfcFurnishingElement(storeyId: number, params: FurnishingParams): number { return emitFurnishingElement(stateOf(this).elementContext(), storeyId, params); }
+  addIfcBuildingElementProxy(storeyId: number, params: ProxyParams): number { return emitBuildingElementProxy(stateOf(this).elementContext(), storeyId, params); }
 
   // --- Profiled Structural Elements ---
-  addIfcCircularColumn(storeyId: number, params: CircularColumnParams): number { return emitCircularColumn(this.elementContext(), storeyId, params); }
-  addIfcIShapeBeam(storeyId: number, params: IShapeBeamParams): number { return emitIShapeBeam(this.elementContext(), storeyId, params); }
-  addIfcLShapeMember(storeyId: number, params: LShapeMemberParams): number { return emitLShapeMember(this.elementContext(), storeyId, params); }
-  addIfcTShapeMember(storeyId: number, params: TShapeMemberParams): number { return emitTShapeMember(this.elementContext(), storeyId, params); }
-  addIfcUShapeMember(storeyId: number, params: UShapeMemberParams): number { return emitUShapeMember(this.elementContext(), storeyId, params); }
-  addIfcHollowCircularColumn(storeyId: number, params: HollowCircularColumnParams): number { return emitHollowCircularColumn(this.elementContext(), storeyId, params); }
-  addIfcRectangleHollowBeam(storeyId: number, params: RectangleHollowBeamParams): number { return emitRectangleHollowBeam(this.elementContext(), storeyId, params); }
+  addIfcCircularColumn(storeyId: number, params: CircularColumnParams): number { return emitCircularColumn(stateOf(this).elementContext(), storeyId, params); }
+  addIfcIShapeBeam(storeyId: number, params: IShapeBeamParams): number { return emitIShapeBeam(stateOf(this).elementContext(), storeyId, params); }
+  addIfcLShapeMember(storeyId: number, params: LShapeMemberParams): number { return emitLShapeMember(stateOf(this).elementContext(), storeyId, params); }
+  addIfcTShapeMember(storeyId: number, params: TShapeMemberParams): number { return emitTShapeMember(stateOf(this).elementContext(), storeyId, params); }
+  addIfcUShapeMember(storeyId: number, params: UShapeMemberParams): number { return emitUShapeMember(stateOf(this).elementContext(), storeyId, params); }
+  addIfcHollowCircularColumn(storeyId: number, params: HollowCircularColumnParams): number { return emitHollowCircularColumn(stateOf(this).elementContext(), storeyId, params); }
+  addIfcRectangleHollowBeam(storeyId: number, params: RectangleHollowBeamParams): number { return emitRectangleHollowBeam(stateOf(this).elementContext(), storeyId, params); }
 
-  // ============================================================================
-  // Public API — Terrain & survey (IFC4X3, LandXML→IFC mapping)
-  // ============================================================================
+  // --- Terrain & Survey (IFC4X3) ---
+  terrain(): TerrainWriter { return stateOf(this).terrainWriter(); }
 
-  /**
-   * The terrain/survey authoring surface: TIN surfaces, survey points, their
-   * property sets and the file's georeferencing.
-   *
-   * One accessor rather than four methods: each needs the same creator
-   * internals and nothing else. `ifc-creator-terrain.ts` documents each call.
-   */
-  terrain(): TerrainWriter {
-    return createTerrainWriter(this.terrainContext(), {
-      trackSiteProduct: (expressId, type, name) => {
-        this.siteElements.push(expressId);
-        this.entities.push({ expressId, type, Name: name });
-      },
-      lengthUnitRef: () => `#${this.lengthUnitId}`,
-      siteId: () => this.siteId,
-      trackProjectProduct: (expressId, type, name) => {
-        this.projectElements.push(expressId);
-        this.entities.push({ expressId, type, Name: name });
-      },
-      claimGeoreferencing: () => {
-        if (this.georeferenced) {
-          throw new Error('setGeoreferencing: already called — a file has at most one IfcMapConversion for its model context');
-        }
-        this.georeferenced = true;
-      },
-    });
-  }
+  // --- Properties, Styling & Materials ---
+  addIfcPropertySet(elementId: number, pset: PropertySetDef): number { return emitPropertySet(elementId, pset, stateOf(this).definitionContext()); }
+  addIfcElementQuantity(elementId: number, qset: QuantitySetDef): number { return emitElementQuantity(elementId, qset, stateOf(this).definitionContext()); }
+  setColor(elementId: number, name: string, rgb: [number, number, number]): void { stateOf(this).elementColors.set(elementId, { name, rgb }); }
+  addIfcMaterial(elementId: number, def: MaterialDef): void { assignElementMaterial(elementId, def, stateOf(this).materialContext()); }
 
-  /** The creator hooks `ifc-creator-terrain.ts`'s emitters need. */
-  private terrainContext(): TerrainContext {
-    return {
-      emit: this.emitEntity,
-      newGlobalId: () => this.newGlobalId(),
-      ownerRef: `#${this.ownerHistoryId}`,
-      modelContextRef: `#${this.contextId}`,
-      bodyContextRef: `#${this.subContextBody}`,
-      axisContextRef: `#${this.subContextAxis}`,
-      sitePlacementRef: `#${this.worldPlacementId}`,
-      assertSchema: (feature: string) => {
-        if (this.schema !== 'IFC4X3') {
-          throw new Error(`${feature} requires the IFC4X3 schema — IfcTriangulatedIrregularNetwork and the survey/terrain predefined types do not exist in ${this.schema}`);
-        }
-      },
-    };
-  }
-
-  // ============================================================================
-  // Public API — Properties & Quantities
-  // ============================================================================
-
-  /** Attach a property set to an element */
-  addIfcPropertySet(elementId: number, pset: PropertySetDef): number {
-    return emitPropertySet(elementId, pset, this.definitionContext());
-  }
-
-  /** Attach element quantities to an element */
-  addIfcElementQuantity(elementId: number, qset: QuantitySetDef): number {
-    return emitElementQuantity(elementId, qset, this.definitionContext());
-  }
-
-  /** The creator hooks `ifc-creator-definitions.ts`'s emitters need. */
-  private definitionContext(): DefinitionContext {
-    return { emit: this.emitEntity, newGlobalId: () => this.newGlobalId(),
-      ownerRef: `#${this.ownerHistoryId}`, ifc4Only: (v: string) => this.ifc4Only(v) };
-  }
-
-  // ============================================================================
-  // Public API — Styling
-  // ============================================================================
-
-  /**
-   * Assign a named colour to an element. Call before toIfc().
-   * Elements without a custom colour get the default grey.
-   *
-   * @param elementId The expressId returned by addWall/addSlab/…
-   * @param name      Material name shown in IFC viewers (e.g. 'Concrete')
-   * @param rgb       [r, g, b] each 0‒1
-   */
-  setColor(elementId: number, name: string, rgb: [number, number, number]): void {
-    this.elementColors.set(elementId, { name, rgb });
-  }
-
-  // ============================================================================
-  // Public API — Materials
-  // ============================================================================
-
-  addIfcMaterial(elementId: number, def: MaterialDef): void {
-    assignElementMaterial(elementId, def, this.materialContext());
-  }
-
-  private materialContext(): MaterialContext {
-    return {
-      emit: this.emitEntity,
-      ifc4Only: (v: string) => this.ifc4Only(v),
-      materialCache: this.materialCache,
-      elementMaterials: this.elementMaterials,
-    };
-  }
-
-  // ============================================================================
-  // Public API — Scheduling / 4D  (IfcWorkSchedule, IfcTask, IfcRelSequence, IfcWorkCalendar)
-  // ============================================================================
-
-  /**
-   * Create an IfcWorkSchedule. Returns its expressId for assigning tasks
-   * via `assignTasksToWorkSchedule(scheduleId, taskIds)`.
-   */
-  addIfcWorkSchedule(params: WorkScheduleParams): number {
-    return this.buildWorkControl('IFCWORKSCHEDULE', params);
-  }
-
-  /**
-   * Create an IfcWorkPlan — a container that groups multiple IfcWorkSchedules.
-   * Attach schedules to the plan with `assignSchedulesToWorkPlan(planId, scheduleIds)`.
-   */
-  addIfcWorkPlan(params: WorkPlanParams): number {
-    return this.buildWorkControl('IFCWORKPLAN', params);
-  }
-
-  /**
-   * Create an IfcWorkCalendar — the working / non-working time calendar an
-   * IfcTask or IfcWorkSchedule can be assigned to. `WorkingTimes` /
-   * `ExceptionTimes` entries become nested IfcWorkTime entities (with their
-   * IfcRecurrencePattern / IfcTimePeriod when the entry carries a
-   * recurrence), the same way `addIfcTask` emits its IfcTaskTime. Assign it
-   * with `assignCalendarToTasks`. Returns the calendar expressId.
-   */
+  // --- Scheduling / 4D ---
+  addIfcWorkSchedule(params: WorkScheduleParams): number { return stateOf(this).buildWorkControl('IFCWORKSCHEDULE', params); }
+  addIfcWorkPlan(params: WorkPlanParams): number { return stateOf(this).buildWorkControl('IFCWORKPLAN', params); }
   addIfcWorkCalendar(params: WorkCalendarParams): number {
-    if (this.schema === 'IFC2X3') {
-      throw new Error('addIfcWorkCalendar is not supported for IFC2X3');
-    }
-    const id = emitWorkCalendar(params, this.newGlobalId(), `#${this.ownerHistoryId}`, this.emitEntity);
-    this.entities.push({ expressId: id, type: 'IfcWorkCalendar', Name: params.Name });
+    if (stateOf(this).schema === 'IFC2X3') throw new Error('addIfcWorkCalendar is not supported for IFC2X3');
+    const id = emitWorkCalendar(params, stateOf(this).newGlobalId(), stateOf(this).ownerRef, stateOf(this).emitEntity);
+    stateOf(this).entities.push({ expressId: id, type: 'IfcWorkCalendar', Name: params.Name });
     return id;
   }
-
-  /**
-   * Allocate an express id, write its STEP line, and hand the id back — the
-   * one hook `ifc-creator-scheduling.ts`'s emitters need from the creator.
-   * An arrow property so it can be passed by reference without binding.
-   */
-  private emitEntity = (type: string, attrs: string): number => {
-    const entityId = this.id();
-    this.line(entityId, type, attrs);
-    return entityId;
-  };
-
-  private schedulingContext(): SchedulingContext {
-    return {
-      schema: this.schema,
-      ownerRef: `#${this.ownerHistoryId}`,
-      allocId: () => this.id(),
-      line: (id: number, type: string, attrs: string) => this.line(id, type, attrs),
-      emit: this.emitEntity,
-      newGlobalId: () => this.newGlobalId(),
-      ifc4Only: (v: string) => this.ifc4Only(v),
-    };
-  }
-
   addIfcTask(params: TaskParams): number {
-    const id = emitTask(params, this.schedulingContext());
-    this.entities.push({ expressId: id, type: 'IfcTask', Name: params.Name });
+    const id = emitTask(params, stateOf(this).schedulingContext());
+    stateOf(this).entities.push({ expressId: id, type: 'IfcTask', Name: params.Name });
     return id;
   }
-
   addIfcRelSequence(predecessorTaskId: number, successorTaskId: number, params: SequenceParams = {}): number {
-    return emitRelSequence(predecessorTaskId, successorTaskId, params, this.schedulingContext());
+    return emitRelSequence(predecessorTaskId, successorTaskId, params, stateOf(this).schedulingContext());
   }
+  addIfcRelAssignsToControl(relatingControlId: number, relatedObjectIds: number[]): number { return emitRelAssignsToControl(relatingControlId, relatedObjectIds, stateOf(this).schedulingContext()); }
+  assignTasksToWorkSchedule(scheduleId: number, taskIds: number[]): number { return this.addIfcRelAssignsToControl(scheduleId, taskIds); }
+  assignSchedulesToWorkPlan(planId: number, scheduleIds: number[]): number { return this.addIfcRelAssignsToControl(planId, scheduleIds); }
+  assignCalendarToTasks(calendarId: number, taskIds: number[]): number { return this.addIfcRelAssignsToControl(calendarId, taskIds); }
+  addIfcRelAssignsToProcess(relatingProcessId: number, relatedObjectIds: number[]): number { return emitRelAssignsToProcess(relatingProcessId, relatedObjectIds, stateOf(this).schedulingContext()); }
+  assignProductsToTask(taskId: number, productIds: number[]): number { return this.addIfcRelAssignsToProcess(taskId, productIds); }
+  addIfcRelNests(relatingObjectId: number, relatedObjectIds: number[]): number { return emitRelNests(relatingObjectId, relatedObjectIds, stateOf(this).schedulingContext()); }
+  nestTasks(parentTaskId: number, childTaskIds: number[]): number { return this.addIfcRelNests(parentTaskId, childTaskIds); }
 
-  addIfcRelAssignsToControl(relatingControlId: number, relatedObjectIds: number[]): number {
-    return emitRelAssignsToControl(relatingControlId, relatedObjectIds, this.schedulingContext());
-  }
-
-  assignTasksToWorkSchedule(scheduleId: number, taskIds: number[]): number {
-    return this.addIfcRelAssignsToControl(scheduleId, taskIds);
-  }
-
-  assignSchedulesToWorkPlan(planId: number, scheduleIds: number[]): number {
-    return this.addIfcRelAssignsToControl(planId, scheduleIds);
-  }
-
-  assignCalendarToTasks(calendarId: number, taskIds: number[]): number {
-    return this.addIfcRelAssignsToControl(calendarId, taskIds);
-  }
-
-  addIfcRelAssignsToProcess(relatingProcessId: number, relatedObjectIds: number[]): number {
-    return emitRelAssignsToProcess(relatingProcessId, relatedObjectIds, this.schedulingContext());
-  }
-
-  assignProductsToTask(taskId: number, productIds: number[]): number {
-    return this.addIfcRelAssignsToProcess(taskId, productIds);
-  }
-
-  addIfcRelNests(relatingObjectId: number, relatedObjectIds: number[]): number {
-    return emitRelNests(relatingObjectId, relatedObjectIds, this.schedulingContext());
-  }
-
-  nestTasks(parentTaskId: number, childTaskIds: number[]): number {
-    return this.addIfcRelNests(parentTaskId, childTaskIds);
-  }
-
-  // Public API — Cost / 5D. Every method delegates to `ifc-creator-cost.ts` and refuses
-  // IFC2X3 by name (its cost entity layout differs, so IFC4 records would parse and mislead).
-  /** Create an IfcCostSchedule (IFC4 / IFC4X3 only). Returns its expressId. */
+  // --- Cost / 5D ---
   addIfcCostSchedule(params: CostScheduleParams): number {
-    assertCostSchema(this.schema, 'addIfcCostSchedule');
-    const id = emitCostSchedule(params, this.newGlobalId(), `#${this.ownerHistoryId}`, this.emitEntity);
-    this.entities.push({ expressId: id, type: 'IfcCostSchedule', Name: params.Name });
+    assertCostSchema(stateOf(this).schema, 'addIfcCostSchedule');
+    const id = emitCostSchedule(params, stateOf(this).newGlobalId(), stateOf(this).ownerRef, stateOf(this).emitEntity);
+    stateOf(this).entities.push({ expressId: id, type: 'IfcCostSchedule', Name: params.Name });
     return id;
   }
-
-  /** Create an IfcCostItem (IFC4 / IFC4X3 only). Returns its expressId. */
   addIfcCostItem(params: CostItemParams): number {
-    assertCostSchema(this.schema, 'addIfcCostItem');
-    const id = emitCostItem(params, this.newGlobalId(), `#${this.ownerHistoryId}`, this.emitEntity);
-    this.entities.push({ expressId: id, type: 'IfcCostItem', Name: params.Name });
+    assertCostSchema(stateOf(this).schema, 'addIfcCostItem');
+    const id = emitCostItem(params, stateOf(this).newGlobalId(), stateOf(this).ownerRef, stateOf(this).emitEntity);
+    stateOf(this).entities.push({ expressId: id, type: 'IfcCostItem', Name: params.Name });
     return id;
   }
-
-  /** Create an IfcCostValue (IFC4 / IFC4X3 only). Returns its expressId. */
   addIfcCostValue(params: CostValueParams): number {
-    assertCostSchema(this.schema, 'addIfcCostValue');
-    const id = emitCostValue(params, this.schema, this.emitEntity);
-    this.entities.push({ expressId: id, type: 'IfcCostValue', Name: params.Name });
+    assertCostSchema(stateOf(this).schema, 'addIfcCostValue');
+    const id = emitCostValue(params, stateOf(this).schema, stateOf(this).emitEntity);
+    stateOf(this).entities.push({ expressId: id, type: 'IfcCostValue', Name: params.Name });
     return id;
   }
-
-  /** Create an IfcMonetaryUnit for `currency`. No default — omit it to leave the currency unstated. */
-  addIfcMonetaryUnit(currency: string): number {
-    assertCostSchema(this.schema, 'addIfcMonetaryUnit');
-    return emitMonetaryUnit(currency, this.emitEntity);
-  }
-
-  /** Create an IfcSIUnit, for use as an IfcMeasureWithUnit or quantity unit. */
-  addIfcSIUnit(params: SIUnitParams): number {
-    assertCostSchema(this.schema, 'addIfcSIUnit');
-    return emitSIUnit(params, this.emitEntity);
-  }
-
-  /** Create an IfcMeasureWithUnit — what a UnitBasis or entity-valued AppliedValue points at. */
-  addIfcMeasureWithUnit(value: CostTypedValue, unitId: number): number {
-    assertCostSchema(this.schema, 'addIfcMeasureWithUnit');
-    return emitMeasureWithUnit(value, unitId, this.schema, this.emitEntity);
-  }
-
-  /** Create a standalone IfcPhysicalSimpleQuantity for IfcCostItem.CostQuantities. */
-  addIfcPhysicalQuantity(params: CostQuantityParams): number {
-    assertCostSchema(this.schema, 'addIfcPhysicalQuantity');
-    return emitPhysicalQuantity(params, this.schema, this.emitEntity);
-  }
-
-  /** Emit an IfcRelAssignsToProduct — see {@link emitRelAssignsToProduct} for the direction rule. */
+  addIfcMonetaryUnit(currency: string): number { assertCostSchema(stateOf(this).schema, 'addIfcMonetaryUnit'); return emitMonetaryUnit(currency, stateOf(this).emitEntity); }
+  addIfcSIUnit(params: SIUnitParams): number { assertCostSchema(stateOf(this).schema, 'addIfcSIUnit'); return emitSIUnit(params, stateOf(this).emitEntity); }
+  addIfcMeasureWithUnit(value: CostTypedValue, unitId: number): number { assertCostSchema(stateOf(this).schema, 'addIfcMeasureWithUnit'); return emitMeasureWithUnit(value, unitId, stateOf(this).schema, stateOf(this).emitEntity); }
+  addIfcPhysicalQuantity(params: CostQuantityParams): number { assertCostSchema(stateOf(this).schema, 'addIfcPhysicalQuantity'); return emitPhysicalQuantity(params, stateOf(this).schema, stateOf(this).emitEntity); }
   addIfcRelAssignsToProduct(relatingProductId: number, relatedObjectIds: number[]): number {
-    return emitRelAssignsToProduct(relatingProductId, relatedObjectIds,
-      () => this.newGlobalId(), `#${this.ownerHistoryId}`, this.emitEntity);
+    return emitRelAssignsToProduct(relatingProductId, relatedObjectIds, () => stateOf(this).newGlobalId(), stateOf(this).ownerRef, stateOf(this).emitEntity);
   }
+  assignCostItemsToSchedule(scheduleId: number, costItemIds: number[]): number { return this.addIfcRelAssignsToControl(scheduleId, costItemIds); }
+  assignCostItemsToProduct(productId: number, costItemIds: number[]): number { return this.addIfcRelAssignsToProduct(productId, costItemIds); }
+  assignTasksToCostItem(costItemId: number, taskIds: number[]): number { return this.addIfcRelAssignsToControl(costItemId, taskIds); }
+  nestCostItems(parentCostItemId: number, childCostItemIds: number[]): number { return this.addIfcRelNests(parentCostItemId, childCostItemIds); }
 
-  // Ergonomic aliases over the canonical relationships: cost items under a
-  // schedule, cost items pricing a product, tasks bound to a cost item (an
-  // IfcCostItem is an IfcControl), and the cost breakdown hierarchy.
-  assignCostItemsToSchedule(scheduleId: number, costItemIds: number[]): number {
-    return this.addIfcRelAssignsToControl(scheduleId, costItemIds);
-  }
-
-  assignCostItemsToProduct(productId: number, costItemIds: number[]): number {
-    return this.addIfcRelAssignsToProduct(productId, costItemIds);
-  }
-
-  assignTasksToCostItem(costItemId: number, taskIds: number[]): number {
-    return this.addIfcRelAssignsToControl(costItemId, taskIds);
-  }
-
-  nestCostItems(parentCostItemId: number, childCostItemIds: number[]): number {
-    return this.addIfcRelNests(parentCostItemId, childCostItemIds);
-  }
-
-  /**
-   * Internal — emit an IfcWorkSchedule or IfcWorkPlan (identical attribute
-   * layout). Separate helpers are exposed publicly for ergonomics.
-   */
-  private buildWorkControl(
-    entity: 'IFCWORKSCHEDULE' | 'IFCWORKPLAN',
-    params: WorkScheduleParams,
-  ): number {
-    if (this.schema === 'IFC2X3') throw ifc2x3Unsupported(entity === 'IFCWORKSCHEDULE' ? 'addIfcWorkSchedule' : 'addIfcWorkPlan', 'work controls (dates are IfcDateAndTime references there)');
-    const id = this.id();
-    const name = params.Name;
-    this.line(id, entity, workControlAttrs(params, this.newGlobalId(), `#${this.ownerHistoryId}`, this.nowMs()));
-    const kind = entity === 'IFCWORKSCHEDULE' ? 'IfcWorkSchedule' : 'IfcWorkPlan';
-    this.entities.push({ expressId: id, type: kind, Name: name });
-    return id;
-  }
-
-  // ============================================================================
-  // Public API — Export
-  // ============================================================================
-
-  /** Generate the complete IFC STEP file. May only be called once. */
-  toIfc(): CreateResult {
-    if (this.finalized) throw new Error('toIfc() has already been called — creator is not reusable');
-    this.finalized = true;
-
-    this.finalizeStyles();
-    this.finalizeMaterials();
-    this.finalizeRelationships();
-
-    const header = this.buildHeader();
-    const data = this.lines.join('\n');
-    const content = `${header}DATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;\n`;
-
-    return {
-      content,
-      entities: [...this.entities],
-      stats: {
-        entityCount: this.lines.length,
-        fileSize: new TextEncoder().encode(content).length,
-      },
-    };
-  }
-
-  private buildHeader(): string {
-    return buildStepHeader(this.nowMs(), this.projectParams.Author ?? '', this.projectParams.Organization ?? '',
-      fileSchemaIdentifier(this.schema), this.projectParams);
-  }
-
-  private buildPreamble(params: ProjectParams): void {
-    const ids = emitPreamble(params, {
-      schema: this.schema,
-      emit: this.emitEntity,
-      newGlobalId: () => this.newGlobalId(),
-      nowMs: () => this.nowMs(),
-      pushEntity: (expressId, type, Name) => this.entities.push({ expressId, type, Name }),
-    });
-    this.ownerHistoryId = ids.ownerHistoryId;
-    this.dirZ = ids.dirZ;
-    this.worldPlacementId = ids.worldPlacementId;
-    this.contextId = ids.contextId;
-    this.subContextBody = ids.subContextBody;
-    this.subContextAxis = ids.subContextAxis;
-    this.lengthUnitId = ids.lengthUnitId;
-    this.defaultStyleId = ids.defaultStyleId;
-    this.projectId = ids.projectId;
-    this.siteId = ids.siteId;
-    this.buildingId = ids.buildingId;
-    this.buildingPlacementId = ids.buildingPlacementId;
-  }
-
-  private finalizeStyles(): void {
-    emitStyledItems(this.elementSolids, this.elementColors, this.defaultStyleId, {
-      emit: this.emitEntity,
-      wrapStyles: this.schema === 'IFC2X3',
-    });
-  }
-
-  private finalizeMaterials(): void {
-    emitMaterialAssociations(this.elementMaterials, `#${this.ownerHistoryId}`, () => this.newGlobalId(), this.emitEntity);
-  }
-
-  // --- Low-Level Geometry & Profiles ---
-  private geometryContext(): GeometryContext {
-    return {
-      emit: this.emitEntity,
-      dirZ: this.dirZ,
-      subContextBody: this.subContextBody,
-      subContextAxis: this.subContextAxis,
-      ifc4Only: (v: string) => this.ifc4Only(v),
-      ifc2x3Only: (v: string) => this.ifc2x3Only(v),
-    };
-  }
-
-  private elementContext(): ElementEmitterContext {
-    return {
-      ...this.geometryContext(),
-      schema: this.schema,
-      ownerRef: `#${this.ownerHistoryId}`,
-      newGlobalId: () => this.newGlobalId(),
-      getStoreyPlacement: (storeyId: number) => this.getStoreyPlacement(storeyId),
-      classified: (entity, op, p, fallback, attr) => this.classified(entity, op, p, fallback, attr),
-      registerElement: (storeyId, elementId, type, Name, solids) => {
-        this.elementSolids.set(elementId, solids);
-        this.trackElement(storeyId, elementId);
-        this.entities.push({ expressId: elementId, type, Name });
-      },
-      registerWall: (wallId, placementId, thickness) => {
-        this.wallPlacements.set(wallId, placementId);
-        this.wallThicknesses.set(wallId, thickness);
-      },
-      getHostedWallInfo: (wallId: number) => this.getHostedWallInfo(wallId),
-      addRelFillsElement: (openingId: number, fillingId: number) => this.addIfcRelFillsElement(openingId, fillingId),
-      pushEntity: (expressId, type, Name) => this.entities.push({ expressId, type, Name }),
-    };
-  }
-
-  private addCartesianPoint(p: Point3D): number { return emitCartesianPoint(this.emitEntity, p); }
-  private addDirection(d: Point3D): number { return emitDirection(this.emitEntity, d); }
-  private addAxis2Placement3D(originId: number, axisId?: number, refDirId?: number): number { return emitAxis2Placement3D(this.emitEntity, originId, axisId, refDirId); }
-  addLocalPlacement(relativeTo: number, placement: Placement3D): number { return emitLocalPlacement(this.emitEntity, relativeTo, placement); }
-  addRectangleProfile(xDim: number, yDim: number, center?: Point2D): number { return emitRectangleProfile(this.emitEntity, xDim, yDim, center); }
-  addCircleProfile(radius: number): number { return emitCircleProfile(this.emitEntity, radius); }
-  addCircleHollowProfile(radius: number, wallThickness: number): number { return emitCircleHollowProfile(this.emitEntity, radius, wallThickness); }
+  // --- Low-Level Geometry & Generic Elements ---
+  addLocalPlacement(relativeTo: number, placement: Placement3D): number { return emitLocalPlacement(stateOf(this).emitEntity, relativeTo, placement); }
+  addRectangleProfile(xDim: number, yDim: number, center?: Point2D): number { return emitRectangleProfile(stateOf(this).emitEntity, xDim, yDim, center); }
+  addCircleProfile(radius: number): number { return emitCircleProfile(stateOf(this).emitEntity, radius); }
+  addCircleHollowProfile(radius: number, wallThickness: number): number { return emitCircleHollowProfile(stateOf(this).emitEntity, radius, wallThickness); }
   addIShapeProfile(overallWidth: number, overallDepth: number, webThickness: number, flangeThickness: number, filletRadius?: number): number {
-    return emitIShapeProfile(this.geometryContext(), overallWidth, overallDepth, webThickness, flangeThickness, filletRadius);
+    return emitIShapeProfile(stateOf(this).geometryContext(), overallWidth, overallDepth, webThickness, flangeThickness, filletRadius);
   }
   addLShapeProfile(depth: number, width: number, thickness: number, filletRadius?: number): number {
-    return emitLShapeProfile(this.geometryContext(), depth, width, thickness, filletRadius);
+    return emitLShapeProfile(stateOf(this).geometryContext(), depth, width, thickness, filletRadius);
   }
   addTShapeProfile(flangeWidth: number, depth: number, webThickness: number, flangeThickness: number, filletRadius?: number): number {
-    return emitTShapeProfile(this.geometryContext(), flangeWidth, depth, webThickness, flangeThickness, filletRadius);
+    return emitTShapeProfile(stateOf(this).geometryContext(), flangeWidth, depth, webThickness, flangeThickness, filletRadius);
   }
   addUShapeProfile(depth: number, flangeWidth: number, webThickness: number, flangeThickness: number, filletRadius?: number): number {
-    return emitUShapeProfile(this.geometryContext(), depth, flangeWidth, webThickness, flangeThickness, filletRadius);
+    return emitUShapeProfile(stateOf(this).geometryContext(), depth, flangeWidth, webThickness, flangeThickness, filletRadius);
   }
   addCShapeProfile(depth: number, width: number, wallThickness: number, girth: number): number {
-    return emitCShapeProfile(this.geometryContext(), depth, width, wallThickness, girth);
+    return emitCShapeProfile(stateOf(this).geometryContext(), depth, width, wallThickness, girth);
   }
   addRectangleHollowProfile(xDim: number, yDim: number, wallThickness: number, innerFilletRadius?: number, outerFilletRadius?: number): number {
-    return emitRectangleHollowProfile(this.emitEntity, xDim, yDim, wallThickness, innerFilletRadius, outerFilletRadius);
+    return emitRectangleHollowProfile(stateOf(this).emitEntity, xDim, yDim, wallThickness, innerFilletRadius, outerFilletRadius);
   }
-  addArbitraryProfile(points: Point2D[]): number { return emitArbitraryProfile(this.emitEntity, points); }
+  addArbitraryProfile(points: Point2D[]): number { return emitArbitraryProfile(stateOf(this).emitEntity, points); }
   addExtrudedAreaSolid(profileId: number, depth: number, extrusionDir?: number, positionId?: number): number {
-    return emitExtrudedAreaSolid(this.geometryContext(), profileId, depth, extrusionDir, positionId);
+    return emitExtrudedAreaSolid(stateOf(this).geometryContext(), profileId, depth, extrusionDir, positionId);
   }
-  addShapeRepresentation(repType: string, itemIds: number[]): number { return emitShapeRepresentation(this.geometryContext(), repType, itemIds); }
-  addProductDefinitionShape(repIds: number[]): number { return emitProductDefinitionShape(this.emitEntity, repIds); }
-  getWorldPlacementId(): number { return this.worldPlacementId; }
-  addDirection3D(d: Point3D): number { return emitDirection(this.emitEntity, d); }
-  createProfile(profile: ProfileDef): number { return emitProfileDef(this.geometryContext(), profile); }
+  addShapeRepresentation(repType: string, itemIds: number[]): number { return emitShapeRepresentation(stateOf(this).geometryContext(), repType, itemIds); }
+  addProductDefinitionShape(repIds: number[]): number { return emitProductDefinitionShape(stateOf(this).emitEntity, repIds); }
+  getWorldPlacementId(): number { return stateOf(this).worldPlacementId; }
+  addDirection3D(d: Point3D): number { return emitDirection(stateOf(this).emitEntity, d); }
+  createProfile(profile: ProfileDef): number { return emitProfileDef(stateOf(this).geometryContext(), profile); }
+  addElement(storeyId: number, params: GenericElementParams): number { return emitGenericElement(stateOf(this).elementContext(), storeyId, params); }
+  addAxisElement(storeyId: number, params: AxisElementParams): number { return emitAxisElement(stateOf(this).elementContext(), storeyId, params); }
 
-  addElement(storeyId: number, params: GenericElementParams): number { return emitGenericElement(this.elementContext(), storeyId, params); }
-  addAxisElement(storeyId: number, params: AxisElementParams): number { return emitAxisElement(this.elementContext(), storeyId, params); }
-
-  // `serializePropertyValue` / `quantityValueField` moved to `ifc-creator-math.ts`.
-  private ifc4Only(v: string): string { return this.schema === 'IFC2X3' ? '' : `,${v}`; } // trailing IFC4/4X3-only attribute
-  private ifc2x3Only(v: string): string { return this.schema === 'IFC2X3' ? `,${v}` : ''; } // trailing IFC2X3-only attribute (dropped in IFC4)
-  /** `,.TOKEN.` for the classification enum (see ./ifc-creator-predefined-type.ts), or '' where the schema has no such attribute. */
-  private classified(entity: string, op: string, p: { PredefinedType?: string; ObjectType?: string }, fallback: string, attribute?: string): string {
-    const t = classificationToken(this.schema, { entity, value: p.PredefinedType, fallback, objectType: p.ObjectType, op, attribute });
-    return t === null ? '' : `,${t}`;
-  }
-
-  // ============================================================================
-  // Internal — Relationship finalization
-  // ============================================================================
-
-  private finalizeRelationships(): void {
-    emitSpatialRelationships({
-      emit: this.emitEntity,
-      newGlobalId: () => this.newGlobalId(),
-      ownerRef: `#${this.ownerHistoryId}`,
-      projectId: this.projectId,
-      siteId: this.siteId,
-      buildingId: this.buildingId,
-      storeyIds: this.storeyIds,
-      storeyElements: this.storeyElements, spaceIds: spaceIdsOf(this.entities),
-      siteElements: this.siteElements,
-      projectElements: this.projectElements,
-    });
-  }
-
-  private addIfcRelFillsElement(openingId: number, fillingId: number): void {
-    emitRelFillsElement(openingId, fillingId, {
-      emit: this.emitEntity, newGlobalId: () => this.newGlobalId(), ownerRef: `#${this.ownerHistoryId}`,
-    });
-  }
-
-  // ============================================================================
-  // Internal — Utilities
-  // ============================================================================
-
-  private id(): number {
-    return this.nextId++;
-  }
-
-  private line(id: number, type: string, args: string): void {
-    this.lines.push(stepLine(id, type, args));
-  }
-
-  private getHostedWallInfo(wallId: number): { storeyId: number; placementId: number; wallThickness: number } {
-    const storeyId = this.elementStoreys.get(wallId);
-    const placementId = this.wallPlacements.get(wallId);
-    const wallThickness = this.wallThicknesses.get(wallId);
-    if (storeyId === undefined || placementId === undefined || wallThickness === undefined) {
-      throw new Error(`Unknown wallId #${wallId} — call addIfcWall() first`);
-    }
-    return { storeyId, placementId, wallThickness };
-  }
-
-  private trackElement(storeyId: number, elementId: number): void {
-    const elements = this.storeyElements.get(storeyId);
-    if (!elements) {
-      throw new Error(`Unknown storeyId #${storeyId} — call addIfcBuildingStorey() first`);
-    }
-    elements.push(elementId);
-    this.elementStoreys.set(elementId, storeyId);
-  }
-
-  private computeRefDirection(axis: Point3D): Point3D { return computeRefDirection(axis); }
+  // --- Export ---
+  toIfc(): CreateResult { return stateOf(this).finalizeToIfc(); }
 }

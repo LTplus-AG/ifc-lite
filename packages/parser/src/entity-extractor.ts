@@ -12,7 +12,7 @@ import { isIndexableExpressId } from './express-id.js';
 import { entityParameters } from './step-entity-parameters.js';
 import { StepTextScan } from './step-lexing.js';
 import { STEP_TRIVIA } from './step-trivia.js';
-import type { IfcEntity, EntityRef } from './types.js';
+import type { IfcAttributeValue, IfcEntity, EntityRef } from './types.js';
 import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 
 export type { IfcEntity };
@@ -153,12 +153,12 @@ export class EntityExtractor {
   }
 
   private parseAttributes(paramsText: string): {
-    attributes: any[];
+    attributes: IfcAttributeValue[];
     enumAttrIndices?: number[];
   } {
     if (!paramsText.trim()) return { attributes: [] };
 
-    const attributes: any[] = [];
+    const attributes: IfcAttributeValue[] = [];
     // Indices of top-level attributes whose source token was a bare enum
     // (`.USERDEFINED.`). Lazily allocated — undefined when the entity has none.
     // Kind is decided on the RAW token, before parseAttributeValue strips
@@ -175,7 +175,7 @@ export class EntityExtractor {
     return { attributes, enumAttrIndices };
   }
 
-  private parseAttributeValue(value: string, depth: number = 0): any {
+  private parseAttributeValue(value: string, depth: number = 0): IfcAttributeValue {
     // Guard against deeply nested structures (potential DoS vector)
     if (depth > MAX_PARSE_DEPTH) {
       log.warn('Maximum parse depth exceeded - truncating nested structure', {

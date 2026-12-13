@@ -164,10 +164,10 @@ export const pack20De = {
   "geometryExport.renderVideo.fpsLabel": "Bildrate",
   "geometryExport.renderVideo.fps": "{fps} Bilder pro Sekunde",
   "geometryExport.renderVideo.sequence": "Gespeicherte Ansichten: {views}. Bilder: {frames}, {seconds} s.",
-  "geometryExport.renderVideo.tooLong": "Die Sequenz überschreitet {max} Bilder. Kürzen Sie sie oder senken Sie die Bildrate.",
-  "geometryExport.renderVideo.noViews": "Speichern Sie zuerst Präsentationsansichten mit einer Kamera.",
+  "geometryExport.renderVideo.tooLong": "Die Sequenz überschreitet {max} Bilder. Sequenz kürzen oder die Bildrate senken.",
+  "geometryExport.renderVideo.noViews": "Zuerst Präsentationsansichten mit einer Kamera speichern.",
   "geometryExport.renderVideo.progress": "Bild {frame} von {frames}: {status}",
   "geometryExport.renderVideo.exported": "Gerendertes Video gespeichert.",
-  "geometryExport.renderVideo.refused.webcodecs": "Dieser Browser kann kein Video kodieren (WebCodecs fehlt). Verwenden Sie ein aktuelles Chrome, Edge oder Safari.",
-  "geometryExport.renderVideo.refused.codec": "Dieser Browser hat keinen MP4-Videoencoder für diese Größe. Versuchen Sie eine kleinere Größe."
+  "geometryExport.renderVideo.refused.webcodecs": "Dieser Browser kann kein Video kodieren (WebCodecs fehlt). Ein aktuelles Chrome, Edge oder Safari verwenden.",
+  "geometryExport.renderVideo.refused.codec": "Dieser Browser hat keinen MP4-Videoencoder für diese Größe. Eine kleinere Größe wählen."
 } satisfies Catalogue;

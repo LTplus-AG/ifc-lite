@@ -27,3 +27,6 @@ pkg-semantic/
 
 # Generated Render optics runtime; its declaration is tracked.
 pkg-render-optics/
+
+# Generated lazy extras runtime; its declaration is force-added for wasm-free checking.
+pkg-extras/

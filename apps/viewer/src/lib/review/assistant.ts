@@ -16,6 +16,7 @@ import { subscribeRevisionBaseline } from '../clash/revision-baseline';
 import { useViewerStore } from '@/store';
 import { useSemanticSession } from '../semantic/session';
 import { take } from '../assistant/adapters/types';
+import { sameModelEvidence } from '@/lib/model-evidence-inputs';
 import { useReviewAssistantCard } from './assistant-state';
 import type { CoordinationCard } from './cards';
 import { findingLines, gapLine } from './finding-text';
@@ -51,7 +52,7 @@ useViewerStore.subscribe((next, previous) => {
     || next.compareReconciliation !== previous.compareReconciliation || next.compareRunCaptures !== previous.compareRunCaptures
     || next.savedValidationReports !== previous.savedValidationReports || next.validationReportsStorage.phase !== previous.validationReportsStorage.phase
     || next.savedComparisons !== previous.savedComparisons || next.bcfProject !== previous.bcfProject
-    || next.models !== previous.models || next.mutationVersion !== previous.mutationVersion
+    || !sameModelEvidence(next.models, previous.models) || next.mutationVersion !== previous.mutationVersion
     || next.geometryContentVersion !== previous.geometryContentVersion || next.modelPlacement !== previous.modelPlacement) clearSourcePin();
 });
 useSemanticSession.subscribe((next, previous) => {

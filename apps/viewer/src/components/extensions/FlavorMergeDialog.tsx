@@ -25,6 +25,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Check, GitMerge, X } from 'lucide-react';
 import {
   flavorMergedId,
@@ -40,6 +41,7 @@ import { toast } from '@/components/ui/toast';
 import { useTranslation, type UseTranslationResult } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { localizedFlavorName } from './localized-flavor-metadata';
+import { applyMergeChoice, emptyAncestorFlavor, type ConflictResolution } from './flavor-merge-choice';
 
 interface FlavorMergeDialogProps {
   open: boolean;
@@ -50,35 +52,53 @@ interface FlavorMergeDialogProps {
   onMerged?: (merged: Flavor) => void;
 }
 
-type ConflictResolution = 'theirs' | 'ours' | 'base';
-
 export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMergeDialogProps) {
   const { t, locale } = useTranslation();
   const host = useExtensionHost();
   const [ours, setOurs] = useState<Flavor | null>(null);
   const [base, setBase] = useState<Flavor | null>(null);
+  const [loading, setLoading] = useState(Boolean(open && theirs));
   const [busy, setBusy] = useState(false);
   const [resolutions, setResolutions] = useState<Record<string, ConflictResolution>>({});
 
+  if (useChanged([open, theirs, host])) {
+    setOurs(null);
+    setBase(null);
+    setResolutions({});
+    setLoading(Boolean(open && theirs));
+  }
+
   // Resolve "ours" = active flavor, "base" = stored copy of their id if
-  // present (otherwise fall back to ours so the merge degrades to a
-  // two-way merge surfacing every diff as a conflict).
+  // present (otherwise synthesize an empty ancestor so their additions and our
+  // settings/extensions both surface as distinct changes rather than collapsing
+  // base into ours).
   useEffect(() => {
     if (!open || !theirs) return;
     let cancelled = false;
     void (async () => {
-      const active = await host.flavors.getActive();
-      const list = await host.flavors.list();
-      const stored = list.find((f) => f.id === theirs.id);
-      if (cancelled) return;
-      setOurs(active ?? null);
-      setBase(stored ?? active ?? null);
-      setResolutions({});
+      try {
+        const active = await host.flavors.getActive();
+        const list = await host.flavors.list();
+        const stored = list.find((f) => f.id === theirs.id);
+        if (cancelled) return;
+        setOurs(active ?? null);
+        setBase(stored ?? (active ? emptyAncestorFlavor(active) : null));
+      } catch (err) {
+        if (!cancelled) {
+          toast.error(t('extensionsFlavors.flavorMergeDialog.toast.failed', {
+            error: err instanceof Error ? err.message : String(err),
+          }));
+          setOurs(null);
+          setBase(null);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, theirs, host]);
+  }, [open, theirs, host, t]);
 
   const mergeResult = useMemo<MergeResult | null>(() => {
     if (!theirs || !ours || !base) return null;
@@ -88,29 +108,28 @@ export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMer
   const conflictKey = (c: MergeConflict): string => `${c.kind}:${c.key}`;
 
   const handleApply = async () => {
-    if (!mergeResult || !theirs || !base) return;
+    if (!mergeResult || !theirs || !ours || !base) return;
     setBusy(true);
     try {
-      // Deep clone so applyChoice's index mutations on inner arrays
+      // Deep clone so applyMergeChoice mutations on inner arrays
       // don't reach back into the memoised mergeResult.
+      // Preserve active local layout only when neither base nor incoming defines layout state.
+      const preserveOursLayout =
+        Object.keys(base.layout?.state ?? {}).length === 0
+        && Object.keys(theirs.layout?.state ?? {}).length === 0
+        && Object.keys(ours.layout?.state ?? {}).length > 0;
       const merged: Flavor = {
         ...mergeResult.merged,
+        layout: preserveOursLayout ? ours.layout : mergeResult.merged.layout,
         extensions: [...mergeResult.merged.extensions],
         lenses: [...mergeResult.merged.lenses],
         savedQueries: [...mergeResult.merged.savedQueries],
         keybindings: [...mergeResult.merged.keybindings],
         settings: { ...mergeResult.merged.settings },
       };
-      // Apply per-conflict resolution: where the user picked theirs,
-      // we already merged in their value via the conflict choice;
-      // where they picked base we have to re-write the merged field.
-      // For v1 we honour the choice for extension version + setting
-      // values; lens/saved_query/keybinding stay on the default
-      // (ours wins) since list-id merge already picked sensibly.
       for (const conflict of mergeResult.conflicts) {
         const choice = resolutions[conflictKey(conflict)];
-        if (!choice || choice === 'ours') continue;
-        applyChoice(merged, conflict, choice, theirs, base);
+        if (choice) applyMergeChoice(merged, conflict, choice, theirs, ours, base);
       }
       merged.id = flavorMergedId(theirs.id);
       merged.updatedAt = new Date().toISOString();
@@ -139,7 +158,11 @@ export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMer
           </DialogTitle>
         </DialogHeader>
 
-        {!ours || !base ? (
+        {loading ? (
+          <div className="text-sm text-muted-foreground">
+            {t('extensionsFlavors.flavorMergeDialog.computing')}
+          </div>
+        ) : !ours || !base ? (
           <div className="text-sm text-muted-foreground">
             {t('extensionsFlavors.flavorMergeDialog.noActiveFlavor')}
           </div>
@@ -179,7 +202,8 @@ export function FlavorMergeDialog({ open, theirs, onClose, onMerged }: FlavorMer
             <ul className="divide-y border rounded max-h-[420px] overflow-y-auto">
               {mergeResult.conflicts.map((conflict) => {
                 const key = conflictKey(conflict);
-                const choice = resolutions[key] ?? 'ours';
+                const choice = resolutions[key]
+                  ?? (conflict.kind === 'extension_capabilities' || conflict.kind === 'extension_version' ? undefined : 'ours');
                 const hasBase = conflict.base !== undefined;
                 const conflictKind = localizedMergeConflictKind(conflict.kind, t);
                 return (
@@ -308,61 +332,5 @@ function formatValue(value: unknown): string {
     return JSON.stringify(value);
   } catch {
     return '(unserialisable)';
-  }
-}
-
-/**
- * Best-effort application of a non-default conflict choice onto a
- * merged flavor. Covers the kinds where post-merge fixup is
- * straightforward; complex shapes (lenses, queries, keybindings)
- * already use list-id resolution at merge time.
- */
-function applyChoice(
-  merged: Flavor,
-  conflict: MergeConflict,
-  choice: 'theirs' | 'base',
-  theirs: Flavor,
-  base: Flavor,
-): void {
-  const source = choice === 'theirs' ? theirs : base;
-  switch (conflict.kind) {
-    case 'extension_version':
-    case 'extension_capabilities': {
-      const src = source.extensions.find((e) => e.id === conflict.key);
-      if (!src) return;
-      const idx = merged.extensions.findIndex((e) => e.id === conflict.key);
-      if (idx >= 0) {
-        merged.extensions[idx] = src;
-      } else {
-        merged.extensions = [...merged.extensions, src];
-      }
-      break;
-    }
-    case 'setting': {
-      merged.settings = { ...merged.settings, [conflict.key]: source.settings[conflict.key] };
-      break;
-    }
-    case 'lens': {
-      const src = source.lenses.find((l) => l.id === conflict.key);
-      if (!src) return;
-      const idx = merged.lenses.findIndex((l) => l.id === conflict.key);
-      if (idx >= 0) merged.lenses[idx] = src;
-      break;
-    }
-    case 'saved_query': {
-      const src = source.savedQueries.find((q) => q.id === conflict.key);
-      if (!src) return;
-      const idx = merged.savedQueries.findIndex((q) => q.id === conflict.key);
-      if (idx >= 0) merged.savedQueries[idx] = src;
-      break;
-    }
-    case 'keybinding': {
-      const [command, key] = conflict.key.split('@');
-      const src = source.keybindings.find((k) => k.command === command && k.key === key);
-      if (!src) return;
-      const idx = merged.keybindings.findIndex((k) => k.command === command && k.key === key);
-      if (idx >= 0) merged.keybindings[idx] = src;
-      break;
-    }
   }
 }

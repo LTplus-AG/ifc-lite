@@ -136,7 +136,7 @@ const LazySetting = lazyChunk(() => import('@/components/viewer/settings/Geometr
   .then((module) => ({ default: module.GeometryKernelSetting })));
 
 function prefetch(kernel: GeometryKernel): void {
-  if (kernel === 'retained') loadRetainedKernel().catch(() => { /* reported by the load that needs it */ });
+  if (kernel === 'retained') loadRetainedKernel().catch(() => { /* swallow-ok: speculative prefetch; real error reported by the load that needs it */ });
 }
 
 function KernelSetting() {

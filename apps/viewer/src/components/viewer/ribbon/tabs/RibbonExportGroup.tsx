@@ -15,7 +15,7 @@
  */
 
 import React, { useRef } from 'react';
-import { ChevronDown, MoreHorizontal } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -248,7 +248,7 @@ export function RibbonExportGroup({ icons }: { icons: ExportIconSet }) {
               <DropdownMenuTrigger asChild>
                 <RibbonContentLargeButton
                   ref={moreFormatsTriggerRef}
-                  icon={MoreHorizontal}
+                  icon={icons.more}
                   contentLabel={t('ribbon.file.moreFormats')}
                   contentSource="export"
                   contentId="more-formats"

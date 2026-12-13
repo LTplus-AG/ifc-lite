@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Suspense, useLayoutEffect, useMemo, useRef } from 'react';
+import { Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { validateWidget, type DockContribution, type SlotContribution } from '@ifc-lite/extensions';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
@@ -19,6 +20,8 @@ const WidgetRenderer = lazyChunk(() => import('./widget/WidgetRenderer').then(mo
 export function ExtensionDockBody({ contribution, beforeCommand }: { contribution: SlotContribution<DockContribution>; beforeCommand?: () => boolean }) {
   const { t } = useTranslation();
   const host = useExtensionHost();
+  const [widgetState, setWidgetState] = useState<Record<string, unknown>>({});
+  if (useChanged([host, contribution])) setWidgetState({});
   // A committed lifetime prevents pending commands surviving provider, slot or
   // mount replacement, including a switch away and back to the same identities.
   const lifetime = useRef<{ host: typeof host; contribution: typeof contribution } | null>(null);
@@ -52,7 +55,7 @@ export function ExtensionDockBody({ contribution, beforeCommand }: { contributio
   // check at this call site, not a redesign.
   const ctx: WidgetRendererContext = useMemo(
     () => ({
-      state: {},
+      state: widgetState,
       invokeCommand: (commandId: string, args?: Record<string, unknown>) => {
         if (beforeCommand && !beforeCommand()) return;
         const current = lifetime.current;
@@ -63,13 +66,18 @@ export function ExtensionDockBody({ contribution, beforeCommand }: { contributio
           toast.error(t('commandPalette.availability.feature'));
           return;
         }
-        host.runCommand(commandId, contribution.extensionId, args, isCurrent).catch((err) => {
+        host.runCommand(commandId, contribution.extensionId, args, isCurrent).then((result) => {
+          if (!isCurrent() || !result || result.value === null || typeof result.value !== 'object' || Array.isArray(result.value)) {
+            return;
+          }
+          setWidgetState((prev) => ({ ...prev, ...(result.value as Record<string, unknown>) }));
+        }).catch((err) => {
           console.warn('[ExtensionDockHost] command failed:', err);
           toast.error(describeRunCommandError(commandId, err));
         });
       },
     }),
-    [host, contribution, t, beforeCommand],
+    [host, contribution, t, beforeCommand, widgetState],
   );
 
   const { widget, error } = useMemo(() => {

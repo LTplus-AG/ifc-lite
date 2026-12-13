@@ -714,7 +714,7 @@ export const operationContracts: readonly OperationContract[] = [
       exporter_id: s41()
     }), obj({ state: str(), extension_id: str(), artifact: s48(), result: s48() }, undefined, true), {"policy":{"model":"native-reviewed","artifact":"native-export","network":"native-provider"}}],
     ["extensions.flavors", "extensions", "Read the native flavor library and current persisted active pointer.", ["read"], s1(), obj({ flavors: s46(), active_id: s47() }, undefined, true), {"policy":{}}],
-    ["extensions.createFlavor", "extensions", "Create and activate a native flavor, optionally capturing the same live lenses/clash/sidebar state as New snapshot. No extension capability is installed or broadened.", ["configuration"], obj({ name: s41(), description: s57(), snapshot: bool() }), s70(), {"policy":{}}],
+    ["extensions.createFlavor", "extensions", "Create and activate a native flavor (capturing live state for snapshot or running the full switcher for empty, reporting any unapplied saved-state restores). No extension capability is installed or broadened.", ["configuration","model","view","network"], obj({ name: s41(), description: s57(), snapshot: bool() }), obj({ flavor: s48(), state: str(), unapplied: s46() }, undefined, true), {"policy":{"model":"native-reviewed","network":"native-provider"}}],
     ["extensions.editFlavor", "extensions", "Rename, duplicate, capture the native live viewer state into, or delete one exact flavor revision through its native persisted service.", ["configuration"], obj({
       id: s41(),
       expected_updated_at: s41(),
@@ -730,7 +730,7 @@ export const operationContracts: readonly OperationContract[] = [
       expected_updated_at: s63()
     }), s70(), {"policy":{}}],
     ["extensions.saveFlavorDefinition", "extensions", "Save one exact data-only flavor definition through the canonical strict validator. Supports the native portable merge/editor result while preserving an explicit existing revision guard; does not activate or grant capabilities.", ["configuration"], obj({ definition_json: s61(), expected_updated_at: s63() }), s70(), {"policy":{}}],
-    ["extensions.resetFlavors", "extensions", "Use the native Reset defaults lifecycle with its exact active pointer guard. Preserves native persistence refusal behavior.", ["configuration"], obj({ expected_active_id: s63() }), s70(), {"policy":{}}],
+    ["extensions.resetFlavors", "extensions", "Use the native Reset defaults lifecycle with its exact active pointer guard, running the full switcher and reporting any unapplied saved-state restores. Preserves native persistence refusal behavior.", ["configuration","model","view","network"], obj({ expected_active_id: s63() }), obj({ state: str(), id: str(), flavor: s48(), unapplied: s46() }, undefined, true), {"policy":{"model":"native-reviewed","network":"native-provider"}}],
     ["semantic.loadSource", "semantic", "Load bounded JSON/RDF or retrieve from the already exercised native endpoint grant through the same provider and validation worker as the panel. Related selection uses native identity/query resolution. Credentials/loopback/host grants cannot be supplied or broadened.", ["configuration","network"], obj({
       mode: en("local", "turtle", "nquads", "jsonld", "json", "sparql", "construct"),
       payload: { type: "string", maxLength: 5000000 },

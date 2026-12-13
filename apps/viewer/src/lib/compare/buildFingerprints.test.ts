@@ -1009,3 +1009,75 @@ describe('buildEntityFingerprints - placement of a geometry-less product', () =>
     assert.strictEqual(built[0]!.geometryHash, undefined);
   });
 });
+
+it('#12980 matches resident multi-piece and instanced fingerprints after an OPFS metadata round trip', async () => {
+  const { encodeOpfsMeta, decodeOpfsMeta } = await import('@/services/opfs-cache/opfs-meta-codec');
+  const { restoreInstancedEvidence } = await import('@/services/opfs-cache/opfs-analysis-evidence');
+  const store = await storeFromStep([
+    "#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#2=IFCDOOR('0bbbbbbbbbbbbbbbbbbbbb',$,'Door',$,$,$,$,$,2.,1.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+  ].join('\n'));
+  const box: EntityWorldAabb = { min: [500000, 20, 3000000], max: [500003.25, 23, 3000001.5] };
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 3, y: 3, z: 1 } };
+  const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
+  const otherBox: EntityWorldAabb = { min: [500004, 19, 3000002], max: [500006, 21, 3000004] };
+  const piece: MeshData = {
+    expressId: 1,
+    positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0),
+    normals: new Float32Array(9), indices: Uint32Array.of(0, 1, 2), color: [1, 1, 1, 1],
+  };
+  const flat: MeshData[] = [
+    piece,
+    { ...piece, geometryHash: 0n, geometryAabb: box, geometryVolume: 3.125 },
+    { ...piece, geometryHash: 9n, geometryAabb: otherBox, geometryVolume: 3.125 },
+  ];
+  const instanced = {
+    instancedGeometryHashes: new Map([[2, (1n << 63n) + 7n]]),
+    instancedGeometryAabbs: new Map([[2, box]]),
+    instancedGeometryVolumes: new Map([[2, 2.5]]),
+  };
+  const buffer = encodeOpfsMeta(store, { totalVertices: 3, totalTriangles: 1, meshCount: flat.length, maxExpressId: 2, coordinateInfo },
+    { analysis: { meshes: flat, instanced } });
+  const restored = decodeOpfsMeta(buffer, store.source, () => undefined);
+  assert.ok(restored?.analysis);
+  const cold = await buildEntityFingerprints({ modelId: 'm', store, meshes: flat, ...instanced, idOffset: 0 });
+  const warm = await buildEntityFingerprints({
+    modelId: 'm', store: restored.dataStore, meshes: [], cachedFlatGeometry: restored.analysis.flat,
+    ...restoreInstancedEvidence(restored.analysis.instanced), idOffset: 0,
+  });
+  assert.deepStrictEqual(warm, cold);
+  assert.deepStrictEqual(warm.map(entity => entity.geometryHash), [0n, (1n << 63n) + 7n]);
+  assert.deepStrictEqual(warm[0].aabb, { min: [500000, 19, 3000000], max: [500006, 23, 3000004] });
+  assert.equal(warm[0].volume, 3.125);
+  assert.equal(hasGeometryHashes(warm), true);
+
+  // The snapshot stores source IDs. Live geometry and fingerprint refs use
+  // the assigned renderer IDs when that same source has a federation offset.
+  const federated = { modelId: 'm', store, idOffset: 1_000_000 };
+  const federatedCold = await buildEntityFingerprints({
+    ...federated, meshes: flat.map(piece => ({ ...piece, expressId: 1_000_001 })),
+  });
+  const federatedWarm = await buildEntityFingerprints({
+    ...federated, store: restored.dataStore, meshes: [], cachedFlatGeometry: restored.analysis.flat,
+  });
+  assert.deepStrictEqual(federatedWarm, federatedCold);
+  assert.deepStrictEqual(federatedWarm.find(entity => entity.geometryHash === 0n)?.ref,
+    { modelId: 'm', localId: 1, globalId: 1_000_001, meshed: true });
+});
+
+it('#12980 retains resident bounds and volume without a hash when OPFS evidence exists', async () => {
+  const store = await storeFromStep("#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,$,$,$,.STANDARD.);");
+  const liveBounds: EntityWorldAabb = { min: [20, 0, 0], max: [21, 1, 1] };
+  const cachedBounds: EntityWorldAabb = { min: [0, 0, 0], max: [11, 1, 1] };
+  const [wall] = await buildEntityFingerprints({
+    modelId: 'm',
+    store,
+    idOffset: 1_000_000,
+    meshes: [{ ...meshes(1_000_001, 0n)[0], geometryHash: undefined, geometryAabb: liveBounds, geometryVolume: 2 }],
+    cachedFlatGeometry: [{ expressId: 1, geometryHash: 9n, geometryAabb: cachedBounds, geometryVolume: 6 }],
+  });
+  assert.deepEqual(wall.ref, { modelId: 'm', localId: 1, globalId: 1_000_001, meshed: true });
+  assert.equal(wall.geometryHash, undefined);
+  assert.deepEqual(wall.aabb, liveBounds);
+  assert.equal(wall.volume, 2);
+});

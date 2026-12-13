@@ -13,6 +13,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { zipSync, strToU8 } from 'fflate';
 import type { Renderer } from '@ifc-lite/renderer';
+import { clearDirectSnapshotOwner, hasActiveDirectSnapshotOwner, registerDirectSnapshotOwner } from '@/components/viewer/sceneSnapshotOwnership.js';
 import { setGlobalRendererRef } from './useBCF.js';
 import { recordModelLoadedSnapshot, getModelLoadedSnapshot } from '@/utils/loadTelemetry.js';
 import { IfcServerClient } from '@ifc-lite/server-client';
@@ -39,13 +40,21 @@ beforeEach(async (context) => {
   await act(async () => { root.render(<><Probe /><ConfirmDialogHost /></>); });
 });
 afterEach(async () => {
+  clearDirectSnapshotOwner({ keepGpu: true });
   setProcessingServerUrl(previousServerUrl);
   useViewerStore.getState().activeLoadCanceller?.();
   await act(async () => root.unmount()); container.remove(); setGlobalRendererRef({ current: null }); mock.restoreAll();
 });
 
-it('#10596 runs the replacement guard after preflight and preserves the open scene on refusal', async () => {
+it('#12980 and #10596 preserve the open GPU snapshot when the replacement guard refuses after preflight', async () => {
   const oldModel = useViewerStore.getState().models.get('existing');
+  const clearGpu = mock.fn(() => {});
+  const scene = { hasDirectSnapshot: () => true, clearDirectSnapshot: clearGpu };
+  setGlobalRendererRef({ current: { getScene: () => scene, requestRender() {} } as unknown as Renderer });
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 2, z: 2 } };
+  registerDirectSnapshotOwner({ modelId: 'existing', adoption: {}, typeToken: {}, fit: {
+    fitBounds: bounds, sceneBounds: bounds, orbitAnchorBounds: null,
+  } });
   const file = new File([step], 'replacement.ifc');
   const readHeader = mock.method(file, 'slice');
   const errors: string[] = [];
@@ -55,6 +64,8 @@ it('#10596 runs the replacement guard after preflight and preserves the open sce
       beforePrimaryReset: () => {
         guardCallCount++;
         assert.ok(readHeader.mock.callCount() > 0);
+        assert.equal(hasActiveDirectSnapshotOwner(), true);
+        assert.equal(clearGpu.mock.callCount(), 0);
         throw new Error('The current model was edited during preflight');
       },
       onLoadError: message => errors.push(message),
@@ -64,6 +75,8 @@ it('#10596 runs the replacement guard after preflight and preserves the open sce
   assert.match(errors[0] ?? '', /edited during preflight/);
   assert.equal(useViewerStore.getState().models.get('existing'), oldModel);
   assert.equal(useViewerStore.getState().models.has('replacement'), false);
+  assert.equal(hasActiveDirectSnapshotOwner(), true);
+  assert.equal(clearGpu.mock.callCount(), 0);
 });
 
 for (const kind of ['primary', 'federated'] as const) for (const archive of ['step', 'zip-file', 'zip-expanded'] as const) for (const memory of [8, 4]) {

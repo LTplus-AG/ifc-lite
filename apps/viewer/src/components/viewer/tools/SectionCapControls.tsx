@@ -210,5 +210,3 @@ export function SectionCapControls(): React.JSX.Element {
     </div>
   );
 }
-
-export default SectionCapControls;

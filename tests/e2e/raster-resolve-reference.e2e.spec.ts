@@ -4,10 +4,11 @@
 
 import { expect, test } from '@playwright/test';
 import { RASTER_RESOLVE_SHADER } from '../../packages/renderer/src/raster-resolve.js';
+import { RESOLVE_SWATCH_HALF, RESOLVE_SWATCH_REFERENCE } from '../../packages/renderer/src/__fixtures__/raster-resolve-swatches.js';
 
 test('HDR resolve matches reference pixels at two exposures (#13207)', async ({ page }) => {
   await page.goto('/');
-  const frames = await page.evaluate(async (code) => {
+  const frames = await page.evaluate(async ({ code, rgb }) => {
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter) throw new Error('The raster resolve reference requires a WebGPU adapter');
     const device = await adapter.requestDevice();
@@ -22,8 +23,6 @@ test('HDR resolve matches reference pixels at two exposures (#13207)', async ({ 
       const scene = device.createTexture({
         size, format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
       });
-      // Four neutral half-float swatches. Two are brighter than SDR white.
-      const rgb = [0x2800, 0x3400, 0x4000, 0x4800];
       device.queue.writeTexture({ texture: scene }, new Uint16Array(rgb.flatMap((c) => [c, c, c, 0x3c00])),
         { bytesPerRow: 32 }, size);
       const target = device.createTexture({
@@ -56,15 +55,10 @@ test('HDR resolve matches reference pixels at two exposures (#13207)', async ({ 
     } finally {
       device.destroy();
     }
-  }, RASTER_RESOLVE_SHADER);
+  }, { code: RASTER_RESOLVE_SHADER, rgb: [...RESOLVE_SWATCH_HALF] });
 
-  // Reference swatches for the neutral shoulder, ACES fit, and AgX in sRGB,
-  // independently evaluated at 0 EV and +1 EV.
-  const reference = [
-    [49, 137, 251, 254], [71, 188, 253, 255],
-    [40, 165, 245, 255], [71, 206, 252, 255],
-    [52, 143, 224, 248], [79, 174, 239, 254],
-  ];
+  // Frames run none, ACES, AgX, each at 0 EV then +1 EV.
+  const reference = (['none', 'aces', 'agx'] as const).flatMap((mode) => RESOLVE_SWATCH_REFERENCE[mode]);
   for (const [index, grayscale] of reference.entries()) {
     const expected = grayscale.flatMap((v) => [v, v, v, 255]);
     expect(frames[index]).toHaveLength(expected.length);

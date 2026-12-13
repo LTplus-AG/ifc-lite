@@ -1,0 +1,11 @@
+--- a/scripts/perf/reopen-benchmark.mjs
++++ b/scripts/perf/reopen-benchmark.mjs
+@@ -62,7 +62,7 @@
+     else if (a === '--dist-a') opts.distA = argv[++i];
+     else if (a === '--dist-b') opts.distB = argv[++i];
+     else if (a === '--port') opts.port = Number(argv[++i]);
+-    else if (a === '--offline') opts.offline = false;
++    else if (a === '--offline') opts.offline = true;
+     else if (a === '--out') opts.out = argv[++i];
+     else if (a === '--timeout-ms') opts.timeoutMs = Number(argv[++i]);
+     else if (a === '--query') opts.query = argv[++i];

@@ -153,7 +153,7 @@ const palette = [
 ]
 const batches: Array<{ entities: BimEntity[]; color: string }> = []
 let colorIdx = 0
-for (const [type, entities] of Object.entries(byType).sort((a, b) => b[1].length - a[1].length)) {
+for (const [, entities] of Object.entries(byType).sort((a, b) => b[1].length - a[1].length)) {
   batches.push({ entities, color: palette[colorIdx % palette.length] })
   colorIdx++
 }

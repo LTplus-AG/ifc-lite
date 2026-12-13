@@ -388,6 +388,19 @@ describe('importIdsLight', () => {
     expect(importIdsLight(big)).toEqual({ ok: false, errors: [{ ref: 'input', message: 'larger than 1 MB; an import reads at most that' }] });
   });
 
+  it('bounds rules, facets and values once aliases are expanded, before the plan (#13369)', () => {
+    // One property of 1,000 written-out values and 99 aliases of it, within the YAML parser's own
+    // alias limit: 100 facets and 100,000 values from about 7 KB.
+    const values = Array.from({ length: 1000 }, (_, i) => `V${i}`).join(', ');
+    const fanned = [
+      'ids:', '  ifcVersion: IFC4', '  rules:', '    - entity: IfcWall', '      properties:',
+      `        - &p { name: Pset_A.X, allowed_values: [${values}] }`,
+      ...Array(99).fill('        - *p'),
+    ].join('\n');
+    expect(fanned.length).toBeLessThan(13_000);
+    expect(importIdsLight(fanned)).toEqual({ ok: false, errors: [{ ref: 'input', message: 'more than 50000 rules, facets and values once aliases are expanded; an import reads at most that' }] });
+  });
+
   it('refuses text XML cannot carry, and a date in year zero', () => {
     const json = JSON.stringify({ ids: { ifcVersion: 'IFC4', rules: [{ name: 'Wall\u0000', entity: 'IfcWall' }] } });
     expect(importIdsLight(json)).toEqual({ ok: false, errors: [{ ref: 'ids.rules[0].name', message: 'contains U+0000, which XML cannot carry' }] });
@@ -499,6 +512,17 @@ describe('buildImport', () => {
     const [start, end] = parseIDS(xml).specifications[0].requirements.map((r) => r.facet as IDSPropertyFacet);
     expect(start.value).toBeUndefined();
     expect(end.value).toMatchObject({ type: 'enumeration', values: ['2024-01-01', '2025-06-30'] });
+  });
+
+  it('refuses a plan with more values than an import holds (#13369)', () => {
+    const values = Array.from({ length: 1000 }, (_, i) => `V${i}`);
+    const many = { type: 'property', propertySet: eq('Pset_A'), baseName: eq('X'), value: { kind: 'oneOf', values } } as const;
+    const out = buildImport({
+      info: { title: 'T' },
+      specs: [{ ...spec('walls', { type: 'entity', name: eq('IfcWall') }), requirements: Array.from({ length: 21 }, () => ({ draft: many })) }],
+      notes: [],
+    }, { format: 'csv' });
+    expect(out).toEqual({ ok: false, errors: [{ ref: 'input', message: '21000 values; an import holds at most 20000' }] });
   });
 
   it('leaves out a requirement the cardinality audit refuses, keeping its specification', () => {

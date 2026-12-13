@@ -32,7 +32,7 @@ It opens as a new document, like an `.ids` file, and one undo empties it.
 Anything the import changed, left out or flagged is listed as notes: what
 IDS 1.0 holds only on requirements (instructions, URIs) is dropped from the
 applicability, and a requirement the IDS audit refuses (an optional
-property without a `datatype`) is left out. Files over 1 MB or 2,000 facets
+property without a `datatype`) is left out. Files over 1 MB, 2,000 facets or 20,000 values
 are refused.
 
 `allowed_values` are read under their rule's `datatype`: `True` is a boolean

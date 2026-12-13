@@ -37,7 +37,7 @@ import {
   type IdsLightRequirement,
   type IdsLightRule,
 } from './ids-light-schema.js';
-import { buildImport, eq, MAX_IMPORT_BYTES, notXmlAt, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
+import { buildImport, eq, exceedsEntries, MAX_IMPORT_BYTES, MAX_IMPORT_ENTRIES, notXmlAt, TOO_LARGE, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
 
 const XSD_BASE: Partial<Record<IdsLightDatatype, XsdBase>> = {
   boolean: 'xs:boolean',
@@ -262,6 +262,10 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
     // Not only syntax: too many aliases (an alias bomb) is a plain ReferenceError.
     const line = err instanceof YAMLParseError ? err.linePos?.[0] : undefined;
     return { ok: false, errors: [{ ref: line ? `line ${line.line}` : 'input', message: err instanceof Error ? err.message : String(err) }] };
+  }
+  // Aliases share a node, so a small file can stand for many rules, facets and values: bound them before any walk over them.
+  if (exceedsEntries(value, MAX_IMPORT_ENTRIES)) {
+    return { ok: false, errors: [{ ref: 'input', message: `more than ${MAX_IMPORT_ENTRIES} rules, facets and values once aliases are expanded; an import reads at most that` }] };
   }
   const errors = validateJson(value, IDS_LIGHT_SCHEMA, IDS_LIGHT_DEFS, 'ids-light');
   if (errors.length > 0) return { ok: false, errors: errors.map((e) => ({ ref: e.path.replace(/^ids-light\.?/, '') || 'input', message: e.message })) };

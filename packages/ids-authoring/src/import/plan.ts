@@ -52,6 +52,32 @@ export const MAX_IMPORT_BYTES = 1 << 20;
 export const TOO_LARGE: ImportNote = { ref: 'input', message: `larger than ${MAX_IMPORT_BYTES >> 20} MB; an import reads at most that` };
 /** Applying ops costs more as the document grows; aliases can fan a small file out to many facets. */
 const MAX_IMPORT_FACETS = 2000;
+/** Literals across every facet value; checking and writing each one costs, and a fanned-out input multiplies them. */
+const MAX_IMPORT_VALUES = 20_000;
+/** Array items and object entries (rules, facets, values) a parsed input may expand to before it is planned. */
+export const MAX_IMPORT_ENTRIES = 50_000;
+
+/**
+ * Whether `value` holds more than `max` array items and object entries, counting a node shared
+ * by aliases each time it appears. It stops once past `max`, so the walk itself is bounded.
+ */
+export function exceedsEntries(value: unknown, max: number): boolean {
+  let left = max;
+  const walk = (v: unknown): boolean => {
+    if (!v || typeof v !== 'object') return false;
+    for (const x of Array.isArray(v) ? v : Object.values(v)) if (--left < 0 || walk(x)) return true;
+    return false;
+  };
+  return walk(value);
+}
+
+/** The literals a value constraint lists. */
+function literals(v: ValueInput | undefined): number {
+  if (!v) return 0;
+  if (v.kind === 'oneOf') return v.values.length;
+  if (v.kind === 'all') return v.of.reduce((n, c) => n + literals(c), 0);
+  return 1;
+}
 
 /** The first string in `value` that XML cannot carry, as a note at its path (`ids.rules[0].name`). */
 export function notXmlAt(value: unknown, path = ''): ImportNote | undefined {
@@ -160,6 +186,8 @@ function specOps(s: ImportSpec, newId: () => Uuid): PrimitiveOp[] {
 export function buildImport(plan: ImportPlan, options: BuildImportOptions): ImportOutcome {
   const facets = plan.specs.reduce((n, s) => n + s.applicability.length + s.requirements.length, 0);
   if (facets > MAX_IMPORT_FACETS) return { ok: false, errors: [{ ref: 'input', message: `${facets} facets; an import holds at most ${MAX_IMPORT_FACETS}` }] };
+  const values = plan.specs.reduce((n, s) => [...s.applicability, ...s.requirements].reduce((m, f) => m + ('value' in f.draft ? literals(f.draft.value) : 0), n), 0);
+  if (values > MAX_IMPORT_VALUES) return { ok: false, errors: [{ ref: 'input', message: `${values} values; an import holds at most ${MAX_IMPORT_VALUES}` }] };
   const newId = options.newId ?? uuidv7;
   const notes = [...plan.notes];
   let title = plan.info.title;

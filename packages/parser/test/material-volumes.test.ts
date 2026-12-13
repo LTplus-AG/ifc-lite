@@ -1155,6 +1155,41 @@ ${quantities('#70')}`);
         });
     });
 
+    // #13363 code review round 5 finding 4: missing getEdges on view reads does not ignore deleted or edited relationships.
+    it('#13363 ignores deleted and edited source relationships when inverse getEdges is absent', async () => {
+        const store = await parse(`${occurrenceModel}
+#70=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),(#999,#32));`, '#3,#4', 'IFC4X3');
+        const baseInverse = store.relationships.inverse;
+        const legacyInverse: typeof baseInverse = {
+            ...baseInverse,
+            getTargets: baseInverse.getTargets.bind(baseInverse),
+            getEdges: baseInverse.getEdges.bind(baseInverse),
+            hasAnyEdges: baseInverse.hasAnyEdges.bind(baseInverse),
+        };
+        Object.defineProperty(legacyInverse, 'getEdges', { value: undefined });
+        const legacyStore: IfcDataStore = {
+            ...store,
+            relationships: {
+                ...store.relationships,
+                inverse: legacyInverse,
+            },
+        };
+
+        expect(hasDanglingDefinedTarget(legacyStore, 10)).toBe(true);
+
+        const deletedView = new MutablePropertyView(null, 'm');
+        deletedView.deleteEntity(70);
+        expect(hasDanglingDefinedTarget(legacyStore, 10, deletedView)).toBe(false);
+
+        const cleanedView = new MutablePropertyView(null, 'm');
+        cleanedView.setPositionalAttribute(70, 5, [32]);
+        expect(hasDanglingDefinedTarget(legacyStore, 10, cleanedView)).toBe(false);
+
+        const addedView = new MutablePropertyView(null, 'm');
+        addedView.setPositionalAttribute(70, 5, [888, 32]);
+        expect(hasDanglingDefinedTarget(legacyStore, 10, addedView)).toBe(true);
+    });
+
     // #13363 review round 4 finding 2 (4904788909) & code review 3: non-numeric member tokens in quantity lists keep valid siblings and report incomplete on source and view.
     it.each(['occurrence', 'type'])('#13363 reports null members in a source %s quantity list while keeping valid siblings', async owner => {
         const body = owner === 'type' ? model : occurrenceModel;

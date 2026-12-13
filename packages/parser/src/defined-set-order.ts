@@ -76,11 +76,7 @@ export function hasDanglingDefinedTarget(store: IfcDataStore, ownerId: number, v
       .some(target => !getEntityRefFromStore(store, target));
   }
   if (editedDanglingOwners(store, view).has(ownerId)) return true;
-  if (!inverse) return false;
-  if (typeof inverse.getEdges !== 'function') {
-    return (inverse.getTargets(ownerId, RelationshipType.DefinesByProperties) ?? [])
-      .some(target => isDanglingTarget(store, target, view));
-  }
+  if (typeof inverse?.getEdges !== 'function') return false;
   const canListEdits = Boolean(view.getAttributeOverrideEntityIds || view.getEffectiveChanges);
   const retypes = view.getTypeMutations?.();
   return inverse.getEdges(ownerId, RelationshipType.DefinesByProperties).some(edge => {

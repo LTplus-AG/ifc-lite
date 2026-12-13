@@ -433,3 +433,13 @@ it('keeps a base set vacated when its last visible member was added in session (
   expect(view.propertyPathStatus(2, set('Other'))).toBe('missing-property-set');
   expect(view.getPropertyValue(2, 'Moved', 'Added')).toBe('moved');
 });
+
+it('keeps an incomplete move removal vacated across replay (#13362 K)', () => {
+  const view = fixture();
+  view.renameProperty([2], member('Other', 'Width'), member('Moved', 'Width'));
+  const replayed = fixture();
+  replayed.applyMutations(view.getMutations().filter(m => m.type === 'DELETE_PROPERTY'));
+  expect(replayed.propertyPathStatus(2, set('Other'))).toBe('missing-property-set');
+  replayed.renameProperty([2], set('Common'), set('Other'));
+  expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBe(35);
+});

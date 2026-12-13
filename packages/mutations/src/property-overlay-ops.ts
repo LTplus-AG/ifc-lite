@@ -262,6 +262,7 @@ export function removePropertyOverlay(
   const mutation: Mutation = {
     id: generateMutationId(),
     type: 'DELETE_PROPERTY',
+    ...(renameRemoval && { renameRemoval }),
     timestamp: Date.now(),
     modelId: ctx.modelId,
     entityId,

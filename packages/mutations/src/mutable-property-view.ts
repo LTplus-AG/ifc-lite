@@ -345,6 +345,7 @@ export class MutablePropertyView extends MutableOverlayState {
       this, mutations,
       entityId => this.newEntities.has(entityId),
       (entityId, qsetName) => this.deletedQsets.add(`${entityId}:${qsetName}`),
+      (id, set, name, removal) => removePropertyOverlay(this.overlayContext(), id, set, name, false, removal),
       (mutation, qsetName, quantName, retainHistory) => {
         this.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
         if (retainHistory) this.mutationHistory.push(mutation);

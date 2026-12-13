@@ -20,12 +20,14 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
 /** A run of element ids (6+ digits) and RGB triples. */
 const IDS = /(?:(?:\b\d{6,}\b|\b\d{1,3}-\d{1,3}-\d{1,3}\b)\s*)+/;
 const isSpace = (ch: string) => /\s/.test(ch);
+const CLOSES: Readonly<Record<string, string>> = { '(': ')', '[': ']' };
 
 /**
- * Without element ids (6+ digits) and RGB triples, and the bracket pairs
- * that enclose them, so the name reads as if they were never there:
- * `Beton ohne (1234567) Bewehrung` reads `Beton ohne Bewehrung`. A bracket
- * that also encloses other text stays: `(ohne Putz 1234567)` keeps both.
+ * Without runs of element ids (6+ digits) and RGB triples, and the matched
+ * bracket pairs that enclose only them (nested and spaced too), so the name
+ * reads as if they were never there: `Beton ohne (1234567) Bewehrung` reads
+ * `Beton ohne Bewehrung`. A bracket that also encloses other text stays:
+ * `(ohne Putz 1234567)` keeps both.
  */
 function dropIds(text: string): string {
   const pieces = text.split(IDS);
@@ -40,7 +42,7 @@ function dropIds(text: string): string {
       let s = start;
       while (e > 0 && isSpace(before[e - 1])) e--;
       while (s < after.length && isSpace(after[s])) s++;
-      if (e === 0 || s === after.length || !'(['.includes(before[e - 1]) || !')]'.includes(after[s])) break;
+      if (e === 0 || s === after.length || CLOSES[before[e - 1]] !== after[s]) break;
       end = e - 1;
       start = s + 1;
     }

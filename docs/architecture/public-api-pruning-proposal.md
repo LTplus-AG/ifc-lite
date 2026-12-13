@@ -12,12 +12,12 @@ All counts below are unique (package, name) pairs; a name exported under several
 
 | Tier | Definition | Proposed action |
 |---|---|---|
-| **A** | No specifier consumer, no mention by name anywhere outside the package, no mention in the package README or docs, no internal use, not a re-export alias, and not exported by another package. | Delete the code and the export. |
+| **A** | No specifier consumer, no mention by name anywhere outside the package, no mention in the package README, docs or data files (JSON, YAML, TOML), no internal use, not a re-export alias, and not exported by another package. | Delete the code and the export. |
 | **B** | Same, except the package itself uses it. | Stop exporting a function or constant. A class, enum or `const`+type pair is also a type, so de-export it only after checking that no kept export names it in a signature (declaration emit fails with TS4023 otherwise); if one does, keep a type-only export. Types are not listed for de-export. |
-| **C** | Mentioned outside the package by name only, or documented in the package README or docs. | Keep unless a maintainer confirms the mention is unrelated. |
+| **C** | Mentioned outside the package by name only, or named in the package README, docs or data files. | Keep unless a maintainer confirms the mention is unrelated. |
 | **M** | A re-export alias, or the same name exported by more than one package. | Prune only together with every alias. |
 
-**Known limits of the scan.** It is textual, not a type-checker, and every known error goes the same way. (1) A name that appears inside a string or template literal of its own package (an error message, a registry key) counts as an internal use, so such a symbol is listed as Tier B instead of Tier A. (2) A same-named private declaration in another file of the package counts as a use of the exported one (`findRoots` in `@ifc-lite/ifcx`). (3) A same-named identifier anywhere outside the package makes a symbol Tier C. Cases that could hide a real use are rare syntax the scan does not model: a `foo as bar` list split across lines, a `//` inside a regex literal, or a comment marker inside a `${...}` interpolation. An independent TypeScript-AST pass over all Tier A names found no real use or consumer for any of them. The failure that matters is a Tier A name with a real consumer; a symbol that should be Tier A but is listed as B or C only costs a missed deletion.
+**Known limits of the scan.** It is textual, not a type-checker, and every known error goes the same way. (1) A name that appears inside a string or template literal of its own package (an error message, a registry key) counts as an internal use, so such a symbol is listed as Tier B instead of Tier A. (2) A same-named private declaration in another file of the package counts as a use of the exported one (`findRoots` in `@ifc-lite/ifcx`). (3) A same-named identifier anywhere outside the package makes a symbol Tier C. Cases that could hide a real use are rare syntax the scan does not model: a `foo as bar` list split across lines, a `//` or `/*` inside a regex literal, or a comment marker inside a `${...}` interpolation. Dispatch by data is covered only when the data file sits in the package (it makes the name Tier C); a name that is reached by a lookup built from outside the repository is invisible to any scan. An independent TypeScript-AST pass over all Tier A names found no real use or consumer for any of them. The failure that matters is a Tier A name with a real consumer; a symbol that should be Tier A but is listed as B or C only costs a missed deletion.
 
 
 A Tier A entry marked "own tests" is named by the owning package tests; check whether those are dedicated tests or assertions inside a test that also covers kept exports before deleting, because a shared fixture has to move rather than be deleted. An entry marked "alias" is a one-line `export type X = Y` or `export const X = Y` over another export; deleting it removes only the alias name and leaves `Y`. A scan like this has one-sided error by design: it can wrongly keep a symbol (a same-named identifier elsewhere counts as a mention) but should not wrongly list one. It cannot see npm consumers outside this repository, which is why nothing here is a delete order.
@@ -711,7 +711,9 @@ def own_files(d):
 def own_test_files(d):
     return [f for f in texts if f.startswith(d + '/') and f.endswith(CODE) and TEST.search(f)]
 def own_doc_files(d):
-    return [f for f in texts if f.startswith(d + '/') and f.endswith(DOC)]
+    # Documentation, and data files (JSON, YAML, TOML) of the package: a config that names a handler by string
+    # can reach an export that no code spells.
+    return [f for f in texts if f.startswith(d + '/') and f.endswith(DOC + ('.json', '.yml', '.yaml', '.toml'))]
 
 rows = []
 cache = {}

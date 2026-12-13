@@ -104,10 +104,10 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const typed: (string | number)[] = [];
   const bad: (string | number)[] = [];
   if (notBoolean.length === 0) for (const v of new Set(words)) (literalOk(read, String(v)) ? typed : bad).push(v);
-  // Dropping the value of a prohibited facet would prohibit the facet itself.
+  // With no literal left of a written datatype, dropping the value would change what the requirement
+  // asks (and on a prohibited facet, prohibit the facet itself): the bad value is kept, so the import
+  // leaves the requirement out.
   if (bad.length > 0 && typed.length === 0 && (r.datatype !== undefined || !kept)) {
-    // With no literal left, dropping the value would change what the requirement asks; the bad
-    // value is kept so the import leaves the requirement out.
     parts.push({ kind: 'oneOf', values: bad, base: read });
   } else {
     // Otherwise each bad literal is dropped, and so is every value that missed a guessed datatype.

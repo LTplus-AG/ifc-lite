@@ -112,7 +112,7 @@ interface Instant {
   /** The year as written, which orders an inexact instant. */
   year: string;
   /** A year past 8 digits: `seconds` stand in for a time within that year only. */
-  inexact?: boolean;
+  inexact: boolean;
 }
 
 /** Days since 1970-01-01 in the proleptic Gregorian calendar (Hinnant). */
@@ -150,7 +150,7 @@ function toInstant(text: string, base: XsdDateTimeBase): Instant | undefined {
     const offset = (Number(tz.slice(1, 3)) * 60 + Number(tz.slice(4, 6))) * 60;
     seconds -= tz[0] === '+' ? offset : -offset;
   }
-  return { seconds, fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined, year: y, ...(inexact ? { inexact } : {}) };
+  return { seconds, fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined, year: y, inexact };
 }
 
 function sign(n: number): -1 | 0 | 1 {

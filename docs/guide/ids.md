@@ -20,6 +20,36 @@ Drafts live in this browser's user-content library and are included when you exp
 a library backup. Import that backup to recover drafts in another browser or
 profile. Clearing site data can remove local drafts.
 
+## Opening IDS-Light files
+
+IDS Studio also opens **IDS-Light** (`.yaml`, `.yml`, `.json`), a compact
+format that is not IDS: one `rule` per specification. The rule's `entity`,
+`partOf`, `classifications` and `materials` are the applicability;
+`attributes`, `properties`, `quantities` and the `required*` lists are the
+requirements. Properties are written `PropertySet.Name`.
+
+It opens as a new document, like an `.ids` file, and one undo empties it.
+Anything the import changed, left out or flagged is listed as notes: what
+IDS 1.0 holds only on requirements (instructions, URIs) is dropped from the
+applicability, and a requirement the IDS audit refuses (an optional
+property without a `datatype`) is left out. Files over 1 MB, 2,000 facets or 20,000 values
+are refused.
+
+`allowed_values` are read under their rule's `datatype`: `True` is a boolean
+for a boolean or missing datatype and the text "True" for any other. YAML
+anchors and aliases inside `allowed_values` are refused, since they would
+share one field's reading with another.
+
+```ts
+import { createGateContext, importIdsLight } from '@ifc-lite/ids-authoring';
+
+const outcome = importIdsLight(
+  'ids:\n  ifcVersion: IFC4\n  rules:\n    - entity: IfcDoor\n      properties:\n        - name: Pset_DoorCommon.FireRating\n',
+  { gate: await createGateContext() },
+);
+if (outcome.ok) console.log(outcome.state.doc.ids.specifications.length, outcome.notes);
+```
+
 ## What is IDS?
 
 IDS allows you to define **specifications** that describe what information an IFC model should contain. Each specification has:

@@ -8,7 +8,7 @@
  * they never touch the IDS XML.
  */
 
-import type { CommentThread, Suppression } from '../document/types.js';
+import type { CommentThread, Provenance, Suppression } from '../document/types.js';
 import type { TestCase, TestExpectation } from '../testing/types.js';
 import type { Uuid } from '../uuid.js';
 import type { Op } from './types.js';
@@ -26,6 +26,14 @@ export type MetaSuppressOp = Op<'meta.suppress', { nodeId: Uuid; suppression: Su
  * instead of dropping the key, so undo restores the sidecar exactly.
  */
 export type MetaUnsuppressOp = Op<'meta.unsuppress', { nodeId: Uuid; rule: string; keepEmpty?: boolean }>;
+
+/** Record where a node came from (`meta.provenance[nodeId]`), at `index` (default: the end). */
+export type MetaProvenanceAddOp = Op<'meta.provenance.add', { nodeId: Uuid; entry: Provenance; index?: number }>;
+/**
+ * Remove the provenance entry at `index` of `nodeId` (inverse of add). `keepEmpty`
+ * keeps an empty list on the node, so undo restores the sidecar exactly.
+ */
+export type MetaProvenanceRemoveOp = Op<'meta.provenance.remove', { nodeId: Uuid; index: number; keepEmpty?: boolean }>;
 
 /** One comment of a thread (sidecar only). */
 export interface CommentDraft {

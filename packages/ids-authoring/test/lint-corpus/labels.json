@@ -106,7 +106,7 @@
       "verdict": "justified",
       "reason": "Seeded defect: author not an e-mail / date not xs:date."
     },
-    "internal/fire-safety-draft.ids|IDSL-DOC-001|date \"08.10.2026\" is not an xs:date (YYYY-MM-DD)": {
+    "internal/fire-safety-draft.ids|IDSL-DOC-001|date \"08.10.2026\" is not an xs:date (a real day, YYYY-MM-DD)": {
       "verdict": "justified",
       "reason": "Seeded defect: author not an e-mail / date not xs:date."
     },

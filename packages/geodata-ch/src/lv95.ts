@@ -275,7 +275,7 @@ export function geometryIntersectsPolygon(g: Geometry, poly: PolygonGeometry): b
   const pb = geometryBBox(poly);
   if (gb.maxX < pb.minX || gb.minX > pb.maxX || gb.maxY < pb.minY || gb.minY > pb.maxY) return false;
   const rings = poly.coordinates;
-  const pointIn = (p: Position): boolean => pointInRings(p[0], p[1], rings) || pointNearRings(p[0], p[1], rings);
+  const pointIn = (p: Position): boolean => pointInArea(p[0], p[1], poly);
   const lineHits = (line: Position[]): boolean => line.some(pointIn) || pathCrossesRings(line, rings);
   const polygonHits = (fr: Position[][]): boolean =>
     fr.some((r) => r.some(pointIn) || pathCrossesRings(r, rings)) || pointInRings(rings[0][0][0], rings[0][0][1], fr);

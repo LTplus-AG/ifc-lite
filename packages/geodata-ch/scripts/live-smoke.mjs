@@ -167,10 +167,14 @@ await step('map layer descriptors match the live capabilities', async () => {
   for (const l of layers) {
     for (const s of l.services) {
       const key = `${s.type} ${s.capabilitiesUrl}`;
-      if (!parsed.has(key)) parsed.set(key, capabilitiesLayers(docs.get(s.capabilitiesUrl), s.type));
-      const { layers: found, truncated } = parsed.get(key);
-      const block = found.get(l.id);
-      if (block === undefined) problems.push(`${s.type} ${l.id}: not in capabilities${truncated ? '; the document looks truncated' : ''}`);
+      if (!parsed.has(key)) {
+        const doc = capabilitiesLayers(docs.get(s.capabilitiesUrl), s.type);
+        // A cut-off document fails even when every layer was found: no XML client could read it.
+        if (doc.truncated) problems.push(`${key}: the document looks truncated (a <Layer> never closes)`);
+        parsed.set(key, doc);
+      }
+      const block = parsed.get(key).layers.get(l.id);
+      if (block === undefined) problems.push(`${s.type} ${l.id}: not in capabilities`);
       else if (s.type === 'WMTS') {
         if (!block.includes(`<TileMatrixSet>${s.tileMatrixSet}</TileMatrixSet>`)) problems.push(`${l.id}: no tile matrix set ${s.tileMatrixSet}`);
         if (!block.includes(`<Format>${s.format}</Format>`)) problems.push(`${l.id}: no WMTS format ${s.format}`);

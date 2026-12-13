@@ -41,10 +41,15 @@ function definitionsOf(store: IfcDataStore, view: MutablePropertyView, read: Rea
     sourceIndexes.set(view, index);
   }
   const found = [...(index.ids.get(materialId) ?? [])];
-  for (const row of view.readNewEntitiesOfType(MDR)) {
-    if (view.isDeleted(row.expressId)) continue;
-    const live = read(row.expressId);
-    if (live?.type.toUpperCase() === MDR.toUpperCase() && asRef(live.attributes[3]) === materialId) found.push(row.expressId);
+  // Created rows are indexed by authored type. A retype into the class must
+  // count too; `read` applies retypes, so one away from it is filtered out.
+  const created = new Set<number>();
+  for (const row of view.readNewEntitiesOfType(MDR)) created.add(row.expressId);
+  for (const id of view.getTypeMutations().keys()) if (view.hasNewEntity(id)) created.add(id);
+  for (const id of created) {
+    if (view.isDeleted(id)) continue;
+    const live = read(id);
+    if (live?.type.toUpperCase() === MDR.toUpperCase() && asRef(live.attributes[3]) === materialId) found.push(id);
   }
   return found;
 }

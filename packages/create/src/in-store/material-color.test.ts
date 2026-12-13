@@ -242,6 +242,18 @@ ${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
     expect(() => setMaterialColorInStore(editor, store, 20, '#00f')).toThrow(/multiple definition/);
   });
 
+  // CodeRabbit CLI: created definitions are matched by effective type, not authored type.
+  it('finds a created definition retyped into the class and ignores one retyped away', async () => {
+    const { editor, store, view } = await fixture('IFC4', `
+#40=IFCMATERIAL('Other',$,$);`);
+    const into = view.createEntity('IFCPRODUCTDEFINITIONSHAPE', [null, null, ['#24']]).expressId;
+    view.setEntityType(into, 'IfcMaterialDefinitionRepresentation');
+    view.setPositionalAttribute(into, 3, '#40');
+    expect(setMaterialColorInStore(editor, store, 40, '#f00').definitionRepresentationId).toBe(into);
+    view.setEntityType(into, 'IfcProductDefinitionShape');
+    expect(setMaterialColorInStore(editor, store, 40, '#0f0').definitionRepresentationId).not.toBe(into);
+  });
+
   // Review threads PRRT_kwDOQ3UF-87DbdEd / PRRT_kwDOQ3UF-87Dbr-6: a label that
   // looks like a reference stays text in the new style and in copied records.
   it('writes reference-like material and styled-item names as labels', async () => {

@@ -1,0 +1,11 @@
+--- a/scripts/lib/bim-derived-types.mjs
++++ b/scripts/lib/bim-derived-types.mjs
+@@ -88,7 +88,7 @@
+       // Only the leftmost identifier of a qualified name matters; the extracted
+       // sources use none, but a `ns.Type` must not be read as `Type`.
+       const root = ts.isQualifiedName(n.typeName) ? undefined : n.typeName.text;
+-      if (root) names.add(root);
++      if (root && !typeParameters.has(root)) names.add(root);
+     } else if (ts.isTypeQueryNode(n) && ts.isIdentifier(n.exprName)) {
+       names.add(n.exprName.text);
+     }

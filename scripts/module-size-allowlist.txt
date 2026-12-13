@@ -239,7 +239,6 @@
    574 scripts/check-test-wiring.mjs
    488 scripts/check-wasm-disposal.mjs
    499 scripts/docs/check-doc-samples.mjs
-   503 scripts/generate-bim-globals.mjs
    506 scripts/generate-coverage-ledger.mjs
    460 scripts/lib/pr-green-sweep.mjs
    452 scripts/lib/pr-review-signal.mjs

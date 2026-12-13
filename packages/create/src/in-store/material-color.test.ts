@@ -195,6 +195,24 @@ describe('setMaterialColorInStore', () => {
   });
 
   for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
+    it.each(['source', 'created'])(`#13360 round 3 finding 1: ${schema} preserves %s rendering SELECTs`, async kind => {
+      const { editor, store, save } = await glassFixture(schema);
+      const factors = [1, 0.4, 0.25, 1, 0.8];
+      const exponent = { typed: { type: 'IfcSpecularExponent', value: '5' } };
+      if (kind === 'source') {
+        factors.forEach((value, i) => editor.setPositionalAttribute(46, 2 + i, value));
+        editor.setPositionalAttribute(46, 7, exponent);
+      } else {
+        const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, ...factors, exponent, '.GLASS.']);
+        editor.setPositionalAttribute(45, 2, [`#${rendering.expressId}`]);
+      }
+      const selects = async () => appearance((await open(save())).store, 40).shading.attributes.slice(2, 8);
+      const before = await selects();
+      expect(before).toEqual([...factors.map(value => ['IFCNORMALISEDRATIOMEASURE', value]), ['IFCSPECULAREXPONENT', 5]]);
+      setMaterialColorInStore(editor, store, 40, '#abc');
+      expect(await selects()).toEqual(before);
+    });
+
     it(`${schema} keeps Glass rendering, side and transparency unless alpha is explicit`, async () => {
       const { editor, store, save } = await glassFixture(schema);
       // #13360 review 4 checks every colour edit independently of alpha.

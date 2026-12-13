@@ -4,7 +4,7 @@
 
 import { effectiveReferencers } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
-import { positionalMetadataValue, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { SurfaceStyleColor } from './_emit-helpers.js';
 import { emitMaterialAppearance, materialRefs, parseMaterialColor, type ReadEntity } from './material-appearance.js';
 import { resolveBodyContextId } from './resolve-anchor.js';
@@ -67,7 +67,7 @@ export function setMaterialColorInStore(
   const op = 'setMaterialColorInStore';
   schemaRegistry(store.schemaVersion, op);
   const parsed = parseMaterialColor(color, op);
-  const read = createStyleEntityReader(store, editor, positionalMetadataValue);
+  const read = createStyleEntityReader(store, editor, 'exported');
   const material = read(materialId);
   if (material?.type.toUpperCase() !== 'IFCMATERIAL') {
     throw new Error(`${op}: #${materialId} is not a live IfcMaterial`);
@@ -82,7 +82,7 @@ export function setMaterialColorInStore(
   // The reader has already unwrapped literal markers.
   const name = typeof material.attributes[0] === 'string' ? material.attributes[0] : undefined;
   const result = editor.runAtomic(draft => {
-    const live = createStyleEntityReader(store, draft, positionalMetadataValue);
+    const live = createStyleEntityReader(store, draft, 'exported');
     const appearance = emitMaterialAppearance(draft, store.schemaVersion, materialId, name, parsed, contextId, existing && { existing, read: live });
     if (existing) removeDetachedAppearance(draft, store, live, existing.representations);
     return appearance;

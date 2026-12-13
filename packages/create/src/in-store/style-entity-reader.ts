@@ -4,7 +4,7 @@
 
 import { effectiveCreatedRecord, effectiveSourceRecord } from '@ifc-lite/export/step-records';
 import { iterateEffectiveEntityIds, type StoreEditor } from '@ifc-lite/mutations';
-import { EntityExtractor, namedMetadataValue, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, namedMetadataValue, positionalMetadataValue, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 
 export interface StyleEntity {
   type: string;
@@ -37,8 +37,9 @@ export function createStyleEntityReader(
   store: IfcDataStore,
   editor: StoreEditor,
   // Copy operations need authored reference strings and typed markers intact.
-  decodePositional: (value: unknown) => unknown = value => value,
+  mode: 'authored' | 'exported' = 'authored',
 ): (id: number) => StyleEntity | null {
+  const decodePositional = mode === 'exported' ? positionalMetadataValue : (value: unknown) => value;
   const view = editor.getMutationView();
   const version = store.schemaVersion === 'IFC2X3' ? 'IFC2X3'
     : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';
@@ -53,11 +54,21 @@ export function createStyleEntityReader(
     );
     const retype = view.getEntityTypeMutation(id)?.newType;
     let named = view.getAttributeMutationsForEntity(id);
-    // A rejected REAL edit keeps the original token. Drop the edits the exporter declines.
-    if (named.some(edit => edit.name === 'Transparency')) {
+    const type = retype ?? created?.type ?? ref?.type;
+    // A bare authored 1 can be a factor, while a parsed 1 can be a reference.
+    // Let the writer qualify SELECTs before decoding the rendering for recolouring.
+    const rendering = mode === 'exported' && type?.toUpperCase() === 'IFCSURFACESTYLERENDERING';
+    if (rendering || named.some(edit => edit.name === 'Transparency')) {
       const record = ref ? effectiveSourceRecord(view, id,
         store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength), ref.type, version)
         : effectiveCreatedRecord(view, id, version);
+      if (rendering && record) {
+        const bytes = new TextEncoder().encode(record.text);
+        return new EntityExtractor(bytes).extractEntity({
+          expressId: id, type, byteOffset: 0, byteLength: bytes.byteLength, lineNumber: 0,
+        });
+      }
+      // A rejected REAL edit keeps the original token.
       const declined = new Set(record?.notWritten.map(reason => reason.split(' = ')[0]));
       named = named.filter(edit => !declined.has(edit.name));
     }

@@ -147,7 +147,8 @@ function capabilitiesLayers(xml, type) {
   }
   const layers = new Map();
   for (const [, id, block] of found.sort((a, b) => a[0] - b[0])) if (!layers.has(id)) layers.set(id, block);
-  return { layers, truncated: stack.length > 0 };
+  // A cut right after a `</Layer>` leaves the stack balanced, so the root's close tag must end the text too.
+  return { layers, truncated: stack.length > 0 || !/<\/(?:WMS_)?Capabilities>\s*$/.test(xml) };
 }
 
 await step('map layer descriptors match the live capabilities', async () => {
@@ -170,7 +171,7 @@ await step('map layer descriptors match the live capabilities', async () => {
       if (!parsed.has(key)) {
         const doc = capabilitiesLayers(docs.get(s.capabilitiesUrl), s.type);
         // A cut-off document fails even when every layer was found: no XML client could read it.
-        if (doc.truncated) problems.push(`${key}: the document looks truncated (a <Layer> never closes)`);
+        if (doc.truncated) problems.push(`${key}: the document looks truncated (a <Layer> never closes, or it does not end with its root close tag)`);
         parsed.set(key, doc);
       }
       const block = parsed.get(key).layers.get(l.id);

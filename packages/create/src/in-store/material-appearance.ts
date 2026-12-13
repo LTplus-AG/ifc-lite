@@ -98,8 +98,10 @@ function withoutSurfaceStyles(
   }
   if (!changed) return id;
   if (!kept.length) return null;
+  // A deleted context must not be copied; fall back to the live body context.
+  const own = asRef(context);
   return editor.addEntity('IfcStyledRepresentation', [
-    ref(asRef(context) ?? contextId), text(identifier), text(type), kept,
+    ref(own !== null && read(own) ? own : contextId), text(identifier), text(type), kept,
   ]).expressId;
 }
 

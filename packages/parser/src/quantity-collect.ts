@@ -166,17 +166,10 @@ export function collectQuantitiesFromRefs(
             ? resolvedUnit : null;
         const rawValue = qtyAttrs[SIMPLE_QUANTITY_VALUE_SLOT];
 
-        // A measure the double range cannot hold is dropped with a diagnostic,
-        // not reported as `0`. `CollectedQuantity.value` is `number` and is
-        // consumed by callers that do arithmetic on it, so there is no
-        // in-band way to say "unrepresentable" — and `0` is the worst of the
-        // available lies, because a 0 m^3 volume reads as a measurement
-        // somebody took. An absent quantity is detectable; a zero one is not.
-        //
-        // This matches what the sibling path already does:
-        // `QuantityExtractor.extractQuantity` returns `null` and warns when
-        // slot 3 is not a number. That path and this one walk the same
-        // `Quantities` list, so they must agree.
+        // Out-of-range numbers are dropped with a diagnostic. For absent or
+        // nonnumeric values the flat API keeps a zero placeholder so the
+        // member remains editable. Readers that need a measured value must
+        // check missingMeasurements before treating that zero as real.
         //
         // The diagnostic is per occurrence, deliberately. Each line names a
         // different entity id and quantity name, so it is the list of what was

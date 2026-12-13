@@ -13,7 +13,15 @@ import { propertyKey, type PropertyPath, type PropertyMutation } from './types.j
 export function resolvePropertyPath(ctx: PropertyOverlayContext, id: number, path: PropertyPath) {
   // Normal display reads omit empty base sets. They still own their names.
   const base = ctx.getBasePropertiesForEntity(id);
-  const sets = readPropertiesForEntity(ctx, id, () => base, true);
+  // An ordinary empty set remains addressable. A vacated one stays absent
+  // only while no other members are visible in the current base or overlay.
+  const vacated = new Set<string>();
+  for (const key of ctx.propertyKeysByEntity.get(id) ?? []) {
+    const target = ctx.propertyTargets.get(key);
+    if (target && ctx.propertyMutations.get(key)?.renameRemoval === 'vacated') vacated.add(target[0]);
+  }
+  const sets = readPropertiesForEntity(ctx, id, () => base, true)
+    .filter(set => set.properties.length || !vacated.has(set.name));
   const find = (name: string) => {
     const matching = sets.filter(set => set.name === name);
     if (matching.length > 1) throw new Error(`Ambiguous property set "${name}" on #${id}`);
@@ -89,10 +97,7 @@ export function renamePropertyOverlay(
     writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
       property.unit, false, property.dataType, original).renamedPath = renamedPath;
   }
-  // A move vacating a set removes the set itself. An ordinary member deletion
-  // still leaves an empty native set addressable by propertyPathStatus.
-  const removal = baseSet && source.name !== to.psetName && source.properties.length === 1
-    ? deletePropertySetOverlay(ctx, id, source.name)
-    : removePropertyOverlay(ctx, id, source.name, property.name, false);
+  const vacated = baseSet && source.name !== to.psetName && source.properties.length === 1;
+  const removal = removePropertyOverlay(ctx, id, source.name, property.name, false, vacated ? 'vacated' : 'member');
   if (removal) removal.renamedPath = renamedPath;
 }

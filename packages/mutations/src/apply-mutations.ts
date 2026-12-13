@@ -178,7 +178,11 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
-          target.deletePropertySet(mutation.entityId, mutation.psetName);
+          // Older moves recorded a whole-set deletion for the last visible
+          // member. An incomplete operation cannot assume the same siblings.
+          const from = mutation.renamedPath?.from;
+          if (from?.propName) target.deleteProperty(mutation.entityId, from.psetName, from.propName);
+          else target.deletePropertySet(mutation.entityId, mutation.psetName);
         }
         break;
 

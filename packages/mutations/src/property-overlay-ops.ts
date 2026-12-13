@@ -213,6 +213,7 @@ export function removePropertyOverlay(
   psetName: string,
   propName: string,
   skipHistory: boolean,
+  renameRemoval?: PropertyMutation['renameRemoval'],
 ): Mutation | null {
   ctx.refusePredefinedSet(entityId, psetName, 'delete from', propName);
   const key = propertyKey(entityId, psetName, propName);
@@ -229,8 +230,10 @@ export function removePropertyOverlay(
   const propExistsInBase = basePsets.some(
     p => !p.predefined && p.name === psetName && p.properties.some(prop => prop.name === propName),
   );
-  if (propExistsInBase) {
-    ctx.setPropertyMutation(entityId, key, { operation: 'DELETE' }, [psetName, propName]);
+  if (propExistsInBase || renameRemoval === 'vacated') {
+    ctx.setPropertyMutation(entityId, key, {
+      operation: 'DELETE', ...(renameRemoval && { renameRemoval }),
+    }, [psetName, propName]);
   } else {
     ctx.deletePropertyMutation(entityId, key);
   }

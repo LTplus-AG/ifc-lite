@@ -142,6 +142,8 @@ export interface ChangeSet {
  * Property mutation for overlay tracking
  */
 export interface PropertyMutation {
+  /** A move masks only its member, even when it vacated the visible set. */
+  renameRemoval?: 'member' | 'vacated';
   /** Original path and effective row. Edited values reuse source metadata, never the old value. */
   renamedFrom?: { psetName: string; property: Property; edited?: boolean; unitChanged?: boolean };
   /** Operation type */

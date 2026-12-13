@@ -321,6 +321,32 @@ describe('property paths on the effective overlay', () => {
     expect(replayed.getMutations().map(m => m.type)).toEqual([write.type, edit.type, removal.type]);
   });
 
+  // #13362 code review C. The sender moved its only member, the recipient has siblings.
+  it('limits an incomplete move removal to its source member', () => {
+    const view = fixture();
+    view.renameProperty([2], member('Other', 'Width'), member('Dimensions', 'Width'));
+    const replayed = new MutablePropertyView(null, 'model');
+    replayed.setOnDemandExtractor(() => [{ name: 'Other', properties: [
+      { name: 'Width', type: PropertyValueType.Real, value: 0 },
+      { name: 'Height', type: PropertyValueType.Real, value: 20 },
+    ] }]);
+    // Earlier journals encoded a move out of the last slot as a set deletion.
+    const [, removal] = view.getMutations();
+    replayed.applyMutations([{ ...removal, type: 'DELETE_PROPERTY_SET', propName: undefined }]);
+    expect(replayed.getPropertyValue(2, 'Other', 'Width')).toBeNull();
+    expect(replayed.getPropertyValue(2, 'Other', 'Height')).toBe(20);
+  });
+
+  it('retains siblings exposed after moving the last visible member (#13362 C)', () => {
+    const view = fixture();
+    view.renameProperty([2], member('Other', 'Width'), member('Dimensions', 'Width'));
+    view.setOnDemandExtractor(() => [{ name: 'Other', properties: [
+      { name: 'Width', type: PropertyValueType.Real, value: 0 },
+      { name: 'Height', type: PropertyValueType.Real, value: 20 },
+    ] }]);
+    expect(view.getForEntity(2).find(s => s.name === 'Other')?.properties.map(p => p.name)).toEqual(['Height']);
+  });
+
   // #13362 code review F. A grouped step must wait without pulling a later edit forward.
   it('preserves the global order of unrelated edits before a grouped rename', () => {
     const view = fixture();

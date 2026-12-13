@@ -8,7 +8,7 @@
  *   pnpm --filter @ifc-lite/geodata-ch build
  *   pnpm --filter @ifc-lite/geodata-ch smoke:live
  *
- * About 60 requests at the client's default 5 requests/second per host, plus
+ * About 70 requests at the client's default 5 requests/second per host, plus
  * the WMS and WMTS capabilities documents, fetched directly (not counted).
  * Exits non-zero on the first failed expectation.
  */
@@ -135,6 +135,14 @@ await step('map layer descriptors match the live capabilities', async () => {
   const problems = layers.flatMap((l) => l.services.flatMap((s) => serviceProblems(l.id, s, docs.get(s.capabilitiesUrl).get(l.id))));
   expect(problems.length === 0, problems.join('; '));
   return `${layers.length} layers match (${docs.size} capabilities documents fetched outside the client)`;
+});
+
+await step('Zurich ÖREB WFS zone at a W4 point', async () => {
+  const r = await geo.zurichZoningAtPoint(2_681_000, 1_253_000);
+  const z = r.zones[0];
+  expect(z && z.code === 'W4' && z.limits.maxFullStoreys === 4, `unexpected ${JSON.stringify(r.zones.map((x) => [x.code, x.limits]))}`);
+  expect(r.noiseSensitivity.length > 0, 'no noise sensitivity level');
+  return `${z.code} ${z.name} (${z.municipality}), ${JSON.stringify(z.limits)}, ${r.noiseSensitivity[0].level}`;
 });
 
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed, ${geo.requestCount} network requests`);

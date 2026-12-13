@@ -1,0 +1,110 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+
+import { DATASETS } from '../src/attribution.js';
+import { createSwissGeodata } from '../src/provider.js';
+import { fixture, json, mockFetch } from './helpers/mock-fetch.js';
+
+/** Through the provider, the entry point callers use. */
+const zoningAt = (fetch: (u: string, i?: RequestInit) => Promise<Response>, x: number, y: number) =>
+  createSwissGeodata({ fetch, sleep: async () => {}, random: () => 0 }).zurichZoningAtPoint(x, y);
+
+// Recorded 2026-12-13 at E 2 681 000 N 1 253 000 (Zürich, W4), coordinates rounded to 0.1 m.
+const X = 2_681_000;
+const Y = 1_253_000;
+type Collection = { type: 'FeatureCollection'; features: Array<{ properties: Record<string, unknown>; geometry: unknown }> };
+const ZONES = fixture<Collection>('zh-wfs-nutzungsplanung-2681000-1253000.json');
+const NOISE = fixture<Collection>('zh-wfs-laerm-2681000-1253000.json');
+
+const wfs = (zones: unknown, noise: unknown = NOISE) => (url: URL) => {
+  if (url.host !== 'maps.zh.ch') return undefined;
+  const t = url.searchParams.get('TYPENAMES');
+  return t === 'ms:nutzungsplanung' ? json(zones) : t === 'ms:laermempfindlichkeitsstufen' ? json(noise) : undefined;
+};
+
+/** A square around (cx, cy) with half side `d`. */
+const square = (cx: number, cy: number, d: number) => ({
+  type: 'Polygon',
+  coordinates: [[[cx - d, cy - d], [cx + d, cy - d], [cx + d, cy + d], [cx - d, cy + d], [cx - d, cy - d]]],
+});
+
+describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
+  it('returns the zone and the limits the municipality recorded, nothing invented', async () => {
+    const m = mockFetch(wfs(ZONES));
+    const r = await zoningAt(m.fetch, X, Y);
+    expect(r.zones).toHaveLength(1);
+    expect(r.zones[0]).toMatchObject({
+      code: 'W4',
+      name: 'viergeschossige Wohnzone',
+      cantonalCode: 'C1104',
+      theme: 'GN_Zonenflaeche',
+      legalStatus: 'inKraft',
+      municipality: 'Zürich',
+      bfsNumber: 261,
+    });
+    expect(r.zones[0].limits).toEqual({
+      maxFullStoreys: 4,
+      maxAtticStoreys: 1,
+      maxBasementStoreys: 0,
+      maxFloorAreaRatioPercent: 120,
+      maxBuildingHeight: 12.5,
+      minResidentialSharePercent: 75,
+    });
+    expect(r.noiseSensitivity.map((n) => [n.level, n.upgraded])).toEqual([['ES_II', 'nein']]);
+    expect(r.attribution).toEqual([DATASETS.oerebZh]);
+  });
+
+  it('sends a WFS 2.0 GeoJSON GetFeature in EPSG:2056, easting first, for both layers', async () => {
+    const m = mockFetch(wfs(ZONES));
+    const r = await zoningAt(m.fetch, X, Y);
+    expect(m.calls.map((u) => u.searchParams.get('TYPENAMES')).sort()).toEqual(['ms:laermempfindlichkeitsstufen', 'ms:nutzungsplanung']);
+    for (const u of m.calls) {
+      expect(u.origin + u.pathname).toBe('https://maps.zh.ch/wfs/OerebKatasterZHWFS');
+      expect([u.searchParams.get('VERSION'), u.searchParams.get('OUTPUTFORMAT'), u.searchParams.get('SRSNAME')]).toEqual(['2.0.0', 'geojson', 'EPSG:2056']);
+      expect(u.searchParams.get('BBOX')).toBe(`${X - 0.5},${Y - 0.5},${X + 0.5},${Y + 0.5},EPSG:2056`);
+    }
+    expect(r.requests).toHaveLength(2);
+  });
+
+  it('drops a feature whose envelope holds the point but whose polygon does not', async () => {
+    // An L-shaped zone: the point sits in the notch, inside the envelope only.
+    const notch = {
+      properties: { typ_gde_abkuerzung: 'L', thema: 'GN_Zonenflaeche' },
+      geometry: { type: 'Polygon', coordinates: [[[X - 10, Y - 10], [X + 10, Y - 10], [X + 10, Y - 5], [X - 5, Y - 5], [X - 5, Y + 10], [X - 10, Y + 10], [X - 10, Y - 10]]] },
+    };
+    const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, notch] }));
+    const r = await zoningAt(m.fetch, X, Y);
+    expect(r.zones.map((z) => z.code)).toEqual(['W4']);
+  });
+
+  it('keeps both zones for a point on their shared boundary, and reads MultiPolygons', async () => {
+    const west = { properties: { typ_gde_abkuerzung: 'A' }, geometry: { type: 'MultiPolygon', coordinates: [square(X - 5, Y, 5).coordinates] } };
+    const east = { properties: { typ_gde_abkuerzung: 'B' }, geometry: square(X + 5, Y, 5) };
+    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [west, east] }));
+    const r = await zoningAt(m.fetch, X, Y);
+    expect(r.zones.map((z) => z.code)).toEqual(['A', 'B']);
+  });
+
+  it('is empty where the cadastre has no record (outside the canton)', async () => {
+    const empty = { type: 'FeatureCollection', numberMatched: 0, features: [] };
+    const m = mockFetch(wfs(empty, empty));
+    const r = await zoningAt(m.fetch, 2_600_000, 1_200_000);
+    expect([r.zones, r.noiseSensitivity]).toEqual([[], []]);
+  });
+
+  it('throws on an OGC exception report instead of reporting no zone', async () => {
+    const m = mockFetch((url) =>
+      url.host === 'maps.zh.ch' ? new Response('<ows:ExceptionReport><ows:Exception exceptionCode="InvalidParameterValue"/></ows:ExceptionReport>', { status: 200 }) : undefined,
+    );
+    await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/invalid JSON/);
+  });
+
+  it('rejects swapped coordinates before sending anything', async () => {
+    const m = mockFetch(wfs(ZONES));
+    await expect(zoningAt(m.fetch, Y, X)).rejects.toThrow(RangeError);
+    expect(m.calls).toHaveLength(0);
+  });
+});

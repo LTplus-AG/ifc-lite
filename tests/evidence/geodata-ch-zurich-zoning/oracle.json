@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "zurichZoningAtPoint is a new module reached through createSwissGeodata; a whole-file revert removes the method, so this mutation drops only the point-in-polygon test (the envelope-only filtering the swiss-zoning-api source had) to prove oereb-zh.test.ts catches it.",
+  "key": "packages/geodata-ch/src/oereb-zh.ts",
+  "mutation": "tests/evidence/geodata-ch-zurich-zoning/point-test.oracle.patch",
+  "test": "packages/geodata-ch/test/oereb-zh.test.ts"
+}

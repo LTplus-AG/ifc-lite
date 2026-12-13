@@ -1,0 +1,12 @@
+--- a/packages/geodata-ch/src/oereb-zh.ts
++++ b/packages/geodata-ch/src/oereb-zh.ts
+@@ -176,7 +176,8 @@
+   const body = await http.getJson<{ features?: WfsFeature[] }>(url, { signal });
+   if (!Array.isArray(body.features)) throw new Error(`${typeName}: the WFS answer has no "features" array`);
+   const hits = body.features
+-    .map((f) => ({ props: f.properties ?? {}, geometry: areaGeometry(f.geometry) }));
++    .map((f) => ({ props: f.properties ?? {}, geometry: areaGeometry(f.geometry) }))
++    .filter((f) => containsPoint(f.geometry, x, y));
+   return { url, hits };
+ }
+ 

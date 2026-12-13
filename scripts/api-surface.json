@@ -7129,6 +7129,10 @@
     "TerrainProvider: interface",
     "VECTOR_LAYERS: const",
     "VectorFeatureProvider: interface",
+    "ZurichNoiseSensitivity: interface",
+    "ZurichZone: interface",
+    "ZurichZoneLimits: interface",
+    "ZurichZoningAtPoint: interface",
     "attributionFor: function",
     "createSwissGeodata: function"
   ],

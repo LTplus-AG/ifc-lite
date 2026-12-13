@@ -97,6 +97,17 @@ export const DATASETS = {
     restrictions: [FSDI_FAIR_USE],
     termsVerifiedOn: VERIFIED,
   },
+  oerebZh: {
+    datasetId: 'oerebZh',
+    text: '© Geoinformation Kanton Zürich (GIS-ZH)',
+    licence: 'Not verified: the WFS capabilities state Fees "none" and AccessConstraints "none"; no terms page was read',
+    termsUrl: 'https://maps.zh.ch/',
+    restrictions: [
+      'Terms of use were not checked beyond the WFS capabilities (2026-12-13); read the canton\'s terms before redistributing',
+      'Cadastre content, not a legally binding ÖREB extract: the canton\'s extract is authoritative',
+    ],
+    termsVerifiedOn: null,
+  },
   surfaceRunoff: {
     datasetId: 'surfaceRunoff',
     text: '© FOEN',

@@ -634,6 +634,15 @@ ${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
         expect(extractMaterialVolumes(restored, 10).elementVolume).toBe(8);
     });
 
+    it('V5 keeps material assignments on minimal stores without a graph or quantity map', async () => {
+        const store = await parse(layers);
+        const minimal = { ...store, onDemandQuantityMap: undefined };
+        Reflect.deleteProperty(minimal, 'relationships');
+        const result = extractMaterialVolumes(minimal, 10);
+        expect(result.elementVolume).toBeNull();
+        expect(result.associations.map(row => row.definitionId)).toEqual([35]);
+    });
+
     it('CR1 ignores oversized children of a deleted occurrence set', async () => {
         const store = await parse(`${occurrenceModel}
 #70=IFCELEMENTQUANTITY('d',$,'Deleted',$,$,(#71,#72));

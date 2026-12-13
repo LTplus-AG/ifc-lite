@@ -22,7 +22,7 @@ function savedDefinition(id: string) {
   return value;
 }
 function definition(id: string) { return structuredClone(savedDefinition(id)); }
-const resultSchema = { type: 'object', properties: { columns: { type: 'array' }, rows: { type: 'array' }, totalCount: { type: 'integer' }, executionTime: { type: 'number' }, ...pageOutputProperties, groups: { type: 'array', nullable: true }, summary: { type: 'object', nullable: true } }, required: ['columns', 'rows', 'totalCount', 'executionTime', 'next_offset', 'page_revision'] };
+const resultSchema = { type: 'object', properties: { columns: { type: 'array' }, rows: { type: 'array' }, totalCount: { type: 'integer' }, executionTime: { type: 'number' }, ...pageOutputProperties, groups: { type: 'array', nullable: true }, summary: { type: 'object', nullable: true }, incompleteMaterials: { type: 'boolean' } }, required: ['columns', 'rows', 'totalCount', 'executionTime', 'next_offset', 'page_revision'] };
 export const analyticsListOperations = [
   viewerOperation(metadata('lists.library', 'lists', 'Read persisted definitions, active result state and native save errors.', ['read'], {
     type: 'object', properties: { definitions: { type: 'array' }, activeId: { type: ['string', 'null'] }, executing: { type: 'boolean' }, error: { type: ['string', 'null'] } }, required: ['definitions', 'activeId', 'executing', 'error'], additionalProperties: false,
@@ -60,7 +60,8 @@ export const analyticsListOperations = [
     const value = structuredClone(original);
     const result = await executeNativeList(value, c); checkpoint(c);
     const { columns, totalCount, executionTime, groups, summary } = result;
-    const header = { columns, totalCount, executionTime, groups: groups?.slice(0, i.limit), group_count: groups?.length ?? 0, summary };
+    const header = { columns, totalCount, executionTime, groups: groups?.slice(0, i.limit), group_count: groups?.length ?? 0, summary,
+      ...(result.incompleteMaterials && { incompleteMaterials: true }) };
     const { items: rows, total: _total, offset: _offset, ...page } = boundedPage(result.rows, i, header,
       stateRevision([columns, result.rows, groups, summary]));
     c.commit(() => {

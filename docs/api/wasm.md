@@ -101,6 +101,21 @@ await init({ module_or_path: '/path/to/ifc-lite_bg.wasm' });
 const api = new IfcAPI();
 ```
 
+## IFCX parametric slice evaluation
+
+In a worker, initialize the evaluator from `@ifc-lite/wasm/ifcx-param` and call
+`evaluateIfcxParamSlice(definitionJson, valuesJson, profile)`. The evaluator uses
+ifcx-param 0.3.0. Pass stored input values as a JSON object with quantities in
+SI units. The profile is an array of representation names. The evaluator
+includes `Body` automatically.
+
+An `ok` result includes the source hash, evaluation records and baked children.
+Each child has a name, node path, output digest, flat `Float64Array` positions
+in the occurrence frame, and flat `Uint32Array` triangle indices. The two mesh
+buffers can be transferred to the host with `postMessage`. Other outcomes are
+`load-error`, `evaluation-error` and `pending`, with a diagnostic message and
+the upstream error code and field path when available.
+
 ## IfcAPI Class
 
 Main entry point for WASM functionality.
@@ -249,7 +264,7 @@ instance for another model. JavaScript input arrays remain usable after
 
 #### Export
 
-Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`.
+Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`. Exporters live in the lazy `@ifc-lite/wasm/extras` bundle. Call `await initExtras()` once before invoking them. On Node.js 20.19+/22.12+ synchronous initialization on first use also works when `require(esm)` is enabled and the package files are installed on disk.
 
 ```typescript
 exportGlb(content, includeMetadata, hidden, isolated, hiddenTypesCsv, lit?, emissive?): Uint8Array;
@@ -273,6 +288,10 @@ exportDfjson(content, name): string;  // Dragonfly DFJSON text, not bytes
 
 **Example:**
 ```typescript
+import { initExtras } from '@ifc-lite/wasm';
+
+await initExtras();
+
 // isolated = undefined: no isolation filter. An empty Uint32Array exports nothing.
 const obj = api.exportObj(ifcContent, true, new Uint32Array(), undefined);
 const hbjson = api.exportHbjson(ifcContent, 'my_model');
@@ -464,11 +483,218 @@ readonly version: string;   // build version string
 readonly is_ready: boolean; // true once the API is initialized
 ```
 
+#### Sparse leaf tiles
+
+The core and retained builds expose three tile methods on `IfcAPI`. Begin a
+session with `sparseBegin` and release it with `sparseEnd` in a `finally` block.
+
+1. Call `sparseInstallFiltered(chunk, wanted_ids)` with up to 4 MiB of STEP
+   bytes starting at a record boundary. It returns the number of newly
+   installed records. Install the product dependencies before meshing.
+2. Call `meshUnboundedTileSparse` for up to 256 products. Supply the RTC
+   offset in IFC Z-up coordinates and the tile origin in viewer Y-up
+   coordinates. Pass `undefined` for `plane_angle_to_radians` to use installed
+   project units. Without those records the default is radians.
+   List known `IfcRepresentationMap` IDs in `known_rep_map_ids` to preserve
+   instancing even for one occurrence. Pass cached prototype hashes as
+   consecutive `[hashLo, hashHi]` pairs in `built_proto_hashes`.
+   The result separates opaque and transparent pages, new prototypes and
+   instance groups. Check `missingProductIds` for uninstalled products and
+   `failedProductIds` for decode or mesh failures.
+3. Call `sparseEndTile()` in a per-tile `finally` block to clear derived
+   state and diagnostics and reset the arena to its preamble for the next tile.
+
 ### Other Exported Classes
 
-Beyond `IfcAPI` and the mesh types below, the module exports `ClashSession` / `ClashRunResult` (native clash detection over ingested mesh buffers), `GridAxisCollection` / `GridAxisJs` (parsed grid axes), `ProfileCollection` / `ProfileEntryJs`, `PartitionedBatch`, `MeshOutlineJs`, `SpacePlateHandle` (interactive room-layout topology), `Contours2D` and `ScanOutlineJs` (see below), `CompactBatch` (from `MeshCollection.encodeCompact`), `SimplifiedMeshes`, `LandXmlTinStreamSession` and `AlignmentAxisJs`, and the `Symbolic*` classes (`SymbolicRepresentationCollection`, `SymbolicPolyline`, `SymbolicCircle`, `SymbolicText`, `SymbolicFillArea`). See `packages/wasm/pkg/ifc-lite.d.ts` for their full definitions.
+Beyond `IfcAPI` and the mesh types below, the module exports `ClashSession` / `ClashRunResult` (native clash detection over ingested mesh buffers), `ClashChunkWorker` (paged broad-phase and bounded chunk narrow-phase worker, see below), `GridAxisCollection` / `GridAxisJs` (parsed grid axes), `ProfileCollection` / `ProfileEntryJs`, `PartitionedBatch`, `MeshOutlineJs`, `SpacePlateHandle` (interactive room-layout topology), `Contours2D` and `ScanOutlineJs` (see below), `CompactBatch` (from `MeshCollection.encodeCompact`), `SimplifiedMeshes`, `LandXmlTinStreamSession` and `AlignmentAxisJs`, and the `Symbolic*` classes (`SymbolicRepresentationCollection`, `SymbolicPolyline`, `SymbolicCircle`, `SymbolicText`, `SymbolicFillArea`). See `packages/wasm/pkg/ifc-lite.d.ts` for their full definitions.
 
 Free functions beside the 2D operations below: `clashIntersectionSolid(positionsA, indicesA, positionsB, indicesB)` (returns `ClashIntersectionSolidJs`), `splitMeshByZones(positions, indices, zones, footprints?, footprintCounts?)` (returns `ZoneSplitJs` with `ZonePieceJs` parts, or `undefined`), `setGeometryProgressCallback(callback?)`, and `get_memory()`.
+
+### UnboundedStreamScanner
+
+Use `new UnboundedStreamScanner(false)` from `@ifc-lite/wasm` to index a STEP
+file without decoding the entire file into a string. It runs in the core
+bundle without `initExtras()`. In whole-file mode (`false`), `ENDSEC;`
+closes a single section. After the last data section, `finish()` expects
+the complete `END-ISO-10303-21;` marker, including its semicolon. A missing
+or partial marker sets `truncatedEof`. Only whitespace and complete comments
+may follow that marker. A second terminator also sets `truncatedEof`.
+Pass `true` only for a fragment
+starting at a record boundary inside a data section. Fragments need no
+file terminator, but unfinished records, strings and comments still set
+`truncatedEof`. This includes a trailing `/` that could begin a comment.
+
+Feed consecutive byte slices to `pushChunk(bytes, offsetLo, offsetHi)`. For
+an absolute byte offset `offset` of type `bigint`, pass
+`Number(offset & 0xffffffffn)` and `Number(offset >> 32n)`, in that order.
+If the exclusive end (`offset + BigInt(bytes.length)`) exceeds `2^64 - 1`,
+`pushChunk` throws before consuming any bytes or changing scanner state.
+A chunk ending exactly at that limit is valid. The scanner hashes the
+STEP-decoded `GlobalId` so equivalent spellings produce the same hash.
+The literal must end at a comma or closing parenthesis, allowing intervening
+whitespace and comments. Any other suffix prevents a hash from being emitted.
+The scanner captures up to 2,048 raw bytes of the `GlobalId` literal.
+If it exceeds the limit, the scanner omits the hash and reports truncation
+while still reading later attributes and relationship edges. If the scanner
+rejects an endpoint outside the supported ID range (1 to 4,294,967,295),
+it keeps valid edges and counts the incomplete record once in
+`truncatedRecordCount`. This includes void, style and indexed map edges.
+An absent optional `IfcStyledItem.Item` is valid. Only record IDs contribute
+to `oversizedIdCount`.
+
+Consume each result before reading more data, including the final blocks
+returned by `finish()`. Check `oversizedIdCount` and `truncatedRecordCount`
+on each result and `truncatedEof` at the end before treating the index as
+complete. The scanner keeps up to 16,384 pending shared placements across
+chunks, including defined placements awaiting their axes. Correcting a
+refused point or direction retries the placements waiting on that input.
+If eviction discards a known axis, point or direction required by a pending
+placement, `truncatedRecordCount` reports the lost promotion. If body clipping
+already counted that placement, a failed promotion adds no further loss.
+Retries of the same omitted placement share that loss. A new STEP definition
+for the same ID gets its own loss count if promotion fails again.
+The scanner counts a spatial node and its placement separately. If it
+shortens a site's name and the full queue refuses a placement that has
+no prior loss, the count increases by two.
+Spatial nodes omitted after the summary cap do not reserve placement slots.
+Always call `scanner.free()` in a `finally` block.
+
+When a product has a valid `Representation` reference and a malformed or
+out-of-range `ObjectPlacement`, the scanner keeps the product row and sets
+`prodUnresolvedParent` to the product's own ID. It counts the record once
+in `truncatedRecordCount`, even if the body was clipped or the shape is
+still unknown. A spatial product keeps its node and reports the placement
+loss even without a `Representation`. An explicit `$` means no placement
+and adds no loss. `IfcProject` has no `ObjectPlacement` attribute.
+
+A successful `seedSharedPlacements()` call overrides a previously scanned
+placement with the same ID for subsequent lookups. A later STEP definition
+or successful seed for that ID replaces the seeded transform.
+
+The `prodIds` column lists geometry jobs with a valid `Representation`
+reference. An `IfcWall` with `$` for `Representation` contributes to
+`entityCount` and emits no product row. The absent reference adds no loss.
+A malformed or out-of-range reference such as `#4294967296` also emits no
+product row, but counts the record once in `truncatedRecordCount`, even if
+another limit already affected that record. It leaves `oversizedIdCount`
+unchanged. The same rules apply to spatial products. For example, an
+`IfcBuildingStorey` with `$X` keeps its spatial node and reports one loss.
+A literal `$` keeps the node without a loss, and a valid reference also
+produces a product row.
+
+Each qualifying record emits one row in the chunk that completes it.
+The scanner resolves `prodRepMapIds` using definitions available at the
+end of that chunk. A shape with omitted `ContextOfItems` remains eligible.
+The scanner excludes geometric contexts with `ContextType` equal to `Plan`
+(ignoring case and surrounding whitespace) or `CoordinateSpaceDimension`
+equal to 2. It also excludes subcontexts of such parents. A clipped
+subcontext `ContextType` counts once on the definition. A planar parent
+still excludes that shape without a product loss. A missing or 3D parent
+leaves the clipped label uncertain. The scanner
+retains up to 16,384 context definitions and checks at most one parent.
+At capacity, replacements still take effect and each omitted definition
+counts once. An unresolved context or parent that could change the hint
+produces zero and one loss for the affected product. Definitions arriving
+in a later chunk apply to subsequent products.
+
+An admitted primary `Body` excludes all legacy shapes,
+even if the primary has no drawable items. Direct primary bodies take
+precedence over mapped primary bodies, followed by `Body-FallBack`.
+Without a primary, legacy and `Body-FallBack` shapes share one tier.
+Unsupported effective types remain excluded.
+
+Within a tier, a direct body type such as `SweptSolid` excludes shapes
+typed `MappedRepresentation` in either order, before testing drawability.
+The first drawable item among the remaining shapes wins in document order.
+For example, a solid with both labels absent has no type that excludes
+mapped shapes. If it precedes a mapped `Body-FallBack`, its zero hint wins.
+In reverse order, the map ID wins. Giving that legacy solid the
+`RepresentationType` `SweptSolid` makes its zero hint win in both orders.
+
+The scanner checks drawability for each product sharing a shape. A bare
+`IfcFace` can draw for an `IfcStructuralMember` subtype. For an `IfcWall`
+it leaves a mapped fallback eligible. `IfcFaceOuterBound`, `IfcFaceBound`,
+`IfcClosedShell` and `IfcOpenShell` cannot draw on their own.
+`IfcFaceSurface` and `IfcAdvancedFace` can draw for either product.
+
+If a missing shape, representation or item could change the selection, the
+scanner emits zero and counts that product in `truncatedRecordCount`.
+This includes an unknown earlier item in the same tier or a later clipped
+type that could exclude an otherwise winning mapped shape. A rejected list
+reference or a `RepresentationIdentifier` or `RepresentationType` exceeding
+2,048 raw bytes counts once for the incomplete record. Each product whose
+selection could change also counts once. A clipped label cannot establish
+a map preference from its captured prefix.
+Later chunks do not replay the row. The count is an aggregate for the
+chunk and does not identify individual rows. Treat zero hints in a chunk
+with a nonzero count as inconclusive.
+
+The scanner stores up to 16,384 classifications for non-drawable items and
+member-only faces, counting each omitted record once. It retains up to
+65,536 point, direction and axis IDs independently
+of their placement data. If a classification is no longer available, a
+product that depends on it can also count as incomplete.
+
+Spatial names use `Name`, falling back to `LongName` when needed. Each
+selected name is limited to 2,048 bytes of raw string content and 256
+UTF-8 bytes after STEP decoding. Shortened names retain only the prefix
+up to a character boundary. A dropped name leaves an empty row with no
+string allocation. Shortening a name or dropping it at
+the 512 KiB total name limit counts the record once, even when the same
+record also exceeds another limit.
+
+Both `pushChunk()` and `finish()` return an `UnboundedScanChunk`, exported
+by `@ifc-lite/wasm`. Each result owns its arrays. The scalar fields
+`entityCount`, `oversizedIdCount`, `truncatedRecordCount` and `truncatedEof`
+describe that result. The index columns are `Uint32Array` values, including
+paired low and high words for offsets and GUID hashes. For example,
+`(BigInt(chunk.blockStartHi[i]) << 32n) | BigInt(chunk.blockStartLo[i])`
+recovers a block's byte offset. The remaining columns use the following types.
+
+| Field | Type |
+| --- | --- |
+| `prodWorldXyz` | `Float32Array` |
+| `sharedPlaceMats`, `spatialNodeElevations` | `Float64Array` |
+| `spatialNodeKinds` | `Uint8Array` |
+| `spatialNodeNames` | `string[]` |
+
+### ClashChunkWorker
+
+`ClashChunkWorker` executes paged `f64` broad-phase sweeps and bounded narrow-phase chunks with shared instanced prototypes and Belady + soft-budget LRU BVH eviction. Always call `worker.free()` in a `finally` block when done.
+
+- `new ClashChunkWorker(maxBvhBytes)`: creates a worker with soft per-chunk BVH LRU budget `maxBvhBytes` (active pair remains pinned while non-active entries evict).
+- `registerPrototypes(positions: Float32Array, indices: Uint32Array, ranges: Uint32Array)`: registers shared instanced prototypes (`ranges = [count, ...posRanges(2*count), ...idxRanges(2*count)]` as `[offset, len]` pairs; empty buffers clear prototypes and release scratch). Throws on truncated or out-of-bounds ranges.
+- `broadInit(aabbsF64: Float64Array, packed: Uint32Array, margin: number)`: initializes a resumable broad-phase cursor over 6-float `f64` AABBs. `packed = [objLen, aLen, bLen, hasGroupB, maxPairs, ...objIds, ...groupA, ...groupB]` (`maxPairs = 0xffffffff` for uncapped; `[0, 0, 0, 0, 0]` clears the cursor). Throws on truncated headers/bodies, non-6-aligned `aabbsF64`, or short non-empty `objIds`.
+- `broadNextPage(pageLimit: number): Uint32Array`: returns `[startOrdinal, accepted, dropped, doneU32, a0, b0, ...]` (`doneU32 === 1` when exhausted, after which the cursor clears automatically).
+- `runChunk(flatPositions: Float32Array, flatIndices: Uint32Array, packed: Uint32Array, instMat3: Float32Array, instOrigins: Float64Array, tolerance: number, clearance: number): Uint32Array`: evaluates one bounded chunk.
+  - `packed = [posRLen, idxRLen, instLen, elemLen, pairLen, flags, ...posR, ...idxR, ...instProtoIds, ...elemSlots, ...pairA, ...pairB, ...origPairIdx]`.
+  - `flags`: bit 0 = `isSelfRule`, bit 1 = `mode` (`0` hard, `1` clearance), bit 2 = `reportTouch`.
+  - `elemSlots`: bit 31 (`0x80000000`) marks an instanced slot; low 31 bits index either flat `(posR, idxR)` or `(instProtoIds, instMat3, instOrigins)`.
+  - Return metadata: `[activePairs, invalidElements, hitCount, origIdx0, statusAndKind0, ...]` where `statusAndKind = status | (distanceKind << 8)`.
+- `takeChunkFloats(): Float64Array`: consumes and clears the companion float payload staged by the preceding `runChunk` call (**single-consumption**: each hit occupies 11 doubles `[distance, depthFloorOrNaN, px, py, pz, minX, minY, minZ, maxX, maxY, maxZ]`; calling a second time before the next `runChunk` returns an empty `Float64Array`).
+
+```typescript
+import init, { ClashChunkWorker, initExtras } from '@ifc-lite/wasm';
+
+await init();
+await initExtras();
+const worker = new ClashChunkWorker(24 * 1024 * 1024);
+try {
+  const pos = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]);
+  const idx = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]);
+  worker.registerPrototypes(pos, idx, new Uint32Array([1, 0, pos.length, 0, idx.length]));
+  worker.broadInit(new Float64Array([0, 0, 0, 1, 1, 1, 0.5, 0, 0, 1.5, 1, 1]), new Uint32Array([0, 2, 0, 0, 0xffffffff, 0, 1]), 0.002);
+  const page = worker.broadNextPage(1024);
+  if (page[1] > 0) {
+    const packed = new Uint32Array([2, 2, 1, 2, 1, 1, 0, pos.length, 0, idx.length, 0, 0, 0x80000000, 0, 1, 0]);
+    const meta = worker.runChunk(pos, idx, packed, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), new Float64Array([0.5, 0, 0]), 0.002, 0);
+    const floats = worker.takeChunkFloats(); // 11 doubles per hit (meta[2]); second call returns []
+    console.log({ hits: meta[2], distance: floats[0], depthFloor: floats[1] });
+  }
+} finally {
+  worker.free();
+}
+```
 
 `SymbolicFillArea.geometryItemId` optionally identifies an unambiguous direct
 fill item in a single flat representation. Match it together with the owning
@@ -741,7 +967,10 @@ The auxiliary events (`entity-index`, `styles`, `prepass-columns`, `global-key-p
 WASM functions surface failures as standard JavaScript `Error` objects (a Rust `Result::Err` is mapped across the boundary). Wrap calls that can fail:
 
 ```typescript
+import { initExtras } from '@ifc-lite/wasm';
+
 try {
+  await initExtras();
   const glb = api.exportGlb(content, true, new Uint32Array(), undefined, '');
 } catch (error) {
   if (error instanceof Error) {
@@ -835,6 +1064,7 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 | Rhino scene (`@ifc-lite/wasm/rhino`) | `packages/wasm/pkg-rhino/` | Always (separate crate `rust/rhino-wasm`) |
 | GeoParquet (`@ifc-lite/wasm/geoparquet`) | `packages/wasm/pkg-geoparquet/` | Always (separate crate `rust/geoparquet-wasm`) |
 | Semantic rules (`@ifc-lite/wasm/semantic`) | `packages/wasm/pkg-semantic/` | Always (separate crate `rust/semantic-wasm`, fuel-metered & memory-capped) |
+| IFCX parameter slice (`@ifc-lite/wasm/ifcx-param`) | `packages/wasm/pkg-ifcx-param/` | Always (`rust/wasm-bindings` with `--no-default-features --features ifcx-param-slice`) |
 
 The published `@ifc-lite/wasm/retained` subpath ships only the loader
 (`retained.js`) and its types, not the engine. Build `pkg-retained` with

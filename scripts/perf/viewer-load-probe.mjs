@@ -126,8 +126,8 @@ export async function replacePage(context, page) {
 }
 
 /** Navigate the context's page to `url` and wait for the store and the file input. */
-export async function openViewerPage(context, url, { onFailure } = {}) {
-  const page = context.pages()[0] ?? await context.newPage();
+export async function openViewerPage(context, url, { onFailure, page: existingPage } = {}) {
+  const page = existingPage ?? context.pages()[0] ?? await context.newPage();
   await page.goto(url);
   const step = async (what, fn) => { try { await fn(); } catch (err) {
     await onFailure?.(page, what);

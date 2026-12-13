@@ -241,6 +241,50 @@ describe('historical regression properties (@ifc-lite/parser)', () => {
     }
   });
 
+  // #11488: adding offsets must preserve inherited fields and member order.
+  it('resolves mixed base and offset material layers and profiles', async () => {
+    const rng = createRng(BASE_SEED ^ 0x11488);
+    const parser = new IfcParser();
+    for (let i = 0; i < DEFAULT_CASES; i++) {
+      const count = rng.int(2, 6);
+      const offsetIndex = rng.int(0, count - 1);
+      const rows = [
+        "#5=IFCPROJECT('0000000000000000000005',$,'P',$,$,$,$,$,$);",
+        "#1=IFCWALL('0000000000000000000001',$,'Wall',$,$,$,$,$,.STANDARD.);",
+        "#2=IFCBEAM('0000000000000000000002',$,'Beam',$,$,$,$,$,.BEAM.);",
+        "#3=IFCRECTANGLEPROFILEDEF(.AREA.,'Section',$,0.1,0.2);",
+      ];
+      const members = Array.from({ length: count }, (_, j) => {
+        const offset = j === offsetIndex;
+        const suffix = offset ? 'WITHOFFSETS' : '';
+        const materialName = 'Mat_' + rng.nextU32();
+        const name = 'Member_' + j;
+        const thickness = rng.int(1, 100) / 1024;
+        const ref = '#' + (10 + j);
+        rows.push(
+          `${ref}=IFCMATERIAL('${materialName}',$,$);`,
+          `#${20 + j}=IFCMATERIALLAYER${suffix}(${ref},${thickness},.F.,'${name}',$,$,$${offset ? ',.AXIS2.,(0.,0.01)' : ''});`,
+          `#${30 + j}=IFCMATERIALPROFILE${suffix}('${name}',$,${ref},#3,$,$${offset ? ',(0.,0.01)' : ''});`,
+        );
+        return { name, materialName, thickness };
+      });
+      const refs = (start: number) => members.map((_, j) => '#' + (start + j)).join(',');
+      rows.push(
+        `#40=IFCMATERIALLAYERSET((${refs(20)}),'Layers',$);`,
+        `#41=IFCMATERIALPROFILESET('Profiles',$,(${refs(30)}),$);`,
+        "#42=IFCRELASSOCIATESMATERIAL('0000000000000000000042',$,$,$,(#1),#40);",
+        "#43=IFCRELASSOCIATESMATERIAL('0000000000000000000043',$,$,$,(#2),#41);",
+      );
+      const store = await parser.parseColumnar(toBuffer(makeStep(rng.pick(['IFC4', 'IFC4X3']), rows.join('\n'))));
+      const layers = extractMaterialsOnDemand(store, 1);
+      const profiles = extractMaterialsOnDemand(store, 2);
+      expect(layers?.layers?.map(({ name, materialName, thickness }) => ({ name, materialName, thickness }))).toEqual(members);
+      expect(profiles?.profiles?.map(({ name, materialName }) => ({ name, materialName })))
+        .toEqual(members.map(({ name, materialName }) => ({ name, materialName })));
+      expect(layers?.unresolved || profiles?.unresolved).not.toBe(true);
+    }
+  });
+
   // #7213: IfcMaterialList entries with explicit STEP null ($) Name are
   // fully read unset names, not unresolved missing material data.
   it('IfcMaterialList with explicit STEP null ($) material names stays resolved', async () => {

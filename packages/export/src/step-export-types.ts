@@ -26,7 +26,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js';
-import type { EffectiveEntityIndex } from './effective-index.js';
+import type { EffectiveEntityIndex } from './effective-index.js'; import type { SourceEnumeration } from './step-property-set-enumerations.js';
 // A function, referenced only in type position: `ExportPass.isReadableSourceRef`
 // is `ReturnType<typeof createSourceRefReader>` rather than a restatement of the
 // shape, so the reader and its consumers cannot drift apart. `import type` is
@@ -357,7 +357,7 @@ export interface ExportPass {
   // ---- the collection passes' output ----
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
-  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; replaces: SourceSetIds; sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its source Unit; set → the source set it replaces (#12616)
+  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; replaces: SourceSetIds; sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>; sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its enumeration; set → edited property → each occurrence's source Unit; set → the source set it replaces (#12616)
   readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → the source set it replaces (#12656)
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;

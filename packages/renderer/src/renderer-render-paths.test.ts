@@ -9,6 +9,7 @@ import { Picker } from './picker.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions, BatchedMesh, Mesh } from './types.js';
 import type { Scene } from './scene.js';
+import { replayReleasedGeometry } from './released-geometry-replay-lazy.js';
 import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
 import type { RenderPipeline } from './pipeline.js';
@@ -449,6 +450,40 @@ function seedBatches(h: Harness): { grey: BatchedMesh; red: BatchedMesh } {
     return { grey, red };
 }
 
+it('resolves reflections before TAA and discards reflected history on disable (#13207)', async () => {
+    for (const samples of [1, 4]) {
+        const h = makeHarness(true, samples);
+        h.renderer['pipeline'] = null;
+        h.renderer['device'].init = async () => { /* device stub already initialized */ };
+        h.renderer['overlays'].init = () => { /* no browser text atlas */ };
+        try {
+            h.renderer.setRasterResolveOptions({ reflections: true, temporalAA: true });
+            await h.renderer.init();
+            assert.ok(h.renderer.loadGeometry([triangle(1, GREY)]).ok);
+            h.render();
+            const find = (label: string) => h.stats.renderPasses.find(p => p.descriptor.label === label);
+            const reflected = find('Raster reflections');
+            const temporal = find('Raster temporal AA');
+            assert.ok(reflected && temporal);
+            const [output] = reflected.descriptor.colorAttachments;
+            assert.ok(output);
+            assert.equal(Array.from(temporal.groups.get(0)!.entries)[0].resource, output.view);
+            h.renderer.setRasterResolveOptions({ exposureEv: 1 });
+            h.render();
+            assert.equal(h.stats.textures.filter(t => t.label === 'Raster reflections').length, 1);
+            h.renderer.setRasterResolveOptions({ reflections: false });
+            assert.ok(h.stats.destroyedTextures.includes('Raster reflections'));
+            assert.equal(h.stats.destroyedTextures.filter(t => t === 'Raster temporal color').length, 2);
+            h.stats.renderPasses.length = 0;
+            h.render();
+            assert.ok(find('Raster temporal AA'));
+            assert.equal(find('Raster reflections'), undefined);
+        } finally {
+            h.renderer.destroy();
+        }
+    }
+});
+
 it('#12435 allocates and resolves floating-point scene colour only when enabled', async () => {
     for (const [rasterHdr, sampleCount] of [[false, 1], [false, 4], [true, 1], [true, 4]] as const) {
         const h = makeHarness(rasterHdr, sampleCount);
@@ -494,6 +529,58 @@ it('#12435 allocates and resolves floating-point scene colour only when enabled'
             h.renderer.destroy();
         }
         assert.equal(h.stats.destroyedTextures.filter(label => label === 'Raster HDR scene').length, Number(rasterHdr));
+    }
+});
+
+it('#13207 temporal AA jitters, accumulates eight samples, then stops and releases its history when disabled', async () => {
+    const h = makeHarness(true, 1);
+    h.renderer['pipeline'] = null;
+    h.renderer['device'].init = async () => { /* stub is already initialized */ };
+    h.renderer['overlays'].init = () => { /* skip the browser-only text atlas */ };
+    try {
+        await h.renderer.init();
+        assert.equal(h.renderer.loadGeometry([triangle(1, GREY)]).ok, true);
+        h.renderer.setRasterResolveOptions({ temporalAA: true });
+        const resolve = h.renderer['rasterResolve']!;
+        const camera = h.renderer['camera'];
+        const { width, height } = h.renderer['canvas'];
+        // Offset a column-major matrix by (x, y) pixels, as a clip-space shift of every vertex.
+        const jittered = (m: ArrayLike<number>, [x, y]: readonly number[]) => Array.from(m, (v, i) =>
+            i % 4 === 0 ? v + 2 * x / width * m[i + 3] : i % 4 === 1 ? v + 2 * y / height * m[i + 2] : v);
+        const near = (a: ArrayLike<number>, b: ArrayLike<number>) => b.length === a.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= 1e-5 * Math.max(1, Math.abs(v)));
+        const jitters = new Set<string>();
+        const rerequested: boolean[] = [];
+        for (let frame = 0; frame < 10; frame++) {
+            const offset = resolve.jitter();
+            jitters.add(offset.join());
+            assert.ok(offset[0] !== 0 || offset[1] !== 0, 'every TAA frame is jittered');
+            const viewProj = jittered(camera.getViewProjMatrix().m, offset);
+            const rteViewProj = jittered(camera.getRelativeToEyeFrame().getViewProjection().m, offset);
+            const firstPass = h.stats.renderPasses.length, firstWrite = h.stats.writes.length;
+            h.renderer['_renderRequested'] = false;
+            h.render();
+            rerequested.push(h.renderer['_renderRequested']);
+            const meshUniforms = h.stats.writes.slice(firstWrite).filter(({ floats }) => near(viewProj, floats.subarray(0, 16)));
+            assert.ok(meshUniforms.length > 0, `frame ${frame} draws with the jittered view-projection`);
+            const rte = MESH_UNIFORM_OFFSET.rteViewProj;
+            assert.ok(meshUniforms.some(({ floats }) => near(rteViewProj, floats.subarray(rte, rte + 16))), `frame ${frame} jitters the relative-to-eye view-projection too`);
+            const passes = h.stats.renderPasses.slice(firstPass);
+            const temporal = passes.find(record => record.descriptor.label === 'Raster temporal AA');
+            assert.ok(temporal, `frame ${frame} encodes the temporal pass`);
+            const [output] = temporal.descriptor.colorAttachments;
+            const present = passes.find(record => record.descriptor.label === 'Raster resolve');
+            const source = Array.from(present?.groups.get(0)?.entries ?? []).find(entry => entry.binding === 0)?.resource;
+            assert.equal(source, output?.view, 'resolve presents the accumulated history, not the raw scene');
+        }
+        assert.equal(jitters.size, 8, 'eight distinct jitter offsets');
+        assert.deepEqual(rerequested, [true, true, true, true, true, true, true, false, false, false], 'a still camera re-renders until eight samples, then idles');
+        const history = h.stats.textures.filter(t => t.label === 'Raster temporal color').length;
+        assert.ok(history > 0, 'temporal history targets are allocated');
+        h.renderer.setRasterResolveOptions({ temporalAA: false });
+        assert.equal(h.stats.destroyedTextures.filter(label => label === 'Raster temporal color').length, history, 'disabling TAA destroys the history');
+        assert.deepEqual(resolve.jitter(), [0, 0], 'disabled TAA does not jitter');
+    } finally {
+        h.renderer.destroy();
     }
 });
 
@@ -2106,21 +2193,90 @@ describe('drawables outside the RTE eye envelope (#6128)', () => {
     });
 });
 
+function stageDirectSnapshot(renderer: Renderer): object {
+    const scene = renderer.getScene(), device = renderer.getGPUDevice(), pipeline = renderer.getPipeline();
+    assert.ok(device && pipeline);
+    const adoption = scene.adoptSceneSnapshot({
+        policy: scene.sceneSnapshotPolicy(), pieceCount: 1, paged: new Uint32Array(),
+        nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [],
+        batches: [{
+            key: 'flat', color: GREY, modelIndex: 0, vertexBytes: 84,
+            expressIds: Uint32Array.of(21), ordinals: Uint32Array.of(0), pieceIndexCounts: Uint32Array.of(3),
+            vertexData: new Uint8Array(84), indices: Uint32Array.of(0, 1, 2),
+        }],
+    }, device, pipeline);
+    assert.ok(adoption);
+    return adoption;
+}
+
 it('#12979 prepares the lazy picker before allowing a direct snapshot commit', async () => {
     const { renderer } = makeHarness();
     renderer['pickerReady'] = true; // GPU setup completed, as it would after init().
-    const scene = renderer.getScene();
-    const device = renderer.getGPUDevice();
-    const pipeline = renderer.getPipeline();
-    assert.ok(device && pipeline);
-    const adoption = scene.adoptSceneSnapshot({
-        policy: scene.sceneSnapshotPolicy(), pieceCount: 0, paged: new Uint32Array(),
-        nextSplitId: 0, batches: [], sharedFrameOrigins: [], activeBuckets: [],
-    }, device, pipeline);
-    assert.ok(adoption);
+    const scene = renderer.getScene(), adoption = stageDirectSnapshot(renderer);
     assert.equal(scene.commitDirectSnapshot?.(adoption), false, 'a fresh renderer starts with no picker');
     assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
     assert.equal(scene.commitDirectSnapshot?.(adoption), true);
+});
+
+it('#12980 a failed GPU lane validation prevents a GPU-only snapshot commit', async () => {
+    const { renderer, knobs } = makeHarness();
+    renderer['pickerReady'] = true;
+    knobs.scopeOutcome = async filter => filter === 'validation' ? { message: 'lane validation refused' } : null;
+    const scene = renderer.getScene(), adoption = stageDirectSnapshot(renderer);
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), false);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), false);
+    assert.equal(scene.hasDirectSnapshot?.(), false);
+    scene.abandonSceneSnapshot(adoption);
+});
+
+it('#12980 a lost GPU-only snapshot without a rebuild cannot report a successful recovery', async () => {
+    const harness = makeHarness();
+    const { renderer } = harness;
+    renderer['pickerReady'] = true;
+    const scene = sceneOf(harness), adoption = stageDirectSnapshot(renderer);
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), true);
+    renderer['handleDeviceLost']({ message: 'device lost', reason: 'unknown' });
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+        assert.deepEqual(await renderer.recoverDevice(), { ok: false, reason: 'cpu-geometry-released' });
+        assert.equal(renderer.isDeviceLost(), true);
+    }
+    assert.equal(scene.hasDirectSnapshot(), true);
+});
+
+it('#12980 a registered host can restore its direct snapshot on the replacement device', async () => {
+    const harness = makeHarness();
+    const { renderer } = harness;
+    renderer['pickerReady'] = true;
+    const scene = sceneOf(harness), adoption = stageDirectSnapshot(renderer);
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
+    assert.equal(scene.commitDirectSnapshot(adoption), true);
+    const originalBuffer = scene.getBatchedMeshes()[0].vertexBuffer;
+
+    const replacement = makeHarness().renderer;
+    renderer['initOnce'] = async () => {
+        renderer['device'] = replacement['device'];
+        renderer['pipeline'] = replacement['pipeline'];
+        renderer['pickerReady'] = true;
+    };
+    async function* retainedBacking() {
+        yield [triangle(21, GREY)];
+    }
+    renderer.setReleasedSceneRebuild(async ({ device, pipeline, isCurrent, requestRender }) => {
+        const replay = await replayReleasedGeometry(
+            { getScene: () => scene, getGPUDevice: () => device, getPipeline: () => pipeline, requestRender },
+            retainedBacking(), { isCurrent },
+        );
+        return replay.status === 'complete' && replay.meshes === 1;
+    });
+    renderer['handleDeviceLost']({ message: 'device lost', reason: 'unknown' });
+
+    assert.deepEqual(await renderer.recoverDevice(), { ok: true, omissions: [] });
+    assert.equal(renderer.isDeviceLost(), false);
+    assert.equal(scene.isGeometryDataReleased(), true);
+    assert.equal(scene.getBatchedMeshes().length, 1);
+    assert.notEqual(scene.getBatchedMeshes()[0].vertexBuffer, originalBuffer);
 });
 
 /**

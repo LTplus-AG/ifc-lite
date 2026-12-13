@@ -15,6 +15,7 @@
  * values. `MapConversion` / `ProjectedCRS` keep their frozen field names.
  */
 
+import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';
 import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
@@ -86,7 +87,7 @@ export const placementAdapter: EvidenceAdapter = {
     ? { status: { labelKey: 'assistant.pickModels', params: { count: s.models.size } }, ready: true }
     : { status: { labelKey: 'assistant.pickNoModels' }, ready: false },
   // Georeference edits also bump mutationVersion, which the context stamp covers.
-  identity: s => [s.models, s.modelPlacement, s.georefMutations],
+  identity: s => [...selectModelEvidenceInputs(s), s.modelPlacement, s.georefMutations],
   capture: (s, limit) => {
     if (s.models.size === 0) return unavailableCapture();
     const ids = [...s.models.keys()];

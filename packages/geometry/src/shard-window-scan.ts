@@ -30,6 +30,7 @@
  */
 
 import type { ShardColumns } from './worker-prepass-source.js';
+import { SAB_SUB_WINDOW_THRESHOLD_BYTES, SHARD_WINDOW_MARGIN_BYTES, SHARD_WINDOW_MAX_MARGIN_BYTES } from './ooc-limits.js';
 
 /**
  * What `scanEntityIndexShard` returns; offsets relative to the bytes it was given (`handoff` is the start of the
@@ -42,13 +43,11 @@ export interface GeometryWorkerShardRefusedMessage { type: 'shard-result'; shard
 
 /** The wasm call a shard scan makes (`IfcAPI.scanEntityIndexShard`). */
 export interface ShardScanApi {
-  scanEntityIndexShard(data: Uint8Array, rangeStart: number, rangeEnd: number): ShardScanColumns;
+  /** `withTypes` asks for the interned type columns the out-of-core sparse pre-pass needs. */
+  scanEntityIndexShard(data: Uint8Array, rangeStart: number, rangeEnd: number, withTypes?: boolean | null): ShardScanColumns;
 }
 
-/** First margin past `rangeEnd`; it grows 8x per retry. Records past 1 MiB are rare. */
-export const SHARD_WINDOW_MARGIN_BYTES = 1 << 20;
-/** The largest margin tried: a window is at most its shard plus this. */
-export const SHARD_WINDOW_MAX_MARGIN_BYTES = 64 << 20;
+export { SHARD_WINDOW_MARGIN_BYTES, SHARD_WINDOW_MAX_MARGIN_BYTES };
 
 const isStepSpace = (b: number): boolean => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;
 
@@ -69,6 +68,17 @@ export function isWindowScanComplete(window: Uint8Array, shard: ShardScanColumns
   return true;
 }
 
+/**
+ * What to do with one window's scan: `accept` it, `refuse` the shard (a malformed record at EOF, where no larger
+ * margin can change the scan, refuses as it does mid-file), or `grow` the margin and scan again.
+ */
+export function windowScanVerdict(
+  window: Uint8Array, shard: ShardScanColumns, rangeStartInWindow: number, atEof: boolean,
+): 'accept' | 'refuse' | 'grow' {
+  if (atEof) return shard.malformedStarts?.length ? 'refuse' : 'accept';
+  return isWindowScanComplete(window, shard, rangeStartInWindow) ? 'accept' : 'grow';
+}
+
 /** Shift window-relative offsets back to file offsets, in place. */
 export function rebaseShardColumns(shard: ShardScanColumns, base: number): ShardScanColumns {
   if (base === 0) return shard;
@@ -82,7 +92,6 @@ export function rebaseShardColumns(shard: ShardScanColumns, base: number): Shard
 
 /** Sub-window cap for huge SAB shards so WASM linear memory stays <= ~32 MiB. */
 const SAB_SUB_WINDOW_BYTES = 16 << 20;
-const SAB_SUB_WINDOW_THRESHOLD_BYTES = 32 << 20;
 
 function scanSingleWindow(
   bytes: Uint8Array,
@@ -97,8 +106,9 @@ function scanSingleWindow(
     const to = Math.min(bytes.length, rangeEnd + margin);
     const window = bytes.subarray(from, to);
     const shard = scan(window, rangeStart - from, rangeEnd - from);
-    if (to === bytes.length || isWindowScanComplete(window, shard, rangeStart - from)) return rebaseShardColumns(shard, from);
-    if (margin === maxMarginBytes) return null;
+    const verdict = windowScanVerdict(window, shard, rangeStart - from, to === bytes.length);
+    if (verdict === 'accept') return rebaseShardColumns(shard, from);
+    if (verdict === 'refuse' || margin === maxMarginBytes) return null;
   }
 }
 
@@ -233,10 +243,10 @@ export function scanShardWindowedOn(
 ): ShardScanColumns | null {
   return scanShardWindowed(bytes, rangeStart, rangeEnd, (window, start, end) => {
     try {
-      return api.scanEntityIndexShard(window, start, end);
+      return api.scanEntityIndexShard(window, start, end, true);
     } catch (error) {
       onViewRefused(error);
-      return api.scanEntityIndexShard(window.slice(), start, end);
+      return api.scanEntityIndexShard(window.slice(), start, end, true);
     }
   });
 }

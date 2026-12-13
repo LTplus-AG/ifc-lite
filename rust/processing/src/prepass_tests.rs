@@ -325,3 +325,30 @@ fn browser_and_native_collect_the_same_full_indexed_colour_maps() {
         assert_eq!(native.indexed_colour_index[id], full.dominant().to_array());
     }
 }
+
+#[test] // #12436
+fn optics_follow_the_winning_styled_item_even_without_authored_optics() {
+    use crate::style::ColourOrFactor;
+
+    let content = b"ISO-10303-21;\nDATA;\n\
+        #1=IFCCOLOURRGB($,0.5,0.5,0.5);\n\
+        #2=IFCSURFACESTYLERENDERING(#1,0.5,$,$,$,$,$,$,.GLASS.);\n\
+        #3=IFCSURFACESTYLE('First',.BOTH.,(#2));\n\
+        #4=IFCSTYLEDITEM(#10,(#3),$);\n\
+        #5=IFCSURFACESTYLERENDERING(#1,0.5,$,IFCNORMALISEDRATIOMEASURE(0.),$,#1,$,$,.GLASS.);\n\
+        #6=IFCSURFACESTYLE('Second',.BOTH.,(#5));\n\
+        #7=IFCSTYLEDITEM(#10,(#6),$);\n\
+        #8=IFCSTYLEDITEM(#11,(#6),$);\n\
+        ENDSEC;\nEND-ISO-10303-21;";
+    let mut decoder = EntityDecoder::new(content);
+    let mut spans = PrepassSpans::default();
+    let mut scanner = EntityScanner::new(content);
+    while let Some((id, name, start, end)) = scanner.next_entity() {
+        spans.stash(name, id, start, end);
+    }
+    let optics = resolve_geometry_optics(&spans.styled_items, &mut decoder);
+    assert!(!optics.contains_key(&10));
+    assert_eq!(optics[&11].0, [0.5; 3]);
+    assert_eq!(optics[&11].1.transmission_colour, Some(ColourOrFactor::Factor(0.0)));
+    assert_eq!(optics[&11].1.reflection_colour, Some(ColourOrFactor::Colour([0.5; 3])));
+}

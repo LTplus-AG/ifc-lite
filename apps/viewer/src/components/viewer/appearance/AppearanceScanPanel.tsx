@@ -51,10 +51,10 @@ export function AppearanceScanPanel() {
     <label className="block text-xs">{t('appearance.scan.targetModelLabel')}<select className="mt-1 w-full rounded border bg-background p-2" value={work.targetId} disabled={work.busy} onChange={event => work.setTargetId(event.target.value)}><option value="">{t('appearance.scan.chooseTargetModel')}</option>{work.targets.map(target => <option key={target.id} value={target.id}>{target.name}</option>)}</select></label>
     {mesh && meshSource && <AppearanceMeshPreview mesh={mesh} assetId={meshSource.assetId} triangles={triangles} disabled={previewDisabled} regionControls={false} onRegion={ignoreRegion} onReady={work.setPreviewReady} onError={work.previewError} onLandmark={hit => work.pickSource(sourceLandmark(meshSource.mesh, hit, meshSource.meshOrdinal))} markers={markers} canvasLabel={t('appearance.scan.canvasLabel')} instruction={previewInstruction ?? t('appearance.scan.defaultInstruction')} />}
     {points && pointSource && <AppearancePointPreview source={pointSource} positions={points} disabled={previewDisabled} onReady={work.setPreviewReady} onError={work.previewError} onLandmark={index => work.pickSource(pointLandmark(pointSource, index))} markers={markers} canvasLabel={t('appearance.scan.canvasLabel')} instruction={previewInstruction} />}
-    <div role="group" aria-label={t('appearance.scan.purposeAriaLabel')} className="grid grid-cols-2 gap-2">
+    <fieldset aria-label={t('appearance.scan.purposeAriaLabel')} className="grid grid-cols-2 gap-2 border-0 p-0 m-0">
       <Button size="sm" variant={work.partition === 'fit' ? 'secondary' : 'outline'} aria-pressed={work.partition === 'fit'} disabled={work.busy || work.aligned} onClick={() => work.setPartition('fit')}>{t('appearance.scan.fitCount', localeCount(locale, fit))}</Button>
       <Button size="sm" variant={work.partition === 'check' ? 'secondary' : 'outline'} aria-pressed={work.partition === 'check'} disabled={work.busy || work.aligned} onClick={() => work.setPartition('check')}>{t('appearance.scan.checkCount', localeCount(locale, checks))}</Button>
-    </div>
+    </fieldset>
     <p className="text-xs text-muted-foreground">{t('appearance.scan.fitCheckNote')}</p>
     {work.pairs.length > 0 && <ol className="max-h-48 space-y-1 overflow-y-auto" aria-label={t('appearance.scan.pairsAriaLabel')}>{work.pairs.map((pair, index) => {
       const residual = (pair.partition === 'fit' ? report?.fit : report?.heldOut)?.points.find(point => point.id === pair.correspondence.id);

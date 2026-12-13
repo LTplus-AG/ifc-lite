@@ -23,7 +23,7 @@ import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-lay
 import { toast } from '@/components/ui/toast';
 import { Search, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { readCopyClipboard, subscribeCopyClipboard } from '@/lib/commands/modeling/copy-clipboard';
+import { readCopyClipboard, subscribeCopyClipboard } from '@/lib/commands/modeling/copy-clipboard-store';
 import { canRunPaletteCommand, palettePrerequisites } from './palette-availability';
 import { useMountedFileHost, getMountedFileHost } from './toolbar/mounted-file-host';
 import { useTransientMutationDenialReason } from '@/hooks/useMutationDenialReason';
@@ -142,7 +142,12 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     if (!open) return;
     let live = true;
     void getCachedFileNames().then((names) => { if (live) cachedNamesRef.current = new Set(names); });
-    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    // A late frame must not pull focus back from a control the user already moved to in
+    // the palette or its notice shelf (#13220); focus anywhere else still moves to the search.
+    const frame = requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (input && !onPaletteControl(input, document.activeElement)) input.focus();
+    });
     return () => { live = false; cancelAnimationFrame(frame); };
   }, [open, initialQuery]);
 
@@ -381,4 +386,12 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
       {dockDestinations.dialog}
     </>
   );
+}
+
+/** A button or field inside the palette's panel or its own notice shelf; not the panel, the listbox or an option. */
+function onPaletteControl(input: HTMLElement, active: Element | null): boolean {
+  const panel = input.closest('[data-dialog-panel]');
+  if (!panel || !active?.matches('button, input, a[href], select, textarea') || active.closest('[role="listbox"]')) return false;
+  const shelf = active.closest('[data-notice-shelf]');
+  return panel.contains(active) || shelf?.getAttribute('data-notice-panel') === panel.getAttribute('data-dialog-panel');
 }

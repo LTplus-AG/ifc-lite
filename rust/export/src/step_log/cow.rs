@@ -13,11 +13,48 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::step_text::quoted;
+
 use super::collect::is_type_class;
+use super::enumerated::AMBIGUOUS_ENUM_MEMBER;
 use super::jsval::JsVal;
+use super::live_members::LiveMember;
 use super::pass::Pass;
 use super::readers;
 use super::refilter::detach_related_objects;
+
+/// `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot
+/// changes what the enumeration allows.
+const ENUMERATION_VALUES_SLOT: usize = 1;
+/// `IfcPropertyEnumeration.Unit`: a positional edit of this slot changes the enumeration's unit.
+const ENUMERATION_UNIT_SLOT: usize = 2;
+/// `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema.
+const ENUMERATION_REFERENCE_SLOT: usize = 3;
+
+/// `attributeEdit`: the session's edit of attribute `name` (slot `slot`) of `id`, positional before named as the
+/// writer applies them, as its string value (`Some(None)` for any other value); `None` when none.
+pub(crate) fn attribute_edit<'p>(pass: &'p Pass<'_, '_>, id: u32, slot: usize, name: &str) -> Option<Option<&'p str>> {
+    match pass.overlay.positionals(id).iter().find(|(s, _)| *s == slot) {
+        Some((_, v)) => Some(v.as_str()),
+        None => pass.overlay.attributes.get(&id)?.iter().find(|(n, _)| n == name).map(|(_, v)| Some(v.as_str())),
+    }
+}
+
+/// The session edited attribute `name` (slot `slot`) of `id`, positionally or by name.
+fn attribute_edited(pass: &Pass<'_, '_>, id: u32, slot: usize, name: &str) -> bool {
+    attribute_edit(pass, id, slot, name).is_some()
+}
+
+/// An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference, member
+/// tokens, optional unedited `Unit` reference (slot 2), and any edit-declared
+/// `IfcValue` wrapper (`Some(Some(dt))` explicit, `Some(None)` none declared,
+/// `None` direct caller falling back to `prop.data_type`).
+pub(crate) struct SourceEnumeration {
+    pub(crate) reference: u32,
+    pub(crate) tokens: HashMap<String, String>,
+    pub(crate) unit_ref: Option<u32>,
+    pub(crate) declared_data_type: Option<Option<String>>,
+}
 
 /// Source set and relationship candidates by regenerated name.
 #[derive(Default)]
@@ -169,51 +206,150 @@ fn withhold(pass: &mut Pass<'_, '_>, set: u32) {
     }
 }
 
-/// Keep an unedited property's source atom, or an edited property's own Unit
-/// when the edit leaves it unspecified. The first member with a given name wins.
-fn read_source_members(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32, members: &mut PropertyMembers) {
-    let Some(line) = pass.src.line(set) else { return };
-    let mut seen = HashSet::new();
-    for member in readers::property_ids_in_set(&line) {
-        let Some((ty, attrs)) = pass.src.entity(member) else { continue };
-        let Some(name) = attrs.first().and_then(JsVal::as_str) else { continue };
-        if !seen.insert(name.to_string()) {
+/// `unmodifiedSourceMembers`: property name -> source member atoms, for every
+/// live member whose property the session left unedited on `entity`, in set
+/// order, so a repeated name keeps every occurrence.
+pub(crate) fn unmodified_source_members(pass: &Pass<'_, '_>, entity: u32, set_name: &str, members: &[LiveMember]) -> HashMap<String, Vec<u32>> {
+    let mut found: HashMap<String, Vec<u32>> = HashMap::new();
+    for m in members {
+        if !pass.overlay.props.contains_key(&(entity, set_name.to_string(), m.name.clone())) {
+            found.entry(m.name.clone()).or_default().push(m.id);
+        }
+    }
+    found
+}
+
+/// What `name`'s next occurrence in one regenerated set reuses from `lists`, the n-th live member of that name.
+pub(crate) fn next_occurrence<'n, T: Copy>(lists: Option<&HashMap<String, Vec<T>>>, seen: &mut HashMap<&'n str, usize>, name: &'n str) -> Option<T> {
+    let items = lists?.get(name)?;
+    let occurrence = seen.entry(name).or_insert(0);
+    *occurrence += 1;
+    items.get(*occurrence - 1).copied()
+}
+
+/// `editedSourceEnumerations`: property name -> the enumeration of each live
+/// member that is an `IfcPropertyEnumeratedValue` the session edited. Only
+/// enumerations of string members are carried; anything else, or a name
+/// several live members share (one name-based edit reaches all of them), is
+/// left to the single-value path.
+pub(crate) fn edited_source_enumerations(pass: &Pass<'_, '_>, entity: u32, set_name: &str, members: &[LiveMember]) -> HashMap<String, SourceEnumeration> {
+    let mut found = HashMap::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for m in members {
+        let (member, name) = (m.id, m.name.as_str());
+        // One name-based edit reaches every member of that name, so no one of them can say whose enumeration it keeps.
+        if !seen.insert(name) {
+            found.remove(name);
             continue;
         }
         let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else {
-            members.atoms.insert(name.to_string(), member);
             continue;
         };
+        if m.ty != "IFCPROPERTYENUMERATEDVALUE" {
+            continue;
+        }
+        let declared_data_type = Some(
+            edit.data_type
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_ascii_uppercase),
+        );
+        let Some(reference) = m.attrs.get(ENUMERATION_REFERENCE_SLOT).and_then(JsVal::as_num).map(|n| n as u32) else { continue };
+        // A member whose own EnumerationReference the session edited is not reused against an enumeration it was pointed at.
+        if attribute_edited(pass, member, ENUMERATION_REFERENCE_SLOT, "EnumerationReference") {
+            continue;
+        }
+        // A member the session retyped stays a single value, even one retyped into an enumerated value.
+        if pass.overlay.retypes.contains_key(&member) {
+            continue;
+        }
+        // An enumeration whose values the same session edited, retyped or deleted is not the one in the source.
+        if pass.overlay.tombstones.contains(&reference)
+            || pass.overlay.retypes.contains_key(&reference)
+            || attribute_edited(pass, reference, ENUMERATION_VALUES_SLOT, "EnumerationValues")
+        {
+            continue;
+        }
+        let Some((_, enum_attrs)) = pass.src.entity(reference) else { continue };
+        let Some(members) = enum_attrs.get(ENUMERATION_VALUES_SLOT).and_then(JsVal::as_arr) else { continue };
+        let unit_ref = (!attribute_edited(pass, reference, ENUMERATION_UNIT_SLOT, "Unit")).then(|| enum_attrs.get(ENUMERATION_UNIT_SLOT).and_then(JsVal::as_num).map(|n| n as u32)).flatten();
+        let mut tokens = HashMap::new();
+        let mut writable = true;
+        for m in members {
+            let typed = m.as_arr().and_then(|p| match p {
+                [t, v] => Some((t.as_str()?, v.as_str()?)),
+                _ => None,
+            });
+            match typed {
+                Some((t, v)) if matches!(t.to_ascii_uppercase().as_str(), "IFCLABEL" | "IFCTEXT" | "IFCIDENTIFIER" | "IFCDESCRIPTIVEMEASURE" | "IFCDATE" | "IFCDATETIME" | "IFCTIME" | "IFCDURATION") => {
+                    let token = format!("{}({})", t.to_ascii_uppercase(), quoted(v));
+                    // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is:
+                    // only that string is marked, so a value naming another member still keeps the enumeration.
+                    let token = match tokens.get(v) {
+                        Some(seen) if *seen != token => AMBIGUOUS_ENUM_MEMBER.to_string(),
+                        _ => token,
+                    };
+                    tokens.insert(v.to_string(), token);
+                }
+                _ => {
+                    writable = false;
+                    break;
+                }
+            }
+        }
+        if writable && !tokens.is_empty() {
+            found.insert(name.to_string(), SourceEnumeration { reference, tokens, unit_ref, declared_data_type });
+        }
+    }
+    found
+}
+
+/// `editedSourceMemberUnits`: property name -> the live member's `Unit`
+/// reference as its record carries it, for every member the session EDITED without naming a unit of its
+/// own. An edit changes the value, not the unit it is measured in, and a
+/// regenerated member can only name a length unit from the symbol it carries.
+/// A repeated name lists every live occurrence in set order, `None` where that
+/// occurrence carries no unit to keep, as the rows list them.
+pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_name: &str, members: &[LiveMember]) -> HashMap<String, Vec<Option<u32>>> {
+    let mut units: HashMap<String, Vec<Option<u32>>> = HashMap::new();
+    for m in members {
+        let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), m.name.clone())) else { continue };
         if edit.unit.is_some() {
             continue;
         }
-        let slot = match ty.as_str() {
-            "IFCPROPERTYBOUNDEDVALUE" => 4,
-            "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => 3,
-            _ => continue,
+        let slot = match m.ty.to_uppercase().as_str() {
+            "IFCPROPERTYBOUNDEDVALUE" => Some(4),
+            "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => Some(3),
+            _ => None,
         };
-        if let Some(JsVal::Num(n)) = attrs.get(slot) {
-            members.units.insert(name.to_string(), *n as u32);
-        }
+        let unit = slot.and_then(|s| m.attrs.get(s)?.as_num()).map(|n| n as u32);
+        units.entry(m.name.clone()).or_default().push(unit);
     }
+    units.retain(|_, list| list.iter().any(Option::is_some));
+    units
 }
 
 #[derive(Default)]
 pub(crate) struct PropertyMembers {
-    pub(crate) atoms: HashMap<String, u32>,
-    pub(crate) units: HashMap<String, u32>,
+    /// Property name -> the source atom of each unedited live occurrence, in set order.
+    pub(crate) atoms: HashMap<String, Vec<u32>>,
+    /// Edited property name -> its enumeration.
+    pub(crate) enums: HashMap<String, SourceEnumeration>,
+    /// Edited property name -> each live occurrence's source `Unit` reference, in set order.
+    pub(crate) units: HashMap<String, Vec<Option<u32>>>,
 }
 
 pub(crate) type ReuseByName = SourceSets<PropertyMembers>;
 
 impl ReuseByName {
-    #[inline(never)] // Both relationship and type-owned sets use this collection path.
-    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, regenerated: &HashSet<String>, entity: u32, name: &str, set: u32, rel: Option<u32>) {
-        if !regenerated.contains(name) {
-            return;
-        }
+    /// Note source set `set` (reached through `rel`) for regenerated set `name`, reading what it reuses from `live`.
+    #[inline(never)] // Kept out of line for the engine WASM size (#12655).
+    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, entity: u32, name: &str, set: u32, rel: Option<u32>, live: &[LiveMember]) {
         if let Some(members) = self.note(name, set, rel) {
-            read_source_members(pass, entity, name, set, members);
+            members.atoms = unmodified_source_members(pass, entity, name, live);
+            members.enums = edited_source_enumerations(pass, entity, name, live);
+            members.units = edited_source_member_units(pass, entity, name, live);
         }
     }
 }
@@ -222,7 +358,7 @@ impl ReuseByName {
 pub(crate) fn retain_reused_source_members<'m>(pass: &mut Pass<'_, '_>, all: impl Iterator<Item = &'m ReuseByName>) {
     for sets in all {
         for source in sets.records.iter().flatten() {
-            for id in source.members.atoms.values() {
+            for id in source.members.atoms.values().flatten() {
                 pass.skip.remove(id);
             }
         }

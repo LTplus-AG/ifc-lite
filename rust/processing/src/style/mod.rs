@@ -37,6 +37,7 @@ mod finish_join;
 mod indexed_colour;
 mod material;
 mod surface;
+mod surface_optics;
 // Public styling resolvers — the single shared implementation that both the
 // native pipeline and the browser `wasm-bindings` call (issue #913, Phase 2e).
 // `split_mesh_by_indexed_colour` is also public so the browser `processGeometryBatch`
@@ -53,7 +54,12 @@ pub use material::{
     resolve_material_ids,
     resolve_submesh_color,
 };
-pub use surface::{extract_surface_style_colors, extract_surface_style_specular, SpecularMaterial};
+pub use surface::{
+    extract_surface_style_colors, extract_surface_style_specular,
+    ColourOrFactor, SpecularMaterial,
+};
+pub(crate) use surface_optics::read_surface_style_optics;
+pub use surface_optics::{extract_surface_style_optics, SurfaceOptics};
 // #5984: the finish of an already produced mesh, from the style its colour came from.
 pub use finish_join::{MeshFinishJoin, ModelFinishes};
 

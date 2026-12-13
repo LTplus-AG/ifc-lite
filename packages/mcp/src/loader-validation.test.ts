@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadIfcModel, loadIfcModelFromBytes } from './loader.js';
 
 const MINIMAL = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCWALL('0000000000000000000001',$,'w',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n";
@@ -79,4 +79,35 @@ describe('MCP shared loading validation', () => {
       await rm(base, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'warns and skips an inaccessible allowed root while allowing a readable root',
+    async () => {
+      const base = await mkdtemp(join(tmpdir(), 'ifc-lite-eacces-roots-'));
+      const readable = join(base, 'readable');
+      const deniedParent = join(base, 'denied');
+      const deniedRoot = join(deniedParent, 'private');
+      await mkdir(readable);
+      await mkdir(deniedRoot, { recursive: true });
+      await writeFile(join(readable, 'in.ifc'), MINIMAL);
+      await chmod(deniedParent, 0o000);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        await expect(
+          loadIfcModel(join(readable, 'in.ifc'), { allowedPaths: [readable, deniedRoot] }),
+        ).resolves.toBeDefined();
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining(deniedRoot),
+          expect.objectContaining({ code: 'EACCES' }),
+        );
+        await expect(
+          loadIfcModel(join(deniedRoot, 'secret.ifc'), { allowedPaths: [readable, deniedRoot] }),
+        ).rejects.toThrow(/outside the allowed roots/);
+      } finally {
+        warn.mockRestore();
+        await chmod(deniedParent, 0o700);
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
 });

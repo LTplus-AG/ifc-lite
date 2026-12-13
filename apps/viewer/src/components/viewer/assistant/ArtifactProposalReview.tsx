@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { useAssistant } from '@/lib/assistant/conversation';
+import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { declaredArtifactKind, parseArtifactProposal, type ArtifactProposal } from '@/lib/assistant/artifacts/proposal-kinds';
 import { fieldSites } from '@/lib/assistant/artifacts/field-refs';
 import { resolveFields, type FieldResolution } from '@/lib/assistant/artifacts/field-candidates';
@@ -64,7 +65,8 @@ export function ArtifactProposalReview({ onAsk }: { onAsk: ((prompt: string) => 
 
 function ArtifactReview({ initial, onAsk }: { initial: ArtifactProposal; onAsk: ((prompt: string) => void) | null }) {
   const { t } = useTranslation();
-  const models = useViewerStore((s) => s.models);
+  const modelInputs = useViewerStore(useShallow(selectModelEvidenceInputs));
+  const modelCount = useViewerStore((s) => s.models.size);
   const mutationViews = useViewerStore((s) => s.mutationViews);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const [proposal, setProposal] = useState(initial);
@@ -86,15 +88,15 @@ function ArtifactReview({ initial, onAsk }: { initial: ArtifactProposal; onAsk: 
   const [error, setError] = useState<string | null>(scopeCapture.error);
   const [saved, setSaved] = useState<SavedArtifact | null>(null);
   // The schema index is scanned in chunks; a newer federation or revision abandons the stale scan.
-  const checkingSchema = !analysis && models.size > 0;
+  const checkingSchema = !analysis && modelCount > 0;
   const [schema, setSchema] = useState<{ index: ModelSchemaIndex | null; error: string | null; checking: boolean }>({ index: null, error: null, checking: checkingSchema });
-  if (useChanged([models, mutationViews, mutationVersion, checkingSchema])) {
+  if (useChanged([modelInputs, mutationViews, mutationVersion, checkingSchema])) {
     setSchema({ index: null, error: null, checking: checkingSchema });
   }
   useEffect(() => {
     if (!checkingSchema) return;
     const controller = new AbortController();
-    modelSchemaIndex({ models, mutationViews, mutationVersion }, controller.signal)
+    modelSchemaIndex(useViewerStore.getState(), controller.signal)
       .then((next) => { if (!controller.signal.aborted) setSchema({ index: next, error: null, checking: false }); })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return;
@@ -102,14 +104,14 @@ function ArtifactReview({ initial, onAsk }: { initial: ArtifactProposal; onAsk: 
         setSchema({ index: null, error: reason instanceof Error ? reason.message : String(reason), checking: false });
       });
     return () => controller.abort();
-  }, [models, mutationViews, mutationVersion, checkingSchema]);
+  }, [modelInputs, mutationViews, mutationVersion, checkingSchema]);
   const { index, error: indexError, checking } = schema;
   const resolutions = useMemo<FieldResolution[]>(() => (index ? resolveFields(fieldSites(proposal), index) : []), [proposal, index]);
   const unresolved = resolutions.filter((resolution): resolution is Extract<FieldResolution, { status: 'unresolved' }> => resolution.status === 'unresolved');
   const blocked = scopeCapture.error !== null || (!analysis && !index) || unresolved.length > 0;
 
   const [running, setRunning] = useState(!blocked);
-  const previewInputs = [proposal, blocked, index, scopeKey, sourceInputs, models, mutationVersion, scopeCapture] as const;
+  const previewInputs = [proposal, blocked, index, scopeKey, sourceInputs, modelInputs, mutationVersion, scopeCapture] as const;
   if (useChanged(previewInputs)) {
     setRunning(!blocked);
     if (!blocked) setError(null);
@@ -132,7 +134,7 @@ function ArtifactReview({ initial, onAsk }: { initial: ArtifactProposal; onAsk: 
       })
       .finally(() => { if (!controller.signal.aborted) setRunning(false); });
     return () => controller.abort();
-  }, [proposal, blocked, index, scopeKey, sourceInputs, models, mutationVersion, scopeCapture]);
+  }, [proposal, blocked, index, scopeKey, sourceInputs, modelInputs, mutationVersion, scopeCapture]);
 
   const current = !!preview && !running && isPreviewCurrent(preview, useViewerStore.getState());
   const save = () => {
@@ -148,7 +150,7 @@ function ArtifactReview({ initial, onAsk }: { initial: ArtifactProposal; onAsk: 
     <div className="p-2 space-y-2">
       <p className="font-medium break-words">{proposal.title}</p>
       {proposal.rationale && <p className="text-muted-foreground break-words">{proposal.rationale}</p>}
-      {models.size === 0 && <output className="block">{t('assistantArtifacts.noModels')}</output>}
+      {modelCount === 0 && <output className="block">{t('assistantArtifacts.noModels')}</output>}
       {checking && <output className="block text-muted-foreground animate-pulse">{t('assistantArtifacts.checking')}</output>}
       {indexError && <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive break-words">
         {t('assistantArtifacts.indexFailed', { reason: indexError })}</p>}

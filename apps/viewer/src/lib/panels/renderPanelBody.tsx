@@ -50,7 +50,7 @@ const LayersPanel = lazyChunk(() =>
 // Lazy: the Sources panel (cloud-source browser + provider plumbing) is only
 // needed once a user opens it — keep it out of the first-paint bundle.
 const SourcesPanel = lazyChunk(() =>
-  import('@/components/sources/SourcesPanel').then((m) => ({ default: m.SourcesPanel })),
+  import('@/components/sources/SourcesPanelHost').then((m) => ({ default: m.SourcesPanelHost })),
 );
 
 // Lazy: the Point Clouds panel carries scan-to-BIM detection, review and creation (#6894);
@@ -92,8 +92,8 @@ function SemanticPanelBody() {
 }
 
 const ReviewPanel = lazyChunk(() => import('@/components/viewer/review/ReviewPanel').then(m => ({ default: m.ReviewPanel })));
-function ReviewPanelBody() {
-  return <ChunkErrorBoundary label="Review panel"><Suspense fallback={null}><ReviewPanel /></Suspense></ChunkErrorBoundary>;
+function ReviewPanelBody({ onClose }: { onClose: () => void }) {
+  return <ChunkErrorBoundary label="Review panel"><Suspense fallback={null}><ReviewPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
 }
 
 // Lazy: IDS Studio pulls in the authoring core, lint rules and CodeMirror (IDS-030).
@@ -239,7 +239,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'placement': return <DeferredPanel id="placement" onClose={onClose} load={loadPlacementPanel} />;
     case 'model': return <DeferredPanel id="model" onClose={onClose} load={loadModelInspectorPanel} />;
     case 'semantic': return <SemanticPanelBody />;
-    case 'review': return <ReviewPanelBody />;
+    case 'review': return <ReviewPanelBody onClose={onClose} />;
     case 'idsStudio': return <IdsStudioPanelBody />;
     case 'changeSets': return <DeferredPanel id="changeSets" onClose={onClose} load={loadChangeSetPanel} />;
   }

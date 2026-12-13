@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Ignore ?perf.opfsCache=0 in isOpfsCacheEnabled so the OPFS cache kill switch cannot disable fast reopen.",
+  "key": "apps/viewer/src/hooks/opfsReopenBridge.ts",
+  "mutation": "tests/evidence/opfs-reopen-bridge/behaviour.oracle.patch",
+  "test": "apps/viewer/src/hooks/opfsReopenBridge.test.ts"
+}

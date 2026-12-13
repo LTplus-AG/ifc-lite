@@ -68,6 +68,24 @@ async function failureEvent(): Promise<Record<string, unknown>> {
 }
 
 describe('device_loss_recovery_failed carries what failed', () => {
+  it('#12980 retains the failure handler only for the recovery that captured it', async () => {
+    const h = source([{ ok: false, reason: 'cold-restore-failed' }]);
+    let retired = 0;
+    let handler: (() => void) | undefined = () => { retired++; };
+    const unsubscribe = subscribeViewportHealth(h.renderer, undefined, undefined, () => handler);
+    try {
+      h.lose();
+      handler = undefined; // a model opened before the pending recovery finished
+      await failureEvent();
+      assert.equal(retired, 1);
+      h.lose(); // a later device loss on an active viewport has no prewarm handler
+      await failureEvent();
+      assert.equal(retired, 1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('keeps both attempts\' error text and the GPU context through the real scrubber', async () => {
     // The shape a forced second GPU-process crash produced in Chrome: no adapter, twice.
     const h = source([

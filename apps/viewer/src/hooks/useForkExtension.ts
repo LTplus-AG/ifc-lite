@@ -41,6 +41,7 @@ export function useForkExtension(): (id: string) => void {
         ].join('\n');
         queueChatPrompt(prompt);
         setChatPanelVisible(true);
+        useViewerStore.getState().openPanelInHome('script', 'programmatic');
         toast.success(`Routed ${bundle.manifest.id} to chat for editing`);
       } catch (err) {
         toast.error(toastText.failed('Fork', err));

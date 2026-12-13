@@ -15,7 +15,7 @@ export function LayerGroupingControl({ value, onChange }: {
       if (next === 'none' || next === 'class' || next === 'classification') onChange(next);
     }}>
     <SelectTrigger aria-label={t('hierarchy.layerGrouping.label')}
-      className="h-6 w-auto max-w-36 gap-1 bg-background px-1.5 py-0 text-xs">
+      className="h-6 w-auto max-w-24 gap-1 bg-background px-1.5 py-0 text-xs">
       <SelectValue />
     </SelectTrigger>
     <SelectContent>

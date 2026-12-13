@@ -1,0 +1,12 @@
+diff --git a/packages/viewer/src/viewer-html-shaders.ts b/packages/viewer/src/viewer-html-shaders.ts
+--- a/packages/viewer/src/viewer-html-shaders.ts
++++ b/packages/viewer/src/viewer-html-shaders.ts
+@@ -12,7 +12,7 @@ export const VIEWER_HTML_SHADERS_SCRIPT = `// ═════════════════════════════
+ // 1. MATH UTILITIES
+ // ═══════════════════════════════════════════════════════════════════
+ const mat4 = {
+-  create() { const m = new Float32Array(16); m[0]=m[5]=m[10]=m[15]=0; return m; },
++  create() { const m = new Float32Array(16); m[0]=m[5]=m[10]=m[15]=1; return m; },
+   perspective(fov, aspect, near, far) {
+     const f = 1/Math.tan(fov/2), nf = 1/(near-far), m = new Float32Array(16);
+     m[0]=f/aspect; m[5]=f; m[10]=(far+near)*nf; m[11]=-1; m[14]=2*far*near*nf;

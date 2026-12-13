@@ -68,7 +68,7 @@ export const pack36It = {
   "retainedGeometry.panel.manifestDigest": "sha256 del manifesto {digest}",
   "retainedGeometry.panel.licence.smlib": "Licenza SMLib",
   "retainedGeometry.panel.licence.smlibNotices": "Avvisi di terze parti SMLib",
-  "retainedGeometry.panel.licence.ifcLite": "Licenza ifc-lite",
+  "retainedGeometry.panel.licence.ifcLite": "Licenza IFClite",
   "retainedGeometry.panel.close": "Chiudi",
   "retainedGeometry.code.opening_strategy": "Le aperture non sono ancora supportate dal kernel di conservazione.",
   "retainedGeometry.code.material_layer_strategy": "Usa una famiglia di strati di materiale non ancora supportata dal kernel di conservazione.",

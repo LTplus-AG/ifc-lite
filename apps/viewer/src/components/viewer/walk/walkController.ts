@@ -85,6 +85,8 @@ export function createWalkController(
   const keys = new Set<string>();
   let world: WalkCollisionWorld | null = null;
   let session: WalkSession | null = null;
+  let pendingJump = false;
+  let pendingPhysicsToggle = false;
   let signature = '';
   let builtAt = -Infinity;
   let lastEye: Vec3 | null = null;
@@ -187,6 +189,15 @@ export function createWalkController(
       // `world` stays set until dispose, so this branch runs once.
       if (start) spawnPlaced(start);
       else spawn();
+      if (session && pendingPhysicsToggle) {
+        pendingPhysicsToggle = false;
+        session.physics = false;
+        walkStatusStore.set({ physics: false });
+      }
+      if (session && pendingJump) {
+        pendingJump = false;
+        session.queueJump();
+      }
     } else if (frame % SCENE_CHECK_FRAMES === 0 && now - builtAt > MIN_REBUILD_MS && sceneSignature(scene, editVersion()) !== signature) {
       // Geometry was added, removed or edited: re-index in place.
       build();
@@ -238,10 +249,15 @@ export function createWalkController(
       if (down) keys.add(key); else keys.delete(key);
     },
     queueJump() {
-      session?.queueJump();
+      if (session) session.queueJump();
+      else pendingJump = true;
     },
     togglePhysics() {
-      if (!session) return;
+      if (!session) {
+        pendingPhysicsToggle = !pendingPhysicsToggle;
+        walkStatusStore.set({ physics: !pendingPhysicsToggle });
+        return;
+      }
       session.physics = !session.physics;
       // Re-landing from a float puts the walker on whatever is below.
       if (session.physics) spawn();

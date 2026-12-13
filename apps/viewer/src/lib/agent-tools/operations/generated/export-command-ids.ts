@@ -19,5 +19,6 @@ export const toolbarExportIds: readonly string[] = [
   "json",
   "screenshot",
   "pdf",
-  "render-still"
+  "render-still",
+  "render-video"
 ];

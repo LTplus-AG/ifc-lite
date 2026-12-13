@@ -86,7 +86,7 @@ export const pack47It = {
   "webgpuTroubleshooting.fullGuideLink": "Guida completa alla risoluzione dei problemi",
   "webgpuTroubleshooting.restOfToolkit.heading": "Il resto del toolkit",
   "webgpuTroubleshooting.restOfToolkit.introNoGpu": "Se nessuno dei suggerimenti ha aiutato, probabilmente c'è un limite hardware o del driver (GPU bloccata, macchina virtuale/sessione remota senza accesso diretto alla GPU, o driver Vulkan/Metal/D3D12 mancanti): nessun flag del browser lo risolve.",
-  "webgpuTroubleshooting.restOfToolkit.introOther": "Anche una volta risolto, la vista 3D è l'unica parte di ifc-lite che richiede WebGPU.",
+  "webgpuTroubleshooting.restOfToolkit.introOther": "Anche una volta risolto, la vista 3D è l'unica parte di IFClite che richiede WebGPU.",
   "webgpuTroubleshooting.restOfToolkit.cpuLine": "Il resto del toolkit funziona sulla CPU senza alcun browser:",
   "webgpuTroubleshooting.restOfToolkit.cliCommand": "npx @ifc-lite/cli query model.ifc --type IfcWall",
   "webgpuTroubleshooting.restOfToolkit.cliDocsLink": "Documentazione del toolkit CLI",

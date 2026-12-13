@@ -1,0 +1,234 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Single-entity STEP rendering stage for `MergedExporter`:
+ * applies style flattening, visibility/container/inverse narrowing, ID remapping,
+ * unit/georef rescaling, schema conversion, and GlobalId collision re-stamping.
+ */
+
+import type { IfcSourceBytes } from '@ifc-lite/parser';
+import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { STYLE_RESCUE_TYPES } from './style-closure.js';
+import { finishMergedConversion } from './merged-header.js';
+import type { MergedUpgradePruning } from './schema-converter-unrooted-upgrade.js';
+import { convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
+import type { StyleFlatten } from './schema-style-flatten.js';
+import type { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
+import type { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
+import type { EnumReconciliation } from './schema-converter-enums.js';
+import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
+import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
+import { mergeWarningLabel } from './merged-bake.js';
+import { rescaleEntityLengths, toStepRealScaled } from './unit-normalize.js';
+import { georefNormalizeCaveat, normalizeGeorefRecord, type GeorefNormalizePlan } from './merged-georef-normalize.js';
+import { listKeptContexts } from './merged-project-contexts.js';
+import { remapEntityText } from './merged-remap.js';
+import type { SharedProductShapes } from './merged-shared-shape.js';
+import type { MergedGuids } from './merged-content-guids.js';
+import {
+  canUnifyEmittedRecord, isRootedType, isRelationshipType,
+  mintUniqueGuid, readLeadingGuid, replaceGlobalId, reservedGuids,
+} from './merged-guid.js';
+import { applyRelMemberStrip, applyRetypes } from './merged-inverse-claims.js';
+import type { MergeExportResult, MergeModelInput, MergeSetup, ModelMergePlan, ModelMode } from './merged-exporter-types.js';
+
+/** Source schemas the IFC4 length registry does not fully cover (see #1475 review). */
+const NORMALIZE_UNCOVERED_SCHEMAS = new Set(['IFC4X3', 'IFC5']);
+
+/**
+ * Render one source entity into its final STEP line.
+ * Returns `null` when visibility/container/inverse narrowing or schema rules omit the line.
+ */
+export function renderMergedEntity(
+  localId: number,
+  entityRef: ExportEntityRef,
+  source: IfcSourceBytes,
+  offset: number,
+  plan: ModelMergePlan,
+  sourceSchema: IfcSchemaVersion,
+  targetSchema: IfcSchemaVersion,
+  guidToFinalId: MergedGuids,
+  mode: ModelMode,
+  hiddenProductIds: ReadonlySet<number> | null,
+  completeIndex: CompleteEntityIndex,
+  includedIds: ReadonlySet<number> | null,
+  slotFill: Ifc2x3SlotFill,
+  ifc4Slots: Ifc4SlotCheck,
+  enums: EnumReconciliation,
+  styles?: StyleFlatten,
+): string | null {
+  let entityText = decodeTypedPropertyRecord(source, entityRef, sourceSchema, targetSchema);
+  // D57 style-assignment flatten, in LOCAL id space (before the remap).
+  if (styles && (entityText = styles.apply(entityText) ?? '') === '') return null;
+
+  // Narrow or withhold relationship / rescued style lines in LOCAL id space before remapping (#2398, #5262).
+  if (hiddenProductIds !== null) {
+    const entityTypeUpper = entityRef.type.toUpperCase();
+    const isExcluded: ((id: number) => boolean) | null = isRelationshipType(entityTypeUpper)
+      ? (id) => hiddenProductIds.has(id) || !completeIndex.has(id)
+      : STYLE_RESCUE_TYPES.has(entityTypeUpper) && includedIds !== null
+        ? (id) => !includedIds.has(id) || !completeIndex.has(id)
+        : null;
+    if (isExcluded) {
+      const filtered = filterHiddenRefsFromRelationshipLine(entityText, isExcluded, sourceSchema);
+      if (filtered === null) return null;
+      entityText = filtered;
+    }
+  }
+
+  // Narrow or withhold lines naming a dropped empty spatial container (#3643).
+  if (plan.droppedContainerIds !== undefined) {
+    const kept = filterHiddenRefsFromRelationshipLine(entityText, id => plan.droppedContainerIds!.has(id));
+    if (kept === null) return null;
+    entityText = kept;
+  }
+
+  // Strip claimed members of partially redundant relationships (#5471, #5726).
+  const stripped = applyRelMemberStrip(entityText, localId, plan.relMemberStrip);
+  if (stripped === null) return null;
+  entityText = stripped;
+
+  const converting = needsConversion(sourceSchema, targetSchema);
+  const remapIds = offset !== 0 || plan.sharedRemap.size !== 0;
+  let finalText = remapIds ? remapEntityText(entityText, offset, plan.sharedRemap, converting) : entityText;
+
+  // Normalize in the source schema while its attribute indices still match the record (#10886).
+  const georef = normalizeGeorefRecord(finalText, localId, mode.georef);
+  if (georef !== undefined) {
+    finalText = georef;
+  } else if (mode.normalized) {
+    const type = entityRef.type.toUpperCase();
+    const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
+    finalText = mode.inheritedUnits.rescale(type, localId, entityText, finalText, (text, cells) =>
+      rescaleEntityLengths(
+        text, type, mode.lengthFactor, mode.areaFactor, mode.volumeFactor,
+        mode.profileFactors, legacySchema, cells,
+        (value, factor) => toStepRealScaled(value * factor),
+      ));
+  }
+
+  if (converting) {
+    const converted = convertStepLine(
+      finalText, sourceSchema, targetSchema, undefined, slotFill, undefined, ifc4Slots, enums,
+      remapIds ? Number.MAX_SAFE_INTEGER : undefined,
+    );
+    if (converted === null) {
+      if (enums.materials.leftOut(localId + offset) || enums.boundaries.leftOut(localId + offset)) return null;
+      throw new Error(`Internal error: schema conversion of #${localId + offset}=${entityRef.type} returned null with no withheldRefIds supplied.`);
+    }
+    finalText = converted;
+  }
+
+  // Only an actual collision in the final output needs a re-stamp.
+  if (plan.localGuids.has(localId) || (converting && isRootedType(entityRef.type))) {
+    let emittedGuid = readLeadingGuid(finalText);
+    if (emittedGuid !== null) {
+      if (guidToFinalId.has(emittedGuid)) {
+        plan.reserved ??= reservedGuids(
+          plan.localGuids,
+          id => (includedIds?.has(id) ?? true) && !plan.skipEntityIds.has(id),
+          id => completeIndex.get(id)!.type,
+          guidToFinalId,
+        );
+        const minted = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, plan.reserved);
+        if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(emittedGuid, minted, localId + offset);
+        finalText = replaceGlobalId(finalText, emittedGuid = minted);
+      }
+      guidToFinalId.set(emittedGuid, {
+        finalId: localId + offset,
+        scale: mode.effectiveScale,
+        modelId: plan.modelId,
+        localId,
+        metres: mode.lengthFactor * mode.effectiveScale,
+        canUnify: canUnifyEmittedRecord((entityRef.type ?? '').toUpperCase(), converting ? finalText : undefined),
+        origin: plan.origin,
+        span: entityRef,
+      });
+    }
+  }
+
+  return finalText;
+}
+
+/** Record advisories for a model being normalized into the primary unit. */
+export function collectNormalizeCaveats(
+  model: MergeModelInput,
+  allModels: MergeModelInput[],
+  warnings: Set<string>,
+  georef: GeorefNormalizePlan | undefined,
+): void {
+  const schema = (model.dataStore.schemaVersion ?? '').toUpperCase();
+  const label = mergeWarningLabel(model, allModels);
+  if (NORMALIZE_UNCOVERED_SCHEMAS.has(schema)) {
+    warnings.add(
+      `Model "${label}" (${schema}) was normalized using the IFC4 length-attribute schema; ` +
+      `length values on ${schema}-specific entities (e.g. alignment / linear-referencing segment ` +
+      `lengths and radii) may not have been rescaled. Verify infrastructure geometry.`,
+    );
+  }
+  const georefCaveat = georefNormalizeCaveat(label, model.dataStore, georef);
+  if (georefCaveat) warnings.add(georefCaveat);
+}
+
+/** Shared post-loop finalization for both sync `export()` and async `collectMergedDocument()`. */
+export function finishMergedEntityLines(
+  allEntityLines: string[],
+  setup: MergeSetup,
+  slotFill: Ifc2x3SlotFill,
+  ifc4Slots: Ifc4SlotCheck,
+  enums: EnumReconciliation,
+  upgradePruning: MergedUpgradePruning,
+  sharedShapes: SharedProductShapes,
+  guidToFinalId: MergedGuids,
+  normalizeWarnings: Set<string>,
+): void {
+  listKeptContexts(
+    allEntityLines,
+    setup.firstProjectIds.length ? setup.firstProjectIds[0] + setup.firstModelOffset : undefined,
+    setup.keptContexts,
+  );
+  setup.minted.appendTo(allEntityLines);
+  enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
+  for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) {
+    normalizeWarnings.add(warning);
+  }
+  const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId);
+  const retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped);
+  for (const warning of [
+    ...pruned,
+    ...sharedShapes.finish(allEntityLines),
+    ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped),
+  ]) {
+    normalizeWarnings.add(warning);
+  }
+}
+
+/** Assemble the result stats, including any federation conformance warnings. */
+export function buildMergeStats(
+  modelCount: number,
+  totalEntityCount: number,
+  fileSize: number,
+  federatedModelCount: number,
+  normalizedModelCount: number,
+  normalizeWarnings: Set<string>,
+  droppedContainerCount: number,
+): MergeExportResult['stats'] {
+  const warnings: string[] = [];
+  if (federatedModelCount > 0) {
+    warnings.push(
+      `${federatedModelCount} model(s) had a length unit differing from the first model and were ` +
+      `federated as separate IfcProject roots to keep their geometry correctly scaled. The output ` +
+      `therefore contains ${federatedModelCount + 1} IfcProject instances, which intentionally relaxes ` +
+      `the IfcSingleProjectInstance rule (SIZEOF(IfcProject) <= 1). Some single-project viewers may ` +
+      `only show the first project. Pass unitReconciliation:'normalize' to rescale them into one ` +
+      `single-unit project when dimensional unit scales can be resolved, or 'assume-shared' when units are already normalised.`,
+    );
+  }
+  warnings.push(...normalizeWarnings);
+  return {
+    modelCount, totalEntityCount, fileSize,
+    federatedModelCount, normalizedModelCount, droppedContainerCount, warnings,
+  };
+}

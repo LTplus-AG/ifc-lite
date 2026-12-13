@@ -66,16 +66,16 @@ export function ModelTagGroupRow({
         onFocus={onRowFocus}
         className={cn(
           'flex items-center gap-1.5 px-2 py-1.5 border-l-4 border-transparent group',
-          'bg-zinc-50 dark:bg-zinc-950 text-zinc-800 dark:text-zinc-200',
+          'bg-muted text-foreground',
           'focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:-outline-offset-2',
           members.length > 0 && visibleCount === 0 && 'opacity-50',
         )}
         data-model-tag-group={isUntagged ? UNTAGGED_GROUP_ID : tag?.id ?? ''}
       >
-        <Tag className="h-3.5 w-3.5 shrink-0 text-zinc-400" style={tag?.color ? { color: tag.color } : undefined} />
+        <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" style={tag?.color ? { color: tag.color } : undefined} />
         <span className={cn('flex-1 truncate text-xs font-semibold', isUntagged && 'italic')}>{node.name}</span>
         <span
-          className="text-2xs font-mono bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-zinc-500 dark:text-zinc-400"
+          className="text-2xs font-mono bg-background border border-border px-1.5 py-0.5 text-muted-foreground"
           title={t('hierarchy.modelTagGroup.memberCount', { count: members.length, formatted: formatLocaleNumber(locale, members.length) })}
         >
           {formatLocaleNumber(locale, members.length)}
@@ -94,9 +94,9 @@ export function ModelTagGroupRow({
                 className="p-0.5 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
               >
                 {allVisible ? (
-                  <Eye className="h-3.5 w-3.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100" />
+                  <Eye className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
                 ) : (
-                  <EyeOff className="h-3.5 w-3.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100" />
+                  <EyeOff className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
                 )}
               </button>
             </TooltipTrigger>

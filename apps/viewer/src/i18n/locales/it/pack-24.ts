@@ -152,6 +152,8 @@ export const pack24It = {
   "hierarchy.panel.noModelTitle": "Nessun modello",
   "hierarchy.panel.noModelHint": "La struttura apparirà qui dopo il caricamento",
   "hierarchy.panel.searchPlaceholder": "Cerca...",
+  "hierarchy.panel.filterTreePlaceholder": "Filtra albero…",
+  "hierarchy.panel.groupingModeAriaLabel": "Raggruppamento albero: {mode}",
   "hierarchy.panel.searchInputLabel": "Cerca nella gerarchia",
   "hierarchy.panel.noMatches": "Nessuna corrispondenza per “{query}”",
   "hierarchy.panel.clearSearch": "Cancella ricerca",

@@ -131,6 +131,8 @@ async function main() {
   // baseline. Pass `--base HEAD` to retrieve siblings from the current checkout.
   const baseRef = arg('--base', null);
     const reviewer = arg('--reviewer', join(HERE, 'run-reviewer.mjs'));
+    const promptMode = String(process.env.EVAL_PROMPT_MODE ?? '').trim().toLowerCase()
+      || (/(?:openrouter|openai)-eval-reviewer\.mjs$/.test(reviewer) ? 'split' : null);
 
     const files = readdirSync(caseDir).filter((f) => f.endsWith('.json')).sort();
     if (files.length === 0) throw new Error('No eval cases found; the harness would report a vacuous 0/0.');
@@ -139,7 +141,7 @@ async function main() {
     const validatedResults = [];
     for (const f of files) {
       const c = JSON.parse(readFileSync(join(caseDir, f), 'utf8'));
-      const cached = process.argv.includes('--resume') ? readEvalCache(tmp, f, c.input, model, process.env.EVAL_REASONING_PROFILE || 'high') : null;
+      const cached = process.argv.includes('--resume') ? readEvalCache(tmp, f, c.input, model, process.env.EVAL_REASONING_PROFILE || 'high', promptMode) : null;
       if (cached) { c.input = cached.input; console.log(`  ${f}: reusing completed model attempts; revalidating without another paid call.`); }
       // THE CONTEXT PACK, built per case so the eval measures the pipeline the
     // lane actually runs rather than a diff-only ghost of it. `--base` names
@@ -369,7 +371,7 @@ async function main() {
     console.log(`  MISSES whose defect class the review declared NOT-APPLICABLE: ${s.skippedClass} of ${s.total - s.hits}`);
     console.log('\n  Compare against the same command on the other rubric. A change that lowers');
     console.log('  recall is a regression whatever it does to EXTRA.\n');
-    writeFileSync(join(tmp, 'score.json'), JSON.stringify({ rubric, model, reasoningProfile: process.env.EVAL_REASONING_PROFILE || 'high', baseRef, corpusFiles: files, matcher: m.note, judgeRequested: !noJudge, validatedScore, postedScore: s, results }, null, 2));
+    writeFileSync(join(tmp, 'score.json'), JSON.stringify({ rubric, model, reasoningProfile: process.env.EVAL_REASONING_PROFILE || 'high', ...(promptMode ? { promptMode } : {}), baseRef, corpusFiles: files, matcher: m.note, judgeRequested: !noJudge, validatedScore, postedScore: s, results }, null, 2));
     ok = true;
   } finally {
     if (ok && !outputDir) rmSync(tmp, { recursive: true, force: true });

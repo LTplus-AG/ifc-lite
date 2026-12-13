@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { type SweptDiskDescriptions } from '@ifc-lite/geometry';
-import { AnalyticProductCache, diagnosticsByProductId, withAnalyticSource, type AnalyticSourceModel } from './analytic-product-cache';
+import { AnalyticProductCache, diagnosticsByProductId, type AnalyticSourceModel } from './analytic-product-cache';
 
 export { sourceIdentity, withAnalyticSource, type AnalyticSourceModel } from './analytic-product-cache';
 
@@ -16,12 +16,8 @@ export interface ProductSweptDisks {
 
 /** One opt-in decoder shared by viewer overlays and inspection. */
 export class SweptDiskCache extends AnalyticProductCache<SweptDiskDescriptions, ProductSweptDisks> {
-  protected override async extract(model: AnalyticSourceModel, ids: readonly number[]): Promise<SweptDiskDescriptions> {
-    const processor = await this.ready();
-    const result = await withAnalyticSource(model,
-      (bytes) => processor.extractSweptDiskDescriptions(bytes, new Uint32Array(ids)));
-    if (!result) throw new Error(`model ${model.id} has no usable IFC source or analytic decoder`);
-    return result;
+  protected override extract(model: AnalyticSourceModel, ids: readonly number[]): Promise<SweptDiskDescriptions | null> {
+    return this.decode(model, (processor, bytes) => processor.extractSweptDiskDescriptions(bytes, new Uint32Array(ids)));
   }
 
   protected override products(result: SweptDiskDescriptions, ids: readonly number[]): Map<number, ProductSweptDisks> {

@@ -14,6 +14,9 @@ import { TYPE_IDS, getTypeId, getTypeName } from './type-ids.js';
 import { SCHEMA_REGISTRY, getEntityMetadata } from './schema-registry.js';
 import { toStepLine, serializeValue, ref, enumVal, type StepEntity } from './serializers.js';
 
+// Compile-time interface smoke check
+const typeCheckProbe: [IfcWall | null, IfcProject | null, IfcExtrudedAreaSolid | null] = [null, null, null];
+
 // Test type IDs
 const wallId: number = TYPE_IDS.IfcWall;
 const projectId: number = TYPE_IDS.IfcProject;
@@ -43,7 +46,14 @@ const testEntity: StepEntity = {
 
 const stepLine = toStepLine(testEntity);
 
-console.log('✓ All types compile correctly');
-console.log('  Wall ID:', wallId);
-console.log('  Project ID:', projectId);
-console.log('  STEP line:', stepLine);
+console.log('✓ All types compile correctly', {
+  typeCheckProbe,
+  wallId,
+  projectId,
+  wallIdFromName,
+  nameFromId,
+  registrySize: Object.keys(SCHEMA_REGISTRY.entities).length,
+  wallAttrCount: wallAttrs?.length ?? 0,
+  sampleEnum: serializeValue(enumVal('ELEMENT')),
+  stepLine,
+});

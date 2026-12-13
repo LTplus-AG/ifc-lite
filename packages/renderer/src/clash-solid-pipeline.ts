@@ -24,6 +24,7 @@
  * pass, including this.
  */
 
+import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import { SYMBOLIC_FILL_WGSL } from './shaders/symbolic-overlay.wgsl.js';
 import { PIPELINE_CONSTANTS } from './constants.js';
 import { tryPackRteDrawableDelta } from './relative-to-eye.js';
@@ -103,7 +104,7 @@ export class ClashSolidPipeline {
 
     const module = this.device.createShaderModule({
       label: 'clash-solid-shader',
-      code: SYMBOLIC_FILL_WGSL,
+      code: rasterSceneShader(SYMBOLIC_FILL_WGSL, this.format),
     });
 
     this.pipeline = this.device.createRenderPipeline({

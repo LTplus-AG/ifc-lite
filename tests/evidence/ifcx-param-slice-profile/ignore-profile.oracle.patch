@@ -1,0 +1,21 @@
+diff --git a/rust/wasm-bindings/src/ifcx_param_slice.rs b/rust/wasm-bindings/src/ifcx_param_slice.rs
+--- a/rust/wasm-bindings/src/ifcx_param_slice.rs
++++ b/rust/wasm-bindings/src/ifcx_param_slice.rs
+@@ -58,7 +58,7 @@
+ pub(crate) fn evaluate_slice(
+     definition_json: &str,
+     values_json: &str,
+-    _profile: &[String],
++    profile: &[String],
+ ) -> Result<(Evaluation, Bake), Diagnostic> {
+     let definition = Definition::load(definition_json).map_err(Diagnostic::load)?;
+     let values = jcs::parse(values_json).map_err(|error| {
+@@ -73,7 +73,7 @@
+         .located(Some("valueType"), "#/inputs".into()));
+     };
+     let evaluation = definition
+-        .evaluate(&values, &[])
++        .evaluate(&values, profile)
+         .map_err(Diagnostic::evaluation)?;
+     let bake = evaluation
+         .bake(&mut IfcLiteKernel)

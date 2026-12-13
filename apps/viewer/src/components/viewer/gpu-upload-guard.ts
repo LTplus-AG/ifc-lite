@@ -110,7 +110,7 @@ export function runGpuUpload<T>(
           'The graphics device stopped accepting new geometry, so part of the ' +
           'model may not be drawn. Reload the page to restore full rendering.',
         );
-      }).catch(() => { /* toast is best-effort; never mask the original failure */ });
+      }).catch(() => { /* swallow-ok: toast is best-effort; never mask the original failure */ });
     }
     return undefined;
   }

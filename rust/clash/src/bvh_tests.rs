@@ -352,3 +352,14 @@ fn flat_bvh_empty_and_single() {
     assert_eq!(one.raycast([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]), vec![42]);
     assert!(one.raycast([5.0, 5.0, 5.0], [1.0, 1.0, 1.0]).is_empty());
 }
+
+#[test]
+fn js_min_max_signed_zero_matches_js() {
+    use super::{js_max, js_min};
+    assert!(js_min(-0.0, 0.0).is_sign_negative());
+    assert!(js_min(0.0, -0.0).is_sign_negative());
+    assert!(js_max(-0.0, 0.0).is_sign_positive());
+    assert!(js_max(0.0, -0.0).is_sign_positive());
+    assert!(js_min(f64::NAN, 1.0).is_nan());
+    assert!(js_max(1.0, f64::NAN).is_nan());
+}

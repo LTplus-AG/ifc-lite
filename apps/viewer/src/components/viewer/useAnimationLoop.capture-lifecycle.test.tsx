@@ -7,8 +7,26 @@ import { it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureLifecycle } from '@/test/capture-lifecycle';
 import { useViewerStore } from '@/store';
+import * as viewport from '@/lib/viewport-capture';
 import { captureViewportFrame, viewportCaptureOwnsFrame } from '@/lib/viewport-capture';
 import { captureEntityViewportFrame } from '@/lib/export/entity-viewport-capture';
+
+it('a shot reads live lighting and clipping only while its own viewport is registered', async () => {
+  const h = await captureLifecycle(1);
+  try {
+    h.params.environmentRef.current = { exposure: 1.7 };
+    h.params.terrainClipYRef.current = 0;
+    h.step();
+    const options = viewport.viewportCaptureOptions?.(h.renderer);
+    assert.equal(options?.environment?.exposure, 1.7);
+    assert.equal(options?.terrainClipY, 0);
+    h.params.terrainClipYRef.current = 4;
+    assert.equal(viewport.viewportCaptureOptions(h.renderer)?.terrainClipY, 4);
+  } finally {
+    await h.dispose();
+  }
+  assert.equal(viewport.viewportCaptureOptions(h.renderer), undefined);
+});
 
 it('preserves the canonical appearance, section and visibility options in an owned frame (#6709)', async () => {
   const h = await captureLifecycle(2);
@@ -132,4 +150,44 @@ it('rejects a canvas from another viewport instead of returning the wrong image 
     assert.equal(h.captures.length, 0);
     assert.equal(warnings.mock.callCount(), 1);
   } finally { warnings.mock.restore(); await h.dispose(); }
+});
+
+it('renders report captures without the user\'s per-element transparency (#13179)', async () => {
+  const h = await captureLifecycle(2);
+  try {
+    useViewerStore.setState({ elementOpacity: new Map([[7, 0.3]]) });
+    const before = h.frames.length;
+    h.renderer.requestRender(); h.step();
+    assert.ok(h.frames.length > before, 'an ordinary frame rendered');
+    assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[7, 0.3]]), 'ordinary frames show it');
+    const capture = captureEntityViewportFrame(h.renderer, { ids: new Set([7]), mode: 'ghost', clearColor: [0, 0, 0, 1] });
+    await h.flush();
+    assert.equal(h.frames.at(-1)?.transparencyOverrides, null, 'the captured ids must not come out faded');
+    h.step(); await h.flush();
+    await capture;
+  } finally {
+    useViewerStore.setState({ elementOpacity: new Map() });
+    await h.dispose();
+  }
+});
+
+it('leaves transparency to X-Ray and clash highlights while on (#13179)', async () => {
+  const h = await captureLifecycle(2);
+  try {
+    useViewerStore.setState({ elementOpacity: new Map([[7, 0.9]]) });
+    h.params.ghostExceptEntitiesRef.current = new Set([7]);
+    h.renderer.requestRender(); h.step();
+    assert.equal(h.frames.at(-1)?.transparencyOverrides, null, 'the X-Ray focus stays solid and its context ghosts');
+    h.params.ghostExceptEntitiesRef.current = null;
+    h.renderer.requestRender(); h.step();
+    assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[7, 0.9]]), 'back once X-Ray is off');
+    useViewerStore.setState({ elementOpacity: new Map([[7, 0.9], [8, 0.5]]) });
+    h.params.clashHighlightColorsRef.current = new Map([[7, [1, 0, 0, 1]]]);
+    h.renderer.requestRender(); h.step();
+    assert.deepEqual(h.frames.at(-1)?.transparencyOverrides, new Map([[8, 0.5]]), 'the clash pair stays solid, other fades stay');
+    h.params.clashHighlightColorsRef.current = null;
+  } finally {
+    useViewerStore.setState({ elementOpacity: new Map() });
+    await h.dispose();
+  }
 });

@@ -15,7 +15,7 @@ use crate::buf::Buf;
 /// `MAGIC`: "IFCL" little-endian.
 pub(crate) const MAGIC: u32 = 0x4C43_4649;
 /// `FORMAT_VERSION`.
-pub const FORMAT_VERSION: u16 = 29;
+pub const FORMAT_VERSION: u16 = 30;
 /// `HEADER_SIZE`.
 pub(crate) const HEADER_SIZE: usize = 64;
 /// `SECTION_ENTRY_SIZE`.

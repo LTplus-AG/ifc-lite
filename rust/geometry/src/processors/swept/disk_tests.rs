@@ -148,6 +148,40 @@ fn rmf_duplicate_trailing_point_is_finite() {
     assert!((tangents[3] - tangents[2]).norm() < 1e-9);
 }
 
+// #13211: a retracing path (A, B, A) has distinct consecutive points, so the
+// dedupe keeps all three, but at B the central difference `A - A` is zero.
+// The turnaround takes the incoming leg's direction instead of NaN. The same
+// holds mid-path, and when the turnaround point is itself duplicated.
+#[test]
+fn rmf_retracing_polyline_is_finite() {
+    let a = [0., 0., 0.];
+    let b = [5., 0., 0.];
+    let c = [0., 5., 0.];
+    for (path, turn) in [
+        (vec![a, b, a], 1),
+        (vec![a, b, a, c], 1),
+        (vec![c, a, b, a], 2),
+        (vec![a, b, b, a], 1),
+    ] {
+        let pts: Vec<_> = path.iter().map(|&p| Point3::from(p)).collect();
+        let (tangents, perp1s, perp2s) = build_tube_rmf(&pts);
+        assert_eq!(tangents.len(), pts.len());
+        assert_all_finite("retracing polyline", &tangents, &perp1s, &perp2s);
+        let turn_tangent = tangents[turn];
+        assert!((turn_tangent - Vector3::x()).norm() < 1e-12, "{path:?}: {turn_tangent:?}");
+
+        for miter in [false, true] {
+            let mut mesh = polyline_mesh(&path, Some(0.05), miter);
+            assert!(mesh.triangle_count() > 0);
+            crate::calculate_normals(&mut mesh);
+            assert!(
+                mesh.positions.iter().chain(&mesh.normals).all(|v| v.is_finite()),
+                "{path:?} (miter {miter}): non-finite vertex or normal"
+            );
+        }
+    }
+}
+
 // No-regression pin: a normal directrix with no duplicate points must
 // produce byte-for-byte the same tangents/perp1/perp2 the pre-fix
 // implementation produced, so the dedupe path cannot be silently changing

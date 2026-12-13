@@ -2,11 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { parseIDS, type ValidationReport } from '@ifc-lite/ids';
+import { parseRuleSetFile } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
-import { MAX_DEFINITIONS } from '@/lib/validation/definition-library';
+import { ensureDefinitionLibraryRuntime, MAX_DEFINITIONS } from '@/lib/validation/definition-library.entry';
 import { operation, viewerOperation, emptySchema } from './contract';
 import { assertToolActive } from '../cancellation';
-import type { ValidationReport } from '@ifc-lite/ids';
 import type { IdsReportBlock } from '@/lib/document/ids-report-types';
 import type { ToolHost } from '../types';
 import { evictOldest, retainCandidate } from './host-handles';
@@ -51,13 +52,14 @@ const runInput = { type: 'object' as const, properties: { run_id: { type: 'strin
 export const nativeValidationOperations = [
   viewerOperation(meta('validation.state', 'Inspect current native IDS/rule definitions, active drafts, definition revision and live report summary.'), emptySchema, () => {
     const s = useViewerStore.getState(); return out({ definitions: s.validationDefinitions, revision: s.validationDefinitionRevision, errors: s.validationDefinitionsError,
+      validationDefinitionsHydrating: s.validationDefinitionsHydrating,
       ruleDraft: s.validationRuleSetDraft, ruleEditing: s.validationRuleSetEditing, idsDocument: s.idsDocument, reportSummary: s.idsValidationReport?.summary ?? null });
   }),
   viewerOperation<{ action: 'rules.import' | 'ids.import' | 'activate' | 'remove' | 'deactivate' | 'rules.draft'; id: string; kind: 'rules' | 'ids'; content: string; definition_revision: number }>(meta('validation.definitions.write', 'Import/replace/select/remove a native check definition or edit the active rule draft using its authoritative parser and definition-library writer. Empty id creates a new imported definition.', 'configuration'), {
     type: 'object', properties: { action: { type: 'string', enum: ['rules.import', 'ids.import', 'activate', 'remove', 'deactivate', 'rules.draft'] }, id: { type: 'string', maxLength: 200 }, kind: { type: 'string', enum: ['rules', 'ids'] }, content: { type: 'string', maxLength: 1000000 }, definition_revision: { type: 'integer', minimum: 0 } },
     required: ['action', 'id', 'kind', 'content', 'definition_revision'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ parseRuleSetFile }, { parseIDS }] = await Promise.all([import('@ifc-lite/rules'), import('@ifc-lite/ids')]);
+    await ensureDefinitionLibraryRuntime();
     assertToolActive(c);
     const state = useViewerStore.getState();
     const kind = i.action === 'rules.import' ? 'rules' : i.action === 'ids.import' ? 'ids' : undefined;
@@ -91,7 +93,7 @@ export const nativeValidationOperations = [
   operation<{ xml: string; scope: 'whole' | 'subset'; entity_ids: number[] }>(meta('validation.ids.run', 'Execute canonical IDS XML through the panel’s shared native IDS runner, including pending edits and explicit whole/subset scope. Produces the same revision-bound run handles as information rules.'), {
     type: 'object', properties: { xml: { type: 'string', minLength: 1, maxLength: 1000000 }, scope: { type: 'string', enum: ['whole', 'subset'] }, entity_ids: { type: 'array', maxItems: 1000, uniqueItems: true, items: { type: 'integer', minimum: 1 } } }, required: ['xml', 'scope', 'entity_ids'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ parseIDS }, { runIdsCheck }, { resolveRef }] = await Promise.all([import('@ifc-lite/ids'), import('@/lib/validation/run-ids-check'), import('../refs')]);
+    const [{ runIdsCheck }, { resolveRef }] = await Promise.all([import('@/lib/validation/run-ids-check'), import('../refs')]);
     const document = decodedInput('xml', () => parseIDS(i.xml)); for (const express_id of i.entity_ids) resolveRef(c.model, { express_id });
     assertToolActive(c); const state = useViewerStore.getState(), inputs = runInputs(state, 'ids');
     const result = await runIdsCheck({ document, modelId: c.model.id, dataStore: c.model.store, mutationView: c.model.mutationView(), locale: 'en', models: state.models, signal: c.signal,
@@ -116,8 +118,8 @@ export const nativeValidationOperations = [
   operation<{ rules_json: string; model_ids: string[] }>(meta('validation.rules.run', 'Run a canonical information-rule definition over an explicit loaded model population through the shared native rule executor. Pending edits are materialized by its canonical effective-store path. Returns a host-owned, revision-bound run handle; native cancellation is forwarded.'), {
     type: 'object', properties: { rules_json: { type: 'string', maxLength: 1000000 }, model_ids: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 200 } } }, required: ['rules_json', 'model_ids'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ parseRuleSetFile }, { runInformationCheck }, evaluator] = await Promise.all([
-      import('@ifc-lite/rules'), import('@/lib/validation/run-information-check'), import('@/lib/model-tags/evaluator-models'),
+    const [{ runInformationCheck }, evaluator] = await Promise.all([
+      import('@/lib/validation/run-information-check'), import('@/lib/model-tags/evaluator-models'),
     ]);
     const { evaluatorModelsFromState, definedModelTagIdsOf } = evaluator; isGroupingLens = evaluator.isGroupingLens;
     const parsed = parseRuleSetFile(parseJsonInput(i.rules_json, 'rules_json')); if (!parsed.ok) throw invalidInput('invalid-value', parsed.error); assertToolActive(c);

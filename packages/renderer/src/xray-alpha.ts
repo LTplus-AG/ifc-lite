@@ -30,7 +30,7 @@
  */
 
 import type { RenderOptions } from './types.js';
-import { DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
+import { DEFAULT_GHOST_ALPHA, OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
 import { batchEntities, batchEntryStamp } from './batch-entities.js';
 
 /** The part of a batch (or sub-batch) alpha resolution reads. */
@@ -100,12 +100,16 @@ export class XRayAlpha {
   private readonly ghostExcept: ReadonlySet<number> | null;
   private readonly ghostAlpha: number;
   private readonly selected: ReadonlySet<number>;
+  /** Whether a `transparencyOverrides` entry fades this unselected entity (#13179);
+   *  undefined when there are no overrides, so callers skip the per-id test. */
+  readonly fades: ((expressId: number) => boolean) | undefined;
   // Resolved-per-batch results. Classification and the uniform write both need
   // them each frame, and recomputing would walk every id twice per batch.
   // Each answer carries the id count it was computed for: a compact page (compact-store.ts) is one
   // batch object that gains ids while a model streams, and a later id may resolve differently.
   private readonly batchCache = new WeakMap<object, { alpha: number; groups: AlphaGroup[] | null; count: number }>();
   private readonly ghostCache = new WeakMap<object, { ghost: boolean; count: number }>();
+  private readonly fadeCache = new WeakMap<object, { fade: boolean; count: number }>();
 
   constructor(options: RenderOptions, selectedExpressIds: ReadonlySet<number>) {
     const src = options.transparencyOverrides;
@@ -114,6 +118,12 @@ export class XRayAlpha {
     this.ghostAlpha = options.ghostAlpha ?? DEFAULT_GHOST_ALPHA;
     this.selected = new Set(selectedExpressIds);
     this.active = this.overrides != null || this.ghostExcept != null;
+    const overrides = this.overrides;
+    const selected = this.selected;
+    this.fades = overrides == null ? undefined : (id) => {
+      const a = overrides.get(id);
+      return a !== undefined && a < OPAQUE_ALPHA_CUTOFF && !selected.has(id);
+    };
   }
 
   /**
@@ -162,6 +172,17 @@ export class XRayAlpha {
     }
     this.ghostCache.set(batch, { ghost, count: batchEntryStamp(batch) });
     return ghost;
+  }
+
+  /** Whether any id in the batch is user-faded ({@link fades}). Cached per X-Ray epoch like {@link isGhostBatch}. */
+  holdsFade(batch: AlphaBatchLike): boolean {
+    const fades = this.fades;
+    if (fades === undefined) return false;
+    const cached = this.fadeCache.get(batch);
+    if (cached !== undefined && cached.count === batchEntryStamp(batch)) return cached.fade;
+    const fade = batchEntities(batch).some(fades);
+    this.fadeCache.set(batch, { fade, count: batchEntryStamp(batch) });
+    return fade;
   }
 
   /**
@@ -278,6 +299,9 @@ export class XRayEpochTracker {
   private ghostAlpha = DEFAULT_GHOST_ALPHA;
   private selected: Set<number> = new Set();
   private selectionVersion: number | undefined;
+  /** Selected ids that carry an override: the only part of the selection an
+   *  override-only state (no ghost set) depends on. */
+  private selectedOverridden: Set<number> | null = null;
 
   /**
    * @param selectedExpressIds Selection exempts an entity from fading, so it
@@ -285,6 +309,9 @@ export class XRayEpochTracker {
    * X-Ray is active: outside that it changes no subset, and bumping on every
    * click would rebuild the hide/isolate sub-batches for nothing. The snapshot
    * is still refreshed, so activating X-Ray later compares against the truth.
+   * With overrides but no ghost set, only selected ids that carry an override
+   * matter, so a click elsewhere bumps nothing (#13179: an override can stay on
+   * for a whole session).
    * @param selectionVersion A number that changes exactly when the content of
    * `selectedExpressIds` does (`SelectionSnapshot.getVersion`). Given, it stands
    * in for the content comparison, which costs a lookup per selected id on
@@ -295,17 +322,24 @@ export class XRayEpochTracker {
     const live = src != null && src.size > 0 ? src : null;
     const ghost = options.ghostExceptIds ?? null;
     const alpha = options.ghostAlpha ?? DEFAULT_GHOST_ALPHA;
-    const active = live != null || ghost != null;
     const selectionChanged = selectionVersion !== undefined
       ? selectionVersion !== this.selectionVersion
       : !setContentEquals(selectedExpressIds, this.selected);
+    let selectedOverridden: Set<number> | null = null;
+    if (live != null) {
+      for (const id of live.keys()) {
+        if (selectedExpressIds.has(id)) (selectedOverridden ??= new Set()).add(id);
+      }
+    }
     const changed =
       !alphaMapEquals(live, this.overrides) ||
       !setContentEquals(ghost, this.ghostExcept) ||
       alpha !== this.ghostAlpha ||
-      (active && selectionChanged);
+      (ghost != null && selectionChanged) ||
+      !setContentEquals(selectedOverridden, this.selectedOverridden);
     if (selectionVersion !== undefined) this.selectionVersion = selectionVersion;
     else if (selectionChanged) this.selected = new Set(selectedExpressIds);
+    this.selectedOverridden = selectedOverridden;
     if (changed) {
       this.version++;
       this.overrides = live ? new Map(live) : null;

@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
+import { useMountFocus } from '@/hooks/useMountFocus';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
@@ -26,6 +27,7 @@ export function ClashManualGroupDialog({
   onSubmit,
 }: ClashManualGroupDialogProps) {
   const { t } = useTranslation();
+  const focusInputRef = useMountFocus<HTMLInputElement>();
   const [name, setName] = useState(initialName);
   if (useChanged([open, initialName]) && open) setName(initialName);
 
@@ -54,7 +56,7 @@ export function ClashManualGroupDialog({
           <label className="space-y-1 text-sm">
             <span className="text-muted-foreground">{t('clashGroups.name')}</span>
             <input
-              autoFocus
+              ref={focusInputRef}
               value={name}
               maxLength={100}
               onChange={(event) => setName(event.target.value)}

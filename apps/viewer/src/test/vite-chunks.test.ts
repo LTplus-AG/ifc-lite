@@ -143,6 +143,7 @@ test('#11247 claims STEP writers and conversion tables ahead of recursive export
     'step-property-set-readers.ts',
     // Imports step-property-set-readers; eager, it pulled step-exporter.ts into startup (#12512).
     'step-property-set-source-text.ts',
+    'step-pset-live-members.ts',
     'step-source-property.ts', 'step-source-save.ts',
   ]) assert.ok(group.test.test(`/repo/packages/export/src/${file}`), file);
   for (const file of [
@@ -191,4 +192,81 @@ test('drawing-2d core and light helpers stay self-contained so the generator sta
       }
     }
   }
+});
+
+// #13220: the boot group gathers what startup loads (Rolldown's `$initial` tag)
+// into one chunk, but leaves the lazy groups' code and the preload helper, entry modules,
+// and, in the hosted build, the hosted entry's own graph.
+test('the boot group claims startup modules and leaves the groups it defers to, entries and the hosted entry alone', () => {
+  const { plugin, boot: group, hostedTranslator: translator, groups } = chunks.viewerCodeSplitting();
+  assert.equal(groups[0], group, 'the boot group leads the list');
+  assert.deepEqual(group.tags, ['$initial']);
+  assert.equal(group.includeDependenciesRecursively, false);
+  for (const other of [chunks.drawing2dCoreChunkGroup, chunks.drawingSharedChunkGroup, chunks.tslibChunkGroup, chunks.stepExportChunkGroup]) {
+    assert.ok(group.priority > other.priority, `outranks ${other.name}, so no startup chunk imports the boot chunk back`);
+  }
+  const claims = (id: string) => group.test(`/repo/${id}`);
+  for (const id of [
+    'apps/viewer/src/store/index.ts', 'apps/viewer/src/bootstrap.tsx', 'packages/drawing-2d/src/math.ts',
+    'node_modules/.pnpm/tslib@2.8.1/node_modules/tslib/tslib.es6.mjs', 'packages/ids/src/bridge/materials.ts', 'packages/ids/dist/bridge/index.js',
+  ]) assert.ok(claims(id), id);
+  for (const id of [
+    // Lazy groups: the drawing generator, STEP export, the CodeMirror state.
+    'packages/drawing-2d/src/drawing-generator.ts', 'packages/export/src/step-exporter.ts',
+    'node_modules/@codemirror/state/dist/index.js',
+    // Vendors keep their own chunks: React's chunk imports nothing from boot.
+    'node_modules/.pnpm/react-dom@19.2.0/node_modules/react-dom/cjs/react-dom.production.js',
+    'node_modules/.pnpm/react@19.2.0/node_modules/react/index.js',
+    // Entries and what index.html runs before them.
+    'apps/viewer/index.html', 'apps/viewer/src/main.tsx', 'vite/modulepreload-polyfill.js',
+    // The preload helper keeps its own leaf chunk, so the laz probe page does not import boot.
+    'vite/preload-helper.js',
+    // Reached only through a side-effect-free barrel.
+    'packages/ids/src/validation/validator.ts', 'packages/ids/dist/validation/validator.js',
+  ]) assert.equal(claims(id), false, id);
+
+  const imports: Record<string, string[]> = {
+    '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/lib/features/host-start.ts'],
+    '/repo/apps/viewer/src/lib/features/host-start.ts': ['/repo/apps/viewer/src/lib/features/runtime-config.ts'],
+    '/repo/apps/viewer/src/bootstrap.tsx': ['/repo/apps/viewer/src/lib/features/runtime-config.ts', '/repo/apps/viewer/src/store/index.ts', '/repo/apps/viewer/src/i18n/registry.ts', '/repo/apps/viewer/src/i18n/locales.boot.ts'],
+    '/repo/apps/viewer/src/i18n/registry.ts': ['/repo/apps/viewer/src/i18n/en.ts', '/repo/packages/export/src/step-exporter.ts'],
+  };
+  const loads: Record<string, string[]> = {
+    // The error screen's translator, and the viewer itself.
+    '/repo/apps/viewer/src/main-hosted.tsx': ['/repo/apps/viewer/src/i18n/registry.ts', '/repo/apps/viewer/src/i18n/locales.boot.ts', '/repo/apps/viewer/src/bootstrap.tsx'],
+  };
+  const ids = [...new Set([...Object.keys(imports), ...Object.values(imports).flat()])];
+  plugin.buildEnd.call({
+    getModuleIds: () => ids.values(),
+    getModuleInfo: (id: string) => ({ importedIds: imports[id] ?? [], dynamicallyImportedIds: loads[id] ?? [] }),
+  });
+  assert.equal(claims('apps/viewer/src/lib/features/runtime-config.ts'), false, 'the hosted entry must not import the viewer statically');
+  assert.equal(claims('apps/viewer/src/main-hosted.tsx'), false);
+  assert.equal(groups[1], translator);
+  for (const other of groups.slice(2)) assert.ok(translator.priority > other.priority, `the translator group outranks ${typeof other.name === 'function' ? 'vendor' : other.name}`);
+  for (const id of ['apps/viewer/src/i18n/registry.ts', 'apps/viewer/src/i18n/en.ts', 'apps/viewer/src/i18n/locales.boot.ts']) {
+    assert.equal(claims(id), false, `${id}: the error screen must not run the boot chunk`);
+    assert.ok(translator.test(`/repo/${id}`), id);
+  }
+  assert.equal(translator.test('/repo/apps/viewer/src/store/index.ts'), false);
+  assert.equal(translator.test('/repo/packages/export/src/step-exporter.ts'), false, 'a lazy group keeps its modules');
+  assert.ok(claims('apps/viewer/src/store/index.ts'));
+});
+
+test('the build fails when the hosted entry reaches the boot chunk other than through the viewer (#13220)', () => {
+  const { plugin } = chunks.viewerCodeSplitting();
+  const bundle = (translatorImports: string[], hosted = true) => ({
+    ...(hosted ? { 'main.js': { name: 'main', isEntry: true, moduleIds: ['/repo/apps/viewer/index.html', '/repo/apps/viewer/src/main-hosted.tsx'], imports: [], dynamicImports: ['viewer.js', 'registry.js'] } } : {}),
+    'viewer.js': { name: chunks.HOSTED_VIEWER_NAME, isEntry: true, imports: ['boot.js'] },
+    'registry.js': { name: 'registry', imports: ['translator.js'], dynamicImports: ['de.js'] },
+    'translator.js': { name: 'hosted-translator', imports: [] },
+    'de.js': { name: 'de', imports: translatorImports },
+    'boot.js': { name: 'boot', imports: [] },
+  });
+  plugin.generateBundle(undefined, bundle([]));
+  assert.throws(() => plugin.generateBundle(undefined, bundle(['boot.js'])), /reaches the boot chunk \(boot\.js\)/, 'a locale the error screen loads');
+  assert.throws(() => plugin.generateBundle(undefined, bundle([], false)), /No chunk of its own holds \/apps\/viewer\/src\/main-hosted\.tsx/);
+  assert.throws(() => plugin.generateBundle(undefined, { ...bundle([]), 'main.js': { ...bundle([])['main.js']!, name: 'boot' } }), /reaches the boot chunk \(main\.js\)/, 'the entry itself');
+  // A stock build has no viewer input, so nothing to check.
+  plugin.generateBundle(undefined, { 'boot.js': { name: 'boot', imports: [] } });
 });

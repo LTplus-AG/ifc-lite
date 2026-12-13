@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip cascading sequence cleanup in schedule-task-actions.ts deleteTask so dangling IfcRelSequence edges survive task deletion and scheduleSlice.test.ts must go red.",
+  "key": "apps/viewer/src/store/slices/schedule-task-actions.ts",
+  "mutation": "tests/evidence/arch-w1-13-schedule-actions/actions.oracle.patch",
+  "test": "apps/viewer/src/store/slices/scheduleSlice.test.ts"
+}

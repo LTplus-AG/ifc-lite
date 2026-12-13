@@ -4,12 +4,13 @@
 
 import { sourceWatermark } from '../../utils/source-watermark.js';
 import { buildIfcxDataStore, createSyntheticDataStore, type IfcDataStore, type PointCloudExtraction } from '@ifc-lite/parser';
-import type { IfcxParseResult } from '@ifc-lite/ifcx';
+import type { IfcxParseOptions, IfcxParseResult } from '@ifc-lite/ifcx';
 import { type GeometryResult, type MeshData, type PointCloudAsset } from '@ifc-lite/geometry';
 import { parseGLB, parseGLBToMeshData, parseGLBImageResources } from '@ifc-lite/cache';
 import type { SchemaVersion } from '../../store/types.js';
 import type { ContainerVisibilityPlan } from '../../lib/container-visibility.js';
 import { calculateMeshBounds, createCoordinateInfo, expandBoundsForPointClouds, normalizeColor } from '../../utils/localParsingUtils.js';
+import { withIfcxParamEvaluation } from './ifcxParamEvaluation.js';
 
 export { buildIfcxDataStore };
 
@@ -56,6 +57,14 @@ export interface ParseIfcxOptions {
    * Without this, geometry-less IFCX throws `overlay-only-ifcx`.
    */
   allowEmptyGeometry?: boolean;
+  /**
+   * Re-evaluate stale parametric occurrences (default true). Collab turns it off for the
+   * seed and every reconstruct, so a room holds the file's stored bakes; parametric
+   * collab is M1c (#13035).
+   */
+  paramEvaluation?: boolean;
+  /** False once the load is no longer wanted (a newer load replaced it). */
+  isCurrent?: () => boolean;
 }
 
 export function getViewerSchemaVersion(dataStore: IfcDataStore | null): SchemaVersion {
@@ -126,7 +135,11 @@ export async function parseIfcxViewerModel(
   // Dynamic: the IFCX parser carries the generated imported-geometry kernel
   // (~600 KB). Importing it on demand keeps it out of the eager startup chunks.
   const { parseIfcx } = await import('@ifc-lite/ifcx');
-  const ifcxResult = await parseIfcx(buffer, { onProgress: ifcxLoadProgress(onProgress) });
+  const parse = (param?: Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic'>) =>
+    parseIfcx(buffer, { ...param, onProgress: ifcxLoadProgress(onProgress) });
+  const ifcxResult = opts?.paramEvaluation === false
+    ? await parse()
+    : await withIfcxParamEvaluation(parse, { isCurrent: opts?.isCurrent });
   return ifcxViewerPayload(ifcxResult, buffer, opts);
 }
 

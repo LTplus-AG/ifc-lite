@@ -13,8 +13,10 @@
  * because it feeds an unlit pipeline that writes straight to the swapchain,
  * the same convention the token hex values themselves use).
  *
- * `overlay-accent` is the one thing being manipulated (selection AND the
- * section-plane preview — one accent tint for every axis, #5484). Passive
+ * The selection and hover come from the 3D highlight groups
+ * (`highlight-primary` / `highlight-secondary`, see `OVERLAY_PALETTES`);
+ * `overlay-accent` is the section-plane preview (one accent tint for every
+ * axis, #5484). Passive
  * marks are ink, so every overlay LINE channel (section-cut outline,
  * IfcAnnotation, alignment, IfcGrid, DXF / LandXML) takes `overlay-ink`.
  */
@@ -27,7 +29,9 @@ import { OVERLAY_PALETTES, tokenToLinearRgba, tokenToRgba } from './overlay-them
 export function rendererOverlayTheme(theme: ThemeMode): RendererOverlayTheme {
   const palette = OVERLAY_PALETTES[theme];
   return {
-    selection: tokenToLinearRgba(palette['overlay-accent']),
+    selection: tokenToLinearRgba(palette['highlight-primary']),
+    selectionOutline: tokenToRgba(palette['highlight-primary']),
+    hoverOutline: tokenToRgba(palette['highlight-secondary']),
     sectionPlane: tokenToRgba(palette['overlay-accent']),
     overlayLine: tokenToRgba(palette['overlay-ink']),
     clashA: tokenToRgba(palette['clash-a']),

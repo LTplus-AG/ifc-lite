@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
-use super::base::pvt;
+use super::base::{pvt, Prop};
 use super::entities::is_entity_name;
 use super::wire::{LogMutation, LogNewEntity, MutationKind};
 
@@ -162,7 +162,8 @@ pub(crate) fn replay(
             MutationKind::CreateProperty | MutationKind::UpdateProperty => {
                 if let (Some(set), Some(name), Some(value)) = (set, name, m.new_value.as_ref()) {
                     let ty = m.value_type.map_or(pvt::STRING, |t| t as u8);
-                    o.set_property(base, e, set, name, value.clone(), ty);
+                    let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: None, data_type: m.data_type.clone() };
+                    o.set_property(base, e, set, prop);
                 }
             }
             MutationKind::DeleteProperty => {

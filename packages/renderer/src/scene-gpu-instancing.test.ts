@@ -29,7 +29,7 @@ function fakeDevice(): { device: GPUDevice } {
 function template(count: number): { gpu: InstancedTemplateGPU; cpu: InstancedTemplateCpu } {
   const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
   const indices = new Uint32Array([0, 1, 2]);
-  const gpu = { vertexBuffer: {} as GPUBuffer, indexBuffer: {} as GPUBuffer, indexCount: 3, instanceCount: count } as InstancedTemplateGPU;
+  const gpu = { vertexBuffer: { destroy() {} } as GPUBuffer, indexBuffer: { destroy() {} } as GPUBuffer, indexCount: 3, instanceCount: count } as InstancedTemplateGPU;
   const cpu = { positions, normals: new Float32Array(9), indices, instanceData: new ArrayBuffer(count * INSTANCE_STRIDE_BYTES), canonicalAnchors: new Float64Array(count * 3) } as InstancedTemplateCpu;
   return { gpu, cpu };
 }
@@ -40,12 +40,12 @@ describe('scene GPU instance pool', () => {
     assert.equal(scene.ensure(fakeDevice().device), null);
     assert.equal(scene.pool, null);
     assert.equal(scene.gpuBytes(), 0);
-    scene.setEnabled(true, false);
+    scene.setEnabled(true, false, 0);
     assert.notEqual(scene.ensure(fakeDevice().device), null);
   });
 
   it('rebuilds after device loss, re-pointing occurrences and sharing a group for identical geometry', () => {
-    const scene = new SceneInstancePool(); scene.setEnabled(true, false);
+    const scene = new SceneInstancePool(); scene.setEnabled(true, false, 0);
     const a = template(2), b = template(3);
     const occurrences = new Map<number, InstancedOccurrence[]>([
       [10, [{ templateIndex: 0, byteOffset: INSTANCE_STRIDE_BYTES, originalColor: [1, 1, 1, 1] }]],
@@ -58,7 +58,7 @@ describe('scene GPU instance pool', () => {
   });
 
   it('applies hide/isolate only to changed ids once the occurrence set is stable', () => {
-    const scene = new SceneInstancePool(); scene.setEnabled(true, false);
+    const scene = new SceneInstancePool(); scene.setEnabled(true, false, 0);
     const t = template(4);
     const occurrences = new Map<number, InstancedOccurrence[]>([1, 2, 3, 4].map((id, i) => [id, [{ templateIndex: 0, byteOffset: i * INSTANCE_STRIDE_BYTES, originalColor: [1, 1, 1, 1] }]]));
     const fake = fakeDevice();
@@ -78,15 +78,15 @@ describe('scene GPU instance pool', () => {
 
   it('refuses to switch paths while instanced templates exist', () => {
     const scene = new SceneInstancePool();
-    assert.equal(scene.setEnabled(true, true), false);
+    assert.equal(scene.setEnabled(true, true, 0), false);
     assert.equal(scene.enabled, false);
-    assert.equal(scene.setEnabled(true, false), true);
+    assert.equal(scene.setEnabled(true, false, 0), true);
     assert.equal(scene.setEnabled(false, true), false, 'turning it off with pooled templates would orphan them');
     assert.equal(scene.enabled, true);
   });
 
   it('clears to the per-template path', () => {
-    const scene = new SceneInstancePool(); scene.setEnabled(true, false);
+    const scene = new SceneInstancePool(); scene.setEnabled(true, false, 0);
     scene.ensure(fakeDevice().device);
     scene.clear();
     assert.equal(scene.pool, null);
@@ -166,7 +166,7 @@ describe('GPU instance pool state', () => {
   });
 
   it('drops the pool when the switch turns off', () => {
-    const scene = new SceneInstancePool(); scene.setEnabled(true, false);
+    const scene = new SceneInstancePool(); scene.setEnabled(true, false, 0);
     scene.ensure(fakeDevice().device);
     assert.equal(scene.setEnabled(false, false), true);
     assert.equal(scene.pool, null);
@@ -199,7 +199,7 @@ describe('GPU instance pool review wave 2', () => {
 
   it('reuses a removed template\'s range, with fresh state, and re-applies hide to it', () => {
     const { device, state } = stateDevice();
-    const scene = new SceneInstancePool(); scene.setEnabled(true, false);
+    const scene = new SceneInstancePool(); scene.setEnabled(true, false, 0);
     const pool = scene.ensure(device)!;
     const a = pool.allocate(4);
     pool.addTemplate(0, a, geometry, new ArrayBuffer(4 * INSTANCE_STRIDE_BYTES), new Float64Array(12), new Float32Array(4));
@@ -225,7 +225,7 @@ describe('GPU instance pool review wave 2', () => {
 
   it('marks the hovered model-scoped occurrences, and clears them when hover moves', () => {
     const { device, state } = stateDevice();
-    const scene = new SceneInstancePool(); scene.setEnabled(true, false);
+    const scene = new SceneInstancePool(); scene.setEnabled(true, false, 0);
     const pool = scene.ensure(device)!;
     pool.addTemplate(0, pool.allocate(3), geometry, new ArrayBuffer(3 * INSTANCE_STRIDE_BYTES), new Float64Array(9), new Float32Array(3));
     const locs = [occ(0, 0, 0), occ(0, 1, 1)];
@@ -274,7 +274,7 @@ describe('GPU instance pool review wave 2', () => {
     const scene = new Scene();
     const pools = (scene as unknown as { instancePool: SceneInstancePool }).instancePool;
     const { device } = fakeDevice();
-    assert.equal(scene.setGpuInstancing(true), true);
+    assert.equal(scene.setGpuInstancing(true, 0), true);
     assert.ok(pools.ensure(device), 'a pool exists before the failed recovery');
     scene.dropGpuInstancePool(); // the catch in restoreSceneGpuResourcesAfterRecovery / the streaming rollback
     assert.equal(scene.getGpuInstancePool(), null);
@@ -317,7 +317,7 @@ describe('GPU instance pool growth (#11373)', () => {
     pool.addTemplate(0, pool.allocate(2), geometry, records, new Float64Array(6), new Float32Array(2));
     pool.flush();
     const before = bindGroups.length;
-    const big = 70_000; // past the first 65536-occurrence capacity
+    const big = 70_000; // past the first capacity step
     pool.addTemplate(1, pool.allocate(big), geometry, new ArrayBuffer(big * INSTANCE_STRIDE_BYTES), new Float64Array(big * 3), new Float32Array(big));
     pool.flush();
     assert.deepEqual(copies.map((c) => [c.from, c.to, c.bytes]), [['gpu-instance-pool-records', 'gpu-instance-pool-records', 2 * INSTANCE_STRIDE_BYTES], ['gpu-instance-pool-cull', 'gpu-instance-pool-cull', 2 * 32]]);

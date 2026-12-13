@@ -13,19 +13,26 @@ import { stageUvs } from './imported-kernel.js';
 import { ImportReader, ImportWriter } from './imported-wire.js';
 import { sourceGraph, writeNodeSource, resolveImportedColor } from './imported-graph-source.js';
 import { IFCX_APPEARANCE, IFCX_IMAGE, createIfcxImageDecoder, decodeIfcxAppearance } from './appearance-wire.js';
+import type { EvaluatedScene } from './param/evaluator.js';
 
 /**
  * The host supplies reached source/asset replies. Rust owns traversal, pass
  * ordering, eligibility, occurrence identity, deduplication, numerical operations
  * and completion. No host geometry walker or precomputed operation list exists.
  */
-export function executeImportedGraph(composed: Map<string, ComposedNode>, pathToId: Map<string, number>, mode: 1 | 2 | 3) {
-  const { nodes, indices } = sourceGraph(composed);
+export function executeImportedGraph(
+  composed: Map<string, ComposedNode>,
+  pathToId: Map<string, number>,
+  mode: 1 | 2 | 3,
+  evaluated?: EvaluatedScene,
+) {
+  const { nodes, indices } = sourceGraph(composed, evaluated?.edges);
   const source = new ImportedSourceDocument();
   const open = new ImportWriter(100).u64(source.store).u64(source.revision).u32(mode).u32(composed.size).u32(nodes.length);
   for (const node of nodes) {
-    open.identityString(node.path).u32(node.children.size);
-    for (const [edge, child] of node.children) {
+    const children = evaluated?.edges.get(node) ?? node.children;
+    open.identityString(node.path).u32(children.size);
+    for (const [edge, child] of children) {
       const index = indices.get(child);
       if (index === undefined) throw new Error('Imported geometry: source graph changed during admission');
       open.identityString(edge).u32(index);
@@ -50,7 +57,7 @@ export function executeImportedGraph(composed: Map<string, ComposedNode>, pathTo
       if (kind === 1) {
         ({ frame, transforms } = readFrame(event, nodes));
         const reply = new ImportWriter(102).u32(handle).u32(sequence);
-        writeNodeSource(reply, node, pathToId);
+        writeNodeSource(reply, node, pathToId, evaluated?.meshes.has(node));
         reply.run();
         continue;
       }
@@ -68,16 +75,21 @@ export function executeImportedGraph(composed: Map<string, ComposedNode>, pathTo
         const key = [node.path, expressId, transform.length ? transform.join(',') : 'identity', color ? color.join(',') : 'default'].join('|');
         new ImportWriter(103).u32(handle).u32(sequence).identityString(key).run();
       } else if (kind === 3) {
-        const raw = node.attributes.get(ATTR.MESH) as UsdMesh;
-        const admitted = source.admitMesh(frame, transforms, raw, identity);
         const reply = new ImportWriter(104).u32(handle).u32(sequence);
-        // A mesh authored without `faceVertexIndices` has always presented empty
-        // indices (the old `new Uint32Array(undefined)`); it must not abort the import.
-        reply.rows(admitted.definition.points).values(admitted.definition.faceVertexIndices ?? [])
-          .u32(admitted.definition.faceVertexCounts ? 1 : 0);
-        if (admitted.definition.faceVertexCounts) reply.values(admitted.definition.faceVertexCounts);
-        reply.u32(admitted.definition.normals ? 1 : 0);
-        if (admitted.definition.normals) reply.rows(admitted.definition.normals);
+        const mesh = evaluated?.meshes.get(node);
+        if (mesh) {
+          // Feed evaluated buffers into the same Rust placement and normals path.
+          reply.triples(mesh.positions).values(mesh.indices).u32(0).u32(0);
+        } else {
+          const raw = node.attributes.get(ATTR.MESH) as UsdMesh;
+          const { definition } = source.admitMesh(frame, transforms, raw, identity);
+          // Older sources may omit faceVertexIndices.
+          reply.rows(definition.points).values(definition.faceVertexIndices ?? [])
+            .u32(definition.faceVertexCounts ? 1 : 0);
+          if (definition.faceVertexCounts) reply.values(definition.faceVertexCounts);
+          reply.u32(definition.normals ? 1 : 0);
+          if (definition.normals) reply.rows(definition.normals);
+        }
         reply.run();
       } else if (kind === 4) {
         const points = source.pointDefinitions.get(node.path) ?? decodeIfcxPointSource(node.attributes);
@@ -100,7 +112,9 @@ export function executeImportedGraph(composed: Map<string, ComposedNode>, pathTo
           mesh.uvs = stageUvs(appearance.uvs);
           mesh.texture = { ...pixels, repeatS: appearance.repeatS, repeatT: appearance.repeatT };
         }
-        retainImportedSource(mesh, source); retainImportedSource(mesh.positions, source);
+        if (!evaluated?.meshes.has(node)) {
+          retainImportedSource(mesh, source); retainImportedSource(mesh.positions, source);
+        }
         meshes.push(mesh);
         new ImportWriter(106).u32(handle).u32(sequence).run();
       } else if (kind === 6) {

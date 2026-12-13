@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The helper is new on this branch. Reverse the surgical patch to verify that dropping the transfer list must fail the worker reply assertion.",
+  "key": "apps/viewer/src/workers/workerScope.ts",
+  "mutation": "tests/evidence/arch-w1-16c-workerscope/behaviour.oracle.patch",
+  "test": "apps/viewer/src/workers/workerScope.test.ts"
+}

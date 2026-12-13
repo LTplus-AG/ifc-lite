@@ -186,6 +186,22 @@ describe('takeSceneSnapshotGeometry', () => {
   });
 
   describe('direct GPU snapshot ownership', () => {
+    it('#12980 a stale reopen cannot clear a newer adoption of the same model', () => {
+      const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 5, z: 5 } };
+      const fit = { fitBounds: bounds, sceneBounds: bounds, orbitAnchorBounds: null };
+      const first = {}, second = {}, modelId = 'same-model';
+      registerDirectSnapshotOwner({ modelId, adoption: first, fit, typeToken: {} });
+      registerDirectSnapshotOwner({ modelId, adoption: second, fit, typeToken: {} });
+      try {
+        clearDirectSnapshotOwner({ modelId, adoption: first });
+        assert.equal(hasActiveDirectSnapshotOwner(), true);
+        assert.equal(lastFinalFitBounds(), bounds);
+      } finally {
+        clearDirectSnapshotOwner({ modelId, adoption: second, keepGpu: true });
+      }
+      assert.equal(hasActiveDirectSnapshotOwner(), false);
+    });
+
     it('tracks owner lifecycle, syncs bounds when active, and clears on explicit release', () => {
       const fit = {
         fitBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 5, z: 4 } },

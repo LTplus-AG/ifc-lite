@@ -24,6 +24,14 @@ export async function readIndexHtml(directory) {
   return readFile(index, 'utf8');
 }
 
+/** The local chunks `code` (the chunk at `file`) imports statically, as absolute paths. */
+export function chunkImports(directory, file, code) {
+  return staticImports(code)
+    .filter((specifier) => !/^[a-z][a-z0-9+.-]*:|^\/\//i.test(specifier))
+    .map((specifier) => (specifier.startsWith('/') ? resolveAsset(directory, specifier)
+      : resolveAsset(directory, `/${relative(directory, resolve(dirname(file), specifier))}`)));
+}
+
 /** Absolute paths of every JS file the browser loads before first paint, with their code. */
 export async function startupChunks(directory) {
   const eager = new Map();
@@ -33,11 +41,7 @@ export async function startupChunks(directory) {
     if (eager.has(file)) continue;
     const code = await readFile(file, 'utf8');
     eager.set(file, code);
-    for (const specifier of staticImports(code)) {
-      if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(specifier)) continue;
-      queue.push(specifier.startsWith('/') ? resolveAsset(directory, specifier)
-        : resolveAsset(directory, `/${relative(directory, resolve(dirname(file), specifier))}`));
-    }
+    queue.push(...chunkImports(directory, file, code));
   }
   return eager;
 }

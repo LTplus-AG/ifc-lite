@@ -251,4 +251,32 @@ describe('bulk writers are one undo step (#5861)', () => {
     useViewerStore.getState().redo('m');
     assert.equal(value(view, 10_000), 'X');
   });
+
+  it('preserves explicit property dataType across undo and redo', () => {
+    const view = install(['m']).get('m')!;
+    const m = view.setProperty(WALLS[0], 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String, undefined, false, 'IfcText');
+    assert.equal(m.dataType, 'IfcText');
+    useViewerStore.getState().recordMutationBatch('m', [m]);
+    useViewerStore.getState().undo('m');
+    assert.equal(view.getPropertyMutation(WALLS[0], 'Pset_WallCommon', 'Status'), undefined);
+    useViewerStore.getState().redo('m');
+    assert.equal(view.getPropertyMutation(WALLS[0], 'Pset_WallCommon', 'Status')?.dataType, 'IfcText');
+  });
+
+  it('restores the dataType an undone property update replaced (#12585)', () => {
+    const view = install(['m']).get('m')!;
+    const status = () => view.getPropertyMutation(WALLS[0], 'Pset_WallCommon', 'Status');
+    const edit = (value: string, dataType?: string) => useViewerStore.getState().recordMutationBatch('m', [
+      view.setProperty(WALLS[0], 'Pset_WallCommon', 'Status', value, PropertyValueType.String, undefined, false, dataType),
+    ]);
+    edit('EXISTING', 'IfcText');
+    edit('NEW', 'IfcLabel');
+    edit('PLANNED');
+    useViewerStore.getState().undo('m');
+    assert.deepEqual([status()?.value, status()?.dataType], ['NEW', 'IfcLabel']);
+    useViewerStore.getState().undo('m');
+    assert.deepEqual([status()?.value, status()?.dataType], ['EXISTING', 'IfcText']);
+    useViewerStore.getState().redo('m');
+    assert.deepEqual([status()?.value, status()?.dataType], ['NEW', 'IfcLabel']);
+  });
 });

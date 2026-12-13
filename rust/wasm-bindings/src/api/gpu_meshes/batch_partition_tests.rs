@@ -392,7 +392,7 @@ fn the_reported_occurrence_count_equals_what_reaches_the_shard() {
     });
 
     let (shard, rejected, dropped) =
-        encode_shard_routing_refusals_back(&refs, &[], materialized, [0.0; 3]);
+        encode_shard_routing_refusals_back(&refs, &[], &[], materialized, [0.0; 3]);
     assert_eq!(rejected, vec![materialized - 1], "the unplaceable member draws flat");
     assert_eq!(dropped, 1, "its placeholder reaches neither side");
 
@@ -419,7 +419,7 @@ fn take_back_rejected_counts_pushes_not_the_length_of_its_input() {
     // returning `rejected.len()` would say three meshes left the shard when
     // only two did — undercounting the shard's instances while the mesh stayed
     // in it.
-    let instanced = vec![(plain_mesh(), None), (plain_mesh(), None)];
+    let instanced = vec![(plain_mesh(), None, 0), (plain_mesh(), None, 0)];
     let rejected = [0usize, 1, 5];
     let mut collection = MeshCollection::new();
     let taken = take_back_rejected(instanced, &rejected, &mut collection);
@@ -466,13 +466,13 @@ fn instanced_occurrences_carry_their_finish_in_the_shard() {
         })
         .collect();
     let kiefer = vec![[f32::NAN, 0.9]; refs.len()];
-    let (shard, rejected, _) = encode_shard_routing_refusals_back(&refs, &kiefer, refs.len(), [0.0; 3]);
+    let (shard, rejected, _) = encode_shard_routing_refusals_back(&refs, &kiefer, &[], refs.len(), [0.0; 3]);
     assert!(rejected.is_empty(), "the group instances");
     let finishes = ifc_lite_geometry::decode_instance_finishes(&shard).expect("decodes");
     assert_eq!(finishes.len(), refs.len());
     assert!(finishes.iter().all(|f| f[0].is_nan() && (f[1] - 0.9).abs() < 1e-6), "{finishes:?}");
 
-    let (plain, _, _) = encode_shard_routing_refusals_back(&refs, &[], refs.len(), [0.0; 3]);
+    let (plain, _, _) = encode_shard_routing_refusals_back(&refs, &[], &[], refs.len(), [0.0; 3]);
     let unfinished = ifc_lite_geometry::decode_instance_finishes(&plain).expect("decodes");
     assert!(unfinished.iter().flatten().all(|v| v.is_nan()), "no finish, no field");
 }

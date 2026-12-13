@@ -6,7 +6,7 @@
   "description": "Private model reports and reviewed GitHub issue submission",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit",
     "test": "vitest run",
     "start": "node dist/bin.js"
   },

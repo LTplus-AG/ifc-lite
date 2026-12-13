@@ -33,6 +33,7 @@ export const BATCH_EXCLUDE = [
   'rust/clash/**',
   'rust/core/**',
   'rust/export/**',
+  'rust/ifcx-kernel/**',
   'rust/landxml/**',
   'rust/processing/**',
   'rust/testkit/**',

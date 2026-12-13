@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Leave sectionEnabled true on clearSection in viewer-html-commands.ts so the behavioral VM command test in viewer-html.test.ts must go red.",
+  "key": "packages/viewer/src/viewer-html-commands.ts",
+  "mutation": "tests/evidence/arch-w1-07-viewer-html-p2/mutation.oracle.patch",
+  "test": "packages/viewer/test/viewer-html.test.ts"
+}

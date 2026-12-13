@@ -30,6 +30,7 @@ import type { TranslationKey } from '@/i18n';
 import { isFeatureEnabled, type FeatureId } from '@/lib/features';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { createLazyExportDialog } from './lazy-export-dialog';
+import { RenderVideoExportCommand } from '../RenderVideoExportCommand';
 
 const CesiumIonExportDialog = createLazyExportDialog(() => import('../CesiumIonExportDialog').then((m) => ({ default: m.CesiumIonExportDialog })));
 const ExportDialog = createLazyExportDialog(() => import('../ExportDialog').then((m) => ({ default: m.ExportDialog })));
@@ -320,6 +321,19 @@ export const EXPORT_COMMANDS = [
     group: 4,
     emphasis: 'small',
   },
+  {
+    // A path-traced video of the saved presentation views (#12438).
+    id: 'render-video',
+    kind: 'dialog',
+    Dialog: RenderVideoExportCommand,
+    labelKey: 'exportCommands.renderVideo.label',
+    menuLabelKey: 'exportCommands.renderVideo.menuLabel',
+    tooltipKey: 'exportCommands.renderVideo.tooltip',
+    requires: 'model',
+    feature: 'view.render',
+    group: 4,
+    emphasis: 'small',
+  },
 ] as const satisfies readonly ExportCommand[];
 
 /**
@@ -346,7 +360,7 @@ export const EXPORT_COMMAND_IDS: readonly ExportCommandId[] = EXPORT_COMMANDS.ma
  * An icon per export command, supplied by the ribbon's icon set, plus the
  * one icon every extension-contributed exporter row shares.
  */
-export type ExportIconSet = Record<ExportCommandId | 'extension', React.ElementType>;
+export type ExportIconSet = Record<ExportCommandId | 'extension' | 'more', React.ElementType>;
 
 /** Split a registry-ordered list into its visual groups, preserving order. */
 export function groupExportCommands<T>(items: readonly T[], groupOf: (item: T, index: number) => number): T[][] {

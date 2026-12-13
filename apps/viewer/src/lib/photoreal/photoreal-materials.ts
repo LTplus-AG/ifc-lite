@@ -19,6 +19,9 @@
  * glazing, whatever the material is called.
  */
 
+import type { MeshData } from '@ifc-lite/geometry';
+import type { SceneInstancedPiece } from '@ifc-lite/renderer';
+import { mixNumber, mixSurfaceOptics } from './photoreal-signature.js';
 import { PHOTOREAL_PRESETS, type PhotorealPresetId } from './photoreal-material-presets.js';
 
 /** Mirrors `DEFAULT_MATERIAL_ROUGHNESS` in `@ifc-lite/renderer` mesh-material.ts. */
@@ -38,6 +41,8 @@ export interface PhotorealMaterialParams {
   baseDiffuseRoughness: number;
   specularRoughness: number;
   specularIor: number;
+  specularColor?: [number, number, number];
+  specularWeight?: number;
   transmissionWeight: number;
   transmissionColor: [number, number, number];
   /** IFC glazing is modelled as thin panes or slabs with unreliable winding;
@@ -49,10 +54,20 @@ export interface PhotorealMaterialParams {
   doubleSided: true;
 }
 
+type OpticalRgb = readonly [number, number, number];
+export interface SurfaceOptics {
+  SurfaceColour: OpticalRgb;
+  TransmissionColour?: number | OpticalRgb;
+  ReflectionColour?: number | OpticalRgb;
+  /** Retained with the authored style for scene identity. MuTracer does not scatter light in thin-walled panes. */
+  DiffuseTransmissionColour?: number | OpticalRgb;
+}
+
 export interface PhotorealMaterialInput {
   color: readonly [number, number, number, number];
   metallic?: number;
   roughness?: number;
+  surfaceOptics?: SurfaceOptics;
   /** Finish implied by the element's material name, applied where the file authored none. */
   preset?: PhotorealPresetId;
 }
@@ -70,22 +85,49 @@ export function srgbToLinear(c: number): number {
  * is glazing (an opaque preset cannot make it solid again) and an authored
  * metal is not glass.
  */
+function authoredGlazing(input: PhotorealMaterialInput): boolean {
+  return clamp01(input.color[3]) < PHOTOREAL_GLASS_ALPHA;
+}
+
 function effectivePreset(input: PhotorealMaterialInput): PhotorealPresetId | undefined {
   if (!input.preset) return undefined;
   const conflicts = PHOTOREAL_PRESETS[input.preset].transmissive
     ? (input.metallic ?? 0) > 0
-    : clamp01(input.color[3]) < PHOTOREAL_GLASS_ALPHA;
+    : authoredGlazing(input);
   return conflicts ? undefined : input.preset;
 }
 
+function linearRgb([r, g, b]: readonly [number, number, number]): [number, number, number] {
+  return [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
+}
+
+function transmissionTint(optics: SurfaceOptics | undefined): [number, number, number] | undefined {
+  const value = optics?.TransmissionColour;
+  if (value === undefined || !optics) return undefined;
+  if (typeof value !== 'number') return linearRgb(value);
+  const factor = clamp01(value);
+  const [r, g, b] = optics.SurfaceColour;
+  return linearRgb([r * factor, g * factor, b * factor]);
+}
+
+function authoredReflection(optics: SurfaceOptics | undefined): Pick<PhotorealMaterialParams, 'specularColor' | 'specularWeight'> {
+  const value = optics?.ReflectionColour;
+  if (value === undefined || !optics) return {};
+  return typeof value === 'number'
+    ? { specularColor: linearRgb(optics.SurfaceColour), specularWeight: clamp01(value) }
+    : { specularColor: linearRgb(value) };
+}
+
 export function photorealMaterialParams(input: PhotorealMaterialInput): PhotorealMaterialParams {
-  const [r, g, b, a] = input.color;
+  const [r, g, b] = input.color;
   const linear: [number, number, number] = [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
-  const authoredGlass = clamp01(a) < PHOTOREAL_GLASS_ALPHA;
+  const transmission = transmissionTint(input.surfaceOptics);
+  const authoredGlass = authoredGlazing(input);
   const presetId = effectivePreset(input);
   const preset = presetId ? PHOTOREAL_PRESETS[presetId] : undefined;
   const shared = {
     baseColor: linear,
+    ...authoredReflection(input.surfaceOptics),
     baseDiffuseRoughness: preset?.diffuseRoughness ?? 0,
     specularIor: preset?.ior ?? DEFAULT_IOR,
     emissionColor: linear,
@@ -102,7 +144,7 @@ export function photorealMaterialParams(input: PhotorealMaterialInput): Photorea
       baseMetalness: 0,
       specularRoughness: clamp01(input.roughness ?? preset?.roughness ?? PHOTOREAL_GLASS_ROUGHNESS),
       transmissionWeight: 1,
-      transmissionColor: tint,
+      transmissionColor: transmission ?? tint,
       geometryThinWalled: true,
     };
   }
@@ -111,7 +153,7 @@ export function photorealMaterialParams(input: PhotorealMaterialInput): Photorea
     baseMetalness: clamp01(input.metallic ?? preset?.metalness ?? 0),
     specularRoughness: clamp01(input.roughness ?? preset?.roughness ?? PHOTOREAL_DEFAULT_ROUGHNESS),
     transmissionWeight: 0,
-    transmissionColor: [1, 1, 1],
+    transmissionColor: transmission ?? [1, 1, 1],
     geometryThinWalled: false,
   };
 }
@@ -123,5 +165,61 @@ export function photorealMaterialParams(input: PhotorealMaterialInput): Photorea
 export function photorealMaterialKey(input: PhotorealMaterialInput): string {
   const q = (v: number | undefined): number => (v === undefined ? -1 : Math.round(clamp01(v) * 255));
   const [r, g, b, a] = input.color;
-  return `${q(r)},${q(g)},${q(b)},${q(a)},${clamp01(a) < PHOTOREAL_GLASS_ALPHA}|${q(input.metallic)},${q(input.roughness)}|${effectivePreset(input) ?? ''}`;
+  const optics = input.surfaceOptics;
+  const opticalKey = optics === undefined ? '' : `|${JSON.stringify([optics.SurfaceColour, optics.TransmissionColour, optics.ReflectionColour, optics.DiffuseTransmissionColour])}`;
+  return `${q(r)},${q(g)},${q(b)},${q(a)},${authoredGlazing(input)}|${q(input.metallic)},${q(input.roughness)}|${effectivePreset(input) ?? ''}${opticalKey}`;
+}
+
+function sameOpticalValue(a: number | OpticalRgb | undefined, b: number | OpticalRgb | undefined): boolean {
+  return a === b || (typeof a === 'object' && typeof b === 'object' &&
+    a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
+}
+
+function sameOptics(a: SurfaceOptics | undefined, b: SurfaceOptics | undefined): boolean {
+  return a === b || (a !== undefined && b !== undefined &&
+    sameOpticalValue(a.SurfaceColour, b.SurfaceColour) &&
+    sameOpticalValue(a.TransmissionColour, b.TransmissionColour) &&
+    sameOpticalValue(a.ReflectionColour, b.ReflectionColour) &&
+    sameOpticalValue(a.DiffuseTransmissionColour, b.DiffuseTransmissionColour));
+}
+
+interface MaterialEntry {
+  r: number; g: number; b: number; a: number;
+  metallic: number | undefined;
+  roughness: number | undefined;
+  preset: PhotorealPresetId | undefined;
+  material: PhotorealMaterialInput;
+  key: string;
+}
+
+/**
+ * One collect's Render materials by appearance. A key string per piece per
+ * walk was GC pressure, and a memo kept per piece across walks held heap for
+ * as long as the geometry lived (#12593): this allocates per distinct
+ * material and is dropped with the collect.
+ */
+export class MaterialTable {
+  private readonly entries = new Map<number, MaterialEntry[]>();
+
+  get(md: MeshData | SceneInstancedPiece, preset?: PhotorealPresetId, optics?: SurfaceOptics): MaterialEntry {
+    const color = md.color;
+    const r = color[0], g = color[1], b = color[2], a = color[3];
+    const metallic = 'linear' in md ? undefined : md.material?.metallic;
+    const roughness = 'linear' in md ? undefined : md.material?.roughness;
+    const finishHash = mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(0, r), g), b), a), metallic ?? -1), roughness ?? -1);
+    const hash = mixSurfaceOptics(finishHash, optics);
+    let bucket = this.entries.get(hash);
+    if (bucket) for (const e of bucket) {
+      if (e.r === r && e.g === g && e.b === b && e.a === a && e.metallic === metallic && e.roughness === roughness
+        && e.preset === preset && sameOptics(e.material.surfaceOptics, optics)) return e;
+    }
+    const material: PhotorealMaterialInput = {
+      color, metallic, roughness, preset,
+      ...(optics && { surfaceOptics: optics }),
+    };
+    const entry = { r, g, b, a, metallic, roughness, preset, material, key: photorealMaterialKey(material) };
+    if (!bucket) { bucket = []; this.entries.set(hash, bucket); }
+    bucket.push(entry);
+    return entry;
+  }
 }

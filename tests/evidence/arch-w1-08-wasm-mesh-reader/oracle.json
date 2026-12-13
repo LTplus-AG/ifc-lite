@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip attachMeshTexture in wasm-mesh-reader.ts so wasm-mesh-reader.test.ts must go red on texture, transfer, and byte-count assertions.",
+  "key": "packages/geometry/src/wasm-mesh-reader.ts",
+  "mutation": "tests/evidence/arch-w1-08-wasm-mesh-reader/mutation.oracle.patch",
+  "test": "packages/geometry/src/wasm-mesh-reader.test.ts"
+}

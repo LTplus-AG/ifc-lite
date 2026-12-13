@@ -18,199 +18,29 @@
  */
 
 import { trackExportCompleted } from '@/lib/analytics';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X, EyeOff, Palette, Check, Plus, Trash2, Pencil, Copy, Download, Upload, ArrowUpDown, SwatchBook } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { X, EyeOff, Palette, Plus, Download, Upload, SwatchBook } from 'lucide-react';
 import { currentNativeLensRuleId, discoverNativeLensData, isolateNativeLensRule, releaseNativeLensRuleIsolation, switchNativeLens } from '@/lib/lens/native-controls';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { EmptyState } from '@/components/ui/empty-state';
-import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui/toast';
-import { tourAnchor, TOUR_ANCHORS, lensCardAnchor } from '@/lib/tours/anchors';
+import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useViewerStore } from '@/store';
 import { useLensDiscovery } from '@/hooks/useLensDiscovery';
 import { LensEditor } from './LensEditor';
 import { cloneLensRules } from './lens-editor-utils';
-import { TYPE_LABEL_KEYS } from './lens-editor-labels';
 import { AutoColorEditor } from './AutoColorEditor';
 export { AutoColorEditor } from './AutoColorEditor';
 import { exportLensFile, importLensFile } from './lens-import';
-import type { Lens, AutoColorLegendEntry } from '@/store/slices/lensSlice';
+import type { Lens } from '@/store/slices/lensSlice';
 import { useTranslation } from '@/i18n';
 import { useLensEditorRequest } from './useArtifactEditorRequest';
-import { RuleRow, AutoColorRow } from './LensLegendRows';
+import { LensCard } from './LensCard';
 import { AssistantAction } from './assistant/AssistantAction';
 
 interface LensPanelProps {
   onClose?: () => void;
-}
-
-// ─── Lens editor (create/edit mode) ─────────────────────────────────────────
-
-// ─── Lens card (read-only display) ──────────────────────────────────────────
-
-function LensCard({
-  lens,
-  isActive,
-  onToggle,
-  onEdit,
-  onDuplicate,
-  onDelete,
-  isolatedRuleId,
-  onIsolateRule,
-  ruleCounts,
-  autoColorLegend,
-}: {
-  lens: Lens;
-  isActive: boolean;
-  onToggle: (id: string) => void;
-  onEdit?: (lens: Lens) => void;
-  onDuplicate?: (id: string) => void;
-  onDelete?: (id: string) => void;
-  isolatedRuleId?: string | null;
-  onIsolateRule?: (ruleId: string) => void;
-  ruleCounts?: Map<string, number>;
-  autoColorLegend?: AutoColorLegendEntry[];
-}) {
-  const { t } = useTranslation();
-  const isAutoColor = !!lens.autoColor;
-  const enabledRuleCount = lens.rules.filter(r => r.enabled).length;
-  const [legendSort, setLegendSort] = useState<'count' | 'name-asc' | 'name-desc'>('count');
-
-  const legendToShow = useMemo(() => {
-    if (!isAutoColor || !autoColorLegend) return undefined;
-    if (legendSort === 'count') return autoColorLegend; // already sorted by count desc from engine
-    const sorted = [...autoColorLegend];
-    if (legendSort === 'name-asc') sorted.sort((a, b) => a.name.localeCompare(b.name));
-    else sorted.sort((a, b) => b.name.localeCompare(a.name));
-    return sorted;
-  }, [isAutoColor, autoColorLegend, legendSort]);
-
-  const cycleLegendSort = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-    setLegendSort(prev => prev === 'count' ? 'name-asc' : prev === 'name-asc' ? 'name-desc' : 'count');
-  }, []);
-
-  const sortLabel = legendSort === 'count'
-    ? t('lensPanel.card.sortCount')
-    : legendSort === 'name-asc' ? t('lensPanel.card.sortNameAsc') : t('lensPanel.card.sortNameDesc');
-
-  return (
-    /* Nested legend and action buttons prevent a native wrapper button; the header button supplies keyboard activation. */
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
-    <div
-      className={cn(
-        'border-2 transition-colors group rounded-sm',
-        isActive
-          ? 'border-primary bg-white'
-          : 'border-zinc-200 dark:border-zinc-700 bg-white hover:border-zinc-400 dark:hover:border-zinc-500',
-      )}
-      onClick={(event) => {
-        if (!(event.target as Element).closest('button')) onToggle(lens.id);
-      }}
-      {...tourAnchor(lensCardAnchor(lens.id))}
-    >
-      <div className="flex items-center justify-between px-3 py-2">
-        <button
-          type="button"
-          aria-pressed={isActive}
-          onClick={() => onToggle(lens.id)}
-          className="flex flex-1 items-center justify-between gap-2 min-w-0 self-stretch cursor-pointer text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          {isActive ? (
-            <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />
-          ) : isAutoColor ? (
-            <SwatchBook className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500 flex-shrink-0" />
-          ) : (
-            <Palette className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500 flex-shrink-0" />
-          )}
-          <span className="text-xs font-bold uppercase tracking-wider text-zinc-900 dark:text-zinc-100 truncate">
-            {lens.name}
-          </span>
-          <span className="text-2xs text-zinc-500 dark:text-zinc-400 font-mono ml-auto shrink-0">
-            {isAutoColor ? t(TYPE_LABEL_KEYS[lens.autoColor!.source]) : t('lensPanel.card.ruleCount', { count: enabledRuleCount })}
-          </span>
-        </button>
-        <div className="flex items-center gap-1">
-          {onDuplicate && (
-            <IconButton
-              label={lens.builtin ? t('lensPanel.card.duplicateBuiltinTooltip') : t('lensPanel.card.duplicateTooltip')}
-              size="icon-xs"
-              onClick={(e) => { e.stopPropagation(); onDuplicate(lens.id); }}
-              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200"
-            >
-              <Copy className="h-3 w-3" />
-            </IconButton>
-          )}
-          {onEdit && !lens.builtin && (
-            <IconButton
-              label={t('lensPanel.card.editTooltip')}
-              size="icon-xs"
-              onClick={(e) => { e.stopPropagation(); onEdit(lens); }}
-              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200"
-            >
-              <Pencil className="h-3 w-3" />
-            </IconButton>
-          )}
-          {!lens.builtin && onDelete && (
-            <IconButton
-              label={t('lensPanel.card.deleteTooltip')}
-              size="icon-xs"
-              onClick={(e) => { e.stopPropagation(); onDelete(lens.id); }}
-              className="h-6 w-6 p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-zinc-400 hover:text-foreground dark:text-zinc-500"
-            >
-              <Trash2 className="h-3 w-3" />
-            </IconButton>
-          )}
-        </div>
-      </div>
-      {isActive && legendToShow && legendToShow.length > 0 && (
-        <div className="border-t border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60" {...tourAnchor(TOUR_ANCHORS.lensLegend)}>
-          <div className="flex items-center justify-between px-3 py-1 border-b border-zinc-200/60 dark:border-zinc-700/60">
-            <span className="text-2xs uppercase tracking-wider text-zinc-400 dark:text-zinc-500 font-medium">
-              {t('lensPanel.card.legendValuesCount', { count: legendToShow.length })}
-            </span>
-            <button
-              onClick={cycleLegendSort}
-              className="flex items-center gap-0.5 text-2xs uppercase tracking-wider text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300"
-              title={t('lensPanel.card.sortLegendTooltip')}
-            >
-              <ArrowUpDown className="h-2.5 w-2.5" />
-              {sortLabel}
-            </button>
-          </div>
-          <div className="max-h-[220px] overflow-y-auto py-0.5">
-          {legendToShow.map(entry => (
-            <AutoColorRow
-              key={entry.id}
-              entry={entry}
-              isIsolated={isolatedRuleId === entry.id}
-              onClick={onIsolateRule ? () => onIsolateRule(entry.id) : undefined}
-            />
-          ))}
-          </div>
-        </div>
-      )}
-
-      {/* Rule-based color legend (shown when active + rule lens) */}
-      {isActive && !isAutoColor && (
-        <div className="border-t border-zinc-200 dark:border-zinc-700 py-0.5 bg-zinc-50 dark:bg-zinc-800/60" {...tourAnchor(TOUR_ANCHORS.lensLegend)}>
-          {lens.rules.map(rule => {
-            const count = ruleCounts?.get(rule.id) ?? 0;
-            return (
-              <RuleRow
-                key={rule.id}
-                rule={rule}
-                count={count}
-                isIsolated={isolatedRuleId === rule.id}
-                onClick={onIsolateRule ? () => onIsolateRule(rule.id) : undefined}
-              />
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
 }
 
 // ─── Main panel ─────────────────────────────────────────────────────────────
@@ -398,12 +228,12 @@ export function LensPanel({ onClose }: LensPanelProps) {
   }, [importLenses]);
 
   return (
-    <div className="h-full flex flex-col bg-white">
+    <div className="h-full flex flex-col bg-card">
       {/* Header */}
-      <div className="flex items-center justify-between p-3 border-b-2 border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900">
+      <div className="flex items-center justify-between p-3 border-b-2 border-border bg-muted">
         <div className="flex items-center gap-2">
           <Palette className="h-4 w-4 text-primary" />
-          <h2 className="font-bold uppercase tracking-wider text-xs text-zinc-900 dark:text-zinc-100">
+          <h2 className="font-bold uppercase tracking-wider text-xs text-foreground">
             {t('lensPanel.title')}
           </h2>
         </div>
@@ -521,26 +351,28 @@ export function LensPanel({ onClose }: LensPanelProps) {
         {/* New lens buttons */}
         {!editingLens && !creatingAutoColor && (
           <div className="space-y-1.5">
-            <button
+            <Button
+              variant="outline"
               onClick={handleNewLens}
-              className="w-full border-2 border-dashed border-zinc-300 dark:border-zinc-600 hover:border-primary dark:hover:border-primary py-2.5 flex items-center justify-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-primary transition-colors rounded-sm"
+              className="w-full h-auto border-2 border-dashed border-input hover:border-primary py-2.5 flex items-center justify-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-primary transition-colors rounded-sm"
             >
               <Plus className="h-3.5 w-3.5" />
               {t('lensPanel.newRuleLensButton')}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="outline"
               onClick={handleNewAutoColorLens}
-              className="w-full border-2 border-dashed border-zinc-300 dark:border-zinc-600 hover:border-primary dark:hover:border-primary py-2.5 flex items-center justify-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-primary transition-colors rounded-sm"
+              className="w-full h-auto border-2 border-dashed border-input hover:border-primary py-2.5 flex items-center justify-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-primary transition-colors rounded-sm"
             >
               <SwatchBook className="h-3.5 w-3.5" />
               {t('lensPanel.newAutoColorLensButton')}
-            </button>
+            </Button>
           </div>
         )}
       </div>
 
       {/* Status footer */}
-      <div className="p-2 border-t-2 border-zinc-200 dark:border-zinc-800 text-2xs uppercase tracking-wide text-zinc-600 dark:text-zinc-400 text-center bg-zinc-50 dark:bg-zinc-900 font-mono">
+      <div className="p-2 border-t-2 border-border text-2xs uppercase tracking-wide text-muted-foreground text-center bg-muted font-mono">
         {activeLensId
           ? t('lensPanel.footer.active', {
               colored: lensColorMapSize,

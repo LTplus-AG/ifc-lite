@@ -91,7 +91,7 @@ export function generatePropertyAndQuantitySetEntities(
   // An element this session created, such as a copied wall, is a new object: its sets get new GlobalIds (#9296).
   const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
     options.freshEditedSetGlobalIds || pass.isOverlayCreated(host) ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
-  for (const { entityId, psets, sourceMembers, sourceUnits, replaces, sourceText } of pass.newPropertySets) {
+  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;
@@ -108,6 +108,7 @@ export function generatePropertyAndQuantitySetEntities(
       sourceUnits,
       keptGlobalIds(entityId, replaces),
       sourceText,
+      sourceEnums,
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;

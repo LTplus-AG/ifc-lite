@@ -29,6 +29,13 @@ test('Refs #7955 notice bundle preserves attribution bytes and refuses corrupted
   assert.match(renderNotices({ components: [{ ...component, notices: [] }] }, () => ''), /OPEN: upstream package contains no licence text/);
 });
 
+test('#13183 an MPL-2.0 crates.io component names where its source code is', () => {
+  const crate = { name: 'ifcx-param', version: '0.2.1', license: 'MPL-2.0 AND MIT', source: 'registry+https://github.com/rust-lang/crates.io-index', scope: 'pkg-ifcx-param', notices: [] };
+  assert.match(renderNotices({ components: [crate] }, () => ''), /^Source code: https:\/\/crates\.io\/api\/v1\/crates\/ifcx-param\/0\.2\.1\/download$/m);
+  assert.doesNotMatch(renderNotices({ components: [{ ...crate, license: 'MIT' }] }, () => ''), /^Source code:/m);
+  assert.match(renderNotices({ components: [{ ...crate, source: 'git+https://example.org/ifcx-param' }] }, () => ''), /^OPEN: MPL-2\.0 component from outside crates\.io/m);
+});
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'notice-inputs-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

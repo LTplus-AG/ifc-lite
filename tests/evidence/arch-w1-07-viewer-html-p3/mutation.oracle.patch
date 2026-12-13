@@ -1,0 +1,12 @@
+diff --git a/packages/viewer/src/viewer-html-runtime.ts b/packages/viewer/src/viewer-html-runtime.ts
+--- a/packages/viewer/src/viewer-html-runtime.ts
++++ b/packages/viewer/src/viewer-html-runtime.ts
+@@ -111,7 +111,7 @@ function foldOrigin(positions, origin) {
+   const ox = origin[0], oy = origin[1], oz = origin[2];
+   const out = new Float32Array(positions.length);
+   for (let i = 0; i < positions.length; i += 3) {
+-    out[i] = positions[i];
++    out[i] = positions[i] + ox;
+     out[i + 1] = positions[i + 1] + oy;
+     out[i + 2] = positions[i + 2] + oz;
+   }

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Dropping the cut’s horizontal paper placement must fail the canvas assertion for the sheet-space cut polygon vertex.",
+  "key": "apps/viewer/src/components/viewer/drawing/drawModelContent2D.ts",
+  "mutation": "tests/evidence/arch-w1-14-drawing2d-p2/cut-sheet-offset.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/Drawing2DCanvas.markupSheetSpace.test.tsx"
+}

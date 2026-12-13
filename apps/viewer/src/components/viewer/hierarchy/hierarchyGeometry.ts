@@ -6,6 +6,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { sharedMeshedIds } from '@/lib/object-count';
+import { isAsyncHydratingDataStore } from '@/lib/unbounded/use-unbounded-hydration';
 
 /**
  * Build the global-id set used by hierarchy geometry filters.
@@ -62,7 +63,7 @@ export function collectAnnotationEntityIds(
 ): Set<number> {
   const ids = new Set<number>();
   const addFrom = (store: IfcDataStore | null | undefined, toGlobal: (localId: number) => number) => {
-    if (typeof store?.getEntitiesByType !== 'function') return;
+    if (typeof store?.getEntitiesByType !== 'function' || isAsyncHydratingDataStore(store)) return;
     for (const entity of store.getEntitiesByType('IfcAnnotation')) {
       ids.add(toGlobal(entity.expressId));
     }

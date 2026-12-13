@@ -68,7 +68,7 @@ function load(scene: Scene): WeakRef<object>[] {
 describe('GPU instance pool releases CPU geometry with the scene (#11373)', () => {
   it('releaseGeometryData frees the template arrays the pool grouped', async () => {
     const scene = new Scene();
-    assert.equal(scene.setGpuInstancing(true), true);
+    assert.equal(scene.setGpuInstancing(true, 0), true);
     const refs = load(scene);
     assert.notEqual(scene.getGpuInstancePool(), null, 'the pool holds the template');
     scene.releaseGeometryData();
@@ -79,7 +79,7 @@ describe('GPU instance pool releases CPU geometry with the scene (#11373)', () =
 
   it('a template registered after the release still shares its group by hash', () => {
     const scene = new Scene();
-    scene.setGpuInstancing(true);
+    scene.setGpuInstancing(true, 0);
     load(scene);
     scene.releaseGeometryData();
     const before = scene.getInstancedTemplates()[0]!.poolGroup;

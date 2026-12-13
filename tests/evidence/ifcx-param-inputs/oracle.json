@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Keep the stale occurrence's baked edge in the extraction view and the parser witness observes the duplicate body.",
+  "key": "packages/ifcx/src/param/evaluate-occurrences.ts",
+  "mutation": "tests/evidence/ifcx-param-inputs/unmasked-bake.oracle.patch",
+  "test": "packages/ifcx/src/param/evaluator.test.ts"
+}

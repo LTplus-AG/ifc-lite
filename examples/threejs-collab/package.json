@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "vite --port 5175",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit"
   },
   "dependencies": {
     "@ifc-lite/collab": "workspace:*",

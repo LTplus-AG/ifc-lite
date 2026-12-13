@@ -23,8 +23,9 @@ export function wasmRuntimeAssets(directory, { stem = 'ifc-lite' } = {}) {
     if (!inside(actual) || actual !== path || !statSync(actual).isFile()) throw new Error(`foreign runtime asset: ${name}`);
     return path;
   }
-  checked(`${stem}_bg.wasm`);
-  assets.add(`${stem}_bg.wasm`);
+  const binary = `${stem}_bg.wasm`;
+  if (statSync(checked(binary)).size === 0) throw new Error(`empty runtime asset: ${binary}`);
+  assets.add(binary);
   const pending = [`${stem}.js`];
   while (pending.length) {
     const name = pending.pop();

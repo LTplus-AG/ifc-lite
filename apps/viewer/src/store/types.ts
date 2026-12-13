@@ -597,6 +597,8 @@ export interface FederatedModel extends ModelLoadReportFields {
   loadState?: 'pending' | 'streaming-geometry' | 'hydrating-metadata' | 'complete' | 'error';
   /** Present only on a retained-kernel load (#7955 M2): shape-only, with every unpublished product listed. */
   retainedGeometry?: import('./retainedGeometry.js').RetainedGeometrySummary;
+  /** True when opened via read-only unbounded OPFS/WebGPU streaming (#13165). */
+  isUnboundedStreaming?: boolean;
   /** Geometry-first readiness for large desktop loads. */
   geometryLoadState?: GeometryLoadState;
   /** Metadata availability state for lazy desktop loads. */

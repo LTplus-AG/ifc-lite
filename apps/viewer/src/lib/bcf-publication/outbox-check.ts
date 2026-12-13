@@ -98,7 +98,7 @@ async function allTopics(connection: PublicationConnection, projectId: string): 
 }
 
 const candidateOf = (item: BcfTopicDto | BcfCommentDto): OutboxCandidate => ({ guid: item.guid,
-  ...('topic_type' in item || 'title' in item ? { fields: statedOwnedFields(item as unknown as Record<string, unknown>) } : {}),
+  ...('topic_type' in item || 'title' in item ? { fields: statedOwnedFields(item) } : {}),
   ...('title' in item && item.title ? { title: item.title } : {}),
   ...('creation_author' in item && item.creation_author ? { author: item.creation_author } : {}),
   ...('author' in item && item.author ? { author: item.author } : {}),
@@ -149,9 +149,9 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
   }
   if (entry.operation === 'updateTopic') {
     const remote = await connection.client.getTopic(projectId, topicGuid);
-    if (sameOwnedFields(remote as unknown as Record<string, unknown>, entry.payload)) return { at, result: 'committed', candidates: [candidateOf(remote)] };
-    if (entry.baseline && sameOwnedFields(remote as unknown as Record<string, unknown>, entry.baseline)) return { at, result: 'absent', candidates: [] };
-    return { at, result: 'ambiguous', candidates: [candidateOf(remote)], note: `The server topic differs from both the update and its baseline: ${JSON.stringify(ownedFields(remote as unknown as Record<string, unknown>)).slice(0, 300)}` };
+    if (sameOwnedFields(remote, entry.payload)) return { at, result: 'committed', candidates: [candidateOf(remote)] };
+    if (entry.baseline && sameOwnedFields(remote, entry.baseline)) return { at, result: 'absent', candidates: [] };
+    return { at, result: 'ambiguous', candidates: [candidateOf(remote)], note: `The server topic differs from both the update and its baseline: ${JSON.stringify(ownedFields(remote)).slice(0, 300)}` };
   }
   const comments = await connection.client.getComments(projectId, topicGuid);
   const text = String(entry.payload.comment ?? '');

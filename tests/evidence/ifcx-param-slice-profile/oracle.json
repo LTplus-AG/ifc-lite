@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Ignore the requested bake profile at the WASM evaluator boundary. The basin's Clearance children must disappear and fail the adapter-backed slice test.",
+  "key": "rust/wasm-bindings/src/ifcx_param_slice.rs",
+  "mutation": "tests/evidence/ifcx-param-slice-profile/ignore-profile.oracle.patch",
+  "test": "rust/wasm-bindings/tests/ifcx_param_slice.rs"
+}

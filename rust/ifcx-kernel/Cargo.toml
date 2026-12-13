@@ -2,9 +2,6 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Workspace member only until its first publish (ifcx-param docs/implementation.md, PR b):
-# that PR removes `publish = false` and adds it to CRATES in scripts/lib/crates-io.mjs ahead of
-# ifc-lite-wasm. An unpublished CRATES entry makes check:rust-semver report NO_BASELINE.
 [package]
 name = "ifc-lite-ifcx-kernel"
 version.workspace = true
@@ -16,7 +13,6 @@ description = "ifcx-param Kernel over ifc-lite-geometry"
 keywords = ["ifc", "ifcx", "parametric", "bim", "geometry"]
 categories = ["graphics"]
 readme = "README.md"
-publish = false
 
 [dependencies]
 ifc-lite-geometry.workspace = true

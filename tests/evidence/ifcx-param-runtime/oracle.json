@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Leaving the authored extraction edges in place gives the stale occurrence its stored body instead of the evaluated body.",
+  "key": "packages/ifcx/src/param/evaluated-meshes.ts",
+  "mutation": "tests/evidence/ifcx-param-runtime/keep-stored-edges.oracle.patch",
+  "test": "packages/ifcx/src/param/evaluator.test.ts"
+}

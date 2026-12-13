@@ -17,6 +17,8 @@
  * file, not just that the exit code moved.
  */
 
+import { ciJobSkipReason } from './lib/pre-handoff-ci-mirror.mjs';
+import { readFilterGlobs } from './ci-base-stale.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -41,11 +43,11 @@ import {
   parseFilterBlock,
   splitJobs,
   gatingFilters,
-  parseWorkflowPrPaths,
   deriveInputs,
   dropSubsumed,
   gitignoreToGlobs,
 } from './lib/ci-path-coverage.mjs';
+import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 import { jobCondition } from './lib/workflow-job-condition.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -126,7 +128,7 @@ function makeTree(overrides = {}) {
   // The check reads its own source and its own lib out of the tree it is
   // pointed at, so the fixture must carry both for self-coverage to resolve.
   writeFileSync(join(root, 'scripts/check-ci-path-coverage.mjs'), readFileSync(CHECK, 'utf8'));
-  for (const lib of ['ci-path-coverage.mjs', 'workflow-job-condition.mjs']) {
+  for (const lib of ['changes-filters.mjs', 'ci-path-coverage.mjs', 'workflow-job-condition.mjs']) {
     writeFileSync(join(root, 'scripts/lib', lib), readFileSync(join(HERE, 'lib', lib), 'utf8'));
   }
   writeFileSync(
@@ -154,6 +156,56 @@ test('a tree with no holes passes', () => {
     const { status, out } = run(root);
     assert.equal(status, 0, out);
     assert.match(out, /all inside their own trigger/);
+  });
+});
+
+test('#13321 only the changes producer can supply paths to the audit, mirror and stale-base check', () => {
+  const decoy = `  unrelated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            frontend:
+              - '**'
+            rust:
+              - '**'`;
+  const workflow = (path, every = false) => WORKFLOW(`            frontend:
+              - '${path}'${every ? "\n              - 'docs/**'" : ''}
+            rust:
+              - 'rust/**'`, DEFAULT_STEPS)
+    .replace('          filters: |', every ? '          predicate-quantifier: every\n          filters: |' : '          filters: |')
+    .replace('  changes:', `${decoy}\n  changes:`)
+    .replace('  gated:', '  perf-ratchet:') + `
+  native-instructions:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo native
+`;
+  for (const [path, expected] of [['docs/**', 1], ['**', 0]]) {
+    const fixtureWorkflow = workflow(path);
+    withTree({ workflow: fixtureWorkflow, gate: "const dir = 'packages/cli';" }, (root) => {
+      mkdirSync(join(root, 'packages/cli'), { recursive: true });
+      writeFileSync(join(root, 'packages/cli/package.json'), '{"name":"@t/cli"}');
+      const result = run(root);
+      assert.equal(result.status, expected, result.out);
+      if (expected) assert.match(result.out, /packages\/cli/);
+    });
+    assert.equal(ciJobSkipReason(fixtureWorkflow, 'perf-ratchet', ['packages/cli/package.json']) === null, !expected);
+    assert.deepEqual(readFilterGlobs(fixtureWorkflow), { perfGlobs: [path], rustGlobs: ['rust/**'], nativeGlobs: ['rust/**'] });
+  }
+  const intersection = workflow('**', true);
+  assert.throws(() => readFilterGlobs(intersection), /predicate-quantifier: every/);
+  const inline = workflow('**').replace(/        id: filter[\s\S]*?\n  perf-ratchet:/,
+    `        id: filter\n        with: {filters: "frontend: ['docs/**']"}\n  perf-ratchet:`);
+  assert.throws(() => ciJobSkipReason(inline, 'perf-ratchet', ['src/a']), /paths-filter.*with/);
+  assert.throws(() => readFilterGlobs(inline), /paths-filter.*with/);
+  withTree({ workflow: inline }, (root) => {
+    const result = run(root);
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /paths-filter.*with/);
   });
 });
 
@@ -510,11 +562,12 @@ test('an unreadable job `if:` is a NAMED failure of the check (#10628)', () => {
 test('parseWorkflowPrPaths distinguishes no-paths from a paths list', () => {
   assert.deepEqual(
     parseWorkflowPrPaths("on:\n  pull_request:\n    branches: [main]\n    paths:\n      - 'a/**'\n"),
-    { triggersOnPr: true, paths: ['a/**'] },
+    { triggersOnPr: true, paths: ['a/**'], pathsIgnore: null },
   );
   assert.deepEqual(parseWorkflowPrPaths('on:\n  pull_request:\n    branches: [main]\n'), {
     triggersOnPr: true,
     paths: null,
+    pathsIgnore: null,
   });
   assert.equal(parseWorkflowPrPaths('on:\n  schedule:\n    - cron: "0 0 * * *"\n').triggersOnPr, false);
 });
@@ -795,16 +848,27 @@ const PR_BLOCK = "on:\n  pull_request:\n    paths:\n      - 'rust/**'\n";
 
 test('parseWorkflowPrPaths still reads the block form it was written for', () => {
   // The refusals below must not have been bought by refusing everything.
-  assert.deepEqual(parseWorkflowPrPaths(PR_BLOCK), { triggersOnPr: true, paths: ['rust/**'] });
+  assert.deepEqual(parseWorkflowPrPaths(PR_BLOCK), { triggersOnPr: true, paths: ['rust/**'], pathsIgnore: null });
   assert.deepEqual(parseWorkflowPrPaths("on:\n  pull_request:\n    paths-ignore:\n      - 'docs/**'\n"), {
     triggersOnPr: true,
     paths: null,
+    pathsIgnore: ['docs/**'],
   });
   // No `paths:` at all is genuinely "every path", and must stay null.
   assert.deepEqual(parseWorkflowPrPaths('on:\n  pull_request:\n'), {
     triggersOnPr: true,
     paths: null,
+    pathsIgnore: null,
   });
+});
+
+test('a negated paths entry is refused, not read as coverage', () => {
+  assert.throws(
+    () => parseWorkflowPrPaths("on:\n  pull_request:\n    paths:\n      - 'a/**'\n      - '!a/b/**'\n"),
+    /negated entry \(!a\/b\/\*\*\)/,
+  );
+  // In paths-ignore a `!` only narrows the ignore, so it is kept.
+  assert.deepEqual(parseWorkflowPrPaths("on:\n  pull_request:\n    paths-ignore:\n      - 'a/**'\n      - '!a/b/**'\n").pathsIgnore, ['a/**', '!a/b/**']);
 });
 
 test('an INLINE paths list is refused, not read as "triggers on everything"', () => {
@@ -843,5 +907,18 @@ test('the checker NAMES the workflow it could not parse, rather than throwing a 
   assert.match(r.out, /zz-inline-paths\.yml/, 'the report must name the workflow');
   assert.match(r.out, /written inline/);
   assert.doesNotMatch(r.out, /at parseWorkflowPrPaths/, 'not an uncaught stack trace');
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('a pull_request paths-ignore fails closed instead of reading as "every path"', () => {
+  const root = mirrorRepo();
+  writeFileSync(
+    join(root, '.github/workflows/zz-paths-ignore.yml'),
+    "name: Ignore\non:\n  pull_request:\n    paths-ignore:\n      - 'scripts/**'\njobs:\n  a:\n    name: A\n" +
+      '    runs-on: ubuntu-latest\n    steps:\n      - run: node scripts/check-module-size.mjs\n',
+  );
+  const r = run(root);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /zz-paths-ignore\.yml -- on\.pull_request\.paths-ignore is not supported by this audit/);
   rmSync(root, { recursive: true, force: true });
 });

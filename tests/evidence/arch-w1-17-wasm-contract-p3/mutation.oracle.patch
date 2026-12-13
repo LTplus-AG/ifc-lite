@@ -1,0 +1,33 @@
+diff --git a/scripts/wasm-contract/core-mesh-contracts.mjs b/scripts/wasm-contract/core-mesh-contracts.mjs
+--- a/scripts/wasm-contract/core-mesh-contracts.mjs
++++ b/scripts/wasm-contract/core-mesh-contracts.mjs
+@@ -151,13 +151,22 @@
+   console.log('\n📋 Error handling');
+ 
+   test('should handle completely invalid content gracefully', () => {
+-    try {
+-      const collection = parseMeshesViaPrePass(api, 'not valid ifc content at all');
+-      assert.equal(collection.length, 0, 'Invalid content should produce empty collection');
+-      collection.free();
+-    } catch {
+-      // swallow-ok: throwing a JS error on invalid IFC is an accepted contract outcome
+-    }
++    let threw = false;
++    let meshCount = null;
++    try {
++      const collection = parseMeshesViaPrePass(api, 'not valid ifc content at all');
++      try {
++        meshCount = collection.length;
++      } finally {
++        collection.free();
++      }
++    } catch {
++      // swallow-ok: throwing a JS error on invalid IFC is an accepted contract outcome
++      threw = true;
++    }
++    if (!threw) {
++      assert.equal(meshCount, 0, 'Invalid content should produce empty collection');
++    }
+   });
+ 
+   test('should handle truncated IFC content gracefully', () => {

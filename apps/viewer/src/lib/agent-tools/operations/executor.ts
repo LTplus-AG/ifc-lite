@@ -327,9 +327,14 @@ export async function executeOperation(
     }) };
   owned.set(snapshot.id, job);
   // Retain and settle the actual service promise. Cancellation never claims rollback.
-  void Promise.resolve().then(() => { active(); return entry.execute(input, { ...context, ...operationContext, signal: controller.signal, checkpoint: active, progress: detail => {
+  void Promise.resolve().then(async () => {
+    active();
+    await entry.load?.();
+    active();
+    return entry.execute(input, { ...context, ...operationContext, signal: controller.signal, checkpoint: active, progress: detail => {
       active(); snapshot.progress = detail;
-    } }); })
+    } });
+  })
     .then(result => { snapshot.result = accepted(result, active); snapshot.state = 'succeeded'; })
     .catch((error: unknown) => {
       if (!commitState.committed) discardResult();

@@ -6,12 +6,25 @@ import type { ExtensionHostService } from '@/services/extensions/host';
 import { nativeLibraryCatalogue, type LibraryArtifact, type ProfileLibrary } from './native-catalogue';
 import { sameReportEvidence } from '../flow/report-provenance';
 import { loadIdsContent } from '@/hooks/ids/loadIdsContent';
+import { ensureDefinitionLibraryRuntime } from '@/lib/validation/definition-library.entry';
 import { setValidationSourceChoice, useValidationSourceChoice } from '../validation/validation-source-choice';
 import { beginDefinitionImport } from '../validation/definition-import-owner';
 import { useLibraryFocus } from './library-focus';
 import { useSavedComparisonFocus } from '../panels/evidence-focus';
 
 export type LibraryOpenOutcome = 'opened' | 'missing' | 'changed' | 'busy' | 'unsaved' | 'unavailable';
+
+function waitForValidationDefinitionsHydrated(): Promise<void> {
+  if (!useViewerStore.getState().validationDefinitionsHydrating) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const finish = () => { unsubscribe(); resolve(); };
+    const unsubscribe = useViewerStore.subscribe((state) => {
+      if (!state.validationDefinitionsHydrating) finish();
+    });
+    if (!useViewerStore.getState().validationDefinitionsHydrating) { finish(); return; }
+    void ensureDefinitionLibraryRuntime().catch(() => finish());
+  });
+}
 /** Resolve afresh at the action boundary; opening never runs/applies the saved artifact (#7235). */
 export async function openNativeLibraryArtifact(target: LibraryArtifact, host: ExtensionHostService | null,
   wanted: () => boolean = () => true): Promise<LibraryOpenOutcome> {
@@ -21,6 +34,9 @@ export async function openNativeLibraryArtifact(target: LibraryArtifact, host: E
     if (!host) return 'unavailable';
     try { profiles = { phase: 'ready', entries: await host.flavors.list(), owner: host }; }
     catch (error) { console.warn('[Libraries] Native profile library could not be read', error); return 'unavailable'; }
+  }
+  if (target.kind === 'check' && useViewerStore.getState().validationDefinitionsHydrating) {
+    await waitForValidationDefinitionsHydrated();
   }
   if (!wanted()) return 'changed';
   const state = useViewerStore.getState();

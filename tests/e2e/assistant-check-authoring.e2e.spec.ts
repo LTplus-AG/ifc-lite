@@ -22,6 +22,7 @@ type StoreState = {
   documents: Array<{ id: string; name: string; blocks: Array<{ kind: string; source?: { kind: string; ruleId?: string } }> }>;
   activeDocumentId: string | null;
   openPanelInHome(panel: string): void;
+  updateModel(id: string, patch: { cacheState: 'writing' | 'none' }): void;
 };
 const state = (page: Page) => page.evaluate(() => {
   const s = (globalThis as unknown as { __ifc_lite_viewer_store__: { getState(): StoreState } }).__ifc_lite_viewer_store__.getState();
@@ -107,7 +108,16 @@ test('assistant check drafts are dry-run natively and saved only after review', 
   await page.evaluate(() => (globalThis as unknown as { __ifc_lite_viewer_store__: { getState(): StoreState } })
     .__ifc_lite_viewer_store__.getState().openPanelInHome('loadReport'));
   await page.getByRole('region', { name: 'Load report', exact: true }).getByRole('button', { name: 'Discuss with AI', exact: true }).click();
+  const updateCacheState = (cacheState: 'writing' | 'none') => page.evaluate(value => {
+    const s = (globalThis as unknown as { __ifc_lite_viewer_store__: { getState(): StoreState } }).__ifc_lite_viewer_store__.getState();
+    const [modelId] = s.models.keys();
+    s.updateModel(modelId, { cacheState: value });
+  }, cacheState);
+  // #12980: put the background cache completion between capture and the first ask.
+  await updateCacheState('writing');
   await refreshEvidence();
+  await updateCacheState('none');
+  await expect(assistant.getByLabel('Ask about these results')).toBeEnabled();
   // The suggestion chip starts the request; the user completes it.
   await assistant.getByRole('button', { name: /^Draft IDS specifications for review:/ }).click();
   await ask('Draft IDS specifications for review: external walls flagged, slabs at least 200 mm; escape doors open outwards.');

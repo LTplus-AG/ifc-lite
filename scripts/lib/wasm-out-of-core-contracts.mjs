@@ -28,11 +28,17 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepassFixture } from './wasm-prepass-owned-columns-contract.mjs';
 
 // The runner must start with only the wasm package built: the geometry build is imported when present.
 const SESSION = fileURLToPath(new URL('../../packages/geometry/dist/geometry-worker-sparse.js', import.meta.url));
 const BUILT = existsSync(SESSION);
 const { WorkerSparseSession } = BUILT ? await import('../../packages/geometry/dist/geometry-worker-sparse.js') : {};
+const SPARSE_PREPASS_DIST = fileURLToPath(new URL('../../packages/geometry/dist/worker-sparse-prepass.js', import.meta.url));
+const SPARSE_PREPASS_BUILT = existsSync(SPARSE_PREPASS_DIST);
+const { runSparsePrepass } = SPARSE_PREPASS_BUILT ? await import('../../packages/geometry/dist/worker-sparse-prepass.js') : {};
+const { buildSortedSabIndex } = SPARSE_PREPASS_BUILT ? await import('../../packages/geometry/dist/shard-stitch-index.js') : {};
+const { compressLz4Block, createLz4CompressScratch } = SPARSE_PREPASS_BUILT ? await import('../../packages/geometry/dist/lz4-block.js') : {};
 
 const FIXTURES = [
   { path: 'rust/geometry/tests/fixtures/issue_1910_building_shell_geometry.ifc', committed: true },
@@ -43,7 +49,7 @@ const JOBS_PER_BATCH = 16;
 const MIB = 1024 * 1024;
 
 /** The streaming pre-pass events a pool forwards to its workers, by type. */
-function prepass(IfcAPI, bytes, sparseFacts) {
+function prepass(IfcAPI, bytes, sparseFacts, disabledTypes) {
   const api = new IfcAPI();
   try {
     if (sparseFacts) api.setEmitSparseFacts(true);
@@ -51,7 +57,7 @@ function prepass(IfcAPI, bytes, sparseFacts) {
     api.buildPrePassStreaming(bytes, (event) => {
       if (event.type === 'jobs') events.jobs.push(event.jobs);
       else events[event.type] = event;
-    }, 50_000, undefined, false);
+    }, 50_000, disabledTypes, false);
     return events;
   } finally {
     api.clearPrePassCache?.();
@@ -124,9 +130,111 @@ function sameMeshes(actual, expected, where) {
   });
 }
 
+function makeLz4BlockedBacking(bytes, blockSize = 4096) {
+  const scratch = createLz4CompressScratch(blockSize);
+  const parts = [];
+  const index = [0];
+  const mask = [];
+  let total = 0;
+  for (let pos = 0; pos < bytes.byteLength; pos += blockSize) {
+    const slice = bytes.subarray(pos, Math.min(bytes.byteLength, pos + blockSize));
+    const len = compressLz4Block(slice, scratch);
+    if (len < slice.byteLength) {
+      parts.push(scratch.out.slice(0, len));
+      total += len;
+      mask.push(2);
+    } else {
+      parts.push(slice.slice());
+      total += slice.byteLength;
+      mask.push(1);
+    }
+    index.push(total);
+  }
+  const blocks = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { blocks.set(p, off); off += p.byteLength; }
+  return {
+    kind: 'blocked', blocks, index: Uint32Array.from(index), storedMask: Uint8Array.from(mask),
+    blockSize, totalLength: bytes.byteLength, contentKey: 'test-lz4',
+  };
+}
+
+function checkSparsePrepassParity(IfcAPI, bytes, refEvents, disabledTypes) {
+  assert.ok(SPARSE_PREPASS_BUILT, 'worker-sparse-prepass dist must exist');
+  const api = new IfcAPI();
+  try {
+    const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength, true);
+    assert.ok(shard.typeIndices && shard.typeStrings, 'scanEntityIndexShard(..., true) must emit typeIndices and typeStrings');
+    const sorted = buildSortedSabIndex(shard.ids, shard.starts, shard.lengths, shard.typeIndices);
+    const sab = new SharedArrayBuffer(bytes.byteLength);
+    new Uint8Array(sab).set(bytes);
+    const blocked = makeLz4BlockedBacking(bytes);
+
+    for (const [label, source] of [['SAB', sab], ['LZ4-blocked', blocked]]) {
+      const got = { jobs: [] };
+      runSparsePrepass(api, {
+        type: 'prepass-streaming-sparse', source,
+        sortedIds: sorted.ids, sortedStarts: sorted.starts, sortedLengths: sorted.lengths,
+        fileIds: shard.ids, fileStarts: shard.starts, fileLengths: shard.lengths,
+        fileClasses: shard.classes, fileTypeIndices: shard.typeIndices, typeStrings: shard.typeStrings,
+        totalRecords: shard.ids.length, chunkSize: 50_000, disabledTypes,
+      }, (evt) => {
+        if (evt.type === 'jobs') got.jobs.push(evt.jobs);
+        else got[evt.type] = evt;
+      });
+
+      assert.equal(got.meta.unitScale, refEvents.meta.unitScale, `${label}: unitScale`);
+      assert.equal(got.meta.planeAngleToRadians, refEvents.meta.planeAngleToRadians, `${label}: planeAngleToRadians`);
+      // Streaming early-meta emits before late IfcSite records (e.g. duplex.ifc #38274),
+      // leaving refEvents.meta.buildingRotation null; when serial saw IfcSite, require exact match.
+      if (refEvents.meta.buildingRotation != null) {
+        assert.equal(got.meta.buildingRotation, refEvents.meta.buildingRotation, `${label}: buildingRotation`);
+      }
+      if (refEvents.meta.siteOrigin != null) {
+        assert.deepEqual(Array.from(got.meta.siteOrigin ?? []), Array.from(refEvents.meta.siteOrigin), `${label}: siteOrigin`);
+      }
+      assert.equal(got.meta.needsShift, refEvents.meta.needsShift, `${label}: needsShift`);
+      assert.deepEqual(Array.from(got.meta.rtcOffset), Array.from(refEvents.meta.rtcOffset), `${label}: rtcOffset`);
+      // Sparse arena installs closure records in BFS depth order rather than file order,
+      // so compare preamble length and exact sorted set of lines (header + records).
+      assert.equal(got['sparse-facts'].preamble.byteLength, refEvents['sparse-facts'].preamble.byteLength, `${label}: preamble length`);
+      const normLines = (u8) => new TextDecoder().decode(u8).split('\n').sort();
+      assert.deepEqual(normLines(got['sparse-facts'].preamble), normLines(refEvents['sparse-facts'].preamble), `${label}: preamble records`);
+      sameBytes(got['sparse-facts'].inverseTargets, refEvents['sparse-facts'].inverseTargets, `${label}: inverseTargets`);
+      sameBytes(got['sparse-facts'].inverseReferrers, refEvents['sparse-facts'].inverseReferrers, `${label}: inverseReferrers`);
+      sameBytes(got.styles.styleIds, refEvents.styles.styleIds, `${label}: styleIds`);
+      sameBytes(got.styles.styleColors, refEvents.styles.styleColors, `${label}: styleColors`);
+      sameBytes(got.styles.styleFinishes, refEvents.styles.styleFinishes, `${label}: styleFinishes`);
+      sameBytes(got.styles.voidKeys, refEvents.styles.voidKeys, `${label}: voidKeys`);
+      sameBytes(got.styles.voidCounts, refEvents.styles.voidCounts, `${label}: voidCounts`);
+      sameBytes(got.styles.voidValues, refEvents.styles.voidValues, `${label}: voidValues`);
+      sameBytes(got.styles.materialElementIds, refEvents.styles.materialElementIds, `${label}: materialElementIds`);
+      sameBytes(got.styles.materialColorCounts, refEvents.styles.materialColorCounts, `${label}: materialColorCounts`);
+      sameBytes(got.styles.materialColors, refEvents.styles.materialColors, `${label}: materialColors`);
+      sameBytes(got['prepass-columns'].referencedRepmaps, refEvents['prepass-columns'].referencedRepmaps, `${label}: referencedRepmaps`);
+      sameBytes(got['prepass-columns'].instantiatedTypeIds, refEvents['prepass-columns'].instantiatedTypeIds, `${label}: instantiatedTypeIds`);
+      sameBytes(got['prepass-columns'].mappedInstancePlan, refEvents['prepass-columns'].mappedInstancePlan, `${label}: mappedInstancePlan`);
+      sameBytes(got['prepass-columns'].mliElementIds, refEvents['prepass-columns'].mliElementIds, `${label}: mliElementIds`);
+      sameBytes(got['prepass-columns'].mliAxis, refEvents['prepass-columns'].mliAxis, `${label}: mliAxis`);
+      sameBytes(got['prepass-columns'].mliLayerCounts, refEvents['prepass-columns'].mliLayerCounts, `${label}: mliLayerCounts`);
+      sameBytes(got['prepass-columns'].mliDirectionSense, refEvents['prepass-columns'].mliDirectionSense, `${label}: mliDirectionSense`);
+      sameBytes(got['prepass-columns'].mliOffset, refEvents['prepass-columns'].mliOffset, `${label}: mliOffset`);
+      sameBytes(got['prepass-columns'].mliLayerMaterialIds, refEvents['prepass-columns'].mliLayerMaterialIds, `${label}: mliLayerMaterialIds`);
+      sameBytes(got['prepass-columns'].mliLayerThicknesses, refEvents['prepass-columns'].mliLayerThicknesses, `${label}: mliLayerThicknesses`);
+      assert.equal(got.complete.totalJobs, refEvents.complete.totalJobs, `${label}: complete.totalJobs`);
+      const gotJobs = Uint32Array.from(got.jobs.flatMap((c) => Array.from(c)));
+      const refJobs = Uint32Array.from(refEvents.jobs.flatMap((c) => Array.from(c)));
+      sameBytes(gotJobs, refJobs, `${label}: emitted geometry jobs`);
+    }
+  } finally {
+    api.free();
+  }
+}
+
 function checkFixture(IfcAPI, bytes) {
   assert.equal(prepass(IfcAPI, bytes, false)['sparse-facts'], undefined, 'no sparse-facts event unless asked');
   const events = prepass(IfcAPI, bytes, true);
+  checkSparsePrepassParity(IfcAPI, bytes, events);
   const { meta, styles } = events;
   const index = events['entity-index'];
   const facts = events['sparse-facts'];
@@ -205,6 +313,21 @@ export function runOutOfCoreContracts(IfcAPI, test, skip, rootDir) {
     const reused = `${unique}\n#2=IFCDIRECTION((1.,0.,0.));`;
     assert.match(prepass(IfcAPI, step(reused), true)['sparse-facts'].unsupported, /reused/);
   });
+  const typeFilterTest = '#13010: sparse and whole-file pre-passes honor disabled orphan wall types';
+  if (SPARSE_PREPASS_BUILT) {
+    test(typeFilterTest, () => {
+      const bytes = prepassFixture({ typeGeometry: true });
+      for (const [disabledTypes, expected] of [[undefined, [200, 100, 300]], [['IFCWALLTYPE'], [200, 100]]]) {
+        const events = prepass(IfcAPI, bytes, true, disabledTypes);
+        const ids = events.jobs.flatMap((chunk) => [...chunk].filter((_, index) => index % 3 === 0));
+        assert.deepEqual(ids, expected);
+        assert.equal(events.complete.totalJobs, expected.length);
+        checkSparsePrepassParity(IfcAPI, bytes, events, disabledTypes);
+      }
+    });
+  } else {
+    skip(typeFilterTest, 'packages/geometry is not built — run `pnpm build`');
+  }
   for (const fixture of FIXTURES) {
     const path = join(rootDir, fixture.path);
     const name = `out-of-core: ${fixture.path.split('/').pop()} meshes byte-identical to the whole-file worker`;

@@ -249,7 +249,7 @@ fn emit<W: Write>(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_s
     pass.fresh_set_global_ids = fresh_sets;
     pass.warnings.extend(src.duplicates.iter().map(|&id| crate::step_index::RecordIndex::duplicate_warning(id)));
     let unwritable = |e: super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
-    let collected = collect(&mut pass, &mut base);
+    let collected = collect(&mut pass, &mut base).map_err(unwritable)?;
     if let Some(georef) = &log.georef_mutations {
         super::georef::apply(&mut pass, georef, &declared_schema(content, converting, &target)).map_err(unwritable)?;
     }

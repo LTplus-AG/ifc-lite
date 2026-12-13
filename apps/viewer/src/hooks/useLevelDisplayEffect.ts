@@ -28,8 +28,9 @@
  * Stacked so the segmented control and the in-viewport chip stay truthful.
  */
 
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
+import { gpuParametricGlobalRevision, subscribeGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import {
   computeStoreyOffsets,
@@ -77,6 +78,7 @@ export function useLevelDisplayEffect(): void {
   const setPendingMeshTranslations = useViewerStore((s) => s.setPendingMeshTranslations);
   const selectedStoreys = useViewerStore((s) => s.selectedStoreys);
   const setLevelDisplayMode = useViewerStore((s) => s.setLevelDisplayMode);
+  const gpuParametricRev = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
 
   useEffect(() => {
     // Compute the target Exploded offsets per model. `target` is empty unless
@@ -145,7 +147,7 @@ export function useLevelDisplayEffect(): void {
     // snapshots itself. The mutation revision does belong here, since views
     // are mutable and can retain their identity across edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [levelDisplayMode, explodedGap, models, mutationViews, mutationVersion,
+  }, [levelDisplayMode, explodedGap, models, mutationViews, mutationVersion, gpuParametricRev,
     setPendingMeshTranslations, setAppliedStoreyOffsets, setAppliedEntityLevelOffsets]);
 
   // Guard: Solo is "a storey isolated via selectedStoreys". If that isolation

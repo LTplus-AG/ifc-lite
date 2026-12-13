@@ -89,6 +89,8 @@ export function ShareScopeField({
           <div className="grid grid-cols-2 gap-0.5 rounded-md border p-0.5" role="radiogroup" aria-label={t('shareScopeField.scopeAriaLabel')}>
             <Button
               type="button"
+              // Segmented scope toggle uses ARIA radiogroup/radio semantics with Button primitive styling.
+              // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
               role="radio"
               aria-checked={scope === 'active'}
               variant="toggle"
@@ -101,6 +103,8 @@ export function ShareScopeField({
             </Button>
             <Button
               type="button"
+              // Segmented scope toggle uses ARIA radiogroup/radio semantics with Button primitive styling.
+              // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
               role="radio"
               aria-checked={scope === 'all'}
               variant="toggle"

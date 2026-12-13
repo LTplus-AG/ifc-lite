@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "PR 2 introduces new Rust worker/cursor modules (chunk_runner, broad_cursor, bvh_cache) absent on the base branch; inflating A instead of B for cross-group rules breaks chunk_runner_tests::asymmetric_self_rule_inflation_matches_ts_broad.",
+  "key": "rust/clash/src/chunk_runner.rs",
+  "mutation": "tests/evidence/clash-chunk-worker/behaviour.oracle.patch",
+  "test": "rust/clash/src/chunk_runner_tests.rs"
+}

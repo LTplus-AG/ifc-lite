@@ -51,7 +51,7 @@ function RuleDetailRows({ check }: { check: IdsReportCheckSummary }) {
         <li className="text-2xs" data-ids-report-cardinality>
           <div className="flex items-baseline justify-between gap-2">
             <span className="min-w-0 truncate font-medium">{t('document.preview.idsReportCardinality')}</span>
-            <span className="shrink-0 text-neutral-600">{cardinalityText(t, locale, check.cardinality)}</span>
+            <span className={`shrink-0 ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>{cardinalityText(t, locale, check.cardinality)}</span>
           </div>
         </li>
       )}
@@ -61,24 +61,24 @@ function RuleDetailRows({ check }: { check: IdsReportCheckSummary }) {
           <li key={i} className="text-2xs" data-ids-report-set>
             <div className="flex items-baseline justify-between gap-2">
               <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
-              <span className="shrink-0 text-neutral-600">
+              <span className={`shrink-0 ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>
                 {t('document.preview.idsReportSetCounts', { actual: set.actual, expected: set.expected })} · {set.passed ? t('document.preview.idsReportPassed') : failedWord}
               </span>
             </div>
           </li>
         );
       })}
-      {check.setsTruncated && <li className="text-2xs text-neutral-500">{t('document.preview.idsReportSetsTruncated')}</li>}
+      {check.setsTruncated && <li className={`text-2xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>{t('document.preview.idsReportSetsTruncated')}</li>}
     </>
   );
 }
 
-const BAND_CLASS = { good: 'bg-green-500', warn: 'bg-yellow-500', bad: 'bg-red-500' } as const;
+const BAND_CLASS = { good: 'bg-ok-solid', warn: 'bg-warn-solid', bad: 'bg-danger-solid' } as const;
 
 /** A coloured percent bar (#6470); `rate` null (partial report) draws the empty track only. */
 function RateBar({ rate }: { rate: number | null }) {
   return (
-    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-neutral-200" data-ids-report-bar={rate ?? 'unavailable'}>
+    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-border" data-ids-report-bar={rate ?? 'unavailable'}>
       {rate !== null && <div className={`h-full rounded-full ${BAND_CLASS[passRateBand(rate)]}`} style={{ width: `${rate}%` }} />}
     </div>
   );
@@ -90,17 +90,17 @@ function CompactRow({ name, passed, checked, rate, nested, error, warning, note 
   return (
     <li className={`flex items-center gap-2 ${nested ? 'text-2xs' : 'text-xs font-semibold'}`} data-ids-report-row>
       <span className="w-2/5 min-w-0 truncate" title={name}>
-        {warning && <span className="mr-1 rounded bg-amber-100 px-1 font-semibold text-warn" data-ids-report-warning>{t('document.preview.idsReportWarningTag')}</span>}
+        {warning && <span className="mr-1 rounded bg-warn-surface px-1 font-semibold text-warn" data-ids-report-warning>{t('document.preview.idsReportWarningTag')}</span>}
         {name}
       </span>
       {error !== undefined ? (
         <span className="min-w-0 flex-1 truncate text-2xs text-danger" title={error} data-ids-report-error>{t('document.preview.idsReportError', { error })}</span>
       ) : note !== undefined ? (
-        <span className="min-w-0 flex-1 truncate text-2xs text-neutral-500" data-ids-report-not-checked>{note}</span>
+        <span className={`min-w-0 flex-1 truncate text-2xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`} data-ids-report-not-checked>{note}</span>
       ) : (
         <>
           <RateBar rate={rate} />
-          <span className="w-24 shrink-0 text-right text-neutral-600">
+          <span className={`w-24 shrink-0 text-right ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>
             {rate === null ? t('document.preview.idsReportCountsUnavailableShort') : `${(passed ?? 0).toLocaleString(locale)}/${checked.toLocaleString(locale)} · ${rate}%`}
           </span>
         </>
@@ -125,7 +125,7 @@ function CompactChecks({ block }: { block: IdsReportBlock }) {
             <CompactRow name={check.shortDescription || check.id} passed={bar?.passed ?? null} checked={bar?.checked ?? check.checked} rate={bar?.rate ?? null}
               error={check.error} warning={check.severity === 'warning'} note={unmatched ? notChecked : undefined} />
             {!block.specificationsOnly && (check.rules.length > 0 || !!check.cardinality || (check.sets?.length ?? 0) > 0 || !!check.setsTruncated) && (
-              <li className="ml-3 list-none border-l border-neutral-200 pl-2">
+              <li className="ml-3 list-none border-l border-border pl-2">
                 <ul className="flex flex-col gap-1" data-ids-report-requirements={check.rules.length}>
                   {check.rules.map((rule) => (
                     <CompactRow key={rule.id} nested name={rule.name ?? (rule.shortDescription || rule.id)} passed={rule.passed} checked={rule.checked} rate={rule.passRate}
@@ -168,11 +168,11 @@ export function IdsReportPreview({ block, pointScale = 1 }: IdsReportPreviewProp
         <div className={`text-2xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>
           {t('document.preview.idsReportGeneratedAt', { timestamp: stamp.generatedAt })}
         </div>
-        {stamp.models && <div className="text-2xs text-neutral-600" data-report-model-scope>{t('validationPanel.history.models', { models: stamp.models })}</div>}
+        {stamp.models && <div className={`text-2xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`} data-report-model-scope>{t('validationPanel.history.models', { models: stamp.models })}</div>}
       </>}
       {block.targetScope && <p className="text-2xs" role="note">{t('idsPanel.targetFilter.result', { countDisplay: block.targetScope.entityCount.toLocaleString(locale) })}</p>}
       {block.benchmarks && <ValidationBenchmark summary={block.summary} name={block.sourceName} paper notCheckedSpecifications={notCheckedIdsSpecifications(block)} requirementChecks={idsRequirementRing(block)} />}
-      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 rounded border border-neutral-200 bg-neutral-50 px-2 py-1.5">
+      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 rounded border border-border bg-muted px-2 py-1.5">
         <Stat label={t('document.preview.idsReportChecked')} value={checked.toLocaleString(locale)} />
         <Stat label={t('document.preview.idsReportPassed')} value={passed.toLocaleString(locale)} />
         <Stat label={t('document.preview.idsReportFailed')} value={failed.toLocaleString(locale)} />
@@ -186,7 +186,7 @@ export function IdsReportPreview({ block, pointScale = 1 }: IdsReportPreviewProp
         {t(reportItemsCountKey(block), localeCount(locale, block.checks.length))}
       </div>
       {block.checks.length === 0 ? (
-        <div className="mt-1 rounded border border-dashed border-neutral-300 px-3 py-2 text-xs text-neutral-500">
+        <div className={`mt-1 rounded border border-dashed border-input px-3 py-2 text-xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>
           {t('document.preview.idsReportNoChecks')}
         </div>
       ) : block.variant === 'compact' ? <CompactChecks block={block} /> : (
@@ -196,7 +196,7 @@ export function IdsReportPreview({ block, pointScale = 1 }: IdsReportPreviewProp
             const checks = idsRequirementCheckRate(block, check);
             const hasChildren = check.rules.length > 0 || !!check.cardinality || (check.sets?.length ?? 0) > 0 || !!check.setsTruncated;
             return (
-              <li key={check.id} className="rounded border border-neutral-200 px-2 py-1" data-ids-report-check={check.id}>
+              <li key={check.id} className="rounded border border-border px-2 py-1" data-ids-report-check={check.id}>
                 <div className="flex items-baseline justify-between gap-2">
                   <span className={`min-w-0 ${cut} text-xs font-semibold`} title={check.shortDescription}>{check.shortDescription}</span>
                   {check.error !== undefined ? (
@@ -204,9 +204,9 @@ export function IdsReportPreview({ block, pointScale = 1 }: IdsReportPreviewProp
                       {t('document.preview.idsReportError', { error: check.error })}
                     </span>
                   ) : (
-                    <span className="shrink-0 text-2xs text-neutral-600">
+                    <span className={`shrink-0 text-2xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>
                       {check.severity === 'warning' && (
-                        <span className="mr-1 rounded bg-amber-100 px-1 font-semibold text-warn" data-ids-report-warning>{t('document.preview.idsReportWarningTag')}</span>
+                        <span className="mr-1 rounded bg-warn-surface px-1 font-semibold text-warn" data-ids-report-warning>{t('document.preview.idsReportWarningTag')}</span>
                       )}
                       {unmatched ? t('manualValidation.verdict.unanswered') : <>
                         {check.checked.toLocaleString(locale)} · {check.passed.toLocaleString(locale)} / {check.failed.toLocaleString(locale)} · {checks
@@ -216,20 +216,20 @@ export function IdsReportPreview({ block, pointScale = 1 }: IdsReportPreviewProp
                     </span>
                   )}
                 </div>
-                {check.longDescription && <div className={`${cut} text-2xs text-neutral-500`} title={check.longDescription}>{check.longDescription}</div>}
+                {check.longDescription && <div className={`${cut} text-2xs ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`} title={check.longDescription}>{check.longDescription}</div>}
                 {hasChildren && (
-                  <ul className="mt-1 ml-3 space-y-1 border-l border-neutral-200 pl-2" data-ids-report-rules={check.rules.length}>
+                  <ul className="mt-1 ml-3 space-y-1 border-l border-border pl-2" data-ids-report-rules={check.rules.length}>
                     {check.rules.map((rule) => (
                       <li key={rule.id} className="text-2xs">
                         <div className="flex items-baseline justify-between gap-2">
                           <span className={`min-w-0 ${cut} font-medium`} title={rule.shortDescription}>{rule.shortDescription}</span>
-                          <span className="shrink-0 text-neutral-600">
+                          <span className={`shrink-0 ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`}>
                             {unmatched ? t('manualValidation.verdict.unanswered') : <>{rule.checked.toLocaleString(locale)} · {rule.passRate === null
                               ? t('document.preview.idsReportCountsUnavailable')
                               : `${rule.passed?.toLocaleString(locale)} / ${rule.failed?.toLocaleString(locale)} · ${rule.passRate}%`}</>}
                           </span>
                         </div>
-                        {rule.longDescription && <div className={`${cut} text-neutral-500`} title={rule.longDescription}>{rule.longDescription}</div>}
+                        {rule.longDescription && <div className={`${cut} ${DOCUMENT_PREVIEW_MUTED_TEXT_CLASS}`} title={rule.longDescription}>{rule.longDescription}</div>}
                       </li>
                     ))}
                     <RuleDetailRows check={check} />

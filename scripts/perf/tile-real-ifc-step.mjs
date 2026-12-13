@@ -101,12 +101,13 @@ export function extractFirstArgGuid(record, openIdx) {
  * schema membership and collision-free allocation.
  */
 export function rewriteStepRecord(
-  record, offset, tile, projectId = null, rootEntityTypes = null, guidTable = null,
+  record, offset, tile, projectId = null, rootEntityTypes = null, guidTable = null, bijectiveAlloc = null,
 ) {
   if (offset === 0) return record;
-  const defMatch = /^\s*#\d+\s*=\s*([A-Za-z0-9_]+)?/.exec(record);
+  const defMatch = /^\s*#(\d+)\s*=\s*([A-Za-z0-9_]+)?/.exec(record);
+  const origId = defMatch ? Number(defMatch[1]) : -1;
   const defEnd = defMatch ? defMatch[0].indexOf('=') + 1 : 0;
-  const entityType = defMatch?.[1]?.toUpperCase() ?? '';
+  const entityType = defMatch?.[2]?.toUpperCase() ?? '';
   const rootTypes = rootEntityTypes ?? getIfcRootTypes(null);
   const mayHaveGuid = defEnd > 0 && rootTypes.has(entityType);
 
@@ -142,7 +143,10 @@ export function rewriteStepRecord(
         if (end === i + 23 && record.charCodeAt(end + 1) !== 0x27) {
           const cand = record.slice(i + 1, end);
           if (parseGuidWords(cand, GUID_SCRATCH)) {
-            out += `'${allocateUniqueGuid(cand, tile, guidTable)}'`;
+            const nextGuid = bijectiveAlloc && origId >= 0
+              ? bijectiveAlloc.allocate(tile, origId)
+              : allocateUniqueGuid(cand, tile, guidTable);
+            out += `'${nextGuid}'`;
             i = end + 1;
             continue;
           }

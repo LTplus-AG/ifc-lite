@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Disable the vacuous-pass floor check in drainAndFinish so harness.test.mjs fails to observe under-floor contract runs.",
+  "key": "scripts/wasm-contract/harness.mjs",
+  "mutation": "tests/evidence/arch-w1-17-wasm-contract-p1/mutation.oracle.patch",
+  "test": "scripts/wasm-contract/harness.test.mjs"
+}

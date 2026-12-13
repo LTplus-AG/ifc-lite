@@ -4,7 +4,6 @@
 
 /** Immutable validation evidence (#6500). Only report snapshots are saved;
  * runtime entity ids and live model/store references never travel with them. */
-import { type AutomationReportProvenance } from '../../flow/report-provenance';
 import type { ValidationReport } from '@ifc-lite/ids';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { rememberValidationElements } from './element-evidence';
@@ -12,12 +11,15 @@ import { idsReportBlockFromReport } from '../../document/ids-report.js';
 import { type IdsReportBlock } from '../../document/ids-report-types.js';
 import { rememberReportModelScope, reportModelScope, type ReportModelScope } from '../../document/report-provenance.js';
 
-import type { SavedValidationReport, ValidationReportSnapshot } from '@ifc-lite/sdk/review';
-export { validateSavedReport, type SavedValidationReport, type ValidationReportSnapshot } from '@ifc-lite/sdk/review';
-/** Names, scope and timestamp distinguish repeated runs of one check. */
-export function savedReportLabel(entry: SavedValidationReport): string {
-  return [entry.name, entry.snapshot.reportModels?.map((model) => model.name).join(', '), entry.snapshot.generatedAt].filter(Boolean).join(' · ');
-}
+export {
+  newSavedReport,
+  savedReportBlock,
+  savedReportLabel,
+  savedReportWithProvenance,
+  validateSavedReport,
+  type SavedValidationReport,
+  type ValidationReportSnapshot,
+} from './saved-report.js';
 
 export type ReportScopeModel = { name: string; sourceFingerprint?: string | null; ifcDataStore?: IfcDataStore | null };
 
@@ -31,29 +33,4 @@ export function validationReportSnapshot(report: ValidationReport, models: Reado
   rememberReportModelScope(report, reportModels);
   rememberValidationElements(report, reportModels, (modelId, expressId) => models.get(modelId)?.ifcDataStore?.entities.getGlobalId(expressId));
   return idsReportBlockFromReport(report, id);
-}
-
-/** Copy the evidence into a document. Later runs, history edits and deletion
- * cannot change an already inserted block; its own id always wins. */
-export function savedReportBlock(entry: SavedValidationReport, blockId: string): ValidationReportSnapshot {
-  return { ...structuredClone(entry.snapshot), id: blockId, savedReportId: entry.id,
-    ...(entry.automation ? { automation: structuredClone(entry.automation) } : {}),
-  };
-}
-
-/** Normalize earlier envelope-only provenance without changing original evidence dates. */
-export function savedReportWithProvenance(entry: SavedValidationReport): SavedValidationReport {
-  const automation = entry.automation ?? entry.snapshot.automation;
-  return { ...structuredClone(entry), ...(automation ? { automation: structuredClone(automation),
-    snapshot: { ...structuredClone(entry.snapshot), automation: structuredClone(automation) } } : {}) };
-}
-
-export function newSavedReport(snapshot: ValidationReportSnapshot, name?: string, automation?: AutomationReportProvenance): SavedValidationReport {
-  const id = `validation-report-${crypto.randomUUID()}`;
-  const source = snapshot.kind === 'manual-report' ? snapshot.checklistName : snapshot.sourceName;
-  const metadata = automation ?? snapshot.automation;
-  return { id, name: name?.trim() || source.trim() || 'Validation report',
-    ...(metadata ? { automation: structuredClone(metadata) } : {}),
-    snapshot: { ...structuredClone(snapshot), id, savedReportId: id, ...(metadata ? { automation: structuredClone(metadata) } : {}) },
-  };
 }

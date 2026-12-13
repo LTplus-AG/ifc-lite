@@ -1,0 +1,19 @@
+{
+  "header": {
+    "id": "param-slice-lever-length",
+    "ifcxVersion": "ifcx_alpha",
+    "dataVersion": "1.0.0",
+    "author": "ifc-lite",
+    "timestamp": "2026-12-10T00:00:00Z"
+  },
+  "imports": [],
+  "schemas": {},
+  "data": [
+    {
+      "path": "dc58ae99-8394-5794-8306-a2579fbe2abb",
+      "attributes": {
+        "ifcxparam::value::org.example::hardware.lever-handle::leverLength": 0.2
+      }
+    }
+  ]
+}

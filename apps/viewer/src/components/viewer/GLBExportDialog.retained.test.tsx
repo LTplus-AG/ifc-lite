@@ -40,6 +40,9 @@ async function exportWith(retainedGeometry: RetainedGeometrySummary | undefined,
     ...(retainedGeometry ? { retainedGeometry } : {}) }), mergeLayers: false });
   let held: MeshData[] | undefined;
   mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
+  if (typeof GeometryProcessor.prototype.ensureExtras === 'function') {
+    mock.method(GeometryProcessor.prototype, 'ensureExtras', async () => undefined);
+  }
   mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);
   const fromBytes = mock.method(GeometryProcessor.prototype, 'exportGlb', () => new Uint8Array([1]));
   mock.method(GeometryProcessor.prototype, 'exportGlbFromMeshes', (meshes: MeshData[]) => { held = meshes; return new Uint8Array([1]); });

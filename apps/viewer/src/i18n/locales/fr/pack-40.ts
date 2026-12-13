@@ -298,7 +298,7 @@ export const pack40Fr = {
   "agentBridge.dialog.unverified": "La visionneuse ne peut pas vérifier de quel programme il s’agit. Ne vous connectez que si votre propre agent vous a donné ce lien ou ce code.",
   "agentBridge.dialog.target": "Se connecte à 127.0.0.1:{port}",
   "agentBridge.dialog.replaces": "Un agent local est déjà connecté sur le port {port}. Une nouvelle connexion le remplace.",
-  "agentBridge.failure.framed": "Cette visionneuse est intégrée dans une autre page, elle ne se connecte donc pas aux agents locaux. Ouvrez ifc-lite dans son propre onglet.",
+  "agentBridge.failure.framed": "Cette visionneuse est intégrée dans une autre page, elle ne se connecte donc pas aux agents locaux. Ouvrez IFClite dans son propre onglet.",
   "agentBridge.ended.flooded": "Le programme sur le port du pont a envoyé plus d’appels que la visionneuse n’en accepte ; elle l’a donc déconnecté. N’appairez à nouveau que si vous lui faites confiance.",
   "agentBridge.row.showActivity": "Afficher l’activité",
   "agentBridge.row.hideActivity": "Masquer l’activité",

@@ -31,7 +31,7 @@ export interface ParsedPath {
 export interface PathEntry {
   /** Canonical UUID for this path */
   uuid: string;
-  /** All known hierarchical paths to this node */
+  /** All aliases, computed on demand if the eager cache filled. Throws RangeError on excessive expansion. */
   hierarchicalPaths: string[];
   /** Layer IDs where this path is defined */
   definedInLayers: string[];
@@ -96,54 +96,71 @@ export class PathIndex {
 
     // Second pass: build hierarchical path index
     this.buildHierarchicalIndex();
+    if (this.hierarchicalTruncated) this.deferAliasLists();
   }
 
-  /**
-   * Build hierarchical path index by walking children relationships.
-   */
+  private hierarchicalTruncated = false;
+
+  // Cache aliases only as an optimization. Bound both edge attempts (including
+  // cycles) and path storage across all roots. resolvePath can still walk
+  // uncached names using the complete child map.
   private buildHierarchicalIndex(): void {
-    // For each root node, build full hierarchical paths
-    for (const [uuid, entry] of this.byUuid) {
-      this.indexHierarchicalPaths(uuid, uuid, []);
+    let attempts = 65_536;
+    let characters = 4_194_304;
+    for (const root of this.byUuid.keys()) {
+      const children = this.childNameIndex.get(root);
+      if (!children) continue;
+      const ancestors = new Set([root]);
+      const stack = [{ uuid: root, path: root, edges: children.entries() }];
+      while (stack.length) {
+        const frame = stack[stack.length - 1];
+        const edge = frame.edges.next();
+        if (edge.done) {
+          ancestors.delete(frame.uuid);
+          stack.pop();
+          continue;
+        }
+        if (--attempts < 0) {
+          this.hierarchicalTruncated = true;
+          return;
+        }
+        const [name, uuid] = edge.value;
+        if (ancestors.has(uuid)) continue;
+        characters -= frame.path.length + 1 + name.length;
+        if (characters < 0) {
+          this.hierarchicalTruncated = true;
+          return;
+        }
+        const path = frame.path + '/' + name;
+        this.byHierarchy.set(path, uuid);
+        this.byUuid.get(uuid)?.hierarchicalPaths.push(path);
+        const next = this.childNameIndex.get(uuid);
+        if (next) {
+          ancestors.add(uuid);
+          stack.push({ uuid, path, edges: next.entries() });
+        }
+      }
     }
   }
 
-  /**
-   * Recursively index hierarchical paths for a node.
-   */
-  private indexHierarchicalPaths(
-    rootUuid: string,
-    currentUuid: string,
-    pathSegments: string[],
-    // Uuids on the current DFS branch. A malformed IFCX layer can contain a
-    // child cycle (A -> B -> A); without this guard the recursion never
-    // terminates and overflows the stack. A node reached by two distinct
-    // (non-ancestral) paths is still indexed under both — only true ancestry
-    // cycles are cut.
-    ancestors: Set<string> = new Set([rootUuid])
-  ): void {
-    const children = this.childNameIndex.get(currentUuid);
-    if (!children) return;
-
-    for (const [childName, childUuid] of children) {
-      if (ancestors.has(childUuid)) continue;
-
-      const newSegments = [...pathSegments, childName];
-      const hierarchicalPath = `${rootUuid}/${newSegments.join('/')}`;
-
-      // Map hierarchical path to UUID
-      this.byHierarchy.set(hierarchicalPath, childUuid);
-
-      // Add to entry's hierarchical paths
-      const entry = this.byUuid.get(childUuid);
-      if (entry) {
-        entry.hierarchicalPaths.push(hierarchicalPath);
+  // A full forward cache is optional, but PathEntry promises a complete
+  // list. Index the original edges once and expand only the requested leaf.
+  private deferAliasLists(): void {
+    const parents = new Map<string, ParentEdge[]>();
+    for (const [parent, children] of this.childNameIndex) {
+      for (const [name, child] of children) {
+        let edges = parents.get(child);
+        if (!edges) parents.set(child, edges = []);
+        edges.push({ parent, name });
       }
-
-      // Recurse
-      ancestors.add(childUuid);
-      this.indexHierarchicalPaths(rootUuid, childUuid, newSegments, ancestors);
-      ancestors.delete(childUuid);
+    }
+    for (const [uuid, entry] of this.byUuid) {
+      let paths: string[] | undefined;
+      Object.defineProperty(entry, 'hierarchicalPaths', {
+        enumerable: true, configurable: true,
+        get: () => paths ??= enumerateAliases(parents, uuid),
+        set: (value: string[]) => { paths = value; },
+      });
     }
   }
 
@@ -164,31 +181,7 @@ export class PathIndex {
     }
 
     // Try parsing and walking
-    const parsed = parsePath(path);
-    if (parsed.segments.length > 0) {
-      return this.walkPath(parsed.root, parsed.segments);
-    }
-
-    return null;
-  }
-
-  /**
-   * Walk a path through children relationships.
-   */
-  private walkPath(root: string, segments: string[]): string | null {
-    let current = root;
-
-    for (const segment of segments) {
-      const children = this.childNameIndex.get(current);
-      if (!children) return null;
-
-      const next = children.get(segment);
-      if (!next) return null;
-
-      current = next;
-    }
-
-    return current;
+    return walkChildPath(path, (parent, name) => this.childNameIndex.get(parent)?.get(name));
   }
 
   /**
@@ -223,6 +216,7 @@ export class PathIndex {
    * Clear the index.
    */
   clear(): void {
+    this.hierarchicalTruncated = false;
     this.byUuid.clear();
     this.byHierarchy.clear();
     this.childNameIndex.clear();
@@ -234,6 +228,7 @@ export class PathIndex {
   getStats(): {
     uuidCount: number;
     hierarchicalCount: number;
+    hierarchicalTruncated?: true;
     childRelationships: number;
   } {
     let childRelationships = 0;
@@ -244,9 +239,23 @@ export class PathIndex {
     return {
       uuidCount: this.byUuid.size,
       hierarchicalCount: this.byHierarchy.size,
+      ...(this.hierarchicalTruncated ? { hierarchicalTruncated: true } : {}),
       childRelationships,
     };
   }
+}
+
+// Follow only the authored segments. This bounds the walk even for cyclic child graphs.
+function walkChildPath(path: string, child: (parent: string, name: string) => string | null | undefined) {
+  const { root, segments } = parsePath(path);
+  if (!segments.length) return null;
+  let current = root;
+  for (const segment of segments) {
+    const next = child(current, segment);
+    if (!next) return null;
+    current = next;
+  }
+  return current;
 }
 
 /**
@@ -279,4 +288,57 @@ export function parsePath(path: string): ParsedPath {
  */
 export function createPathIndex(): PathIndex {
   return new PathIndex();
+}
+
+// Keep layer provenance for each surviving UUID, but index its effective
+// children only once. Raw layer edges miss inherited names and revive masks.
+export function composedPathIndex(layers: IfcxLayer[], composed: ReadonlyMap<string, ComposedNode>): PathIndex {
+  const index = new PathIndex();
+  const indexed = new Set<string>();
+  index.buildIndex(layers.map(layer => {
+    const nodesByPath = new Map<string, IfcxNode[]>();
+    for (const path of layer.nodesByPath.keys()) {
+      const node = composed.get(path);
+      if (!node) continue;
+      if (!node.children.size || indexed.has(path)) {
+        nodesByPath.set(path, []);
+        continue;
+      }
+      indexed.add(path);
+      const children = Object.fromEntries([...node.children].map(([name, child]) => [name, child.path]));
+      nodesByPath.set(path, [{ path, children }]);
+    }
+    return { ...layer, nodesByPath };
+  }));
+  return index;
+}
+
+interface ParentEdge { parent: string; name: string }
+
+// Walk backwards so unrelated branches cannot exhaust a small entry's
+// budget. Path-scoped membership retains diamonds and cuts only cycles.
+function enumerateAliases(parents: ReadonlyMap<string, ParentEdge[]>, uuid: string): string[] {
+  const paths: string[] = [];
+  const active = new Set([uuid]);
+  const stack = [{ id: uuid, suffix: '', index: 0 }];
+  let attempts = 262_144;
+  let characters = 16_777_216;
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    const edge = parents.get(frame.id)?.[frame.index++];
+    if (!edge) {
+      active.delete(frame.id);
+      stack.pop();
+      continue;
+    }
+    if (--attempts < 0) throw new RangeError('IFCX alias enumeration limit exceeded');
+    if (active.has(edge.parent)) continue;
+    characters -= edge.parent.length + 1 + edge.name.length + frame.suffix.length;
+    if (characters < 0) throw new RangeError('IFCX alias enumeration limit exceeded');
+    const suffix = '/' + edge.name + frame.suffix;
+    paths.push(edge.parent + suffix);
+    active.add(edge.parent);
+    stack.push({ id: edge.parent, suffix, index: 0 });
+  }
+  return paths;
 }

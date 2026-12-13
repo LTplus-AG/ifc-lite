@@ -29,6 +29,7 @@
 
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
+import { destroyTemplateBuffer } from './gpu-instance-groups.js';
 import { canUseGpuCompute, getGpuCodecFor, type InstancedUploadBatch } from './gpu-codec-loader.js';
 import type { KeyedSlotBacking } from './gpu-instanced-adapters.js';
 import { createInstancedRteDeltaStream, extendInstancedRteDeltas, invalidateInstancedRteDeltas } from './instanced-rte.js';
@@ -242,8 +243,9 @@ export class KeyedInstancing {
     next.anchors.set(slot.anchors.subarray(0, count * 3));
     next.matrixTranslations.set(slot.matrixTranslations.subarray(0, count * 3));
     if (count > 0) device.queue.writeBuffer(next.instanceBuffer, 0, data, 0, count * INSTANCE_STRIDE_BYTES);
-    template.instanceBuffer.destroy();
-    invalidateInstancedRteDeltas(template.rteDeltas, true);
+    destroyTemplateBuffer(template.instanceBuffer);
+    invalidateInstancedRteDeltas(template.rteDeltas);
+    destroyTemplateBuffer(template.rteDeltas.buffer);
     template.instanceBuffer = next.instanceBuffer;
     template.rteDeltas = next.rteDeltas;
     cpu.instanceData = data;

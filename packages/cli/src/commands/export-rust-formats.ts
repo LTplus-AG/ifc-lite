@@ -41,7 +41,13 @@ async function rustExportContext(
   if (store.source.byteLength === 0) throw new Error('Export: the parsed model kept no source bytes');
   const bytes = store.source.materialize();
   const gp = new GeometryProcessor();
-  await gp.init();
+  try {
+    await gp.init();
+    await gp.ensureExtras();
+  } catch (err) {
+    gp.dispose();
+    throw err;
+  }
   return { bytes, gp };
 }
 

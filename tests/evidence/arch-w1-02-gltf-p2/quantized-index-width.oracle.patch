@@ -1,0 +1,12 @@
+diff --git a/rust/export/src/gltf/chunker.rs b/rust/export/src/gltf/chunker.rs
+--- a/rust/export/src/gltf/chunker.rs
++++ b/rust/export/src/gltf/chunker.rs
+@@ -273,7 +273,7 @@
+             self.norm.extend_from_slice(&vbuf);
+         }
+
+-        let small_indices = nverts <= u16::MAX as u32;
++        let small_indices = nverts <= u16::MAX as u32 + 1;
+         let idx_off = self.idx.len() as u32;
+         self.idx.reserve(mesh.indices.len() * if small_indices { 2 } else { 4 } + 3);
+         if small_indices {

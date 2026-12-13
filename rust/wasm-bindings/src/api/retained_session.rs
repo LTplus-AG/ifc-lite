@@ -191,7 +191,7 @@ fn event<'c>(outcome: ProductOutcome, view: bool, rtc: [f64; 3], finishes: &mut 
             for (mesh, style) in view_meshes(&product, rtc) {
                 // By the source the part's colour came from, not by colour (#10698).
                 let finish = finishes.get_or_insert_with(|| ModelFinishes::from_source(source, styled_items)).finish_for_source(style);
-                meshes.add(mesh_js_with_finish(mesh, finish));
+                meshes.add(mesh_js_with_finish(mesh, finish, style.style().unwrap_or(0)));
             }
             super::retained_presentation::product_fields(&result, &product, true)?;
             if let [part] = product.parts.as_slice() {

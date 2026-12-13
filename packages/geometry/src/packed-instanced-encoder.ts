@@ -26,6 +26,7 @@ const TEMPLATE_RECORD_BYTES = 48;
 const BASE_STRIDE = 88;
 const ITEM_ID_STRIDE = 92;
 const FINISH_STRIDE = 100;
+const STYLE_STRIDE = 104;
 
 /** One unique geometry, written once. */
 export interface InstancedShardTemplateInput {
@@ -47,6 +48,7 @@ export interface InstancedShardInstanceInput {
   /** Row-major 4×4 in the shard's native IFC Z-up frame (the renderer applies the Y-up swap). */
   transform: ArrayLike<number>;
   itemId?: number;
+  appearanceStyleId?: number;
   metallic?: number;
   roughness?: number;
 }
@@ -56,9 +58,12 @@ export function encodeInstancedShard(
   templates: readonly InstancedShardTemplateInput[],
   instances: readonly InstancedShardInstanceInput[],
 ): ArrayBuffer {
-  const carriesFinish = instances.some((i) => i.metallic !== undefined || i.roughness !== undefined);
+  const carriesStyle = instances.some((i) => !!i.appearanceStyleId);
+  const carriesFinish = carriesStyle || instances.some((i) => i.metallic !== undefined || i.roughness !== undefined);
   const carriesItemId = carriesFinish || instances.some((i) => i.itemId !== undefined && i.itemId !== 0);
-  const [version, stride, strideWord] = carriesFinish
+  const [version, stride, strideWord] = carriesStyle
+    ? [4, STYLE_STRIDE, STYLE_STRIDE]
+    : carriesFinish
     ? [3, FINISH_STRIDE, FINISH_STRIDE]
     : carriesItemId ? [2, ITEM_ID_STRIDE, ITEM_ID_STRIDE] : [1, BASE_STRIDE, 0];
   const keyed = templates.some((t) => t.key !== undefined && (t.key[0] !== 0 || t.key[1] !== 0));
@@ -109,6 +114,7 @@ export function encodeInstancedShard(
     for (let k = 0; k < 4; k++) view.setFloat32(base + 8 + k * 4, inst.color[k], true);
     for (let k = 0; k < 16; k++) view.setFloat32(base + 24 + k * 4, inst.transform[k], true);
     if (carriesItemId) view.setUint32(base + BASE_STRIDE, inst.itemId ?? 0, true);
+    if (carriesStyle) view.setUint32(base + FINISH_STRIDE, inst.appearanceStyleId ?? 0, true);
     if (carriesFinish) {
       view.setFloat32(base + ITEM_ID_STRIDE, inst.metallic ?? NaN, true);
       view.setFloat32(base + ITEM_ID_STRIDE + 4, inst.roughness ?? NaN, true);

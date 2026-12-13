@@ -75,7 +75,7 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT_NAME = 'typecheck-tests.mjs';
-const TSC = path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+const TSC = path.join(REPO_ROOT, 'scripts', 'tsc7.mjs'); // TypeScript 7
 const TEST_FILE_RE = /\.test\.(ts|tsx|mts|cts)$/;
 // `target` is Rust's build directory (apps/server is a crate). Nothing under
 // it matches TEST_FILE_RE, so skipping it fixes no false positive — it stops
@@ -523,7 +523,7 @@ async function audit({
     try {
       rootFiles = (JSON.parse(output).files ?? []).map((f) => path.resolve(dir, f));
     } catch {
-      problems.push(`${rel}: could not read the resolved config for ${toPosix(path.relative(scanRoot, project))}`);
+      problems.push(`${rel}: could not read the resolved config for ${toPosix(path.relative(scanRoot, project))}: ${output.trim().split('\n')[0]}`);
     }
     const covered = new Set(rootFiles.filter((f) => TEST_FILE_RE.test(f)));
     const missing = onDisk.filter((f) => !covered.has(f));
@@ -579,7 +579,7 @@ async function audit({
   return 0;
 }
 
-/** Every `packages/*` test program `--all` checks (also the TS7 shadow's). */
+/** Every `packages/*` test program `--all` checks. */
 const packageTestPrograms = () => workspaceDirs()
   .filter((d) => toPosix(path.relative(REPO_ROOT, d)).startsWith('packages/'))
   .flatMap((dir) => { const p = writeTestProgram(dir); return p ? [{ dir, config: p.config }] : []; });
@@ -655,7 +655,7 @@ export function parseCliMode(args) {
   return { error: `expected at most one argument, got ${args.map((a) => JSON.stringify(a)).join(' ')}` };
 }
 
-export { audit, writeTestProgram, packageTestPrograms, GENERATED_CONFIG, relativeExtends, TSC };
+export { audit, writeTestProgram, GENERATED_CONFIG, relativeExtends };
 
 // Only run the CLI when invoked as one: importing this must not typecheck the
 // repo and call process.exit. isMainEntry, not a path compare: through a

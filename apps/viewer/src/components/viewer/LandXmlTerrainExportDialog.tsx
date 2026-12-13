@@ -31,6 +31,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { getSelectionBaseRefs } from '@/store/basketVisibleSet';
 import { entityRefToString, stringToEntityRef } from '@/store/types';
 import { downloadBlob } from '@/lib/export/download';
@@ -144,6 +145,9 @@ export function LandXmlTerrainExportDialog({
       if (outcome.status !== 'ready') {
         throw new Error(outcome.status === 'refused' ? outcome.reason
           : outcome.status === 'failed' ? outcome.message : t('landXmlTerrainExport.unavailableDescription'));
+      }
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       }
       const blob = new Blob([outcome.result.xml], { type: 'application/xml' });
       downloadBlob(blob, landXmlTerrainFilename(ready.selection.modelName));

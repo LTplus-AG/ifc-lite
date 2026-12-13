@@ -115,13 +115,12 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
       )}
 
       {editingAnnotation && (() => {
-        const scaleX = drawnPlane.axis === 'side' ? -viewTransform.scale : viewTransform.scale;
-        const scaleY = drawnPlane.axis === 'down' ? viewTransform.scale : -viewTransform.scale;
+        const at = vm.markupMapping.toScreen(editingAnnotation.position);
         return (
           <TextAnnotationEditor
             annotation={editingAnnotation}
-            screenX={editingAnnotation.position.x * scaleX + viewTransform.x}
-            screenY={editingAnnotation.position.y * scaleY + viewTransform.y}
+            screenX={at.x}
+            screenY={at.y}
             onConfirm={vm.handleTextConfirm}
             onCancel={vm.handleTextCancel}
           />

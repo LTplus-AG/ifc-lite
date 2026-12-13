@@ -1,0 +1,11 @@
+--- a/scripts/perf/codebase-health-analyzers.mjs
++++ b/scripts/perf/codebase-health-analyzers.mjs
+@@ -125,7 +125,7 @@ export function stripRustCfgTest(rawCode) {
+     if (m[1] === '!') {
+       let depth = 0;
+       for (let j = 0; j < m.index; j += 1) depth += chars[j] === '{' ? 1 : chars[j] === '}' ? -1 : 0;
+-      return strippedCode.replace(/[^\n]/g, ' ');
++      if (depth <= 0) return strippedCode.replace(/[^\n]/g, ' ');
+       let j = m.index;
+       for (let d = 0; j < chars.length; j += 1) {
+         if (chars[j] === '{') d += 1;

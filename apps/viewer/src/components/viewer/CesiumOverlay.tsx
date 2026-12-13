@@ -473,7 +473,7 @@ export function CesiumOverlay({
               </HudChip>
             )}
             {basemapWarning && (
-              <HudChip role="status" icon={<AlertTriangle className="h-3.5 w-3.5 text-status-warn" aria-hidden />}>
+              <HudChip as="output" icon={<AlertTriangle className="h-3.5 w-3.5 text-status-warn" aria-hidden />}>
                 {basemapWarning}
               </HudChip>
             )}

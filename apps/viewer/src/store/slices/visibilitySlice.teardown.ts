@@ -33,6 +33,7 @@ export const visibilityTeardown = defineSliceTeardown(
     'hiddenEntities',
     'isolatedEntities',
     'ghostExceptEntities',
+    'elementOpacity',
     'visibilityRevision',
     'classFilter',
     'structuralViewMode',
@@ -45,6 +46,7 @@ export const visibilityTeardown = defineSliceTeardown(
       hiddenEntities: new Set<number>(),
       isolatedEntities: null,
       ghostExceptEntities: null,
+      elementOpacity: new Map<number, number>(),
       classFilter: null,
       // Re-read persisted toggles on every file load so a new model never
       // reverts the user's visibility choices (e.g. "Show Annotations").
@@ -63,6 +65,7 @@ export const visibilityTeardown = defineSliceTeardown(
       hiddenEntities: new Set<number>(),
       isolatedEntities: null,
       ghostExceptEntities: null,
+      elementOpacity: new Map<number, number>(),
       classFilter: null,
     }),
     'model-removed': (scope, state) => {
@@ -79,7 +82,9 @@ export const visibilityTeardown = defineSliceTeardown(
       const priorIsolated = state.isolatedEntities;
       const priorGhost = state.ghostExceptEntities;
       const priorClassFilter = state.classFilter;
+      const priorOpacity = state.elementOpacity;
       const touched =
+        (priorOpacity !== undefined && [...priorOpacity.keys()].some(isStale)) ||
         (priorHidden !== undefined && [...priorHidden].some(isStale)) ||
         (priorIsolated != null && [...priorIsolated].some(isStale)) ||
         (priorGhost != null && [...priorGhost].some(isStale)) ||
@@ -103,6 +108,9 @@ export const visibilityTeardown = defineSliceTeardown(
         // same as the stale set it replaces.
         isolatedEntities: priorIsolated ? nonEmptyOrNull(priorIsolated, isStale) : priorIsolated,
         ghostExceptEntities: priorGhost ? nonEmptyOrNull(priorGhost, isStale) : priorGhost,
+        elementOpacity: priorOpacity
+          ? new Map([...priorOpacity].filter(([id]) => !isStale(id)))
+          : priorOpacity,
         // The Class-tab filter intersects into the visible set: left unpurged it
         // would hold only burned ids after a sync, matching nothing — every
         // element of the reloaded model would disappear. An emptied filter clears

@@ -11,7 +11,7 @@ use crate::depth::{
     box_penetration, clearly_inside, contained_solid_is_buried, crossing_vertex_penetration,
     depth_clash_result,
 };
-use crate::triangle::{tri_tri_distance, tri_tri_intersect};
+use crate::triangle::{tri_tri_distance, tri_tri_intersect, tri_tri_plane_separated};
 use crate::tri_mesh::TriMesh;
 use crate::vec3::{centroid, mid, Vec3};
 
@@ -69,6 +69,7 @@ pub fn test_pair(
 ) -> Option<NarrowResult> {
     let is_clearance = mode == 1;
     let margin = tolerance.max(if is_clearance { clearance } else { 0.0 });
+    if tri_a.dop_separated_from(tri_b, margin) { return None; }
 
     // Iterate the smaller mesh, querying the larger one's BVH.
     let a_smaller = tri_a.count <= tri_b.count;
@@ -88,12 +89,12 @@ pub fn test_pair(
     // every other pair has a genuine AABB overlap bound to floor-test.
     let contained = aabb_contains(aabb_b, aabb_a) || aabb_contains(aabb_a, aabb_b);
     let mut cross_small = if contained {
-        Some(vec![false; small.count])
+        Some(vec![0u8; small.count])
     } else {
         None
     };
     let mut cross_large = if contained {
-        Some(vec![false; large.count])
+        Some(vec![0u8; large.count])
     } else {
         None
     };
@@ -116,22 +117,21 @@ pub fn test_pair(
     let mut closest_a: Vec3 = aabb_a.min;
     let mut closest_b: Vec3 = aabb_b.min;
 
-    // Must keep the TS reference's iteration order; not an `enumerate()` shape.
-    #[allow(clippy::needless_range_loop)]
-    for ts in 0..small.count {
-        let sb = small.tri_bounds(ts);
-        let hits = large.query_tris(&sb.inflate(margin));
-        if hits.is_empty() {
-            continue;
-        }
+    let mut active_small: Vec<u32> = Vec::new();
+    let used_dual = small.collect_overlapping_tris(large, margin, &mut active_small);
+    let mut hits = Vec::new();
+    let mut check_tri = |ts: usize| {
+        hits.clear();
+        large.query_tris_into(&small.tri_bounds(ts).inflate(margin), &mut hits);
+        if hits.is_empty() { return; }
         let [s0, s1, s2] = small.tri(ts);
-        for tl in hits {
+        for &tl in &hits {
             let [l0, l1, l2] = large.tri(tl as usize);
             if tri_tri_intersect(s0, s1, s2, l0, l1, l2) {
                 intersects = true;
                 if let (Some(cs), Some(cl)) = (cross_small.as_mut(), cross_large.as_mut()) {
-                    cs[ts] = true;
-                    cl[tl as usize] = true;
+                    cs[ts] = 1;
+                    cl[tl as usize] = 1;
                 }
                 let c = mid(centroid(s0, s1, s2), centroid(l0, l1, l2));
                 contact_sum[0] += c[0];
@@ -139,18 +139,12 @@ pub fn test_pair(
                 contact_sum[2] += c[2];
                 contact_n += 1;
                 for i in 0..3 {
-                    if c[i] < c_min[i] {
-                        c_min[i] = c[i];
-                    }
-                    if c[i] > c_max[i] {
-                        c_max[i] = c[i];
-                    }
+                    if c[i] < c_min[i] { c_min[i] = c[i]; }
+                    if c[i] > c_max[i] { c_max[i] = c[i]; }
                 }
             } else {
-                // Not a crossing: measure the gap (drives clearance/touch) and,
-                // when touching, accumulate into the contact region — even after
-                // a crossing is found, since coincident faces of flush members
-                // register as touches, not crossings, yet carry most of the area.
+                let dist_lim = if intersects { tolerance } else { margin };
+                if tri_tri_plane_separated(s0, s1, s2, l0, l1, l2, dist_lim) { continue; }
                 let (dist, p_a, p_b) = tri_tri_distance(s0, s1, s2, l0, l1, l2);
                 if dist < min_dist {
                     min_dist = dist;
@@ -161,16 +155,17 @@ pub fn test_pair(
                     let cp = mid(p_a, p_b);
                     nc_n += 1;
                     for i in 0..3 {
-                        if cp[i] < nc_min[i] {
-                            nc_min[i] = cp[i];
-                        }
-                        if cp[i] > nc_max[i] {
-                            nc_max[i] = cp[i];
-                        }
+                        if cp[i] < nc_min[i] { nc_min[i] = cp[i]; }
+                        if cp[i] > nc_max[i] { nc_max[i] = cp[i]; }
                     }
                 }
             }
         }
+    };
+    if used_dual {
+        for &ts in &active_small { check_tri(ts as usize); }
+    } else {
+        for ts in 0..small.count { check_tri(ts); }
     }
 
     let overlap = overlap_bounds(aabb_a, aabb_b);

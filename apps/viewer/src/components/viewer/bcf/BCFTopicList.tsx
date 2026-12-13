@@ -183,7 +183,7 @@ export function BCFTopicList({
             ) : (
               <EmptyState
                 align="start"
-                role="status"
+                as="output"
                 data-result-state="no-population"
                 icon={<MessageSquare />}
                 title={t('bcf.topicList.noTopics')}

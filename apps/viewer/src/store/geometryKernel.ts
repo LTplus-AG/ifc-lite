@@ -53,7 +53,7 @@ function write(storage: KernelStorage | null, key: string, value: GeometryKernel
     if (value) storage?.setItem(key, value);
     else storage?.removeItem(key);
   } catch {
-    // quota or denied storage: the choice still applies to this call
+    // swallow-ok: quota or denied storage; kernel choice still applies in-memory
   }
 }
 

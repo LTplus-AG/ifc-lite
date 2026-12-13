@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { invalidateInstancedRteDeltas, type InstancedRteDeltaStream } from './instanced-rte.js';
+import { destroyTemplateBuffer } from './gpu-instance-groups.js';
 
 export interface InstancedTemplateGPU {
   /** Owning model (federation index). Templates are identified by
@@ -47,6 +48,7 @@ export interface InstancedOccurrence {
   /** Originating `IfcRepresentationItem` id (#2985), absent when the shard
    *  carried none. CPU-side by design — see `InstancedRenderTemplate.itemIds`. */
   itemId?: number;
+  appearanceStyleId?: number;
   /** The occurrence's finish bits in the flags lane (#5984,
    *  `INSTANCE_FINISH_FLAGS_MASK`), re-ORed by every selection/visibility write. */
   finishBits?: number;
@@ -75,10 +77,10 @@ export interface InstancedTemplateCpu {
   localMax: [number, number, number];
 }
 
-/** Free every GPU buffer one instanced template owns. */
-export function destroyInstancedTemplateGpu(template: InstancedTemplateGPU): void {
-  template.vertexBuffer.destroy();
-  template.indexBuffer.destroy();
-  template.instanceBuffer.destroy();
-  invalidateInstancedRteDeltas(template.rteDeltas, true);
+/** Free every GPU buffer one instanced template owns; `geometry: false` keeps a base mesh other pool group members still draw. */
+export function destroyInstancedTemplateGpu(template: InstancedTemplateGPU, geometry = true): void {
+  if (geometry) { template.vertexBuffer.destroy(); template.indexBuffer.destroy(); }
+  destroyTemplateBuffer(template.instanceBuffer);
+  invalidateInstancedRteDeltas(template.rteDeltas);
+  destroyTemplateBuffer(template.rteDeltas.buffer);
 }

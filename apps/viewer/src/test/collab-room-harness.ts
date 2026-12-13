@@ -178,7 +178,7 @@ export function joiner(
     parseIfcx: async (buffer) => {
       parseCalls += 1;
       await options.beforeParse?.(parseCalls);
-      return parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true });
+      return parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false });
     },
     get: () => store.get() as unknown as RoomReconstructState,
     setRoomModels: (models) => {

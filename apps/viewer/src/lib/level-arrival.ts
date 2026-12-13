@@ -5,6 +5,7 @@
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
 import type { FederatedModel } from '@/store/types';
+import { getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
 import { placedMesh } from './model-placement/placed-geometry.js';
 
 /** Stable geometry identity for replacement detection. A second appended piece
@@ -17,6 +18,10 @@ export function modelGeometryRefs(model: FederatedModel): Map<number, object> {
   const instancedIndex = model.geometryResult?.instancedGeometryHashes;
   if (instancedIndex) for (const id of instancedIndex.keys()) {
     if (!refs.has(id)) refs.set(id, instancedIndex);
+  }
+  const gpuIds = getGpuParametricEntityIds(model.id);
+  if (gpuIds) for (const id of gpuIds) {
+    if (!refs.has(id)) refs.set(id, gpuIds);
   }
   return refs;
 }

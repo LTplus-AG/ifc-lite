@@ -58,6 +58,8 @@ export interface FitAllInput {
   instancedIds: Iterable<number>;
   /** False in the Types view, where the instanced pass is not drawn. */
   instancedDrawn: boolean;
+  /** Ids of GPU-tessellated class-0 entities (global ids); hidden alongside instanced pass in Types view. */
+  gpuEntityIds?: Iterable<number>;
   /** IFC class of an instanced occurrence (they carry none): the #5633
    *  marker rule drops a detached cluster made only of proxies. */
   typeOf: (id: number) => string | undefined;
@@ -84,6 +86,15 @@ export function noModelShown(models: Iterable<{ visible: boolean }>): boolean {
   let any = false;
   for (const model of models) { if (model.visible) return false; any = true; }
   return any;
+}
+
+/** Union non-null flat, instanced, and GPU-tessellated bounds for a single entity (#13182). */
+export function combineEntityBounds(...boxes: readonly (BoundingBox3D | null | undefined)[]): BoundingBox3D | null {
+  let out: BoundingBox3D | null = null;
+  for (const box of boxes) {
+    if (box) out = unionBounds(out, box);
+  }
+  return out;
 }
 
 /** Ids owned by a hidden model (its global range), or `undefined` when every model is shown. */
@@ -114,7 +125,10 @@ export function fitAllBounds(input: FitAllInput): BoundingBox3D | null {
   let shownCandidates = 0, hiddenCandidates = 0;
   const shown = (id: number) => { const hidden = !!input.inHiddenModel?.(id); if (hidden) hiddenCandidates++; else shownCandidates++; return !hidden; }; // flat and instanced alike
   for (const mesh of input.meshes) if (shown(mesh.expressId)) take(mesh.expressId, mesh.ifcType);
-  if (input.instancedDrawn) for (const id of input.instancedIds) if (shown(id)) take(id, input.typeOf(id));
+  if (input.instancedDrawn) {
+    for (const id of input.instancedIds) if (shown(id)) take(id, input.typeOf(id));
+    if (input.gpuEntityIds) for (const id of input.gpuEntityIds) if (shown(id)) take(id, input.typeOf(id));
+  }
   const fit = robustFitBoundsFull(boxes, { quiet: true });
   const sane = (b: BoundingBox3D | null | undefined) => (b && isSaneBounds(b) ? b : null);
   // Untrimmed (Home on a federation) past the sane span falls back to the trimmed box, never to the load-time one alone.

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skipping CSV parsing for .csv attachments in chatAttachments.ts must fail the CSV column/row assertions in chatAttachments.test.ts.",
+  "key": "apps/viewer/src/components/viewer/chat/chatAttachments.ts",
+  "mutation": "tests/evidence/arch-w2-03-chat-p1/mutation.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/chat/chatAttachments.test.ts"
+}

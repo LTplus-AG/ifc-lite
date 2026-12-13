@@ -105,6 +105,8 @@ ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows
 
 Readiness reads what Mergify gates on today (`.mergify.yml` `merge_protections_settings.auto_merge_conditions`): `PR review signal` green, zero unresolved review threads, and `PR viewer selection` neither failing nor pending. `CLA` and `PR review signal` are `readiness.required_pr_checks`; both are also required by the `main` ruleset.
 
+After workflow comparisons, the reader follows review cursors for otherwise ready PRs. It reserves requests for queue actions and spends at most ten extra requests per tick across all PRs. PRs least recently served go first. Walks too large to finish within that budget stay pending. Verified cursors can be reused at the same head and count to request all pages together again. Resolution results are never cached. The final GraphQL request reads every page together and checks the head, count, cursor chain and distinct thread IDs. GitHub does not guarantee a transactional snapshot. Incomplete reads hold a batch under the normal pending-check grace period. A confirmed open thread blocks readiness immediately.
+
 `readiness.require_review_posted_at_head` (optional, default `false`) additionally waits for the `Review posted` check run (job `review-posted` in `.github/workflows/claude-review.yml`) to be green on the PR's current head. It is off on ifc-lite because Mergify does not require it either; turn it on to make the queue stricter than Mergify. The check is bound to the head because it is read from the head commit's `statusCheckRollup` and a rollup for any other commit is ignored.
 
 Verified read-only against ifc-lite PRs #12207, #12190 and #12193 (2026-12-01): `Review posted`, `PR review signal` and `Claude review` are check runs on the head sha from `github-actions`. Two findings changed the reader:
@@ -246,9 +248,42 @@ Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
 A queue label counts only if the latest GitHub label event for it was applied
 by a login in the policy's `maintainers` list. Agents operating through that
 account can label PRs on its behalf. A label applied by another writer, or one
-whose history cannot be verified in the latest 100 label events, does not
-admit the PR. A maintainer can remove and reapply the queue label to authorize
-it. Holds and the normal readiness gates still apply.
+whose history cannot be verified, does not admit the PR. A maintainer can
+remove and reapply the queue label to authorize it. Holds and the normal
+readiness gates still apply.
+
+The world query reads the label events with `timelineItems(last: 100)`, but
+GitHub can return fewer nodes than the connection's `filteredCount` (label
+events only; `totalCount` counts every timeline item) with both page flags
+false: on #12042 it returned the 47 oldest of 56 label events and dropped the
+newest `queue`. `src/github/label-provenance.ts` trusts that slice only when
+`nodes.length === filteredCount`, every node is a readable label event (a
+null node may be the newest event), neither page flag is set, and every
+applied queue label has an event in it. Otherwise the verdict comes from:
+
+1. the verdict cached for that PR in the command cursor (`heads[pr].labelEvents`),
+   while `filteredCount` is unchanged, so no label event happened since; or
+2. `GET /issues/{pr}/events`: page one, then from the `last` page backwards
+   along `prev`, at most 10 pages, until each applied queue label's newest
+   `labeled`/`unlabeled` event is found. These reads are never conditional: page
+   one's ETag can outlive a new event on a later page, and a 304 can omit `Link`.
+   A "last" page that itself links `next` means events landed mid-walk, so the
+   PR stays unresolved this tick. A label not found within 10 pages is denied
+   (and that denial is cached).
+
+The REST reads run after the tick's essential reads (commands, queue refs,
+runs, switches), only for readiness-eligible PRs (not drafts, held or other-base
+PRs outside a batch), active batch members first, at most 24 requests per tick,
+and never below the 10-request queue-action reserve. A PR left unresolved
+(deferred, REST error) is never admitted: if it was already queued (batch member
+or queue entry) it keeps its label and place but readiness holds it as pending
+(`label-provenance`), so a batch holds its merge instead of ejecting it. That
+hold never masks a real block (changes requested still ejects), and a
+speculative conflict with the queue prefix still defers. Any other unresolved
+queue label is dropped. Rate limits still fail the tick.
+Separately, the client's ETag store keeps each page's `Link` header and
+restores it on a 304 that omits it (a 304 that carries one replaces the stored
+link), so `paginate()` keeps its current next links.
 
 ### `/queue` commands (`src/core/commands.ts`, `src/core/plan-commands.ts`)
 

@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/lib/unbounded/sorted-run-table.ts b/apps/viewer/src/lib/unbounded/sorted-run-table.ts
+--- a/apps/viewer/src/lib/unbounded/sorted-run-table.ts
++++ b/apps/viewer/src/lib/unbounded/sorted-run-table.ts
+@@ -276,7 +276,8 @@ export class SortedU32PairTable {
+       else hi = mid - 1;
+     }
+     // Back up past every page starting with `key` into the preceding page so
+     // matches straddling a page boundary (e.g. ending page p-1 and starting page p) are never missed.
++    while (ans > 0 && this.fences[ans]! === key) ans--;
+     return ans;
+   }
+ 

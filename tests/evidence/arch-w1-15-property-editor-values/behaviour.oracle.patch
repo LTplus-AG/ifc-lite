@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/components/viewer/property-editor-values.ts
++++ b/apps/viewer/src/components/viewer/property-editor-values.ts
+@@ -117,6 +117,6 @@ export function parseValue(value: string, type: PropertyValueType): PropertyValu
+   switch (type) {
+     case PropertyValueType.Real:
+-      return value === '' ? null : parseFloat(value);
++      return value === '' ? null : (Number.isNaN(parseFloat(value)) ? PARSE_INVALID : parseFloat(value));
+     case PropertyValueType.Integer:
+       return value === '' ? null : (Number.isNaN(parseInt(value, 10)) ? PARSE_INVALID : parseInt(value, 10));
+     case PropertyValueType.Boolean:

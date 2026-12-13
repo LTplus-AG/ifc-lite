@@ -1,0 +1,12 @@
+diff --git a/packages/mutations/src/property-overlay-ops.ts b/packages/mutations/src/property-overlay-ops.ts
+--- a/packages/mutations/src/property-overlay-ops.ts
++++ b/packages/mutations/src/property-overlay-ops.ts
+@@ -149,7 +149,7 @@ export function writePropertyOverlay(
+     (!maskedInSession && basePsets.some(p => p.name === psetName && p.properties.some(prop => prop.name === propName))) ||
+     !!ctx.newPsets.get(entityId)?.get(psetName)?.properties.some(p => p.name === propName);
+ 
+-  const newProp = { name: propName, type: valueType, value, unit };
++  const newProp = { name: propName, type: valueType, value, unit, dataType };
+   if (!psetExistsInBase && !psetExistsInNew) {
+     let entityPsets = ctx.newPsets.get(entityId);
+     if (!entityPsets) {

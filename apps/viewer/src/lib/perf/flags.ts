@@ -201,6 +201,15 @@ export const PERF_FLAGS = [
     bindings: { global: '__IFC_LITE_SCENE_SNAPSHOT', urlParam: 'perf.sceneSnapshot' },
   },
   {
+    id: 'opfsCache',
+    kind: 'kill-switch',
+    owner: '@louistrue',
+    removalCondition: 'Delete the flag and legacy IndexedDB reopen fallback once OPFS zero-copy snapshots have served warm opens for two releases with no storage or rendering report.',
+    introducedAt: '2026-12-06',
+    default: true,
+    bindings: { urlParam: 'perf.opfsCache' },
+  },
+  {
     id: 'geomTier',
     kind: 'kill-switch',
     owner: '@louistrue',
@@ -282,13 +291,13 @@ export const PERF_FLAGS = [
     bindings: { global: '__IFC_LITE_GPU_ONLY', urlParam: 'perf.gpuOnly' },
   },
   {
-    id: 'rasterHdr',
+    id: 'gpuTessellation',
     kind: 'ramp',
     owner: '@louistrue',
-    removalCondition: 'Raster HDR scene target (#12435): delete the flag once the viewer constructs its renderer with the HDR target by default, or delete it with the target if qualification drops it.',
-    introducedAt: '2026-12-08',
+    removalCondition: 'Promote GPU compute tessellation (extrusions and sweeps) to default-on with kill-switch, then delete once two releases run with no visual or parity report.',
+    introducedAt: '2026-12-10',
     default: false,
-    bindings: { urlParam: 'perf.rasterHdr' },
+    bindings: { global: '__IFC_LITE_GPU_TESSELLATION', urlParam: 'perf.gpuTessellation', benchmarkEnv: 'VIEWER_BENCHMARK_GPU_TESSELLATION' },
   },
   {
     id: 'perfTrace',

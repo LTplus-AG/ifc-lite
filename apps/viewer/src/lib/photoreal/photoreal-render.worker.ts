@@ -9,6 +9,7 @@ import type { PhotorealSceneData } from './photoreal-scene.js';
 import { PhotorealCamera } from './photoreal-projection.js';
 import { PhotorealEnvironment } from './photoreal-environment.js';
 import { renderPhotorealStill } from './photoreal-export-job.js';
+import { renderPhotorealVideo } from './photoreal-video-job.js';
 import { photorealDeviceExportLimits } from './photoreal-export-size.js';
 import { photorealDisplaySettings, photorealRenderSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
@@ -250,8 +251,8 @@ async function exportStill(request: PhotorealExportRequest): Promise<void> {
     loop?.stop();
     applyLighting(request.view);
     committed = engine.update();
-    const blob = await renderPhotorealStill(engine, scene, request, abort.signal,
-      (progress) => post({ type: 'export-progress', id, progress }));
+    const render = request.animation ? renderPhotorealVideo : renderPhotorealStill;
+    const blob = await render(engine, scene, request, abort.signal, (progress) => post({ type: 'export-progress', id, progress }));
     post({ type: 'export-done', id, blob });
   } catch (error) {
     post({ type: 'export-error', id, message: error instanceof Error ? error.message : String(error), aborted: abort.signal.aborted });

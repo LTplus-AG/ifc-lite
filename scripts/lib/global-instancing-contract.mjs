@@ -20,6 +20,9 @@
  */
 
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { initSync as initOptics, readSurfaceOptics } from '../../packages/wasm/pkg-render-optics/ifc-lite-render-optics.js';
 import { decodeInstancedShard } from '../../packages/geometry/dist/packed-instanced-decoder.js';
 
 const WALLS = 10;
@@ -74,7 +77,7 @@ DATA;
 #14=IFCSHAPEREPRESENTATION(#6,'Body','Tessellation',(#23));
 #15=IFCPRODUCTDEFINITIONSHAPE($,$,(#14));
 #16=IFCCOLOURRGB($,0.5,0.5,0.5);
-#17=IFCSURFACESTYLERENDERING(#16,$,$,$,$,$,$,$,.FLAT.);
+#17=IFCSURFACESTYLERENDERING(#16,$,$,$,$,IFCNORMALISEDRATIOMEASURE(0.25),$,$,.FLAT.);
 #18=IFCSURFACESTYLE('Opaque',.BOTH.,(#17));
 #19=IFCSTYLEDITEM(#13,(#18),$);
 #20=IFCSHAPEREPRESENTATION(#6,'Body','Tessellation',(#13));
@@ -105,17 +108,20 @@ function stream(IfcAPI, bytes, planning) {
 /** Every mesh of a collection by element, with its world box (Y-up → IFC Z-up). */
 function readCollection(collection) {
   const flat = new Map();
+  const styleIds = new Set();
   try {
     const hashes = [...collection.geometryHashIds].map((eid, i) => `${eid}:${collection.geometryHashValues[i]}`).sort();
     for (let i = 0; i < collection.length; i++) {
       const mesh = collection.get(i);
       try {
-        flat.set(mesh.expressId, { type: mesh.ifcType, box: box(mesh.positions, mesh.origin, true) });
+        const style = mesh.appearanceStyleId;
+        if (style !== undefined) styleIds.add(style);
+        flat.set(mesh.expressId, { type: mesh.ifcType, box: box(mesh.positions, mesh.origin, true), style });
       } finally {
         mesh.free();
       }
     }
-    return { flat, hashes };
+    return { flat, hashes, styleIds };
   } finally {
     collection.free();
   }
@@ -183,8 +189,9 @@ function trailerKeys(shard, templateCount) {
   return Array.from({ length: templateCount }, (_, t) => view.getUint32(at + 8 + 8 * t, true));
 }
 
-export function runGlobalInstancingContract(IfcAPI, test) {
+export function runGlobalInstancingContract(IfcAPI, test, skip, root) {
   console.log('\n📋 Global instance plan: opt-in pre-pass events, keyed shard, unchanged fingerprints');
+  initOptics({ module: readFileSync(join(root, 'packages/wasm/pkg-render-optics/ifc-lite-render-optics_bg.wasm')) });
   const { bytes, owners } = fixture();
   const ofClass = (cls) => [...owners].filter(([, c]) => c === cls).map(([eid]) => eid);
 
@@ -229,11 +236,55 @@ export function runGlobalInstancingContract(IfcAPI, test) {
     for (const inst of shard.instances) {
       const t = shard.templates[inst.templateIndex];
       assert.ok(t.indices.length > 0, 'every keyed record carries its geometry');
+      assert.equal(inst.appearanceStyleId, base.flat.get(inst.entityId).style);
       const got = box(t.positions, t.origin, false, inst.transform);
       const want = base.flat.get(inst.entityId).box;
       got.forEach((v, k) => assert.ok(Math.abs(v - want[k]) < 1e-4, `#${inst.entityId} world box ${got} vs ${want}`));
     }
   };
+
+  test('mapped optics reach the IFC representation source through flat and IFNS routes (#12436)', () => {
+    const [styleId, r, g, b, tx, , , reflect] = readSurfaceOptics(bytes);
+    assert.deepEqual([styleId, r, g, b, reflect], [13, 0.5, 0.5, 0.5, 0.25]);
+    assert.ok(Number.isNaN(tx));
+    const base = reference(IfcAPI, bytes);
+    const planned = partition(IfcAPI, bytes, stream(IfcAPI, bytes, false), false);
+    const decoded = decodeInstancedShard(planned.shard);
+    for (const id of ofClass('IfcFurnishingElement')) {
+      assert.equal(base.flat.get(id).style, 13);
+      assert.equal(decoded.instances.find(i => i.entityId === id)?.appearanceStyleId, 13);
+    }
+  });
+
+  const model = join(root, 'tests/models/ara3d/AC20-FZK-Haus.ifc');
+  const name = 'FZK-Haus glazing carries its authored IFC optics without changing geometry (#12436)';
+  if (existsSync(model)) {
+    test(name, () => {
+      const source = readFileSync(model, 'utf8');
+      // Keep the Archicad glazing, material name and geometry. Add only the
+      // optical SELECTs to its original `Glas` rendering style.
+      const edited = source.replace(/(#22748= *IFCSURFACESTYLERENDERING\(#22747,0\.88,IFCNORMALISEDRATIOMEASURE\(0\.1\),)\$,\$,\$/,
+        '$1IFCNORMALISEDRATIOMEASURE(0.75),$,#22747');
+      assert.notEqual(edited, source);
+      const encoder = new TextEncoder();
+      const original = encoder.encode(source);
+      const authored = encoder.encode(edited);
+      const wire = readSurfaceOptics(authored);
+      const byId = new Map();
+      for (let i = 0; i < wire.length; i += 13) byId.set(wire[i], wire.subarray(i + 1, i + 13));
+      const optics = byId.get(22746);
+      assert.ok(optics, 'the glazing surface is keyed by its styled representation item');
+      assert.equal(optics[3], 0.75);
+      assert.deepEqual([...optics.slice(6, 9)], [...optics.slice(0, 3)]);
+      const a = reference(IfcAPI, original);
+      const b = reference(IfcAPI, authored);
+      assert.deepEqual(a.hashes, b.hashes);
+      assert.deepEqual(a.flat, b.flat);
+      assert.ok(b.styleIds.has(22746), 'the source reaches a rendered mesh');
+    });
+  } else {
+    skip(name, 'run pnpm fixtures');
+  }
 
   test('a mapped plan instances its source in one batch; unplanned repeats stay flat; fingerprints unchanged', () => {
     const base = reference(IfcAPI, bytes);

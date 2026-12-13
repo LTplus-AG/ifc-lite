@@ -70,7 +70,7 @@ export async function pollCachedData<T>(
         }
         // Absent or still pending: nothing to read; release the connection without
         // waiting on it, since a cancel that never settles must not hold the poll.
-        void response.body?.cancel().catch(() => {});
+        void response.body?.cancel().catch(() => { /* swallow-ok: best-effort body cancel to release connection */ });
         signal?.throwIfAborted();
         if (response.status === 404) return null;
       } finally {

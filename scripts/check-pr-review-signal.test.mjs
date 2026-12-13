@@ -642,7 +642,7 @@ test('the shipped config only excludes the aggregate and the advisory shadow job
   // The last NON-aggregate lane appeared at 161..845 s over the same runs: 0 of
   // 68 past the budget. Full numbers in scripts/lib/pr-review-signal.test.mjs.
   const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
-  assert.deepEqual(cfg.excludeJobKeys, ['test', 'node-tests-selected', 'viewer-e2e-selected']);
+  assert.deepEqual(cfg.excludeJobKeys, ['test', 'node-tests-selected', 'viewer-e2e-selected', 'sdk-canary']);
 });
 
 test('the shipped exclusions preserve every other required lane', () => {
@@ -656,6 +656,7 @@ test('the shipped exclusions preserve every other required lane', () => {
     [
       'Build + WASM + Rust + Node',
       'Node package tests, advisory (selected for this PR)',
+      'SDK canary bundles',
       'Viewer E2E shadow (selected for this PR)',
     ],
   );

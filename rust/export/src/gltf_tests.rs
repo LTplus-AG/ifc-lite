@@ -8,6 +8,7 @@
 use super::*;
 // The exporters route through the quality-carrying entry point now, so the
 // plain one is named here rather than inherited from the parent module.
+use ifc_lite_geometry::Matrix4;
 use ifc_lite_processing::process_geometry;
 use ifc_lite_processing::TessellationQuality;
 
@@ -1854,7 +1855,7 @@ fn streaming_bounded_is_byte_identical_on_flat_models() {
         let Some(content) = crate::test_support::fixture_opt(rel) else { continue };
         let opts = GltfOptions { include_metadata: true, ..GltfOptions::default() };
         let (in_memory, mem_stats) =
-            try_export_glb_from_result(process_geometry(&content), &opts).expect("has geometry");
+            try_export_glb_from_result(process_geometry(&content), &opts, &[]).expect("has geometry");
         let (streamed, stream_stats) =
             try_export_glb_streaming_bounded(&content, &opts).expect("has geometry");
         assert_eq!(mem_stats.meshes, stream_stats.meshes, "{rel}: mesh stats");
@@ -1871,7 +1872,7 @@ fn streaming_bounded_preserves_world_geometry_on_instanced_model() {
     let Some(content) = crate::test_support::fixture_opt("ara3d/duplex.ifc") else { return };
     let opts = GltfOptions::default();
     let (in_memory, _) =
-        try_export_glb_from_result(process_geometry(&content), &opts).expect("has geometry");
+        try_export_glb_from_result(process_geometry(&content), &opts, &[]).expect("has geometry");
     let (streamed, stream_stats) =
         try_export_glb_streaming_bounded(&content, &opts).expect("has geometry");
     assert!(stream_stats.meshes > 0);
@@ -2086,7 +2087,7 @@ fn the_bounded_path_shares_at_least_as_much() {
     for quantize in [false, true] {
         let opts = GltfOptions { quantize, ..GltfOptions::default() };
         let (_, mem) =
-            try_export_glb_from_result(process_geometry(&content), &opts).expect("has geometry");
+            try_export_glb_from_result(process_geometry(&content), &opts, &[]).expect("has geometry");
         let (_, streamed) =
             try_export_glb_streaming_bounded(&content, &opts).expect("has geometry");
         assert!(
@@ -2114,7 +2115,7 @@ fn streaming_bounded_quantized_is_byte_identical_on_flat_models() {
             ..GltfOptions::default()
         };
         let (in_memory, mem_stats) =
-            try_export_glb_from_result(process_geometry(&content), &opts).expect("has geometry");
+            try_export_glb_from_result(process_geometry(&content), &opts, &[]).expect("has geometry");
         let (streamed, stream_stats) =
             try_export_glb_streaming_bounded(&content, &opts).expect("has geometry");
         assert_eq!(mem_stats.meshes, stream_stats.meshes, "{rel}: mesh stats");
@@ -2127,7 +2128,7 @@ fn streaming_bounded_quantized_preserves_world_geometry_on_instanced_model() {
     let Some(content) = crate::test_support::fixture_opt("ara3d/duplex.ifc") else { return };
     let opts = GltfOptions { quantize: true, ..GltfOptions::default() };
     let (in_memory, _) =
-        try_export_glb_from_result(process_geometry(&content), &opts).expect("has geometry");
+        try_export_glb_from_result(process_geometry(&content), &opts, &[]).expect("has geometry");
     let (streamed, stream_stats) =
         try_export_glb_streaming_bounded(&content, &opts).expect("has geometry");
     assert!(stream_stats.meshes > 0);
@@ -2301,7 +2302,7 @@ fn index_acc_and_nverts(json: &Value) -> (usize, u64) {
 fn index_u16_boundary_in_memory() {
     let content = faceted_brep_fixture(65536);
     let opts = GltfOptions { quantize: true, ..GltfOptions::default() };
-    let (glb, _) = try_export_glb_from_result(process_geometry(content.as_bytes()), &opts)
+    let (glb, _) = try_export_glb_from_result(process_geometry(content.as_bytes()), &opts, &[])
         .expect("has geometry");
     let (json, bin) = parse_glb(&glb);
     let (idx_acc, nverts) = index_acc_and_nverts(&json);
@@ -2323,7 +2324,7 @@ fn index_u16_boundary_in_memory() {
 fn index_u32_promote_in_memory() {
     let content = faceted_brep_fixture(65537);
     let opts = GltfOptions { quantize: true, ..GltfOptions::default() };
-    let (glb, _) = try_export_glb_from_result(process_geometry(content.as_bytes()), &opts)
+    let (glb, _) = try_export_glb_from_result(process_geometry(content.as_bytes()), &opts, &[])
         .expect("has geometry");
     let (json, bin) = parse_glb(&glb);
     let (idx_acc, nverts) = index_acc_and_nverts(&json);
@@ -2487,6 +2488,7 @@ fn a_georeferenced_rotated_sibling_still_instances() {
             origin: [0.0, 0.0, 0.0],
             instance: Some(im),
             appearance: None,
+            finish: None,
         }
     }
     let views = vec![
@@ -2614,6 +2616,7 @@ fn a_mixed_group_instances_its_exact_members_and_flattens_the_rigid_one() {
             origin: [0.0, 0.0, 0.0],
             instance: Some(im),
             appearance: None,
+            finish: None,
         }
     }
     let views = vec![
@@ -2657,7 +2660,7 @@ fn the_bounded_path_reports_the_groups_it_could_not_verify() {
     let Some(content) = crate::test_support::fixture_opt("ara3d/duplex.ifc") else { return };
     let opts = GltfOptions::default();
     let (_, mem_stats) =
-        try_export_glb_from_result(process_geometry(&content), &opts).expect("has geometry");
+        try_export_glb_from_result(process_geometry(&content), &opts, &[]).expect("has geometry");
     // Catches a fixture that is PRESENT but yields no geometry, which would make
     // both counts trivially 0 and the assertions below vacuous. It does not close
     // the skip above -- that `return` has already happened -- and it is not meant
@@ -2913,6 +2916,7 @@ fn a_yawed_site_still_instances_its_repeated_shape() {
             origin: [0.0, 0.0, 0.0],
             instance: im,
             appearance: None,
+            finish: None,
         }
     }
 
@@ -3079,4 +3083,82 @@ fn from_meshes_refuses_a_world_matrix_that_is_not_sixteen_finite_numbers() {
         .expect_err("a bad world matrix is malformed input");
         assert!(matches!(err, ExportError::MalformedMeshInput { .. }), "got {err:?}");
     }
+}
+
+#[test]
+fn authored_finishes_round_trip_for_same_colour_mapped_occurrences() {
+    // #12436: four placements of one geometry and one apparent colour.
+    // Two wear a partly metallic finish and two wear a dielectric finish.
+    let ifc = ONE_IDENTITY_TWO_COLOURS.replace("('IFC4')", "('IFC4X3_ADD2')").replace("ENDSEC;\nEND-ISO", "#200=IFCCOLOURRGB($,0.5,0.5,0.5);
+#201=IFCSURFACESTYLERENDERING(#200,0.,$,$,$,$,IFCNORMALISEDRATIOMEASURE(0.625),IFCSPECULARROUGHNESS(0.125),.PHYSICAL.);
+#202=IFCSURFACESTYLERENDERING(#200,0.,$,$,$,$,$,IFCSPECULARROUGHNESS(0.75),.MATT.);
+#203=IFCSURFACESTYLE('Metal',.BOTH.,(#201));
+#204=IFCSURFACESTYLE('Matte',.BOTH.,(#202));
+#205=IFCSTYLEDITEM(#113,(#203),$);
+#206=IFCSTYLEDITEM(#123,(#203),$);
+#207=IFCSTYLEDITEM(#133,(#204),$);
+#208=IFCSTYLEDITEM(#143,(#204),$);
+ENDSEC;\nEND-ISO");
+    let opts = GltfOptions::default().with_lit(true);
+    let plain = try_export_glb(ifc.as_bytes(), &opts).expect("export in-memory GLB");
+    let bounded = try_export_glb_streaming_bounded(ifc.as_bytes(), &opts)
+        .expect("export bounded GLB").0;
+    let streamed = export_gltf_streaming(ifc.as_bytes(), &opts, usize::MAX, |_| {})
+        .expect("export multi-buffer glTF");
+    let streamed: Value = serde_json::from_slice(&streamed).expect("parse streamed glTF");
+    for document in [parse_glb(&plain).0, parse_glb(&bounded).0, streamed] {
+        let materials = document["materials"].as_array().unwrap();
+        let mut finishes = Vec::new();
+        for mesh in document["meshes"].as_array().unwrap() {
+            for primitive in mesh["primitives"].as_array().unwrap() {
+                let index = primitive["material"].as_u64().unwrap() as usize;
+                let pbr = &materials[index]["pbrMetallicRoughness"];
+                finishes.push((
+                    pbr["metallicFactor"].as_f64().unwrap(),
+                    pbr["roughnessFactor"].as_f64().unwrap(),
+                ));
+            }
+        }
+        finishes.dedup();
+        assert_eq!(finishes, [(0.625, 0.125), (0.0, 0.75)]);
+    }
+}
+
+#[test]
+fn ac20_fzk_haus_exports_authored_glazing_roughness() {
+    let bytes = fixture_or_skip!("ara3d/AC20-FZK-Haus.ifc");
+    let opts = GltfOptions::default().with_lit(true);
+    let glb = try_export_glb(&bytes, &opts).expect("export Archicad model");
+    let (json, _) = parse_glb(&glb);
+    assert!(json["materials"].as_array().unwrap().iter().any(|material| {
+        let pbr = &material["pbrMetallicRoughness"];
+        material["alphaMode"] == "BLEND"
+            && pbr["roughnessFactor"] == 0.0
+            && pbr["metallicFactor"] == 0.0
+    }), "Archicad's 'Glas' authors a specular factor of 1 and a dielectric finish");
+}
+
+#[test]
+fn loaded_mesh_finishes_reach_the_glb_material() {
+    let (glb, _) = try_export_glb_from_meshes_with_finishes(
+        &[0., 0., 0., 1., 0., 0., 0., 1., 0.],
+        &[0., 0., 1., 0., 0., 1., 0., 0., 1.],
+        &[0, 1, 2],
+        &[3],
+        &[3],
+        &[0.5, 0.5, 0.5, 1.],
+        &[],
+        &[],
+        false,
+        true,
+        false,
+        None,
+        Some(&[1., 0.125]),
+    )
+    .expect("export already-loaded mesh");
+    let (json, _) = parse_glb(&glb);
+    let material = json["meshes"][0]["primitives"][0]["material"].as_u64().unwrap() as usize;
+    let pbr = &json["materials"][material]["pbrMetallicRoughness"];
+    assert_eq!(pbr["metallicFactor"], 1.0);
+    assert_eq!(pbr["roughnessFactor"], 0.125);
 }

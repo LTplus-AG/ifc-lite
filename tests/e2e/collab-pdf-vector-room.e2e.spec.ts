@@ -4,7 +4,7 @@
 
 /** #4604: direct PDF-vector creation through a signed relay and fresh browser. */
 import { test, expect, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ViewerState } from '../../apps/viewer/src/store';
@@ -22,7 +22,40 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TARGET = join(ROOT, 'tests/models/various/issue-604-door.ifc');
 const PDF = join(ROOT, 'tests/fixtures/appearance/pdf-fidelity-report/control-text-accepted.pdf');
 const EVIDENCE_DIR = process.env.E2E_EVIDENCE_DIR;
-const RENDERER_CHUNK = readdirSync(join(ROOT, 'apps/viewer/dist/assets')).find(name => /^useBCF-.*\.js$/.test(name));
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Locate the built chunk carrying `renderer-ref.ts` (`getGlobalRenderer`) without assuming a `[name]-` filename prefix. */
+function findRendererChunk(): { file: string; exportName: string } | null {
+  const dir = join(ROOT, 'apps/viewer/dist/assets');
+  if (!existsSync(dir)) return null;
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.js')) continue;
+    const code = readFileSync(join(dir, name), 'utf8');
+    if (
+      !code.includes('getInstancedEntityCount')
+      || !code.includes('getInstancedEntityRevision')
+      || !code.includes('getPickGeometryRevision')
+    ) continue;
+    const callMatch = code.match(/=([A-Za-z_$][\w$]*)\(\)[^;]{0,120}getInstancedEntityCount/);
+    const localName = callMatch?.[1];
+    if (!localName) continue;
+    const localDef = new RegExp(`function\\s+${escapeRegExp(localName)}\\s*\\(\\)\\s*\\{\\s*return\\s+[A-Za-z_$][\\w$]*\\??\\.current\\b`);
+    if (!localDef.test(code)) continue;
+    for (const exportMatch of code.matchAll(/export\s*\{([^}]+)\}(?!\s*from\b)/g)) {
+      for (const part of exportMatch[1].split(',')) {
+        const trimmed = part.trim();
+        const alias = trimmed.match(/^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/);
+        if (alias && alias[1] === localName) return { file: name, exportName: alias[2] };
+        if (trimmed === localName) return { file: name, exportName: localName };
+      }
+    }
+  }
+  return null;
+}
+
+const RENDERER_CHUNK = findRendererChunk();
 
 function save(info: TestInfo, name: string, body: string | Buffer, contentType: string): void {
   void info.attach(name, { body, contentType });
@@ -144,8 +177,9 @@ async function observe(page: Page, guid: string) {
 }
 
 async function pick(page: Page): Promise<{ selectedEntityId: number; candidatePoints: number }> {
-  if (!RENDERER_CHUNK) throw new Error('built useBCF chunk is missing');
-  const rendererUrl = new URL(`/assets/${RENDERER_CHUNK}`, page.url()).href;
+  const chunk = RENDERER_CHUNK ?? findRendererChunk();
+  if (!chunk) throw new Error('built renderer-ref chunk is missing');
+  const rendererUrl = new URL(`/assets/${chunk.file}`, page.url()).href;
   await page.evaluate(() => {
     const object = globalThis.__pdfRoomObject;
     const state = globalThis.__ifc_lite_viewer_store__.getState();
@@ -156,9 +190,28 @@ async function pick(page: Page): Promise<{ selectedEntityId: number; candidatePo
   // frameEntities animates for 300 ms, and the isolation render commits on a
   // later frame. Project only after both have reached their final state.
   await page.waitForTimeout(750);
-  const points = await page.evaluate(async (moduleUrl) => {
-    const module = await import(moduleUrl);
-    const renderer = module.getGlobalRenderer?.() ?? module.r?.();
+  const points = await page.evaluate(async ({ moduleUrl, exportName }) => {
+    const module = await import(moduleUrl) as Record<string, unknown>;
+    const getter = module[exportName];
+    if (typeof getter !== 'function') throw new Error(`renderer getter "${exportName}" unavailable`);
+    const renderer = getter() as {
+      requestRender(): void;
+      getCanvas(): HTMLCanvasElement;
+      getScene(): {
+        getMeshDataPieces(id: number): Array<{
+          positions: ArrayLike<number>;
+          indices: ArrayLike<number>;
+          origin?: ArrayLike<number>;
+        }>;
+      };
+      getCamera(): {
+        projectToScreen(
+          p: { x: number; y: number; z: number },
+          w: number,
+          h: number,
+        ): { x: number; y: number } | null;
+      };
+    } | undefined;
     if (!renderer) throw new Error('renderer unavailable');
     const object = globalThis.__pdfRoomObject;
     renderer.requestRender();
@@ -180,7 +233,7 @@ async function pick(page: Page): Promise<{ selectedEntityId: number; candidatePo
       }
     }
     return points;
-  }, rendererUrl);
+  }, { moduleUrl: rendererUrl, exportName: chunk.exportName });
   for (const point of points) {
     await page.mouse.click(point.x, point.y);
     if (await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().selectedEntityId === globalThis.__pdfRoomObject)) break;

@@ -42,7 +42,8 @@ export interface ReleasedExportGeometry {
 }
 
 export async function prepareReleasedExport(
-  state: ViewerState, scene: (Pick<SceneContents, 'placeAppearanceSource'> & GeometryOwnerScene) | undefined,
+  state: ViewerState,
+  scene: (Pick<SceneContents, 'placeAppearanceSource'> & GeometryOwnerScene) | undefined,
   modelIds?: Iterable<string>, budgetBytes = DEFAULT_EXPORT_READBACK_BYTES,
 ): Promise<ReleasedExportGeometry> {
   const tap = activeGeometryBackingTap();

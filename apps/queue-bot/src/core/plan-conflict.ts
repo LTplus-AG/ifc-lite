@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { PlanContext } from './plan-context.js';
-import { readiness } from './readiness.js';
+import { signalReadiness } from './readiness.js';
 import type { BatchMemory, PrState } from './world.js';
 
-/** A clean PR with a 409 after an unmerged prefix can wait for that prefix to change. */
+/** A clean PR (ignoring a pending provenance check) with a 409 after an unmerged prefix can wait for that prefix to change. */
 export function deferSpeculativeConflict(
   ctx: PlanContext,
   preceding: readonly BatchMemory[],
@@ -15,7 +15,8 @@ export function deferSpeculativeConflict(
 ): boolean {
   const entry = batch.entries[index];
   const pr = entry && ctx.prs.get(entry.pr);
-  if (!pr || !readiness(pr, ctx.policy).ready) return false;
+  // An unverified queue label (#13196) still defers: admission and merge stay blocked until it is verified.
+  if (!pr || !signalReadiness(pr, ctx.policy).ready) return false;
 
   const prefix = [...preceding.flatMap((b) => b.entries), ...batch.entries.slice(0, index)]
     .filter((e) => !e.merged)

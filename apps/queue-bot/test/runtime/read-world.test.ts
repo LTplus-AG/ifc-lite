@@ -60,7 +60,7 @@ describe('readWorld', () => {
       actor: login === null ? null : { login },
     });
     const removed = { __typename: 'UnlabeledEvent' as const, label: { name: 'queue' } };
-    const events = (...nodes: NonNullable<RawPr['timelineItems']>['nodes']) => ({ nodes });
+    const events = (...nodes: NonNullable<RawPr['timelineItems']>['nodes']) => ({ filteredCount: nodes.length, nodes });
     scriptRepo(gh, { prs: [
       rawPr(1, { timelineItems: events(applied('LouisTrue')) }),
       rawPr(2, { timelineItems: events(applied('other-writer')) }),
@@ -78,8 +78,11 @@ describe('readWorld', () => {
         timelineItems: events(applied('louistrue', 'mergify-trial')),
       }),
     ] });
+    // PR 7's complete history has no `queue` event, so its provenance is read from REST (also empty).
+    gh.on('GET', `${API}/issues/7/events`, { status: 200, body: [] });
     const { world } = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
     expect(world.prs.filter((pr) => isQueueLabelled(pr, world.policy)).map((pr) => pr.number)).toEqual([1, 4, 9]);
+    expect(gh.calls('GET', /\/issues\/\d+\/events$/).map((c) => c.path)).toEqual([`${API}/issues/7/events`]);
     expect(world.prs.find((pr) => pr.number === 8)?.labels).toEqual(['queue:hold']);
   });
 
@@ -281,6 +284,31 @@ describe('readWorld', () => {
     const sameHead = await readWorld({ ...input, cursor: { ...cursor, heads: afterPush.heads } });
     expect(readiness(sameHead.world.prs[0], POLICY)).toMatchObject(expected);
     expect(gh.calls('GET', compare)).toHaveLength(1);
+  });
+
+  it('reserves the final optional request for workflow approval before review pages (#13354)', async () => {
+    const { gh, client } = harness();
+    const approved = rawPr(5, {
+      comments: { nodes: [comment(3, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    });
+    const prs = [approved];
+    scriptRepo(gh, { prs });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = { ...CURSOR, seen: [3], heads: { '5': { sha: approved.headRefOid, at: CURSOR.since } } };
+    const before = await readWorld({ ...input, cursor });
+    const pushed = rawPr(6, { number: 5, comments: approved.comments, files: approved.files });
+    const compare = `${API}/compare/${approved.headRefOid}...${pushed.headRefOid}`;
+    gh.on('GET', compare, { status: 200, body: { files: [], merge_base_commit: { sha: approved.headRefOid } } });
+    const large = rawPr(1);
+    large.reviewThreads.totalCount = 101;
+    large.reviewThreads.pageInfo.hasNextPage = true;
+    prs.splice(0, 1, large, pushed);
+    client.beginTick(before.requests + 11);
+    const after = await readWorld({ ...input, cursor: { ...cursor, heads: before.heads } });
+    expect(gh.calls('GET', compare)).toHaveLength(1);
+    expect(readiness(after.world.prs[1], POLICY).ready).toBe(true);
+    expect(client.remainingBudget).toBe(10);
   });
 
   it('defers comparisons past the per-tick cap and checks them on the next tick (#13116)', async () => {

@@ -12,7 +12,7 @@
  *   bim.viewer.colorize(refs, '#ff0000')
  */
 
-import type { BimBackend, BimContextOptions, Transport, EntityData, EntityRef, EntityAttributeData, PropertySetData, QuantitySetData, ClassificationData, MaterialData, TypePropertiesData, DocumentData, EntityRelationshipsData } from './types.js';
+import type { BimBackend, BimContextOptions, EntityData, EntityRef, EntityAttributeData, PropertySetData, QuantitySetData, ClassificationData, MaterialData, TypePropertiesData, DocumentData, EntityRelationshipsData } from './types.js';
 import { ModelNamespace } from './namespaces/model.js';
 import { QueryNamespace, QueryBuilder } from './namespaces/query.js';
 import { ViewerNamespace } from './namespaces/viewer.js';

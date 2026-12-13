@@ -1,4 +1,20 @@
 {
+  "ifcrender.perspective": {
+    "value": "Perspective",
+    "reason": "“Perspective” is the French projection mode paired with Orthographique."
+  },
+  "ifcrender.image": {
+    "value": "Image ",
+    "reason": "French uses “Image” before the preview number, with a trailing space for the number."
+  },
+  "ifcrender.images": {
+    "value": "Images",
+    "reason": "“Images” is the French plural for the number of images to generate."
+  },
+  "ribbon.view.ifcrender": {
+    "value": "IFCRender",
+    "reason": "IFCRender is the product name in all locales."
+  },
   "renderPanel.quality.standard": {
     "value": "Standard",
     "reason": "renderPanel.quality.standard: “Standard” is the usual French label for the middle quality preset, between Brouillon and Élevée."
@@ -988,7 +1004,7 @@
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
   "keyboardShortcuts.about.appName": {
-    "value": "ifc-lite",
+    "value": "IFClite",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
   "keyboardShortcuts.about.githubLink": {
@@ -1168,7 +1184,7 @@
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
   "mcp.mcpLanding.brand": {
-    "value": "ifc-lite",
+    "value": "IFClite",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
   "mcp.mcpLanding.bsddWallBadge": {
@@ -1723,6 +1739,10 @@
     "value": "Style",
     "reason": "French uses the same spelling « Style » for this contextual label; reviewed against its feature meaning."
   },
+  "ribbon.author.surfaceGroup": {
+    "value": "Surface",
+    "reason": "French uses the same spelling « Surface » for this contextual label; reviewed against its feature meaning."
+  },
   "ribbon.commandsShortcut": {
     "value": "Ctrl+K",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
@@ -1742,6 +1762,10 @@
   "ribbon.view.projectionGroup": {
     "value": "Projection",
     "reason": "French uses the same spelling « Projection » for this contextual label; reviewed against its feature meaning."
+  },
+  "ribbon.view.siteGroup": {
+    "value": "Site",
+    "reason": "French uses the same spelling « Site » for this contextual label; reviewed against its feature meaning."
   },
   "ribbon.view.spaceMouse": {
     "value": "SpaceMouse",
@@ -2270,5 +2294,9 @@
   "geometryExport.renderStill.size.4k": {
     "value": "4K (3840 × 2160)",
     "reason": "geometryExport.renderStill.size.4k: French uses the same video resolution name and pixel dimensions."
+  },
+  "ribbon.elements.transparent": {
+    "value": "Transparent",
+    "reason": "Same word in this language: the ribbon button for per-element transparency (#13179)."
   }
 }

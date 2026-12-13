@@ -6,7 +6,7 @@
   "description": "Self-hosted merge-queue bot: pure planning core (Worker runtime and GitHub client follow)",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit",
     "test": "vitest run"
   },
   "dependencies": {

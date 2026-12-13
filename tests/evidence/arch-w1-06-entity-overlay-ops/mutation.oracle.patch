@@ -1,0 +1,12 @@
+diff --git a/packages/mutations/src/entity-overlay-ops.ts b/packages/mutations/src/entity-overlay-ops.ts
+--- a/packages/mutations/src/entity-overlay-ops.ts
++++ b/packages/mutations/src/entity-overlay-ops.ts
+@@ -315,7 +315,7 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
+     return true;
+   }
+   if (ctx.tombstones.has(expressId)) return false;
+-  // mutated: skip adding source-entity tombstone
++  ctx.tombstones.add(expressId);
+   ctx.markOverlayChanged(expressId);
+   ctx.mutationHistory.push({
+     id: generateMutationId(),

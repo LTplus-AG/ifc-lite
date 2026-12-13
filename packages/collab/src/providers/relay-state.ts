@@ -81,8 +81,8 @@ export function fetchRoomStateVector(
       clearTimeout(timer);
       try {
         ws.close();
-      } catch {
-        // already closed
+      } catch (error) {
+        console.warn('[collab/relay-state] Could not close probe socket:', error);
       }
       fn();
     };

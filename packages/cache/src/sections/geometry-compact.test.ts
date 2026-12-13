@@ -91,10 +91,14 @@ describe('v29 compact rows', () => {
     modesPayload.lodNormals!.fill(Infinity, 3, 6); // the encoder's sentinel for a vertex no triangle names
     const withModes = compactMeshes(modesPayload, 100, [10, 0, 0]);
     const legacy = compactMeshes(boxPayload(2, 200, {}), 200);
-    const flat = [f32Mesh(1, 0), f32Mesh(2, 5)];
+    const flat = [{ ...f32Mesh(1, 0), appearanceStyleId: 476 }, f32Mesh(2, 5)];
+    withModes[0].appearanceStyleId = 678;
     const before = compactHydrationStats().meshes;
     const { open, byId } = await roundTrip([flat[0], ...withModes, flat[1], ...legacy], compress);
     expect(compactHydrationStats().meshes, 'neither the write nor the read decoded a compact mesh').toBe(before);
+    expect(byId.get(1)?.appearanceStyleId).toBe(476); // #12436
+    expect(byId.get(100)?.appearanceStyleId).toBe(678);
+    expect(byId.get(101)?.appearanceStyleId).toBeUndefined();
     expect(open.totalVertices).toBe(5 * 8 + 6);
     expect(open.totalTriangles).toBe(5 * 12 + 2);
     for (const source of [...withModes, ...legacy]) {

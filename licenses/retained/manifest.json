@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "35b7b515b7df0f281e2c3aa7c7832f2d30bd5bb91d7788d74269a21dfbfc686e",
+  "manifestSha256": "615c59566c0d861c53ae8890f22e1c41d23f56df6382d2bb3ec19027820956c3",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -521,6 +521,12 @@
           "checksum": "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
         },
         {
+          "name": "ifcx-param",
+          "version": "0.3.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "21d7176291adca72e66938a1622b1d334676137c8d8f2d8f1937c1cf18e9ac45"
+        },
+        {
           "name": "indexmap",
           "version": "2.14.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1001,6 +1007,12 @@
           "checksum": "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
         },
         {
+          "name": "tinyvec",
+          "version": "1.13.3",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+        },
+        {
           "name": "tokio",
           "version": "1.54.1",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1053,6 +1065,12 @@
           "version": "1.0.24",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+        },
+        {
+          "name": "unicode-normalization",
+          "version": "0.1.25",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "5fd4f6878c9cb28d874b009da9e8d183b5abc80117c40bbd187a1fde336be6e8"
         },
         {
           "name": "unicode-xid",
@@ -6853,6 +6871,30 @@
       ]
     },
     {
+      "name": "ifcx-param",
+      "version": "0.3.0",
+      "license": "MPL-2.0 AND MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE",
+          "file": "texts/3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04.txt",
+          "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+        },
+        {
+          "origin": "src/math/LICENSE-libm.txt",
+          "file": "texts/3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7.txt",
+          "sha256": "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+        },
+        {
+          "origin": "src/math/NOTICE.md",
+          "file": "texts/b4628d8edc5963ffd51c061a2493d34167d85cd369c6138a533d5ba35569d104.txt",
+          "sha256": "b4628d8edc5963ffd51c061a2493d34167d85cd369c6138a533d5ba35569d104"
+        }
+      ]
+    },
+    {
       "name": "indexmap",
       "version": "2.14.0",
       "license": "Apache-2.0 OR MIT",
@@ -8925,6 +8967,30 @@
       ]
     },
     {
+      "name": "tinyvec",
+      "version": "1.13.3",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE.md",
+          "file": "texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "origin": "LICENSE-MIT.md",
+          "file": "texts/fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc.txt",
+          "sha256": "fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc"
+        },
+        {
+          "origin": "LICENSE-ZLIB.md",
+          "file": "texts/84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151.txt",
+          "sha256": "84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+        }
+      ]
+    },
+    {
       "name": "tokio-macros",
       "version": "2.7.0",
       "license": "MIT",
@@ -9077,6 +9143,30 @@
           "origin": "LICENSE-UNICODE",
           "file": "texts/f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1.txt",
           "sha256": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1"
+        }
+      ]
+    },
+    {
+      "name": "unicode-normalization",
+      "version": "0.1.25",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "COPYRIGHT",
+          "file": "texts/23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d.txt",
+          "sha256": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d"
+        },
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0.txt",
+          "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
         }
       ]
     },

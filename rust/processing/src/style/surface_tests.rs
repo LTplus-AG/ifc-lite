@@ -7,6 +7,7 @@
 //! Included via `#[path = "surface_tests.rs"] mod tests;`.
 
 use super::*;
+use crate::style::{extract_surface_style_optics, SurfaceOptics};
 use ifc_lite_core::EntityDecoder;
 
 const HEADER: &str = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('m.ifc','2026-09-24',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n";
@@ -241,4 +242,42 @@ fn surface_style_shading_has_no_specular_evidence() {
     );
     let mut decoder = EntityDecoder::new(&ifc);
     assert_eq!(extract_surface_style_specular(3, &mut decoder), None);
+}
+
+#[test]
+fn authored_surface_optics_preserve_rgb_factors_and_zero() {
+    let ifc = format!(
+        "{HEADER}#1=IFCCOLOURRGB($,0.8,0.8,0.85);\n\
+         #2=IFCCOLOURRGB($,0.125,0.5,0.75);\n\
+         #3=IFCSURFACESTYLERENDERING(#1,0.8,$,#2,IFCNORMALISEDRATIOMEASURE(0.),IFCNORMALISEDRATIOMEASURE(0.25),$,$,.GLASS.);\n\
+         #4=IFCSURFACESTYLE('Glass',.BOTH.,(#3));\n\
+         #5=IFCSURFACESTYLERENDERING(#1,0.,$,$,$,$,$,$,.NOTDEFINED.);\n\
+         #6=IFCSURFACESTYLE('Unauthored',.BOTH.,(#5));\n{FOOTER}"
+    );
+    let mut decoder = EntityDecoder::new(&ifc);
+    assert_eq!(
+        extract_surface_style_optics(4, &mut decoder),
+        Some(SurfaceOptics {
+            transmission_colour: Some(ColourOrFactor::Colour([0.125, 0.5, 0.75])),
+            diffuse_transmission_colour: Some(ColourOrFactor::Factor(0.0)),
+            reflection_colour: Some(ColourOrFactor::Factor(0.25)),
+        }),
+        "#12436 preserves IFC-authored optical terms and their SELECT arms"
+    );
+    assert_eq!(extract_surface_style_optics(6, &mut decoder), None);
+}
+
+#[test]
+fn physical_specular_factor_is_metallic_and_does_not_invent_roughness() {
+    let ifc = format!(
+        "{HEADER}#1=IFCCOLOURRGB($,0.8,0.8,0.85);\n\
+         #2=IFCSURFACESTYLERENDERING(#1,0.,$,$,$,$,IFCNORMALISEDRATIOMEASURE(0.375),$,.PHYSICAL.);\n\
+         #3=IFCSURFACESTYLE('Physical',.BOTH.,(#2));\n{FOOTER}"
+    ).replace("('IFC4')", "('IFC4X3_ADD2')");
+    let mut decoder = EntityDecoder::new(&ifc);
+    assert_eq!(
+        extract_surface_style_specular(3, &mut decoder),
+        Some(SpecularMaterial { metallic: Some(0.375), roughness: None }),
+        "#12436 preserves authored IFC4.3 metalness independently of roughness",
+    );
 }

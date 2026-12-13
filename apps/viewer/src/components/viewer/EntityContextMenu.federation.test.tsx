@@ -31,6 +31,7 @@ import { TooltipProvider } from '@/components/ui/tooltip.js';
 import { settle } from '@/test/render.js';
 import { surfaceCommand, SURFACE_COMMANDS } from './surface-commands.js';
 import { DUPLICATE_CONTEXT_DIRECTIONS } from './surface-commands-context.js';
+import { ELEMENT_OPACITY_PERCENTS } from '@/store/elementOpacity.js';
 import { resolveEnglish } from '@/i18n/registry.js';
 import { posthog } from '@/lib/analytics.js';
 import {
@@ -220,9 +221,11 @@ describe('EntityContextMenu — federation-space selection', () => {
     act(() => { useViewerStore.getState().openContextMenu(globalId(FIXTURE_WALL_A), 10, 10); });
     render();
     const directions = new Set<string>(DUPLICATE_CONTEXT_DIRECTIONS.map((item) => item.id));
+    // #13179: the opacity presets and their reset live in the Opacity submenu.
+    const opacityRows = new Set<string>([...ELEMENT_OPACITY_PERCENTS.map((percent) => `vis:opacity-${percent}`), 'vis:reset-transparency']);
     const entityIds = SURFACE_COMMANDS.filter((command) =>
       command.surfaces.some((surface) => surface === 'context')
-      && command.id !== 'vis:show' && !directions.has(command.id)).map((command) => command.id);
+      && command.id !== 'vis:show' && !directions.has(command.id) && !opacityRows.has(command.id)).map((command) => command.id);
     const rows = menuButtons().filter((row) => row.dataset.commandId);
     assert.deepEqual(new Set(rows.map((row) => row.dataset.commandId)), new Set(entityIds),
       'every entity-context declaration is mounted, without an extra undeclared row');
@@ -247,6 +250,14 @@ describe('EntityContextMenu — federation-space selection', () => {
       assert.ok(definition);
       assert.equal(row.getAttribute('aria-label'), resolveEnglish(definition.labelKey));
     }
+
+    const opacityTrigger = document.querySelector<HTMLElement>('[role="menu"] [data-command-disclosure="vis:opacity"]');
+    assert.ok(opacityTrigger);
+    act(() => { opacityTrigger.click(); });
+    const opacityMounted = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')]
+      .filter((row) => opacityRows.has(row.dataset.commandId ?? ''));
+    assert.deepEqual(new Set(opacityMounted.map((row) => row.dataset.commandId)), opacityRows,
+      'the Opacity submenu renders every preset and the reset');
 
     act(() => { useViewerStore.getState().closeContextMenu(); });
     act(() => { useViewerStore.getState().openContextMenu(null, 10, 10); });

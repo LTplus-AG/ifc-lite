@@ -250,7 +250,7 @@ export class QuantityExtractor {
   /**
    * Safely convert a value to string
    */
-  private toString(value: any): string | null {
+  private toString(value: unknown): string | null {
     if (value === null || value === undefined) {
       return null;
     }

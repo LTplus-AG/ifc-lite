@@ -29,6 +29,7 @@ import { Label } from '@/components/ui/label';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { toast } from '@/components/ui/toast';
 import { downloadBlob, modelExportFilename } from '@/lib/export/download';
 import { produceNativeEnergy } from '@/lib/export/native-energy';
@@ -101,6 +102,9 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
     const spec = FORMATS[format];
     try {
       const { blob, hbjsonSkipNote } = await produceNativeEnergy(selectedModel, format);
+      if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+        return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      }
       downloadBlob(blob, modelExportFilename(selectedModel.name, spec.ext));
       trackExportCompleted({ format, surface, size_kb: Math.round(blob.size / 1024) });
 

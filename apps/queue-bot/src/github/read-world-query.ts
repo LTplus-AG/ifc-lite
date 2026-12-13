@@ -14,9 +14,8 @@
  *   to 180 check runs), several heads per follow-up query. If paging stops
  *   early the head is treated as having unread checks and every required
  *   check that was not seen stays missing.
- * - More than 100 review threads with none unresolved in the first page
- *   counts as one unresolved thread: the queue never admits a PR it could not
- *   read fully. A truncated file list is completed by REST in the reader.
+ * - An incomplete review connection blocks admission until the reader
+ *   verifies the remaining pages at the same head. A truncated file list is completed by REST in the reader.
  */
 
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
@@ -58,6 +57,8 @@ fragment QueuePr on PullRequest {
   author { login }
   labels(first: 50) { nodes { name } }
   timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
+    filteredCount
+    pageInfo { hasPreviousPage hasNextPage }
     nodes {
       __typename
       ... on LabeledEvent { label { name } actor { login } }
@@ -65,7 +66,7 @@ fragment QueuePr on PullRequest {
     }
   }
   files(first: 100) { pageInfo { hasNextPage } nodes { path } }
-  reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }
+  reviewThreads(first: 100) { totalCount pageInfo { hasNextPage endCursor } nodes { id isResolved } }
   commits(last: 50) { nodes { commit { oid message committedDate } } }
   head: commits(last: 1) {
     nodes { commit { oid checkSuites(first: 10) { nodes { createdAt } } statusCheckRollup { contexts(first: 100) {
@@ -134,6 +135,12 @@ export interface RawContexts {
   nodes: Array<RawContext | Record<string, never>>;
 }
 
+export interface RawLabelEvent {
+  __typename: 'LabeledEvent' | 'UnlabeledEvent';
+  label: { name: string } | null;
+  actor?: { login: string } | null;
+}
+
 export interface RawPr {
   number: number;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
@@ -149,13 +156,14 @@ export interface RawPr {
   reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string }> };
-  timelineItems?: { nodes: Array<{
-    __typename: 'LabeledEvent' | 'UnlabeledEvent';
-    label: { name: string } | null;
-    actor?: { login: string } | null;
-  } | null> };
+  /** GitHub can return fewer than `last: 100` nodes; `label-provenance.ts` checks `filteredCount` (label events only). */
+  timelineItems?: {
+    filteredCount?: number;
+    pageInfo?: { hasPreviousPage: boolean; hasNextPage: boolean };
+    nodes: Array<RawLabelEvent | null>;
+  };
   files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
-  reviewThreads: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ isResolved: boolean }> };
+  reviewThreads: { totalCount: number; pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<{ id: string; isResolved: boolean }> };
   commits: { nodes: Array<{ commit: { oid: string; message: string; committedDate?: string } }> };
   head: {
     nodes: Array<{ commit: { oid: string; checkSuites?: { nodes: Array<{ createdAt: string }> }; statusCheckRollup: { contexts: RawContexts } | null } }>;
@@ -252,9 +260,11 @@ export function foldChecks(pr: RawPr): Record<string, CheckState> {
   return foldContexts(commit.statusCheckRollup?.contexts.nodes ?? []);
 }
 
-export function unresolvedThreads(pr: RawPr): number {
-  const n = pr.reviewThreads.nodes.filter((t) => !t.isResolved).length;
-  return n === 0 && pr.reviewThreads.pageInfo.hasNextPage ? 1 : n;
+export function reviewState({ nodes, pageInfo, totalCount }: RawPr['reviewThreads']) {
+  const unresolvedThreads = nodes.filter((t) => t?.isResolved === false).length;
+  const complete = pageInfo.hasNextPage === false && nodes.length === totalCount &&
+    nodes.every((t) => t?.id && typeof t.isResolved === 'boolean') && new Set(nodes.map((t) => t.id)).size === totalCount;
+  return { unresolvedThreads, reviewThreadsIncomplete: !complete };
 }
 
 /** Only the latest event for a currently applied queue label can authorize it. */
@@ -291,7 +301,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     mergeable: foldMergeable(pr.mergeable, pr.mergeStateStatus),
     checks,
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
-    unresolvedThreads: unresolvedThreads(pr),
+    ...reviewState(pr.reviewThreads),
     ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
     changesFiles: pr.files.nodes.map((f) => f.path),

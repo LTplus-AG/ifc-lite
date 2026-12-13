@@ -62,6 +62,14 @@ export function refitCompletedStreamBounds(params: Params): void {
         if (!fitExcludedIds?.has(id)) exactBounds = unionBounds(exactBounds, instance); // type-hidden: clipped, not framed
       }
     }
+    if (scene.hasGpuTessellatedBatches?.() && scene.getGpuTessellatedEntityIds && scene.getGpuTessellatedEntityBounds) {
+      for (const id of scene.getGpuTessellatedEntityIds()) {
+        const box = scene.getGpuTessellatedEntityBounds(id);
+        if (!box) continue;
+        fullBounds = unionBounds(fullBounds, box);
+        if (!fitExcludedIds?.has(id)) exactBounds = unionBounds(exactBounds, box);
+      }
+    }
     const directFit = visibleDirectSnapshotFit(scene);
     if (directFit) {
       exactBounds = unionBounds(exactBounds, directFit.fitBounds);

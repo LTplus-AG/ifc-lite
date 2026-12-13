@@ -14,6 +14,7 @@ import { ArrowUpToLine } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { resolveRoofHeight } from '@/lib/commands/modeling/registry';
+import '@/lib/commands/modeling/roof-height-resolver';
 import type { WorkplaneSpec } from '@/lib/commands/modeling/types';
 import { cn } from '@/lib/utils';
 import { HudPopover, HudPopoverContent, HudPopoverTrigger, HudValueField } from '../../viewport-ui/hud';

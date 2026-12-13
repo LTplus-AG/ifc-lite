@@ -228,7 +228,7 @@ export function GanttPanel() {
   // Keyboard shortcuts for schedule undo/redo — active only while the
   // Gantt panel (or a descendant) has focus, so the shortcut doesn't
   // steal Ctrl+Z from the script editor / text inputs elsewhere.
-  const onPanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const onPanelKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     const mod = e.ctrlKey || e.metaKey;
     if (!mod) return;
     // Ignore when the user is typing into an input/textarea — the
@@ -248,7 +248,10 @@ export function GanttPanel() {
   };
 
   return (
-    <div
+    // Panel-scoped keyboard undo/redo shortcut container; interactive children own focus.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <section
+      aria-label={t('workspacePanels.bottom.gantt')}
       className="h-full w-full flex flex-col overflow-hidden bg-background outline-none"
       tabIndex={-1}
       onKeyDown={onPanelKeyDown}
@@ -363,6 +366,6 @@ export function GanttPanel() {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

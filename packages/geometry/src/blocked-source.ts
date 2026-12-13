@@ -14,36 +14,21 @@
 import { inflateSync } from 'fflate';
 import { decompressLz4Block } from './lz4-block.js';
 import { sabByteSource, type OutOfCoreByteSource } from './out-of-core.js';
+import { DEFAULT_WORKER_BLOCK_CACHE_BYTES } from './ooc-limits.js';
+import {
+  isBlockedSourceTransfer,
+  sharedSourceByteLength,
+  type BlockedSourceTransfer,
+  type SharedSourceBacking,
+} from './blocked-source-types.js';
 
-export interface BlockedSourceTransfer {
-  kind: 'blocked';
-  blocks: Uint8Array;
-  index: Uint32Array;
-  storedMask: Uint8Array;
-  blockSize: number;
-  totalLength: number;
-  contentKey: string;
-}
+export {
+  isBlockedSourceTransfer,
+  sharedSourceByteLength,
+  type BlockedSourceTransfer,
+  type SharedSourceBacking,
+};
 
-export type SharedSourceBacking = SharedArrayBuffer | BlockedSourceTransfer;
-
-export function isBlockedSourceTransfer(value: unknown): value is BlockedSourceTransfer {
-  if (typeof value !== 'object' || value === null) return false;
-  const candidate = value as Partial<BlockedSourceTransfer>;
-  return candidate.kind === 'blocked'
-    && candidate.blocks instanceof Uint8Array
-    && candidate.index instanceof Uint32Array
-    && candidate.storedMask instanceof Uint8Array
-    && typeof candidate.blockSize === 'number'
-    && typeof candidate.totalLength === 'number'
-    && typeof candidate.contentKey === 'string';
-}
-
-export function sharedSourceByteLength(source: SharedSourceBacking): number {
-  return isBlockedSourceTransfer(source) ? source.totalLength : source.byteLength;
-}
-
-const DEFAULT_WORKER_BLOCK_CACHE_BYTES = 48 * 1024 * 1024;
 const MAX_POOLED_BUFFERS = 128;
 
 /**

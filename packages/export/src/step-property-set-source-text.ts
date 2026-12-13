@@ -23,8 +23,18 @@ export interface SourceSetText {
  * `Description` or `MethodOfMeasurement` the session edited (or cleared) on the
  * set, by name or by position, is the one kept, not the source's.
  */
-export function sourceSetText(ctx: PropertySetContext, setId: number, quantity: boolean): SourceSetText | null {
-  const line = currentSetLine(ctx, setId);
+export function sourceSetText(ctx: PropertySetContext, setId: number, quantity: boolean, allowUnwritable = false): SourceSetText | null {
+  let line: string | null;
+  if (allowUnwritable) {
+    try {
+      line = currentSetLine(ctx, setId);
+    } catch {
+      // swallow-ok: callers pass allowUnwritable only when !pass.willBeEmitted(entityId) so omitted hosts skip safely (#12585)
+      return null;
+    }
+  } else {
+    line = currentSetLine(ctx, setId);
+  }
   const record = line === null ? null : readStepSlots(line);
   if (!record) return null;
   return quantity

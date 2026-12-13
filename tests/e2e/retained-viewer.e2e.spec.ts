@@ -287,9 +287,14 @@ const centroid = (corners: number[][]) => [0, 1, 2].map(a => corners.reduce((sum
 const extents = (corners: number[][]) => [0, 1, 2].map(a => Math.max(...corners.map(c => c[a])) - Math.min(...corners.map(c => c[a]))).sort((a, b) => a - b);
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 
+const DIRECT_EXPORT_IDS = new Set(['ifc', 'csv', 'pdf', 'screenshot', 'render-still']);
+
 /** Open a ribbon export dialog the way a user does, and return it. */
 async function openExport(page: Page, id: string) {
   await page.getByRole('tab', { name: 'File', exact: true }).click();
+  if (!DIRECT_EXPORT_IDS.has(id)) {
+    await page.getByRole('button', { name: 'More formats', exact: true }).click();
+  }
   await page.locator(`[data-export-command="${id}"]`).click();
   const dialog = page.locator('[data-export-dialog-shell]');
   await expect(dialog).toBeVisible();
@@ -931,9 +936,18 @@ test.describe('retained viewer acceptance', () => {
   });
 
   test('export: USD, Cesium ion and the energy models are refused on a retained model, GLB and IFC5 only while it is incomplete', async ({ page }) => {
-    const command = (id: string) => page.locator(`[data-export-command="${id}"]`);
-    const states = async () => Object.fromEntries(await Promise.all(['glb', 'kmz', 'ion', 'usd', 'energy', 'ifc', 'json'].map(async id =>
-      [id, await command(id).isDisabled()] as const)));
+    const isUnavailable = async (id: string) => {
+      const el = page.locator(`[data-export-command="${id}"]`);
+      return (await el.isDisabled()) || (await el.getAttribute('aria-disabled')) === 'true';
+    };
+    const states = async () => {
+      const ifc = await isUnavailable('ifc');
+      await page.getByRole('button', { name: 'More formats', exact: true }).click();
+      const menuEntries = await Promise.all(['glb', 'kmz', 'ion', 'usd', 'energy', 'json'].map(async (id) =>
+        [id, await isUnavailable(id)] as const));
+      await page.keyboard.press('Escape');
+      return Object.fromEntries([...menuEntries, ['ifc', ifc] as const]);
+    };
     await setup(page, 'retained');
     await page.locator('#file-input-open').setInputFiles(asFile('finish-pixel.ifc', finishPixel()));
     await complete(page, true);
@@ -971,6 +985,7 @@ test.describe('retained viewer acceptance', () => {
     expect(ifc.bytes.subarray(0, 13).toString('utf8')).toBe('ISO-10303-21;');
     expect(ifc.bytes.toString('utf8')).toContain('IFCSPECULARROUGHNESS');
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'More formats', exact: true }).click();
     const [json] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.locator('[data-export-command="json"]').click()]);
     const parsed = JSON.parse(readFileSync((await json.path())!, 'utf8'));
     expect(JSON.stringify(parsed)).toContain('pixel-red');

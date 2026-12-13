@@ -17,10 +17,9 @@
  *      heads (one head keeps `QueueContexts`). Draft and held PRs outside an
  *      active batch are not paged: readiness stops before it reads checks.
  *   3. REST: queue refs, Actions runs and jobs for each batch under test.
- *   4. Switches: `QUEUE_ENABLED`, `GROK_BOT_KILL_SWITCH` and any open
- *      `grok-bot:halt` item.
- * Rare extras: write-permission checks for new `/queue` authors, run
- * approval for fork PRs, the REST file list when GraphQL truncated it.
+ *   4. Switches: `QUEUE_ENABLED`, `GROK_BOT_KILL_SWITCH`, any open `grok-bot:halt` item.
+ * Rare extras: write-permission checks for new `/queue` authors, run approval for fork PRs, REST files when GraphQL
+ * truncated them, and (after 1-4, capped) REST label events for a truncated label history (`label-provenance.ts`).
  *
  * Switches fail safe: an unset (404) `QUEUE_ENABLED` is report-only, while a
  * transient read error throws so the tick fails cleanly instead of flapping
@@ -44,7 +43,6 @@ import {
   isBotComment,
   isQueueCommand,
   toPrState,
-  admissionLabels,
   type RawComment,
   type RawContexts,
   type RawContextsBatchPage,
@@ -52,6 +50,8 @@ import {
   type RawPr,
   type RawWorldPage,
 } from './read-world-query.js';
+import { LabelProvenance, type LabelEventCache } from './label-provenance.js';
+import { completeReviewThreads, type ReviewProgress } from './review-threads.js';
 import { readRuns } from './read-runs.js';
 import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
@@ -68,7 +68,7 @@ export interface CommandCursor {
    * comment binds to a head only when written after this (`headAtComment`).
    * Rebuilt each read from the PRs read; optional for older stored cursors.
    */
-  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor }>;
+  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor; labelEvents?: LabelEventCache; review?: ReviewProgress }>;
 }
 
 export interface PrMeta {
@@ -135,20 +135,19 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     (raw) =>
       batchPrs.has(raw.number) ||
       ((raw.baseRefName === undefined || raw.baseRefName === policy.base) &&
-        !raw.isDraft &&
-        !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
+        !raw.isDraft && !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
   );
   await completeAllContexts(client, repo, eligiblePrs);
+  const provenance = new LabelProvenance({ client, api, policy, memory, prior: opts.cursor.heads, heads, eligible: eligiblePrs });
   for (const raw of raws.prs) {
     const state = toPrState(raw, seenAt(raw));
-    state.labels = admissionLabels(raw, policy.labels.queue, policy.maintainers);
+    provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
-
   const commands = await collectCommands(client, api, raws, opts.cursor, seenAt);
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [
@@ -157,6 +156,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   ];
   const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
   const switches = await readSwitches(client, api, policy);
+  await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
 
   const compare = workflowComparisonBudget(client, api);
   for (const pr of prs) {
@@ -164,7 +164,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
     if (approval) heads[key].workflowApproval = approval;
   }
-
+  await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
 }

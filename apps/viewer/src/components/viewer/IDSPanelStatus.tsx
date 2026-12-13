@@ -23,10 +23,10 @@ export function StatusIcon({ status, showLabel = false }: { status: 'pass' | 'fa
   };
 
   return (
-    <span className="inline-flex items-center gap-1" role="status" aria-label={t(labels[status])}>
+    <output className="inline-flex items-center gap-1" aria-label={t(labels[status])}>
       {icons[status]}
       {showLabel && <span className="sr-only">{t(labels[status])}</span>}
-    </span>
+    </output>
   );
 }
 

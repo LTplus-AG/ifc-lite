@@ -69,6 +69,38 @@ describe('device-loss recovery coordinator (#4885)', () => {
     assert.strictEqual(recovered, 1);
   });
 
+  for (const settles of [true, false]) {
+    it(`bounds recovery during batch finalization when the scene ${settles ? 'settles' : 'stays busy'} (#13310)`, async () => {
+      let settled = false;
+      let attempts = 0;
+      const events: string[] = [];
+      const run = startDeviceLossRecovery(
+        { recoverDevice: async () => {
+          attempts++;
+          return settled ? { ok: true, omissions: [] } : { ok: false, reason: 'scene-not-settled' };
+        } },
+        {
+          recovered: () => events.push('ready'),
+          failed: (failure, report) => {
+            assert.equal(report.first?.reason, 'scene-not-settled');
+            assert.equal(report.attempts, 2);
+            events.push(failure.reason);
+          },
+        },
+        async ms => {
+          assert.equal(ms, 500);
+          assert.equal(attempts, 1);
+          events.push('wait');
+          settled = settles;
+        },
+      );
+      const result = await run.promise;
+      assert.equal(result.ok, settles);
+      assert.equal(attempts, 2);
+      assert.deepEqual(events, ['wait', settles ? 'ready' : 'scene-not-settled']);
+    });
+  }
+
   it('does not retry an unsupported CPU scene', async () => {
     let calls = 0, failed = 0;
     const run = startDeviceLossRecovery(

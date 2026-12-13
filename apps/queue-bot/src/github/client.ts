@@ -94,6 +94,11 @@ export class GitHubClient {
     }
   }
 
+  /** The API origin `Link` headers are validated against (`linkRel`). */
+  get baseUrl(): string {
+    return this.apiBase;
+  }
+
   get remainingBudget(): number {
     return Math.max(0, this.budget - this.spent);
   }
@@ -142,7 +147,7 @@ export class GitHubClient {
     return out;
   }
 
-  /** POST /graphql. Throws `GitHubGraphQLError` when the response has `errors`. */
+  /** POST /graphql. Rate limits stop the tick. Other errors throw `GitHubGraphQLError`. */
   async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
     const res = await this.request<{ data?: T; errors?: GitHubGraphQLError['errors'] }>('POST', '/graphql', {
       body: { query, variables },
@@ -190,7 +195,12 @@ export class GitHubClient {
         this.recordQuota(res.headers);
         if (res.status === 304 && cached) {
           this.counters.notModified++;
-          return { status: cached.status, data: cached.data as T, headers: res.headers, notModified: true };
+          const headers = new Headers(res.headers);
+          const link = headers.get('link');
+          // A 304 carrying `Link` refreshes the stored one, so a later bare 304 never restores a stale link (#13196).
+          if (link !== null && link !== cached.link) this.etags.set(url, { ...cached, etag: headers.get('etag') ?? cached.etag, link });
+          else if (link === null && cached.link !== undefined) headers.set('link', cached.link);
+          return { status: cached.status, data: cached.data as T, headers, notModified: true };
         }
         text = await res.text();
       } catch (error) {
@@ -214,10 +224,11 @@ export class GitHubClient {
         continue;
       }
 
-      const limit = rateLimitSignal(res, body, this.now(), attempt);
+      const limit = rateLimitSignal(res, body, this.now(), attempt, path);
       if (limit) {
         if (limit.kind === 'primary') this.primaryBlockedUntil = Math.max(this.primaryBlockedUntil, this.now() + limit.waitMs);
-        if (!retry || attempt >= this.maxRetries || limit.waitMs > this.maxRateLimitWaitMs) {
+        // A partial GraphQL response can include successful mutations. Never replay it.
+        if (res.ok || !retry || attempt >= this.maxRetries || limit.waitMs > this.maxRateLimitWaitMs) {
           throw new RateLimitError({ kind: limit.kind, retryAfterMs: limit.waitMs, method, path: displayPath });
         }
         this.counters.rateLimitWaits++;
@@ -237,7 +248,8 @@ export class GitHubClient {
       }
 
       const etag = res.headers.get('etag');
-      if (useCache && etag) this.etags.set(url, { etag, status: res.status, data: body });
+      const link = res.headers.get('link');
+      if (useCache && etag) this.etags.set(url, { etag, status: res.status, data: body, ...(link !== null ? { link } : {}) });
       return { status: res.status, data: body as T, headers: res.headers, notModified: false };
     }
   }

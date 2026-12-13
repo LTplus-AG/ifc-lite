@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
+import { resolve as t } from '@/i18n/registry';
 import { isFeatureEnabled } from '@/lib/features';
 import { buildChangedArtifacts, collectChangedModels } from '@/lib/export/model-changes';
 import { defaultBuildArtifactsDeps } from '@/lib/export/changed-model-export';
@@ -25,6 +27,7 @@ export const modelExportOperations = [
   }, emptySchema, async (_, c) => {
     if (!isFeatureEnabled('export.files')) throw disabled('Export is switched off in this viewer.');
     const state = useViewerStore.getState(), revision = state.mutationVersion;
+    if (hasUnboundedStreamingModel(state.models)) throw unavailable(t(UNBOUNDED_READ_ONLY_REASON));
     // Schedule import/clear replaces scheduleData without bumping mutationVersion.
     const schedule = [state.scheduleData, state.scheduleIsEdited, state.scheduleSourceModelId] as const;
     const models = [...state.models.entries()];

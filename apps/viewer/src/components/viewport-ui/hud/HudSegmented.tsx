@@ -50,6 +50,8 @@ export function HudSegmented<T extends string>({
           <button
             key={option.value}
             type="button"
+            // Segmented button group uses ARIA radiogroup/radio semantics with custom button layout.
+            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
             role="radio"
             aria-checked={active}
             aria-label={option.ariaLabel}

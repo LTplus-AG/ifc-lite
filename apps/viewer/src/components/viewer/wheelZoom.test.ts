@@ -426,6 +426,25 @@ describe('wheel zoom toward the surface under the cursor (#5393)', () => {
     assert.strictEqual(r.picks.length, 3, 'a pause starts a new gesture');
   });
 
+  it('re-picks an off-centre wheel surface hit when FOV or lens shift changes mid-gesture (#13193)', () => {
+    for (const [label, mutate] of [
+      ['setFOV', (c: Camera) => c.setFOV(Math.PI / 3)],
+      ['setLensShift', (c: Camera) => c.setLensShift(0.2, -0.1)],
+      ['setProjectionMode', (c: Camera) => c.setProjectionMode('orthographic')],
+    ] as const) {
+      const r = rig();
+      const offCentre = wheelEvent({ deltaY: -NOTCH_DELTA_Y });
+      Object.defineProperty(offCentre, 'clientX', { value: 640, configurable: true });
+      Object.defineProperty(offCentre, 'clientY', { value: 180, configurable: true });
+      applyWheelZoomStep(-NOTCH_DELTA_Y, offCentre, { camera: r.camera, canvas: r.canvas, fastZoom: false, pickSurface: r.pickSurface });
+      applyWheelZoomStep(-NOTCH_DELTA_Y, offCentre, { camera: r.camera, canvas: r.canvas, fastZoom: false, pickSurface: r.pickSurface });
+      assert.strictEqual(r.picks.length, 1, `${label}: cached pick reused within gesture`);
+      mutate(r.camera);
+      applyWheelZoomStep(-NOTCH_DELTA_Y, offCentre, { camera: r.camera, canvas: r.canvas, fastZoom: false, pickSurface: r.pickSurface });
+      assert.strictEqual(r.picks.length, 2, `${label}: stale off-centre hit reused after projection change`);
+    }
+  });
+
   it('never picks when zooming out, which cannot pass through anything', () => {
     const r = rig();
     for (let i = 0; i < 5; i++) {

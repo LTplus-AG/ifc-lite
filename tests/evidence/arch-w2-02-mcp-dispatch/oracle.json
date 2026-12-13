@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Remove the per-operation cancellation check so a mutation batch continues after Stop.",
+  "key": "apps/viewer/src/components/mcp/playground-dispatch-edit-export.ts",
+  "mutation": "tests/evidence/arch-w2-02-mcp-dispatch/mutation.oracle.patch",
+  "test": "apps/viewer/src/components/mcp/playground-dispatcher.abort.test.ts"
+}

@@ -44,6 +44,7 @@ class FakeWorker {
   onerror: ((event: ErrorEvent) => void) | null = null;
   terminated = false;
   private cache = new Map<number, ScanOutlinePoints>();
+  constructor(private failFirstTrace = false) {}
   postMessage(message: ScanOutlineWorkerRequest): void {
     posted.push(message);
     // A real postMessage structured-clones: the worker never sees later
@@ -51,8 +52,16 @@ class FakeWorker {
     const request = structuredClone(message);
     setTimeout(() => {
       if (this.terminated) return;
-      const layer = runScanOutlineJob({ ...request.job, sources: resolveSources(request.sources, this.cache) });
-      this.onmessage?.({ data: { type: 'complete', id: request.id, layer } } as MessageEvent);
+      try {
+        if (this.failFirstTrace) {
+          this.failFirstTrace = false;
+          throw new Error('extras unavailable');
+        }
+        const layer = runScanOutlineJob({ ...request.job, sources: resolveSources(request.sources, this.cache) });
+        this.onmessage?.({ data: { type: 'complete', id: request.id, layer } } as MessageEvent);
+      } catch (error) {
+        this.onmessage?.({ data: { type: 'error', id: request.id, message: String(error) } } as MessageEvent);
+      }
     }, 5);
   }
   terminate(): void {
@@ -60,11 +69,13 @@ class FakeWorker {
   }
 }
 
-function withFakeWorker(t: TestContext): boolean {
+function withFakeWorker(t: TestContext, failFirstTrace = false): boolean {
   if (!ensureWasm(t)) return false;
   posted.length = 0;
   const previous = (globalThis as { Worker?: unknown }).Worker;
-  (globalThis as { Worker?: unknown }).Worker = FakeWorker;
+  (globalThis as { Worker?: unknown }).Worker = class extends FakeWorker {
+    constructor() { super(failFirstTrace); }
+  };
   t.after(() => {
     (globalThis as { Worker?: unknown }).Worker = previous;
   });
@@ -99,6 +110,30 @@ describe('scan outline tracer (#6871)', () => {
     assert.equal(posted[1].sources[0].points, undefined, 'second request names the cached key');
     assert.equal(posted[1].sources[0].key, posted[0].sources[0].key);
     tracer.dispose();
+  });
+
+  it('resends a source to the queued trace when extras failed to load (#12992)', async (t) => {
+    if (!withFakeWorker(t, true)) return;
+    const tracer = createScanOutlineTracer();
+    t.after(() => tracer.dispose());
+    const source = sample();
+    const failed = tracer.trace(job(source));
+    const queued = tracer.trace(job(source, 0.25));
+    assert.deepEqual(await failed, { status: 'superseded' });
+    assert.equal((await queued).status, 'done');
+    assert.ok(posted[1].sources[0].points);
+    assert.equal(posted[1].sources[0].key, posted[0].sources[0].key);
+  });
+
+  it('resends points after a different request evicts the source (#12992)', async (t) => {
+    if (!withFakeWorker(t)) return;
+    const tracer = createScanOutlineTracer();
+    t.after(() => tracer.dispose());
+    const source = sample();
+    await tracer.trace(job(source));
+    await tracer.trace(job(sample()));
+    assert.equal((await tracer.trace(job(source))).status, 'done');
+    assert.ok(posted[2].sources[0].points);
   });
 
   it('a source sent again with a new transform traces through the new transform (#6884 review)', async (t) => {

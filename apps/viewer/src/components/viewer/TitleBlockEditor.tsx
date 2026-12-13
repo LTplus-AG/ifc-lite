@@ -28,6 +28,7 @@ import {
 import { useViewerStore } from '@/store';
 import { usePlacedTitleBlockFields } from '@/lib/drawing/sheet-title-block';
 import { useTranslation } from '@/i18n';
+import { useMountFocus } from '@/hooks/useMountFocus';
 import type { TitleBlockField } from '@ifc-lite/drawing-2d';
 
 interface TitleBlockEditorProps {
@@ -73,6 +74,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
 
   // Local state for new field form
   const [newFieldLabel, setNewFieldLabel] = useState('');
+  const newFieldFocusRef = useMountFocus<HTMLInputElement>();
   const [showNewFieldForm, setShowNewFieldForm] = useState(false);
 
   // Local state for new revision form
@@ -220,12 +222,11 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
 
             {showNewFieldForm && (
               <div className="flex gap-2 p-3 bg-muted/30 rounded-lg">
-                <Input aria-label={t('sheetsPdf.titleBlock.fieldLabelPlaceholder')}
+                <Input ref={newFieldFocusRef} aria-label={t('sheetsPdf.titleBlock.fieldLabelPlaceholder')}
                   value={newFieldLabel}
                   onChange={(e) => setNewFieldLabel(e.target.value)}
                   placeholder={t('sheetsPdf.titleBlock.fieldLabelPlaceholder')}
                   className="h-8 flex-1"
-                  autoFocus
                 />
                 <Button size="sm" onClick={handleAddField} disabled={!newFieldLabel.trim()}>
                   {t('common.add')}
@@ -233,10 +234,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => {
-                    setShowNewFieldForm(false);
-                    setNewFieldLabel('');
-                  }}
+                  onClick={() => { setShowNewFieldForm(false); setNewFieldLabel(''); }}
                 >
                   {t('common.cancel')}
                 </Button>

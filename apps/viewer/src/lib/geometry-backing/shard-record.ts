@@ -16,7 +16,7 @@ import { UnsupportedBackingFieldError } from './mesh-record';
 const SHARD_FIELDS = { templates: true, instances: true, carriesItemIds: true, carriesFinishes: true, templateKeys: true } as const satisfies Record<keyof DecodedInstancedShard, true>;
 const TEMPLATE_FIELDS = { positions: true, normals: true, indices: true, origin: true } as const satisfies Record<keyof DecodedInstancedTemplate, true>;
 const INSTANCE_FIELDS = {
-  templateIndex: true, entityId: true, color: true, transform: true, itemId: true, metallic: true, roughness: true,
+  templateIndex: true, entityId: true, color: true, transform: true, itemId: true, appearanceStyleId: true, metallic: true, roughness: true,
 } as const satisfies Record<keyof DecodedInstance, true>;
 
 /** Structured-clone image of one shard; typed arrays are exact standalone copies. */
@@ -55,6 +55,7 @@ export function encodeShardRecord(shard: DecodedInstancedShard): EncodedShard {
       templateIndex: instance.templateIndex, entityId: instance.entityId,
       color: [...instance.color], transform: instance.transform.slice(),
       ...(instance.itemId !== undefined ? { itemId: instance.itemId } : {}),
+      ...(instance.appearanceStyleId !== undefined ? { appearanceStyleId: instance.appearanceStyleId } : {}),
       ...(instance.metallic !== undefined ? { metallic: instance.metallic } : {}),
       ...(instance.roughness !== undefined ? { roughness: instance.roughness } : {}),
     };

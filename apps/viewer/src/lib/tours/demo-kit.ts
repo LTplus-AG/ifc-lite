@@ -16,7 +16,6 @@
 import { getViewerStoreApi } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
 import type { ViewerState } from '@/store';
-import { loadIdsContent } from '@/hooks/ids/loadIdsContent';
 import { EVENT_ADD_MODEL, EVENT_LOAD_FILE } from './events';
 
 const BASE_NAME = 'building-architecture.ifc';
@@ -191,6 +190,7 @@ export async function loadDemoIdsWithProject(): Promise<void> {
 export async function loadDemoIds(): Promise<void> {
   const res = await fetch(DEMO_KIT_PATHS.ids);
   if (!res.ok) throw new Error(`demo kit fetch failed: ${res.status} ${DEMO_KIT_PATHS.ids}`);
+  const { loadIdsContent } = await import('@/hooks/ids/loadIdsContent');
   loadIdsContent(getViewerStoreApi(), await res.text());
 }
 

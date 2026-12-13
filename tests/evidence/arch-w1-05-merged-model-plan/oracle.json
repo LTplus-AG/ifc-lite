@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omit adding dropped empty spatial containers to skipEntityIds in merged-model-plan.ts so merged-empty-containers.test.ts must go red.",
+  "key": "packages/export/src/merged-model-plan.ts",
+  "mutation": "tests/evidence/arch-w1-05-merged-model-plan/plan.oracle.patch",
+  "test": "packages/export/src/merged-empty-containers.test.ts"
+}

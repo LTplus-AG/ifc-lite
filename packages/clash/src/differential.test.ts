@@ -26,10 +26,11 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClashEngine } from './engine.js';
 import { disciplineMatrixRules } from './disciplines.js';
-import { WasmClashEngine, initClashWasm } from './engine-wasm/index.js';
+import { ClashChunkWorker, ClashSession } from '@ifc-lite/wasm';
+import { WasmClashEngine, WasmKernel, initClashWasm } from './engine-wasm/index.js';
 import type { ClashElement, ClashResult, ClashRule, Mat4, Vec3 } from './types.js';
 
 const EPS = 1e-6;
@@ -630,5 +631,138 @@ describe('differential: WASM kernel === TS kernel', () => {
     assertParity(a, b);
     expect(a.clashes).toHaveLength(1);
     expect(a.clashes[0].distanceKind).toBe('estimate');
+  });
+
+  it('agrees on maxCandidatePairs truncation, candidatesExamined, and droppedPairs', async () => {
+    const els = Array.from({ length: 12 }, (_, i) => box(`B${i}`, 'IfcWall', [i * 0.2, 0, 0], 1));
+    const rules: ClashRule[] = [{ id: 'self', name: 'self', a: 'IfcWall', mode: 'hard' }];
+    const a = await ts.run(els, rules, { maxCandidatePairs: 7 });
+    const b = await wasm.run(els, rules, { maxCandidatePairs: 7 });
+    assertParity(a, b);
+    expect(b.truncated).toEqual(a.truncated);
+    expect(b.ruleCoverage?.[0]?.candidatesExamined).toBe(a.ruleCoverage?.[0]?.candidatesExamined);
+    expect(b.ruleCoverage?.[0]?.candidatesExamined).toBe(7);
+    expect(b.truncated?.droppedPairs).toBeGreaterThan(0);
+  });
+
+  it('agrees on asymmetric self-rule vs cross-rule f64 margin inflation (0.5 vs 1.5, margin = 1 - 2^-53)', async () => {
+    const margin = 1 - Number.EPSILON / 2;
+    const ptBox = (key: string, tag: string, x: number): ClashElement => ({
+      key, ref: refCounter++, model: 'm', tag,
+      positions: new Float32Array([x, 0, 0, x, 0, 0, x, 0, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      bounds: { min: [x, 0, 0], max: [x, 0, 0] },
+    });
+    const els = [ptBox('A', 'IfcWall', 0.5), ptBox('B', 'IfcWall', 1.5)];
+    const selfRules: ClashRule[] = [{ id: 'self', name: 'self', a: 'IfcWall', mode: 'clearance', clearance: margin }];
+    const crossRules: ClashRule[] = [{ id: 'cross', name: 'cross', a: 'IfcWall', b: 'IfcWall', mode: 'clearance', clearance: margin }];
+    const sa = await ts.run(els, selfRules, { tolerance: 0 });
+    const sb = await wasm.run(els, selfRules, { tolerance: 0 });
+    assertParity(sa, sb);
+    expect(sb.ruleCoverage?.[0]?.candidatesExamined).toBe(sa.ruleCoverage?.[0]?.candidatesExamined);
+
+    const ca = await ts.run(els, crossRules, { tolerance: 0 });
+    const cb = await wasm.run(els, crossRules, { tolerance: 0 });
+    assertParity(ca, cb);
+    expect(cb.ruleCoverage?.[0]?.candidatesExamined).toBe(ca.ruleCoverage?.[0]?.candidatesExamined);
+  });
+
+  it('agrees across federated models with repeated GlobalIds and split sub-prims', async () => {
+    const a1 = box('DUP_GUID', 'IfcWall', [0, 0, 0], 1);
+    a1.model = 'm1';
+    const a2 = box('DUP_GUID', 'IfcWall', [0.3, 0, 0], 1);
+    a2.model = 'm1';
+    a2.ref = a1.ref; // same object split sub-prim
+    const b1 = box('DUP_GUID', 'IfcDuctSegment', [0.4, 0, 0], 1);
+    b1.model = 'm2'; // different model, same GlobalId!
+    const b2 = box('DUP_GUID', 'IfcPipeSegment', [0.5, 0, 0], 1);
+    b2.model = 'm1'; // same model, same GlobalId, DISTINCT ref!
+    const els = [a1, a2, b1, b2];
+    const rules: ClashRule[] = [{ id: 'all', name: 'all', a: '*', mode: 'hard' }];
+    const a = await ts.run(els, rules);
+    const b = await wasm.run(els, rules);
+    assertParity(a, b);
+    expect(a.clashes.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('agrees on negative and zero maxCandidatePairs and aborted AbortSignal, and guards WasmKernel after dispose', async () => {
+    const els = [box('A', 'IfcWall', [0, 0, 0]), box('B', 'IfcDuctSegment', [0.5, 0, 0])];
+    const rules: ClashRule[] = [{ id: 'r', name: 'r', a: 'IfcWall', b: 'IfcDuct*', mode: 'hard' }];
+
+    for (const cap of [-1, 0]) {
+      const a = await ts.run(els, rules, { maxCandidatePairs: cap });
+      const b = await wasm.run(els, rules, { maxCandidatePairs: cap });
+      assertParity(a, b);
+      expect(b.clashes).toHaveLength(0);
+      expect(b.ruleCoverage?.[0]?.candidatesExamined).toBe(0);
+      expect(b.truncated).toEqual({ reason: 'maxCandidatePairs', droppedPairs: 1 });
+    }
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(wasm.run(els, rules, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+
+    const kernel = new WasmKernel(new ClashChunkWorker(4 * 1024 * 1024));
+    kernel.prepare(els);
+    await expect(kernel.detectRule(els, [0], [1], rules[0], 0.002, Infinity, controller.signal))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    kernel.dispose();
+    expect(() => kernel.prepare(els)).toThrow(/disposed/i);
+    await expect(kernel.detectRule(els, [0], [1], rules[0], 0.002, Infinity)).rejects.toThrow(/disposed/i);
+  });
+
+  it('rejects finite maxCandidatePairs on legacy ClashSession while supporting uncapped runs, and defers multi-page onProgress completion', async () => {
+    const els = [box('A', 'IfcWall', [0, 0, 0]), box('B', 'IfcDuctSegment', [0.5, 0, 0])];
+    const rule: ClashRule = { id: 'r', name: 'r', a: 'IfcWall', b: 'IfcDuct*', mode: 'hard' };
+
+    const legacy = new WasmKernel(new ClashSession());
+    try {
+      legacy.prepare(els);
+      const uncapped = await legacy.detectRule(els, [0], [1], rule, 0.002, Infinity);
+      expect(uncapped.records).toHaveLength(1);
+      expect(uncapped.candidatesDropped).toBe(0);
+      for (const cap of [0, -1, 1]) {
+        await expect(legacy.detectRule(els, [0], [1], rule, 0.002, cap)).rejects.toThrow(RangeError);
+      }
+    } finally {
+      legacy.dispose();
+    }
+
+    // Real multi-page worker (257 mutually overlapping elements = 32,896 pairs > 32,768 page limit):
+    // onProgress must not report completion (done === total) while pages remain.
+    const multiEls: ClashElement[] = Array.from({ length: 257 }, (_, i) => ({
+      key: `MP_${i}`,
+      ref: refCounter++,
+      model: 'm',
+      tag: 'IfcWall',
+      positions: new Float32Array(0),
+      indices: new Uint32Array(0),
+      bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    }));
+    const selfRule: ClashRule = { id: 'mp', name: 'mp', a: 'IfcWall', mode: 'hard' };
+    const progressEvents: Array<[number, number]> = [];
+    const multiPageKernel = new WasmKernel(new ClashChunkWorker(4 * 1024 * 1024));
+    try {
+      multiPageKernel.prepare(multiEls);
+      const allIdx = multiEls.map((_, i) => i);
+      const res = await multiPageKernel.detectRule(
+        multiEls, allIdx, null, selfRule, 0.002, Infinity, undefined,
+        (done, total) => progressEvents.push([done, total]),
+      );
+      expect(res.candidatesProcessed).toBe(32_896);
+      expect(progressEvents).toEqual([[32_896, 32_896]]);
+    } finally {
+      multiPageKernel.dispose();
+    }
+
+    // WasmClashEngine.run must free its ClashChunkWorker even if runClash throws
+    // during pre-loop validation (e.g. non-finite tolerance) before entering its own try/finally.
+    const freeSpy = vi.spyOn(ClashChunkWorker.prototype, 'free');
+    try {
+      await expect(wasm.run([], [], { tolerance: Number.NaN })).rejects.toThrow(/tolerance/i);
+      expect(freeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      freeSpy.mockRestore();
+    }
   });
 });

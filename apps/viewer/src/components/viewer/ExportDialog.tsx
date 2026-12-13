@@ -60,6 +60,7 @@ import { exportOutputInfo } from './export-output-format.js';
 import { activeChangesJsonMutations, exportChangesJson } from './export-changes-json.js';
 import { hasFilterableIfc5Properties } from '@/lib/export/ifc5-filterable-properties.js';
 import { hasRetainedSectionExport, RETAINED_EXACT_ONLY_REASON, hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
 import { stepExportResult } from './export-step-result';
 import { ExportDialogScopeOptions } from './export-dialog-scope-options';
@@ -266,6 +267,9 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   const outputInfo = useMemo(() => exportOutputInfo(isIfc5, changesOnly, stepContainer), [isIfc5, changesOnly, stepContainer]);
 
   const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
+    if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+      return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+    }
     if (!isIfc5 && !changesOnly && visibleOnly && includeGeometry && hasRetainedSectionExport(useViewerStore.getState(), exportScope === 'merged' ? models.keys() : [selectedModelId])) {
       return { success: false, message: t(RETAINED_EXACT_ONLY_REASON) };
     }
@@ -330,8 +334,8 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
           visibleOnly,
           hiddenEntityIdsByModel: prepared.visibility.hidden,
           isolatedEntityIdsByModel: prepared.visibility.isolated,
-          description: `Merged export of ${mergeInputs.length} models from ifc-lite`,
-          application: 'ifc-lite',
+          description: `Merged export of ${mergeInputs.length} models from IFClite`,
+          application: 'IFClite',
           onProgress: (p: ExportProgress) => setExportProgress({
             phase: p.phase === 'preparing' ? 'Preparing models...'
               : p.phase === 'entities' ? `Processing entities${p.currentModel ? ` (${p.currentModel})` : ''}...`
@@ -344,6 +348,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         });
 
         setExportProgress(null);
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
 
         // Named for the first model: `keep-first` makes its IfcProject the merged file's.
         downloadFile(result.content, modelExportFilename(mergeInputs[0]?.name ?? '', 'ifc', '_merged'), 'text/plain');
@@ -422,11 +427,12 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
             hiddenEntityIds: localHidden,
             isolatedEntityIds: localIsolated,
             onlyKnownProperties,
-            author: 'ifc-lite',
+            author: 'IFClite',
             stripPathPrefix: roomExportPathPrefix(useViewerStore.getState(), selectedModelId), // room path -> file path, #4444
           },
         });
 
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
         const suffix = changesOnly ? '_changes' : (visibleOnly ? '_visible' : '_export');
         downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
 
@@ -461,8 +467,8 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
             isolatedEntityIds: visibleOnly ? getLocalIsolatedIds(selectedModelId) : undefined,
             georefMutations: applyMutations ? state.georefMutations?.get(selectedModelId) ?? undefined : undefined,
             preserveSource,
-            description: `Exported from ifc-lite with ${applyMutations ? modifiedCount : 0} modifications`,
-            application: 'ifc-lite',
+            description: `Exported from IFClite with ${applyMutations ? modifiedCount : 0} modifications`,
+            application: 'IFClite',
             onProgress: p => setExportProgress(stepExportProgress(p)),
           },
           scheduleState: { scheduleData: state.scheduleData ?? null, scheduleIsEdited: state.scheduleIsEdited === true, scheduleSourceModelId: state.scheduleSourceModelId ?? null, loadedModelCount: state.models.size },
@@ -470,6 +476,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         setExportProgress(null);
 
         const artifact = await packagePortableIfcAsync(selectedModelId, result.content, result.resources);
+        if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
         downloadFile(artifact.content, modelExportFilename(selectedModel.name, artifact.ext, visibleOnly ? '_visible' : '_export'), artifact.mime);
 
         const stepMsg = stepExportSummary({ entityCount: result.stats.entityCount, pendingChanges: modifiedCount, applyMutations, visibleOnly });

@@ -31,6 +31,7 @@ export const RIBBON_ELEMENTS_SURFACE_COMMANDS = [
   },
   {
     id: 'elements:search', labelKey: 'ribbon.elements.search',
+    ribbonLabelKey: 'ribbon.elements.searchAndFilter',
     ribbonTooltipKey: 'ribbon.elements.searchTooltip',
     keywords: 'search entities properties filter saved filters query results export', category: 'Tools', icon: Search,
     surfaces: paletteAndRibbon, enabled: alwaysEnabled,

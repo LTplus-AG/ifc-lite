@@ -13,6 +13,9 @@
 import type { AnonymizeOptions, AnonymizeResult } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { downloadFile, sanitizeFilename, stripExtension } from '@/lib/export/download';
+import { useViewerStore } from '@/store';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
+import { resolve as t } from '@/i18n/registry';
 
 export interface RunAnonymizedExportArgs {
   store: IfcDataStore;
@@ -40,6 +43,9 @@ export function anonymizedStem(fileStem: string): string {
  */
 export async function runAnonymizedExport(args: RunAnonymizedExportArgs): Promise<AnonymizeResult> {
   const { result, filename } = await produceAnonymizedExport(args);
+  if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
+    throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
+  }
   downloadFile(result.content, filename, 'text/plain');
   return result;
 }

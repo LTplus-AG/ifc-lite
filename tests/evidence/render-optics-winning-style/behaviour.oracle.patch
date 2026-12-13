@@ -1,0 +1,7 @@
+--- a/rust/processing/src/prepass_styled.rs
++++ b/rust/processing/src/prepass_styled.rs
+@@ -160,3 +160,3 @@
+     let mut values = resolve_geometry_style_values(styled_items, decoder, crate::style::read_surface_style_optics);
+-    values.clear();
++    values.retain(|_, (_, optics)| *optics != SurfaceOptics::default());
+     values

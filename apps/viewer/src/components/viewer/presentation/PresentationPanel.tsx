@@ -22,6 +22,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
+  Clapperboard,
   ChevronRight,
   Equal,
   Eye,
@@ -46,6 +47,8 @@ import {
 } from '@/store/basket/basketCommands';
 import { getSmartBasketInputFromStore, isBasketIsolationActiveFromStore } from '@/store/basketVisibleSet';
 import { playNativePresentation, stopPresentationPlayback, usePresentationPlayback } from '@/lib/presentation/playback';
+import { selectHasModel } from '@/hooks/model-presence';
+import { RenderVideoExportCommand } from '../RenderVideoExportCommand';
 import { PresentationViewCard } from './PresentationViewCard';
 
 export function PresentationPanel() {
@@ -58,6 +61,8 @@ export function PresentationPanel() {
   const stripRef = useRef<HTMLDivElement>(null);
 
   const pinboardEntities = useViewerStore((s) => s.pinboardEntities);
+  // As the export menu's `requires: 'model'`.
+  const hasModel = useViewerStore(selectHasModel);
   const isolatedEntities = useViewerStore((s) => s.isolatedEntities);
   const basketViews = useViewerStore((s) => s.basketViews);
   const activeBasketViewId = useViewerStore((s) => s.activeBasketViewId);
@@ -251,6 +256,12 @@ export function PresentationPanel() {
           >
             {playingAll ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
           </IconButton>
+          <RenderVideoExportCommand surface="presentation_panel" trigger={
+            <IconButton type="button" variant="outline" size="icon-sm" disabled={!hasModel || !basketViews.some((view) => view.viewpoint)}
+              label={t('exportCommands.renderVideo.menuLabel')}>
+              <Clapperboard className="h-4 w-4" />
+            </IconButton>
+          } />
         </div>
       </div>
 

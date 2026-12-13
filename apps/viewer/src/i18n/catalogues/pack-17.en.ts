@@ -86,7 +86,7 @@ export const pack17En = {
   'drawingUnderlay.dxf.placementSectionLabel': 'Placement',
   // Header
   'keyboardShortcuts.header.title': 'Info',
-  'keyboardShortcuts.header.mcpAriaLabel': 'Open ifc-lite MCP — drive ifc-lite from any LLM',
+  'keyboardShortcuts.header.mcpAriaLabel': 'Open IFClite MCP — drive IFClite from any LLM',
   'keyboardShortcuts.header.mcpCta': 'Drive from any LLM',
   // Tab strip
   'keyboardShortcuts.tabs.about': 'About',
@@ -105,7 +105,7 @@ export const pack17En = {
   'keyboardShortcuts.privacy.verifyKey': 'F12',
   'keyboardShortcuts.privacy.verifyOutro': '→ Network tab → inspect requests from enabled features.',
   // About tab — links, license, packages
-  'keyboardShortcuts.about.appName': 'ifc-lite',
+  'keyboardShortcuts.about.appName': 'IFClite',
   'keyboardShortcuts.about.versionLabel': 'v{version}',
   'keyboardShortcuts.about.homepageLink': 'ifclite.dev',
   'keyboardShortcuts.about.docsLink': 'Docs',

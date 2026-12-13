@@ -387,7 +387,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       try {
         session.doc.off('update', onDocUpdate);
       } catch {
-        /* cleanup — safe to ignore */
+        /* swallow-ok: listener teardown during room leave is safe to ignore */
       }
       // Drop the reconstructed room models on leave so rejoining a different
       // room doesn't accumulate stale `room:*` models. (Only the recipient

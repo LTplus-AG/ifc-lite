@@ -9,6 +9,7 @@
  */
 
 import { mutationDenialKey } from '@/store/mutation-permission';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { useMemo, useState } from 'react';
 import { Crosshair, PencilLine, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -71,7 +72,7 @@ export function ReceiptSummary({ receipt }: { receipt: ModelChangeReceipt }) {
   const live = useModelChangeReceipts((s) => s.entries.find((entry) => entry.id === receipt.id)) ?? receipt;
   const undo = () => {
     const outcome = undoModelChanges(useViewerStore, live);
-    if (!outcome.ok) { setError(t(outcome.reason === 'switched-off' || outcome.reason === 'layer-publishing' ? mutationDenialKey(outcome.reason) : `modelChanges.undoRefused.${outcome.reason}`)); return; }
+    if (!outcome.ok) { setError(t(outcome.reason === 'switched-off' || outcome.reason === 'layer-publishing' || outcome.reason === 'unbounded-read-only' ? mutationDenialKey(outcome.reason) : `modelChanges.undoRefused.${outcome.reason}`)); return; }
     setError(null);
     // The stored copy may carry a later validation rerun; keep it.
     void modelChangeLibrary.put(live.id, { ...live, status: 'undone', undoneAt: new Date().toISOString() });
@@ -93,6 +94,7 @@ export function ModelChangeReview({ batch, origin }: { batch: ModelChangeBatch; 
   const editEnabled = useViewerStore((s) => s.editEnabled);
   const models = useViewerStore((s) => s.models);
   const editDenial = useMutationDenialReason();
+  const unboundedReadOnly = editDenial === 'unbounded-read-only' || hasUnboundedStreamingModel(models);
   // Recomputed whenever the model or edit gate changes, so statuses are always current.
   const preview = useMemo(() => previewModelChanges(useViewerStore.getState(), batch),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the preview reads the live store; these are its inputs
@@ -123,7 +125,10 @@ export function ModelChangeReview({ batch, origin }: { batch: ModelChangeBatch; 
       </div>
       <p className="text-muted-foreground">{t('modelChanges.counts', { ready: counts.ready, conflict: counts.conflict + counts['missing-target'] + counts['ambiguous-target'],
         unchanged: counts.unchanged + counts.unsupported })}</p>
-      {!editEnabled && !receipt && <div className="rounded border border-warn-border bg-warn-surface p-2 space-y-1.5">
+      {!receipt && unboundedReadOnly && <div className="rounded border border-warn-border bg-warn-surface p-2">
+        <p>{t(mutationDenialKey('unbounded-read-only'))}</p>
+      </div>}
+      {!receipt && !unboundedReadOnly && !editEnabled && <div className="rounded border border-warn-border bg-warn-surface p-2 space-y-1.5">
         <p>{t('modelChanges.editModeRequired')}</p>
         <Button size="sm" variant="outline" className="h-7" onClick={() => useViewerStore.getState().setEditEnabled(true)}>{t('modelChanges.turnOnEditMode')}</Button>
       </div>}

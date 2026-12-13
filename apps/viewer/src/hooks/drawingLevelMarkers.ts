@@ -39,8 +39,10 @@ export function drawingWithLevelMarkers(
   // either side neither stretches the datum lines nor drags Fit out to them.
   // A design-grid axis (#12776) within Fit's reach of that frame widens it, so markers sit
   // clear of an axis just outside the building and the datum lines reach it; a far site axis
-  // stays out, like any detached object.
-  const { min, max } = drawingFitBounds(drawing);
+  // stays out, like any detached object. The frame is Fit's before the grid joins (#13210), so
+  // one axis never chains in the next, and an axis whose bubble sits at a taller scene's top,
+  // out of Fit's reach, still counts by its x.
+  const { min, max } = drawingFitBounds({ ...drawing, gridSymbols: [] });
   const anchorBounds = { min: { ...min }, max: { ...max } };
   const reach = FIT_NEIGHBOURHOOD_RATIO * Math.max(max.x - min.x, max.y - min.y);
   for (const { line, bubbles } of drawing.gridSymbols ?? []) {

@@ -142,15 +142,16 @@ pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
     // depth for a 20 mm overlap, and 1 km out a 65 mm one. Measured from
     // `p0`, the lever arm is the element's own size.
     let p0 = mesh.tri_verts(0)[0];
-    let mut groups: Vec<Vec3> = Vec::with_capacity(3);
+    let mut groups = [[0.0f64; 3]; 3];
+    let mut group_count = 0usize;
     // Per family: the direction error bound of its representative (the
     // first triangle's normal, used only to decide membership), and the
     // area-weighted sum of its triangles' normals with the numerator of that
     // sum's direction error bound (see `family_axis`).
-    let mut rep_err: Vec<f64> = Vec::with_capacity(3);
-    let mut sums: Vec<Vec3> = Vec::with_capacity(3);
-    let mut err_num: Vec<f64> = Vec::with_capacity(3);
-    let mut group_of_tri: Vec<i32> = vec![-1; count];
+    let mut rep_err = [0.0f64; 3];
+    let mut sums = [[0.0f64; 3]; 3];
+    let mut err_num = [0.0f64; 3];
+    let mut group_of_tri: Vec<u8> = vec![u8::MAX; count];
     let mut coord_err = 0.0f64;
     let mut reach = 0.0f64;
     // `t` also drives `mesh.tri_verts(t)`, not just `group_of_tri`, and must
@@ -176,28 +177,27 @@ pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
         if tri_coord_err > coord_err {
             coord_err = tri_coord_err;
         }
-        let mut gi: i32 = -1;
-        for (g, rep) in groups.iter().enumerate() {
+        let mut gi: u8 = u8::MAX;
+        for g in 0..group_count {
             // Two normals of the same face agree to within the sum of their
             // own direction errors (`1 - cos e <= e^2 / 2`). `OBB_EPS` stays
             // as the floor, so a mesh at the origin groups exactly as before;
             // far out, a thin face's triangles no longer split into a 4th
             // "family" and decertify a perfect box (#5474).
             let e = (rep_err[g] + err).min(MAX_NOISE_ANGLE);
-            if 1.0 - dot(*rep, cn) <= OBB_EPS.max(0.5 * e * e) {
-                gi = g as i32;
+            if 1.0 - dot(groups[g], cn) <= OBB_EPS.max(0.5 * e * e) {
+                gi = g as u8;
                 break;
             }
         }
-        if gi == -1 {
-            if groups.len() >= 3 {
+        if gi == u8::MAX {
+            if group_count >= 3 {
                 return None; // a 4th face-normal family: not a box
             }
-            groups.push(cn);
-            rep_err.push(err);
-            sums.push([0.0; 3]);
-            err_num.push(0.0);
-            gi = (groups.len() - 1) as i32;
+            groups[group_count] = cn;
+            rep_err[group_count] = err;
+            gi = group_count as u8;
+            group_count += 1;
         }
         let g = gi as usize;
         // `raw` is twice the triangle's area along its normal, so the sum is
@@ -210,7 +210,7 @@ pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
         err_num[g] += err * dot(raw, raw).sqrt();
         group_of_tri[t] = gi;
     }
-    if groups.len() != 3 {
+    if group_count != 3 {
         return None;
     }
     let (axes, axis_err) = family_axes(&sums, &err_num)?;
@@ -233,7 +233,7 @@ pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
     #[allow(clippy::needless_range_loop)]
     for t in 0..count {
         let gi = group_of_tri[t];
-        if gi == -1 {
+        if gi == u8::MAX {
             continue;
         }
         let gi = gi as usize;
@@ -256,7 +256,7 @@ pub fn detect_obb<M: MeshLike>(mesh: &M) -> Option<Obb> {
     #[allow(clippy::needless_range_loop)]
     for t in 0..count {
         let gi = group_of_tri[t];
-        if gi == -1 {
+        if gi == u8::MAX {
             continue;
         }
         let gi = gi as usize;

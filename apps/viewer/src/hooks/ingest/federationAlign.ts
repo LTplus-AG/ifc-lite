@@ -14,7 +14,7 @@ import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { type CoordinateInfo, type ModelSpatialReference } from '@ifc-lite/geometry';
-import { useViewerStore, type FederatedModel } from '../../store/index.js';
+import { useViewerStore, type FederatedModel, type ViewerState } from '../../store/index.js';
 import { getEffectiveGeoreference, hasStandardGeoreferencing, type GeorefMutationDataLike } from '../../lib/geo/effective-georef.js';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
 import { buildCrossCrsPointMap, buildSpatialAlignmentTransform, isIdentitySpatialTransform, type UnknownVerticalPolicy } from './federationSpatialTransform.js';
@@ -530,8 +530,9 @@ export async function alignGeometryToReference(
  *      a stable anchor across loads while letting the user override when they
  *      want a different model to drive the world frame).
  */
-export function findReferenceSpatialModel(): { modelId: string; placement: ModelSpatialPlacement } | null {
-  const state = useViewerStore.getState();
+export function findReferenceSpatialModel(
+  state: Pick<ViewerState, 'models' | 'anchorModelIdOverride' | 'georefMutations'> = useViewerStore.getState(),
+): { modelId: string; placement: ModelSpatialPlacement } | null {
   const override = state.anchorModelIdOverride;
   if (override) {
     const model = state.models.get(override) as FederatedModel | undefined;

@@ -62,6 +62,6 @@ export function PlacementFiles() {
         } catch (err) { setStatus(''); setError(err instanceof Error ? err.message : String(err)); }
       }}>{t('repositionPanel.files.importButton')}</Button>
     </fieldset>}
-    {status && <p role="status">{status}</p>}{error && <p role="alert" className="text-destructive">{error}</p>}
+    {status && <output className="block">{status}</output>}{error && <p role="alert" className="text-destructive">{error}</p>}
   </details>;
 }

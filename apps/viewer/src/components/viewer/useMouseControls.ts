@@ -47,6 +47,7 @@ import { createViewportWheelZoom } from './wheelZoom.js';
 import { cameraPoseKey, createZoomSurfacePicker } from './zoomSurface.js';
 import { createFlyController } from './flyControls.js';
 import { applyDragNavigation, dragNavigationFor } from './dragNavigation.js';
+import { createDragPanAnchor, createWheelPanController } from './panSurface.js';
 
 export interface MouseState {
   isDragging: boolean;
@@ -274,6 +275,8 @@ export function useMouseControls(params: UseMouseControlsParams): void {
     // The surface under the cursor for zoom (#5393) and the orbit pivot: the
     // CPU raycast where affordable, else the depth probe (#8769, zoomSurface.ts).
     const pickSurface = createZoomSurfacePicker(renderer, camera, getPickOptions);
+    const panAnchor = createDragPanAnchor(camera, canvas, pickSurface);
+    const wheelPan = createWheelPanController(camera, canvas, pickSurface);
     let disposed = false; // a probe landing after unmount must not touch the camera
     const hoverPicker = createHoverPicker({
       owner: { canvas, renderer, getTool: () => activeToolRef.current, getPickOptions,
@@ -458,21 +461,16 @@ export function useMouseControls(params: UseMouseControlsParams): void {
     const handleMouseDown = async (e: PointerEvent) => {
       hoverPicker.cancel();
       commandPress.cancel();
-      orbitPivotStore.end();
+      orbitPivotStore.end(); panAnchor.end();
       pendingOrbitPivot = null;
       invalidateSelectionPick(canvas);
       e.preventDefault();
       // Capture the pointer so move/up events fire even outside the canvas
       capturePointer(canvas, e.pointerId);
-      mouseState.isDragging = true;
-      mouseState.button = e.button;
-      mouseState.lastX = e.clientX;
-      mouseState.lastY = e.clientY;
-      mouseState.startX = e.clientX;
-      mouseState.startY = e.clientY;
-      mouseState.didDrag = false;
-      mouseState.isRectSelecting = false;
-      mouseState.isPanning = false;
+      mouseState.isDragging = true; mouseState.button = e.button;
+      mouseState.lastX = e.clientX; mouseState.lastY = e.clientY;
+      mouseState.startX = e.clientX; mouseState.startY = e.clientY;
+      mouseState.didDrag = false; mouseState.isRectSelecting = false; mouseState.isPanning = false;
 
       const tool = activeToolRef.current;
       const gesture = resolveNavigationPointerGesture(useViewerStore.getState().navigationPreset, {
@@ -556,6 +554,7 @@ export function useMouseControls(params: UseMouseControlsParams): void {
 
       if (gesture === 'pan' || gesture === 'fly') {
         mouseState.isPanning = true;
+        panAnchor.beginClient(e.clientX, e.clientY);
         setViewportInteractionCursor(canvas, 'move');
       } else if (tool === 'measure' && gesture === 'tool') {
         if (handleMeasureDown(ctx, e)) return;
@@ -635,7 +634,7 @@ export function useMouseControls(params: UseMouseControlsParams): void {
         }
 
         // Always update camera state immediately (feels responsive); the touch controls share this (#9042)
-        applyDragNavigation(camera, dragNavigationFor(activeToolRef.current, mouseState.isPanning), dx, dy);
+        applyDragNavigation(camera, dragNavigationFor(activeToolRef.current, mouseState.isPanning), dx, dy, (mouseState.isPanning || activeToolRef.current === 'pan') ? panAnchor.options() : undefined);
 
         mouseState.lastX = e.clientX;
         mouseState.lastY = e.clientY;
@@ -656,7 +655,7 @@ export function useMouseControls(params: UseMouseControlsParams): void {
     };
 
     const handleMouseUp = (e: PointerEvent) => {
-      orbitPivotStore.end();
+      orbitPivotStore.end(); panAnchor.end();
       pendingOrbitPivot = null;
       const commandOwned = commandPress.end(e);
       releasePointer(canvas, e.pointerId);
@@ -733,7 +732,7 @@ export function useMouseControls(params: UseMouseControlsParams): void {
       if (commandPress.captured()) return; // Captured command presses may finish outside the canvas.
       forgetCommandPointer();
       commandPress.cancel(); // Capture can be refused; leaving must then abandon the press.
-      orbitPivotStore.end();
+      orbitPivotStore.end(); panAnchor.end();
       const tool = activeToolRef.current;
       mouseState.isDragging = false;
       mouseState.isPanning = false;
@@ -811,7 +810,7 @@ export function useMouseControls(params: UseMouseControlsParams): void {
       // works only because the listener below is registered `passive: false`.
       e.preventDefault();
       if (wheel.panX || wheel.panY) {
-        camera.pan(wheel.panX, wheel.panY, false);
+        wheelPan.pan(wheel.panX, wheel.panY, e);
         afterWheelMove();
         endWheelGesture('pan');
       }
@@ -841,7 +840,7 @@ export function useMouseControls(params: UseMouseControlsParams): void {
 
     return () => {
       disposed = true;
-      orbitPivotStore.end();
+      orbitPivotStore.end(); panAnchor.end(); wheelPan.reset();
       invalidateSelectionPick(canvas);
       hoverPicker.dispose();
       setMeasureContext(canvas, null);
@@ -876,5 +875,3 @@ export function useMouseControls(params: UseMouseControlsParams): void {
     };
   }, [isInitialized]);
 }
-
-export default useMouseControls;

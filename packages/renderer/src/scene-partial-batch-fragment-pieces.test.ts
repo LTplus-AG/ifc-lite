@@ -214,7 +214,7 @@ function routedIndices(scene: Scene, visible: ReadonlySet<number> | null, overri
     const route = `${shouldRouteBatchTransparent(alpha, batch.expressIds, overrides) ? 'transparent' : 'opaque'}@${alpha}`;
     routes.set(route, (routes.get(route) ?? 0) + batch.indexCount);
   };
-  const requests = new PartialBatchRequests(overrides, xray, (batch) => scene.canPartitionBatch(batch));
+  const requests = new PartialBatchRequests(overrides, xray, (batch) => scene.canPartitionBatch(batch), xray.fades);
   for (const batch of scene.getBatchedMeshes()) {
     const transparent = xray.forBatch(batch, batch.color[3]) < 0.99;
     const ids = new Set(batch.expressIds.filter((id) => visible?.has(id) ?? true));

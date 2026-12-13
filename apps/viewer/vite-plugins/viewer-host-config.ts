@@ -4,6 +4,7 @@
 
 import type { HtmlTagDescriptor, Logger, Plugin } from 'vite';
 import { featureCatalogueDocument } from '../src/lib/features/catalogue';
+import { HOSTED_VIEWER_INPUT, HOSTED_VIEWER_NAME } from '../vite-chunks';
 
 export const FEATURES_FILE = 'features.json';
 const STOCK_ENTRY = 'src="/src/main.tsx"';
@@ -30,11 +31,20 @@ const HOSTED_ENTRY = 'src="/src/main-hosted.tsx"';
 export function viewerHostConfig(): Plugin[] {
   const body = () => `${JSON.stringify(featureCatalogueDocument(), null, 2)}\n`;
   let base = '/';
+  let root = '';
   let hosted = false;
   let logger: Logger | undefined;
   const preload: Plugin = {
     name: 'ifc-lite-viewer-host-preload',
     apply: 'build',
+    // The viewer is an entry too, so Rolldown tags its startup graph `$initial`
+    // and the boot chunk gathers it (vite-chunks.ts, #13220).
+    options(options) {
+      if (!hosted) return null;
+      const { input } = options;
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('viewer-host-config: expected named build inputs');
+      return { ...options, input: { ...input, [HOSTED_VIEWER_NAME]: `${root}/${HOSTED_VIEWER_INPUT}` } };
+    },
     transformIndexHtml: {
       order: 'post',
       handler(html, context) {
@@ -47,8 +57,8 @@ export function viewerHostConfig(): Plugin[] {
           return html;
         }
         const chunks = Object.values(context.bundle).filter((output) => output.type === 'chunk');
-        const viewer = chunks.find((chunk) => chunk.facadeModuleId?.endsWith('/src/bootstrap.tsx'));
-        if (!viewer) throw new Error('viewer-host-config: no chunk for src/bootstrap.tsx in the hosted build');
+        const viewer = chunks.find((chunk) => chunk.isEntry && chunk.name === HOSTED_VIEWER_NAME);
+        if (!viewer) throw new Error(`viewer-host-config: no chunk for ${HOSTED_VIEWER_INPUT} in the hosted build`);
         const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
         const files = new Set<string>();
         const styles = new Set<string>();
@@ -77,6 +87,7 @@ export function viewerHostConfig(): Plugin[] {
     name: 'ifc-lite-viewer-host-config',
     configResolved(config) {
       base = config.base;
+      root = config.root;
       logger = config.logger;
       hosted = Boolean(config.env.VITE_VIEWER_CONFIG_URL);
     },

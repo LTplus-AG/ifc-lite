@@ -168,13 +168,23 @@ const DATA_RETURN =
 
 // ─── Schema → runtime translator ──────────────────────────────────────
 
-function translateByFields(source: Record<string, unknown>, fields: FieldSpec[]): Record<string, unknown> {
+type StructuralLoadInput = { expressId?: unknown; type?: unknown; name?: unknown; components?: unknown; configuration?: StructuralLoadConfigInput };
+type StructuralLoadConfigInput = { truncated?: unknown; locations?: unknown; entries?: ReadonlyArray<{ value?: StructuralLoadInput; dropped?: unknown; location?: unknown }> };
+type BoundaryConditionInput = { expressId?: unknown; type?: unknown; name?: unknown; components?: unknown };
+type StructuralDataInput = {
+  hasStructural?: unknown; loadsTruncated?: unknown; analysisModels?: readonly object[]; members?: readonly object[];
+  connections?: ReadonlyArray<{ appliedCondition?: BoundaryConditionInput }>;
+  activities?: ReadonlyArray<{ appliedLoad?: StructuralLoadInput }>;
+  loadGroups?: readonly object[]; resultGroups?: readonly object[];
+};
+
+function translateByFields(source: object, fields: FieldSpec[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const f of fields) out[f.pascalKey] = source[f.camelKey];
+  for (const f of fields) out[f.pascalKey] = Reflect.get(source, f.camelKey);
   return out;
 }
 
-function translateLoad(l: any): Record<string, unknown> | undefined {
+function translateLoad(l: StructuralLoadInput | null | undefined): Record<string, unknown> | undefined {
   if (!l) return undefined;
   return {
     ExpressId: l.expressId,
@@ -185,7 +195,7 @@ function translateLoad(l: any): Record<string, unknown> | undefined {
   };
 }
 
-function translateConfiguration(c: any): Record<string, unknown> | undefined {
+function translateConfiguration(c: StructuralLoadConfigInput | null | undefined): Record<string, unknown> | undefined {
   if (!c) return undefined;
   return {
     // `truncated` propagates unconditionally here: a caller reading one
@@ -194,7 +204,7 @@ function translateConfiguration(c: any): Record<string, unknown> | undefined {
     // partial load tree as complete one layer above where #4510 fixed it.
     Truncated: c.truncated,
     Locations: c.locations,
-    Entries: (c.entries ?? []).map((e: any) => ({
+    Entries: (c.entries ?? []).map(e => ({
       Value: translateLoad(e.value),
       Dropped: e.dropped,
       Location: e.location,
@@ -202,36 +212,36 @@ function translateConfiguration(c: any): Record<string, unknown> | undefined {
   };
 }
 
-function translateBoundaryCondition(b: any): Record<string, unknown> | undefined {
+function translateBoundaryCondition(b: BoundaryConditionInput | null | undefined): Record<string, unknown> | undefined {
   if (!b) return undefined;
   return { ExpressId: b.expressId, Type: b.type, Name: b.name, Components: b.components };
 }
 
-function translateAnalysisModel(m: any): Record<string, unknown> {
+function translateAnalysisModel(m: object): Record<string, unknown> {
   return translateByFields(m, ANALYSIS_MODEL_FIELDS);
 }
 
-function translateMember(m: any): Record<string, unknown> {
+function translateMember(m: object): Record<string, unknown> {
   return translateByFields(m, MEMBER_FIELDS);
 }
 
-function translateConnection(c: any): Record<string, unknown> {
+function translateConnection(c: { appliedCondition?: BoundaryConditionInput }): Record<string, unknown> {
   return { ...translateByFields(c, CONNECTION_FIELDS), AppliedCondition: translateBoundaryCondition(c.appliedCondition) };
 }
 
-function translateActivity(a: any): Record<string, unknown> {
+function translateActivity(a: { appliedLoad?: StructuralLoadInput }): Record<string, unknown> {
   return { ...translateByFields(a, ACTIVITY_FIELDS), AppliedLoad: translateLoad(a.appliedLoad) };
 }
 
-function translateLoadGroup(g: any): Record<string, unknown> {
+function translateLoadGroup(g: object): Record<string, unknown> {
   return translateByFields(g, LOAD_GROUP_FIELDS);
 }
 
-function translateResultGroup(g: any): Record<string, unknown> {
+function translateResultGroup(g: object): Record<string, unknown> {
   return translateByFields(g, RESULT_GROUP_FIELDS);
 }
 
-function translateData(d: any): Record<string, unknown> {
+function translateData(d: StructuralDataInput): Record<string, unknown> {
   return {
     HasStructural: d.hasStructural,
     // Forwarded straight off the extraction, unconditionally — see

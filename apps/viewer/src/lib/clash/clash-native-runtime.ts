@@ -4,6 +4,8 @@
 import { cancelClashRun, clearClashRun } from '@/hooks/analysisRunCancellation';
 import { useViewerStore } from '@/store';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
+import { clashElementCache } from '@/lib/clash/element-cache';
+import { clearLastPublishedClashRun } from '@/lib/clash/host-run-publish';
 import { createClashDetection } from './clash-native-detection';
 import { createClashFocus } from './clash-native-focus';
 import { createClashExport } from './clash-native-export';
@@ -50,6 +52,8 @@ export function createNativeClashRuntime(
   };
   const clearAll = (): void => {
     clearClashRun(runEpochRef, runAbortRef);
+    clashElementCache.current = new Map();
+    clearLastPublishedClashRun();
     const state = useViewerStore.getState();
     state.clearEntitySelection();
     state.clearIsolation();

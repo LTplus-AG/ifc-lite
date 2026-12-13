@@ -5,7 +5,9 @@
 import { useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
+import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
 import { useSemanticSession } from '@/lib/semantic/session';
 import type { SemanticProjectionProposal } from '@/lib/semantic/assist/projection-proposal';
@@ -22,13 +24,13 @@ export function SemanticProjectionReview({ proposal }: { proposal: SemanticProje
   const profile = useSemanticSession(s => s.profile);
   const revisions = useSemanticSession(s => s.revisions);
   const retrievedAt = useSemanticSession(s => s.retrievedAt);
-  const models = useViewerStore(s => s.models);
+  const modelInputs = useViewerStore(useShallow(selectModelEvidenceInputs));
   const mutationVersion = useViewerStore(s => s.mutationVersion);
   const denial = useViewerStore(s => { const permission = mutationPermission(s); return permission.allowed ? null : permission.reason; });
   const rows = useMemo(() => previewSemanticProjection(proposal, { document, profile, revisions, retrievedAt }),
     // The native preview reads live model state; re-preview after edits, reloads and edit-mode changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [proposal, document, profile, revisions, retrievedAt, models, mutationVersion, denial]);
+    [proposal, document, profile, revisions, retrievedAt, modelInputs, mutationVersion, denial]);
   const [approval, setApproval] = useState<{ view: typeof rows; indices: ReadonlySet<number> } | null>(null);
   const approved = approval?.view === rows ? approval.indices : new Set<number>();
   const [outcome, setOutcome] = useState<{ applied: number; errors: string[] } | null>(null);

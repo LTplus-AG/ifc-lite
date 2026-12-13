@@ -33,7 +33,7 @@ export class QueryBuilder {
     /**
      * Filter by property value
      */
-    withProperty(propertySetName: string, propertyName: string, value?: any): this {
+    withProperty(propertySetName: string, propertyName: string, value?: unknown): this {
         const previousFilter = this.currentFilter;
         if (value !== undefined) {
             this.currentFilter = (entity) => {

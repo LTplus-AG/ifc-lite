@@ -9,6 +9,7 @@ import { packagePortableIfcAsync, assertPortableMergeSupported } from '@/lib/exp
 import { sectionExportOptions, sectionMergeInputs } from '@/lib/export/section-export';
 import { resolveExportVisibility } from '@/store/exportVisibility';
 import { hasRetainedSectionExport } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { modelExportFilename } from '@/lib/export/download';
 import { buildMergeInputs } from '@/components/viewer/export-merge-inputs';
 import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
@@ -27,7 +28,11 @@ const properties = {
 } as const;
 const schema = { type: 'object', properties, required: Object.keys(properties), additionalProperties: false } as unknown as JSONSchemaType<Options>;
 function retainedGuard(ids: Iterable<string>, visible: boolean, geometry: boolean) {
-  if (visible && geometry && hasRetainedSectionExport(useViewerStore.getState(), ids)) {
+  const state = useViewerStore.getState();
+  if (hasUnboundedStreamingModel(state.models)) {
+    throw unavailable('Model export is unavailable in read-only unbounded streaming mode.');
+  }
+  if (visible && geometry && hasRetainedSectionExport(state, ids)) {
     throw unavailable('Native retained geometry cannot produce this exact visible section export.');
   }
 }

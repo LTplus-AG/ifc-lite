@@ -83,6 +83,17 @@ describe('readiness: one fixture per rule', () => {
     expect(readiness(pr(1, { changesRequested: false }), POLICY)).toEqual({ ready: true });
   });
 
+  it('an unverified queue label is pending but never masks a real block (#13196)', () => {
+    expect(readiness(pr(1, { queueLabelUnverified: true }), POLICY)).toMatchObject({ ready: false, rule: 'label-provenance', pending: true });
+    expect(readiness(pr(1, { queueLabelUnverified: true, changesRequested: true }), POLICY)).toMatchObject({
+      ready: false,
+      rule: 'changes-requested',
+      pending: false,
+    });
+    // A pending signal (mergeability recomputing) does not let an unverified label through as `mergeable`.
+    expect(readiness(pr(1, { queueLabelUnverified: true, mergeable: 'unknown' }), POLICY)).toMatchObject({ rule: 'label-provenance', pending: true });
+  });
+
   it('changesRequested beats pending checks and checksIncomplete without delaying clean pending waits', () => {
     expect(readiness(pr(1, { changesRequested: true, checks: { CLA: 'success', 'PR review signal': 'pending' } }), POLICY)).toEqual({
       ready: false,

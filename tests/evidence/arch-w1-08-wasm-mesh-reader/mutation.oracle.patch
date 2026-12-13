@@ -1,0 +1,12 @@
+diff --git a/packages/geometry/src/wasm-mesh-reader.ts b/packages/geometry/src/wasm-mesh-reader.ts
+--- a/packages/geometry/src/wasm-mesh-reader.ts
++++ b/packages/geometry/src/wasm-mesh-reader.ts
+@@ -134,7 +134,7 @@ export function readWasmMeshData(
+       ownedWasmBuffer(indices),
+     );
+   }
+-  // mutated: skip texture attachment and byte accounting
++  meshBytes += attachMeshTexture(mesh, meshData, options.transfers);
+ 
+   attachCanonicalMeshMetadata(meshData, options.fingerprint);
+   return { meshData, meshBytes };

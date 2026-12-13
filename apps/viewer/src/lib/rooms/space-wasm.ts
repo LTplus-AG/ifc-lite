@@ -11,7 +11,7 @@
  * `room-layout.ts` duplicates / frees it explicitly.
  */
 
-import { ensureWasm, wasmLoaded } from '@/lib/wasm/ensure-wasm';
+import { ensureViewerWasmExtras, viewerWasmExtrasLoaded } from '@/lib/wasm/ensure-wasm';
 
 /** One room (face) of a plate snapshot: its centreline outline. */
 export interface Room {
@@ -28,6 +28,6 @@ export interface Boundary {
 }
 
 /** Initialise the wasm module once (idempotent; the shared per-realm init). */
-export const ensureSpaceWasm: () => Promise<void> = ensureWasm;
+export const ensureSpaceWasm: () => Promise<void> = ensureViewerWasmExtras;
 /** Whether `ensureSpaceWasm` has resolved, for a synchronous caller (a pointer move). */
-export const spaceWasmLoaded: () => boolean = wasmLoaded;
+export const spaceWasmLoaded: () => boolean = viewerWasmExtrasLoaded;

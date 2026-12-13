@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Flat and instanced mesh emission passes for the in-memory glTF builder.
+
+use rustc_hash::FxHashMap;
+
+use crate::material_key::MaterialKey;
+use ifc_lite_processing::MeshCoordinateSpace;
+
+use super::build::{InstancedGltfGroup, MeshView};
+use super::chunker::Chunker;
+use super::element_nodes::SceneNodes;
+use super::emit_mesh::{push_mesh, push_mesh_quantized};
+use super::material::{attach_texture, geom_color_key, node_extras, push_occurrence_node, FlatKey};
+use super::matrix::occurrence_node_matrix;
+use super::options::GltfStats;
+use super::schema::{Accessor, Material, Mesh, Node};
+use super::texture::TextureTable;
+
+/// Emit the flat remainder in its original order, sharing only safe untextured geometry.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_flat_gltf(
+    flat: &[usize],
+    visible: &[&MeshView<'_>],
+    scene_center: [f64; 3],
+    quantize: bool,
+    (lit, emissive): (bool, bool),
+    include_metadata: bool,
+    model_id: Option<&str>,
+    ch: &mut Chunker<'_>,
+    accessors: &mut Vec<Accessor>,
+    meshes: &mut Vec<Mesh>,
+    materials: &mut Vec<Material>,
+    material_map: &mut FxHashMap<MaterialKey, u32>,
+    textures: &mut TextureTable,
+    stats: &mut GltfStats,
+    nodes: &mut Vec<Node>,
+    scene_parts: &mut SceneNodes,
+) {
+    let flat_keys: Vec<FlatKey> = flat
+        .iter()
+        .map(|&i| {
+            let mesh = visible[i];
+            (
+                geom_color_key(mesh.positions, mesh.normals, mesh.indices, mesh.color),
+                mesh.material_key().finish_bits(),
+            )
+        })
+        .collect();
+    let mut flat_counts: FxHashMap<FlatKey, u32> = FxHashMap::default();
+    for (&k, &i) in flat_keys.iter().zip(flat) {
+        if visible[i].appearance.is_none() {
+            *flat_counts.entry(k).or_insert(0) += 1;
+        }
+    }
+    let mut flat_cache: FxHashMap<FlatKey, (u32, [f64; 3], [f64; 3])> = FxHashMap::default();
+    for (j, &idx) in flat.iter().enumerate() {
+        let mesh = visible[idx];
+        let placement = [
+            mesh.origin[0] - scene_center[0],
+            mesh.origin[1] - scene_center[1],
+            mesh.origin[2] - scene_center[2],
+        ];
+        let key = flat_keys[j];
+        let shared = mesh.appearance.is_none() && flat_counts.get(&key).copied().unwrap_or(1) >= 2;
+        let (mesh_idx, translation, scale) = if quantize {
+            let (mi, center, half) = if shared {
+                *flat_cache.entry(key).or_insert_with(|| {
+                    push_mesh_quantized(
+                        ch, accessors, meshes, materials, material_map, mesh, lit, emissive, stats,
+                    )
+                })
+            } else {
+                push_mesh_quantized(
+                    ch, accessors, meshes, materials, material_map, mesh, lit, emissive, stats,
+                )
+            };
+            (
+                mi,
+                Some([placement[0] + center[0], placement[1] + center[1], placement[2] + center[2]]),
+                Some(half),
+            )
+        } else if shared {
+            let (mi, _, _) = *flat_cache.entry(key).or_insert_with(|| {
+                let mi = push_mesh(
+                    ch,
+                    accessors,
+                    meshes,
+                    materials,
+                    material_map,
+                    mesh,
+                    [0.0, 0.0, 0.0],
+                    lit,
+                    emissive,
+                    stats,
+                );
+                (mi, [0.0; 3], [0.0; 3])
+            });
+            let tr = placement
+                .iter()
+                .any(|c| c.abs() > ifc_lite_geometry::math::tol::IDENTITY_EPS)
+                .then_some(placement);
+            (mi, tr, None)
+        } else {
+            let mi = push_mesh(
+                ch, accessors, meshes, materials, material_map, mesh, placement, lit, emissive, stats,
+            );
+            if let Some(appearance) = mesh.appearance {
+                attach_texture(
+                    ch,
+                    accessors,
+                    &mut meshes[mi as usize],
+                    materials,
+                    textures,
+                    appearance,
+                    mesh.color,
+                    mesh.material_key(),
+                    (lit, emissive),
+                );
+            }
+            (mi, None, None)
+        };
+        let node_idx = nodes.len() as u32;
+        nodes.push(Node {
+            name: None,
+            rotation: None,
+            mesh: Some(mesh_idx),
+            children: None,
+            translation,
+            scale,
+            matrix: None,
+            extras: node_extras(
+                include_metadata,
+                mesh.express_id,
+                mesh.ifc_type,
+                mesh.global_id,
+                model_id,
+            ),
+        });
+        scene_parts.push(node_idx, mesh.express_id, mesh.global_id);
+    }
+}
+
+/// Emit one mesh per exact geometry and material bucket, then place its occurrences.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_instanced_gltf(
+    instanced: Vec<InstancedGltfGroup<'_>>,
+    visible: &[&MeshView<'_>],
+    scene_center: [f64; 3],
+    (space, rtc_zup, site_zup): (MeshCoordinateSpace, [f64; 3], Option<&[f64]>),
+    quantize: bool,
+    (lit, emissive): (bool, bool),
+    include_metadata: bool,
+    model_id: Option<&str>,
+    ch: &mut Chunker<'_>,
+    accessors: &mut Vec<Accessor>,
+    meshes: &mut Vec<Mesh>,
+    materials: &mut Vec<Material>,
+    material_map: &mut FxHashMap<MaterialKey, u32>,
+    stats: &mut GltfStats,
+    nodes: &mut Vec<Node>,
+    scene_parts: &mut SceneNodes,
+) {
+    for (template, keep, m_ref_inv) in instanced {
+        let t_view = visible[template.template_index];
+        let t_origin_yup = t_view.origin;
+        // First-seen material order keeps emitted mesh/material/node order deterministic.
+        let mut bucket_order: Vec<MaterialKey> = Vec::new();
+        let mut by_material: FxHashMap<MaterialKey, Vec<usize>> = FxHashMap::default();
+        for &oi in &keep {
+            let key = visible[template.occurrences[oi].mesh_index].material_key();
+            by_material
+                .entry(key)
+                .or_insert_with(|| {
+                    bucket_order.push(key);
+                    Vec::new()
+                })
+                .push(oi);
+        }
+        for key in &bucket_order {
+            let bucket = &by_material[key];
+            let bucket_view = visible[template.occurrences[bucket[0]].mesh_index];
+            let tmpl_mesh = MeshView {
+                express_id: t_view.express_id,
+                ifc_type: t_view.ifc_type,
+                global_id: t_view.global_id,
+                positions: t_view.positions,
+                normals: t_view.normals,
+                indices: t_view.indices,
+                color: bucket_view.color,
+                finish: bucket_view.finish,
+                origin: t_view.origin,
+                instance: None,
+                appearance: None,
+            };
+            let (mesh_idx, dequant) = if quantize {
+                let (mi, center, half) = push_mesh_quantized(
+                    ch, accessors, meshes, materials, material_map, &tmpl_mesh, lit, emissive, stats,
+                );
+                (mi, Some((center, half)))
+            } else {
+                let mi = push_mesh(
+                    ch,
+                    accessors,
+                    meshes,
+                    materials,
+                    material_map,
+                    &tmpl_mesh,
+                    [0.0, 0.0, 0.0],
+                    lit,
+                    emissive,
+                    stats,
+                );
+                (mi, None)
+            };
+            for &oi in bucket {
+                let occ = &template.occurrences[oi];
+                let occ_view = visible[occ.mesh_index];
+                let occ_meta = occ_view.instance.expect("instanced occurrence has InstanceMeta");
+                let matrix = occurrence_node_matrix(
+                    occ_meta, &m_ref_inv, space, rtc_zup, site_zup, t_origin_yup, scene_center,
+                );
+                let extras = node_extras(
+                    include_metadata,
+                    occ_view.express_id,
+                    occ_view.ifc_type,
+                    occ_view.global_id,
+                    model_id,
+                );
+                let node_idx = push_occurrence_node(nodes, mesh_idx, matrix, dequant, extras);
+                scene_parts.push(node_idx, occ_view.express_id, occ_view.global_id);
+            }
+        }
+    }
+}

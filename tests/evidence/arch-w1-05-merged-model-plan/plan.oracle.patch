@@ -1,0 +1,12 @@
+diff --git a/packages/export/src/merged-model-plan.ts b/packages/export/src/merged-model-plan.ts
+--- a/packages/export/src/merged-model-plan.ts
++++ b/packages/export/src/merged-model-plan.ts
+@@ -196,7 +196,7 @@ export function applyContainerDrops(plan: ModelMergePlan, dropped: ReadonlySet<n
+ export function applyContainerDrops(plan: ModelMergePlan, dropped: ReadonlySet<number> | undefined): void {
+   if (dropped === undefined || dropped.size === 0) return;
+   plan.droppedContainerIds = dropped;
+-  // mutated: do not skip dropped empty spatial containers
++  for (const id of dropped) plan.skipEntityIds.add(id);
+ }
+ 
+ /** Plan the empty spatial containers of the whole merge (#3643), or `null` when disabled. */

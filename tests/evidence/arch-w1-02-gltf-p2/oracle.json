@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Promote the 65,536-vertex boundary case to 32-bit indices so the in-memory GLB index-width assertion fails.",
+  "key": "rust/export/src/gltf/chunker.rs",
+  "mutation": "tests/evidence/arch-w1-02-gltf-p2/quantized-index-width.oracle.patch",
+  "test": "rust/export/src/gltf_tests.rs"
+}

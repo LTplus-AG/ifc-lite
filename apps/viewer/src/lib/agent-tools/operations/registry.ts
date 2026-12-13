@@ -15,7 +15,7 @@ function lazyOperation(contract: OperationContract): Operation {
   const { module, exportName, candidateOnly, ...metadata } = contract;
   if (!metadata.outputSchema) throw internal(`Missing output contract: ${metadata.id}`);
   let implementation: Promise<Operation> | undefined;
-  const load = () => implementation ??= (async () => {
+  const loadImplementation = () => implementation ??= (async () => {
     const loader = operationLoaders[module];
     if (!loader) throw internal(`Missing operation module: ${module}`);
     const loaded = await loader();
@@ -30,8 +30,13 @@ function lazyOperation(contract: OperationContract): Operation {
     // A transient import failure (chunk 404 after a redeploy, network drop) must stay retryable.
     implementation = undefined; throw error;
   });
-  return { ...metadata, candidateOnly, ...operationValidators(metadata.id, metadata.inputSchema, metadata.outputSchema), load,
-    async execute(input, context) { return (await load()).execute(input, context); },
+  return { ...metadata, candidateOnly, ...operationValidators(metadata.id, metadata.inputSchema, metadata.outputSchema),
+    async load() {
+      // Prerequisites belong to this dispatch. Keep them outside the cached implementation.
+      const native = await loadImplementation();
+      await native.load?.();
+    },
+    async execute(input, context) { return (await loadImplementation()).execute(input, context); },
   };
 }
 const entries = operationContracts.map(lazyOperation);

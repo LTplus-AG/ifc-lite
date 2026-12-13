@@ -4,8 +4,43 @@
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import type { SceneInstancedPiece } from './scene-contents.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_STRIDE_BYTES, prepareInstancedRender } from './instanced-render.js';
-interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number }
+interface Occurrence { templateIndex: number; byteOffset: number; originalColor: [number, number, number, number]; itemId?: number; appearanceStyleId?: number }
 export interface Template { modelIndex: number; positions: Float32Array; normals: Float32Array; indices: Uint32Array; instanceData: ArrayBuffer; canonicalAnchors?: Float64Array; canonicalMatrixTranslations?: Float32Array }
+
+/** Read-only occurrence entry exposed by `Scene.getInstancedClashSnapshot()`. */
+export interface InstancedClashOccurrence {
+  readonly templateIndex: number;
+  readonly byteOffset: number;
+}
+
+/** Read-only CPU template exposed by `Scene.getInstancedClashSnapshot()`. */
+export interface InstancedClashTemplate {
+  readonly modelIndex: number;
+  readonly positions: Float32Array;
+  readonly indices: Uint32Array;
+  readonly instanceData: ArrayBuffer;
+  readonly canonicalAnchors?: Float64Array;
+  readonly canonicalMatrixTranslations?: Float32Array;
+}
+
+/**
+ * Read-only live view of GPU-instanced CPU templates & entity occurrences (zero
+ * allocation). `clear()` resets both backing containers in place so a retained
+ * view never mixes geometry across loads; re-acquire after `releaseGeometryData()`
+ * if CPU geometry is later rebuilt.
+ */
+export interface InstancedClashSnapshot {
+  readonly templates: readonly (InstancedClashTemplate | undefined)[];
+  readonly entityMap: ReadonlyMap<number, readonly InstancedClashOccurrence[]>;
+  isSuppressed(expressId: number): boolean;
+}
+
+/** Shared empty snapshot returned when CPU geometry has been released. */
+export const EMPTY_INSTANCED_CLASH_SNAPSHOT: InstancedClashSnapshot = {
+  templates: [],
+  entityMap: new Map(),
+  isSuppressed: () => false,
+};
 export function occurrenceOrigin(tpl: Template, b: number, dv: DataView): [number, number, number] {
   const anchorOffset = (b / INSTANCE_STRIDE_BYTES) * 3;
   const raw12 = dv.getFloat32(b + 48, true), raw13 = dv.getFloat32(b + 52, true), raw14 = dv.getFloat32(b + 56, true);
@@ -50,34 +85,21 @@ export function* iterateInstancedPieces(
       ];
       const origin = occurrenceOrigin(tpl, b, dv);
       const occurrenceKey = `${expressId}:inst:${o.templateIndex}:${o.byteOffset}`;
-      yield o.itemId !== undefined
-        ? {
-            expressId,
-            modelIndex: tpl.modelIndex,
-            templateIndex: o.templateIndex,
-            byteOffset: o.byteOffset,
-            positions: tpl.positions,
-            normals: tpl.normals,
-            indices: tpl.indices,
-            linear,
-            origin,
-            color: o.originalColor,
-            occurrenceKey,
-            geometryItemId: o.itemId,
-          }
-        : {
-            expressId,
-            modelIndex: tpl.modelIndex,
-            templateIndex: o.templateIndex,
-            byteOffset: o.byteOffset,
-            positions: tpl.positions,
-            normals: tpl.normals,
-            indices: tpl.indices,
-            linear,
-            origin,
-            color: o.originalColor,
-            occurrenceKey,
-          };
+      yield {
+        expressId,
+        modelIndex: tpl.modelIndex,
+        templateIndex: o.templateIndex,
+        byteOffset: o.byteOffset,
+        positions: tpl.positions,
+        normals: tpl.normals,
+        indices: tpl.indices,
+        linear,
+        origin,
+        color: o.originalColor,
+        occurrenceKey,
+        ...(o.itemId !== undefined ? { geometryItemId: o.itemId } : {}),
+        ...(o.appearanceStyleId !== undefined ? { appearanceStyleId: o.appearanceStyleId } : {}),
+      };
     }
   }
 }
@@ -133,6 +155,7 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
       // and carry its model-scoped slot onto the materialized occurrence.
       const indices = tpl.indices;
       out.push({ expressId, modelIndex: tpl.modelIndex, positions, normals, indices, color, origin: [m12, m13, m14], occurrenceKey, ...item,
+        appearanceStyleId: o.appearanceStyleId,
         appearanceSource: { kind: 'canonical-item', indices, sourceIndices: indices } });
     }
     return out.length > 0 ? out : undefined;
@@ -170,7 +193,7 @@ export function materializeShardOccurrences(
       const originalColor: [number, number, number, number] = [view.getFloat32(at, true), view.getFloat32(at + 4, true),
         view.getFloat32(at + 8, true), view.getFloat32(at + 12, true)];
       const occurrences = byEntity.get(entityId) ?? [];
-      occurrences.push({ templateIndex: slot, byteOffset, originalColor, itemId: t.itemIds?.[i] || undefined });
+      occurrences.push({ templateIndex: slot, byteOffset, originalColor, itemId: t.itemIds?.[i] || undefined, appearanceStyleId: t.appearanceStyleIds?.[i] || undefined });
       byEntity.set(entityId, occurrences);
     }
   });

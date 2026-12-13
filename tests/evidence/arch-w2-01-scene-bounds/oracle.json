@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Stop the flat bounds union after its first bounded piece so Scene omits bounds from later pieces.",
+  "key": "packages/renderer/src/scene-entity-bounds.ts",
+  "mutation": "tests/evidence/arch-w2-01-scene-bounds/behaviour.oracle.patch",
+  "test": "packages/renderer/src/scene-entity-bounds.test.ts"
+}

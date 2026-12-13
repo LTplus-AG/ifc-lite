@@ -267,21 +267,47 @@ test('THE ONLY SUCCESS PATH: exit 0, no is_error, non-empty text', () => {
 
 // ====================================================== the tool surface
 
-test('the tool surface is pinned: deny-list, empty MCP, one turn', () => {
-  // NOT "every tool is disallowed" -- a deny-list cannot promise that, since a
-  // tool added in a future CLI version is absent from the list and therefore
-  // allowed. What bounds the blast radius is `--max-turns 1` plus an empty MCP
-  // config and an empty cwd; the deny-list is defence in depth over those.
+test('the tool surface is pinned: empty --tools, deny-list, empty MCP, stateless CI flags, one turn', () => {
   let seen = null;
-  runReviewer({ prompt: 'p', model: 'sonnet', spawn: (_c, args) => { seen = args; return { status: 0, stdout: JSON.stringify({ result: '{}' }), stderr: '' }; } });
+  runReviewer({
+    prompt: 'p',
+    systemPrompt: 'RUBRIC',
+    model: 'sonnet',
+    effort: 'high',
+    spawn: (_c, args) => { seen = args; return { status: 0, stdout: JSON.stringify({ result: '{}' }), stderr: '' }; },
+  });
   const flag = seen[seen.indexOf('--disallowedTools') + 1];
   for (const t of ['Bash', 'Edit', 'Write', 'Read', 'WebFetch', 'Task']) {
     assert.ok(flag.includes(t), `${t} must be disallowed`);
   }
   assert.equal(flag, DISALLOWED_TOOLS);
+  assert.equal(seen[seen.indexOf('--tools') + 1], '', 'built-in tools must be explicitly disabled via --tools ""');
+  assert.ok(seen.includes('--disable-slash-commands'), 'slash commands must be disabled in CI');
+  assert.ok(seen.includes('--no-session-persistence'), 'CI reviews must not persist sessions to disk');
+  assert.equal(seen[seen.indexOf('--setting-sources') + 1], '', 'CI reviews must ignore user/project/local settings');
+  assert.equal(seen[seen.indexOf('--effort') + 1], 'high', 'effort must be forwarded');
+  assert.equal(seen[seen.indexOf('--system-prompt') + 1], 'RUBRIC', 'rubric must travel in the trusted system channel');
   assert.ok(seen.includes('--strict-mcp-config'), 'MCP is pinned empty');
   assert.equal(seen[seen.indexOf('--mcp-config') + 1], '{"mcpServers":{}}');
   assert.equal(seen[seen.indexOf('--max-turns') + 1], '1', 'single shot');
+});
+
+test('oversized systemPrompt falls back to stdin rather than overflowing argv', () => {
+  let seenArgs = null;
+  let seenStdin = null;
+  const huge = 'R'.repeat(70_000);
+  runReviewer({
+    prompt: 'USER-DIFF',
+    systemPrompt: huge,
+    model: 'sonnet',
+    spawn: (_c, args, stdin) => {
+      seenArgs = args;
+      seenStdin = stdin;
+      return { status: 0, stdout: JSON.stringify({ result: '{}' }), stderr: '' };
+    },
+  });
+  assert.equal(seenArgs.includes('--system-prompt'), false);
+  assert.ok(seenStdin.startsWith(`${huge}\n\nUSER-DIFF`));
 });
 
 // ================================================= the second credential
@@ -722,4 +748,44 @@ test('the workflow grep matches RETRYABLE_VALIDATION_REASONS exactly', () => {
     'the workflow grep and RETRYABLE_VALIDATION_REASONS must list the same reasons; ' +
       'a reason in one but not the other is either a retry that never fires or prose that lies',
   );
+});
+
+test('runReviewerWithFailover combines systemPrompt for legacy array-style fallbacks and splits for opt-in providers', () => {
+  const noopSpawn = () => { throw new Error('must not be called'); };
+  let legacyPrompt = null;
+  runReviewerWithFailover({
+    prompt: 'findings body',
+    systemPrompt: 'judge rubric',
+    model: 'haiku',
+    tokens: [],
+    spawn: noopSpawn,
+    providerFallback: [{ label: 'legacy-array', run: (p) => { legacyPrompt = p; return '{"verdicts":[]}'; } }],
+  });
+  assert.equal(legacyPrompt, 'judge rubric\n\nfindings body');
+
+  let splitCall = null;
+  runReviewerWithFailover({
+    prompt: 'findings body',
+    systemPrompt: 'judge rubric',
+    model: 'haiku',
+    tokens: [],
+    spawn: noopSpawn,
+    providerFallback: [{
+      label: 'split-provider',
+      supportsSystemPrompt: true,
+      run: (p, opts = {}) => { splitCall = { p, opts }; return '{"verdicts":[]}'; },
+    }],
+  });
+  assert.deepEqual(splitCall, { p: 'findings body', opts: { systemPrompt: 'judge rubric' } });
+
+  let barePrompt = null;
+  runReviewerWithFailover({
+    prompt: 'findings body',
+    systemPrompt: 'judge rubric',
+    model: 'haiku',
+    tokens: [],
+    spawn: noopSpawn,
+    providerFallback: (p) => { barePrompt = p; return '{"verdicts":[]}'; },
+  });
+  assert.equal(barePrompt, 'judge rubric\n\nfindings body');
 });

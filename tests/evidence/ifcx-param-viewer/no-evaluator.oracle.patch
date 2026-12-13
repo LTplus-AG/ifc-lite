@@ -1,0 +1,8 @@
+diff --git a/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts b/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts
+--- a/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts
++++ b/apps/viewer/src/hooks/ingest/ifcxParamEvaluation.ts
+@@ -90,3 +90,3 @@ export async function withIfcxParamEvaluation<T>(
+   };
+-  const result = await parse({ evaluator: { evaluate: async () => ({ status: "pending" as const, message: "no evaluator" }) }, onParamDiagnostic: (d) => diagnostics.push(d) });
++  const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });
+   if (!isCurrent()) return result;

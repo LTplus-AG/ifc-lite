@@ -95,7 +95,7 @@ export class PropertyTable {
   /**
    * Find entities with property matching value
    */
-  findEntities(propertySetName: string, propertyName: string, value: any): number[] {
+  findEntities(propertySetName: string, propertyName: string, value: unknown): number[] {
     const results: number[] = [];
 
     for (const [entityId, propertySetIds] of this.entityPropertyMap) {

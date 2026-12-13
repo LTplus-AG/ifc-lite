@@ -18,6 +18,7 @@
  * out of these sources and fails if either drifts from the slot table.
  */
 
+import { colorTransferWgsl } from './color-transfer.wgsl.js';
 import { overlayDepthLiftWgsl } from './depth-nudge.wgsl.js';
 import { MAX_CAP_CLIP_PLANES, extraClipWgslFor } from '../extra-clip-planes.js';
 
@@ -140,6 +141,7 @@ export function sectionUniformSlotStride(device: GPUDevice): number {
  * the uniform ones, so each material layer can carry its own cut pattern.
  */
 export const SECTION_2D_CAP_FILL_WGSL = /* wgsl */ `
+${colorTransferWgsl}
         ${capClipWgsl}
         struct Uniforms {
           viewProj:       mat4x4<f32>,
@@ -282,7 +284,7 @@ export const SECTION_2D_CAP_FILL_WGSL = /* wgsl */ `
           // whichever base is chosen, so the architectural hatch still works.
           let useVertex = input.color.a >= 0.0;
           let baseFill = select(uniforms.capFillColor, input.color, useVertex);
-          let rgb = mix(baseFill.rgb, stroke.rgb, h * stroke.a);
+          let rgb = mix(rasterDisplayColor(baseFill.rgb), rasterDisplayColor(stroke.rgb), h * stroke.a);
           let a   = max(baseFill.a, h * stroke.a);
 
           var out: FragOut;
@@ -298,6 +300,7 @@ export const SECTION_2D_CAP_FILL_WGSL = /* wgsl */ `
  */
 function lineShaderWgsl(clipped: boolean): string {
   return /* wgsl */ `
+${colorTransferWgsl}
         // Mirrors the fill shader's uniform layout so both pipelines can share
         // one buffer; the line shader only reads viewProj, planeOffset and the
         // appended lineColor (byte offset 144). capFillColor/… are unused here but
@@ -354,7 +357,7 @@ function lineShaderWgsl(clipped: boolean): string {
         fn fs_main(input: VertexOutput) -> FragOutLine {
           ${clipped ? 'if (extraClipClipped(extraClip, input.clipPos)) { discard; }' : ''}
           var out: FragOutLine;
-          out.color    = uniforms.lineColor;  // consumer-themeable (defaults black)
+          out.color    = vec4f(rasterDisplayColor(uniforms.lineColor.rgb), uniforms.lineColor.a);  // consumer-themeable (defaults black)
           out.objectId = vec4<f32>(0.0, 0.0, 0.0, 0.0);
           return out;
         }

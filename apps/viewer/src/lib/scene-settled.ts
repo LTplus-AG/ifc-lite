@@ -4,6 +4,7 @@
 import { useViewerStore, type ViewerState } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { hasPendingInstancedShards } from '@/store/instancedShardQueue';
+import { hasPendingGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { afterSettledFrame } from '@/lib/settled-frame';
 
 // Build marker for the load scoreboard: this build exposes `__ifc_lite_scene_settled__` once the viewport's
@@ -35,7 +36,7 @@ export function registerFinalizePending(pending: () => boolean): () => void {
  * post-stream drain and finalize keep the main thread.
  */
 export function isSceneSettled(state: ViewerState = useViewerStore.getState()): boolean {
-  if (state.loading || state.geometryStreamingActive || hasPendingInstancedShards()) return false; // shards travel outside the store (#9628)
+  if (state.loading || state.geometryStreamingActive || hasPendingInstancedShards() || hasPendingGpuParametricBlobs()) return false; // shards & GPU parametric blobs travel outside the store (#9628)
   for (const pending of finalizePending) if (pending()) return false;
   const scene = getGlobalRenderer()?.getScene();
   // Optional calls: a renderer whose scene predates these queries (test doubles,

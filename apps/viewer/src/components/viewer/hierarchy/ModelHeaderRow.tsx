@@ -32,7 +32,7 @@ const SourceWriteBackAction = lazyChunk(() =>
 const ModelSourceSyncIcon = lazyChunk(() =>
   import('@/components/sources/SourceDownloadStatus').then(module => ({ default: module.ModelSourceSyncIcon })),
 );
-const SOURCE_SYNC_ICON_COLOR = 'text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100';
+const SOURCE_SYNC_ICON_COLOR = 'text-muted-foreground hover:text-foreground';
 
 export interface ModelHeaderRowProps extends HierarchyNodeAriaProps {
   node: TreeNode;
@@ -93,7 +93,7 @@ export function ModelHeaderRow({
         onFocus={onRowFocus}
         className={cn(
           'flex items-center gap-1 px-2 py-1.5 border-l-4 transition-all group',
-          'hover:bg-zinc-50 dark:hover:bg-zinc-900',
+          'hover:bg-muted',
           'focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:-outline-offset-2',
           'border-transparent',
           !modelVisible && 'opacity-50',
@@ -109,7 +109,7 @@ export function ModelHeaderRow({
         {node.hasChildren ? (
           <ChevronRight
             className={cn(
-              'h-3.5 w-3.5 text-zinc-400 transition-transform shrink-0',
+              'h-3.5 w-3.5 text-muted-foreground transition-transform shrink-0',
               node.isExpanded && 'rotate-90'
             )}
           />
@@ -118,12 +118,12 @@ export function ModelHeaderRow({
         )}
 
         <FileBox className="h-3.5 w-3.5 text-primary shrink-0" />
-        <span className="flex-1 text-sm truncate ml-1.5 text-zinc-900 dark:text-zinc-100">
+        <span className="flex-1 text-sm truncate ml-1.5 text-foreground">
           {node.name}
         </span>
 
         {node.elementCount !== undefined && (
-          <span className="text-2xs font-mono bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-zinc-500 dark:text-zinc-400 rounded-none">
+          <span className="text-2xs font-mono bg-muted px-1.5 py-0.5 text-muted-foreground rounded-none">
             {formatLocaleNumber(locale, node.elementCount)}
           </span>
         )}
@@ -159,9 +159,9 @@ export function ModelHeaderRow({
               className="p-[5px] opacity-0 group-hover:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:opacity-100"
             >
               {modelVisible ? (
-                <Eye className="h-3.5 w-3.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100" />
+                <Eye className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
               ) : (
-                <EyeOff className="h-3.5 w-3.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100" />
+                <EyeOff className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
               )}
             </button>
           </TooltipTrigger>
@@ -216,7 +216,7 @@ export function ModelHeaderRow({
                 aria-label={t('hierarchy.node.removeModelAriaLabel', { name: node.name })}
                 className="p-[5px] opacity-0 group-hover:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:opacity-100"
               >
-                <X className="h-3.5 w-3.5 text-zinc-400 hover:text-foreground" />
+                <X className="h-3.5 w-3.5 text-muted-foreground hover:text-foreground" />
               </button>
             </TooltipTrigger>
             <TooltipContent>

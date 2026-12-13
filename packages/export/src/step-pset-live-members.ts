@@ -1,0 +1,241 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The live members of each source property set an export regenerates
+ * (#12585): every member the set lists once the session's edits apply
+ * (`getPropertyIdsInSet`), less the ones it deleted, each read from the record
+ * the export writes for it (`nativeSetLine`, a created member's included), so
+ * its name, class, value, data type and unit are the edited ones. A member
+ * with no Name is not a property and is left out.
+ * Base rows carry no member ids, and a host's base may read the source rather
+ * than the edits, so the rows of a set whose membership or members the session
+ * edited are rebuilt from these records by id. The reused atoms, enumerations
+ * and units are collected from the same list, so every row lines up with the
+ * member it came from. Twin of `rust/export/src/step_log/live_members.rs`.
+ */
+
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { PropertySet } from '@ifc-lite/data';
+import { ComplexPropertyBudget, type EntityExtractor, type IfcEntity, extractPsetMemberRows } from '@ifc-lite/parser';
+import { type PropertySetContext, getPropertyIdsInSet } from './step-property-set-readers.js';
+import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
+import { attributeEdit } from './step-pset-copy-on-write.js';
+
+/** `IfcProperty.Name`: the slot a rename edits. */
+const PROPERTY_NAME_SLOT = 0;
+
+/** `IfcPropertySet.HasProperties`: an edit of this slot changes the set's membership. */
+const HAS_PROPERTIES_SLOT = 4;
+
+/** A live member of a set: its express id, its Name and its record as the export writes it. */
+export interface LiveMember { readonly id: number; readonly name: string; readonly record: IfcEntity; readonly reusable?: boolean }
+
+/** A member whose overlay edit the writer cannot serialize (`nativeSetLine`), retained so regeneration validates it unless deleted or reused untouched in a delta-only export. */
+export interface UnwritableMember { readonly id: number; readonly name: string; readonly error: unknown }
+
+interface MemberRead { readonly record: IfcEntity | null; readonly name: string; readonly error?: unknown }
+
+/** Set name → its live members in set order. A set name left out reuses nothing from its source. */
+export type LiveMembers = ReadonlyMap<string, readonly LiveMember[]>;
+
+/**
+ * Member `id` as the export writes it (`nativeSetLine`); `null` when it has no
+ * readable record. A source member with an edit the writer cannot spell reads
+ * as its source record under the Name the session gives it while carrying its
+ * serialization error, so regeneration validates and refuses it whenever the
+ * member is not deleted (or reused untouched in a delta-only export).
+ */
+function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view: MutablePropertyView, id: number, edited: boolean): MemberRead {
+  // @raw-entity-enumeration-ok point lookup: an unedited source member is its own source record
+  const ref = ctx.dataStore.entityIndex.byId.get(id);
+  const source = () => (ref && ctx.isReadableSourceRef(ref) ? extractor.extractEntity(ref) : null);
+  if (!edited) {
+    const record = source();
+    return { record, name: typeof record?.attributes[0] === 'string' ? record.attributes[0] : '' };
+  }
+  let line: string;
+  try {
+    const named = new Map((view.getAttributeMutationsForEntity?.(id) ?? []).map((m) => [m.name, m.value]));
+    line = nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, named);
+  } catch (error) {
+    // swallow-ok: error is preserved on unwritable and rethrown by refuseUnwritableMembers whenever the member is not deleted or untouched in a delta export
+    const record = source();
+    const editName = attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name');
+    const createdName = view.getNewEntity?.(id)?.attributes[0];
+    const fallbackName = editName !== undefined
+      ? (typeof editName === 'string' ? editName : '')
+      : typeof record?.attributes[0] === 'string'
+        ? record.attributes[0]
+        : typeof createdName === 'string'
+          ? createdName
+          : '';
+    const patched = record && editName !== undefined
+      ? { ...record, attributes: [fallbackName, ...record.attributes.slice(1)] }
+      : record;
+    return { record: patched, name: fallbackName, error };
+  }
+  try {
+    const record = decodeNativeSetLine(line, id);
+    return { record, name: typeof record.attributes[0] === 'string' ? record.attributes[0] : '' };
+  } catch {
+    // swallow-ok: a written line that does not scan is no readable member, as the Rust writer's extractor reads it
+    return { record: null, name: '' };
+  }
+}
+
+/**
+ * Refuse any unwritable edit on a member of a regenerated property set that
+ * will actually need serialization (i.e. host is emitted, set is regenerated,
+ * property is not deleted, and member is not reused untouched in deltaOnly).
+ */
+export function refuseUnwritableMembers(
+  view: MutablePropertyView,
+  entityId: number,
+  regeneratedPsetNames: ReadonlySet<string>,
+  unwritable: ReadonlyMap<string, readonly UnwritableMember[]>,
+  sourceMembers: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>,
+  hostWillBeEmitted: boolean,
+  deltaOnly: boolean,
+): void {
+  if (!hostWillBeEmitted || unwritable.size === 0) return;
+  for (const [setName, entries] of unwritable) {
+    if (!regeneratedPsetNames.has(setName)) continue;
+    const reused = deltaOnly ? new Set(
+      [...(sourceMembers.get(setName)?.values() ?? [])].flat().filter((id): id is number => id !== null),
+    ) : null;
+    for (const { id, name, error } of entries) {
+      const mutation = name !== '' ? view.getPropertyMutation?.(entityId, setName, name) : undefined;
+      if (mutation?.operation === 'DELETE') continue;
+      if (reused?.has(id)) continue;
+      throw error;
+    }
+  }
+}
+
+/**
+ * The live members of each set name one source set carries among `offers`,
+ * and the base of `entityId`'s sets (`sourceBase`, else the view's own) with
+ * the rows of every set whose membership, or one of whose members, the
+ * session edited or deleted rebuilt from those members. A set whose name the
+ * base lists twice is left out, so it reuses nothing.
+ */
+export function liveSetMembers(
+  ctx: PropertySetContext,
+  view: MutablePropertyView,
+  entityId: number,
+  offers: ReadonlyArray<readonly [name: string, setId: number, relId?: number]>,
+  sourceBase: PropertySet[] | undefined,
+  complexBudget?: ComplexPropertyBudget,
+): { base: PropertySet[] | undefined; live: LiveMembers; unwritable: ReadonlyMap<string, readonly UnwritableMember[]> } {
+  const live = new Map<string, LiveMember[]>();
+  const unwritable = new Map<string, UnwritableMember[]>();
+  const extractor = ctx.entityExtractor;
+  if (!extractor) return { base: sourceBase, live, unwritable };
+  const readBase = typeof view.getBasePropertiesForEntity === 'function' ? () => view.getBasePropertiesForEntity(entityId) : null;
+  const deleted = (id: number) => typeof view.isDeleted === 'function' && view.isDeleted(id);
+  // A created member, or one the session retyped or edited by name or position. Probed: callers pass partial, duck-typed views.
+  const edited = (id: number) => !!view.getNewEntity?.(id) || !!view.getEntityTypeMutation?.(id)
+    || (view.getAttributeMutationsForEntity?.(id).length ?? 0) > 0 || (view.getPositionalMutationsForEntity?.(id)?.size ?? 0) > 0;
+  const metadataView: NonNullable<Parameters<typeof extractPsetMemberRows>[4]> | undefined = typeof view.getNewEntity === 'function'
+    && typeof view.getNewEntities === 'function'
+    && typeof view.getPositionalMutationsForEntity === 'function'
+    && typeof view.getAttributeMutationsForEntity === 'function'
+    && typeof view.getMutationRevision === 'function'
+    && typeof view.isDeleted === 'function'
+    && typeof view.getEntityTypeMutation === 'function'
+    && typeof view.getTypeMutations === 'function'
+    ? view
+    : undefined;
+  let budget = complexBudget;
+  const memberRows = (setId: number, members: readonly LiveMember[]) => {
+    budget ??= ComplexPropertyBudget.forInput(ctx.dataStore.source?.length ?? 0);
+    return extractPsetMemberRows(ctx.dataStore, extractor, setId, members.map((m) => m.record), metadataView, budget);
+  };
+  const sets = new Map<string, number[]>();
+  for (const [name, id] of offers) {
+    const ids = sets.get(name);
+    if (!ids) sets.set(name, [id]);
+    else if (!ids.includes(id)) ids.push(id);
+  }
+  let base: PropertySet[] | undefined;
+  for (const [setName, setIds] of sets) {
+    if (setIds.length > 1) {
+      // Conflicting set names disable reuse, yet every offered set and edited member still collects deferred errors (#12585).
+      const conflictUnwritable: UnwritableMember[] = [];
+      for (const offerId of setIds) {
+        let offerMemberIds: number[];
+        try {
+          offerMemberIds = getPropertyIdsInSet(ctx, offerId);
+        } catch (error) {
+          // swallow-ok: preserved on unwritable so refuseUnwritableMembers refuses if regenerated on an emitted host (#12585)
+          conflictUnwritable.push({ id: offerId, name: '', error });
+          continue;
+        }
+        for (const propId of offerMemberIds) {
+          if (deleted(propId) || !edited(propId)) continue;
+          const read = memberRecord(ctx, extractor, view, propId, true);
+          if (read.error !== undefined) conflictUnwritable.push({ id: propId, name: read.name, error: read.error });
+        }
+      }
+      if (conflictUnwritable.length > 0) unwritable.set(setName, conflictUnwritable);
+      continue;
+    }
+    const setId = setIds[0];
+    let members: LiveMember[] = [];
+    const setUnwritable: UnwritableMember[] = [];
+    let touched = attributeEdit(view, setId, HAS_PROPERTIES_SLOT, 'HasProperties') !== undefined;
+    let ids: number[];
+    try {
+      ids = getPropertyIdsInSet(ctx, setId);
+    } catch (error) {
+      // swallow-ok: preserved on unwritable so refuseUnwritableMembers refuses if regenerated on an emitted host,
+      // while a deleted set or hidden host withholds #setId cleanly (#12585)
+      unwritable.set(setName, [{ id: setId, name: '', error }]);
+      continue;
+    }
+    for (const id of ids) {
+      if (deleted(id)) { touched = true; continue; }
+      const changed = edited(id);
+      touched ||= changed;
+      const read = memberRecord(ctx, extractor, view, id, changed);
+      if (read.error !== undefined) setUnwritable.push({ id, name: read.name, error: read.error });
+      if (read.record && read.name !== '') members.push({ id, name: read.name, record: read.record });
+    }
+    if (setUnwritable.length > 0) unwritable.set(setName, setUnwritable);
+    if (touched) {
+      const current = base ?? sourceBase ?? readBase?.();
+      if (!current) continue;
+      const at = current.findIndex((set) => !set.predefined && set.name === setName);
+      if (at >= 0) {
+        if (current.some((set, i) => i > at && !set.predefined && set.name === setName)) continue;
+        base ??= [...current];
+        base[at] = {
+          ...base[at],
+          properties: memberRows(setId, members),
+        };
+      } else if (
+        members.length > 0
+        && typeof view.getForEntity === 'function'
+        && view.getForEntity(entityId, () => []).some((set) => !set.predefined && set.name === setName)
+      ) {
+        // Source sets omitted from base extraction (e.g. only empty-named members before rename) still rebuild their full live base row (#12585).
+        base ??= [...current];
+        base.push({
+          name: setName,
+          globalId: '',
+          properties: memberRows(setId, members),
+        });
+      } else {
+        continue;
+      }
+    }
+    // The Rust writer offers only source sets, so a created set keeps row-aligned positions while marking its created members non-reusable.
+    live.set(setName, view.getNewEntity?.(setId)
+      ? members.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
+      : members);
+  }
+  return { base: base ?? sourceBase, live, unwritable };
+}

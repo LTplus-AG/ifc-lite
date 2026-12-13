@@ -22,7 +22,7 @@ export const ADAPTIVE_SYNC_THRESHOLD_BYTES = 2 * 1024 * 1024;
 
 /** Per-load inputs; everything else is fixed for every load. */
 export type AdaptiveGeometryInputs = Pick<AdaptiveGeometryOptions,
-  'signal' | 'stallPhaseHandle' | 'existingSab' | 'sharedRtcOffset' | 'onEntityIndex' | 'sourceFingerprint' | 'workerCountOverride' | 'trace'> & {
+  'signal' | 'stallPhaseHandle' | 'existingSab' | 'sharedRtcOffset' | 'onEntityIndex' | 'sourceFingerprint' | 'workerCountOverride' | 'trace' | 'file' | 'onBlockedSource'> & {
   fileSizeMB: number;
 };
 

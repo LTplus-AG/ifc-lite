@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "vite --port 5174",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit",
     "server": "node ../../packages/collab-server/dist/bin.js"
   },
   "dependencies": {

@@ -11,18 +11,32 @@ export interface RateLimitSignal {
   waitMs: number;
 }
 
-export function rateLimitSignal(res: Response, body: unknown, nowMs: number, attempt: number): RateLimitSignal | undefined {
-  if (res.status !== 403 && res.status !== 429) return undefined;
+function isLimitCode(code: unknown): boolean {
+  return code === 'RATE_LIMITED' || code === 'ABUSE_DETECTED';
+}
+
+// GraphQL can return HTTP 200 with partial data and a rate limit among other errors.
+function hasGraphQLRateLimit(body: unknown): boolean {
+  return isRecord(body) && Array.isArray(body.errors) && body.errors.some((error) =>
+    isRecord(error) && (isLimitCode(error.type) ||
+      (isRecord(error.extensions) && isLimitCode(error.extensions.code)) ||
+      /abuse detection mechanism|rate limit exceeded|exceeded (?:a |the |your )?(?:secondary |api )?rate limit|secondary rate limit/i.test(messageOf(error) ?? '')),
+  );
+}
+
+export function rateLimitSignal(res: Response, body: unknown, nowMs: number, attempt: number, path?: string): RateLimitSignal | undefined {
+  const graphqlLimit = path === '/graphql' && hasGraphQLRateLimit(body);
+  if (!graphqlLimit && res.status !== 403 && res.status !== 429) return undefined;
   const retryAfter = Number(res.headers.get('retry-after'));
   if (res.headers.get('retry-after') !== null && Number.isFinite(retryAfter)) {
     return { kind: 'secondary', waitMs: Math.max(0, retryAfter) * 1000 };
   }
   if (res.headers.get('x-ratelimit-remaining') === '0') {
-    const reset = Number(res.headers.get('x-ratelimit-reset'));
+    const reset = Number(res.headers.get('x-ratelimit-reset') ?? NaN);
     const waitMs = Number.isFinite(reset) ? Math.max(0, reset * 1000 - nowMs) + 1000 : SECONDARY_DEFAULT_WAIT_MS;
     return { kind: 'primary', waitMs };
   }
-  if (/secondary rate limit|abuse/i.test(messageOf(body) ?? '')) {
+  if (graphqlLimit || /secondary rate limit|abuse/i.test(messageOf(body) ?? '')) {
     return { kind: 'secondary', waitMs: SECONDARY_DEFAULT_WAIT_MS * 2 ** attempt };
   }
   return undefined;
@@ -54,10 +68,24 @@ export function messageOf(body: unknown): string | undefined {
 }
 
 export function nextLink(link: string | null, apiBase: string): string | undefined {
+  return linkRel(link, 'next', apiBase);
+}
+
+/**
+ * The URL of one `Link` header relation (`next`, `prev`, `last`, ...), or
+ * undefined when it is absent or points outside `apiBase` (a forged or
+ * redirected link must never receive the installation token).
+ */
+export function linkRel(link: string | null, rel: string, apiBase: string): string | undefined {
   if (!link) return undefined;
   for (const part of link.split(',')) {
-    const match = /<([^>]+)>;\s*rel="next"/.exec(part);
-    if (match) return match[1].startsWith(apiBase) ? match[1] : undefined;
+    const match = /<([^>]+)>;\s*rel="([^"]+)"/.exec(part);
+    if (!match || !match[2].split(/\s+/).includes(rel)) continue;
+    return isUnder(match[1], apiBase) ? match[1] : undefined;
   }
   return undefined;
+}
+
+function isUnder(url: string, apiBase: string): boolean {
+  return url === apiBase || url.startsWith(apiBase.endsWith('/') ? apiBase : `${apiBase}/`) || url.startsWith(`${apiBase}?`);
 }

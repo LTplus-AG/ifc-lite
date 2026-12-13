@@ -10,8 +10,8 @@
 //! routines, per-element triangle BVHs, broad-phase candidate generation, and —
 //! crucially — the exact narrow-phase classification.
 //!
-//! All geometric computation is performed in `f64`, even though vertices and
-//! AABBs are sourced from `f32` buffers.
+//! All geometric computation is performed in `f64`, even though vertices are
+//! stored in zero-clone `f32` arenas (or shared instanced prototypes).
 //!
 //! ## Usage
 //!
@@ -19,29 +19,31 @@
 //! use ifc_lite_clash::ClashSession;
 //!
 //! let mut session = ClashSession::new();
-//! // positions: concatenated per-element vertex coords (x, y, z, ...)
-//! // pos_ranges: [float_offset, float_len] per element
-//! // indices: concatenated per-element LOCAL triangle indices
-//! // idx_ranges: [idx_offset, idx_len] per element
-//! // aabbs: [minx, miny, minz, maxx, maxy, maxz] per element
 //! session.ingest(&[], &[], &[], &[], &[]);
 //! let result = session.run_rule(&[], None, 0, 0.0, 0.0, false);
 //! assert!(result.records.is_empty());
 //! ```
 
 mod aabb;
+mod broad_cursor;
 mod bvh;
+mod bvh_cache;
 mod canonical;
+mod chunk_runner;
 mod depth;
 mod generated;
+mod mesh_geom;
 mod narrow;
 mod obb;
-mod triangle;
-mod tri_mesh;
-mod vec3;
 mod session;
+mod tri_bvh;
+mod tri_mesh;
+mod triangle;
+mod vec3;
 
 pub use aabb::Aabb;
+pub use broad_cursor::BroadPhaseCursor;
+pub use chunk_runner::{ChunkResult, ChunkWorker};
 pub use narrow::{ClashStatus, DistanceKind};
 pub use session::{ClashRecord, ClashSession, RuleResult};
 

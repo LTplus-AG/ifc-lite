@@ -254,7 +254,7 @@ export class HttpBlobStore implements BlobStore {
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {
-    const h: Record<string, string> = { ...(extra ?? {}) };
+    const h: Record<string, string> = { ...extra };
     if (this.opts.token) h['authorization'] = `Bearer ${this.opts.token}`;
     return h;
   }
@@ -360,12 +360,14 @@ export class LayeredBlobStore implements BlobStore {
     contentType?: string,
     options?: BlobPutOptions,
   ): Promise<BlobMeta> {
-    // The signal must reach the REMOTE half in particular: `Promise.all` does
-    // not settle until both do, so a remote upload that hangs hangs this call
-    // as well, and the `.catch` below never runs because nothing rejects.
+    // Return the local store's metadata. Remote storage is best-effort, but a
+    // cancellation must still reach the caller after interrupting the upload.
     const [meta] = await Promise.all([
       this.local.put(bytes, contentType, options),
-      this.remote.put(bytes, contentType, options).catch(() => null),
+      this.remote.put(bytes, contentType, options).catch((err) => {
+        options?.signal?.throwIfAborted();
+        console.warn('[collab/blob-store] Remote write failed:', err);
+      }),
     ]);
     return meta;
   }
@@ -374,9 +376,8 @@ export class LayeredBlobStore implements BlobStore {
     if (local) return local;
     const remote = await this.remote.get(hash);
     if (remote) {
-      // Cache locally for next time. Best-effort.
-      this.local.put(remote).catch(() => {
-        /* writes to a full IDB store can fail; non-fatal */
+      void this.local.put(remote).catch((err) => {
+        console.warn('[collab/blob-store] Local cache write failed:', err);
       });
     }
     return remote;

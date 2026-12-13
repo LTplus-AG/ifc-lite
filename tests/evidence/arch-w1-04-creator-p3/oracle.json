@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Stop upper-casing params.IfcType in emitGenericElement in ifc-creator-elements.ts so ifc-creator-generic-products.test.ts fails on mixed-case STEP keywords.",
+  "key": "packages/create/src/ifc-creator-elements.ts",
+  "mutation": "tests/evidence/arch-w1-04-creator-p3/mutation.oracle.patch",
+  "test": "packages/create/src/ifc-creator-generic-products.test.ts"
+}

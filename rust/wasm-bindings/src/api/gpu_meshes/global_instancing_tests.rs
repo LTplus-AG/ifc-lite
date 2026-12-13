@@ -18,7 +18,7 @@ fn template(origin: [f64; 3]) -> Mesh {
 fn occurrence(key: u64, entity_id: u32, x: f64, item_id: Option<u32>) -> KeyedOccurrence {
     let mut world = IDENTITY;
     world[3] = x;
-    KeyedOccurrence { key, entity_id, color: [0.5, 0.5, 0.5, 1.0], world, item_id, finish: None }
+    KeyedOccurrence { key, entity_id, color: [0.5, 0.5, 0.5, 1.0], world, item_id, finish: None, style: 0 }
 }
 
 /// The key trailer as written: `"IFNL"`, the template count, (hi, lo) per template.
@@ -75,11 +75,11 @@ fn a_keyed_batch_defines_each_key_once_and_returns_unplaceable_meshes() {
         m
     };
     let mut batch = KeyedBatch::default();
-    assert!(batch.push(5, mesh(1, 10.0), None, [0.0; 3]).is_none());
-    assert!(batch.push(5, mesh(2, 20.0), None, [0.0; 3]).is_none());
+    assert!(batch.push(5, mesh(1, 10.0), None, 0, [0.0; 3]).is_none());
+    assert!(batch.push(5, mesh(2, 20.0), None, 0, [0.0; 3]).is_none());
     let mut bare = mesh(3, 0.0);
     bare.instance = None;
-    assert!(batch.push(6, bare, None, [0.0; 3]).is_some(), "no placement: flat");
+    assert!(batch.push(6, bare, None, 0, [0.0; 3]).is_some(), "no placement: flat");
     assert_eq!(batch.templates.len(), 1);
     assert_eq!(batch.occurrences.len(), 2);
     let local = &batch.templates[&5];

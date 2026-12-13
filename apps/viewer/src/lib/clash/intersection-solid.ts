@@ -16,7 +16,7 @@
  */
 
 import { clashIntersectionSolid } from '@ifc-lite/wasm';
-import { ensureWasm } from '@/lib/wasm/ensure-wasm';
+import { ensureViewerWasmExtras } from '@/lib/wasm/ensure-wasm';
 
 /**
  * Why the kernel could not resolve a solid — the full set of `degenerateReason`
@@ -76,7 +76,7 @@ export async function computeClashIntersectionSolid(
   positionsB: Float32Array,
   indicesB: Uint32Array,
 ): Promise<ClashIntersectionSolidResult> {
-  await ensureWasm();
+  await ensureViewerWasmExtras();
   const solid = clashIntersectionSolid(positionsA, indicesA, positionsB, indicesB);
   try {
     if (solid.isSolid) {

@@ -53,6 +53,17 @@ describe('scanShardWindowed', () => {
     }
   });
 
+  it('refuses an EOF window whose scan reports a malformed record, and keeps a clean EOF window', () => {
+    const scans: number[] = [];
+    const tagged = (w: Uint8Array, s: number, e: number) => {
+      scans.push(w.length);
+      return { ...modelScan(w, s, e), malformedStarts: Uint32Array.of(s) };
+    };
+    expect(scanShardWindowed(file, 0, file.length, tagged, 1 << 20)).toBeNull();
+    expect(scans, 'EOF refuses at once: a larger margin cannot change the scan').toHaveLength(1);
+    expect(plain(scanShardWindowed(file, 0, file.length, modelScan, 1 << 20))).toEqual(plain(modelScan(file, 0, file.length)));
+  });
+
   it('copies only its range and margin when the handoff falls inside the window', () => {
     const sizes: number[] = [];
     const from = file.indexOf(0x23, 1); // `#2`: its shard starts one byte before it

@@ -118,6 +118,7 @@ export interface DecodedInstance {
    *  trailing item-id field (a v1 shard, or a model whose producer named no
    *  item at all) and when this record's own id is the `0` sentinel. */
   itemId?: number;
+  appearanceStyleId?: number;
   /** IFC-authored metallic / roughness (#5984), the same finish a flat mesh
    *  carries as `MeshData.material`. Undefined where unauthored and on a shard
    *  whose stride stops short of trailing field 2. `0` is a value. */
@@ -218,6 +219,7 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
   }
   const carriesItemIds = instanceRecordStride >= INSTANCE_RECORD_ITEM_ID_BYTES;
   const carriesFinishes = instanceRecordStride >= INSTANCE_RECORD_FINISH_BYTES;
+  const carriesStyles = version >= 4 && instanceRecordStride >= INSTANCE_RECORD_FINISH_BYTES + 4;
 
   const templateTableOffset = HEADER_WORDS * 4;
   const instanceTableOffset = templateTableOffset + templateCount * TEMPLATE_RECORD_BYTES;
@@ -297,6 +299,7 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
     // sentinel (STEP names start at #1), and a shard without the field has none
     // at all — both surface as absent, so a consumer cannot tell an absent id
     // apart from a fabricated #0.
+    const styleId = carriesStyles ? view.getUint32(base + INSTANCE_RECORD_FINISH_BYTES, true) : 0;
     const itemId = carriesItemIds ? view.getUint32(base + INSTANCE_ITEM_ID_OFFSET, true) : 0;
     // Trailing field 2 (#5984): NaN is the producer's "unauthored".
     const metallic = carriesFinishes ? view.getFloat32(base + INSTANCE_FINISH_OFFSET, true) : NaN;
@@ -312,6 +315,7 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
       color,
       transform,
       itemId: itemId !== 0 ? itemId : undefined,
+      ...(styleId ? { appearanceStyleId: styleId } : {}),
       metallic: Number.isFinite(metallic) ? metallic : undefined,
       roughness: Number.isFinite(roughness) ? roughness : undefined,
     });

@@ -1,0 +1,564 @@
+{
+  "source": "LTplus-AG/ifcx-param@0d8935088240708bc36d6ad27fcfab139a144a39/spec/vectors/hashes.json",
+  "inputsHash": [
+    {
+      "name": "basin B600 occurrence (catalog-products.ifcx)",
+      "definition": "example.org/sanitary/wall-basin@1.0.0",
+      "type": {
+        "bsi::ifc::class": {
+          "code": "IfcSanitaryTerminal",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcSanitaryTerminal"
+        },
+        "bsi::ifc::prop::TypeName": "B600",
+        "ifcxparam::ref": {
+          "definition": "example.org/sanitary/wall-basin@1.0.0",
+          "digest": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4"
+        },
+        "ifcxparam::row": "B600",
+        "ifcxparam::catalog": {
+          "manufacturer": "Example Sanitary Ltd",
+          "uri": "https://example.org/ifcx-param/sanitary/wall-basin/1.0.0.json",
+          "articleNumber": "WB-600-450",
+          "gln": "9520000000011",
+          "gtin": "9520000006006",
+          "text": {
+            "de": "Wandwaschtisch 600",
+            "en": "Wall basin 600"
+          },
+          "status": "active",
+          "validFrom": "2024-01-01",
+          "disclaimer": {
+            "en": "Planning geometry. Check the product data sheet before ordering.",
+            "de": "Planungsgeometrie. Vor der Bestellung das Produktdatenblatt prüfen."
+          },
+          "package": "example.org/sanitary/wall-basin-catalog@2026.1.0",
+          "digest": "sha256-f34c87fcd8b4c3238dcaa199450043b951096eda87113a2962bdce5e52114fea"
+        },
+        "ifcxparam::classification": [
+          {
+            "system": "ETIM MC",
+            "code": "MC000287",
+            "version": "3",
+            "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/MC000287"
+          }
+        ],
+        "ifcxparam::ifc": {
+          "type": {
+            "PredefinedType": "WASHHANDBASIN"
+          }
+        },
+        "ifcxparam::value::org.example::sanitary.wall-basin::material": {
+          "ref": "a243b7a1-718b-572d-82be-88907b548174"
+        },
+        "ifcxparam::value::org.example::sanitary.wall-basin::depth": 0.45,
+        "ifcxparam::value::org.example::sanitary.wall-basin::tapHoleOffset": 0.09,
+        "ifcxparam::value::org.example::sanitary.wall-basin::width": 0.6,
+        "bsi::ifc::prop::Width": 0.6,
+        "bsi::ifc::prop::Depth": 0.45,
+        "bsi::ifc::prop::Description": "Wall-hung basin, 600 x 450 mm"
+      },
+      "occurrence": {
+        "bsi::ifc::class": {
+          "code": "IfcSanitaryTerminal",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcSanitaryTerminal"
+        },
+        "usd::xformop": {
+          "transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              1,
+              0,
+              0.85,
+              1
+            ]
+          ]
+        },
+        "ifcxparam::derived": {
+          "inputsHash": "sha256-eed09196a88429a9d2619adbfd9d72bc286a1c744c4b6aff1381121c89b827a2",
+          "sourceHash": "sha256-09f5536596a1ce6d144d8f45035cb0c40e5bf40516385d157ac1959843f86be5",
+          "dependencies": {
+            "definition": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4",
+            "uses": {},
+            "packages": {}
+          },
+          "outputDigest": {
+            "Body": "sha256-b4af6e808db2d64320b77c94413eaf2d896c4c0abc1f318093e0b3e3840b5995",
+            "Clearance.installation": "sha256-7849bea23a644f05dc8ae0e0f48f18c94011aae5ee05ae004582210399144cd5",
+            "Clearance.functional": "sha256-f2d982aa8e20e4637e32777ed2960fec9df11e92f0d98549537c1de123894859"
+          },
+          "ports": {
+            "waste": {
+              "frame": {
+                "origin": [
+                  0,
+                  -0.225,
+                  -0.45999999999999996
+                ],
+                "axis": [
+                  0,
+                  0,
+                  -1
+                ],
+                "refDirection": [
+                  1,
+                  0,
+                  0
+                ]
+              },
+              "domain": "PIPE",
+              "flow": "SOURCE",
+              "system": "DRAINAGE",
+              "code": "1",
+              "connectionTypes": [
+                "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000001"
+              ],
+              "nominalSize": "1 1/4 inch",
+              "size": 0.032
+            },
+            "supply": {
+              "frame": {
+                "origin": [
+                  0,
+                  -0.06,
+                  -0.16
+                ],
+                "axis": [
+                  0,
+                  0,
+                  -1
+                ],
+                "refDirection": [
+                  1,
+                  0,
+                  0
+                ]
+              },
+              "domain": "PIPE",
+              "flow": "SINK",
+              "system": "DOMESTICCOLDWATER",
+              "nominalSize": "1/2 inch",
+              "size": 0.015
+            }
+          },
+          "evaluator": "ifcx-param-example-build/1",
+          "language": "ifcx-param/1.0",
+          "tolerance": 0.000001
+        }
+      },
+      "digest": "sha256-eed09196a88429a9d2619adbfd9d72bc286a1c744c4b6aff1381121c89b827a2"
+    },
+    {
+      "name": "basin B500 occurrence (catalog-products.ifcx)",
+      "definition": "example.org/sanitary/wall-basin@1.0.0",
+      "type": {
+        "bsi::ifc::class": {
+          "code": "IfcSanitaryTerminal",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcSanitaryTerminal"
+        },
+        "bsi::ifc::prop::TypeName": "B500",
+        "ifcxparam::ref": {
+          "definition": "example.org/sanitary/wall-basin@1.0.0",
+          "digest": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4"
+        },
+        "ifcxparam::row": "B500",
+        "ifcxparam::catalog": {
+          "manufacturer": "Example Sanitary Ltd",
+          "uri": "https://example.org/ifcx-param/sanitary/wall-basin/1.0.0.json",
+          "articleNumber": "WB-500-400",
+          "gln": "9520000000011",
+          "gtin": "9520000005009",
+          "text": {
+            "de": "Wandwaschtisch 500",
+            "en": "Wall basin 500"
+          },
+          "status": "discontinued",
+          "successor": "B600",
+          "validFrom": "2024-01-01",
+          "validTo": "2026-06-30",
+          "disclaimer": {
+            "en": "Planning geometry. Check the product data sheet before ordering.",
+            "de": "Planungsgeometrie. Vor der Bestellung das Produktdatenblatt prüfen."
+          },
+          "package": "example.org/sanitary/wall-basin-catalog@2026.1.0",
+          "digest": "sha256-f34c87fcd8b4c3238dcaa199450043b951096eda87113a2962bdce5e52114fea"
+        },
+        "ifcxparam::classification": [
+          {
+            "system": "ETIM MC",
+            "code": "MC000287",
+            "version": "3",
+            "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/MC000287"
+          }
+        ],
+        "ifcxparam::ifc": {
+          "type": {
+            "PredefinedType": "WASHHANDBASIN"
+          }
+        },
+        "ifcxparam::value::org.example::sanitary.wall-basin::material": {
+          "ref": "a243b7a1-718b-572d-82be-88907b548174"
+        },
+        "ifcxparam::value::org.example::sanitary.wall-basin::depth": 0.4,
+        "ifcxparam::value::org.example::sanitary.wall-basin::width": 0.5,
+        "bsi::ifc::prop::Width": 0.5,
+        "bsi::ifc::prop::Depth": 0.4,
+        "bsi::ifc::prop::Description": "Wall-hung basin, 500 x 400 mm, no tap hole"
+      },
+      "occurrence": {
+        "bsi::ifc::class": {
+          "code": "IfcSanitaryTerminal",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcSanitaryTerminal"
+        },
+        "usd::xformop": {
+          "transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              3.4,
+              0,
+              0.8,
+              1
+            ]
+          ]
+        },
+        "ifcxparam::derived": {
+          "inputsHash": "sha256-817d33ae497627e5a28d9cc4e87c7c26cd17bca66f5363ced3ae8b28c680211e",
+          "sourceHash": "sha256-75d5a2dc71481a061fbcd1d0a8939bb76d4291726bcce7b10236b1dc2d632f02",
+          "dependencies": {
+            "definition": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4",
+            "uses": {},
+            "packages": {}
+          },
+          "outputDigest": {
+            "Body": "sha256-9a7746f1da4d8461a8449ea2b32200ba3857018c3bc4f49dc9ea4a545a6f68fa",
+            "Clearance.installation": "sha256-fb731369aa476e94b21b2b6027c43cb735ccb0d8aa503bb38bc88adfe719de6a",
+            "Clearance.functional": "sha256-9c9c1171b486b7e7aa1f2b5f130d0f1e4e577ea5df0d0ed422158e392a4265c2"
+          },
+          "ports": {
+            "waste": {
+              "frame": {
+                "origin": [
+                  0,
+                  -0.2,
+                  -0.45999999999999996
+                ],
+                "axis": [
+                  0,
+                  0,
+                  -1
+                ],
+                "refDirection": [
+                  1,
+                  0,
+                  0
+                ]
+              },
+              "domain": "PIPE",
+              "flow": "SOURCE",
+              "system": "DRAINAGE",
+              "code": "1",
+              "connectionTypes": [
+                "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000001"
+              ],
+              "nominalSize": "1 1/4 inch",
+              "size": 0.032
+            },
+            "supply": {
+              "frame": {
+                "origin": [
+                  0,
+                  -0.06,
+                  -0.16
+                ],
+                "axis": [
+                  0,
+                  0,
+                  -1
+                ],
+                "refDirection": [
+                  1,
+                  0,
+                  0
+                ]
+              },
+              "domain": "PIPE",
+              "flow": "SINK",
+              "system": "DOMESTICCOLDWATER",
+              "nominalSize": "1/2 inch",
+              "size": 0.015
+            }
+          },
+          "evaluator": "ifcx-param-example-build/1",
+          "language": "ifcx-param/1.0",
+          "tolerance": 0.000001
+        }
+      },
+      "digest": "sha256-817d33ae497627e5a28d9cc4e87c7c26cd17bca66f5363ced3ae8b28c680211e"
+    },
+    {
+      "name": "elbow occurrence (catalog-products.ifcx)",
+      "definition": "example.org/pipe/copper-elbow@1.0.0",
+      "type": {
+        "bsi::ifc::class": {
+          "code": "IfcPipeFitting",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcPipeFitting"
+        },
+        "bsi::ifc::prop::TypeName": "DN25-90",
+        "ifcxparam::ref": {
+          "definition": "example.org/pipe/copper-elbow@1.0.0",
+          "digest": "sha256-c768539bac5dfd8d13295abc73cc8d602f64745cd44bfdf564809476513a3130"
+        },
+        "ifcxparam::catalog": {
+          "manufacturer": "Example Pipe Systems Ltd",
+          "uri": "https://example.org/ifcx-param/pipe/copper-elbow/1.0.0.json"
+        },
+        "ifcxparam::ifc": {
+          "type": {
+            "PredefinedType": "BEND"
+          }
+        },
+        "ifcxparam::value::org.example::pipe.copper-elbow::dn": "dn25",
+        "ifcxparam::value::org.example::pipe.copper-elbow::angle": 1.5707963267948966,
+        "ifcxparam::value::org.example::pipe.copper-elbow::material": {
+          "ref": "8c8baaf4-b687-5882-a6e5-8df51bf56aa3"
+        },
+        "org.example::prop::NominalDiameter": 0.025
+      },
+      "occurrence": {
+        "bsi::ifc::class": {
+          "code": "IfcPipeFitting",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcPipeFitting"
+        },
+        "usd::xformop": {
+          "transform": [
+            [
+              1,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              1,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              1,
+              0
+            ],
+            [
+              4.5,
+              0.2,
+              0.3,
+              1
+            ]
+          ]
+        },
+        "ifcxparam::derived": {
+          "inputsHash": "sha256-0acb561db1537d1254fb43d72fca9eed28d21cd96011dc68e5c2464096c95953",
+          "sourceHash": "sha256-8c9728b4b5b51b1005cc0518f5c03450f0bb0b5f9bc416e282ee3d07baac4f7b",
+          "dependencies": {
+            "definition": "sha256-c768539bac5dfd8d13295abc73cc8d602f64745cd44bfdf564809476513a3130",
+            "uses": {},
+            "packages": {
+              "dims": "sha256-4410dbcc6a276be625bfe9f7545c63bfef6a5582af5314f103a684a8a7c7b2f0"
+            }
+          },
+          "outputDigest": {
+            "Body": "sha256-9545197ccfa9b01df061ab9a577ba8bad0decbd5041300356eb87b730bd668b2"
+          },
+          "ports": {
+            "p1": {
+              "frame": {
+                "origin": [
+                  0,
+                  -0.041999999999999996,
+                  0
+                ],
+                "axis": [
+                  0,
+                  -1,
+                  0
+                ],
+                "refDirection": [
+                  0,
+                  0,
+                  1
+                ]
+              },
+              "domain": "PIPE",
+              "flow": "SOURCEANDSINK",
+              "code": "1",
+              "connectionTypes": [
+                "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000017"
+              ],
+              "nominalSize": "28 mm",
+              "size": 0.025
+            },
+            "p2": {
+              "frame": {
+                "origin": [
+                  -0.042,
+                  6.938893903907228E-18,
+                  0
+                ],
+                "axis": [
+                  -1,
+                  6.123233995736766E-17,
+                  0
+                ],
+                "refDirection": [
+                  0,
+                  0,
+                  1
+                ]
+              },
+              "domain": "PIPE",
+              "flow": "SOURCEANDSINK",
+              "code": "2",
+              "connectionTypes": [
+                "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000017"
+              ],
+              "nominalSize": "28 mm",
+              "size": 0.025
+            }
+          },
+          "evaluator": "ifcx-param-example-build/1",
+          "language": "ifcx-param/1.0",
+          "tolerance": 0.000001
+        }
+      },
+      "digest": "sha256-0acb561db1537d1254fb43d72fca9eed28d21cd96011dc68e5c2464096c95953"
+    },
+    {
+      "name": "inherited type value and an own instance value",
+      "definition": "example.org/test/projection@2.1.0",
+      "type": {
+        "ifcxparam::ref": {
+          "definition": "example.org/test/projection@2.1.0",
+          "digest": "sha256-b7baa5e7ee5102cbc9ae67a8ee6bcf6795594e3a3cc3c8135ed24771e8992bd3"
+        },
+        "ifcxparam::value::org.example::test.projection::width": 0.6
+      },
+      "occurrence": {
+        "bsi::ifc::class": {
+          "code": "IfcBuildingElementProxy",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcBuildingElementProxy"
+        },
+        "ifcxparam::value::org.example::test.projection::mountHeight": 0.85
+      },
+      "digest": "sha256-c668109eb3bdb4af3875e485856df043faa9b3b4d63862678bf44e94a7df86fc"
+    },
+    {
+      "name": "an own instance value at its default",
+      "definition": "example.org/test/projection@2.1.0",
+      "type": {
+        "ifcxparam::ref": {
+          "definition": "example.org/test/projection@2.1.0",
+          "digest": "sha256-b7baa5e7ee5102cbc9ae67a8ee6bcf6795594e3a3cc3c8135ed24771e8992bd3"
+        },
+        "ifcxparam::value::org.example::test.projection::width": 0.6
+      },
+      "occurrence": {
+        "bsi::ifc::class": {
+          "code": "IfcBuildingElementProxy",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcBuildingElementProxy"
+        },
+        "ifcxparam::value::org.example::test.projection::mountHeight": 0.9
+      },
+      "digest": "sha256-af10bb48e18647bac37fd3bde48ef91aeb0dbc644864484ef0513e7f03f9db45"
+    },
+    {
+      "name": "an instance value left at its default has no key",
+      "definition": "example.org/test/projection@2.1.0",
+      "type": {
+        "ifcxparam::ref": {
+          "definition": "example.org/test/projection@2.1.0",
+          "digest": "sha256-b7baa5e7ee5102cbc9ae67a8ee6bcf6795594e3a3cc3c8135ed24771e8992bd3"
+        },
+        "ifcxparam::value::org.example::test.projection::width": 0.6
+      },
+      "occurrence": {
+        "bsi::ifc::class": {
+          "code": "IfcBuildingElementProxy",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcBuildingElementProxy"
+        }
+      },
+      "digest": "sha256-a0828d170073616abce01d83854524daacf54f24b51ef55a5c3ce4c30f44bc66"
+    },
+    {
+      "name": "the same instance value inherited from the type node",
+      "definition": "example.org/test/projection@2.1.0",
+      "type": {
+        "ifcxparam::ref": {
+          "definition": "example.org/test/projection@2.1.0",
+          "digest": "sha256-b7baa5e7ee5102cbc9ae67a8ee6bcf6795594e3a3cc3c8135ed24771e8992bd3"
+        },
+        "ifcxparam::value::org.example::test.projection::width": 0.6,
+        "ifcxparam::value::org.example::test.projection::mountHeight": 0.85
+      },
+      "occurrence": {
+        "bsi::ifc::class": {
+          "code": "IfcBuildingElementProxy",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcBuildingElementProxy"
+        }
+      },
+      "digest": "sha256-c668109eb3bdb4af3875e485856df043faa9b3b4d63862678bf44e94a7df86fc"
+    },
+    {
+      "name": "the type node repinned to a metadata-only release",
+      "definition": "example.org/test/projection@2.1.1",
+      "type": {
+        "ifcxparam::ref": {
+          "definition": "example.org/test/projection@2.1.1",
+          "digest": "sha256-bb33acea9c1fcd9506785063d8c692e7dcee1375d89c26c2310f3cc50d0e9ec8"
+        },
+        "ifcxparam::value::org.example::test.projection::width": 0.6
+      },
+      "occurrence": {
+        "bsi::ifc::class": {
+          "code": "IfcBuildingElementProxy",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcBuildingElementProxy"
+        },
+        "ifcxparam::value::org.example::test.projection::mountHeight": 0.85
+      },
+      "digest": "sha256-490fc1d27b08d03a35ae2a30c533fe89b64ede7eed9fcf1840386cdc04d97b9d"
+    }
+  ]
+}

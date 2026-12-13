@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { discardInstancedShards } from './instancedShardQueue.js';
+import { discardGpuParametricBlobs } from './gpuParametricQueue.js';
 import { clearLoadReport } from '../lib/error-reports/context';
 /** Cross-slice viewer actions. Domain state stays in its owning slice; this
  * composition seam preserves reset side effects and workspace routing. */
@@ -102,6 +103,7 @@ export const createViewerActions: StateCreator<ViewerState, [], [], ViewerAction
     // Undrained GPU-instancing shards belong to the outgoing scene; they live
     // outside the store (`instancedShardQueue`), so dropping them is a side effect.
     discardInstancedShards();
+    discardGpuParametricBlobs();
     // The per-model 2D markup snapshots describe the session just reset (a side effect, so here).
     forgetLiveMarkup();
 

@@ -40,13 +40,21 @@ export function reshapeSceneKeepingPresentInstanced(
 
 /** Tear down instanced templates for models no longer present while preserving an active direct snapshot's model 0. */
 export function pruneRemovedInstancedModels(
-  scene: Pick<SceneContents, 'getInstancedModelIndices' | 'removeInstancedTemplatesForModel'>,
+  scene: Pick<SceneContents, 'getInstancedModelIndices' | 'removeInstancedTemplatesForModel'> & {
+    getGpuTessellatedBatches?: () => readonly { modelIndices?: (number | undefined)[] }[];
+    removeGpuTessellatedModel?: (modelIndex: number) => boolean;
+  },
   presentInstancedModelIndices: ReadonlySet<number> | undefined,
 ): void {
   const basePresent = presentInstancedModelIndices ?? DEFAULT_PRESENT_INSTANCED_MODEL_INDICES;
   const present = hasActiveDirectSnapshotOwner() && !basePresent.has(0) ? new Set([...basePresent, 0]) : basePresent;
   for (const modelIndex of scene.getInstancedModelIndices()) {
     if (!present.has(modelIndex)) scene.removeInstancedTemplatesForModel(modelIndex);
+  }
+  if (scene.getGpuTessellatedBatches && scene.removeGpuTessellatedModel) {
+    const gpuModels = new Set<number>();
+    for (const b of scene.getGpuTessellatedBatches()) gpuModels.add(b.modelIndices?.[0] ?? 0);
+    for (const idx of gpuModels) if (!present.has(idx)) scene.removeGpuTessellatedModel(idx);
   }
 }
 

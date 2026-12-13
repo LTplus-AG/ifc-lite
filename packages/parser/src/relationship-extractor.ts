@@ -114,8 +114,8 @@ export class RelationshipExtractor {
       //   `typeof relatingObject !== 'number'` / `!Array.isArray(relatedObjects)`
       //   guard below failed and the association was silently dropped (#3253).
 
-      let relatingObject: any;
-      let relatedObjects: any;
+      let relatingObject: unknown;
+      let relatedObjects: unknown;
 
       if (entityTypeUpper === 'IFCRELDEFINESBYPROPERTIES') {
         // RelatedObjects at 4, RelatingPropertyDefinition at 5
@@ -155,7 +155,7 @@ export class RelationshipExtractor {
     }
   }
 
-  private getAttributeValue(entity: IfcEntity, index: number): any {
+  private getAttributeValue(entity: IfcEntity, index: number): unknown {
     if (index < 0 || index >= entity.attributes.length) {
       return null;
     }

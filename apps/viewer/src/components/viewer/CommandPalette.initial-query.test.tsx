@@ -51,3 +51,51 @@ test('#12305 the command search commits a changed initial query immediately', as
   assert.ok(first?.id, 'the browse list has a first option');
   assert.equal(input?.getAttribute('aria-activedescendant'), first.id, 'the old Cost match does not retain selection');
 });
+
+test('#13220 the open-time refocus leaves focus on a palette control the user moved to', async () => {
+  await retryWebGPU();
+  const frames: FrameRequestCallback[] = [];
+  const realFrame = globalThis.requestAnimationFrame;
+  const realCancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => { frames.push(callback); return frames.length; };
+  globalThis.cancelAnimationFrame = () => {};
+  const flushFrames = () => { for (const callback of frames.splice(0)) callback(0); };
+  try {
+    const palette = (query: string) => (
+      <BimReactContext.Provider value={{} as BimContext}>
+        <CommandPalette open initialQuery={query} onOpenChange={() => {}} />
+      </BimReactContext.Provider>
+    );
+    const view = renderCommits(palette(''), () => null);
+    const close = document.body.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]');
+    assert.ok(close, 'the palette has a close button');
+    close.focus();
+    flushFrames();
+    assert.equal(document.activeElement?.getAttribute('aria-label'), 'Close');
+    // Lost focus, or focus on the panel itself, still moves to the search. (Focus outside the
+    // dialog cannot be staged here: Radix's trap moves it back inside first.)
+    const panel = close.closest<HTMLElement>('[data-dialog-panel]');
+    assert.ok(panel, 'the palette renders a dialog panel');
+    const option = () => document.body.querySelector<HTMLElement>('[role="option"]')!;
+    assert.ok(option(), 'the browse list has an option');
+    for (const [query, leave] of [['lost', () => close.blur()], ['panel', () => panel.focus()]] as const) {
+      close.focus();
+      leave();
+      view.rerender(palette(query));
+      flushFrames();
+      assert.equal(document.activeElement?.getAttribute('aria-label'), 'Search commands', query);
+    }
+    // An option is not a control to stay on: arrow keys and Enter live on the search.
+    cleanup();
+    frames.length = 0;
+    renderCommits(palette(''), () => null);
+    option().focus();
+    assert.equal(document.activeElement?.getAttribute('role'), 'option');
+    flushFrames();
+    assert.equal(document.activeElement?.getAttribute('aria-label'), 'Search commands', 'option');
+  } finally {
+    cleanup();
+    globalThis.requestAnimationFrame = realFrame;
+    globalThis.cancelAnimationFrame = realCancel;
+  }
+});

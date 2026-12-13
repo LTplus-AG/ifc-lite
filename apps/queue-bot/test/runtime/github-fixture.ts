@@ -25,9 +25,13 @@ export function rawPr(number: number, over: Partial<RawPr> = {}): RawPr {
     mergeStateStatus: 'BLOCKED',
     author: { login: 'dev' },
     labels: { nodes: [{ name: 'queue' }] },
-    timelineItems: { nodes: [{ __typename: 'LabeledEvent', label: { name: 'queue' }, actor: { login: 'louistrue' } }] },
+    timelineItems: {
+      filteredCount: 1,
+      pageInfo: { hasPreviousPage: false, hasNextPage: false },
+      nodes: [{ __typename: 'LabeledEvent', label: { name: 'queue' }, actor: { login: 'louistrue' } }],
+    },
     files: { pageInfo: { hasNextPage: false }, nodes: [{ path: 'packages/x/src/a.ts' }] },
-    reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [{ isResolved: true }] },
+    reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: 'a' }, nodes: [{ id: 'a', isResolved: true }] },
     commits: { nodes: [{ commit: { oid: head, message: 'feat: x' } }] },
     head: {
       nodes: [

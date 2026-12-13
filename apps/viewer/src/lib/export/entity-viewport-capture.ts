@@ -20,6 +20,7 @@ export function captureEntityViewportFrame(renderer: Renderer, request: {
       hiddenIds: undefined,
       isolatedIds: request.mode === 'isolate' ? request.ids : null,
       ghostExceptIds: request.mode === 'ghost' ? request.ids : null,
+      transparencyOverrides: null, // #13179 the user's see-through elements must not fade the captured ids
       selectedId: null, selectedIds: undefined, selectedModelIndex: undefined,
       hoverOutline: null, emphasizeOverrides: false, clearColor: request.clearColor,
     },

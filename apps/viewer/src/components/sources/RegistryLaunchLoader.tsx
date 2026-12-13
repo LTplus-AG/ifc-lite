@@ -10,6 +10,7 @@ import { RegistryError } from '@/lib/registry/protocol';
 import { useHandoffWorkspace } from '@/lib/registry/handoff-workspace';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 /** Digest-verified IFC data enters the same load path as every other model. */
 export function RegistryLaunchLoader() {
   const { t } = useTranslation(), { loadFile } = useIfcLoader();
@@ -22,6 +23,7 @@ export function RegistryLaunchLoader() {
       if (disposed) return;
       setBusy(true); setError('');
       void (async () => {
+        void ensureBuiltInSourceProviders().catch((cause: unknown) => console.warn('[sources] Failed to load built-in providers for registry handoff:', cause));
         const { handoff, sourceSession } = useHandoffWorkspace.getState();
         if (!handoff || !sourceSession) throw new RegistryError('Open the selected version again to authorize access.');
         const { pullHandoff } = await import('@/lib/registry/handoff-client');

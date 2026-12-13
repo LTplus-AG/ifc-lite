@@ -99,6 +99,9 @@ it('#11216 GLB mesh collection preserves the renderer index of a model published
   let assignedDuringExport: number | undefined;
   // Keep the preparation, mesh collector and allocator real. Stub the wasm encoder.
   t.mock.method(GeometryProcessor.prototype, 'init', async () => {});
+  if (typeof GeometryProcessor.prototype.ensureExtras === 'function') {
+    t.mock.method(GeometryProcessor.prototype, 'ensureExtras', async () => undefined);
+  }
   t.mock.method(GeometryProcessor.prototype, 'exportGlbFromMeshes', () => Uint8Array.of(1));
   t.mock.method(GeometryProcessor.prototype, 'dispose', () => {});
 

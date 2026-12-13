@@ -94,7 +94,7 @@ export function extractElevation(
     const attrs = entity.attributes || [];
 
     // Number from a raw value or a typed value like ['IFCLENGTHMEASURE', 3.0].
-    const extractNumber = (val: any): number | undefined => {
+    const extractNumber = (val: unknown): number | undefined => {
       if (typeof val === 'number') return val;
       if (Array.isArray(val) && val.length === 2 && typeof val[1] === 'number') {
         return val[1];

@@ -8,8 +8,8 @@
  * small and independently testable.
  */
 
-import type { BlockedSourceTransfer } from './blocked-source.js';
-import { FILE_SHARD_BLOCK_SIZE } from './shard-file-scan.js';
+import type { BlockedSourceTransfer } from './blocked-source-types.js';
+import { FILE_SHARD_BLOCK_SIZE } from './shard-file-ranges.js';
 
 export interface SortedSabIndex {
   ids: Uint32Array;

@@ -124,6 +124,27 @@ describe('shouldRouteBatchTransparent', () => {
   });
 });
 
+describe('user-faded entities stay transparent (#13179)', () => {
+  const red: Overrides = new Map([[7, [1, 0, 0, 1]]]);
+  const faded = (id: number) => id === 7;
+  it('a coloured mesh the user faded is not promoted', () => {
+    assert.strictEqual(shouldRouteMeshTransparent(1.0, 0, 7, red), false, 'solid stays opaque');
+    assert.strictEqual(shouldRouteMeshTransparent(0.3, 0, 7, red), false, 'without the fade it is promoted');
+    assert.strictEqual(shouldRouteMeshTransparent(0.3, 0, 7, red, faded), true);
+  });
+  it('a coloured batch holding a user-faded id is not promoted', () => {
+    assert.strictEqual(shouldRouteBatchTransparent(0.3, [7], red), false, 'without the fade it is promoted');
+    assert.strictEqual(shouldRouteBatchTransparent(0.3, [7], red, faded), true);
+    assert.strictEqual(shouldRouteBatchTransparent(1.0, [7], red, faded), false, 'an opaque alpha wins');
+  });
+  it('the promotion split leaves a user-faded id out of the promoted half', () => {
+    const both: Overrides = new Map([[7, [1, 0, 0, 1]], [8, [0, 1, 0, 1]]]);
+    const split = splitVisibleIdsByPromotion([7, 8], both, faded);
+    assert.deepStrictEqual([...split!.promoted], [8]);
+    assert.deepStrictEqual([...split!.remaining], [7]);
+  });
+});
+
 describe('splitVisibleIdsByPromotion', () => {
   it('returns null when there are no overrides', () => {
     assert.strictEqual(splitVisibleIdsByPromotion([1, 2, 3], null), null);

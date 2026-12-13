@@ -36,6 +36,9 @@ it("#12215 from-bytes GLB in a federation passes only the exported model's local
     classFilter: { ids: new Set([1, 3, 1001]), label: 'IfcWall' },
   });
   mock.method(GeometryProcessor.prototype, 'init', async () => undefined);
+  if (typeof GeometryProcessor.prototype.ensureExtras === 'function') {
+    mock.method(GeometryProcessor.prototype, 'ensureExtras', async () => undefined);
+  }
   mock.method(GeometryProcessor.prototype, 'dispose', () => undefined);
   let hidden: number[] | undefined;
   let isolated: number[] | undefined;

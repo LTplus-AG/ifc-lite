@@ -46,6 +46,7 @@ import { refitCompletedStreamBounds } from './streamingCompletionBounds.js';
 import { fitDirectSnapshotFederation, fitInstanceOnlyBounds, instanceOnlyLoadPossible, keepShardPartialFit } from './streamingInstancedBounds.js';
 import { usePlacementMutationDrain } from './usePlacementMutationDrain.js';
 import { useInstancedShardDrain } from './useInstancedShardDrain.js';
+import { useGpuParametricDrain } from './useGpuParametricDrain.js';
 import { useFinalizationRecoveryWake } from './useFinalizationRecoveryWake.js';
 import { registerFinalizePending } from '@/lib/scene-settled';
 import type { UseGeometryStreamingParams } from './geometry-streaming-params.js';
@@ -290,8 +291,9 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       lastGeometryLengthRef.current = 0;
       // Only preserve ownership established by a shard-only arrival below.
       // A filtered/released flat snapshot must keep its existing reset behavior.
-      lastGeometryRef.current = instanceOnlyLoadPossible(geometryKernel, scene) && lastGeometryRef.current?.length === 0 && !appearanceSourceGeometry?.length
-        && scene.getInstancedModelIndices().length > 0 ? geometry : null;
+      lastGeometryRef.current = (instanceOnlyLoadPossible(geometryKernel, scene) || Boolean(scene.hasGpuTessellatedBatches?.()))
+        && lastGeometryRef.current?.length === 0 && !appearanceSourceGeometry?.length
+        && (scene.getInstancedModelIndices().length > 0 || Boolean(scene.hasGpuTessellatedBatches?.())) ? geometry : null;
       if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true)); // after pending released replays
       renderer.requestRender();
       return;
@@ -643,6 +645,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   useInstancedShardDrain({ rendererRef, isInitialized, gpuRecoveryEpoch, geometryKernel, geometry,
     appearanceSourceGeometry, currentLevelY, modelIdToIndex, modelIdToOffset, cameraFittedRef,
     cameraSnapshotRef, geometryBoundsRef, finalBoundsRefittedRef, lastFitPolicyKindRef, lastGeometryRef, isStreaming });
+  useGpuParametricDrain({ rendererRef, isInitialized, gpuRecoveryEpoch, currentLevelY,
+    modelIdToIndex, modelIdToOffset, cameraFittedRef, cameraSnapshotRef, geometryBoundsRef, lastFitPolicyKindRef });
 
   usePlacementMutationDrain({ rendererRef, isInitialized, gpuRecoveryEpoch,
     kind: 'translations', pending: pendingMeshTranslations, clearPending: clearPendingMeshTranslations });
@@ -658,5 +662,3 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     geometryVersion,
   });
 }
-
-export default useGeometryStreaming;

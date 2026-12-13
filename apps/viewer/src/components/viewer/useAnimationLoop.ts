@@ -353,5 +353,3 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
 
 /** Like the renderer's own degraded-frame retries: a transient miss, not a permanent one. */
 const LIVE_FRAME_RETRIES = 3;
-
-export default useAnimationLoop;

@@ -1,0 +1,8 @@
+diff --git a/apps/viewer/src/components/viewer/drawing/drawModelContent2D.ts b/apps/viewer/src/components/viewer/drawing/drawModelContent2D.ts
+--- a/apps/viewer/src/components/viewer/drawing/drawModelContent2D.ts
++++ b/apps/viewer/src/components/viewer/drawing/drawModelContent2D.ts
+@@ -266,3 +266,3 @@
+     return {
+-      x: mmToScreenX(adjustedX * scaleFactor),
++      x: mmToScreenX(adjustedX * scaleFactor + translateX),
+       y: mmToScreenY(adjustedY * scaleFactor + translateY),

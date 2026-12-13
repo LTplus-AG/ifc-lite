@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop dataType when creating a property in a new property set in property-overlay-ops.ts so the existing dataType round-trip test must go red.",
+  "key": "packages/mutations/src/property-overlay-ops.ts",
+  "mutation": "tests/evidence/arch-w1-06-property-overlay-ops/mutation.oracle.patch",
+  "test": "packages/mutations/src/mutable-property-view-datatype.test.ts"
+}

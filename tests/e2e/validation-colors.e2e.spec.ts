@@ -18,6 +18,8 @@ const REVISION = join(ROOT, 'apps/viewer/public/samples/building-architecture-re
 const SNOWDON = join(ROOT, 'tests/models/various/01_Snowdon_Towers_Sample_Structural(1).ifc');
 const SNOWDON_SHA256 = 'fab102eb5f9152bc7053d7e4920a8b75d0d34683c834078f0735c88308eb00a4';
 const RULE_NAME = 'Name requirement 6490';
+const UI_TIMEOUT_MS = 30_000;
+const SETTLE_TIMEOUT_MS = 120_000;
 let viewerUrl: string;
 let server: ViewerDevServer | undefined;
 
@@ -40,6 +42,10 @@ function ruleSet(instanced: boolean): RuleSetFile {
 }
 
 async function loadModels(page: Page, files: string[]): Promise<void> {
+  const quantizedAdmitted = page.waitForEvent('console', {
+    predicate: (message) => message.text().startsWith('[Viewport] quantized '),
+    timeout: SETTLE_TIMEOUT_MS,
+  });
   await page.goto(viewerUrl);
   await page.evaluate(() => {
     // Revit's grid axes arrive asynchronously. Hold that independent overlay
@@ -49,11 +55,18 @@ async function loadModels(page: Page, files: string[]): Promise<void> {
   });
   for (const file of files) {
     const name = basename(file);
-    const loaded = page.waitForEvent('console', { predicate: message => message.text().includes(`[ifc-lite] Added model ${name}`), timeout: 120000 });
+    const loaded = page.waitForEvent('console', { predicate: message => message.text().includes(`[ifc-lite] Added model ${name}`), timeout: SETTLE_TIMEOUT_MS });
     await page.locator('#file-input-add').setInputFiles(file);
     await loaded;
   }
-  await page.waitForFunction(() => !!globalThis.__ifc_lite_capture_color_frame__);
+  await page.waitForFunction(() => !!globalThis.__ifc_lite_capture_color_frame__, null, { timeout: SETTLE_TIMEOUT_MS });
+  // Wait for deferred 12B quantized batch admission and scene finalization so
+  // native and restored frames render from the same vertex layout.
+  await quantizedAdmitted;
+  await page.waitForFunction(() => {
+    const host = globalThis as typeof globalThis & { __ifc_lite_scene_settled__?: () => boolean };
+    return typeof host.__ifc_lite_scene_settled__ === 'function' && host.__ifc_lite_scene_settled__();
+  }, null, { timeout: SETTLE_TIMEOUT_MS });
   expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().typeVisibility.ifcGrid),
     'grid presentation remains off after loading every model').toBe(false);
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().cameraCallbacks.fitAll?.());
@@ -68,11 +81,27 @@ async function openRules(page: Page, instanced: boolean, bothHighlights = true):
     state.showWorkspacePanel('validation');
     state.setSidebarActivePanel('validation');
   }, { file: ruleSet(instanced), both: bothHighlights });
-  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeVisible({ timeout: UI_TIMEOUT_MS });
 }
 
-async function frame(page: Page, info: TestInfo, name: string) {
-  await page.waitForFunction(() => globalThis.__ifc_lite_viewer_store__.getState().pendingColorUpdates === null);
+async function frame(page: Page, info: TestInfo, name: string, expectedOverrides: 'none' | 'nonempty' | 'any' = 'any') {
+  await page.waitForFunction(
+    async ({ rendererModule, mode }) => {
+      const state = globalThis.__ifc_lite_viewer_store__.getState();
+      if (state.pendingColorUpdates !== null) return false;
+      const host = globalThis as typeof globalThis & { __ifc_lite_scene_settled__?: () => boolean };
+      if (typeof host.__ifc_lite_scene_settled__ !== 'function' || !host.__ifc_lite_scene_settled__()) return false;
+      const { getGlobalRenderer }: typeof import('../../apps/viewer/src/hooks/useBCF') = await import(rendererModule);
+      const renderer = getGlobalRenderer();
+      if (!renderer || renderer.getCamera().isTweening()) return false;
+      const overrideCount = [...(renderer.getScene().getColorOverrides() ?? [])].length;
+      if (mode === 'none' && overrideCount > 0) return false;
+      if (mode === 'nonempty' && overrideCount === 0) return false;
+      return true;
+    },
+    { rendererModule: '/src/hooks/useBCF.ts', mode: expectedOverrides },
+    { timeout: UI_TIMEOUT_MS },
+  );
   await page.waitForTimeout(400); // camera fit and the submitted color-overlay frame settle
   const png = await rendererColorFrame(page);
   const pixels = await page.evaluate(async (base64) => {
@@ -128,10 +157,10 @@ for (const instanced of [false, true]) for (const federated of [false, true]) {
       await page.setViewportSize({ width: 1600, height: 1000 });
       await loadModels(page, instanced ? (federated ? [ARCHITECTURE, SNOWDON] : [SNOWDON]) : (federated ? [ARCHITECTURE, REVISION] : [ARCHITECTURE]));
       await openRules(page, instanced);
-      const native = await frame(page, info, 'native');
+      const native = await frame(page, info, 'native', 'none');
       await page.getByRole('button', { name: 'Run', exact: true }).click();
-      await expect(page.getByRole('button', { name: 'Restore original colors', exact: true })).toBeVisible();
-      const painted = await frame(page, info, 'validation');
+      await expect(page.getByRole('button', { name: 'Restore original colors', exact: true })).toBeVisible({ timeout: UI_TIMEOUT_MS });
+      const painted = await frame(page, info, 'validation', 'nonempty');
       const results = await renderedResults(page);
       expect(results.models).toBe(federated ? 2 : 1);
       expect(results.summary.totalEntitiesPassed).toBeGreaterThan(0);
@@ -151,8 +180,8 @@ for (const instanced of [false, true]) for (const federated of [false, true]) {
         if (federated) expect(results.entities.filter(entity => entity.instanced && !entity.passed).every(entity => entity.globalId !== entity.expressId)).toBe(true);
       }
       await page.getByRole('button', { name: 'Restore original colors', exact: true }).click();
-      await expect(page.getByRole('button', { name: 'Show validation colors', exact: true })).toBeVisible();
-      const restored = await frame(page, info, 'restored');
+      await expect(page.getByRole('button', { name: 'Show validation colors', exact: true })).toBeVisible({ timeout: UI_TIMEOUT_MS });
+      const restored = await frame(page, info, 'restored', 'none');
       expect(restored.sha256, 'all actual GPU RGBA bytes return to the native frame').toBe(native.sha256);
       expect((await renderedResults(page)).overrides).toEqual([]);
       await writeFile(info.outputPath('color-restoration.json'), JSON.stringify({ native, painted, restored, results }, null, 2));
@@ -166,21 +195,21 @@ test('#6490 Per Spec colors restore failed objects and clearing isolation keeps 
     await page.setViewportSize({ width: 1600, height: 1000 });
     await loadModels(page, [ARCHITECTURE]);
     await openRules(page, false, false); // genuine default: passed highlights off
-    const native = await frame(page, info, 'native');
+    const native = await frame(page, info, 'native', 'none');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Restore original colors', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Restore original colors', exact: true })).toBeVisible({ timeout: UI_TIMEOUT_MS });
     await page.getByRole('combobox', { name: 'Isolate scope' }).click();
     await page.getByRole('option', { name: 'Per Spec', exact: true }).click();
     await page.getByRole('button', { name: new RegExp(RULE_NAME) }).click();
-    const painted = await frame(page, info, 'per-spec-validation');
+    const painted = await frame(page, info, 'per-spec-validation', 'nonempty');
     expect(painted.red).toBeGreaterThan(native.red);
     expect(painted.green).toBeGreaterThan(native.green);
     await page.getByRole('button', { name: 'Restore original colors', exact: true }).click();
-    const isolatedRestored = await frame(page, info, 'per-spec-restored');
+    const isolatedRestored = await frame(page, info, 'per-spec-restored', 'none');
     expect(isolatedRestored.red).toBe(0);
     expect(isolatedRestored.green).toBe(0);
     await page.getByRole('button', { name: 'Clear isolation (show all)', exact: true }).click();
-    const restored = await frame(page, info, 'restored');
+    const restored = await frame(page, info, 'restored', 'none');
     expect(restored.sha256).toBe(native.sha256);
     expect((await renderedResults(page)).overrides).toEqual([]);
     await writeFile(info.outputPath('per-spec-restoration.json'), JSON.stringify({ native, painted, isolatedRestored, restored }, null, 2));

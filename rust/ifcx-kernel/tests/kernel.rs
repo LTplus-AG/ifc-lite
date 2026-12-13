@@ -40,6 +40,21 @@ fn the_slice_file_is_pinned() {
     slice::assert_slice_pinned();
 }
 
+/// The viewer's sample is the writer's output; regenerate it with the `bake_writer` example.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_viewer_sample_is_the_slice_file() {
+    let sample = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../apps/viewer/public/samples/param-slice.ifcx"
+    );
+    let committed = std::fs::read_to_string(sample).expect("the viewer sample is committed");
+    assert!(
+        committed == slice::write_slice(),
+        "{sample} is stale: run `cargo run -p ifc-lite-ifcx-kernel --example bake_writer -- apps/viewer/public/samples/param-slice.ifcx` from the repo root"
+    );
+}
+
 fn square(side: f64) -> Vec<[f64; 2]> {
     vec![[0.0, 0.0], [side, 0.0], [side, side], [0.0, side]]
 }

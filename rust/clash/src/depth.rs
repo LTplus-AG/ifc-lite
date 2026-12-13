@@ -82,21 +82,21 @@ pub(crate) struct VertexPenetration {
 pub(crate) fn crossing_vertex_penetration(
     mesh: &TriMesh,
     other: &TriMesh,
-    cross_flags: &[bool],
+    cross_flags: &[u8],
 ) -> Option<VertexPenetration> {
-    let mut seen = vec![false; mesh.vertex_count()];
+    let mut seen = vec![0u8; mesh.vertex_count()];
     let mut deepest: Option<VertexPenetration> = None;
     // `cross_flags` has one entry per triangle (len == mesh.count).
     for (t, &flagged) in cross_flags.iter().enumerate() {
-        if !flagged {
+        if flagged == 0 {
             continue;
         }
         for vi in mesh.tri_indices(t) {
             let vi = vi as usize;
-            if seen[vi] {
+            if seen[vi] != 0 {
                 continue;
             }
-            seen[vi] = true;
+            seen[vi] = 1;
             let v = mesh.vertex(vi as u32);
             if !other.contains_point(v) {
                 continue;
@@ -175,20 +175,32 @@ pub(crate) fn contained_solid_is_buried(
         return false;
     }
     let centroid = inner.vertex_centroid();
-    let candidates: Vec<Vec3> = inner
-        .contains_point(centroid)
-        .then_some(centroid)
-        .into_iter()
-        .chain((0..inner.vertex_count()).map(|i| inner.vertex(i as u32)))
-        .collect();
-    // 1. A clearly buried shell.
-    if candidates.iter().any(|&p| clearly_inside(outer, p, aabb_a, aabb_b)) {
+    let use_centroid = inner.contains_point(centroid);
+    let n_verts = inner.vertex_count();
+    // 1. A clearly buried shell (streamed without allocating a Vec<Vec3>).
+    if use_centroid && clearly_inside(outer, centroid, aabb_a, aabb_b) {
         return true;
+    }
+    for i in 0..n_verts {
+        if clearly_inside(outer, inner.vertex(i as u32), aabb_a, aabb_b) {
+            return true;
+        }
     }
     // 2./3. No shell is clearly buried.
     let mut probe: Option<Vec3> = None;
     let mut farthest = f64::NEG_INFINITY;
-    for &p in &candidates {
+    if use_centroid {
+        let (d, clear) = surface_clearance(outer, centroid, aabb_a, aabb_b);
+        if clear {
+            return false;
+        }
+        if d > farthest {
+            farthest = d;
+            probe = Some(centroid);
+        }
+    }
+    for i in 0..n_verts {
+        let p = inner.vertex(i as u32);
         let (d, clear) = surface_clearance(outer, p, aabb_a, aabb_b);
         if clear {
             return false;

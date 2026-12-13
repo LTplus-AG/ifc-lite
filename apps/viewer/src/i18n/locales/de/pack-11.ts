@@ -6,7 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const pack11De = {
   "compareAnalysis.sectionsLabel": "Auswirkungen und Abgleich des Vergleichs",
-  "compareAnalysis.impact.navigationUnavailable": "Dieser Link verweist nicht mehr auf aktuelle native Nachweise. Aktualisieren Sie Vergleich und Analyse.",
+  "compareAnalysis.impact.navigationUnavailable": "Dieser Link verweist nicht mehr auf aktuelle native Nachweise. Vergleich und Analyse aktualisieren.",
   "compareAnalysis.impact.title": "Auswirkungen auf andere Analysen",
   "compareAnalysis.impact.summary": {
     "one": "{count} geändertes Bauteil mit geladenen Ergebnissen abgeglichen",
@@ -44,8 +44,8 @@ export const pack11De = {
   "compareAnalysis.reconcile.kind.clash": "Kollision",
   "compareAnalysis.reconcile.kind.validation": "Prüfung",
   "compareAnalysis.reconcile.capture": "Aktuellen Lauf erfassen",
-  "compareAnalysis.reconcile.captureNoClash": "Führen Sie eine Kollisionsprüfung aus, um einen Lauf zu erfassen.",
-  "compareAnalysis.reconcile.captureNoValidation": "Führen Sie eine Datenprüfung aus, um einen Lauf zu erfassen.",
+  "compareAnalysis.reconcile.captureNoClash": "Eine Kollisionsprüfung ausführen, um einen Lauf zu erfassen.",
+  "compareAnalysis.reconcile.captureNoValidation": "Eine Datenprüfung ausführen, um einen Lauf zu erfassen.",
   "compareAnalysis.reconcile.none": "Noch keine Läufe erfasst. Ein Lauf über beide Revisionen kann als Basis und Vergleich dienen.",
   "compareAnalysis.reconcile.baseRun": "Basislauf (A)",
   "compareAnalysis.reconcile.headRun": "Vergleichslauf (B)",
@@ -55,7 +55,7 @@ export const pack11De = {
   "compareAnalysis.reconcile.run": "Abgleichen",
   "compareAnalysis.reconcile.refused": "Diese Läufe können nicht abgeglichen werden:",
   "compareAnalysis.incompat.kindDiffers": "Die Läufe stammen aus unterschiedlichen Analysen ({detail}).",
-  "compareAnalysis.incompat.noComparison": "Führen Sie zuerst einen Vergleich aus.",
+  "compareAnalysis.incompat.noComparison": "Zuerst einen Vergleich ausführen.",
   "compareAnalysis.incompat.runModelsUnknown": "Ein Lauf dokumentiert nicht, welche Modelle er untersucht hat.",
   "compareAnalysis.incompat.baseModelNotInRun": "Der Basislauf hat Modell A nicht untersucht.",
   "compareAnalysis.incompat.headModelNotInRun": "Der Vergleichslauf hat Modell B nicht untersucht.",
@@ -73,7 +73,7 @@ export const pack11De = {
   "compareAnalysis.state.changed": "Geändert",
   "compareAnalysis.state.notEvaluated": "Nicht ausgewertet",
   "compareAnalysis.reconcile.partial": "Teilweise: Befunde, die der Basis- oder Vergleichslauf nicht auswerten konnte, werden als nicht ausgewertet markiert, niemals als behoben oder neu.",
-  "compareAnalysis.reconcile.stale": "Die Modelle wurden nach diesen Läufen geändert. Erfassen Sie aktuelle Läufe und gleichen Sie erneut ab.",
+  "compareAnalysis.reconcile.stale": "Die Modelle wurden nach diesen Läufen geändert. Aktuelle Läufe erfassen und erneut abgleichen.",
   "compareAnalysis.reconcile.excluded": {
     "one": "{count} Befund verknüpft Bauteile verschiedener Revisionen oder hat keine eindeutige revisionsübergreifende Identität und wird nicht abgeglichen.",
     "other": "{count} Befunde verknüpfen Bauteile verschiedener Revisionen oder haben keine eindeutige revisionsübergreifende Identität und werden nicht abgeglichen."
@@ -88,7 +88,7 @@ export const pack11De = {
   "compareAnalysis.reason.baseNotEvaluated": "vom Basislauf nicht ausgewertet",
   "compareAnalysis.reconcile.changes": "geändert: {fields}",
   "compareAnalysis.reconcile.save": "Vergleichslauf speichern",
-  "compareAnalysis.reconcile.saved": "Gespeichert. Sie können diesen Lauf nach dem Neuladen erneut öffnen.",
+  "compareAnalysis.reconcile.saved": "Gespeichert. Dieser Lauf lässt sich nach dem Neuladen erneut öffnen.",
   "compareAnalysis.reconcile.saveFailed": "Der Lauf konnte in diesem Browser nicht gespeichert werden.",
   "compareAnalysis.reconcile.saveModelClosed": "Ein von diesem Lauf untersuchtes Modell ist nicht mehr geöffnet; der Lauf kann daher nicht gespeichert werden.",
   "compareAnalysis.reconcile.saveSourceUnknown": "Die Quelldatei von {model} wurde nicht erfasst. Der Lauf könnte ihr daher später nicht mehr zugeordnet werden. Er wurde nicht gespeichert.",
@@ -107,11 +107,11 @@ export const pack11De = {
   "compareAnalysis.bind.modelReplaced": "{model} ist geöffnet, aber als andere Version der Datei.",
   "compareAnalysis.bind.modelAmbiguous": "{model} passt zu mehreren geöffneten Modellen.",
   "compareAnalysis.bind.frameChanged": "Die Modelle wurden seit dem Lauf auf einen anderen Koordinatenrahmen ausgerichtet.",
-  "compareAnalysis.bind.modelSetChanged": "Es sind anders viele Modelle geöffnet als beim Lauf (damals {before}, jetzt {open}). Öffnen Sie dieselben Modelle, um ihn erneut zu öffnen.",
+  "compareAnalysis.bind.modelSetChanged": "Es sind anders viele Modelle geöffnet als beim Lauf (damals {before}, jetzt {open}). Dieselben Modelle öffnen, um ihn erneut zu öffnen.",
   "compareAnalysis.bind.modelMoved": "{model} wurde seit dem Lauf verschoben.",
   "compareKeyProperty.label": "Abgleichen über",
   "compareKeyProperty.placeholder": "Tag oder Pset.Prop",
   "compareKeyProperty.globalId": "GlobalId",
-  "compareKeyProperty.invalidNote": "Kein gültiger Schlüssel – verwenden Sie Tag oder Pset.Property. Der Vergleich erfolgt weiterhin über {scheme}.",
+  "compareKeyProperty.invalidNote": "Kein gültiger Schlüssel – Tag oder Pset.Property verwenden. Der Vergleich erfolgt weiterhin über {scheme}.",
   "compareKeyProperty.duplicateNote": {"one": "Bei 1 angegebenen Wert, den mehrere Bauteile teilen, wurde auf GlobalId zurückgegriffen: {values}", "other": "Bei {count} angegebenen Werten, die mehrere Bauteile teilen, wurde auf GlobalId zurückgegriffen: {values}"},
 } satisfies Catalogue;

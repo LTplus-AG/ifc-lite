@@ -5,6 +5,7 @@ import { GeometryProcessor, type MeshData, type GeometryResult } from '@ifc-lite
 import { GEOM_CLASS_INSTANCED_TYPE } from '@ifc-lite/geometry/geometry-class';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { buildHiddenIfcTypes, classFilterActive, isMeshTypeVisible } from '@/store/typeVisibilityFilter';
 import { retypedClasses } from '@/lib/visibility/structural-view';
 import { resolveExportVisibility } from '@/store/exportVisibility';
@@ -16,6 +17,10 @@ import { resolve as t } from '@/i18n/registry';
 export interface NativeGlbSettings { visibleOnly: boolean; includeMetadata: boolean; lit: boolean; colorSource: 'rendering' | 'shading' }
 /** The native dialog's exact source-versus-mesh assembler. Released CPU geometry (#10264) is read back first. */
 export function produceNativeGlb(selectedModelId: string, selectedModel: { geometryResult: GeometryResult }, options: NativeGlbSettings, checkpoint = () => {}, onAssembler?: (fromSourceBytes: boolean) => void) {
+  const state = useViewerStore.getState();
+  if (state.models.get(selectedModelId)?.isUnboundedStreaming || hasUnboundedStreamingModel(state.models)) {
+    return Promise.reject(new Error(t(UNBOUNDED_READ_ONLY_REASON)));
+  }
   const rendererModelIndex = modelIndices.assignedIndex(selectedModelId);
   return withReleasedExportGeometry(
     (context) => assembleNativeGlb(selectedModelId, selectedModel, options, checkpoint, onAssembler, context, rendererModelIndex),
@@ -34,6 +39,7 @@ async function assembleNativeGlb(
 ) {
   const state = useViewerStore.getState(); const { typeVisibility, mergeLayers } = state;
   const live = state.models.get(selectedModelId);
+  if (live?.isUnboundedStreaming || hasUnboundedStreamingModel(state.models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
   if (live && hasRetainedShapeOnlyModel(new Map([[selectedModelId, live]]))) throw new Error(t(RETAINED_SHAPE_ONLY_REASON));
   const { visibleOnly, includeMetadata, lit, colorSource } = options;
   let fromSourceBytes = false; checkpoint();
@@ -67,7 +73,10 @@ async function assembleNativeGlb(
           : '';
         const gp = new GeometryProcessor();
         try {
-          await gp.init(); checkpoint();
+          await gp.init();
+          checkpoint();
+          await gp.ensureExtras();
+          checkpoint();
           const out = gp.exportGlb(bytes, includeMetadata, hidden, isolated, hiddenTypesCsv, lit);
           if (!out) throw new Error(t('geometryExport.shared.geometryEngineUnavailableError'));
           glb = out;

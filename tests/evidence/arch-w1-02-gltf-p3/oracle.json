@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Require three exact placements before sharing a mesh so the exact-pair instancing assertions fail.",
+  "key": "rust/export/src/gltf/build.rs",
+  "mutation": "tests/evidence/arch-w1-02-gltf-p3/instance-pair.oracle.patch",
+  "test": "rust/export/src/gltf_tests.rs"
+}

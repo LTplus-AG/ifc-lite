@@ -60,6 +60,56 @@ export interface RtcFrame {
 
 
 
+/** Owned columns returned by UnboundedStreamScanner.pushChunk and finish. */
+export interface UnboundedScanChunk {
+    entityCount: number;
+    oversizedIdCount: number;
+    truncatedRecordCount: number;
+    truncatedEof: boolean;
+    blockMinIds: Uint32Array;
+    blockMaxIds: Uint32Array;
+    blockStartLo: Uint32Array;
+    blockStartHi: Uint32Array;
+    blockLens: Uint32Array;
+    guidHashLo: Uint32Array;
+    guidHashHi: Uint32Array;
+    guidIds: Uint32Array;
+    propKeys: Uint32Array;
+    propVals: Uint32Array;
+    typeKeys: Uint32Array;
+    typeVals: Uint32Array;
+    voidKeys: Uint32Array;
+    voidVals: Uint32Array;
+    styleKeys: Uint32Array;
+    styleVals: Uint32Array;
+    matKeys: Uint32Array;
+    matVals: Uint32Array;
+    repMapIds: Uint32Array;
+    projectIds: Uint32Array;
+    unitAssignIds: Uint32Array;
+    prodIds: Uint32Array;
+    prodRgba8: Uint32Array;
+    prodUnresolvedParent: Uint32Array;
+    prodRepMapIds: Uint32Array;
+    prodStartLo: Uint32Array;
+    prodStartHi: Uint32Array;
+    prodLens: Uint32Array;
+    sharedPlaceIds: Uint32Array;
+    sharedPlaceParents: Uint32Array;
+    spatialNodeIds: Uint32Array;
+    aggParents: Uint32Array;
+    aggChildren: Uint32Array;
+    spatialContainIds: Uint32Array;
+    spatialContainCounts: Uint32Array;
+    prodWorldXyz: Float32Array;
+    sharedPlaceMats: Float64Array;
+    spatialNodeKinds: Uint8Array;
+    spatialNodeElevations: Float64Array;
+    spatialNodeNames: string[];
+}
+
+
+
 export interface LandXmlTerrainOptionsJs {
     /** `YYYY-MM-DD`, the required `LandXML@date`; the caller owns the clock. */
     date: string;
@@ -338,6 +388,33 @@ export class AlignmentAxisJs {
     readonly approximate: boolean;
     readonly expressId: number;
     readonly geometricHorizontalLengthMeters: number;
+}
+
+/**
+ * Unified worker-side clash executor: paged broad phase and bounded chunk
+ * narrow phase with prototype sharing.
+ */
+export class ClashChunkWorker {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Initialize (or clear when `a_len == 0`) the paged broad-phase cursor.
+     */
+    broadInit(aabbs_f64: Float64Array | number[], packed: Uint32Array | number[], margin: number): void;
+    /**
+     * Fetch the next broad-phase page: `[startOrdinal, accepted, dropped, doneU32, a0, b0, ...]`.
+     */
+    broadNextPage(page_limit: number): Uint32Array;
+    constructor(max_bvh_bytes: number);
+    /**
+     * Register shared instanced prototypes (`ranges = [count, ...posR, ...idxR]`).
+     */
+    registerPrototypes(positions: Float32Array | number[], indices: Uint32Array | number[], ranges: Uint32Array | number[]): void;
+    /**
+     * Execute one narrow-phase chunk.
+     */
+    runChunk(flat_positions: Float32Array | number[], flat_indices: Uint32Array | number[], packed: Uint32Array | number[], inst_mat3: Float32Array | number[], inst_origins: Float64Array | number[], tolerance: number, clearance: number): Uint32Array;
+    takeChunkFloats(): Float64Array;
 }
 
 /**
@@ -814,8 +891,9 @@ export class IfcAPI {
      * instead of in the render frame. Omit it (`undefined`) for an unshifted
      * model; a matrix that is not 16 finite numbers throws
      * `MALFORMED_MESH_INPUT`.
+     * Optional finish data is two floats per mesh: metallic and roughness.
      */
-    exportGlbFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], express_ids: Uint32Array | number[], include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | number[] | null): Uint8Array;
+    exportGlbFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], express_ids: Uint32Array | number[], include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | number[] | null, finishes?: Float32Array | number[] | null): Uint8Array;
     /**
      * [`IfcAPI::export_glb`], with each IFC element as one node directly under
      * the scene, named by its `GlobalId` and holding that element's part
@@ -1104,13 +1182,6 @@ export class IfcAPI {
      * fabricated. Superelevation blocks preserve their authored bounds.
      */
     inspectLandXmlAlignmentAtDistance(data: Uint8Array | number[], alignment_source_id: string, distance: number): LandXmlAlignmentInspectionJs;
-    /**
-     * Mesh one leaf tile (`<= 256` products) from the active `SparseSource` arena.
-     * When `plane_angle_to_radians` is omitted, resolves from installed
-     * `IfcProject`/`IfcUnitAssignment` records (defaulting to `1.0` rad if absent,
-     * so degree models without installed unit records must pass it explicitly).
-     */
-    meshUnboundedTileSparse(product_ids: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, tile_origin_yup_x: number, tile_origin_yup_y: number, tile_origin_yup_z: number, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians: number | null | undefined, known_rep_map_ids: Uint32Array | number[], built_proto_hashes: Uint32Array | number[]): any;
     /**
      * Create and initialize the IFC API
      */
@@ -1718,11 +1789,6 @@ export class IfcAPI {
      */
     sparseBegin(preamble: Uint8Array | number[], reserve_bytes: number): void;
     /**
-     * Complete per-tile cleanup for unbounded tile meshers: drops ALL derived
-     * content slots and diagnostics while keeping only the sparse arena preamble.
-     */
-    sparseEndTile(): void;
-    /**
      * End the session and free the arena.
      */
     sparseEnd(): void;
@@ -1731,15 +1797,6 @@ export class IfcAPI {
      * full closure) that are not installed yet, ascending.
      */
     sparseExpand(ids: Uint32Array | number[], max_depth: number): Uint32Array;
-    /**
-     * Scan a raw STEP block slice (`<= 4 MiB`) in Rust and install ONLY the
-     * records whose `expressId` appears in `wanted_ids` directly into the
-     * active `SparseSource` arena. Precondition: `chunk` must begin at a STEP
-     * record boundary (not mid-comment or mid-record); whole-file input and
-     * record-boundary slices are valid. Returns newly installed record count,
-     * or throws if `sparseBegin` was not called.
-     */
-    sparseInstallFiltered(chunk: Uint8Array | number[], wanted_ids: Uint32Array | number[]): number;
     /**
      * Install records from one contiguous read. `spans` is flat
      * `[id, offset, length]` triples into `chunk`.
@@ -1982,34 +2039,14 @@ export class MeshCollection {
     readonly totalVertices: number;
 }
 
-/**
- * Individual mesh data with express ID and color (matches MeshData interface)
- *
- * `Clone` is derived so the three sites that used to enumerate all 21 fields
- * by hand -- `get`, `takeMesh` and `MeshCollection`'s own `Clone` -- reduce to
- * `.cloned()`, `mem::take` and `.clone()`. Adding a field to #3199 meant
- * editing three literals in lockstep; the allowlist row for this file records
- * exactly that cost.
- *
- * To be precise about what this does and does not buy, because the obvious
- * claim is wrong: an exhaustive struct literal that OMITS a field is a compile
- * error, so those literals were never silently lossy. What they were is three
- * places to edit for one field, and `..Default::default()` is the shortcut a
- * hurried author reaches for when the compiler complains -- which WOULD be
- * silently lossy. `Default` is what makes `takeMesh` a one-liner, so the rule
- * is: TWO literals remain, `new` and `Default` below (both spelled
- * `Self { .. }`, which is why a grep for `MeshDataJs {` finds neither). Both
- * must stay exhaustive AND must agree on every field `new` does not take as an
- * argument. The compiler catches an omitted field in either; it cannot catch
- * the two DISAGREEING, which is the failure the pair exists to prevent, so
- * `default_agrees_with_new_on_the_fields_new_does_not_take` covers that.
- * Never spread `Default` into `new` -- `new` is the only place a field's
- * initial value is decided, so a field defaulted there is inert everywhere.
- */
 export class MeshDataJs {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Model-local representation item that supplied the winning style.
+     */
+    readonly appearanceStyleId: number | undefined;
     /**
      * Get color as [r, g, b, a] array
      */
@@ -2795,6 +2832,22 @@ export class SymbolicText {
 }
 
 /**
+ * Stateful streaming STEP lexer & index extractor for unbounded IFC files.
+ */
+export class UnboundedStreamScanner {
+    free(): void;
+    [Symbol.dispose](): void;
+    finish(): UnboundedScanChunk;
+    constructor(start_in_data: boolean);
+    pushChunk(chunk: Uint8Array | number[], offset_lo: number, offset_hi: number): UnboundedScanChunk;
+    /**
+     * A successful seed overrides any previously scanned placement with the
+     * same ID until a later STEP definition or successful seed replaces it.
+     */
+    seedSharedPlacements(ids: Uint32Array | number[], parents: Uint32Array | number[], mats: Float64Array | number[]): void;
+}
+
+/**
  * One closed solid of a split element.
  */
 export class ZonePieceJs {
@@ -3048,6 +3101,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_alignmentaxisjs_free: (a: number, b: number) => void;
+    readonly __wbg_clashchunkworker_free: (a: number, b: number) => void;
     readonly __wbg_clashintersectionsolidjs_free: (a: number, b: number) => void;
     readonly __wbg_clashrunresult_free: (a: number, b: number) => void;
     readonly __wbg_clashsession_free: (a: number, b: number) => void;
@@ -3076,6 +3130,7 @@ export interface InitOutput {
     readonly __wbg_symbolicpolyline_free: (a: number, b: number) => void;
     readonly __wbg_symbolicrepresentationcollection_free: (a: number, b: number) => void;
     readonly __wbg_symbolictext_free: (a: number, b: number) => void;
+    readonly __wbg_unboundedstreamscanner_free: (a: number, b: number) => void;
     readonly __wbg_zonepiecejs_free: (a: number, b: number) => void;
     readonly __wbg_zonesplitjs_free: (a: number, b: number) => void;
     readonly alignmentaxisjs_GlobalId: (a: number, b: number) => void;
@@ -3086,6 +3141,12 @@ export interface InitOutput {
     readonly alignmentaxisjs_geometricHorizontalLengthMeters: (a: number) => number;
     readonly alignmentaxisjs_new: (a: number, b: number, c: number, d: number) => void;
     readonly clashIntersectionSolid: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
+    readonly clashchunkworker_broadInit: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly clashchunkworker_broadNextPage: (a: number, b: number, c: number) => void;
+    readonly clashchunkworker_new: (a: number) => number;
+    readonly clashchunkworker_registerPrototypes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly clashchunkworker_runChunk: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => void;
+    readonly clashchunkworker_takeChunkFloats: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_degenerateReason: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_indices: (a: number, b: number) => void;
     readonly clashintersectionsolidjs_isSolid: (a: number) => number;
@@ -3153,7 +3214,7 @@ export interface InitOutput {
     readonly ifcapi_exportCsv: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportDfjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportGlb: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
-    readonly ifcapi_exportGlbFromMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;
+    readonly ifcapi_exportGlbFromMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
     readonly ifcapi_exportGlbNamedByGlobalId: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly ifcapi_exportHbjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportHbjsonWithStats: (a: number, b: number, c: number, d: number, e: number) => any;
@@ -3175,7 +3236,6 @@ export interface InitOutput {
     readonly ifcapi_getPipelineDiagnostics: (a: number) => any;
     readonly ifcapi_inspectLandXmlAlignmentAtDistance: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_is_ready: (a: number) => number;
-    readonly ifcapi_meshUnboundedTileSparse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number, b1: number) => void;
     readonly ifcapi_new: () => number;
     readonly ifcapi_parseAlignmentLines: (a: number, b: number, c: number) => any;
     readonly ifcapi_parseAlignmentLinesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
@@ -3239,10 +3299,8 @@ export interface InitOutput {
     readonly ifcapi_simplifyMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
     readonly ifcapi_sparseBegin: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_sparseEnd: (a: number) => void;
-    readonly ifcapi_sparseEndTile: (a: number) => void;
     readonly ifcapi_sparseExpand: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseInstall: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly ifcapi_sparseInstallFiltered: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_sparseInvalidateDerived: (a: number) => void;
     readonly ifcapi_sparseMarkAbsent: (a: number, b: number, c: number) => void;
     readonly ifcapi_sparsePrepass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
@@ -3282,6 +3340,7 @@ export interface InitOutput {
     readonly meshcollection_takeMesh: (a: number, b: number) => number;
     readonly meshcollection_totalTriangles: (a: number) => number;
     readonly meshcollection_totalVertices: (a: number) => number;
+    readonly meshdatajs_appearanceStyleId: (a: number) => number;
     readonly meshdatajs_color: (a: number, b: number) => void;
     readonly meshdatajs_expressId: (a: number) => number;
     readonly meshdatajs_geometryClass: (a: number) => number;
@@ -3459,6 +3518,10 @@ export interface InitOutput {
     readonly symbolictext_x: (a: number) => number;
     readonly symbolictext_y: (a: number) => number;
     readonly traceScanOutline: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly unboundedstreamscanner_finish: (a: number) => any;
+    readonly unboundedstreamscanner_new: (a: number) => number;
+    readonly unboundedstreamscanner_pushChunk: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly unboundedstreamscanner_seedSharedPlacements: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly union2d: (a: number, b: number) => number;
     readonly version: (a: number) => void;
     readonly zonepiecejs_indices: (a: number) => any;

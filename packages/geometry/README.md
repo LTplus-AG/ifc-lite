@@ -177,16 +177,16 @@ every path other than the worker pool, deliver f32 meshes as before.
 `copyMeshShell`, `materializeCompactMesh`, `compactBounds`). Importing it loads neither the wasm
 engine nor the decoder.
 
-## Out-of-core ingest (opt-in)
+## Out-of-core ingest
 
-By default every geometry worker of the pool holds a copy of the source file and its own entity
-index. With `?perf.ooc=1` in the page URL (or `globalThis.__IFC_LITE_OOC = 1` before a load), a
-worker holds neither: it keeps a bounded arena of source records and, before each batch, reads the
-byte ranges that batch's reference closure needs from the shared source buffer, resolved against
-one shared index. A worker's source memory is then an arena that is dropped back to its start
-once a batch leaves it over budget (`?perf.oocBudgetMb`, 192 MiB by default), whatever the file
-size; one batch whose own closure is larger than the budget still grows it past that. Meshes and instancing shards are byte-identical to the default
-path.
+For a contiguous source, out-of-core meshing defaults off. Before loading, enable it
+with `globalThis.__IFC_LITE_OOC = 1` or, when the global is unset, `?perf.ooc=1`.
+The pool reads the explicit host `outOfCore` option first, then the global, then the URL.
+
+Each sparse worker reads the ranges needed by its current batch using one shared index. Its
+arena resets before a batch predicted to exceed the configured budget (`?perf.oocBudgetMb`) and
+after a batch that leaves it over budget. Resolving a single batch can grow the arena past the
+budget. Contiguous out-of-core meshing preserves mesh and instancing-shard bytes.
 
 It needs `SharedArrayBuffer` (a cross-origin isolated page), as the worker pool does. The pre-pass
 stays sharded across the pool: each worker scans its byte range from a window of the shared buffer
@@ -198,11 +198,20 @@ those copies are small. A load also stays on the default path when the arena cou
 same output: with `mergeLayers`, with the global instance plan, and for a file that contains
 annotation fill areas or reuses an entity id. A batch whose records cannot all be found after four retries is
 refused, and the pool's usual recovery splits it. The main thread, the parser and the pre-pass
-still hold the file: this lowers the pool's share of a load's memory, not the 2 GiB source limit.
+still hold the contiguous source. `?perf.shardScan=0` skips shard scanning.
 
-A host that rolls the flag out itself (the viewer's `perf-ooc` ramp) sets `GeometryProcessor.outOfCore = true`
-(`ProcessParallelOptions.outOfCore`) for the loads it chooses; left unset, the pool reads the global and the URL
-param. `onOutOfCoreDecision(ran)` then hears once per pool load whether it meshed out of core: `false` at the start
+### Internal File-backed ingest
+
+The internal parallel pool accepts a browser `File` with an empty byte buffer.
+Eligible files default to out-of-core ingest under the same setting precedence.
+A global false or, when the global is unset, `?perf.ooc=0` selects whole-file ingest.
+With two or more workers and shard scanning enabled, the workers assemble the
+block-compressed source using raw LZ4 and verbatim blocks. If shard scanning is
+disabled, the pool reads the file into a shared buffer for the serial pre-pass.
+
+A host that rolls the flag out itself (the viewer's `perf-ooc` ramp) sets `GeometryProcessor.outOfCore`
+(`ProcessParallelOptions.outOfCore`) for each load. `onOutOfCoreDecision(ran)` then hears once per pool
+load whether it meshed out of core: `false` at the start
 of a load that does not, or the pre-pass scan's outcome (sparse sources, or the whole-file index for a file the
 arena cannot serve).
 
@@ -216,7 +225,7 @@ arena cannot serve).
 - `@ifc-lite/geometry/scan-segmentation`: `segmentScan` detects planes and cylinders in a point cloud (Rust via wasm)
 - `@ifc-lite/geometry/scan-proposals`: `proposeScanElements` turns a segmentation report into wall, slab, column and pipe proposals
 
-`GeometryProcessor` also carries the Rust exporters: `exportGlb`, `exportGlbFromMeshes`, `exportObj`, `exportUsd`, `exportIfcx`, `exportStep`, `exportMerged`, `exportCsv`, `exportJson`, `exportJsonld`, `exportHbjson`, `exportDfjson`, `exportKmzFromMeshes` and `exportLandXmlTerrain`. Each returns `null` until the processor is initialized. See the [`@ifc-lite/export` README](../export/README.md).
+`GeometryProcessor` also carries the Rust exporters: `exportGlb`, `exportGlbFromMeshes`, `exportObj`, `exportUsd`, `exportIfcx`, `exportStep`, `exportMerged`, `exportCsv`, `exportJson`, `exportJsonld`, `exportHbjson`, `exportDfjson`, `exportKmzFromMeshes` and `exportLandXmlTerrain`. In a browser, call `await processor.ensureExtras()` once to load the lazy `@ifc-lite/wasm/extras` binary before calling them. Each returns `null` until the processor is initialized. See the [`@ifc-lite/export` README](../export/README.md).
 
 ## API
 

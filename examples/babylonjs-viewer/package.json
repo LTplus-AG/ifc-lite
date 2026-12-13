@@ -9,12 +9,12 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit"
   },
   "dependencies": {
     "@babylonjs/core": "^9.36.0",
     "@ifc-lite/data": "^7.1.0",
-    "@ifc-lite/geometry": "^9.0.1",
+    "@ifc-lite/geometry": "^10.1.0",
     "@ifc-lite/parser": "^11.2.0"
   },
   "devDependencies": {

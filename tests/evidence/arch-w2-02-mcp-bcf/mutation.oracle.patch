@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/components/mcp/playground-dispatch-bcf.ts
++++ b/apps/viewer/src/components/mcp/playground-dispatch-bcf.ts
+@@ -144,3 +144,3 @@
+       guid: cryptoRandomUuid(),
+-      components: { selection: selection.map((g) => ({ ifcGuid: g, OriginatingSystem: 'ifc-lite-playground' })) },
++      components: { selection: selection.map((g) => ({ ifcGuid: g, originatingSystem: 'ifc-lite-playground' })) },
+     };

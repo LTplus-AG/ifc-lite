@@ -10,7 +10,6 @@ import {
   MAGIC,
   FORMAT_VERSION,
   HEADER_SIZE,
-  SECTION_ENTRY_SIZE,
   type CacheHeader,
   type SectionEntry,
   type CacheHeaderInfo,

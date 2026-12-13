@@ -34,7 +34,9 @@ import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { rerunClashRequest, rerunTooltip, runRequestOf } from '@/lib/clash/run-request';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { useViewerStore } from '@/store';
+import { getPresortedClashes } from '@/store/slices/clash-result-projection';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { ModelBadge } from './ModelBadge';
 import { ClashExportActions } from '@/components/viewer/clash/ClashExportActions';
 import { ClashSettingsDialog } from '@/components/viewer/ClashSettingsDialog';
@@ -53,7 +55,7 @@ import { ResultAction, SelectionSummary } from '@/components/viewer/result/Resul
 import { SelectAllControl } from '@/components/viewer/result/SelectAllControl';
 import {createNativeClashTopic,describeNativeClash as describeClash} from '@/lib/clash/clash-native-topic';
 import { duplicateSetSections } from '@/lib/clash/duplicate-set-sections';
-import { clashDisplayRows, type ClashDisplaySection } from '@/lib/clash/display-rows';
+import { clashDisplayRows, type ClashDisplayRow, type ClashDisplaySection } from '@/lib/clash/display-rows';
 import {
   isTouching,
   sortClashes,
@@ -80,6 +82,9 @@ interface ClashPanelProps {
   onClose?: () => void;
 }
 type ClashSection = ClashDisplaySection;
+
+const clashRowKey = (r: ClashDisplayRow): string => (r.kind === 'group' ? `g:${r.key}` : r.kind === 'detail' ? `d:${r.clash.id}` : `c:${r.clash.id}`);
+const clashRowEstimateSize = (r: ClashDisplayRow): number => (r.kind === 'group' ? 32 : r.kind === 'detail' ? 214 : 52);
 
 const SORT_LABEL_KEY: Record<ClashSortBy, TranslationKey> = {
   severity: 'clashPanel.sort.severity', depth: 'clashPanel.sort.depth', distance: 'clashPanel.sort.distance',
@@ -278,9 +283,11 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     invalidateSolidCompute,
   } = useClash();
   const rawResult = useViewerStore((s) => s.clashRawResult);
+  const hasReviews = useViewerStore((s) => s.clashReviews.size > 0);
   // Clash runs on meshes; a retained model's are shape-only (#7955 M2), so no run control starts one.
-  const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
-  const shapeOnlyReason = shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : undefined;
+  const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));
+  const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models)) || unboundedStreaming;
+  const shapeOnlyReason = unboundedStreaming ? t(UNBOUNDED_READ_ONLY_REASON) : shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : undefined;
 
   // In-app BCF: create a topic from a clash without leaving the tool (#1279).
   const setBcfPanelVisible = useViewerStore((s) => s.setBcfPanelVisible);
@@ -371,13 +378,13 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     [result],
   );
 
-  /** Count of clashes in each review status (over the whole result), for the
-   *  filter chips. Recomputes when a review changes. (#1468) */
   const reviewCounts = useMemo(() => {
     const counts: Record<ClashReviewStatus, number> = { open: 0, resolved: 0, accepted: 0 };
-    if (result) for (const c of result.clashes) counts[reviewOf(c)] += 1;
+    if (!result) return counts;
+    if (!hasReviews) { counts.open = result.clashes.length; return counts; }
+    for (const c of result.clashes) counts[reviewOf(c)] += 1;
     return counts;
-  }, [result, reviewOf]);
+  }, [result, hasReviews, reviewOf]);
 
   /** The clashes actually shown: touching + status filters applied, then ordered by `sortBy`. */
   const visibleClashes = useMemo(() => {
@@ -387,7 +394,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     if (statusFilter.size < CLASH_REVIEW_STATUSES.length) {
       list = list.filter((c) => statusFilter.has(reviewOf(c)));
     }
-    return sortClashes(list, sortBy);
+    return getPresortedClashes(list, sortBy) ?? sortClashes(list, sortBy);
   }, [result, hideTouching, sortBy, statusFilter, reviewOf]);
 
   // A duplicate scan renders one section per coincident SET ("3 coincident
@@ -428,7 +435,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
           ? c.severity
           : groupBy === 'rule'
             ? c.rule
-            : [c.a.tag, c.b.tag].sort().join(' × ');
+            : c.a.tag <= c.b.tag ? `${c.a.tag} × ${c.b.tag}` : `${c.b.tag} × ${c.a.tag}`;
       const list = buckets.get(key);
       if (list) list.push(c);
       else buckets.set(key, [c]);
@@ -464,9 +471,10 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
    * only its VISIBLE members are shown and empty groups are dropped; the pairs
    * inside are never removed, only re-organized (issue #groupClashes-ui).
    */
+  const visibleIds = useMemo(() => new Set(groups?.length && !isDuplicateSetView ? visibleClashes.map((c) => c.id) : []),
+    [groups, isDuplicateSetView, visibleClashes]);
   const issueSections = useMemo<ClashSection[]>(() => {
-    if (!groups) return [] as ClashSection[];
-    const visibleIds = new Set(visibleClashes.map((c) => c.id));
+    if (!groups || effectiveResultView !== 'issues') return [];
     return groups
       .map((g) => ({
         key: g.id,
@@ -478,7 +486,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
         ),
       }))
       .filter((s) => s.items.length > 0);
-  }, [groups, visibleClashes, sortBy]);
+  }, [groups, effectiveResultView, visibleIds, sortBy]);
 
   const showManualGroups = useCallback(() => setResultView('groups'), []);
   const {
@@ -502,7 +510,9 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   // Filter-aware: `groups.length` would count clusters that the touching/status
   // filters have emptied out, so the header would say "2 issues" while the list
   // below (built from the same `issueSections`) renders only 1.
-  const issueCount = issueSections.length;
+  const issueCount = useMemo(() => groups && visibleIds.size && effectiveResultView !== 'issues'
+    ? groups.reduce((count, g) => g.members.some((m) => visibleIds.has(m.id)) ? count + 1 : count, 0)
+    : issueSections.length, [effectiveResultView, issueSections, groups, visibleIds]);
   const bySeverity = result?.summary.bySeverity;
 
   // Case (c) from the clash-matrix design: "0 clashes" because no rule matched
@@ -600,20 +610,16 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     [result],
   );
 
-  /**
-   * How many clashes of the CURRENT result touch a given IFC class on EITHER
-   * side — the reach of a one-sided rule. Counted off the clash list rather
-   * than summed out of `byTypePair`, whose keys are a joined string and would
-   * have to be parsed back apart.
-   */
+  const hasExpanded = expanded.size > 0;
   const typeAnyCounts = useMemo(() => {
     const counts = new Map<string, number>();
+    if (!hasExpanded) return counts;
     for (const c of result?.clashes ?? []) {
-      const tags = c.a.tag === c.b.tag ? [c.a.tag] : [c.a.tag, c.b.tag];
-      for (const tag of tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      counts.set(c.a.tag, (counts.get(c.a.tag) ?? 0) + 1);
+      if (c.b.tag !== c.a.tag) counts.set(c.b.tag, (counts.get(c.b.tag) ?? 0) + 1);
     }
     return counts;
-  }, [result]);
+  }, [result, hasExpanded]);
 
   /** One side (A or B) of a clash inside the expanded row (#1276). */
   const ElementRow = ({ el, side }: { el: ClashElementRef; side: 0 | 1 }) => (
@@ -1017,9 +1023,8 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
           className="flex-1 min-h-0"
           {...tourAnchor(TOUR_ANCHORS.clashResults)}
           items={displayRows}
-          getKey={(r) => (r.kind === 'group' ? `g:${r.key}` : r.kind === 'detail' ? `d:${r.clash.id}` : `c:${r.clash.id}`)}
-          // Detail rows carry the two element rows plus the review controls (#1468).
-          estimateSize={(r) => (r.kind === 'group' ? 32 : r.kind === 'detail' ? 214 : 52)}
+          getKey={clashRowKey}
+          estimateSize={clashRowEstimateSize}
           overscan={16}
           renderRow={(row) => (
             row.kind === 'group' ? (

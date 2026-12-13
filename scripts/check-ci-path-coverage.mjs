@@ -70,19 +70,19 @@
  * `check-ci-path-coverage.test.mjs` proves it fires.
  */
 
+import { unionFilters } from './lib/changes-filters.mjs';
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSpelledExactly } from './lib/exact-case-path.mjs';
 import {
-  parseFilterBlock,
   splitJobs,
   gatingFilters,
-  parseWorkflowPrPaths,
   deriveInputs,
   matchesAny,
   gitignoreToGlobs,
 } from './lib/ci-path-coverage.mjs';
+import { parseWorkflowPrPaths } from './lib/workflow-pr-paths.mjs';
 
 const rootFlag = process.argv.indexOf('--root');
 const ROOT =
@@ -149,7 +149,7 @@ if (!exists(FILTER_WORKFLOW)) {
 
 let filters;
 try {
-  filters = parseFilterBlock(readFileSync(abs(FILTER_WORKFLOW), 'utf8'));
+  filters = unionFilters(readFileSync(abs(FILTER_WORKFLOW), 'utf8'));
 } catch (err) {
   console.error(`❌ check-ci-path-coverage: cannot parse the path filters -- ${err.message}`);
   process.exit(1);
@@ -201,12 +201,13 @@ for (const file of workflowFiles) {
   // they cannot read rather than returning a wider answer, so the throw IS the
   // check firing -- reporting it as an uncaught stack trace would leave the
   // reader to work out which of 26 workflows it came from.
-  let triggersOnPr;
+  let triggersOnPr, pathsIgnore;
   let prPaths;
   let jobs;
   try {
-    ({ triggersOnPr, paths: prPaths } = parseWorkflowPrPaths(text));
+    ({ triggersOnPr, paths: prPaths, pathsIgnore } = parseWorkflowPrPaths(text));
     if (!triggersOnPr) continue; // release/cron-only workflows gate nothing on a PR
+    if (pathsIgnore !== null) throw new Error('on.pull_request.paths-ignore is not supported by this audit (paths: null would credit the ignored paths)');
     jobs = splitJobs(text).map((job) => ({ ...job, named: rel === FILTER_WORKFLOW ? gatingFilters(job.text, job.id) : null }));
   } catch (err) {
     console.error(`❌ check-ci-path-coverage: cannot read the triggers of ${rel} -- ${err.message}`);
@@ -471,7 +472,7 @@ function assertSelfCoverage() {
     return;
   }
   if (info.globs === null) return;
-  for (const own of [SELF, ALLOWLIST, 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs']) {
+  for (const own of [SELF, ALLOWLIST, 'scripts/lib/changes-filters.mjs', 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs']) {
     if (!matchesAny(own, info.globs)) {
       fail(
         `${own} is this check’s own config and cannot trigger it -- the exact defect ` +

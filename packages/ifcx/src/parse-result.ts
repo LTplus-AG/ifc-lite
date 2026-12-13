@@ -6,6 +6,7 @@ import type { DerivedEntities, StringTable, SpatialHierarchy, EntityTable, Prope
 import type { MeshData } from './geometry-extractor.js';
 import type { PointCloudExtraction } from './pointcloud-extractor.js';
 import type { extractGeoreference } from './georeference.js';
+import type { Evaluator, ParamDiagnostic } from './param/evaluator.js';
 
 /**
  * Result of parsing an IFCX file.
@@ -51,5 +52,9 @@ export interface IfcxParseResult {
 export interface IfcxParseOptions {
   /** Progress callback */
   onProgress?: (progress: { phase: string; percent: number }) => void;
+  /** Optional evaluation of stale parametric geometry after composition. */
+  evaluator?: Evaluator;
+  /** Stale, unresolved, invalid, failed, or pending parametric occurrences. */
+  onParamDiagnostic?: (diagnostic: ParamDiagnostic) => void;
 }
 

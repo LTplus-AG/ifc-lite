@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Zero out storey elevation in IfcCreatorState.addStorey in ifc-creator-state.ts so placement-datum.test.ts detects the broken storey datum.",
+  "key": "packages/create/src/ifc-creator-state.ts",
+  "mutation": "tests/evidence/arch-w1-04-creator-p5/mutation.oracle.patch",
+  "test": "packages/create/src/placement-datum.test.ts"
+}

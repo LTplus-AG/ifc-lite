@@ -1,0 +1,12 @@
+diff --git a/rust/export/src/gltf/options.rs b/rust/export/src/gltf/options.rs
+--- a/rust/export/src/gltf/options.rs
++++ b/rust/export/src/gltf/options.rs
+@@ -200,7 +200,7 @@
+             ids: crate::visibility::ElementFilter::new(
+                 &opts.hidden,
+                 opts.isolated.as_deref(),
+-                &[],
++                &opts.hidden_types,
+             ),
+         }
+     }

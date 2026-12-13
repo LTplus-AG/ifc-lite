@@ -8,7 +8,7 @@ import type { TranslationKey } from '@/i18n';
 import type { ViewerState } from '@/store';
 import { readModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { readTransformSelection } from '@/lib/commands/modeling/commands/element-transform-shared';
-import { selectedElements, readCopyClipboard } from '@/lib/commands/modeling/copy-clipboard';
+import { selectedElements, readCopyClipboard } from '@/lib/commands/modeling/copy-clipboard-store';
 import { modelStoreys, sessionWorkplaneBlock } from '@/lib/commands/modeling/workspace-storeys';
 import { modelWorkspaceTarget } from '@/lib/commands/modeling/workspace-target';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';

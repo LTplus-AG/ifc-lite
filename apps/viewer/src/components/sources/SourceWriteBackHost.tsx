@@ -5,7 +5,9 @@ import { Suspense, useEffect, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { onOpenSourceWriteBack } from '@/services/sources/source-writeback-command';
 
-const SourceWriteBackDialog = lazyChunk(() => import('./SourceWriteBackDialog').then(module => ({ default: module.SourceWriteBackDialog })));
+const SourceWriteBackDialog = lazyChunk(() =>
+  import('./SourceWriteBackDialog').then(module => ({ default: module.SourceWriteBackDialog })),
+);
 
 /** Mounts one Save to source dialog at a time, opened by `openSourceWriteBack`. Must sit inside `SourceHostProvider`. */
 export function SourceWriteBackHost() {

@@ -28,7 +28,8 @@ export const useBcfOutbox = create<{ entries: BcfPublication[]; status: ContentS
 }));
 export const bcfOutboxLibrary = createContentLibrary(bcfOutboxContent,
   () => useBcfOutbox.getState().entries,
-  (entries, status) => useBcfOutbox.setState({ entries, status }));
+  (entries, status) => useBcfOutbox.setState({ entries, status }),
+  { onActivate: () => initializeBcfOutbox() });
 
 /** Entries this tab is sending right now; recovery must not mark them interrupted. */
 export const inFlightEntries = new Set<string>();

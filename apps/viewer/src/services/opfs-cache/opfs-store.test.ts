@@ -4,6 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { encodeInstancedShard } from '@ifc-lite/geometry';
 import { encodeSceneSnapshot, type SceneSnapshot } from '@ifc-lite/renderer';
 import { QUOTA_HEADROOM_BYTES } from '../ifc-cache.js';
 import type { OpfsWorkerCall, OpfsWorkerRequest, OpfsWorkerResponse } from './opfs-io.worker.js';
@@ -11,6 +12,7 @@ import {
   computeHeadHash,
   GPU_MAGIC,
   META_MAGIC,
+  OPFS_GENERATION_LOCK_PREFIX,
   OPFS_SNAPSHOT_FORMAT_VERSION,
   PayloadPacker,
   packFramedSection,
@@ -20,6 +22,7 @@ import {
   verifyFramedBuffer,
   type OpfsManifestEntry,
 } from './opfs-format.js';
+import { readOpfsSnapshotFiles } from './opfs-store.js';
 import { decodeOpfsSource, encodeOpfsSource } from './opfs-source-codec.js';
 import { decodeOpfsGpuSnapshot, encodeOpfsGpuSnapshot } from './opfs-gpu-codec.js';
 
@@ -144,7 +147,7 @@ describe('OPFS source.bin and gpu.bin codecs', () => {
       hostData: { fitBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } } },
     };
     const snapBytes = new Uint8Array(await encodeSceneSnapshot(snap).arrayBuffer());
-    const shard = new Uint8Array([0x49, 0x46, 0x4e, 0x53, 1, 2, 3, 4]).buffer;
+    const shard = encodeInstancedShard([], []);
     const gpuBuf = encodeOpfsGpuSnapshot('5|28|q|lod500|32~all-meshes', snapBytes, [shard]);
 
     const decoded = decodeOpfsGpuSnapshot(gpuBuf, true);
@@ -155,6 +158,7 @@ describe('OPFS source.bin and gpu.bin codecs', () => {
     assert.equal(decoded.snapshot.compactPages![0].vertexData.buffer, gpuBuf);
     assert.deepEqual(decoded.snapshot.compactPages![0].lod1Indices, new Uint16Array([0, 1, 2, 0]));
     assert.equal(decoded.instancedShards.length, 1);
+    assert.equal(decoded.decodedShards.length, 1);
     assert.deepEqual(new Uint8Array(decoded.instancedShards[0]), new Uint8Array(shard));
 
     const corrupt = gpuBuf.slice(0);
@@ -237,6 +241,8 @@ describe('OPFS worker manifest transactions', () => {
     };
 
     const locks = new Map<string, Promise<unknown>>();
+    const held = new Set<string>();
+    const readers = new Map<string, number>();
     const listeners: Array<(event: MessageEvent<OpfsWorkerRequest>) => void> = [];
     const pending = new Map<number, (reply: OpfsWorkerResponse) => void>();
     const globals = {
@@ -244,7 +250,18 @@ describe('OPFS worker manifest transactions', () => {
       postMessage: (reply: OpfsWorkerResponse) => { if ('id' in reply) pending.get(reply.id)?.(reply); },
       navigator: {
         locks: {
-          request<T>(name: string, fn: () => Promise<T>): Promise<T> {
+          async query() { return { held: [...held, ...readers.keys()].map(name => ({ name, mode: 'shared' })) }; },
+          request<T>(name: string, fn: (() => Promise<T>) | { mode: string }, shared?: () => Promise<T>): Promise<T> {
+            if (typeof fn !== 'function') {
+              assert.equal(fn.mode, 'shared');
+              assert.ok(shared);
+              readers.set(name, (readers.get(name) ?? 0) + 1);
+              return Promise.resolve().then(shared).finally(() => {
+                const remaining = readers.get(name)! - 1;
+                if (remaining === 0) readers.delete(name);
+                else readers.set(name, remaining);
+              });
+            }
             const next = (locks.get(name) ?? Promise.resolve()).then(fn, fn);
             locks.set(name, next);
             return next;
@@ -330,6 +347,19 @@ describe('OPFS worker manifest transactions', () => {
         assert.deepEqual(await read(0), {});
       });
 
+      await t.test('#12980 a lazy read cannot discard a newer snapshot for the same key', async () => {
+        await write(0, 'a');
+        await send(1, {
+          kind: 'writeEntry',
+          entry: { ...makeManifestEntry('a', 8, 1), dirName: 'e_new_a' },
+          files: [{ name: 'cpu.bin', buffer: new ArrayBuffer(8) }],
+        });
+        await send(0, { kind: 'deleteEntry', key: 'a', expectedDirName: 'e_a' });
+        assert.equal((await read(1)).a.dirName, 'e_new_a');
+        await send(1, { kind: 'deleteEntry', key: 'a', expectedDirName: 'e_new_a' });
+        assert.deepEqual(await read(0), {});
+      });
+
       await t.test('verifies quota after eviction, while holding the same lock as the write', async () => {
         quota = QUOTA_HEADROOM_BYTES + 12;
         failEviction = true;
@@ -361,6 +391,90 @@ describe('OPFS worker manifest transactions', () => {
         assert.equal(directories.has('e_abandoned'), false);
         quota = Infinity;
         await send(0, { kind: 'clearAll' });
+      });
+
+      await t.test('#12980 quota and same-key replacement preserve a generation held by another tab', async () => {
+        await write(0, 'a');
+        await write(1, 'b');
+        const lease = OPFS_GENERATION_LOCK_PREFIX + 'e_a';
+        held.add(lease);
+        quota = QUOTA_HEADROOM_BYTES + 16;
+        const next = await write(1, 'c');
+        assert.equal(next.kind, 'manifest');
+        assert.equal(next.written, true);
+        assert.deepEqual(Object.keys(await read(0)).sort(), ['a', 'c'], 'quota evicts the idle generation');
+        assert.ok(directories.has('e_a'));
+
+        const replaced = await send(1, {
+          kind: 'writeEntry', entry: { ...makeManifestEntry('a', 8, 2), dirName: 'e_new_a' },
+          files: [{ name: 'gpu.bin', buffer: new ArrayBuffer(8) }],
+        });
+        assert.equal(replaced.kind, 'manifest');
+        assert.equal(replaced.written, true);
+        assert.equal((await read(0)).a.dirName, 'e_new_a');
+        assert.ok(directories.has('e_a'), 'the old generation remains readable');
+
+        held.delete(lease);
+        const reclaimed = await write(1, 'd');
+        assert.equal(reclaimed.kind, 'manifest');
+        assert.equal(reclaimed.written, true);
+        assert.equal(directories.has('e_a'), false, 'quota reclaims the old directory after release');
+        assert.ok(directories.has('e_new_a'));
+        quota = Infinity;
+        await send(0, { kind: 'clearAll' });
+      });
+
+      await t.test('#12980 releases a cleared OPFS generation after its last reader closes', { timeout: 5_000 }, async t => {
+        let resolveReclaim: ((reply: OpfsWorkerResponse) => void) | undefined;
+        const nextReclaim = () => new Promise<OpfsWorkerResponse>(resolve => { resolveReclaim = resolve; });
+        class ReaderWorker {
+          onmessage?: (event: { data: OpfsWorkerResponse }) => void;
+          postMessage(req: OpfsWorkerRequest): void {
+            const id = ++nextId;
+            pending.set(id, reply => {
+              if (!('id' in reply)) return;
+              this.onmessage?.({ data: { ...reply, id: req.id } });
+              if (reply.kind === 'fileReady') return;
+              pending.delete(id);
+              if (req.kind === 'reclaimGeneration') resolveReclaim?.(reply);
+            });
+            listeners[0]({ data: { ...req, id } } as MessageEvent<OpfsWorkerRequest>);
+          }
+        }
+        const workerBefore = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+        Object.defineProperty(globalThis, 'Worker', { configurable: true, value: ReaderWorker });
+        t.after(() => {
+          if (workerBefore) Object.defineProperty(globalThis, 'Worker', workerBefore);
+          else Reflect.deleteProperty(globalThis, 'Worker');
+        });
+
+        await write(0, 'retained');
+        const entry = (await read(0)).retained;
+        const cached = readOpfsSnapshotFiles(entry);
+        t.after(() => cached.release());
+        await cached.gpu;
+        const stillReferenced = nextReclaim();
+        cached.release();
+        assert.equal((await stillReferenced).kind, 'done');
+        assert.ok(directories.has(entry.dirName), 'the live manifest retains the generation');
+
+        const first = readOpfsSnapshotFiles(entry);
+        const second = readOpfsSnapshotFiles(entry);
+        t.after(() => { first.release(); second.release(); });
+        await Promise.all([first.gpu, second.gpu]);
+        await send(1, { kind: 'clearAll' });
+        assert.deepEqual(await read(1), {});
+        assert.ok(directories.has(entry.dirName), 'clearing the cache keeps the open model’s generation');
+
+        const shared = nextReclaim();
+        first.release();
+        assert.equal((await shared).kind, 'done');
+        assert.ok(directories.has(entry.dirName), 'another reader still owns the cleared generation');
+
+        const last = nextReclaim();
+        second.release();
+        assert.equal((await last).kind, 'done');
+        assert.equal(directories.has(entry.dirName), false);
       });
 
       await t.test('commits deletion to the manifest before removing its directory', async () => {

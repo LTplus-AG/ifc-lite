@@ -51,14 +51,54 @@ describe('photorealBlocker', () => {
     assert.equal(photorealBlocker({ sectionPlane: plane(false), extraSectionPlanes: [plane(false)] }), null);
   });
 
-  it('refuses the terrain clip including a height of zero (#12386)', () => {
-    assert.equal(photorealBlocker({ terrainClipY: 0 }), 'section');
+  it('allows active section planes, clip boxes and terrain clip (#12386)', () => {
+    assert.equal(photorealBlocker({ terrainClipY: 0 }), null);
+    assert.equal(photorealBlocker({ sectionPlane: plane(true) }), null);
+    assert.equal(photorealBlocker({ extraSectionPlanes: [plane(false), plane(true)] }), null);
+    assert.equal(photorealBlocker({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }), null);
   });
 
-  it('refuses any active section plane or box, which the path tracer cannot cut yet', () => {
-    assert.equal(photorealBlocker({ sectionPlane: plane(true) }), 'section');
-    assert.equal(photorealBlocker({ extraSectionPlanes: [plane(false), plane(true)] }), 'section');
-    assert.equal(photorealBlocker({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }), 'section');
+  it('tracks section, clip box, terrain clip and colour overrides in photorealContentKey (#12386)', () => {
+    const base = photorealContentKey({}, 7);
+    assert.notEqual(photorealContentKey({ sectionPlane: plane(true) }, 7), base);
+    assert.notEqual(
+      photorealContentKey({ sectionPlane: { ...plane(true), position: 60 } }, 7),
+      photorealContentKey({ sectionPlane: plane(true) }, 7),
+    );
+    assert.notEqual(photorealContentKey({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }, 7), base);
+    const boxKey = (x: number) => photorealContentKey({ clipBox: { min: [x, 0, 0], max: [1, 1, 1], enabled: true } }, 7);
+    assert.notEqual(boxKey(0), boxKey(0.00004), 'submillimetre clip-box edits invalidate Render (#13025)');
+    const box = { clipBox: { min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number], enabled: true } };
+    assert.equal(photorealContentKey(box, 7), photorealContentKey({ ...box, buildingRotation: 1 }, 7));
+    const side = { sectionPlane: { ...plane(true), axis: 'side' as const } };
+    assert.notEqual(photorealContentKey(side, 7), photorealContentKey({ ...side, buildingRotation: 1 }, 7));
+
+    const section = { sectionPlane: plane(true), sectionExcludedIds: new Set([42]) };
+    const sectionKey = photorealContentKey(section, 7);
+    section.sectionExcludedIds.add(43);
+    assert.notEqual(photorealContentKey(section, 7), sectionKey, 'editing section exemptions invalidates the image (#13025)');
+
+
+    assert.notEqual(photorealContentKey({ terrainClipY: 0 }, 7), base);
+    const overrides = new Map<number, readonly [number, number, number, number]>([[1, [1, 0, 0, 1]]]);
+    assert.notEqual(photorealContentKey({}, 7, overrides), base);
+    const initialOverrideKey = photorealContentKey({}, 7, overrides);
+    overrides.set(1, [1, 0, 0, 0.95]);
+    const updatedOverrideKey = photorealContentKey({}, 7, overrides);
+    assert.notEqual(updatedOverrideKey, initialOverrideKey);
+    overrides.delete(1);
+    overrides.set(2, [1, 0, 0, 0.95]);
+    assert.notEqual(photorealContentKey({}, 7, overrides), updatedOverrideKey);
+
+    const watch = new PhotorealContentWatch();
+    watch.update({}, 7, () => true);
+    assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true), false);
+    assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true, overrides), false);
+    const replacement = new Map([...overrides].map(([id, color]) => [id, [...color] as [number, number, number, number]]));
+    assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true, replacement), true, 'equivalent cloned overrides preserve the image (#13025)');
+    replacement.get(2)![3] = 0.8;
+    assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true, replacement), false, 'editing a cloned tuple still invalidates the image');
+
   });
 
 });

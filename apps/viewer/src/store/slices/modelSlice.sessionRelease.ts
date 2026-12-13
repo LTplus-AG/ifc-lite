@@ -19,12 +19,14 @@
 import { modelAppearanceAssets } from '../../lib/appearance/model-assets.js';
 import { forgetLiveMarkup } from './drawing2DSlice.markupTransition.js';
 import { discardInstancedShards } from '../instancedShardQueue.js';
+import { discardGpuParametricBlobs } from '../gpuParametricQueue.js';
 
 /** After `removeModel`'s `set`: release `modelId`'s session state. */
 export function releaseRemovedModelSession(modelId: string): void {
   modelAppearanceAssets.remove(modelId);
   forgetLiveMarkup(modelId);
   discardInstancedShards(modelId);
+  discardGpuParametricBlobs(modelId);
 }
 
 /** After `clearAllModels`' `set`: release every model's session state. */
@@ -32,4 +34,5 @@ export function releaseAllModelSessions(): void {
   modelAppearanceAssets.clear();
   forgetLiveMarkup();
   discardInstancedShards();
+  discardGpuParametricBlobs();
 }

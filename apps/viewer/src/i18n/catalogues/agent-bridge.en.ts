@@ -63,7 +63,7 @@ export const agentBridgeEn = {
   'agentBridge.dialog.unverified': 'The viewer cannot check what that program is. Connect only if your own agent gave you this link or code.',
   'agentBridge.dialog.target': 'Connects to 127.0.0.1:{port}',
   'agentBridge.dialog.replaces': 'A local agent is already connected on port {port}. Connecting replaces it.',
-  'agentBridge.failure.framed': 'This viewer is embedded in another page, so it does not connect to local agents. Open ifc-lite in its own tab.',
+  'agentBridge.failure.framed': 'This viewer is embedded in another page, so it does not connect to local agents. Open IFClite in its own tab.',
   'agentBridge.ended.flooded': 'The program on the bridge port sent more calls than the viewer accepts, so the viewer disconnected it. Pair again only if you trust it.',
   'agentBridge.row.showActivity': 'Show activity',
   'agentBridge.row.hideActivity': 'Hide activity',

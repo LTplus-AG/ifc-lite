@@ -81,6 +81,7 @@ export class OrderedOverlayMap<K, V> extends Map<K, V> {
   }
 
   place(key: K, before: K | undefined) {
+    if (!this.has(key) || (before !== undefined && !this.has(before))) return;
     (this.order ??= new KeyOrder()).place(key, before, () => super.keys());
   }
 
@@ -89,6 +90,7 @@ export class OrderedOverlayMap<K, V> extends Map<K, V> {
     return super.set(key, value);
   }
   override delete(key: K) {
+    if (!this.has(key)) return false;
     this.order?.remove(key, () => super.keys());
     return super.delete(key);
   }

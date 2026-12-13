@@ -86,6 +86,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     }
     if (name === 'size') return size;
     if (name === 'place' && base instanceof OrderedOverlayMap) return (key: K, before: K | undefined) => {
+      if (!has(key) || (before !== undefined && !has(before))) return;
       (keyOrder ??= new KeyOrder()).place(key, before, rawKeys);
     };
     if (name === 'positionOf' && localEntities) return positionOf;

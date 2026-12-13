@@ -835,3 +835,34 @@ it('releases a skipped rename destination when it is later renamed away (#13362 
   expect(replay3.getPropertyValue(1, 'B', 'K')).toBeNull();
   expect(replay3.getPropertyValue(1, 'Z', 'W')).toBeNull();
 });
+
+it('guards OrderedOverlayMap.place and delete against absent keys (#13362 review round 8 finding 6)', () => {
+  interface OrderedMapLike {
+    has(key: string): boolean;
+    keys(): IterableIterator<string>;
+    delete(key: string | undefined): boolean;
+    place?(key: string, before: string | undefined): void;
+  }
+  const makeMap = (): OrderedMapLike => {
+    const view = new MutablePropertyView(null, 'model');
+    view.setProperty(1, 'A', 'One', '1');
+    view.setProperty(1, 'A', 'Two', '2');
+    view.setProperty(1, 'A', 'Three', '3');
+    return cooperativeOverlay(view).capture().propertyMutations;
+  };
+
+  const map1 = makeMap();
+  map1.place?.('absent', '1:A:Two');
+  expect(Array.from(map1.keys())).toEqual(['1:A:One', '1:A:Two', '1:A:Three']);
+
+  const map2 = makeMap();
+  map2.place?.('1:A:Three', 'absent-anchor');
+  map2.place?.('1:A:One', 'absent-anchor');
+  expect(Array.from(map2.keys())).toEqual(['1:A:One', '1:A:Two', '1:A:Three']);
+
+  map2.place?.('1:A:One', undefined);
+  expect(Array.from(map2.keys())).toEqual(['1:A:Two', '1:A:Three', '1:A:One']);
+  expect(map2.delete(undefined)).toBe(false);
+  expect(map2.delete('absent')).toBe(false);
+  expect(Array.from(map2.keys())).toEqual(['1:A:Two', '1:A:Three', '1:A:One']);
+});

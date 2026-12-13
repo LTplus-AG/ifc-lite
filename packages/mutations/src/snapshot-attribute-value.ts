@@ -2,22 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-function isUntouchedBuiltin(value: object): boolean {
-  return value instanceof Date
-    || Object.prototype.toString.call(value) === '[object Date]'
-    || ArrayBuffer.isView(value);
+function isNonPlainBuiltin(value: object): boolean {
+  return ArrayBuffer.isView(value)
+    || Object.prototype.toString.call(value) !== '[object Object]';
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  if (isUntouchedBuiltin(value)) return false;
+  if (isNonPlainBuiltin(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null;
 }
 
 function isTypedMarkerObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  if (isUntouchedBuiltin(value)) return false;
+  if (isNonPlainBuiltin(value)) return false;
   return 'real' in value || 'typed' in value || 'literal' in value;
 }
 
@@ -59,7 +58,7 @@ export function snapshotAttributeValue<T>(value: T, seen?: Map<object, unknown>)
   const objValue = value as Record<string, unknown>;
   const marker = isTypedMarkerObject(value);
   const cloneTypedPayload = (payload: unknown): unknown => {
-    if (typeof payload !== 'object' || payload === null || Array.isArray(payload) || isUntouchedBuiltin(payload) || isContainer(payload)) {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload) || isNonPlainBuiltin(payload) || isContainer(payload)) {
       return cloneChild(payload);
     }
     visited ??= new Map<object, unknown>([[value, copy]]);

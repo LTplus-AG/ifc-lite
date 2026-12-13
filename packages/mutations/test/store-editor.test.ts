@@ -639,4 +639,34 @@ describe('StoreEditor', () => {
     instCreated.literal = '#92';
     expect(view.readNewEntity(created.expressId)?.attributes[1]).toEqual([{ literal: '#12' }, { literal: '#13' }]);
   });
+
+  it('keeps non-plain built-in typed payloads (Map, Set, RegExp) by reference (#13360 code review round 19 nit 3)', () => {
+    const view = new MutablePropertyView(null, 'm1');
+    const map = new Map([['a', 1]]);
+    const set = new Set([1, 2]);
+    const regex = /abc/g;
+    const crossMap = vm.runInNewContext('new Map([["k", 2]])') as Map<string, number>;
+    const crossSet = vm.runInNewContext('new Set([3, 4])') as Set<number>;
+    class TypedWrapper {
+      constructor(public typed: unknown) {}
+    }
+    const wrappedMap = new TypedWrapper(map);
+    const expandoMap = Object.assign(new Map([['x', 9]]), { real: 1 });
+
+    view.setPositionalAttribute(
+      7,
+      0,
+      [{ typed: map }, { typed: set }, { typed: regex }, { typed: crossMap }, { typed: crossSet }, wrappedMap, expandoMap] as unknown as IfcAttributeValue,
+    );
+
+    const stored = view.getPositionalMutationsForEntity(7)!.get(0) as unknown[];
+    expect((stored[0] as { typed: unknown }).typed).toBe(map);
+    expect((stored[1] as { typed: unknown }).typed).toBe(set);
+    expect((stored[2] as { typed: unknown }).typed).toBe(regex);
+    expect((stored[3] as { typed: unknown }).typed).toBe(crossMap);
+    expect((stored[4] as { typed: unknown }).typed).toBe(crossSet);
+    expect(stored[5]).not.toBe(wrappedMap);
+    expect((stored[5] as { typed: unknown }).typed).toBe(map);
+    expect(stored[6]).toBe(expandoMap);
+  });
 });

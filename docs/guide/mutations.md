@@ -691,7 +691,7 @@ The SDK and sandbox expose `bim.store.joinWalls(modelId, aExpressId, bExpressId,
 
 #### Connecting two elements
 
-`addRelConnectsElementsToStore(editor, dataStore, anchor, { RelatingElement, RelatedElement, Name?, Description? })` writes an `IfcRelConnectsElements` between two live `IfcElement`s and returns its express id. It refuses when any live `IfcRelConnectsElements` or subtype already links the pair in either direction, including one authored earlier in the session. String endpoints use `serializeStepValue` from `@ifc-lite/export` so surrounding whitespace on an edited reference has the same meaning as in STEP output. The writer requires the same store instance used to construct the editor, as checked by `editor.isForStore(dataStore)`. It rejects an anchor naming another schema or an owner history that is not a live `IfcOwnerHistory`. IFC2X3 requires the owner history. IFC4 and IFC4X3 limit `Name` to 255 characters.
+`addRelConnectsElementsToStore(editor, dataStore, anchor, { RelatingElement, RelatedElement, Name?, Description? })` writes an `IfcRelConnectsElements` between two live `IfcElement`s and returns its express id. It refuses when any live `IfcRelConnectsElements` or subtype already links the pair in either direction, including one authored earlier in the session. `dataStore` must be the editor's own store. It rejects an anchor naming another schema or an owner history that is not a live `IfcOwnerHistory`. IFC2X3 requires the owner history; IFC4 and IFC4X3 limit `Name` to 255 characters.
 
 #### Type objects and materials
 

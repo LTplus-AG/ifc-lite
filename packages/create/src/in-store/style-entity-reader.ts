@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { effectiveCreatedRecord, effectiveSourceRecord } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, type StoreEditor } from '@ifc-lite/mutations';
 import { EntityExtractor, namedMetadataValue, resolveEffectiveEntityRecord, createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 
@@ -45,13 +46,26 @@ export function createStyleEntityReader(store: IfcDataStore, editor: StoreEditor
     const ref = created ? undefined : (
       store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id)
     );
+    const named = view.getAttributeMutationsForEntity(id);
+    // A rejected REAL edit keeps the original token. Read the exporter's decision.
+    if (named.some(edit => edit.name === 'Transparency')) {
+      const record = ref ? effectiveSourceRecord(view, id,
+        store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength), ref.type, version)
+        : effectiveCreatedRecord(view, id, version);
+      if (!record) return null;
+      const bytes = new TextEncoder().encode(record.text);
+      return new EntityExtractor(bytes).extractEntity({
+        expressId: id, type: view.getEntityTypeMutation(id)?.newType ?? created?.type ?? ref!.type,
+        byteOffset: 0, byteLength: bytes.length, lineNumber: 1,
+      });
+    }
     const source = ref && extractor ? extractor.extractEntity(ref) : null;
     const entity = created ?? source;
     if (!entity) return null;
     const retype = view.getEntityTypeMutation(id)?.newType;
     return resolveEffectiveEntityRecord(entity, {
       retype,
-      named: view.getAttributeMutationsForEntity(id)
+      named: named
         .map(({ name, value }) => [name, namedMetadataValue(value, retype ?? entity.type, name, version)] as const),
       positional: view.getPositionalMutationsForEntity(id) ?? [],
     }, version, snapshot);

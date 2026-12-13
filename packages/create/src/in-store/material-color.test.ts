@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { StepExporter } from '@ifc-lite/export';
 import { iterateEffectiveEntityIds, MutablePropertyView, restoreOverlay, snapshotOverlay, StoreEditor } from '@ifc-lite/mutations';
 import { EntityExtractor } from '@ifc-lite/parser';
-import { appearance, fixture, open } from './material-color.oracle.js';
+import { appearance, fixture, glassFixture, open } from './material-color.oracle.js';
 import { IfcAPI, initSync } from '@ifc-lite/wasm';
 import {
   addMaterialToStore, addWallToStore, applyStylesInStore, assignMaterialInStore, readRelatedLists,
@@ -46,6 +46,15 @@ describe('setMaterialColorInStore', () => {
     editor.setPositionalAttribute(25, 1, [` #${surfaceStyleId} `]);
     setMaterialColorInStore(editor, store, 20, '#00f');
     expect(appearance((await open(save())).store, 21).rgb).toEqual([0, 1, 0]);
+  });
+
+  it.each(['n/a', '$'])('#13360 round 2 finding 1 preserves exported transparency after a rejected %s edit', async value => {
+    const { editor, store, save } = await glassFixture('IFC4');
+    editor.setAttribute(46, 'Transparency', value);
+    const before = appearance((await open(save())).store, 40).shading.attributes[1];
+    expect(before).toBe(0.7);
+    setMaterialColorInStore(editor, store, 40, '#abc');
+    expect(appearance((await open(save())).store, 40).shading.attributes[1]).toBe(before);
   });
 
   it('#13360 review 3 carries named Side and Transparency edits into the new style', async () => {
@@ -129,15 +138,7 @@ describe('setMaterialColorInStore', () => {
 
   for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
     it(`${schema} keeps Glass rendering, side and transparency unless alpha is explicit`, async () => {
-      const old = schema === 'IFC2X3';
-      const { editor, store, save } = await fixture(schema, `
-#40=IFCMATERIAL('Glass'${old ? '' : ',$,$'});
-#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
-#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
-#43=IFCSTYLEDITEM($,(#${old ? 44 : 45}),$);
-${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
-#45=IFCSURFACESTYLE('Glazing',.POSITIVE.,(#46));
-#46=IFCSURFACESTYLERENDERING(#30,0.7,IFCNORMALISEDRATIOMEASURE(0.8),$,$,$,#30,IFCSPECULAREXPONENT(5.),.GLASS.);`);
+      const { editor, store, save } = await glassFixture(schema);
       // #13360 review 4 checks every colour edit independently of alpha.
       for (const [color, transparency, channels] of [
         ['#abc', 0.7, [170, 187, 204]],

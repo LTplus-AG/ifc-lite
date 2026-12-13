@@ -74,3 +74,15 @@ export function appearance(store: IfcDataStore, materialId: number) {
   const rgb = attrs(Number(shading.attributes[0])).slice(1);
   return { definition, styles, shading, rgb, reps: repIds.map(attrs), items: itemIds.map(attrs), surface: attrs(surfaces[0]) };
 }
+
+export function glassFixture(schema: 'IFC2X3' | 'IFC4' | 'IFC4X3') {
+  const old = schema === 'IFC2X3';
+  return fixture(schema, `
+#40=IFCMATERIAL('Glass'${old ? '' : ',$,$'});
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
+#43=IFCSTYLEDITEM($,(#${old ? 44 : 45}),$);
+${old ? '#44=IFCPRESENTATIONSTYLEASSIGNMENT((#45));' : ''}
+#45=IFCSURFACESTYLE('Glazing',.POSITIVE.,(#46));
+#46=IFCSURFACESTYLERENDERING(#30,0.7,IFCNORMALISEDRATIOMEASURE(0.8),$,$,$,#30,IFCSPECULAREXPONENT(5.),.GLASS.);`);
+}

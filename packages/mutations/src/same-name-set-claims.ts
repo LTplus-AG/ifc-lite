@@ -152,12 +152,12 @@ function removedIdentity(
 /** Carry prior rename-removal metadata onto a SET row so removed native ids stay hidden. */
 export function preservedRenameRemoval(
   prior: Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined,
-  /** The row's new origin; when it renames back into `psetName`, its removal is cleared. */
+  /** The row's new origin; when it renames back into `target.psetName`, its source id is no longer removed. */
   renamedFrom?: PropertyMutation['renamedFrom'],
-  psetName?: string,
-  propName?: string,
+  /** The row's own pset and property name; a rename back onto itself clears the removal. */
+  target?: { readonly psetName: string; readonly propName: string },
 ): Pick<PropertyMutation, 'renameRemoval' | 'removedId' | 'removedIds'> | undefined {
-  const sameSet = renamedFrom !== undefined && renamedFrom.psetName === psetName;
+  const sameSet = renamedFrom !== undefined && renamedFrom.psetName === target?.psetName;
   const restoredId = sameSet ? renamedFrom.sourceId : undefined;
   const existing = removedMemberIds(prior);
   const remaining = restoredId !== undefined && existing
@@ -165,7 +165,7 @@ export function preservedRenameRemoval(
     : existing;
   if (existing && !remaining?.length) return undefined;
   const identity = removedIdentity(remaining);
-  if (!identity && sameSet && propName !== undefined && renamedFrom.property.name === propName) return undefined;
+  if (!identity && sameSet && renamedFrom.property.name === target?.propName) return undefined;
   if (!prior?.renameRemoval && !identity) return undefined;
   return { ...(prior?.renameRemoval && { renameRemoval: prior.renameRemoval }), ...identity };
 }
@@ -283,8 +283,9 @@ export function mutatedMembersForInstance<
     if (mutation) {
       if (mutation.operation === 'DELETE') {
         const hiddenOwner = hiddenOwners?.get(member.name);
+        const hiddenOnSibling = hiddenOwner !== undefined && hiddenOwner !== set;
         if (deletePassesThroughMember(mutation, member.expressId)
-          || (!mutation.deleteAll && member.expressId === undefined && hiddenOwner !== undefined && hiddenOwner !== set)) {
+          || (!mutation.deleteAll && member.expressId === undefined && hiddenOnSibling)) {
           mutatedMembers.push(passthrough(member));
         }
         continue;

@@ -81,7 +81,7 @@ export function emitMaterialAppearance(
   // A material name such as '#42' must stay text, not become a reference.
   const { styleRefId, surfaceStyleId } = emitSurfaceStyle(editor, schema, color, name === undefined ? undefined : stepString(name), previous);
   const layers = replace ? readPresentationLayers(replace.store, editor.getMutationView(), replace.read) : [];
-  const itemGroups = groupReplacedItemsByLayer(schema, replacedItems, layers);
+  const itemGroups = groupReplacedItemsByLayer(replacedItems, layers);
   const items = (itemGroups.length ? itemGroups : [[]]).map(group => {
     const item = editor.addEntity('IfcStyledItem', [null, [ref(styleRefId)], null]);
     for (const id of group) copied(id, item.expressId);
@@ -125,10 +125,9 @@ function readPresentationLayers(
 }
 
 // Group replaced items by their sorted presentation-layer set so each distinct
-// layer set gets its own IfcStyledItem and never joins a layer it was not on.
-// Later schemas currently still refuse a replaced item that already sits in multiple layers.
+// layer set gets its own IfcStyledItem. Single-layer items keep their own layer,
+// and an item already assigned to multiple layers keeps that same membership.
 function groupReplacedItemsByLayer(
-  schema: string,
   replacedItems: readonly number[],
   layers: readonly PresentationLayer[],
 ): number[][] {
@@ -144,13 +143,6 @@ function groupReplacedItemsByLayer(
   const groups = new Map<string, number[]>();
   for (const itemId of replacedItems) {
     const assignedLayers = itemLayers.get(itemId) ?? [];
-    if (schema.toUpperCase() !== 'IFC2X3' && assignedLayers.length > 1) {
-      const ids = assignedLayers.slice().sort((a, b) => a - b).map(ref).join(', ');
-      throw new Error(
-        `setMaterialColorInStore: replaced styled item #${itemId} belongs to multiple presentation layers (${ids}); `
-        + `IfcRepresentationItem permits at most one layer assignment in ${schema}`,
-      );
-    }
     const key = assignedLayers.slice().sort((a, b) => a - b).join(',');
     let group = groups.get(key);
     if (!group) groups.set(key, group = []);

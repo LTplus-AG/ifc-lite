@@ -443,30 +443,78 @@ ${layerSpec}`);
     expect(reopened2.getEntity(49)!.attributes[2]).toEqual([items2[1], items2[2]]);
   });
 
-  it.each(['IFC4', 'IFC4X3'] as const)('#13360 code review round 6 finding 2 atomically refuses a replaced %s item in multiple layers', async schema => {
+  it.each(['IFC4', 'IFC4X3'] as const)('#13360 code review round 7 finding 2 preserves multi-layer membership for %s replaced items without refusing', async schema => {
     for (const styles of ['#27', '#27,#28']) {
       for (const secondLayer of [
         "#47=IFCPRESENTATIONLAYERASSIGNMENT('Layer2',$,(#43),$);",
         "#47=IFCPRESENTATIONLAYERWITHSTYLE('Layer2',$,(#43),$,.T.,.F.,.F.,(#28));",
       ]) {
-        const { editor, store, view, save } = await fixture(schema, `
+        const { editor, store, save } = await fixture(schema, `
 #40=IFCMATERIAL('Mat',$,$);
 #41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
 #42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43));
 #43=IFCSTYLEDITEM($,(${styles}),$);
 #46=IFCPRESENTATIONLAYERASSIGNMENT('Layer1',$,(#43),$);
 ${secondLayer}`);
-        const state = () => [
-          view.getMutationRevision(), view.peekNextExpressId(),
-          view.getMutationCount(), view.getNewEntityCount(),
-        ];
-        const before = state();
-        const beforeBytes = save();
-        expect(() => setMaterialColorInStore(editor, store, 40, '#abc')).toThrow(/multiple presentation layers/);
-        expect(state()).toEqual(before);
-        expect(save()).toEqual(beforeBytes);
+        setMaterialColorInStore(editor, store, 40, '#abc');
+        const reopened = (await open(save())).store;
+        const mat = appearance(reopened, 40);
+        [170, 187, 204].forEach((channel, i) => expect(mat.rgb[i]).toBeCloseTo(channel / 255, 6));
+        const repIds = mat.definition[2] as number[];
+        const surfaceItems = reopened.getEntity(repIds[0])!.attributes[3] as number[];
+        expect(surfaceItems).toHaveLength(1);
+        const expectedLayerItems = styles === '#27'
+          ? [surfaceItems[0]]
+          : [...(reopened.getEntity(repIds[1])!.attributes[3] as number[]), surfaceItems[0]];
+        expect(reopened.getEntity(46)!.attributes[2]).toEqual(expectedLayerItems);
+        expect(reopened.getEntity(47)!.attributes[2]).toEqual(expectedLayerItems);
+        expect(reopened.getEntity(46)!.attributes[2]).not.toContain(43);
+        expect(reopened.getEntity(47)!.attributes[2]).not.toContain(43);
+
+        setMaterialColorInStore(editor, store, 40, '#123');
+        const reopened2 = (await open(save())).store;
+        const repIds2 = appearance(reopened2, 40).definition[2] as number[];
+        const surfaceItems2 = reopened2.getEntity(repIds2[0])!.attributes[3] as number[];
+        expect(surfaceItems2).toHaveLength(1);
+        expect(reopened2.getEntity(surfaceItems[0])).toBeNull();
+        const expectedLayerItems2 = styles === '#27'
+          ? [surfaceItems2[0]]
+          : [...(reopened2.getEntity(repIds2[1])!.attributes[3] as number[]), surfaceItems2[0]];
+        expect(reopened2.getEntity(46)!.attributes[2]).toEqual(expectedLayerItems2);
+        expect(reopened2.getEntity(47)!.attributes[2]).toEqual(expectedLayerItems2);
       }
     }
+
+    const mixed = await fixture(schema, `
+#40=IFCMATERIAL('Mat',$,$);
+#41=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#42),#40);
+#42=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#43,#44,#45,#46));
+#43=IFCSTYLEDITEM($,(#27),$);
+#44=IFCSTYLEDITEM($,(#27),$);
+#45=IFCSTYLEDITEM($,(#27),$);
+#46=IFCSTYLEDITEM($,(#27),$);
+#47=IFCPRESENTATIONLAYERASSIGNMENT('Layer1',$,(#43,#44),$);
+#48=IFCPRESENTATIONLAYERASSIGNMENT('Layer2',$,(#43,#45),$);`);
+    setMaterialColorInStore(mixed.editor, mixed.store, 40, '#abc');
+    const reopenedMixed = (await open(mixed.save())).store;
+    const [mixedRep] = appearance(reopenedMixed, 40).definition[2] as number[];
+    const mixedItems = reopenedMixed.getEntity(mixedRep)!.attributes[3] as number[];
+    expect(mixedItems).toHaveLength(4);
+    expect(reopenedMixed.getEntity(47)!.attributes[2]).toEqual([mixedItems[0], mixedItems[1]]);
+    expect(reopenedMixed.getEntity(48)!.attributes[2]).toEqual([mixedItems[0], mixedItems[2]]);
+    for (const excluded of [mixedItems[3], 43, 44, 45, 46]) {
+      expect(reopenedMixed.getEntity(47)!.attributes[2]).not.toContain(excluded);
+      expect(reopenedMixed.getEntity(48)!.attributes[2]).not.toContain(excluded);
+    }
+
+    setMaterialColorInStore(mixed.editor, mixed.store, 40, '#123');
+    const reopenedMixed2 = (await open(mixed.save())).store;
+    const [mixedRep2] = appearance(reopenedMixed2, 40).definition[2] as number[];
+    const mixedItems2 = reopenedMixed2.getEntity(mixedRep2)!.attributes[3] as number[];
+    expect(mixedItems2).toHaveLength(4);
+    for (const oldItem of mixedItems) expect(reopenedMixed2.getEntity(oldItem)).toBeNull();
+    expect(reopenedMixed2.getEntity(47)!.attributes[2]).toEqual([mixedItems2[0], mixedItems2[1]]);
+    expect(reopenedMixed2.getEntity(48)!.attributes[2]).toEqual([mixedItems2[0], mixedItems2[2]]);
   });
 
   it('#13360 round 2 finding 3 removes a detached style while keeping its id as a label', async () => {

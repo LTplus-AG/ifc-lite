@@ -190,6 +190,8 @@ function ruleSpec(rule: IdsLightRule, ref: string, versions: IFCVersion[], notes
   return { ref, name: rule.name || rule.entity, ifcVersions: versions, applicability, requirements };
 }
 
+const isAllowedValues = (node: unknown): boolean => isPair(node) && isScalar(node.key) && node.key.value === 'allowed_values';
+
 /** Parse YAML or JSON text (JSON is YAML) and check it against the IDS-Light schema. */
 export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { ok: false; errors: ImportNote[] } {
   let value: unknown;
@@ -204,15 +206,14 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
       Alias(key, node, path) {
         const parent = path[path.length - 1];
         const pair = isSeq(parent) ? path[path.length - 2] : parent;
-        if (key === 'key' || !isPair(pair) || !isScalar(pair.key) || pair.key.value !== 'allowed_values') return;
+        if (key === 'key' || !isAllowedValues(pair)) return;
         const copy = node.resolve(doc)?.clone() as YamlScalar | YAMLMap | YAMLSeq | undefined;
         if (copy) copy.anchor = undefined;
         return copy;
       },
       Scalar(key, node, path) {
         if (key === 'key' || node.source === undefined || (typeof node.value !== 'number' && typeof node.value !== 'boolean')) return;
-        const pair = path[path.length - 2];
-        const allowed = isSeq(path[path.length - 1]) && isPair(pair) && isScalar(pair.key) && pair.key.value === 'allowed_values';
+        const allowed = isSeq(path[path.length - 1]) && isAllowedValues(path[path.length - 2]);
         const rule = path[path.length - 3];
         const datatype = isMap(rule) ? rule.get('datatype') : undefined;
         const keep = allowed && (typeof node.value === 'boolean' ? datatype === undefined || datatype === 'boolean' : node.source === String(node.value));

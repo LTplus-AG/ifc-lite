@@ -25,9 +25,8 @@ const MATERIAL_STEMS = ['beton', 'holz', 'stahl', 'gips', 'glas', 'daemm', 'isol
 /** Folded word tokens of 3+ characters, numbers dropped. `EPS200` reads as `EPS 200`. */
 export function tokens(text: string): string[] {
   return fold(text)
-    .replace(/(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/g, ' ')
-    .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 3 && !/^\d+$/.test(t));
+    .split(/[^a-z]+/)
+    .filter((t) => t.length >= 3);
 }
 
 /** Distinct numbers in a name (`EPS200` and `EPS 200` both give `200`; `12.5` and `12,5` give `12.5`). */

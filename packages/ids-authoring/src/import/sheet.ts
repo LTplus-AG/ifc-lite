@@ -158,7 +158,7 @@ const DEFAULT_VERSIONS: IFCVersion[] = ['IFC4'];
 interface Row { n: number; cell: (f: SheetField) => string }
 
 /** What a specification name gives every specification under it (one per entity). */
-interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; noted: Set<string> }
+interface SpecHead { name: string; description: string; rawVersion: string; version?: IFCVersion; specs: number; noted: Set<string> }
 
 interface RequirementGroup { facet: SheetFacet; pset: string; name: string; system: string; rows: Row[] }
 
@@ -269,7 +269,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     const headKey = JSON.stringify(specName ? [specName] : [entity, predefinedType]);
     let head = heads.get(headKey);
     if (!head) {
-      head = { name: specName || label(entity, predefinedType), description: '', rawVersion: '', noted: new Set() };
+      head = { name: specName || label(entity, predefinedType), description: '', rawVersion: '', specs: 0, noted: new Set() };
       heads.set(headKey, head);
     }
     const h = head;
@@ -278,12 +278,13 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       h.noted.add(what);
       notes.push({ ref: at(n), message });
     };
+    const differs = (what: string, value: string, first: string): void =>
+      note(what, `${what} ${value} differs from ${first} earlier in specification "${h.name}"; the first is kept`);
     // A specification name shared by rows of different entities makes one specification per entity.
     const key = JSON.stringify([specName, entity, predefinedType]);
     let spec = specs.get(key);
     if (!spec) {
-      if (h.noted.has('entity:seen')) note('entity', `specification "${h.name}" covers more than one entity; one specification each`);
-      h.noted.add('entity:seen');
+      if (h.specs++ > 0) note('entity', `specification "${h.name}" covers more than one entity; one specification each`);
       spec = { head: h, entity, predefinedType, ref: at(n), groups: new Map() };
       specs.set(key, spec);
     }
@@ -293,12 +294,14 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
       const read = rawVersion.toUpperCase().replace(/[\s_]/g, '');
       const version = lookup(VERSIONS, read);
       if (!version) note(`version:${read}`, `IFC version "${rawVersion}" not recognised; ignored (default ${DEFAULT_VERSIONS.join(', ')})`);
-      else if (!h.version) Object.assign(h, { version, rawVersion });
-      else if (version !== h.version) note('version', `IFC version ${rawVersion} differs from ${h.rawVersion} earlier in specification "${h.name}"; the first is kept`);
+      else if (!h.version) {
+        h.version = version;
+        h.rawVersion = rawVersion;
+      } else if (version !== h.version) differs('IFC version', rawVersion, h.rawVersion);
     }
     const description = cell('description');
     if (description && !h.description) h.description = description;
-    else if (description && description !== h.description) note('description', `description ${description} differs from ${h.description} earlier in specification "${h.name}"; the first is kept`);
+    else if (description && description !== h.description) differs('description', description, h.description);
     let pset = cell('propertySet');
     let name = cell('property');
     const split = pset ? undefined : splitPsetName(name);
@@ -316,7 +319,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
     if (mark) seen[mark] = true;
     else if (card && !isPlaceholder(card)) seen.word = true;
     if (mark === 'cross') firstCross ??= n;
-    const gkey = [facet, pset, name, system].join('|').toLowerCase();
+    const gkey = JSON.stringify([facet, pset, name, system]).toLowerCase();
     const group = spec.groups.get(gkey) ?? { facet, pset, name, system, rows: [] };
     group.rows.push({ n, cell });
     spec.groups.set(gkey, group);

@@ -2,9 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { orderByType } from './defined-set-order.js';
+import { directDefinedSetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
@@ -40,9 +39,7 @@ export function readCurrentEntityQuantities(
     // Table rows lose explicit units. Recover the source definitions from the graph
     // when a transported store omitted its on-demand index.
     const ids = store.onDemandQuantityMap ? store.onDemandQuantityMap.get(baseId) ?? []
-        : orderByType(store, 'IFCELEMENTQUANTITY',
-            store.relationships?.getRelated(baseId, RelationshipType.DefinesByProperties, 'inverse')
-                .filter(id => getEntityRefFromStore(store, id)?.type.toUpperCase() === 'IFCELEMENTQUANTITY') ?? []);
+        : directDefinedSetIds(store, baseId, 'IFCELEMENTQUANTITY') ?? [];
     const deleted = view && onComplex ? deletedQuantitySets(view, entityId) : undefined;
     const groups: Parameters<ComplexVisitor>[] = [];
     let refused = false;
@@ -66,9 +63,10 @@ export function readCurrentEntityQuantities(
     if (!view?.getQuantitiesForEntity) return { sets, refused, ids };
     const base = () => sets.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
     const current = view.getQuantitiesForEntity(entityId, base).map(set => {
+        // A missing GlobalId can leave several native sets with one identity.
         const native = sets.filter(candidate => candidate.name === set.name && candidate.globalId === set.globalId);
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
-            const original = nativeQuantity(native, q.name);
+            const original = native.flatMap(s => s.quantities).find(candidate => candidate.name === q.name);
             if (original) {
                 if (original.type === q.type && original.explicitUnit === q.unit) return [{ ...original, value: q.value }];
             } else if (q.unit === undefined) return [{ name: q.name, type: q.type, value: q.value }];
@@ -77,15 +75,6 @@ export function readCurrentEntityQuantities(
         }) };
     });
     return { sets: current, refused, ids };
-}
-
-// A missing GlobalId can leave multiple native sets with the same identity.
-function nativeQuantity(sets: CollectedQuantitySet[], name: string) {
-    for (const set of sets) {
-        const quantity = set.quantities.find(candidate => candidate.name === name);
-        if (quantity) return quantity;
-    }
-    return undefined;
 }
 
 /** Native quantities and their nested members share one unit cache and read budget (#7379). */

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 
 const typeRankCache = new WeakMap<object, Map<string, Map<number, number>>>();
@@ -21,4 +22,20 @@ export function orderByType(store: IfcDataStore, targetType: 'IFCPROPERTYSET' | 
     byKind.set(targetType, rank);
   }
   return ids.sort((a, b) => (rank.get(a) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b) ?? Number.MAX_SAFE_INTEGER));
+}
+
+/** Direct lookup of property/quantity set ids without building the whole-model map (O(degree) for single-set entities; multi-set ordering lazily caches `byType` ranks once per store). */
+export function directDefinedSetIds(store: IfcDataStore, expressId: number, targetType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY'): number[] | null {
+  const inverse = store.relationships?.inverse;
+  // @raw-entity-enumeration-ok point lookup of parsed source pset/qset STEP type matching onDemandPropertyMap
+  const byId = store.entityIndex?.byId;
+  if (!inverse || !byId) return null;
+  const targets = inverse.getTargets(expressId, RelationshipType.DefinesByProperties);
+  if (!targets || targets.length === 0) return [];
+  const ids: number[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const id = targets[i];
+    if (byId.get(id)?.type.toUpperCase() === targetType && !ids.includes(id)) ids.push(id);
+  }
+  return orderByType(store, targetType, ids);
 }

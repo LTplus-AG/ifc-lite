@@ -1,0 +1,10 @@
+--- a/packages/lca/src/calculate.ts
++++ b/packages/lca/src/calculate.ts
+@@ -193,6 +193,7 @@
+     }
+     if (!r.impacts || !r.quantity) {
+       group.total.issueCount += 1;
++      incompleteRows += 1;
+       continue;
+     }
+     addInto(group.total.impacts, r.impacts);

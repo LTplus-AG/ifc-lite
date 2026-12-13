@@ -1,0 +1,10 @@
+--- a/packages/lca/src/volumes.ts
++++ b/packages/lca/src/volumes.ts
+@@ -48,7 +48,6 @@
+       out.push({ ...base, materialName: null, quantities: {}, unquantified: el.complete ? 'unresolved' : 'incomplete' });
+       continue;
+     }
+-    if (!first) continue;
+     if (!first) {
+       // No material at all: keep the element visible as an unassigned share.
+       out.push(

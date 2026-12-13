@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "New @ifc-lite/lca package: a full revert removes the module the tests import, so this mutation disables cross-lingual synonym expansion to prove match.test.ts catches English and Dutch names no longer reaching KBOB entries.",
+  "key": "packages/lca/src/match.ts",
+  "mutation": "tests/evidence/lca-match-synonyms/behaviour.oracle.patch",
+  "test": "packages/lca/test/match.test.ts"
+}

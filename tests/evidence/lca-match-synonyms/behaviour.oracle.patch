@@ -1,0 +1,11 @@
+--- a/packages/lca/src/match.ts
++++ b/packages/lca/src/match.ts
+@@ -98,7 +98,7 @@
+ export function lexicalMatch(query: MatchQuery, dataset: LcaDataset, topK = 5): MatchCandidate[] {
+   const cleaned = cleanMaterialName(query.name);
+   const direct = tokens(cleaned);
+-  const expanded: string[] = [];
++  const expanded = synonymTokensFor(fold(cleaned));
+   if (direct.length === 0 && expanded.length === 0) return [];
+ 
+   let pool = indexed(dataset);

@@ -213,6 +213,19 @@ describe('sheet rows that must not merge or pass as written (#13369 PR2)', () =>
     expect(facets(out)[1]).toMatchObject({ value: { type: 'enumeration', values: ['EI30', 'EI60'] } });
   });
 
+  it('beside a system with no facet word, reads Set.Name by its letters alone (a recorded limit)', () => {
+    const out = imported({
+      headers: ['Entity', 'Property', 'System', 'Value'],
+      rows: [
+        // Letter-led on both sides: read as a property, though a sheet may mean a classification reference.
+        ['IfcWall', 'Uniclass.Pr', 'Uniclass', 'A'],
+        // A digit-led name: read as a classification code. A Facet column saying `property` reads it as one.
+        ['IfcWall', 'Pset_Acme.3DModelRef', 'Uniclass', 'B'],
+      ],
+    });
+    expect(facets(out).map((f) => f.type)).toEqual(['property', 'classification']);
+  });
+
   it('leaves out a prohibited row whose value misses the type the schema tables give', () => {
     const out = imported({
       headers: ['Entity', 'Property', 'Value', 'Required'],

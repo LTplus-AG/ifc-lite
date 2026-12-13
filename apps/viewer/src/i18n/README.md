@@ -840,5 +840,4 @@ in each branch, using the corresponding English branch or other as the contract.
 `italian-catalogue.test.ts` checks every eager/lazy key, placeholder branches and
 value-pinned identical exceptions in `locales/it-identical.json`. The Settings language choice persists;
 browser `it-CH` negotiates to Italian and updates HTML lang.
-The acceptance checklist, bounded round ledger and actual validation evidence
-live in `tools/localization-italian/`. Runtime model names remain unmodified.
+Runtime model names remain unmodified.

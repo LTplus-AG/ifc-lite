@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Disable pre-existing target guard in promoteEntityType so promotion deletes oldPath without error and fails schema.test.ts.",
+  "key": "packages/collab/src/doc/entity-core.ts",
+  "mutation": "tests/evidence/collab-entity-core/allow-overwrite-promote.oracle.patch",
+  "test": "packages/collab/test/schema.test.ts"
+}

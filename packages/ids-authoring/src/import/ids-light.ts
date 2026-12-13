@@ -17,7 +17,7 @@
  */
 
 import type { IFCVersion, PartOfRelation } from '@ifc-lite/ids';
-import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError, type Scalar as YamlScalar } from 'yaml';
+import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit, YAMLParseError } from 'yaml';
 import { AUTHOR, XS_DATE } from '../gate/structural.js';
 import { validateJson } from '../ops/json-schema-lite.js';
 import type { ConstraintDraft, FacetDraft, ValueInput, XsdBase } from '../ops/types.js';
@@ -218,8 +218,9 @@ export function parseIdsLight(text: string): { ok: true; value: IdsLight } | { o
         const allowed = isSeq(path[path.length - 1]) && isAllowedValues(path[path.length - 2]);
         const rule = path[path.length - 3];
         const written = isMap(rule) ? rule.get('datatype', true) : undefined;
-        const datatype = (isAlias(written) ? written.resolve(doc) : written) as YamlScalar | undefined;
-        const keep = allowed && (typeof node.value === 'boolean' ? datatype === undefined || datatype.value === 'boolean' : node.source === String(node.value));
+        const resolved = isAlias(written) ? written.resolve(doc) : written;
+        const datatype = isScalar(resolved) ? resolved.value : undefined;
+        const keep = allowed && (typeof node.value === 'boolean' ? written === undefined || datatype === 'boolean' : node.source === String(node.value));
         if (!keep) node.value = node.source;
       },
     });

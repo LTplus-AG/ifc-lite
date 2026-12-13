@@ -35,6 +35,43 @@ function expectReturning(screen: HTMLElement) {
   assert.ok(screen.querySelector('a[href="https://ifclite.dev"]'));
 }
 
+function completeFederatedLoad() {
+  act(() => {
+    const added = createModelLoadActivity('added.ifc');
+    const release = installModelLoadCanceller('federated', () => {}, () => null, added);
+    added.published = true;
+    release();
+  });
+}
+
+it('recovers from a full storage quota and respects cross-tab history resets (#13463)', t => {
+  const key = 'ifc-lite:has-loaded-model';
+  const screen = welcome();
+  const write = localStorage.setItem.bind(localStorage);
+  const quota = t.mock.method(localStorage, 'setItem', (name: string, value: string) => {
+    if (name === key) throw new DOMException('Full', 'QuotaExceededError');
+    write(name, value);
+  });
+  completeFederatedLoad();
+  expectReturning(screen);
+  cleanup();
+  localStorage.clear();
+  window.dispatchEvent(new StorageEvent('storage', { key: null, storageArea: localStorage }));
+  const reopened = welcome();
+  assert.match(reopened.textContent ?? '', /Explore sample building/);
+
+  completeFederatedLoad();
+  expectReturning(reopened);
+  quota.mock.restore();
+  completeFederatedLoad();
+  assert.equal(localStorage.getItem(key), '1');
+  act(() => {
+    localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }));
+  });
+  assert.match(reopened.textContent ?? '', /Explore sample building/);
+});
+
 it('a completed load without a Recent entry ends onboarding even after closing the model', { skip }, async () => {
   assert.ok(hook);
   const screen = welcome();
@@ -64,12 +101,7 @@ it('a failed or cancelled first pick keeps the invitation until a federated load
   await settle();
   assert.match(screen.textContent ?? '', /broken.ifc/);
   assert.match(screen.textContent ?? '', /Explore sample building/);
-  act(() => {
-    const added = createModelLoadActivity('added.ifc');
-    const release = installModelLoadCanceller('federated', () => {}, () => null, added);
-    added.published = true;
-    release();
-  });
+  completeFederatedLoad();
   expectReturning(screen);
 });
 

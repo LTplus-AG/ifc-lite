@@ -8,15 +8,27 @@ const KEY = 'ifc-lite:has-loaded-model';
 const listeners = new Set<() => void>();
 let loadedWithoutStorage = false;
 
+function storageChanged(event: StorageEvent) {
+  if (event.key !== KEY && event.key !== null) return;
+  if (event.storageArea && event.storageArea !== window.localStorage) return;
+  if (event.newValue === null || event.newValue === '1') loadedWithoutStorage = false;
+  syncStorageListener();
+  for (const notify of listeners) notify();
+}
+
+function syncStorageListener() {
+  // The welcome screen unmounts while viewing a model. A clear in another
+  // tab must still invalidate a memory-only success during that time.
+  if (listeners.size || loadedWithoutStorage) window.addEventListener('storage', storageChanged);
+  else window.removeEventListener('storage', storageChanged);
+}
+
 function subscribe(notify: () => void) {
-  const changed = (event: StorageEvent) => {
-    if (event.key === KEY || event.key === null) notify();
-  };
   listeners.add(notify);
-  window.addEventListener('storage', changed);
+  syncStorageListener();
   return () => {
     listeners.delete(notify);
-    window.removeEventListener('storage', changed);
+    syncStorageListener();
   };
 }
 
@@ -34,14 +46,15 @@ export function rememberInitialHistory(hadRecentFiles: boolean): void {
 }
 
 export function rememberModelLoaded(): void {
-  if (typeof window === 'undefined' || loadedWithoutStorage) return;
+  if (typeof window === 'undefined') return;
   try {
-    if (window.localStorage.getItem(KEY) === '1') return;
-    window.localStorage.setItem(KEY, '1');
+    if (window.localStorage.getItem(KEY) !== '1') window.localStorage.setItem(KEY, '1');
+    loadedWithoutStorage = false;
   } catch (error) {
     loadedWithoutStorage = true;
     console.debug('[welcome] Load history is limited to this tab', error);
   }
+  syncStorageListener();
   for (const notify of listeners) notify();
 }
 

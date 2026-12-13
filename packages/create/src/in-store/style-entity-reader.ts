@@ -91,8 +91,9 @@ export function createStyleEntityReader(
       if (ref) {
         record = effectiveSourceRecord(view, id,
           store.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength), ref.type, version);
-        const unreadable = record.notWritten.find(reason => reason.startsWith(UNREADABLE_SOURCE_RECORD_PREFIX));
-        if (unreadable) throw new Error(`Cannot read edited source entity #${id}: ${unreadable}`);
+        if (record.notWritten.some(reason => reason.startsWith(UNREADABLE_SOURCE_RECORD_PREFIX))) {
+          return extractor ? extractor.extractEntity(ref) : null;
+        }
       } else {
         try {
           record = effectiveCreatedRecord(view, id, version);

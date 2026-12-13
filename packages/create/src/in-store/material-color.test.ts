@@ -983,6 +983,24 @@ END-ISO-10303-21;`;
     expect(() => setMaterialColorInStore(editor, store, 40, '#abc')).toThrow(/invalid STEP argument list/);
     expect(state()).toEqual(before);
   });
+
+  it('#13360 code review round 10 finding 1 succeeds recolouring another material when the model contains an unreadable renamed IfcStyledItem', async () => {
+    const { editor, store, save } = await fixture('IFC4', [
+      '#52=IFCSTYLEDITEM($,(#27),.0.);',
+      "#53=IFCMATERIAL('Other',$,$);",
+      '#54=IFCMATERIALDEFINITIONREPRESENTATION(.0.,$,(#55),#53);',
+      "#55=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#52));",
+    ].join('\n'));
+    editor.setAttribute(52, 'Name', 'Renamed');
+    editor.setAttribute(54, 'Name', 'Renamed');
+    expect(applyStylesInStore(editor, store, [])).toEqual([]);
+    setMaterialColorInStore(editor, store, 20, '#0f0');
+    const reopened = (await open(save())).store;
+    expect(appearance(reopened, 20).rgb).toEqual([0, 1, 0]);
+    expect(appearance(reopened, 21).rgb).toEqual([1, 0, 0]);
+    expect(reopened.getEntity(52)).toBeNull();
+    expect(reopened.getEntity(54)?.attributes[0]).toBe('.0.');
+  });
 });
 
 it('#13360 Y2 rejects non-string material text before creating a row', async () => {

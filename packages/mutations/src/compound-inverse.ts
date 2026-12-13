@@ -6,6 +6,7 @@
  * prefixes must never be retained once per operation (#6232 D5). */
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
+import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
 import type { Mutation } from './types.js';
 
@@ -111,6 +112,12 @@ function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse
     }
   } else throw new Error('Overlay collection changed before undo');
   if (!inverse.keyOrder) return;
+  if (target instanceof OrderedOverlayMap) {
+    for (const { key, before } of inverse.keyOrder) {
+      if (target.has(key)) target.place(key, target.has(before) ? before : undefined);
+    }
+    return;
+  }
   const displaced = new Set(inverse.keyOrder.map(entry => entry.key));
   const order: unknown[] = [];
   let index = 0;

@@ -5,6 +5,7 @@
 /** Detached synchronous drafts: copy values on first read, publish only changed
  * entries. Neither transaction setup nor an append visits the session prefix. */
 import { forkHistory, finishHistory, materializeHistory } from './indexed-mutation-history.js';
+import { KeyOrder, OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
@@ -18,6 +19,8 @@ type Change = { before: unknown; after: unknown; removed: boolean; apply(): void
 const materializers = new WeakMap<object, () => object>();
 
 function materializeCollection(value: unknown): unknown {
+  // structuredClone reads Map's native slots, bypassing custom iterators.
+  if (value instanceof OrderedOverlayMap) return new Map(value);
   return (value && typeof value === 'object' ? materializers.get(value)?.() : undefined) ?? value;
 }
 
@@ -37,6 +40,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
   const baseEntities = base instanceof NewEntityMap ? base : null;
   const localEntities = baseEntities ? new NewEntityMap() : null;
   let retired = false;
+  let keyOrder: KeyOrder<K> | undefined;
   let ordering: Map<number, number> | undefined;
   const positionOf = (id: number): number => ordering?.get(id) ?? (base instanceof NewEntityMap
     ? inserted.has(id as K) ? base.creationOrderEnd() + localEntities!.positionOf(id) : base.positionOf(id) : Infinity);
@@ -56,6 +60,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     yield* inserted;
   }
   function* keys(): MapIterator<K> {
+    if (keyOrder) { yield* keyOrder.keys(rawKeys()); return; }
     if (!ordering) { yield* rawKeys(); return; }
     for (const id of ordering.keys()) if (has(id as K)) yield id as K;
     for (const key of rawKeys()) if (!ordering.has(key as number)) yield key;
@@ -69,7 +74,8 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
   function* peekValues(): MapIterator<V> { for (const key of keys()) yield peek(key)!; }
   function* entries(): MapIterator<[K, V]> { for (const key of keys()) yield [key, get(key)!]; }
   function* values(): MapIterator<V> { for (const key of keys()) yield get(key)!; }
-  const target = base instanceof NewEntityMap ? new NewEntityMap() : new Map<K, V>();
+  const target = base instanceof NewEntityMap ? new NewEntityMap()
+    : base instanceof OrderedOverlayMap ? new OrderedOverlayMap<K, V>() : new Map<K, V>();
   const value = new Proxy(target, { get(_target, name) {
     // Temporary maps have weak exposure callbacks whose targets survive until
     // the current JS job ends. Release their indexes at scope completion.
@@ -79,6 +85,9 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
       for (const [key, row] of reads) localEntities?.set(key as number, row as NewEntity);
     }
     if (name === 'size') return size;
+    if (name === 'place' && base instanceof OrderedOverlayMap) return (key: K, before: K | undefined) => {
+      (keyOrder ??= new KeyOrder()).place(key, before, rawKeys);
+    };
     if (name === 'positionOf' && localEntities) return positionOf;
     if (name === 'creationOrderEnd' && base instanceof NewEntityMap) return () => base.creationOrderEnd() + localEntities!.creationOrderEnd();
     if (name === 'restoreOrder' && localEntities) return restoreOrder;
@@ -112,14 +121,15 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     if (name === 'peekValues' && localEntities) return peekValues;
     if (name === 'has') return has;
     if (name === 'set') return (key: K, next: V) => {
-      if (!has(key)) { size++; inserted.add(key); }
+      if (!has(key)) { size++; keyOrder?.append(key); inserted.add(key); }
       reads.set(key, next); localEntities?.set(key as number, next as NewEntity); return value;
     };
     if (name === 'delete') return (key: K) => {
       if (!has(key)) return false;
+      keyOrder?.remove(key, rawKeys);
       size--; inserted.delete(key); removed.add(key); reads.delete(key); localEntities?.delete(key as number); return true;
     };
-    if (name === 'clear') return () => { for (const key of keys()) removed.add(key); inserted.clear(); reads.clear(); localEntities?.clear(); size = 0; };
+    if (name === 'clear') return () => { for (const key of keys()) removed.add(key); keyOrder = undefined; inserted.clear(); reads.clear(); localEntities?.clear(); size = 0; };
     if (name === 'keys') return keys;
     if (name === 'values') return values;
     if (name === 'entries' || name === Symbol.iterator) return entries;
@@ -170,6 +180,7 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
     return { before, after, removed: removed.size > 0, apply() {
       for (const key of removed) base.delete(key);
       for (const [key, next] of after) base.set(key, structuredClone(next));
+      if (base instanceof OrderedOverlayMap) keyOrder?.publish(base);
       if (base instanceof NewEntityMap && order) base.restoreOrder(order);
     } };
   } };

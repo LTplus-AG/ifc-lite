@@ -1,0 +1,103 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Only displaced keys need links. Each run ends at a retained native key
+ * (or undefined for the tail). Overlay keys are strings or numbers. */
+export class KeyOrder<K> {
+  private readonly next = new Map<K, K | undefined>();
+  private readonly previous = new Map<K | undefined, K>();
+
+  private link(key: K, before: K | undefined) {
+    this.next.set(key, before);
+    this.previous.set(before, key);
+  }
+
+  append(key: K) {
+    const tail = this.previous.get(undefined);
+    if (tail === undefined) return;
+    this.previous.delete(undefined);
+    this.link(tail, key);
+  }
+
+  remove(key: K, nativeKeys: () => Iterable<K>) {
+    const previous = this.previous.get(key);
+    const next = this.next.get(key);
+    if (this.next.delete(key)) {
+      this.previous.delete(next);
+      if (previous !== undefined) this.link(previous, next);
+    } else if (previous !== undefined) {
+      // Deleting a retained anchor leaves its run at the same position.
+      // Only this case needs to find the next retained native key.
+      let found = false;
+      let successor: K | undefined;
+      for (const current of nativeKeys()) {
+        if (found && !this.next.has(current)) { successor = current; break; }
+        if (current === key) found = true;
+      }
+      while (this.previous.has(successor)) successor = this.previous.get(successor);
+      this.link(previous, successor);
+    }
+    this.previous.delete(key);
+  }
+
+  place(key: K, before: K | undefined, nativeKeys: () => Iterable<K>) {
+    if (key === before) return;
+    this.remove(key, nativeKeys);
+    const previous = this.previous.get(before);
+    if (previous !== undefined) this.link(previous, key);
+    this.link(key, before);
+  }
+
+  private *run(before: K | undefined): Generator<K> {
+    const reversed: K[] = [];
+    for (let key = this.previous.get(before); key !== undefined; key = this.previous.get(key)) reversed.push(key);
+    yield* reversed.reverse();
+  }
+
+  *keys(nativeKeys: Iterable<K>): MapIterator<K> {
+    for (const key of nativeKeys) {
+      if (this.next.has(key)) continue;
+      if (this.previous.has(key)) yield* this.run(key);
+      yield key;
+    }
+    yield* this.run(undefined);
+  }
+
+  publish(target: OrderedOverlayMap<K, unknown>) {
+    for (const anchor of this.previous.keys()) {
+      if (anchor !== undefined && this.next.has(anchor)) continue;
+      for (const key of this.run(anchor)) target.place(key, anchor);
+    }
+  }
+}
+
+/** Keep Map lookup and storage native. Undo splices only displaced keys
+ * into iteration order, without copying other owners into the draft. */
+export class OrderedOverlayMap<K, V> extends Map<K, V> {
+  private order?: KeyOrder<K>;
+  static from<K, V>(rows: Map<K, V>): OrderedOverlayMap<K, V> {
+    return rows instanceof OrderedOverlayMap ? rows : new OrderedOverlayMap(rows);
+  }
+
+  place(key: K, before: K | undefined) {
+    (this.order ??= new KeyOrder()).place(key, before, () => super.keys());
+  }
+
+  override set(key: K, value: V): this {
+    if (this.order && !this.has(key)) this.order.append(key);
+    return super.set(key, value);
+  }
+  override delete(key: K) {
+    this.order?.remove(key, () => super.keys());
+    return super.delete(key);
+  }
+  override clear() { this.order = undefined; super.clear(); }
+  override keys() { return this.order?.keys(super.keys()) ?? super.keys(); }
+  override *values(): MapIterator<V> { for (const key of this.keys()) yield this.get(key)!; }
+  override *entries(): MapIterator<[K, V]> { for (const key of this.keys()) yield [key, this.get(key)!]; }
+  override [Symbol.iterator]() { return this.entries(); }
+  override forEach(callback: (value: V, key: K, map: Map<K, V>) => void, self?: unknown) {
+    for (const [key, value] of this) callback.call(self, value, key, this);
+  }
+}

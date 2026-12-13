@@ -624,3 +624,34 @@ it('protects the vacated marker of an overlay-only member against a colon collis
   expect(view.propertyPathStatus(1, set('A'))).toBe('missing-property-set');
   expect(snapshot(view)).toEqual(before);
 });
+
+it('restores property order without rewriting unrelated owners during public undo (#13362)', () => {
+  const view = singleMember();
+  view.setProperty(1, 'A', 'Added', 'added');
+  view.setProperty(1, 'A', 'X', 'edited');
+  for (let id = 2; id <= 1001; ++id) view.setProperty(id, 'A', 'X', 'unrelated', undefined, undefined, true);
+  const rows = cooperativeOverlay(view).capture().propertyMutations;
+  const before = [...rows.keys()];
+  view.renameProperty([1], set('A'), set('C'));
+  const writes = vi.spyOn(rows, 'set');
+  try {
+    undo(view);
+    expect(writes.mock.calls.length).toBeLessThan(10);
+    expect([...cooperativeOverlay(view).capture().propertyMutations.keys()]).toEqual(before);
+  } finally { writes.mockRestore(); }
+});
+
+it('keeps restored order across multiple undos, anchor deletion, append and inspection (#13362)', () => {
+  const view = singleMember();
+  for (let id = 1; id <= 4; id++) view.setProperty(id, 'A', 'Extra', 'added');
+  const order = (v: MutablePropertyView) => [...cooperativeOverlay(v).capture().propertyMutations.keys()];
+  const before = order(view);
+  for (const id of [1, 2, 4]) view.renameProperty([id], member('A', 'Extra'), member('B', 'Moved'));
+  undoRecordedMutationOperations(view, 3, () => { throw new Error('Expected compound inverse'); });
+  expect(order(view)).toEqual(before);
+  view.deleteProperty(3, 'A', 'Extra');
+  view.setProperty(5, 'A', 'Extra', 'last');
+  const expected = ['1:A:Extra', '2:A:Extra', '4:A:Extra', '5:A:Extra'];
+  expect(order(view)).toEqual(expected);
+  expect(order(view.snapshotForInspection())).toEqual(expected);
+});

@@ -7,6 +7,7 @@ import { indexedHistory } from './indexed-mutation-history.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
+import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
 import { targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
@@ -32,7 +33,7 @@ export interface ForgottenEntityOverlay {
 export class MutableOverlayState {
   protected propertyTargets: Map<string, readonly [string, string]> = new Map();
   protected quantityTargets: Map<string, readonly [string, string]> = new Map();
-  protected propertyMutations: Map<string, PropertyMutation> = new Map();
+  protected propertyMutations: Map<string, PropertyMutation> = new OrderedOverlayMap();
   protected quantityMutations: Map<string, QuantityMutation> = new Map();
   /**
    * Secondary indices: entityId → mutation keys for that entity.
@@ -41,12 +42,12 @@ export class MutableOverlayState {
    * `quantityMutations` map per pset to find newly-added properties — O(M·P)
    * per call. These indices keep that step O(M_entity) instead.
    */
-  protected propertyKeysByEntity: Map<number, Set<string>> = new Map();
+  protected propertyKeysByEntity: Map<number, Set<string>> = new OrderedOverlayMap();
   protected quantityKeysByEntity: Map<number, Set<string>> = new Map();
   protected attributeKeysByEntity: Map<number, Set<string>> = new Map();
   protected deletedPsets: Set<string> = new Set(); // `${entityId}:${psetName}`
   protected deletedQsets: Set<string> = new Set(); // `${entityId}:${qsetName}`
-  protected newPsets: Map<number, Map<string, PropertySet>> = new Map(); // entityId -> psetName -> PropertySet
+  protected newPsets: Map<number, Map<string, PropertySet>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
   protected newQsets: Map<number, Map<string, QuantitySet>> = new Map(); // entityId -> qsetName -> QuantitySet
   protected attributeMutations: Map<string, AttributeMutation> = new Map(); // `${entityId}:attr:${attrName}`
   protected positionalAttrMutations: Map<number, Map<number, IfcAttributeValue>> = new Map(); // entityId -> argIndex -> value
@@ -374,6 +375,9 @@ export class MutableOverlayState {
         for (const id of changedIds ?? [undefined]) overlayChanged(this, id);
       } else this.mutationRevision = revision;
       // Cloned snapshots carry plain Maps: restore indexes before notifying readers (#10139).
+      this.propertyMutations = OrderedOverlayMap.from(this.propertyMutations);
+      this.propertyKeysByEntity = OrderedOverlayMap.from(this.propertyKeysByEntity);
+      this.newPsets = OrderedOverlayMap.from(this.newPsets);
       this.newEntities = NewEntityMap.from(this.newEntities);
       this.overriddenEntities = NewEntityMap.from(this.overriddenEntities);
     });

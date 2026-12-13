@@ -74,8 +74,13 @@ const BOOLEAN: Record<string, string> = { true: 'true', false: 'false', '1': 'tr
 
 /** Allowed values as XSD boolean words, when every one reads as a boolean; an untyped number is not one. */
 function asBooleans(values: (string | number | boolean)[], typed: boolean): string[] | undefined {
-  const read = values.map((v) => (typed || typeof v !== 'number' ? BOOLEAN[String(v).toLowerCase()] : undefined));
-  return read.every((v) => v !== undefined) ? [...new Set(read as string[])] : undefined;
+  const read = new Set<string>();
+  for (const v of values) {
+    const word = typed || typeof v !== 'number' ? BOOLEAN[String(v).toLowerCase()] : undefined;
+    if (word === undefined) return undefined;
+    read.add(word);
+  }
+  return [...read];
 }
 
 function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined, ref: string, notes: ImportNote[]): ValueInput | undefined {
@@ -84,11 +89,12 @@ function valueOf(r: IdsLightRequirement, datatype: IdsLightDatatype | undefined,
   const parts: ConstraintDraft[] = [];
   const written = r.allowed_values && [...new Set(r.allowed_values)];
   // YAML booleans arrive as written (`True`); they read as booleans only for a boolean or missing datatype.
-  const allowed = (written && (base === 'xs:boolean' || !datatype) && asBooleans(written, base === 'xs:boolean')) || written;
+  const typedBoolean = base === 'xs:boolean';
+  const allowed = written && (typedBoolean || !datatype) ? (asBooleans(written, typedBoolean) ?? written) : written;
   if (allowed) {
     // One value is a simple value; XSD allows no enumeration on xs:boolean, and both values allow anything.
     if (allowed.length === 1) parts.push({ kind: 'equals', value: allowed[0] });
-    else if (base === 'xs:boolean') notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
+    else if (typedBoolean) notes.push({ ref, message: 'a boolean allows any of its values; allowed_values dropped' });
     else parts.push({ kind: 'oneOf', values: allowed, base });
   }
   if (r.pattern !== undefined) parts.push({ kind: 'pattern', pattern: r.pattern, base });

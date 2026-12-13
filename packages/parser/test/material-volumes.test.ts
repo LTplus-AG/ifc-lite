@@ -8,8 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { QuantityTableBuilder, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
-    collectMaterialLeaves, EntityExtractor, extractMaterialVolumes, IfcParser,
-    OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
+    collectMaterialLeaves, EntityExtractor, extractMaterialVolumes, extractQuantitiesOnDemand,
+    extractTypeEntityOwnQuantities, IfcParser, type IfcDataStore,
+    readCurrentTypeQuantities, resolveAllMaterialDefIds,
 } from '../src/index.js';
 import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
 
@@ -31,6 +32,13 @@ DATA;
 ${body}
 ENDSEC;
 END-ISO-10303-21;`).buffer);
+}
+
+/** A view with a quantity base, as the app wires it, so whole-set deletions mask native sets. */
+function viewWithQuantities(store: IfcDataStore, typeIds: number[] = []) {
+    const view = new MutablePropertyView(null, 'm');
+    view.setQuantityExtractor(id => typeIds.includes(id) ? extractTypeEntityOwnQuantities(store, id) : extractQuantitiesOnDemand(store, id));
+    return view;
 }
 
 function quantities(ids: string) {
@@ -61,7 +69,8 @@ describe('extractMaterialVolumes', () => {
 ${quantities('#22,#23')}`);
         const result = extractMaterialVolumes(store, 10);
         expect(result).toMatchObject({ entityId: 10, elementVolume: 12, volumeSource: 'NetVolume', complete: true });
-        expect(result.associations.map(a => a.definitionId)).toEqual(resolveAllMaterialDefIds(store, 10));
+        expect(result.associations.map(a => a.definitionId)).toEqual([35, 34, 12]);
+        expect(resolveAllMaterialDefIds(store, 10)).toEqual([35, 34, 12]);
         const [usage, direct, plain] = result.associations;
         expect(usage.shares).toEqual(direct.shares);
         expect(usage.shares.map(s => [s.index, s.materialId, s.memberName, s.width, s.fraction, s.volume])).toEqual([
@@ -120,13 +129,18 @@ ${quantities('#60,#61')}
 #60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${children}),'Part',$,$);
 #61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${children}),'Part',$,$);
 #62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
-${quantities('#60,#61')}`);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,4.,$);
+${quantities('#22,#60,#61')}`);
         const view = new MutablePropertyView(null, 'm');
         const result = extractMaterialVolumes(store, 10, view);
         expect(result.associations[0].shares.map(s => s.fraction)).toEqual([0.75, 0.25]);
         expect(result.associations[0].shares[0].width).toBeUndefined();
+        expect(result.complete).toBe(true);
+        // The refused width read keeps the measured volume and reports the gap.
         view.setPositionalAttribute(41, 3, null);
-        expect(() => extractMaterialVolumes(store, 10, view)).toThrow(OccurrenceQuantityReadError);
+        const refused = extractMaterialVolumes(store, 10, view);
+        expect(refused).toMatchObject({ elementVolume: 4, complete: false });
+        expect(refused.associations[0].shares.map(s => s.width)).toEqual([undefined, undefined]);
     });
 
     it('splits equally without widths, normalizes over-allocation and never replaces explicit zeros', async () => {
@@ -295,6 +309,67 @@ ${quantities('#22')}`);
         expect(volumes(extractMaterialVolumes(reversed, 10))).toEqual([6, 2]);
     });
 
+    it('keeps source positions when a member slot is unreadable', async () => {
+        const result = extractMaterialVolumes(await parse(layers.replace('(#31,#32,#33)', '(#31,$,#33)')), 10);
+        expect(result.associations[0]).toMatchObject({ unresolved: true });
+        expect(result.associations[0].shares.map(s => [s.index, s.memberName])).toEqual([[0, 'Front'], [2, 'Back']]);
+    });
+
+    it('refuses a strict usage that names a bare material instead of a set', async () => {
+        const store = await parse(`#35=IFCMATERIALLAYERSETUSAGE(#11,.AXIS2.,.POSITIVE.,0.,$);
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#35);`);
+        expect(extractMaterialVolumes(store, 10)).toMatchObject({ complete: false, associations: [{ unresolved: true, shares: [] }] });
+        expect(collectMaterialLeaves(store, 35)).toMatchObject([{ id: 11, weight: 1 }]);
+    });
+
+    it('is incomplete while relationship data is still pending', async () => {
+        const store = await parse(`#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#11);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,4.,$);
+${quantities('#22')}`);
+        expect(extractMaterialVolumes(store, 10).complete).toBe(true);
+        expect(extractMaterialVolumes({ ...store, relationshipsPending: true }, 10).complete).toBe(false);
+    });
+
+    it('drops widths from an occurrence set the journal deletes and refuses unreadable child tokens', async () => {
+        const store = await parse(`${constituents('$', '$')}
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#64=IFCQUANTITYLENGTH('Height',$,$,3000.,$);
+${quantities('#60,#61,#64')}
+#25=IFCELEMENTQUANTITY('q2',$,'Qto_Volumes',$,$,(#22));
+#26=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#10),#25);`);
+        const widths = (view: MutablePropertyView) => extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.width);
+        const tokens = new MutablePropertyView(null, 'm');
+        expect(widths(tokens)).toEqual([0.125, 0.375]);
+        tokens.setPositionalAttribute(60, 2, ['#62']);
+        expect(extractMaterialVolumes(store, 10, tokens)).toMatchObject({ elementVolume: 8, complete: false });
+        const deleted = viewWithQuantities(store);
+        deleted.deleteQuantitySet(10, 'Qto_WallBaseQuantities');
+        expect(widths(deleted)).toEqual([undefined, undefined]);
+        expect(extractMaterialVolumes(store, 10, deleted)).toMatchObject({ elementVolume: 8 });
+    });
+
+    it('takes widths per name: a name with an occurrence width ignores the type for its other slots', async () => {
+        const store = await parse(`${constituents('$', '$')}
+#31=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#70,#71));
+#34=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#31);
+#70=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#72),'Part',$,$);
+#71=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#73),'Part',$,$);
+#72=IFCQUANTITYLENGTH('Width',$,$,900.,$);
+#73=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22,#60')}`);
+        const { shares } = extractMaterialVolumes(store, 10).associations[0];
+        // The second Skin slot has no occurrence width, so both share equally.
+        expect(shares.map(s => [s.width, s.fractionSource])).toEqual([[0.125, 'equal'], [undefined, 'equal']]);
+    });
+
     it('flags a strict layer set with one unusable thickness', async () => {
         const result = extractMaterialVolumes(await parse(layers.replace('100.', '$')), 10);
         expect(result.associations[0].shares.map(s => s.fraction)).toEqual([0.5, 0, 0.5]);
@@ -426,6 +501,37 @@ ${filler}`);
         const view = new MutablePropertyView(null, 'm');
         expect(extractMaterialVolumes(store, 10, view)).toMatchObject({ elementVolume: 8, complete: false });
         expect(readCurrentTypeQuantities(store, 10, view)).toMatchObject({ status: 'available' });
+    });
+
+    it('does not take widths from a deleted type set or a rejected duplicate', async () => {
+        const store = await parse(model);
+        const view = viewWithQuantities(store, [31]);
+        expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.width)).toEqual([0.125, 0.375]);
+        view.deleteQuantitySet(31, 'Qto_WallBaseQuantities');
+        expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.width)).toEqual([undefined, undefined]);
+        // Same name and GlobalId through IfcRelDefinesByProperties: the flat merge
+        // rejects the second set, so its widths must not count either.
+        const duplicate = await parse(`${model.replace('(#33,#60,#61)', '(#33)')}
+#36=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#60,#61));
+#37=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#36);`);
+        for (const current of [null, new MutablePropertyView(null, 'm')]) {
+            const { shares } = extractMaterialVolumes(duplicate, 10, current).associations[0];
+            expect(shares.map(s => s.width)).toEqual([undefined, undefined]);
+            expect(shares.map(s => s.volume)).toEqual([4, 4]);
+        }
+    });
+
+    it('reads the type an edited alias carries before its saved base', async () => {
+        const store = await parse(`${model}
+#90=IFCWALLTYPE('t2',$,'Other',$,$,(#91),$,$,$,.STANDARD.);
+#91=IFCELEMENTQUANTITY('qt2',$,'Qto_WallBaseQuantities',$,$,(#92));
+#92=IFCQUANTITYVOLUME('NetVolume',$,#4,20.,$);`);
+        const view = new MutablePropertyView(null, 'm');
+        const alias = view.createEntity('IFCWALL', ['w2', null, 'Wall', null, null, null, null, null, null]).expressId;
+        view.setEntityAlias(alias, 10);
+        expect(extractMaterialVolumes(store, alias, view).elementVolume).toBe(8);
+        view.createEntity('IFCRELDEFINESBYTYPE', ['r2', null, null, null, [alias], 90]);
+        expect(extractMaterialVolumes(store, alias, view).elementVolume).toBe(20);
     });
 
     it('decodes a shared source quantity set once and applies each project scale during replay', async () => {

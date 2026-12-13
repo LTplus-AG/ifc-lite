@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { getReference, getReferences } from './attribute-helpers.js';
+import { getReference } from './attribute-helpers.js';
 import { isMaterialMemberOf } from './material-definitions.js';
 import type { MaterialRecordReader } from './material-overlay.js';
 
@@ -122,6 +122,9 @@ export function readMaterialDefinition(
             // end of the same element and must not contribute a second set.
             const next = getReference(attrs[0]);
             if (next === undefined) return unavailable;
+            // ForLayerSet and ForProfileSet must name a set, never a bare material.
+            const expected = isMaterialMemberOf(typeUpper, 'IFCMATERIALLAYERSETUSAGE') ? 'IFCMATERIALLAYERSET' : 'IFCMATERIALPROFILESET';
+            if (mode === 'strict' && read(next)?.type.toUpperCase() !== expected) return unavailable;
             id = next;
             continue;
         }
@@ -138,11 +141,19 @@ export function readMaterialDefinition(
 
         const { kind, membersSlot, memberType, materialSlot, nameSlot } = layout;
         const source = attrs[membersSlot];
-        const refs = getReferences(source) ?? [];
+        const slots: readonly unknown[] = Array.isArray(source) ? source : [];
         const members: RawMember[] = [];
         let needsWidths = false;
-        let unresolved = !Array.isArray(source) || refs.length === 0 || refs.length !== source.length;
-        for (const [index, ref] of refs.entries()) {
+        let unresolved = slots.length === 0;
+        let count = 0;
+        // Keep source positions: a skipped slot must not renumber later members.
+        for (const [index, slot] of slots.entries()) {
+            const ref = getReference(slot);
+            if (ref === undefined) {
+                unresolved = true;
+                continue;
+            }
+            count++;
             const record = read(ref);
             if (kind !== 'list' && (!record || (mode === 'strict' && !isMaterialMemberOf(record.type.toUpperCase(), memberType)))) {
                 unresolved = true;
@@ -165,7 +176,7 @@ export function readMaterialDefinition(
                 thickness, fraction,
             });
         }
-        return { mode, members, count: refs.length, needsWidths, unresolved };
+        return { mode, members, count, needsWidths, unresolved };
     }
     return unavailable;
 }

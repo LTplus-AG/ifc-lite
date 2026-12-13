@@ -25,8 +25,10 @@ export interface QuantityEntityRecord {
     attributes: readonly unknown[];
 }
 export type QuantityUnitResolver = (expressId: number) => ReturnType<typeof resolveUnitByRef>;
+/** The quantity set a complex group was read from, so callers can apply set-level edits and dedup. */
+export interface ComplexSource { setId: number; name: string; globalId?: string }
 /** Keep complex children out of the flat result and charge them to the same native read budget. */
-export type ComplexVisitor = (name: string, children: CollectedQuantity[]) => void;
+export type ComplexVisitor = (name: string, children: CollectedQuantity[], source: ComplexSource) => void;
 export type QuantityEntityReader = (expressId: number) => QuantityEntityRecord | null;
 
 /** One extracted quantity, in the shape both call sites report. */
@@ -272,7 +274,8 @@ export function readQuantitySetRecord(
         if (typeof name !== 'string' || !Array.isArray(refs)) return;
         chargeChildren?.(refs);
         // Stop at direct children even if the model contains cyclic groups.
-        onComplex(name, collectQuantitiesFromRefs(store, extractor, refs, readEntity, resolveCurrentUnit));
+        onComplex(name, collectQuantitiesFromRefs(store, extractor, refs, readEntity, resolveCurrentUnit),
+            { setId: qsetEntity.expressId, name: qsetName, globalId: qsetGlobalId });
     });
     const qsetAttrs = qsetEntity.attributes || [];
     // Left empty rather than a fabricated `QuantitySet #<id>` when the source

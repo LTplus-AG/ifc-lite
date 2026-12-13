@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { QuantitySet } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -12,6 +11,7 @@ import {
     readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
 } from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
+import { deletedQuantitySets, type QuantityJournalView } from './current-type-quantities.js';
 
 const MAX_SETS = 256;
 const MAX_MEMBERS = 4_096;
@@ -26,20 +26,29 @@ export function readEntityQuantities(
     return ids?.length ? readOccurrenceQuantities(store, ids, view, onComplex) : [];
 }
 
-interface QuantityOverlayView extends MetadataReadView {
-    getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[]): QuantitySet[];
-}
-
 /** Occurrence quantities with the view's quantity journal applied. An edit that
  * names a different unit, or changes the measure type, is dropped and reported:
- * only the native record carries the unit reference needed to convert it. */
+ * only the native record carries the unit reference needed to convert it.
+ * Complex groups reach `onComplex` only from sets the journal keeps, and only
+ * when their read succeeds; a refused group read keeps the flat result. */
 export function readCurrentEntityQuantities(
-    store: IfcDataStore, entityId: number, baseId: number, view?: QuantityOverlayView, onComplex?: ComplexVisitor,
+    store: IfcDataStore, entityId: number, baseId: number, view?: QuantityJournalView, onComplex?: ComplexVisitor,
 ): { sets: CollectedQuantitySet[]; refused: boolean } {
-    const sets = readEntityQuantities(store, baseId, view, onComplex);
-    if (!view?.getQuantitiesForEntity) return { sets, refused: false };
-    const base = sets.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
+    const groups: Parameters<ComplexVisitor>[] = [];
     let refused = false;
+    let sets: CollectedQuantitySet[];
+    try {
+        sets = readEntityQuantities(store, baseId, view, onComplex && ((...group) => groups.push(group)));
+    } catch (error) {
+        if (!onComplex || !(error instanceof OccurrenceQuantityReadError)) throw error;
+        groups.length = 0;
+        refused = true;
+        sets = readEntityQuantities(store, baseId, view);
+    }
+    const deleted = view ? deletedQuantitySets(view, entityId) : undefined;
+    for (const group of groups) if (!deleted?.has(group[2].name)) onComplex?.(...group);
+    if (!view?.getQuantitiesForEntity) return { sets, refused };
+    const base = sets.map(set => ({ ...set, quantities: set.quantities.map(q => ({ ...q, unit: q.explicitUnit })) }));
     const current = view.getQuantitiesForEntity(entityId, () => base).map(set => {
         const native = sets.find(candidate => candidate.name === set.name && candidate.globalId === set.globalId);
         return { name: set.name, globalId: set.globalId, quantities: set.quantities.flatMap(q => {
@@ -83,7 +92,12 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
             throw new OccurrenceQuantityReadError('Native occurrence quantity members are unreadable or exceed the read limit');
         }
     };
-    return { readEntity, resolveUnit, charge };
+    // Complex children are optional width data; refuse rather than drop an unreadable one.
+    const chargeChildren = (refs: unknown[]) => {
+        if (refs.some(ref => typeof ref !== 'number')) throw new OccurrenceQuantityReadError('Native complex quantity members are unreadable');
+        charge(refs);
+    };
+    return { readEntity, resolveUnit, charge, chargeChildren };
 }
 
 export function readOccurrenceQuantities(
@@ -103,7 +117,7 @@ export function readOccurrenceQuantities(
         const record = readSet(id);
         if (!record || (native && record.type.toUpperCase() !== 'IFCELEMENTQUANTITY')) continue;
         native?.charge(record.attributes[5]);
-        const set = readQuantitySetRecord(store, extractor, record, native?.readEntity, native?.resolveUnit, onComplex, native?.charge);
+        const set = readQuantitySetRecord(store, extractor, record, native?.readEntity, native?.resolveUnit, onComplex, native?.chargeChildren);
         if (set) result.push(set);
     }
     return result;

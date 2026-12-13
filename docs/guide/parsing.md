@@ -925,17 +925,28 @@ Each association splits the **same** element volume. Choose the association
 you need before summing its shares. Repeated materials keep their original
 positions. Layer thicknesses and constituent widths are in metres.
 Constituents with no `Fraction` share the remainder by matching complex
-quantity widths. If the occurrence supplies no widths, the reader checks
-the type before splitting equally. Width and volume inheritance are independent.
+quantity widths. Widths are taken per constituent name: a name with any
+usable occurrence width takes all its slots from the occurrence, and the
+type supplies only the names the occurrence lacks. Without widths for every
+such member, they split equally. Width and volume inheritance are independent.
+Widths from a quantity set the journal deletes, or from a duplicate set the
+type merge rejects, do not count.
 Profiles and lists split equally. For `IfcMaterialProfileSetUsageTapering`,
 the reader uses `ForProfileSet` and ignores `ForProfileEndSet`.
 A single material receives the whole volume.
 
-Check `complete` before using the result for totals. An association is
-`unresolved` if it lacks member records, if every explicit fraction is zero
+Check both `complete` and `elementVolume !== null` before using the result
+for totals. `complete` is about the material split; an element with no
+volume quantity can still be complete. A measured zero counts.
+
+An association is `unresolved` if it lacks or skips member records, if a
+usage names something other than a set, if every explicit fraction is zero
 and none is missing, or if explicit fractions leave nothing for members with
-no fraction. Layers with no usable thickness receive equal shares and also
-remain unresolved.
+no fraction. A layer set with any unusable thickness is unresolved; with none
+usable, its layers receive equal shares. `complete` is also false while
+relationships are still loading, or when a quantity read was refused: a
+type read, a complex width read over its limit, or an edited quantity
+whose unit cannot be converted.
 
 A material-only view may combine edited materials with source quantities,
 so `complete` is false. Server-parsed stores without source bytes provide

@@ -31,7 +31,7 @@ export interface ElementMaterialVolumes {
     elementVolume: number | null;
     volumeSource: 'NetVolume' | 'GrossVolume' | null;
     associations: readonly MaterialVolumeAssociation[];
-    /** False for unresolved materials, a refused quantity read, a material-only view, or a source-less
+    /** False for unresolved materials, a refused quantity read, pending relationships, a material-only view, or a source-less
      * server store. Server quantities retain raw values without the unit
      * references needed to convert them, so their volumes are null. */
     complete: boolean;
@@ -144,13 +144,18 @@ export function extractMaterialVolumes(
     const occurrence = hasSource ? readCurrentEntityQuantities(store, entityId, baseId, metadata, collector?.visit) : null;
     let volume = occurrence ? volumeFrom(occurrence.sets, units) : null;
     let refused = occurrence?.refused ?? false;
-    // Width precedence is per constituent name: an occurrence width for one
-    // name must not hide the type's width for another.
+    // Width precedence is per constituent name: a name with any usable
+    // occurrence width takes all its slots from the occurrence, and the
+    // type supplies only names the occurrence lacks.
     const missingWidths = collector && definitions.some(def => def.needsWidths && def.members.some(member =>
         member.kind === 'constituent' && member.memberName !== undefined && !hasWidth(collector.widths.get(widthKey(member.memberName)))));
     if (hasSource && (!volume || missingWidths)) {
         const inherited = missingWidths ? widthCollector(units) : undefined;
-        const type = readTypeQuantitiesForElement(store, baseId, metadata, inherited?.visit, cache.typeQuantities);
+        // An edited occurrence can carry its own type relationship; fall back to its saved base.
+        let type = readTypeQuantitiesForElement(store, metadata ? entityId : baseId, metadata, inherited?.visit, cache.typeQuantities);
+        if (metadata && baseId !== entityId && !type.quantities && !type.refused) {
+            type = readTypeQuantitiesForElement(store, baseId, metadata, inherited?.visit, cache.typeQuantities);
+        }
         refused ||= type.refused;
         volume ??= volumeFrom(type.quantities?.quantities ?? [], units);
         // Discard unmatched occurrence slots before pairing duplicate names from the type.
@@ -169,7 +174,7 @@ export function extractMaterialVolumes(
     });
     return {
         entityId, elementVolume, volumeSource: volume?.volumeSource ?? null, associations,
-        complete: hasSource && (!view || !!metadata) && !refused
+        complete: hasSource && !store.relationshipsPending && (!view || !!metadata) && !refused
             && state.complete && associations.every(association => !association.unresolved),
     };
 }

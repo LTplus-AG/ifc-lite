@@ -11,7 +11,7 @@ import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type C
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
 import { readQuantitySetRecord, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
-import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
+import { appendSetsFromSecondSource, secondSourceGroups, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
 
@@ -30,7 +30,7 @@ const unavailable = (reason: string): CurrentTypeQuantityResult => ({ status: 'u
 
 // Existing concrete views expose canonical quantity claims; partial metadata
 // providers retain their native-only contract. Export nomination is history-led.
-interface QuantityJournalView extends MetadataReadView {
+export interface QuantityJournalView extends MetadataReadView {
     getMutationsForEntity?(entityId: number): readonly { type: string; entityId: number; psetName?: string; propName?: string }[];
     getMutations?(): readonly { type: string; entityId: number; psetName?: string; propName?: string }[];
     getQuantityMutation?(entityId: number, qsetName: string, quantityName: string): unknown;
@@ -119,6 +119,18 @@ function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadVi
     return onComplex && entry.complexRefusal ? { ...entry.result, status: 'unavailable', reason: entry.complexRefusal } : entry.result;
 }
 
+/** Set names the journal deletes on one entity. History rows carry them; the views expose no direct query. */
+const journalRows = (journal: QuantityJournalView, entityId: number) =>
+    journal.getMutationsForEntity?.(entityId) ?? journal.getMutations?.() ?? [];
+
+export function deletedQuantitySets(
+    journal: QuantityJournalView, entityId: number, rows = journalRows(journal, entityId),
+): Set<string> {
+    return new Set(rows.filter(row => row.entityId === entityId && row.type === 'DELETE_QUANTITY_SET'
+        && typeof row.psetName === 'string' && (journal.isQuantitySetDeleted?.(entityId, row.psetName) ?? true))
+        .map(row => row.psetName as string));
+}
+
 function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView, current: CurrentInventory, onComplex?: ComplexVisitor): CurrentTypeQuantityResult {
     const type = effectiveMetadataRecord(store, typeId, view);
     if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return unavailable('Native assigned type is unavailable or unsupported');
@@ -152,14 +164,24 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         quantityReferences += refs.length;
         if (quantityReferences > MAX_QUANTITY_REFERENCES) throw new CurrentQuantityRefusal('Native type quantity references exceed the read limit');
     };
+    // Complex children are not normalized like the set's own list; refuse rather than drop one.
+    const chargeChildren = (refs: unknown[]) => {
+        if (refs.some(ref => typeof ref !== 'number')) throw new CurrentQuantityRefusal('Native complex quantity members are unreadable');
+        charge(refs);
+    };
     const journal = view as QuantityJournalView;
-    const names = new Set((journal.getMutationsForEntity?.(typeId) ?? journal.getMutations?.())?.filter(row => row.entityId === typeId &&
+    const rows = journalRows(journal, typeId);
+    const names = new Set(rows.filter(row => row.entityId === typeId &&
         ['CREATE_QUANTITY', 'UPDATE_QUANTITY', 'DELETE_QUANTITY', 'DELETE_QUANTITY_SET'].includes(row.type) &&
         typeof row.psetName === 'string' && (journal.getQuantityMutation === undefined
             || journal.isQuantitySetDeleted?.(typeId, row.psetName)
             || (typeof row.propName === 'string' && journal.getQuantityMutation(typeId, row.psetName, row.propName))))
-        .map(row => row.psetName).filter((name): name is string => typeof name === 'string') ?? []);
-    const readSets = (ids: number[]) => ids.flatMap(id => {
+        .map(row => row.psetName).filter((name): name is string => typeof name === 'string'));
+    // A journal-deleted set keeps its native record; its complex groups must not reach the caller.
+    const deletedSets = deletedQuantitySets(journal, typeId, rows);
+    const keys = new Set<string>();
+    const groups = onComplex && secondSourceGroups(onComplex, keys);
+    const readSets = (ids: number[], visit = groups?.first) => ids.flatMap(id => {
         if (view.isDeleted(id)) return [];
         const record = readEntity(id);
         if (!record) throw new CurrentQuantityRefusal('Native type quantity definition is unreadable');
@@ -191,7 +213,9 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         // this already validated schema slot, without changing native metadata.
         const attributes = [...record.attributes];
         attributes[5] = refs;
-        const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit, onComplex, charge);
+        const deleted = typeof record.attributes[2] === 'string' && deletedSets.has(record.attributes[2]);
+        const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit,
+            deleted ? undefined : visit, chargeChildren);
         if (set) for (const ref of refs) {
             const quantity = readEntity(ref);
             if (!quantity || quantity.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY'
@@ -205,8 +229,8 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     });
     const ownQuantities = readSets([...ownSetIds]);
     const quantities = [...ownQuantities];
-    const keys = new Set(quantities.map(setIdentityKey));
-    appendSetsFromSecondSource(quantities, ownSetIds, keys, relatedDefinitions, readSets);
+    for (const set of quantities) keys.add(setIdentityKey(set));
+    appendSetsFromSecondSource(quantities, ownSetIds, keys, relatedDefinitions, ids => readSets(ids, groups?.second));
     if (names.size && journal.getQuantitiesForEntity) {
         const base = quantities.map(set => ({ name: set.name, globalId: set.globalId,
             quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));

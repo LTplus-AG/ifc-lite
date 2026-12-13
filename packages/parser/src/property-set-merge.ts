@@ -14,6 +14,8 @@
  * resolves sets from more than one source needs the same answer.
  */
 
+import type { ComplexSource, ComplexVisitor } from './quantity-collect.js';
+
 /**
  * Compose an occurrence's own named sets with those it inherits from its
  * `IfcTypeProduct`, the way IFC defines the inheritance: **per item (property
@@ -212,4 +214,26 @@ export function appendSetsFromSecondSource<T extends { name: string; globalId?: 
         }
         into.push(set);
     }
+}
+
+/** Complex groups follow the same identity rule as the flat sets in
+ * {@link appendSetsFromSecondSource}: a second-source set whose identity the
+ * first source, or an earlier second-source set, already holds contributes nothing. */
+export function secondSourceGroups(visit: ComplexVisitor, firstSourceKeys: ReadonlySet<string>): { first: ComplexVisitor; second: ComplexVisitor } {
+    const owners = new Map<string, number>();
+    const claim = (source: ComplexSource) => {
+        if (!source.name && !source.globalId) return true;
+        const key = setIdentityKey(source);
+        const owner = owners.get(key);
+        if (owner !== undefined) return owner === source.setId;
+        owners.set(key, source.setId);
+        return true;
+    };
+    return {
+        first: (name, children, source) => { claim(source); visit(name, children, source); },
+        second: (name, children, source) => {
+            if ((source.name || source.globalId) && firstSourceKeys.has(setIdentityKey(source))) return;
+            if (claim(source)) visit(name, children, source);
+        },
+    };
 }

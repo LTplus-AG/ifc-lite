@@ -188,78 +188,95 @@ describe('sheet layout', () => {
   };
   const reqs = (out: ReturnType<typeof ok>) => out.state.doc.ids.specifications[0].requirements;
 
+  it('refuses a cell XML cannot carry, naming its row and column (#13369)', () => {
+    const out = importSheet({ headers: ['Entity', 'Property', 'Value'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'EI\u000160']], name: 'Walls' }, { format: 'csv' });
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.errors).toEqual([{ ref: 'Walls!row 2, Value', message: expect.stringContaining('XML cannot carry') }]);
+  });
+
+  it('gives a prohibited property no data type, noting one the sheet named (#13369)', () => {
+    const out = ok({
+      headers: ['Entity', 'Property', 'DataType', 'Required'],
+      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', 'prohibited'], ['IfcWall', 'Pset_WallCommon.IsExternal', '', 'prohibited']],
+    });
+    const facets = reqs(out).map((r) => r.facet);
+    expect(reqs(out).map((r) => r.optionality)).toEqual(['prohibited', 'prohibited']);
+    expect(facets.map((f) => (f.type === 'property' ? f.dataType : 'not a property'))).toEqual([undefined, undefined]);
+    expect(out.notes).toEqual([{ ref: 'row 2', message: 'a prohibited property has no datatype; dropped' }]);
+  });
+
   it('reads a checkbox column: blank rows are optional', () => {
     const out = ok({
-      headers: ['Entity', 'Property', 'Required'],
-      rows: [['IfcWall', 'Pset_WallCommon.FireRating', '✓'], ['IfcWall', 'Pset_WallCommon.IsExternal', '']],
+      headers: ['Entity', 'Property', 'DataType', 'Required'],
+      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '✓'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', '']],
     });
     expect(out.notes).toEqual([]);
     expect(reqs(out).map((r) => r.optionality)).toEqual(['required', 'optional']);
     // Among words, a stray mark leaves blanks required.
     const worded = ok({
-      headers: ['Entity', 'Property', 'Required'],
-      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'x'], ['IfcWall', 'Pset_WallCommon.IsExternal', ''], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'optional']],
+      headers: ['Entity', 'Property', 'DataType', 'Required'],
+      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', 'x'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', ''], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCLABEL', 'optional']],
     });
     expect(reqs(worded).map((r) => r.optionality)).toEqual(['required', 'required', 'optional']);
     // A placeholder reads as blank; a word the table does not know still counts as a word.
     const dashed = ok({
-      headers: ['Entity', 'Property', 'Required'],
-      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'x'], ['IfcWall', 'Pset_WallCommon.IsExternal', ''], ['IfcWall', 'Pset_WallCommon.LoadBearing', '-']],
+      headers: ['Entity', 'Property', 'DataType', 'Required'],
+      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', 'x'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', ''], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCLABEL', '-']],
     });
     expect(reqs(dashed).map((r) => r.optionality)).toEqual(['required', 'optional', 'optional']);
     expect(dashed.notes).toEqual([]);
     const german = ok({
-      headers: ['Entity', 'Property', 'Required'],
-      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'x'], ['IfcWall', 'Pset_WallCommon.IsExternal', ''], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'Pflicht']],
+      headers: ['Entity', 'Property', 'DataType', 'Required'],
+      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', 'x'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', ''], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCLABEL', 'Pflicht']],
     });
     expect(reqs(german).map((r) => r.optionality)).toEqual(['required', 'required', 'required']);
     expect(german.notes).toEqual([{ ref: 'row 4', message: 'cardinality "Pflicht" not recognised; read as required' }]);
     // An emoji check mark is a mark; a placeholder does not hide a later word; 1 and 0 are words.
     const mixed = ok({
-      headers: ['Entity', 'Property', 'Required'],
+      headers: ['Entity', 'Property', 'DataType', 'Required'],
       rows: [
-        ['IfcWall', 'Pset_WallCommon.FireRating', '✔\uFE0F'],
-        ['IfcWall', 'Pset_WallCommon.IsExternal', ''],
-        ['IfcWall', 'Pset_WallCommon.LoadBearing', '-'],
-        ['IfcWall', 'Pset_WallCommon.LoadBearing', 'optional'],
+        ['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '✔\uFE0F'],
+        ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', ''],
+        ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCLABEL', '-'],
+        ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCLABEL', 'optional'],
       ],
     });
     expect(reqs(mixed).map((r) => r.optionality)).toEqual(['required', 'required', 'optional']);
     expect(mixed.notes).toEqual([]);
     // Ticked and unticked boxes; Ja is a mark like yes.
     const boxes = ok({
-      headers: ['Entity', 'Property', 'Required'],
-      rows: [['IfcWall', 'Pset_WallCommon.FireRating', '☑'], ['IfcWall', 'Pset_WallCommon.IsExternal', '☐'], ['IfcWall', 'Pset_WallCommon.LoadBearing', ''], ['IfcWall', 'Pset_WallCommon.Combustible', 'Ja'], ['IfcWall', 'Pset_WallCommon.Compartmentation', '✔\uFE0E']],
+      headers: ['Entity', 'Property', 'DataType', 'Required'],
+      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '☑'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', '☐'], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCLABEL', ''], ['IfcWall', 'Pset_WallCommon.Combustible', 'IFCLABEL', 'Ja'], ['IfcWall', 'Pset_WallCommon.Compartmentation', 'IFCLABEL', '✔\uFE0E']],
     });
     expect(reqs(boxes).map((r) => r.optionality)).toEqual(['required', 'optional', 'optional', 'required', 'required']);
     expect(boxes.notes).toEqual([]);
     // ☒ is a tick, and next to ticks a cross is the contrast; dash and dot runs and n/a are blank.
     const crossed = ok({
-      headers: ['Entity', 'Property', 'Required'],
-      rows: [['IfcWall', 'Pset_WallCommon.FireRating', '☒'], ['IfcWall', 'Pset_WallCommon.IsExternal', '---'], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'N/A'], ['IfcWall', 'Pset_WallCommon.Combustible', '✗']],
+      headers: ['Entity', 'Property', 'DataType', 'Required'],
+      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '☒'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', '---'], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCLABEL', 'N/A'], ['IfcWall', 'Pset_WallCommon.Combustible', 'IFCLABEL', '✗']],
     });
     expect(reqs(crossed).map((r) => r.optionality)).toEqual(['required', 'optional', 'optional', 'optional']);
     expect(crossed.notes).toEqual([{ ref: 'row 5', message: 'crosses next to ticks read as optional' }]);
     // More glyphs; n.a. forms are blank; × next to ○ or ✓ is a no.
     const glyphs = ok({
-      headers: ['Entity', 'Property', 'Required'],
-      rows: [['IfcWall', 'Pset_WallCommon.FireRating', '√'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'n. a.'], ['IfcWall', 'Pset_WallCommon.LoadBearing', '✕'], ['IfcWall', 'Pset_WallCommon.Combustible', 'tba']],
+      headers: ['Entity', 'Property', 'DataType', 'Required'],
+      rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '√'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', 'n. a.'], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCLABEL', '✕'], ['IfcWall', 'Pset_WallCommon.Combustible', 'IFCLABEL', 'tba']],
     });
     expect(reqs(glyphs).map((r) => r.optionality)).toEqual(['required', 'optional', 'optional', 'optional']);
     expect(glyphs.notes).toEqual([{ ref: 'row 4', message: 'crosses next to ticks read as optional' }]);
-    const circles = ok({ headers: ['Entity', 'Property', 'Required'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', '○'], ['IfcWall', 'Pset_WallCommon.IsExternal', '×'], ['IfcWall', 'Pset_WallCommon.LoadBearing', '']] });
+    const circles = ok({ headers: ['Entity', 'Property', 'DataType', 'Required'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '○'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', '×'], ['IfcWall', 'Pset_WallCommon.LoadBearing', 'IFCLABEL', '']] });
     expect(reqs(circles).map((r) => r.optionality)).toEqual(['required', 'optional', 'optional']);
     // Crosses alone are the ticks.
-    const crossesOnly = ok({ headers: ['Entity', 'Property', 'Required'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', '❌'], ['IfcWall', 'Pset_WallCommon.IsExternal', '']] });
+    const crossesOnly = ok({ headers: ['Entity', 'Property', 'DataType', 'Required'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '❌'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', '']] });
     expect(reqs(crossesOnly).map((r) => r.optionality)).toEqual(['required', 'optional']);
     // An entity-only row's cardinality does not decide how blanks read.
-    const headed = ok({ headers: ['Entity', 'Property', 'Required'], rows: [['IfcWall', '', 'mandatory'], ['IfcWall', 'Pset_WallCommon.FireRating', '✓'], ['IfcWall', 'Pset_WallCommon.IsExternal', '']] });
+    const headed = ok({ headers: ['Entity', 'Property', 'DataType', 'Required'], rows: [['IfcWall', '', '', 'mandatory'], ['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '✓'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', '']] });
     expect(reqs(headed).map((r) => r.optionality)).toEqual(['required', 'optional']);
     // A leading minus is no separator: -1 is noted, not read as 1.
-    const minus = ok({ headers: ['Entity', 'Property', 'Required'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', '-1'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'must-not']] });
+    const minus = ok({ headers: ['Entity', 'Property', 'DataType', 'Required'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '-1'], ['IfcWall', 'Pset_WallCommon.IsExternal', '', 'must-not']] });
     expect(reqs(minus).map((r) => r.optionality)).toEqual(['required', 'prohibited']);
     expect(minus.notes).toEqual([{ ref: 'row 2', message: 'cardinality "-1" not recognised; read as required' }]);
-    const binary = ok({ headers: ['Entity', 'Property', 'Required'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', '1'], ['IfcWall', 'Pset_WallCommon.IsExternal', '0']] });
+    const binary = ok({ headers: ['Entity', 'Property', 'DataType', 'Required'], rows: [['IfcWall', 'Pset_WallCommon.FireRating', 'IFCLABEL', '1'], ['IfcWall', 'Pset_WallCommon.IsExternal', 'IFCLABEL', '0']] });
     expect(reqs(binary).map((r) => r.optionality)).toEqual(['required', 'optional']);
     expect(binary.notes).toEqual([]);
   });

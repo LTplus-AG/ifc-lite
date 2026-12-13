@@ -21,7 +21,7 @@ import type { GateContext } from '../gate/context.js';
 import { NUMERIC_BASES } from '../gate/values.js';
 import type { FacetDraft } from '../ops/types.js';
 import { IFC_TYPE, XSD_BASE } from './ids-light-schema.js';
-import { buildImport, eq, splitPsetName, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
+import { buildImport, eq, notXmlAt, splitPsetName, type BuildImportOptions, type ImportFacet, type ImportNote, type ImportOutcome, type ImportPlan, type ImportSpec } from './plan.js';
 import { inferValue } from './value-infer.js';
 
 /** Own-key lookup: cell text such as `constructor` must not reach `Object.prototype`. */
@@ -162,6 +162,11 @@ interface RequirementGroup { facet: SheetFacet; pset: string; name: string; syst
 
 function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateContext | undefined, ref: string, notes: ImportNote[], marks: MarkReading): ImportFacet | undefined {
   const first = (f: SheetField, skip = (_: string): boolean => false): string => g.rows.map((r) => r.cell(f)).find((v) => v !== '' && !skip(v)) ?? '';
+  const card = first('cardinality', isPlaceholder);
+  const mark = markOf(card);
+  const read = mark ? marks[mark] : optionalityOf(card);
+  if (card && !read) notes.push({ ref, message: `cardinality "${card}" not recognised; read as required` });
+  const optionality = read ?? (card ? 'required' : marks.blank);
   let named: string | undefined;
   // Attribute, classification and material values are names and codes: never a range.
   let numeric: boolean | undefined = false;
@@ -182,8 +187,10 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
       notes.push({ ref, message: 'a property needs a property set and a name; left out' });
       return undefined;
     }
-    // No type named: any data type passes, as for IDS-Light.
-    draft = { type: 'property', propertySet: eq(g.pset), baseName: eq(g.name), ...(named ? { dataType: eq(named) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
+    // No type named: any data type passes, as for IDS-Light. A prohibited property must not exist, so IDS gives it none.
+    const prohibited = optionality === 'prohibited';
+    if (prohibited && first('dataType')) notes.push({ ref, message: 'a prohibited property has no datatype; dropped' });
+    draft = { type: 'property', propertySet: eq(g.pset), baseName: eq(g.name), ...(named && !prohibited ? { dataType: eq(named) } : {}), ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   } else if (g.facet === 'attribute') {
     if (!g.name) {
       notes.push({ ref, message: 'an attribute needs a name; left out' });
@@ -195,12 +202,8 @@ function requirementOf(g: RequirementGroup, versions: IFCVersion[], gate: GateCo
   } else {
     draft = { type: 'material', ...(value ? { value } : {}), ...(uri ? { uri } : {}) };
   }
-  const card = first('cardinality', isPlaceholder);
-  const mark = markOf(card);
-  const optionality = mark ? marks[mark] : optionalityOf(card);
-  if (card && !optionality) notes.push({ ref, message: `cardinality "${card}" not recognised; read as required` });
   const instructions = first('instructions');
-  return { draft, optionality: optionality ?? (card ? 'required' : marks.blank), ...(instructions ? { instructions } : {}) };
+  return { draft, optionality, ...(instructions ? { instructions } : {}) };
 }
 
 /** How far down a title or legend may push the header row. */
@@ -222,10 +225,27 @@ export function sheetTableFromGrid(grid: string[][], name?: string, rowNumbers?:
   return { headers: grid[h] ?? [], rows: grid.slice(h + 1), ...(numbers ? { rowNumbers: numbers.slice(h + 1) } : {}), ...(name !== undefined ? { name } : {}) };
 }
 
+const rowRef = (table: SheetTable, n: number): string => (table.name ? `${table.name}!row ${n}` : `row ${n}`);
+/** The worksheet row of `table.rows[i]`, after the header row. */
+const rowNumber = (table: SheetTable, i: number): number => table.rowNumbers?.[i] ?? i + 2;
+
+/** The first cell XML cannot carry, as a note at its row and column. */
+function notXmlCell(table: SheetTable): ImportNote | undefined {
+  const header = notXmlAt(table.headers, 'headers');
+  if (header) return header;
+  for (const [i, cells] of table.rows.entries()) {
+    for (const [c, cell] of cells.entries()) {
+      const note = notXmlAt(cell);
+      if (note) return { ...note, ref: `${rowRef(table, rowNumber(table, i))}, ${table.headers[c]?.trim() || `column ${c + 1}`}` };
+    }
+  }
+  return undefined;
+}
+
 /** Map a table to an import plan. Returns errors when the entity column cannot be found. */
 function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportPlan | { errors: ImportNote[] } {
   const columns = detectSheetColumns(table.headers);
-  const at = (n: number): string => (table.name ? `${table.name}!row ${n}` : `row ${n}`);
+  const at = (n: number): string => rowRef(table, n);
   if (columns.entity === undefined) {
     return { errors: [{ ref: 'headers', message: `no column names the IFC entity (headers: ${table.headers.join(', ')})` }] };
   }
@@ -236,7 +256,7 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
   let firstCross: number | undefined;
   const specs = new Map<string, { name: string; description: string; rawVersion: string; versions: IFCVersion[]; entity: string; predefinedType: string; ref: string; groups: Map<string, RequirementGroup>; noted: Set<string> }>();
   table.rows.forEach((cells, i) => {
-    const n = table.rowNumbers?.[i] ?? i + 2; // worksheet row, after the header row
+    const n = rowNumber(table, i);
     const cell = (f: SheetField): string => {
       const c = columns[f];
       return c === undefined ? '' : (cells[c] ?? '').trim();
@@ -326,6 +346,8 @@ function planSheet(table: SheetTable, options: SheetImportOptions = {}): ImportP
 
 /** A spreadsheet table → a new Studio document, committed as one `xlsx` / `csv` import. */
 export function importSheet(table: SheetTable, options: SheetImportOptions = {}): ImportOutcome {
+  const notXml = notXmlCell(table);
+  if (notXml) return { ok: false, errors: [notXml] };
   const plan = planSheet(table, options);
   if ('errors' in plan) return { ok: false, errors: plan.errors };
   return buildImport(plan, { ...options, format: options.format ?? 'xlsx' });

@@ -135,6 +135,7 @@ function toInstant(text: string, base: XsdDateTimeBase): Instant | undefined {
   const m = DATE_TIME_PARTS.exec(base === 'xs:time' ? TIME_REFERENCE_DATE + text : text);
   if (!m) return undefined;
   const [, y, mo, d, h = '0', mi = '0', s = '0', frac = '', tz] = m;
+  if (y.length - (y[0] === '-' ? 1 : 0) > 8) return { seconds: 0, fraction: '', zoned: false, inexact: true };
   // A BCE year keeps its number, so its leap years are the ones the validator reads; XSD 1.0 has
   // no year zero, so its 366 days are taken out and -0001-12-31 is the day before 0001-01-01.
   const year = Number(y);
@@ -145,9 +146,7 @@ function toInstant(text: string, base: XsdDateTimeBase): Instant | undefined {
     const offset = (Number(tz.slice(1, 3)) * 60 + Number(tz.slice(4, 6))) * 60;
     seconds -= tz[0] === '+' ? offset : -offset;
   }
-  const instant: Instant = { seconds, fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined };
-  if (y.length - (y[0] === '-' ? 1 : 0) > 8) instant.inexact = true;
-  return instant;
+  return { seconds, fraction: frac.replace(/0+$/, ''), zoned: tz !== undefined };
 }
 
 function sign(n: number): -1 | 0 | 1 {

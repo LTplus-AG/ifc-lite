@@ -16,7 +16,7 @@ import type { MaterialInfo, MaterialLayerInfo, MaterialProfileInfo, MaterialCons
  * (IFC4) are instances of `IfcMaterialLayer` / `IfcMaterialProfile`, so an
  * exact-name test dropped every member a tapered or offset layer set carried.
  */
-function isMaterialMemberOf(typeUpper: string, expectedUpper: string): boolean {
+export function isMaterialMemberOf(typeUpper: string, expectedUpper: string): boolean {
     return typeUpper === expectedUpper
         || getInheritanceChain(typeUpper).some((ancestor) => ancestor.toUpperCase() === expectedUpper);
 }

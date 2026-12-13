@@ -1,0 +1,168 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { QuantityType } from '@ifc-lite/data';
+import type { IfcDataStore } from './columnar-parser.js';
+import { readTypeQuantitiesForElement, type SourceTypeQuantityCache } from './type-own-quantity-source.js';
+import { readEntityQuantities } from './current-occurrence-quantities.js';
+import { readCurrentProjectUnits } from './current-project-units.js';
+import type { MetadataReadView } from './effective-metadata-record.js';
+import { readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
+import { materialAssignmentState, materialRecordReader, type MaterialReadView, type MaterialRecordReader } from './material-overlay.js';
+import { resolveOwningIfcProjectId } from './owning-project.js';
+import { extractProjectUnits, ProjectUnits } from './project-units.js';
+import { quantitySiScale, type CollectedQuantity, type CollectedQuantitySet } from './quantity-collect.js';
+
+export interface MaterialVolumeShare extends MaterialMember {
+    /** Cubic metres, or null if the element has no convertible volume. */
+    volume: number | null;
+}
+
+export interface MaterialVolumeAssociation {
+    definitionId: number;
+    shares: readonly MaterialVolumeShare[];
+    unresolved: boolean;
+}
+
+export interface ElementMaterialVolumes {
+    entityId: number;
+    /** Cubic metres. A measured zero is distinct from a missing volume. */
+    elementVolume: number | null;
+    volumeSource: 'NetVolume' | 'GrossVolume' | null;
+    associations: readonly MaterialVolumeAssociation[];
+    /** False for unresolved materials, a material-only view, or a source-less
+     * server store. Server quantities retain raw values without the unit
+     * references needed to convert them, so their volumes are null. */
+    complete: boolean;
+}
+
+// Material-only facades lack the mutation readers required by the metadata APIs.
+function hasMetadata(view: MaterialReadView): view is MetadataReadView {
+    return !!(view.getNewEntity && view.getPositionalMutationsForEntity &&
+        view.getAttributeMutationsForEntity && view.getMutationRevision);
+}
+
+interface VolumeCache {
+    source: IfcDataStore['source'];
+    revision: number | undefined;
+    units: Map<number | undefined, ProjectUnits | null>;
+    definitions: Map<number, MaterialDefinition>;
+    typeQuantities: SourceTypeQuantityCache;
+    read?: MaterialRecordReader;
+}
+
+const caches = new WeakMap<IfcDataStore, WeakMap<MaterialReadView | IfcDataStore, VolumeCache>>();
+
+function volumeCache(store: IfcDataStore, view?: MaterialReadView | null): VolumeCache {
+    let views = caches.get(store);
+    if (!views) { views = new WeakMap(); caches.set(store, views); }
+    const revision = view?.getMutationRevision?.();
+    const key = view ?? store;
+    const cached = views.get(key);
+    if (cached && cached.revision === revision && cached.source === store.source) return cached;
+    const fresh: VolumeCache = { source: store.source, revision, units: new Map(), definitions: new Map(), typeQuantities: new Map() };
+    // A mutable view without a revision cannot reliably invalidate its entries.
+    if (!view || revision !== undefined) views.set(key, fresh);
+    return fresh;
+}
+
+function projectUnits(store: IfcDataStore, id: number, cache: VolumeCache, view?: MetadataReadView) {
+    const project = resolveOwningIfcProjectId(store.entityIndex, store.relationships, id);
+    const cached = cache.units.get(project);
+    if (cached !== undefined) return cached;
+    const units = view ? readCurrentProjectUnits(store, view, project).value
+        : extractProjectUnits(store.source, store.entityIndex, project);
+    cache.units.set(project, units);
+    return units;
+}
+
+const emptyUnits = ProjectUnits.empty();
+
+function siValue(quantity: CollectedQuantity, units: ProjectUnits | null): number | undefined {
+    if (quantity.explicitUnitSiScale === undefined) {
+        if (!units) return undefined;
+        // A failed declaration must not inherit the default for an omitted unit.
+        if (quantity.type === QuantityType.Volume && !units.unitForMeasure('IfcVolumeMeasure')) return undefined;
+        if ((quantity.type === QuantityType.Length || !units.resolvedForUnitType('VOLUMEUNIT'))
+            && !units.unitForMeasure('IfcLengthMeasure')) return undefined;
+    }
+    const scale = quantitySiScale(quantity, units ?? emptyUnits);
+    const value = quantity.value * scale;
+    return scale > 0 && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function volumeFrom(sets: CollectedQuantitySet[], units: ProjectUnits | null) {
+    for (const volumeSource of ['NetVolume', 'GrossVolume'] as const) {
+        for (const set of sets) {
+            for (const quantity of set.quantities) {
+                if (quantity.type !== QuantityType.Volume || quantity.name !== volumeSource) continue;
+                const elementVolume = siValue(quantity, units);
+                if (elementVolume !== undefined) return { elementVolume, volumeSource };
+            }
+        }
+    }
+    return null;
+}
+
+function widthCollector(units: ProjectUnits | null) {
+    const widths = new Map<string, (number | undefined)[]>();
+    let found = false;
+    const visit = (name: string, children: CollectedQuantity[]) => {
+        const key = name.trim().toLowerCase();
+        const width = children.find(q => q.type === QuantityType.Length && q.name.trim().toLowerCase() === 'width');
+        const matches = widths.get(key) ?? [];
+        const value = width && siValue(width, units);
+        if (value !== undefined) found = true;
+        matches.push(value);
+        widths.set(key, matches);
+    };
+    return { widths, visit, get found() { return found; } };
+}
+
+/** Each association independently apportions the full element volume.
+ * IfcMaterialProfileSetUsageTapering uses ForProfileSet and ignores ForProfileEndSet. */
+export function extractMaterialVolumes(
+    store: IfcDataStore, entityId: number, view?: MaterialReadView | null,
+): ElementMaterialVolumes {
+    const baseId = view?.resolveBaseEntityId?.(entityId) ?? entityId;
+    const metadata = view && hasMetadata(view) ? view : undefined;
+    const cache = volumeCache(store, view);
+    const hasSource = Boolean(store.source?.length);
+    const units = hasSource ? projectUnits(store, baseId, cache, metadata) : null;
+    const state = materialAssignmentState(store, entityId, view);
+    const definitions = state.defIds.map(id => {
+        const cached = cache.definitions.get(id);
+        if (cached) return cached;
+        cache.read ??= materialRecordReader(store, view);
+        const definition = readMaterialDefinition(cache.read, id, 'strict');
+        cache.definitions.set(id, definition);
+        return definition;
+    });
+    let collector = hasSource && definitions.some(def => def.needsWidths) ? widthCollector(units) : undefined;
+    let volume = hasSource ? volumeFrom(readEntityQuantities(store, baseId, metadata, collector?.visit), units) : null;
+    const inheritWidths = collector && !collector.found;
+    if (hasSource && (!volume || inheritWidths)) {
+        // Volume and width precedence are independent. Discard unmatched
+        // occurrence slots before pairing duplicate names from the type.
+        if (inheritWidths) collector = widthCollector(units);
+        const type = readTypeQuantitiesForElement(
+            store, baseId, metadata, inheritWidths ? collector?.visit : undefined, cache.typeQuantities,
+        );
+        volume ??= volumeFrom(type?.quantities ?? [], units);
+    }
+    const elementVolume = volume?.elementVolume ?? null;
+    const lengthScale = units?.unitForMeasure('IfcLengthMeasure')?.siScale;
+    const associations = definitions.map((definition, index): MaterialVolumeAssociation => {
+        const { members, unresolved } = weightMaterialMembers(definition, lengthScale, collector?.widths);
+        const shares = members.map(member => ({
+            ...member, volume: elementVolume === null ? null : elementVolume * member.fraction,
+        }));
+        return { definitionId: state.defIds[index], shares, unresolved };
+    });
+    return {
+        entityId, elementVolume, volumeSource: volume?.volumeSource ?? null, associations,
+        complete: hasSource && (!view || !!metadata)
+            && state.complete && associations.every(association => !association.unresolved),
+    };
+}

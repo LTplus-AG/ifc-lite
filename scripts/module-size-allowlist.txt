@@ -195,10 +195,9 @@
    530 packages/merge/src/three-way.ts
    558 packages/mutations/src/csv-connector.ts
    422 packages/oauth-pkce/src/token-manager.ts
-   856 packages/parser/src/columnar-parser.ts
+   844 packages/parser/src/columnar-parser.ts
    467 packages/parser/src/compact-entity-index.ts
    530 packages/parser/src/data-store-transport.ts
-   835 packages/parser/src/material-resolver.ts
    787 packages/parser/src/on-demand-extractors.ts
    494 packages/parser/src/source-bytes.ts
    511 packages/plugin-api/src/types.ts

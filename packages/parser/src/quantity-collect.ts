@@ -25,6 +25,8 @@ export interface QuantityEntityRecord {
     attributes: readonly unknown[];
 }
 export type QuantityUnitResolver = (expressId: number) => ReturnType<typeof resolveUnitByRef>;
+/** Keep complex children out of the flat result and charge them to the same native read budget. */
+export type ComplexVisitor = (name: string, children: CollectedQuantity[]) => void;
 export type QuantityEntityReader = (expressId: number) => QuantityEntityRecord | null;
 
 /** One extracted quantity, in the shape both call sites report. */
@@ -88,23 +90,10 @@ const SIMPLE_QUANTITY_VALUE_SLOT = 3;
  * `quantity-extractor.ts` already does for a type it does not recognise, so all
  * three quantity readers now agree.
  *
- * **Its nested quantities are dropped with it, and that is a known gap with no
- * tracking issue behind it.** Not "tracked separately" — an earlier version of
- * this comment said so and nothing tracked it. The children are lost in every
- * case — #3254's fixture nests two `IfcQuantityArea` totalling 26 m² that read
- * back as nothing — and a set whose ONLY member is a complex quantity collects
- * nothing, so since #3261 {@link readQuantitySet} drops the whole
- * `IfcElementQuantity` rather than reporting an empty one.
- *
- * The gap is deliberate rather than overlooked. Flattening the children into
- * this list would feed new names to a dozen name-keyed consumers, and — via the
- * mutable property view that re-writes a touched `IfcElementQuantity` from these
- * records, and `step-property-sets.ts` which emits them as flat siblings — would
- * permanently destroy the complex structure on the next export. Surfacing them
- * safely needs a representation these records do not have: one that read-side
- * consumers can see and the write-back path provably skips. Until that exists,
- * under-reporting is the lesser harm, and this paragraph is the whole of what
- * anyone is doing about it.
+ * A read-only visitor may inspect complex members separately (for example,
+ * constituent widths). Their children must stay out of the flat result:
+ * property write-back would otherwise re-emit them as siblings and destroy
+ * the original grouping. A complex-only set still yields no flat rows.
  *
  * An entity of a type absent from {@link QUANTITY_TYPE_MAP} still reports as a
  * `Count`, keeping its value under a wrong label rather than vanishing. No
@@ -122,6 +111,7 @@ export function collectQuantitiesFromRefs(
     refs: unknown,
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
+    visitComplex?: (group: QuantityEntityRecord) => void,
 ): CollectedQuantity[] {
     const quantities: CollectedQuantity[] = [];
     if (!Array.isArray(refs)) return quantities;
@@ -135,7 +125,10 @@ export function collectQuantitiesFromRefs(
         if (!qtyEntity) continue;
 
         const qtyTypeUpper = qtyEntity.type.toUpperCase();
-        if (qtyTypeUpper === COMPLEX_QUANTITY_TYPE) continue;
+        if (qtyTypeUpper === COMPLEX_QUANTITY_TYPE) {
+            visitComplex?.(qtyEntity);
+            continue;
+        }
 
         const qtyAttrs = qtyEntity.attributes || [];
         const qtyName = typeof qtyAttrs[0] === 'string' ? qtyAttrs[0] : '';
@@ -257,10 +250,11 @@ export function readQuantitySet(
     store: QuantityLookupStore,
     extractor: EntityExtractor,
     qsetRef: EntityRef,
+    onComplex?: ComplexVisitor,
 ): CollectedQuantitySet | null {
     const qsetEntity = extractor.extractEntity(qsetRef);
     if (!qsetEntity) return null;
-    return readQuantitySetRecord(store, extractor, qsetEntity);
+    return readQuantitySetRecord(store, extractor, qsetEntity, undefined, undefined, onComplex);
 }
 
 /** Shared collection for one effective native quantity-set record (#7353). */
@@ -270,7 +264,16 @@ export function readQuantitySetRecord(
     qsetEntity: QuantityEntityRecord,
     readEntity?: QuantityEntityReader,
     resolveCurrentUnit?: QuantityUnitResolver,
+    onComplex?: ComplexVisitor,
+    chargeChildren?: (refs: unknown[]) => void,
 ): CollectedQuantitySet | null {
+    const visitComplex = onComplex && ((group: QuantityEntityRecord) => {
+        const [name, , refs] = group.attributes;
+        if (typeof name !== 'string' || !Array.isArray(refs)) return;
+        chargeChildren?.(refs);
+        // Stop at direct children even if the model contains cyclic groups.
+        onComplex(name, collectQuantitiesFromRefs(store, extractor, refs, readEntity, resolveCurrentUnit));
+    });
     const qsetAttrs = qsetEntity.attributes || [];
     // Left empty rather than a fabricated `QuantitySet #<id>` when the source
     // declared no Name: this is `store.getQuantities()`'s answer, consumed
@@ -278,7 +281,7 @@ export function readQuantitySetRecord(
     // the model had genuinely declared that name (#3530 census).
     const qsetName = typeof qsetAttrs[2] === 'string' ? qsetAttrs[2] : '';
     const qsetGlobalId = typeof qsetAttrs[0] === 'string' ? qsetAttrs[0] : undefined;
-    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit);
+    const quantities = collectQuantitiesFromRefs(store, extractor, qsetAttrs[QUANTITIES_SLOT], readEntity, resolveCurrentUnit, visitComplex);
 
     if (quantities.length === 0) return null;
     return { name: qsetName, globalId: qsetGlobalId, quantities };

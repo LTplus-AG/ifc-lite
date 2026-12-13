@@ -914,6 +914,34 @@ groups.forEach((elementIds, code) => {
 });
 ```
 
+### Volume by material member
+
+Use `extractMaterialVolumes(store, entityId, view?)` to get an element's volume in
+cubic metres and a share for each material member. It tries `NetVolume`, then
+`GrossVolume` on the occurrence before checking the type. Missing or
+unconvertible volumes return `null`. Measured zero stays zero.
+
+Each association splits the **same** element volume. Choose the association
+you need before summing its shares. Repeated materials keep their original
+positions. Layer thicknesses and constituent widths are in metres.
+Constituents with no `Fraction` share the remainder by matching complex
+quantity widths. If the occurrence supplies no widths, the reader checks
+the type before splitting equally. Width and volume inheritance are independent.
+Profiles and lists split equally. For `IfcMaterialProfileSetUsageTapering`,
+the reader uses `ForProfileSet` and ignores `ForProfileEndSet`.
+A single material receives the whole volume.
+
+Check `complete` before using the result for totals. An association is
+`unresolved` if it lacks member records, if every explicit fraction is zero
+and none is missing, or if explicit fractions leave nothing for members with
+no fraction. Layers with no usable thickness receive equal shares and also
+remain unresolved.
+
+A material-only view may combine edited materials with source quantities,
+so `complete` is false. Server-parsed stores without source bytes provide
+raw quantity values without the unit references needed to convert them.
+Their volumes are `null` and `complete` is false.
+
 ### Other on-demand readers
 
 `@ifc-lite/parser` exports more store readers than this page walks through.

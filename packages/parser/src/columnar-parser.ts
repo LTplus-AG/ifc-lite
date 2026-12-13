@@ -20,7 +20,7 @@ import { EntityExtractor } from './entity-extractor.js';
 import { resolveLengthUnit, type LengthUnitSource } from './unit-extractor.js';
 import type { ExtractedProperty } from './property-value-parser.js';
 import type { CollectedQuantity } from './quantity-collect.js';
-import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
+import { readEntityQuantities } from './current-occurrence-quantities.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { prepareColumnarEntities, type ColumnarEntityInput } from './columnar-entity-preparation.js';
 import type { DropCensus } from './drop-census.js';
@@ -769,18 +769,7 @@ export class ColumnarParser {
         entityId: number,
         view?: MetadataReadView
     ): Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> {
-        // Use on-demand extraction if map is available (preferred for single-entity access)
-        if (!store.onDemandQuantityMap || !store.source?.length) {
-            // Fallback to pre-computed quantity table (e.g., server-parsed data)
-            return store.quantities.getForEntity(entityId);
-        }
-
-        const qsetIds = store.onDemandQuantityMap.get(entityId);
-        if (!qsetIds || qsetIds.length === 0) {
-            return [];
-        }
-
-        return readOccurrenceQuantities(store, qsetIds, view);
+        return readEntityQuantities(store, entityId, view);
     }
 }
 
@@ -802,8 +791,7 @@ export function extractQuantitiesOnDemand(
     entityId: number,
     view?: MetadataReadView
 ): Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> {
-    const parser = new ColumnarParser();
-    return parser.extractQuantitiesOnDemand(store, entityId, view);
+    return readEntityQuantities(store, entityId, view);
 }
 
 // Re-export on-demand extraction functions from focused module

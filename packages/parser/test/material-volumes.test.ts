@@ -1,0 +1,401 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { QuantityTableBuilder, QuantityType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import {
+    collectMaterialLeaves, EntityExtractor, extractMaterialVolumes, IfcParser,
+    OccurrenceQuantityReadError, readCurrentTypeQuantities, resolveAllMaterialDefIds,
+} from '../src/index.js';
+import { EMPTY_SOURCE_BYTES } from '../src/source-bytes.js';
+
+function parse(body: string, units = '#3,#4') {
+    return new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('p',$,'Project',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((${units}));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#4=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#5=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#6=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);
+#10=IFCWALL('w',$,'Wall',$,$,$,$,$,$);
+#11=IFCMATERIAL('A',$,'Finish');
+#12=IFCMATERIAL('B',$,$);
+${body}
+ENDSEC;
+END-ISO-10303-21;`).buffer);
+}
+
+function quantities(ids: string) {
+    return `#20=IFCELEMENTQUANTITY('q',$,'Qto_WallBaseQuantities',$,$,(${ids}));
+#21=IFCRELDEFINESBYPROPERTIES('r',$,$,$,(#10),#20);`;
+}
+
+const layers = `#31=IFCMATERIALLAYER(#11,50.,$,'Front',$,$,$);
+#32=IFCMATERIALLAYER(#12,100.,$,'Core',$,$,$);
+#33=IFCMATERIALLAYER(#11,50.,$,'Back',$,$,$);
+#34=IFCMATERIALLAYERSET((#31,#32,#33),'Layers',$);
+#35=IFCMATERIALLAYERSETUSAGE(#34,.AXIS2.,.POSITIVE.,0.,$);
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#35);`;
+
+function constituents(...fractions: string[]) {
+    return fractions.map((f, i) => `#${40 + i}=IFCMATERIALCONSTITUENT('Skin',$,#11,${f},$);`).join('\n') + `
+#50=IFCMATERIALCONSTITUENTSET('Set',$,(${fractions.map((_, i) => '#' + (40 + i)).join(',')}));
+#51=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#50);`;
+}
+
+describe('extractMaterialVolumes', () => {
+    it('keeps repeated layers separate and scales mm independently of the project volume unit', async () => {
+        const store = await parse(`${layers}
+#37=IFCRELASSOCIATESMATERIAL('b',$,$,$,(#10),#34);
+#38=IFCRELASSOCIATESMATERIAL('c',$,$,$,(#10),#12);
+#22=IFCQUANTITYVOLUME('GrossVolume',$,$,15.,$);
+#23=IFCQUANTITYVOLUME('NetVolume',$,$,12.,$);
+${quantities('#22,#23')}`);
+        const result = extractMaterialVolumes(store, 10);
+        expect(result).toMatchObject({ entityId: 10, elementVolume: 12, volumeSource: 'NetVolume', complete: true });
+        expect(result.associations.map(a => a.definitionId)).toEqual(resolveAllMaterialDefIds(store, 10));
+        const [usage, direct, plain] = result.associations;
+        expect(usage.shares).toEqual(direct.shares);
+        expect(usage.shares.map(s => [s.index, s.materialId, s.memberName, s.width, s.fraction, s.volume])).toEqual([
+            [0, 11, 'Front', 0.05, 0.25, 3], [1, 12, 'Core', 0.1, 0.5, 6], [2, 11, 'Back', 0.05, 0.25, 3],
+        ]);
+        expect(usage.shares.every(s => s.kind === 'layer' && s.fractionSource === 'thickness')).toBe(true);
+        expect(plain.shares).toMatchObject([{ kind: 'material', fraction: 1, fractionSource: 'single', volume: 12 }]);
+        expect(collectMaterialLeaves(store, 35)).toMatchObject([
+            { id: 11, name: 'A', category: 'Finish', weight: 0.5 }, { id: 12, weight: 0.5 },
+        ]);
+    });
+
+    it('pairs duplicate names in source order, even for explicit zeros, and weights only the remainder', async () => {
+        const store = await parse(`${constituents('0.', '0.25', '$', '$')}
+#22=IFCQUANTITYVOLUME('NetVolume',$,#6,8000000000.,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#64),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#65),'Part',$,$);
+#62=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#68,#66),'Part',$,$);
+#63=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#67),'Part',$,$);
+#64=IFCQUANTITYLENGTH('Width',$,$,90.,$);
+#65=IFCQUANTITYLENGTH('Height',$,$,500.,$);
+#66=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#67=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);
+#68=IFCQUANTITYAREA('Width',$,$,999.,$);
+${quantities('#22,#60,#61,#62,#63')}`);
+        const { shares } = extractMaterialVolumes(store, 10).associations[0];
+        expect(shares.map(s => [s.width, s.fractionSource, s.fraction, s.volume])).toEqual([
+            [0.09, 'fraction', 0, 0], [undefined, 'fraction', 0.25, 2],
+            [0.125, 'width-quantity', 0.1875, 1.5], [0.375, 'width-quantity', 0.5625, 4.5],
+        ]);
+        expect(shares.every(s => s.kind === 'constituent' && s.materialName === 'A')).toBe(true);
+    });
+
+    it('keeps widths and fractions local to each occurrence of one shared definition', async () => {
+        const store = await parse(`${constituents('$', '$').replace('(#10),#50', '(#10,#13),#50')}
+#13=IFCWALL('w2',$,'Other',$,$,$,$,$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,300.,$);
+${quantities('#60,#61')}
+#70=IFCELEMENTQUANTITY('q2',$,'Qto_WallBaseQuantities',$,$,(#61,#60));
+#71=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#13),#70);`);
+        const first = extractMaterialVolumes(store, 10).associations[0];
+        const second = extractMaterialVolumes(store, 13).associations[0];
+        expect(first.shares.map(s => s.width)).toEqual([0.1, 0.3]);
+        expect(second.shares[0].fraction).toBeCloseTo(0.75);
+        expect(first.shares[0].fraction).toBeCloseTo(0.25);
+        expect(extractMaterialVolumes(store, 10).associations[0]).toEqual(first);
+    });
+
+    it('charges nested members to the native read limit only when a fraction is missing', async () => {
+        // Each group alone fits the limit. Their children together exceed it.
+        const children = Array(2050).fill('#62').join(',');
+        const store = await parse(`${constituents('0.75', '0.25')}
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${children}),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(${children}),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,100.,$);
+${quantities('#60,#61')}`);
+        const view = new MutablePropertyView(null, 'm');
+        const result = extractMaterialVolumes(store, 10, view);
+        expect(result.associations[0].shares.map(s => s.fraction)).toEqual([0.75, 0.25]);
+        expect(result.associations[0].shares[0].width).toBeUndefined();
+        view.setPositionalAttribute(41, 3, null);
+        expect(() => extractMaterialVolumes(store, 10, view)).toThrow(OccurrenceQuantityReadError);
+    });
+
+    it('splits equally without widths, normalizes over-allocation and never replaces explicit zeros', async () => {
+        const equal = extractMaterialVolumes(await parse(constituents('0.25', '$', '$')), 10);
+        expect(equal.associations[0].shares.map(s => [s.fraction, s.fractionSource])).toEqual([
+            [0.25, 'fraction'], [0.375, 'equal'], [0.375, 'equal'],
+        ]);
+        const over = extractMaterialVolumes(await parse(constituents('0.75', '0.75', '$')), 10);
+        expect(over.associations[0].shares.map(s => s.fraction)).toEqual([0.5, 0.5, 0]);
+        const zero = extractMaterialVolumes(await parse(constituents('0.', '0.')), 10);
+        expect(zero.associations[0].shares.map(s => s.fraction)).toEqual([0, 0]);
+        expect(zero.complete).toBe(false);
+    });
+
+    it('gives equal shares to profiles and lists, with null volumes when measurements are absent', async () => {
+        const store = await parse(`#31=IFCMATERIALPROFILE('Top',$,#11,#39,$,$);
+#32=IFCMATERIALPROFILE('Bottom',$,#12,#39,$,$);
+#33=IFCMATERIALPROFILESET('Profiles',$,(#31,#32),$);
+#34=IFCMATERIALPROFILESETUSAGE(#33,$,$);
+#35=IFCMATERIALLIST((#11,#12,#11));
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#34);
+#37=IFCRELASSOCIATESMATERIAL('b',$,$,$,(#10),#35);
+#39=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,20.);`);
+        const result = extractMaterialVolumes(store, 10);
+        expect(result).toMatchObject({ complete: true, elementVolume: null, volumeSource: null });
+        const [profiles, list] = result.associations;
+        expect(profiles.shares.map(s => [s.kind, s.memberName, s.fraction])).toEqual([
+            ['profile', 'Top', 0.5], ['profile', 'Bottom', 0.5],
+        ]);
+        expect(list.shares.map(s => s.materialId)).toEqual([11, 12, 11]);
+        expect(list.shares.every(s => s.kind === 'list' && s.fraction === 1 / 3)).toBe(true);
+        expect([...profiles.shares, ...list.shares].every(s => s.fractionSource === 'equal' && s.volume === null)).toBe(true);
+    });
+
+    it('prefers occurrence GrossVolume over type NetVolume, preserves zero and cubes mm when needed', async () => {
+        const type = `#31=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('q',$,'Qto_WallBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYVOLUME('NetVolume',$,$,3000000000.,$);
+#34=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#31);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#31),#11);`;
+        const inherited = extractMaterialVolumes(await parse(type, '#3'), 10);
+        expect(inherited).toMatchObject({ volumeSource: 'NetVolume', elementVolume: 3 });
+        expect(inherited.associations[0].shares[0].volume).toBe(3);
+        const own = extractMaterialVolumes(await parse(`${type}
+#22=IFCQUANTITYVOLUME('GrossVolume',$,$,0.,$);
+${quantities('#22')}`), 10);
+        expect(own).toMatchObject({ volumeSource: 'GrossVolume', elementVolume: 0 });
+        expect(own.associations[0].shares[0].volume).toBe(0);
+    });
+
+    it('rejects mismatched units and exposes missing records without inventing shares', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,#5,5.,$);
+${quantities('#22')}`);
+        expect(extractMaterialVolumes(store, 10)).toMatchObject({ elementVolume: null, volumeSource: null, complete: true });
+        const server = extractMaterialVolumes({ ...store, source: EMPTY_SOURCE_BYTES }, 10);
+        expect(server).toMatchObject({ complete: false, associations: [{ definitionId: 35, unresolved: true, shares: [] }] });
+        const cycle = await parse(`#31=IFCMATERIALLAYERSETUSAGE(#31,.AXIS2.,.POSITIVE.,0.,$);
+#32=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#31);`);
+        expect(extractMaterialVolumes(cycle, 10).complete).toBe(false);
+    });
+
+    it('retains a layer without an optional Material and flags a broken member reference', async () => {
+        const store = await parse(layers.replace('#11,50.', '$,50.').replace('#32,#33', '#32,#999'));
+        const result = extractMaterialVolumes(store, 10);
+        expect(result.complete).toBe(false);
+        expect(result.associations[0]).toMatchObject({
+            unresolved: true, shares: [{ materialId: null, memberName: 'Front' }, { materialId: 12 }],
+        });
+    });
+
+    it('uses current thickness and volume without changing the source result', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const view = new MutablePropertyView(null, 'm');
+        expect(extractMaterialVolumes(store, 10, view).associations[0].shares[1].width).toBe(0.1);
+        view.setPositionalAttribute(3, 2, '.CENTI.');
+        view.setPositionalAttribute(32, 1, 300);
+        view.setPositionalAttribute(22, 3, 12);
+        expect(extractMaterialVolumes(store, 10, view).associations[0].shares[1]).toMatchObject({ width: 3, volume: 9 });
+        expect(extractMaterialVolumes(store, 10).associations[0].shares[1]).toMatchObject({ width: 0.1, volume: 4 });
+    });
+});
+
+describe('material volume resolution and coverage', () => {
+    it('uses ForProfileSet and ignores the different ForProfileEndSet of a tapered usage', async () => {
+        const store = await parse(`#31=IFCMATERIALPROFILE('Start',$,#11,#39,$,$);
+#32=IFCMATERIALPROFILE('End',$,#12,#39,$,$);
+#33=IFCMATERIALPROFILESET('Start set',$,(#31),$);
+#34=IFCMATERIALPROFILESET('End set',$,(#32),$);
+#35=IFCMATERIALPROFILESETUSAGETAPERING(#33,$,$,#34,$);
+#36=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#35);
+#39=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,20.);`);
+        expect(extractMaterialVolumes(store, 10)).toMatchObject({
+            complete: true, associations: [{ definitionId: 35, unresolved: false,
+                shares: [{ kind: 'profile', memberName: 'Start', materialId: 11, fraction: 1 }] }],
+        });
+    });
+
+    it('skips a malformed HasQuantities without losing the volume or consuming a width slot', async () => {
+        const store = await parse(`${constituents('$', '$')}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,4.,$);
+#59=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,$,'Part',$,$);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#63=IFCQUANTITYLENGTH('Width',$,$,375.,$);
+${quantities('#22,#59,#60,#61')}`);
+        for (const view of [new MutablePropertyView(null, 'm'), null]) {
+            const result = extractMaterialVolumes(store, 10, view);
+            expect(result.associations[0].shares.map(s => s.volume)).toEqual([1, 3]);
+        }
+    });
+
+    it('preserves zero usage weights on overflow while strict shares conserve the volume', async () => {
+        const store = await parse(`#31=IFCMATERIALLAYER(#11,1.E308,$,$,$,$,$);
+#32=IFCMATERIALLAYER(#12,1.E308,$,$,$,$,$);
+#34=IFCMATERIALLAYERSET((#31,#32),'Layers',$);
+#35=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#10),#34);`);
+        expect(collectMaterialLeaves(store, 34).map(m => m.weight)).toEqual([0, 0]);
+        expect(extractMaterialVolumes(store, 10).associations[0].shares.map(s => s.fraction)).toEqual([0.5, 0.5]);
+    });
+
+    it('flags missing fractions when explicit shares exhaust or exceed the whole', async () => {
+        for (const explicit of ['0.5', '0.75']) {
+            const result = extractMaterialVolumes(await parse(constituents(explicit, explicit, '$')), 10);
+            expect(result.associations[0].shares.map(s => s.fraction)).toEqual([0.5, 0.5, 0]);
+            expect(result).toMatchObject({ complete: false, associations: [{ unresolved: true }] });
+        }
+    });
+
+    it('marks equal layer shares unresolved when no thickness is usable', async () => {
+        const store = await parse(layers.replaceAll('50.', '0.').replace('100.', '-1.'));
+        const result = extractMaterialVolumes(store, 10);
+        expect(result.associations[0].shares.map(s => s.fraction)).toEqual([1 / 3, 1 / 3, 1 / 3]);
+        expect(result.associations[0].shares.every(s => s.fractionSource === 'equal')).toBe(true);
+        expect(result).toMatchObject({ complete: false, associations: [{ unresolved: true }] });
+    });
+
+    it('inherits type widths independently of volume and prefers occurrence widths', async () => {
+        const type = `${constituents('$', '$')}
+#31=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60,#61));
+#33=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+#34=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#31);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`;
+        const store = await parse(type);
+        const volumes = (result: ReturnType<typeof extractMaterialVolumes>) => result.associations[0].shares.map(s => s.volume);
+        expect(volumes(extractMaterialVolumes(store, 10))).toEqual([2, 6]);
+        const view = new MutablePropertyView(null, 'm');
+        view.setPositionalAttribute(62, 3, 375);
+        expect(volumes(extractMaterialVolumes(store, 10, view))).toEqual([4, 4]);
+        // A complex-only type set linked through IfcRelDefinesByProperties
+        // still supplies widths even though the flat reader returns no set.
+        const related = type.replace('(#32)', '$').replace('(#33,#60,#61)', '(#60,#61)');
+        const own = await parse(`${related}
+#35=IFCRELDEFINESBYPROPERTIES('rt',$,$,$,(#31),#32);
+#22=IFCQUANTITYVOLUME('GrossVolume',$,$,12.,$);
+${quantities('#22')}`);
+        expect(volumes(extractMaterialVolumes(own, 10))).toEqual([3, 9]);
+        const reversed = await parse(`${type}\n${quantities('#61,#60')}`);
+        expect(volumes(extractMaterialVolumes(reversed, 10))).toEqual([6, 2]);
+    });
+
+    it('flags a material-only view that cannot establish current quantity metadata', async () => {
+        const store = await parse(`${layers}
+#22=IFCQUANTITYVOLUME('NetVolume',$,$,8.,$);
+${quantities('#22')}`);
+        const view = {
+            isDeleted: () => false, getNewEntities: () => [],
+            getPositionalMutationsForEntity: (id: number) => id === 32 ? new Map([[1, 300]]) : null,
+        };
+        const result = extractMaterialVolumes(store, 10, view);
+        expect(result.associations[0].shares[1].volume).toBe(6);
+        expect(result.complete).toBe(false);
+    });
+
+    it('does not infer SI from a source-less table of raw server quantities', async () => {
+        const store = await parse('', '#3');
+        const table = new QuantityTableBuilder(store.strings);
+        table.add({ entityId: 10, qsetName: 'Base', quantityName: 'NetVolume', quantityType: QuantityType.Volume, value: 3e9 });
+        const server = { ...store, source: EMPTY_SOURCE_BYTES, quantities: table.build() };
+        expect(extractMaterialVolumes(server, 10)).toMatchObject({
+            elementVolume: null, volumeSource: null, complete: false, associations: [],
+        });
+    });
+});
+
+describe('shared type quantities', () => {
+    const others = [13, 14, 15, 16];
+    const ids = [10, ...others];
+    const walls = ids.map(id => '#' + id).join(',');
+    const model = `${others.map(id => `#${id}=IFCWALL('w${id}',$,'Wall',$,$,$,$,$,$);`).join('\n')}
+${constituents('$', '$').replace('(#10),#50', `(${walls}),#50`)}
+#31=IFCWALLTYPE('t',$,'Type',$,$,(#32),$,$,$,.STANDARD.);
+#32=IFCELEMENTQUANTITY('qt',$,'Qto_WallBaseQuantities',$,$,(#33,#60,#61));
+#33=IFCQUANTITYVOLUME('NetVolume',$,#4,8.,$);
+#34=IFCRELDEFINESBYTYPE('r',$,$,$,(${walls}),#31);
+#60=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#62),'Part',$,$);
+#61=IFCPHYSICALCOMPLEXQUANTITY('Skin',$,(#63),'Part',$,$);
+#62=IFCQUANTITYLENGTH('Width',$,$,125.,$);
+#63=IFCQUANTITYLENGTH('Width',$,#5,0.375,$);`;
+
+    it('reads a refused native type once across occurrences and retries after a revision', async () => {
+        const store = await parse(model.replace(',#4,8.', ',#999,8.'));
+        const view = new MutablePropertyView(null, 'm');
+        const reads = vi.spyOn(view, 'getMutationsForEntity');
+        try {
+            for (const id of ids) expect(extractMaterialVolumes(store, id, view).elementVolume).toBeNull();
+            expect(readCurrentTypeQuantities(store, 10, view).status).toBe('unavailable');
+            expect(reads.mock.calls.filter(([id]) => id === 31)).toHaveLength(1);
+            view.setPositionalAttribute(33, 2, 4);
+            expect(extractMaterialVolumes(store, 10, view).associations[0].shares.map(s => s.volume)).toEqual([2, 6]);
+        } finally {
+            reads.mockRestore();
+        }
+    });
+
+    it('can collect widths after an earlier occurrence needed only the type volume', async () => {
+        const store = await parse(`${model.replace('(#10,#13,#14,#15,#16),#50', '(#13,#14,#15,#16),#50')}
+#52=IFCRELASSOCIATESMATERIAL('single',$,$,$,(#10),#11);`);
+        for (const view of [null, new MutablePropertyView(null, 'm')]) {
+            const volumes = (id: number) => extractMaterialVolumes(store, id, view).associations[0].shares.map(s => s.volume);
+            expect(volumes(10)).toEqual([8]);
+            expect(volumes(13)).toEqual([2, 6]);
+            expect(volumes(10)).toEqual([8]);
+            expect(volumes(14)).toEqual([2, 6]);
+        }
+    });
+
+    it('decodes a shared source quantity set once and applies each project scale during replay', async () => {
+        const store = await parse(`${model}
+#80=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);
+#81=IFCUNITASSIGNMENT((#80,#4));
+#82=IFCPROJECT('p2',$,'Other project',$,$,$,$,$,#81);
+#83=IFCRELAGGREGATES('r1',$,$,$,#1,(#10));
+#84=IFCRELAGGREGATES('r2',$,$,$,#82,(#13,#14,#15,#16));`);
+        const decode = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+        try {
+            const first = extractMaterialVolumes(store, 10).associations[0].shares;
+            expect(first.map(s => s.volume)).toEqual([2, 6]);
+            for (const id of others) {
+                const shares = extractMaterialVolumes(store, id).associations[0].shares;
+                expect(shares.map(s => s.width)).toEqual([1.25, 0.375]);
+                expect(shares[0].volume).toBeCloseTo(8 * 10 / 13);
+            }
+            for (const id of [31, 32, 33, 60, 61, 62, 63]) {
+                expect(decode.mock.calls.filter(([ref]) => ref.expressId === id)).toHaveLength(1);
+            }
+        } finally {
+            decode.mockRestore();
+        }
+    });
+});
+
+const fixture = resolve(__dirname, '../../../tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc');
+it.skipIf(!existsSync(fixture))('preserves all five layers of Revit wall #4940 (pnpm fixtures)', async () => {
+    const store = await new IfcParser().parseColumnar(Uint8Array.from(readFileSync(fixture)).buffer);
+    const result = extractMaterialVolumes(store, 4940);
+    // #4950 gives the net volume. #4998 points to #4991, whose layers #4986 through #4990
+    // have thicknesses 12.5, 12.5, 75, 12.5 and 12.5 mm.
+    expect(result).toMatchObject({ complete: true, volumeSource: 'NetVolume', elementVolume: 1.56725 });
+    const { shares } = result.associations[0];
+    expect(shares.map(s => s.materialId)).toEqual([4957, 4957, 4966, 4957, 4957]);
+    expect(shares.map(s => s.fraction)).toEqual([0.1, 0.1, 0.6, 0.1, 0.1]);
+    expect(shares.reduce((sum, s) => sum + (s.volume ?? 0), 0)).toBeCloseTo(1.56725, 10);
+    console.table(shares.map(({ index, materialName, width, fraction, volume }) => ({ index, materialName, width, fraction, volume })));
+}, 30_000);

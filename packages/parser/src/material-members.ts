@@ -1,0 +1,210 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { getReference, getReferences } from './attribute-helpers.js';
+import { isMaterialMemberOf } from './material-definitions.js';
+import type { MaterialRecordReader } from './material-overlay.js';
+
+interface MemberIdentity {
+    materialId: number | null;
+    materialName?: string;
+    memberName?: string;
+    kind: 'layer' | 'constituent' | 'profile' | 'list' | 'material';
+    /** Zero-based position in the source definition, including repeated materials. */
+    index: number;
+}
+
+export interface MaterialMember extends MemberIdentity {
+    fraction: number;
+    fractionSource: 'thickness' | 'fraction' | 'width-quantity' | 'equal' | 'single';
+    /** Layer thickness or matching constituent Width, in metres. */
+    width?: number;
+}
+
+type Mode = 'strict' | 'usage';
+interface RawMember extends MemberIdentity {
+    category?: string;
+    thickness?: number;
+    fraction?: number;
+}
+
+export interface MaterialDefinition {
+    readonly mode: Mode;
+    readonly members: readonly RawMember[];
+    readonly count: number;
+    readonly needsWidths: boolean;
+    readonly unresolved: boolean;
+}
+
+interface Layout {
+    kind: Exclude<MaterialMember['kind'], 'material'>;
+    membersSlot: number;
+    memberType: string;
+    materialSlot: number | null;
+    nameSlot: number | null;
+}
+
+const layouts: Record<string, Layout> = {
+    IFCMATERIALLAYERSET: { kind: 'layer', membersSlot: 0, memberType: 'IFCMATERIALLAYER', materialSlot: 0, nameSlot: 3 },
+    IFCMATERIALPROFILESET: { kind: 'profile', membersSlot: 2, memberType: 'IFCMATERIALPROFILE', materialSlot: 2, nameSlot: 0 },
+    IFCMATERIALCONSTITUENTSET: { kind: 'constituent', membersSlot: 2, memberType: 'IFCMATERIALCONSTITUENT', materialSlot: 2, nameSlot: 0 },
+    IFCMATERIALLIST: { kind: 'list', membersSlot: 0, memberType: 'IFCMATERIAL', materialSlot: null, nameSlot: null },
+};
+
+type ConstituentWidths = ReadonlyMap<string, readonly (number | undefined)[]>;
+
+function nonnegative(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function name(value: unknown): string | undefined {
+    return typeof value === 'string' ? value : undefined;
+}
+
+/** Normalize in place, scaling first if summing finite measures overflowed. */
+function normalize(rows: MaterialMember[], mode: Mode): boolean {
+    let total = rows.reduce((sum, row) => sum + row.fraction, 0);
+    // The usage index historically divides by the raw sum, even on overflow.
+    if (mode === 'strict' && !Number.isFinite(total)) {
+        const largest = rows.reduce((max, row) => Math.max(max, row.fraction), 0);
+        for (const row of rows) row.fraction /= largest;
+        total = rows.reduce((sum, row) => sum + row.fraction, 0);
+    }
+    if (!total) return false;
+    for (const row of rows) row.fraction /= total;
+    return true;
+}
+
+function splitConstituents(rows: MaterialMember[], mode: Mode): boolean {
+    const missing = rows.filter(row => row.fractionSource !== 'fraction');
+    let exhausted = false;
+    if (missing.length) {
+        const remaining = Math.max(0, 1 - rows.reduce((sum, row) => sum + row.fraction, 0));
+        exhausted = mode === 'strict' && remaining === 0;
+        const byWidth = missing.every(row => row.width !== undefined) && missing.some(row => row.width);
+        if (byWidth) {
+            for (const row of missing) {
+                row.fractionSource = 'width-quantity';
+                row.fraction = row.width!;
+            }
+            normalize(missing, mode);
+            for (const row of missing) row.fraction *= remaining;
+        } else {
+            // Definition-only totals historically give implicit siblings a provisional
+            // share even when explicit fractions already exhaust the volume.
+            const share = mode === 'usage' && !remaining ? 1 / rows.length : remaining / missing.length;
+            for (const row of missing) row.fraction = share;
+        }
+    }
+    // An all-explicit-zero set has no basis for allocating the volume.
+    return normalize(rows, mode) && !exhausted;
+}
+
+/** Decode only definition data. The same set can serve elements with different units and widths. */
+export function readMaterialDefinition(
+    read: MaterialRecordReader, definitionId: number, mode: Mode,
+): MaterialDefinition {
+    const visited = new Set<number>();
+    const unavailable: MaterialDefinition = { mode, members: [], count: 0, needsWidths: false, unresolved: true };
+    let id = definitionId;
+    while (!visited.has(id)) {
+        visited.add(id);
+        const definition = read(id);
+        if (!definition) return unavailable;
+        const type = definition.type.toUpperCase();
+        const attrs = definition.attributes;
+        const usage = mode === 'strict'
+            ? isMaterialMemberOf(type, 'IFCMATERIALLAYERSETUSAGE') || isMaterialMemberOf(type, 'IFCMATERIALPROFILESETUSAGE')
+            : type === 'IFCMATERIALLAYERSETUSAGE' || type === 'IFCMATERIALPROFILESETUSAGE';
+        if (usage) {
+            // Tapering uses ForProfileSet. ForProfileEndSet describes the other
+            // end of the same element and must not contribute a second set.
+            const next = getReference(attrs[0]);
+            if (next === undefined) return unavailable;
+            id = next;
+            continue;
+        }
+
+        const layout = layouts[type];
+        if (!layout) {
+            // The usage index groups unknown definitions under their own id.
+            if (mode === 'strict' && type !== 'IFCMATERIAL') return unavailable;
+            return { mode, count: 1, needsWidths: false, unresolved: false, members: [{
+                kind: 'material', index: 0, materialId: id, materialName: name(attrs[0]),
+                category: type === 'IFCMATERIAL' ? name(attrs[2]) : undefined,
+            }] };
+        }
+
+        const { kind, membersSlot, memberType, materialSlot, nameSlot } = layout;
+        const source = attrs[membersSlot];
+        const refs = getReferences(source) ?? [];
+        const members: RawMember[] = [];
+        let needsWidths = false;
+        let unresolved = !Array.isArray(source) || refs.length === 0 || refs.length !== source.length;
+        for (const [index, ref] of refs.entries()) {
+            const record = read(ref);
+            if (kind !== 'list' && (!record || (mode === 'strict' && !isMaterialMemberOf(record.type.toUpperCase(), memberType)))) {
+                unresolved = true;
+                continue;
+            }
+            const fields = record?.attributes ?? [];
+            const materialId = materialSlot === null ? ref : getReference(fields[materialSlot]);
+            const material = materialSlot === null ? record : materialId === undefined ? null : read(materialId);
+            if (materialId !== undefined && material?.type.toUpperCase() !== 'IFCMATERIAL') unresolved = true;
+            if (materialId === undefined && kind === 'constituent') unresolved = true;
+            const fraction = kind === 'constituent' ? nonnegative(fields[3]) : undefined;
+            if (kind === 'constituent' && fraction === undefined) needsWidths = true;
+            members.push({
+                kind, index, materialId: materialId ?? null,
+                memberName: nameSlot === null ? undefined : name(fields[nameSlot]),
+                materialName: name(material?.attributes[0]), category: name(material?.attributes[2]),
+                thickness: kind === 'layer' ? nonnegative(fields[1]) : undefined, fraction,
+            });
+        }
+        return { mode, members, count: refs.length, needsWidths, unresolved };
+    }
+    return unavailable;
+}
+
+/** Allocate fresh rows so per-occurrence normalization never mutates the cached definition. */
+export function weightMaterialMembers(
+    definition: MaterialDefinition, lengthScale?: number, widths?: ConstituentWidths,
+) {
+    const positions = definition.needsWidths && widths?.size ? new Map<string, number>() : undefined;
+    const members = definition.members.map((raw): MaterialMember => {
+        const { kind, index, materialId, materialName, memberName } = raw;
+        const row: MaterialMember = {
+            kind, index, materialId, materialName, memberName,
+            fraction: 1 / definition.count, fractionSource: 'equal',
+        };
+        if (kind === 'material') {
+            row.fractionSource = 'single';
+        } else if (kind === 'layer') {
+            row.fraction = raw.thickness ?? 0;
+            row.fractionSource = 'thickness';
+            if (raw.thickness !== undefined && lengthScale !== undefined) row.width = nonnegative(raw.thickness * lengthScale);
+        } else if (kind === 'constituent') {
+            row.fraction = raw.fraction ?? 0;
+            if (raw.fraction !== undefined) row.fractionSource = 'fraction';
+            // Explicit fractions still consume their same-name width slot.
+            if (positions && memberName) {
+                const key = memberName.trim().toLowerCase();
+                const position = positions.get(key) ?? 0;
+                positions.set(key, position + 1);
+                row.width = widths?.get(key)?.[position];
+            }
+        }
+        return row;
+    });
+    const kind = members[0]?.kind;
+    const noThickness = kind === 'layer' && !normalize(members, definition.mode);
+    if (noThickness) {
+        for (const row of members) {
+            row.fraction = 1 / members.length;
+            row.fractionSource = 'equal';
+        }
+    }
+    const allocated = kind !== 'constituent' || splitConstituents(members, definition.mode);
+    return { members, unresolved: definition.unresolved || !allocated || (noThickness && definition.mode === 'strict') };
+}

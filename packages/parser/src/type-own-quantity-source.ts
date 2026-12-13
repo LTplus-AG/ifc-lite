@@ -7,7 +7,7 @@ import { extractCurrentTypeQuantities } from './current-type-quantities.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader } from './quantity-collect.js';
+import { readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
@@ -23,7 +23,8 @@ import { positionalMetadataValue } from './metadata-edit-value.js';
 export function extractQsetsFromIds(
     store: IfcDataStore,
     extractor: EntityExtractor,
-    qsetIds: number[]
+    qsetIds: number[],
+    onComplex?: ComplexVisitor,
 ): Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> {
     const result: Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> = [];
 
@@ -40,7 +41,7 @@ export function extractQsetsFromIds(
         // source suppressing a populated same-identity set from another, since
         // `extractTypeQuantitiesOnDemand` still dedups NAMED sets by
         // `(name, globalId)` identity (see {@link appendSetsFromSecondSource}).
-        const qset = readQuantitySet(store, extractor, qsetRef);
+        const qset = readQuantitySet(store, extractor, qsetRef, onComplex);
         if (qset) result.push(qset);
     }
 
@@ -63,21 +64,34 @@ export function extractTypeQuantitiesOnDemand(
     entityId: number,
     view?: MetadataReadView,
 ): TypeQuantityInfo | null {
-    if (view && store.source?.length) return extractCurrentTypeQuantities(store, entityId, view);
-    if (!store.relationships) return null;
+    return readTypeQuantitiesForElement(store, entityId, view);
+}
 
-    const typeIds = store.relationships.getRelated(entityId, RelationshipType.DefinesByType, 'inverse');
-    if (typeIds.length === 0) return null;
+export type SourceTypeQuantityCache = Map<number, {
+    quantities: TypeQuantityInfo | null;
+    groups?: Parameters<ComplexVisitor>[];
+}>;
 
-    const typeId = typeIds[0];
-    // @raw-entity-enumeration-ok the assigned source type comes from this relationship lookup
-    const typeRef = store.entityIndex.byId.get(typeId);
-    if (!typeRef || !store.source?.length) return null;
-    const typeEntity = new EntityExtractor(store.source).extractEntity(typeRef);
-    const typeName = typeEntity && typeof typeEntity.attributes?.[2] === 'string'
-        ? typeEntity.attributes[2] : typeRef.type;
-    const quantities = extractTypeEntityOwnQuantities(store, typeId);
-    return quantities.length ? { typeName, typeId, quantities } : null;
+/** Also visit type-owned complex quantities, including sets with no flat measurements. */
+export function readTypeQuantitiesForElement(
+    store: IfcDataStore, entityId: number, view?: MetadataReadView, onComplex?: ComplexVisitor,
+    cache?: SourceTypeQuantityCache,
+): TypeQuantityInfo | null {
+    if (view && store.source?.length) return extractCurrentTypeQuantities(store, entityId, view, onComplex);
+    const typeId = store.relationships?.getRelated(entityId, RelationshipType.DefinesByType, 'inverse')[0];
+    if (typeId === undefined) return null;
+    if (!cache) return sourceTypeQuantities(store, typeId, onComplex);
+
+    let entry = cache.get(typeId);
+    if (!entry || (onComplex && !entry.groups)) {
+        const groups: Parameters<ComplexVisitor>[] | undefined = onComplex ? [] : undefined;
+        const quantities = sourceTypeQuantities(store, typeId, groups && ((...args) => groups.push(args)));
+        entry = { quantities, groups };
+        cache.set(typeId, entry);
+    }
+    // A type can span projects. Replay raw children so each occurrence applies its own units.
+    if (onComplex && entry.groups) for (const group of entry.groups) onComplex(...group);
+    return entry.quantities;
 }
 
 /** Canonical source quantity sets for a selected type object or a native writer's base (#7355). */
@@ -87,9 +101,13 @@ export function extractTypeEntityOwnQuantities(
     view?: MetadataReadView,
 ): Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> {
     if (view) return currentTypeOwnQuantities(store, typeId, view);
+    return sourceTypeQuantities(store, typeId)?.quantities ?? [];
+}
+
+function sourceTypeQuantities(store: IfcDataStore, typeId: number, onComplex?: ComplexVisitor): TypeQuantityInfo | null {
     // @raw-entity-enumeration-ok point lookup for the caller's selected source type
     const typeRef = store.entityIndex.byId.get(typeId);
-    if (!typeRef || !store.source?.length || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) return [];
+    if (!typeRef || !store.source?.length || !getInheritanceChain(typeRef.type).includes('IfcTypeObject')) return null;
     const extractor = new EntityExtractor(store.source);
     const typeEntity = extractor.extractEntity(typeRef);
     const allQsets: Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> = [];
@@ -102,7 +120,7 @@ export function extractTypeEntityOwnQuantities(
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
             for (const id of hasPropertySets) if (typeof id === 'number') ownSetIds.add(id);
-            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds])) {
+            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], onComplex)) {
                 seenQsetKeys.add(setIdentityKey(qset));
                 allQsets.push(qset);
             }
@@ -113,10 +131,11 @@ export function extractTypeEntityOwnQuantities(
     const typeQsetIds = store.onDemandQuantityMap?.get(typeId);
     if (typeQsetIds && typeQsetIds.length > 0) {
         appendSetsFromSecondSource(allQsets, ownSetIds, seenQsetKeys, typeQsetIds,
-            (ids) => extractQsetsFromIds(store, extractor, ids));
+            (ids) => extractQsetsFromIds(store, extractor, ids, onComplex));
     }
 
-    return allQsets;
+    const typeName = typeof typeEntity?.attributes[2] === 'string' ? typeEntity.attributes[2] : typeRef.type;
+    return allQsets.length ? { typeName, typeId, quantities: allQsets } : null;
 }
 
 /** Native writer bases use canonical quantity decoding without losing opaque source atoms. */

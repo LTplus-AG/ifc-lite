@@ -7,34 +7,26 @@ import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
-import { readQuantitySet, readQuantitySetRecord, type QuantityEntityReader, type CollectedQuantity } from './quantity-collect.js';
+import {
+    readQuantitySetRecord, type QuantityEntityReader, type ComplexVisitor, type CollectedQuantitySet,
+} from './quantity-collect.js';
 import { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 
 const MAX_SETS = 256;
 const MAX_MEMBERS = 4_096;
 const MAX_UNIT_READS = 512;
 
-/** Source occurrence ownership remains canonical; its native member Unit and
- * dependencies must reflect the current view rather than the original bytes
- * (#7379). Effective metadata records invalidate their memo on every revision,
- * including Undo, and when the source store is rebound. */
-export function readOccurrenceQuantities(
-    store: IfcDataStore,
-    qsetIds: readonly number[],
-    view?: MetadataReadView,
-): Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> {
-    if (!view) {
-        const extractor = new EntityExtractor(store.source);
-        return qsetIds.flatMap(id => {
-            const ref = getEntityRefFromStore(store, id);
-            const set = ref ? readQuantitySet(store, extractor, ref) : null;
-            return set ? [set] : [];
-        });
-    }
-    if (qsetIds.length > MAX_SETS) {
-        throw new OccurrenceQuantityReadError('Native occurrence quantity sets exceed the read limit');
-    }
-    const extractor = new EntityExtractor(store.source);
+/** Use the same occurrence inventory for flat quantities and optional complex groups. */
+export function readEntityQuantities(
+    store: IfcDataStore, entityId: number, view?: MetadataReadView, onComplex?: ComplexVisitor,
+): CollectedQuantitySet[] {
+    if (!store.onDemandQuantityMap || !store.source?.length) return store.quantities.getForEntity(entityId);
+    const ids = store.onDemandQuantityMap.get(entityId);
+    return ids?.length ? readOccurrenceQuantities(store, ids, view, onComplex) : [];
+}
+
+/** Native quantities and their nested members share one unit cache and read budget (#7379). */
+function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: MetadataReadView) {
     const readEntity: QuantityEntityReader = id => {
         const record = effectiveMetadataRecord(store, id, view);
         return record ? { ...record, expressId: id } : null;
@@ -57,16 +49,33 @@ export function readOccurrenceQuantities(
         units.set(id, unit);
         return unit;
     };
-    const result: Array<{ name: string; globalId?: string; quantities: CollectedQuantity[] }> = [];
     let members = 0;
-    for (const id of qsetIds) {
-        const record = readEntity(id);
-        if (!record || record.type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
-        const refs = record.attributes[5];
+    const charge = (refs: unknown) => {
         if (!Array.isArray(refs) || (members += refs.length) > MAX_MEMBERS) {
             throw new OccurrenceQuantityReadError('Native occurrence quantity members are unreadable or exceed the read limit');
         }
-        const set = readQuantitySetRecord(store, extractor, record, readEntity, resolveUnit);
+    };
+    return { readEntity, resolveUnit, charge };
+}
+
+export function readOccurrenceQuantities(
+    store: IfcDataStore, qsetIds: readonly number[], view?: MetadataReadView, onComplex?: ComplexVisitor,
+): CollectedQuantitySet[] {
+    if (view && qsetIds.length > MAX_SETS) {
+        throw new OccurrenceQuantityReadError('Native occurrence quantity sets exceed the read limit');
+    }
+    const extractor = new EntityExtractor(store.source);
+    const native = view ? nativeReaders(store, extractor, view) : undefined;
+    const readSet = native?.readEntity ?? ((id: number) => {
+        const ref = getEntityRefFromStore(store, id);
+        return ref ? extractor.extractEntity(ref) : null;
+    });
+    const result: CollectedQuantitySet[] = [];
+    for (const id of qsetIds) {
+        const record = readSet(id);
+        if (!record || (native && record.type.toUpperCase() !== 'IFCELEMENTQUANTITY')) continue;
+        native?.charge(record.attributes[5]);
+        const set = readQuantitySetRecord(store, extractor, record, native?.readEntity, native?.resolveUnit, onComplex, native?.charge);
         if (set) result.push(set);
     }
     return result;

@@ -10,7 +10,7 @@ import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSch
 import { CurrentQuantityRefusal, refIds, resolveCurrentTypeRelationships, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
 import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
-import { readQuantitySetRecord, type QuantityEntityReader } from './quantity-collect.js';
+import { readQuantitySetRecord, type ComplexVisitor, type QuantityEntityReader } from './quantity-collect.js';
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
@@ -42,7 +42,7 @@ interface CurrentInventory {
     revision: number;
     source: IfcDataStore['source'];
     relationships: CurrentTypeRelationships;
-    quantities: Map<number, CurrentTypeQuantityResult>;
+    quantities: Map<number, { result: CurrentTypeQuantityResult; groups?: Parameters<ComplexVisitor>[] }>;
 }
 const inventories = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, CurrentInventory>>();
 
@@ -70,8 +70,12 @@ function inventory(store: IfcDataStore, view: MetadataReadView): CurrentInventor
 
 /** Current native reads distinguish verified empty facts from unavailable coverage (#7353). */
 export function readCurrentTypeQuantities(store: IfcDataStore, entityId: number, view: MetadataReadView): CurrentTypeQuantityResult {
+    return readCurrentSafely(store, entityId, view);
+}
+
+function readCurrentSafely(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor) {
     try {
-        return readCurrent(store, entityId, view);
+        return readCurrent(store, entityId, view, onComplex);
     } catch (error) {
         if (error instanceof CurrentQuantityRefusal) return unavailable(error.message);
         console.warn('[type quantities] Native current quantity read failed', error);
@@ -80,29 +84,33 @@ export function readCurrentTypeQuantities(store: IfcDataStore, entityId: number,
 }
 
 /** Nullable compatibility path; callers needing coverage use readCurrentTypeQuantities. */
-export function extractCurrentTypeQuantities(store: IfcDataStore, entityId: number, view: MetadataReadView): TypeQuantityInfo | null {
-    return readCurrentTypeQuantities(store, entityId, view).value;
+export function extractCurrentTypeQuantities(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor): TypeQuantityInfo | null {
+    return readCurrentSafely(store, entityId, view, onComplex).value;
 }
 
-function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadView): CurrentTypeQuantityResult {
+function readCurrent(store: IfcDataStore, entityId: number, view: MetadataReadView, onComplex?: ComplexVisitor): CurrentTypeQuantityResult {
     if (view.isDeleted(entityId)) return available(null);
     const current = inventory(store, view);
     const typeId = current.relationships.typesOf(entityId)[0];
     if (typeId === undefined) return available(null);
-    if (current.quantities.has(typeId)) return current.quantities.get(typeId)!;
-    // A type's answer, refusal included, holds for the revision: the next element of that type reads nothing.
-    let result: CurrentTypeQuantityResult;
-    try {
-        result = readTypeQuantities(store, typeId, view, current);
-    } catch (error) {
-        if (!(error instanceof CurrentQuantityRefusal)) throw error;
-        result = unavailable(error.message);
+    let entry = current.quantities.get(typeId);
+    // A flat read can be upgraded once. A refusal holds for the entire revision.
+    if (!entry || (onComplex && !entry.groups && entry.result.status === 'available')) {
+        const groups: Parameters<ComplexVisitor>[] | undefined = onComplex ? [] : undefined;
+        try {
+            const result = readTypeQuantities(store, typeId, view, current, groups && ((...args) => groups.push(args)));
+            entry = { result, groups: result.status === 'available' ? groups : undefined };
+        } catch (error) {
+            if (!(error instanceof CurrentQuantityRefusal)) throw error;
+            entry = { result: unavailable(error.message) };
+        }
+        current.quantities.set(typeId, entry);
     }
-    current.quantities.set(typeId, result);
-    return result;
+    if (onComplex && entry.groups) for (const group of entry.groups) onComplex(...group);
+    return entry.result;
 }
 
-function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView, current: CurrentInventory): CurrentTypeQuantityResult {
+function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView, current: CurrentInventory, onComplex?: ComplexVisitor): CurrentTypeQuantityResult {
     const type = effectiveMetadataRecord(store, typeId, view);
     if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return unavailable('Native assigned type is unavailable or unsupported');
     const extractor = new EntityExtractor(store.source);
@@ -131,6 +139,10 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     const ownSetIds = new Set(definitions);
     const explicitUnitTypes = new Map<string, string>();
     let quantityReferences = 0;
+    const charge = (refs: unknown[]) => {
+        quantityReferences += refs.length;
+        if (quantityReferences > MAX_QUANTITY_REFERENCES) throw new CurrentQuantityRefusal('Native type quantity references exceed the read limit');
+    };
     const journal = view as QuantityJournalView;
     const names = new Set((journal.getMutationsForEntity?.(typeId) ?? journal.getMutations?.())?.filter(row => row.entityId === typeId &&
         ['CREATE_QUANTITY', 'UPDATE_QUANTITY', 'DELETE_QUANTITY', 'DELETE_QUANTITY_SET'].includes(row.type) &&
@@ -153,11 +165,12 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
             throw new CurrentQuantityRefusal('Native quantity definition identity is missing');
         }
         const refs = refIds(record.attributes[5], MAX_QUANTITY_REFERENCES - quantityReferences, true);
-        quantityReferences += refs.length;
-        if (quantityReferences > MAX_QUANTITY_REFERENCES) throw new CurrentQuantityRefusal('Native type quantity references exceed the read limit');
+        charge(refs);
         for (const ref of refs) {
             if (view.isDeleted(ref)) continue;
             const quantity = readEntity(ref);
+            // Complex groups have HasQuantities in the simple quantity's Unit slot.
+            if (quantity?.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY') continue;
             if (!quantity || QUANTITY_TYPE_MAP[quantity.type.toUpperCase()] === undefined) throw new CurrentQuantityRefusal('Native type quantity class is unavailable or unsupported');
             const unit = quantity.attributes[2];
             if (unit !== null && (typeof unit !== 'number' || !Number.isSafeInteger(unit) || unit <= 0)) throw new CurrentQuantityRefusal('Native quantity unit reference is unreadable');
@@ -169,10 +182,11 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         // this already validated schema slot, without changing native metadata.
         const attributes = [...record.attributes];
         attributes[5] = refs;
-        const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit);
+        const set = readQuantitySetRecord(store, extractor, { ...record, attributes }, readEntity, resolveCurrentUnit, onComplex, charge);
         if (set) for (const ref of refs) {
             const quantity = readEntity(ref);
-            if (!quantity || typeof quantity.attributes[2] !== 'number') continue;
+            if (!quantity || quantity.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY'
+                || typeof quantity.attributes[2] !== 'number') continue;
             const unit = resolveCurrentUnit(quantity.attributes[2]);
             if (unit?.unitType) explicitUnitTypes.set(JSON.stringify([set.globalId, quantity.attributes[0]]), unit.unitType);
         }

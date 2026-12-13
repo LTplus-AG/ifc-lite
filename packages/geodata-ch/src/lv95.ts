@@ -301,8 +301,28 @@ export function geometryIntersectsPolygon(g: Geometry, poly: PolygonGeometry): b
   }
 }
 
-/** Point inside or on the boundary of a polygon or any member of a multipolygon. */
+/** How close to a ring edge, in metres, a point counts as on it: far below survey precision. */
+const ON_EDGE = 1e-6;
+
+/**
+ * Point within `ON_EDGE` of a ring segment. Measured from the point, so the large LV95 values cancel
+ * before rounding: an exact orientation test misses points on a shared edge between survey vertices.
+ */
+function pointNearRings(x: number, y: number, rings: Position[][]): boolean {
+  for (const ring of rings) {
+    for (let j = 1; j < ring.length; j++) {
+      const [ax, ay] = [ring[j - 1][0] - x, ring[j - 1][1] - y];
+      const [dx, dy] = [ring[j][0] - ring[j - 1][0], ring[j][1] - ring[j - 1][1]];
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+      if (Math.hypot(ax + t * dx, ay + t * dy) <= ON_EDGE) return true;
+    }
+  }
+  return false;
+}
+
+/** Point inside or on the boundary (within `ON_EDGE`) of a polygon or any member of a multipolygon. */
 export function pointInArea(x: number, y: number, g: PolygonGeometry | MultiPolygonGeometry): boolean {
   const members = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
-  return members.some((rings) => pointInRings(x, y, rings) || pointOnRings([x, y], rings));
+  return members.some((rings) => pointInRings(x, y, rings) || pointNearRings(x, y, rings));
 }

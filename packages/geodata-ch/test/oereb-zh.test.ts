@@ -66,6 +66,7 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       expect(u.origin + u.pathname).toBe('https://maps.zh.ch/wfs/OerebKatasterZHWFS');
       expect([u.searchParams.get('VERSION'), u.searchParams.get('OUTPUTFORMAT'), u.searchParams.get('SRSNAME')]).toEqual(['2.0.0', 'geojson', 'EPSG:2056']);
       expect(u.searchParams.get('BBOX')).toBe(`${X - 0.5},${Y - 0.5},${X + 0.5},${Y + 0.5},EPSG:2056`);
+      expect(u.searchParams.get('COUNT')).toBe('100');
     }
     expect(r.requestUrls).toHaveLength(2);
   });
@@ -89,6 +90,17 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
     expect(r.zones.map((z) => z.code)).toEqual(['A', 'B']);
   });
 
+  it('keeps both triangles when the point is on a shared edge between survey vertices', async () => {
+    // At LV95 magnitudes the exact orientation of this midpoint rounds to 3.5e-11, not 0.
+    const a = [X + 0.1, Y + 0.1];
+    const b = [X + 0.2, Y + 0.3];
+    const left = { properties: { typ_gde_abkuerzung: 'L' }, geometry: { type: 'Polygon', coordinates: [[a, b, [X, Y + 0.3], a]] } };
+    const right = { properties: { typ_gde_abkuerzung: 'R' }, geometry: { type: 'Polygon', coordinates: [[a, [X + 0.3, Y + 0.1], b, a]] } };
+    const m = mockFetch(wfs({ type: 'FeatureCollection', features: [left, right] }));
+    const r = await zoningAt(m.fetch, X + 0.15, Y + 0.2);
+    expect(r.zones.map((z) => z.code).sort()).toEqual(['L', 'R']);
+  });
+
   it('counts features it could not test instead of dropping them silently', async () => {
     const bad = [{ properties: { typ_gde_abkuerzung: 'X' }, geometry: null }, null];
     const m = mockFetch(wfs({ ...ZONES, features: [...ZONES.features, ...bad] }));
@@ -102,6 +114,12 @@ describe('zurichZoningAtPoint (recorded GIS-ZH ÖREB WFS responses)', () => {
       const m = mockFetch(wfs({ ...ZONES, numberMatched }));
       await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/matched 5 features but returned 1/);
     }
+  });
+
+  it('throws when a full page comes back without numberMatched, as GIS-ZH answers a capped query', async () => {
+    const page = Array.from({ length: 100 }, () => ZONES.features[0]);
+    const m = mockFetch(wfs({ type: 'FeatureCollection', features: page }));
+    await expect(zoningAt(m.fetch, X, Y)).rejects.toThrow(/returned 100 features, the most asked for, without numberMatched/);
   });
 
   it('throws a descriptive error on a null body', async () => {

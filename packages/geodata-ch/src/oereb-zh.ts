@@ -29,6 +29,11 @@ const ZONE_LAYER = 'ms:nutzungsplanung';
 const NOISE_LAYER = 'ms:laermempfindlichkeitsstufen';
 /** Half the side of the query box around the point, in metres. */
 const QUERY_HALF_SIDE = 0.5;
+/**
+ * Features asked for per layer (WFS `COUNT`). GIS-ZH leaves `numberMatched` out of a capped answer
+ * (checked 2026-12-13), so a full page without it is treated as possibly cut short.
+ */
+const MAX_FEATURES = 100;
 
 type AreaGeometry = PolygonGeometry | MultiPolygonGeometry;
 
@@ -177,6 +182,7 @@ function zurichWfsUrl(typeName: string, x: number, y: number): string {
     SRSNAME: 'EPSG:2056',
     BBOX: `${x - d},${y - d},${x + d},${y + d},EPSG:2056`,
     OUTPUTFORMAT: 'geojson',
+    COUNT: String(MAX_FEATURES),
   })}`;
 }
 
@@ -188,6 +194,9 @@ async function featuresAt(http: HttpClient, typeName: string, x: number, y: numb
   const matched = num(body?.numberMatched);
   if (matched !== undefined && matched > features.length) {
     throw new Error(`${typeName}: the WFS matched ${matched} features but returned ${features.length} (${url})`);
+  }
+  if (matched === undefined && features.length >= MAX_FEATURES) {
+    throw new Error(`${typeName}: the WFS returned ${features.length} features, the most asked for, without numberMatched; more may exist (${url})`);
   }
   const all = features.map((f) => ({ props: f?.properties ?? {}, geometry: areaGeometry(f?.geometry) }));
   const hits = all.filter((f) => f.geometry !== null && pointInArea(x, y, f.geometry));

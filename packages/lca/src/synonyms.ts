@@ -84,12 +84,12 @@ export const IMPLIED_BY_WORD: ReadonlyMap<string, readonly string[]> = new Map(
   ['bewehrt', 'armiert'].flatMap((stem) => ['', 'e', 'er', 'es', 'em', 'en'].map((end) => stem + end)).concat('reinforced').map((w) => [w, ['armierungsstahl']]),
 );
 
-const CANCELLING = new Set(['nicht', 'un', 'non', 'not', 'fibre', 'fiber', 'fibres', 'fibers', 'textil', 'textile', 'gfk', 'cfk', 'frp', 'gfrp', 'cfrp']);
+const CANCELLING = new Set(['nicht', 'un', 'non', 'not', 'fibre', 'fiber', 'fibres', 'fibers', 'fiberglass', 'textil', 'textile', 'gfk', 'cfk', 'frp', 'gfrp', 'cfrp']);
 
 /**
  * A word before an {@link IMPLIED_BY_WORD} word that cancels it: a denial
  * (`nicht bewehrt`, `un-bewehrt`, `non-reinforced`) or a fibre (`Fibre-reinforced`,
- * `Glasfaser bewehrt`, `GFK-bewehrt`), which is no rebar. `Low-carbon reinforced` keeps its rebar.
+ * `Glasfaser bewehrt`, `GFK-bewehrt`, `Glasvlies-armiert`, `Gewebe-armiert`), which is no rebar. `Low-carbon reinforced` keeps its rebar.
  */
 export const cancelsImplied = (before: string | undefined): boolean =>
-  before !== undefined && (CANCELLING.has(before) || before.endsWith('faser'));
+  before !== undefined && (CANCELLING.has(before) || ['faser', 'vlies', 'gewebe'].some((stem) => before.endsWith(stem)));

@@ -446,7 +446,7 @@ describe('matchMaterials', () => {
     for (const name of ['Ortbeton - bewehrt', 'Beton bewehrter', 'Beton, bewehrtes', 'Reinforced concrete', 'Low-carbon reinforced concrete', 'Armierter Beton', 'Ortbeton armiert']) expect(await assignedTo(name), name).toBeUndefined();
     for (const name of ['Unbewehrter Beton', 'Ortbeton - unbewehrt', 'Unreinforced concrete', 'Ortbeton unarmiert', 'Beton un-bewehrt', 'GFK-bewehrter Beton', 'Ortbeton - bewehrt ohne Bewehrung', 'Beton CO2-arme Rezeptur']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // A denial or a fibre before the word cancels it.
-    for (const name of ['Beton nicht bewehrt', 'Non-reinforced concrete', 'Fibre-reinforced concrete', 'Textile-reinforced concrete', 'Glasfaser bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
+    for (const name of ['Beton nicht bewehrt', 'Non-reinforced concrete', 'Fibre-reinforced concrete', 'Textile-reinforced concrete', 'Fiberglass reinforced concrete', 'Glasfaser bewehrter Beton', 'Beton Glasvlies-armiert', 'Beton Gewebe-armiert']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     // Only across spaces or a hyphen: a comma, a number or a negated span ends the reach (Neon r10 on #13361).
     for (const name of ['Beton nicht-bewehrt', 'Beton Glasfaser-bewehrt', 'Non–reinforced concrete', 'GFK‑bewehrter Beton']) expect(await assignedTo(name), name).toEqual({ code: '01.002' });
     for (const name of ['Beton nicht, bewehrt', 'Beton sichtbar: nicht, bewehrt', 'Beton nicht; bewehrt', 'Beton (nicht), bewehrt', 'Beton nicht 200 bewehrt', 'Beton nicht ohne Putz, bewehrt', 'Beton nicht ohne:Putz, bewehrt', 'Beton nicht ohne Putz - bewehrt']) {
@@ -518,6 +518,8 @@ describe('matchMaterials', () => {
     for (const code of ['01.970', '01.971']) expect(listed).not.toContain(code);
     // Either language's name counts (01.974, 01.975).
     for (const code of ['01.970', '01.971', '01.974', '01.975']) expect(await offered(code), code).toBeUndefined();
+    // A word inside the implied one excludes too, as it does inside a name's own words.
+    for (const code of ['01.970', '01.971', '01.974']) expect((await forced(code, 'Beton ohne Stahl', reinforced)).assignments.get('Beton ohne Stahl'), code).toBeUndefined();
     for (const code of ['01.002', '01.972', '01.973']) expect(await offered(code), code).toEqual({ code });
     // A name that states rebar itself keeps the reinforced entries when it leaves out one rebar product.
     for (const kept of ['Stahlbeton ohne Bewehrungsmatten', 'Beton bewehrt, ohne Bewehrungskorb']) {

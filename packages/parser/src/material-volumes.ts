@@ -11,7 +11,6 @@ import { readCurrentProjectUnits } from './current-project-units.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { memberKey, readMaterialDefinition, weightMaterialMembers, type MaterialDefinition, type MaterialMember } from './material-members.js';
 import { materialAssignmentState, materialRecordReader, type MaterialReadView, type MaterialRecordReader } from './material-overlay.js';
-import { effectiveRelationshipEdges } from './effective-relationship-overlay.js';
 import { selectionRelationshipEditIds } from './selection-relationship-edits.js';
 import { selectionRelationshipOverlay } from './selection-relationship-overlay.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
@@ -93,12 +92,24 @@ function currentOwnership(store: IfcDataStore, view: MetadataReadView): RelatedL
         isDeleted,
     });
     const superseded = (id: number) => isDeleted(id) || overlay.supersededSourceIds.has(id);
+    // Index edited edges by endpoint once, so each ownership hop is a lookup, not a scan.
+    const edited = new Map<string, number[]>();
+    const add = (key: string, target: number) => {
+        const targets = edited.get(key);
+        if (targets) targets.push(target); else edited.set(key, [target]);
+    };
+    for (const relation of overlay.relationships) {
+        const type = relation.relationshipType.toUpperCase();
+        for (const relating of relation.relating) for (const related of relation.related) {
+            add(`${relating}|${type}|forward`, related);
+            add(`${related}|${type}|inverse`, relating);
+        }
+    }
     return { getRelated(id, type, direction) {
         const saved = store.relationships[direction].getEdges(id, type)
             .filter(edge => !isDeleted(edge.target) && edgeSurvives(edge, superseded)).map(edge => edge.target);
-        const edited = effectiveRelationshipEdges(overlay, isDeleted, id, relationshipTypeName(type))
-            .filter(edge => edge.direction === direction).map(edge => edge.targetId);
-        return saved.concat(edited);
+        const current = edited.get(`${id}|${relationshipTypeName(type).toUpperCase()}|${direction}`) ?? [];
+        return saved.concat(current.filter(target => !isDeleted(target)));
     } };
 }
 
